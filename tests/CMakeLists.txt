@@ -6,7 +6,9 @@ add_executable(ps2_tests
     common/bits_test.cpp
     common/log_test.cpp
     common/types_test.cpp
+    ee/decoder_test.cpp
     ee/ee_test.cpp
+    ee/interpreter_test.cpp
     machine/elf_test.cpp
     machine/machine_test.cpp
     sim/channel_test.cpp

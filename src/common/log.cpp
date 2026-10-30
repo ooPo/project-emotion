@@ -12,18 +12,12 @@ Sink current_sink;
 
 std::string_view level_name(Level level) {
     switch (level) {
-    case Level::Trace:
-        return "trace";
-    case Level::Debug:
-        return "debug";
-    case Level::Info:
-        return "info";
-    case Level::Warn:
-        return "warn";
-    case Level::Error:
-        return "error";
-    case Level::Off:
-        break;
+    case Level::Trace: return "trace";
+    case Level::Debug: return "debug";
+    case Level::Info: return "info";
+    case Level::Warn: return "warn";
+    case Level::Error: return "error";
+    case Level::Off: break;
     }
     return "off";
 }

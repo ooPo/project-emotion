@@ -3,11 +3,9 @@
 #include "bus/bus.h"
 #include "common/types.h"
 #include "ee/ee.h"
-#include "ee/ee_engine.h"
 #include "machine/machine.h"
 
 #include <cstddef>
-#include <memory>
 #include <span>
 
 inline constexpr std::size_t ps2_ram_size = 32 * 1024 * 1024;
@@ -23,4 +21,4 @@ struct Ps2 {
 };
 
 // `bios` is copied to the start of the ROM, and may be empty. It must fit in ps2_rom_size.
-Ps2 make_ps2(std::unique_ptr<EeEngine> engine, std::span<const u8> bios = {});
+Ps2 make_ps2(std::span<const u8> bios = {});

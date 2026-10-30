@@ -32,10 +32,17 @@ struct EeState {
     // undefined, and this clears them so that runs are reproducible.
     void reset();
 
+    // Continues at `address`, discarding any pending branch.
+    void jump_to(u32 address) {
+        pc = address;
+        next_pc = address + 4;
+    }
+
     std::array<u128, 32> gpr;
     u128 hi; // The upper half is HI1
     u128 lo; // The upper half is LO1
     u64 sa;
     u32 pc;
+    u32 next_pc; // Differs from pc + 4 while a branch's delay slot is pending
     std::array<u32, 32> cop0;
 };

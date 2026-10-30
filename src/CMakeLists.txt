@@ -10,11 +10,11 @@ target_link_libraries(ps2_sim PUBLIC ps2_common Boost::context PRIVATE ps2_warni
 add_library(ps2_bus STATIC bus/bus.cpp)
 target_link_libraries(ps2_bus PUBLIC ps2_common PRIVATE ps2_warnings)
 
-add_library(ps2_ee STATIC ee/ee.cpp ee/ee_state.cpp)
-target_link_libraries(ps2_ee PUBLIC ps2_sim PRIVATE ps2_warnings)
+add_library(ps2_ee STATIC ee/ee.cpp ee/ee_decoder.cpp ee/ee_interpreter.cpp ee/ee_state.cpp)
+target_link_libraries(ps2_ee PUBLIC ps2_bus ps2_sim PRIVATE ps2_warnings)
 
 add_library(ps2_machine STATIC machine/elf.cpp machine/machine.cpp machine/ps2.cpp)
 target_link_libraries(ps2_machine PUBLIC ps2_bus ps2_ee ps2_sim PRIVATE ps2_warnings)
 
 add_executable(ps2emu app/main.cpp)
-target_link_libraries(ps2emu PRIVATE ps2_common ps2_warnings)
+target_link_libraries(ps2emu PRIVATE ps2_machine ps2_warnings)

@@ -53,7 +53,8 @@ TEST_CASE("reset clears a used state") {
 
 TEST_CASE("the EE runs its engine for the time it's given") {
     u64 calls = 0;
-    Ps2 ps2 = make_ps2(std::make_unique<StubEngine>(calls));
+    Ps2 ps2 = make_ps2();
+    ps2.ee.set_engine(std::make_unique<StubEngine>(calls));
 
     ps2.machine.run_until(1000 * ticks_per_ee_cycle);
 
@@ -65,7 +66,8 @@ TEST_CASE("the EE runs its engine for the time it's given") {
 TEST_CASE("a new engine continues from the same state") {
     u64 first_calls = 0;
     u64 second_calls = 0;
-    Ps2 ps2 = make_ps2(std::make_unique<StubEngine>(first_calls, 4));
+    Ps2 ps2 = make_ps2();
+    ps2.ee.set_engine(std::make_unique<StubEngine>(first_calls, 4));
 
     ps2.machine.run_until(100 * ticks_per_ee_cycle);
     const u64 first_calls_before_swap = first_calls;
@@ -79,9 +81,8 @@ TEST_CASE("a new engine continues from the same state") {
 }
 
 TEST_CASE("the stock machine maps RAM and the BIOS ROM") {
-    u64 calls = 0;
     const std::array<u8, 4> bios{0x11, 0x22, 0x33, 0x44};
-    Ps2 ps2 = make_ps2(std::make_unique<StubEngine>(calls), bios);
+    Ps2 ps2 = make_ps2(bios);
 
     CHECK(ps2.bus.read<u32>(ps2_rom_base) == 0x44332211);
     CHECK_FALSE(ps2.bus.writable(ps2_rom_base));
