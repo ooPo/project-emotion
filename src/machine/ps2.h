@@ -1,0 +1,26 @@
+#pragma once
+
+#include "bus/bus.h"
+#include "common/types.h"
+#include "ee/ee.h"
+#include "ee/ee_engine.h"
+#include "machine/machine.h"
+
+#include <cstddef>
+#include <memory>
+#include <span>
+
+inline constexpr std::size_t ps2_ram_size = 32 * 1024 * 1024;
+inline constexpr std::size_t ps2_rom_size = 4 * 1024 * 1024;
+inline constexpr u32 ps2_rom_base = 0x1FC00000;
+
+// A running stock PS2. The references stay valid for the life of `machine`.
+struct Ps2 {
+    Machine machine;
+    Bus& bus;
+    Memory& ram;
+    Ee& ee;
+};
+
+// `bios` is copied to the start of the ROM, and may be empty. It must fit in ps2_rom_size.
+Ps2 make_ps2(std::unique_ptr<EeEngine> engine, std::span<const u8> bios = {});

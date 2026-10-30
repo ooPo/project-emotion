@@ -2,9 +2,12 @@ find_package(Catch2 3 REQUIRED)
 include(Catch)
 
 add_executable(ps2_tests
+    bus/bus_test.cpp
     common/bits_test.cpp
     common/log_test.cpp
     common/types_test.cpp
+    ee/ee_test.cpp
+    machine/elf_test.cpp
     machine/machine_test.cpp
     sim/channel_test.cpp
     sim/event_test.cpp

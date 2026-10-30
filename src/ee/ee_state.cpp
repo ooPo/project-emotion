@@ -1,0 +1,21 @@
+#include "ee/ee_state.h"
+
+namespace {
+
+constexpr u32 reset_vector = 0xBFC00000;
+constexpr u32 tlb_random_upper_bound = 47;
+
+} // namespace
+
+void EeState::reset() {
+    gpr = {};
+    hi = {};
+    lo = {};
+    sa = 0;
+    cop0 = {};
+
+    pc = reset_vector;
+    cop0[cop0::random] = tlb_random_upper_bound;
+    cop0[cop0::status] = cop0::status_erl | cop0::status_bev;
+    cop0[cop0::prid] = (cop0::prid_implementation << 8) | cop0::prid_revision;
+}

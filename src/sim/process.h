@@ -39,6 +39,11 @@ protected:
         }
     }
 
+    // How many of this process's cycles remain before it must yield, which is always at least one.
+    u64 cycles_until_limit() const {
+        return deadline_ > now_ ? (deadline_ - now_ + ticks_per_cycle_ - 1) / ticks_per_cycle_ : 1;
+    }
+
     // Lets `other` catch up to this process's time. `other` may already be ahead, so both sides
     // of any shared state must call this before touching it, for writes as well as reads.
     void sync(const Process& other);

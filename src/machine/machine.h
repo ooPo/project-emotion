@@ -6,6 +6,7 @@
 #include "sim/scheduler.h"
 
 #include <cassert>
+#include <concepts>
 #include <cstddef>
 #include <memory>
 #include <string>
@@ -39,10 +40,15 @@ class MachineBuilder {
 public:
     explicit MachineBuilder(Tick slice = Scheduler::default_slice) : machine_{slice} {}
 
-    // Creates a device, passing the scheduler as its first constructor argument. The reference
-    // stays valid for the life of the machine.
+    // Creates a device, passing the scheduler as its first constructor argument if it takes one.
+    // The reference stays valid for the life of the machine.
     template <class T, class... Args> T& add(Args&&... args) {
-        auto device = std::make_shared<T>(machine_.scheduler(), std::forward<Args>(args)...);
+        std::shared_ptr<T> device;
+        if constexpr (std::constructible_from<T, Scheduler&, Args...>) {
+            device = std::make_shared<T>(machine_.scheduler(), std::forward<Args>(args)...);
+        } else {
+            device = std::make_shared<T>(std::forward<Args>(args)...);
+        }
         T& reference = *device;
         machine_.devices_.push_back(std::move(device));
         return reference;

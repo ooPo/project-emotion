@@ -139,7 +139,7 @@ allows interpreter and JIT versions, differential testing and savestates.
 class EeEngine {
 public:
     virtual ~EeEngine() = default;
-    virtual Tick run(EeState& state, Tick budget) = 0;
+    virtual u64 run(EeState& state, u64 max_cycles) = 0;
 };
 ```
 

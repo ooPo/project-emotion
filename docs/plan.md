@@ -52,16 +52,18 @@ traces on every run, and a new test device needs no changes to existing code.
 
 ### M1: EE core
 
-- [ ] `EeState` and the `EeEngine` interface, tested with a stub engine
-- [ ] Bus, RAM, scratchpad, BIOS ROM region and memory mirrors
-- [ ] ELF loader
+- [x] `EeState` and the `EeEngine` interface, tested with a stub engine
+- [x] Physical bus, RAM and BIOS ROM
+- [x] ELF loader and `make_ps2()`
+- [ ] Virtual address translation, scratchpad and memory mirrors
 - [ ] Decoder, then the interpreter: core, then MMI, COP0 and FPU
 - [ ] PS2 float module
 - [ ] INTC and timers
 - [ ] Trace log
 
-**Done when:** small test ELFs pass, with output checked through the EE's debug
-output or memory contents.
+**Done when:** small bare-metal test ELFs pass, with output checked through the
+EE's debug output or memory contents. These ELFs must avoid BIOS syscalls, and
+hand-encoded tests can stand in until the ps2dev Docker image is set up.
 
 ### M2: First pixels
 
@@ -72,6 +74,11 @@ output or memory contents.
 - [ ] Host window with SDL3
 
 **Done when:** PS2SDK homebrew shows a textured image in a window.
+
+The gsKit samples in `roms/` make BIOS kernel syscalls and link SIF code, so
+they need the real kernel running first. Decide how far to boot the BIOS, and
+whether SIF needs a stub, once traces show what they actually call. Until then,
+use bare-metal programs for this milestone.
 
 ### M3: Vector path
 
@@ -145,5 +152,12 @@ cmake --build --preset debug
 ctest --preset debug
 ```
 
-M1 onwards also needs the PS2 toolchain from
-[ps2dev](https://github.com/ps2dev/ps2dev), which is built separately.
+Guest test programs are built with the pinned
+[ps2dev](https://github.com/ps2dev/ps2dev) Docker image. `scripts/ps2dev` runs
+any command inside it, with the repository mounted, or opens a shell:
+
+```sh
+mkdir -p build/ee
+scripts/ps2dev mips64r5900el-ps2-elf-gcc -nostdlib -T tests/ee/bare.ld \
+    tests/ee/smoke.S -o build/ee/smoke.elf
+```
