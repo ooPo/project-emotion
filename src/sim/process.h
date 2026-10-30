@@ -1,0 +1,65 @@
+#pragma once
+
+#include "common/types.h"
+#include "sim/fiber.h"
+
+#include <algorithm>
+#include <memory>
+#include <string>
+#include <string_view>
+
+template <class T> class Channel;
+class Scheduler;
+
+// An independently running part of the machine. Derive from this and write main() as if it had a
+// thread of its own. Call Scheduler::stop() before destroying a process, because unwinding main()
+// can touch members of the derived class.
+class Process {
+public:
+    Process(Scheduler& scheduler, std::string name, Tick ticks_per_cycle);
+    virtual ~Process();
+
+    Process(const Process&) = delete;
+    Process& operator=(const Process&) = delete;
+
+    Tick now() const { return now_; }
+    std::string_view name() const { return name_; }
+    bool finished() const { return !fiber_ || fiber_->finished(); }
+    bool blocked() const { return !blocked_on_.empty(); }
+    std::string_view blocked_on() const { return blocked_on_; }
+
+protected:
+    virtual void main() = 0;
+
+    // Spends simulated time in this process's own cycles, yielding at the time limit.
+    void wait(u64 cycles) {
+        now_ += cycles * ticks_per_cycle_;
+        if (cycles != 0 && now_ >= deadline_) {
+            fiber_->suspend();
+        }
+    }
+
+    // Lets `other` catch up to this process's time. `other` may already be ahead, so both sides
+    // of any shared state must call this before touching it, for writes as well as reads.
+    void sync(const Process& other);
+
+private:
+    friend class Scheduler;
+    template <class T> friend class Channel;
+
+    void run_until(Tick deadline);
+    void stop() { fiber_.reset(); }
+
+    // Suspends until wake(). `reason` must outlive the wait, and appears in deadlock reports.
+    void block(std::string_view reason);
+    void wake(Tick time);
+    void advance_to(Tick time) { now_ = std::max(now_, time); }
+
+    Scheduler& scheduler_;
+    std::string name_;
+    Tick ticks_per_cycle_;
+    Tick now_ = 0;
+    Tick deadline_ = 0;
+    std::string_view blocked_on_;
+    std::unique_ptr<Fiber> fiber_;
+};

@@ -1,0 +1,213 @@
+#include "sim/channel.h"
+#include "sim/process.h"
+#include "sim/scheduler.h"
+
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers.hpp>
+#include <catch2/matchers/catch_matchers_string.hpp>
+#include <functional>
+#include <utility>
+#include <vector>
+
+namespace {
+
+class Script : public Process {
+public:
+    using Body = std::function<void(Script&)>;
+
+    Script(Scheduler& scheduler, std::string name, Body body)
+        : Process{scheduler, std::move(name), 1}, body_{std::move(body)} {}
+
+    using Process::wait;
+
+private:
+    void main() override { body_(*this); }
+
+    Body body_;
+};
+
+struct Stopper {
+    Scheduler& scheduler;
+    ~Stopper() { scheduler.stop(); }
+};
+
+struct Received {
+    int value;
+    Tick time;
+
+    bool operator==(const Received&) const = default;
+};
+
+} // namespace
+
+TEST_CASE("a channel delivers items in order") {
+    Scheduler scheduler;
+    Channel<int> channel{scheduler, "channel", 4};
+    std::vector<int> received;
+
+    Script producer{scheduler, "producer", [&](Script&) {
+                        for (int i = 0; i < 3; ++i) {
+                            channel.push(i);
+                        }
+                    }};
+    Script consumer{scheduler, "consumer", [&](Script&) {
+                        for (int i = 0; i < 3; ++i) {
+                            received.push_back(channel.pop());
+                        }
+                    }};
+    Stopper stopper{scheduler};
+
+    scheduler.run_until(100);
+
+    CHECK(received == std::vector{0, 1, 2});
+}
+
+TEST_CASE("a reader never sees an item before it was sent") {
+    Scheduler scheduler;
+    Channel<int> channel{scheduler, "channel", 4};
+    Tick received_at = 0;
+
+    Script producer{scheduler, "producer", [&](Script& self) {
+                        self.wait(100);
+                        channel.push(1);
+                    }};
+    Script consumer{scheduler, "consumer", [&](Script& self) {
+                        self.wait(10);
+                        channel.pop();
+                        received_at = self.now();
+                    }};
+    Stopper stopper{scheduler};
+
+    scheduler.run_until(1000);
+
+    CHECK(received_at == 100);
+}
+
+TEST_CASE("a full channel blocks the writer until the reader drains it") {
+    // The reader starts alone, so this also checks that waking the writer bounds its lead.
+    Scheduler scheduler{10};
+    Channel<int> channel{scheduler, "channel", 2};
+    std::vector<Tick> pushed_at;
+
+    Script producer{scheduler, "producer", [&](Script& self) {
+                        for (int i = 0; i < 4; ++i) {
+                            channel.push(i);
+                            pushed_at.push_back(self.now());
+                        }
+                    }};
+    Script consumer{scheduler, "consumer", [&](Script& self) {
+                        for (int i = 0; i < 4; ++i) {
+                            self.wait(100);
+                            channel.pop();
+                        }
+                    }};
+    Stopper stopper{scheduler};
+
+    scheduler.run_until(1000);
+
+    CHECK(pushed_at == std::vector<Tick>{0, 0, 100, 200});
+}
+
+TEST_CASE("try_push and try_pop report a channel's limits") {
+    Scheduler scheduler;
+    Channel<int> channel{scheduler, "channel", 1};
+
+    CHECK(channel.try_pop() == std::nullopt);
+    CHECK(channel.try_push(7));
+    CHECK(channel.full());
+    CHECK_FALSE(channel.try_push(8));
+    CHECK(channel.try_pop() == 7);
+    CHECK(channel.empty());
+}
+
+TEST_CASE("the ring wraps around") {
+    Scheduler scheduler;
+    Channel<int> channel{scheduler, "channel", 2};
+
+    for (int i = 0; i < 10; ++i) {
+        CHECK(channel.try_push(i));
+        CHECK(channel.try_pop() == i);
+    }
+}
+
+TEST_CASE("channels carry quadwords") {
+    Scheduler scheduler;
+    Channel<u128> channel{scheduler, "gif", 16};
+    u128 sent{};
+    sent.dwords = {1, 2};
+
+    CHECK(channel.try_push(sent));
+
+    const auto received = channel.try_pop();
+    REQUIRE(received.has_value());
+    CHECK(received->dwords[1] == 2);
+}
+
+TEST_CASE("a producer and consumer give the same trace on every run") {
+    const auto run = [] {
+        Scheduler scheduler;
+        Channel<int> channel{scheduler, "channel", 8};
+        std::vector<Received> trace;
+
+        Script producer{scheduler, "producer", [&](Script& self) {
+                            for (int i = 0;; ++i) {
+                                self.wait(3 + i % 7);
+                                channel.push(i);
+                            }
+                        }};
+        Script consumer{scheduler, "consumer", [&](Script& self) {
+                            for (;;) {
+                                const int value = channel.pop();
+                                trace.push_back({value, self.now()});
+                                self.wait(5 + value % 11);
+                            }
+                        }};
+        Stopper stopper{scheduler};
+
+        scheduler.run_until(100'000);
+        return trace;
+    };
+
+    const auto first = run();
+
+    CHECK(first.size() > 1000);
+    CHECK(first == run());
+}
+
+TEST_CASE("a deadlock names what each process is waiting for") {
+    using Catch::Matchers::ContainsSubstring;
+
+    Scheduler scheduler;
+    Channel<int> vif_input{scheduler, "vif1.input", 1};
+    Channel<int> gif_input{scheduler, "gif.path2", 1};
+
+    Script vif{scheduler, "vif1", [&](Script& self) {
+                   self.wait(5);
+                   vif_input.pop();
+               }};
+    Script gif{scheduler, "gif", [&](Script&) { gif_input.pop(); }};
+    Stopper stopper{scheduler};
+
+    CHECK_THROWS_WITH(scheduler.run_until(100), ContainsSubstring("vif1 at tick 5") &&
+                                                    ContainsSubstring("blocked on vif1.input") &&
+                                                    ContainsSubstring("blocked on gif.path2"));
+}
+
+TEST_CASE("a blocked process doesn't hold up the others") {
+    Scheduler scheduler;
+    Channel<int> channel{scheduler, "channel", 1};
+
+    Script idle{scheduler, "idle", [&](Script&) { channel.pop(); }};
+    Script busy{scheduler, "busy", [&](Script& self) {
+                    for (;;) {
+                        self.wait(1);
+                    }
+                }};
+    Stopper stopper{scheduler};
+
+    scheduler.run_until(1000);
+
+    CHECK(busy.now() >= 1000);
+    CHECK(idle.blocked());
+    CHECK(idle.now() == 0);
+}

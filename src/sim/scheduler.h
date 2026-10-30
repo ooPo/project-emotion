@@ -1,0 +1,77 @@
+#pragma once
+
+#include "common/types.h"
+
+#include <compare>
+#include <functional>
+#include <map>
+#include <stdexcept>
+#include <vector>
+
+class Process;
+
+// Thrown when processes are blocked and nothing can ever wake them. The message describes every
+// process's state.
+class Deadlock : public std::runtime_error {
+public:
+    using std::runtime_error::runtime_error;
+};
+
+// Identifies a scheduled event. Events at the same time fire in the order they were scheduled.
+struct EventId {
+    Tick time;
+    u64 sequence;
+
+    auto operator<=>(const EventId&) const = default;
+};
+
+// Runs the processes of one domain on the calling thread. The process furthest behind always
+// runs next, and ties go to the process that was added first, so a run depends only on guest
+// state.
+class Scheduler {
+public:
+    using Event = std::move_only_function<void()>;
+
+    // How far a process may run past the next process in time. A larger slice switches less
+    // often, but delays what other processes can observe. This value is a starting point to tune.
+    static constexpr Tick default_slice = 64 * ticks_per_ee_cycle;
+
+    explicit Scheduler(Tick slice = default_slice) : slice_{slice} {}
+
+    Scheduler(const Scheduler&) = delete;
+    Scheduler& operator=(const Scheduler&) = delete;
+
+    // Runs until every runnable process has reached `target`, firing events before that time. An
+    // exception from a process ends the run.
+    void run_until(Tick target);
+
+    // Unwinds every process. Call this while the processes are still alive.
+    void stop();
+
+    // Events run on the scheduler's stack, so they must not block.
+    EventId schedule(Tick time, Event event);
+    bool cancel(EventId id);
+
+    // The time of the running process or event.
+    Tick now() const;
+
+    // The running process, if there is one. Events run outside any process.
+    bool has_current() const { return current_ != nullptr; }
+    Process& current() const;
+
+private:
+    friend class Process;
+
+    void add(Process& process) { processes_.push_back(&process); }
+    void on_wake(Tick time) { limit_running(time + slice_); }
+    void limit_running(Tick limit);
+    void fire_next_event();
+    [[noreturn]] void report_deadlock() const;
+
+    Tick slice_;
+    std::vector<Process*> processes_;
+    std::map<EventId, Event> events_;
+    u64 next_sequence_ = 0;
+    Process* current_ = nullptr;
+    Tick event_time_ = 0;
+};
