@@ -1,4 +1,7 @@
 #include "iop/iop.h"
+#include "iop/iop_dmac.h"
+#include "iop/iop_intc.h"
+#include "iop/iop_timers.h"
 #include "iop/sif.h"
 #include "machine/ps2.h"
 
@@ -330,4 +333,331 @@ TEST_CASE("the IOP runs at an eighth of the EE's speed") {
 
     CHECK(ps2.iop.now() >= 800 * ticks_per_ee_cycle);
     CHECK(ps2.iop.state().pc != 0);
+}
+
+TEST_CASE("IOP: a load in flight lands before an interrupt is taken") {
+    Cpu cpu;
+    cpu.bus.write<u32>(data_base, 7);
+    cpu.state.cop0[iop_cop0::status] = iop_cop0::status_bev | 1 | (1u << 10);
+
+    cpu.run({lw(3, 2, 0)});
+    cpu.state.cop0[iop_cop0::cause] = iop_cop0::cause_hardware_interrupt;
+    cpu.interpreter.run(cpu.state, 1);
+
+    CHECK(cpu.state.gpr[3] == 7);
+    CHECK(cpu.state.pc == 0xBFC00180);
+}
+
+TEST_CASE("IOP: requests reach the CPU through the mask and I_CTRL") {
+    IopIntc intc;
+    bool line = false;
+    intc.on_interrupt = [&](bool asserted) { line = asserted; };
+
+    intc.raise(IopIntc::dma);
+    CHECK_FALSE(line);
+
+    intc.write(IopIntc::mask_address, 1u << IopIntc::dma);
+    CHECK_FALSE(line);
+
+    intc.write(IopIntc::ctrl_address, 1);
+    CHECK(line);
+}
+
+TEST_CASE("IOP: reading I_CTRL turns interrupts off") {
+    IopIntc intc;
+    intc.write(IopIntc::ctrl_address, 1);
+
+    CHECK(intc.read(IopIntc::ctrl_address) == 1);
+    CHECK(intc.read(IopIntc::ctrl_address) == 0);
+}
+
+TEST_CASE("IOP: I_STAT clears the bits written as zero") {
+    IopIntc intc;
+    intc.raise(0);
+    intc.raise(3);
+
+    intc.write(IopIntc::stat_address, ~1u);
+
+    CHECK(intc.read(IopIntc::stat_address) == 0b1000);
+}
+
+namespace {
+
+constexpr u32 timer5_count = 0x1F8014A0;
+constexpr u32 timer5_mode = 0x1F8014A4;
+constexpr u32 timer5_target = 0x1F8014A8;
+constexpr u32 timer0_count = 0x1F801100;
+constexpr u32 timer0_mode = 0x1F801104;
+constexpr u32 timer0_target = 0x1F801108;
+constexpr u32 timer1_count = 0x1F801110;
+constexpr u32 timer1_mode = 0x1F801114;
+
+// Advances guest time with events alone, so no CPU is needed.
+void advance(Scheduler& scheduler, u64 iop_cycles) {
+    const Tick target = iop_cycles * ticks_per_iop_cycle;
+    scheduler.schedule(target, [] {});
+    scheduler.run_until(target + 1);
+}
+
+} // namespace
+
+TEST_CASE("IOP: a timer counts IOP cycles") {
+    Scheduler scheduler;
+    IopTimers timers{scheduler};
+
+    timers.write(timer5_mode, 0);
+    advance(scheduler, 100);
+
+    CHECK(timers.read(timer5_count) == 100);
+}
+
+TEST_CASE("IOP: the new timers have prescalers") {
+    Scheduler scheduler;
+    IopTimers timers{scheduler};
+
+    timers.write(timer5_mode, 1u << 13);
+    advance(scheduler, 80);
+
+    CHECK(timers.read(timer5_count) == 10);
+}
+
+TEST_CASE("IOP: a compare interrupts once without repeat") {
+    Scheduler scheduler;
+    IopTimers timers{scheduler};
+    int interrupts = 0;
+    timers.on_interrupt = [&](u32 timer) {
+        CHECK(timer == 0);
+        ++interrupts;
+    };
+
+    timers.write(timer0_mode, 1u << 4);
+    timers.write(timer0_target, 10);
+    advance(scheduler, 0x30000);
+
+    CHECK(interrupts == 1);
+}
+
+TEST_CASE("IOP: a repeating timer with zero return keeps interrupting") {
+    Scheduler scheduler;
+    IopTimers timers{scheduler};
+    int interrupts = 0;
+    timers.on_interrupt = [&](u32) { ++interrupts; };
+
+    timers.write(timer0_mode, (1u << 3) | (1u << 4) | (1u << 6));
+    timers.write(timer0_target, 10);
+    advance(scheduler, 35);
+
+    CHECK(interrupts == 3);
+    CHECK(timers.read(timer0_count) == 5);
+}
+
+TEST_CASE("IOP: 32-bit timers count past 16 bits") {
+    Scheduler scheduler;
+    IopTimers timers{scheduler};
+
+    timers.write(timer5_mode, 0);
+    timers.write(timer5_target, 0xFFFFFFFF);
+    advance(scheduler, 0x12345);
+
+    CHECK(timers.read(timer5_count) == 0x12345);
+}
+
+TEST_CASE("IOP: reading a timer's mode clears its flags") {
+    Scheduler scheduler;
+    IopTimers timers{scheduler};
+
+    timers.write(timer0_mode, 1u << 4);
+    timers.write(timer0_target, 1);
+    advance(scheduler, 2);
+
+    CHECK((timers.read(timer0_mode) & (1u << 11)) != 0);
+    CHECK((timers.read(timer0_mode) & (1u << 11)) == 0);
+}
+
+TEST_CASE("IOP: timer 1 can count lines") {
+    Scheduler scheduler;
+    IopTimers timers{scheduler};
+
+    timers.write(timer1_mode, 1u << 8);
+    advance(scheduler, 1000);
+    timers.hblank();
+    timers.hblank();
+
+    CHECK(timers.read(timer1_count) == 2);
+}
+
+namespace {
+
+constexpr u32 d9_madr = 0x1F801520;
+constexpr u32 d9_chcr = 0x1F801528;
+constexpr u32 d9_tadr = 0x1F80152C;
+constexpr u32 d10_chcr = 0x1F801538;
+constexpr u32 dpcr2 = 0x1F801570;
+constexpr u32 dicr = 0x1F8010F4;
+constexpr u32 dicr2 = 0x1F801574;
+constexpr u32 dmacen = 0x1F801578;
+
+constexpr u32 enable_sif = (1u << 11) | (1u << 15);
+constexpr u32 sif0_start = 0x01000701;
+constexpr u32 sif1_start = 0x41000300;
+
+constexpr u32 ee_sif0_chcr = 0x1000C000;
+constexpr u32 ee_sif1_chcr = 0x1000C400;
+constexpr u32 ee_sif1_madr = 0x1000C410;
+constexpr u32 ee_sif1_qwc = 0x1000C420;
+constexpr u32 ee_dctrl = 0x1000E000;
+constexpr u32 ee_dstat = 0x1000E010;
+
+constexpr u32 ee_normal_start = 0x100;
+constexpr u32 ee_chain_start = 0x184;
+
+struct SifRig {
+    SifRig() {
+        ps2.iop_dmac.write(dmacen, 1);
+        ps2.iop_dmac.write(dpcr2, enable_sif);
+        ps2.bus.write<u32>(ee_dctrl, 1);
+    }
+
+    void run() {
+        now += 10'000 * ticks_per_ee_cycle;
+        ps2.machine.run_until(now);
+    }
+
+    Ps2 ps2 = make_ps2();
+    Tick now = 0;
+};
+
+} // namespace
+
+TEST_CASE("IOP: SIF1 carries EE memory into IOP memory") {
+    SifRig rig;
+
+    // The stream starts with the IOP's tag, which ends the transfer and says where data goes.
+    rig.ps2.bus.write<u32>(0x1000, 0x80002000);
+    rig.ps2.bus.write<u32>(0x1004, 4);
+    rig.ps2.bus.write<u32>(0x1010, 0x11223344);
+    rig.ps2.bus.write<u32>(0x101C, 0x55667788);
+
+    rig.ps2.bus.write<u32>(ee_sif1_madr, 0x1000);
+    rig.ps2.bus.write<u32>(ee_sif1_qwc, 2);
+    rig.ps2.bus.write<u32>(ee_sif1_chcr, ee_normal_start);
+    rig.ps2.iop_dmac.write(d10_chcr, sif1_start);
+    rig.run();
+
+    CHECK(rig.ps2.iop_bus.read<u32>(0x2000) == 0x11223344);
+    CHECK(rig.ps2.iop_bus.read<u32>(0x200C) == 0x55667788);
+    CHECK((rig.ps2.iop_dmac.read(d10_chcr) & (1u << 24)) == 0);
+    CHECK((rig.ps2.bus.read<u32>(ee_dstat) & (1u << EeDmac::channel_sif1)) != 0);
+}
+
+TEST_CASE("IOP: SIF0 carries IOP memory to where the EE's tag says") {
+    SifRig rig;
+
+    // The IOP's tag, then the EE's tag, then the data.
+    rig.ps2.iop_bus.write<u32>(0x1000, 0x80002000);
+    rig.ps2.iop_bus.write<u32>(0x1004, 4);
+    rig.ps2.iop_bus.write<u32>(0x1008, 0x70000001);
+    rig.ps2.iop_bus.write<u32>(0x100C, 0x00300000);
+    rig.ps2.iop_bus.write<u32>(0x2000, 0xCAFEF00D);
+
+    rig.ps2.bus.write<u32>(ee_sif0_chcr, ee_chain_start);
+    rig.ps2.iop_dmac.write(d9_tadr, 0x1000);
+    rig.ps2.iop_dmac.write(d9_chcr, sif0_start);
+    rig.run();
+
+    CHECK(rig.ps2.bus.read<u32>(0x00300000) == 0xCAFEF00D);
+    CHECK((rig.ps2.iop_dmac.read(d9_chcr) & (1u << 24)) == 0);
+    CHECK((rig.ps2.bus.read<u32>(ee_dstat) & (1u << EeDmac::channel_sif0)) != 0);
+    CHECK(rig.ps2.iop_dmac.read(d9_madr) == 0x2010);
+}
+
+TEST_CASE("IOP: a word count rounds up to whole quadwords") {
+    SifRig rig;
+
+    rig.ps2.bus.write<u32>(0x1000, 0x80002000);
+    rig.ps2.bus.write<u32>(0x1004, 1);
+    rig.ps2.bus.write<u32>(0x101C, 0x55667788);
+
+    rig.ps2.bus.write<u32>(ee_sif1_madr, 0x1000);
+    rig.ps2.bus.write<u32>(ee_sif1_qwc, 2);
+    rig.ps2.bus.write<u32>(ee_sif1_chcr, ee_normal_start);
+    rig.ps2.iop_dmac.write(d10_chcr, sif1_start);
+    rig.run();
+
+    CHECK(rig.ps2.iop_bus.read<u32>(0x200C) == 0x55667788);
+}
+
+TEST_CASE("IOP: a finished channel raises an unmasked interrupt once") {
+    SifRig rig;
+    int interrupts = 0;
+    rig.ps2.iop_dmac.on_interrupt = [&] { ++interrupts; };
+
+    rig.ps2.iop_dmac.write(dicr, 1u << 23);
+    rig.ps2.iop_dmac.write(dicr2, 1u << 19);
+
+    rig.ps2.bus.write<u32>(0x1000, 0x80002000);
+    rig.ps2.bus.write<u32>(0x1004, 0);
+    rig.ps2.bus.write<u32>(ee_sif1_madr, 0x1000);
+    rig.ps2.bus.write<u32>(ee_sif1_qwc, 1);
+    rig.ps2.bus.write<u32>(ee_sif1_chcr, ee_normal_start);
+    rig.ps2.iop_dmac.write(d10_chcr, sif1_start);
+    rig.run();
+
+    CHECK(interrupts == 1);
+    CHECK((rig.ps2.iop_dmac.read(dicr) & (1u << 31)) != 0);
+
+    rig.ps2.iop_dmac.write(dicr2, 1u << (24 + 3));
+    CHECK((rig.ps2.iop_dmac.read(dicr) & (1u << 31)) == 0);
+}
+
+TEST_CASE("IOP: a flag doesn't rise while its interrupt is masked") {
+    SifRig rig;
+
+    rig.ps2.bus.write<u32>(0x1000, 0x80002000);
+    rig.ps2.bus.write<u32>(ee_sif1_madr, 0x1000);
+    rig.ps2.bus.write<u32>(ee_sif1_qwc, 1);
+    rig.ps2.bus.write<u32>(ee_sif1_chcr, ee_normal_start);
+    rig.ps2.iop_dmac.write(d10_chcr, sif1_start);
+    rig.run();
+
+    CHECK(rig.ps2.iop_dmac.read(dicr2) == 0);
+}
+
+TEST_CASE("IOP: a disabled channel waits for its enable") {
+    SifRig rig;
+    rig.ps2.iop_dmac.write(dpcr2, 0);
+
+    rig.ps2.bus.write<u32>(0x1000, 0x80002000);
+    rig.ps2.bus.write<u32>(0x1004, 4);
+    rig.ps2.bus.write<u32>(0x1010, 0x77);
+    rig.ps2.bus.write<u32>(ee_sif1_madr, 0x1000);
+    rig.ps2.bus.write<u32>(ee_sif1_qwc, 2);
+    rig.ps2.bus.write<u32>(ee_sif1_chcr, ee_normal_start);
+    rig.ps2.iop_dmac.write(d10_chcr, sif1_start);
+    rig.run();
+    CHECK(rig.ps2.iop_bus.read<u32>(0x2000) == 0);
+
+    rig.ps2.iop_dmac.write(dpcr2, enable_sif);
+    rig.run();
+    CHECK(rig.ps2.iop_bus.read<u32>(0x2000) == 0x77);
+}
+
+TEST_CASE("IOP: the registers route by address on the bus") {
+    Ps2 ps2 = make_ps2();
+
+    ps2.iop_bus.write<u32>(IopIntc::mask_address, 0x55);
+    ps2.iop_bus.write<u32>(timer5_target, 0x1234);
+    ps2.iop_bus.write<u32>(dpcr2, 0x8800);
+
+    CHECK(ps2.iop_bus.read<u32>(IopIntc::mask_address) == 0x55);
+    CHECK(ps2.iop_bus.read<u32>(timer5_target) == 0x1234);
+    CHECK(ps2.iop_bus.read<u32>(dpcr2) == 0x8800);
+}
+
+TEST_CASE("IOP: vblank reaches the IOP's interrupt controller") {
+    Ps2 ps2 = make_ps2();
+
+    ps2.machine.run_until(ticks_per_ee_cycle * 8'000'000);
+
+    CHECK((ps2.iop_intc.read(IopIntc::stat_address) & (1u << IopIntc::vblank_start)) != 0);
 }

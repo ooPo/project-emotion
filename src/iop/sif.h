@@ -4,6 +4,8 @@
 #include "common/log.h"
 #include "common/types.h"
 
+#include <cstddef>
+
 // The registers the EE and IOP use to signal each other. Each CPU sees them at its own address,
 // and each flag register is set by one side and cleared by the other.
 class Sif {
@@ -11,6 +13,9 @@ public:
     static constexpr u32 ee_base = 0x1000F200;
     static constexpr u32 ee_end = 0x1000F270;
     static constexpr u32 iop_base = 0x1D000000;
+
+    // Each direction of SIF DMA goes through a FIFO of this many quadwords.
+    static constexpr std::size_t fifo_capacity = 8;
 
     u32 read(u32 offset) const;
     void write_from_ee(u32 offset, u32 value);

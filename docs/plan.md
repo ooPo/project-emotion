@@ -101,7 +101,9 @@ frame hash is stable across runs.
 - [ ] Identify `0x1000F1xx` and `0x1000F4xx`, which the BIOS tolerates reading as zero
 - [x] Vector unit basics, which the kernel needs at "Initialize VU1"
 - [x] IOP core and SIF registers, which the kernel waits for after its banner
-- [ ] SIF DMA, IOP DMA, interrupts and timers, which both CPUs now wait on
+- [x] SIF DMA, IOP DMA, interrupts and timers, which both CPUs waited on
+- [x] IOP console capture
+- [ ] SIO2 and CDVD registers, which the BIOS reaches at `rmreset start` while OSDSYS starts
 - [ ] Load an ELF into a booted kernel
 
 **Done when:** `roms/basic.elf` draws through the real kernel.
@@ -121,9 +123,9 @@ frame hash is stable across runs.
 ### M4: BIOS boot
 
 - [x] IOP interpreter and memory
-- [ ] IOP DMA
+- [x] IOP DMA
 - [x] SIF registers
-- [ ] SIF DMA
+- [x] SIF DMA
 - [ ] CDVD enough to reach the browser
 - [ ] Remaining EE and IOP timers and registers that the BIOS touches
 

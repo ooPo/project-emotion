@@ -10,6 +10,7 @@
 #include "gif/gif.h"
 #include "gs/gs.h"
 #include "iop/iop.h"
+#include "iop/iop_registers.h"
 #include "iop/sif.h"
 #include "machine/machine.h"
 #include "vu/vector_unit.h"
@@ -37,6 +38,9 @@ struct Ps2 {
     VectorUnits& vector_units;
     Bus& iop_bus;
     Iop& iop;
+    IopIntc& iop_intc;
+    IopDmac& iop_dmac;
+    IopTimers& iop_timers;
 };
 
 // `bios` is copied to the start of the ROM, and may be empty. It must fit in ps2_rom_size.

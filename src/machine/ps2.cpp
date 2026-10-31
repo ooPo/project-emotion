@@ -22,6 +22,10 @@ Ps2 make_ps2(std::span<const u8> bios) {
     auto& iop_bus = m.add<Bus>();
     auto& iop_ram = m.add<Memory>(ps2_iop_ram_size);
     auto& iop = m.add<Iop>(iop_bus);
+    auto& iop_intc = m.add<IopIntc>();
+    auto& iop_dmac = m.add<IopDmac>(iop_bus);
+    auto& iop_timers = m.add<IopTimers>();
+    auto& iop_registers = m.add<IopRegisters>(iop_intc, iop_dmac, iop_timers);
     auto& sif_port = m.add<SifIopPort>(sif);
     auto& boot_status = m.add<EeBootStatusRegisters>();
     auto& dmac = m.add<EeDmac>(bus, std::span<u8>{ee.state().scratchpad});
@@ -30,7 +34,11 @@ Ps2 make_ps2(std::span<const u8> bios) {
 
     m.connect(dmac.gif_output, gif.paths[Gif::path3], "gif.path3", Gif::fifo_capacity);
     m.share_input(gif.fifo_output, gif.paths[Gif::path3]);
+    m.connect(dmac.sif1_output, iop_dmac.sif1_input, "sif1", Sif::fifo_capacity);
+    m.connect(iop_dmac.sif0_output, dmac.sif0_input, "sif0", Sif::fifo_capacity);
     gif.attach();
+    dmac.attach();
+    iop_dmac.attach();
 
     std::ranges::copy(bios, rom.bytes().begin());
 
@@ -42,6 +50,7 @@ Ps2 make_ps2(std::span<const u8> bios) {
     iop_bus.map_memory(0, iop_ram, Bus::Access::ReadWrite);
     iop_bus.map_memory(ps2_rom_base, rom, Bus::Access::ReadOnly);
     iop_bus.map_device(Sif::iop_base, Bus::page_size, sif_port);
+    iop_bus.map_device(IopRegisters::base_address, IopRegisters::mapped_size, iop_registers);
     iop_bus.before_device_access = [&iop] { iop.catch_up(); };
     iop_bus.after_device_access = [&iop] { iop.update_budget(); };
     bus.map_device(EeTimers::base_address, EeTimers::mapped_size, timers);
@@ -56,6 +65,11 @@ Ps2 make_ps2(std::span<const u8> bios) {
 
     bus.before_device_access = [&ee] { ee.catch_up(); };
     bus.after_device_access = [&ee] { ee.update_budget(); };
+    iop_intc.on_interrupt = [&iop](bool asserted) { iop.set_interrupt_line(asserted); };
+    iop_dmac.on_interrupt = [&iop_intc] { iop_intc.raise(IopIntc::dma); };
+    iop_timers.on_interrupt = [&iop_intc](u32 timer) {
+        iop_intc.raise(timer < 3 ? IopIntc::timer0 + timer : IopIntc::timer3 + timer - 3);
+    };
     timers.on_interrupt = [&intc](u32 timer) { intc.raise(EeIntc::timer0 + timer); };
     intc.on_int0 = [&ee](bool asserted) { ee.set_interrupt_line(cop0::cause_ip2, asserted); };
     dmac.on_int1 = [&ee](bool asserted) { ee.set_interrupt_line(cop0::cause_ip3, asserted); };
@@ -63,9 +77,15 @@ Ps2 make_ps2(std::span<const u8> bios) {
     gif.on_gs_write = [&gs](u8 address, u64 value) { gs.write_register(address, value); };
     gif.on_gs_read = [&gs] { return gs.read_hwreg(); };
     gs.on_interrupt = [&intc] { intc.raise(EeIntc::gs); };
-    gs.on_hblank = [&timers](bool high) { timers.set_gate(EeTimers::Gate::HBlank, high); };
-    gs.on_vblank = [&intc, &timers](bool high) {
+    gs.on_hblank = [&timers, &iop_timers](bool high) {
+        timers.set_gate(EeTimers::Gate::HBlank, high);
+        if (high) {
+            iop_timers.hblank();
+        }
+    };
+    gs.on_vblank = [&intc, &timers, &iop_intc](bool high) {
         intc.raise(high ? EeIntc::vblank_start : EeIntc::vblank_end);
+        iop_intc.raise(high ? IopIntc::vblank_start : IopIntc::vblank_end);
         timers.set_gate(EeTimers::Gate::VBlank, high);
     };
     dmac.publish_signals();
@@ -83,5 +103,8 @@ Ps2 make_ps2(std::span<const u8> bios) {
         .vector_units = vector_units,
         .iop_bus = iop_bus,
         .iop = iop,
+        .iop_intc = iop_intc,
+        .iop_dmac = iop_dmac,
+        .iop_timers = iop_timers,
     };
 }

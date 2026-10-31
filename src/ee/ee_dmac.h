@@ -20,6 +20,8 @@ public:
 
     static constexpr u32 channel_count = 10;
     static constexpr u32 channel_gif = 2;
+    static constexpr u32 channel_sif0 = 5;
+    static constexpr u32 channel_sif1 = 6;
 
     EeDmac(Scheduler& scheduler, Bus& bus, std::span<u8> scratchpad)
         : scheduler_{scheduler}, bus_{bus}, scratchpad_{scratchpad} {}
@@ -27,7 +29,12 @@ public:
     u128 read(u32 address, unsigned bytes) override;
     void write(u32 address, unsigned bytes, u128 value) override;
 
+    // Starts listening to the inputs, once they are connected.
+    void attach();
+
     Output<u128> gif_output;
+    Output<u128> sif1_output;
+    Input<u128> sif0_input;
 
     std::function<void(bool)> on_int1;
     std::function<void(bool)> on_condition;
@@ -50,11 +57,14 @@ private:
 
     void start(u32 index);
     void run(u32 index);
+    void run_sif0();
     void schedule_run(u32 index, Tick delay);
     void finish(u32 index);
     bool read_tag(u32 index);
     u128 read_memory(u32 address) const;
+    void write_memory(u32 address, u128 value);
     Output<u128>* output_of(u32 index);
+    bool has_peer(u32 index);
 
     Scheduler& scheduler_;
     Bus& bus_;

@@ -66,7 +66,26 @@ constexpr u32 quadword_size = 16;
 } // namespace
 
 Output<u128>* EeDmac::output_of(u32 index) {
-    return index == channel_gif && gif_output.connected() ? &gif_output : nullptr;
+    if (index == channel_gif && gif_output.connected()) {
+        return &gif_output;
+    }
+    return index == channel_sif1 && sif1_output.connected() ? &sif1_output : nullptr;
+}
+
+bool EeDmac::has_peer(u32 index) {
+    return output_of(index) != nullptr || (index == channel_sif0 && sif0_input.connected());
+}
+
+void EeDmac::attach() {
+    if (!sif0_input.connected()) {
+        return;
+    }
+    sif0_input.set_on_data([this] {
+        Channel& channel = channels_[channel_sif0];
+        if ((channel.chcr & chcr_start) != 0 && !channel.event) {
+            schedule_run(channel_sif0, ticks_per_bus_cycle);
+        }
+    });
 }
 
 void EeDmac::publish_signals() {
@@ -92,6 +111,14 @@ u128 EeDmac::read_memory(u32 address) const {
     return bus_.read<u128>(address & 0x7FFFFFF0);
 }
 
+void EeDmac::write_memory(u32 address, u128 value) {
+    if ((address & memory_scratchpad) != 0) {
+        std::memcpy(scratchpad_.data() + (address & scratchpad_mask & ~15u), &value, sizeof(value));
+        return;
+    }
+    bus_.write<u128>(address & 0x7FFFFFF0, value);
+}
+
 void EeDmac::schedule_run(u32 index, Tick delay) {
     channels_[index].event =
         scheduler_.schedule(scheduler_.now() + delay, [this, index] { run(index); });
@@ -109,7 +136,7 @@ void EeDmac::start(u32 index) {
         channel.tag_end = id == tag_refe || id == tag_end || irq;
     }
 
-    if (output_of(index) == nullptr) {
+    if (!has_peer(index)) {
         if (warned_(index)) {
             logging::warn("dmac", "channel {} started, but has no peer", index);
         }
@@ -197,10 +224,42 @@ bool EeDmac::read_tag(u32 index) {
     return true;
 }
 
+// SIF0 is a destination chain: its tags arrive in the data, and say where the data goes.
+void EeDmac::run_sif0() {
+    Channel& channel = channels_[channel_sif0];
+
+    for (u32 moved = 0; moved < burst_quadwords; ++moved) {
+        if (channel.qwc == 0 && channel.tag_end) {
+            finish(channel_sif0);
+            return;
+        }
+
+        const std::optional<u128> quadword = sif0_input.try_pop();
+        if (!quadword) {
+            return; // The next quadword to arrive wakes the channel.
+        }
+
+        if (channel.qwc == 0) {
+            const u32 header = quadword->words[0];
+            const bool irq = bit(header, 31) && (channel.chcr & chcr_tie) != 0;
+
+            channel.qwc = bits(header, 15, 0);
+            channel.chcr = with_bits(channel.chcr, 31, 16, header >> 16);
+            channel.madr = quadword->words[1];
+            channel.tag_end = bits(header, 30, 28) == tag_end || irq;
+        } else {
+            write_memory(channel.madr, *quadword);
+            channel.madr += quadword_size;
+            --channel.qwc;
+        }
+    }
+
+    schedule_run(channel_sif0, burst_quadwords * ticks_per_bus_cycle);
+}
+
 // Transfers one burst, one quadword per bus cycle, then comes back for the rest.
 void EeDmac::run(u32 index) {
     Channel& channel = channels_[index];
-    Output<u128>& output = *output_of(index);
 
     channel.event.reset();
 
@@ -208,6 +267,12 @@ void EeDmac::run(u32 index) {
         return;
     }
 
+    if (index == channel_sif0) {
+        run_sif0();
+        return;
+    }
+
+    Output<u128>& output = *output_of(index);
     const u32 mode = bits(channel.chcr, chcr_mode_high, chcr_mode_low);
     u32 moved = 0;
 
@@ -310,7 +375,7 @@ void EeDmac::write(u32 address, unsigned, u128 value) {
     case d_ctrl:
         ctrl_ = written;
         for (u32 i = 0; i < channel_count; ++i) {
-            if ((channels_[i].chcr & chcr_start) != 0 && !channels_[i].event && output_of(i)) {
+            if ((channels_[i].chcr & chcr_start) != 0 && !channels_[i].event && has_peer(i)) {
                 schedule_run(i, ticks_per_bus_cycle);
             }
         }

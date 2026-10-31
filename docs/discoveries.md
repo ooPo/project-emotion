@@ -231,6 +231,49 @@ as soon as mipmaps existed. A frame hash caught it.
 The texture sat where the Z buffer was, so drawing replaced the texture's texels
 with depth values as it went. The emulator was right, and our program was wrong.
 
+## IOP and SIF
+
+### The BIOS boots a browser across two CPUs before any graphics
+
+*Observed.* With the DMA and interrupt path in place, the EE asks the IOP over
+SIF to load `rom0:OSDSYS`. The IOP reads the ELF out of ROM and reports
+`start address 0x100008`, and then it reboots itself. All of that happens before
+anything is drawn.
+
+### One missing reset value stopped the whole handshake
+
+*Inferred.* The first SIF1 packet arrived and channel 10 finished, but no DMA
+interrupt followed, because `DMACINTEN` bit 0 gates every channel interrupt and
+the BIOS never writes it. ps2tek gives no reset value. Starting it at 1 let the
+boot continue through two kernel restarts, so 1 is inferred from behaviour.
+
+### Interrupts expose the load delay
+
+*Reasoned, not observed failing.* An interrupt between a load and its delay slot
+must let the load land first. Otherwise the handler saves the stale register and
+restores it on return, losing the load.
+
+### The IOP's console is a list of addresses
+
+*Observed.* The IOP has no console device, so ps2tek's method watches for the
+print routines' addresses. It works on this BIOS, but other code lands on those
+addresses after the reboot with nonsense sizes, which needs a guard. One garbled
+line in the output shows the capture isn't perfect.
+
+### EE addresses `0x1F80xxxx` are still dropped
+
+*Observed.* The EE touches the IOP's register page, such as `0x1F801470`, and
+those accesses are currently dropped on its bus. Whether it also programs the
+IOP's DMA registers there isn't settled, since the trace doesn't name the CPU.
+The boot gets through regardless.
+
+### SIF details taken from memory of other emulators
+
+*Unverified.* ps2tek doesn't cover these, so they come from memory of PCSX2 and
+DobieStation, and the boot only shows they are good enough: sizes rounding up to
+quadwords, either top tag bit ending a transfer, the EE tag sitting in the first
+two words of a quadword, and the FIFO depth of 8 quadwords.
+
 ## Building the emulator
 
 ### Syncing on reads isn't enough
@@ -285,3 +328,5 @@ copy confirmed the harness could actually report `FAIL`.
 - `PRId`'s revision and `FCR0`'s value, which are placeholders.
 - Which way around `INT0` and `INT1` really are.
 - How the GS's `AA1` coverage works in detail.
+- `DMACINTEN`'s reset value, and whether SIF needs its SBUS interrupts.
+- How the IOP's timer gates behave, which aren't modelled.

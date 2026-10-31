@@ -88,10 +88,18 @@ void IopInterpreter::write_register(IopState& state, u32 reg, u32 value) {
 }
 
 void IopInterpreter::step(IopState& state) {
+    if (step_hook_) {
+        step_hook_(state);
+    }
+
     const u32 address = state.pc;
     const bool in_delay_slot = std::exchange(state.in_delay_slot, false);
 
     if (interrupt_pending(state)) {
+        // A load in flight still lands, or the handler would save the stale register.
+        if (state.pending_load_register != 0) {
+            state.gpr[std::exchange(state.pending_load_register, 0)] = state.pending_load_value;
+        }
         take_exception(state, exception_interrupt, address, in_delay_slot);
         return;
     }
@@ -355,6 +363,12 @@ void Iop::main() {
     for (;;) {
         wait(interpreter_.run(state_, cycles_until_limit()));
     }
+}
+
+void Iop::set_interrupt_line(bool asserted) {
+    u32& cause = state_.cop0[iop_cop0::cause];
+    cause = asserted ? cause | iop_cop0::cause_hardware_interrupt
+                     : cause & ~iop_cop0::cause_hardware_interrupt;
 }
 
 void Iop::catch_up() {

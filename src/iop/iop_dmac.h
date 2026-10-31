@@ -1,0 +1,73 @@
+#pragma once
+
+#include "bus/bus.h"
+#include "common/log.h"
+#include "common/types.h"
+#include "sim/port.h"
+#include "sim/scheduler.h"
+
+#include <array>
+#include <functional>
+#include <optional>
+
+// The IOP's DMA controller: the PS1's seven channels and six more. Like the EE's, it runs on
+// events, and a channel with no peer yet warns once and stays busy.
+class IopDmac {
+public:
+    static constexpr u32 channel_count = 13;
+    static constexpr u32 channel_sif0 = 9;
+    static constexpr u32 channel_sif1 = 10;
+
+    IopDmac(Scheduler& scheduler, Bus& bus) : scheduler_{scheduler}, bus_{bus} {}
+
+    static bool contains(u32 address);
+    u32 read(u32 address);
+    void write(u32 address, u32 value);
+
+    // Starts listening to the inputs, once they are connected.
+    void attach();
+
+    Output<u128> sif0_output;
+    Input<u128> sif1_input;
+
+    std::function<void()> on_interrupt;
+
+private:
+    struct Channel {
+        u32 madr = 0;
+        u32 bcr = 0;
+        u32 chcr = 0;
+        u32 tadr = 0;
+        u32 words_left = 0;
+        bool tag_end = false;
+        bool tag_interrupt = false;
+        std::optional<EventId> event;
+    };
+
+    bool enabled(u32 index) const;
+    bool has_peer(u32 index) const;
+    void start(u32 index);
+    void wake_channels();
+    void wake(u32 index);
+    void run(u32 index);
+    void run_sif0();
+    void run_sif1();
+    void begin_tag(u32 index, u32 header, u32 words);
+    void schedule_run(u32 index, Tick delay);
+    void finish(u32 index);
+    void raise_flag(u32 index);
+    void update_interrupt();
+
+    Scheduler& scheduler_;
+    Bus& bus_;
+    std::array<Channel, channel_count> channels_;
+
+    u32 dpcr_ = 0x07777777;
+    u32 dpcr2_ = 0x07777777;
+    u32 dicr_ = 0;
+    u32 dicr2_ = 0;
+    u32 enable_ = 0;
+    u32 interrupt_enable_ = 1;
+    bool interrupt_asserted_ = false;
+    logging::FirstSeen warned_;
+};

@@ -5,8 +5,10 @@
 #include "sim/process.h"
 
 #include <array>
+#include <functional>
 #include <memory>
 #include <stdexcept>
+#include <utility>
 
 // Thrown for IOP behaviour the emulator can't handle yet.
 class IopFault : public std::runtime_error {
@@ -65,11 +67,15 @@ struct IopState {
 // Executes R3000A instructions one at a time, each costing one IOP cycle for now.
 class IopInterpreter {
 public:
+    // Called before each instruction, for debugging tools.
+    using StepHook = std::function<void(const IopState&)>;
+
     explicit IopInterpreter(Bus& bus) : bus_{bus} {}
 
     u64 run(IopState& state, u64 max_cycles);
     u64 take_elapsed_cycles();
     void set_remaining_cycles(u64 cycles) { remaining_cycles_ = cycles; }
+    void set_step_hook(StepHook hook) { step_hook_ = std::move(hook); }
 
 private:
     void step(IopState& state);
@@ -82,6 +88,7 @@ private:
     u32 load_merge_base(const IopState& state, u32 reg) const;
 
     Bus& bus_;
+    StepHook step_hook_;
     u64 elapsed_cycles_ = 0;
     u64 remaining_cycles_ = 0;
     u32 written_register_ = 0;
@@ -94,6 +101,11 @@ public:
     Iop(Scheduler& scheduler, Bus& bus);
 
     IopState& state() { return state_; }
+
+    void set_interrupt_line(bool asserted);
+    void set_step_hook(IopInterpreter::StepHook hook) {
+        interpreter_.set_step_hook(std::move(hook));
+    }
 
     // These bring guest time up to date around a device access, like the EE's.
     void catch_up();
