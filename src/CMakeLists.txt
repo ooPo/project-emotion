@@ -26,11 +26,22 @@ add_library(ps2_ee STATIC
 )
 target_link_libraries(ps2_ee PUBLIC ps2_bus ps2_sim PRIVATE ps2_warnings)
 
-add_library(ps2_gs STATIC gif/gif.cpp gs/gs.cpp gs/software_renderer.cpp gs/vram.cpp)
+add_library(ps2_gs STATIC
+    gif/gif.cpp
+    gs/display.cpp
+    gs/gs.cpp
+    gs/software_renderer.cpp
+    gs/vram.cpp
+)
 target_link_libraries(ps2_gs PUBLIC ps2_bus ps2_sim PRIVATE ps2_warnings)
 
 add_library(ps2_machine STATIC machine/elf.cpp machine/machine.cpp machine/ps2.cpp)
 target_link_libraries(ps2_machine PUBLIC ps2_bus ps2_ee ps2_gs ps2_sim PRIVATE ps2_warnings)
 
+find_package(SDL3 CONFIG REQUIRED)
+
+add_library(ps2_host STATIC host/window.cpp)
+target_link_libraries(ps2_host PUBLIC ps2_gs PRIVATE SDL3::SDL3 ps2_warnings)
+
 add_executable(ps2emu app/main.cpp)
-target_link_libraries(ps2emu PRIVATE ps2_machine ps2_warnings)
+target_link_libraries(ps2emu PRIVATE ps2_host ps2_machine ps2_warnings)

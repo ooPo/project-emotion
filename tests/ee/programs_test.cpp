@@ -69,8 +69,8 @@ u32 run_program(Ps2& ps2, const std::string& name) {
 } // namespace
 
 TEST_CASE("EE test programs pass") {
-    const std::string name =
-        GENERATE("alu", "memory", "mmi", "fpu", "exceptions", "tlb", "timer", "gs", "draw");
+    const std::string name = GENERATE("alu", "memory", "mmi", "fpu", "exceptions", "tlb", "timer",
+                                      "gs", "draw", "scene");
     INFO(name);
 
     CapturedConsole console;
@@ -119,19 +119,16 @@ TEST_CASE("the draw program paints the expected scene") {
     CHECK(((center >> 16) & 0xFF) > 0x60);
 }
 
-TEST_CASE("a frame is the same on every run") {
-    const auto frame_hash = [] {
-        Ps2 ps2 = make_ps2();
-        REQUIRE(run_program(ps2, "draw") == result_passed);
+TEST_CASE("frames match their stored hashes") {
+    // These were recorded after checking each frame by eye. A change here means pixels changed.
+    const auto [name, expected] = GENERATE(table<std::string, u64>({
+        {"draw", 0x227DE42D4D1E4251},
+        {"scene", 0x1C7F7C247F5B0CB8},
+    }));
+    INFO(name);
 
-        u64 hash = 14695981039346656037ULL;
-        for (u32 y = 0; y < 256; ++y) {
-            for (u32 x = 0; x < 256; ++x) {
-                hash = (hash ^ ps2.gs.vram().read_pixel(Psm::Ct32, 0, 4, x, y)) * 1099511628211ULL;
-            }
-        }
-        return hash;
-    };
+    Ps2 ps2 = make_ps2();
+    REQUIRE(run_program(ps2, name) == result_passed);
 
-    CHECK(frame_hash() == frame_hash());
+    CHECK(hash_frame(ps2.gs.current_frame()) == expected);
 }

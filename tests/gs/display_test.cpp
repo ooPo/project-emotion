@@ -1,0 +1,188 @@
+#include "gs/display.h"
+
+#include <catch2/catch_test_macros.hpp>
+#include <memory>
+
+namespace {
+
+constexpr u32 pmode = 0x0;
+constexpr u32 dispfb1 = 0x7;
+constexpr u32 display1 = 0x8;
+constexpr u32 dispfb2 = 0x9;
+constexpr u32 display2 = 0xA;
+constexpr u32 bgcolor = 0xE;
+
+constexpr u64 enable_1 = 1;
+constexpr u64 enable_2 = 2;
+constexpr u64 fixed_alpha = 1u << 5;
+constexpr u64 over_background = 1u << 7;
+
+constexpr u64 dispfb(u32 page, u32 width_units, Psm psm = Psm::Ct32, u32 x = 0, u32 y = 0) {
+    return u64{page} | (u64{width_units} << 9) | (u64{static_cast<u8>(psm)} << 15) |
+           (u64{x} << 32) | (u64{y} << 43);
+}
+
+constexpr u64 display(u32 width, u32 height, u32 scale_x = 1, u32 scale_y = 1, u32 dx = 0,
+                      u32 dy = 0) {
+    return u64{dx} | (u64{dy} << 12) | (u64{scale_x - 1} << 23) | (u64{scale_y - 1} << 27) |
+           (u64{width * scale_x - 1} << 32) | (u64{height * scale_y - 1} << 44);
+}
+
+constexpr u32 opaque(u32 rgb) {
+    return rgb | 0xFF000000;
+}
+
+struct Rig {
+    GsPrivilegedRegisters registers{};
+    std::unique_ptr<Vram> vram = std::make_unique<Vram>();
+
+    void put(u32 page, u32 x, u32 y, u32 value) {
+        vram->write_pixel(Psm::Ct32, page * 32, 1, x, y, value);
+    }
+
+    GsFrame frame() { return compose_frame(registers, *vram); }
+};
+
+} // namespace
+
+TEST_CASE("no enabled circuit gives no frame") {
+    Rig rig;
+
+    const GsFrame frame = rig.frame();
+
+    CHECK(frame.width == 0);
+    CHECK(frame.pixels.empty());
+}
+
+TEST_CASE("one circuit shows its rectangle") {
+    Rig rig;
+    rig.put(0, 0, 0, 0x80112233);
+    rig.put(0, 3, 1, 0x80445566);
+    rig.registers[pmode] = enable_1 | fixed_alpha | (u64{255} << 8);
+    rig.registers[dispfb1] = dispfb(0, 1);
+    rig.registers[display1] = display(4, 2);
+
+    const GsFrame frame = rig.frame();
+
+    REQUIRE(frame.width == 4);
+    REQUIRE(frame.height == 2);
+    CHECK(frame.pixels[0] == opaque(0x112233));
+    CHECK(frame.pixels[7] == opaque(0x445566));
+}
+
+TEST_CASE("magnification divides back to buffer pixels") {
+    Rig rig;
+    rig.registers[pmode] = enable_1;
+    rig.registers[dispfb1] = dispfb(0, 1);
+    rig.registers[display1] = display(32, 16, 4, 2);
+
+    const GsFrame frame = rig.frame();
+
+    CHECK(frame.width == 32);
+    CHECK(frame.height == 16);
+}
+
+TEST_CASE("the buffer offset selects a different part of memory") {
+    Rig rig;
+    rig.put(0, 5, 6, 0x80ABCDEF);
+    rig.registers[pmode] = enable_1 | fixed_alpha | (u64{255} << 8);
+    rig.registers[dispfb1] = dispfb(0, 1, Psm::Ct32, 5, 6);
+    rig.registers[display1] = display(1, 1);
+
+    CHECK(rig.frame().pixels[0] == opaque(0xABCDEF));
+}
+
+TEST_CASE("16-bit buffers expand") {
+    Rig rig;
+    rig.vram->write_pixel(Psm::Ct16, 0, 1, 0, 0, 0x001F);
+    rig.registers[pmode] = enable_1 | fixed_alpha | (u64{255} << 8);
+    rig.registers[dispfb1] = dispfb(0, 1, Psm::Ct16);
+    rig.registers[display1] = display(1, 1);
+
+    CHECK(rig.frame().pixels[0] == opaque(0xF8));
+}
+
+TEST_CASE("the fixed alpha blends circuit 1 over circuit 2") {
+    Rig rig;
+    rig.put(0, 0, 0, 0x800000FF);
+    rig.put(1, 0, 0, 0x80000000);
+    rig.registers[pmode] = enable_1 | enable_2 | fixed_alpha | (u64{0x80} << 8);
+    rig.registers[dispfb1] = dispfb(0, 1);
+    rig.registers[display1] = display(1, 1);
+    rig.registers[dispfb2] = dispfb(1, 1);
+    rig.registers[display2] = display(1, 1);
+
+    CHECK(rig.frame().pixels[0] == opaque(0x80));
+}
+
+TEST_CASE("pixel alpha treats 0x80 as opaque") {
+    Rig rig;
+    rig.put(0, 0, 0, 0x800000FF);
+    rig.put(1, 0, 0, 0x80000022);
+    rig.registers[pmode] = enable_1 | enable_2;
+    rig.registers[dispfb1] = dispfb(0, 1);
+    rig.registers[display1] = display(1, 1);
+    rig.registers[dispfb2] = dispfb(1, 1);
+    rig.registers[display2] = display(1, 1);
+
+    CHECK(rig.frame().pixels[0] == opaque(0xFF));
+}
+
+TEST_CASE("SLBG blends with the background colour instead") {
+    Rig rig;
+    rig.put(0, 0, 0, 0x00000000);
+    rig.put(1, 0, 0, 0x800000FF);
+    rig.registers[pmode] = enable_1 | enable_2 | over_background;
+    rig.registers[dispfb1] = dispfb(0, 1);
+    rig.registers[display1] = display(1, 1);
+    rig.registers[dispfb2] = dispfb(1, 1);
+    rig.registers[display2] = display(1, 1);
+    rig.registers[bgcolor] = 0x00AA00;
+
+    CHECK(rig.frame().pixels[0] == opaque(0x00AA00));
+}
+
+TEST_CASE("circuit 2 alone shows through") {
+    Rig rig;
+    rig.put(1, 0, 0, 0x80123456);
+    rig.registers[pmode] = enable_2;
+    rig.registers[dispfb2] = dispfb(1, 1);
+    rig.registers[display2] = display(1, 1);
+
+    CHECK(rig.frame().pixels[0] == opaque(0x123456));
+}
+
+TEST_CASE("circuits can sit at different positions") {
+    Rig rig;
+    rig.put(0, 0, 0, 0x800000FF);
+    rig.put(1, 0, 0, 0x8000FF00);
+    rig.registers[pmode] = enable_1 | enable_2 | fixed_alpha | (u64{255} << 8);
+    rig.registers[dispfb1] = dispfb(0, 1);
+    rig.registers[display1] = display(1, 1, 1, 1, 100, 50);
+    rig.registers[dispfb2] = dispfb(1, 1);
+    rig.registers[display2] = display(1, 1, 1, 1, 101, 50);
+
+    const GsFrame frame = rig.frame();
+
+    REQUIRE(frame.width == 2);
+    REQUIRE(frame.height == 1);
+    CHECK(frame.pixels[0] == opaque(0xFF));
+    CHECK(frame.pixels[1] == opaque(0xFF00));
+}
+
+TEST_CASE("a frame hash changes with any pixel") {
+    GsFrame a{.width = 2, .height = 1, .pixels = {1, 2}};
+    GsFrame b = a;
+
+    CHECK(hash_frame(a) == hash_frame(b));
+
+    b.pixels[1] = 3;
+    CHECK(hash_frame(a) != hash_frame(b));
+}
+
+TEST_CASE("a frame hash includes its shape") {
+    const GsFrame wide{.width = 2, .height = 1, .pixels = {1, 2}};
+    const GsFrame tall{.width = 1, .height = 2, .pixels = {1, 2}};
+
+    CHECK(hash_frame(wide) != hash_frame(tall));
+}

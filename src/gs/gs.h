@@ -3,6 +3,7 @@
 #include "bus/bus.h"
 #include "common/log.h"
 #include "common/types.h"
+#include "gs/display.h"
 #include "gs/gs_renderer.h"
 #include "gs/vram.h"
 #include "sim/scheduler.h"
@@ -77,6 +78,9 @@ public:
 
     Vram& vram() { return vram_; }
 
+    // The picture the display registers currently describe.
+    GsFrame current_frame() const { return compose_frame(privileged_, vram_); }
+
     // Takes effect at the next draw.
     void set_renderer(std::unique_ptr<GsRenderer> renderer) { renderer_ = std::move(renderer); }
 
@@ -110,7 +114,7 @@ private:
     GsClut clut_{};
     u32 clut_base_0_ = 0;
     u32 clut_base_1_ = 0;
-    std::array<u64, 16> privileged_{};
+    GsPrivilegedRegisters privileged_{};
 
     u64 csr_ = 0;
     u64 imr_ = 0x7F00;

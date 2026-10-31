@@ -87,9 +87,9 @@ early, so the order of M2 and M4 gets reassessed once the BIOS needs more.
 - [x] VRAM, with the swizzled pixel storage formats
 - [x] Software rasterizer: flat, Gouraud, then textured
 - [ ] Rasterizer: mipmaps, antialiasing and draw timing
-- [ ] Display output through the CRT registers
-- [ ] Host window with SDL3
-- [ ] Bare-metal GS test programs, checked by frame hash
+- [x] Display output through the CRT registers
+- [x] Host window with SDL3
+- [x] Bare-metal GS test programs, checked by frame hash
 
 **Done when:** a bare-metal program shows a textured image in a window, and its
 frame hash is stable across runs.

@@ -3,9 +3,11 @@
 #include "ee/ee_decoder.h"
 #include "ee/ee_interpreter.h"
 #include "ee/ee_state.h"
+#include "host/window.h"
 #include "machine/elf.h"
 #include "machine/ps2.h"
 
+#include <SDL3/SDL_timer.h>
 #include <algorithm>
 #include <charconv>
 #include <cstdio>
@@ -33,6 +35,17 @@ std::expected<std::vector<u8>, std::string> read_file(const std::filesystem::pat
     return std::vector<u8>{std::istreambuf_iterator<char>{file}, {}};
 }
 
+// Writes a frame as a binary PPM, which needs no libraries to produce or read.
+void write_ppm(const GsFrame& frame, std::string_view path) {
+    std::ofstream file{std::filesystem::path{path}, std::ios::binary};
+    file << std::format("P6 {} {} 255\n", frame.width, frame.height);
+    for (const u32 pixel : frame.pixels) {
+        const char rgb[] = {static_cast<char>(pixel), static_cast<char>(pixel >> 8),
+                            static_cast<char>(pixel >> 16)};
+        file.write(rgb, sizeof(rgb));
+    }
+}
+
 void print_state(const EeState& state) {
     std::println("pc {:#010x}", state.pc);
     for (std::size_t reg = 1; reg < state.gpr.size(); ++reg) {
@@ -43,17 +56,57 @@ void print_state(const EeState& state) {
     }
 }
 
-int run(Ps2& ps2, u64 cycles) {
+// One field, which is how often a window shows a new frame.
+constexpr Tick ticks_per_field = 262 * Gs::ticks_per_line;
+constexpr u64 milliseconds_per_field = 17;
+
+struct Options {
+    bool window = false;
+    std::string_view dump_path;
+};
+
+int run(Ps2& ps2, u64 cycles, const Options& options) {
     int status = 0;
 
     try {
-        ps2.machine.run_until(cycles * ticks_per_ee_cycle);
+        if (options.window) {
+            auto window = HostWindow::open("ps2emu");
+            if (!window) {
+                std::println(stderr, "{}", window.error());
+                return 1;
+            }
+
+            const Tick limit = cycles * ticks_per_ee_cycle;
+
+            for (Tick now = ticks_per_field; now <= limit && window->poll_events();
+                 now += ticks_per_field) {
+                const u64 started = SDL_GetTicks();
+
+                ps2.machine.run_until(now);
+                window->present(ps2.gs.current_frame());
+
+                const u64 spent = SDL_GetTicks() - started;
+                if (spent < milliseconds_per_field) {
+                    SDL_Delay(static_cast<Uint32>(milliseconds_per_field - spent));
+                }
+            }
+        } else {
+            ps2.machine.run_until(cycles * ticks_per_ee_cycle);
+        }
     } catch (const std::exception& error) {
         std::println(stderr, "stopped: {}", error.what());
         status = 1;
     }
 
     print_state(ps2.ee.state());
+
+    const GsFrame frame = ps2.gs.current_frame();
+    if (frame.width != 0) {
+        std::println("frame {}x{} hash {:#018x}", frame.width, frame.height, hash_frame(frame));
+    }
+    if (!options.dump_path.empty()) {
+        write_ppm(frame, options.dump_path);
+    }
     return status;
 }
 
@@ -63,6 +116,8 @@ int usage() {
     std::println(stderr, "options:");
     std::println(stderr, "  --trace-io    log every device access");
     std::println(stderr, "  --trace       also log every instruction");
+    std::println(stderr, "  --window      show the display in a window");
+    std::println(stderr, "  --dump-frame <path>  write the final frame as a PPM");
     return 2;
 }
 
@@ -89,6 +144,18 @@ int main(int argc, char** argv) {
         args.erase(found);
         return true;
     };
+
+    Options options;
+    options.window = take_flag("--window");
+
+    if (const auto found = std::ranges::find(args, std::string_view{"--dump-frame"});
+        found != args.end()) {
+        if (found + 1 == args.end()) {
+            return usage();
+        }
+        options.dump_path = *(found + 1);
+        args.erase(found, found + 2);
+    }
 
     const bool trace = take_flag("--trace");
     const bool trace_io = take_flag("--trace-io");
@@ -128,7 +195,7 @@ int main(int argc, char** argv) {
         if (trace) {
             trace_instructions(ps2);
         }
-        return run(ps2, cycles);
+        return run(ps2, cycles, options);
     }
 
     Ps2 ps2 = make_ps2();
@@ -142,5 +209,5 @@ int main(int argc, char** argv) {
         trace_instructions(ps2);
     }
     ps2.ee.state().jump_to(image->entry);
-    return run(ps2, cycles);
+    return run(ps2, cycles, options);
 }

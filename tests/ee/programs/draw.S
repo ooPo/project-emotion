@@ -7,6 +7,9 @@
 #define D2_QWC 0xB000A020
 #define D2_TADR 0xB000A030
 #define GS_CSR 0xB2001000
+#define GS_PMODE 0xB2000000
+#define GS_DISPFB1 0xB2000070
+#define GS_DISPLAY1 0xB2000080
 
 #define CHCR_START_CHAIN ((1 << 8) | (1 << 2))
 #define CSR_FINISH 2
@@ -37,6 +40,17 @@
     .text
     .globl _start
 _start:
+    # Show a 256x256 frame from page 0 through read circuit 1, with full fixed alpha.
+    li      $3, GS_PMODE
+    li      $2, 0xFF21
+    sd      $2, 0($3)
+    li      $3, GS_DISPFB1
+    li      $2, 4 << 9
+    sd      $2, 0($3)
+    li      $3, GS_DISPLAY1
+    dli     $2, (255 << 32) | (255 << 44)
+    sd      $2, 0($3)
+
     li      $2, 1
     li      $3, D_CTRL
     sw      $2, 0($3)

@@ -1,0 +1,25 @@
+#pragma once
+
+#include "common/types.h"
+#include "gs/vram.h"
+
+#include <array>
+#include <vector>
+
+// A finished picture. Pixels are 8-bit R, G, B and an unused byte, in memory order.
+struct GsFrame {
+    u32 width = 0;
+    u32 height = 0;
+    std::vector<u32> pixels;
+};
+
+// The privileged registers, indexed by their address / 0x10.
+using GsPrivilegedRegisters = std::array<u64, 16>;
+
+// Builds what the PCRTC would send to the screen, from its two read circuits and merge circuit.
+// Each circuit's image is scaled back down by its magnification, so a frame is in framebuffer
+// pixels rather than video clocks. Interlaced field reading isn't modelled.
+GsFrame compose_frame(const GsPrivilegedRegisters& registers, const Vram& vram);
+
+// FNV-1a of a frame's size and pixels, for comparing frames across runs.
+u64 hash_frame(const GsFrame& frame);
