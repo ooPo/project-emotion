@@ -661,3 +661,125 @@ TEST_CASE("IOP: vblank reaches the IOP's interrupt controller") {
 
     CHECK((ps2.iop_intc.read(IopIntc::stat_address) & (1u << IopIntc::vblank_start)) != 0);
 }
+
+namespace {
+
+constexpr u32 sio2_send3 = 0x1F808200;
+constexpr u32 sio2_fifo_out = 0x1F808264;
+constexpr u32 sio2_ctrl = 0x1F808268;
+constexpr u32 sio2_recv1 = 0x1F80826C;
+
+// A real length of 3 bytes, on port 0.
+constexpr u32 sio2_command = 3u << 18;
+
+} // namespace
+
+TEST_CASE("IOP: an SIO2 command with nothing connected finishes and interrupts") {
+    Ps2 ps2 = make_ps2();
+
+    ps2.iop_bus.write<u32>(sio2_send3, sio2_command);
+    ps2.iop_bus.write<u32>(sio2_ctrl, 1);
+    CHECK(ps2.sio2.read(sio2_recv1, 4).words[0] == 0);
+
+    ps2.machine.run_until(10'000 * ticks_per_ee_cycle);
+
+    CHECK(ps2.sio2.read(sio2_recv1, 4).words[0] == 0x1D100);
+    CHECK((ps2.iop_intc.read(IopIntc::stat_address) & (1u << IopIntc::sio2)) != 0);
+}
+
+TEST_CASE("IOP: SIO2 replies with one byte for each byte of a command") {
+    Ps2 ps2 = make_ps2();
+
+    ps2.iop_bus.write<u32>(sio2_send3, sio2_command);
+    ps2.iop_bus.write<u32>(sio2_ctrl, 1);
+    ps2.machine.run_until(10'000 * ticks_per_ee_cycle);
+
+    for (int i = 0; i < 3; ++i) {
+        CHECK(ps2.sio2.read(sio2_fifo_out, 1).words[0] == 0xFF);
+    }
+    CHECK(ps2.sio2.read(sio2_fifo_out, 1).words[0] == 0);
+}
+
+TEST_CASE("IOP: resetting SIO2 drops old replies") {
+    Ps2 ps2 = make_ps2();
+
+    ps2.iop_bus.write<u32>(sio2_send3, sio2_command);
+    ps2.iop_bus.write<u32>(sio2_ctrl, 1);
+    ps2.machine.run_until(10'000 * ticks_per_ee_cycle);
+    ps2.iop_bus.write<u32>(sio2_ctrl, 0xC);
+
+    CHECK(ps2.sio2.read(sio2_recv1, 4).words[0] == 0);
+    CHECK(ps2.sio2.read(sio2_fifo_out, 1).words[0] == 0);
+}
+
+TEST_CASE("IOP: a channel with no peer finishes without moving data") {
+    SifRig rig;
+    constexpr u32 d4_bcr = 0x1F8010C4;
+    constexpr u32 d4_chcr = 0x1F8010C8;
+    constexpr u32 dpcr = 0x1F8010F0;
+
+    rig.ps2.iop_dmac.write(dpcr, 1u << 19);
+    rig.ps2.iop_dmac.write(d4_bcr, 0x00010010);
+    rig.ps2.iop_dmac.write(d4_chcr, 1u << 24);
+    rig.run();
+
+    CHECK((rig.ps2.iop_dmac.read(d4_chcr) & (1u << 24)) == 0);
+}
+
+namespace {
+
+constexpr u32 cdvd_n_command = 0x1F402004;
+constexpr u32 cdvd_n_status = 0x1F402005;
+constexpr u32 cdvd_interrupt_status = 0x1F402008;
+constexpr u32 cdvd_s_command = 0x1F402016;
+constexpr u32 cdvd_s_status = 0x1F402017;
+constexpr u32 cdvd_s_result = 0x1F402018;
+
+} // namespace
+
+TEST_CASE("IOP: the CDVD reports ready and that it has no S results") {
+    Ps2 ps2 = make_ps2();
+
+    CHECK(ps2.iop_bus.read<u8>(cdvd_n_status) == 0x40);
+    CHECK(ps2.iop_bus.read<u8>(cdvd_s_status) == 0x40);
+}
+
+TEST_CASE("IOP: an N command is busy, then interrupts") {
+    Ps2 ps2 = make_ps2();
+
+    ps2.iop_bus.write<u8>(cdvd_n_command, 0);
+    CHECK(ps2.iop_bus.read<u8>(cdvd_n_status) == 0x80);
+
+    ps2.machine.run_until(20'000 * ticks_per_ee_cycle);
+
+    CHECK(ps2.iop_bus.read<u8>(cdvd_n_status) == 0x40);
+    CHECK(ps2.iop_bus.read<u8>(cdvd_interrupt_status) == 2);
+    CHECK((ps2.iop_intc.read(IopIntc::stat_address) & (1u << IopIntc::cdvd)) != 0);
+
+    ps2.iop_bus.write<u8>(cdvd_interrupt_status, 2);
+    CHECK(ps2.iop_bus.read<u8>(cdvd_interrupt_status) == 0);
+}
+
+TEST_CASE("IOP: S command results are read one byte at a time") {
+    Ps2 ps2 = make_ps2();
+
+    ps2.iop_bus.write<u8>(cdvd_s_status, 0x00);
+    ps2.iop_bus.write<u8>(cdvd_s_command, 0x03);
+
+    for (const int expected : {0x03, 0x06, 0x02, 0x00}) {
+        CHECK(ps2.iop_bus.read<u8>(cdvd_s_status) == 0);
+        CHECK(ps2.iop_bus.read<u8>(cdvd_s_result) == expected);
+    }
+    CHECK(ps2.iop_bus.read<u8>(cdvd_s_status) == 0x40);
+}
+
+TEST_CASE("IOP: the RTC keeps a fixed time so boots repeat") {
+    Ps2 ps2 = make_ps2();
+
+    ps2.iop_bus.write<u8>(cdvd_s_command, 0x08);
+
+    for (int i = 0; i < 7; ++i) {
+        ps2.iop_bus.read<u8>(cdvd_s_result);
+    }
+    CHECK(ps2.iop_bus.read<u8>(cdvd_s_result) == 0x02);
+}

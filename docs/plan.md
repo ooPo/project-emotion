@@ -103,7 +103,8 @@ frame hash is stable across runs.
 - [x] IOP core and SIF registers, which the kernel waits for after its banner
 - [x] SIF DMA, IOP DMA, interrupts and timers, which both CPUs waited on
 - [x] IOP console capture
-- [ ] SIO2 and CDVD registers, which the BIOS reaches at `rmreset start` while OSDSYS starts
+- [x] SIO2 with nothing plugged in, and CDVD with no disc
+- [ ] SPU2 registers, which OSDSYS's sound setup polls and times out on
 - [ ] Load an ELF into a booted kernel
 
 **Done when:** `roms/basic.elf` draws through the real kernel.

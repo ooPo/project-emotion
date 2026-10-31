@@ -11,7 +11,8 @@
 #include <optional>
 
 // The IOP's DMA controller: the PS1's seven channels and six more. Like the EE's, it runs on
-// events, and a channel with no peer yet warns once and stays busy.
+// events. A channel with no peer yet warns once, then finishes without moving data, so that a
+// driver waiting on it carries on.
 class IopDmac {
 public:
     static constexpr u32 channel_count = 13;
@@ -52,6 +53,7 @@ private:
     void run(u32 index);
     void run_sif0();
     void run_sif1();
+    Tick transfer_time(u32 index) const;
     void begin_tag(u32 index, u32 header, u32 words);
     void schedule_run(u32 index, Tick delay);
     void finish(u32 index);

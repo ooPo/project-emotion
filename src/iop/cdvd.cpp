@@ -1,0 +1,140 @@
+#include "iop/cdvd.h"
+
+#include <array>
+
+namespace {
+
+constexpr u32 reg_n_command = 0x1F402004;
+constexpr u32 reg_n_status = 0x1F402005;
+constexpr u32 reg_error = 0x1F402006;
+constexpr u32 reg_break = 0x1F402007;
+constexpr u32 reg_interrupt_status = 0x1F402008;
+constexpr u32 reg_drive_status = 0x1F40200A;
+constexpr u32 reg_sticky_status = 0x1F40200B;
+constexpr u32 reg_disc_type = 0x1F40200F;
+constexpr u32 reg_s_command = 0x1F402016;
+constexpr u32 reg_s_status = 0x1F402017;
+constexpr u32 reg_s_result = 0x1F402018;
+
+constexpr u8 n_status_ready = 1u << 6;
+constexpr u8 n_status_busy = 1u << 7;
+constexpr u8 s_status_no_data = 1u << 6;
+constexpr u8 interrupt_command_complete = 1u << 1;
+
+constexpr u8 s_subcommand = 0x03;
+constexpr u8 s_update_sticky_flags = 0x05;
+constexpr u8 s_read_rtc = 0x08;
+constexpr u8 s_write_rtc = 0x09;
+constexpr u8 s_forbid_dvd = 0x15;
+constexpr u8 s_open_config = 0x40;
+constexpr u8 s_read_config = 0x41;
+constexpr u8 s_close_config = 0x43;
+
+constexpr u8 subcommand_mechacon_version = 0x00;
+
+// ps2tek quotes these bytes from PCSX2.
+constexpr std::array<u8, 4> mechacon_version = {0x03, 0x06, 0x02, 0x00};
+
+// A fixed time, so that two boots stay identical: 2002-01-01 00:00:00, in BCD.
+constexpr std::array<u8, 8> rtc_time = {0, 0x00, 0x00, 0x00, 0, 0x01, 0x01, 0x02};
+
+constexpr std::size_t config_block_size = 16;
+constexpr Tick n_command_time = 1024 * ticks_per_iop_cycle;
+
+} // namespace
+
+void Cdvd::start_n_command(u8 command) {
+    n_command_ = command;
+    n_busy_ = true;
+    scheduler_.schedule(scheduler_.now() + n_command_time, [this] { finish_n_command(); });
+}
+
+void Cdvd::finish_n_command() {
+    n_busy_ = false;
+    interrupt_status_ |= interrupt_command_complete;
+    if (on_interrupt) {
+        on_interrupt();
+    }
+}
+
+void Cdvd::run_subcommand() {
+    const u8 subcommand = s_params_.empty() ? u8{0} : s_params_[0];
+
+    if (subcommand == subcommand_mechacon_version) {
+        s_results_.insert(s_results_.end(), mechacon_version.begin(), mechacon_version.end());
+        return;
+    }
+    if (warned_(u32{s_subcommand} << 8 | subcommand)) {
+        logging::warn("cdvd", "unknown S subcommand {:#04x}", subcommand);
+    }
+    s_results_.push_back(0);
+}
+
+void Cdvd::run_s_command(u8 command) {
+    s_command_ = command;
+    s_results_.clear();
+
+    switch (command) {
+    case s_subcommand: run_subcommand(); break;
+    case s_read_rtc: s_results_.insert(s_results_.end(), rtc_time.begin(), rtc_time.end()); break;
+    case s_forbid_dvd: s_results_.push_back(5); break;
+    case s_read_config: s_results_.insert(s_results_.end(), config_block_size, 0); break;
+    case s_update_sticky_flags:
+    case s_write_rtc:
+    case s_open_config:
+    case s_close_config: s_results_.push_back(0); break;
+    default:
+        if (warned_(command)) {
+            logging::warn("cdvd", "unknown S command {:#04x}", command);
+        }
+        s_results_.push_back(0);
+        break;
+    }
+    s_params_.clear();
+}
+
+u128 Cdvd::read(u32 address, unsigned bytes) {
+    u128 value{};
+
+    switch (address) {
+    case reg_n_command: value.words[0] = n_command_; break;
+    case reg_n_status: value.words[0] = n_busy_ ? n_status_busy : n_status_ready; break;
+    case reg_interrupt_status: value.words[0] = interrupt_status_; break;
+    case reg_s_command: value.words[0] = s_command_; break;
+    case reg_s_status: value.words[0] = s_results_.empty() ? s_status_no_data : 0; break;
+    case reg_s_result:
+        if (!s_results_.empty()) {
+            value.words[0] = s_results_.front();
+            s_results_.pop_front();
+        }
+        break;
+    case reg_error:
+    case reg_drive_status:
+    case reg_sticky_status:
+    case reg_disc_type: break; // No disc, no error, nothing spinning.
+    default:
+        if (warned_(address)) {
+            logging::warn("cdvd", "unknown {}-byte register read at {:#010x}", bytes, address);
+        }
+        break;
+    }
+    return value;
+}
+
+void Cdvd::write(u32 address, unsigned bytes, u128 value) {
+    const u8 written = value.bytes[0];
+
+    switch (address) {
+    case reg_n_command: start_n_command(written); break;
+    case reg_n_status: break; // Parameters, which nothing needs with no disc.
+    case reg_break: break;
+    case reg_interrupt_status: interrupt_status_ &= ~written; break;
+    case reg_s_command: run_s_command(written); break;
+    case reg_s_status: s_params_.push_back(written); break;
+    default:
+        if (warned_(address)) {
+            logging::warn("cdvd", "unknown {}-byte register write at {:#010x}", bytes, address);
+        }
+        break;
+    }
+}

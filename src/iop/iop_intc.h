@@ -20,6 +20,7 @@ public:
     static constexpr u32 timer0 = 4;
     static constexpr u32 vblank_end = 11;
     static constexpr u32 timer3 = 14;
+    static constexpr u32 sio2 = 17;
 
     void raise(u32 request);
 

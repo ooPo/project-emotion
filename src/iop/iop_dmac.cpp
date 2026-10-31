@@ -2,6 +2,8 @@
 
 #include "common/bits.h"
 
+#include <algorithm>
+
 namespace {
 
 constexpr u32 legacy_base = 0x1F801080;
@@ -82,14 +84,23 @@ bool IopDmac::has_peer(u32 index) const {
            (index == channel_sif1 && sif1_input.connected());
 }
 
+// The length of a transfer from BCR's block size and count, for a channel with no peer.
+Tick IopDmac::transfer_time(u32 index) const {
+    const u32 bcr = channels_[index].bcr;
+    const Tick block_words = bits(bcr, 15, 0) != 0 ? bits(bcr, 15, 0) : 0x10000;
+    const Tick blocks = std::max<Tick>(bits(bcr, 31, 16), 1);
+
+    return block_words * blocks * ticks_per_iop_cycle;
+}
+
 void IopDmac::schedule_run(u32 index, Tick delay) {
     channels_[index].event =
         scheduler_.schedule(scheduler_.now() + delay, [this, index] { run(index); });
 }
 
 void IopDmac::wake(u32 index) {
-    if (enabled(index) && has_peer(index) && !channels_[index].event) {
-        schedule_run(index, ticks_per_iop_cycle);
+    if (enabled(index) && !channels_[index].event) {
+        schedule_run(index, has_peer(index) ? ticks_per_iop_cycle : transfer_time(index));
     }
 }
 
@@ -191,7 +202,9 @@ void IopDmac::run(u32 index) {
     if (!enabled(index)) {
         return;
     }
-    if (index == channel_sif0) {
+    if (!has_peer(index)) {
+        finish(index);
+    } else if (index == channel_sif0) {
         run_sif0();
     } else {
         run_sif1();

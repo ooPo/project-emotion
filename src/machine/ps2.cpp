@@ -26,6 +26,8 @@ Ps2 make_ps2(std::span<const u8> bios) {
     auto& iop_dmac = m.add<IopDmac>(iop_bus);
     auto& iop_timers = m.add<IopTimers>();
     auto& iop_registers = m.add<IopRegisters>(iop_intc, iop_dmac, iop_timers);
+    auto& sio2 = m.add<Sio2>();
+    auto& cdvd = m.add<Cdvd>();
     auto& sif_port = m.add<SifIopPort>(sif);
     auto& boot_status = m.add<EeBootStatusRegisters>();
     auto& dmac = m.add<EeDmac>(bus, std::span<u8>{ee.state().scratchpad});
@@ -51,6 +53,8 @@ Ps2 make_ps2(std::span<const u8> bios) {
     iop_bus.map_memory(ps2_rom_base, rom, Bus::Access::ReadOnly);
     iop_bus.map_device(Sif::iop_base, Bus::page_size, sif_port);
     iop_bus.map_device(IopRegisters::base_address, IopRegisters::mapped_size, iop_registers);
+    iop_bus.map_device(Sio2::base_address, Sio2::mapped_size, sio2);
+    iop_bus.map_device(Cdvd::base_address, Cdvd::mapped_size, cdvd);
     iop_bus.before_device_access = [&iop] { iop.catch_up(); };
     iop_bus.after_device_access = [&iop] { iop.update_budget(); };
     bus.map_device(EeTimers::base_address, EeTimers::mapped_size, timers);
@@ -70,6 +74,8 @@ Ps2 make_ps2(std::span<const u8> bios) {
     iop_timers.on_interrupt = [&iop_intc](u32 timer) {
         iop_intc.raise(timer < 3 ? IopIntc::timer0 + timer : IopIntc::timer3 + timer - 3);
     };
+    cdvd.on_interrupt = [&iop_intc] { iop_intc.raise(IopIntc::cdvd); };
+    sio2.on_interrupt = [&iop_intc] { iop_intc.raise(IopIntc::sio2); };
     timers.on_interrupt = [&intc](u32 timer) { intc.raise(EeIntc::timer0 + timer); };
     intc.on_int0 = [&ee](bool asserted) { ee.set_interrupt_line(cop0::cause_ip2, asserted); };
     dmac.on_int1 = [&ee](bool asserted) { ee.set_interrupt_line(cop0::cause_ip3, asserted); };
@@ -106,5 +112,7 @@ Ps2 make_ps2(std::span<const u8> bios) {
         .iop_intc = iop_intc,
         .iop_dmac = iop_dmac,
         .iop_timers = iop_timers,
+        .sio2 = sio2,
+        .cdvd = cdvd,
     };
 }

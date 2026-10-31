@@ -267,6 +267,26 @@ those accesses are currently dropped on its bus. Whether it also programs the
 IOP's DMA registers there isn't settled, since the trace doesn't name the CPU.
 The boot gets through regardless.
 
+### A disconnected peripheral still has to answer
+
+*Observed.* After `rmreset start`, the IOP sends one SIO2 command to the infrared
+port and spins on `RECV1` forever if it stays zero. Reporting ps2tek's
+disconnected value, `0x1D100`, lets the browser's modules load, so having nothing
+plugged in isn't the same as having no hardware.
+
+### CDVD's S status inverts "no data"
+
+*Observed.* The IOP drains old results until bit 6 of `0x1F402017` is set, and
+that bit means *no* data. An unmapped register reads as zero, which says data is
+always waiting, so the IOP looped on it indefinitely.
+
+### Giving DMA channels no peer a way to finish
+
+*Decision.* Channels for the SPU, SIO2 and others now finish after the time their
+`BCR` implies, without moving data. OSDSYS's SPU driver still prints
+`SPU:T/O [wait (SPU2_STATX_DREQ)]`, so this only keeps the boot moving. The SPU
+hasn't been modelled.
+
 ### SIF details taken from memory of other emulators
 
 *Unverified.* ps2tek doesn't cover these, so they come from memory of PCSX2 and
