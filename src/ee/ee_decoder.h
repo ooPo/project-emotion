@@ -7,6 +7,7 @@
 
 // Every instruction the decoder recognises, with its assembler mnemonic. Reserved encodings raise
 // an exception on hardware, while Unimplemented marks valid ones the emulator doesn't have yet.
+// VectorUnits decodes macro instructions itself.
 #define EE_CORE_OPS(X)                                                                             \
     X(Sll, "sll")                                                                                  \
     X(Srl, "srl")                                                                                  \
@@ -148,6 +149,7 @@
     X(Bc2t, "bc2t")                                                                                \
     X(Bc2fl, "bc2fl")                                                                              \
     X(Bc2tl, "bc2tl")                                                                              \
+    X(Cop2Macro, "cop2macro")                                                                      \
     X(Reserved, "reserved")                                                                        \
     X(Unimplemented, "unimplemented")
 

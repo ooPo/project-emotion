@@ -631,6 +631,12 @@ void EeInterpreter::execute(EeState& state, EeOp op, EeInstruction in, u32 addre
         store<u128>(state, effective & ~15u, value);
         break;
     }
+    case EeOp::Cop2Macro:
+        if (!cop2(state, address).execute_macro(in.raw)) {
+            fault(address, std::format("unimplemented instruction {:#010x}", in.raw));
+        }
+        break;
+
     case EeOp::Bc2f: branch(state, in, !cop2(state, address).vu0_busy()); break;
     case EeOp::Bc2t: branch(state, in, cop2(state, address).vu0_busy()); break;
     case EeOp::Bc2fl: branch_likely(state, in, !cop2(state, address).vu0_busy()); break;

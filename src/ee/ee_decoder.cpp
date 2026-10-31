@@ -299,7 +299,6 @@ EeOp decode_cop1(EeInstruction in) {
     }
 }
 
-// Instructions with rs of 0x10 and above are VU0 macro instructions, which aren't implemented yet.
 EeOp decode_cop2(EeInstruction in) {
     switch (in.rs()) {
     case 0x01: return EeOp::Qmfc2;
@@ -314,7 +313,7 @@ EeOp decode_cop2(EeInstruction in) {
         case 0x03: return EeOp::Bc2tl;
         default: return EeOp::Reserved;
         }
-    default: return in.rs() >= 0x10 ? EeOp::Unimplemented : EeOp::Reserved;
+    default: return in.rs() >= 0x10 ? EeOp::Cop2Macro : EeOp::Reserved;
     }
 }
 

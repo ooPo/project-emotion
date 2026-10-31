@@ -31,7 +31,8 @@ TEST_CASE("every decoded operation has an assembler vector") {
     }
 
 #define X(op, name)                                                                                \
-    if (EeOp::op != EeOp::Reserved && EeOp::op != EeOp::Unimplemented) {                           \
+    if (EeOp::op != EeOp::Reserved && EeOp::op != EeOp::Unimplemented &&                           \
+        EeOp::op != EeOp::Cop2Macro) {                                                             \
         INFO(name);                                                                                \
         CHECK(seen.contains(name));                                                                \
     }
@@ -57,6 +58,6 @@ TEST_CASE("unassigned encodings are reserved") {
     CHECK(decode_ee({0x700002C8}) == EeOp::Reserved); // MMI0 sa 3 is PMAXW, but sa 0xB isn't
 }
 
-TEST_CASE("valid instructions the emulator lacks are marked") {
-    CHECK(decode_ee({0x4A000000}) == EeOp::Unimplemented); // COP2 macro
+TEST_CASE("COP2 macro instructions go to the vector units") {
+    CHECK(decode_ee({0x4A000000}) == EeOp::Cop2Macro);
 }

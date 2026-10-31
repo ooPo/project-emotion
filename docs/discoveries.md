@@ -67,11 +67,13 @@ which matches our memory of PCSX2, but nobody here knows what this block is.
 dependency. Those reads tolerate zeros. The first real stop was in
 `Initialize VU1`, on COP2 instructions.
 
-### The kernel appears to clear VU1 through VU0
+### The kernel clears VU1 through VU0
 
-*Observed, unconfirmed.* In `Initialize VU1`, the kernel loads `VI1` with
-`0x421` and runs `VISWR` in macro mode. That address is past the end of VU0's
-4 KB data memory. It fits VU1's registers being mapped into VU0's data space.
+*Observed, Manual.* In `Initialize VU1`, the kernel loads `VI1` with `0x421` and
+runs `VISWR` in macro mode. VU addresses count quadwords, so that's byte
+`0x4210`, far past VU0's 4 KB memory. VU0's data space has a window onto VU1's
+registers at `0x4000`–`0x43FF`, and `0x4210` is VU1's `VI01`. So one vector unit
+is resetting the other's registers with ordinary store instructions.
 
 ### The BIOS runs on a stack in the scratchpad
 

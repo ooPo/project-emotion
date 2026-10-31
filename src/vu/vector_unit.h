@@ -70,6 +70,14 @@ public:
     u32 read_control(u32 reg);
     void write_control(u32 reg, u32 value);
 
+    // VU0's data space, by quadword address and lane. Past its memory, a window holds VU1's
+    // registers.
+    u32 read_vu0_data(u32 quadword, u32 lane);
+    void write_vu0_data(u32 quadword, u32 lane, u32 value);
+
+    // Runs a COP2 macro instruction, and returns false for one that isn't implemented yet.
+    bool execute_macro(u32 raw);
+
     // The condition that BC2 tests: whether VU0 is running.
     bool vu0_busy() const { return false; }
 

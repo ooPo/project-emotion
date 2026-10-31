@@ -2,6 +2,8 @@
 
 #include "common/bits.h"
 
+#include <cstring>
+
 namespace {
 
 constexpr u32 reg_status = 16;
@@ -49,6 +51,203 @@ void VectorUnit::write_float(u32 reg, const VuVector& value) {
 void VectorUnit::write_integer(u32 reg, u16 value) {
     if (reg != 0) {
         registers_.vi[reg] = value;
+    }
+}
+
+namespace {
+
+constexpr u32 window_start = 0x400;
+constexpr u32 window_integers = 0x420;
+constexpr u32 window_controls = 0x430;
+constexpr u32 window_end = 0x440;
+
+constexpr u32 vu0_data_mask = 0xFF;
+
+// Slots in the control part of the window, from the VU User's Manual.
+constexpr u32 window_status = 0;
+constexpr u32 window_mac = 1;
+constexpr u32 window_clipping = 2;
+constexpr u32 window_r = 4;
+constexpr u32 window_i = 5;
+constexpr u32 window_q = 6;
+constexpr u32 window_p = 7;
+constexpr u32 window_tpc = 10;
+
+// Returns the VU1 special register in a window slot, if the slot has one.
+u32* window_control(VuRegisters& registers, u32 slot) {
+    switch (slot) {
+    case window_status: return &registers.status;
+    case window_mac: return &registers.mac;
+    case window_clipping: return &registers.clipping;
+    case window_r: return &registers.r;
+    case window_i: return &registers.i;
+    case window_q: return &registers.q;
+    case window_p: return &registers.p;
+    case window_tpc: return &registers.tpc;
+    default: return nullptr;
+    }
+}
+
+constexpr bool has_lane(u32 dest, u32 lane) {
+    return ((dest >> (3 - lane)) & 1) != 0;
+}
+
+} // namespace
+
+u32 VectorUnits::read_vu0_data(u32 quadword, u32 lane) {
+    if (quadword >= window_start && quadword < window_end) {
+        VuRegisters& registers = vu1_.registers();
+
+        if (quadword < window_integers) {
+            return registers.vf[quadword - window_start][lane];
+        }
+        if (lane != 0) {
+            return 0;
+        }
+        if (quadword < window_controls) {
+            return registers.vi[quadword - window_integers];
+        }
+        const u32* control = window_control(registers, quadword - window_controls);
+        return control != nullptr ? *control : 0;
+    }
+
+    u32 value;
+    std::memcpy(&value, vu0_.data().bytes().data() + (quadword & vu0_data_mask) * 16 + lane * 4,
+                sizeof(value));
+    return value;
+}
+
+void VectorUnits::write_vu0_data(u32 quadword, u32 lane, u32 value) {
+    if (quadword >= window_start && quadword < window_end) {
+        VuRegisters& registers = vu1_.registers();
+
+        if (quadword < window_integers) {
+            const u32 reg = quadword - window_start;
+            if (reg != 0) {
+                registers.vf[reg][lane] = value;
+            }
+        } else if (lane == 0 && quadword < window_controls) {
+            vu1_.write_integer(quadword - window_integers, static_cast<u16>(value));
+        } else if (lane == 0) {
+            if (u32* control = window_control(registers, quadword - window_controls)) {
+                *control = value;
+            }
+        }
+        return;
+    }
+
+    std::memcpy(vu0_.data().bytes().data() + (quadword & vu0_data_mask) * 16 + lane * 4, &value,
+                sizeof(value));
+}
+
+bool VectorUnits::execute_macro(u32 raw) {
+    constexpr u32 nop = 0x2FF;
+
+    VuRegisters& registers = vu0_.registers();
+
+    const u32 dest = bits(raw, 24, 21);
+    const u32 ft = bits(raw, 20, 16);
+    const u32 fs = bits(raw, 15, 11);
+    const u32 id = bits(raw, 10, 6);
+    const u32 is = fs;
+    const u32 it = ft;
+
+    const auto store = [&](u32 reg, u32 address) {
+        for (u32 lane = 0; lane < 4; ++lane) {
+            if (has_lane(dest, lane)) {
+                write_vu0_data(address, lane, registers.vf[reg][lane]);
+            }
+        }
+    };
+    const auto load = [&](u32 reg, u32 address) {
+        VuVector value = registers.vf[reg];
+        for (u32 lane = 0; lane < 4; ++lane) {
+            if (has_lane(dest, lane)) {
+                value[lane] = read_vu0_data(address, lane);
+            }
+        }
+        vu0_.write_float(reg, value);
+    };
+    const auto masked_move = [&](u32 reg, const VuVector& source) {
+        VuVector value = registers.vf[reg];
+        for (u32 lane = 0; lane < 4; ++lane) {
+            if (has_lane(dest, lane)) {
+                value[lane] = source[lane];
+            }
+        }
+        vu0_.write_float(reg, value);
+    };
+
+    switch (raw & 0x7FF) {
+    case nop: return true;
+
+    case 0x3FF: // VISWR
+        for (u32 lane = 0; lane < 4; ++lane) {
+            if (has_lane(dest, lane)) {
+                write_vu0_data(registers.vi[is], lane, registers.vi[it]);
+            }
+        }
+        return true;
+    case 0x3FE: // VILWR
+        for (u32 lane = 3; lane < 4; --lane) {
+            if (has_lane(dest, lane)) {
+                vu0_.write_integer(it, static_cast<u16>(read_vu0_data(registers.vi[is], lane)));
+            }
+        }
+        return true;
+
+    case 0x33C: masked_move(ft, registers.vf[fs]); return true; // VMOVE
+    case 0x33D: {                                               // VMR32
+        const VuVector& source = registers.vf[fs];
+        masked_move(ft, {source[1], source[2], source[3], source[0]});
+        return true;
+    }
+    case 0x3FD: { // VMFIR
+        const auto value = static_cast<u32>(static_cast<s32>(static_cast<s16>(registers.vi[is])));
+        masked_move(ft, {value, value, value, value});
+        return true;
+    }
+    case 0x3FC: // VMTIR
+        vu0_.write_integer(it, static_cast<u16>(registers.vf[fs][bits(raw, 22, 21)]));
+        return true;
+
+    case 0x37C: // VLQI
+        load(ft, registers.vi[is]);
+        vu0_.write_integer(is, static_cast<u16>(registers.vi[is] + 1));
+        return true;
+    case 0x37D: // VSQI
+        store(fs, registers.vi[it]);
+        vu0_.write_integer(it, static_cast<u16>(registers.vi[it] + 1));
+        return true;
+    case 0x37E: // VLQD
+        vu0_.write_integer(is, static_cast<u16>(registers.vi[is] - 1));
+        load(ft, registers.vi[is]);
+        return true;
+    case 0x37F: // VSQD
+        vu0_.write_integer(it, static_cast<u16>(registers.vi[it] - 1));
+        store(fs, registers.vi[it]);
+        return true;
+
+    default: break;
+    }
+
+    switch (raw & 0x3F) {
+    case 0x30:
+        vu0_.write_integer(id, static_cast<u16>(registers.vi[is] + registers.vi[it]));
+        return true;
+    case 0x31:
+        vu0_.write_integer(id, static_cast<u16>(registers.vi[is] - registers.vi[it]));
+        return true;
+    case 0x32:
+        vu0_.write_integer(it, static_cast<u16>(registers.vi[is] + sign_extend<5>(id)));
+        return true;
+    case 0x34:
+        vu0_.write_integer(id, static_cast<u16>(registers.vi[is] & registers.vi[it]));
+        return true;
+    case 0x35:
+        vu0_.write_integer(id, static_cast<u16>(registers.vi[is] | registers.vi[it]));
+        return true;
+    default: return false;
     }
 }
 

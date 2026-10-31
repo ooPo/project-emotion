@@ -107,6 +107,9 @@ frame hash is stable across runs.
 
 ### M3: Vector path
 
+- [x] Shared VU state, COP2 moves, and the VU0 window onto VU1's registers
+- [x] Macro mode: moves, loads and stores, and integer arithmetic
+- [ ] FMAC arithmetic and flags, using `ps2_float`
 - [ ] Shared VU core and pipeline model
 - [ ] VU0 macro and micro modes
 - [ ] VIF0, VIF1 and VU1

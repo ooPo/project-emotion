@@ -454,6 +454,6 @@ TEST_CASE("behaviour without an implementation stops with a clear message") {
 
     SECTION("valid instructions the emulator lacks") {
         CHECK_THROWS_WITH(cpu.run({0x4A000000}),
-                          ContainsSubstring("0x4a000000") && ContainsSubstring("0x00100000"));
+                          ContainsSubstring("no vector units") && ContainsSubstring("0x00100000"));
     }
 }

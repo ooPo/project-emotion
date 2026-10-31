@@ -225,3 +225,215 @@ TEST_CASE("macro instructions stop with a clear message") {
 
     CHECK_THROWS_AS(cpu.run({0x4A000000}), EeFault);
 }
+
+namespace {
+
+// Encodings below come from the real assembler.
+constexpr u32 vnop = 0x4A0002FF;
+constexpr u32 viswr_x = 0x4B0113FF; // VISWR.x $vi1, ($vi2)
+constexpr u32 vilwr_x = 0x4B0113FE; // VILWR.x $vi1, ($vi2)
+constexpr u32 viadd = 0x4A0520F0;   // VIADD $vi3, $vi4, $vi5
+constexpr u32 visub = 0x4A0520F1;   // VISUB $vi3, $vi4, $vi5
+constexpr u32 viaddi = 0x4A032172;  // VIADDI $vi3, $vi4, 5
+constexpr u32 viand = 0x4A0520F4;   // VIAND $vi3, $vi4, $vi5
+constexpr u32 vior = 0x4A0520F5;    // VIOR $vi3, $vi4, $vi5
+constexpr u32 vmove = 0x4BE1133C;   // VMOVE.xyzw $vf1, $vf2
+constexpr u32 vmr32 = 0x4BE1133D;   // VMR32.xyzw $vf1, $vf2
+constexpr u32 vmfir = 0x4BE113FD;   // VMFIR.xyzw $vf1, $vi2
+constexpr u32 vmtir_x = 0x4A0113FC; // VMTIR $vi1, $vf2x
+constexpr u32 vlqi = 0x4BE1137C;    // VLQI.xyzw $vf1, ($vi2++)
+constexpr u32 vsqi = 0x4BE20B7D;    // VSQI.xyzw $vf1, ($vi2++)
+constexpr u32 vlqd = 0x4BE1137E;    // VLQD.xyzw $vf1, (--$vi2)
+constexpr u32 vsqd = 0x4BE20B7F;    // VSQD.xyzw $vf1, (--$vi2)
+
+constexpr u32 dest_x_only(u32 raw) {
+    return (raw & ~(15u << 21)) | (8u << 21);
+}
+
+} // namespace
+
+TEST_CASE("VU0 data addresses count quadwords") {
+    VectorUnits units;
+
+    units.write_vu0_data(2, 3, 0xABCD);
+
+    CHECK(units.vu0().data().bytes()[2 * 16 + 3 * 4] == 0xCD);
+    CHECK(units.read_vu0_data(2, 3) == 0xABCD);
+}
+
+TEST_CASE("VU0's data addresses wrap at 4 KB") {
+    VectorUnits units;
+
+    units.write_vu0_data(0x101, 0, 0x55);
+
+    CHECK(units.read_vu0_data(1, 0) == 0x55);
+}
+
+TEST_CASE("the window reaches VU1's float registers") {
+    VectorUnits units;
+
+    units.write_vu0_data(0x400 + 3, 2, 0x1234);
+
+    CHECK(units.vu1().registers().vf[3][2] == 0x1234);
+    CHECK(units.read_vu0_data(0x400 + 3, 2) == 0x1234);
+}
+
+TEST_CASE("the window can't change VF00") {
+    VectorUnits units;
+
+    units.write_vu0_data(0x400, 3, 0);
+
+    CHECK(units.vu1().registers().vf[0][3] == 0x3F800000);
+}
+
+TEST_CASE("the window reaches VU1's integer registers") {
+    VectorUnits units;
+
+    units.write_vu0_data(0x421, 0, 0x7777);
+
+    CHECK(units.vu1().registers().vi[1] == 0x7777);
+    CHECK(units.read_vu0_data(0x421, 0) == 0x7777);
+    CHECK(units.read_vu0_data(0x421, 1) == 0);
+}
+
+TEST_CASE("the window reaches VU1's special registers") {
+    VectorUnits units;
+
+    units.write_vu0_data(0x434, 0, 1);
+    units.write_vu0_data(0x435, 0, 2);
+    units.write_vu0_data(0x436, 0, 3);
+    units.write_vu0_data(0x437, 0, 4);
+
+    const VuRegisters& vu1 = units.vu1().registers();
+    CHECK(vu1.r == 1);
+    CHECK(vu1.i == 2);
+    CHECK(vu1.q == 3);
+    CHECK(vu1.p == 4);
+}
+
+TEST_CASE("reserved window slots read as zero") {
+    VectorUnits units;
+
+    units.write_vu0_data(0x433, 0, 9);
+
+    CHECK(units.read_vu0_data(0x433, 0) == 0);
+}
+
+TEST_CASE("the kernel's VISWR loop clears VU1's integers") {
+    VectorUnits units;
+    units.vu1().registers().vi[1] = 0x1234;
+
+    VuRegisters& vu0 = units.vu0().registers();
+    vu0.vi[1] = 0;
+    vu0.vi[2] = 0x421;
+
+    CHECK(units.execute_macro(viswr_x));
+
+    CHECK(units.vu1().registers().vi[1] == 0);
+}
+
+TEST_CASE("vilwr and viswr move integers") {
+    VectorUnits units;
+    VuRegisters& vu0 = units.vu0().registers();
+    vu0.vi[1] = 0xBEEF;
+    vu0.vi[2] = 4;
+
+    units.execute_macro(viswr_x);
+    CHECK(units.read_vu0_data(4, 0) == 0xBEEF);
+
+    vu0.vi[1] = 0;
+    units.execute_macro(vilwr_x);
+    CHECK(vu0.vi[1] == 0xBEEF);
+}
+
+TEST_CASE("integer arithmetic stays in 16 bits") {
+    VectorUnits units;
+    VuRegisters& vu0 = units.vu0().registers();
+    vu0.vi[4] = 0xFFFF;
+    vu0.vi[5] = 2;
+
+    units.execute_macro(viadd);
+    CHECK(vu0.vi[3] == 1);
+
+    units.execute_macro(visub);
+    CHECK(vu0.vi[3] == 0xFFFD);
+
+    units.execute_macro(viaddi);
+    CHECK(vu0.vi[3] == 4);
+
+    units.execute_macro(viand);
+    CHECK(vu0.vi[3] == 2);
+
+    units.execute_macro(vior);
+    CHECK(vu0.vi[3] == 0xFFFF);
+}
+
+TEST_CASE("moves follow dest") {
+    VectorUnits units;
+    VuRegisters& vu0 = units.vu0().registers();
+    vu0.vf[2] = {1, 2, 3, 4};
+    vu0.vf[1] = {9, 9, 9, 9};
+
+    SECTION("all fields") {
+        units.execute_macro(vmove);
+        CHECK(vu0.vf[1] == VuVector{1, 2, 3, 4});
+    }
+    SECTION("x only") {
+        units.execute_macro(dest_x_only(vmove));
+        CHECK(vu0.vf[1] == VuVector{1, 9, 9, 9});
+    }
+    SECTION("vmr32 rotates") {
+        units.execute_macro(vmr32);
+        CHECK(vu0.vf[1] == VuVector{2, 3, 4, 1});
+    }
+}
+
+TEST_CASE("vmfir and vmtir convert between register files") {
+    VectorUnits units;
+    VuRegisters& vu0 = units.vu0().registers();
+
+    vu0.vi[2] = 0xFFFF;
+    units.execute_macro(vmfir);
+    CHECK(vu0.vf[1][0] == 0xFFFFFFFF);
+
+    vu0.vf[2][0] = 0x12345;
+    units.execute_macro(vmtir_x);
+    CHECK(vu0.vi[1] == 0x2345);
+}
+
+TEST_CASE("load and store increment after, and decrement before") {
+    VectorUnits units;
+    VuRegisters& vu0 = units.vu0().registers();
+
+    vu0.vf[1] = {1, 2, 3, 4};
+    vu0.vi[2] = 8;
+
+    units.execute_macro(vsqi);
+    CHECK(vu0.vi[2] == 9);
+    CHECK(units.read_vu0_data(8, 3) == 4);
+
+    vu0.vf[1] = {};
+    units.execute_macro(vsqd);
+    CHECK(vu0.vi[2] == 8);
+    CHECK(units.read_vu0_data(8, 3) == 0);
+
+    units.write_vu0_data(8, 1, 0x77);
+    units.execute_macro(vlqi);
+    CHECK(vu0.vi[2] == 9);
+    CHECK(vu0.vf[1][1] == 0x77);
+
+    units.execute_macro(vlqd);
+    CHECK(vu0.vi[2] == 8);
+}
+
+TEST_CASE("vnop does nothing") {
+    VectorUnits units;
+
+    CHECK(units.execute_macro(vnop));
+}
+
+TEST_CASE("unimplemented macro instructions report themselves") {
+    VectorUnits units;
+
+    CHECK_FALSE(units.execute_macro(0x4A000000));
+}
