@@ -3,9 +3,12 @@
 #include "bus/bus.h"
 #include "common/types.h"
 #include "ee/ee.h"
+#include "ee/ee_dmac.h"
 #include "ee/ee_intc.h"
 #include "ee/ee_system_registers.h"
 #include "ee/ee_timers.h"
+#include "gif/gif.h"
+#include "gs/gs.h"
 #include "machine/machine.h"
 
 #include <cstddef>
@@ -23,6 +26,9 @@ struct Ps2 {
     Ee& ee;
     EeIntc& intc;
     EeTimers& timers;
+    EeDmac& dmac;
+    Gif& gif;
+    Gs& gs;
 };
 
 // `bios` is copied to the start of the ROM, and may be empty. It must fit in ps2_rom_size.

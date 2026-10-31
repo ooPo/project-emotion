@@ -1,0 +1,288 @@
+#include "gif/gif.h"
+
+#include "common/bits.h"
+
+namespace {
+
+constexpr u32 gif_ctrl = 0x10003000;
+constexpr u32 gif_mode = 0x10003010;
+constexpr u32 gif_stat = 0x10003020;
+constexpr u32 gif_tag0 = 0x10003040;
+constexpr u32 gif_tag3 = 0x10003070;
+
+constexpr u32 stat_path3_masked = 1u << 0;
+constexpr u32 stat_paused = 1u << 3;
+constexpr u32 stat_path3_queued = 1u << 6;
+constexpr u32 stat_transferring = 1u << 9;
+
+constexpr u32 burst_quadwords = 16;
+constexpr u32 one_float = 0x3F800000;
+
+constexpr u32 descriptor_prim = 0x0;
+constexpr u32 descriptor_rgba = 0x1;
+constexpr u32 descriptor_stq = 0x2;
+constexpr u32 descriptor_uv = 0x3;
+constexpr u32 descriptor_xyzf2 = 0x4;
+constexpr u32 descriptor_xyz2 = 0x5;
+constexpr u32 descriptor_fog = 0xA;
+constexpr u32 descriptor_address_data = 0xE;
+constexpr u32 descriptor_nop = 0xF;
+
+constexpr u8 reg_prim = 0x00;
+constexpr u8 reg_rgbaq = 0x01;
+constexpr u8 reg_st = 0x02;
+constexpr u8 reg_uv = 0x03;
+constexpr u8 reg_xyzf2 = 0x04;
+constexpr u8 reg_xyz2 = 0x05;
+constexpr u8 reg_fog = 0x0A;
+constexpr u8 reg_xyzf3 = 0x0C;
+constexpr u8 reg_xyz3 = 0x0D;
+constexpr u8 reg_hwreg = 0x54;
+
+} // namespace
+
+void Gif::attach() {
+    for (Input<u128>& path : paths) {
+        if (path.connected()) {
+            path.set_on_data([this] { schedule_pump(); });
+        }
+    }
+}
+
+void Gif::schedule_pump() {
+    if (!pump_scheduled_) {
+        pump_scheduled_ = true;
+        scheduler_.schedule(scheduler_.now() + ticks_per_bus_cycle, [this] { pump(); });
+    }
+}
+
+std::optional<u32> Gif::choose_path() const {
+    if (active_path_) {
+        return active_path_;
+    }
+
+    for (u32 i = 0; i < path_count; ++i) {
+        const bool masked = i == path3 && path3_masked_;
+        if (paths[i].connected() && !paths[i].empty() && !masked) {
+            return i;
+        }
+    }
+    return std::nullopt;
+}
+
+// Moves a burst of quadwords, at one per bus cycle.
+void Gif::pump() {
+    pump_scheduled_ = false;
+
+    if (paused_) {
+        return;
+    }
+
+    u32 moved = 0;
+
+    while (moved < burst_quadwords) {
+        const std::optional<u32> path = choose_path();
+        if (!path || paths[*path].empty()) {
+            break;
+        }
+
+        active_path_ = path;
+        transfer(*paths[*path].try_pop());
+        ++moved;
+    }
+
+    if (moved > 0) {
+        pump_scheduled_ = true;
+        scheduler_.schedule(scheduler_.now() + moved * ticks_per_bus_cycle, [this] { pump(); });
+    }
+}
+
+void Gif::transfer(const u128& quadword) {
+    if (items_left_ == 0) {
+        read_tag(quadword);
+        return;
+    }
+
+    switch (format_) {
+    case Format::Packed:
+        write_packed(next_descriptor(), quadword);
+        finish_item();
+        break;
+
+    case Format::Reglist:
+        for (const u64 doubleword : quadword.dwords) {
+            if (items_left_ == 0) {
+                break; // An odd count discards the last doubleword
+            }
+            const u32 descriptor = next_descriptor();
+            if (descriptor < descriptor_address_data) {
+                write_gs(static_cast<u8>(descriptor), doubleword);
+            }
+            finish_item();
+        }
+        break;
+
+    case Format::Image:
+        write_gs(reg_hwreg, quadword.dwords[0]);
+        write_gs(reg_hwreg, quadword.dwords[1]);
+        finish_item();
+        break;
+    }
+}
+
+void Gif::read_tag(const u128& quadword) {
+    const u64 low = quadword.dwords[0];
+
+    tag_ = quadword;
+    q_ = one_float;
+    end_of_packet_ = bit(low, 15);
+    descriptors_ = quadword.dwords[1];
+    register_index_ = 0;
+
+    const auto loops = static_cast<u32>(bits(low, 14, 0));
+    const auto registers = static_cast<u32>(bits(low, 63, 60));
+
+    register_count_ = registers == 0 ? 16 : registers;
+
+    switch (bits(low, 59, 58)) {
+    case 0:
+        format_ = Format::Packed;
+        items_left_ = loops * register_count_;
+        break;
+    case 1:
+        format_ = Format::Reglist;
+        items_left_ = loops * register_count_;
+        break;
+    default:
+        format_ = Format::Image;
+        items_left_ = loops;
+        break;
+    }
+
+    if (bit(low, 46) && loops != 0 && format_ != Format::Image) {
+        write_gs(reg_prim, bits(low, 57, 47));
+    }
+
+    if (items_left_ == 0 && end_of_packet_) {
+        active_path_.reset();
+    }
+}
+
+u32 Gif::next_descriptor() {
+    const auto descriptor = static_cast<u32>((descriptors_ >> (register_index_ * 4)) & 0xF);
+    register_index_ = (register_index_ + 1) % register_count_;
+    return descriptor;
+}
+
+void Gif::finish_item() {
+    if (--items_left_ == 0 && end_of_packet_) {
+        active_path_.reset();
+    }
+}
+
+void Gif::write_packed(u32 descriptor, const u128& quadword) {
+    const auto [low, high] = quadword.dwords;
+
+    switch (descriptor) {
+    case descriptor_prim: write_gs(reg_prim, bits(low, 10, 0)); break;
+    case descriptor_rgba:
+        write_gs(reg_rgbaq, bits(low, 7, 0) | (bits(low, 39, 32) << 8) | (bits(high, 7, 0) << 16) |
+                                (bits(high, 39, 32) << 24) | (u64{q_} << 32));
+        break;
+    case descriptor_stq:
+        write_gs(reg_st, low);
+        q_ = quadword.words[2];
+        break;
+    case descriptor_uv: write_gs(reg_uv, bits(low, 13, 0) | (bits(low, 45, 32) << 16)); break;
+    case descriptor_xyzf2:
+        write_gs(bit(high, 47) ? reg_xyzf3 : reg_xyzf2,
+                 bits(low, 15, 0) | (bits(low, 47, 32) << 16) | (bits(high, 27, 4) << 32) |
+                     (bits(high, 43, 36) << 56));
+        break;
+    case descriptor_xyz2:
+        write_gs(bit(high, 47) ? reg_xyz3 : reg_xyz2,
+                 bits(low, 15, 0) | (bits(low, 47, 32) << 16) | (bits(high, 31, 0) << 32));
+        break;
+    case descriptor_fog: write_gs(reg_fog, bits(high, 43, 36) << 56); break;
+    case descriptor_address_data: write_gs(static_cast<u8>(bits(high, 7, 0)), low); break;
+    case descriptor_nop: break;
+    default: write_gs(static_cast<u8>(descriptor), low); break;
+    }
+}
+
+void Gif::write_gs(u8 address, u64 value) const {
+    if (on_gs_write) {
+        on_gs_write(address, value);
+    }
+}
+
+void Gif::reset() {
+    active_path_.reset();
+    items_left_ = 0;
+    path3_masked_ = false;
+    paused_ = false;
+
+    while (paths[path3].connected() && paths[path3].try_pop()) {
+    }
+}
+
+u128 Gif::read(u32 address, unsigned) {
+    u128 value{};
+
+    if (address >= fifo_address) {
+        if (on_gs_read) {
+            value.dwords = {on_gs_read(), on_gs_read()};
+        }
+        return value;
+    }
+
+    switch (address) {
+    case gif_stat: {
+        const bool connected = paths[path3].connected();
+        const u32 queued = connected ? static_cast<u32>(paths[path3].size()) : 0;
+        value.words[0] = (path3_masked_ ? stat_path3_masked : 0) | (paused_ ? stat_paused : 0) |
+                         (queued != 0 ? stat_path3_queued : 0) |
+                         (active_path_ ? stat_transferring | ((*active_path_ + 1) << 10) : 0) |
+                         (queued << 24);
+        break;
+    }
+    default:
+        if (address >= gif_tag0 && address <= gif_tag3) {
+            value.words[0] = tag_.words[(address - gif_tag0) / 0x10];
+        } else if (warned_(address)) {
+            logging::warn("gif", "unknown register read at {:#010x}", address);
+        }
+        break;
+    }
+    return value;
+}
+
+void Gif::write(u32 address, unsigned, u128 value) {
+    if (address >= fifo_address) {
+        if (fifo_output.connected()) {
+            fifo_output.try_push(value);
+        }
+        return;
+    }
+
+    switch (address) {
+    case gif_ctrl:
+        if (bit(value.words[0], 0)) {
+            reset();
+        }
+        paused_ = bit(value.words[0], 3);
+        if (!paused_) {
+            schedule_pump();
+        }
+        break;
+    case gif_mode:
+        path3_masked_ = bit(value.words[0], 0);
+        schedule_pump();
+        break;
+    default:
+        if (warned_(address)) {
+            logging::warn("gif", "unknown register write at {:#010x}", address);
+        }
+        break;
+    }
+}

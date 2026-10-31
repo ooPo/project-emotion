@@ -230,6 +230,89 @@ TEST_CASE("a timer keeps wrapping over a long run") {
     CHECK(rig.get(t0_count) == 7);
 }
 
+TEST_CASE("an H-blank clock counts falling lines, not time") {
+    Rig rig;
+    rig.set(t0_mode, enable | 3);
+
+    rig.advance_bus_cycles(100'000);
+    CHECK(rig.get(t0_count) == 0);
+
+    rig.timers.set_gate(EeTimers::Gate::HBlank, true);
+    rig.timers.set_gate(EeTimers::Gate::HBlank, false);
+    rig.timers.set_gate(EeTimers::Gate::HBlank, true);
+
+    CHECK(rig.get(t0_count) == 2);
+}
+
+TEST_CASE("an H-blank clock still reaches its compare value") {
+    Rig rig;
+    rig.set(t0_compare, 2);
+    rig.set(t0_mode, enable | 3 | compare_interrupt);
+
+    rig.timers.set_gate(EeTimers::Gate::HBlank, true);
+    CHECK(rig.interrupts.empty());
+
+    rig.timers.set_gate(EeTimers::Gate::HBlank, true);
+    CHECK(rig.interrupts.size() == 1);
+}
+
+TEST_CASE("gate mode 0 counts only while the gate is low") {
+    constexpr u32 gate = 1u << 2;
+    Rig rig;
+    rig.set(t0_mode, enable | gate);
+
+    rig.advance_bus_cycles(100);
+    rig.timers.set_gate(EeTimers::Gate::HBlank, true);
+    rig.advance_bus_cycles(100);
+    rig.timers.set_gate(EeTimers::Gate::HBlank, false);
+    rig.advance_bus_cycles(100);
+
+    CHECK(rig.get(t0_count) == 200);
+}
+
+TEST_CASE("gate modes reset the count on their edges") {
+    constexpr u32 gate = 1u << 2;
+    constexpr u32 vblank_gate = 1u << 3;
+    Rig rig;
+
+    SECTION("rising") {
+        rig.set(t0_mode, enable | gate | vblank_gate | (1u << 4));
+        rig.advance_bus_cycles(100);
+        rig.timers.set_gate(EeTimers::Gate::VBlank, false);
+        CHECK(rig.get(t0_count) == 100);
+        rig.timers.set_gate(EeTimers::Gate::VBlank, true);
+        CHECK(rig.get(t0_count) == 0);
+    }
+    SECTION("falling") {
+        rig.set(t0_mode, enable | gate | vblank_gate | (2u << 4));
+        rig.advance_bus_cycles(100);
+        rig.timers.set_gate(EeTimers::Gate::VBlank, true);
+        CHECK(rig.get(t0_count) == 100);
+        rig.timers.set_gate(EeTimers::Gate::VBlank, false);
+        CHECK(rig.get(t0_count) == 0);
+    }
+    SECTION("both") {
+        rig.set(t0_mode, enable | gate | vblank_gate | (3u << 4));
+        rig.advance_bus_cycles(100);
+        rig.timers.set_gate(EeTimers::Gate::VBlank, true);
+        CHECK(rig.get(t0_count) == 0);
+        rig.advance_bus_cycles(100);
+        rig.timers.set_gate(EeTimers::Gate::VBlank, false);
+        CHECK(rig.get(t0_count) == 0);
+    }
+}
+
+TEST_CASE("a timer ignores the gate it didn't select") {
+    constexpr u32 gate = 1u << 2;
+    Rig rig;
+    rig.set(t0_mode, enable | gate);
+
+    rig.timers.set_gate(EeTimers::Gate::VBlank, true);
+    rig.advance_bus_cycles(100);
+
+    CHECK(rig.get(t0_count) == 100);
+}
+
 TEST_CASE("changing COMP moves the pending interrupt") {
     Rig rig;
     rig.set(t0_compare, 100);

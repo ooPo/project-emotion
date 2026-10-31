@@ -19,6 +19,8 @@ public:
     // Sets or clears an interrupt line, given as its Cause.IP bit.
     void set_interrupt_line(u32 line, bool asserted);
 
+    void set_cp0_condition(bool condition) { state_.cp0_condition = condition; }
+
     // Brings guest time up to the running instruction. This may suspend the EE mid-instruction.
     void catch_up();
 

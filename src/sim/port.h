@@ -3,7 +3,10 @@
 #include "sim/channel.h"
 
 #include <cassert>
+#include <cstddef>
+#include <functional>
 #include <optional>
+#include <span>
 #include <utility>
 
 class MachineBuilder;
@@ -14,7 +17,9 @@ template <class T> class Output {
 public:
     void push(T value) { channel().push(std::move(value)); }
     bool try_push(T value) { return channel().try_push(std::move(value)); }
+    std::size_t try_push(std::span<const T> values) { return channel().try_push(values); }
     bool full() const { return channel().full(); }
+    bool connected() const { return channel_ != nullptr; }
 
 private:
     friend class MachineBuilder;
@@ -32,6 +37,9 @@ public:
     T pop() { return channel().pop(); }
     std::optional<T> try_pop() { return channel().try_pop(); }
     bool empty() const { return channel().empty(); }
+    std::size_t size() const { return channel().size(); }
+    bool connected() const { return channel_ != nullptr; }
+    void set_on_data(std::function<void()> callback) { channel().set_on_data(std::move(callback)); }
 
 private:
     friend class MachineBuilder;

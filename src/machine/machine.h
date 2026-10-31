@@ -65,6 +65,13 @@ public:
         machine_.channels_.push_back(std::move(channel));
     }
 
+    // Connects a second writer to a channel that already exists, such as a FIFO that both a DMA
+    // channel and registers feed.
+    template <class T> void share_input(Output<T>& extra, const Input<T>& to) {
+        assert(extra.channel_ == nullptr && to.channel_ != nullptr);
+        extra.channel_ = to.channel_;
+    }
+
     Machine build() { return std::move(machine_); }
 
 private:

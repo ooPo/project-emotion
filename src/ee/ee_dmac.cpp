@@ -1,0 +1,335 @@
+#include "ee/ee_dmac.h"
+
+#include "common/bits.h"
+
+#include <cstring>
+#include <utility>
+
+namespace {
+
+constexpr std::array<u32, EeDmac::channel_count> channel_bases = {
+    0x10008000, 0x10009000, 0x1000A000, 0x1000B000, 0x1000B400,
+    0x1000C000, 0x1000C400, 0x1000C800, 0x1000D000, 0x1000D400,
+};
+
+constexpr u32 channel_size = 0x400;
+
+constexpr u32 reg_chcr = 0x00;
+constexpr u32 reg_madr = 0x10;
+constexpr u32 reg_qwc = 0x20;
+constexpr u32 reg_tadr = 0x30;
+constexpr u32 reg_asr0 = 0x40;
+constexpr u32 reg_asr1 = 0x50;
+constexpr u32 reg_sadr = 0x80;
+
+constexpr u32 d_ctrl = 0x1000E000;
+constexpr u32 d_stat = 0x1000E010;
+constexpr u32 d_pcr = 0x1000E020;
+constexpr u32 d_sqwc = 0x1000E030;
+constexpr u32 d_rbsr = 0x1000E040;
+constexpr u32 d_rbor = 0x1000E050;
+
+constexpr u32 chcr_tte = 1u << 6;
+constexpr u32 chcr_tie = 1u << 7;
+constexpr u32 chcr_start = 1u << 8;
+
+constexpr unsigned chcr_mode_high = 3;
+constexpr unsigned chcr_mode_low = 2;
+constexpr unsigned chcr_asp_high = 5;
+constexpr unsigned chcr_asp_low = 4;
+
+constexpr u32 mode_normal = 0;
+constexpr u32 mode_chain = 1;
+
+constexpr u32 ctrl_enable = 1u << 0;
+
+constexpr u32 channel_status_mask = 0x3FF;
+constexpr u32 stat_status_bits = 0x0000E3FF;
+constexpr u32 stat_mask_bits = 0x63FF0000;
+
+constexpr u32 tag_refe = 0;
+constexpr u32 tag_cnt = 1;
+constexpr u32 tag_next = 2;
+constexpr u32 tag_ref = 3;
+constexpr u32 tag_refs = 4;
+constexpr u32 tag_call = 5;
+constexpr u32 tag_ret = 6;
+constexpr u32 tag_end = 7;
+
+constexpr u32 memory_scratchpad = 1u << 31;
+constexpr u32 scratchpad_mask = 0x3FFF;
+
+constexpr u32 burst_quadwords = 16;
+constexpr Tick retry_delay = 16 * ticks_per_bus_cycle;
+constexpr u32 quadword_size = 16;
+
+} // namespace
+
+Output<u128>* EeDmac::output_of(u32 index) {
+    return index == channel_gif && gif_output.connected() ? &gif_output : nullptr;
+}
+
+void EeDmac::publish_signals() {
+    const u32 status = stat_ & (channel_status_mask | (7u << 13));
+    const u32 mask = (stat_ >> 16) & (channel_status_mask | (3u << 13));
+
+    if (on_int1) {
+        on_int1((status & mask) != 0);
+    }
+
+    const u32 control = pcr_ & channel_status_mask;
+    if (on_condition) {
+        on_condition(((~control | stat_) & channel_status_mask) == channel_status_mask);
+    }
+}
+
+u128 EeDmac::read_memory(u32 address) const {
+    if ((address & memory_scratchpad) != 0) {
+        u128 value;
+        std::memcpy(&value, scratchpad_.data() + (address & scratchpad_mask & ~15u), sizeof(value));
+        return value;
+    }
+    return bus_.read<u128>(address & 0x7FFFFFF0);
+}
+
+void EeDmac::schedule_run(u32 index, Tick delay) {
+    channels_[index].event =
+        scheduler_.schedule(scheduler_.now() + delay, [this, index] { run(index); });
+}
+
+void EeDmac::start(u32 index) {
+    Channel& channel = channels_[index];
+
+    channel.tag_end = false;
+
+    if (bits(channel.chcr, chcr_mode_high, chcr_mode_low) == mode_chain && channel.qwc > 0) {
+        // Resuming: the tag in CHCR is the one that started this data.
+        const u32 id = bits(channel.chcr, 30, 28);
+        const bool irq = bit(channel.chcr, 31) && (channel.chcr & chcr_tie) != 0;
+        channel.tag_end = id == tag_refe || id == tag_end || irq;
+    }
+
+    if (output_of(index) == nullptr) {
+        if (warned_(index)) {
+            logging::warn("dmac", "channel {} started, but has no peer", index);
+        }
+        return;
+    }
+
+    schedule_run(index, ticks_per_bus_cycle);
+}
+
+bool EeDmac::read_tag(u32 index) {
+    Channel& channel = channels_[index];
+    const u128 tag = read_memory(channel.tadr);
+    const auto header = tag.words[0];
+    const u32 address = tag.words[1];
+    const u32 id = bits(header, 30, 28);
+    const u32 stack = bits(channel.chcr, chcr_asp_high, chcr_asp_low);
+
+    channel.qwc = bits(header, 15, 0);
+    channel.chcr = with_bits(channel.chcr, 31, 16, header >> 16);
+
+    const u32 next_data = channel.tadr + quadword_size;
+
+    switch (id) {
+    case tag_refe:
+        channel.madr = address;
+        channel.tadr = next_data;
+        channel.tag_end = true;
+        break;
+    case tag_cnt:
+        channel.madr = next_data;
+        channel.tadr = next_data + channel.qwc * quadword_size;
+        break;
+    case tag_next:
+        channel.madr = next_data;
+        channel.tadr = address;
+        break;
+    case tag_ref:
+    case tag_refs:
+        channel.madr = address;
+        channel.tadr = next_data;
+        break;
+    case tag_call: {
+        channel.madr = next_data;
+        const u32 after = next_data + channel.qwc * quadword_size;
+        if (stack == 0) {
+            channel.asr0 = after;
+        } else {
+            channel.asr1 = after;
+        }
+        channel.tadr = address;
+        channel.chcr = with_bits(channel.chcr, chcr_asp_high, chcr_asp_low, stack + 1);
+        break;
+    }
+    case tag_ret:
+        channel.madr = next_data;
+        if (stack == 2) {
+            channel.tadr = channel.asr1;
+        } else if (stack == 1) {
+            channel.tadr = channel.asr0;
+        } else {
+            channel.tag_end = true;
+        }
+        if (stack != 0) {
+            channel.chcr = with_bits(channel.chcr, chcr_asp_high, chcr_asp_low, stack - 1);
+        }
+        break;
+    case tag_end:
+        channel.madr = next_data;
+        channel.tag_end = true;
+        break;
+    default: break;
+    }
+
+    if (bit(header, 31) && (channel.chcr & chcr_tie) != 0) {
+        channel.tag_end = true;
+    }
+
+    if ((channel.chcr & chcr_tte) != 0) {
+        u128 transferred{};
+        transferred.dwords[1] = tag.dwords[1];
+        if (!output_of(index)->try_push(transferred)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+// Transfers one burst, one quadword per bus cycle, then comes back for the rest.
+void EeDmac::run(u32 index) {
+    Channel& channel = channels_[index];
+    Output<u128>& output = *output_of(index);
+
+    channel.event.reset();
+
+    if ((ctrl_ & ctrl_enable) == 0 || (channel.chcr & chcr_start) == 0) {
+        return;
+    }
+
+    const u32 mode = bits(channel.chcr, chcr_mode_high, chcr_mode_low);
+    u32 moved = 0;
+
+    while (moved < burst_quadwords) {
+        if (channel.qwc == 0) {
+            if (mode == mode_normal || channel.tag_end) {
+                finish(index);
+                return;
+            }
+            if (!read_tag(index)) {
+                break;
+            }
+            ++moved;
+            continue;
+        }
+
+        if (output.full()) {
+            break;
+        }
+
+        output.try_push(read_memory(channel.madr));
+        channel.madr += quadword_size;
+        --channel.qwc;
+        ++moved;
+    }
+
+    schedule_run(index, moved > 0 ? moved * ticks_per_bus_cycle : retry_delay);
+}
+
+void EeDmac::finish(u32 index) {
+    channels_[index].chcr &= ~chcr_start;
+    stat_ |= 1u << index;
+    publish_signals();
+}
+
+u128 EeDmac::read(u32 address, unsigned) {
+    u128 value{};
+
+    for (u32 i = 0; i < channel_count; ++i) {
+        if (address >= channel_bases[i] && address < channel_bases[i] + channel_size) {
+            const Channel& channel = channels_[i];
+            switch (address - channel_bases[i]) {
+            case reg_chcr: value.words[0] = channel.chcr; break;
+            case reg_madr: value.words[0] = channel.madr; break;
+            case reg_qwc: value.words[0] = channel.qwc; break;
+            case reg_tadr: value.words[0] = channel.tadr; break;
+            case reg_asr0: value.words[0] = channel.asr0; break;
+            case reg_asr1: value.words[0] = channel.asr1; break;
+            case reg_sadr: value.words[0] = channel.sadr; break;
+            default: break;
+            }
+            return value;
+        }
+    }
+
+    switch (address) {
+    case d_ctrl: value.words[0] = ctrl_; break;
+    case d_stat: value.words[0] = stat_; break;
+    case d_pcr: value.words[0] = pcr_; break;
+    case d_sqwc: value.words[0] = sqwc_; break;
+    case d_rbsr: value.words[0] = rbsr_; break;
+    case d_rbor: value.words[0] = rbor_; break;
+    default:
+        if (warned_(address)) {
+            logging::warn("dmac", "unknown register read at {:#010x}", address);
+        }
+        break;
+    }
+    return value;
+}
+
+void EeDmac::write(u32 address, unsigned, u128 value) {
+    const u32 written = value.words[0];
+
+    for (u32 i = 0; i < channel_count; ++i) {
+        if (address >= channel_bases[i] && address < channel_bases[i] + channel_size) {
+            Channel& channel = channels_[i];
+            switch (address - channel_bases[i]) {
+            case reg_chcr: {
+                const bool was_running = (channel.chcr & chcr_start) != 0;
+                channel.chcr = written;
+                if (!was_running && (written & chcr_start) != 0) {
+                    start(i);
+                }
+                break;
+            }
+            case reg_madr: channel.madr = written; break;
+            case reg_qwc: channel.qwc = written & 0xFFFF; break;
+            case reg_tadr: channel.tadr = written; break;
+            case reg_asr0: channel.asr0 = written; break;
+            case reg_asr1: channel.asr1 = written; break;
+            case reg_sadr: channel.sadr = written; break;
+            default: break;
+            }
+            return;
+        }
+    }
+
+    switch (address) {
+    case d_ctrl:
+        ctrl_ = written;
+        for (u32 i = 0; i < channel_count; ++i) {
+            if ((channels_[i].chcr & chcr_start) != 0 && !channels_[i].event && output_of(i)) {
+                schedule_run(i, ticks_per_bus_cycle);
+            }
+        }
+        break;
+    case d_stat:
+        stat_ = (stat_ & ~(written & stat_status_bits)) ^ (written & stat_mask_bits);
+        publish_signals();
+        break;
+    case d_pcr:
+        pcr_ = written;
+        publish_signals();
+        break;
+    case d_sqwc: sqwc_ = written; break;
+    case d_rbsr: rbsr_ = written; break;
+    case d_rbor: rbor_ = written; break;
+    default:
+        if (warned_(address)) {
+            logging::warn("dmac", "unknown register write at {:#010x}", address);
+        }
+        break;
+    }
+}

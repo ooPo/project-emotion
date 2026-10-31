@@ -8,6 +8,7 @@ add_executable(ps2_tests
     common/ps2_float_test.cpp
     common/types_test.cpp
     ee/decoder_test.cpp
+    ee/dmac_test.cpp
     ee/ee_test.cpp
     ee/exceptions_test.cpp
     ee/fpu_test.cpp
@@ -18,6 +19,9 @@ add_executable(ps2_tests
     ee/programs_test.cpp
     ee/system_registers_test.cpp
     ee/timers_test.cpp
+    gs/gif_test.cpp
+    gs/gs_test.cpp
+    gs/vram_test.cpp
     machine/elf_test.cpp
     machine/machine_test.cpp
     sim/channel_test.cpp

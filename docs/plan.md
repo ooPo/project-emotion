@@ -77,14 +77,14 @@ Bare-metal programs come first, because they need neither the kernel nor the
 IOP. The gsKit samples need the kernel, which reaches its first IOP dependency
 early, so the order of M2 and M4 gets reassessed once the BIOS needs more.
 
-- [ ] Sync-safe DMA transfers, starting with bulk `try_push`
-- [ ] DMAC channels, tags and interrupts, including `BC0`'s condition and INT1
-- [ ] GIF registers, FIFO and packet formats
-- [ ] GIF paths and arbitration, with PATH3 first
-- [ ] GS timing: H-blank, V-blank, field and `CSR`
-- [ ] GS privileged registers, including `SIGNAL`, `FINISH` and interrupts
-- [ ] Timer gating and H-blank clocking from GS timing
-- [ ] VRAM, with the swizzled pixel storage formats
+- [x] Sync-safe DMA transfers, starting with bulk `try_push`
+- [x] DMAC channels, tags and interrupts, including `BC0`'s condition and INT1
+- [x] GIF registers, FIFO and packet formats
+- [x] GIF paths and arbitration, with PATH3 first
+- [x] GS timing: H-blank, V-blank, field and `CSR`
+- [x] GS privileged registers, including `SIGNAL`, `FINISH` and interrupts
+- [x] Timer gating and H-blank clocking from GS timing
+- [x] VRAM, with the swizzled pixel storage formats
 - [ ] Software rasterizer: flat, Gouraud, then textured
 - [ ] Display output through the CRT registers
 - [ ] Host window with SDL3

@@ -29,24 +29,35 @@ constexpr u32 mode_settings = 0x3FF;
 constexpr u32 counter_mask = 0xFFFF;
 constexpr u32 counter_range = 0x10000;
 
-// H-blank doesn't exist yet, so that clock uses the NTSC line rate of about 15.734 kHz.
-constexpr Tick bus_cycles_per_hblank = 9372;
+constexpr u32 clock_hblank = 3;
+
+constexpr u32 mode_gate_vblank = 1u << 3;
+constexpr unsigned gate_mode_high = 5;
+constexpr unsigned gate_mode_low = 4;
+
+constexpr u32 gate_while_low = 0;
+constexpr u32 gate_reset_on_rise = 1;
+constexpr u32 gate_reset_on_fall = 2;
 
 Tick ticks_per_count(u32 mode) {
     switch (bits(mode, clock_high, clock_low)) {
     case 0: return ticks_per_bus_cycle;
     case 1: return ticks_per_bus_cycle * 16;
-    case 2: return ticks_per_bus_cycle * 256;
-    default: return ticks_per_bus_cycle * bus_cycles_per_hblank;
+    default: return ticks_per_bus_cycle * 256;
     }
 }
 
 } // namespace
 
+bool EeTimers::counts_by_time(const Timer& timer) const {
+    return (timer.mode & mode_count_enable) != 0 && !timer.gate_paused &&
+           bits(timer.mode, clock_high, clock_low) != clock_hblank;
+}
+
 void EeTimers::update_count(Timer& timer) {
     const Tick now = scheduler_.now();
 
-    if ((timer.mode & mode_count_enable) == 0) {
+    if (!counts_by_time(timer)) {
         timer.updated_at = now;
         return;
     }
@@ -65,7 +76,7 @@ void EeTimers::schedule_next(u32 index) {
         scheduler_.cancel(*timer.event);
         timer.event.reset();
     }
-    if ((timer.mode & mode_count_enable) == 0) {
+    if (!counts_by_time(timer)) {
         return;
     }
 
@@ -82,13 +93,10 @@ void EeTimers::schedule_next(u32 index) {
                                       [this, index] { on_event(index); });
 }
 
-void EeTimers::on_event(u32 index) {
+void EeTimers::reach_boundary(u32 index, bool compare, bool overflow) {
     Timer& timer = timers_[index];
 
-    timer.event.reset();
-    update_count(timer);
-
-    if (timer.event_is_compare) {
+    if (compare) {
         if ((timer.mode & mode_compare_interrupt) != 0) {
             raise_flag(index, mode_equal_flag);
         }
@@ -96,14 +104,62 @@ void EeTimers::on_event(u32 index) {
             timer.count = 0;
         }
     }
-    if (timer.event_is_overflow) {
+    if (overflow) {
         if ((timer.mode & mode_overflow_interrupt) != 0) {
             raise_flag(index, mode_overflow_flag);
         }
         timer.count &= counter_mask;
     }
+}
 
+void EeTimers::on_event(u32 index) {
+    Timer& timer = timers_[index];
+
+    timer.event.reset();
+    update_count(timer);
+    reach_boundary(index, timer.event_is_compare, timer.event_is_overflow);
     schedule_next(index);
+}
+
+void EeTimers::count_hblank(u32 index) {
+    Timer& timer = timers_[index];
+
+    ++timer.count;
+    const bool overflow = timer.count >= counter_range;
+    reach_boundary(index, (timer.count & counter_mask) == timer.compare, overflow);
+}
+
+void EeTimers::set_gate(Gate gate, bool high) {
+    for (u32 index = 0; index < timers_.size(); ++index) {
+        Timer& timer = timers_[index];
+        const bool enabled = (timer.mode & mode_count_enable) != 0;
+        const bool hblank_clock = bits(timer.mode, clock_high, clock_low) == clock_hblank;
+
+        if (gate == Gate::HBlank && high && hblank_clock && enabled && !timer.gate_paused) {
+            count_hblank(index);
+        }
+
+        const Gate selected =
+            (timer.mode & mode_gate_vblank) != 0 || hblank_clock ? Gate::VBlank : Gate::HBlank;
+
+        if (!enabled || (timer.mode & mode_gate) == 0 || selected != gate) {
+            continue;
+        }
+
+        update_count(timer);
+
+        const u32 gate_mode = bits(timer.mode, gate_mode_high, gate_mode_low);
+
+        if (gate_mode == gate_while_low) {
+            timer.gate_paused = high;
+        } else if ((gate_mode == gate_reset_on_rise && high) ||
+                   (gate_mode == gate_reset_on_fall && !high) ||
+                   (gate_mode != gate_reset_on_rise && gate_mode != gate_reset_on_fall)) {
+            timer.count = 0;
+        }
+
+        schedule_next(index);
+    }
 }
 
 // Interrupts are edge-triggered, so a flag that's already set stays quiet.
@@ -163,8 +219,8 @@ void EeTimers::write(u32 address, unsigned, u128 value) {
     case mode_register:
         timer.count &= counter_mask;
         timer.mode = (written & mode_settings) | (timer.mode & mode_flags & ~written);
-        if ((timer.mode & mode_gate) != 0 && warned_(address)) {
-            logging::warn("timers", "timer {} uses a gate, which isn't implemented", index);
+        if ((timer.mode & mode_gate) == 0) {
+            timer.gate_paused = false;
         }
         break;
     case compare_register: timer.compare = written & counter_mask; break;

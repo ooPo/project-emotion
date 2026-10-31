@@ -1,0 +1,71 @@
+#pragma once
+
+#include "bus/bus.h"
+#include "common/log.h"
+#include "common/types.h"
+#include "sim/port.h"
+#include "sim/scheduler.h"
+
+#include <array>
+#include <functional>
+#include <optional>
+#include <span>
+
+// The DMA controller. Channels run as events rather than a process, so an idle DMAC costs nothing.
+// A channel with no peer yet warns once, and stays busy.
+class EeDmac : public IoDevice {
+public:
+    static constexpr u32 base_address = 0x10008000;
+    static constexpr u32 mapped_size = 0x7000;
+
+    static constexpr u32 channel_count = 10;
+    static constexpr u32 channel_gif = 2;
+
+    EeDmac(Scheduler& scheduler, Bus& bus, std::span<u8> scratchpad)
+        : scheduler_{scheduler}, bus_{bus}, scratchpad_{scratchpad} {}
+
+    u128 read(u32 address, unsigned bytes) override;
+    void write(u32 address, unsigned bytes, u128 value) override;
+
+    Output<u128> gif_output;
+
+    std::function<void(bool)> on_int1;
+    std::function<void(bool)> on_condition;
+
+    // Publishes the reset state of the interrupt line and BC0 condition.
+    void publish_signals();
+
+private:
+    struct Channel {
+        u32 chcr = 0;
+        u32 madr = 0;
+        u32 qwc = 0;
+        u32 tadr = 0;
+        u32 asr0 = 0;
+        u32 asr1 = 0;
+        u32 sadr = 0;
+        bool tag_end = false;
+        std::optional<EventId> event;
+    };
+
+    void start(u32 index);
+    void run(u32 index);
+    void schedule_run(u32 index, Tick delay);
+    void finish(u32 index);
+    bool read_tag(u32 index);
+    u128 read_memory(u32 address) const;
+    Output<u128>* output_of(u32 index);
+
+    Scheduler& scheduler_;
+    Bus& bus_;
+    std::span<u8> scratchpad_;
+    std::array<Channel, channel_count> channels_;
+
+    u32 ctrl_ = 0;
+    u32 stat_ = 0;
+    u32 pcr_ = 0;
+    u32 sqwc_ = 0;
+    u32 rbsr_ = 0;
+    u32 rbor_ = 0;
+    logging::FirstSeen warned_;
+};

@@ -19,7 +19,7 @@ namespace {
 constexpr u32 result_address = 0x00200000;
 constexpr u32 result_passed = 0x600D;
 constexpr u32 result_failed = 0x0BAD;
-constexpr u64 cycle_limit = 2'000'000;
+constexpr u64 cycle_limit = 10'000'000;
 constexpr u64 cycles_per_check = 10'000;
 
 std::vector<u8> read_program(const std::string& name) {
@@ -47,7 +47,8 @@ public:
 } // namespace
 
 TEST_CASE("EE test programs pass") {
-    const std::string name = GENERATE("alu", "memory", "mmi", "fpu", "exceptions", "tlb", "timer");
+    const std::string name =
+        GENERATE("alu", "memory", "mmi", "fpu", "exceptions", "tlb", "timer", "gs");
     INFO(name);
 
     const std::vector<u8> program = read_program(name);

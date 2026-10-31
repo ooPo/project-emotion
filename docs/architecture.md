@@ -102,6 +102,12 @@ A single-domain run is the strict regression baseline. Threaded runs should be
 reproducible, but won't match it exactly, because signals can arrive up to one
 window late.
 
+### Events and processes
+
+A device only needs to be a process if its logic is clearest as a blocking loop.
+The DMAC and GIF move data in bursts from events, so they cost nothing when
+idle, and the FIFO between them still applies backpressure.
+
 ### Separating timing from work
 
 The GS has two parts. Its timing runs in the Main domain and models register

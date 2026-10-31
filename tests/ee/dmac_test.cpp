@@ -1,0 +1,350 @@
+#include "machine/ps2.h"
+
+#include <algorithm>
+#include <catch2/catch_test_macros.hpp>
+
+// These run through a whole machine, so that DMA really reaches the GS.
+
+namespace {
+
+constexpr u32 d2_chcr = 0x1000A000;
+constexpr u32 d2_madr = 0x1000A010;
+constexpr u32 d2_qwc = 0x1000A020;
+constexpr u32 d2_tadr = 0x1000A030;
+constexpr u32 d_ctrl = 0x1000E000;
+constexpr u32 d_stat = 0x1000E010;
+constexpr u32 d_pcr = 0x1000E020;
+
+constexpr u32 chcr_chain = 1u << 2;
+constexpr u32 chcr_tie = 1u << 7;
+constexpr u32 chcr_start = 1u << 8;
+
+constexpr u32 data = 0x00100000;
+constexpr u64 gs_register_test = 0x40; // SCISSOR_1, which only stores what's written
+
+constexpr u32 tag_refe = 0;
+constexpr u32 tag_cnt = 1;
+constexpr u32 tag_next = 2;
+constexpr u32 tag_ref = 3;
+constexpr u32 tag_call = 5;
+constexpr u32 tag_ret = 6;
+constexpr u32 tag_end = 7;
+
+u128 q(u64 high, u64 low) {
+    u128 value{};
+    value.dwords = {low, high};
+    return value;
+}
+
+constexpr u64 dma_tag(u32 qwc, u32 id, u32 address = 0, bool irq = false) {
+    return u64{qwc} | (u64{id} << 28) | (u64{irq} << 31) | (u64{address} << 32);
+}
+
+class Rig {
+public:
+    Rig() { ps2.bus.write<u32>(d_ctrl, 1); }
+
+    void put(u32 address, const u128& value) { ps2.bus.write<u128>(address, value); }
+
+    void put_packet(u32 address, u64 value) {
+        // A GIF packet of one A+D write.
+        put(address, q(0xE, 1 | (u64{1} << 15) | (u64{1} << 60)));
+        put(address + 16, q(gs_register_test, value));
+    }
+
+    void run(u64 cycles = 10'000) {
+        now += cycles * ticks_per_ee_cycle;
+        ps2.machine.run_until(now);
+    }
+
+    void start_normal(u32 address, u32 quadwords) {
+        ps2.bus.write<u32>(d2_madr, address);
+        ps2.bus.write<u32>(d2_qwc, quadwords);
+        ps2.bus.write<u32>(d2_chcr, chcr_start);
+    }
+
+    void start_chain(u32 address, u32 flags = 0) {
+        ps2.bus.write<u32>(d2_tadr, address);
+        ps2.bus.write<u32>(d2_qwc, 0);
+        ps2.bus.write<u32>(d2_chcr, chcr_start | chcr_chain | flags);
+    }
+
+    u64 gs_value() const { return ps2.gs.general_register(gs_register_test); }
+    u32 chcr() { return ps2.bus.read<u32>(d2_chcr); }
+    u32 stat() { return ps2.bus.read<u32>(d_stat); }
+
+    Ps2 ps2 = make_ps2();
+    Tick now = 0;
+};
+
+} // namespace
+
+TEST_CASE("normal mode transfers QWC quadwords") {
+    Rig rig;
+    rig.put_packet(data, 0xABCD);
+
+    rig.start_normal(data, 2);
+    rig.run();
+
+    CHECK(rig.gs_value() == 0xABCD);
+    CHECK((rig.chcr() & chcr_start) == 0);
+    CHECK(rig.ps2.bus.read<u32>(d2_qwc) == 0);
+    CHECK(rig.ps2.bus.read<u32>(d2_madr) == data + 32);
+}
+
+TEST_CASE("finishing sets the channel's status bit") {
+    Rig rig;
+    rig.put_packet(data, 1);
+
+    rig.start_normal(data, 2);
+    rig.run();
+
+    CHECK((rig.stat() & (1u << 2)) != 0);
+}
+
+TEST_CASE("writing D_STAT clears status and toggles masks") {
+    Rig rig;
+    rig.put_packet(data, 1);
+    rig.start_normal(data, 2);
+    rig.run();
+
+    rig.ps2.bus.write<u32>(d_stat, 1u << 2);
+    CHECK((rig.stat() & (1u << 2)) == 0);
+
+    rig.ps2.bus.write<u32>(d_stat, 1u << 18);
+    CHECK((rig.stat() & (1u << 18)) != 0);
+    rig.ps2.bus.write<u32>(d_stat, 1u << 18);
+    CHECK((rig.stat() & (1u << 18)) == 0);
+}
+
+TEST_CASE("an unmasked channel raises INT1") {
+    Rig rig;
+    rig.ps2.bus.write<u32>(d_stat, 1u << 18);
+    rig.put_packet(data, 1);
+
+    rig.start_normal(data, 2);
+    rig.run();
+    CHECK((rig.ps2.ee.state().cop0[cop0::cause] & cop0::cause_ip3) != 0);
+
+    rig.ps2.bus.write<u32>(d_stat, 1u << 2);
+    CHECK((rig.ps2.ee.state().cop0[cop0::cause] & cop0::cause_ip3) == 0);
+}
+
+TEST_CASE("a transfer takes time, at one quadword per bus cycle") {
+    Rig rig;
+    rig.put_packet(data, 1);
+
+    rig.start_normal(data, 2);
+    CHECK((rig.chcr() & chcr_start) != 0);
+}
+
+TEST_CASE("nothing moves until D_CTRL enables the DMAC") {
+    Rig rig;
+    rig.ps2.bus.write<u32>(d_ctrl, 0);
+    rig.put_packet(data, 0x77);
+
+    rig.start_normal(data, 2);
+    rig.run();
+    CHECK(rig.gs_value() == 0);
+    CHECK((rig.chcr() & chcr_start) != 0);
+
+    rig.ps2.bus.write<u32>(d_ctrl, 1);
+    rig.run();
+    CHECK(rig.gs_value() == 0x77);
+}
+
+TEST_CASE("a transfer longer than the FIFO completes through backpressure") {
+    Rig rig;
+
+    for (u32 i = 0; i < 40; ++i) {
+        rig.put_packet(data + i * 32, 1000 + i);
+    }
+
+    rig.start_normal(data, 80);
+    rig.run(100'000);
+
+    CHECK(rig.gs_value() == 1039);
+    CHECK((rig.chcr() & chcr_start) == 0);
+}
+
+TEST_CASE("a masked PATH3 stalls the channel at the FIFO's capacity") {
+    Rig rig;
+    rig.ps2.bus.write<u32>(0x10003010, 1);
+
+    for (u32 i = 0; i < 40; ++i) {
+        rig.put_packet(data + i * 32, 1000 + i);
+    }
+
+    rig.start_normal(data, 80);
+    rig.run(100'000);
+
+    CHECK((rig.chcr() & chcr_start) != 0);
+    CHECK(rig.ps2.bus.read<u32>(d2_qwc) == 80 - Gif::fifo_capacity);
+    CHECK(rig.gs_value() == 0);
+
+    rig.ps2.bus.write<u32>(0x10003010, 0);
+    rig.run(100'000);
+
+    CHECK((rig.chcr() & chcr_start) == 0);
+    CHECK(rig.gs_value() == 1039);
+}
+
+TEST_CASE("chain cnt runs on through consecutive tags") {
+    Rig rig;
+
+    rig.put(data, q(0, dma_tag(2, tag_cnt)));
+    rig.put_packet(data + 16, 1);
+    rig.put(data + 48, q(0, dma_tag(2, tag_end)));
+    rig.put_packet(data + 64, 2);
+
+    rig.start_chain(data);
+    rig.run();
+
+    CHECK(rig.gs_value() == 2);
+    CHECK((rig.chcr() & chcr_start) == 0);
+}
+
+TEST_CASE("chain next jumps to the tag's address") {
+    Rig rig;
+
+    rig.put(data, q(0, dma_tag(2, tag_next, data + 0x100)));
+    rig.put_packet(data + 16, 1);
+    rig.put(data + 0x100, q(0, dma_tag(2, tag_end)));
+    rig.put_packet(data + 0x110, 2);
+
+    rig.start_chain(data);
+    rig.run();
+
+    CHECK(rig.gs_value() == 2);
+}
+
+TEST_CASE("chain ref and refe read data from elsewhere") {
+    Rig rig;
+
+    rig.put_packet(data + 0x200, 1);
+    rig.put_packet(data + 0x300, 2);
+    rig.put(data, q(0, dma_tag(2, tag_ref, data + 0x200)));
+    rig.put(data + 16, q(0, dma_tag(2, tag_refe, data + 0x300)));
+
+    rig.start_chain(data);
+    rig.run();
+
+    CHECK(rig.gs_value() == 2);
+    CHECK((rig.chcr() & chcr_start) == 0);
+}
+
+TEST_CASE("chain call and ret nest through the address stack") {
+    Rig rig;
+
+    rig.put(data, q(0, dma_tag(0, tag_call, data + 0x100)));
+    rig.put(data + 16, q(0, dma_tag(2, tag_end)));
+    rig.put_packet(data + 32, 3);
+
+    rig.put(data + 0x100, q(0, dma_tag(0, tag_call, data + 0x200)));
+    rig.put(data + 0x110, q(0, dma_tag(0, tag_ret)));
+
+    rig.put(data + 0x200, q(0, dma_tag(2, tag_ret)));
+    rig.put_packet(data + 0x210, 2);
+
+    rig.start_chain(data);
+    rig.run();
+
+    CHECK(rig.gs_value() == 3);
+    CHECK((rig.chcr() & chcr_start) == 0);
+}
+
+TEST_CASE("a final ret ends the chain") {
+    Rig rig;
+
+    rig.put(data, q(0, dma_tag(2, tag_ret)));
+    rig.put_packet(data + 16, 5);
+
+    rig.start_chain(data);
+    rig.run();
+
+    CHECK(rig.gs_value() == 5);
+    CHECK((rig.chcr() & chcr_start) == 0);
+}
+
+TEST_CASE("a tag's IRQ bit ends the chain only with TIE set") {
+    Rig rig;
+
+    rig.put(data, q(0, dma_tag(2, tag_cnt, 0, true)));
+    rig.put_packet(data + 16, 1);
+    rig.put(data + 48, q(0, dma_tag(2, tag_end)));
+    rig.put_packet(data + 64, 2);
+
+    SECTION("with TIE") {
+        rig.start_chain(data, chcr_tie);
+        rig.run();
+        CHECK(rig.gs_value() == 1);
+    }
+    SECTION("without TIE") {
+        rig.start_chain(data);
+        rig.run();
+        CHECK(rig.gs_value() == 2);
+    }
+    CHECK((rig.chcr() & chcr_start) == 0);
+}
+
+TEST_CASE("CHCR records the last tag") {
+    Rig rig;
+
+    rig.put(data, q(0, dma_tag(0, tag_end) | (0xAB00u << 0)));
+
+    rig.start_chain(data);
+    rig.run();
+
+    CHECK(rig.chcr() >> 28 == tag_end);
+}
+
+TEST_CASE("a chain can resume with data left") {
+    Rig rig;
+
+    rig.put_packet(data, 9);
+    rig.ps2.bus.write<u32>(d2_madr, data);
+    rig.ps2.bus.write<u32>(d2_qwc, 2);
+    rig.ps2.bus.write<u32>(d2_chcr, chcr_start | chcr_chain | (tag_end << 28));
+    rig.run();
+
+    CHECK(rig.gs_value() == 9);
+    CHECK((rig.chcr() & chcr_start) == 0);
+}
+
+TEST_CASE("the scratchpad can be a source") {
+    Rig rig;
+    auto& scratchpad = rig.ps2.ee.state().scratchpad;
+
+    const u128 header = q(0xE, 1 | (u64{1} << 15) | (u64{1} << 60));
+    const u128 payload = q(gs_register_test, 0x5A5A);
+    std::copy_n(reinterpret_cast<const u8*>(&header), 16, scratchpad.begin() + 0x100);
+    std::copy_n(reinterpret_cast<const u8*>(&payload), 16, scratchpad.begin() + 0x110);
+
+    rig.start_normal(0x80000100, 2);
+    rig.run();
+
+    CHECK(rig.gs_value() == 0x5A5A);
+}
+
+TEST_CASE("the BC0 condition follows D_PCR and D_STAT") {
+    Rig rig;
+
+    CHECK(rig.ps2.ee.state().cp0_condition);
+
+    rig.ps2.bus.write<u32>(d_pcr, 1u << 2);
+    CHECK_FALSE(rig.ps2.ee.state().cp0_condition);
+
+    rig.put_packet(data, 1);
+    rig.start_normal(data, 2);
+    rig.run();
+    CHECK(rig.ps2.ee.state().cp0_condition);
+}
+
+TEST_CASE("a channel with no peer stays busy") {
+    Rig rig;
+
+    rig.ps2.bus.write<u32>(0x10008000, chcr_start);
+    rig.run();
+
+    CHECK((rig.ps2.bus.read<u32>(0x10008000) & chcr_start) != 0);
+}

@@ -1,0 +1,72 @@
+#pragma once
+
+#include "bus/bus.h"
+#include "common/log.h"
+#include "common/types.h"
+#include "sim/port.h"
+#include "sim/scheduler.h"
+
+#include <array>
+#include <functional>
+#include <optional>
+
+// Moves GIF packets from up to three paths to the GS. Paths are numbered from zero, in priority
+// order, so PATH1 is index 0 and PATH3 is index 2. A path keeps the GIF until its packet ends.
+class Gif : public IoDevice {
+public:
+    static constexpr u32 register_address = 0x10003000;
+    static constexpr u32 fifo_address = 0x10006000;
+    static constexpr u32 fifo_capacity = 16; // Quadwords, on PATH3 only
+
+    static constexpr u32 path_count = 3;
+    static constexpr u32 path3 = 2;
+
+    explicit Gif(Scheduler& scheduler) : scheduler_{scheduler} {}
+
+    // Call once the paths are connected.
+    void attach();
+
+    u128 read(u32 address, unsigned bytes) override;
+    void write(u32 address, unsigned bytes, u128 value) override;
+
+    std::array<Input<u128>, path_count> paths;
+    Output<u128> fifo_output; // Register writes to the FIFO, which feed PATH3
+
+    std::function<void(u8 address, u64 value)> on_gs_write;
+    std::function<u64()> on_gs_read;
+
+private:
+    enum class Format { Packed, Reglist, Image };
+
+    void schedule_pump();
+    void pump();
+    std::optional<u32> choose_path() const;
+    void transfer(const u128& quadword);
+    void read_tag(const u128& quadword);
+    void write_packed(u32 descriptor, const u128& quadword);
+    void write_gs(u8 address, u64 value) const;
+    u32 next_descriptor();
+    void finish_item();
+    void reset();
+
+    Scheduler& scheduler_;
+    bool pump_scheduled_ = false;
+    std::optional<u32> active_path_;
+
+    // Control
+    bool path3_masked_ = false;
+    bool paused_ = false;
+
+    // The GIFtag in progress.
+    u128 tag_{};
+    u32 loops_left_ = 0;
+    u32 register_count_ = 0;
+    u32 register_index_ = 0;
+    u32 items_left_ = 0;
+    bool end_of_packet_ = false;
+    Format format_ = Format::Packed;
+    u64 descriptors_ = 0;
+    u32 q_ = 0;
+
+    logging::FirstSeen warned_;
+};

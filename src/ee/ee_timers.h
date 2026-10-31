@@ -12,13 +12,19 @@
 // The four EE timers. A counter isn't stepped: its value comes from the time since it was last
 // updated, and an event is scheduled only for the next compare or overflow.
 //
-// Gating needs H-blank and V-blank, which don't exist yet, so a gated timer counts freely.
+// H-blank clocking and gating come from the GS's signals. The gate edges follow the manual, but
+// how a gated timer behaves between edges needs confirming on hardware.
 class EeTimers : public IoDevice {
 public:
     static constexpr u32 base_address = 0x10000000;
     static constexpr u32 mapped_size = 0x2000;
 
+    enum class Gate { HBlank, VBlank };
+
     explicit EeTimers(Scheduler& scheduler) : scheduler_{scheduler} {}
+
+    // Reports a level change on a gate signal.
+    void set_gate(Gate gate, bool high);
 
     u128 read(u32 address, unsigned bytes) override;
     void write(u32 address, unsigned bytes, u128 value) override;
@@ -36,12 +42,16 @@ private:
         std::optional<EventId> event;
         bool event_is_compare = false;
         bool event_is_overflow = false;
+        bool gate_paused = false;
     };
 
     void update_count(Timer& timer);
     void schedule_next(u32 index);
     void on_event(u32 index);
     void raise_flag(u32 index, u32 flag);
+    void count_hblank(u32 index);
+    void reach_boundary(u32 index, bool compare, bool overflow);
+    bool counts_by_time(const Timer& timer) const;
 
     Scheduler& scheduler_;
     std::array<Timer, 4> timers_;

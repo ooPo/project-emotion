@@ -2,6 +2,7 @@
 #include "sim/process.h"
 #include "sim/scheduler.h"
 
+#include <array>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
@@ -118,6 +119,29 @@ TEST_CASE("try_push and try_pop report a channel's limits") {
     CHECK_FALSE(channel.try_push(8));
     CHECK(channel.try_pop() == 7);
     CHECK(channel.empty());
+}
+
+TEST_CASE("a bulk push accepts what fits") {
+    Scheduler scheduler;
+    Channel<int> channel{scheduler, "channel", 3};
+    const std::array<int, 5> values{1, 2, 3, 4, 5};
+
+    CHECK(channel.try_push(std::span<const int>{values}) == 3);
+    CHECK(channel.full());
+    CHECK(channel.try_pop() == 1);
+}
+
+TEST_CASE("a data callback runs after each push") {
+    Scheduler scheduler;
+    Channel<int> channel{scheduler, "channel", 2};
+    std::size_t seen = 0;
+    channel.set_on_data([&] { seen = channel.size(); });
+
+    channel.try_push(1);
+    CHECK(seen == 1);
+
+    channel.try_push(2);
+    CHECK(seen == 2);
 }
 
 TEST_CASE("the ring wraps around") {

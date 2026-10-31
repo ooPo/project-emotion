@@ -12,6 +12,7 @@ target_link_libraries(ps2_bus PUBLIC ps2_common PRIVATE ps2_warnings)
 
 add_library(ps2_ee STATIC
     ee/ee.cpp
+    ee/ee_dmac.cpp
     ee/ee_decoder.cpp
     ee/ee_exceptions.cpp
     ee/ee_fpu.cpp
@@ -25,8 +26,11 @@ add_library(ps2_ee STATIC
 )
 target_link_libraries(ps2_ee PUBLIC ps2_bus ps2_sim PRIVATE ps2_warnings)
 
+add_library(ps2_gs STATIC gif/gif.cpp gs/gs.cpp gs/vram.cpp)
+target_link_libraries(ps2_gs PUBLIC ps2_bus ps2_sim PRIVATE ps2_warnings)
+
 add_library(ps2_machine STATIC machine/elf.cpp machine/machine.cpp machine/ps2.cpp)
-target_link_libraries(ps2_machine PUBLIC ps2_bus ps2_ee ps2_sim PRIVATE ps2_warnings)
+target_link_libraries(ps2_machine PUBLIC ps2_bus ps2_ee ps2_gs ps2_sim PRIVATE ps2_warnings)
 
 add_executable(ps2emu app/main.cpp)
 target_link_libraries(ps2emu PRIVATE ps2_machine ps2_warnings)

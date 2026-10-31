@@ -6,7 +6,9 @@
 
 #include <cassert>
 #include <cstddef>
+#include <functional>
 #include <optional>
+#include <span>
 #include <string>
 #include <utility>
 #include <vector>
@@ -42,8 +44,23 @@ public:
         if (reader_ != nullptr) {
             std::exchange(reader_, nullptr)->wake(scheduler_.now());
         }
+        if (on_data_) {
+            on_data_();
+        }
         return true;
     }
+
+    // Pushes as much as fits, and returns how many items went in.
+    std::size_t try_push(std::span<const T> values) {
+        std::size_t accepted = 0;
+        while (accepted < values.size() && try_push(values[accepted])) {
+            ++accepted;
+        }
+        return accepted;
+    }
+
+    // Called after each push, for a reader that isn't a process.
+    void set_on_data(std::function<void()> callback) { on_data_ = std::move(callback); }
 
     std::optional<T> try_pop() {
         if (empty()) {
@@ -100,4 +117,5 @@ private:
     std::size_t size_ = 0;
     Process* reader_ = nullptr;
     Process* writer_ = nullptr;
+    std::function<void()> on_data_;
 };
