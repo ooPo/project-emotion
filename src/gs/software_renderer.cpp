@@ -1,0 +1,632 @@
+#include "gs/software_renderer.h"
+
+#include "common/bits.h"
+
+#include <algorithm>
+#include <bit>
+#include <cmath>
+#include <cstdlib>
+#include <limits>
+
+namespace {
+
+constexpr u32 blocks_per_frame_unit = 32;
+constexpr s32 subpixels = 16;
+
+constexpr u32 opaque_alpha = 0x80;
+
+struct Rgba {
+    s32 r;
+    s32 g;
+    s32 b;
+    s32 a;
+};
+
+// Interpolated values for one pixel.
+struct Fragment {
+    s32 x;
+    s32 y;
+    u32 z;
+    Rgba color;
+    s32 fog;
+    double s;
+    double t;
+    double q;
+    double u;
+    double v;
+};
+
+constexpr u32 pack_ct32(const Rgba& c) {
+    return static_cast<u32>(c.r & 0xFF) | (static_cast<u32>(c.g & 0xFF) << 8) |
+           (static_cast<u32>(c.b & 0xFF) << 16) | (static_cast<u32>(c.a & 0xFF) << 24);
+}
+
+constexpr Rgba unpack_ct32(u32 value) {
+    return {static_cast<s32>(value & 0xFF), static_cast<s32>((value >> 8) & 0xFF),
+            static_cast<s32>((value >> 16) & 0xFF), static_cast<s32>(value >> 24)};
+}
+
+constexpr Rgba unpack_ct16(u32 value) {
+    return {static_cast<s32>((value & 0x1F) << 3), static_cast<s32>(((value >> 5) & 0x1F) << 3),
+            static_cast<s32>(((value >> 10) & 0x1F) << 3), static_cast<s32>((value >> 15) * 0x80)};
+}
+
+constexpr u32 pack_ct16(u32 value) {
+    return ((value >> 3) & 0x1F) | (((value >> 11) & 0x1F) << 5) | (((value >> 19) & 0x1F) << 10) |
+           ((value >> 31) << 15);
+}
+
+constexpr bool is_16_bit(Psm psm) {
+    return psm == Psm::Ct16 || psm == Psm::Ct16s || psm == Psm::Z16 || psm == Psm::Z16s;
+}
+
+constexpr bool has_no_alpha(Psm psm) {
+    return psm == Psm::Ct24 || psm == Psm::Z24;
+}
+
+float as_float(u32 bits_value) {
+    return std::bit_cast<float>(bits_value);
+}
+
+// Applies a wrap mode to a texel coordinate.
+s32 wrap(s32 coordinate, s32 size, u32 mode, s32 minimum, s32 maximum) {
+    switch (mode) {
+    case 0: return coordinate & (size - 1);
+    case 1: return std::clamp(coordinate, 0, size - 1);
+    case 2: return std::clamp(coordinate, minimum, maximum);
+    default: return (coordinate & minimum) | maximum;
+    }
+}
+
+class Draw {
+public:
+    Draw(const GsPrimitive& primitive, Vram& vram, const GsClut& clut)
+        : p_{primitive}, vram_{vram}, clut_{clut} {
+        frame_psm_ = static_cast<Psm>(bits(p_.frame, 29, 24));
+        frame_base_ = static_cast<u32>(bits(p_.frame, 8, 0)) * blocks_per_frame_unit;
+        frame_width_ = static_cast<u32>(bits(p_.frame, 21, 16));
+        frame_mask_ = static_cast<u32>(p_.frame >> 32);
+
+        z_psm_ = static_cast<Psm>(bits(p_.zbuf, 27, 24) | 0x30);
+        z_base_ = static_cast<u32>(bits(p_.zbuf, 8, 0)) * blocks_per_frame_unit;
+        z_write_ = !bit(p_.zbuf, 32);
+        z_limit_ = z_psm_ == Psm::Z32 ? 0xFFFFFFFF : z_psm_ == Psm::Z24 ? 0xFFFFFF : 0xFFFF;
+
+        scissor_x0_ = static_cast<s32>(bits(p_.scissor, 10, 0));
+        scissor_x1_ = static_cast<s32>(bits(p_.scissor, 26, 16));
+        scissor_y0_ = static_cast<s32>(bits(p_.scissor, 42, 32));
+        scissor_y1_ = static_cast<s32>(bits(p_.scissor, 58, 48));
+
+        tex_psm_ = static_cast<Psm>(bits(p_.tex0, 25, 20));
+        tex_base_ = static_cast<u32>(bits(p_.tex0, 13, 0));
+        tex_width_ = static_cast<u32>(bits(p_.tex0, 19, 14));
+        tex_w_ = 1 << std::min<u32>(static_cast<u32>(bits(p_.tex0, 29, 26)), 10);
+        tex_h_ = 1 << std::min<u32>(static_cast<u32>(bits(p_.tex0, 33, 30)), 10);
+    }
+
+    void run() {
+        switch (p_.type) {
+        case GsPrimitiveType::Point: draw_point(); break;
+        case GsPrimitiveType::Line:
+        case GsPrimitiveType::LineStrip: draw_line(); break;
+        case GsPrimitiveType::Sprite: draw_sprite(); break;
+        default: draw_triangle(); break;
+        }
+    }
+
+private:
+    Fragment fragment_from(const GsVertex& v, s32 x, s32 y) const {
+        return {x,
+                y,
+                v.z,
+                Rgba{v.r, v.g, v.b, v.a},
+                v.fog,
+                as_float(v.s),
+                as_float(v.t),
+                as_float(v.q),
+                v.u / 16.0,
+                v.v / 16.0};
+    }
+
+    // Blends three vertices by weights that sum to one. Unshaded colour comes from the last.
+    Fragment interpolate(std::array<double, 3> w, s32 x, s32 y) const {
+        const GsVertex& a = p_.vertices[0];
+        const GsVertex& b = p_.vertices[1];
+        const GsVertex& c = p_.vertices[2];
+
+        const auto mix = [&](auto field) {
+            return w[0] * static_cast<double>(field(a)) + w[1] * static_cast<double>(field(b)) +
+                   w[2] * static_cast<double>(field(c));
+        };
+
+        Fragment f = fragment_from(c, x, y);
+
+        f.z = static_cast<u32>(mix([](const GsVertex& v) { return v.z; }));
+        f.fog = static_cast<s32>(mix([](const GsVertex& v) { return v.fog; }));
+        f.s = mix([](const GsVertex& v) { return as_float(v.s); });
+        f.t = mix([](const GsVertex& v) { return as_float(v.t); });
+        f.q = mix([](const GsVertex& v) { return as_float(v.q); });
+        f.u = mix([](const GsVertex& v) { return v.u; }) / 16.0;
+        f.v = mix([](const GsVertex& v) { return v.v; }) / 16.0;
+
+        if (p_.gouraud) {
+            f.color = Rgba{static_cast<s32>(mix([](const GsVertex& v) { return v.r; })),
+                           static_cast<s32>(mix([](const GsVertex& v) { return v.g; })),
+                           static_cast<s32>(mix([](const GsVertex& v) { return v.b; })),
+                           static_cast<s32>(mix([](const GsVertex& v) { return v.a; }))};
+        }
+        return f;
+    }
+
+    void draw_point() {
+        const GsVertex& v = p_.vertices[0];
+        shade(fragment_from(v, (v.x + subpixels / 2) >> 4, (v.y + subpixels / 2) >> 4));
+    }
+
+    // A line covers the pixels it passes through, without its end point, so strips join cleanly.
+    void draw_line() {
+        const GsVertex& a = p_.vertices[0];
+        const GsVertex& b = p_.vertices[1];
+
+        const s32 x0 = (a.x + subpixels / 2) >> 4;
+        const s32 y0 = (a.y + subpixels / 2) >> 4;
+        const s32 x1 = (b.x + subpixels / 2) >> 4;
+        const s32 y1 = (b.y + subpixels / 2) >> 4;
+
+        const s32 steps = std::max(std::abs(x1 - x0), std::abs(y1 - y0));
+
+        for (s32 step = 0; step < steps; ++step) {
+            const double t = static_cast<double>(step) / steps;
+            const s32 x = x0 + static_cast<s32>(std::lround((x1 - x0) * t));
+            const s32 y = y0 + static_cast<s32>(std::lround((y1 - y0) * t));
+
+            Fragment f = fragment_from(b, x, y);
+            const auto mix = [t](double from, double to) { return from + (to - from) * t; };
+
+            f.z = static_cast<u32>(mix(a.z, b.z));
+            f.fog = static_cast<s32>(mix(a.fog, b.fog));
+            f.s = mix(as_float(a.s), as_float(b.s));
+            f.t = mix(as_float(a.t), as_float(b.t));
+            f.q = mix(as_float(a.q), as_float(b.q));
+            f.u = mix(a.u, b.u) / 16.0;
+            f.v = mix(a.v, b.v) / 16.0;
+
+            if (p_.gouraud) {
+                f.color = Rgba{static_cast<s32>(mix(a.r, b.r)), static_cast<s32>(mix(a.g, b.g)),
+                               static_cast<s32>(mix(a.b, b.b)), static_cast<s32>(mix(a.a, b.a))};
+            }
+            shade(f);
+        }
+    }
+
+    void draw_sprite() {
+        const GsVertex& a = p_.vertices[0];
+        const GsVertex& b = p_.vertices[1];
+
+        const s32 left = std::min(a.x, b.x);
+        const s32 right = std::max(a.x, b.x);
+        const s32 top = std::min(a.y, b.y);
+        const s32 bottom = std::max(a.y, b.y);
+
+        if (left == right || top == bottom) {
+            return;
+        }
+
+        // Pixels sit at integer positions, and the right and bottom edges aren't drawn.
+        const s32 first_x = std::max((left + subpixels - 1) >> 4, scissor_x0_);
+        const s32 end_x = std::min(((right + subpixels - 1) >> 4) - 1, scissor_x1_);
+        const s32 first_y = std::max((top + subpixels - 1) >> 4, scissor_y0_);
+        const s32 end_y = std::min(((bottom + subpixels - 1) >> 4) - 1, scissor_y1_);
+
+        Fragment f = fragment_from(b, 0, 0);
+
+        const double width = b.x - a.x;
+        const double height = b.y - a.y;
+
+        for (s32 y = first_y; y <= end_y; ++y) {
+            const double ty = (y * subpixels - a.y) / height;
+            f.y = y;
+            f.t = as_float(a.t) + (as_float(b.t) - as_float(a.t)) * ty;
+            f.v = (a.v + (static_cast<double>(b.v) - a.v) * ty) / 16.0;
+
+            for (s32 x = first_x; x <= end_x; ++x) {
+                const double tx = (x * subpixels - a.x) / width;
+                f.x = x;
+                f.s = as_float(a.s) + (as_float(b.s) - as_float(a.s)) * tx;
+                f.u = (a.u + (static_cast<double>(b.u) - a.u) * tx) / 16.0;
+                shade(f);
+            }
+        }
+    }
+
+    void draw_triangle() {
+        const GsVertex* a = &p_.vertices[0];
+        const GsVertex* b = &p_.vertices[1];
+        const GsVertex* c = &p_.vertices[2];
+
+        const auto cross = [](const GsVertex& from, const GsVertex& to, s64 x, s64 y) {
+            return (s64{to.x} - from.x) * (y - from.y) - (s64{to.y} - from.y) * (x - from.x);
+        };
+
+        const s64 area = cross(*a, *b, c->x, c->y);
+        if (area == 0) {
+            return;
+        }
+
+        // Keeps a consistent winding, while the weights still follow the original vertices.
+        const bool flipped = area < 0;
+        if (flipped) {
+            std::swap(a, b);
+        }
+        const double total = static_cast<double>(std::abs(area));
+
+        const auto top_or_left = [](const GsVertex& from, const GsVertex& to) {
+            const s32 dy = to.y - from.y;
+            return dy < 0 || (dy == 0 && to.x > from.x);
+        };
+
+        const bool edge_ab = top_or_left(*a, *b);
+        const bool edge_bc = top_or_left(*b, *c);
+        const bool edge_ca = top_or_left(*c, *a);
+
+        const s32 left = std::min({a->x, b->x, c->x});
+        const s32 right = std::max({a->x, b->x, c->x});
+        const s32 top = std::min({a->y, b->y, c->y});
+        const s32 bottom = std::max({a->y, b->y, c->y});
+
+        const s32 first_x = std::max((left + subpixels - 1) >> 4, scissor_x0_);
+        const s32 last_x = std::min(right >> 4, scissor_x1_);
+        const s32 first_y = std::max((top + subpixels - 1) >> 4, scissor_y0_);
+        const s32 last_y = std::min(bottom >> 4, scissor_y1_);
+
+        for (s32 y = first_y; y <= last_y; ++y) {
+            for (s32 x = first_x; x <= last_x; ++x) {
+                const s64 px = s64{x} * subpixels;
+                const s64 py = s64{y} * subpixels;
+
+                const s64 e_ab = cross(*a, *b, px, py);
+                const s64 e_bc = cross(*b, *c, px, py);
+                const s64 e_ca = cross(*c, *a, px, py);
+
+                const bool inside = (e_ab > 0 || (e_ab == 0 && edge_ab)) &&
+                                    (e_bc > 0 || (e_bc == 0 && edge_bc)) &&
+                                    (e_ca > 0 || (e_ca == 0 && edge_ca));
+                if (!inside) {
+                    continue;
+                }
+
+                const double wc = static_cast<double>(e_ab) / total;
+                const double wa = static_cast<double>(e_bc) / total;
+                const double wb = static_cast<double>(e_ca) / total;
+
+                shade(interpolate(flipped ? std::array{wb, wa, wc} : std::array{wa, wb, wc}, x, y));
+            }
+        }
+    }
+
+    Rgba expand_alpha(Rgba c, Psm psm, bool stencil_bit) const {
+        const auto ta0 = static_cast<s32>(bits(p_.texa, 7, 0));
+        const auto ta1 = static_cast<s32>(bits(p_.texa, 39, 32));
+        const bool black_is_clear = bit(p_.texa, 15);
+        const bool black = c.r == 0 && c.g == 0 && c.b == 0;
+
+        if (has_no_alpha(psm)) {
+            c.a = black_is_clear && black ? 0 : ta0;
+        } else if (is_16_bit(psm)) {
+            c.a = stencil_bit ? ta1 : (black_is_clear && black ? 0 : ta0);
+        }
+        return c;
+    }
+
+    Rgba clut_color(u32 index) const {
+        const auto clut_format = static_cast<Psm>(bits(p_.tex0, 54, 51));
+        const u32 entry = clut_[index & 0xFF];
+
+        if (is_16_bit(clut_format)) {
+            const Rgba c = unpack_ct16(entry);
+            return expand_alpha(c, clut_format, (entry >> 15) != 0);
+        }
+        return unpack_ct32(entry);
+    }
+
+    Rgba texel(s32 u, s32 v) const {
+        const u32 clamp_mode_u = static_cast<u32>(bits(p_.clamp, 1, 0));
+        const u32 clamp_mode_v = static_cast<u32>(bits(p_.clamp, 3, 2));
+
+        const s32 x = wrap(u, tex_w_, clamp_mode_u, static_cast<s32>(bits(p_.clamp, 13, 4)),
+                           static_cast<s32>(bits(p_.clamp, 23, 14)));
+        const s32 y = wrap(v, tex_h_, clamp_mode_v, static_cast<s32>(bits(p_.clamp, 33, 24)),
+                           static_cast<s32>(bits(p_.clamp, 43, 34)));
+
+        const u32 raw = vram_.read_pixel(tex_psm_, tex_base_, tex_width_, static_cast<u32>(x),
+                                         static_cast<u32>(y));
+
+        switch (tex_psm_) {
+        case Psm::Ct32:
+        case Psm::Z32: return unpack_ct32(raw);
+        case Psm::Ct24:
+        case Psm::Z24: return expand_alpha(unpack_ct32(raw), tex_psm_, false);
+        case Psm::Ct16:
+        case Psm::Ct16s:
+        case Psm::Z16:
+        case Psm::Z16s: return expand_alpha(unpack_ct16(raw), tex_psm_, (raw >> 15) != 0);
+        case Psm::T4:
+        case Psm::T4hl:
+        case Psm::T4hh: return clut_color(raw + static_cast<u32>(bits(p_.tex0, 60, 56)) * 16);
+        default: return clut_color(raw);
+        }
+    }
+
+    Rgba sample(const Fragment& f) const {
+        double u = f.u;
+        double v = f.v;
+
+        if (!p_.use_uv) {
+            const double q = f.q != 0.0 ? f.q : 1.0;
+            u = f.s / q * tex_w_;
+            v = f.t / q * tex_h_;
+        }
+
+        if (!bit(p_.tex1, 5)) {
+            return texel(static_cast<s32>(std::floor(u)), static_cast<s32>(std::floor(v)));
+        }
+
+        // Texels are centred on .5, so a bilinear sample starts half a texel back.
+        const double fu = u - 0.5;
+        const double fv = v - 0.5;
+        const auto iu = static_cast<s32>(std::floor(fu));
+        const auto iv = static_cast<s32>(std::floor(fv));
+        const auto wu = static_cast<s32>((fu - iu) * 16);
+        const auto wv = static_cast<s32>((fv - iv) * 16);
+
+        const Rgba c00 = texel(iu, iv);
+        const Rgba c10 = texel(iu + 1, iv);
+        const Rgba c01 = texel(iu, iv + 1);
+        const Rgba c11 = texel(iu + 1, iv + 1);
+
+        const auto filter = [&](s32 a, s32 b, s32 c, s32 d) {
+            const s32 top = a * (16 - wu) + b * wu;
+            const s32 bottom = c * (16 - wu) + d * wu;
+            return (top * (16 - wv) + bottom * wv) >> 8;
+        };
+
+        return {filter(c00.r, c10.r, c01.r, c11.r), filter(c00.g, c10.g, c01.g, c11.g),
+                filter(c00.b, c10.b, c01.b, c11.b), filter(c00.a, c10.a, c01.a, c11.a)};
+    }
+
+    // The texture function, from TEX0.TFX and TCC.
+    Rgba apply_texture(const Rgba& vertex, const Rgba& t) const {
+        const auto function = static_cast<u32>(bits(p_.tex0, 36, 35));
+        const bool texture_alpha = bit(p_.tex0, 34);
+
+        const auto modulate = [](s32 a, s32 b) { return std::min((a * b) >> 7, 255); };
+
+        Rgba out = vertex;
+
+        switch (function) {
+        case 0: // MODULATE
+            out = {modulate(vertex.r, t.r), modulate(vertex.g, t.g), modulate(vertex.b, t.b),
+                   texture_alpha ? modulate(vertex.a, t.a) : vertex.a};
+            break;
+        case 1: // DECAL
+            out = {t.r, t.g, t.b, texture_alpha ? t.a : vertex.a};
+            break;
+        default: { // HIGHLIGHT and HIGHLIGHT2
+            const auto highlight = [&](s32 a, s32 b) {
+                return std::min(((a * b) >> 7) + vertex.a, 255);
+            };
+            const s32 alpha = function == 2 ? std::min(t.a + vertex.a, 255) : t.a;
+            out = {highlight(vertex.r, t.r), highlight(vertex.g, t.g), highlight(vertex.b, t.b),
+                   texture_alpha ? alpha : vertex.a};
+            break;
+        }
+        }
+        return out;
+    }
+
+    Rgba apply_fog(const Rgba& c, s32 fog) const {
+        const auto fog_r = static_cast<s32>(bits(p_.fogcol, 7, 0));
+        const auto fog_g = static_cast<s32>(bits(p_.fogcol, 15, 8));
+        const auto fog_b = static_cast<s32>(bits(p_.fogcol, 23, 16));
+
+        const auto mix = [&](s32 color, s32 distant) {
+            return ((fog * color) >> 8) + (((255 - fog) * distant) >> 8);
+        };
+        return {mix(c.r, fog_r), mix(c.g, fog_g), mix(c.b, fog_b), c.a};
+    }
+
+    bool alpha_passes(s32 a) const {
+        const auto reference = static_cast<s32>(bits(p_.test, 11, 4));
+
+        switch (bits(p_.test, 3, 1)) {
+        case 0: return false;
+        case 1: return true;
+        case 2: return a < reference;
+        case 3: return a <= reference;
+        case 4: return a == reference;
+        case 5: return a >= reference;
+        case 6: return a > reference;
+        default: return a != reference;
+        }
+    }
+
+    u32 read_frame(s32 x, s32 y) const {
+        const u32 raw = vram_.read_pixel(frame_psm_, frame_base_, frame_width_, static_cast<u32>(x),
+                                         static_cast<u32>(y));
+        if (is_16_bit(frame_psm_)) {
+            return pack_ct32(unpack_ct16(raw));
+        }
+        return has_no_alpha(frame_psm_) ? raw | (opaque_alpha << 24) : raw;
+    }
+
+    void write_frame(s32 x, s32 y, u32 value) {
+        vram_.write_pixel(frame_psm_, frame_base_, frame_width_, static_cast<u32>(x),
+                          static_cast<u32>(y), is_16_bit(frame_psm_) ? pack_ct16(value) : value);
+    }
+
+    bool destination_alpha_passes(u32 destination) const {
+        if (!bit(p_.test, 14) || has_no_alpha(frame_psm_)) {
+            return true;
+        }
+        const bool wanted = bit(p_.test, 15);
+        return bit(destination, 31) == wanted;
+    }
+
+    bool depth_passes(s32 x, s32 y, u32 z) const {
+        const auto stored = [&] {
+            return vram_.read_pixel(z_psm_, z_base_, frame_width_, static_cast<u32>(x),
+                                    static_cast<u32>(y));
+        };
+
+        switch (bits(p_.test, 18, 17)) {
+        case 0: return false;
+        case 1: return true;
+        case 2: return z >= stored();
+        default: return z > stored();
+        }
+    }
+
+    s32 blend_channel(s32 source, s32 destination, s32 alpha) const {
+        const auto choose = [&](u64 selector) {
+            return selector == 0 ? source : (selector == 1 ? destination : 0);
+        };
+        const s32 difference = choose(bits(p_.alpha, 1, 0)) - choose(bits(p_.alpha, 3, 2));
+        return ((difference * alpha) >> 7) + choose(bits(p_.alpha, 7, 6));
+    }
+
+    Rgba blend(const Rgba& source, const Rgba& destination) const {
+        s32 alpha = 0;
+
+        switch (bits(p_.alpha, 5, 4)) {
+        case 0: alpha = source.a; break;
+        case 1: alpha = destination.a; break;
+        default: alpha = static_cast<s32>(bits(p_.alpha, 39, 32)); break;
+        }
+
+        return {blend_channel(source.r, destination.r, alpha),
+                blend_channel(source.g, destination.g, alpha),
+                blend_channel(source.b, destination.b, alpha), source.a};
+    }
+
+    s32 finish_channel(s32 value) const {
+        return bit(p_.colclamp, 0) ? std::clamp(value, 0, 255) : value & 0xFF;
+    }
+
+    Rgba finish_color(Rgba c, s32 x, s32 y) const {
+        if (bit(p_.dthe, 0) && is_16_bit(frame_psm_)) {
+            const unsigned shift = static_cast<unsigned>((y & 3) * 16 + (x & 3) * 4);
+            const auto entry = static_cast<u32>((p_.dimx >> shift) & 7);
+            const s32 offset = sign_extend<3>(entry);
+            c.r += offset;
+            c.g += offset;
+            c.b += offset;
+        }
+        return {finish_channel(c.r), finish_channel(c.g), finish_channel(c.b), c.a};
+    }
+
+    void shade(const Fragment& f) {
+        if (f.x < scissor_x0_ || f.x > scissor_x1_ || f.y < scissor_y0_ || f.y > scissor_y1_) {
+            return;
+        }
+
+        const u64 scan_mask = bits(p_.scanmsk, 1, 0);
+        if ((scan_mask == 2 && (f.y & 1) == 0) || (scan_mask == 3 && (f.y & 1) != 0)) {
+            return;
+        }
+
+        Rgba color = f.color;
+
+        if (p_.textured) {
+            color = apply_texture(color, sample(f));
+        }
+        if (p_.fogged) {
+            color = apply_fog(color, f.fog);
+        }
+
+        bool write_color = true;
+        bool write_alpha = true;
+        bool write_depth = z_write_;
+
+        if (bit(p_.test, 0) && !alpha_passes(color.a)) {
+            switch (bits(p_.test, 13, 12)) {
+            case 0: return;
+            case 1: write_depth = false; break;
+            case 2: write_color = false; break;
+            default:
+                write_alpha = false;
+                write_depth = false;
+                break;
+            }
+        }
+
+        const u32 destination = read_frame(f.x, f.y);
+
+        if (!destination_alpha_passes(destination)) {
+            return;
+        }
+
+        const u32 z = std::min(f.z, z_limit_);
+
+        if (bit(p_.test, 16) && !depth_passes(f.x, f.y, z)) {
+            return;
+        }
+
+        if (write_depth) {
+            vram_.write_pixel(z_psm_, z_base_, frame_width_, static_cast<u32>(f.x),
+                              static_cast<u32>(f.y), z);
+        }
+
+        if (!write_color) {
+            return;
+        }
+
+        const bool per_pixel_off = bit(p_.pabe, 0) && color.a < static_cast<s32>(opaque_alpha);
+        if (p_.blended && !per_pixel_off) {
+            color = blend(color, unpack_ct32(destination));
+        }
+
+        color = finish_color(color, f.x, f.y);
+
+        if (bit(p_.fba, 0)) {
+            color.a |= static_cast<s32>(opaque_alpha);
+        }
+
+        u32 mask = frame_mask_;
+        if (!write_alpha) {
+            mask |= 0xFF000000;
+        }
+
+        write_frame(f.x, f.y, (pack_ct32(color) & ~mask) | (destination & mask));
+    }
+
+    const GsPrimitive& p_;
+    Vram& vram_;
+    const GsClut& clut_;
+
+    Psm frame_psm_;
+    u32 frame_base_;
+    u32 frame_width_;
+    u32 frame_mask_;
+
+    Psm z_psm_;
+    u32 z_base_;
+    bool z_write_;
+    u32 z_limit_;
+
+    s32 scissor_x0_;
+    s32 scissor_x1_;
+    s32 scissor_y0_;
+    s32 scissor_y1_;
+
+    Psm tex_psm_;
+    u32 tex_base_;
+    u32 tex_width_;
+    s32 tex_w_;
+    s32 tex_h_;
+};
+
+} // namespace
+
+void SoftwareRenderer::draw(const GsPrimitive& primitive, Vram& vram, const GsClut& clut) {
+    Draw{primitive, vram, clut}.run();
+}

@@ -3,11 +3,13 @@
 #include "bus/bus.h"
 #include "common/log.h"
 #include "common/types.h"
+#include "gs/gs_renderer.h"
 #include "gs/vram.h"
 #include "sim/scheduler.h"
 
 #include <array>
 #include <functional>
+#include <memory>
 #include <vector>
 
 // The GS as the rest of the machine sees it: registers, video timing and local memory. Timing
@@ -21,6 +23,38 @@ public:
     static constexpr u32 display_lines = 240;
 
     // General registers, from the GIF.
+    static constexpr u8 reg_prim = 0x00;
+    static constexpr u8 reg_rgbaq = 0x01;
+    static constexpr u8 reg_st = 0x02;
+    static constexpr u8 reg_uv = 0x03;
+    static constexpr u8 reg_xyzf2 = 0x04;
+    static constexpr u8 reg_xyz2 = 0x05;
+    static constexpr u8 reg_tex0_1 = 0x06;
+    static constexpr u8 reg_tex0_2 = 0x07;
+    static constexpr u8 reg_clamp_1 = 0x08;
+    static constexpr u8 reg_fog = 0x0A;
+    static constexpr u8 reg_xyzf3 = 0x0C;
+    static constexpr u8 reg_xyz3 = 0x0D;
+    static constexpr u8 reg_tex1_1 = 0x14;
+    static constexpr u8 reg_tex2_1 = 0x16;
+    static constexpr u8 reg_tex2_2 = 0x17;
+    static constexpr u8 reg_xyoffset_1 = 0x18;
+    static constexpr u8 reg_prmodecont = 0x1A;
+    static constexpr u8 reg_prmode = 0x1B;
+    static constexpr u8 reg_texclut = 0x1C;
+    static constexpr u8 reg_scanmsk = 0x22;
+    static constexpr u8 reg_texa = 0x3B;
+    static constexpr u8 reg_fogcol = 0x3D;
+    static constexpr u8 reg_scissor_1 = 0x40;
+    static constexpr u8 reg_alpha_1 = 0x42;
+    static constexpr u8 reg_dimx = 0x44;
+    static constexpr u8 reg_dthe = 0x45;
+    static constexpr u8 reg_colclamp = 0x46;
+    static constexpr u8 reg_test_1 = 0x47;
+    static constexpr u8 reg_pabe = 0x49;
+    static constexpr u8 reg_fba_1 = 0x4A;
+    static constexpr u8 reg_frame_1 = 0x4C;
+    static constexpr u8 reg_zbuf_1 = 0x4E;
     static constexpr u8 reg_bitbltbuf = 0x50;
     static constexpr u8 reg_trxpos = 0x51;
     static constexpr u8 reg_trxreg = 0x52;
@@ -43,11 +77,19 @@ public:
 
     Vram& vram() { return vram_; }
 
+    // Takes effect at the next draw.
+    void set_renderer(std::unique_ptr<GsRenderer> renderer) { renderer_ = std::move(renderer); }
+
     std::function<void()> on_interrupt;
     std::function<void(bool)> on_hblank;
     std::function<void(bool)> on_vblank;
 
 private:
+    void kick_vertex(u64 packed_xy_z, bool has_fog, bool draws);
+    void draw_primitive();
+    void load_clut(u64 tex0);
+    u32 clut_entry(u32 index, bool four_bit, u64 tex0) const;
+
     void begin_line();
     void end_hblank();
     void raise_status(u32 flag);
@@ -60,7 +102,14 @@ private:
 
     Scheduler& scheduler_;
     Vram vram_;
+    std::unique_ptr<GsRenderer> renderer_;
     std::array<u64, 256> registers_{};
+
+    std::array<GsVertex, 3> queue_{};
+    u32 queued_ = 0;
+    GsClut clut_{};
+    u32 clut_base_0_ = 0;
+    u32 clut_base_1_ = 0;
     std::array<u64, 16> privileged_{};
 
     u64 csr_ = 0;

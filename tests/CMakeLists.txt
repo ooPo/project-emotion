@@ -21,6 +21,7 @@ add_executable(ps2_tests
     ee/timers_test.cpp
     gs/gif_test.cpp
     gs/gs_test.cpp
+    gs/rasterizer_test.cpp
     gs/vram_test.cpp
     machine/elf_test.cpp
     machine/machine_test.cpp

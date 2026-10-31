@@ -46,16 +46,12 @@ public:
 
 } // namespace
 
-TEST_CASE("EE test programs pass") {
-    const std::string name =
-        GENERATE("alu", "memory", "mmi", "fpu", "exceptions", "tlb", "timer", "gs");
-    INFO(name);
+namespace {
 
+// Loads a program and runs it until it reports a result.
+u32 run_program(Ps2& ps2, const std::string& name) {
     const std::vector<u8> program = read_program(name);
     REQUIRE_FALSE(program.empty());
-
-    CapturedConsole console;
-    Ps2 ps2 = make_ps2();
 
     const auto image = load_elf(program, ps2.bus);
     REQUIRE(image.has_value());
@@ -67,9 +63,75 @@ TEST_CASE("EE test programs pass") {
         ps2.machine.run_until(cycles * ticks_per_ee_cycle);
         result = ps2.bus.read<u32>(result_address);
     }
+    return result;
+}
+
+} // namespace
+
+TEST_CASE("EE test programs pass") {
+    const std::string name =
+        GENERATE("alu", "memory", "mmi", "fpu", "exceptions", "tlb", "timer", "gs", "draw");
+    INFO(name);
+
+    CapturedConsole console;
+    Ps2 ps2 = make_ps2();
+
+    const u32 result = run_program(ps2, name);
 
     INFO("failed check at source line " << ps2.bus.read<u32>(result_address + 4));
     CHECK(result == result_passed);
     CHECK(result != result_failed);
     CHECK(console.lines == std::vector<std::string>{"PASS"});
+}
+
+TEST_CASE("the draw program paints the expected scene") {
+    constexpr u32 width = 4;
+    constexpr u32 background = 0x80301000;
+
+    Ps2 ps2 = make_ps2();
+    REQUIRE(run_program(ps2, "draw") == result_passed);
+
+    const auto pixel = [&](u32 x, u32 y) {
+        return ps2.gs.vram().read_pixel(Psm::Ct32, 0, width, x, y);
+    };
+
+    CHECK(pixel(250, 250) == background);
+
+    // The triangle's corners are pure, and its middle mixes all three.
+    CHECK((pixel(128, 24) & 0xFF) > 0xE0);
+    CHECK(((pixel(36, 216) >> 8) & 0xFF) > 0xE0);
+    CHECK(((pixel(216, 216) >> 16) & 0xFF) > 0xE0);
+
+    const u32 middle = pixel(128, 150);
+    CHECK((middle & 0xFF) > 0x20);
+    CHECK(((middle >> 8) & 0xFF) > 0x20);
+    CHECK(((middle >> 16) & 0xFF) > 0x20);
+
+    // The textured sprite sits on top, smoothly filtered from a 2x2 texture.
+    CHECK(pixel(8, 8) == 0x800000FF);
+    CHECK(pixel(87, 8) == 0x8000FF00);
+    CHECK(pixel(8, 87) == 0x80FF0000);
+    CHECK((pixel(87, 87) & 0x00F0F0F0) == 0x00F0F0F0);
+
+    const u32 center = pixel(48, 48);
+    CHECK((center & 0xFF) > 0x60);
+    CHECK(((center >> 8) & 0xFF) > 0x60);
+    CHECK(((center >> 16) & 0xFF) > 0x60);
+}
+
+TEST_CASE("a frame is the same on every run") {
+    const auto frame_hash = [] {
+        Ps2 ps2 = make_ps2();
+        REQUIRE(run_program(ps2, "draw") == result_passed);
+
+        u64 hash = 14695981039346656037ULL;
+        for (u32 y = 0; y < 256; ++y) {
+            for (u32 x = 0; x < 256; ++x) {
+                hash = (hash ^ ps2.gs.vram().read_pixel(Psm::Ct32, 0, 4, x, y)) * 1099511628211ULL;
+            }
+        }
+        return hash;
+    };
+
+    CHECK(frame_hash() == frame_hash());
 }

@@ -26,7 +26,7 @@ add_library(ps2_ee STATIC
 )
 target_link_libraries(ps2_ee PUBLIC ps2_bus ps2_sim PRIVATE ps2_warnings)
 
-add_library(ps2_gs STATIC gif/gif.cpp gs/gs.cpp gs/vram.cpp)
+add_library(ps2_gs STATIC gif/gif.cpp gs/gs.cpp gs/software_renderer.cpp gs/vram.cpp)
 target_link_libraries(ps2_gs PUBLIC ps2_bus ps2_sim PRIVATE ps2_warnings)
 
 add_library(ps2_machine STATIC machine/elf.cpp machine/machine.cpp machine/ps2.cpp)

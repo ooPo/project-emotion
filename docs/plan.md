@@ -85,7 +85,8 @@ early, so the order of M2 and M4 gets reassessed once the BIOS needs more.
 - [x] GS privileged registers, including `SIGNAL`, `FINISH` and interrupts
 - [x] Timer gating and H-blank clocking from GS timing
 - [x] VRAM, with the swizzled pixel storage formats
-- [ ] Software rasterizer: flat, Gouraud, then textured
+- [x] Software rasterizer: flat, Gouraud, then textured
+- [ ] Rasterizer: mipmaps, antialiasing and draw timing
 - [ ] Display output through the CRT registers
 - [ ] Host window with SDL3
 - [ ] Bare-metal GS test programs, checked by frame hash

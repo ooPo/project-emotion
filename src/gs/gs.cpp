@@ -1,6 +1,7 @@
 #include "gs/gs.h"
 
 #include "common/bits.h"
+#include "gs/software_renderer.h"
 
 #include <algorithm>
 
@@ -39,7 +40,9 @@ constexpr u32 coordinate_range = 2048;
 
 } // namespace
 
-Gs::Gs(Scheduler& scheduler) : scheduler_{scheduler} {
+Gs::Gs(Scheduler& scheduler)
+    : scheduler_{scheduler}, renderer_{std::make_unique<SoftwareRenderer>()} {
+    registers_[reg_prmodecont] = 1;
     scheduler_.schedule(ticks_per_line, [this] { begin_line(); });
 }
 
@@ -92,6 +95,22 @@ void Gs::write_register(u8 address, u64 value) {
     registers_[address] = value;
 
     switch (address) {
+    case reg_prim: queued_ = 0; break;
+    case reg_xyzf2: kick_vertex(value, true, true); break;
+    case reg_xyz2: kick_vertex(value, false, true); break;
+    case reg_xyzf3: kick_vertex(value, true, false); break;
+    case reg_xyz3: kick_vertex(value, false, false); break;
+    case reg_tex0_1:
+    case reg_tex0_2: load_clut(value); break;
+    case reg_tex2_1:
+    case reg_tex2_2: {
+        // TEX2 is a shortcut for rewriting the format and CLUT fields of TEX0.
+        constexpr u64 tex2_fields = 0xFFFFFFE003F00000;
+        u64& tex0 = registers_[address - reg_tex2_1 + reg_tex0_1];
+        tex0 = (tex0 & ~tex2_fields) | (value & tex2_fields);
+        load_clut(tex0);
+        break;
+    }
     case reg_trxdir: start_transfer(static_cast<u32>(value & 3)); break;
     case reg_hwreg:
         if (transfer_active_) {
@@ -111,6 +130,178 @@ void Gs::write_register(u8 address, u64 value) {
         break;
     }
     default: break;
+    }
+}
+
+namespace {
+
+constexpr u32 vertices_needed(u64 type) {
+    switch (type) {
+    case 0: return 1;
+    case 1:
+    case 2:
+    case 6: return 2;
+    default: return 3;
+    }
+}
+
+} // namespace
+
+void Gs::kick_vertex(u64 packed, bool has_fog, bool draws) {
+    const u64 prim = registers_[reg_prim];
+    const u64 type = bits(prim, 2, 0);
+    const u64 attributes = registers_[reg_prmodecont] != 0 ? prim : registers_[reg_prmode];
+    const u32 context = bit(attributes, 9) ? 1 : 0;
+    const u64 offset = registers_[reg_xyoffset_1 + context];
+    const u64 rgbaq = registers_[reg_rgbaq];
+    const u64 st = registers_[reg_st];
+    const u64 uv = registers_[reg_uv];
+
+    GsVertex vertex{};
+    vertex.x = static_cast<s32>(bits(packed, 15, 0)) - static_cast<s32>(bits(offset, 15, 0));
+    vertex.y = static_cast<s32>(bits(packed, 31, 16)) - static_cast<s32>(bits(offset, 47, 32));
+    vertex.z = has_fog ? static_cast<u32>(bits(packed, 55, 32)) : static_cast<u32>(packed >> 32);
+    vertex.r = static_cast<u8>(rgbaq);
+    vertex.g = static_cast<u8>(rgbaq >> 8);
+    vertex.b = static_cast<u8>(rgbaq >> 16);
+    vertex.a = static_cast<u8>(rgbaq >> 24);
+    vertex.q = static_cast<u32>(rgbaq >> 32);
+    vertex.fog = static_cast<u8>(has_fog ? packed >> 56 : registers_[reg_fog] >> 56);
+    vertex.s = static_cast<u32>(st) & 0xFFFFFF00;
+    vertex.t = static_cast<u32>(st >> 32) & 0xFFFFFF00;
+    vertex.u = static_cast<u32>(bits(uv, 13, 0));
+    vertex.v = static_cast<u32>(bits(uv, 29, 16));
+
+    queue_[queued_++] = vertex;
+
+    if (queued_ < vertices_needed(type)) {
+        return;
+    }
+
+    if (draws && type != 7) {
+        draw_primitive();
+    }
+
+    switch (static_cast<GsPrimitiveType>(type)) {
+    case GsPrimitiveType::LineStrip:
+        queue_[0] = queue_[1];
+        queued_ = 1;
+        break;
+    case GsPrimitiveType::TriangleStrip:
+        queue_[0] = queue_[1];
+        queue_[1] = queue_[2];
+        queued_ = 2;
+        break;
+    case GsPrimitiveType::TriangleFan:
+        queue_[1] = queue_[2];
+        queued_ = 2;
+        break;
+    default: queued_ = 0; break;
+    }
+}
+
+void Gs::draw_primitive() {
+    const u64 prim = registers_[reg_prim];
+    const u64 attributes = registers_[reg_prmodecont] != 0 ? prim : registers_[reg_prmode];
+    const u32 context = bit(attributes, 9) ? 1 : 0;
+
+    GsPrimitive primitive{};
+    primitive.type = static_cast<GsPrimitiveType>(bits(prim, 2, 0));
+    primitive.vertices = queue_;
+    primitive.gouraud = bit(attributes, 3);
+    primitive.textured = bit(attributes, 4);
+    primitive.fogged = bit(attributes, 5);
+    primitive.blended = bit(attributes, 6);
+    primitive.use_uv = bit(attributes, 8);
+    primitive.frame = registers_[reg_frame_1 + context];
+    primitive.zbuf = registers_[reg_zbuf_1 + context];
+    primitive.test = registers_[reg_test_1 + context];
+    primitive.alpha = registers_[reg_alpha_1 + context];
+    primitive.scissor = registers_[reg_scissor_1 + context];
+    primitive.tex0 = registers_[reg_tex0_1 + context];
+    primitive.tex1 = registers_[reg_tex1_1 + context];
+    primitive.clamp = registers_[reg_clamp_1 + context];
+    primitive.fba = registers_[reg_fba_1 + context];
+    primitive.texa = registers_[reg_texa];
+    primitive.fogcol = registers_[reg_fogcol];
+    primitive.colclamp = registers_[reg_colclamp];
+    primitive.pabe = registers_[reg_pabe];
+    primitive.dthe = registers_[reg_dthe];
+    primitive.dimx = registers_[reg_dimx];
+    primitive.scanmsk = registers_[reg_scanmsk];
+
+    renderer_->draw(primitive, vram_, clut_);
+}
+
+// The CLUT's position in memory for each entry. CSM1 arranges 256 entries in a 16x16 square with
+// two index bits swapped, and 16 entries in an 8x2 rectangle. CSM2 is a plain row.
+u32 Gs::clut_entry(u32 index, bool four_bit, u64 tex0) const {
+    const auto base = static_cast<u32>(bits(tex0, 50, 37));
+    const auto format = static_cast<Psm>(bits(tex0, 54, 51));
+
+    if (bit(tex0, 55)) {
+        const u64 position = registers_[reg_texclut];
+        const auto width = static_cast<u32>(bits(position, 5, 0));
+        const u32 x = static_cast<u32>(bits(position, 11, 6)) * 16 + index;
+        const auto y = static_cast<u32>(bits(position, 21, 12));
+        return vram_.read_pixel(format, base, width, x, y);
+    }
+
+    if (four_bit) {
+        return vram_.read_pixel(format, base, 1, index & 7, index >> 3);
+    }
+
+    const u32 swapped = (index & 0xE7) | ((index & 0x08) << 1) | ((index & 0x10) >> 1);
+    return vram_.read_pixel(format, base, 1, swapped & 0xF, swapped >> 4);
+}
+
+void Gs::load_clut(u64 tex0) {
+    const auto psm = static_cast<Psm>(bits(tex0, 25, 20));
+    const bool four_bit = psm == Psm::T4 || psm == Psm::T4hl || psm == Psm::T4hh;
+    const bool eight_bit = psm == Psm::T8 || psm == Psm::T8h;
+    const auto base = static_cast<u32>(bits(tex0, 50, 37));
+    const auto control = static_cast<u32>(bits(tex0, 63, 61));
+
+    if (!four_bit && !eight_bit) {
+        return;
+    }
+
+    bool load = false;
+
+    switch (control) {
+    case 1: load = true; break;
+    case 2:
+        load = true;
+        clut_base_0_ = base;
+        break;
+    case 3:
+        load = true;
+        clut_base_1_ = base;
+        break;
+    case 4:
+        load = base != clut_base_0_;
+        clut_base_0_ = base;
+        break;
+    case 5:
+        load = base != clut_base_1_;
+        clut_base_1_ = base;
+        break;
+    default: break;
+    }
+
+    if (!load) {
+        return;
+    }
+
+    if (four_bit) {
+        const u32 offset = static_cast<u32>(bits(tex0, 60, 56)) * 16;
+        for (u32 i = 0; i < 16; ++i) {
+            clut_[(offset + i) & 0xFF] = clut_entry(i, true, tex0);
+        }
+    } else {
+        for (u32 i = 0; i < clut_.size(); ++i) {
+            clut_[i] = clut_entry(i, false, tex0);
+        }
     }
 }
 
