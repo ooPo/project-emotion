@@ -27,7 +27,8 @@ public:
     u32 get(u32 address) { return registers.read(address, 4).words[0]; }
 
     EeIntc intc;
-    EeSystemRegisters registers{intc};
+    Sif sif;
+    EeSystemRegisters registers{intc, sif};
 };
 
 class CapturedConsole {

@@ -9,6 +9,8 @@
 #include "ee/ee_timers.h"
 #include "gif/gif.h"
 #include "gs/gs.h"
+#include "iop/iop.h"
+#include "iop/sif.h"
 #include "machine/machine.h"
 #include "vu/vector_unit.h"
 
@@ -18,6 +20,8 @@
 inline constexpr std::size_t ps2_ram_size = 32 * 1024 * 1024;
 inline constexpr std::size_t ps2_rom_size = 4 * 1024 * 1024;
 inline constexpr u32 ps2_rom_base = 0x1FC00000;
+inline constexpr std::size_t ps2_iop_ram_size = 2 * 1024 * 1024;
+inline constexpr u32 ps2_iop_ram_on_ee = 0x1C000000;
 
 // A running stock PS2. The references stay valid for the life of `machine`.
 struct Ps2 {
@@ -31,6 +35,8 @@ struct Ps2 {
     Gif& gif;
     Gs& gs;
     VectorUnits& vector_units;
+    Bus& iop_bus;
+    Iop& iop;
 };
 
 // `bios` is copied to the start of the ROM, and may be empty. It must fit in ps2_rom_size.

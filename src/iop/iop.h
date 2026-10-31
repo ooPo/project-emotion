@@ -1,0 +1,107 @@
+#pragma once
+
+#include "bus/bus.h"
+#include "common/types.h"
+#include "sim/process.h"
+
+#include <array>
+#include <memory>
+#include <stdexcept>
+
+// Thrown for IOP behaviour the emulator can't handle yet.
+class IopFault : public std::runtime_error {
+public:
+    using std::runtime_error::runtime_error;
+};
+
+namespace iop_cop0 {
+
+inline constexpr unsigned bad_vaddr = 8;
+inline constexpr unsigned status = 12;
+inline constexpr unsigned cause = 13;
+inline constexpr unsigned epc = 14;
+inline constexpr unsigned prid = 15;
+
+inline constexpr u32 status_interrupt_enable = 1u << 0;
+inline constexpr u32 status_isolate_cache = 1u << 16;
+inline constexpr u32 status_bev = 1u << 22;
+
+inline constexpr u32 interrupt_mask = 0xFF00;
+inline constexpr u32 cause_hardware_interrupt = 1u << 10;
+inline constexpr u32 cause_bd = 1u << 31;
+
+// The BIOS runs on both CPUs, and takes the IOP path for anything below 0x59. The exact value is
+// from memory of PCSX2.
+inline constexpr u32 prid_value = 0x1F;
+
+} // namespace iop_cop0
+
+// Everything software can see in the IOP core.
+struct IopState {
+    IopState() { reset(); }
+
+    void reset();
+
+    void jump_to(u32 address) {
+        pc = address;
+        next_pc = address + 4;
+        in_delay_slot = false;
+    }
+
+    std::array<u32, 32> gpr;
+    u32 hi;
+    u32 lo;
+    u32 pc;
+    u32 next_pc;
+    bool in_delay_slot;
+
+    // A load's result reaches its register one instruction late.
+    u32 pending_load_register;
+    u32 pending_load_value;
+
+    std::array<u32, 32> cop0;
+};
+
+// Executes R3000A instructions one at a time, each costing one IOP cycle for now.
+class IopInterpreter {
+public:
+    explicit IopInterpreter(Bus& bus) : bus_{bus} {}
+
+    u64 run(IopState& state, u64 max_cycles);
+    u64 take_elapsed_cycles();
+    void set_remaining_cycles(u64 cycles) { remaining_cycles_ = cycles; }
+
+private:
+    void step(IopState& state);
+    void execute(IopState& state, u32 raw, u32 address);
+    void write_register(IopState& state, u32 reg, u32 value);
+
+    template <class T> T load(IopState& state, u32 address);
+    template <class T> void store(IopState& state, u32 address, T value);
+
+    u32 load_merge_base(const IopState& state, u32 reg) const;
+
+    Bus& bus_;
+    u64 elapsed_cycles_ = 0;
+    u64 remaining_cycles_ = 0;
+    u32 written_register_ = 0;
+    u32 arriving_register_ = 0;
+    u32 arriving_value_ = 0;
+};
+
+class Iop : public Process {
+public:
+    Iop(Scheduler& scheduler, Bus& bus);
+
+    IopState& state() { return state_; }
+
+    // These bring guest time up to date around a device access, like the EE's.
+    void catch_up();
+    void update_budget();
+
+private:
+    void main() override;
+
+    IopState state_;
+    IopInterpreter interpreter_;
+};

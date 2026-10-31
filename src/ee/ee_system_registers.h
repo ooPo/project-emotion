@@ -4,6 +4,7 @@
 #include "common/log.h"
 #include "common/types.h"
 #include "ee/ee_intc.h"
+#include "iop/sif.h"
 
 #include <string>
 
@@ -32,7 +33,7 @@ public:
     static constexpr u32 base_address = 0x1000F000;
     static constexpr u32 mapped_size = Bus::page_size;
 
-    explicit EeSystemRegisters(EeIntc& intc) : intc_{intc} {}
+    EeSystemRegisters(EeIntc& intc, Sif& sif) : intc_{intc}, sif_{sif} {}
 
     u128 read(u32 address, unsigned bytes) override;
     void write(u32 address, unsigned bytes, u128 value) override;
@@ -46,6 +47,7 @@ private:
     void write_console(char character);
 
     EeIntc& intc_;
+    Sif& sif_;
     std::string console_line_;
     u32 dma_enable_ = reset_dma_enable;
     u32 rdram_command_ = 0;

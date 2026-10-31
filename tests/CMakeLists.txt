@@ -24,6 +24,7 @@ add_executable(ps2_tests
     gs/gs_test.cpp
     gs/rasterizer_test.cpp
     gs/vram_test.cpp
+    iop/iop_test.cpp
     machine/elf_test.cpp
     machine/machine_test.cpp
     sim/channel_test.cpp

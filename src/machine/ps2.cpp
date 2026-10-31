@@ -17,7 +17,12 @@ Ps2 make_ps2(std::span<const u8> bios) {
     auto& ee = m.add<Ee>(std::make_unique<EeInterpreter>(bus, &vector_units));
     auto& intc = m.add<EeIntc>();
     auto& timers = m.add<EeTimers>();
-    auto& system_registers = m.add<EeSystemRegisters>(intc);
+    auto& sif = m.add<Sif>();
+    auto& system_registers = m.add<EeSystemRegisters>(intc, sif);
+    auto& iop_bus = m.add<Bus>();
+    auto& iop_ram = m.add<Memory>(ps2_iop_ram_size);
+    auto& iop = m.add<Iop>(iop_bus);
+    auto& sif_port = m.add<SifIopPort>(sif);
     auto& boot_status = m.add<EeBootStatusRegisters>();
     auto& dmac = m.add<EeDmac>(bus, std::span<u8>{ee.state().scratchpad});
     auto& gif = m.add<Gif>();
@@ -32,6 +37,13 @@ Ps2 make_ps2(std::span<const u8> bios) {
     bus.map_memory(0, ram, Bus::Access::ReadWrite);
     bus.map_memory(ps2_rom_base, rom, Bus::Access::ReadOnly);
     vector_units.map(bus);
+    bus.map_memory(ps2_iop_ram_on_ee, iop_ram, Bus::Access::ReadWrite);
+
+    iop_bus.map_memory(0, iop_ram, Bus::Access::ReadWrite);
+    iop_bus.map_memory(ps2_rom_base, rom, Bus::Access::ReadOnly);
+    iop_bus.map_device(Sif::iop_base, Bus::page_size, sif_port);
+    iop_bus.before_device_access = [&iop] { iop.catch_up(); };
+    iop_bus.after_device_access = [&iop] { iop.update_budget(); };
     bus.map_device(EeTimers::base_address, EeTimers::mapped_size, timers);
     bus.map_device(EeBootStatusRegisters::base_address, EeBootStatusRegisters::mapped_size,
                    boot_status);
@@ -69,5 +81,7 @@ Ps2 make_ps2(std::span<const u8> bios) {
         .gif = gif,
         .gs = gs,
         .vector_units = vector_units,
+        .iop_bus = iop_bus,
+        .iop = iop,
     };
 }

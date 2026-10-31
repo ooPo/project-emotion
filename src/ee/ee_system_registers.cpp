@@ -80,6 +80,11 @@ void EeSystemRegisters::write_console(char character) {
 u128 EeSystemRegisters::read(u32 address, unsigned bytes) {
     u128 value{};
 
+    if (address >= Sif::ee_base && address < Sif::ee_end) {
+        value.words[0] = sif_.read(address - Sif::ee_base);
+        return value;
+    }
+
     switch (address) {
     case EeIntc::stat_address:
     case EeIntc::mask_address: return intc_.read(address, bytes);
@@ -96,6 +101,11 @@ u128 EeSystemRegisters::read(u32 address, unsigned bytes) {
 }
 
 void EeSystemRegisters::write(u32 address, unsigned bytes, u128 value) {
+    if (address >= Sif::ee_base && address < Sif::ee_end) {
+        sif_.write_from_ee(address - Sif::ee_base, value.words[0]);
+        return;
+    }
+
     switch (address) {
     case EeIntc::stat_address:
     case EeIntc::mask_address: intc_.write(address, bytes, value); break;

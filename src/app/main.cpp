@@ -99,6 +99,7 @@ int run(Ps2& ps2, u64 cycles, const Options& options) {
     }
 
     print_state(ps2.ee.state());
+    std::println("iop pc {:#010x}", ps2.iop.state().pc);
 
     const GsFrame frame = ps2.gs.current_frame();
     if (frame.width != 0) {

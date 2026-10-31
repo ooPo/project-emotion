@@ -31,12 +31,13 @@ Decoding them turned a silent failure into this:
 **Lesson:** wire up a machine's debug output before anything else that's hard
 to diagnose.
 
-### The BIOS measures the CPU clock against a timer
+### The BIOS measures the CPU clock against H-blanks
 
-*Observed.* Boot spins reading `T0_COUNT` tens of thousands of times, and later
-reports `cpuclk:295Mhz detected`. ps2tek says SCPH-39001 measures this way. It
-makes a useful early check: the emulator's timers and guest time have to agree
-for that number to come out right.
+*Observed, ps2tek.* Boot spins reading `T0_COUNT` tens of thousands of times,
+and later reports `cpuclk:295Mhz detected`. ps2tek says SCPH-39001 counts
+H-blanks with an EE timer, where SCPH-10000 uses `COP0.Count`. When our run
+first printed that number, H-blank was only a fixed estimate, so this check
+depends on timer clocks and guest time agreeing, and on the line rate.
 
 ### `InitRDRAM`'s failure had nothing to do with RDRAM
 
@@ -91,6 +92,21 @@ Only then does it start DMA channel 5 (SIF0) and poll `0x1000F230`, where it
 really does wait for the IOP. The VIF, IPU and SIF registers it touches on the
 way read as zero. `CPUID=2e20` is simply our placeholder `PRId` printed back, so
 it confirms nothing.
+
+### One BIOS image boots both CPUs
+
+*Observed, ps2tek.* The EE and IOP both start at `0xBFC00000`, in the same ROM,
+and the first thing the code does is read `PRId` to find out which CPU it's
+running on. Starting a bare R3000 core at the reset vector, with only `PRId` set
+differently, sent it down the IOP path with no other help. It ran into IOP RAM,
+and the EE moved past its SIF wait as soon as the flag registers existed.
+
+### Boot uses SMFLAG as a staged handshake
+
+*Observed, ps2tek.* After the IOP appears, the EE reads `SMFLAG` as `0x10000`,
+then stays polling it. ps2tek gives `0x10000` as "SIF hardware initialized", and
+`0x20000` and `0x40000` as later stages, so a flag register carries the boot's
+progress between the two CPUs.
 
 ### The BIOS runs on a stack in the scratchpad
 
