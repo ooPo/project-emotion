@@ -1,6 +1,7 @@
 #include "vu/vector_unit.h"
 
 #include "common/bits.h"
+#include "vu/vu_arithmetic.h"
 
 #include <cstring>
 
@@ -247,7 +248,7 @@ bool VectorUnits::execute_macro(u32 raw) {
     case 0x35:
         vu0_.write_integer(id, static_cast<u16>(registers.vi[is] | registers.vi[it]));
         return true;
-    default: return false;
+    default: return execute_vu_arithmetic(vu0_, raw);
     }
 }
 

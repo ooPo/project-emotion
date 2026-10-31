@@ -75,6 +75,23 @@ runs `VISWR` in macro mode. VU addresses count quadwords, so that's byte
 registers at `0x4000`–`0x43FF`, and `0x4210` is VU1's `VI01`. So one vector unit
 is resetting the other's registers with ordinary store instructions.
 
+### The kernel finishes its own setup without the IOP
+
+*Observed.* The EE kernel initialises the GS, INTC, timers, DMAC, VU1, VIF1, GIF,
+VU0, VIF0, IPU, FPU, memory and scratchpad, then prints its banner, all with
+nothing running on the IOP:
+
+```text
+# Initialize Done.
+EE DECI2 Manager version 0.06 Feb  7 2002 16:41:20
+  CPUID=2e20, BoardID=0, ROMGEN=2002-0207, 32M
+```
+
+Only then does it start DMA channel 5 (SIF0) and poll `0x1000F230`, where it
+really does wait for the IOP. The VIF, IPU and SIF registers it touches on the
+way read as zero. `CPUID=2e20` is simply our placeholder `PRId` printed back, so
+it confirms nothing.
+
 ### The BIOS runs on a stack in the scratchpad
 
 *Observed.* The kernel maps the scratchpad with TLB entry 0, then uses
@@ -162,6 +179,21 @@ has different rules from the rest of the FPU.
 rounding. Our memory of PCSX2 is that alignment still keeps one guard bit, so we
 do too. This remains unconfirmed.
 
+### VU instructions use one encoding in two worlds
+
+*Observed, assembler.* A macro instruction's low 11 bits match the microprogram
+form of the same upper instruction, so one implementation can serve both.
+
+### `OPMULA` and `OPMSUB` swap their operands
+
+*Manual.* The cross product idiom is `OPMULA ACC, a, b` followed by
+`OPMSUB r, b, a`. Using the same order in both gives zero.
+
+### `MADD`'s multiply has its own flag path
+
+*Manual.* In a VU `MADD`, the result of the addition sets the status and MAC
+flags, while the multiply inside it only reaches the sticky flags.
+
 ## GS and video
 
 ### Pixel storage tables are the specification
@@ -231,6 +263,7 @@ copy confirmed the harness could actually report `FAIL`.
 ## Still unexplained
 
 - What the block at `0x1A000000` is.
+- The tap positions of the VU's random number generator, which come from memory.
 - What `0x1000F100`–`0x1000F150`, `0x1000F410`–`0x1000F490` and `0x1000F500` do.
   The BIOS tolerates them reading as zero so far.
 - `PRId`'s revision and `FCR0`'s value, which are placeholders.

@@ -99,8 +99,8 @@ frame hash is stable across runs.
 
 - [x] Stub the boot status block at `0x1A000000`
 - [ ] Identify `0x1000F1xx` and `0x1000F4xx`, which the BIOS tolerates reading as zero
-- [ ] COP2 control registers, which the kernel needs at "Initialize VU1"
-- [ ] Decide how much IOP and SIF the kernel needs after that
+- [x] Vector unit basics, which the kernel needs at "Initialize VU1"
+- [ ] SIF and the IOP, which the kernel waits for after its banner
 - [ ] Load an ELF into a booted kernel
 
 **Done when:** `roms/basic.elf` draws through the real kernel.
@@ -109,7 +109,7 @@ frame hash is stable across runs.
 
 - [x] Shared VU state, COP2 moves, and the VU0 window onto VU1's registers
 - [x] Macro mode: moves, loads and stores, and integer arithmetic
-- [ ] FMAC arithmetic and flags, using `ps2_float`
+- [x] FMAC arithmetic and flags, using `ps2_float`
 - [ ] Shared VU core and pipeline model
 - [ ] VU0 macro and micro modes
 - [ ] VIF0, VIF1 and VU1

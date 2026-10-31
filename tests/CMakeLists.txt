@@ -31,6 +31,7 @@ add_executable(ps2_tests
     sim/fiber_test.cpp
     sim/scheduler_test.cpp
     vu/vector_unit_test.cpp
+    vu/vu_arithmetic_test.cpp
 )
 target_link_libraries(ps2_tests PRIVATE ps2_common ps2_machine ps2_warnings Catch2::Catch2WithMain)
 target_compile_definitions(ps2_tests PRIVATE
