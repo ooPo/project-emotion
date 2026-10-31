@@ -54,6 +54,8 @@ struct GsPrimitive {
     u64 scissor;
     u64 tex0;
     u64 tex1;
+    u64 miptbp1;
+    u64 miptbp2;
     u64 clamp;
     u64 fba;
     u64 texa;
@@ -70,5 +72,6 @@ class GsRenderer {
 public:
     virtual ~GsRenderer() = default;
 
-    virtual void draw(const GsPrimitive& primitive, Vram& vram, const GsClut& clut) = 0;
+    // Returns how many pixels it wrote, which sets how long the draw takes in guest time.
+    virtual u64 draw(const GsPrimitive& primitive, Vram& vram, const GsClut& clut) = 0;
 };

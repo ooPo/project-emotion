@@ -37,6 +37,20 @@ constexpr u32 transfer_local_to_host = 1;
 constexpr u32 transfer_local_to_local = 2;
 
 constexpr u32 coordinate_range = 2048;
+constexpr u64 bytes_per_block = 256;
+
+// Bits of VRAM a texel occupies. Formats that share a word still take the whole word.
+constexpr u64 stored_bits_per_pixel(Psm psm) {
+    switch (psm) {
+    case Psm::Ct16:
+    case Psm::Ct16s:
+    case Psm::Z16:
+    case Psm::Z16s: return 16;
+    case Psm::T8: return 8;
+    case Psm::T4: return 4;
+    default: return 32;
+    }
+}
 
 } // namespace
 
@@ -101,7 +115,10 @@ void Gs::write_register(u8 address, u64 value) {
     case reg_xyzf3: kick_vertex(value, true, false); break;
     case reg_xyz3: kick_vertex(value, false, false); break;
     case reg_tex0_1:
-    case reg_tex0_2: load_clut(value); break;
+    case reg_tex0_2:
+        load_clut(value);
+        set_automatic_mip_bases(address - reg_tex0_1, value);
+        break;
     case reg_tex2_1:
     case reg_tex2_2: {
         // TEX2 is a shortcut for rewriting the format and CLUT fields of TEX0.
@@ -123,7 +140,16 @@ void Gs::write_register(u8 address, u64 value) {
         raise_status(csr_signal);
         break;
     }
-    case reg_finish: raise_status(csr_finish); break;
+    case reg_finish: {
+        // FINISH waits for drawing to end, unlike SIGNAL.
+        const Tick now = scheduler_.now();
+        if (busy_until_ > now) {
+            scheduler_.schedule(busy_until_, [this] { raise_status(csr_finish); });
+        } else {
+            raise_status(csr_finish);
+        }
+        break;
+    }
     case reg_label: {
         const u32 mask = static_cast<u32>(value >> 32);
         label_id_ = (label_id_ & ~mask) | (static_cast<u32>(value) & mask);
@@ -220,6 +246,8 @@ void Gs::draw_primitive() {
     primitive.scissor = registers_[reg_scissor_1 + context];
     primitive.tex0 = registers_[reg_tex0_1 + context];
     primitive.tex1 = registers_[reg_tex1_1 + context];
+    primitive.miptbp1 = registers_[reg_miptbp1_1 + context];
+    primitive.miptbp2 = registers_[reg_miptbp2_1 + context];
     primitive.clamp = registers_[reg_clamp_1 + context];
     primitive.fba = registers_[reg_fba_1 + context];
     primitive.texa = registers_[reg_texa];
@@ -230,7 +258,35 @@ void Gs::draw_primitive() {
     primitive.dimx = registers_[reg_dimx];
     primitive.scanmsk = registers_[reg_scanmsk];
 
-    renderer_->draw(primitive, vram_, clut_);
+    const u64 pixels = renderer_->draw(primitive, vram_, clut_);
+
+    // The GS draws 16 plain or 8 textured pixels each cycle at best, so this is optimistic.
+    const u64 pixels_per_cycle = primitive.textured ? 8 : 16;
+    const Tick cost = (pixels / pixels_per_cycle + 1) * ticks_per_bus_cycle;
+
+    busy_until_ = std::max(busy_until_, scheduler_.now()) + cost;
+}
+
+// With MTBA set, levels 1 to 3 follow each other in memory, each halved in both directions.
+void Gs::set_automatic_mip_bases(u32 context, u64 tex0) {
+    if (!bit(registers_[reg_tex1_1 + context], 9)) {
+        return;
+    }
+
+    const auto psm = static_cast<Psm>(bits(tex0, 25, 20));
+    u64 base = bits(tex0, 13, 0);
+    u64 width_units = bits(tex0, 19, 14);
+    u64 size = u64{1} << bits(tex0, 29, 26);
+    u64 packed = 0;
+
+    for (unsigned level = 0; level < 3; ++level) {
+        base += size * size * stored_bits_per_pixel(psm) / 8 / bytes_per_block;
+        size = std::max<u64>(size / 2, 1);
+        width_units = std::max<u64>(width_units / 2, 1);
+        packed |= (base | (width_units << 14)) << (level * 20);
+    }
+
+    registers_[reg_miptbp1_1 + context] = packed;
 }
 
 // The CLUT's position in memory for each entry. CSM1 arranges 256 entries in a 16x16 square with

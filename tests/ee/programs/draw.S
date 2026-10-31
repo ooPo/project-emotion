@@ -126,7 +126,7 @@ finish:
     .dword  0x1000000000008000 | ((draw_end - draw) / 16), 0xE
 draw:
     .dword  TEXTURE_BLOCK | (1 << 14) | (1 << 26) | (1 << 30) | (1 << 34) | (1 << 35), TEX0_1
-    .dword  1 << 5, TEX1_1                          # Bilinear
+    .dword  1 | (1 << 5), TEX1_1                    # Fixed LOD of 0, bilinear
     .dword  1 | (1 << 2), CLAMP_1                   # Clamp, so edges don't wrap
 
     .dword  6 | 0x10 | 0x100, PRIM                  # Textured sprite with UV

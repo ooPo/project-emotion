@@ -985,9 +985,10 @@ TEST_CASE("a custom renderer sees each primitive") {
     public:
         explicit Counter(int& draws) : draws_{draws} {}
 
-        void draw(const GsPrimitive& primitive, Vram&, const GsClut&) override {
+        u64 draw(const GsPrimitive& primitive, Vram&, const GsClut&) override {
             CHECK(primitive.type == GsPrimitiveType::Sprite);
             ++draws_;
+            return 0;
         }
 
     private:
@@ -1002,4 +1003,181 @@ TEST_CASE("a custom renderer sees each primitive") {
 
     CHECK(draws == 1);
     CHECK(rig.pixel(0, 0) == clear);
+}
+
+namespace {
+
+constexpr u64 fixed_lod = 1;
+
+constexpr u64 tex1(u64 mmin, u64 max_level, s32 k_sixteenths, u64 flags = fixed_lod) {
+    return flags | (max_level << 2) | (mmin << 6) |
+           (u64{static_cast<u32>(k_sixteenths) & 0xFFF} << 32);
+}
+
+constexpr u32 level1_base = 0x1400;
+constexpr u32 level2_base = 0x1800;
+
+constexpr u32 level0_color = 0x80000040;
+constexpr u32 level1_color = 0x80000080;
+constexpr u32 level2_color = 0x800000C0;
+
+// Fills three mip levels of a 4x4 texture with one colour each.
+void set_up_mips(Rig& rig) {
+    Vram& vram = rig.gs.vram();
+
+    for (u32 y = 0; y < 4; ++y) {
+        for (u32 x = 0; x < 4; ++x) {
+            vram.write_pixel(Psm::Ct32, texture_base, 1, x, y, level0_color);
+            vram.write_pixel(Psm::Ct32, level1_base, 1, x, y, level1_color);
+            vram.write_pixel(Psm::Ct32, level2_base, 1, x, y, level2_color);
+        }
+    }
+
+    rig.set(Gs::reg_miptbp1_1,
+            u64{level1_base} | (u64{1} << 14) | (u64{level2_base} << 20) | (u64{1} << 34));
+    rig.set_texture(Psm::Ct32, 2, 2, tfx_decal | tcc_rgba);
+}
+
+u32 draw_mip_point(Rig& rig) {
+    rig.set(Gs::reg_prim, prim_point | attr_texture | attr_uv);
+    rig.texel_position(0, 0);
+    rig.vertex(0, 0);
+    return rig.pixel(0, 0);
+}
+
+} // namespace
+
+TEST_CASE("LOD at or below zero uses level 0") {
+    Rig rig;
+    set_up_mips(rig);
+    rig.set(Gs::reg_tex1_1, tex1(2, 2, 0));
+
+    CHECK(draw_mip_point(rig) == level0_color);
+}
+
+TEST_CASE("a fixed LOD selects a level") {
+    Rig rig;
+    set_up_mips(rig);
+
+    rig.set(Gs::reg_tex1_1, tex1(2, 2, 1 * 16));
+    CHECK(draw_mip_point(rig) == level1_color);
+
+    rig.set(Gs::reg_tex1_1, tex1(2, 2, 2 * 16));
+    CHECK(draw_mip_point(rig) == level2_color);
+}
+
+TEST_CASE("selection rounds to the nearest level") {
+    Rig rig;
+    set_up_mips(rig);
+
+    rig.set(Gs::reg_tex1_1, tex1(2, 2, 16 + 7));
+    CHECK(draw_mip_point(rig) == level1_color);
+
+    rig.set(Gs::reg_tex1_1, tex1(2, 2, 16 + 9));
+    CHECK(draw_mip_point(rig) == level2_color);
+}
+
+TEST_CASE("MXL limits the level") {
+    Rig rig;
+    set_up_mips(rig);
+
+    rig.set(Gs::reg_tex1_1, tex1(2, 1, 6 * 16));
+
+    CHECK(draw_mip_point(rig) == level1_color);
+}
+
+TEST_CASE("MMIN 0 and 1 stay on level 0") {
+    Rig rig;
+    set_up_mips(rig);
+
+    rig.set(Gs::reg_tex1_1, tex1(0, 2, 2 * 16));
+
+    CHECK(draw_mip_point(rig) == level0_color);
+}
+
+TEST_CASE("linear mip modes blend between levels") {
+    Rig rig;
+    set_up_mips(rig);
+
+    rig.set(Gs::reg_tex1_1, tex1(3, 2, 16 + 8));
+
+    CHECK((draw_mip_point(rig) & 0xFF) == ((0x80 + 0xC0) / 2));
+}
+
+TEST_CASE("Q selects a level through the LOD formula") {
+    Rig rig;
+    set_up_mips(rig);
+    rig.set(Gs::reg_tex1_1, tex1(2, 2, 0, 0));
+
+    rig.color(0x80000000, 0x3F000000); // Q = 0.5, so log2(1/Q) = 1
+    CHECK(draw_mip_point(rig) == level1_color);
+
+    rig.color(0x80000000, 0x3E800000); // Q = 0.25, so log2(1/Q) = 2
+    CHECK(draw_mip_point(rig) == level2_color);
+}
+
+TEST_CASE("L scales the LOD") {
+    Rig rig;
+    set_up_mips(rig);
+    rig.set(Gs::reg_tex1_1, tex1(2, 2, 0, u64{1} << 19));
+
+    rig.color(0x80000000, 0x3F000000); // log2(1/Q) = 1, doubled by L
+
+    CHECK(draw_mip_point(rig) == level2_color);
+}
+
+TEST_CASE("mip levels halve texture coordinates") {
+    Rig rig;
+    rig.gs.vram().write_pixel(Psm::Ct32, level1_base, 1, 1, 0, green);
+    rig.set(Gs::reg_miptbp1_1, u64{level1_base} | (u64{1} << 14));
+    rig.set_texture(Psm::Ct32, 2, 2, tfx_decal | tcc_rgba);
+    rig.set(Gs::reg_tex1_1, tex1(2, 1, 1 * 16));
+
+    rig.set(Gs::reg_prim, prim_point | attr_texture | attr_uv);
+    rig.texel_position(2, 0);
+    rig.vertex(0, 0);
+
+    CHECK(rig.pixel(0, 0) == green);
+}
+
+TEST_CASE("levels 4 to 6 come from MIPTBP2") {
+    Rig rig;
+    rig.gs.vram().write_pixel(Psm::Ct32, level2_base, 1, 0, 0, green);
+    rig.set(Gs::reg_miptbp2_1, u64{level2_base} | (u64{1} << 14));
+    rig.set_texture(Psm::Ct32, 6, 6, tfx_decal | tcc_rgba);
+    rig.set(Gs::reg_tex1_1, tex1(2, 4, 4 * 16));
+
+    CHECK(draw_mip_point(rig) == green);
+}
+
+TEST_CASE("MTBA lays levels 1 to 3 out after the texture") {
+    Rig rig;
+    rig.set(Gs::reg_tex1_1, u64{1} << 9);
+
+    rig.set_texture(Psm::Ct32, 5, 5); // 32x32 at 32 bits is 16 blocks
+
+    rig.set(Gs::reg_prim, prim_sprite);
+
+    class Capture final : public GsRenderer {
+    public:
+        explicit Capture(u64& result) : result_{result} {}
+
+        u64 draw(const GsPrimitive& primitive, Vram&, const GsClut&) override {
+            result_ = primitive.miptbp1;
+            return 0;
+        }
+
+    private:
+        u64& result_;
+    };
+
+    u64 mips = 0;
+    rig.gs.set_renderer(std::make_unique<Capture>(mips));
+    rig.vertex(0, 0);
+    rig.vertex(1, 1);
+
+    CHECK((mips & 0x3FFF) == texture_base + 16);
+    CHECK(((mips >> 14) & 0x3F) == 1);
+    CHECK(((mips >> 20) & 0x3FFF) == texture_base + 16 + 4);
+    CHECK(((mips >> 40) & 0x3FFF) == texture_base + 16 + 4 + 1);
 }

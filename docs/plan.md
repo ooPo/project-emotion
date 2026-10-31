@@ -86,7 +86,8 @@ early, so the order of M2 and M4 gets reassessed once the BIOS needs more.
 - [x] Timer gating and H-blank clocking from GS timing
 - [x] VRAM, with the swizzled pixel storage formats
 - [x] Software rasterizer: flat, Gouraud, then textured
-- [ ] Rasterizer: mipmaps, antialiasing and draw timing
+- [x] Rasterizer: mipmaps and draw timing
+- [ ] Rasterizer: AA1 antialiasing, which needs a hardware reference
 - [x] Display output through the CRT registers
 - [x] Host window with SDL3
 - [x] Bare-metal GS test programs, checked by frame hash

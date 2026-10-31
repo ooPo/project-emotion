@@ -284,3 +284,33 @@ TEST_CASE("CSR identifies the chip") {
 
     CHECK(((rig.read(csr) >> 24) & 0xFF) == 0x55);
 }
+
+TEST_CASE("FINISH waits for drawing to end") {
+    Rig rig;
+    rig.gs.write_register(Gs::reg_frame_1, u64{1} << 16);
+    rig.gs.write_register(Gs::reg_scissor_1, (u64{63} << 16) | (u64{63} << 48));
+    rig.gs.write_register(Gs::reg_zbuf_1, u64{1} << 32);
+    rig.gs.write_register(Gs::reg_prim, 6);
+    rig.gs.write_register(Gs::reg_xyz2, 0);
+    rig.gs.write_register(Gs::reg_xyz2, (u64{64 * 16} << 16) | (64 * 16));
+
+    rig.gs.write_register(Gs::reg_finish, 0);
+    CHECK((rig.read(csr) & csr_finish) == 0);
+
+    rig.scheduler.run_until(1000 * ticks_per_bus_cycle);
+    CHECK((rig.read(csr) & csr_finish) != 0);
+}
+
+TEST_CASE("SIGNAL doesn't wait for drawing") {
+    Rig rig;
+    rig.gs.write_register(Gs::reg_frame_1, u64{1} << 16);
+    rig.gs.write_register(Gs::reg_scissor_1, (u64{63} << 16) | (u64{63} << 48));
+    rig.gs.write_register(Gs::reg_zbuf_1, u64{1} << 32);
+    rig.gs.write_register(Gs::reg_prim, 6);
+    rig.gs.write_register(Gs::reg_xyz2, 0);
+    rig.gs.write_register(Gs::reg_xyz2, (u64{64 * 16} << 16) | (64 * 16));
+
+    rig.gs.write_register(Gs::reg_signal, 0);
+
+    CHECK((rig.read(csr) & csr_signal) != 0);
+}

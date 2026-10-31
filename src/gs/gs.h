@@ -44,6 +44,8 @@ public:
     static constexpr u8 reg_prmode = 0x1B;
     static constexpr u8 reg_texclut = 0x1C;
     static constexpr u8 reg_scanmsk = 0x22;
+    static constexpr u8 reg_miptbp1_1 = 0x34;
+    static constexpr u8 reg_miptbp2_1 = 0x36;
     static constexpr u8 reg_texa = 0x3B;
     static constexpr u8 reg_fogcol = 0x3D;
     static constexpr u8 reg_scissor_1 = 0x40;
@@ -92,6 +94,7 @@ private:
     void kick_vertex(u64 packed_xy_z, bool has_fog, bool draws);
     void draw_primitive();
     void load_clut(u64 tex0);
+    void set_automatic_mip_bases(u32 context, u64 tex0);
     u32 clut_entry(u32 index, bool four_bit, u64 tex0) const;
 
     void begin_line();
@@ -114,6 +117,7 @@ private:
     GsClut clut_{};
     u32 clut_base_0_ = 0;
     u32 clut_base_1_ = 0;
+    Tick busy_until_ = 0;
     GsPrivilegedRegisters privileged_{};
 
     u64 csr_ = 0;

@@ -22,6 +22,14 @@ struct Rgba {
     s32 a;
 };
 
+// Where one mip level lives, and its size in texels.
+struct Mip {
+    u32 base;
+    u32 width_units;
+    s32 width;
+    s32 height;
+};
+
 // Interpolated values for one pixel.
 struct Fragment {
     s32 x;
@@ -104,7 +112,7 @@ public:
         tex_h_ = 1 << std::min<u32>(static_cast<u32>(bits(p_.tex0, 33, 30)), 10);
     }
 
-    void run() {
+    u64 run() {
         switch (p_.type) {
         case GsPrimitiveType::Point: draw_point(); break;
         case GsPrimitiveType::Line:
@@ -112,6 +120,7 @@ public:
         case GsPrimitiveType::Sprite: draw_sprite(); break;
         default: draw_triangle(); break;
         }
+        return pixels_written_;
     }
 
 private:
@@ -329,16 +338,32 @@ private:
         return unpack_ct32(entry);
     }
 
-    Rgba texel(s32 u, s32 v) const {
+    Mip mip_level(u32 level) const {
+        const auto shrink = [level](s32 size) { return std::max(size >> level, 1); };
+
+        if (level == 0) {
+            return {tex_base_, tex_width_, tex_w_, tex_h_};
+        }
+
+        const u64 source = level <= 3 ? p_.miptbp1 : p_.miptbp2;
+        const unsigned low = ((level - 1) % 3) * 20;
+
+        return {static_cast<u32>(bits(source, low + 13, low)),
+                static_cast<u32>(bits(source, low + 19, low + 14)), shrink(tex_w_), shrink(tex_h_)};
+    }
+
+    Rgba texel(const Mip& mip, u32 level, s32 u, s32 v) const {
         const u32 clamp_mode_u = static_cast<u32>(bits(p_.clamp, 1, 0));
         const u32 clamp_mode_v = static_cast<u32>(bits(p_.clamp, 3, 2));
 
-        const s32 x = wrap(u, tex_w_, clamp_mode_u, static_cast<s32>(bits(p_.clamp, 13, 4)),
-                           static_cast<s32>(bits(p_.clamp, 23, 14)));
-        const s32 y = wrap(v, tex_h_, clamp_mode_v, static_cast<s32>(bits(p_.clamp, 33, 24)),
-                           static_cast<s32>(bits(p_.clamp, 43, 34)));
+        const auto region = [level](u64 value) { return static_cast<s32>(value) >> level; };
 
-        const u32 raw = vram_.read_pixel(tex_psm_, tex_base_, tex_width_, static_cast<u32>(x),
+        const s32 x = wrap(u, mip.width, clamp_mode_u, region(bits(p_.clamp, 13, 4)),
+                           region(bits(p_.clamp, 23, 14)));
+        const s32 y = wrap(v, mip.height, clamp_mode_v, region(bits(p_.clamp, 33, 24)),
+                           region(bits(p_.clamp, 43, 34)));
+
+        const u32 raw = vram_.read_pixel(tex_psm_, mip.base, mip.width_units, static_cast<u32>(x),
                                          static_cast<u32>(y));
 
         switch (tex_psm_) {
@@ -357,6 +382,52 @@ private:
         }
     }
 
+    // Samples one mip level. Coordinates are in level 0 texels, and texel centres sit on .5.
+    Rgba sample_level(u32 level, double u, double v, bool linear) const {
+        const Mip mip = mip_level(level);
+        const double scale = 1 << level;
+        const double level_u = u / scale;
+        const double level_v = v / scale;
+
+        if (!linear) {
+            return texel(mip, level, static_cast<s32>(std::floor(level_u)),
+                         static_cast<s32>(std::floor(level_v)));
+        }
+
+        const double fu = level_u - 0.5;
+        const double fv = level_v - 0.5;
+        const auto iu = static_cast<s32>(std::floor(fu));
+        const auto iv = static_cast<s32>(std::floor(fv));
+        const auto wu = static_cast<s32>((fu - iu) * 16);
+        const auto wv = static_cast<s32>((fv - iv) * 16);
+
+        const Rgba c00 = texel(mip, level, iu, iv);
+        const Rgba c10 = texel(mip, level, iu + 1, iv);
+        const Rgba c01 = texel(mip, level, iu, iv + 1);
+        const Rgba c11 = texel(mip, level, iu + 1, iv + 1);
+
+        const auto filter = [&](s32 a, s32 b, s32 c, s32 d) {
+            const s32 top = a * (16 - wu) + b * wu;
+            const s32 bottom = c * (16 - wu) + d * wu;
+            return (top * (16 - wv) + bottom * wv) >> 8;
+        };
+
+        return {filter(c00.r, c10.r, c01.r, c11.r), filter(c00.g, c10.g, c01.g, c11.g),
+                filter(c00.b, c10.b, c01.b, c11.b), filter(c00.a, c10.a, c01.a, c11.a)};
+    }
+
+    double level_of_detail(double q) const {
+        const double k = sign_extend<12>(static_cast<u32>(bits(p_.tex1, 43, 32))) / 16.0;
+
+        if (bit(p_.tex1, 0)) {
+            return k;
+        }
+
+        const auto l = static_cast<u32>(bits(p_.tex1, 20, 19));
+        const double magnitude = std::max(std::abs(q), std::numeric_limits<double>::min());
+        return -std::log2(magnitude) * (1 << l) + k;
+    }
+
     Rgba sample(const Fragment& f) const {
         double u = f.u;
         double v = f.v;
@@ -367,31 +438,38 @@ private:
             v = f.t / q * tex_h_;
         }
 
-        if (!bit(p_.tex1, 5)) {
-            return texel(static_cast<s32>(std::floor(u)), static_cast<s32>(std::floor(v)));
+        const double lod = level_of_detail(f.q);
+
+        if (lod <= 0.0) {
+            return sample_level(0, u, v, bit(p_.tex1, 5));
         }
 
-        // Texels are centred on .5, so a bilinear sample starts half a texel back.
-        const double fu = u - 0.5;
-        const double fv = v - 0.5;
-        const auto iu = static_cast<s32>(std::floor(fu));
-        const auto iv = static_cast<s32>(std::floor(fv));
-        const auto wu = static_cast<s32>((fu - iu) * 16);
-        const auto wv = static_cast<s32>((fv - iv) * 16);
+        const auto mode = static_cast<u32>(bits(p_.tex1, 8, 6));
 
-        const Rgba c00 = texel(iu, iv);
-        const Rgba c10 = texel(iu + 1, iv);
-        const Rgba c01 = texel(iu, iv + 1);
-        const Rgba c11 = texel(iu + 1, iv + 1);
+        if (mode <= 1) {
+            return sample_level(0, u, v, mode == 1);
+        }
 
-        const auto filter = [&](s32 a, s32 b, s32 c, s32 d) {
-            const s32 top = a * (16 - wu) + b * wu;
-            const s32 bottom = c * (16 - wu) + d * wu;
-            return (top * (16 - wv) + bottom * wv) >> 8;
+        const bool linear = mode >= 4;
+        const auto last_level = static_cast<double>(bits(p_.tex1, 4, 2));
+        const double clamped = std::min(lod, last_level);
+
+        if (mode == 2 || mode == 4) {
+            return sample_level(static_cast<u32>(std::floor(clamped + 0.5)), u, v, linear);
+        }
+
+        const auto lower = static_cast<u32>(std::floor(clamped));
+        const u32 upper = std::min(lower + 1, static_cast<u32>(last_level));
+        const auto weight = static_cast<s32>((clamped - lower) * 16);
+
+        const Rgba a = sample_level(lower, u, v, linear);
+        const Rgba b = sample_level(upper, u, v, linear);
+        const auto blend_levels = [weight](s32 x, s32 y) {
+            return (x * (16 - weight) + y * weight) >> 4;
         };
 
-        return {filter(c00.r, c10.r, c01.r, c11.r), filter(c00.g, c10.g, c01.g, c11.g),
-                filter(c00.b, c10.b, c01.b, c11.b), filter(c00.a, c10.a, c01.a, c11.a)};
+        return {blend_levels(a.r, b.r), blend_levels(a.g, b.g), blend_levels(a.b, b.b),
+                blend_levels(a.a, b.a)};
     }
 
     // The texture function, from TEX0.TFX and TCC.
@@ -597,6 +675,7 @@ private:
         }
 
         write_frame(f.x, f.y, (pack_ct32(color) & ~mask) | (destination & mask));
+        ++pixels_written_;
     }
 
     const GsPrimitive& p_;
@@ -623,10 +702,12 @@ private:
     u32 tex_width_;
     s32 tex_w_;
     s32 tex_h_;
+
+    u64 pixels_written_ = 0;
 };
 
 } // namespace
 
-void SoftwareRenderer::draw(const GsPrimitive& primitive, Vram& vram, const GsClut& clut) {
-    Draw{primitive, vram, clut}.run();
+u64 SoftwareRenderer::draw(const GsPrimitive& primitive, Vram& vram, const GsClut& clut) {
+    return Draw{primitive, vram, clut}.run();
 }
