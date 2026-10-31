@@ -1,0 +1,236 @@
+# Discoveries
+
+Things that surprised us while building this emulator, kept as a companion to
+the Sony manuals and [ps2tek](https://psi-rockin.github.io/ps2tek/). Newest
+entries go at the end of each section.
+
+Each entry says how it's supported:
+
+- **Observed:** seen in a trace, in the BIOS image, or on screen.
+- **Manual:** stated in a Sony manual.
+- **ps2tek:** stated there.
+- **Recalled:** from memory of how other emulators behave, so it's the weakest
+  evidence and needs confirming.
+
+Nothing here has been checked on a real console yet. A behaviour that "works"
+only shows that the emulator and the BIOS agree with each other.
+
+## Booting the BIOS
+
+### The BIOS narrates its own boot
+
+*Observed.* Writes to `KPUTCHAR` at `0x1000F180` spell out console text, each
+preceded by a status read of `0x1000F130`. We dropped them for a long time.
+Decoding them turned a silent failure into this:
+
+```text
+# Initialize memory (rev:3.63, ctm:393Mhz, cpuclk:295Mhz detected)
+# failed to initialize memory: InitRDRAM returned -14
+```
+
+**Lesson:** wire up a machine's debug output before anything else that's hard
+to diagnose.
+
+### The BIOS measures the CPU clock against a timer
+
+*Observed.* Boot spins reading `T0_COUNT` tens of thousands of times, and later
+reports `cpuclk:295Mhz detected`. ps2tek says SCPH-39001 measures this way. It
+makes a useful early check: the emulator's timers and guest time have to agree
+for that number to come out right.
+
+### `InitRDRAM`'s failure had nothing to do with RDRAM
+
+*Observed, ps2tek.* The obvious suspect was the memory controller registers. An
+instruction trace showed the `-14` came from a lookup: the BIOS reads
+`D_ENABLER` at `0x1000F520`, and searches a table at `0x9FC43C80` for that
+value. Reading zero finds nothing. The table lists values such as `0x1201` and
+`0x2000`, and looks like chip revision data. ps2tek notes that SCPH-39001
+expects `0x1201`, so a DMAC register doubles as a hardware identification.
+
+### Failure in early boot is a tight loop on purpose
+
+*Observed.* After the init routine returns a negative value, the boot code
+branches to `0xBFC00928`, which jumps to itself. A run that "keeps going" for a
+billion cycles without a fault can be parked there from the first hundred
+million. **Lesson:** check where the time went, not only that nothing crashed.
+
+### The kernel waits on an undocumented block
+
+*Observed, Recalled.* The kernel writes `0x1A000006`, `0x1A000002`,
+`0x1A000010` and `0x1A000000`, then loops until `0x1A000006` reads nonzero. The
+address isn't in ps2tek. Cycling the value through 0, 1 and 2 satisfies it,
+which matches our memory of PCSX2, but nobody here knows what this block is.
+
+### The kernel needs the vector units before the IOP
+
+*Observed.* It reads IOP RAM early, so we expected the IOP to be its first hard
+dependency. Those reads tolerate zeros. The first real stop was in
+`Initialize VU1`, on COP2 instructions.
+
+### The kernel appears to clear VU1 through VU0
+
+*Observed, unconfirmed.* In `Initialize VU1`, the kernel loads `VI1` with
+`0x421` and runs `VISWR` in macro mode. That address is past the end of VU0's
+4 KB data memory. It fits VU1's registers being mapped into VU0's data space.
+
+### The BIOS runs on a stack in the scratchpad
+
+*Observed.* The kernel maps the scratchpad with TLB entry 0, then uses
+`0x70003FF0` as its stack before RAM is initialised. A CPU needs somewhere to
+put a stack before its main memory works, and the 16 KB scratchpad is it.
+
+### Reset state makes bare-metal programs simple
+
+*Manual.* `kuseg` is unmapped while `Status.ERL` is set, and that's the reset
+state. A program can run from `0x00100000` with an empty TLB. Clearing `ERL`
+without a mapping makes that same code fault, so test programs that need
+handlers move to `kseg1` first.
+
+## EE core
+
+### An untaken branch still has a delay slot
+
+*Manual.* It's tempting to detect delay slots by comparing `next_pc` with
+`pc + 4`. That fails twice: an untaken branch still has a delay slot, and a
+branch can target the very next instruction. An exception in either must set
+`Cause.BD` and restart at the branch, so the state needs an explicit flag.
+
+### `MULT` is a three-operand instruction
+
+*Manual.* On the R5900, `MULT rd, rs, rt` also writes `rd`, unlike standard MIPS.
+Pipeline 1 versions such as `MULT1` and `DIV1` use the upper halves of `HI` and
+`LO`.
+
+### `LQ` and `SQ` can't be misaligned
+
+*Manual.* They clear the low four address bits instead of raising an address
+error.
+
+### `PABSH` and `PABSW` saturate
+
+*Manual.* The manual says the result is "truncated", but its values show
+`0x8000` becoming `0x7FFF`. Neither it nor the word form wraps.
+
+### `PDIVBW` has a 16-bit remainder
+
+*Manual.* It divides four words by one signed halfword, and each remainder is
+sign-extended from 16 bits.
+
+### The scratchpad's TLB entry breaks the page rules
+
+*Manual.* An `S`-bit entry has a `MASK` of zero, which normally means a 4 KB
+pair of pages, yet it covers 16 KB. Its match has to ignore the usual mask.
+
+### `INT0` and `INT1` may be swapped in the manual
+
+*Manual vs ps2tek.* The EE Core User's Manual's `Cause` table puts `Int[0]` on
+`IP[3]` and `Int[1]` on `IP[2]`. ps2tek's `Status` table has INT0 (INTC) on bit
+10 and INT1 (DMAC) on bit 11. We follow ps2tek, and it isn't settled.
+
+### Small slips in the manuals
+
+*Observed in the Manual.* These are worth knowing about when reading closely:
+
+- `LW`'s restriction says "halfword alignment", though it means word alignment.
+- `C.LE.S`'s description repeats the wording for "less than".
+- `Status.BEM` is "undefined" in the register table, but `0` in the Reset
+  exception section.
+- The Reset section is the better guide to reset values.
+
+## Floating point
+
+### An exponent of 255 is an ordinary number
+
+*Manual.* There's no NaN or infinity, and `Fmax` is `0x7FFFFFFF`. An
+"infinity" bit pattern just multiplies like any other value.
+
+### Except in `MADD`
+
+*Manual.* The `MADD` family's pseudo-code treats an exponent of `0xFF` as an
+overflow state, including in the accumulator on entry. That instruction family
+has different rules from the rest of the FPU.
+
+### `DIV.S` clamps without setting `O` or `U`
+
+*Manual.* Its operation only lists the `I` and `D` flags.
+
+### The FPU isn't quite "no guard bits"
+
+*Manual, Recalled.* The manual says guard, round and sticky bits aren't used in
+rounding. Our memory of PCSX2 is that alignment still keeps one guard bit, so we
+do too. This remains unconfirmed.
+
+## GS and video
+
+### Pixel storage tables are the specification
+
+*Manual.* Chapter 8's block, column and word tables translate almost directly
+into code. The same few tables cover all 13 formats, once you see that 8-bit and
+4-bit formats alternate a rotated word table by row and column. The Z formats
+only differ by XORing the block number with 24.
+
+### `Q` affects `UV` textures
+
+*Manual.* With `LCM = 0`, LOD comes from `Q` even when coordinates are `UV`. Our
+`draw` program left `Q` at zero, so `log2(1/Q)` selected the minification filter
+as soon as mipmaps existed. A frame hash caught it.
+
+### A sprite can overwrite its own texture
+
+*Observed.* A textured sprite came out flat red with a gradient along the top.
+The texture sat where the Z buffer was, so drawing replaced the texture's texels
+with depth values as it went. The emulator was right, and our program was wrong.
+
+## Building the emulator
+
+### Syncing on reads isn't enough
+
+*Observed.* A process can already be up to a time slice ahead, so a reader could
+see a write from its own future. Both sides have to sync before touching shared
+state, which is a strong reason to use timestamped channels instead.
+
+### A running process's time limit can go stale
+
+*Observed.* Twice, in two forms. A process that wakes another, or schedules an
+event, must shorten its own limit. Later, the interpreter ignored shortened
+limits because it was mid-batch, and a timer interrupt arrived about 75 cycles
+late.
+
+### Device time has to be exact before and after an access
+
+*Observed.* The bus needs a hook on each side of a device access: one before, to
+bring guest time up to date, and one after, to pick up any event the device
+scheduled. Fixing only the first didn't help, because a timer schedules its
+event during the write.
+
+### Fibers make mid-instruction suspension trivial
+
+*Observed.* A load that hits a device can suspend the EE halfway through an
+instruction with no special handling. That's the payoff for choosing fibers over
+coroutines.
+
+### Passing tests don't mean a picture looks right
+
+*Observed.* All the tests passed on the broken textured sprite above, and on a
+translucent overlay that came out as a dark shadow because of a reserved blend
+selector. Looking at the frame caught both. Now frames are checked by eye before
+their hashes are stored.
+
+### Stored frame hashes pay off quickly
+
+*Observed.* The first hash caught a real behaviour change within one commit, the
+`Q = 0` entry above.
+
+### First-pass success deserves suspicion
+
+*Observed.* When all the test programs passed first time, a deliberately broken
+copy confirmed the harness could actually report `FAIL`.
+
+## Still unexplained
+
+- What the block at `0x1A000000` is.
+- What `0x1000F100`–`0x1000F150`, `0x1000F410`–`0x1000F490` and `0x1000F500` do.
+  The BIOS tolerates them reading as zero so far.
+- `PRId`'s revision and `FCR0`'s value, which are placeholders.
+- Which way around `INT0` and `INT1` really are.
+- How the GS's `AA1` coverage works in detail.
