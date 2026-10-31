@@ -1,0 +1,12 @@
+#!/bin/sh
+# Assembles the bare-metal EE test programs. The ELFs are committed, so that the test suite doesn't
+# need the toolchain.
+set -eu
+
+root=$(cd "$(dirname "$0")/.." && pwd)
+cd "$root"
+
+for source in tests/ee/programs/*.S; do
+    scripts/ps2dev mips64r5900el-ps2-elf-gcc -nostdlib -T tests/ee/bare.ld \
+        -I tests/ee/programs "$source" -o "${source%.S}.elf"
+done

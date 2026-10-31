@@ -31,7 +31,7 @@ TEST_CASE("every decoded operation has an assembler vector") {
     }
 
 #define X(op, name)                                                                                \
-    if (EeOp::op != EeOp::Unknown) {                                                               \
+    if (EeOp::op != EeOp::Reserved && EeOp::op != EeOp::Unimplemented) {                           \
         INFO(name);                                                                                \
         CHECK(seen.contains(name));                                                                \
     }
@@ -49,8 +49,15 @@ TEST_CASE("instruction fields come from the manual's bit positions") {
     STATIC_CHECK(in.signed_immediate() == -4);
 }
 
-TEST_CASE("unassigned encodings are unknown") {
-    CHECK(decode_ee({0xEC000000}) == EeOp::Unknown); // Opcode 0x3B
-    CHECK(decode_ee({0x00000001}) == EeOp::Unknown); // SPECIAL funct 1
-    CHECK(decode_ee({0x70000000}) == EeOp::Unknown); // MMI group not implemented yet
+TEST_CASE("unassigned encodings are reserved") {
+    CHECK(decode_ee({0xEC000000}) == EeOp::Reserved); // Opcode 0x3B
+    CHECK(decode_ee({0x00000001}) == EeOp::Reserved); // SPECIAL funct 1
+    CHECK(decode_ee({0x42000000}) == EeOp::Reserved); // COP0 CO funct 0
+    CHECK(decode_ee({0x70000002}) == EeOp::Reserved); // MMI funct 2
+    CHECK(decode_ee({0x700002C8}) == EeOp::Reserved); // MMI0 sa 3 is PMAXW, but sa 0xB isn't
+}
+
+TEST_CASE("valid instructions the emulator lacks are marked") {
+    CHECK(decode_ee({0x48000000}) == EeOp::Unimplemented); // COP2
+    CHECK(decode_ee({0xD8000000}) == EeOp::Unimplemented); // LQC2
 }

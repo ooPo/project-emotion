@@ -1,6 +1,5 @@
 #include "ee/ee.h"
 
-#include <cassert>
 #include <utility>
 
 Ee::Ee(Scheduler& scheduler, std::unique_ptr<EeEngine> engine)
@@ -8,8 +7,22 @@ Ee::Ee(Scheduler& scheduler, std::unique_ptr<EeEngine> engine)
 
 void Ee::main() {
     for (;;) {
-        const u64 cycles = engine_->run(state_, cycles_until_limit());
-        assert(cycles > 0);
-        wait(cycles);
+        if (next_engine_) {
+            engine_ = std::move(next_engine_);
+        }
+        wait(engine_->run(state_, cycles_until_limit()));
     }
+}
+
+void Ee::set_interrupt_line(u32 line, bool asserted) {
+    u32& cause = state_.cop0[cop0::cause];
+    cause = asserted ? cause | line : cause & ~line;
+}
+
+void Ee::catch_up() {
+    wait(engine_->take_elapsed_cycles());
+}
+
+void Ee::update_budget() {
+    engine_->set_remaining_cycles(cycles_until_limit());
 }

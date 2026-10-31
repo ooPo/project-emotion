@@ -451,39 +451,8 @@ TEST_CASE("behaviour without an implementation stops with a clear message") {
 
     Cpu cpu;
 
-    SECTION("unknown instructions") {
-        CHECK_THROWS_WITH(cpu.run({0xEC000000}),
-                          ContainsSubstring("0xec000000") && ContainsSubstring("0x00100000"));
-    }
-    SECTION("syscall") {
-        CHECK_THROWS_AS(cpu.run({0x0000000C}), EeFault);
-    }
-    SECTION("break") {
-        CHECK_THROWS_AS(cpu.run({0x0000000D}), EeFault);
-    }
-    SECTION("misaligned loads") {
-        CHECK_THROWS_AS(cpu.run({i_type(0x23, data_reg, 3, 1)}), EeFault);
-    }
-    SECTION("misaligned stores") {
-        CHECK_THROWS_AS(cpu.run({i_type(0x2B, data_reg, 3, 2)}), EeFault);
-    }
-    SECTION("misaligned jumps") {
-        cpu.set(3, code_base + 2);
-        CHECK_THROWS_AS(cpu.run({r_type(0x08, 3, 0, 0), nop, nop}), EeFault);
-    }
-    SECTION("signed overflow") {
-        cpu.set(3, 0x7FFFFFFF);
-        CHECK_THROWS_AS(cpu.run({r_type(0x20, 3, 3, 4)}), EeFault);
-    }
-    SECTION("doubleword overflow") {
-        cpu.set(3, 0x7FFFFFFFFFFFFFFF);
-        CHECK_THROWS_AS(cpu.run({i_type(0x18, 3, 4, 1)}), EeFault);
-    }
-    SECTION("traps") {
-        CHECK_THROWS_AS(cpu.run({r_type(0x34, 0, 0, 0)}), EeFault);
-    }
-    SECTION("mapped kuseg outside ERL") {
-        cpu.state.cop0[cop0::status] &= ~cop0::status_erl;
-        CHECK_THROWS_AS(cpu.run({nop}), EeFault);
+    SECTION("valid instructions the emulator lacks") {
+        CHECK_THROWS_WITH(cpu.run({0x48000000}),
+                          ContainsSubstring("0x48000000") && ContainsSubstring("0x00100000"));
     }
 }

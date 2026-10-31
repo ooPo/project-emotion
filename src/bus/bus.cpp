@@ -34,18 +34,31 @@ void Bus::map_device(u32 base, u32 size, IoDevice& device) {
 
 u128 Bus::read_slow(u32 address, unsigned bytes) {
     if (IoDevice* device = page(address).device) {
-        return device->read(address, bytes);
+        notify(before_device_access);
+        const u128 value = device->read(address, bytes);
+        notify(after_device_access);
+        logging::trace("bus", "read{} {:#010x} = {:#x}", bytes * 8, address, value.dwords[0]);
+        return value;
     }
 
-    logging::warn("bus", "unmapped {}-byte read at {:#010x}", bytes, address);
+    logging::trace("bus", "read{} {:#010x} unmapped", bytes * 8, address);
+    if (warned_reads_(address)) {
+        logging::warn("bus", "unmapped {}-byte read at {:#010x}", bytes, address);
+    }
     return u128{};
 }
 
 void Bus::write_slow(u32 address, unsigned bytes, u128 value) {
+    logging::trace("bus", "write{} {:#010x} = {:#x}", bytes * 8, address, value.dwords[0]);
+
     if (IoDevice* device = page(address).device) {
+        notify(before_device_access);
         device->write(address, bytes, value);
+        notify(after_device_access);
         return;
     }
 
-    logging::warn("bus", "dropped {}-byte write to {:#010x}", bytes, address);
+    if (warned_writes_(address)) {
+        logging::warn("bus", "dropped {}-byte write to {:#010x}", bytes, address);
+    }
 }

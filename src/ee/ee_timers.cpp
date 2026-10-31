@@ -1,0 +1,185 @@
+#include "ee/ee_timers.h"
+
+#include "common/bits.h"
+
+#include <algorithm>
+
+namespace {
+
+constexpr u32 timer_stride = 0x800;
+constexpr u32 count_register = 0x00;
+constexpr u32 mode_register = 0x10;
+constexpr u32 compare_register = 0x20;
+constexpr u32 hold_register = 0x30;
+constexpr u32 timers_with_hold = 2;
+
+constexpr unsigned clock_high = 1;
+constexpr unsigned clock_low = 0;
+constexpr u32 mode_gate = 1u << 2;
+constexpr u32 mode_zero_return = 1u << 6;
+constexpr u32 mode_count_enable = 1u << 7;
+constexpr u32 mode_compare_interrupt = 1u << 8;
+constexpr u32 mode_overflow_interrupt = 1u << 9;
+constexpr u32 mode_equal_flag = 1u << 10;
+constexpr u32 mode_overflow_flag = 1u << 11;
+
+constexpr u32 mode_flags = mode_equal_flag | mode_overflow_flag;
+constexpr u32 mode_settings = 0x3FF;
+
+constexpr u32 counter_mask = 0xFFFF;
+constexpr u32 counter_range = 0x10000;
+
+// H-blank doesn't exist yet, so that clock uses the NTSC line rate of about 15.734 kHz.
+constexpr Tick bus_cycles_per_hblank = 9372;
+
+Tick ticks_per_count(u32 mode) {
+    switch (bits(mode, clock_high, clock_low)) {
+    case 0: return ticks_per_bus_cycle;
+    case 1: return ticks_per_bus_cycle * 16;
+    case 2: return ticks_per_bus_cycle * 256;
+    default: return ticks_per_bus_cycle * bus_cycles_per_hblank;
+    }
+}
+
+} // namespace
+
+void EeTimers::update_count(Timer& timer) {
+    const Tick now = scheduler_.now();
+
+    if ((timer.mode & mode_count_enable) == 0) {
+        timer.updated_at = now;
+        return;
+    }
+
+    const Tick rate = ticks_per_count(timer.mode);
+    const Tick counts = (now - timer.updated_at) / rate;
+
+    timer.count += static_cast<u32>(counts);
+    timer.updated_at += counts * rate;
+}
+
+void EeTimers::schedule_next(u32 index) {
+    Timer& timer = timers_[index];
+
+    if (timer.event) {
+        scheduler_.cancel(*timer.event);
+        timer.event.reset();
+    }
+    if ((timer.mode & mode_count_enable) == 0) {
+        return;
+    }
+
+    const u32 count = timer.count & counter_mask;
+    const u32 distance = (timer.compare - count) & counter_mask;
+    const u32 to_compare = distance != 0 ? distance : counter_range;
+    const u32 to_overflow = counter_range - count;
+    const u32 counts = std::min(to_compare, to_overflow);
+
+    timer.count = count;
+    timer.event_is_compare = to_compare == counts;
+    timer.event_is_overflow = to_overflow == counts;
+    timer.event = scheduler_.schedule(timer.updated_at + counts * ticks_per_count(timer.mode),
+                                      [this, index] { on_event(index); });
+}
+
+void EeTimers::on_event(u32 index) {
+    Timer& timer = timers_[index];
+
+    timer.event.reset();
+    update_count(timer);
+
+    if (timer.event_is_compare) {
+        if ((timer.mode & mode_compare_interrupt) != 0) {
+            raise_flag(index, mode_equal_flag);
+        }
+        if ((timer.mode & mode_zero_return) != 0) {
+            timer.count = 0;
+        }
+    }
+    if (timer.event_is_overflow) {
+        if ((timer.mode & mode_overflow_interrupt) != 0) {
+            raise_flag(index, mode_overflow_flag);
+        }
+        timer.count &= counter_mask;
+    }
+
+    schedule_next(index);
+}
+
+// Interrupts are edge-triggered, so a flag that's already set stays quiet.
+void EeTimers::raise_flag(u32 index, u32 flag) {
+    Timer& timer = timers_[index];
+
+    if ((timer.mode & flag) == 0) {
+        timer.mode |= flag;
+        if (on_interrupt) {
+            on_interrupt(index);
+        }
+    }
+}
+
+u128 EeTimers::read(u32 address, unsigned) {
+    const u32 index = (address - base_address) / timer_stride;
+    const u32 reg = (address - base_address) % timer_stride;
+    Timer& timer = timers_[index];
+
+    u128 value{};
+
+    switch (reg) {
+    case count_register:
+        update_count(timer);
+        value.words[0] = timer.count & counter_mask;
+        break;
+    case mode_register: value.words[0] = timer.mode; break;
+    case compare_register: value.words[0] = timer.compare; break;
+    case hold_register:
+        if (index < timers_with_hold) {
+            value.words[0] = timer.hold;
+            break;
+        }
+        [[fallthrough]];
+    default:
+        if (warned_(address)) {
+            logging::warn("timers", "unknown register read at {:#010x}", address);
+        }
+        break;
+    }
+    return value;
+}
+
+void EeTimers::write(u32 address, unsigned, u128 value) {
+    const u32 index = (address - base_address) / timer_stride;
+    const u32 reg = (address - base_address) % timer_stride;
+    const u32 written = value.words[0];
+    Timer& timer = timers_[index];
+
+    update_count(timer);
+
+    switch (reg) {
+    case count_register:
+        timer.count = written & counter_mask;
+        timer.updated_at = scheduler_.now();
+        break;
+    case mode_register:
+        timer.count &= counter_mask;
+        timer.mode = (written & mode_settings) | (timer.mode & mode_flags & ~written);
+        if ((timer.mode & mode_gate) != 0 && warned_(address)) {
+            logging::warn("timers", "timer {} uses a gate, which isn't implemented", index);
+        }
+        break;
+    case compare_register: timer.compare = written & counter_mask; break;
+    case hold_register:
+        if (index < timers_with_hold) {
+            timer.hold = written & counter_mask;
+            break;
+        }
+        [[fallthrough]];
+    default:
+        if (warned_(address)) {
+            logging::warn("timers", "unknown register write at {:#010x}", address);
+        }
+        return;
+    }
+
+    schedule_next(index);
+}

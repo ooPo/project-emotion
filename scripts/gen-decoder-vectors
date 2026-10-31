@@ -17,7 +17,7 @@ import struct
 
 mnemonics = []
 for line in open("tests/ee/decoder_vectors.S"):
-    match = re.match(r"    ([a-z][a-z0-9]*)\b", line)
+    match = re.match(r"    ([a-z][a-z0-9.]*)\s", line)
     if match:
         mnemonics.append(match.group(1))
 

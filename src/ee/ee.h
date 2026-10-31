@@ -12,12 +12,23 @@ public:
 
     EeState& state() { return state_; }
 
-    // Takes effect at the next run. The new engine continues from the same state.
-    void set_engine(std::unique_ptr<EeEngine> engine) { engine_ = std::move(engine); }
+    // Takes effect at the next run, because the EE may be suspended inside the current engine.
+    // The new engine continues from the same state.
+    void set_engine(std::unique_ptr<EeEngine> engine) { next_engine_ = std::move(engine); }
+
+    // Sets or clears an interrupt line, given as its Cause.IP bit.
+    void set_interrupt_line(u32 line, bool asserted);
+
+    // Brings guest time up to the running instruction. This may suspend the EE mid-instruction.
+    void catch_up();
+
+    // Shortens the current run after a device access, in case it scheduled an event.
+    void update_budget();
 
 private:
     void main() override;
 
     EeState state_;
     std::unique_ptr<EeEngine> engine_;
+    std::unique_ptr<EeEngine> next_engine_;
 };

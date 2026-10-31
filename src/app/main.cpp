@@ -1,15 +1,21 @@
+#include "common/log.h"
 #include "common/types.h"
+#include "ee/ee_decoder.h"
+#include "ee/ee_interpreter.h"
 #include "ee/ee_state.h"
 #include "machine/elf.h"
 #include "machine/ps2.h"
 
+#include <algorithm>
 #include <charconv>
 #include <cstdio>
 #include <exception>
 #include <expected>
 #include <filesystem>
+#include <format>
 #include <fstream>
 #include <iterator>
+#include <memory>
 #include <print>
 #include <string>
 #include <string_view>
@@ -52,15 +58,45 @@ int run(Ps2& ps2, u64 cycles) {
 }
 
 int usage() {
-    std::println(stderr, "usage: ps2emu <program.elf> [cycles]");
-    std::println(stderr, "       ps2emu --bios <bios.bin> [cycles]");
+    std::println(stderr, "usage: ps2emu [options] <program.elf> [cycles]");
+    std::println(stderr, "       ps2emu [options] --bios <bios.bin> [cycles]");
+    std::println(stderr, "options:");
+    std::println(stderr, "  --trace-io    log every device access");
+    std::println(stderr, "  --trace       also log every instruction");
     return 2;
+}
+
+// Writes instructions to the log, so that they interleave with device accesses.
+void trace_instructions(Ps2& ps2) {
+    auto engine = std::make_unique<EeInterpreter>(ps2.bus);
+
+    engine->set_trace_hook([](const EeState&, u32 address, u32 raw) {
+        logging::trace("ee", "{:08x} {:08x} {}", address, raw, ee_op_name(decode_ee({raw})));
+    });
+    ps2.ee.set_engine(std::move(engine));
 }
 
 } // namespace
 
 int main(int argc, char** argv) {
-    const std::vector<std::string_view> args(argv + 1, argv + argc);
+    std::vector<std::string_view> args(argv + 1, argv + argc);
+
+    const auto take_flag = [&](std::string_view flag) {
+        const auto found = std::ranges::find(args, flag);
+        if (found == args.end()) {
+            return false;
+        }
+        args.erase(found);
+        return true;
+    };
+
+    const bool trace = take_flag("--trace");
+    const bool trace_io = take_flag("--trace-io");
+
+    if (trace || trace_io) {
+        logging::set_level(logging::Level::Trace);
+    }
+
     const bool boot_bios = !args.empty() && args[0] == "--bios";
     const std::size_t path_index = boot_bios ? 1 : 0;
 
@@ -89,6 +125,9 @@ int main(int argc, char** argv) {
             return 1;
         }
         Ps2 ps2 = make_ps2(*file);
+        if (trace) {
+            trace_instructions(ps2);
+        }
         return run(ps2, cycles);
     }
 
@@ -99,6 +138,9 @@ int main(int argc, char** argv) {
         return 1;
     }
 
+    if (trace) {
+        trace_instructions(ps2);
+    }
     ps2.ee.state().jump_to(image->entry);
     return run(ps2, cycles);
 }

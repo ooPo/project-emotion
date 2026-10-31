@@ -5,8 +5,9 @@
 
 #include <string_view>
 
-// Every instruction the decoder recognises, with its assembler mnemonic.
-#define EE_OPS(X)                                                                                  \
+// Every instruction the decoder recognises, with its assembler mnemonic. Reserved encodings raise
+// an exception on hardware, while Unimplemented marks valid ones the emulator doesn't have yet.
+#define EE_CORE_OPS(X)                                                                             \
     X(Sll, "sll")                                                                                  \
     X(Srl, "srl")                                                                                  \
     X(Sra, "sra")                                                                                  \
@@ -118,8 +119,167 @@
     X(Pref, "pref")                                                                                \
     X(Ld, "ld")                                                                                    \
     X(Sd, "sd")                                                                                    \
+    X(Mfc0, "mfc0")                                                                                \
+    X(Mtc0, "mtc0")                                                                                \
+    X(Bc0f, "bc0f")                                                                                \
+    X(Bc0t, "bc0t")                                                                                \
+    X(Bc0fl, "bc0fl")                                                                              \
+    X(Bc0tl, "bc0tl")                                                                              \
+    X(Tlbr, "tlbr")                                                                                \
+    X(Tlbwi, "tlbwi")                                                                              \
+    X(Tlbwr, "tlbwr")                                                                              \
+    X(Tlbp, "tlbp")                                                                                \
+    X(Eret, "eret")                                                                                \
+    X(Ei, "ei")                                                                                    \
+    X(Di, "di")                                                                                    \
+    X(Lwc1, "lwc1")                                                                                \
+    X(Swc1, "swc1")                                                                                \
+    X(Bc1f, "bc1f")                                                                                \
+    X(Bc1t, "bc1t")                                                                                \
+    X(Bc1fl, "bc1fl")                                                                              \
+    X(Bc1tl, "bc1tl")                                                                              \
+    X(Reserved, "reserved")                                                                        \
+    X(Unimplemented, "unimplemented")
+
+#define EE_MMI_OPS(X)                                                                              \
+    X(Madd, "madd")                                                                                \
+    X(Maddu, "maddu")                                                                              \
+    X(Plzcw, "plzcw")                                                                              \
+    X(Mfhi1, "mfhi1")                                                                              \
+    X(Mthi1, "mthi1")                                                                              \
+    X(Mflo1, "mflo1")                                                                              \
+    X(Mtlo1, "mtlo1")                                                                              \
+    X(Mult1, "mult1")                                                                              \
+    X(Multu1, "multu1")                                                                            \
+    X(Div1, "div1")                                                                                \
+    X(Divu1, "divu1")                                                                              \
+    X(Madd1, "madd1")                                                                              \
+    X(Maddu1, "maddu1")                                                                            \
+    X(Psllh, "psllh")                                                                              \
+    X(Psrlh, "psrlh")                                                                              \
+    X(Psrah, "psrah")                                                                              \
+    X(Psllw, "psllw")                                                                              \
+    X(Psrlw, "psrlw")                                                                              \
+    X(Psraw, "psraw")                                                                              \
+    X(Paddw, "paddw")                                                                              \
+    X(Psubw, "psubw")                                                                              \
+    X(Pcgtw, "pcgtw")                                                                              \
+    X(Pmaxw, "pmaxw")                                                                              \
+    X(Paddh, "paddh")                                                                              \
+    X(Psubh, "psubh")                                                                              \
+    X(Pcgth, "pcgth")                                                                              \
+    X(Pmaxh, "pmaxh")                                                                              \
+    X(Paddb, "paddb")                                                                              \
+    X(Psubb, "psubb")                                                                              \
+    X(Pcgtb, "pcgtb")                                                                              \
+    X(Paddsw, "paddsw")                                                                            \
+    X(Psubsw, "psubsw")                                                                            \
+    X(Pextlw, "pextlw")                                                                            \
+    X(Ppacw, "ppacw")                                                                              \
+    X(Paddsh, "paddsh")                                                                            \
+    X(Psubsh, "psubsh")                                                                            \
+    X(Pextlh, "pextlh")                                                                            \
+    X(Ppach, "ppach")                                                                              \
+    X(Paddsb, "paddsb")                                                                            \
+    X(Psubsb, "psubsb")                                                                            \
+    X(Pextlb, "pextlb")                                                                            \
+    X(Ppacb, "ppacb")                                                                              \
+    X(Pext5, "pext5")                                                                              \
+    X(Ppac5, "ppac5")                                                                              \
+    X(Pabsw, "pabsw")                                                                              \
+    X(Pceqw, "pceqw")                                                                              \
+    X(Pminw, "pminw")                                                                              \
+    X(Padsbh, "padsbh")                                                                            \
+    X(Pabsh, "pabsh")                                                                              \
+    X(Pceqh, "pceqh")                                                                              \
+    X(Pminh, "pminh")                                                                              \
+    X(Pceqb, "pceqb")                                                                              \
+    X(Padduw, "padduw")                                                                            \
+    X(Psubuw, "psubuw")                                                                            \
+    X(Pextuw, "pextuw")                                                                            \
+    X(Padduh, "padduh")                                                                            \
+    X(Psubuh, "psubuh")                                                                            \
+    X(Pextuh, "pextuh")                                                                            \
+    X(Paddub, "paddub")                                                                            \
+    X(Psubub, "psubub")                                                                            \
+    X(Pextub, "pextub")                                                                            \
+    X(Qfsrv, "qfsrv")                                                                              \
+    X(Pmaddw, "pmaddw")                                                                            \
+    X(Psllvw, "psllvw")                                                                            \
+    X(Psrlvw, "psrlvw")                                                                            \
+    X(Pmsubw, "pmsubw")                                                                            \
+    X(Pmfhi, "pmfhi")                                                                              \
+    X(Pmflo, "pmflo")                                                                              \
+    X(Pinth, "pinth")                                                                              \
+    X(Pmultw, "pmultw")                                                                            \
+    X(Pdivw, "pdivw")                                                                              \
     X(Pcpyld, "pcpyld")                                                                            \
-    X(Unknown, "unknown")
+    X(Pmaddh, "pmaddh")                                                                            \
+    X(Phmadh, "phmadh")                                                                            \
+    X(Pand, "pand")                                                                                \
+    X(Pxor, "pxor")                                                                                \
+    X(Pmsubh, "pmsubh")                                                                            \
+    X(Phmsbh, "phmsbh")                                                                            \
+    X(Pexeh, "pexeh")                                                                              \
+    X(Prevh, "prevh")                                                                              \
+    X(Pmulth, "pmulth")                                                                            \
+    X(Pdivbw, "pdivbw")                                                                            \
+    X(Pexew, "pexew")                                                                              \
+    X(Prot3w, "prot3w")                                                                            \
+    X(Pmadduw, "pmadduw")                                                                          \
+    X(Psravw, "psravw")                                                                            \
+    X(Pmthi, "pmthi")                                                                              \
+    X(Pmtlo, "pmtlo")                                                                              \
+    X(Pinteh, "pinteh")                                                                            \
+    X(Pmultuw, "pmultuw")                                                                          \
+    X(Pdivuw, "pdivuw")                                                                            \
+    X(Pcpyud, "pcpyud")                                                                            \
+    X(Por, "por")                                                                                  \
+    X(Pnor, "pnor")                                                                                \
+    X(Pexch, "pexch")                                                                              \
+    X(Pcpyh, "pcpyh")                                                                              \
+    X(Pexcw, "pexcw")                                                                              \
+    X(PmfhlLw, "pmfhl.lw")                                                                         \
+    X(PmfhlUw, "pmfhl.uw")                                                                         \
+    X(PmfhlSlw, "pmfhl.slw")                                                                       \
+    X(PmfhlLh, "pmfhl.lh")                                                                         \
+    X(PmfhlSh, "pmfhl.sh")                                                                         \
+    X(PmthlLw, "pmthl.lw")
+
+#define EE_FPU_OPS(X)                                                                              \
+    X(Mfc1, "mfc1")                                                                                \
+    X(Cfc1, "cfc1")                                                                                \
+    X(Mtc1, "mtc1")                                                                                \
+    X(Ctc1, "ctc1")                                                                                \
+    X(AddS, "add.s")                                                                               \
+    X(SubS, "sub.s")                                                                               \
+    X(MulS, "mul.s")                                                                               \
+    X(DivS, "div.s")                                                                               \
+    X(SqrtS, "sqrt.s")                                                                             \
+    X(AbsS, "abs.s")                                                                               \
+    X(MovS, "mov.s")                                                                               \
+    X(NegS, "neg.s")                                                                               \
+    X(RsqrtS, "rsqrt.s")                                                                           \
+    X(AddaS, "adda.s")                                                                             \
+    X(SubaS, "suba.s")                                                                             \
+    X(MulaS, "mula.s")                                                                             \
+    X(MaddS, "madd.s")                                                                             \
+    X(MsubS, "msub.s")                                                                             \
+    X(MaddaS, "madda.s")                                                                           \
+    X(MsubaS, "msuba.s")                                                                           \
+    X(CvtWS, "cvt.w.s")                                                                            \
+    X(MaxS, "max.s")                                                                               \
+    X(MinS, "min.s")                                                                               \
+    X(CFS, "c.f.s")                                                                                \
+    X(CEqS, "c.eq.s")                                                                              \
+    X(CLtS, "c.lt.s")                                                                              \
+    X(CLeS, "c.le.s")                                                                              \
+    X(CvtSW, "cvt.s.w")
+
+#define EE_OPS(X)                                                                                  \
+    EE_CORE_OPS(X)                                                                                 \
+    EE_MMI_OPS(X)                                                                                  \
+    EE_FPU_OPS(X)
 
 enum class EeOp : u16 {
 #define X(op, name) op,

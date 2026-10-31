@@ -1,0 +1,492 @@
+#include "bus/bus.h"
+#include "ee/ee_exceptions.h"
+#include "ee/ee_interpreter.h"
+#include "ee/ee_mmu.h"
+
+#include <catch2/catch_test_macros.hpp>
+#include <initializer_list>
+
+namespace {
+
+constexpr u32 code_base = 0x00100000;
+constexpr u32 data_base = 0x00200000;
+
+constexpr u32 syscall = 0x0000000C;
+constexpr u32 eret = 0x42000018;
+constexpr u32 ei = 0x42000038;
+constexpr u32 di = 0x42000039;
+constexpr u32 nop = 0;
+
+constexpr u32 reserved_instruction = 0xEC000000;
+
+constexpr u32 bootstrap_common = 0xBFC00380;
+constexpr u32 bootstrap_interrupt = 0xBFC00400;
+
+constexpr u32 interrupt_enabled = cop0::status_ie | cop0::status_eie;
+
+// Without ERL, kuseg needs the TLB, so these tests run the same RAM through kseg1.
+constexpr u32 unmapped_code = 0xA0000000 | code_base;
+
+constexpr u32 i_type(u32 opcode, u32 rs, u32 rt, u32 immediate) {
+    return (opcode << 26) | (rs << 21) | (rt << 16) | (immediate & 0xFFFF);
+}
+
+constexpr u32 r_type(u32 funct, u32 rs, u32 rt, u32 rd) {
+    return (rs << 21) | (rt << 16) | (rd << 11) | funct;
+}
+
+constexpr u32 addiu(u32 rt, u32 rs, u32 value) {
+    return i_type(0x09, rs, rt, value);
+}
+
+constexpr u32 mfc0(u32 rt, u32 rd, u32 low = 0) {
+    return (0x10u << 26) | (rt << 16) | (rd << 11) | low;
+}
+
+constexpr u32 mtc0(u32 rt, u32 rd, u32 low = 0) {
+    return (0x10u << 26) | (4u << 21) | (rt << 16) | (rd << 11) | low;
+}
+
+constexpr u32 exc_code(const EeState& state) {
+    return (state.cop0[cop0::cause] >> 2) & 31;
+}
+
+class Cpu {
+public:
+    Cpu() {
+        // RAM is written to and executed at the kuseg address, which ERL leaves unmapped.
+        bus.map_memory(0, ram, Bus::Access::ReadWrite);
+        state.jump_to(code_base);
+    }
+
+    // Maps the code page through the TLB, which user mode needs.
+    void map_code() {
+        constexpr u32 global_valid_dirty = 7;
+        cop(cop0::entry_hi) = code_base;
+        cop(cop0::entry_lo0) = ((code_base >> 12) << 6) | global_valid_dirty;
+        cop(cop0::entry_lo1) = global_valid_dirty;
+        write_ee_tlb(state, 0);
+    }
+
+    void place(u32 address, std::initializer_list<u32> code) {
+        for (const u32 word : code) {
+            bus.write<u32>(address, word);
+            address += 4;
+        }
+    }
+
+    void run(std::initializer_list<u32> code, u64 steps = 0) {
+        place(code_base, code);
+        interpreter.run(state, steps != 0 ? steps : code.size());
+    }
+
+    u64 reg(u32 index) const { return state.gpr[index].dwords[0]; }
+    void set(u32 index, u64 value) { state.gpr[index].dwords[0] = value; }
+    u32& cop(u32 index) { return state.cop0[index]; }
+
+    Memory ram{4 * 1024 * 1024};
+    Bus bus;
+    EeState state;
+    EeInterpreter interpreter{bus};
+};
+
+} // namespace
+
+TEST_CASE("syscall enters the common vector") {
+    Cpu cpu;
+
+    cpu.run({syscall});
+
+    CHECK(cpu.state.pc == bootstrap_common);
+    CHECK(cpu.state.next_pc == bootstrap_common + 4);
+    CHECK(exc_code(cpu.state) == 8);
+    CHECK(cpu.cop(cop0::epc) == code_base);
+    CHECK((cpu.cop(cop0::cause) & cop0::cause_bd) == 0);
+    CHECK((cpu.cop(cop0::status) & cop0::status_exl) != 0);
+}
+
+TEST_CASE("BEV selects the vector base") {
+    Cpu cpu;
+    cpu.cop(cop0::status) &= ~cop0::status_bev;
+
+    cpu.run({syscall});
+
+    CHECK(cpu.state.pc == 0x80000180);
+}
+
+TEST_CASE("an exception in a taken branch's delay slot restarts at the branch") {
+    Cpu cpu;
+
+    cpu.run({i_type(0x04, 0, 0, 4), syscall});
+
+    CHECK(cpu.cop(cop0::epc) == code_base);
+    CHECK((cpu.cop(cop0::cause) & cop0::cause_bd) != 0);
+}
+
+TEST_CASE("an untaken branch still has a delay slot") {
+    Cpu cpu;
+
+    cpu.run({i_type(0x05, 0, 0, 4), syscall});
+
+    CHECK(cpu.cop(cop0::epc) == code_base);
+    CHECK((cpu.cop(cop0::cause) & cop0::cause_bd) != 0);
+}
+
+TEST_CASE("a branch to the next instruction still has a delay slot") {
+    Cpu cpu;
+
+    cpu.run({i_type(0x04, 0, 0, 0), syscall});
+
+    CHECK(cpu.cop(cop0::epc) == code_base);
+    CHECK((cpu.cop(cop0::cause) & cop0::cause_bd) != 0);
+}
+
+TEST_CASE("a jump's delay slot is detected too") {
+    Cpu cpu;
+    cpu.set(3, code_base + 0x100);
+
+    cpu.run({r_type(0x08, 3, 0, 0), syscall});
+
+    CHECK(cpu.cop(cop0::epc) == code_base);
+    CHECK((cpu.cop(cop0::cause) & cop0::cause_bd) != 0);
+}
+
+TEST_CASE("the instruction after a delay slot isn't in one") {
+    Cpu cpu;
+
+    cpu.run({i_type(0x05, 0, 0, 4), nop, syscall});
+
+    CHECK(cpu.cop(cop0::epc) == code_base + 8);
+    CHECK((cpu.cop(cop0::cause) & cop0::cause_bd) == 0);
+}
+
+TEST_CASE("BD clears on a later exception") {
+    Cpu cpu;
+    cpu.cop(cop0::cause) = cop0::cause_bd;
+
+    cpu.run({syscall});
+
+    CHECK((cpu.cop(cop0::cause) & cop0::cause_bd) == 0);
+}
+
+TEST_CASE("an exception inside a handler keeps EPC and BD") {
+    Cpu cpu;
+    cpu.cop(cop0::status) |= cop0::status_exl;
+    cpu.cop(cop0::epc) = 0x1234;
+
+    cpu.run({syscall});
+
+    CHECK(cpu.cop(cop0::epc) == 0x1234);
+    CHECK(cpu.state.pc == bootstrap_common);
+    CHECK(exc_code(cpu.state) == 8);
+}
+
+TEST_CASE("eret returns through EPC and clears EXL") {
+    Cpu cpu;
+    cpu.cop(cop0::status) = cop0::status_exl;
+    cpu.cop(cop0::epc) = unmapped_code + 0x40;
+    cpu.state.jump_to(unmapped_code);
+
+    cpu.run({eret, addiu(3, 0, 1)}, 1);
+
+    CHECK(cpu.state.pc == unmapped_code + 0x40);
+    CHECK((cpu.cop(cop0::status) & cop0::status_exl) == 0);
+
+    cpu.interpreter.run(cpu.state, 1);
+    CHECK(cpu.reg(3) == 0); // ERET has no delay slot
+}
+
+TEST_CASE("eret prefers ErrorEPC while ERL is set") {
+    Cpu cpu;
+    cpu.cop(cop0::status) = cop0::status_erl | cop0::status_exl;
+    cpu.cop(cop0::epc) = 0x1000;
+    cpu.cop(cop0::error_epc) = code_base + 0x80;
+
+    cpu.run({eret});
+
+    CHECK(cpu.state.pc == code_base + 0x80);
+    CHECK((cpu.cop(cop0::status) & cop0::status_erl) == 0);
+    CHECK((cpu.cop(cop0::status) & cop0::status_exl) != 0);
+}
+
+TEST_CASE("misaligned accesses raise address errors") {
+    Cpu cpu;
+    cpu.set(2, data_base);
+
+    SECTION("loads") {
+        cpu.run({i_type(0x23, 2, 3, 1)});
+        CHECK(exc_code(cpu.state) == 4);
+        CHECK(cpu.cop(cop0::bad_vaddr) == data_base + 1);
+        CHECK(cpu.cop(cop0::epc) == code_base);
+    }
+    SECTION("stores") {
+        cpu.run({i_type(0x2B, 2, 3, 2)});
+        CHECK(exc_code(cpu.state) == 5);
+        CHECK(cpu.cop(cop0::bad_vaddr) == data_base + 2);
+    }
+    SECTION("fetches") {
+        cpu.set(3, code_base + 2);
+        cpu.run({r_type(0x08, 3, 0, 0), nop}, 3);
+        CHECK(exc_code(cpu.state) == 4);
+        CHECK(cpu.cop(cop0::bad_vaddr) == code_base + 2);
+        CHECK(cpu.cop(cop0::epc) == code_base + 2);
+    }
+}
+
+TEST_CASE("a load that faults doesn't change its destination") {
+    Cpu cpu;
+    cpu.set(2, data_base);
+    cpu.set(3, 77);
+
+    cpu.run({i_type(0x23, 2, 3, 1)});
+
+    CHECK(cpu.reg(3) == 77);
+}
+
+TEST_CASE("signed overflow raises an exception and leaves rd alone") {
+    Cpu cpu;
+    cpu.set(3, 0x7FFFFFFF);
+    cpu.set(4, 99);
+
+    SECTION("add") {
+        cpu.run({r_type(0x20, 3, 3, 4)});
+        CHECK(exc_code(cpu.state) == 12);
+        CHECK(cpu.reg(4) == 99);
+    }
+    SECTION("sub") {
+        cpu.set(5, 0xFFFFFFFFFFFFFFFF);
+        cpu.run({r_type(0x22, 3, 5, 4)});
+        CHECK(exc_code(cpu.state) == 12);
+        CHECK(cpu.reg(4) == 99);
+    }
+    SECTION("addi") {
+        cpu.run({i_type(0x08, 3, 4, 1)});
+        CHECK(exc_code(cpu.state) == 12);
+        CHECK(cpu.reg(4) == 99);
+    }
+    SECTION("daddi") {
+        cpu.set(3, 0x7FFFFFFFFFFFFFFF);
+        cpu.run({i_type(0x18, 3, 4, 1)});
+        CHECK(exc_code(cpu.state) == 12);
+        CHECK(cpu.reg(4) == 99);
+    }
+}
+
+TEST_CASE("other instruction exceptions use their own codes") {
+    Cpu cpu;
+
+    SECTION("break") {
+        cpu.run({0x0000000D});
+        CHECK(exc_code(cpu.state) == 9);
+    }
+    SECTION("reserved instructions") {
+        cpu.run({reserved_instruction});
+        CHECK(exc_code(cpu.state) == 10);
+    }
+    SECTION("traps") {
+        cpu.run({r_type(0x34, 0, 0, 0)});
+        CHECK(exc_code(cpu.state) == 13);
+    }
+}
+
+TEST_CASE("a trap that isn't taken continues") {
+    Cpu cpu;
+    cpu.set(3, 1);
+
+    cpu.run({r_type(0x34, 3, 0, 0)});
+
+    CHECK(cpu.state.pc == code_base + 4);
+}
+
+TEST_CASE("COP0 needs kernel mode or CU0") {
+    Cpu cpu;
+    cpu.map_code();
+    cpu.cop(cop0::status) = 2u << 3; // User mode
+
+    SECTION("otherwise it's unusable") {
+        cpu.set(3, 1);
+        cpu.run({mfc0(3, cop0::status)});
+        CHECK(exc_code(cpu.state) == 11);
+        CHECK(((cpu.cop(cop0::cause) >> 28) & 3) == 0);
+        CHECK(cpu.reg(3) == 1);
+    }
+    SECTION("CU0 grants it") {
+        cpu.cop(cop0::status) |= 1u << 28;
+        cpu.run({mfc0(3, cop0::prid)});
+        CHECK(cpu.reg(3) == cpu.cop(cop0::prid));
+    }
+}
+
+TEST_CASE("mtc0 respects read-only fields") {
+    Cpu cpu;
+    cpu.set(3, 0xFFFFFFFF);
+
+    SECTION("Status keeps its zero bits") {
+        cpu.run({mtc0(3, cop0::status)});
+        CHECK(cpu.cop(cop0::status) == 0xF0C79C1F);
+    }
+    SECTION("Cause is read-only") {
+        cpu.run({mtc0(3, cop0::cause)});
+        CHECK(cpu.cop(cop0::cause) == 0);
+    }
+    SECTION("PRId is read-only") {
+        const u32 prid = cpu.cop(cop0::prid);
+        cpu.run({mtc0(3, cop0::prid)});
+        CHECK(cpu.cop(cop0::prid) == prid);
+    }
+    SECTION("BadVAddr is read-only") {
+        cpu.run({mtc0(3, cop0::bad_vaddr)});
+        CHECK(cpu.cop(cop0::bad_vaddr) == 0);
+    }
+}
+
+TEST_CASE("mfc0 sign-extends") {
+    Cpu cpu;
+    cpu.cop(cop0::epc) = 0x80001000;
+
+    cpu.run({mfc0(3, cop0::epc)});
+
+    CHECK(cpu.reg(3) == 0xFFFFFFFF80001000);
+}
+
+TEST_CASE("debug and performance registers are selected by low bits") {
+    Cpu cpu;
+    cpu.set(3, 0x11);
+    cpu.set(4, 0x22);
+    cpu.set(5, 0x33);
+
+    cpu.run({
+        mtc0(3, cop0::debug, 2), // MTIAB
+        mtc0(4, cop0::perf, 1),  // MTPC 0
+        mtc0(5, cop0::perf, 3),  // MTPC 1
+        mfc0(6, cop0::debug, 2), mfc0(7, cop0::perf, 1), mfc0(8, cop0::perf, 3),
+        mfc0(9, cop0::perf, 0), // MFPS 0 is separate
+    });
+
+    CHECK(cpu.reg(6) == 0x11);
+    CHECK(cpu.reg(7) == 0x22);
+    CHECK(cpu.reg(8) == 0x33);
+    CHECK(cpu.reg(9) == 0);
+}
+
+TEST_CASE("Count advances every cycle") {
+    Cpu cpu;
+
+    cpu.run({nop, nop, nop, mfc0(3, cop0::count)});
+
+    CHECK(cpu.reg(3) == 4);
+}
+
+TEST_CASE("Count reaching Compare signals the timer interrupt") {
+    Cpu cpu;
+    cpu.cop(cop0::compare) = 3;
+
+    cpu.run({nop, nop});
+    CHECK((cpu.cop(cop0::cause) & cop0::cause_ip7) == 0);
+
+    cpu.interpreter.run(cpu.state, 1);
+    CHECK((cpu.cop(cop0::cause) & cop0::cause_ip7) != 0);
+}
+
+TEST_CASE("writing Compare acknowledges the timer") {
+    Cpu cpu;
+    cpu.cop(cop0::cause) = cop0::cause_ip7;
+
+    cpu.run({mtc0(0, cop0::compare)});
+
+    CHECK((cpu.cop(cop0::cause) & cop0::cause_ip7) == 0);
+}
+
+TEST_CASE("a pending, enabled interrupt is taken before the next instruction") {
+    Cpu cpu;
+    cpu.cop(cop0::status) = interrupt_enabled | cop0::status_bev | cop0::status_im7;
+    cpu.cop(cop0::cause) = cop0::cause_ip7;
+    cpu.state.jump_to(unmapped_code);
+
+    cpu.run({addiu(3, 0, 1)});
+
+    CHECK(cpu.reg(3) == 0);
+    CHECK(cpu.state.pc == bootstrap_interrupt);
+    CHECK(exc_code(cpu.state) == 0);
+    CHECK(cpu.cop(cop0::epc) == unmapped_code);
+}
+
+TEST_CASE("each mask holds back an interrupt") {
+    constexpr u32 ready = interrupt_enabled | cop0::status_im7;
+    EeState state;
+    state.cop0[cop0::cause] = cop0::cause_ip7;
+
+    state.cop0[cop0::status] = ready;
+    CHECK(ee_interrupt_pending(state));
+
+    state.cop0[cop0::status] = ready & ~cop0::status_ie;
+    CHECK_FALSE(ee_interrupt_pending(state));
+
+    state.cop0[cop0::status] = ready & ~cop0::status_eie;
+    CHECK_FALSE(ee_interrupt_pending(state));
+
+    state.cop0[cop0::status] = ready & ~cop0::status_im7;
+    CHECK_FALSE(ee_interrupt_pending(state));
+
+    state.cop0[cop0::status] = ready | cop0::status_exl;
+    CHECK_FALSE(ee_interrupt_pending(state));
+
+    state.cop0[cop0::status] = ready | cop0::status_erl;
+    CHECK_FALSE(ee_interrupt_pending(state));
+}
+
+TEST_CASE("an interrupt in a delay slot restarts at the branch") {
+    EeState state;
+    state.cop0[cop0::status] = cop0::status_bev;
+
+    take_ee_exception(state, EeException::Interrupt, 0x1004, true);
+
+    CHECK(state.cop0[cop0::epc] == 0x1000);
+    CHECK((state.cop0[cop0::cause] & cop0::cause_bd) != 0);
+    CHECK(state.pc == bootstrap_interrupt);
+}
+
+TEST_CASE("ei and di change EIE") {
+    Cpu cpu;
+
+    cpu.run({ei});
+    CHECK((cpu.cop(cop0::status) & cop0::status_eie) != 0);
+
+    cpu.state.jump_to(code_base);
+    cpu.run({di});
+    CHECK((cpu.cop(cop0::status) & cop0::status_eie) == 0);
+}
+
+TEST_CASE("ei and di are no-ops in user mode without EDI") {
+    Cpu cpu;
+    cpu.map_code();
+    cpu.cop(cop0::status) = 2u << 3;
+
+    SECTION("without EDI") {
+        cpu.run({ei});
+        CHECK((cpu.cop(cop0::status) & cop0::status_eie) == 0);
+    }
+    SECTION("with EDI") {
+        cpu.cop(cop0::status) |= cop0::status_edi;
+        cpu.run({ei});
+        CHECK((cpu.cop(cop0::status) & cop0::status_eie) != 0);
+    }
+}
+
+TEST_CASE("bc0 branches on the coprocessor condition") {
+    Cpu cpu;
+
+    SECTION("bc0f, condition clear") {
+        cpu.run({(0x10u << 26) | (8u << 21) | 3, nop});
+        CHECK(cpu.state.pc == code_base + 0x10);
+    }
+    SECTION("bc0t, condition set") {
+        cpu.state.cp0_condition = true;
+        cpu.run({(0x10u << 26) | (8u << 21) | (1u << 16) | 3, nop});
+        CHECK(cpu.state.pc == code_base + 0x10);
+    }
+    SECTION("bc0tl skips its delay slot when not taken") {
+        cpu.run({(0x10u << 26) | (8u << 21) | (3u << 16) | 3, addiu(3, 0, 1)}, 1);
+        CHECK(cpu.state.pc == code_base + 8);
+    }
+}

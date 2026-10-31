@@ -7,14 +7,48 @@
 // COP0 register numbers and Status fields, from the EE Core User's Manual.
 namespace cop0 {
 
+inline constexpr unsigned index = 0;
 inline constexpr unsigned random = 1;
+inline constexpr unsigned entry_lo0 = 2;
+inline constexpr unsigned entry_lo1 = 3;
+inline constexpr unsigned context = 4;
+inline constexpr unsigned page_mask = 5;
+inline constexpr unsigned wired = 6;
+inline constexpr unsigned bad_vaddr = 8;
+inline constexpr unsigned count = 9;
+inline constexpr unsigned entry_hi = 10;
+inline constexpr unsigned compare = 11;
 inline constexpr unsigned status = 12;
 inline constexpr unsigned cause = 13;
+inline constexpr unsigned epc = 14;
 inline constexpr unsigned prid = 15;
 inline constexpr unsigned config = 16;
+inline constexpr unsigned bad_paddr = 23;
+inline constexpr unsigned debug = 24;
+inline constexpr unsigned perf = 25;
+inline constexpr unsigned error_epc = 30;
 
+inline constexpr u32 status_ie = 1u << 0;
+inline constexpr u32 status_exl = 1u << 1;
 inline constexpr u32 status_erl = 1u << 2;
+inline constexpr u32 status_im2 = 1u << 10;
+inline constexpr u32 status_im3 = 1u << 11;
+inline constexpr u32 status_im7 = 1u << 15;
+inline constexpr u32 status_eie = 1u << 16;
+inline constexpr u32 status_edi = 1u << 17;
+inline constexpr u32 status_cu0 = 1u << 28;
+inline constexpr u32 status_cu1 = 1u << 29;
 inline constexpr u32 status_bev = 1u << 22;
+
+// INT0 (INTC) on IP[2] and INT1 (DMAC) on IP[3] follows ps2tek. The Core User's Manual's Cause
+// table lists them the other way around, so this needs confirming against hardware.
+inline constexpr u32 cause_ip2 = 1u << 10;
+inline constexpr u32 cause_ip3 = 1u << 11;
+inline constexpr u32 cause_ip7 = 1u << 15;
+inline constexpr u32 cause_bd = 1u << 31;
+
+// Status.IM and Cause.IP share these positions.
+inline constexpr u32 interrupt_mask = cause_ip2 | cause_ip3 | cause_ip7;
 
 // The manual fixes the implementation number. It doesn't give a revision, so this one is a
 // placeholder until it can be checked against hardware.
@@ -22,6 +56,35 @@ inline constexpr u32 prid_implementation = 0x2E;
 inline constexpr u32 prid_revision = 0x20;
 
 } // namespace cop0
+
+// FPU control and status bits, from the EE Core User's Manual.
+namespace fcr31 {
+
+inline constexpr u32 fixed = 0x01000001;
+inline constexpr u32 condition = 1u << 23;
+inline constexpr u32 invalid = 1u << 17;
+inline constexpr u32 divide_by_zero = 1u << 16;
+inline constexpr u32 overflow = 1u << 15;
+inline constexpr u32 underflow = 1u << 14;
+inline constexpr u32 sticky_invalid = 1u << 6;
+inline constexpr u32 sticky_divide_by_zero = 1u << 5;
+inline constexpr u32 sticky_overflow = 1u << 4;
+inline constexpr u32 sticky_underflow = 1u << 3;
+
+} // namespace fcr31
+
+inline constexpr u32 tlb_entry_count = 48;
+inline constexpr u32 scratchpad_size = 16 * 1024;
+
+// One TLB entry. It maps an even and odd pair of pages, so `entry_lo` holds one word for each,
+// without the G bit. `vpn2` keeps its address bits in place.
+struct EeTlbEntry {
+    u32 page_mask;
+    u32 vpn2;
+    u32 asid;
+    bool global;
+    std::array<u32, 2> entry_lo;
+};
 
 // Everything software can see in the EE core. Engines execute this state and hold none of their
 // own, so an engine can be swapped at any instruction boundary.
@@ -36,6 +99,7 @@ struct EeState {
     void jump_to(u32 address) {
         pc = address;
         next_pc = address + 4;
+        in_delay_slot = false;
     }
 
     std::array<u128, 32> gpr;
@@ -43,6 +107,15 @@ struct EeState {
     u128 lo; // The upper half is LO1
     u64 sa;
     u32 pc;
-    u32 next_pc; // Differs from pc + 4 while a branch's delay slot is pending
+    u32 next_pc;
+    bool in_delay_slot; // pc is a delay slot, even if its branch wasn't taken
+    bool cp0_condition; // The CPCOND[0] signal that BC0 tests
     std::array<u32, 32> cop0;
+    std::array<u32, 8> debug;
+    std::array<u32, 3> perf;
+    std::array<u32, 32> fpr;
+    u32 fcr31;
+    u32 acc;
+    std::array<EeTlbEntry, tlb_entry_count> tlb;
+    std::array<u8, scratchpad_size> scratchpad;
 };

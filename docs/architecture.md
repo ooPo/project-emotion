@@ -74,6 +74,11 @@ from `Process`, so its members would otherwise be gone when `main()` unwinds.
 The topology is configuration. Chip code doesn't change when it moves between
 domains. Development starts with a single domain.
 
+The bus calls back into the running CPU before every device access. An engine
+runs in batches, so the EE reports its elapsed cycles at that point, and may
+suspend there mid-instruction. That keeps device time exact, and it's the one
+place MMIO syncs belong.
+
 Only channels and clocks cross domains. A cross-domain read is a timestamped
 request, not a direct access.
 

@@ -3,11 +3,13 @@
 #include "bus/bus.h"
 #include "ee/ee_decoder.h"
 #include "ee/ee_engine.h"
+#include "ee/ee_mmu.h"
 
+#include <functional>
 #include <stdexcept>
 
-// Thrown for guest behaviour the emulator can't handle yet, such as an exception before COP0
-// exists. It ends the run with a message, rather than letting the guest continue incorrectly.
+// Thrown for guest behaviour the emulator can't handle yet, such as a valid instruction it doesn't
+// have. It ends the run with a message, rather than letting the guest continue incorrectly.
 class EeFault : public std::runtime_error {
 public:
     using std::runtime_error::runtime_error;
@@ -19,14 +21,23 @@ class EeInterpreter final : public EeEngine {
 public:
     explicit EeInterpreter(Bus& bus) : bus_{bus} {}
 
+    // Called before each instruction with its address and word, for tracing.
+    using TraceHook = std::function<void(const EeState&, u32 address, u32 raw)>;
+
+    void set_trace_hook(TraceHook hook) { trace_hook_ = std::move(hook); }
+
     u64 run(EeState& state, u64 max_cycles) override;
+    u64 take_elapsed_cycles() override;
+    void set_remaining_cycles(u64 cycles) override { remaining_cycles_ = cycles; }
 
 private:
     void step(EeState& state);
     void execute(EeState& state, EeOp op, EeInstruction in, u32 address);
 
-    template <class T> T load(const EeState& state, u32 address);
-    template <class T> void store(const EeState& state, u32 address, T value);
+    EeTranslation translate(EeState& state, u32 address, EeAccess access);
+
+    template <class T> T load(EeState& state, u32 address, EeAccess access = EeAccess::Load);
+    template <class T> void store(EeState& state, u32 address, T value);
 
     void load_left(EeState& state, EeInstruction in, u32 address, bool doubleword);
     void load_right(EeState& state, EeInstruction in, u32 address, bool doubleword);
@@ -34,4 +45,9 @@ private:
     void store_right(EeState& state, EeInstruction in, u32 address, bool doubleword);
 
     Bus& bus_;
+    TraceHook trace_hook_;
+    u64 elapsed_cycles_ = 0;
+    u64 remaining_cycles_ = 0;
+    u32 fetch_tlb_hint_ = 0;
+    u32 data_tlb_hint_ = 0;
 };

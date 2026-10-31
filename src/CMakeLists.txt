@@ -1,6 +1,6 @@
 find_package(Boost 1.83 CONFIG REQUIRED COMPONENTS context)
 
-add_library(ps2_common STATIC common/log.cpp)
+add_library(ps2_common STATIC common/log.cpp common/ps2_float.cpp)
 target_include_directories(ps2_common PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(ps2_common PRIVATE ps2_warnings)
 
@@ -10,7 +10,19 @@ target_link_libraries(ps2_sim PUBLIC ps2_common Boost::context PRIVATE ps2_warni
 add_library(ps2_bus STATIC bus/bus.cpp)
 target_link_libraries(ps2_bus PUBLIC ps2_common PRIVATE ps2_warnings)
 
-add_library(ps2_ee STATIC ee/ee.cpp ee/ee_decoder.cpp ee/ee_interpreter.cpp ee/ee_state.cpp)
+add_library(ps2_ee STATIC
+    ee/ee.cpp
+    ee/ee_decoder.cpp
+    ee/ee_exceptions.cpp
+    ee/ee_fpu.cpp
+    ee/ee_intc.cpp
+    ee/ee_interpreter.cpp
+    ee/ee_mmi.cpp
+    ee/ee_mmu.cpp
+    ee/ee_state.cpp
+    ee/ee_system_registers.cpp
+    ee/ee_timers.cpp
+)
 target_link_libraries(ps2_ee PUBLIC ps2_bus ps2_sim PRIVATE ps2_warnings)
 
 add_library(ps2_machine STATIC machine/elf.cpp machine/machine.cpp machine/ps2.cpp)

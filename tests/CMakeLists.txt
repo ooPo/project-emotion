@@ -5,10 +5,19 @@ add_executable(ps2_tests
     bus/bus_test.cpp
     common/bits_test.cpp
     common/log_test.cpp
+    common/ps2_float_test.cpp
     common/types_test.cpp
     ee/decoder_test.cpp
     ee/ee_test.cpp
+    ee/exceptions_test.cpp
+    ee/fpu_test.cpp
+    ee/intc_test.cpp
     ee/interpreter_test.cpp
+    ee/mmi_test.cpp
+    ee/mmu_test.cpp
+    ee/programs_test.cpp
+    ee/system_registers_test.cpp
+    ee/timers_test.cpp
     machine/elf_test.cpp
     machine/machine_test.cpp
     sim/channel_test.cpp
@@ -17,4 +26,7 @@ add_executable(ps2_tests
     sim/scheduler_test.cpp
 )
 target_link_libraries(ps2_tests PRIVATE ps2_common ps2_machine ps2_warnings Catch2::Catch2WithMain)
+target_compile_definitions(ps2_tests PRIVATE
+    PS2_TEST_PROGRAM_DIR="${CMAKE_CURRENT_SOURCE_DIR}/ee/programs"
+)
 catch_discover_tests(ps2_tests)

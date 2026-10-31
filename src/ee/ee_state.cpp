@@ -3,7 +3,7 @@
 namespace {
 
 constexpr u32 reset_vector = 0xBFC00000;
-constexpr u32 tlb_random_upper_bound = 47;
+constexpr u32 tlb_random_upper_bound = tlb_entry_count - 1;
 
 } // namespace
 
@@ -13,6 +13,14 @@ void EeState::reset() {
     lo = {};
     sa = 0;
     cop0 = {};
+    debug = {};
+    perf = {};
+    fpr = {};
+    fcr31 = fcr31::fixed;
+    acc = 0;
+    tlb = {};
+    scratchpad = {};
+    cp0_condition = false;
 
     jump_to(reset_vector);
     cop0[cop0::random] = tlb_random_upper_bound;

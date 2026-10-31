@@ -1,10 +1,12 @@
 #pragma once
 
+#include "common/log.h"
 #include "common/types.h"
 
 #include <cassert>
 #include <cstddef>
 #include <cstring>
+#include <functional>
 #include <span>
 #include <vector>
 
@@ -31,7 +33,7 @@ public:
 
 // The physical address space. Each page leads to host memory, a device or nothing, so an access
 // to memory costs one table lookup. Unmapped reads return zero, and unmapped or read-only writes
-// are dropped, with a warning for each.
+// are dropped, with one warning for each address.
 class Bus {
 public:
     enum class Access { ReadOnly, ReadWrite };
@@ -45,6 +47,11 @@ public:
     void map_device(u32 base, u32 size, IoDevice& device);
 
     bool writable(u32 address) const { return page(address).write != nullptr; }
+
+    // These surround every device access, which is the one place a CPU must catch up to guest
+    // time, and where it learns of any event the device scheduled.
+    std::function<void()> before_device_access;
+    std::function<void()> after_device_access;
 
     // Accesses must be aligned to their own size, which the CPU checks before reaching the bus.
     template <class T> T read(u32 address) {
@@ -82,8 +89,16 @@ private:
     const Page& page(u32 address) const { return pages_[address / page_size]; }
     static u32 offset_in_page(u32 address) { return address % page_size; }
 
+    void notify(const std::function<void()>& hook) {
+        if (hook) {
+            hook();
+        }
+    }
+
     u128 read_slow(u32 address, unsigned bytes);
     void write_slow(u32 address, unsigned bytes, u128 value);
 
     std::vector<Page> pages_;
+    logging::FirstSeen warned_reads_;
+    logging::FirstSeen warned_writes_;
 };

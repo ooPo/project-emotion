@@ -116,4 +116,153 @@
     pref 0, 0($4)
     ld $3, 0($4)
     sd $3, 0($4)
+    madd $3, $4, $5
+    maddu $3, $4, $5
+    plzcw $3, $4
+    mfhi1 $3
+    mthi1 $4
+    mflo1 $3
+    mtlo1 $4
+    mult1 $3, $4, $5
+    multu1 $3, $4, $5
+    div1 $0, $4, $5
+    divu1 $0, $4, $5
+    madd1 $3, $4, $5
+    maddu1 $3, $4, $5
+    psllh $3, $5, 3
+    psrlh $3, $5, 3
+    psrah $3, $5, 3
+    psllw $3, $5, 3
+    psrlw $3, $5, 3
+    psraw $3, $5, 3
+    paddw $3, $4, $5
+    psubw $3, $4, $5
+    pcgtw $3, $4, $5
+    pmaxw $3, $4, $5
+    paddh $3, $4, $5
+    psubh $3, $4, $5
+    pcgth $3, $4, $5
+    pmaxh $3, $4, $5
+    paddb $3, $4, $5
+    psubb $3, $4, $5
+    pcgtb $3, $4, $5
+    paddsw $3, $4, $5
+    psubsw $3, $4, $5
+    pextlw $3, $4, $5
+    ppacw $3, $4, $5
+    paddsh $3, $4, $5
+    psubsh $3, $4, $5
+    pextlh $3, $4, $5
+    ppach $3, $4, $5
+    paddsb $3, $4, $5
+    psubsb $3, $4, $5
+    pextlb $3, $4, $5
+    ppacb $3, $4, $5
+    pext5 $3, $5
+    ppac5 $3, $5
+    pabsw $3, $5
+    pceqw $3, $4, $5
+    pminw $3, $4, $5
+    padsbh $3, $4, $5
+    pabsh $3, $5
+    pceqh $3, $4, $5
+    pminh $3, $4, $5
+    pceqb $3, $4, $5
+    padduw $3, $4, $5
+    psubuw $3, $4, $5
+    pextuw $3, $4, $5
+    padduh $3, $4, $5
+    psubuh $3, $4, $5
+    pextuh $3, $4, $5
+    paddub $3, $4, $5
+    psubub $3, $4, $5
+    pextub $3, $4, $5
+    qfsrv $3, $4, $5
+    pmaddw $3, $4, $5
+    psllvw $3, $5, $4
+    psrlvw $3, $5, $4
+    pmsubw $3, $4, $5
+    pmfhi $3
+    pmflo $3
+    pinth $3, $4, $5
+    pmultw $3, $4, $5
+    pdivw $4, $5
     pcpyld $3, $4, $5
+    pmaddh $3, $4, $5
+    phmadh $3, $4, $5
+    pand $3, $4, $5
+    pxor $3, $4, $5
+    pmsubh $3, $4, $5
+    phmsbh $3, $4, $5
+    pexeh $3, $5
+    prevh $3, $5
+    pmulth $3, $4, $5
+    pdivbw $4, $5
+    pexew $3, $5
+    prot3w $3, $5
+    pmadduw $3, $4, $5
+    psravw $3, $5, $4
+    pmthi $4
+    pmtlo $4
+    pinteh $3, $4, $5
+    pmultuw $3, $4, $5
+    pdivuw $4, $5
+    pcpyud $3, $4, $5
+    por $3, $4, $5
+    pnor $3, $4, $5
+    pexch $3, $5
+    pcpyh $3, $5
+    pexcw $3, $5
+    pmfhl.lw $3
+    pmfhl.uw $3
+    pmfhl.slw $3
+    pmfhl.lh $3
+    pmfhl.sh $3
+    pmthl.lw $4
+    mfc0 $3, $12
+    mtc0 $3, $12
+    bc0f .
+    bc0t .
+    bc0fl .
+    bc0tl .
+    tlbr
+    tlbwi
+    tlbwr
+    tlbp
+    eret
+    ei
+    di
+    mfc1 $3, $f4
+    cfc1 $3, $31
+    mtc1 $3, $f4
+    ctc1 $3, $31
+    add.s $f3, $f4, $f5
+    sub.s $f3, $f4, $f5
+    mul.s $f3, $f4, $f5
+    div.s $f3, $f4, $f5
+    sqrt.s $f3, $f5
+    abs.s $f3, $f4
+    mov.s $f3, $f4
+    neg.s $f3, $f4
+    rsqrt.s $f3, $f4, $f5
+    adda.s $f4, $f5
+    suba.s $f4, $f5
+    mula.s $f4, $f5
+    madd.s $f3, $f4, $f5
+    msub.s $f3, $f4, $f5
+    madda.s $f4, $f5
+    msuba.s $f4, $f5
+    cvt.w.s $f3, $f4
+    max.s $f3, $f4, $f5
+    min.s $f3, $f4, $f5
+    c.f.s $f4, $f5
+    c.eq.s $f4, $f5
+    c.lt.s $f4, $f5
+    c.le.s $f4, $f5
+    cvt.s.w $f3, $f4
+    lwc1 $f3, 0($4)
+    swc1 $f3, 0($4)
+    bc1f .
+    bc1t .
+    bc1fl .
+    bc1tl .

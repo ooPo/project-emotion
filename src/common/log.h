@@ -3,6 +3,7 @@
 #include <format>
 #include <functional>
 #include <string_view>
+#include <unordered_set>
 #include <utility>
 
 namespace logging {
@@ -17,6 +18,16 @@ void set_sink(Sink sink); // An empty sink restores the default, which writes to
 
 bool enabled(Level level);
 void write(Level level, std::string_view tag, std::string_view message);
+
+// Limits a repeating warning, such as a loop polling a missing register. It returns true the first
+// time it sees each key.
+class FirstSeen {
+public:
+    bool operator()(unsigned key) { return seen_.insert(key).second; }
+
+private:
+    std::unordered_set<unsigned> seen_;
+};
 
 template <class... Args>
 void log(Level level, std::string_view tag, std::format_string<Args...> format, Args&&... args) {

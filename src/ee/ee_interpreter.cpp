@@ -1,10 +1,31 @@
 #include "ee/ee_interpreter.h"
 
+#include "common/bits.h"
+#include "ee/ee_exceptions.h"
+#include "ee/ee_fpu.h"
+#include "ee/ee_mmi.h"
+
+#include <cstring>
 #include <format>
 #include <limits>
-#include <optional>
+#include <utility>
 
 namespace {
+
+// Unwinds a faulting instruction to step(), before it can write any result. This stays within one
+// instruction, so it never crosses a fiber switch.
+struct GuestException {
+    EeException exception;
+};
+
+[[noreturn]] void raise(EeException exception) {
+    throw GuestException{exception};
+}
+
+[[noreturn]] void address_error(EeState& state, u32 address, EeException exception) {
+    state.cop0[cop0::bad_vaddr] = address;
+    raise(exception);
+}
 
 constexpr u64 sign_extend_word(u32 value) {
     return static_cast<u64>(static_cast<s64>(static_cast<s32>(value)));
@@ -40,9 +61,15 @@ void write_word(EeState& state, u32 reg, u32 value) {
 
 // `state.pc` already points at the delay slot when these run.
 void branch(EeState& state, EeInstruction in, bool taken) {
+    state.in_delay_slot = true;
     if (taken) {
         state.next_pc = state.pc + (static_cast<u32>(in.signed_immediate()) << 2);
     }
+}
+
+void jump(EeState& state, u32 target) {
+    state.next_pc = target;
+    state.in_delay_slot = true;
 }
 
 void branch_likely(EeState& state, EeInstruction in, bool taken) {
@@ -61,87 +88,74 @@ void link(EeState& state, u32 reg, u32 address) {
     throw EeFault{std::format("{} at {:#010x}", reason, address)};
 }
 
-// Translates addresses that need no TLB. kuseg is unmapped while Status.ERL is set, which is the
-// state after reset.
-std::optional<u32> translate(const EeState& state, u32 address) {
-    constexpr u32 kuseg_end = 0x80000000;
-    constexpr u32 kseg1_end = 0xC0000000;
-    constexpr u32 physical_mask = 0x1FFFFFFF;
+EeException mmu_exception(EeMmuFault fault, EeAccess access) {
+    const bool storing = access == EeAccess::Store;
 
-    if (address < kuseg_end) {
-        if ((state.cop0[cop0::status] & cop0::status_erl) != 0) {
-            return address;
-        }
-        return std::nullopt;
+    switch (fault) {
+    case EeMmuFault::AddressError:
+        return storing ? EeException::AddressErrorStore : EeException::AddressErrorLoad;
+    case EeMmuFault::TlbRefill:
+        return storing ? EeException::TlbRefillStore : EeException::TlbRefillLoad;
+    case EeMmuFault::TlbInvalid:
+        return storing ? EeException::TlbInvalidStore : EeException::TlbInvalidLoad;
+    case EeMmuFault::TlbModified: return EeException::TlbModified;
     }
-    if (address < kseg1_end) {
-        return address & physical_mask;
-    }
-    return std::nullopt;
+    return EeException::TlbModified;
 }
 
-u32 physical_address(const EeState& state, u32 address) {
-    if (const auto physical = translate(state, address)) {
-        return *physical;
-    }
-    fault(address, "address needs the TLB");
-}
-
-void multiply(EeState& state, EeInstruction in, s64 product) {
-    const auto unsigned_product = static_cast<u64>(product);
-    const u64 low = sign_extend_word(static_cast<u32>(unsigned_product));
-
-    state.lo.dwords[0] = low;
-    state.hi.dwords[0] = sign_extend_word(static_cast<u32>(unsigned_product >> 32));
-    write_gpr(state, in.rd(), low);
-}
-
-// The manual leaves division by zero undefined. These are the usual MIPS results, and need
-// confirming on hardware.
-void divide_signed(EeState& state, s32 dividend, s32 divisor) {
-    s32 quotient = 0;
-    s32 remainder = 0;
-
-    if (divisor == 0) {
-        quotient = dividend >= 0 ? -1 : 1;
-        remainder = dividend;
-    } else if (dividend == std::numeric_limits<s32>::min() && divisor == -1) {
-        quotient = dividend;
-    } else {
-        quotient = dividend / divisor;
-        remainder = dividend % divisor;
-    }
-
-    state.lo.dwords[0] = sign_extend_word(static_cast<u32>(quotient));
-    state.hi.dwords[0] = sign_extend_word(static_cast<u32>(remainder));
-}
-
-void divide_unsigned(EeState& state, u32 dividend, u32 divisor) {
-    const u32 quotient = divisor == 0 ? std::numeric_limits<u32>::max() : dividend / divisor;
-    const u32 remainder = divisor == 0 ? dividend : dividend % divisor;
-
-    state.lo.dwords[0] = sign_extend_word(quotient);
-    state.hi.dwords[0] = sign_extend_word(remainder);
-}
-
-void trap(bool taken, u32 address) {
+void trap(bool taken) {
     if (taken) {
-        fault(address, "trap taken, but exceptions aren't implemented");
+        raise(EeException::Trap);
     }
 }
 
-template <class T> u64 add_or_fault(T a, T b, u32 address) {
+[[noreturn]] void coprocessor_unusable(EeState& state, u32 coprocessor) {
+    state.cop0[cop0::cause] = with_bits(state.cop0[cop0::cause], 29, 28, coprocessor);
+    raise(EeException::CoprocessorUnusable);
+}
+
+void require_cop0(EeState& state) {
+    if (!ee_kernel_mode(state) && (state.cop0[cop0::status] & cop0::status_cu0) == 0) {
+        coprocessor_unusable(state, 0);
+    }
+}
+
+void require_cop1(EeState& state) {
+    if ((state.cop0[cop0::status] & cop0::status_cu1) == 0) {
+        coprocessor_unusable(state, 1);
+    }
+}
+
+void set_interrupts_enabled(EeState& state, bool enabled) {
+    u32& status = state.cop0[cop0::status];
+    if (ee_kernel_mode(state) || (status & cop0::status_edi) != 0) {
+        status = enabled ? status | cop0::status_eie : status & ~cop0::status_eie;
+    }
+}
+
+void return_from_exception(EeState& state) {
+    u32& status = state.cop0[cop0::status];
+    if ((status & cop0::status_erl) != 0) {
+        status &= ~cop0::status_erl;
+        state.jump_to(state.cop0[cop0::error_epc]);
+    } else {
+        status &= ~cop0::status_exl;
+        state.jump_to(state.cop0[cop0::epc]);
+    }
+}
+
+template <class T> u64 add_checked(T a, T b) {
     T sum;
     if (__builtin_add_overflow(a, b, &sum)) {
-        fault(address, "integer overflow, but exceptions aren't implemented");
+        raise(EeException::Overflow);
     }
     return static_cast<u64>(static_cast<s64>(sum));
 }
 
-template <class T> u64 subtract_or_fault(T a, T b, u32 address) {
+template <class T> u64 subtract_checked(T a, T b) {
     T difference;
     if (__builtin_sub_overflow(a, b, &difference)) {
-        fault(address, "integer overflow, but exceptions aren't implemented");
+        raise(EeException::Overflow);
     }
     return static_cast<u64>(static_cast<s64>(difference));
 }
@@ -149,38 +163,89 @@ template <class T> u64 subtract_or_fault(T a, T b, u32 address) {
 } // namespace
 
 u64 EeInterpreter::run(EeState& state, u64 max_cycles) {
-    for (u64 cycle = 0; cycle < max_cycles; ++cycle) {
+    remaining_cycles_ = max_cycles;
+
+    while (remaining_cycles_ > 0) {
+        --remaining_cycles_;
+        ++elapsed_cycles_;
         step(state);
     }
-    return max_cycles;
+    return take_elapsed_cycles();
+}
+
+u64 EeInterpreter::take_elapsed_cycles() {
+    return std::exchange(elapsed_cycles_, 0);
 }
 
 void EeInterpreter::step(EeState& state) {
     const u32 address = state.pc;
-    if (address % 4 != 0) {
-        fault(address, "misaligned instruction fetch");
+    const bool in_delay_slot = std::exchange(state.in_delay_slot, false);
+
+    tick_ee_cycle(state);
+
+    if (ee_interrupt_pending(state)) {
+        take_ee_exception(state, EeException::Interrupt, address, in_delay_slot);
+        return;
     }
 
-    const EeInstruction in{bus_.read<u32>(physical_address(state, address))};
+    try {
+        if (address % 4 != 0) {
+            address_error(state, address, EeException::AddressErrorLoad);
+        }
 
-    state.pc = state.next_pc;
-    state.next_pc += 4;
+        const EeInstruction in{load<u32>(state, address, EeAccess::Fetch)};
 
-    execute(state, decode_ee(in), in, address);
+        if (trace_hook_) {
+            trace_hook_(state, address, in.raw);
+        }
+
+        state.pc = state.next_pc;
+        state.next_pc += 4;
+
+        execute(state, decode_ee(in), in, address);
+    } catch (const GuestException& guest) {
+        take_ee_exception(state, guest.exception, address, in_delay_slot);
+    }
 }
 
-template <class T> T EeInterpreter::load(const EeState& state, u32 address) {
-    if (address % sizeof(T) != 0) {
-        fault(address, "misaligned load");
+EeTranslation EeInterpreter::translate(EeState& state, u32 address, EeAccess access) {
+    u32& hint = access == EeAccess::Fetch ? fetch_tlb_hint_ : data_tlb_hint_;
+
+    const auto translation = translate_ee(state, address, access, hint);
+    if (!translation) {
+        record_ee_mmu_fault(state, address, translation.error());
+        raise(mmu_exception(translation.error(), access));
     }
-    return bus_.read<T>(physical_address(state, address));
+    return *translation;
 }
 
-template <class T> void EeInterpreter::store(const EeState& state, u32 address, T value) {
+template <class T> T EeInterpreter::load(EeState& state, u32 address, EeAccess access) {
     if (address % sizeof(T) != 0) {
-        fault(address, "misaligned store");
+        address_error(state, address,
+                      access == EeAccess::Store ? EeException::AddressErrorStore
+                                                : EeException::AddressErrorLoad);
     }
-    bus_.write<T>(physical_address(state, address), value);
+
+    const EeTranslation target = translate(state, address, access);
+    if (target.scratchpad) {
+        T value;
+        std::memcpy(&value, state.scratchpad.data() + target.address, sizeof(T));
+        return value;
+    }
+    return bus_.read<T>(target.address);
+}
+
+template <class T> void EeInterpreter::store(EeState& state, u32 address, T value) {
+    if (address % sizeof(T) != 0) {
+        address_error(state, address, EeException::AddressErrorStore);
+    }
+
+    const EeTranslation target = translate(state, address, EeAccess::Store);
+    if (target.scratchpad) {
+        std::memcpy(state.scratchpad.data() + target.address, &value, sizeof(T));
+    } else {
+        bus_.write<T>(target.address, value);
+    }
 }
 
 void EeInterpreter::load_left(EeState& state, EeInstruction in, u32 address, bool doubleword) {
@@ -225,12 +290,14 @@ void EeInterpreter::store_left(EeState& state, EeInstruction in, u32 address, bo
         const u32 aligned = address & ~7u;
         const u64 written_mask = ~u64{0} >> (56 - shift);
         const u64 value = low_doubleword(state, in.rt()) >> (56 - shift);
-        store<u64>(state, aligned, value | (load<u64>(state, aligned) & ~written_mask));
+        store<u64>(state, aligned,
+                   value | (load<u64>(state, aligned, EeAccess::Store) & ~written_mask));
     } else {
         const u32 aligned = address & ~3u;
         const u32 written_mask = ~u32{0} >> (24 - shift);
         const u32 value = low_word(state, in.rt()) >> (24 - shift);
-        store<u32>(state, aligned, value | (load<u32>(state, aligned) & ~written_mask));
+        store<u32>(state, aligned,
+                   value | (load<u32>(state, aligned, EeAccess::Store) & ~written_mask));
     }
 }
 
@@ -241,12 +308,14 @@ void EeInterpreter::store_right(EeState& state, EeInstruction in, u32 address, b
         const u32 aligned = address & ~7u;
         const u64 written_mask = ~u64{0} << shift;
         const u64 value = low_doubleword(state, in.rt()) << shift;
-        store<u64>(state, aligned, value | (load<u64>(state, aligned) & ~written_mask));
+        store<u64>(state, aligned,
+                   value | (load<u64>(state, aligned, EeAccess::Store) & ~written_mask));
     } else {
         const u32 aligned = address & ~3u;
         const u32 written_mask = ~u32{0} << shift;
         const u32 value = low_word(state, in.rt()) << shift;
-        store<u32>(state, aligned, value | (load<u32>(state, aligned) & ~written_mask));
+        store<u32>(state, aligned,
+                   value | (load<u32>(state, aligned, EeAccess::Store) & ~written_mask));
     }
 }
 
@@ -273,9 +342,9 @@ void EeInterpreter::execute(EeState& state, EeOp op, EeInstruction in, u32 addre
         write_word(state, rd, static_cast<u32>(signed_word(state, rt) >> (rs_value & 31)));
         break;
 
-    case EeOp::Jr: state.next_pc = static_cast<u32>(rs_value); break;
+    case EeOp::Jr: jump(state, static_cast<u32>(rs_value)); break;
     case EeOp::Jalr:
-        state.next_pc = static_cast<u32>(rs_value);
+        jump(state, static_cast<u32>(rs_value));
         link(state, rd, address);
         break;
 
@@ -290,8 +359,8 @@ void EeInterpreter::execute(EeState& state, EeOp op, EeInstruction in, u32 addre
         }
         break;
 
-    case EeOp::Syscall: fault(address, "syscall, but exceptions aren't implemented");
-    case EeOp::Break: fault(address, "break, but exceptions aren't implemented");
+    case EeOp::Syscall: raise(EeException::Syscall);
+    case EeOp::Break: raise(EeException::Break);
 
     case EeOp::Sync:
     case EeOp::Cache:
@@ -307,22 +376,24 @@ void EeInterpreter::execute(EeState& state, EeOp op, EeInstruction in, u32 addre
     case EeOp::Dsrav: write_gpr(state, rd, static_cast<u64>(rt_signed >> (rs_value & 63))); break;
 
     case EeOp::Mult:
-        multiply(state, in, s64{signed_word(state, rs)} * s64{signed_word(state, rt)});
+        store_ee_product(
+            state, 0, rd,
+            static_cast<u64>(s64{signed_word(state, rs)} * s64{signed_word(state, rt)}));
         break;
     case EeOp::Multu:
-        multiply(state, in, static_cast<s64>(u64{low_word(state, rs)} * u64{low_word(state, rt)}));
+        store_ee_product(state, 0, rd, u64{low_word(state, rs)} * u64{low_word(state, rt)});
         break;
-    case EeOp::Div: divide_signed(state, signed_word(state, rs), signed_word(state, rt)); break;
-    case EeOp::Divu: divide_unsigned(state, low_word(state, rs), low_word(state, rt)); break;
+    case EeOp::Div:
+        divide_ee_signed(state, 0, signed_word(state, rs), signed_word(state, rt));
+        break;
+    case EeOp::Divu: divide_ee_unsigned(state, 0, low_word(state, rs), low_word(state, rt)); break;
 
     case EeOp::Add:
-        write_gpr(state, rd,
-                  add_or_fault<s32>(signed_word(state, rs), signed_word(state, rt), address));
+        write_gpr(state, rd, add_checked<s32>(signed_word(state, rs), signed_word(state, rt)));
         break;
     case EeOp::Addu: write_word(state, rd, low_word(state, rs) + low_word(state, rt)); break;
     case EeOp::Sub:
-        write_gpr(state, rd,
-                  subtract_or_fault<s32>(signed_word(state, rs), signed_word(state, rt), address));
+        write_gpr(state, rd, subtract_checked<s32>(signed_word(state, rs), signed_word(state, rt)));
         break;
     case EeOp::Subu: write_word(state, rd, low_word(state, rs) - low_word(state, rt)); break;
     case EeOp::And: write_gpr(state, rd, rs_value & rt_value); break;
@@ -338,25 +409,23 @@ void EeInterpreter::execute(EeState& state, EeOp op, EeInstruction in, u32 addre
     case EeOp::Slt: write_gpr(state, rd, rs_signed < rt_signed ? 1 : 0); break;
     case EeOp::Sltu: write_gpr(state, rd, rs_value < rt_value ? 1 : 0); break;
 
-    case EeOp::Dadd: write_gpr(state, rd, add_or_fault<s64>(rs_signed, rt_signed, address)); break;
+    case EeOp::Dadd: write_gpr(state, rd, add_checked<s64>(rs_signed, rt_signed)); break;
     case EeOp::Daddu: write_gpr(state, rd, rs_value + rt_value); break;
-    case EeOp::Dsub:
-        write_gpr(state, rd, subtract_or_fault<s64>(rs_signed, rt_signed, address));
-        break;
+    case EeOp::Dsub: write_gpr(state, rd, subtract_checked<s64>(rs_signed, rt_signed)); break;
     case EeOp::Dsubu: write_gpr(state, rd, rs_value - rt_value); break;
 
-    case EeOp::Tge: trap(rs_signed >= rt_signed, address); break;
-    case EeOp::Tgeu: trap(rs_value >= rt_value, address); break;
-    case EeOp::Tlt: trap(rs_signed < rt_signed, address); break;
-    case EeOp::Tltu: trap(rs_value < rt_value, address); break;
-    case EeOp::Teq: trap(rs_value == rt_value, address); break;
-    case EeOp::Tne: trap(rs_value != rt_value, address); break;
-    case EeOp::Tgei: trap(rs_signed >= immediate, address); break;
-    case EeOp::Tgeiu: trap(rs_value >= immediate_unsigned, address); break;
-    case EeOp::Tlti: trap(rs_signed < immediate, address); break;
-    case EeOp::Tltiu: trap(rs_value < immediate_unsigned, address); break;
-    case EeOp::Teqi: trap(rs_signed == immediate, address); break;
-    case EeOp::Tnei: trap(rs_signed != immediate, address); break;
+    case EeOp::Tge: trap(rs_signed >= rt_signed); break;
+    case EeOp::Tgeu: trap(rs_value >= rt_value); break;
+    case EeOp::Tlt: trap(rs_signed < rt_signed); break;
+    case EeOp::Tltu: trap(rs_value < rt_value); break;
+    case EeOp::Teq: trap(rs_value == rt_value); break;
+    case EeOp::Tne: trap(rs_value != rt_value); break;
+    case EeOp::Tgei: trap(rs_signed >= immediate); break;
+    case EeOp::Tgeiu: trap(rs_value >= immediate_unsigned); break;
+    case EeOp::Tlti: trap(rs_signed < immediate); break;
+    case EeOp::Tltiu: trap(rs_value < immediate_unsigned); break;
+    case EeOp::Teqi: trap(rs_signed == immediate); break;
+    case EeOp::Tnei: trap(rs_signed != immediate); break;
 
     case EeOp::Dsll: write_gpr(state, rd, rt_value << sa); break;
     case EeOp::Dsrl: write_gpr(state, rd, rt_value >> sa); break;
@@ -386,9 +455,9 @@ void EeInterpreter::execute(EeState& state, EeOp op, EeInstruction in, u32 addre
         link(state, 31, address);
         break;
 
-    case EeOp::J: state.next_pc = (state.pc & 0xF0000000) | (in.target() << 2); break;
+    case EeOp::J: jump(state, (state.pc & 0xF0000000) | (in.target() << 2)); break;
     case EeOp::Jal:
-        state.next_pc = (state.pc & 0xF0000000) | (in.target() << 2);
+        jump(state, (state.pc & 0xF0000000) | (in.target() << 2));
         link(state, 31, address);
         break;
     case EeOp::Beq: branch(state, in, rs_value == rt_value); break;
@@ -401,8 +470,7 @@ void EeInterpreter::execute(EeState& state, EeOp op, EeInstruction in, u32 addre
     case EeOp::Bgtzl: branch_likely(state, in, rs_signed > 0); break;
 
     case EeOp::Addi:
-        write_gpr(state, rt,
-                  add_or_fault<s32>(signed_word(state, rs), in.signed_immediate(), address));
+        write_gpr(state, rt, add_checked<s32>(signed_word(state, rs), in.signed_immediate()));
         break;
     case EeOp::Addiu:
         write_word(state, rt, low_word(state, rs) + static_cast<u32>(in.signed_immediate()));
@@ -413,7 +481,7 @@ void EeInterpreter::execute(EeState& state, EeOp op, EeInstruction in, u32 addre
     case EeOp::Ori: write_gpr(state, rt, rs_value | in.immediate()); break;
     case EeOp::Xori: write_gpr(state, rt, rs_value ^ in.immediate()); break;
     case EeOp::Lui: write_word(state, rt, in.immediate() << 16); break;
-    case EeOp::Daddi: write_gpr(state, rt, add_or_fault<s64>(rs_signed, immediate, address)); break;
+    case EeOp::Daddi: write_gpr(state, rt, add_checked<s64>(rs_signed, immediate)); break;
     case EeOp::Daddiu: write_gpr(state, rt, rs_value + immediate_unsigned); break;
 
     case EeOp::Lb:
@@ -453,15 +521,96 @@ void EeInterpreter::execute(EeState& state, EeOp op, EeInstruction in, u32 addre
     case EeOp::Sdl: store_left(state, in, effective, true); break;
     case EeOp::Sdr: store_right(state, in, effective, true); break;
 
-    case EeOp::Pcpyld: {
-        const u64 low = rt_value;
-        const u64 high = rs_value;
-        if (rd != 0) {
-            state.gpr[rd].dwords = {low, high};
-        }
+    case EeOp::Mfc0:
+        require_cop0(state);
+        write_word(state, rt, read_cop0(state, rd, in.raw));
         break;
-    }
+    case EeOp::Mtc0:
+        require_cop0(state);
+        write_cop0(state, rd, in.raw, low_word(state, rt));
+        break;
+    case EeOp::Bc0f:
+        require_cop0(state);
+        branch(state, in, !state.cp0_condition);
+        break;
+    case EeOp::Bc0t:
+        require_cop0(state);
+        branch(state, in, state.cp0_condition);
+        break;
+    case EeOp::Bc0fl:
+        require_cop0(state);
+        branch_likely(state, in, !state.cp0_condition);
+        break;
+    case EeOp::Bc0tl:
+        require_cop0(state);
+        branch_likely(state, in, state.cp0_condition);
+        break;
+    case EeOp::Eret:
+        require_cop0(state);
+        return_from_exception(state);
+        break;
+    case EeOp::Ei: set_interrupts_enabled(state, true); break;
+    case EeOp::Di: set_interrupts_enabled(state, false); break;
 
-    case EeOp::Unknown: fault(address, std::format("unimplemented instruction {:#010x}", in.raw));
+    case EeOp::Tlbr:
+        require_cop0(state);
+        read_ee_tlb(state);
+        break;
+    case EeOp::Tlbwi:
+        require_cop0(state);
+        write_ee_tlb(state, state.cop0[cop0::index]);
+        break;
+    case EeOp::Tlbwr:
+        require_cop0(state);
+        write_ee_tlb(state, state.cop0[cop0::random]);
+        break;
+    case EeOp::Tlbp:
+        require_cop0(state);
+        probe_ee_tlb(state);
+        break;
+
+    case EeOp::Unimplemented:
+        fault(address, std::format("unimplemented instruction {:#010x}", in.raw));
+
+    case EeOp::Reserved: raise(EeException::ReservedInstruction);
+
+    case EeOp::Lwc1:
+        require_cop1(state);
+        state.fpr[rt] = load<u32>(state, effective);
+        break;
+    case EeOp::Swc1:
+        require_cop1(state);
+        store<u32>(state, effective, state.fpr[rt]);
+        break;
+
+    case EeOp::Bc1f:
+        require_cop1(state);
+        branch(state, in, (state.fcr31 & fcr31::condition) == 0);
+        break;
+    case EeOp::Bc1t:
+        require_cop1(state);
+        branch(state, in, (state.fcr31 & fcr31::condition) != 0);
+        break;
+    case EeOp::Bc1fl:
+        require_cop1(state);
+        branch_likely(state, in, (state.fcr31 & fcr31::condition) == 0);
+        break;
+    case EeOp::Bc1tl:
+        require_cop1(state);
+        branch_likely(state, in, (state.fcr31 & fcr31::condition) != 0);
+        break;
+
+#define X(op, name) case EeOp::op:
+        EE_MMI_OPS(X)
+#undef X
+        execute_ee_mmi(state, op, in);
+        break;
+
+#define X(op, name) case EeOp::op:
+        EE_FPU_OPS(X)
+#undef X
+        require_cop1(state);
+        execute_ee_fpu(state, op, in);
+        break;
     }
 }
