@@ -97,8 +97,10 @@ frame hash is stable across runs.
 
 ### M2 stretch: gsKit samples
 
-- [ ] Unknown BIOS registers: `0x1A000006`, `0x1000F1xx` and `0x1000F4xx`
-- [ ] Decide how much IOP and SIF the kernel needs before the samples run
+- [x] Stub the boot status block at `0x1A000000`
+- [ ] Identify `0x1000F1xx` and `0x1000F4xx`, which the BIOS tolerates reading as zero
+- [ ] COP2 control registers, which the kernel needs at "Initialize VU1"
+- [ ] Decide how much IOP and SIF the kernel needs after that
 - [ ] Load an ELF into a booted kernel
 
 **Done when:** `roms/basic.elf` draws through the real kernel.

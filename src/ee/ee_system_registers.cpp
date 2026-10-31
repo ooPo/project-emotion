@@ -27,6 +27,18 @@ constexpr u32 serial_operation(u32 command) {
 
 } // namespace
 
+u128 EeBootStatusRegisters::read(u32 address, unsigned) {
+    constexpr u32 status_address = base_address + 6;
+    constexpr u32 status_cycle = 3;
+
+    u128 value{};
+    if (address == status_address) {
+        status_ = (status_ + 1) % status_cycle;
+        value.words[0] = status_;
+    }
+    return value;
+}
+
 u32 EeSystemRegisters::read_rdram_response() {
     if (serial_operation(rdram_command_) != 0) {
         return 0;

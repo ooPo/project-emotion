@@ -12,6 +12,21 @@
 //
 // Almost nothing is known about RDRAM setup, so MCH_RICM and MCH_DRD follow the logic ps2tek
 // records from other emulators: just enough for the BIOS to find its memory.
+// An undocumented block at 0x1A000000. The kernel writes a short setup sequence here during boot,
+// then waits for offset 6 to read nonzero. Nothing else is known about it. PCSX2 cycles that value
+// through 0, 1 and 2, by memory, which is all this stub does.
+class EeBootStatusRegisters : public IoDevice {
+public:
+    static constexpr u32 base_address = 0x1A000000;
+    static constexpr u32 mapped_size = Bus::page_size;
+
+    u128 read(u32 address, unsigned bytes) override;
+    void write(u32, unsigned, u128) override {}
+
+private:
+    u32 status_ = 0;
+};
+
 class EeSystemRegisters : public IoDevice {
 public:
     static constexpr u32 base_address = 0x1000F000;

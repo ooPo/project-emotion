@@ -143,3 +143,10 @@ TEST_CASE("MCH_RICM reads as zero") {
 
     CHECK(rig.get(mch_ricm) == 0);
 }
+
+TEST_CASE("the boot status block eventually reads nonzero") {
+    EeBootStatusRegisters registers;
+
+    CHECK(registers.read(0x1A000006, 2).words[0] != 0);
+    CHECK(registers.read(0x1A000000, 2).words[0] == 0);
+}
