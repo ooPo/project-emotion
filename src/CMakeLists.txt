@@ -10,6 +10,9 @@ target_link_libraries(ps2_sim PUBLIC ps2_common Boost::context PRIVATE ps2_warni
 add_library(ps2_bus STATIC bus/bus.cpp)
 target_link_libraries(ps2_bus PUBLIC ps2_common PRIVATE ps2_warnings)
 
+add_library(ps2_vu STATIC vu/vector_unit.cpp)
+target_link_libraries(ps2_vu PUBLIC ps2_bus PRIVATE ps2_warnings)
+
 add_library(ps2_ee STATIC
     ee/ee.cpp
     ee/ee_dmac.cpp
@@ -24,7 +27,7 @@ add_library(ps2_ee STATIC
     ee/ee_system_registers.cpp
     ee/ee_timers.cpp
 )
-target_link_libraries(ps2_ee PUBLIC ps2_bus ps2_sim PRIVATE ps2_warnings)
+target_link_libraries(ps2_ee PUBLIC ps2_bus ps2_sim ps2_vu PRIVATE ps2_warnings)
 
 add_library(ps2_gs STATIC
     gif/gif.cpp

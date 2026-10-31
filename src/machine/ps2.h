@@ -10,6 +10,7 @@
 #include "gif/gif.h"
 #include "gs/gs.h"
 #include "machine/machine.h"
+#include "vu/vector_unit.h"
 
 #include <cstddef>
 #include <span>
@@ -29,6 +30,7 @@ struct Ps2 {
     EeDmac& dmac;
     Gif& gif;
     Gs& gs;
+    VectorUnits& vector_units;
 };
 
 // `bios` is copied to the start of the ROM, and may be empty. It must fit in ps2_rom_size.

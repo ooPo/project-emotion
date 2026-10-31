@@ -299,6 +299,25 @@ EeOp decode_cop1(EeInstruction in) {
     }
 }
 
+// Instructions with rs of 0x10 and above are VU0 macro instructions, which aren't implemented yet.
+EeOp decode_cop2(EeInstruction in) {
+    switch (in.rs()) {
+    case 0x01: return EeOp::Qmfc2;
+    case 0x02: return EeOp::Cfc2;
+    case 0x05: return EeOp::Qmtc2;
+    case 0x06: return EeOp::Ctc2;
+    case 0x08:
+        switch (in.rt()) {
+        case 0x00: return EeOp::Bc2f;
+        case 0x01: return EeOp::Bc2t;
+        case 0x02: return EeOp::Bc2fl;
+        case 0x03: return EeOp::Bc2tl;
+        default: return EeOp::Reserved;
+        }
+    default: return in.rs() >= 0x10 ? EeOp::Unimplemented : EeOp::Reserved;
+    }
+}
+
 } // namespace
 
 std::string_view ee_op_name(EeOp op) {
@@ -333,10 +352,9 @@ EeOp decode_ee(EeInstruction in) {
     case 0x11: return decode_cop1(in);
     case 0x31: return EeOp::Lwc1;
     case 0x39: return EeOp::Swc1;
-    case 0x12: // COP2
-    case 0x36: // LQC2
-    case 0x3E: // SQC2
-        return EeOp::Unimplemented;
+    case 0x12: return decode_cop2(in);
+    case 0x36: return EeOp::Lqc2;
+    case 0x3E: return EeOp::Sqc2;
     case 0x14: return EeOp::Beql;
     case 0x15: return EeOp::Bnel;
     case 0x16: return EeOp::Blezl;

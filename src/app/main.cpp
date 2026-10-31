@@ -123,7 +123,7 @@ int usage() {
 
 // Writes instructions to the log, so that they interleave with device accesses.
 void trace_instructions(Ps2& ps2) {
-    auto engine = std::make_unique<EeInterpreter>(ps2.bus);
+    auto engine = std::make_unique<EeInterpreter>(ps2.bus, &ps2.vector_units);
 
     engine->set_trace_hook([](const EeState&, u32 address, u32 raw) {
         logging::trace("ee", "{:08x} {:08x} {}", address, raw, ee_op_name(decode_ee({raw})));

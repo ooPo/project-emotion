@@ -450,9 +450,10 @@ TEST_CASE("behaviour without an implementation stops with a clear message") {
     using Catch::Matchers::ContainsSubstring;
 
     Cpu cpu;
+    cpu.state.cop0[cop0::status] |= cop0::status_cu2;
 
     SECTION("valid instructions the emulator lacks") {
-        CHECK_THROWS_WITH(cpu.run({0x48000000}),
-                          ContainsSubstring("0x48000000") && ContainsSubstring("0x00100000"));
+        CHECK_THROWS_WITH(cpu.run({0x4A000000}),
+                          ContainsSubstring("0x4a000000") && ContainsSubstring("0x00100000"));
     }
 }

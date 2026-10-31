@@ -38,6 +38,7 @@ inline constexpr u32 status_eie = 1u << 16;
 inline constexpr u32 status_edi = 1u << 17;
 inline constexpr u32 status_cu0 = 1u << 28;
 inline constexpr u32 status_cu1 = 1u << 29;
+inline constexpr u32 status_cu2 = 1u << 30;
 inline constexpr u32 status_bev = 1u << 22;
 
 // INT0 (INTC) on IP[2] and INT1 (DMAC) on IP[3] follows ps2tek. The Core User's Manual's Cause

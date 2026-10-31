@@ -4,6 +4,7 @@
 #include "ee/ee_decoder.h"
 #include "ee/ee_engine.h"
 #include "ee/ee_mmu.h"
+#include "vu/vector_unit.h"
 
 #include <functional>
 #include <stdexcept>
@@ -19,7 +20,9 @@ public:
 // timing isn't modelled yet.
 class EeInterpreter final : public EeEngine {
 public:
-    explicit EeInterpreter(Bus& bus) : bus_{bus} {}
+    // COP2 instructions need `vector_units`, and stop with a fault without them.
+    explicit EeInterpreter(Bus& bus, VectorUnits* vector_units = nullptr)
+        : bus_{bus}, vector_units_{vector_units} {}
 
     // Called before each instruction with its address and word, for tracing.
     using TraceHook = std::function<void(const EeState&, u32 address, u32 raw)>;
@@ -44,7 +47,10 @@ private:
     void store_left(EeState& state, EeInstruction in, u32 address, bool doubleword);
     void store_right(EeState& state, EeInstruction in, u32 address, bool doubleword);
 
+    VectorUnits& cop2(EeState& state, u32 address);
+
     Bus& bus_;
+    VectorUnits* vector_units_;
     TraceHook trace_hook_;
     u64 elapsed_cycles_ = 0;
     u64 remaining_cycles_ = 0;

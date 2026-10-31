@@ -58,6 +58,5 @@ TEST_CASE("unassigned encodings are reserved") {
 }
 
 TEST_CASE("valid instructions the emulator lacks are marked") {
-    CHECK(decode_ee({0x48000000}) == EeOp::Unimplemented); // COP2
-    CHECK(decode_ee({0xD8000000}) == EeOp::Unimplemented); // LQC2
+    CHECK(decode_ee({0x4A000000}) == EeOp::Unimplemented); // COP2 macro
 }

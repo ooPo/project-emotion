@@ -177,6 +177,16 @@ u64 EeInterpreter::take_elapsed_cycles() {
     return std::exchange(elapsed_cycles_, 0);
 }
 
+VectorUnits& EeInterpreter::cop2(EeState& state, u32 address) {
+    if ((state.cop0[cop0::status] & cop0::status_cu2) == 0) {
+        coprocessor_unusable(state, 2);
+    }
+    if (vector_units_ == nullptr) {
+        fault(address, "COP2 instruction, but no vector units are attached");
+    }
+    return *vector_units_;
+}
+
 void EeInterpreter::step(EeState& state) {
     const u32 address = state.pc;
     const bool in_delay_slot = std::exchange(state.in_delay_slot, false);
@@ -599,6 +609,32 @@ void EeInterpreter::execute(EeState& state, EeOp op, EeInstruction in, u32 addre
         require_cop1(state);
         branch_likely(state, in, (state.fcr31 & fcr31::condition) != 0);
         break;
+
+    case EeOp::Qmfc2: {
+        const VuVector& value = cop2(state, address).vu0().registers().vf[rd];
+        if (rt != 0) {
+            state.gpr[rt].words = value;
+        }
+        break;
+    }
+    case EeOp::Qmtc2: cop2(state, address).vu0().write_float(rd, state.gpr[rt].words); break;
+    case EeOp::Cfc2: write_word(state, rt, cop2(state, address).read_control(rd)); break;
+    case EeOp::Ctc2: cop2(state, address).write_control(rd, low_word(state, rt)); break;
+    case EeOp::Lqc2: {
+        VectorUnits& units = cop2(state, address);
+        units.vu0().write_float(rt, load<u128>(state, effective & ~15u).words);
+        break;
+    }
+    case EeOp::Sqc2: {
+        u128 value{};
+        value.words = cop2(state, address).vu0().registers().vf[rt];
+        store<u128>(state, effective & ~15u, value);
+        break;
+    }
+    case EeOp::Bc2f: branch(state, in, !cop2(state, address).vu0_busy()); break;
+    case EeOp::Bc2t: branch(state, in, cop2(state, address).vu0_busy()); break;
+    case EeOp::Bc2fl: branch_likely(state, in, !cop2(state, address).vu0_busy()); break;
+    case EeOp::Bc2tl: branch_likely(state, in, cop2(state, address).vu0_busy()); break;
 
 #define X(op, name) case EeOp::op:
         EE_MMI_OPS(X)

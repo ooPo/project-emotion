@@ -138,6 +138,16 @@
     X(Bc1t, "bc1t")                                                                                \
     X(Bc1fl, "bc1fl")                                                                              \
     X(Bc1tl, "bc1tl")                                                                              \
+    X(Lqc2, "lqc2")                                                                                \
+    X(Sqc2, "sqc2")                                                                                \
+    X(Qmfc2, "qmfc2")                                                                              \
+    X(Cfc2, "cfc2")                                                                                \
+    X(Qmtc2, "qmtc2")                                                                              \
+    X(Ctc2, "ctc2")                                                                                \
+    X(Bc2f, "bc2f")                                                                                \
+    X(Bc2t, "bc2t")                                                                                \
+    X(Bc2fl, "bc2fl")                                                                              \
+    X(Bc2tl, "bc2tl")                                                                              \
     X(Reserved, "reserved")                                                                        \
     X(Unimplemented, "unimplemented")
 

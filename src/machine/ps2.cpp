@@ -13,7 +13,8 @@ Ps2 make_ps2(std::span<const u8> bios) {
     auto& bus = m.add<Bus>();
     auto& ram = m.add<Memory>(ps2_ram_size);
     auto& rom = m.add<Memory>(ps2_rom_size);
-    auto& ee = m.add<Ee>(std::make_unique<EeInterpreter>(bus));
+    auto& vector_units = m.add<VectorUnits>();
+    auto& ee = m.add<Ee>(std::make_unique<EeInterpreter>(bus, &vector_units));
     auto& intc = m.add<EeIntc>();
     auto& timers = m.add<EeTimers>();
     auto& system_registers = m.add<EeSystemRegisters>(intc);
@@ -30,6 +31,7 @@ Ps2 make_ps2(std::span<const u8> bios) {
 
     bus.map_memory(0, ram, Bus::Access::ReadWrite);
     bus.map_memory(ps2_rom_base, rom, Bus::Access::ReadOnly);
+    vector_units.map(bus);
     bus.map_device(EeTimers::base_address, EeTimers::mapped_size, timers);
     bus.map_device(EeBootStatusRegisters::base_address, EeBootStatusRegisters::mapped_size,
                    boot_status);
@@ -66,5 +68,6 @@ Ps2 make_ps2(std::span<const u8> bios) {
         .dmac = dmac,
         .gif = gif,
         .gs = gs,
+        .vector_units = vector_units,
     };
 }

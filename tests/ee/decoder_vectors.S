@@ -266,3 +266,13 @@
     bc1t .
     bc1fl .
     bc1tl .
+    lqc2 $vf3, 0($4)
+    sqc2 $vf3, 0($4)
+    qmfc2 $3, $vf4
+    cfc2 $3, $vi4
+    qmtc2 $3, $vf4
+    ctc2 $3, $vi4
+    bc2f .
+    bc2t .
+    bc2fl .
+    bc2tl .
