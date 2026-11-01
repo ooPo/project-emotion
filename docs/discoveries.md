@@ -267,14 +267,21 @@ those accesses are currently dropped on its bus. Whether it also programs the
 IOP's DMA registers there isn't settled, since the trace doesn't name the CPU.
 The boot gets through regardless.
 
-### padman was never asked to open a port
+### OSDSYS only opens a pad it's told is connected
 
-*Observed.* padman runs every frame, walking two ports and four slots, and skips
-them all because its open-slot mask at `0x7F0B8` is zero. The last request in its
-RPC buffer is command `0x10`, which from memory is `padInit`. So the missing pad
-commands are an EE-side problem, and the `0x21` traffic is multitap's own polling.
-The language screen shows before OSDSYS opens the pad, and at this BIOS's
-first-run screen it hasn't opened it after 6 billion cycles.
+*Observed, by reading the code in RAM.* An OSDSYS thread at `0x206E00` calls
+`padPortOpen` only when `padGetConnection` says a slot is connected. padman sets
+that from a detection pass every 30 frames, which first asks sio2man to select the
+slot. mtapman hooks that request, so multitap state decides whether a plain pad is
+ever polled. A wrong multitap answer stops the pad with no error anywhere.
+
+### `RECV1` survives a reset, and has a bit for each command
+
+*Inferred from mtapman.* It tests bit 16 + n of `RECV1` to see whether command n
+got an answer, after `SIO2MAN` has written the reset bits. Clearing `RECV1` on
+reset made a missing multitap look present with zero slots, which failed slot 0
+for every port. One value for a whole transfer let an empty port hide the pad.
+Only `0x1100` and `0x1D100` are documented, so `0x2D100` for command 1 is derived.
 
 ### Answering `0x1A` didn't change the boot
 
@@ -428,4 +435,4 @@ copy confirmed the harness could actually report `FAIL`.
 - How the GS's `AA1` coverage works in detail.
 - `DMACINTEN`'s reset value, and whether SIF needs its SBUS interrupts.
 - How the IOP's timer gates behave, which aren't modelled.
-- Why OSDSYS never calls the pad open at the language screen.
+- Why padman polls with `0x42` but never moves on to configuring the pad.

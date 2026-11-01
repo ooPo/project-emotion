@@ -709,8 +709,18 @@ TEST_CASE("IOP: resetting SIO2 drops old replies") {
     ps2.machine.run_until(10'000 * ticks_per_ee_cycle);
     ps2.iop_bus.write<u32>(sio2_ctrl, 0xC);
 
-    CHECK(ps2.sio2.read(sio2_recv1, 4).words[0] == 0);
     CHECK(ps2.sio2.read(sio2_fifo_out, 1).words[0] == 0);
+}
+
+TEST_CASE("IOP: resetting SIO2 keeps the last status") {
+    Ps2 ps2 = make_ps2();
+
+    ps2.iop_bus.write<u32>(sio2_send3, sio2_command);
+    ps2.iop_bus.write<u32>(sio2_ctrl, 1);
+    ps2.machine.run_until(10'000 * ticks_per_ee_cycle);
+    ps2.iop_bus.write<u32>(sio2_ctrl, 0xC);
+
+    CHECK(ps2.sio2.read(sio2_recv1, 4).words[0] == 0x1D100);
 }
 
 TEST_CASE("IOP: a channel with no peer finishes without moving data") {
@@ -774,7 +784,7 @@ TEST_CASE("IOP: S command results are read one byte at a time") {
     CHECK(ps2.iop_bus.read<u8>(cdvd_s_status) == 0x40);
 }
 
-TEST_CASE("IOP: the RTC keeps a fixed time so boots repeat") {
+TEST_CASE("IOP: the RTC starts at a fixed time so boots repeat") {
     Ps2 ps2 = make_ps2();
 
     ps2.iop_bus.write<u8>(cdvd_s_command, 0x08);
@@ -940,4 +950,28 @@ TEST_CASE("IOP: the CDVD certifies the boot") {
     ps2.iop_bus.write<u8>(cdvd_s_command, 0x1A);
 
     CHECK(ps2.iop_bus.read<u8>(cdvd_s_result) == 1);
+}
+
+TEST_CASE("IOP: the RTC follows guest time") {
+    Ps2 ps2 = make_ps2();
+    ps2.machine.run_until((294'912'000 * 2 + 1'000'000) * ticks_per_ee_cycle);
+
+    ps2.iop_bus.write<u8>(cdvd_s_command, 0x08);
+
+    CHECK(ps2.iop_bus.read<u8>(cdvd_s_result) == 0);
+    CHECK(ps2.iop_bus.read<u8>(cdvd_s_result) == 2);
+}
+
+TEST_CASE("IOP: RECV1 flags each command whose peripheral didn't answer") {
+    Ps2 ps2 = make_ps2();
+
+    ps2.iop_bus.write<u32>(sio2_send3, 2u << 18);
+    ps2.iop_bus.write<u32>(sio2_send3 + 4, (2u << 18) | 1);
+    for (const int byte : {0x01, 0x42, 0x01, 0x42}) {
+        ps2.iop_bus.write<u8>(0x1F808260, static_cast<u8>(byte));
+    }
+    ps2.iop_bus.write<u32>(sio2_ctrl, 1);
+    ps2.machine.run_until(10'000 * ticks_per_ee_cycle);
+
+    CHECK(ps2.iop_bus.read<u32>(sio2_recv1) == 0x2D100);
 }

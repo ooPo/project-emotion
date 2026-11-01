@@ -37,8 +37,15 @@ constexpr u8 subcommand_mechacon_version = 0x00;
 // ps2tek quotes these bytes from PCSX2.
 constexpr std::array<u8, 4> mechacon_version = {0x03, 0x06, 0x02, 0x00};
 
-// A fixed time, so that two boots stay identical: 2002-01-01 00:00:00, in BCD.
-constexpr std::array<u8, 8> rtc_time = {0, 0x00, 0x00, 0x00, 0, 0x01, 0x01, 0x02};
+// The clock starts at 2002-01-01 00:00:00 and follows guest time, so that two boots stay identical.
+constexpr u8 rtc_start_month = 1;
+constexpr u8 rtc_start_year = 2;
+constexpr u32 rtc_days_per_month = 28;
+constexpr u64 ee_cycles_per_second = 294'912'000;
+
+constexpr u8 to_bcd(u32 value) {
+    return static_cast<u8>(((value / 10) << 4) | (value % 10));
+}
 
 constexpr std::size_t config_block_size = 16;
 constexpr std::size_t model_result_size = 9;
@@ -79,7 +86,17 @@ void Cdvd::run_s_command(u8 command) {
 
     switch (command) {
     case s_subcommand: run_subcommand(); break;
-    case s_read_rtc: s_results_.insert(s_results_.end(), rtc_time.begin(), rtc_time.end()); break;
+    case s_read_rtc: {
+        const u64 total = scheduler_.now() / (ee_cycles_per_second * ticks_per_ee_cycle);
+        const auto seconds = static_cast<u32>(total % 60);
+        const auto minutes = static_cast<u32>(total / 60 % 60);
+        const auto hours = static_cast<u32>(total / 3600 % 24);
+        const auto day = static_cast<u32>(total / 86400 % rtc_days_per_month) + 1;
+
+        s_results_ = {0, to_bcd(seconds), to_bcd(minutes), to_bcd(hours),
+                      0, to_bcd(day),     rtc_start_month, rtc_start_year};
+        break;
+    }
     case s_forbid_dvd: s_results_.push_back(5); break;
     case s_read_model: s_results_.insert(s_results_.end(), model_result_size, 0); break;
     case s_boot_certify: s_results_.push_back(1); break;

@@ -22,8 +22,9 @@ constexpr u32 ctrl_start = 1u << 0;
 constexpr u32 ctrl_reset = 0b1100;
 
 // From ps2tek, which gives these as the values seen for each case.
-constexpr u32 recv1_disconnected = 0x1D100;
 constexpr u32 recv1_connected = 0x1100;
+constexpr u32 recv1_any_missing = 0xD100;
+constexpr unsigned recv1_missing_shift = 16;
 constexpr u32 recv2_always = 0xF;
 
 constexpr u8 reply_nothing_connected = 0xFF;
@@ -36,7 +37,6 @@ void Sio2::reset() {
     input_.clear();
     replies_.clear();
     replies_ready_ = false;
-    recv1_ = 0;
 }
 
 u8 Sio2::read_data() {
@@ -56,7 +56,8 @@ void Sio2::start_transfer() {
 
 // Runs each queued command, in one go for now, against what's plugged into its port.
 void Sio2::finish_transfer() {
-    recv1_ = recv1_disconnected;
+    u32 missing = 0;
+    u32 index = 0;
 
     for (const u32 command : commands_) {
         const u32 length = bits(command, 24, 18);
@@ -77,10 +78,15 @@ void Sio2::finish_transfer() {
 
         if (length > 0 && sent[0] == peripheral_pad && bits(command, 1, 0) == 0) {
             pad_.exchange(sent, reply);
-            recv1_ = recv1_connected;
+        } else if (length > 0) {
+            missing |= 1u << index;
         }
         replies_.insert(replies_.end(), reply.begin(), reply.end());
+        ++index;
     }
+
+    // One bit for each command says whether its peripheral answered.
+    recv1_ = missing != 0 ? recv1_any_missing | (missing << recv1_missing_shift) : recv1_connected;
 
     replies_ready_ = true;
     interrupt_status_ = 1;
