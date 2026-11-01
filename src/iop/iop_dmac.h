@@ -18,6 +18,8 @@ public:
     static constexpr u32 channel_count = 13;
     static constexpr u32 channel_sif0 = 9;
     static constexpr u32 channel_sif1 = 10;
+    static constexpr u32 channel_sio2_in = 11;
+    static constexpr u32 channel_sio2_out = 12;
 
     IopDmac(Scheduler& scheduler, Bus& bus) : scheduler_{scheduler}, bus_{bus} {}
 
@@ -32,6 +34,14 @@ public:
     Input<u128> sif1_input;
 
     std::function<void()> on_interrupt;
+
+    // SIO2's data port, a byte at a time.
+    std::function<void(u8)> sio2_write;
+    std::function<u8()> sio2_read;
+    std::function<bool()> sio2_replies_ready;
+
+    // Wakes a channel waiting for its peripheral.
+    void wake(u32 index);
 
 private:
     struct Channel {
@@ -49,10 +59,12 @@ private:
     bool has_peer(u32 index) const;
     void start(u32 index);
     void wake_channels();
-    void wake(u32 index);
     void run(u32 index);
     void run_sif0();
     void run_sif1();
+    void run_sio2_in();
+    void run_sio2_out();
+    u32 transfer_words(u32 index) const;
     Tick transfer_time(u32 index) const;
     void begin_tag(u32 index, u32 header, u32 words);
     void schedule_run(u32 index, Tick delay);

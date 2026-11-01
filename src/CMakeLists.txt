@@ -20,6 +20,7 @@ add_library(ps2_iop STATIC
     iop/iop_intc.cpp
     iop/iop_registers.cpp
     iop/iop_timers.cpp
+    iop/pad.cpp
     iop/sif.cpp
     iop/sio2.cpp
     iop/spu2.cpp

@@ -3,7 +3,9 @@
 #include "gs/display.h"
 
 #include <expected>
+#include <functional>
 #include <string>
+#include <string_view>
 
 struct SDL_Window;
 struct SDL_Renderer;
@@ -18,8 +20,11 @@ public:
     HostWindow& operator=(HostWindow&&) = delete;
     ~HostWindow();
 
+    // Called for each key press and release, with the key's name.
+    using KeyHandler = std::function<void(std::string_view key, bool pressed)>;
+
     // Handles window events, and returns false once the window should close.
-    bool poll_events();
+    bool poll_events(const KeyHandler& on_key = {});
 
     void present(const GsFrame& frame);
 

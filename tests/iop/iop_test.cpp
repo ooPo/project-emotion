@@ -2,6 +2,7 @@
 #include "iop/iop_dmac.h"
 #include "iop/iop_intc.h"
 #include "iop/iop_timers.h"
+#include "iop/pad.h"
 #include "iop/sif.h"
 #include "machine/ps2.h"
 
@@ -800,4 +801,114 @@ TEST_CASE("IOP: both SPU2 cores are ready for DMA") {
 
     CHECK((ps2.iop_bus.read<u16>(0x1F900344) & 0x80) != 0);
     CHECK((ps2.iop_bus.read<u16>(0x1F900744) & 0x80) != 0);
+}
+
+TEST_CASE("IOP: a pad is digital at first, and reports held buttons as zero bits") {
+    Pad pad;
+    pad.set_button(Pad::Button::Cross, true);
+
+    const std::array<u8, 5> command{0x01, 0x42, 0, 0, 0};
+    std::array<u8, 5> reply{};
+    pad.exchange(command, reply);
+
+    CHECK(reply[0] == 0xFF);
+    CHECK(reply[1] == 0x41);
+    CHECK(reply[2] == 0x5A);
+    CHECK(reply[3] == 0xFF);
+    CHECK(reply[4] == 0xBF);
+}
+
+TEST_CASE("IOP: a pad only answers config commands in config mode") {
+    Pad pad;
+    std::array<u8, 9> reply{};
+
+    pad.exchange(std::array<u8, 9>{0x01, 0x45, 0, 0x5A}, reply);
+    CHECK(reply[3] == 0);
+
+    pad.exchange(std::array<u8, 9>{0x01, 0x43, 0, 1}, reply);
+    pad.exchange(std::array<u8, 9>{0x01, 0x45, 0, 0x5A}, reply);
+    CHECK(reply[1] == 0xF3);
+    CHECK(reply[3] == 3);
+}
+
+TEST_CASE("IOP: config mode can turn on analog and pressures") {
+    Pad pad;
+    std::array<u8, 21> reply{};
+
+    pad.exchange(std::array<u8, 5>{0x01, 0x43, 0, 1}, std::span{reply}.first(5));
+    pad.exchange(std::array<u8, 9>{0x01, 0x44, 0, 1}, std::span{reply}.first(9));
+    pad.exchange(std::array<u8, 9>{0x01, 0x4F, 0, 0xFF}, std::span{reply}.first(9));
+    pad.exchange(std::array<u8, 9>{0x01, 0x43, 0, 0}, std::span{reply}.first(9));
+
+    pad.set_button(Pad::Button::Cross, true);
+    pad.exchange(std::array<u8, 21>{0x01, 0x42}, reply);
+
+    CHECK(reply[1] == 0x79);
+    CHECK(reply[5] == 0x80);
+    CHECK(reply[9 + 6] == 0xFF);
+    CHECK(reply[9 + 7] == 0);
+}
+
+TEST_CASE("IOP: SIO2 carries a poll to the pad and back through its FIFOs") {
+    Ps2 ps2 = make_ps2();
+    ps2.sio2.pad().set_button(Pad::Button::Start, true);
+
+    ps2.iop_bus.write<u32>(sio2_send3, 5u << 18);
+    for (const int byte : {0x01, 0x42, 0x00, 0x00, 0x00}) {
+        ps2.iop_bus.write<u8>(0x1F808260, static_cast<u8>(byte));
+    }
+    ps2.iop_bus.write<u32>(sio2_ctrl, 1);
+    ps2.machine.run_until(10'000 * ticks_per_ee_cycle);
+
+    CHECK(ps2.iop_bus.read<u32>(sio2_recv1) == 0x1100);
+
+    std::array<u32, 5> reply{};
+    for (u32& byte : reply) {
+        byte = ps2.sio2.read(sio2_fifo_out, 1).words[0];
+    }
+    CHECK(reply[0] == 0xFF);
+    CHECK(reply[1] == 0x41);
+    CHECK(reply[3] == 0xF7);
+}
+
+TEST_CASE("IOP: DMA moves SIO2 commands and replies") {
+    SifRig rig;
+    constexpr u32 d11_madr = 0x1F801540;
+    constexpr u32 d11_bcr = 0x1F801544;
+    constexpr u32 d11_chcr = 0x1F801548;
+    constexpr u32 d12_madr = 0x1F801550;
+    constexpr u32 d12_bcr = 0x1F801554;
+    constexpr u32 d12_chcr = 0x1F801558;
+
+    rig.ps2.iop_dmac.write(dpcr2, (1u << 19) | (1u << 23));
+    rig.ps2.iop_bus.write<u32>(0x1000, 0x00004201);
+    rig.ps2.iop_bus.write<u32>(sio2_send3, 4u << 18);
+
+    rig.ps2.iop_dmac.write(d11_madr, 0x1000);
+    rig.ps2.iop_dmac.write(d11_bcr, 0x00010001);
+    rig.ps2.iop_dmac.write(d11_chcr, 1u << 24);
+    rig.ps2.iop_dmac.write(d12_madr, 0x2000);
+    rig.ps2.iop_dmac.write(d12_bcr, 0x00010001);
+    rig.ps2.iop_dmac.write(d12_chcr, 1u << 24);
+    rig.run();
+
+    rig.ps2.iop_bus.write<u32>(sio2_ctrl, 1);
+    rig.run();
+
+    CHECK(rig.ps2.iop_bus.read<u8>(0x2000) == 0xFF);
+    CHECK(rig.ps2.iop_bus.read<u8>(0x2001) == 0x41);
+    CHECK((rig.ps2.iop_dmac.read(d12_chcr) & (1u << 24)) == 0);
+}
+
+TEST_CASE("IOP: an SIO2 start keeps its queued bytes despite the reset bits") {
+    Ps2 ps2 = make_ps2();
+
+    ps2.iop_bus.write<u32>(sio2_send3, 5u << 18);
+    for (const int byte : {0x01, 0x42, 0x00, 0x00, 0x00}) {
+        ps2.iop_bus.write<u8>(0x1F808260, static_cast<u8>(byte));
+    }
+    ps2.iop_bus.write<u32>(sio2_ctrl, 0x3BD);
+    ps2.machine.run_until(10'000 * ticks_per_ee_cycle);
+
+    CHECK(ps2.iop_bus.read<u32>(sio2_recv1) == 0x1100);
 }

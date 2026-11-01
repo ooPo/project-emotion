@@ -107,7 +107,9 @@ frame hash is stable across runs.
 - [x] SPU2 registers, with no sound behind them
 - [x] VIF1 and VU1, which OSDSYS starts on DMA channel 1 (see M3)
 - [x] OSDSYS shows its first-run language screen
-- [ ] Controller input, to get past that screen
+- [x] A DualShock 2 on SIO2, key input and scripted presses
+- [ ] OSDSYS polling the pad, which it doesn't do yet
+- [ ] EE speed, starting with a profile and idle loop skipping
 - [ ] Load an ELF into a booted kernel
 
 **Done when:** `roms/basic.elf` draws through the real kernel.

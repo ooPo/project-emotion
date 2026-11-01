@@ -47,12 +47,17 @@ HostWindow::~HostWindow() {
     SDL_Quit();
 }
 
-bool HostWindow::poll_events() {
+bool HostWindow::poll_events(const KeyHandler& on_key) {
     SDL_Event event;
 
     while (SDL_PollEvent(&event)) {
         if (event.type == SDL_EVENT_QUIT) {
             return false;
+        }
+
+        const bool is_key = event.type == SDL_EVENT_KEY_DOWN || event.type == SDL_EVENT_KEY_UP;
+        if (is_key && !event.key.repeat && on_key) {
+            on_key(SDL_GetKeyName(event.key.key), event.type == SDL_EVENT_KEY_DOWN);
         }
     }
     return true;

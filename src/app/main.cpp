@@ -9,6 +9,7 @@
 
 #include <SDL3/SDL_timer.h>
 #include <algorithm>
+#include <array>
 #include <charconv>
 #include <cstdio>
 #include <exception>
@@ -18,9 +19,11 @@
 #include <fstream>
 #include <iterator>
 #include <memory>
+#include <optional>
 #include <print>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -61,12 +64,90 @@ constexpr Tick ticks_per_field = 262 * Gs::ticks_per_line;
 constexpr u64 milliseconds_per_field = 17;
 
 constexpr u64 progress_interval = 1'000'000'000;
+constexpr u64 press_cycles = 300'000'000;
+
+struct ScriptedPress {
+    Pad::Button button;
+    u64 cycle;
+};
 
 struct Options {
     bool window = false;
     bool progress = false;
+    std::vector<ScriptedPress> presses;
     std::string_view dump_path;
 };
+
+std::optional<Pad::Button> button_named(std::string_view name) {
+    constexpr std::array<std::pair<std::string_view, Pad::Button>, 16> names = {{
+        {"select", Pad::Button::Select},
+        {"l3", Pad::Button::L3},
+        {"r3", Pad::Button::R3},
+        {"start", Pad::Button::Start},
+        {"up", Pad::Button::Up},
+        {"right", Pad::Button::Right},
+        {"down", Pad::Button::Down},
+        {"left", Pad::Button::Left},
+        {"l2", Pad::Button::L2},
+        {"r2", Pad::Button::R2},
+        {"l1", Pad::Button::L1},
+        {"r1", Pad::Button::R1},
+        {"triangle", Pad::Button::Triangle},
+        {"circle", Pad::Button::Circle},
+        {"cross", Pad::Button::Cross},
+        {"square", Pad::Button::Square},
+    }};
+
+    for (const auto& [text, button] : names) {
+        if (text == name) {
+            return button;
+        }
+    }
+    return std::nullopt;
+}
+
+// Keys for a keyboard in the shape of a controller. SDL reports upper-case key names.
+std::optional<Pad::Button> button_for_key(std::string_view key) {
+    constexpr std::array<std::pair<std::string_view, Pad::Button>, 16> keys = {{
+        {"Up", Pad::Button::Up},
+        {"Down", Pad::Button::Down},
+        {"Left", Pad::Button::Left},
+        {"Right", Pad::Button::Right},
+        {"X", Pad::Button::Cross},
+        {"Z", Pad::Button::Circle},
+        {"A", Pad::Button::Square},
+        {"S", Pad::Button::Triangle},
+        {"Return", Pad::Button::Start},
+        {"Backspace", Pad::Button::Select},
+        {"Q", Pad::Button::L1},
+        {"W", Pad::Button::R1},
+        {"1", Pad::Button::L2},
+        {"2", Pad::Button::R2},
+        {"3", Pad::Button::L3},
+        {"4", Pad::Button::R3},
+    }};
+
+    for (const auto& [text, button] : keys) {
+        if (text == key) {
+            return button;
+        }
+    }
+    return std::nullopt;
+}
+
+// Holds and releases buttons at fixed cycles, so that a boot without a window can get past menus.
+void schedule_presses(Ps2& ps2, const std::vector<ScriptedPress>& presses) {
+    for (const ScriptedPress& press : presses) {
+        Scheduler& scheduler = ps2.machine.scheduler();
+        Pad& pad = ps2.sio2.pad();
+        const Pad::Button button = press.button;
+
+        scheduler.schedule(press.cycle * ticks_per_ee_cycle,
+                           [&pad, button] { pad.set_button(button, true); });
+        scheduler.schedule((press.cycle + press_cycles) * ticks_per_ee_cycle,
+                           [&pad, button] { pad.set_button(button, false); });
+    }
+}
 
 int run(Ps2& ps2, u64 cycles, const Options& options) {
     int status = 0;
@@ -81,7 +162,13 @@ int run(Ps2& ps2, u64 cycles, const Options& options) {
 
             const Tick limit = cycles * ticks_per_ee_cycle;
 
-            for (Tick now = ticks_per_field; now <= limit && window->poll_events();
+            const auto on_key = [&ps2](std::string_view key, bool pressed) {
+                if (const auto button = button_for_key(key)) {
+                    ps2.sio2.pad().set_button(*button, pressed);
+                }
+            };
+
+            for (Tick now = ticks_per_field; now <= limit && window->poll_events(on_key);
                  now += ticks_per_field) {
                 const u64 started = SDL_GetTicks();
 
@@ -96,11 +183,10 @@ int run(Ps2& ps2, u64 cycles, const Options& options) {
         } else if (options.progress) {
             for (u64 done = progress_interval; done < cycles; done += progress_interval) {
                 ps2.machine.run_until(done * ticks_per_ee_cycle);
-                std::println(stderr,
-                             "{} cycles: ee {:#010x} iop {:#010x} vu0 {} {:#x} vu1 {} {:#x}", done,
-                             ps2.ee.state().pc, ps2.iop.state().pc, ps2.vu0_core.running(),
-                             ps2.vector_units.vu0().registers().tpc, ps2.vu1_core.running(),
-                             ps2.vector_units.vu1().registers().tpc);
+                const GsFrame frame = ps2.gs.current_frame();
+                std::println(stderr, "{} cycles: ee {:#010x} iop {:#010x} frame {:#018x}", done,
+                             ps2.ee.state().pc, ps2.iop.state().pc,
+                             frame.width != 0 ? hash_frame(frame) : 0);
             }
             ps2.machine.run_until(cycles * ticks_per_ee_cycle);
         } else {
@@ -132,6 +218,7 @@ int usage() {
     std::println(stderr, "  --trace       also log every instruction");
     std::println(stderr, "  --window      show the display in a window");
     std::println(stderr, "  --progress    print the machine's state every billion cycles");
+    std::println(stderr, "  --press <button>@<cycle>  press a controller button, and repeat");
     std::println(stderr, "  --dump-frame <path>  write the final frame as a PPM");
     return 2;
 }
@@ -193,6 +280,26 @@ int main(int argc, char** argv) {
     options.window = take_flag("--window");
     options.progress = take_flag("--progress");
 
+    for (auto found = std::ranges::find(args, std::string_view{"--press"}); found != args.end();
+         found = std::ranges::find(args, std::string_view{"--press"})) {
+        if (found + 1 == args.end()) {
+            return usage();
+        }
+
+        const std::string_view text = *(found + 1);
+        const std::size_t at = text.find('@');
+        const auto button = button_named(text.substr(0, at));
+        u64 cycle = 0;
+
+        if (at == std::string_view::npos || !button ||
+            std::from_chars(text.data() + at + 1, text.data() + text.size(), cycle).ec !=
+                std::errc{}) {
+            return usage();
+        }
+        options.presses.push_back({*button, cycle});
+        args.erase(found, found + 2);
+    }
+
     if (const auto found = std::ranges::find(args, std::string_view{"--dump-frame"});
         found != args.end()) {
         if (found + 1 == args.end()) {
@@ -238,6 +345,7 @@ int main(int argc, char** argv) {
         }
         Ps2 ps2 = make_ps2(*file);
         capture_iop_console(ps2);
+        schedule_presses(ps2, options.presses);
         if (trace) {
             trace_instructions(ps2);
         }

@@ -267,6 +267,13 @@ those accesses are currently dropped on its bus. Whether it also programs the
 IOP's DMA registers there isn't settled, since the trace doesn't name the CPU.
 The boot gets through regardless.
 
+### A start bit outranks the reset bits in `SIO2_CTRL`
+
+*Observed.* `SIO2MAN` keeps `0x3BC` in `CTRL` and starts a transfer with `0x3BD`,
+so bits 2 and 3 are set on the start write as well. Treating those as a reset threw
+away the bytes DMA had just queued, so every controller command arrived empty and
+OSDSYS never saw a pad. The language screen looked fine throughout.
+
 ### A disconnected peripheral still has to answer
 
 *Observed.* After `rmreset start`, the IOP sends one SIO2 command to the infrared

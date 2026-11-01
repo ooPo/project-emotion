@@ -2,6 +2,8 @@
 
 #include "common/bits.h"
 
+#include <vector>
+
 namespace {
 
 constexpr u32 reg_send3 = 0x1F808200;
@@ -19,31 +21,72 @@ constexpr u32 reg_interrupt_status = 0x1F808280;
 constexpr u32 ctrl_start = 1u << 0;
 constexpr u32 ctrl_reset = 0b1100;
 
-// From ps2tek, which gives these as the values seen with nothing connected.
+// From ps2tek, which gives these as the values seen for each case.
 constexpr u32 recv1_disconnected = 0x1D100;
+constexpr u32 recv1_connected = 0x1100;
 constexpr u32 recv2_always = 0xF;
 
 constexpr u8 reply_nothing_connected = 0xFF;
+constexpr u8 peripheral_pad = 0x01;
 constexpr Tick transfer_time = 1024 * ticks_per_iop_cycle;
 
 } // namespace
 
 void Sio2::reset() {
+    input_.clear();
     replies_.clear();
+    replies_ready_ = false;
     recv1_ = 0;
 }
 
-void Sio2::start_transfer() {
-    // Each command's real length includes its peripheral byte, and every byte earns a reply.
-    for (const u32 command : commands_) {
-        replies_.insert(replies_.end(), bits(command, 24, 18), reply_nothing_connected);
+u8 Sio2::read_data() {
+    if (replies_.empty()) {
+        return 0;
     }
+
+    const u8 value = replies_.front();
+    replies_.pop_front();
+    return value;
+}
+
+void Sio2::start_transfer() {
+    replies_ready_ = false;
     scheduler_.schedule(scheduler_.now() + transfer_time, [this] { finish_transfer(); });
 }
 
+// Runs each queued command, in one go for now, against what's plugged into its port.
 void Sio2::finish_transfer() {
     recv1_ = recv1_disconnected;
+
+    for (const u32 command : commands_) {
+        const u32 length = bits(command, 24, 18);
+        std::vector<u8> sent(length);
+        std::vector<u8> reply(length, reply_nothing_connected);
+
+        for (u8& byte : sent) {
+            if (!input_.empty()) {
+                byte = input_.front();
+                input_.pop_front();
+            }
+        }
+
+        if (length > 1 && warned_(bits(command, 1, 0) << 16 | u32{sent[0]} << 8 | sent[1])) {
+            logging::info("sio2", "port {} peripheral {:#04x} command {:#04x}, {} bytes",
+                          bits(command, 1, 0), sent[0], sent[1], length);
+        }
+
+        if (length > 0 && sent[0] == peripheral_pad && bits(command, 1, 0) == 0) {
+            pad_.exchange(sent, reply);
+            recv1_ = recv1_connected;
+        }
+        replies_.insert(replies_.end(), reply.begin(), reply.end());
+    }
+
+    replies_ready_ = true;
     interrupt_status_ = 1;
+    if (on_replies_ready) {
+        on_replies_ready();
+    }
     if (on_interrupt) {
         on_interrupt();
     }
@@ -57,10 +100,7 @@ u128 Sio2::read(u32 address, unsigned bytes) {
     } else if (address >= reg_send1 && address < reg_send1_end) {
         value.words[0] = port_control_[(address - reg_send1) / 4];
     } else if (address == reg_fifo_out) {
-        if (!replies_.empty()) {
-            value.words[0] = replies_.front();
-            replies_.pop_front();
-        }
+        value.words[0] = read_data();
     } else if (address == reg_ctrl) {
         value.words[0] = ctrl_;
     } else if (address == reg_recv1) {
@@ -84,15 +124,18 @@ void Sio2::write(u32 address, unsigned bytes, u128 value) {
         port_control_[(address - reg_send1) / 4] = written;
     } else if (address == reg_ctrl) {
         ctrl_ = written & ~ctrl_start;
-        if ((written & ctrl_reset) != 0) {
-            reset();
-        }
+        // SIO2MAN leaves the reset bits set in CTRL, so a start also has them. That isn't a reset,
+        // or it would discard the commands that were just queued.
         if ((written & ctrl_start) != 0) {
             start_transfer();
+        } else if ((written & ctrl_reset) != 0) {
+            reset();
         }
     } else if (address == reg_interrupt_status) {
         interrupt_status_ &= ~written;
-    } else if (address != reg_fifo_in && warned_(address)) {
+    } else if (address == reg_fifo_in) {
+        write_data(static_cast<u8>(written));
+    } else if (warned_(address)) {
         logging::warn("sio2", "unknown {}-byte register write at {:#010x}", bytes, address);
     }
 }

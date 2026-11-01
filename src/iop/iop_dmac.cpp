@@ -81,16 +81,20 @@ bool IopDmac::enabled(u32 index) const {
 
 bool IopDmac::has_peer(u32 index) const {
     return (index == channel_sif0 && sif0_output.connected()) ||
-           (index == channel_sif1 && sif1_input.connected());
+           (index == channel_sif1 && sif1_input.connected()) ||
+           (index == channel_sio2_in && sio2_write) || (index == channel_sio2_out && sio2_read);
 }
 
-// The length of a transfer from BCR's block size and count, for a channel with no peer.
-Tick IopDmac::transfer_time(u32 index) const {
+// The size of a transfer from BCR's block size and count.
+u32 IopDmac::transfer_words(u32 index) const {
     const u32 bcr = channels_[index].bcr;
-    const Tick block_words = bits(bcr, 15, 0) != 0 ? bits(bcr, 15, 0) : 0x10000;
-    const Tick blocks = std::max<Tick>(bits(bcr, 31, 16), 1);
+    const u32 block_words = bits(bcr, 15, 0) != 0 ? bits(bcr, 15, 0) : 0x10000;
 
-    return block_words * blocks * ticks_per_iop_cycle;
+    return block_words * std::max(bits(bcr, 31, 16), u32{1});
+}
+
+Tick IopDmac::transfer_time(u32 index) const {
+    return transfer_words(index) * ticks_per_iop_cycle;
 }
 
 void IopDmac::schedule_run(u32 index, Tick delay) {
@@ -196,6 +200,33 @@ void IopDmac::run_sif1() {
     schedule_run(channel_sif1, burst_quadwords * ticks_per_quadword);
 }
 
+void IopDmac::run_sio2_in() {
+    Channel& channel = channels_[channel_sio2_in];
+    const u32 bytes = transfer_words(channel_sio2_in) * 4;
+
+    for (u32 i = 0; i < bytes; ++i) {
+        sio2_write(bus_.read<u8>(channel.madr));
+        channel.madr += 1;
+    }
+    finish(channel_sio2_in);
+}
+
+void IopDmac::run_sio2_out() {
+    Channel& channel = channels_[channel_sio2_out];
+
+    if (sio2_replies_ready && !sio2_replies_ready()) {
+        return; // SIO2 wakes this when its replies are ready.
+    }
+
+    const u32 bytes = transfer_words(channel_sio2_out) * 4;
+
+    for (u32 i = 0; i < bytes; ++i) {
+        bus_.write<u8>(channel.madr, sio2_read());
+        channel.madr += 1;
+    }
+    finish(channel_sio2_out);
+}
+
 void IopDmac::run(u32 index) {
     channels_[index].event.reset();
 
@@ -206,8 +237,12 @@ void IopDmac::run(u32 index) {
         finish(index);
     } else if (index == channel_sif0) {
         run_sif0();
-    } else {
+    } else if (index == channel_sif1) {
         run_sif1();
+    } else if (index == channel_sio2_in) {
+        run_sio2_in();
+    } else {
+        run_sio2_out();
     }
 }
 
