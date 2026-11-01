@@ -14,6 +14,7 @@
 #include "iop/iop_registers.h"
 #include "iop/sif.h"
 #include "iop/sio2.h"
+#include "iop/spu2.h"
 #include "machine/machine.h"
 #include "vu/vector_unit.h"
 

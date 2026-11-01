@@ -284,8 +284,15 @@ always waiting, so the IOP looped on it indefinitely.
 
 *Decision.* Channels for the SPU, SIO2 and others now finish after the time their
 `BCR` implies, without moving data. OSDSYS's SPU driver still prints
-`SPU:T/O [wait (SPU2_STATX_DREQ)]`, so this only keeps the boot moving. The SPU
-hasn't been modelled.
+`SPU:T/O [wait (SPU2_STATX_DREQ)]`, so this only keeps the boot moving. The SPU's
+registers now exist, with bit 7 of its status always set, and the timeouts drop
+to a handful. Nothing behind them plays sound.
+
+### The browser's first drawing request is VIF1
+
+*Observed.* With the SPU registers in place, a long boot starts DMA channel 1
+after probing `rom1:DVDID`. That's the first time OSDSYS has asked for graphics
+hardware, and it goes through the vector path rather than straight to the GIF.
 
 ### SIF details taken from memory of other emulators
 
@@ -350,3 +357,4 @@ copy confirmed the harness could actually report `FAIL`.
 - How the GS's `AA1` coverage works in detail.
 - `DMACINTEN`'s reset value, and whether SIF needs its SBUS interrupts.
 - How the IOP's timer gates behave, which aren't modelled.
+- What CDVD S commands `0x17` and `0x1A` do. OSDSYS sends both, and gets a zero.

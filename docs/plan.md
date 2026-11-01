@@ -104,7 +104,8 @@ frame hash is stable across runs.
 - [x] SIF DMA, IOP DMA, interrupts and timers, which both CPUs waited on
 - [x] IOP console capture
 - [x] SIO2 with nothing plugged in, and CDVD with no disc
-- [ ] SPU2 registers, which OSDSYS's sound setup polls and times out on
+- [x] SPU2 registers, with no sound behind them
+- [ ] VIF1 and VU1, which OSDSYS now starts on DMA channel 1 (see M3)
 - [ ] Load an ELF into a booted kernel
 
 **Done when:** `roms/basic.elf` draws through the real kernel.

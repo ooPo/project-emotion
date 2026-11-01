@@ -783,3 +783,21 @@ TEST_CASE("IOP: the RTC keeps a fixed time so boots repeat") {
     }
     CHECK(ps2.iop_bus.read<u8>(cdvd_s_result) == 0x02);
 }
+
+TEST_CASE("IOP: SPU2 registers read back") {
+    Ps2 ps2 = make_ps2();
+
+    ps2.iop_bus.write<u16>(0x1F90019A, 0x1234);
+    ps2.iop_bus.write<u32>(0x1F900190, 0xAABBCCDD);
+
+    CHECK(ps2.iop_bus.read<u16>(0x1F90019A) == 0x1234);
+    CHECK(ps2.iop_bus.read<u32>(0x1F900190) == 0xAABBCCDD);
+    CHECK(ps2.iop_bus.read<u16>(0x1F900192) == 0xAABB);
+}
+
+TEST_CASE("IOP: both SPU2 cores are ready for DMA") {
+    Ps2 ps2 = make_ps2();
+
+    CHECK((ps2.iop_bus.read<u16>(0x1F900344) & 0x80) != 0);
+    CHECK((ps2.iop_bus.read<u16>(0x1F900744) & 0x80) != 0);
+}

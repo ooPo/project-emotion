@@ -28,6 +28,7 @@ Ps2 make_ps2(std::span<const u8> bios) {
     auto& iop_registers = m.add<IopRegisters>(iop_intc, iop_dmac, iop_timers);
     auto& sio2 = m.add<Sio2>();
     auto& cdvd = m.add<Cdvd>();
+    auto& spu2 = m.add<Spu2>();
     auto& sif_port = m.add<SifIopPort>(sif);
     auto& boot_status = m.add<EeBootStatusRegisters>();
     auto& dmac = m.add<EeDmac>(bus, std::span<u8>{ee.state().scratchpad});
@@ -55,6 +56,7 @@ Ps2 make_ps2(std::span<const u8> bios) {
     iop_bus.map_device(IopRegisters::base_address, IopRegisters::mapped_size, iop_registers);
     iop_bus.map_device(Sio2::base_address, Sio2::mapped_size, sio2);
     iop_bus.map_device(Cdvd::base_address, Cdvd::mapped_size, cdvd);
+    iop_bus.map_device(Spu2::base_address, Spu2::mapped_size, spu2);
     iop_bus.before_device_access = [&iop] { iop.catch_up(); };
     iop_bus.after_device_access = [&iop] { iop.update_budget(); };
     bus.map_device(EeTimers::base_address, EeTimers::mapped_size, timers);
