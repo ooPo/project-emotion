@@ -49,13 +49,15 @@ u8 Sio2::read_data() {
     return value;
 }
 
+// SIO2MAN reads the status registers right after setting the start bit, so the results have to be
+// there at once. Only the interrupt takes time.
 void Sio2::start_transfer() {
-    replies_ready_ = false;
+    run_commands();
     scheduler_.schedule(scheduler_.now() + transfer_time, [this] { finish_transfer(); });
 }
 
-// Runs each queued command, in one go for now, against what's plugged into its port.
-void Sio2::finish_transfer() {
+// Runs each queued command against what's plugged into its port.
+void Sio2::run_commands() {
     u32 missing = 0;
     u32 index = 0;
 
@@ -89,10 +91,13 @@ void Sio2::finish_transfer() {
     recv1_ = missing != 0 ? recv1_any_missing | (missing << recv1_missing_shift) : recv1_connected;
 
     replies_ready_ = true;
-    interrupt_status_ = 1;
     if (on_replies_ready) {
         on_replies_ready();
     }
+}
+
+void Sio2::finish_transfer() {
+    interrupt_status_ = 1;
     if (on_interrupt) {
         on_interrupt();
     }

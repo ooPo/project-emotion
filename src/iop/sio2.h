@@ -34,6 +34,7 @@ public:
 
 private:
     void start_transfer();
+    void run_commands();
     void finish_transfer();
     void reset();
 

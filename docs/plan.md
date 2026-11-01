@@ -109,7 +109,9 @@ frame hash is stable across runs.
 - [x] OSDSYS shows its first-run language screen
 - [x] A DualShock 2 on SIO2, key input and scripted presses
 - [x] padman polling the pad over SIO2
-- [ ] padman accepting the pad, so that OSDSYS opens it and reads buttons
+- [x] padman accepting the pad, so that OSDSYS opens it and reads buttons
+- [x] A scripted press moves OSDSYS on to User Preferences
+- [ ] Memory cards, then the browser's main menu
 - [x] Idle loop skipping, swizzle page tables, and `-O3` with LTO on release
 - [ ] GS texture sampling, which still dominates sprite-heavy screens
 - [ ] Load an ELF into a booted kernel

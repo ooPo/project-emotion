@@ -680,11 +680,12 @@ TEST_CASE("IOP: an SIO2 command with nothing connected finishes and interrupts")
 
     ps2.iop_bus.write<u32>(sio2_send3, sio2_command);
     ps2.iop_bus.write<u32>(sio2_ctrl, 1);
-    CHECK(ps2.sio2.read(sio2_recv1, 4).words[0] == 0);
+
+    // SIO2MAN reads the status straight after the start bit, before any interrupt.
+    CHECK(ps2.sio2.read(sio2_recv1, 4).words[0] == 0x1D100);
 
     ps2.machine.run_until(10'000 * ticks_per_ee_cycle);
 
-    CHECK(ps2.sio2.read(sio2_recv1, 4).words[0] == 0x1D100);
     CHECK((ps2.iop_intc.read(IopIntc::stat_address) & (1u << IopIntc::sio2)) != 0);
 }
 

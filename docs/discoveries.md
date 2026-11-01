@@ -275,13 +275,30 @@ that from a detection pass every 30 frames, which first asks sio2man to select t
 slot. mtapman hooks that request, so multitap state decides whether a plain pad is
 ever polled. A wrong multitap answer stops the pad with no error anywhere.
 
-### `RECV1` survives a reset, and has a bit for each command
+### SIO2's status has to be ready as soon as the start bit is set
 
-*Inferred from mtapman.* It tests bit 16 + n of `RECV1` to see whether command n
-got an answer, after `SIO2MAN` has written the reset bits. Clearing `RECV1` on
-reset made a missing multitap look present with zero slots, which failed slot 0
-for every port. One value for a whole transfer let an empty port hide the pad.
-Only `0x1100` and `0x1D100` are documented, so `0x2D100` for command 1 is derived.
+*Observed.* `SIO2MAN` writes `CTRL` with bit 0, then reads `RECV1`, `RECV2` and
+`RECV3` straight away, and handles the interrupt afterwards. With the status
+delivered at the end of a transfer, it read zero, which means "everything
+answered". mtapman then believed in a multitap with zero slots, and slot 0 failed
+on every port, so a plain pad was never polled. Results are now computed on the
+start write, and only the interrupt is delayed. Whether real hardware is this fast
+isn't known, only that this BIOS depends on the status being there.
+
+### `RECV1` has a bit for each command
+
+*Inferred from mtapman.* It tests bit 16 + n to see whether command n got an
+answer, and padman sends both ports in one transfer, so one value for the whole
+transfer lets an empty port hide the pad. Only `0x1100` and `0x1D100` are
+documented, so `0x2D100` for command 1 is derived. Keeping `RECV1` across a reset
+is also inferred.
+
+### Reading the guest's own code beat guessing
+
+*Observed.* Four theories about the pad were wrong, including a blocked thread, an
+EE-side wait and a CDVD fault. Dumping RAM, profiling per instruction and
+disassembling padman and mtapman found the real path, and the register log settled
+it in one run.
 
 ### Answering `0x1A` didn't change the boot
 
@@ -435,4 +452,3 @@ copy confirmed the harness could actually report `FAIL`.
 - How the GS's `AA1` coverage works in detail.
 - `DMACINTEN`'s reset value, and whether SIF needs its SBUS interrupts.
 - How the IOP's timer gates behave, which aren't modelled.
-- Why padman polls with `0x42` but never moves on to configuring the pad.
