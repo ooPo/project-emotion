@@ -1,0 +1,138 @@
+#pragma once
+
+#include "bus/bus.h"
+#include "common/log.h"
+#include "common/types.h"
+#include "sim/port.h"
+#include "sim/scheduler.h"
+#include "vu/vector_unit.h"
+#include "vu/vu_core.h"
+
+#include <array>
+#include <functional>
+#include <optional>
+#include <vector>
+
+// Reads a stream of VIFcodes for one vector unit: uploading programs, unpacking data into its
+// memory, starting it, and on VIF1, passing data straight to the GIF.
+class Vif : public IoDevice {
+public:
+    static constexpr u32 fifo_capacity(u32 index) { return index == 0 ? 8 : 16; }
+    static constexpr u32 register_address(u32 index) {
+        return index == 0 ? 0x10003800 : 0x10003C00;
+    }
+    static constexpr u32 fifo_address(u32 index) { return index == 0 ? 0x10004000 : 0x10005000; }
+
+    Vif(Scheduler& scheduler, VectorUnit& unit, VuCore& core, u32 index)
+        : scheduler_{scheduler}, unit_{unit}, core_{core}, index_{index} {}
+
+    // Call once the ports are connected.
+    void attach();
+
+    // Tries to carry on, after whatever it was waiting for may have changed.
+    void wake();
+
+    u128 read(u32 address, unsigned bytes) override;
+    void write(u32 address, unsigned bytes, u128 value) override;
+
+    Input<u128> input;        // From DMA
+    Output<u128> fifo_output; // Register writes to the FIFO, which feed `input`
+    Output<u128> gif_output;  // PATH2, on VIF1 only
+
+    std::function<void()> on_interrupt;
+    std::function<void(bool)> on_path3_mask;
+
+private:
+    enum class Receiving { Command, Mask, Row, Column, Program, Unpack, Direct };
+
+    void schedule(Tick delay);
+    void pump();
+    bool process(u32 word);
+    bool execute(u32 word);
+    void receive(u32 word);
+    bool receive_direct(u32 word);
+    void finish_command();
+    void reset();
+
+    void begin_unpack(u32 command, u32 number, u32 immediate);
+    void unpack_word(u32 word);
+    void unpack_vector(const u8* source);
+    void write_vector(const std::array<u32, 4>& source, bool has_data);
+    void fill_cycles();
+    bool in_fill_cycle() const;
+    bool stalled() const { return interrupt_stall_ || force_break_; }
+    void start_core(std::optional<u32> address);
+
+    Scheduler& scheduler_;
+    VectorUnit& unit_;
+    VuCore& core_;
+    u32 index_;
+    std::optional<EventId> event_;
+
+    std::array<u32, 4> words_{};
+    u32 next_word_ = 4;
+
+    Receiving receiving_ = Receiving::Command;
+    u32 words_left_ = 0;
+    u32 word_index_ = 0;
+    u32 program_address_ = 0;
+    bool interrupt_after_ = false;
+    bool interrupt_stall_ = false;
+    bool interrupt_flag_ = false;
+    bool force_break_ = false;
+    u128 direct_quadword_{};
+
+    // Registers
+    u32 code_ = 0;
+    u32 mark_ = 0;
+    bool mark_flag_ = false;
+    u32 error_mask_ = 0;
+    u32 cycle_length_ = 1;
+    u32 write_length_ = 1;
+    u32 mode_ = 0;
+    u32 mask_ = 0;
+    u32 itop_ = 0;
+    u32 itops_ = 0;
+    u32 top_ = 0;
+    u32 tops_ = 0;
+    u32 base_ = 0;
+    u32 offset_ = 0;
+    bool double_buffer_ = false;
+    std::array<u32, 4> row_{};
+    std::array<u32, 4> column_{};
+
+    // The UNPACK in progress.
+    u32 unpack_components_ = 0;
+    u32 unpack_element_bits_ = 0;
+    bool unpack_masked_ = false;
+    bool unpack_unsigned_ = false;
+    u32 unpack_address_ = 0;
+    u32 unpack_writes_left_ = 0;
+    u32 unpack_cycle_ = 0;
+    std::vector<u8> unpack_bytes_;
+
+    logging::FirstSeen warned_;
+};
+
+// The page shared by the GIF's registers and both VIFs'.
+class VifGifRegisters : public IoDevice {
+public:
+    VifGifRegisters(IoDevice& gif, Vif& vif0, Vif& vif1) : gif_{gif}, vif0_{vif0}, vif1_{vif1} {}
+
+    u128 read(u32 address, unsigned bytes) override { return device(address).read(address, bytes); }
+    void write(u32 address, unsigned bytes, u128 value) override {
+        device(address).write(address, bytes, value);
+    }
+
+private:
+    IoDevice& device(u32 address) {
+        if (address >= Vif::register_address(1)) {
+            return vif1_;
+        }
+        return address >= Vif::register_address(0) ? vif0_ : gif_;
+    }
+
+    IoDevice& gif_;
+    Vif& vif0_;
+    Vif& vif1_;
+};

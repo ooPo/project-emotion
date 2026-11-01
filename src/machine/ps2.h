@@ -16,7 +16,9 @@
 #include "iop/sio2.h"
 #include "iop/spu2.h"
 #include "machine/machine.h"
+#include "vif/vif.h"
 #include "vu/vector_unit.h"
+#include "vu/vu_core.h"
 
 #include <cstddef>
 #include <span>
@@ -39,6 +41,10 @@ struct Ps2 {
     Gif& gif;
     Gs& gs;
     VectorUnits& vector_units;
+    VuCore& vu0_core;
+    VuCore& vu1_core;
+    Vif& vif0;
+    Vif& vif1;
     Bus& iop_bus;
     Iop& iop;
     IopIntc& iop_intc;

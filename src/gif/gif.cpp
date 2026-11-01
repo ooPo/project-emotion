@@ -56,13 +56,18 @@ void Gif::schedule_pump() {
     }
 }
 
+void Gif::set_vif_path3_mask(bool masked) {
+    vif_path3_masked_ = masked;
+    schedule_pump();
+}
+
 std::optional<u32> Gif::choose_path() const {
     if (active_path_) {
         return active_path_;
     }
 
     for (u32 i = 0; i < path_count; ++i) {
-        const bool masked = i == path3 && path3_masked_;
+        const bool masked = i == path3 && (path3_masked_ || vif_path3_masked_);
         if (paths[i].connected() && !paths[i].empty() && !masked) {
             return i;
         }

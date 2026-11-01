@@ -9,6 +9,7 @@
 namespace {
 
 constexpr u32 reg_pmode = 0x0;
+constexpr u32 reg_smode2 = 0x2;
 constexpr u32 reg_dispfb1 = 0x7;
 constexpr u32 reg_display1 = 0x8;
 constexpr u32 reg_dispfb2 = 0x9;
@@ -82,6 +83,11 @@ GsFrame compose_frame(const GsPrivilegedRegisters& registers, const Vram& vram) 
     const u64 pmode = registers[reg_pmode];
     const u64 background = registers[reg_bgcolor];
 
+    // In interlaced FRAME mode, both fields read every line, so each buffer line fills two lines of
+    // the woven picture.
+    const u64 smode2 = registers[reg_smode2];
+    const u32 lines_per_row = bit(smode2, 0) && bit(smode2, 1) ? 2 : 1;
+
     std::optional<Circuit> circuit1;
     std::optional<Circuit> circuit2;
 
@@ -128,13 +134,13 @@ GsFrame compose_frame(const GsPrivilegedRegisters& registers, const Vram& vram) 
             Rgba under = back_color;
             if (circuit2 && !over_background && inside(*circuit2, screen_x, screen_y)) {
                 under = read_pixel(*circuit2, vram, screen_x - circuit2->screen_x,
-                                   screen_y - circuit2->screen_y);
+                                   (screen_y - circuit2->screen_y) / lines_per_row);
             }
 
             Rgba out = under;
             if (circuit1 && inside(*circuit1, screen_x, screen_y)) {
                 const Rgba over = read_pixel(*circuit1, vram, screen_x - circuit1->screen_x,
-                                             screen_y - circuit1->screen_y);
+                                             (screen_y - circuit1->screen_y) / lines_per_row);
 
                 // Frame alpha treats 0x80 as 1.0, which is an assumption from the rest of the GS.
                 const u32 alpha = fixed_alpha ? alpha_value : std::min(over.a * 2, 255u);

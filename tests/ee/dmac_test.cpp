@@ -343,8 +343,8 @@ TEST_CASE("the BC0 condition follows D_PCR and D_STAT") {
 TEST_CASE("a channel with no peer stays busy") {
     Rig rig;
 
-    rig.ps2.bus.write<u32>(0x10008000, chcr_start);
+    rig.ps2.bus.write<u32>(0x1000D400, chcr_start);
     rig.run();
 
-    CHECK((rig.ps2.bus.read<u32>(0x10008000) & chcr_start) != 0);
+    CHECK((rig.ps2.bus.read<u32>(0x1000D400) & chcr_start) != 0);
 }

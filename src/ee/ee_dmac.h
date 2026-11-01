@@ -19,6 +19,8 @@ public:
     static constexpr u32 mapped_size = 0x7000;
 
     static constexpr u32 channel_count = 10;
+    static constexpr u32 channel_vif0 = 0;
+    static constexpr u32 channel_vif1 = 1;
     static constexpr u32 channel_gif = 2;
     static constexpr u32 channel_sif0 = 5;
     static constexpr u32 channel_sif1 = 6;
@@ -32,6 +34,8 @@ public:
     // Starts listening to the inputs, once they are connected.
     void attach();
 
+    Output<u128> vif0_output;
+    Output<u128> vif1_output;
     Output<u128> gif_output;
     Output<u128> sif1_output;
     Input<u128> sif0_input;

@@ -6,6 +6,7 @@
 namespace {
 
 constexpr u32 pmode = 0x0;
+constexpr u32 smode2 = 0x2;
 constexpr u32 dispfb1 = 0x7;
 constexpr u32 display1 = 0x8;
 constexpr u32 dispfb2 = 0x9;
@@ -68,6 +69,35 @@ TEST_CASE("one circuit shows its rectangle") {
     REQUIRE(frame.height == 2);
     CHECK(frame.pixels[0] == opaque(0x112233));
     CHECK(frame.pixels[7] == opaque(0x445566));
+}
+
+TEST_CASE("interlaced FRAME mode shows each buffer line twice") {
+    Rig rig;
+    rig.put(0, 0, 0, 0x80112233);
+    rig.put(0, 0, 1, 0x80445566);
+    rig.registers[pmode] = enable_1 | fixed_alpha | (u64{255} << 8);
+    rig.registers[smode2] = 0b11;
+    rig.registers[dispfb1] = dispfb(0, 1);
+    rig.registers[display1] = display(1, 4);
+
+    const GsFrame frame = rig.frame();
+
+    REQUIRE(frame.height == 4);
+    CHECK(frame.pixels[0] == opaque(0x112233));
+    CHECK(frame.pixels[1] == opaque(0x112233));
+    CHECK(frame.pixels[2] == opaque(0x445566));
+    CHECK(frame.pixels[3] == opaque(0x445566));
+}
+
+TEST_CASE("interlaced FIELD mode reads every line of the woven picture") {
+    Rig rig;
+    rig.put(0, 0, 1, 0x80445566);
+    rig.registers[pmode] = enable_1 | fixed_alpha | (u64{255} << 8);
+    rig.registers[smode2] = 0b01;
+    rig.registers[dispfb1] = dispfb(0, 1);
+    rig.registers[display1] = display(1, 2);
+
+    CHECK(rig.frame().pixels[1] == opaque(0x445566));
 }
 
 TEST_CASE("magnification divides back to buffer pixels") {

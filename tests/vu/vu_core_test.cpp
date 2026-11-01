@@ -1,0 +1,316 @@
+#include "machine/ps2.h"
+
+#include <array>
+#include <bit>
+#include <catch2/catch_test_macros.hpp>
+#include <initializer_list>
+#include <utility>
+#include <vector>
+
+namespace {
+
+constexpr u32 lower_nop = 0x8000033C;
+constexpr u32 upper_nop = 0x000002FF;
+constexpr u32 flag_end = 1u << 30;
+constexpr u32 flag_load_i = 1u << 31;
+
+constexpr u32 lower_group = 0x40u << 25;
+constexpr u32 xyzw = 0xFu << 21;
+
+constexpr u32 iaddiu(u32 it, u32 is, u32 value) {
+    return (0x08u << 25) | (it << 16) | (is << 11) | value;
+}
+
+constexpr u32 lq(u32 ft, u32 is, u32 offset) {
+    return xyzw | (ft << 16) | (is << 11) | offset;
+}
+
+constexpr u32 sq(u32 fs, u32 it, u32 offset) {
+    return (0x01u << 25) | xyzw | (it << 16) | (fs << 11) | offset;
+}
+
+constexpr u32 b(u32 offset) {
+    return (0x20u << 25) | (offset & 0x7FF);
+}
+
+constexpr u32 bal(u32 it, u32 offset) {
+    return (0x21u << 25) | (it << 16) | (offset & 0x7FF);
+}
+
+constexpr u32 ibne(u32 it, u32 is, u32 offset) {
+    return (0x29u << 25) | (it << 16) | (is << 11) | (offset & 0x7FF);
+}
+
+constexpr u32 isubiu(u32 it, u32 is, u32 value) {
+    return (0x09u << 25) | (it << 16) | (is << 11) | value;
+}
+
+constexpr u32 fcset(u32 value) {
+    return (0x11u << 25) | value;
+}
+
+constexpr u32 fcand(u32 value) {
+    return (0x12u << 25) | value;
+}
+
+constexpr u32 xtop(u32 it) {
+    return lower_group | (it << 16) | 0x6BC;
+}
+
+constexpr u32 esadd(u32 fs) {
+    return lower_group | (fs << 11) | 0x73C;
+}
+
+constexpr u32 mfp(u32 ft) {
+    return lower_group | xyzw | (ft << 16) | 0x67C;
+}
+
+constexpr u32 divide(u32 fs, u32 ft) {
+    return lower_group | (ft << 16) | (fs << 11) | 0x3BC;
+}
+
+constexpr u32 add(u32 fd, u32 fs, u32 ft) {
+    return xyzw | (ft << 16) | (fs << 11) | (fd << 6) | 0x28;
+}
+
+constexpr u32 addi(u32 fd, u32 fs) {
+    return xyzw | (fs << 11) | (fd << 6) | 0x22;
+}
+
+constexpr u32 addq(u32 fd, u32 fs) {
+    return xyzw | (fs << 11) | (fd << 6) | 0x20;
+}
+
+constexpr u32 xgkick(u32 is) {
+    return lower_group | (is << 11) | 0x6FC;
+}
+
+constexpr u32 one = 0x3F800000;
+constexpr u32 two = 0x40000000;
+constexpr u32 three = 0x40400000;
+constexpr u32 four = 0x40800000;
+
+using Pair = std::pair<u32, u32>;
+
+struct Rig {
+    void run(std::initializer_list<Pair> program) {
+        u32 address = VectorUnits::vu1_code_address;
+        for (const auto& [lower, upper] : program) {
+            ps2.bus.write<u32>(address, lower);
+            ps2.bus.write<u32>(address + 4, upper);
+            address += 8;
+        }
+        ps2.vu1_core.start(0);
+        ps2.machine.run_until(100'000 * ticks_per_ee_cycle);
+    }
+
+    VuRegisters& registers() { return ps2.vector_units.vu1().registers(); }
+
+    Ps2 ps2 = make_ps2();
+};
+
+} // namespace
+
+TEST_CASE("VU: a program stops one pair after the E bit") {
+    Rig rig;
+
+    rig.run({{iaddiu(1, 0, 5), upper_nop | flag_end},
+             {iaddiu(2, 0, 6), upper_nop},
+             {iaddiu(3, 0, 7), upper_nop}});
+
+    CHECK(rig.registers().vi[1] == 5);
+    CHECK(rig.registers().vi[2] == 6);
+    CHECK(rig.registers().vi[3] == 0);
+    CHECK_FALSE(rig.ps2.vu1_core.running());
+    CHECK(rig.registers().tpc == 2);
+}
+
+TEST_CASE("VU: a program runs the upper instruction through the shared arithmetic") {
+    Rig rig;
+    rig.registers().vf[1] = {one, one, one, one};
+    rig.registers().vf[2] = {one, two, three, one};
+
+    rig.run({{lower_nop, add(3, 1, 2) | flag_end}, {lower_nop, upper_nop}});
+
+    CHECK(rig.registers().vf[3][0] == two);
+    CHECK(rig.registers().vf[3][1] == three);
+}
+
+TEST_CASE("VU: an upper instruction sees the register before a load beside it") {
+    Rig rig;
+    rig.ps2.bus.write<u32>(VectorUnits::vu1_data_address, four);
+    rig.registers().vf[1] = {one, 0, 0, 0};
+
+    rig.run({{lq(1, 0, 0), add(2, 1, 1) | flag_end}, {lower_nop, upper_nop}});
+
+    CHECK(rig.registers().vf[2][0] == two);
+    CHECK(rig.registers().vf[1][0] == four);
+}
+
+TEST_CASE("VU: a store sees the register before the upper instruction beside it") {
+    Rig rig;
+    rig.registers().vf[1] = {one, 0, 0, 0};
+
+    rig.run({{sq(1, 0, 0), add(1, 1, 1) | flag_end}, {lower_nop, upper_nop}});
+
+    CHECK(rig.ps2.bus.read<u32>(VectorUnits::vu1_data_address) == one);
+    CHECK(rig.registers().vf[1][0] == two);
+}
+
+TEST_CASE("VU: the upper instruction wins when both write one register") {
+    Rig rig;
+    rig.ps2.bus.write<u32>(VectorUnits::vu1_data_address, four);
+    rig.registers().vf[1] = {one, 0, 0, 0};
+
+    rig.run({{lq(2, 0, 0), add(2, 1, 1) | flag_end}, {lower_nop, upper_nop}});
+
+    CHECK(rig.registers().vf[2][0] == two);
+}
+
+TEST_CASE("VU: the I bit loads the lower word as a float") {
+    Rig rig;
+    rig.registers().vf[1] = {one, 0, 0, 0};
+
+    rig.run({{two, upper_nop | flag_load_i},
+             {lower_nop, addi(2, 1) | flag_end},
+             {lower_nop, upper_nop}});
+
+    CHECK(rig.registers().i == two);
+    CHECK(rig.registers().vf[2][0] == three);
+}
+
+TEST_CASE("VU: a branch runs its delay slot") {
+    Rig rig;
+
+    rig.run({{b(2), upper_nop},
+             {iaddiu(1, 0, 1), upper_nop},
+             {iaddiu(2, 0, 2), upper_nop},
+             {iaddiu(3, 0, 3), upper_nop | flag_end},
+             {lower_nop, upper_nop}});
+
+    CHECK(rig.registers().vi[1] == 1);
+    CHECK(rig.registers().vi[2] == 0);
+    CHECK(rig.registers().vi[3] == 3);
+}
+
+TEST_CASE("VU: an integer branch can loop") {
+    Rig rig;
+
+    rig.run({{iaddiu(1, 0, 10), upper_nop},
+             {isubiu(1, 1, 1), upper_nop},
+             {iaddiu(2, 2, 3), upper_nop},
+             {ibne(0, 1, 0x7FD), upper_nop},
+             {lower_nop, upper_nop},
+             {lower_nop, upper_nop | flag_end},
+             {lower_nop, upper_nop}});
+
+    CHECK(rig.registers().vi[1] == 0);
+    CHECK(rig.registers().vi[2] == 30);
+}
+
+TEST_CASE("VU: a link saves the address after the delay slot") {
+    Rig rig;
+
+    rig.run({{bal(15, 1), upper_nop},
+             {lower_nop, upper_nop},
+             {lower_nop, upper_nop},
+             {lower_nop, upper_nop | flag_end},
+             {lower_nop, upper_nop}});
+
+    CHECK(rig.registers().vi[15] == 2);
+}
+
+TEST_CASE("VU: the clip flag instructions test a mask") {
+    Rig rig;
+
+    rig.run({{fcset(0x000040), upper_nop},
+             {fcand(0x000040), upper_nop | flag_end},
+             {lower_nop, upper_nop}});
+
+    CHECK(rig.registers().vi[1] == 1);
+}
+
+TEST_CASE("VU: the EFU's result reaches a register through P") {
+    Rig rig;
+    rig.registers().vf[1] = {one, one, 0, 0};
+
+    rig.run({{esadd(1), upper_nop}, {mfp(2), upper_nop | flag_end}, {lower_nop, upper_nop}});
+
+    CHECK(rig.registers().vf[2][0] == two);
+}
+
+TEST_CASE("VU: an upper instruction beside DIV uses the old Q") {
+    Rig rig;
+    rig.registers().q = one;
+    rig.registers().vf[1] = {four, 0, 0, 0};
+    rig.registers().vf[2] = {two, 0, 0, 0};
+    rig.registers().vf[3] = {one, 0, 0, 0};
+
+    rig.run({{divide(1, 2), addq(4, 3) | flag_end}, {lower_nop, upper_nop}});
+
+    CHECK(rig.registers().vf[4][0] == two);
+    CHECK(rig.registers().q == two);
+}
+
+TEST_CASE("VU: XGKICK sends a GIF packet from data memory to the GS") {
+    Rig rig;
+    std::vector<std::pair<u8, u64>> writes;
+    rig.ps2.gif.on_gs_write = [&](u8 address, u64 value) { writes.emplace_back(address, value); };
+
+    // One loop of one A+D register, with EOP.
+    const u32 data = VectorUnits::vu1_data_address + 16;
+    rig.ps2.bus.write<u64>(data, 0x1000000000008001);
+    rig.ps2.bus.write<u64>(data + 8, 0xE);
+    rig.ps2.bus.write<u64>(data + 16, 0x1234);
+    rig.ps2.bus.write<u64>(data + 24, 0x42);
+
+    rig.run(
+        {{iaddiu(1, 0, 1), upper_nop}, {xgkick(1), upper_nop | flag_end}, {lower_nop, upper_nop}});
+
+    REQUIRE(writes.size() == 1);
+    CHECK(writes[0].first == 0x42);
+    CHECK(writes[0].second == 0x1234);
+    CHECK_FALSE(rig.ps2.vu1_core.kicking());
+}
+
+TEST_CASE("VU: XTOP reads what the VIF last set") {
+    Rig rig;
+    rig.ps2.vu1_core.set_tops(0x123, 0);
+
+    rig.run({{xtop(1), upper_nop | flag_end}, {lower_nop, upper_nop}});
+
+    CHECK(rig.registers().vi[1] == 0x123);
+}
+
+TEST_CASE("VU: CMSAR1 starts VU1, and VPU_STAT shows it running") {
+    Rig rig;
+    const u32 code = VectorUnits::vu1_code_address + 16;
+    rig.ps2.bus.write<u32>(code, iaddiu(1, 0, 9));
+    rig.ps2.bus.write<u32>(code + 4, upper_nop | flag_end);
+    rig.ps2.bus.write<u32>(code + 8, lower_nop);
+    rig.ps2.bus.write<u32>(code + 12, upper_nop);
+
+    rig.ps2.vector_units.write_control(31, 2);
+    CHECK((rig.ps2.vector_units.read_control(29) & (1u << 8)) != 0);
+
+    rig.ps2.machine.run_until(1000 * ticks_per_ee_cycle);
+
+    CHECK(rig.registers().vi[1] == 9);
+    CHECK((rig.ps2.vector_units.read_control(29) & (1u << 8)) == 0);
+}
+
+TEST_CASE("VU: VCALLMS starts VU0, which BC2 can see") {
+    Ps2 ps2 = make_ps2();
+    ps2.bus.write<u32>(VectorUnits::vu0_code_address, iaddiu(1, 0, 9));
+    ps2.bus.write<u32>(VectorUnits::vu0_code_address + 4, upper_nop | flag_end);
+    ps2.bus.write<u32>(VectorUnits::vu0_code_address + 8, lower_nop);
+    ps2.bus.write<u32>(VectorUnits::vu0_code_address + 12, upper_nop);
+
+    CHECK(ps2.vector_units.execute_macro(0x4A000038));
+    CHECK(ps2.vector_units.vu0_busy());
+
+    ps2.machine.run_until(1000 * ticks_per_ee_cycle);
+
+    CHECK(ps2.vector_units.vu0().registers().vi[1] == 9);
+    CHECK_FALSE(ps2.vector_units.vu0_busy());
+}

@@ -34,12 +34,25 @@ Ps2 make_ps2(std::span<const u8> bios) {
     auto& dmac = m.add<EeDmac>(bus, std::span<u8>{ee.state().scratchpad});
     auto& gif = m.add<Gif>();
     auto& gs = m.add<Gs>();
+    auto& vu0_core = m.add<VuCore>(vector_units, 0u);
+    auto& vu1_core = m.add<VuCore>(vector_units, 1u);
+    auto& vif0 = m.add<Vif>(vector_units.vu0(), vu0_core, 0u);
+    auto& vif1 = m.add<Vif>(vector_units.vu1(), vu1_core, 1u);
+    auto& vif_gif_registers = m.add<VifGifRegisters>(gif, vif0, vif1);
 
     m.connect(dmac.gif_output, gif.paths[Gif::path3], "gif.path3", Gif::fifo_capacity);
     m.share_input(gif.fifo_output, gif.paths[Gif::path3]);
+    m.connect(dmac.vif0_output, vif0.input, "vif0", Vif::fifo_capacity(0));
+    m.connect(dmac.vif1_output, vif1.input, "vif1", Vif::fifo_capacity(1));
+    m.share_input(vif0.fifo_output, vif0.input);
+    m.share_input(vif1.fifo_output, vif1.input);
+    m.connect(vu1_core.gif_output, gif.paths[Gif::path1], "gif.path1", Gif::fifo_capacity);
+    m.connect(vif1.gif_output, gif.paths[Gif::path2], "gif.path2", Gif::fifo_capacity);
     m.connect(dmac.sif1_output, iop_dmac.sif1_input, "sif1", Sif::fifo_capacity);
     m.connect(iop_dmac.sif0_output, dmac.sif0_input, "sif0", Sif::fifo_capacity);
     gif.attach();
+    vif0.attach();
+    vif1.attach();
     dmac.attach();
     iop_dmac.attach();
 
@@ -62,7 +75,9 @@ Ps2 make_ps2(std::span<const u8> bios) {
     bus.map_device(EeTimers::base_address, EeTimers::mapped_size, timers);
     bus.map_device(EeBootStatusRegisters::base_address, EeBootStatusRegisters::mapped_size,
                    boot_status);
-    bus.map_device(Gif::register_address, Bus::page_size, gif);
+    bus.map_device(Gif::register_address, Bus::page_size, vif_gif_registers);
+    bus.map_device(Vif::fifo_address(0), Bus::page_size, vif0);
+    bus.map_device(Vif::fifo_address(1), Bus::page_size, vif1);
     bus.map_device(Gif::fifo_address, Bus::page_size, gif);
     bus.map_device(EeDmac::base_address, EeDmac::mapped_size, dmac);
     bus.map_device(Gs::base_address, Gs::mapped_size, gs);
@@ -78,6 +93,17 @@ Ps2 make_ps2(std::span<const u8> bios) {
     };
     cdvd.on_interrupt = [&iop_intc] { iop_intc.raise(IopIntc::cdvd); };
     sio2.on_interrupt = [&iop_intc] { iop_intc.raise(IopIntc::sio2); };
+    vector_units.on_start = [&vu0_core, &vu1_core](u32 unit, u32 address) {
+        (unit == 0 ? vu0_core : vu1_core).start(address);
+    };
+    vector_units.busy = [&vu0_core, &vu1_core](u32 unit) {
+        return (unit == 0 ? vu0_core : vu1_core).running();
+    };
+    vu0_core.on_idle = [&vif0] { vif0.wake(); };
+    vu1_core.on_idle = [&vif1] { vif1.wake(); };
+    vif0.on_interrupt = [&intc] { intc.raise(EeIntc::vif0); };
+    vif1.on_interrupt = [&intc] { intc.raise(EeIntc::vif1); };
+    vif1.on_path3_mask = [&gif](bool masked) { gif.set_vif_path3_mask(masked); };
     timers.on_interrupt = [&intc](u32 timer) { intc.raise(EeIntc::timer0 + timer); };
     intc.on_int0 = [&ee](bool asserted) { ee.set_interrupt_line(cop0::cause_ip2, asserted); };
     dmac.on_int1 = [&ee](bool asserted) { ee.set_interrupt_line(cop0::cause_ip3, asserted); };
@@ -109,6 +135,10 @@ Ps2 make_ps2(std::span<const u8> bios) {
         .gif = gif,
         .gs = gs,
         .vector_units = vector_units,
+        .vu0_core = vu0_core,
+        .vu1_core = vu1_core,
+        .vif0 = vif0,
+        .vif1 = vif1,
         .iop_bus = iop_bus,
         .iop = iop,
         .iop_intc = iop_intc,

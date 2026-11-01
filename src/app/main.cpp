@@ -60,8 +60,11 @@ void print_state(const EeState& state) {
 constexpr Tick ticks_per_field = 262 * Gs::ticks_per_line;
 constexpr u64 milliseconds_per_field = 17;
 
+constexpr u64 progress_interval = 1'000'000'000;
+
 struct Options {
     bool window = false;
+    bool progress = false;
     std::string_view dump_path;
 };
 
@@ -90,6 +93,16 @@ int run(Ps2& ps2, u64 cycles, const Options& options) {
                     SDL_Delay(static_cast<Uint32>(milliseconds_per_field - spent));
                 }
             }
+        } else if (options.progress) {
+            for (u64 done = progress_interval; done < cycles; done += progress_interval) {
+                ps2.machine.run_until(done * ticks_per_ee_cycle);
+                std::println(stderr,
+                             "{} cycles: ee {:#010x} iop {:#010x} vu0 {} {:#x} vu1 {} {:#x}", done,
+                             ps2.ee.state().pc, ps2.iop.state().pc, ps2.vu0_core.running(),
+                             ps2.vector_units.vu0().registers().tpc, ps2.vu1_core.running(),
+                             ps2.vector_units.vu1().registers().tpc);
+            }
+            ps2.machine.run_until(cycles * ticks_per_ee_cycle);
         } else {
             ps2.machine.run_until(cycles * ticks_per_ee_cycle);
         }
@@ -118,6 +131,7 @@ int usage() {
     std::println(stderr, "  --trace-io    log every device access");
     std::println(stderr, "  --trace       also log every instruction");
     std::println(stderr, "  --window      show the display in a window");
+    std::println(stderr, "  --progress    print the machine's state every billion cycles");
     std::println(stderr, "  --dump-frame <path>  write the final frame as a PPM");
     return 2;
 }
@@ -177,6 +191,7 @@ int main(int argc, char** argv) {
 
     Options options;
     options.window = take_flag("--window");
+    options.progress = take_flag("--progress");
 
     if (const auto found = std::ranges::find(args, std::string_view{"--dump-frame"});
         found != args.end()) {

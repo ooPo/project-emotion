@@ -1,0 +1,338 @@
+#include "machine/ps2.h"
+
+#include <catch2/catch_test_macros.hpp>
+#include <initializer_list>
+#include <utility>
+#include <vector>
+
+namespace {
+
+constexpr u32 vif1_fifo = 0x10005000;
+constexpr u32 vif1_stat = 0x10003C00;
+constexpr u32 vif1_fbrst = 0x10003C10;
+constexpr u32 vif1_err = 0x10003C20;
+constexpr u32 vif1_mark = 0x10003C30;
+constexpr u32 vif1_tops = 0x10003CC0;
+constexpr u32 vif1_top = 0x10003CE0;
+constexpr u32 vif1_row = 0x10003D00;
+
+constexpr u32 code(u32 command, u32 number, u32 immediate) {
+    return (command << 24) | (number << 16) | immediate;
+}
+
+constexpr u32 nop = 0;
+constexpr u32 flag_end = 1u << 30;
+constexpr u32 upper_nop = 0x000002FF;
+constexpr u32 lower_nop = 0x8000033C;
+
+struct Rig {
+    // Sends words through the FIFO, four at a time.
+    void send(std::initializer_list<u32> words) {
+        std::vector<u32> padded{words};
+        while (padded.size() % 4 != 0) {
+            padded.push_back(nop);
+        }
+
+        for (std::size_t i = 0; i < padded.size(); i += 4) {
+            u128 quadword;
+            for (std::size_t lane = 0; lane < 4; ++lane) {
+                quadword.words[lane] = padded[i + lane];
+            }
+            ps2.vif1.write(vif1_fifo, 16, quadword);
+            run();
+        }
+    }
+
+    void run() {
+        now += 2'000 * ticks_per_ee_cycle;
+        ps2.machine.run_until(now);
+    }
+
+    u32 data(u32 quadword, u32 lane) {
+        return ps2.bus.read<u32>(VectorUnits::vu1_data_address + quadword * 16 + lane * 4);
+    }
+
+    Ps2 ps2 = make_ps2();
+    Tick now = 0;
+};
+
+constexpr u32 stcycl = 0x01;
+constexpr u32 base = 0x03;
+constexpr u32 offset = 0x02;
+constexpr u32 stmod = 0x05;
+constexpr u32 mark = 0x07;
+constexpr u32 mscal = 0x14;
+constexpr u32 stmask = 0x20;
+constexpr u32 strow = 0x30;
+constexpr u32 mpg = 0x4A;
+constexpr u32 direct = 0x50;
+constexpr u32 unpack_s32 = 0x60;
+constexpr u32 unpack_s16 = 0x61;
+constexpr u32 unpack_v2_16 = 0x65;
+constexpr u32 unpack_v4_32 = 0x6C;
+constexpr u32 unpack_v4_8 = 0x6E;
+constexpr u32 unpack_v4_5 = 0x6F;
+constexpr u32 masked = 0x10;
+
+constexpr u32 use_tops = 1u << 15;
+constexpr u32 zero_extend = 1u << 14;
+
+} // namespace
+
+TEST_CASE("VIF: V4-32 unpacks whole quadwords") {
+    Rig rig;
+
+    rig.send({code(unpack_v4_32, 2, 3), 1, 2, 3, 4, 5, 6, 7, 8});
+
+    CHECK(rig.data(3, 0) == 1);
+    CHECK(rig.data(3, 3) == 4);
+    CHECK(rig.data(4, 3) == 8);
+}
+
+TEST_CASE("VIF: S-32 copies one value to every field") {
+    Rig rig;
+
+    rig.send({code(unpack_s32, 1, 0), 0x55});
+
+    CHECK(rig.data(0, 0) == 0x55);
+    CHECK(rig.data(0, 3) == 0x55);
+}
+
+TEST_CASE("VIF: 16-bit data extends by sign, unless told otherwise") {
+    Rig rig;
+
+    rig.send({code(unpack_s16, 1, 0), 0xFFFE, code(unpack_s16, 1, 1 | zero_extend), 0xFFFE});
+
+    CHECK(rig.data(0, 0) == 0xFFFFFFFE);
+    CHECK(rig.data(1, 0) == 0xFFFE);
+}
+
+TEST_CASE("VIF: V2-16 fills X and Y") {
+    Rig rig;
+
+    rig.send({code(unpack_v2_16, 1, 0), 0x00200010});
+
+    CHECK(rig.data(0, 0) == 0x10);
+    CHECK(rig.data(0, 1) == 0x20);
+}
+
+TEST_CASE("VIF: V4-8 uses one byte for each field") {
+    Rig rig;
+
+    rig.send({code(unpack_v4_8, 1, 0 | zero_extend), 0x44332211});
+
+    CHECK(rig.data(0, 0) == 0x11);
+    CHECK(rig.data(0, 3) == 0x44);
+}
+
+TEST_CASE("VIF: V4-5 expands 5551 pixels") {
+    Rig rig;
+
+    rig.send({code(unpack_v4_5, 1, 0), 0x801F});
+
+    CHECK(rig.data(0, 0) == 0xF8);
+    CHECK(rig.data(0, 1) == 0);
+    CHECK(rig.data(0, 3) == 0x80);
+}
+
+TEST_CASE("VIF: a stream with a padded end stays in step") {
+    Rig rig;
+
+    // Three halfwords take two words, so the next command must start right after them.
+    rig.send({code(unpack_s16, 3, 0), 0x00020001, 0x00000003, code(unpack_s32, 1, 8), 0x99});
+
+    CHECK(rig.data(2, 0) == 3);
+    CHECK(rig.data(8, 0) == 0x99);
+}
+
+TEST_CASE("VIF: skipping leaves gaps") {
+    Rig rig;
+
+    rig.send({code(stcycl, 0, 0x0102), code(unpack_s32, 2, 0), 7, 8});
+
+    CHECK(rig.data(0, 0) == 7);
+    CHECK(rig.data(1, 0) == 0);
+    CHECK(rig.data(2, 0) == 8);
+}
+
+TEST_CASE("VIF: filling reads less data than it writes") {
+    Rig rig;
+
+    rig.send({code(strow, 0, 0), 0x70, 0x71, 0x72, 0x73, code(stcycl, 0, 0x0201),
+              code(unpack_s32, 2, 0), 7, code(unpack_s32, 1, 6), 9});
+
+    CHECK(rig.data(0, 0) == 7);
+    CHECK(rig.data(1, 0) == 0x70);
+    CHECK(rig.data(6, 0) == 9);
+}
+
+TEST_CASE("VIF: a mask chooses data, row, column or protection by field") {
+    Rig rig;
+    rig.ps2.bus.write<u32>(VectorUnits::vu1_data_address + 12, 0xABCD);
+
+    rig.send({code(strow, 0, 0), 0x70, 0x71, 0x72, 0x73, code(stmask, 0, 0), 0b11'00'01'00,
+              code(unpack_v4_32 | masked, 1, 0), 1, 2, 3, 4});
+
+    CHECK(rig.data(0, 0) == 1);
+    CHECK(rig.data(0, 1) == 0x71);
+    CHECK(rig.data(0, 2) == 3);
+    CHECK(rig.data(0, 3) == 0xABCD);
+}
+
+TEST_CASE("VIF: offset mode adds the row") {
+    Rig rig;
+
+    rig.send({code(strow, 0, 0), 10, 20, 30, 40, code(stmod, 0, 1), code(unpack_v4_32, 1, 0), 1, 2,
+              3, 4});
+
+    CHECK(rig.data(0, 0) == 11);
+    CHECK(rig.ps2.vif1.read(vif1_row, 4).words[0] == 10);
+}
+
+TEST_CASE("VIF: accumulate mode updates the row") {
+    Rig rig;
+
+    rig.send({code(strow, 0, 0), 10, 20, 30, 40, code(stmod, 0, 2), code(unpack_v4_32, 1, 0), 1, 2,
+              3, 4});
+
+    CHECK(rig.data(0, 0) == 11);
+    CHECK(rig.ps2.vif1.read(vif1_row, 4).words[0] == 11);
+}
+
+TEST_CASE("VIF: MPG uploads a program, and MSCAL runs it") {
+    Rig rig;
+
+    rig.send({code(mpg, 2, 4), (0x08u << 25) | (1u << 16) | 21, upper_nop | flag_end, lower_nop,
+              upper_nop, code(mscal, 0, 4)});
+    rig.run();
+
+    CHECK(rig.ps2.vector_units.vu1().registers().vi[1] == 21);
+}
+
+TEST_CASE("VIF: MPG waits for a running program") {
+    Rig rig;
+
+    // A two-pair self-loop that ends on its own after ten thousand counts would be slow, so this
+    // just checks the stall: the core is running, and the upload holds until it stops.
+    rig.ps2.bus.write<u32>(VectorUnits::vu1_code_address, (0x20u << 25) | 0x7FF);
+    rig.ps2.bus.write<u32>(VectorUnits::vu1_code_address + 4, upper_nop);
+    rig.ps2.bus.write<u32>(VectorUnits::vu1_code_address + 8, lower_nop);
+    rig.ps2.bus.write<u32>(VectorUnits::vu1_code_address + 12, upper_nop);
+    rig.ps2.vu1_core.start(0);
+
+    rig.send({code(mpg, 1, 8), 0x1234, 0x5678});
+
+    CHECK(rig.ps2.bus.read<u32>(VectorUnits::vu1_code_address + 64) == 0);
+    CHECK(rig.ps2.vu1_core.running());
+}
+
+TEST_CASE("VIF: double buffering swaps TOPS on each start") {
+    Rig rig;
+
+    rig.send({code(base, 0, 0x10), code(offset, 0, 0x20)});
+    CHECK(rig.ps2.vif1.read(vif1_tops, 4).words[0] == 0x10);
+
+    rig.ps2.bus.write<u32>(VectorUnits::vu1_code_address, lower_nop);
+    rig.ps2.bus.write<u32>(VectorUnits::vu1_code_address + 4, upper_nop | flag_end);
+
+    rig.send({code(mscal, 0, 0)});
+    rig.run();
+    CHECK(rig.ps2.vif1.read(vif1_top, 4).words[0] == 0x10);
+    CHECK(rig.ps2.vif1.read(vif1_tops, 4).words[0] == 0x30);
+
+    rig.send({code(mscal, 0, 0)});
+    rig.run();
+    CHECK(rig.ps2.vif1.read(vif1_top, 4).words[0] == 0x30);
+    CHECK(rig.ps2.vif1.read(vif1_tops, 4).words[0] == 0x10);
+}
+
+TEST_CASE("VIF: UNPACK can add TOPS to its address") {
+    Rig rig;
+
+    rig.send({code(base, 0, 0x10), code(offset, 0, 0x20), code(unpack_s32, 1, 2 | use_tops), 5});
+
+    CHECK(rig.data(0x12, 0) == 5);
+}
+
+TEST_CASE("VIF: DIRECT passes data to the GIF on PATH2") {
+    Rig rig;
+    std::vector<std::pair<u8, u64>> writes;
+    rig.ps2.gif.on_gs_write = [&](u8 address, u64 value) { writes.emplace_back(address, value); };
+
+    rig.send(
+        {nop, nop, nop, code(direct, 0, 2), 0x00008001, 0x10000000, 0xE, 0, 0x1234, 0, 0x42, 0});
+    rig.run();
+
+    REQUIRE(writes.size() == 1);
+    CHECK(writes[0].first == 0x42);
+    CHECK(writes[0].second == 0x1234);
+}
+
+TEST_CASE("VIF: MARK sets the register and a flag the EE clears") {
+    Rig rig;
+
+    rig.send({code(mark, 0, 0x77)});
+
+    CHECK(rig.ps2.vif1.read(vif1_mark, 4).words[0] == 0x77);
+    CHECK((rig.ps2.vif1.read(vif1_stat, 4).words[0] & (1u << 6)) != 0);
+
+    rig.ps2.vif1.write(vif1_mark, 4, u128{});
+    CHECK((rig.ps2.vif1.read(vif1_stat, 4).words[0] & (1u << 6)) == 0);
+}
+
+TEST_CASE("VIF: the interrupt bit stalls until cancelled") {
+    Rig rig;
+    int interrupts = 0;
+    rig.ps2.vif1.on_interrupt = [&] { ++interrupts; };
+
+    rig.send({code(0x80, 0, 0), code(mark, 0, 5)});
+
+    CHECK(interrupts == 1);
+    CHECK(rig.ps2.vif1.read(vif1_mark, 4).words[0] == 0);
+
+    u128 cancel{};
+    cancel.words[0] = 1u << 3;
+    rig.ps2.vif1.write(vif1_fbrst, 4, cancel);
+    rig.run();
+
+    CHECK(rig.ps2.vif1.read(vif1_mark, 4).words[0] == 5);
+}
+
+TEST_CASE("VIF: ERR can mask the interrupt stall") {
+    Rig rig;
+    u128 mask{};
+    mask.words[0] = 1;
+    rig.ps2.vif1.write(vif1_err, 4, mask);
+
+    rig.send({code(0x80, 0, 0), code(mark, 0, 5)});
+
+    CHECK(rig.ps2.vif1.read(vif1_mark, 4).words[0] == 5);
+}
+
+TEST_CASE("VIF: DMA delivers VIFcodes, and a chain's tag can carry two") {
+    Rig rig;
+    rig.ps2.bus.write<u32>(0x1000E000, 1);
+
+    // An END tag with TTE: the upper half of the tag holds the first two VIFcodes.
+    rig.ps2.bus.write<u32>(0x1000, 0x70000002);
+    rig.ps2.bus.write<u32>(0x1008, nop);
+    rig.ps2.bus.write<u32>(0x100C, code(unpack_v4_32, 2, 5));
+    for (u32 i = 0; i < 8; ++i) {
+        rig.ps2.bus.write<u32>(0x1010 + i * 4, i + 1);
+    }
+
+    rig.ps2.bus.write<u32>(0x10009030, 0x1000);
+    rig.ps2.bus.write<u32>(0x10009000, 0x145);
+    rig.run();
+
+    CHECK(rig.data(5, 0) == 1);
+    CHECK(rig.data(6, 3) == 8);
+}
+
+TEST_CASE("VIF: the registers share a page with the GIF's") {
+    Rig rig;
+
+    rig.ps2.bus.write<u32>(vif1_mark, 0x12);
+
+    CHECK(rig.ps2.bus.read<u32>(vif1_mark) == 0x12);
+}

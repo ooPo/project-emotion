@@ -21,6 +21,10 @@ constexpr u32 reg_cmsar1 = 31;
 
 constexpr u32 one_float = 0x3F800000;
 
+constexpr u32 vpu_stat_vu0_busy = 1u << 0;
+constexpr u32 vpu_stat_vu1_busy = 1u << 8;
+constexpr u32 micro_instruction_size = 8;
+
 // Only the D and T enables hold a value. The other FBRST bits act when written.
 constexpr u32 fbrst_stored = 0x0C0C;
 constexpr u32 fbrst_reset_vu0 = 1u << 1;
@@ -248,6 +252,14 @@ bool VectorUnits::execute_macro(u32 raw) {
     case 0x35:
         vu0_.write_integer(id, static_cast<u16>(registers.vi[is] | registers.vi[it]));
         return true;
+    case 0x38:   // VCALLMS
+    case 0x39: { // VCALLMSR
+        const u32 start = (raw & 0x3F) == 0x38 ? bits(raw, 20, 6) : cmsar0_;
+        if (on_start) {
+            on_start(0, start * micro_instruction_size);
+        }
+        return true;
+    }
     default: return execute_vu_arithmetic(vu0_, raw);
     }
 }
@@ -269,8 +281,10 @@ u32 VectorUnits::read_control(u32 reg) {
     case reg_tpc: return registers.tpc;
     case reg_cmsar0: return cmsar0_;
     case reg_fbrst: return fbrst_;
-    case reg_vpu_stat: return 0; // Neither unit can run yet
-    default: return 0;           // CMSAR1 is write-only, and the rest are reserved
+    case reg_vpu_stat:
+        return (busy && busy(0) ? vpu_stat_vu0_busy : 0) |
+               (busy && busy(1) ? vpu_stat_vu1_busy : 0);
+    default: return 0; // CMSAR1 is write-only, and the rest are reserved
     }
 }
 
@@ -289,7 +303,12 @@ void VectorUnits::write_control(u32 reg, u32 value) {
     case reg_i: registers.i = value; break;
     case reg_q: registers.q = value; break;
     case reg_cmsar0: cmsar0_ = value; break;
-    case reg_cmsar1: cmsar1_ = value; break;
+    case reg_cmsar1:
+        cmsar1_ = value;
+        if (on_start) {
+            on_start(1, value * micro_instruction_size);
+        }
+        break;
     case reg_fbrst:
         if ((value & fbrst_reset_vu0) != 0) {
             vu0_.reset();

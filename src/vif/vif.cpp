@@ -1,0 +1,520 @@
+#include "vif/vif.h"
+
+#include "common/bits.h"
+
+#include <algorithm>
+#include <cstring>
+
+namespace {
+
+constexpr u32 reg_stat = 0x00;
+constexpr u32 reg_fbrst = 0x10;
+constexpr u32 reg_err = 0x20;
+constexpr u32 reg_mark = 0x30;
+constexpr u32 reg_cycle = 0x40;
+constexpr u32 reg_mode = 0x50;
+constexpr u32 reg_num = 0x60;
+constexpr u32 reg_mask = 0x70;
+constexpr u32 reg_code = 0x80;
+constexpr u32 reg_itops = 0x90;
+constexpr u32 reg_base = 0xA0;
+constexpr u32 reg_ofst = 0xB0;
+constexpr u32 reg_tops = 0xC0;
+constexpr u32 reg_itop = 0xD0;
+constexpr u32 reg_top = 0xE0;
+constexpr u32 reg_row = 0x100;
+constexpr u32 reg_column = 0x140;
+
+constexpr u32 stat_waiting_for_data = 1;
+constexpr u32 stat_vu_running = 1u << 2;
+constexpr u32 stat_mark = 1u << 6;
+constexpr u32 stat_double_buffer = 1u << 7;
+constexpr u32 stat_force_break = 1u << 9;
+constexpr u32 stat_interrupt_stall = 1u << 10;
+constexpr u32 stat_interrupt = 1u << 11;
+constexpr unsigned stat_fifo_count_shift = 24;
+
+constexpr u32 fbrst_reset = 1u << 0;
+constexpr u32 fbrst_force_break = 1u << 1;
+constexpr u32 fbrst_stall_cancel = 1u << 3;
+
+constexpr u32 err_mask_interrupt = 1u << 0;
+
+constexpr u32 cmd_nop = 0x00;
+constexpr u32 cmd_stcycl = 0x01;
+constexpr u32 cmd_offset = 0x02;
+constexpr u32 cmd_base = 0x03;
+constexpr u32 cmd_itop = 0x04;
+constexpr u32 cmd_stmod = 0x05;
+constexpr u32 cmd_mskpath3 = 0x06;
+constexpr u32 cmd_mark = 0x07;
+constexpr u32 cmd_flushe = 0x10;
+constexpr u32 cmd_flush = 0x11;
+constexpr u32 cmd_flusha = 0x13;
+constexpr u32 cmd_mscal = 0x14;
+constexpr u32 cmd_mscalf = 0x15;
+constexpr u32 cmd_mscnt = 0x17;
+constexpr u32 cmd_stmask = 0x20;
+constexpr u32 cmd_strow = 0x30;
+constexpr u32 cmd_stcol = 0x31;
+constexpr u32 cmd_mpg = 0x4A;
+constexpr u32 cmd_direct = 0x50;
+constexpr u32 cmd_directhl = 0x51;
+constexpr u32 cmd_unpack = 0x60;
+
+constexpr u32 ten_bits = 0x3FF;
+
+constexpr u32 mode_offset = 1;
+constexpr u32 mode_accumulate = 2;
+
+constexpr u32 mask_row = 1;
+constexpr u32 mask_column = 2;
+constexpr u32 mask_protect = 3;
+
+constexpr u32 burst_words = 32;
+constexpr Tick retry_delay = 16 * ticks_per_bus_cycle;
+
+constexpr u32 quadword_size = 16;
+
+constexpr u32 elements_5551 = 3;
+
+} // namespace
+
+void Vif::attach() {
+    if (input.connected()) {
+        input.set_on_data([this] { wake(); });
+    }
+}
+
+void Vif::schedule(Tick delay) {
+    event_ = scheduler_.schedule(scheduler_.now() + delay, [this] { pump(); });
+}
+
+void Vif::wake() {
+    if (!event_) {
+        schedule(ticks_per_bus_cycle);
+    }
+}
+
+void Vif::pump() {
+    event_.reset();
+
+    for (u32 moved = 0; moved < burst_words; ++moved) {
+        if (stalled()) {
+            return;
+        }
+
+        if (next_word_ == 4) {
+            const std::optional<u128> quadword = input.try_pop();
+            if (!quadword) {
+                return; // The next quadword to arrive wakes this.
+            }
+            words_ = quadword->words;
+            next_word_ = 0;
+        }
+
+        if (!process(words_[next_word_])) {
+            return; // Whatever it's waiting for wakes this, or a retry does.
+        }
+        ++next_word_;
+    }
+
+    schedule(burst_words * ticks_per_bus_cycle / 4);
+}
+
+bool Vif::process(u32 word) {
+    switch (receiving_) {
+    case Receiving::Command: return execute(word);
+    case Receiving::Direct:
+        if (!receive_direct(word)) {
+            schedule(retry_delay);
+            return false;
+        }
+        break;
+    default: receive(word); break;
+    }
+
+    if (words_left_ == 0) {
+        finish_command();
+    }
+    return true;
+}
+
+void Vif::start_core(std::optional<u32> address) {
+    if (index_ == 1) {
+        top_ = tops_;
+        double_buffer_ = !double_buffer_;
+        tops_ = base_ + (double_buffer_ ? offset_ : 0);
+    }
+    itop_ = itops_;
+    core_.set_tops(top_, itop_);
+
+    if (address) {
+        core_.start(*address);
+    } else {
+        core_.resume();
+    }
+}
+
+bool Vif::execute(u32 word) {
+    const u32 command = bits(word, 30, 24);
+    const u32 number = bits(word, 23, 16);
+    const u32 immediate = bits(word, 15, 0);
+
+    const bool waits_for_program =
+        command == cmd_flushe || command == cmd_flush || command == cmd_flusha ||
+        command == cmd_mscal || command == cmd_mscalf || command == cmd_mscnt || command == cmd_mpg;
+    const bool waits_for_path1 =
+        command == cmd_flush || command == cmd_flusha || command == cmd_mscalf;
+
+    if ((waits_for_program && core_.running()) || (waits_for_path1 && core_.kicking())) {
+        return false; // The core wakes this when it's idle.
+    }
+
+    code_ = word;
+    interrupt_after_ = bit(word, 31);
+    words_left_ = 0;
+    word_index_ = 0;
+
+    switch (command) {
+    case cmd_nop:
+    case cmd_flushe:
+    case cmd_flush:
+    case cmd_flusha: break;
+    case cmd_stcycl:
+        cycle_length_ = bits(immediate, 7, 0);
+        write_length_ = bits(immediate, 15, 8);
+        break;
+    case cmd_offset:
+        offset_ = immediate & ten_bits;
+        double_buffer_ = false;
+        tops_ = base_;
+        break;
+    case cmd_base: base_ = immediate & ten_bits; break;
+    case cmd_itop: itops_ = immediate & ten_bits; break;
+    case cmd_stmod: mode_ = immediate & 3; break;
+    case cmd_mskpath3:
+        if (on_path3_mask) {
+            on_path3_mask(bit(immediate, 15));
+        }
+        break;
+    case cmd_mark:
+        mark_ = immediate;
+        mark_flag_ = true;
+        break;
+    case cmd_mscal:
+    case cmd_mscalf: start_core(immediate * 8); break;
+    case cmd_mscnt: start_core(std::nullopt); break;
+    case cmd_stmask:
+        receiving_ = Receiving::Mask;
+        words_left_ = 1;
+        break;
+    case cmd_strow:
+        receiving_ = Receiving::Row;
+        words_left_ = 4;
+        break;
+    case cmd_stcol:
+        receiving_ = Receiving::Column;
+        words_left_ = 4;
+        break;
+    case cmd_mpg:
+        receiving_ = Receiving::Program;
+        words_left_ = (number != 0 ? number : 256) * 2;
+        program_address_ = immediate * 8;
+        break;
+    case cmd_direct:
+    case cmd_directhl:
+        receiving_ = Receiving::Direct;
+        words_left_ = (immediate != 0 ? immediate : 0x10000) * 4;
+        break;
+    default:
+        if (command >= cmd_unpack) {
+            begin_unpack(command, number, immediate);
+        } else if (warned_(command)) {
+            logging::warn("vif", "unknown VIFcode {:#010x}", word);
+        }
+        break;
+    }
+
+    if (words_left_ == 0) {
+        finish_command();
+    }
+    return true;
+}
+
+void Vif::finish_command() {
+    receiving_ = Receiving::Command;
+
+    if (interrupt_after_) {
+        interrupt_after_ = false;
+        interrupt_flag_ = true;
+        interrupt_stall_ = (error_mask_ & err_mask_interrupt) == 0;
+        if (on_interrupt) {
+            on_interrupt();
+        }
+    }
+}
+
+void Vif::receive(u32 word) {
+    switch (receiving_) {
+    case Receiving::Mask: mask_ = word; break;
+    case Receiving::Row: row_[word_index_] = word; break;
+    case Receiving::Column: column_[word_index_] = word; break;
+    case Receiving::Program: {
+        const auto memory = unit_.code().bytes();
+        std::memcpy(memory.data() + (program_address_ & (memory.size() - 1)), &word, sizeof(word));
+        program_address_ += 4;
+        break;
+    }
+    default: unpack_word(word); break;
+    }
+
+    ++word_index_;
+    --words_left_;
+}
+
+bool Vif::receive_direct(u32 word) {
+    const u32 lane = word_index_ % 4;
+
+    if (lane == 3 && gif_output.connected() && gif_output.full()) {
+        return false;
+    }
+
+    direct_quadword_.words[lane] = word;
+    if (lane == 3 && gif_output.connected()) {
+        gif_output.try_push(direct_quadword_);
+    }
+
+    ++word_index_;
+    --words_left_;
+    return true;
+}
+
+bool Vif::in_fill_cycle() const {
+    return write_length_ > cycle_length_ && unpack_cycle_ >= cycle_length_;
+}
+
+void Vif::begin_unpack(u32 command, u32 number, u32 immediate) {
+    constexpr std::array<u32, 4> element_bits = {32, 16, 8, 5};
+
+    const u32 writes = number != 0 ? number : 256;
+    const u32 elements = bits(command, 1, 0);
+
+    receiving_ = Receiving::Unpack;
+    unpack_components_ = bits(command, 3, 2) + 1;
+    unpack_element_bits_ = element_bits[elements];
+    unpack_masked_ = bit(command, 4);
+    unpack_unsigned_ = bit(immediate, 14);
+    unpack_address_ = (immediate & ten_bits) + (bit(immediate, 15) ? tops_ : 0);
+    unpack_writes_left_ = writes;
+    unpack_cycle_ = 0;
+    unpack_bytes_.clear();
+
+    if (write_length_ == 0) {
+        write_length_ = 1;
+    }
+
+    // When filling, only the first CL writes of each WL take data from the stream.
+    u32 reads = writes;
+    if (write_length_ > cycle_length_) {
+        reads = writes / write_length_ * cycle_length_ +
+                std::min(writes % write_length_, cycle_length_);
+    }
+
+    const u32 vector_bits =
+        elements == elements_5551 ? 16 : unpack_components_ * unpack_element_bits_;
+    words_left_ = (reads * vector_bits + 31) / 32;
+
+    fill_cycles();
+    if (words_left_ == 0) {
+        unpack_writes_left_ = 0;
+    }
+}
+
+void Vif::fill_cycles() {
+    while (unpack_writes_left_ > 0 && in_fill_cycle()) {
+        write_vector({}, false);
+    }
+}
+
+void Vif::unpack_word(u32 word) {
+    const auto* bytes = reinterpret_cast<const u8*>(&word);
+    unpack_bytes_.insert(unpack_bytes_.end(), bytes, bytes + sizeof(word));
+
+    const u32 size = unpack_element_bits_ == 5 ? 2 : unpack_components_ * unpack_element_bits_ / 8;
+    std::size_t used = 0;
+
+    while (unpack_writes_left_ > 0 && unpack_bytes_.size() - used >= size) {
+        unpack_vector(unpack_bytes_.data() + used);
+        used += size;
+        fill_cycles();
+    }
+    unpack_bytes_.erase(unpack_bytes_.begin(), unpack_bytes_.begin() + used);
+}
+
+void Vif::unpack_vector(const u8* source) {
+    std::array<u32, 4> fields{};
+
+    if (unpack_element_bits_ == 5) {
+        u16 pixel;
+        std::memcpy(&pixel, source, sizeof(pixel));
+        fields = {bits(u32{pixel}, 4, 0) << 3, bits(u32{pixel}, 9, 5) << 3,
+                  bits(u32{pixel}, 14, 10) << 3, bits(u32{pixel}, 15, 15) << 7};
+    } else {
+        const u32 element_size = unpack_element_bits_ / 8;
+
+        for (u32 i = 0; i < unpack_components_; ++i) {
+            u32 raw = 0;
+            std::memcpy(&raw, source + i * element_size, element_size);
+
+            if (!unpack_unsigned_ && element_size == 2) {
+                raw = static_cast<u32>(sign_extend<16>(raw));
+            } else if (!unpack_unsigned_ && element_size == 1) {
+                raw = static_cast<u32>(sign_extend<8>(raw));
+            }
+            fields[i] = raw;
+        }
+        if (unpack_components_ == 1) {
+            fields = {fields[0], fields[0], fields[0], fields[0]};
+        }
+    }
+
+    write_vector(fields, true);
+}
+
+void Vif::write_vector(const std::array<u32, 4>& source, bool has_data) {
+    const auto memory = unit_.data().bytes();
+    const u32 offset = unpack_address_ * quadword_size & static_cast<u32>(memory.size() - 1);
+    const u32 mask_row_index = std::min(unpack_cycle_, u32{3});
+
+    std::array<u32, 4> value;
+    std::memcpy(value.data(), memory.data() + offset, sizeof(value));
+
+    for (u32 field = 0; field < 4; ++field) {
+        const u32 choice =
+            unpack_masked_ ? (mask_ >> ((mask_row_index * 4 + field) * 2)) & 3 : u32{0};
+
+        if (choice == mask_protect) {
+            continue;
+        }
+        if (choice == mask_row || !has_data) {
+            value[field] = row_[field];
+        } else if (choice == mask_column) {
+            value[field] = column_[mask_row_index];
+        } else if (mode_ == mode_offset) {
+            value[field] = source[field] + row_[field];
+        } else if (mode_ == mode_accumulate) {
+            row_[field] += source[field];
+            value[field] = row_[field];
+        } else {
+            value[field] = source[field];
+        }
+    }
+
+    std::memcpy(memory.data() + offset, value.data(), sizeof(value));
+
+    --unpack_writes_left_;
+    ++unpack_cycle_;
+
+    if (unpack_cycle_ == write_length_) {
+        // With skipping, the rest of the cycle leaves memory alone.
+        unpack_address_ += cycle_length_ > write_length_ ? cycle_length_ - write_length_ : 0;
+        unpack_cycle_ = 0;
+    }
+    ++unpack_address_;
+}
+
+void Vif::reset() {
+    next_word_ = 4;
+    receiving_ = Receiving::Command;
+    words_left_ = 0;
+    interrupt_after_ = false;
+    interrupt_stall_ = false;
+    interrupt_flag_ = false;
+    force_break_ = false;
+    mark_flag_ = false;
+    double_buffer_ = false;
+    while (input.connected() && input.try_pop()) {
+    }
+}
+
+u128 Vif::read(u32 address, unsigned) {
+    u128 value{};
+
+    if (address >= fifo_address(index_)) {
+        return value;
+    }
+
+    const u32 offset = address - register_address(index_);
+
+    if (offset >= reg_row && offset < reg_row + 0x40) {
+        value.words[0] = row_[(offset - reg_row) / 0x10];
+        return value;
+    }
+    if (offset >= reg_column && offset < reg_column + 0x40) {
+        value.words[0] = column_[(offset - reg_column) / 0x10];
+        return value;
+    }
+
+    switch (offset) {
+    case reg_stat: {
+        const u32 queued = input.connected() ? static_cast<u32>(input.size()) : 0;
+        value.words[0] = (receiving_ != Receiving::Command ? stat_waiting_for_data : 0) |
+                         (core_.running() ? stat_vu_running : 0) | (mark_flag_ ? stat_mark : 0) |
+                         (double_buffer_ ? stat_double_buffer : 0) |
+                         (force_break_ ? stat_force_break : 0) |
+                         (interrupt_stall_ ? stat_interrupt_stall : 0) |
+                         (interrupt_flag_ ? stat_interrupt : 0) | (queued << stat_fifo_count_shift);
+        break;
+    }
+    case reg_err: value.words[0] = error_mask_; break;
+    case reg_mark: value.words[0] = mark_; break;
+    case reg_cycle: value.words[0] = cycle_length_ | (write_length_ << 8); break;
+    case reg_mode: value.words[0] = mode_; break;
+    case reg_num: value.words[0] = unpack_writes_left_ & 0xFF; break;
+    case reg_mask: value.words[0] = mask_; break;
+    case reg_code: value.words[0] = code_; break;
+    case reg_itops: value.words[0] = itops_; break;
+    case reg_itop: value.words[0] = itop_; break;
+    case reg_base: value.words[0] = base_; break;
+    case reg_ofst: value.words[0] = offset_; break;
+    case reg_tops: value.words[0] = tops_; break;
+    case reg_top: value.words[0] = top_; break;
+    default: break;
+    }
+    return value;
+}
+
+void Vif::write(u32 address, unsigned, u128 value) {
+    if (address >= fifo_address(index_)) {
+        if (fifo_output.connected() && !fifo_output.try_push(value) && warned_(address)) {
+            logging::warn("vif", "write to a full FIFO dropped");
+        }
+        return;
+    }
+
+    const u32 written = value.words[0];
+
+    switch (address - register_address(index_)) {
+    case reg_fbrst:
+        if ((written & fbrst_reset) != 0) {
+            reset();
+        }
+        if ((written & fbrst_force_break) != 0) {
+            force_break_ = true;
+        }
+        if ((written & fbrst_stall_cancel) != 0) {
+            force_break_ = false;
+            interrupt_stall_ = false;
+            interrupt_flag_ = false;
+            wake();
+        }
+        break;
+    case reg_err: error_mask_ = written; break;
+    case reg_mark:
+        mark_ = written;
+        mark_flag_ = false;
+        break;
+    default: break;
+    }
+}

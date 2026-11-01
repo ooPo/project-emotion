@@ -66,6 +66,12 @@ constexpr u32 quadword_size = 16;
 } // namespace
 
 Output<u128>* EeDmac::output_of(u32 index) {
+    if (index == channel_vif0 && vif0_output.connected()) {
+        return &vif0_output;
+    }
+    if (index == channel_vif1 && vif1_output.connected()) {
+        return &vif1_output;
+    }
     if (index == channel_gif && gif_output.connected()) {
         return &gif_output;
     }

@@ -105,7 +105,9 @@ frame hash is stable across runs.
 - [x] IOP console capture
 - [x] SIO2 with nothing plugged in, and CDVD with no disc
 - [x] SPU2 registers, with no sound behind them
-- [ ] VIF1 and VU1, which OSDSYS now starts on DMA channel 1 (see M3)
+- [x] VIF1 and VU1, which OSDSYS starts on DMA channel 1 (see M3)
+- [x] OSDSYS shows its first-run language screen
+- [ ] Controller input, to get past that screen
 - [ ] Load an ELF into a booted kernel
 
 **Done when:** `roms/basic.elf` draws through the real kernel.
@@ -117,8 +119,8 @@ frame hash is stable across runs.
 - [x] FMAC arithmetic and flags, using `ps2_float`
 - [ ] Shared VU core and pipeline model
 - [ ] VU0 macro and micro modes
-- [ ] VIF0, VIF1 and VU1
-- [ ] XGKICK and PATH1, then PATH2 and PATH3 arbitration
+- [x] VIF0, VIF1 and VU1
+- [x] XGKICK and PATH1, then PATH2 and PATH3 arbitration
 
 **Done when:** a homebrew 3D demo using VU1 renders correctly.
 

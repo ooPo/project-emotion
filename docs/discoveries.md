@@ -301,6 +301,45 @@ DobieStation, and the boot only shows they are good enough: sizes rounding up to
 quadwords, either top tag bit ending a transfer, the EE tag sitting in the first
 two words of a quadword, and the FIFO depth of 8 quadwords.
 
+## Vector path
+
+### Upper and lower instructions don't happen in order
+
+*From the manual.* A VU pair runs in parallel: each side reads registers from
+before the pair, and when both write one register, the upper result wins. An
+interpreter has to fake that. Lower float results are held back until the upper
+instruction has finished, and Q is put back for the upper one beside a `DIV`.
+
+### No pipeline model yet
+
+*Decision.* Every pair takes one cycle and results arrive immediately. Hardware
+interlocks mean most programs can't tell, but one that reads a register during
+its stale window, or depends on flag timing, will get the wrong answer. The EFU
+uses host floats rather than the manual's series, so it isn't bit-exact either.
+
+### A VIF tag can carry VIFcodes
+
+*From the manual.* With `TTE` set, the upper half of a DMA tag travels down the
+channel, so two VIFcodes fit inside the tag itself.
+
+### VIF, GIF and the FIFOs share a page
+
+*Observed.* The registers for the GIF, VIF0 and VIF1 all sit in the same 4 KB
+page. The BIOS's "unknown GIF register" warnings were VIF registers all along.
+
+### The first picture was the language screen, shown twice
+
+*Observed.* OSDSYS's first frame through the vector path was the first-run
+language screen, with two copies stacked. The second copy was the other double
+buffer: in interlaced FRAME mode, each buffer line fills two lines of the woven
+picture, so reading 448 lines ran on into the next page.
+
+### The interpreter's speed now matters
+
+*Observed.* Real user code in OSDSYS runs at about 17 million EE cycles a second,
+half the kernel's speed, because each fetch and access goes through TLB
+translation. A profile showed no stall or spin. Boot tests now take many minutes.
+
 ## Building the emulator
 
 ### Syncing on reads isn't enough

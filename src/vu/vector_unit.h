@@ -4,6 +4,7 @@
 #include "common/types.h"
 
 #include <array>
+#include <functional>
 
 using VuVector = std::array<u32, 4>; // X, Y, Z and W, as raw floats
 
@@ -79,7 +80,11 @@ public:
     bool execute_macro(u32 raw);
 
     // The condition that BC2 tests: whether VU0 is running.
-    bool vu0_busy() const { return false; }
+    bool vu0_busy() const { return busy && busy(0); }
+
+    // The cores that run microprograms, by unit index and byte address.
+    std::function<void(u32 unit, u32 address)> on_start;
+    std::function<bool(u32 unit)> busy;
 
     void map(Bus& bus);
 

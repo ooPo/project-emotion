@@ -223,7 +223,7 @@ TEST_CASE("an interpreter without vector units faults clearly") {
 TEST_CASE("macro instructions stop with a clear message") {
     Cpu cpu;
 
-    CHECK_THROWS_AS(cpu.run({0x4A000038}), EeFault); // VCALLMS
+    CHECK_THROWS_AS(cpu.run({0x4A00003A}), EeFault); // Reserved
 }
 
 namespace {
@@ -435,5 +435,5 @@ TEST_CASE("vnop does nothing") {
 TEST_CASE("unimplemented macro instructions report themselves") {
     VectorUnits units;
 
-    CHECK_FALSE(units.execute_macro(0x4A000038)); // VCALLMS
+    CHECK_FALSE(units.execute_macro(0x4A00003A)); // Reserved
 }

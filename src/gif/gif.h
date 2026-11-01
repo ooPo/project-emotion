@@ -19,6 +19,8 @@ public:
     static constexpr u32 fifo_capacity = 16; // Quadwords, on PATH3 only
 
     static constexpr u32 path_count = 3;
+    static constexpr u32 path1 = 0;
+    static constexpr u32 path2 = 1;
     static constexpr u32 path3 = 2;
 
     explicit Gif(Scheduler& scheduler) : scheduler_{scheduler} {}
@@ -34,6 +36,9 @@ public:
 
     std::function<void(u8 address, u64 value)> on_gs_write;
     std::function<u64()> on_gs_read;
+
+    // VIF1's MSKPATH3, which masks PATH3 alongside the GIF's own control.
+    void set_vif_path3_mask(bool masked);
 
 private:
     enum class Format { Packed, Reglist, Image };
@@ -55,6 +60,7 @@ private:
 
     // Control
     bool path3_masked_ = false;
+    bool vif_path3_masked_ = false;
     bool paused_ = false;
 
     // The GIFtag in progress.
