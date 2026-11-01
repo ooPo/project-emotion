@@ -206,3 +206,21 @@ TEST_CASE("partial formats keep the rest of the word") {
     vram.write_pixel(Psm::T4hh, 0, 1, 0, 0, 0xD);
     CHECK(vram.read_pixel(Psm::Ct32, 0, 1, 0, 0) == 0xDC112233);
 }
+
+TEST_CASE("the page tables agree across pages, bases and widths") {
+    const auto vram = std::make_unique<Vram>();
+
+    // Moving a whole page along or down must move the address by exactly one page.
+    for (const Psm psm : {Psm::Ct32, Psm::Ct16, Psm::Ct16s, Psm::T8, Psm::T4, Psm::Z32, Psm::Z16}) {
+        constexpr u32 page_bytes = 8192;
+        const u32 near = vram->byte_address(psm, 32, 2, 5, 3);
+
+        CHECK(vram->byte_address(psm, 64, 2, 5, 3) == near + page_bytes);
+    }
+}
+
+TEST_CASE("addresses wrap at the end of memory") {
+    const auto vram = std::make_unique<Vram>();
+
+    CHECK(vram->byte_address(Psm::Ct32, 16384, 1, 0, 0) == 0);
+}

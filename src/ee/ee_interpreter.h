@@ -38,6 +38,7 @@ private:
     void execute(EeState& state, EeOp op, EeInstruction in, u32 address);
 
     EeTranslation translate(EeState& state, u32 address, EeAccess access);
+    void skip_idle_loop(EeState& state, u32 branch_address);
 
     template <class T> T load(EeState& state, u32 address, EeAccess access = EeAccess::Load);
     template <class T> void store(EeState& state, u32 address, T value);

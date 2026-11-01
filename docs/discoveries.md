@@ -272,7 +272,9 @@ The boot gets through regardless.
 *Observed.* `SIO2MAN` keeps `0x3BC` in `CTRL` and starts a transfer with `0x3BD`,
 so bits 2 and 3 are set on the start write as well. Treating those as a reset threw
 away the bytes DMA had just queued, so every controller command arrived empty and
-OSDSYS never saw a pad. The language screen looked fine throughout.
+OSDSYS never saw a pad. The language screen looked fine throughout. With the fix,
+memory card and multitap probes run, and a multitap query repeats about every 37
+million cycles, but no pad command has been sent yet.
 
 ### A disconnected peripheral still has to answer
 
@@ -341,11 +343,20 @@ language screen, with two copies stacked. The second copy was the other double
 buffer: in interlaced FRAME mode, each buffer line fills two lines of the woven
 picture, so reading 448 lines ran on into the next page.
 
-### The interpreter's speed now matters
+### The language screen's cost is the GS, not the EE
 
-*Observed.* Real user code in OSDSYS runs at about 17 million EE cycles a second,
-half the kernel's speed, because each fetch and access goes through TLB
-translation. A profile showed no stall or spin. Boot tests now take many minutes.
+*Observed.* Stack samples at the language screen put 38 of 40 in `draw_sprite`,
+mostly reading textures, while the EE sits in an idle loop. Samples of `pc` at
+`--progress` looked like an EE problem, because they only showed where it waits.
+Skipping idle loops alone changed almost nothing. Page tables for swizzling, then
+`-O3` and link-time optimisation, took about 57 seconds per billion cycles down to
+about 35, with every frame hash unchanged.
+
+### Both CPUs' idle loops are trivially safe to skip
+
+*Observed.* The EE kernel spins over six `NOP`s and a branch, and the IOP runs a
+jump to itself. Neither touches state, so each can spend its slice at once. That
+leaves about 64 cycles per slice, not free: both CPUs still take turns.
 
 ## Building the emulator
 

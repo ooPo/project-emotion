@@ -173,6 +173,26 @@ u64 EeInterpreter::run(EeState& state, u64 max_cycles) {
     return take_elapsed_cycles();
 }
 
+// A loop of nothing but NOPs can only end with an interrupt, which only arrives between time
+// slices, so the rest of this slice can be spent at once.
+void EeInterpreter::skip_idle_loop(EeState& state, u32 branch_address) {
+    constexpr u32 longest_idle_loop = 64;
+
+    const u32 target = state.next_pc;
+
+    if (trace_hook_ || target > branch_address || branch_address - target > longest_idle_loop) {
+        return;
+    }
+    for (u32 at = target; at <= branch_address + 4; at += 4) {
+        if (at != branch_address && load<u32>(state, at, EeAccess::Fetch) != 0) {
+            return;
+        }
+    }
+
+    elapsed_cycles_ += remaining_cycles_;
+    remaining_cycles_ = 0;
+}
+
 u64 EeInterpreter::take_elapsed_cycles() {
     return std::exchange(elapsed_cycles_, 0);
 }
@@ -470,7 +490,12 @@ void EeInterpreter::execute(EeState& state, EeOp op, EeInstruction in, u32 addre
         jump(state, (state.pc & 0xF0000000) | (in.target() << 2));
         link(state, 31, address);
         break;
-    case EeOp::Beq: branch(state, in, rs_value == rt_value); break;
+    case EeOp::Beq:
+        branch(state, in, rs_value == rt_value);
+        if (in.rs() == 0 && in.rt() == 0) {
+            skip_idle_loop(state, address);
+        }
+        break;
     case EeOp::Bne: branch(state, in, rs_value != rt_value); break;
     case EeOp::Blez: branch(state, in, rs_signed <= 0); break;
     case EeOp::Bgtz: branch(state, in, rs_signed > 0); break;

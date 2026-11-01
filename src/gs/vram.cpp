@@ -1,6 +1,8 @@
 #include "gs/vram.h"
 
 #include <algorithm>
+#include <array>
+#include <bit>
 #include <cstring>
 
 namespace {
@@ -86,7 +88,8 @@ struct Location {
     bool high_nibble;
 };
 
-Location locate(Psm psm, u32 base, u32 width, u32 x, u32 y) {
+// The full calculation, from the manual's arrangement. Tables below hold its answers for one page.
+Location calculate_location(Psm psm, u32 base, u32 width, u32 x, u32 y) {
     const Layout& layout = layout_of(psm);
     const unsigned bits = stored_bits(psm);
 
@@ -128,6 +131,60 @@ Location locate(Psm psm, u32 base, u32 width, u32 x, u32 y) {
         return {block_address + word * 4 + block_x / 8, lower_rows};
     }
     }
+}
+
+// Every page of a format has the same arrangement, so one table of offsets serves them all.
+struct PageTable {
+    std::vector<u32> offsets; // Bytes into the page, shifted left, with the high nibble in bit 0
+    u32 x_mask;
+    u32 y_mask;
+    unsigned x_shift;
+    unsigned y_shift;
+    unsigned row_shift;
+};
+
+PageTable make_page_table(Psm psm) {
+    const Layout& layout = layout_of(psm);
+
+    PageTable table{
+        .offsets = {},
+        .x_mask = layout.page_width - 1,
+        .y_mask = layout.page_height - 1,
+        .x_shift = static_cast<unsigned>(std::countr_zero(layout.page_width)),
+        .y_shift = static_cast<unsigned>(std::countr_zero(layout.page_height)),
+        .row_shift = stored_bits(psm) <= 8 ? 1u : 0u,
+    };
+
+    table.offsets.reserve(std::size_t{layout.page_width} * layout.page_height);
+    for (u32 y = 0; y < layout.page_height; ++y) {
+        for (u32 x = 0; x < layout.page_width; ++x) {
+            const Location location = calculate_location(psm, 0, 1, x, y);
+            table.offsets.push_back((location.address << 1) | (location.high_nibble ? 1 : 0));
+        }
+    }
+    return table;
+}
+
+const PageTable& page_table(Psm psm) {
+    static const std::array<PageTable, 64> tables = [] {
+        std::array<PageTable, 64> built{};
+        for (u32 i = 0; i < built.size(); ++i) {
+            built[i] = make_page_table(static_cast<Psm>(i));
+        }
+        return built;
+    }();
+    return tables[static_cast<u8>(psm) & 0x3F];
+}
+
+Location locate(Psm psm, u32 base, u32 width, u32 x, u32 y) {
+    const PageTable& table = page_table(psm);
+
+    const u32 pages_per_row = std::max(1u, width >> table.row_shift);
+    const u32 page = (y >> table.y_shift) * pages_per_row + (x >> table.x_shift);
+    const u32 entry = table.offsets[((y & table.y_mask) << table.x_shift) | (x & table.x_mask)];
+    const u32 address = (base + page * blocks_per_page) * 256 + (entry >> 1);
+
+    return {address & (Vram::size - 1), (entry & 1) != 0};
 }
 
 u32 load_u32(const std::vector<u8>& bytes, u32 address) {

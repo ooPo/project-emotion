@@ -76,6 +76,17 @@ u64 IopInterpreter::run(IopState& state, u64 max_cycles) {
     return take_elapsed_cycles();
 }
 
+// A jump to itself over a NOP can only end with an interrupt, which only arrives between time
+// slices, so the rest of this slice can be spent at once.
+void IopInterpreter::skip_idle_loop(IopState& state, u32 jump_address) {
+    if (state.next_pc != jump_address || step_hook_ || load<u32>(state, jump_address + 4) != 0) {
+        return;
+    }
+
+    elapsed_cycles_ += remaining_cycles_;
+    remaining_cycles_ = 0;
+}
+
 u64 IopInterpreter::take_elapsed_cycles() {
     return std::exchange(elapsed_cycles_, 0);
 }
@@ -274,7 +285,10 @@ void IopInterpreter::execute(IopState& state, u32 raw, u32 address) {
         }
         break;
     }
-    case 0x02: jump((state.pc & 0xF0000000) | (bits(raw, 25, 0) << 2)); break;
+    case 0x02:
+        jump((state.pc & 0xF0000000) | (bits(raw, 25, 0) << 2));
+        skip_idle_loop(state, address);
+        break;
     case 0x03:
         jump((state.pc & 0xF0000000) | (bits(raw, 25, 0) << 2));
         write_register(state, 31, address + 8);

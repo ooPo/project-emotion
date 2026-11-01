@@ -912,3 +912,24 @@ TEST_CASE("IOP: an SIO2 start keeps its queued bytes despite the reset bits") {
 
     CHECK(ps2.iop_bus.read<u32>(sio2_recv1) == 0x1100);
 }
+
+TEST_CASE("IOP: a jump to itself spends the slice at once") {
+    Cpu cpu;
+
+    cpu.bus.write<u32>(code_base, (0x02u << 26) | (code_base >> 2));
+    cpu.bus.write<u32>(code_base + 4, nop);
+
+    CHECK(cpu.interpreter.run(cpu.state, 1'000'000) == 1'000'000);
+    CHECK(cpu.state.pc == code_base + 4);
+}
+
+TEST_CASE("IOP: a jump to itself over real work isn't skipped") {
+    Cpu cpu;
+
+    cpu.bus.write<u32>(code_base, (0x02u << 26) | (code_base >> 2));
+    cpu.bus.write<u32>(code_base + 4, addiu(3, 3, 1));
+
+    cpu.interpreter.run(cpu.state, 100);
+
+    CHECK(cpu.state.gpr[3] == 50);
+}

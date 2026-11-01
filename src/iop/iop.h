@@ -79,6 +79,7 @@ public:
 
 private:
     void step(IopState& state);
+    void skip_idle_loop(IopState& state, u32 jump_address);
     void execute(IopState& state, u32 raw, u32 address);
     void write_register(IopState& state, u32 reg, u32 value);
 

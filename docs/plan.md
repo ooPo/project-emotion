@@ -109,7 +109,8 @@ frame hash is stable across runs.
 - [x] OSDSYS shows its first-run language screen
 - [x] A DualShock 2 on SIO2, key input and scripted presses
 - [ ] OSDSYS polling the pad, which it doesn't do yet
-- [ ] EE speed, starting with a profile and idle loop skipping
+- [x] Idle loop skipping, swizzle page tables, and `-O3` with LTO on release
+- [ ] GS texture sampling, which still dominates sprite-heavy screens
 - [ ] Load an ELF into a booted kernel
 
 **Done when:** `roms/basic.elf` draws through the real kernel.

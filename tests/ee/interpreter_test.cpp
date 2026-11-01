@@ -457,3 +457,29 @@ TEST_CASE("behaviour without an implementation stops with a clear message") {
                           ContainsSubstring("no vector units") && ContainsSubstring("0x00100000"));
     }
 }
+
+TEST_CASE("a backward branch over NOPs spends the slice at once") {
+    Cpu cpu;
+    const u32 start = cpu.state.pc;
+
+    cpu.bus.write<u32>(start, 0);
+    cpu.bus.write<u32>(start + 4, 0);
+    cpu.bus.write<u32>(start + 8, 0x1000FFFD); // b start
+    cpu.bus.write<u32>(start + 12, 0);
+
+    CHECK(cpu.interpreter.run(cpu.state, 1'000'000) == 1'000'000);
+    CHECK(cpu.state.pc == start + 12);
+}
+
+TEST_CASE("a backward branch over real work isn't skipped") {
+    Cpu cpu;
+    const u32 start = cpu.state.pc;
+
+    cpu.bus.write<u32>(start, 0x24630001);     // addiu $3, $3, 1
+    cpu.bus.write<u32>(start + 4, 0x1000FFFE); // b start
+    cpu.bus.write<u32>(start + 8, 0);
+
+    cpu.interpreter.run(cpu.state, 30);
+
+    CHECK(cpu.state.gpr[3].dwords[0] == 10);
+}
