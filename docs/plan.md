@@ -111,7 +111,8 @@ frame hash is stable across runs.
 - [x] padman polling the pad over SIO2
 - [x] padman accepting the pad, so that OSDSYS opens it and reads buttons
 - [x] A scripted press moves OSDSYS on to User Preferences
-- [ ] Memory cards, then the browser's main menu
+- [x] OSDSYS's main menu, reached with scripted presses and no memory card
+- [ ] Memory cards, then entering the Browser
 - [x] Idle loop skipping, swizzle page tables, and `-O3` with LTO on release
 - [ ] GS texture sampling, which still dominates sprite-heavy screens
 - [ ] Load an ELF into a booted kernel

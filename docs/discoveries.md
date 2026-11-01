@@ -293,6 +293,13 @@ transfer lets an empty port hide the pad. Only `0x1100` and `0x1D100` are
 documented, so `0x2D100` for command 1 is derived. Keeping `RECV1` across a reset
 is also inferred.
 
+### First-run setup needs no memory card
+
+*Observed.* From a cold boot, five Cross presses go through the language screen,
+User Preferences and a settings message to the main menu, with memory cards
+reported absent. The settings are written through CDVD S command `0x42`, which is
+only acknowledged here, so a boot forgets them and starts first-run setup again.
+
 ### Reading the guest's own code beat guessing
 
 *Observed.* Four theories about the pad were wrong, including a blocked thread, an

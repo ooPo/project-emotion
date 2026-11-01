@@ -30,6 +30,7 @@ constexpr u8 s_read_model = 0x17;
 constexpr u8 s_boot_certify = 0x1A;
 constexpr u8 s_open_config = 0x40;
 constexpr u8 s_read_config = 0x41;
+constexpr u8 s_write_config = 0x42;
 constexpr u8 s_close_config = 0x43;
 
 constexpr u8 subcommand_mechacon_version = 0x00;
@@ -104,6 +105,7 @@ void Cdvd::run_s_command(u8 command) {
     case s_update_sticky_flags:
     case s_write_rtc:
     case s_open_config:
+    case s_write_config:
     case s_close_config: s_results_.push_back(0); break;
     default:
         if (warned_(command)) {
