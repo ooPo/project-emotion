@@ -32,6 +32,10 @@ public:
     u64 run(EeState& state, u64 max_cycles) override;
     u64 take_elapsed_cycles() override;
     void set_remaining_cycles(u64 cycles) override { remaining_cycles_ = cycles; }
+    void set_breakpoint(u32 address, Breakpoint action) override {
+        breakpoint_address_ = address;
+        breakpoint_ = std::move(action);
+    }
 
 private:
     void step(EeState& state);
@@ -53,6 +57,8 @@ private:
     Bus& bus_;
     VectorUnits* vector_units_;
     TraceHook trace_hook_;
+    Breakpoint breakpoint_;
+    u32 breakpoint_address_ = 0;
     u64 elapsed_cycles_ = 0;
     u64 remaining_cycles_ = 0;
     u32 fetch_tlb_hint_ = 0;

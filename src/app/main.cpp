@@ -21,6 +21,7 @@
 #include <memory>
 #include <optional>
 #include <print>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -77,7 +78,12 @@ struct Options {
     std::vector<ScriptedPress> presses;
     std::string_view dump_path;
     std::string_view config_path;
+    std::string_view elf_path;
 };
+
+// The kernel starts OSDSYS here, with the machine fully set up, which is the moment to swap a
+// program in instead.
+constexpr u32 osdsys_entry = 0x00100008;
 
 std::optional<Pad::Button> button_named(std::string_view name) {
     constexpr std::array<std::pair<std::string_view, Pad::Button>, 16> names = {{
@@ -226,6 +232,7 @@ int usage() {
     std::println(stderr, "  --trace       also log every instruction");
     std::println(stderr, "  --window      show the display in a window");
     std::println(stderr, "  --progress    print the machine's state every billion cycles");
+    std::println(stderr, "  --elf <path>  with --bios, run a program once the kernel is up");
     std::println(stderr, "  --config <path>  keep the console's settings in a file");
     std::println(stderr, "  --press <button>@<cycle>  press a controller button, and repeat");
     std::println(stderr, "  --dump-frame <path>  write the final frame as a PPM");
@@ -309,6 +316,15 @@ int main(int argc, char** argv) {
         args.erase(found, found + 2);
     }
 
+    if (const auto found = std::ranges::find(args, std::string_view{"--elf"});
+        found != args.end()) {
+        if (found + 1 == args.end()) {
+            return usage();
+        }
+        options.elf_path = *(found + 1);
+        args.erase(found, found + 2);
+    }
+
     if (const auto found = std::ranges::find(args, std::string_view{"--config"});
         found != args.end()) {
         if (found + 1 == args.end()) {
@@ -370,8 +386,27 @@ int main(int argc, char** argv) {
         }
         capture_iop_console(ps2);
         schedule_presses(ps2, options.presses);
+
+        std::vector<u8> program;
+        if (!options.elf_path.empty()) {
+            const auto elf = read_file(options.elf_path);
+            if (!elf) {
+                std::println(stderr, "{}", elf.error());
+                return 1;
+            }
+            program = *elf;
+        }
         if (trace) {
             trace_instructions(ps2);
+        }
+        if (!program.empty()) {
+            ps2.ee.set_breakpoint(osdsys_entry, [&ps2, &program](EeState& state) {
+                const auto image = load_elf(program, ps2.bus);
+                if (!image) {
+                    throw std::runtime_error{image.error()};
+                }
+                state.jump_to(image->entry);
+            });
         }
         return run(ps2, cycles, options);
     }

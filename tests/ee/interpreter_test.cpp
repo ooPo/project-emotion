@@ -483,3 +483,18 @@ TEST_CASE("a backward branch over real work isn't skipped") {
 
     CHECK(cpu.state.gpr[3].dwords[0] == 10);
 }
+
+TEST_CASE("a breakpoint fires once, and can redirect execution") {
+    Cpu cpu;
+    int fired = 0;
+    cpu.interpreter.set_breakpoint(code_base + 4, [&](EeState& state) {
+        ++fired;
+        state.jump_to(code_base + 12);
+    });
+
+    cpu.bus.write<u32>(code_base + 12, 0x24030007); // addiu $3, $0, 7
+    cpu.interpreter.run(cpu.state, 3);
+
+    CHECK(fired == 1);
+    CHECK(cpu.reg(3) == 7);
+}

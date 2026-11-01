@@ -3,6 +3,8 @@
 #include "common/types.h"
 #include "ee/ee_state.h"
 
+#include <functional>
+
 // A way of executing EE code, such as an interpreter or a JIT.
 class EeEngine {
 public:
@@ -20,4 +22,9 @@ public:
     // Replaces what's left of the current run's budget. A device access can schedule an event, so
     // a run must be able to end sooner than it planned.
     virtual void set_remaining_cycles(u64) {}
+
+    // Calls `action` once, when execution first reaches `address`, before that instruction runs.
+    // `action` may change the state, such as to continue somewhere else.
+    using Breakpoint = std::function<void(EeState&)>;
+    virtual void set_breakpoint(u32, Breakpoint) {}
 };

@@ -306,6 +306,19 @@ by `--config`, a boot reaches the menu with no presses.
 `30 21 81 0E`, zeros, and a last byte of `E0`, which is the sum of the others. The
 area and block parameters are my reading of what OSDSYS sends, not documented.
 
+### OSDSYS's entry point is a good place to start a program
+
+*Decision.* The kernel reports `start address 0x100008` as it launches OSDSYS, with
+the machine fully set up. A breakpoint there loads an ELF and starts it instead, at
+about the same state OSDSYS would have. The IOP hasn't been through OSDSYS's own
+reboot at that moment, so a program that depends on those modules may differ.
+
+### A program can exit back to the Browser
+
+*Observed.* After 3 billion cycles, `vsync.elf` shows the Browser's "No data"
+screen. It looks as if the sample ended and the kernel went back to OSDSYS, which
+also shows that entering the Browser works without a memory card.
+
 ### Reading the guest's own code beat guessing
 
 *Observed.* Four theories about the pad were wrong, including a blocked thread, an

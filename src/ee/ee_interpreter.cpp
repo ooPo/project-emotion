@@ -208,6 +208,10 @@ VectorUnits& EeInterpreter::cop2(EeState& state, u32 address) {
 }
 
 void EeInterpreter::step(EeState& state) {
+    if (breakpoint_ && state.pc == breakpoint_address_) {
+        std::exchange(breakpoint_, nullptr)(state);
+    }
+
     const u32 address = state.pc;
     const bool in_delay_slot = std::exchange(state.in_delay_slot, false);
 

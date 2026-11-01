@@ -5,6 +5,7 @@
 #include "sim/process.h"
 
 #include <memory>
+#include <utility>
 
 class Ee : public Process {
 public:
@@ -15,6 +16,11 @@ public:
     // Takes effect at the next run, because the EE may be suspended inside the current engine.
     // The new engine continues from the same state.
     void set_engine(std::unique_ptr<EeEngine> engine) { next_engine_ = std::move(engine); }
+
+    // Passes a breakpoint to the engine that will run next.
+    void set_breakpoint(u32 address, EeEngine::Breakpoint action) {
+        (next_engine_ ? next_engine_ : engine_)->set_breakpoint(address, std::move(action));
+    }
 
     // Sets or clears an interrupt line, given as its Cause.IP bit.
     void set_interrupt_line(u32 line, bool asserted);
