@@ -26,6 +26,8 @@ constexpr u8 s_update_sticky_flags = 0x05;
 constexpr u8 s_read_rtc = 0x08;
 constexpr u8 s_write_rtc = 0x09;
 constexpr u8 s_forbid_dvd = 0x15;
+constexpr u8 s_read_model = 0x17;
+constexpr u8 s_boot_certify = 0x1A;
 constexpr u8 s_open_config = 0x40;
 constexpr u8 s_read_config = 0x41;
 constexpr u8 s_close_config = 0x43;
@@ -39,6 +41,7 @@ constexpr std::array<u8, 4> mechacon_version = {0x03, 0x06, 0x02, 0x00};
 constexpr std::array<u8, 8> rtc_time = {0, 0x00, 0x00, 0x00, 0, 0x01, 0x01, 0x02};
 
 constexpr std::size_t config_block_size = 16;
+constexpr std::size_t model_result_size = 9;
 constexpr Tick n_command_time = 1024 * ticks_per_iop_cycle;
 
 } // namespace
@@ -78,6 +81,8 @@ void Cdvd::run_s_command(u8 command) {
     case s_subcommand: run_subcommand(); break;
     case s_read_rtc: s_results_.insert(s_results_.end(), rtc_time.begin(), rtc_time.end()); break;
     case s_forbid_dvd: s_results_.push_back(5); break;
+    case s_read_model: s_results_.insert(s_results_.end(), model_result_size, 0); break;
+    case s_boot_certify: s_results_.push_back(1); break;
     case s_read_config: s_results_.insert(s_results_.end(), config_block_size, 0); break;
     case s_update_sticky_flags:
     case s_write_rtc:

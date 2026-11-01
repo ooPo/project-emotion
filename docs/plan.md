@@ -108,7 +108,7 @@ frame hash is stable across runs.
 - [x] VIF1 and VU1, which OSDSYS starts on DMA channel 1 (see M3)
 - [x] OSDSYS shows its first-run language screen
 - [x] A DualShock 2 on SIO2, key input and scripted presses
-- [ ] OSDSYS polling the pad, which it doesn't do yet
+- [ ] OSDSYS opening a pad port, which it never does at the language screen
 - [x] Idle loop skipping, swizzle page tables, and `-O3` with LTO on release
 - [ ] GS texture sampling, which still dominates sprite-heavy screens
 - [ ] Load an ELF into a booted kernel

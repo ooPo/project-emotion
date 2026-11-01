@@ -267,6 +267,20 @@ those accesses are currently dropped on its bus. Whether it also programs the
 IOP's DMA registers there isn't settled, since the trace doesn't name the CPU.
 The boot gets through regardless.
 
+### padman was never asked to open a port
+
+*Observed.* padman runs every frame, walking two ports and four slots, and skips
+them all because its open-slot mask at `0x7F0B8` is zero. The last request in its
+RPC buffer is command `0x10`, which from memory is `padInit`. So the missing pad
+commands are an EE-side problem, and the `0x21` traffic is multitap's own polling.
+The language screen shows before OSDSYS opens the pad, and at this BIOS's
+first-run screen it hasn't opened it after 6 billion cycles.
+
+### Answering `0x1A` didn't change the boot
+
+*Tried.* CDVD S commands `0x17` and `0x1A` now return nine zeros and a 1, which is
+my memory of `sceCdReadModel` and `sceCdBootCertify`. Frames are unchanged.
+
 ### A start bit outranks the reset bits in `SIO2_CTRL`
 
 *Observed.* `SIO2MAN` keeps `0x3BC` in `CTRL` and starts a transfer with `0x3BD`,
@@ -414,4 +428,4 @@ copy confirmed the harness could actually report `FAIL`.
 - How the GS's `AA1` coverage works in detail.
 - `DMACINTEN`'s reset value, and whether SIF needs its SBUS interrupts.
 - How the IOP's timer gates behave, which aren't modelled.
-- What CDVD S commands `0x17` and `0x1A` do. OSDSYS sends both, and gets a zero.
+- Why OSDSYS never calls the pad open at the language screen.

@@ -933,3 +933,11 @@ TEST_CASE("IOP: a jump to itself over real work isn't skipped") {
 
     CHECK(cpu.state.gpr[3] == 50);
 }
+
+TEST_CASE("IOP: the CDVD certifies the boot") {
+    Ps2 ps2 = make_ps2();
+
+    ps2.iop_bus.write<u8>(cdvd_s_command, 0x1A);
+
+    CHECK(ps2.iop_bus.read<u8>(cdvd_s_result) == 1);
+}
