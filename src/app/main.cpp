@@ -76,6 +76,7 @@ struct Options {
     bool progress = false;
     std::vector<ScriptedPress> presses;
     std::string_view dump_path;
+    std::string_view config_path;
 };
 
 std::optional<Pad::Button> button_named(std::string_view name) {
@@ -197,6 +198,13 @@ int run(Ps2& ps2, u64 cycles, const Options& options) {
         status = 1;
     }
 
+    if (!options.config_path.empty()) {
+        const auto config = ps2.cdvd.config();
+        std::ofstream file{std::filesystem::path{options.config_path}, std::ios::binary};
+        file.write(reinterpret_cast<const char*>(config.data()),
+                   static_cast<std::streamsize>(config.size()));
+    }
+
     print_state(ps2.ee.state());
     std::println("iop pc {:#010x}", ps2.iop.state().pc);
 
@@ -218,6 +226,7 @@ int usage() {
     std::println(stderr, "  --trace       also log every instruction");
     std::println(stderr, "  --window      show the display in a window");
     std::println(stderr, "  --progress    print the machine's state every billion cycles");
+    std::println(stderr, "  --config <path>  keep the console's settings in a file");
     std::println(stderr, "  --press <button>@<cycle>  press a controller button, and repeat");
     std::println(stderr, "  --dump-frame <path>  write the final frame as a PPM");
     return 2;
@@ -300,6 +309,15 @@ int main(int argc, char** argv) {
         args.erase(found, found + 2);
     }
 
+    if (const auto found = std::ranges::find(args, std::string_view{"--config"});
+        found != args.end()) {
+        if (found + 1 == args.end()) {
+            return usage();
+        }
+        options.config_path = *(found + 1);
+        args.erase(found, found + 2);
+    }
+
     if (const auto found = std::ranges::find(args, std::string_view{"--dump-frame"});
         found != args.end()) {
         if (found + 1 == args.end()) {
@@ -344,6 +362,12 @@ int main(int argc, char** argv) {
             return 1;
         }
         Ps2 ps2 = make_ps2(*file);
+        if (!options.config_path.empty()) {
+            if (const auto saved = read_file(options.config_path);
+                saved && saved->size() == ps2.cdvd.config().size()) {
+                std::ranges::copy(*saved, ps2.cdvd.config().begin());
+            }
+        }
         capture_iop_console(ps2);
         schedule_presses(ps2, options.presses);
         if (trace) {

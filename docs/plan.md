@@ -112,6 +112,8 @@ frame hash is stable across runs.
 - [x] padman accepting the pad, so that OSDSYS opens it and reads buttons
 - [x] A scripted press moves OSDSYS on to User Preferences
 - [x] OSDSYS's main menu, reached with scripted presses and no memory card
+- [x] Console settings kept in a file with `--config`, which skips first-run setup
+- [ ] Running an ELF through the booted kernel
 - [ ] Memory cards, then entering the Browser
 - [x] Idle loop skipping, swizzle page tables, and `-O3` with LTO on release
 - [ ] GS texture sampling, which still dominates sprite-heavy screens

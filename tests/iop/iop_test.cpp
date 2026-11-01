@@ -976,3 +976,26 @@ TEST_CASE("IOP: RECV1 flags each command whose peripheral didn't answer") {
 
     CHECK(ps2.iop_bus.read<u32>(sio2_recv1) == 0x2D100);
 }
+
+TEST_CASE("IOP: CDVD config blocks read back in order") {
+    Ps2 ps2 = make_ps2();
+    const auto send_params = [&](std::initializer_list<int> bytes) {
+        for (const int byte : bytes) {
+            ps2.iop_bus.write<u8>(cdvd_s_status, static_cast<u8>(byte));
+        }
+    };
+
+    send_params({1, 2, 2});
+    ps2.iop_bus.write<u8>(cdvd_s_command, 0x40);
+    send_params({0xAA, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15});
+    ps2.iop_bus.write<u8>(cdvd_s_command, 0x42);
+    send_params({0xBB, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15});
+    ps2.iop_bus.write<u8>(cdvd_s_command, 0x42);
+
+    send_params({0, 2, 2});
+    ps2.iop_bus.write<u8>(cdvd_s_command, 0x40);
+    ps2.iop_bus.write<u8>(cdvd_s_command, 0x41);
+    CHECK(ps2.iop_bus.read<u8>(cdvd_s_result) == 0xAA);
+    ps2.iop_bus.write<u8>(cdvd_s_command, 0x41);
+    CHECK(ps2.iop_bus.read<u8>(cdvd_s_result) == 0xBB);
+}

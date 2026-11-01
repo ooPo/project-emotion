@@ -297,8 +297,14 @@ is also inferred.
 
 *Observed.* From a cold boot, five Cross presses go through the language screen,
 User Preferences and a settings message to the main menu, with memory cards
-reported absent. The settings are written through CDVD S command `0x42`, which is
-only acknowledged here, so a boot forgets them and starts first-run setup again.
+reported absent. The settings go through CDVD S command `0x42`, and with them saved
+by `--config`, a boot reaches the menu with no presses.
+
+### The console's settings fit in one checksummed block
+
+*Observed.* After first-run setup, one 16-byte block is non-zero: area 1, block 1,
+`30 21 81 0E`, zeros, and a last byte of `E0`, which is the sum of the others. The
+area and block parameters are my reading of what OSDSYS sends, not documented.
 
 ### Reading the guest's own code beat guessing
 

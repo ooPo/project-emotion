@@ -1,6 +1,8 @@
 #include "iop/cdvd.h"
 
+#include <algorithm>
 #include <array>
+#include <ranges>
 
 namespace {
 
@@ -49,6 +51,8 @@ constexpr u8 to_bcd(u32 value) {
 }
 
 constexpr std::size_t config_block_size = 16;
+constexpr std::size_t config_blocks = 32;
+constexpr std::size_t config_areas = 3;
 constexpr std::size_t model_result_size = 9;
 constexpr Tick n_command_time = 1024 * ticks_per_iop_cycle;
 
@@ -81,6 +85,32 @@ void Cdvd::run_subcommand() {
     s_results_.push_back(0);
 }
 
+// Parameters are a mode, an area and a block count. Which area holds what isn't documented, so
+// each one is a plain array of blocks.
+void Cdvd::open_config() {
+    config_area_ = s_params_.size() > 1 ? s_params_[1] : 0;
+    config_block_ = 0;
+    s_results_.push_back(0);
+}
+
+std::size_t Cdvd::config_offset() const {
+    return ((config_area_ % config_areas) * config_blocks + config_block_ % config_blocks) *
+           config_block_size;
+}
+
+void Cdvd::read_config() {
+    const auto block = config_.begin() + static_cast<std::ptrdiff_t>(config_offset());
+    s_results_.insert(s_results_.end(), block, block + config_block_size);
+    ++config_block_;
+}
+
+void Cdvd::write_config() {
+    std::ranges::copy(s_params_ | std::views::take(config_block_size),
+                      config_.begin() + static_cast<std::ptrdiff_t>(config_offset()));
+    ++config_block_;
+    s_results_.push_back(0);
+}
+
 void Cdvd::run_s_command(u8 command) {
     s_command_ = command;
     s_results_.clear();
@@ -101,11 +131,11 @@ void Cdvd::run_s_command(u8 command) {
     case s_forbid_dvd: s_results_.push_back(5); break;
     case s_read_model: s_results_.insert(s_results_.end(), model_result_size, 0); break;
     case s_boot_certify: s_results_.push_back(1); break;
-    case s_read_config: s_results_.insert(s_results_.end(), config_block_size, 0); break;
+    case s_open_config: open_config(); break;
+    case s_read_config: read_config(); break;
+    case s_write_config: write_config(); break;
     case s_update_sticky_flags:
     case s_write_rtc:
-    case s_open_config:
-    case s_write_config:
     case s_close_config: s_results_.push_back(0); break;
     default:
         if (warned_(command)) {
