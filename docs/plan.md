@@ -121,7 +121,7 @@ frame hash is stable across runs.
 - [ ] Memory cards, then entering the Browser
 - [x] Idle loop skipping, swizzle page tables, and `-O3` with LTO on release
 - [ ] GS texture sampling, which still dominates sprite-heavy screens
-- [ ] Load an ELF into a booted kernel
+- [x] Load an ELF into a booted kernel
 
 **Done when:** `roms/basic.elf` draws through the real kernel.
 
