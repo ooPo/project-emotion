@@ -481,3 +481,213 @@ TEST_CASE("CSC blanks pixels under the transparent threshold") {
 
     CHECK(m.ps2.bus.read<u32>(destination) == 0);
 }
+
+namespace {
+
+constexpr u32 op_idec = 1u << 28;
+constexpr u32 op_vdec = 3u << 28;
+constexpr u32 op_pack = 8u << 28;
+constexpr u32 reg_bit_pointer = Ipu::register_address + 0x20;
+constexpr u32 control_i_picture = 1u << 24;
+constexpr u32 control_b_picture = 3u << 24;
+constexpr u32 control_error = 1u << 14;
+constexpr u32 control_start_code = 1u << 15;
+
+std::vector<u8> bytes_of(std::string_view text) {
+    const std::string bits = without_spaces(text);
+    std::vector<u8> bytes((bits.size() + 7) / 8 + 64);
+
+    for (std::size_t i = 0; i < bits.size(); ++i) {
+        if (bits[i] == '1') {
+            bytes[i / 8] |= static_cast<u8>(0x80 >> (i % 8));
+        }
+    }
+    bytes.resize((bytes.size() + 15) / 16 * 16);
+    return bytes;
+}
+
+void receive(Rig& m, u32 destination, u32 quadwords) {
+    m.ps2.bus.write<u32>(d_ctrl, 1);
+    m.ps2.bus.write<u32>(channel_from + 0x10, destination);
+    m.ps2.bus.write<u32>(channel_from + 0x20, quadwords);
+    m.ps2.bus.write<u32>(channel_from, chcr_to_memory);
+}
+
+} // namespace
+
+TEST_CASE("every VDEC result gives its code's length") {
+    constexpr std::array tables{IpuVdecTable::AddressIncrement, IpuVdecTable::MotionCode,
+                                IpuVdecTable::DmVector};
+
+    for (const IpuVdecTable table : tables) {
+        check_prefix_free(ipu_vdec_codes(table, 0));
+        for (const IpuVdecCode& code : ipu_vdec_codes(table, 0)) {
+            CHECK((code.result >> 16) == code.bits.size());
+        }
+    }
+    for (u32 type = 1; type <= 4; ++type) {
+        const auto codes = ipu_vdec_codes(IpuVdecTable::MacroblockType, type);
+
+        check_prefix_free(codes);
+        for (const IpuVdecCode& code : codes) {
+            CHECK((code.result >> 16) == code.bits.size());
+        }
+    }
+
+    CHECK(ipu_vdec_codes(IpuVdecTable::AddressIncrement, 0).size() == 35);
+    CHECK(ipu_vdec_codes(IpuVdecTable::MotionCode, 0).size() == 33);
+    CHECK(ipu_vdec_codes(IpuVdecTable::DmVector, 0).size() == 3);
+}
+
+TEST_CASE("VDEC decodes a symbol and moves past it") {
+    Rig m;
+
+    m.ps2.bus.write<u32>(reg_control, control_b_picture);
+    m.feed(bytes_of("011 0010 11"));
+
+    m.command(op_vdec | (0u << 26)); // Address increment: 3.
+    m.run(100);
+    CHECK(static_cast<u32>(m.result()) == 0x00030002);
+
+    m.command(op_vdec | (1u << 26)); // A B picture's type: MC not coded (f).
+    m.run(100);
+    CHECK(static_cast<u32>(m.result()) == 0x00040008);
+
+    m.command(op_vdec | (3u << 26)); // DMVector: -1.
+    m.run(100);
+    CHECK(static_cast<u32>(m.result()) == 0x0002FFFF);
+    CHECK(m.ps2.bus.read<u32>(reg_bit_pointer) % 128 == 9);
+}
+
+TEST_CASE("a VDEC motion code keeps its sign in the result") {
+    Rig m;
+
+    m.feed(bytes_of("00000011001"));
+    m.command(op_vdec | (2u << 26));
+    m.run(100);
+
+    CHECK(static_cast<u32>(m.result()) == 0x000BFFF0);
+}
+
+TEST_CASE("an invalid VDEC code returns zero and flags an error") {
+    Rig m;
+
+    m.feed(bytes_of("00000000 1"));
+    m.command(op_vdec);
+    m.run(100);
+
+    CHECK(static_cast<u32>(m.result()) == 0);
+    CHECK((m.ps2.bus.read<u32>(reg_control) & control_error) != 0);
+}
+
+TEST_CASE("IDEC decodes a slice to pixels, up to a start code") {
+    Rig m;
+    constexpr u32 destination = 0x200000;
+    std::array<u8, 64> matrix{};
+
+    matrix.fill(16);
+    m.ps2.bus.write<u32>(reg_control, control_i_picture);
+    m.feed(matrix);
+    m.command(op_setiq);
+    m.run(100);
+
+    receive(m, destination, 128);
+
+    // Two macroblocks at mid gray: a type bit, then six empty blocks. The second has its address
+    // increment first, and a new quantiser. Zeros then announce a start code.
+    const std::string blocks = "100 10 100 10 100 10 100 10 00 10 00 10";
+    m.feed(bytes_of("1 " + blocks + " 1 01 00001 " + blocks + " 00000000"));
+    m.command(op_idec);
+    m.run(50000);
+
+    CHECK((m.result() >> 63) == 0);
+    CHECK((m.ps2.bus.read<u32>(reg_control) & control_start_code) != 0);
+    CHECK((m.ps2.bus.read<u32>(channel_from) & 0x100) == 0);
+
+    constexpr u32 gray = 0x80828282;
+    CHECK(m.ps2.bus.read<u32>(destination) == gray);
+    CHECK(m.ps2.bus.read<u32>(destination + 64 * 16) == gray);
+}
+
+TEST_CASE("IDEC stops with an error if a macroblock doesn't follow on") {
+    Rig m;
+    std::array<u8, 64> matrix{};
+
+    m.ps2.bus.write<u32>(reg_control, control_i_picture);
+    m.feed(matrix);
+    m.command(op_setiq);
+    m.run(100);
+
+    receive(m, 0x200000, 64);
+
+    const std::string blocks = "100 10 100 10 100 10 100 10 00 10 00 10";
+    m.feed(bytes_of("1 " + blocks + " 0 1 1 1 1 1 1 1 1"));
+    m.command(op_idec);
+    m.run(50000);
+
+    CHECK((m.ps2.bus.read<u32>(reg_control) & control_error) != 0);
+}
+
+TEST_CASE("RGB16 marks translucent pixels, not opaque ones") {
+    Rig m;
+    constexpr u32 destination = 0x200000;
+    std::vector<u8> block(1024, 0);
+
+    block[3] = 0x40; // Translucent.
+    block[7] = 0x80; // Opaque.
+    block[8] = 0xF8; // Red, on its own.
+    block[9] = 0x08; // Green rounds down to one step.
+
+    receive(m, destination, 32);
+    m.command(op_pack | (1u << 27) | 1);
+    m.feed(block);
+    m.run(50000);
+
+    CHECK(m.ps2.bus.read<u16>(destination) == 0x8000);
+    CHECK(m.ps2.bus.read<u16>(destination + 2) == 0);
+    CHECK(m.ps2.bus.read<u16>(destination + 4) == (0x1F | 1 << 5));
+}
+
+TEST_CASE("dithering nudges pixels by their position in the matrix") {
+    Rig m;
+    constexpr u32 destination = 0x200000;
+    std::vector<u8> block(1024, 0);
+
+    // 0x08 falls below a 5-bit step at -4, but stays at 0.
+    for (u32 i = 0; i < 16; ++i) {
+        block[i * 4] = 0x08;
+    }
+
+    receive(m, destination, 32);
+    m.command(op_pack | (1u << 27) | (1u << 26) | 1);
+    m.feed(block);
+    m.run(50000);
+
+    CHECK(m.ps2.bus.read<u16>(destination) == 0);
+    CHECK(m.ps2.bus.read<u16>(destination + 2) == 1);
+}
+
+TEST_CASE("PACK to INDX4 picks the nearest colour, low nibble first") {
+    Rig m;
+    constexpr u32 destination = 0x200000;
+    std::array<u8, 32> table{};
+    std::vector<u8> block(1024, 0);
+
+    table[2] = 0x1F; // Entry 1: red.
+    table[4] = 0xE0; // Entry 2: green.
+    table[5] = 0x03;
+    m.feed(table);
+    m.command(6u << 28);
+    m.run(100);
+
+    block[4] = 0xFF; // The second pixel is red.
+    block[9] = 0xFF; // The third is green.
+
+    receive(m, destination, 8);
+    m.command(op_pack | 1);
+    m.feed(block);
+    m.run(50000);
+
+    CHECK(m.ps2.bus.read<u8>(destination) == 0x10);
+    CHECK(m.ps2.bus.read<u8>(destination + 1) == 0x02);
+}

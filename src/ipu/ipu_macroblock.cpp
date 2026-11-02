@@ -18,6 +18,7 @@ constexpr u32 block_count = 6;
 constexpr u32 luma_size = 16;
 constexpr s32 coefficient_limit = 2047;
 constexpr u32 start_code_zero_bits = 8;
+constexpr u32 all_blocks = 0x3F;
 
 constexpr std::array<u8, coefficients> zigzag_scan{
     0,  1,  8,  16, 9,  2,  3,  10, 17, 24, 32, 25, 18, 11, 4,  5,  12, 19, 26, 33, 40, 48,
@@ -329,17 +330,102 @@ void place_chroma(IpuMacroblock& samples, std::span<const s32, coefficients> pix
     }
 }
 
+// Decodes the blocks of a macroblock whose header has been read. Returns false to ask for more
+// data.
+bool decode_blocks(Reader& reader, const IpuBlockSettings& settings, IpuDecoded& decoded) {
+    BlockDecoder decoder{reader, settings};
+
+    for (u32 index = 0; index < block_count; ++index) {
+        const bool chroma = index >= luma_blocks;
+
+        if (((decoded.coded_blocks >> (block_count - 1 - index)) & 1) == 0) {
+            continue;
+        }
+
+        const u32 plane = chroma ? index - luma_blocks + 1 : 0;
+        std::array<s32, coefficients> frequencies;
+        std::array<s32, coefficients> pixels;
+
+        decoder.decode(chroma, decoded.predictors[plane], frequencies);
+        if (reader.failed()) {
+            return false;
+        }
+        if (reader.error()) {
+            decoded.error = true;
+            decoded.bits = reader.position();
+            return true;
+        }
+
+        inverse_dct(frequencies, pixels);
+
+        if (chroma) {
+            place_chroma(decoded.samples, pixels, plane - 1);
+        } else {
+            place_luma(decoded.samples, pixels, index, settings.field_dct);
+        }
+    }
+
+    decoded.start_code = reader.peek(start_code_zero_bits) == 0;
+    decoded.bits = reader.position();
+    return !reader.failed();
+}
+
 } // namespace
+
+std::optional<IpuDecoded> ipu_decode_slice_macroblock(const IpuBitstream& stream,
+                                                      IpuBlockSettings settings,
+                                                      const IpuDcPredictors& predictors, bool first,
+                                                      bool decode_dct_type) {
+    Reader reader{stream};
+    IpuDecoded decoded;
+
+    decoded.predictors = predictors;
+    decoded.coded_blocks = all_blocks;
+    decoded.quantiser_code = settings.quantiser_code;
+    settings.intra = true;
+
+    // After the first macroblock, an address increment of anything but 1 is an error.
+    if (!first) {
+        decoded.error = reader.peek(1) == 0 && !reader.failed();
+        reader.skip(1);
+    }
+
+    // The type is 1 for intra, and 01 for intra with a new quantiser.
+    const u32 type = decoded.error ? 0 : reader.peek(2);
+    const bool new_quantiser = (type >> 1) == 0 && type != 0;
+
+    if (reader.failed()) {
+        return std::nullopt;
+    }
+    if (decoded.error || type == 0) {
+        decoded.error = true;
+        decoded.bits = 0;
+        return decoded;
+    }
+    reader.skip(new_quantiser ? 2 : 1);
+
+    if (decode_dct_type) {
+        settings.field_dct = reader.bits(1) != 0;
+    }
+    if (new_quantiser) {
+        settings.quantiser_code = reader.bits(5);
+        decoded.quantiser_code = settings.quantiser_code;
+    }
+
+    if (reader.failed() || !decode_blocks(reader, settings, decoded)) {
+        return std::nullopt;
+    }
+    return decoded;
+}
 
 std::optional<IpuDecoded> ipu_decode_macroblock(const IpuBitstream& stream,
                                                 const IpuBlockSettings& settings,
                                                 const IpuDcPredictors& predictors) {
     Reader reader{stream};
-    BlockDecoder decoder{reader, settings};
     IpuDecoded decoded;
 
     decoded.predictors = predictors;
-    decoded.coded_blocks = 0x3F;
+    decoded.coded_blocks = all_blocks;
 
     if (!settings.intra) {
         const Lookup entry = pattern_lookup()[reader.peek(lookup_bits)];
@@ -355,41 +441,8 @@ std::optional<IpuDecoded> ipu_decode_macroblock(const IpuBitstream& stream,
         decoded.coded_blocks = entry.level;
     }
 
-    for (u32 index = 0; index < block_count; ++index) {
-        const bool chroma = index >= luma_blocks;
-
-        if (((decoded.coded_blocks >> (block_count - 1 - index)) & 1) == 0) {
-            continue;
-        }
-
-        const u32 plane = chroma ? index - luma_blocks + 1 : 0;
-        std::array<s32, coefficients> frequencies;
-        std::array<s32, coefficients> pixels;
-
-        decoder.decode(chroma, decoded.predictors[plane], frequencies);
-        if (reader.failed()) {
-            return std::nullopt;
-        }
-        if (reader.error()) {
-            decoded.error = true;
-            decoded.bits = reader.position();
-            return decoded;
-        }
-
-        inverse_dct(frequencies, pixels);
-
-        if (chroma) {
-            place_chroma(decoded.samples, pixels, plane - 1);
-        } else {
-            place_luma(decoded.samples, pixels, index, settings.field_dct);
-        }
-    }
-
-    decoded.start_code = reader.peek(start_code_zero_bits) == 0;
-    if (reader.failed()) {
+    if (!decode_blocks(reader, settings, decoded)) {
         return std::nullopt;
     }
-
-    decoded.bits = reader.position();
     return decoded;
 }

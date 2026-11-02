@@ -16,8 +16,7 @@
 
 // The image processing unit: a command-driven MPEG-2 decoder. Compressed data arrives on DMA
 // channel 4 and pictures leave on channel 3. A command stays busy until its data has arrived and
-// its results have left, so everything here can stop and resume. IDEC, VDEC and PACK aren't here
-// yet, so they warn and finish at once.
+// its results have left, so everything here can stop and resume.
 class Ipu : public IoDevice {
 public:
     static constexpr u32 register_address = 0x10002000;
@@ -65,8 +64,16 @@ private:
     bool flush_output();
     bool run_load_table(u8* table, u32 size);
     bool run_csc();
+    bool run_pack();
     bool run_bdec();
-    void convert_macroblock();
+    bool run_idec();
+    bool run_vdec();
+    void skip_forward();
+    void reset_dc();
+    IpuBlockSettings block_settings() const;
+    std::array<u32, 256> convert_to_rgb32(std::span<const u8, 384> macroblock, bool sign_offset);
+    void emit_pixels(const std::array<u32, 256>& pixels, bool as_rgb16, bool dither);
+    void emit_indexed(const std::array<u32, 256>& pixels, bool dither);
     void emit(std::span<const std::byte> bytes);
 
     u64 read_control() const;
@@ -88,6 +95,8 @@ private:
     bool start_code_ = false;
     bool error_code_ = false;
     bool command_sent_ = false;
+    bool slice_ended_ = false;
+    u32 slice_quantiser_ = 0;
     u32 coded_blocks_ = 0;
 
     std::array<u8, 64> intra_matrix_{};

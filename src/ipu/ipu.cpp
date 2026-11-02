@@ -1,9 +1,12 @@
 #include "ipu/ipu.h"
 
 #include "common/bits.h"
+#include "ipu/ipu_tables.h"
 
 #include <algorithm>
+#include <bit>
 #include <cstring>
+#include <limits>
 #include <optional>
 
 namespace {
@@ -28,8 +31,14 @@ constexpr Tick retry_delay = 64 * ticks_per_bus_cycle;
 
 constexpr u32 top_bits = 32;
 
-constexpr u32 csc_format_rgb16 = 1u << 27;
-constexpr u32 csc_dither = 1u << 26;
+// Both pixel commands and IDEC keep these options in the same bits.
+constexpr u32 format_rgb16 = 1u << 27;
+constexpr u32 dither_enable = 1u << 26;
+
+constexpr u32 idec_sign_offset = 25;
+constexpr u32 idec_decode_dct = 24;
+
+constexpr u32 vq_entries = 16;
 
 // Fields of IPU_CTRL.
 constexpr u32 control_dc_precision_high = 17;
@@ -38,6 +47,8 @@ constexpr u32 control_alternate_scan = 20;
 constexpr u32 control_table_one = 21;
 constexpr u32 control_nonlinear_scale = 22;
 constexpr u32 control_mpeg1 = 23;
+constexpr u32 control_picture_type_low = 24;
+constexpr u32 control_picture_type_high = 26;
 
 // Fields of the BDEC command.
 constexpr u32 bdec_intra = 27;
@@ -63,6 +74,26 @@ constexpr s32 csc_half = 1 << (csc_shift - 1);
 
 u8 clamped_byte(s32 value) {
     return static_cast<u8>(std::clamp(value, 0, 255));
+}
+
+// In half steps, so that the matrix's fractions stay whole.
+constexpr std::array<std::array<s32, 4>, 4> dither_matrix{{
+    {-8, 0, -6, 2},
+    {4, -4, 6, -2},
+    {-5, 3, -7, 1},
+    {7, -1, 5, -3},
+}};
+
+u16 to_rgb16(u32 pixel, u32 x, u32 y, bool dither) {
+    const s32 offset = dither ? dither_matrix[y % 4][x % 4] : 0;
+    const auto channel = [&](u32 shift) -> u32 {
+        const s32 value = static_cast<s32>((pixel >> shift) & 0xFF);
+
+        return clamped_byte((value * 2 + offset) >> 1) >> 3;
+    };
+
+    return static_cast<u16>(channel(0) | channel(8) << 5 | channel(16) << 10 |
+                            ((pixel >> 24) == 0x40 ? 0x8000u : 0));
 }
 
 u32 skip_bits_of(u32 command) {
@@ -157,10 +188,7 @@ void Ipu::pump() {
 }
 
 bool Ipu::run_load_table(u8* table, u32 size) {
-    if (!skipped_forward_) {
-        stream_.skip(skip_bits_of(command_));
-        skipped_forward_ = true;
-    }
+    skip_forward();
 
     while (progress_ < size) {
         if (!need_bits(8)) {
@@ -181,23 +209,15 @@ void Ipu::emit(std::span<const std::byte> bytes) {
 }
 
 // Converts a macroblock from 4:2:0 YCbCr, following the manual's fixed point steps exactly.
-void Ipu::convert_macroblock() {
-    std::array<u8, macroblock_bytes> block;
-
-    for (u8& byte : block) {
-        byte = static_cast<u8>(stream_.peek(8));
-        stream_.skip(8);
-    }
-
-    const u8* luma = block.data();
-    const u8* blue = block.data() + luma_bytes;
+std::array<u32, 256> Ipu::convert_to_rgb32(std::span<const u8, 384> macroblock, bool sign_offset) {
+    const u8* luma = macroblock.data();
+    const u8* blue = luma + luma_bytes;
     const u8* red = blue + chroma_size * chroma_size;
 
     const auto truncated = [](s32 value) { return value & ~csc_fraction_mask; };
     const auto to_byte = [](s32 value) { return clamped_byte((value + csc_half) >> csc_shift); };
 
     std::array<u32, luma_bytes> pixels;
-    std::array<u16, luma_bytes> short_pixels;
 
     for (u32 y = 0; y < macroblock_size; ++y) {
         for (u32 x = 0; x < macroblock_size; ++x) {
@@ -216,58 +236,119 @@ void Ipu::convert_macroblock() {
             } else if (r < threshold1_ && g < threshold1_ && b < threshold1_) {
                 alpha = alpha_translucent;
             }
+            if (sign_offset) {
+                r ^= 0x80;
+                g ^= 0x80;
+                b ^= 0x80;
+            }
 
-            const u32 at = y * macroblock_size + x;
-
-            pixels[at] = r | g << 8 | b << 16 | alpha << 24;
-            short_pixels[at] = static_cast<u16>(r >> 3 | (g >> 3) << 5 | (b >> 3) << 10 |
-                                                (alpha == alpha_opaque ? 0x8000 : 0));
+            pixels[y * macroblock_size + x] = r | g << 8 | b << 16 | alpha << 24;
         }
     }
+    return pixels;
+}
 
-    if ((command_ & csc_format_rgb16) != 0) {
-        emit(std::as_bytes(std::span{short_pixels}));
-    } else {
+void Ipu::emit_pixels(const std::array<u32, 256>& pixels, bool as_rgb16, bool dither) {
+    if (!as_rgb16) {
         emit(std::as_bytes(std::span{pixels}));
+        return;
     }
+
+    std::array<u16, luma_bytes> short_pixels;
+
+    for (u32 i = 0; i < luma_bytes; ++i) {
+        short_pixels[i] = to_rgb16(pixels[i], i % macroblock_size, i / macroblock_size, dither);
+    }
+    emit(std::as_bytes(std::span{short_pixels}));
+}
+
+// Each pixel becomes the nearest of 16 colours, in two 4-bit pixels to the byte.
+void Ipu::emit_indexed(const std::array<u32, 256>& pixels, bool dither) {
+    std::array<u8, luma_bytes / 2> indices{};
+
+    for (u32 i = 0; i < luma_bytes; ++i) {
+        const u16 pixel = to_rgb16(pixels[i], i % macroblock_size, i / macroblock_size, dither);
+        u32 best = 0;
+        s32 best_distance = std::numeric_limits<s32>::max();
+
+        for (u32 entry = 0; entry < vq_entries; ++entry) {
+            const u32 colour = vq_table_[entry * 2] | u32{vq_table_[entry * 2 + 1]} << 8;
+            s32 distance = 0;
+
+            for (u32 shift = 0; shift <= 10; shift += 5) {
+                const s32 delta = static_cast<s32>((pixel >> shift) & 0x1F) -
+                                  static_cast<s32>((colour >> shift) & 0x1F);
+                distance += delta * delta;
+            }
+            if (distance < best_distance) {
+                best_distance = distance;
+                best = entry;
+            }
+        }
+        indices[i / 2] |= static_cast<u8>(best << (i % 2 * 4));
+    }
+    emit(std::as_bytes(std::span{indices}));
 }
 
 bool Ipu::run_csc() {
     const u32 count = bits(command_, 10, 0);
 
-    if ((command_ & csc_dither) != 0 && warned_(1)) {
-        logging::warn("ipu", "dithering isn't modelled");
-    }
-
     while (progress_ < count) {
         if (!flush_output() || !need_bits(macroblock_bytes * 8)) {
             return false;
         }
-        convert_macroblock();
+
+        std::array<u8, macroblock_bytes> block;
+
+        for (u8& byte : block) {
+            byte = static_cast<u8>(stream_.peek(8));
+            stream_.skip(8);
+        }
+        emit_pixels(convert_to_rgb32(block, false), (command_ & format_rgb16) != 0,
+                    (command_ & dither_enable) != 0);
         ++progress_;
     }
     return flush_output();
 }
 
-// The macroblock's length isn't known in advance, so each try reads ahead, and only consumes its
-// bits once the whole macroblock has decoded.
-bool Ipu::run_bdec() {
+bool Ipu::run_pack() {
+    const u32 count = bits(command_, 10, 0);
+
+    while (progress_ < count) {
+        if (!flush_output() || !need_bits(luma_bytes * 32)) {
+            return false;
+        }
+
+        std::array<u32, luma_bytes> pixels;
+
+        for (u32& pixel : pixels) {
+            pixel = std::byteswap(stream_.peek(32));
+            stream_.skip(32);
+        }
+
+        if ((command_ & format_rgb16) != 0) {
+            emit_pixels(pixels, true, (command_ & dither_enable) != 0);
+        } else {
+            emit_indexed(pixels, (command_ & dither_enable) != 0);
+        }
+        ++progress_;
+    }
+    return flush_output();
+}
+
+void Ipu::skip_forward() {
     if (!skipped_forward_) {
         stream_.skip(skip_bits_of(command_));
         skipped_forward_ = true;
-
-        if (bit(command_, bdec_reset_dc)) {
-            const u32 precision =
-                bits(control_, control_dc_precision_high, control_dc_precision_low);
-
-            dc_predictors_.fill(128 << precision);
-        }
     }
-    if (!pending_output_.empty()) {
-        return flush_output();
-    }
+}
 
-    const IpuBlockSettings settings{
+void Ipu::reset_dc() {
+    dc_predictors_.fill(128 << bits(control_, control_dc_precision_high, control_dc_precision_low));
+}
+
+IpuBlockSettings Ipu::block_settings() const {
+    return {
         .intra = bit(command_, bdec_intra),
         .field_dct = bit(command_, bdec_field_dct),
         .table_one = bit(control_, control_table_one),
@@ -279,6 +360,106 @@ bool Ipu::run_bdec() {
         .intra_matrix = intra_matrix_,
         .non_intra_matrix = non_intra_matrix_,
     };
+}
+
+// A slice ends at a start code or an error, and everything before that stays decoded.
+bool Ipu::run_idec() {
+    if (!skipped_forward_) {
+        skip_forward();
+        reset_dc();
+        slice_quantiser_ = bits(command_, 20, 16);
+        slice_ended_ = false;
+    }
+
+    while (true) {
+        if (!flush_output()) {
+            return false;
+        }
+        if (slice_ended_) {
+            return true;
+        }
+
+        IpuBlockSettings settings = block_settings();
+        settings.field_dct = false;
+        settings.quantiser_code = slice_quantiser_;
+
+        const auto decoded = ipu_decode_slice_macroblock(
+            stream_, settings, dc_predictors_, progress_ == 0, bit(command_, idec_decode_dct));
+
+        if (!decoded) {
+            if (!need_bits(stream_.available() + IpuBitstream::quadword_bits)) {
+                return false;
+            }
+            continue;
+        }
+
+        stream_.skip(decoded->bits);
+        dc_predictors_ = decoded->predictors;
+        slice_quantiser_ = decoded->quantiser_code;
+        error_code_ = decoded->error;
+        start_code_ = decoded->start_code;
+        slice_ended_ = decoded->error || decoded->start_code;
+        ++progress_;
+
+        if (start_code_) {
+            stream_.skip((8 - stream_.quadword_position() % 8) % 8);
+        }
+        if (!decoded->error) {
+            std::array<u8, macroblock_bytes> block;
+
+            std::ranges::transform(decoded->samples, block.begin(),
+                                   [](s16 sample) { return clamped_byte(sample); });
+            emit_pixels(convert_to_rgb32(block, bit(command_, idec_sign_offset)),
+                        (command_ & format_rgb16) != 0, (command_ & dither_enable) != 0);
+        }
+    }
+}
+
+// The manual asks for 32 bits to be there, whatever the code's length.
+bool Ipu::run_vdec() {
+    skip_forward();
+    if (!need_bits(top_bits)) {
+        return false;
+    }
+
+    const auto table = static_cast<IpuVdecTable>(bits(command_, 27, 26));
+    const bool mpeg1 = bit(control_, control_mpeg1);
+    const u32 picture_type = bits(control_, control_picture_type_high, control_picture_type_low);
+
+    for (const IpuVdecCode& code : ipu_vdec_codes(table, picture_type)) {
+        const u32 length = code.result >> 16;
+        u32 pattern = 0;
+
+        for (const char digit : code.bits) {
+            pattern = pattern << 1 | (digit == '1' ? 1u : 0u);
+        }
+
+        if (stream_.peek(length) == pattern && (mpeg1 || !code.mpeg1_only)) {
+            result_ = code.result;
+            stream_.skip(length);
+            return true;
+        }
+    }
+
+    result_ = 0;
+    error_code_ = true;
+    return true;
+}
+
+// The macroblock's length isn't known in advance, so each try reads ahead, and only consumes its
+// bits once the whole macroblock has decoded.
+bool Ipu::run_bdec() {
+    if (!skipped_forward_) {
+        skip_forward();
+        if (bit(command_, bdec_reset_dc)) {
+            reset_dc();
+        }
+    }
+    if (!pending_output_.empty()) {
+        return flush_output();
+    }
+
+    const IpuBlockSettings settings = block_settings();
 
     while (true) {
         if (const auto decoded = ipu_decode_macroblock(stream_, settings, dc_predictors_)) {
@@ -312,10 +493,7 @@ bool Ipu::run_command() {
         stream_.skip(bits(command_, 6, 0));
         return true;
     case Command::Fdec:
-        if (!skipped_forward_) {
-            stream_.skip(skip_bits_of(command_));
-            skipped_forward_ = true;
-        }
+        skip_forward();
         if (!need_bits(top_bits)) {
             return false;
         }
@@ -326,20 +504,16 @@ bool Ipu::run_command() {
                                  : run_load_table(intra_matrix_.data(), 64);
     case Command::Setvq: return run_load_table(vq_table_.data(), 32);
     case Command::Csc: return run_csc();
+    case Command::Pack: return run_pack();
     case Command::Bdec: return run_bdec();
+    case Command::Idec: return run_idec();
+    case Command::Vdec: return run_vdec();
     case Command::Setth:
         threshold0_ = bits(command_, 8, 0);
         threshold1_ = bits(command_, 24, 16);
         return true;
-    case Command::Idec:
-    case Command::Vdec:
-    case Command::Pack:
-    default:
-        if (warned_(command_ >> 28 << 8)) {
-            logging::warn("ipu", "command {} isn't modelled", command_ >> 28);
-        }
-        return true;
     }
+    return true;
 }
 
 u64 Ipu::read_control() const {

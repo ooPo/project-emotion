@@ -37,7 +37,16 @@ struct IpuDecoded {
     bool error = false;
     // At least 8 zero bits follow, which is how a start code begins.
     bool start_code = false;
+    // What the macroblock's header chose, for the next one in a slice.
+    u32 quantiser_code = 0;
 };
+
+// Decodes one macroblock of an intra slice, for IDEC, with its header. A slice's first macroblock
+// has no address increment.
+std::optional<IpuDecoded> ipu_decode_slice_macroblock(const IpuBitstream& stream,
+                                                      IpuBlockSettings settings,
+                                                      const IpuDcPredictors& predictors, bool first,
+                                                      bool decode_dct_type);
 
 // Decodes one macroblock starting at the stream's position, without consuming anything. Returns
 // nothing if the stream ends too soon, so that the caller can try again with more data.

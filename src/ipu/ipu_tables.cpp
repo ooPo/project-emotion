@@ -291,6 +291,88 @@ constexpr std::array<IpuPatternCode, 64> coded_block_patterns{{
     {"0000 0010 0", 59}, {"0000 0001 1", 27}, {"0000 0001 0", 39}, {"0000 0000 1", 0},
 }};
 
+// The VDEC tables, with their results as the EE User's Manual lists them. The result's upper half
+// is the code's length, and the codes it leaves out are errors.
+constexpr std::array<IpuVdecCode, 35> vdec_address{{
+    {"1", 0x00010001, false},           {"011", 0x00030002, false},
+    {"010", 0x00030003, false},         {"0011", 0x00040004, false},
+    {"0010", 0x00040005, false},        {"00011", 0x00050006, false},
+    {"00010", 0x00050007, false},       {"0000111", 0x00070008, false},
+    {"0000110", 0x00070009, false},     {"00001011", 0x0008000a, false},
+    {"00001010", 0x0008000b, false},    {"00001001", 0x0008000c, false},
+    {"00001000", 0x0008000d, false},    {"00000111", 0x0008000e, false},
+    {"00000110", 0x0008000f, false},    {"0000010111", 0x000a0010, false},
+    {"0000010110", 0x000a0011, false},  {"0000010101", 0x000a0012, false},
+    {"0000010100", 0x000a0013, false},  {"0000010011", 0x000a0014, false},
+    {"0000010010", 0x000a0015, false},  {"00000100011", 0x000b0016, false},
+    {"00000100010", 0x000b0017, false}, {"00000100001", 0x000b0018, false},
+    {"00000100000", 0x000b0019, false}, {"00000011111", 0x000b001a, false},
+    {"00000011110", 0x000b001b, false}, {"00000011101", 0x000b001c, false},
+    {"00000011100", 0x000b001d, false}, {"00000011011", 0x000b001e, false},
+    {"00000011010", 0x000b001f, false}, {"00000011001", 0x000b0020, false},
+    {"00000011000", 0x000b0021, false}, {"00000001111", 0x000b0022, true},
+    {"00000001000", 0x000b0023, false},
+}};
+
+constexpr std::array<IpuVdecCode, 2> vdec_type_i{{
+    {"1", 0x00010001, false},
+    {"01", 0x00020011, false},
+}};
+
+constexpr std::array<IpuVdecCode, 7> vdec_type_p{{
+    {"1", 0x0001000a, false},
+    {"01", 0x00020002, false},
+    {"001", 0x00030008, false},
+    {"00011", 0x00050001, false},
+    {"00010", 0x0005001a, false},
+    {"00001", 0x00050012, false},
+    {"000001", 0x00060011, false},
+}};
+
+constexpr std::array<IpuVdecCode, 11> vdec_type_b{{
+    {"10", 0x0002000c, false},
+    {"11", 0x0002000e, false},
+    {"010", 0x00030004, false},
+    {"011", 0x00030006, false},
+    {"0010", 0x00040008, false},
+    {"0011", 0x0004000a, false},
+    {"00011", 0x00050001, false},
+    {"00010", 0x0005001e, false},
+    {"000011", 0x0006001a, false},
+    {"000010", 0x00060016, false},
+    {"000001", 0x00060011, false},
+}};
+
+constexpr std::array<IpuVdecCode, 1> vdec_type_d{{
+    {"1", 0x00010001, false},
+}};
+
+constexpr std::array<IpuVdecCode, 33> vdec_motion{{
+    {"00000011001", 0x000bfff0, false}, {"00000011011", 0x000bfff1, false},
+    {"00000011101", 0x000bfff2, false}, {"00000011111", 0x000bfff3, false},
+    {"00000100001", 0x000bfff4, false}, {"00000100011", 0x000bfff5, false},
+    {"0000010011", 0x000afff6, false},  {"0000010101", 0x000afff7, false},
+    {"0000010111", 0x000afff8, false},  {"00000111", 0x0008fff9, false},
+    {"00001001", 0x0008fffa, false},    {"00001011", 0x0008fffb, false},
+    {"0000111", 0x0007fffc, false},     {"00011", 0x0005fffd, false},
+    {"0011", 0x0004fffe, false},        {"011", 0x0003ffff, false},
+    {"1", 0x00010000, false},           {"010", 0x00030001, false},
+    {"0010", 0x00040002, false},        {"00010", 0x00050003, false},
+    {"0000110", 0x00070004, false},     {"00001010", 0x00080005, false},
+    {"00001000", 0x00080006, false},    {"00000110", 0x00080007, false},
+    {"0000010110", 0x000a0008, false},  {"0000010100", 0x000a0009, false},
+    {"0000010010", 0x000a000a, false},  {"00000100010", 0x000b000b, false},
+    {"00000100000", 0x000b000c, false}, {"00000011110", 0x000b000d, false},
+    {"00000011100", 0x000b000e, false}, {"00000011010", 0x000b000f, false},
+    {"00000011000", 0x000b0010, false},
+}};
+
+constexpr std::array<IpuVdecCode, 3> vdec_dmv{{
+    {"11", 0x0002ffff, false},
+    {"0", 0x00010000, false},
+    {"10", 0x00020001, false},
+}};
+
 } // namespace
 
 std::span<const IpuCoefficientCode> ipu_coefficient_codes(bool one) {
@@ -304,4 +386,21 @@ std::span<const IpuDcSizeCode> ipu_dc_size_codes(bool chroma) {
 
 std::span<const IpuPatternCode> ipu_coded_block_pattern_codes() {
     return coded_block_patterns;
+}
+
+std::span<const IpuVdecCode> ipu_vdec_codes(IpuVdecTable table, u32 picture_type) {
+    switch (table) {
+    case IpuVdecTable::AddressIncrement: return vdec_address;
+    case IpuVdecTable::MotionCode: return vdec_motion;
+    case IpuVdecTable::DmVector: return vdec_dmv;
+    case IpuVdecTable::MacroblockType: break;
+    }
+
+    switch (picture_type) {
+    case 1: return vdec_type_i;
+    case 2: return vdec_type_p;
+    case 3: return vdec_type_b;
+    case 4: return vdec_type_d;
+    default: return {};
+    }
 }

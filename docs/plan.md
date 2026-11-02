@@ -167,8 +167,9 @@ frame hash is stable across runs.
 - [x] IPU registers, FIFOs and DMA channels 3 and 4
 - [x] IPU commands BCLR, FDEC, SETIQ, SETVQ, SETTH and CSC
 - [x] IPU block decoding with BDEC
-- [ ] IPU commands IDEC and VDEC
-- [ ] IPU PACK, dithering, and reading its output FIFO without DMA
+- [x] IPU commands IDEC, VDEC and PACK, with dithering and vector quantisation
+- [ ] Reading the IPU's output FIFO without DMA
+- [ ] An IPU check against real MPEG data
 
 **Done when:** a first commercial game is playable from your own disc image.
 

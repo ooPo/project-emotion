@@ -623,6 +623,10 @@ from memory. A test that they're prefix free and fill the code space found one r
 in table B-15. Table B-15 leaves gaps on purpose, so that test can only prove its shape,
 and it can't catch a wrong run or level in any table.
 
+*Observed.* The manual lists VDEC's codes with their exact results, so those tables were
+generated from its text. Its motion code table repeats `00000011001`, and the second copy
+is dropped. RGB16's alpha bit marks translucent pixels (`A8 == 0x40`), not opaque ones.
+
 *Decision.* A macroblock's length isn't known in advance, so `BDEC` decodes from a copy of
 the read position, and starts again with more data if it runs out. A macroblock only
 commits its bits and DC predictors once it has decoded whole.

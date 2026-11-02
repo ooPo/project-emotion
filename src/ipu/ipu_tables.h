@@ -25,6 +25,16 @@ struct IpuPatternCode {
     u8 pattern;
 };
 
+struct IpuVdecCode {
+    std::string_view bits;
+    u32 result;
+    bool mpeg1_only;
+};
+
+enum class IpuVdecTable : u32 { AddressIncrement, MacroblockType, MotionCode, DmVector };
+
 std::span<const IpuCoefficientCode> ipu_coefficient_codes(bool table_one);
 std::span<const IpuDcSizeCode> ipu_dc_size_codes(bool chroma);
 std::span<const IpuPatternCode> ipu_coded_block_pattern_codes();
+// `picture_type` is IPU_CTRL.PCT, which picks among the macroblock type tables.
+std::span<const IpuVdecCode> ipu_vdec_codes(IpuVdecTable table, u32 picture_type);
