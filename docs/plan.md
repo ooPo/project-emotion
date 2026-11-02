@@ -201,10 +201,17 @@ from the single-domain baseline are understood.
 - **Unit tests:** Catch2, mirroring `src/`.
 - **Differential tests:** compare engines from the same starting state.
 - **Regression tests:** compare frame hashes and traces for homebrew programs.
+- **System checks:** `scripts/check-system`, with the BIOS, run by hand.
 - **Sanitizers:** the `asan` preset runs throughout. TSan joins at M6.
 
 BIOS dumps and disc images are never committed. The test suite must run without
 them, so its programs need to be homebrew built with PS2SDK.
+
+`scripts/check-system` covers what needs the BIOS: the sound, booting CD and DVD images,
+frame hashes for gsKit samples, and `libmpeg` playing a test stream. It takes about
+three minutes once the console settings exist. Frame hashes live in
+`tests/system/hashes.txt`, and `--update` records new ones after a change that's meant
+to alter them, such as timing work. Check those frames by eye first.
 
 ## Setup
 

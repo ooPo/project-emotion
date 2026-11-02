@@ -1,0 +1,6 @@
+basic 0xa89bdff946b9e37b
+bigtex 0x1f48452c58a190f1
+coverflow 0xd9a110cca296d485
+disc-cd 0xdd07f3045b756a3b
+disc-dvd 0xdd07f3045b756a3b
+menu 0x1e24c935358c8111

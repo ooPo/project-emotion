@@ -1,0 +1,280 @@
+#!/usr/bin/env python3
+"""Checks the whole machine with the BIOS, which the test suite can't use.
+
+usage: check-system [--update] [--fresh] [--only <text>] [--jobs <n>]
+
+Runs the release build through the BIOS and reports each check. Files go in build/checks, and it
+exits with an error if any check fails. Frame hashes are compared with tests/system/hashes.txt, and
+--update records the current ones after a change that's meant to alter them. --fresh makes the
+console settings again, and --only runs the checks with that text in their names. A check skips,
+rather than fails, if something it needs is missing: a ROM from roms/, or the toolchain.
+"""
+
+import argparse
+import array
+import concurrent.futures
+import os
+import pathlib
+import re
+import shutil
+import subprocess
+import sys
+import time
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+WORK = pathlib.Path("build/checks")
+EMULATOR = "build/release/src/ps2emu"
+BIOS = "bios/SCPH-39001_BIOS_V7_USA_160.BIN"
+HASHES = pathlib.Path("tests/system/hashes.txt")
+SETTINGS = WORK / "console.cfg"
+
+# Five presses of Cross go through the first-run screens, and the settings save on exit.
+SETTINGS_PRESSES = [5_500_000_000, 7_000_000_000, 8_500_000_000, 10_000_000_000, 11_500_000_000]
+SETTINGS_CYCLES = 14_000_000_000
+
+MENU_CYCLES = 4_000_000_000
+DISC_CYCLES = 10_000_000_000
+SAMPLE_CYCLES = 3_000_000_000
+PLAYER_CYCLES = 1_200_000_000
+
+SAMPLES = ["basic", "bigtex", "coverflow"]
+QUIET_SOUND = 1000
+
+# A stream of N pictures leaves picture N-2 on screen, so these show pictures 0 to 2.
+MPEG_PICTURES = [2, 3, 4]
+PLAYER_WIDTH_SCALE = 2
+PLAYER_HEIGHT = 512
+
+
+class Skip(Exception):
+    pass
+
+
+class Failure(Exception):
+    pass
+
+
+def run_emulator(*arguments, log):
+    """Runs the emulator, and returns its output with the frame's hash."""
+    with open(log, "wb") as file:
+        subprocess.run([EMULATOR, *map(str, arguments)], stdout=file, stderr=subprocess.STDOUT,
+                       check=False)
+    text = pathlib.Path(log).read_text(errors="replace")
+    if "stopped:" in text:
+        raise Failure(re.search(r"stopped:.*", text).group())
+    found = re.search(r"^frame \d+x\d+ hash (0x[0-9a-f]+)", text, re.MULTILINE)
+    return text, found.group(1) if found else None
+
+
+def need_settings():
+    if not SETTINGS.exists():
+        raise Failure("the console settings weren't made")
+
+
+def check_hash(name, value, expected, actual):
+    actual[name] = value
+    if name not in expected:
+        raise Skip(f"{value}, which isn't recorded yet")
+    if expected[name] != value:
+        raise Failure(f"frame hash {value}, expected {expected[name]}")
+    return value
+
+
+def make_settings():
+    arguments = [item for cycle in SETTINGS_PRESSES for item in ("--press", f"cross@{cycle}")]
+    run_emulator("--config", SETTINGS, *arguments, "--bios", BIOS, SETTINGS_CYCLES,
+                 log=WORK / "settings.log")
+
+
+def peak_of(path):
+    samples = array.array("h")
+    samples.frombytes(path.read_bytes()[44:])
+    return max((abs(sample) for sample in samples), default=0)
+
+
+def check_menu(expected, actual):
+    need_settings()
+    sound = WORK / "menu.wav"
+    text, value = run_emulator("--config", SETTINGS, "--dump-audio", sound, "--bios", BIOS,
+                               MENU_CYCLES, log=WORK / "menu.log")
+    if "SPU:T/O" in text:
+        raise Failure("a sound driver timed out")
+    peak = peak_of(sound)
+    if peak < QUIET_SOUND:
+        raise Failure(f"the boot sound peaks at only {peak}")
+    check_hash("menu", value, expected, actual)
+    return f"sound peaks at {peak}"
+
+
+def boot_disc(flags, name):
+    program = pathlib.Path("roms/basic.elf")
+    if not program.exists():
+        raise Skip("roms/basic.elf is missing")
+
+    image = WORK / f"{name}.iso"
+    subprocess.run([sys.executable, "-B", "scripts/make_test_disc.py", *flags, program, image],
+                   check=True, stdout=subprocess.DEVNULL)
+    text, value = run_emulator("--config", SETTINGS, "--disc", image, "--bios", BIOS, DISC_CYCLES,
+                               log=WORK / f"{name}.log")
+    if "Loaded, cdrom0:\\SLUS_000.01;1" not in text:
+        raise Failure("the program on the disc didn't load")
+    return value
+
+
+def check_disc(flags, name, expected, actual):
+    need_settings()
+    return check_hash(name, boot_disc(flags, name), expected, actual)
+
+
+def check_sample(sample, expected, actual):
+    program = pathlib.Path(f"roms/{sample}.elf")
+    if not program.exists():
+        raise Skip(f"{program} is missing")
+    _, value = run_emulator("--bios", BIOS, "--elf", program, "--host", "roms", SAMPLE_CYCLES,
+                            log=WORK / f"{sample}.log")
+    return check_hash(sample, value, expected, actual)
+
+
+def build_mpeg_player():
+    if shutil.which("docker") is None:
+        return False
+    script = (
+        f"cd {WORK} && sed 's#\"test.bin\"#\"host:test.bin\"#' "
+        "$PS2SDK/samples/mpeg/mpeg.c > mpeg_player.c && "
+        "mips64r5900el-ps2-elf-gcc -O2 -D_EE -I$PS2SDK/ee/include -I$PS2SDK/common/include "
+        "-T$PS2SDK/ee/startup/linkfile -L$PS2SDK/ee/lib mpeg_player.c -o mpeg_player.elf "
+        "-lmpeg -ldraw -lgraph -lmath3d -lpacket -ldma -lkernel"
+    )
+    built = subprocess.run(["scripts/ps2dev", "sh", "-c", script], capture_output=True,
+                           check=False)
+    return built.returncode == 0
+
+
+def read_ppm(path):
+    data = path.read_bytes()
+    header = re.match(rb"P6\s+(\d+)\s+(\d+)\s+\d+\s", data)
+    return int(header[1]), int(header[2]), data[header.end():]
+
+
+def worst_difference(expected, output):
+    """The sample stretches each picture to fill the screen, so this looks up the matching pixel."""
+    width, height, wanted = read_ppm(expected)
+    screen_width, _, shown = read_ppm(output)
+    worst = 0
+
+    for y in range(height):
+        screen_y = min((y * PLAYER_HEIGHT + PLAYER_HEIGHT // 2) // height, PLAYER_HEIGHT - 1)
+        for x in range(width):
+            screen_x = x * PLAYER_WIDTH_SCALE + 1
+            for channel in range(3):
+                difference = (wanted[(y * width + x) * 3 + channel]
+                              - shown[(screen_y * screen_width + screen_x) * 3 + channel])
+                worst = max(worst, abs(difference))
+    return worst
+
+
+def check_mpeg(pictures, player_ready):
+    if not player_ready:
+        raise Skip("the player couldn't be built")
+
+    folder = WORK / f"mpeg{pictures}"
+    folder.mkdir(exist_ok=True)
+    expected = folder / "expected.ppm"
+    output = folder / "output.ppm"
+    subprocess.run([sys.executable, "-B", "scripts/make_test_mpeg.py", folder / "test.bin",
+                    expected, str(pictures)], check=True)
+    text, _ = run_emulator("--bios", BIOS, "--elf", WORK / "mpeg_player.elf", "--host", folder,
+                           "--dump-frame", output, PLAYER_CYCLES, log=folder / "run.log")
+    if "test_mpeg: test finished" not in text:
+        raise Failure("the player didn't finish")
+
+    worst = worst_difference(expected, output)
+    if worst != 0:
+        raise Failure(f"picture {pictures - 2} is off by up to {worst}")
+    return "matches exactly"
+
+
+def read_hashes():
+    if not HASHES.exists():
+        return {}
+    return dict(line.split() for line in HASHES.read_text().splitlines() if line.strip())
+
+
+def write_hashes(hashes):
+    HASHES.write_text("".join(f"{name} {hashes[name]}\n" for name in sorted(hashes)))
+
+
+def run_check(name, check):
+    started = time.monotonic()
+    try:
+        detail = check()
+        result = "pass"
+    except Skip as skip:
+        detail = str(skip)
+        result = "skip"
+    except (Failure, subprocess.CalledProcessError, OSError, ValueError) as failure:
+        detail = str(failure)
+        result = "FAIL"
+    print(f"{result:5}{name:12}{time.monotonic() - started:6.0f}s  {detail or ''}", flush=True)
+    return result
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__,
+                                     formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--update", action="store_true")
+    parser.add_argument("--fresh", action="store_true")
+    parser.add_argument("--only", default="")
+    parser.add_argument("--jobs", type=int, default=8)
+    options = parser.parse_args()
+
+    sys.dont_write_bytecode = True
+    if not (ROOT / BIOS).exists():
+        sys.exit(f"{BIOS} is needed")
+
+    os.chdir(ROOT)
+    WORK.mkdir(parents=True, exist_ok=True)
+    if not pathlib.Path(EMULATOR).exists():
+        sys.exit("build the release preset first")
+
+    expected = read_hashes()
+    actual = {}
+
+    if options.fresh:
+        SETTINGS.unlink(missing_ok=True)
+    if not SETTINGS.exists():
+        print("making the console settings, which takes a few minutes", flush=True)
+        make_settings()
+
+    player_ready = build_mpeg_player()
+    checks = {
+        "menu": lambda: check_menu(expected, actual),
+        "disc-cd": lambda: check_disc([], "disc-cd", expected, actual),
+        "disc-dvd": lambda: check_disc(["--dvd"], "disc-dvd", expected, actual),
+    }
+    for sample in SAMPLES:
+        checks[sample] = lambda sample=sample: check_sample(sample, expected, actual)
+    for pictures in MPEG_PICTURES:
+        checks[f"mpeg-{pictures - 2}"] = (
+            lambda pictures=pictures: check_mpeg(pictures, player_ready))
+
+    chosen = {name: check for name, check in checks.items() if options.only in name}
+
+    with concurrent.futures.ThreadPoolExecutor(options.jobs) as pool:
+        results = list(pool.map(lambda item: run_check(*item), chosen.items()))
+
+    if "disc-cd" in actual and actual.get("disc-cd") != actual.get("disc-dvd"):
+        print("FAIL the CD and DVD images gave different frames")
+        results.append("FAIL")
+
+    if options.update:
+        write_hashes({**expected, **actual})
+        print(f"recorded {len(actual)} hashes in {HASHES}")
+
+    print(f"{results.count('pass')} passed, {results.count('FAIL')} failed, "
+          f"{results.count('skip')} skipped")
+    sys.exit(1 if "FAIL" in results else 0)
+
+
+if __name__ == "__main__":
+    main()
