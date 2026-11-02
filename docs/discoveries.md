@@ -663,6 +663,23 @@ busy forever. Channels 8 and 9 now work. Channel 8's destination chain mode does
 *Observed.* The sample opens `host:/test.bin`. The leading slash made the path absolute,
 so the `host:` device refused it. Both spellings now mean the served folder.
 
+### Where the time goes
+
+*Observed.* `perf` over the BIOS, gsKit samples and `libmpeg` showed the IPU at about 1% and
+the SPU2 at about 0%, against expectations. GS pixel work takes 76 to 84% of screens that
+draw a lot. On the others, the EE's `translate` took about 19%, because every fetch repeated
+the whole check. Scheduling and fiber switches take 1 to 11%, so threading isn't the first
+thing to try.
+
+*Decision.* Each draw looks up its surfaces' page tables once, and pixel access is inline in
+`VramSurface`. The interpreter remembers the last page for each kind of access. The mode
+bits and ASID are part of what it compares, so that no write to `Status` can be missed, and
+only TLB writes need a counter. Together these took `coverflow` from 82 to 60 seconds and
+`basic` from 64 to 46 for 3 billion cycles, with unchanged frame hashes. The earlier figures
+were taken under `perf`, so the real gain is a little smaller.
+
+*Unknown.* None of these workloads uses VU1 much, so its cost in a real game isn't known.
+
 ## Still unexplained
 
 - What the block at `0x1A000000` is.

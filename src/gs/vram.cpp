@@ -133,20 +133,10 @@ Location calculate_location(Psm psm, u32 base, u32 width, u32 x, u32 y) {
     }
 }
 
-// Every page of a format has the same arrangement, so one table of offsets serves them all.
-struct PageTable {
-    std::vector<u32> offsets; // Bytes into the page, shifted left, with the high nibble in bit 0
-    u32 x_mask;
-    u32 y_mask;
-    unsigned x_shift;
-    unsigned y_shift;
-    unsigned row_shift;
-};
-
-PageTable make_page_table(Psm psm) {
+VramPageTable make_page_table(Psm psm) {
     const Layout& layout = layout_of(psm);
 
-    PageTable table{
+    VramPageTable table{
         .offsets = {},
         .x_mask = layout.page_width - 1,
         .y_mask = layout.page_height - 1,
@@ -165,9 +155,11 @@ PageTable make_page_table(Psm psm) {
     return table;
 }
 
-const PageTable& page_table(Psm psm) {
-    static const std::array<PageTable, 64> tables = [] {
-        std::array<PageTable, 64> built{};
+} // namespace
+
+const VramPageTable& vram_page_table(Psm psm) {
+    static const std::array<VramPageTable, 64> tables = [] {
+        std::array<VramPageTable, 64> built{};
         for (u32 i = 0; i < built.size(); ++i) {
             built[i] = make_page_table(static_cast<Psm>(i));
         }
@@ -175,29 +167,6 @@ const PageTable& page_table(Psm psm) {
     }();
     return tables[static_cast<u8>(psm) & 0x3F];
 }
-
-Location locate(Psm psm, u32 base, u32 width, u32 x, u32 y) {
-    const PageTable& table = page_table(psm);
-
-    const u32 pages_per_row = std::max(1u, width >> table.row_shift);
-    const u32 page = (y >> table.y_shift) * pages_per_row + (x >> table.x_shift);
-    const u32 entry = table.offsets[((y & table.y_mask) << table.x_shift) | (x & table.x_mask)];
-    const u32 address = (base + page * blocks_per_page) * 256 + (entry >> 1);
-
-    return {address & (Vram::size - 1), (entry & 1) != 0};
-}
-
-u32 load_u32(const std::vector<u8>& bytes, u32 address) {
-    u32 value;
-    std::memcpy(&value, bytes.data() + address, sizeof(value));
-    return value;
-}
-
-void store_u32(std::vector<u8>& bytes, u32 address, u32 value) {
-    std::memcpy(bytes.data() + address, &value, sizeof(value));
-}
-
-} // namespace
 
 unsigned transfer_bits_per_pixel(Psm psm) {
     switch (psm) {
@@ -211,54 +180,5 @@ unsigned transfer_bits_per_pixel(Psm psm) {
 }
 
 u32 Vram::byte_address(Psm psm, u32 base, u32 width, u32 x, u32 y) const {
-    return locate(psm, base, width, x, y).address;
-}
-
-u32 Vram::read_pixel(Psm psm, u32 base, u32 width, u32 x, u32 y) const {
-    const Location location = locate(psm, base, width, x, y);
-
-    switch (psm) {
-    case Psm::Ct32:
-    case Psm::Z32: return load_u32(bytes_, location.address);
-    case Psm::Ct24:
-    case Psm::Z24: return load_u32(bytes_, location.address) & 0xFFFFFF;
-    case Psm::T8h: return load_u32(bytes_, location.address) >> 24;
-    case Psm::T4hl: return (load_u32(bytes_, location.address) >> 24) & 0xF;
-    case Psm::T4hh: return load_u32(bytes_, location.address) >> 28;
-    case Psm::T8: return bytes_[location.address];
-    case Psm::T4: {
-        const u8 byte = bytes_[location.address];
-        return location.high_nibble ? byte >> 4 : byte & 0xF;
-    }
-    default: return u32{bytes_[location.address]} | (u32{bytes_[location.address + 1]} << 8);
-    }
-}
-
-void Vram::write_pixel(Psm psm, u32 base, u32 width, u32 x, u32 y, u32 value) {
-    const Location location = locate(psm, base, width, x, y);
-    const auto merge = [&](u32 mask, unsigned shift) {
-        const u32 kept = load_u32(bytes_, location.address) & ~mask;
-        store_u32(bytes_, location.address, kept | ((value << shift) & mask));
-    };
-
-    switch (psm) {
-    case Psm::Ct32:
-    case Psm::Z32: store_u32(bytes_, location.address, value); break;
-    case Psm::Ct24:
-    case Psm::Z24: merge(0x00FFFFFF, 0); break;
-    case Psm::T8h: merge(0xFF000000, 24); break;
-    case Psm::T4hl: merge(0x0F000000, 24); break;
-    case Psm::T4hh: merge(0xF0000000, 28); break;
-    case Psm::T8: bytes_[location.address] = static_cast<u8>(value); break;
-    case Psm::T4: {
-        u8& byte = bytes_[location.address];
-        byte = location.high_nibble ? static_cast<u8>((byte & 0x0F) | (value << 4))
-                                    : static_cast<u8>((byte & 0xF0) | (value & 0x0F));
-        break;
-    }
-    default:
-        bytes_[location.address] = static_cast<u8>(value);
-        bytes_[location.address + 1] = static_cast<u8>(value >> 8);
-        break;
-    }
+    return view(psm, base, width).locate(x, y).address;
 }

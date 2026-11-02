@@ -2,7 +2,9 @@
 
 #include "common/types.h"
 
+#include <algorithm>
 #include <array>
+#include <cstring>
 #include <vector>
 
 // Pixel storage modes, with their register values.
@@ -25,17 +27,149 @@ enum class Psm : u8 {
 // Bits per pixel in a host transfer, which packs CT24 and Z24 into three bytes.
 unsigned transfer_bits_per_pixel(Psm psm);
 
+// Every page of a format has the same arrangement, so one table of offsets serves them all.
+struct VramPageTable {
+    std::vector<u32> offsets; // Bytes into the page, shifted left, with the high nibble in bit 0
+    u32 x_mask;
+    u32 y_mask;
+    unsigned x_shift;
+    unsigned y_shift;
+    unsigned row_shift;
+};
+
+const VramPageTable& vram_page_table(Psm psm);
+
+inline constexpr u32 vram_size = 4 * 1024 * 1024;
+
+// One image in local memory, for reading. It looks up its format's table once, and its pixel
+// accesses are inline, because drawing makes them for every pixel. `base` is in blocks of 256
+// bytes, and `width` in units of 64 pixels, as they appear in the GS registers.
+class VramView {
+public:
+    struct Location {
+        u32 address;
+        bool high_nibble;
+    };
+
+    VramView(const u8* bytes, Psm psm, u32 base, u32 width)
+        : bytes_{bytes}, table_{&vram_page_table(psm)}, psm_{psm}, base_{base},
+          pages_per_row_{std::max(1u, width >> table_->row_shift)} {}
+
+    Location locate(u32 x, u32 y) const {
+        constexpr u32 blocks_per_page = 32;
+        constexpr u32 bytes_per_block = 256;
+
+        const VramPageTable& table = *table_;
+        const u32 page = (y >> table.y_shift) * pages_per_row_ + (x >> table.x_shift);
+        const u32 entry = table.offsets[((y & table.y_mask) << table.x_shift) | (x & table.x_mask)];
+        const u32 address = (base_ + page * blocks_per_page) * bytes_per_block + (entry >> 1);
+
+        return {address & (vram_size - 1), (entry & 1) != 0};
+    }
+
+    u32 read(u32 x, u32 y) const {
+        const Location location = locate(x, y);
+
+        switch (psm_) {
+        case Psm::Ct32:
+        case Psm::Z32: return load_word(location.address);
+        case Psm::Ct24:
+        case Psm::Z24: return load_word(location.address) & 0xFFFFFF;
+        case Psm::T8h: return load_word(location.address) >> 24;
+        case Psm::T4hl: return (load_word(location.address) >> 24) & 0xF;
+        case Psm::T4hh: return load_word(location.address) >> 28;
+        case Psm::T8: return bytes_[location.address];
+        case Psm::T4: {
+            const u8 byte = bytes_[location.address];
+            return location.high_nibble ? byte >> 4 : byte & 0xF;
+        }
+        default: return u32{bytes_[location.address]} | (u32{bytes_[location.address + 1]} << 8);
+        }
+    }
+
+protected:
+    u32 load_word(u32 address) const {
+        u32 value;
+        std::memcpy(&value, bytes_ + address, sizeof(value));
+        return value;
+    }
+
+    Psm psm() const { return psm_; }
+
+private:
+    const u8* bytes_;
+    const VramPageTable* table_;
+    Psm psm_;
+    u32 base_;
+    u32 pages_per_row_;
+};
+
+// The same, for drawing too.
+class VramSurface : public VramView {
+public:
+    VramSurface(u8* bytes, Psm psm, u32 base, u32 width)
+        : VramView{bytes, psm, base, width}, bytes_{bytes} {}
+
+    void write(u32 x, u32 y, u32 value) {
+        const Location location = locate(x, y);
+        const auto merge = [&](u32 mask, unsigned shift) {
+            const u32 kept = load_word(location.address) & ~mask;
+            store_word(location.address, kept | ((value << shift) & mask));
+        };
+
+        switch (psm()) {
+        case Psm::Ct32:
+        case Psm::Z32: store_word(location.address, value); break;
+        case Psm::Ct24:
+        case Psm::Z24: merge(0x00FFFFFF, 0); break;
+        case Psm::T8h: merge(0xFF000000, 24); break;
+        case Psm::T4hl: merge(0x0F000000, 24); break;
+        case Psm::T4hh: merge(0xF0000000, 28); break;
+        case Psm::T8: bytes_[location.address] = static_cast<u8>(value); break;
+        case Psm::T4: {
+            u8& byte = bytes_[location.address];
+            byte = location.high_nibble ? static_cast<u8>((byte & 0x0F) | (value << 4))
+                                        : static_cast<u8>((byte & 0xF0) | (value & 0x0F));
+            break;
+        }
+        default:
+            bytes_[location.address] = static_cast<u8>(value);
+            bytes_[location.address + 1] = static_cast<u8>(value >> 8);
+            break;
+        }
+    }
+
+private:
+    void store_word(u32 address, u32 value) {
+        std::memcpy(bytes_ + address, &value, sizeof(value));
+    }
+
+    u8* bytes_;
+};
+
 // The GS's 4 MB of local memory. Pixels reach it through the page, block and column arrangement in
-// chapter 8 of the GS User's Manual. `base` is in blocks of 256 bytes, and `width` in units of 64
-// pixels, as they appear in the GS registers.
+// chapter 8 of the GS User's Manual.
 class Vram {
 public:
-    static constexpr u32 size = 4 * 1024 * 1024;
+    static constexpr u32 size = vram_size;
 
     Vram() : bytes_(size) {}
 
-    u32 read_pixel(Psm psm, u32 base, u32 width, u32 x, u32 y) const;
-    void write_pixel(Psm psm, u32 base, u32 width, u32 x, u32 y, u32 value);
+    VramView view(Psm psm, u32 base, u32 width) const {
+        return VramView{bytes_.data(), psm, base, width};
+    }
+
+    VramSurface surface(Psm psm, u32 base, u32 width) {
+        return VramSurface{bytes_.data(), psm, base, width};
+    }
+
+    u32 read_pixel(Psm psm, u32 base, u32 width, u32 x, u32 y) const {
+        return view(psm, base, width).read(x, y);
+    }
+
+    void write_pixel(Psm psm, u32 base, u32 width, u32 x, u32 y, u32 value) {
+        surface(psm, base, width).write(x, y, value);
+    }
 
     // The location of a pixel's data, exposed so tests can check the arrangement.
     u32 byte_address(Psm psm, u32 base, u32 width, u32 x, u32 y) const;

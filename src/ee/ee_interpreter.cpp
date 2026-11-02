@@ -243,6 +243,21 @@ void EeInterpreter::step(EeState& state) {
 }
 
 EeTranslation EeInterpreter::translate(EeState& state, u32 address, EeAccess access) {
+    constexpr u32 page_bits = 12;
+    constexpr u32 offset_mask = (1u << page_bits) - 1;
+    constexpr u32 mode_mask = 0x1F; // KSU, ERL and EXL.
+    constexpr u32 asid_mask = 0xFF;
+
+    TranslatedPage& known = translated_pages_[static_cast<std::size_t>(access)];
+    const u32 page = address >> page_bits;
+    const u32 context =
+        (state.cop0[cop0::status] & mode_mask) << 8 | (state.cop0[cop0::entry_hi] & asid_mask);
+
+    if (known.page == page && known.context == context &&
+        known.tlb_generation == state.tlb_generation) {
+        return {known.frame | (address & offset_mask), known.scratchpad};
+    }
+
     u32& hint = access == EeAccess::Fetch ? fetch_tlb_hint_ : data_tlb_hint_;
 
     const auto translation = translate_ee(state, address, access, hint);
@@ -250,6 +265,9 @@ EeTranslation EeInterpreter::translate(EeState& state, u32 address, EeAccess acc
         record_ee_mmu_fault(state, address, translation.error());
         raise(mmu_exception(translation.error(), access));
     }
+
+    known = {page, context, state.tlb_generation, translation->address & ~offset_mask,
+             translation->scratchpad};
     return *translation;
 }
 

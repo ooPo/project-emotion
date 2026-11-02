@@ -118,5 +118,6 @@ struct EeState {
     u32 fcr31;
     u32 acc;
     std::array<EeTlbEntry, tlb_entry_count> tlb;
+    u32 tlb_generation = 0; // Counts writes to the TLB, so that copies of its answers can expire.
     std::array<u8, scratchpad_size> scratchpad;
 };

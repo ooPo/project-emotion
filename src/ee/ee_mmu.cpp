@@ -141,6 +141,7 @@ void write_ee_tlb(EeState& state, u32 index) {
 
     EeTlbEntry& entry = state.tlb[(index & 0x3F) % state.tlb.size()];
 
+    ++state.tlb_generation;
     entry.page_mask = page_mask;
     entry.vpn2 = entry_hi & ~vpn2_low_bits & ~page_mask;
     entry.asid = entry_hi & 0xFF;

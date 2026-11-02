@@ -6,6 +6,7 @@
 #include "ee/ee_mmu.h"
 #include "vu/vector_unit.h"
 
+#include <array>
 #include <functional>
 #include <stdexcept>
 
@@ -63,4 +64,19 @@ private:
     u64 remaining_cycles_ = 0;
     u32 fetch_tlb_hint_ = 0;
     u32 data_tlb_hint_ = 0;
+
+    // The last answer for each kind of access. Code stays on a page for a long time, so most
+    // translations repeat. An answer holds for its page while nothing it depends on changes: the
+    // processor's mode, the ASID and the TLB.
+    struct TranslatedPage {
+        u32 page = no_page;
+        u32 context = 0;
+        u32 tlb_generation = 0;
+        u32 frame = 0;
+        bool scratchpad = false;
+    };
+
+    static constexpr u32 no_page = 0xFFFFFFFF;
+
+    std::array<TranslatedPage, 3> translated_pages_;
 };

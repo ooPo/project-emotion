@@ -396,6 +396,65 @@ TEST_CASE("a scratchpad entry reads back as uncached") {
     CHECK(((cpu.cop(cop0::entry_lo0) >> 3) & 7) == 2);
 }
 
+TEST_CASE("a remembered page ends when the TLB changes") {
+    Cpu cpu;
+    cpu.bus.write<u32>(0x00300000, 111);
+    cpu.bus.write<u32>(0x00380000, 222);
+    cpu.set(1, data_base);
+
+    cpu.map(5, data_base, entry_lo(0x00300000, valid | global), 0);
+    cpu.run({load_word(2, 1)});
+    CHECK(cpu.reg(2) == 111);
+
+    cpu.map(5, data_base, entry_lo(0x00380000, valid | global), 0);
+    cpu.state.jump_to(kernel_code);
+    cpu.run({load_word(2, 1)});
+    CHECK(cpu.reg(2) == 222);
+}
+
+TEST_CASE("a remembered page ends when the ASID changes") {
+    Cpu cpu;
+    cpu.set(1, data_base);
+    cpu.map(5, data_base | 7, entry_lo(0x00300000, valid), 0);
+    cpu.cop(cop0::entry_hi) = 7;
+
+    cpu.run({load_word(2, 1)});
+    REQUIRE(cpu.state.pc == kernel_code + 4);
+
+    cpu.cop(cop0::entry_hi) = 8;
+    cpu.state.jump_to(kernel_code);
+    cpu.run({load_word(2, 1)});
+
+    CHECK(exc_code(cpu.state) == 2);
+}
+
+TEST_CASE("a remembered page ends when the mode changes") {
+    Cpu cpu;
+    cpu.bus.write<u32>(data_base, 111);
+    cpu.bus.write<u32>(0x00300000, 222);
+    cpu.set(1, data_base);
+    cpu.map(5, data_base, entry_lo(0x00300000, valid | global), 0);
+
+    cpu.cop(cop0::status) = cop0::status_erl; // ERL leaves kuseg unmapped.
+    cpu.run({load_word(2, 1)});
+    CHECK(cpu.reg(2) == 111);
+
+    cpu.cop(cop0::status) = 0;
+    cpu.state.jump_to(kernel_code);
+    cpu.run({load_word(2, 1)});
+    CHECK(cpu.reg(2) == 222);
+}
+
+TEST_CASE("a page remembered for a load still faults on a store") {
+    Cpu cpu;
+    cpu.set(1, data_base);
+    cpu.map(5, data_base, entry_lo(0x00300000, valid | global), 0); // Not dirty.
+
+    cpu.run({load_word(2, 1), store_word(2, 1)});
+
+    CHECK(exc_code(cpu.state) == 1);
+}
+
 TEST_CASE("tlbwr writes the entry Random selects") {
     Cpu cpu;
     cpu.cop(cop0::random) = 21;

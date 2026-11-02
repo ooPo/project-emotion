@@ -24,8 +24,7 @@ struct Rgba {
 
 // Where one mip level lives, and its size in texels.
 struct Mip {
-    u32 base;
-    u32 width_units;
+    VramView view;
     s32 width;
     s32 height;
 };
@@ -89,14 +88,18 @@ s32 wrap(s32 coordinate, s32 size, u32 mode, s32 minimum, s32 maximum) {
 class Draw {
 public:
     Draw(const GsPrimitive& primitive, Vram& vram, const GsClut& clut)
-        : p_{primitive}, vram_{vram}, clut_{clut} {
+        : p_{primitive}, vram_{vram}, clut_{clut},
+          frame_surface_{
+              vram.surface(static_cast<Psm>(bits(p_.frame, 29, 24)),
+                           static_cast<u32>(bits(p_.frame, 8, 0)) * blocks_per_frame_unit,
+                           static_cast<u32>(bits(p_.frame, 21, 16)))},
+          z_surface_{vram.surface(static_cast<Psm>(bits(p_.zbuf, 27, 24) | 0x30),
+                                  static_cast<u32>(bits(p_.zbuf, 8, 0)) * blocks_per_frame_unit,
+                                  static_cast<u32>(bits(p_.frame, 21, 16)))} {
         frame_psm_ = static_cast<Psm>(bits(p_.frame, 29, 24));
-        frame_base_ = static_cast<u32>(bits(p_.frame, 8, 0)) * blocks_per_frame_unit;
-        frame_width_ = static_cast<u32>(bits(p_.frame, 21, 16));
         frame_mask_ = static_cast<u32>(p_.frame >> 32);
 
         z_psm_ = static_cast<Psm>(bits(p_.zbuf, 27, 24) | 0x30);
-        z_base_ = static_cast<u32>(bits(p_.zbuf, 8, 0)) * blocks_per_frame_unit;
         z_write_ = !bit(p_.zbuf, 32);
         z_limit_ = z_psm_ == Psm::Z32 ? 0xFFFFFFFF : z_psm_ == Psm::Z24 ? 0xFFFFFF : 0xFFFF;
 
@@ -342,14 +345,15 @@ private:
         const auto shrink = [level](s32 size) { return std::max(size >> level, 1); };
 
         if (level == 0) {
-            return {tex_base_, tex_width_, tex_w_, tex_h_};
+            return {vram_.view(tex_psm_, tex_base_, tex_width_), tex_w_, tex_h_};
         }
 
         const u64 source = level <= 3 ? p_.miptbp1 : p_.miptbp2;
         const unsigned low = ((level - 1) % 3) * 20;
 
-        return {static_cast<u32>(bits(source, low + 13, low)),
-                static_cast<u32>(bits(source, low + 19, low + 14)), shrink(tex_w_), shrink(tex_h_)};
+        return {vram_.view(tex_psm_, static_cast<u32>(bits(source, low + 13, low)),
+                           static_cast<u32>(bits(source, low + 19, low + 14))),
+                shrink(tex_w_), shrink(tex_h_)};
     }
 
     Rgba texel(const Mip& mip, u32 level, s32 u, s32 v) const {
@@ -363,8 +367,7 @@ private:
         const s32 y = wrap(v, mip.height, clamp_mode_v, region(bits(p_.clamp, 33, 24)),
                            region(bits(p_.clamp, 43, 34)));
 
-        const u32 raw = vram_.read_pixel(tex_psm_, mip.base, mip.width_units, static_cast<u32>(x),
-                                         static_cast<u32>(y));
+        const u32 raw = mip.view.read(static_cast<u32>(x), static_cast<u32>(y));
 
         switch (tex_psm_) {
         case Psm::Ct32:
@@ -529,8 +532,7 @@ private:
     }
 
     u32 read_frame(s32 x, s32 y) const {
-        const u32 raw = vram_.read_pixel(frame_psm_, frame_base_, frame_width_, static_cast<u32>(x),
-                                         static_cast<u32>(y));
+        const u32 raw = frame_surface_.read(static_cast<u32>(x), static_cast<u32>(y));
         if (is_16_bit(frame_psm_)) {
             return pack_ct32(unpack_ct16(raw));
         }
@@ -538,8 +540,8 @@ private:
     }
 
     void write_frame(s32 x, s32 y, u32 value) {
-        vram_.write_pixel(frame_psm_, frame_base_, frame_width_, static_cast<u32>(x),
-                          static_cast<u32>(y), is_16_bit(frame_psm_) ? pack_ct16(value) : value);
+        frame_surface_.write(static_cast<u32>(x), static_cast<u32>(y),
+                             is_16_bit(frame_psm_) ? pack_ct16(value) : value);
     }
 
     bool destination_alpha_passes(u32 destination) const {
@@ -552,8 +554,7 @@ private:
 
     bool depth_passes(s32 x, s32 y, u32 z) const {
         const auto stored = [&] {
-            return vram_.read_pixel(z_psm_, z_base_, frame_width_, static_cast<u32>(x),
-                                    static_cast<u32>(y));
+            return z_surface_.read(static_cast<u32>(x), static_cast<u32>(y));
         };
 
         switch (bits(p_.test, 18, 17)) {
@@ -650,8 +651,7 @@ private:
         }
 
         if (write_depth) {
-            vram_.write_pixel(z_psm_, z_base_, frame_width_, static_cast<u32>(f.x),
-                              static_cast<u32>(f.y), z);
+            z_surface_.write(static_cast<u32>(f.x), static_cast<u32>(f.y), z);
         }
 
         if (!write_color) {
@@ -681,14 +681,13 @@ private:
     const GsPrimitive& p_;
     Vram& vram_;
     const GsClut& clut_;
+    VramSurface frame_surface_;
+    VramSurface z_surface_;
 
     Psm frame_psm_;
-    u32 frame_base_;
-    u32 frame_width_;
     u32 frame_mask_;
 
     Psm z_psm_;
-    u32 z_base_;
     bool z_write_;
     u32 z_limit_;
 

@@ -122,6 +122,7 @@ frame hash is stable across runs.
 - [x] Formatting that card through the Browser, and keeping it across boots
 - [ ] Game saves on the card, which need something that saves
 - [x] Idle loop skipping, swizzle page tables, and `-O3` with LTO on release
+- [x] Cheaper GS pixel access, with each format's table looked up once per draw
 - [ ] GS texture sampling, which still dominates sprite-heavy screens
 - [x] Load an ELF into a booted kernel
 
