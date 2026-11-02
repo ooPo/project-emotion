@@ -87,6 +87,31 @@ void IopInterpreter::skip_idle_loop(IopState& state, u32 jump_address) {
     remaining_cycles_ = 0;
 }
 
+// Stubs are two words each, and follow a header that names the module they import from.
+void IopInterpreter::run_import_hook(IopState& state, u32 address, u32 index) {
+    constexpr u32 import_magic = 0x41E00000;
+    constexpr u32 name_offset = 12;
+    constexpr u32 name_size = 8;
+    constexpr u32 most_stubs = 256;
+
+    const u32 stub = address - 4;
+
+    for (u32 i = 1; i <= most_stubs; ++i) {
+        const u32 word = stub - i * 4;
+
+        if (load<u32>(state, word) == import_magic) {
+            std::array<char, name_size + 1> name{};
+            for (u32 at = 0; at < name_size; ++at) {
+                name[at] = static_cast<char>(load<u8>(state, word + name_offset + at));
+            }
+            if (import_hook_(state, name.data(), index)) {
+                state.jump_to(state.gpr[31]);
+            }
+            return;
+        }
+    }
+}
+
 u64 IopInterpreter::take_elapsed_cycles() {
     return std::exchange(elapsed_cycles_, 0);
 }
@@ -298,7 +323,14 @@ void IopInterpreter::execute(IopState& state, u32 raw, u32 address) {
     case 0x06: branch(signed_s <= 0); break;
     case 0x07: branch(signed_s > 0); break;
     case 0x08: write_register(state, rt, add_checked(signed_s, static_cast<s32>(extended))); break;
-    case 0x09: write_register(state, rt, s + extended); break;
+    case 0x09:
+        // `li $0, n` does nothing, so linkers use it to number an import in its stub's delay slot.
+        if (rt == 0 && rs == 0 && import_hook_) {
+            run_import_hook(state, address, immediate);
+            break;
+        }
+        write_register(state, rt, s + extended);
+        break;
     case 0x0A: write_register(state, rt, signed_s < static_cast<s32>(extended) ? 1 : 0); break;
     case 0x0B: write_register(state, rt, s < extended ? 1 : 0); break;
     case 0x0C: write_register(state, rt, s & immediate); break;

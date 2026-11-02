@@ -4,6 +4,7 @@
 #include "ee/ee_interpreter.h"
 #include "ee/ee_state.h"
 #include "host/window.h"
+#include "iop/host_files.h"
 #include "machine/elf.h"
 #include "machine/ps2.h"
 
@@ -79,6 +80,7 @@ struct Options {
     std::string_view dump_path;
     std::string_view config_path;
     std::string_view elf_path;
+    std::string_view host_path;
 };
 
 // The kernel starts OSDSYS here, with the machine fully set up, which is the moment to swap a
@@ -233,6 +235,7 @@ int usage() {
     std::println(stderr, "  --window      show the display in a window");
     std::println(stderr, "  --progress    print the machine's state every billion cycles");
     std::println(stderr, "  --elf <path>  with --bios, run a program once the kernel is up");
+    std::println(stderr, "  --host <folder>  serve the host: device from a folder");
     std::println(stderr, "  --config <path>  keep the console's settings in a file");
     std::println(stderr, "  --press <button>@<cycle>  press a controller button, and repeat");
     std::println(stderr, "  --dump-frame <path>  write the final frame as a PPM");
@@ -316,6 +319,15 @@ int main(int argc, char** argv) {
         args.erase(found, found + 2);
     }
 
+    if (const auto found = std::ranges::find(args, std::string_view{"--host"});
+        found != args.end()) {
+        if (found + 1 == args.end()) {
+            return usage();
+        }
+        options.host_path = *(found + 1);
+        args.erase(found, found + 2);
+    }
+
     if (const auto found = std::ranges::find(args, std::string_view{"--elf"});
         found != args.end()) {
         if (found + 1 == args.end()) {
@@ -386,6 +398,15 @@ int main(int argc, char** argv) {
         }
         capture_iop_console(ps2);
         schedule_presses(ps2, options.presses);
+
+        std::optional<HostFiles> host_files;
+        if (!options.host_path.empty()) {
+            host_files.emplace(ps2.iop_bus, options.host_path);
+            ps2.iop.set_import_hook(
+                [&host_files](IopState& state, std::string_view module, u32 index) {
+                    return host_files->handle(state, module, index);
+                });
+        }
 
         std::vector<u8> program;
         if (!options.elf_path.empty()) {

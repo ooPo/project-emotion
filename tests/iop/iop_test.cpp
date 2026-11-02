@@ -1,3 +1,4 @@
+#include "iop/host_files.h"
 #include "iop/iop.h"
 #include "iop/iop_dmac.h"
 #include "iop/iop_intc.h"
@@ -7,7 +8,11 @@
 #include "machine/ps2.h"
 
 #include <catch2/catch_test_macros.hpp>
+#include <filesystem>
+#include <fstream>
 #include <initializer_list>
+#include <string>
+#include <string_view>
 
 namespace {
 
@@ -998,4 +1003,99 @@ TEST_CASE("IOP: CDVD config blocks read back in order") {
     CHECK(ps2.iop_bus.read<u8>(cdvd_s_result) == 0xAA);
     ps2.iop_bus.write<u8>(cdvd_s_command, 0x41);
     CHECK(ps2.iop_bus.read<u8>(cdvd_s_result) == 0xBB);
+}
+
+namespace {
+
+constexpr u32 stub_table = 0x2000;
+constexpr u32 stub_code = stub_table + 20;
+
+// An import table for "ioman", with one linked stub that jumps to `target`.
+void write_import_stub(Cpu& cpu, u32 index, u32 target) {
+    cpu.bus.write<u32>(stub_table, 0x41E00000);
+    cpu.bus.write<u8>(stub_table + 12, 'i');
+    cpu.bus.write<u8>(stub_table + 13, 'o');
+    cpu.bus.write<u8>(stub_table + 14, 'm');
+    cpu.bus.write<u8>(stub_table + 15, 'a');
+    cpu.bus.write<u8>(stub_table + 16, 'n');
+    cpu.bus.write<u32>(stub_code, (0x02u << 26) | (target >> 2));
+    cpu.bus.write<u32>(stub_code + 4, addiu(0, 0, index));
+}
+
+constexpr u32 jal(u32 target) {
+    return (0x03u << 26) | (target >> 2);
+}
+
+} // namespace
+
+TEST_CASE("IOP: an import hook can answer a call for the real function") {
+    Cpu cpu;
+    write_import_stub(cpu, 4, 0x3000);
+    cpu.bus.write<u32>(0x3000, addiu(9, 0, 1)); // The real function
+    std::string seen;
+    u32 seen_index = 0;
+    cpu.interpreter.set_import_hook([&](IopState& state, std::string_view module, u32 index) {
+        seen = module;
+        seen_index = index;
+        state.gpr[2] = 42;
+        return true;
+    });
+
+    cpu.run({jal(stub_code), nop, addiu(3, 2, 1), nop, nop, nop});
+
+    CHECK(seen == "ioman");
+    CHECK(seen_index == 4);
+    CHECK(cpu.state.gpr[3] == 43);
+    CHECK(cpu.state.gpr[9] == 0);
+}
+
+TEST_CASE("IOP: an import hook can pass a call through") {
+    Cpu cpu;
+    write_import_stub(cpu, 4, 0x3000);
+    cpu.bus.write<u32>(0x3000, addiu(9, 0, 1));
+    cpu.interpreter.set_import_hook([](IopState&, std::string_view, u32) { return false; });
+
+    cpu.run({jal(stub_code), nop, nop, nop, nop, nop});
+
+    CHECK(cpu.state.gpr[9] == 1);
+}
+
+TEST_CASE("IOP: host files serve reads from a folder, and stay inside it") {
+    const auto folder = std::filesystem::temp_directory_path() / "ps2emu_host_test";
+    std::filesystem::create_directories(folder);
+    std::ofstream{folder / "hello.txt"} << "abcdef";
+
+    Cpu cpu;
+    HostFiles host{cpu.bus, folder};
+    const auto call = [&](u32 index, u32 a0, u32 a1 = 0, u32 a2 = 0) {
+        cpu.state.gpr[4] = a0;
+        cpu.state.gpr[5] = a1;
+        cpu.state.gpr[6] = a2;
+        CHECK(host.handle(cpu.state, "ioman", index));
+        return static_cast<s32>(cpu.state.gpr[2]);
+    };
+    const auto put_name = [&](std::string_view name) {
+        for (u32 i = 0; i <= name.size(); ++i) {
+            cpu.bus.write<u8>(data_base + i, i < name.size() ? static_cast<u8>(name[i]) : u8{0});
+        }
+    };
+
+    put_name("host:../hello.txt");
+    CHECK(call(4, data_base) < 0);
+
+    put_name("host:hello.txt");
+    const s32 file = call(4, data_base);
+    REQUIRE(file >= 0);
+
+    CHECK(call(8, static_cast<u32>(file), 0, 2) == 6);
+    CHECK(call(8, static_cast<u32>(file), 2, 0) == 2);
+    CHECK(call(6, static_cast<u32>(file), data_base + 0x100, 100) == 4);
+    CHECK(cpu.bus.read<u8>(data_base + 0x100) == 'c');
+    CHECK(call(5, static_cast<u32>(file)) == 0);
+
+    put_name("rom0:OSDSYS");
+    cpu.state.gpr[4] = data_base;
+    CHECK_FALSE(host.handle(cpu.state, "ioman", 4));
+
+    std::filesystem::remove_all(folder);
 }

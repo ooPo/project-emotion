@@ -114,7 +114,8 @@ frame hash is stable across runs.
 - [x] OSDSYS's main menu, reached with scripted presses and no memory card
 - [x] Console settings kept in a file with `--config`, which skips first-run setup
 - [x] Running an ELF through the booted kernel with `--elf`
-- [ ] gsKit samples that stay black, which may need files from a host device
+- [x] A `host:` device, served from a folder with `--host`
+- [ ] Assets for the gsKit samples that load files, which aren't in `roms/`
 - [ ] Memory cards, then entering the Browser
 - [x] Idle loop skipping, swizzle page tables, and `-O3` with LTO on release
 - [ ] GS texture sampling, which still dominates sprite-heavy screens

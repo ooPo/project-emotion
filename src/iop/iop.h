@@ -8,6 +8,7 @@
 #include <functional>
 #include <memory>
 #include <stdexcept>
+#include <string_view>
 #include <utility>
 
 // Thrown for IOP behaviour the emulator can't handle yet.
@@ -70,15 +71,21 @@ public:
     // Called before each instruction, for debugging tools.
     using StepHook = std::function<void(const IopState&)>;
 
+    // Called when a module calls another through an import stub. Returning true means the call was
+    // answered, so it returns to its caller without running the real function.
+    using ImportHook = std::function<bool(IopState&, std::string_view module, u32 index)>;
+
     explicit IopInterpreter(Bus& bus) : bus_{bus} {}
 
     u64 run(IopState& state, u64 max_cycles);
     u64 take_elapsed_cycles();
     void set_remaining_cycles(u64 cycles) { remaining_cycles_ = cycles; }
     void set_step_hook(StepHook hook) { step_hook_ = std::move(hook); }
+    void set_import_hook(ImportHook hook) { import_hook_ = std::move(hook); }
 
 private:
     void step(IopState& state);
+    void run_import_hook(IopState& state, u32 address, u32 index);
     void skip_idle_loop(IopState& state, u32 jump_address);
     void execute(IopState& state, u32 raw, u32 address);
     void write_register(IopState& state, u32 reg, u32 value);
@@ -90,6 +97,7 @@ private:
 
     Bus& bus_;
     StepHook step_hook_;
+    ImportHook import_hook_;
     u64 elapsed_cycles_ = 0;
     u64 remaining_cycles_ = 0;
     u32 written_register_ = 0;
@@ -106,6 +114,9 @@ public:
     void set_interrupt_line(bool asserted);
     void set_step_hook(IopInterpreter::StepHook hook) {
         interpreter_.set_step_hook(std::move(hook));
+    }
+    void set_import_hook(IopInterpreter::ImportHook hook) {
+        interpreter_.set_import_hook(std::move(hook));
     }
 
     // These bring guest time up to date around a device access, like the EE's.

@@ -319,6 +319,20 @@ reboot at that moment, so a program that depends on those modules may differ.
 screen. It looks as if the sample ended and the kernel went back to OSDSYS, which
 also shows that entering the Browser works without a memory card.
 
+### `li $0, n` marks every IOP import
+
+*Observed.* A linked import stub is `j function` with `li $0, n` in its delay slot.
+Writing to `$0` does nothing, so that instruction appears nowhere else in practice,
+and the module's name sits in a header just before the stubs. Catching it finds
+every call between modules with no addresses, and it survives IOP reboots. It costs
+nothing on other instructions. This is how `host:` is served.
+
+### Retail BIOSes have no `host:` device
+
+*Observed.* gsKit's samples expect a debug station's `host:` device, which a retail
+BIOS doesn't have, so they stayed black rather than failing visibly. The files they
+want, such as `bigtex.bmp`, `fhdbg.jpg` and `dejavu.bmp`, come from gsKit itself.
+
 ### Reading the guest's own code beat guessing
 
 *Observed.* Four theories about the pad were wrong, including a blocked thread, an
