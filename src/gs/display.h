@@ -16,6 +16,20 @@ struct GsFrame {
 // The privileged registers, indexed by their address / 0x10.
 using GsPrivilegedRegisters = std::array<u64, 16>;
 
+inline constexpr Tick ntsc_ticks_per_line = 9372 * ticks_per_bus_cycle; // About 15.734 kHz
+
+// The shape of the video signal. Software racing the beam counts these lines, so a 1080i program
+// waits for lines that a fixed NTSC timing would never reach.
+struct GsVideoTiming {
+    u32 lines_in_even_field = 262;
+    u32 lines_in_odd_field = 263;
+    u32 display_lines = 240;
+    Tick ticks_per_line = ntsc_ticks_per_line;
+};
+
+// The timing that the sync registers ask for, or NTSC until they have been programmed.
+GsVideoTiming video_timing(const GsPrivilegedRegisters& registers);
+
 // Builds what the PCRTC would send to the screen, from its two read circuits and merge circuit.
 // Each circuit's image is scaled back down by its magnification, so a frame is in framebuffer
 // pixels rather than video clocks. Interlaced field reading isn't modelled.

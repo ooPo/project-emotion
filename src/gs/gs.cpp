@@ -28,10 +28,6 @@ constexpr u64 csr_id = 0x55;
 
 constexpr unsigned imr_shift = 8; // IMR's mask bits sit eight above the CSR flags
 
-constexpr u32 lines_in_even_field = 262;
-constexpr u32 lines_in_odd_field = 263;
-constexpr Tick hblank_length = Gs::ticks_per_line / 6;
-
 constexpr u32 transfer_host_to_local = 0;
 constexpr u32 transfer_local_to_host = 1;
 constexpr u32 transfer_local_to_local = 2;
@@ -61,19 +57,26 @@ Gs::Gs(Scheduler& scheduler)
 }
 
 void Gs::raise_status(u32 flag) {
-    const bool newly_set = (csr_ & flag) == 0;
-    const bool unmasked = (imr_ & (u64{flag} << imr_shift)) == 0;
-
     csr_ |= flag;
+    update_interrupt();
+}
 
-    if (newly_set && unmasked && on_interrupt) {
+// The line follows whichever flags are set and unmasked, so unmasking a flag that went up long ago
+// interrupts straight away. gsKit installs its h-sync handler that way, and waits on it forever.
+void Gs::update_interrupt() {
+    const bool asserted = (csr_ & csr_flags & ~(imr_ >> imr_shift)) != 0;
+    const bool rising = asserted && !interrupt_line_;
+
+    interrupt_line_ = asserted;
+
+    if (rising && on_interrupt) {
         on_interrupt();
     }
 }
 
 void Gs::begin_line() {
     const Tick now = scheduler_.now();
-    const u32 lines = odd_field_ ? lines_in_odd_field : lines_in_even_field;
+    const u32 lines = odd_field_ ? timing_.lines_in_odd_field : timing_.lines_in_even_field;
 
     raise_status(csr_hsync);
     if (on_hblank) {
@@ -82,7 +85,7 @@ void Gs::begin_line() {
 
     ++line_;
 
-    if (line_ == display_lines) {
+    if (line_ == timing_.display_lines) {
         raise_status(csr_vsync);
         if (on_vblank) {
             on_vblank(true);
@@ -90,13 +93,14 @@ void Gs::begin_line() {
     } else if (line_ >= lines) {
         line_ = 0;
         odd_field_ = !odd_field_;
+        timing_ = video_timing(privileged_);
         if (on_vblank) {
             on_vblank(false);
         }
     }
 
-    scheduler_.schedule(now + hblank_length, [this] { end_hblank(); });
-    scheduler_.schedule(now + ticks_per_line, [this] { begin_line(); });
+    scheduler_.schedule(now + timing_.ticks_per_line / 6, [this] { end_hblank(); });
+    scheduler_.schedule(now + timing_.ticks_per_line, [this] { begin_line(); });
 }
 
 void Gs::end_hblank() {
@@ -508,7 +512,17 @@ void Gs::copy_local_to_local() {
     }
 }
 
-u128 Gs::read(u32 address, unsigned) {
+u128 Gs::read(u32 address, unsigned size) {
+    constexpr u32 register_size = 8;
+
+    // Registers are read by byte too: gsKit fetches the field flag from CSR's second byte.
+    if (size < register_size) {
+        const u32 offset = address % register_size;
+        u128 value{};
+        value.dwords[0] = read(address - offset, register_size).dwords[0] >> (offset * 8);
+        return value;
+    }
+
     u128 value{};
 
     switch (address) {
@@ -542,8 +556,12 @@ void Gs::write(u32 address, unsigned, u128 value) {
             csr_ = 0;
             transfer_active_ = false;
         }
+        update_interrupt();
         break;
-    case imr_address: imr_ = written; break;
+    case imr_address:
+        imr_ = written;
+        update_interrupt();
+        break;
     case busdir_address: busdir_ = written; break;
     case siglblid_address:
         signal_id_ = static_cast<u32>(written);

@@ -20,7 +20,7 @@ public:
     static constexpr u32 base_address = 0x12000000;
     static constexpr u32 mapped_size = 0x2000;
 
-    static constexpr Tick ticks_per_line = 9372 * ticks_per_bus_cycle; // About 15.734 kHz, NTSC
+    static constexpr Tick ticks_per_line = ntsc_ticks_per_line;
     static constexpr u32 display_lines = 240;
 
     // General registers, from the GIF.
@@ -100,6 +100,7 @@ private:
     void begin_line();
     void end_hblank();
     void raise_status(u32 flag);
+    void update_interrupt();
     void start_transfer(u32 direction);
     void write_transfer_bytes(u64 value);
     void write_transfer_pixel(u32 value);
@@ -122,10 +123,12 @@ private:
 
     u64 csr_ = 0;
     u64 imr_ = 0x7F00;
+    bool interrupt_line_ = false;
     u64 busdir_ = 0;
     u32 signal_id_ = 0;
     u32 label_id_ = 0;
 
+    GsVideoTiming timing_{};
     u32 line_ = 0;
     bool odd_field_ = false;
 

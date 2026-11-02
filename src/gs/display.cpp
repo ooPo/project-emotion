@@ -9,7 +9,9 @@
 namespace {
 
 constexpr u32 reg_pmode = 0x0;
+constexpr u32 reg_smode1 = 0x1;
 constexpr u32 reg_smode2 = 0x2;
+constexpr u32 reg_syncv = 0x6;
 constexpr u32 reg_dispfb1 = 0x7;
 constexpr u32 reg_display1 = 0x8;
 constexpr u32 reg_dispfb2 = 0x9;
@@ -78,6 +80,43 @@ u32 mix(u32 front, u32 back, u32 alpha) {
 }
 
 } // namespace
+
+GsVideoTiming video_timing(const GsPrivilegedRegisters& registers) {
+    constexpr u32 pal_lines = 625;
+    constexpr Tick ntsc_ticks_per_frame = 525 * ntsc_ticks_per_line;
+    constexpr Tick pal_ticks_per_frame = pal_lines * 9437 * ticks_per_bus_cycle;
+    constexpr u64 standard_definition_divider = 4;
+
+    const u64 smode1 = registers[reg_smode1];
+    const u64 syncv = registers[reg_syncv];
+
+    const u32 front_porch = static_cast<u32>(bits(syncv, 9, 0) + bits(syncv, 19, 10));
+    const u32 back_porch = static_cast<u32>(bits(syncv, 31, 20) + bits(syncv, 41, 32));
+    const u32 active = static_cast<u32>(bits(syncv, 52, 42));
+    const u32 sync = static_cast<u32>(bits(syncv, 63, 53));
+    const u32 lines = front_porch + back_porch + active + sync;
+
+    if (lines == 0) {
+        return {};
+    }
+
+    // SYNCV describes a whole frame. Standard definition's line clock is slow enough that it always
+    // splits a frame across two fields, which keeps 240p apart from 480p.
+    const bool two_fields =
+        bit(registers[reg_smode2], 0) || bits(smode1, 24, 21) >= standard_definition_divider;
+    const Tick ticks_per_frame = lines == pal_lines ? pal_ticks_per_frame : ntsc_ticks_per_frame;
+
+    if (two_fields) {
+        return {.lines_in_even_field = lines / 2,
+                .lines_in_odd_field = lines - lines / 2,
+                .display_lines = active / 2,
+                .ticks_per_line = ticks_per_frame / lines};
+    }
+    return {.lines_in_even_field = lines,
+            .lines_in_odd_field = lines,
+            .display_lines = active,
+            .ticks_per_line = ticks_per_frame / 2 / lines};
+}
 
 GsFrame compose_frame(const GsPrivilegedRegisters& registers, const Vram& vram) {
     const u64 pmode = registers[reg_pmode];

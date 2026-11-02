@@ -279,6 +279,52 @@ TEST_CASE("the field flag alternates") {
     CHECK((rig.read(csr) & csr_field) == 0);
 }
 
+TEST_CASE("unmasking a flag that is already up interrupts at once") {
+    constexpr u32 imr_address = 0x12001010;
+    constexpr u64 unmask_hsync = 0x7B00;
+
+    Rig rig;
+    rig.run_lines(1);
+    REQUIRE((rig.read(csr) & csr_hsync) != 0);
+    REQUIRE(rig.interrupts == 0);
+
+    u128 mask{};
+    mask.dwords[0] = unmask_hsync;
+    rig.gs.write(imr_address, 8, mask);
+
+    CHECK(rig.interrupts == 1);
+}
+
+TEST_CASE("CSR's field flag can be read as a byte") {
+    Rig rig;
+
+    rig.run_lines(262);
+
+    CHECK((rig.gs.read(csr + 1, 1).dwords[0] & 0x20) != 0);
+}
+
+TEST_CASE("a new video mode takes effect at the next field") {
+    constexpr u32 smode2 = 0x12000020;
+    constexpr u32 syncv = 0x12000060;
+
+    Rig rig;
+    u128 interlaced{};
+    interlaced.dwords[0] = 1;
+    u128 hd1080{};
+    hd1080.dwords[0] = 0x0150E00201C00005;
+    rig.gs.write(smode2, 8, interlaced);
+    rig.gs.write(syncv, 8, hd1080);
+
+    rig.run_lines(262);
+    CHECK(rig.vblank_ends == 1);
+
+    rig.scheduler.run_until(Gs::ticks_per_line * 262 + 500 * (Gs::ticks_per_line / 2));
+    CHECK(rig.vblank_starts == 1);
+
+    rig.scheduler.run_until(Gs::ticks_per_line * 262 + 562 * (Gs::ticks_per_line / 2));
+    CHECK(rig.vblank_starts == 2);
+}
+
 TEST_CASE("CSR identifies the chip") {
     Rig rig;
 

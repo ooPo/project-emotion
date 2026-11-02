@@ -216,3 +216,69 @@ TEST_CASE("a frame hash includes its shape") {
 
     CHECK(hash_frame(wide) != hash_frame(tall));
 }
+
+namespace {
+
+constexpr u32 smode1 = 0x1;
+constexpr u32 syncv = 0x6;
+
+// What the kernel programs for each video mode.
+constexpr u64 ntsc_smode1 = 0x740814504;
+constexpr u64 ntsc_syncv = 0x00C7800601A01801;
+constexpr u64 hd1080_smode1 = 0x3402204B2;
+constexpr u64 hd1080_syncv = 0x0150E00201C00005;
+constexpr u64 hd720_smode1 = 0x13402204B2;
+constexpr u64 hd720_syncv = 0x00AB400001400005;
+
+GsVideoTiming timing_for(u64 mode, u64 sync, u64 interlaced) {
+    GsPrivilegedRegisters registers{};
+    registers[smode1] = mode;
+    registers[smode2] = interlaced;
+    registers[syncv] = sync;
+    return video_timing(registers);
+}
+
+} // namespace
+
+TEST_CASE("unprogrammed sync registers mean NTSC") {
+    const GsVideoTiming timing = video_timing(GsPrivilegedRegisters{});
+
+    CHECK(timing.lines_in_even_field == 262);
+    CHECK(timing.lines_in_odd_field == 263);
+    CHECK(timing.display_lines == 240);
+    CHECK(timing.ticks_per_line == ntsc_ticks_per_line);
+}
+
+TEST_CASE("NTSC's sync registers describe a 525 line frame") {
+    const GsVideoTiming timing = timing_for(ntsc_smode1, ntsc_syncv, 1);
+
+    CHECK(timing.lines_in_even_field == 262);
+    CHECK(timing.lines_in_odd_field == 263);
+    CHECK(timing.display_lines == 240);
+    CHECK(timing.ticks_per_line == ntsc_ticks_per_line);
+}
+
+TEST_CASE("standard definition keeps two fields when it isn't interlaced") {
+    const GsVideoTiming timing = timing_for(ntsc_smode1, ntsc_syncv, 0);
+
+    CHECK(timing.lines_in_even_field == 262);
+    CHECK(timing.ticks_per_line == ntsc_ticks_per_line);
+}
+
+TEST_CASE("1080i splits 1125 lines across two fields") {
+    const GsVideoTiming timing = timing_for(hd1080_smode1, hd1080_syncv, 1);
+
+    CHECK(timing.lines_in_even_field == 562);
+    CHECK(timing.lines_in_odd_field == 563);
+    CHECK(timing.display_lines == 540);
+    CHECK(timing.ticks_per_line < ntsc_ticks_per_line / 2);
+}
+
+TEST_CASE("720p scans all 750 lines in one field") {
+    const GsVideoTiming timing = timing_for(hd720_smode1, hd720_syncv, 0);
+
+    CHECK(timing.lines_in_even_field == 750);
+    CHECK(timing.lines_in_odd_field == 750);
+    CHECK(timing.display_lines == 720);
+    CHECK(timing.ticks_per_line == 525 * ntsc_ticks_per_line / 2 / 750);
+}

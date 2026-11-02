@@ -481,6 +481,34 @@ their hashes are stored.
 *Observed.* When all the test programs passed first time, a deliberately broken
 copy confirmed the harness could actually report `FAIL`.
 
+### The GS interrupt is a level, not an edge
+
+*Observed.* gsKit's `hires` and `coverflow` samples sat idle forever. `CSR.HSINT` had been
+set since long before anything cared, and they unmasked it in `IMR` and waited. Raising
+the interrupt only when a flag was newly set meant unmasking did nothing, and the handler
+that clears the flag never ran. The line now follows `CSR & ~IMR`.
+
+### Video timing lives in `SYNCV`
+
+*Observed.* Adding up `SYNCV`'s six fields gives a frame's length in lines: 525 for NTSC,
+750 for 720p and 1125 for 1080i. `hires` waits for line 405 of a field, which fixed NTSC
+timing never reaches. The field layout comes from PCSX2 by memory, and the totals are the
+evidence for it. Separating 240p from 480p by `SMODE1`'s divider is inference, not yet
+run against either mode, and PAL's 625 lines are untested too.
+
+### Reading byte 1 of `CSR`
+
+*Observed.* gsKit reads the field flag with `lbu` at `0x12001001`, so GS registers have
+to answer byte reads away from their base address.
+
+### High resolution by racing the beam
+
+*Observed.* gsKit's `hires` writes `DISPFB` once, then redraws slices of the buffer from
+h-sync interrupts while it is being scanned out, in three passes at lines 0, 192 and 384.
+Each line is only correct when the beam reaches it, so no single moment of VRAM holds the
+picture. Composing a frame at one instant shows bands of stale drawing. It needs a
+frame built line by line, which isn't done yet.
+
 ## Still unexplained
 
 - What the block at `0x1A000000` is.
