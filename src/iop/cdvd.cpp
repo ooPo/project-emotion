@@ -31,6 +31,8 @@ constexpr u8 s_forbid_dvd = 0x15;
 constexpr u8 s_read_model = 0x17;
 constexpr u8 s_boot_certify = 0x1A;
 constexpr u8 s_open_config = 0x40;
+constexpr u8 s_card_auth_first = 0x80;
+constexpr std::size_t card_auth_result_size = 16;
 constexpr u8 s_read_config = 0x41;
 constexpr u8 s_write_config = 0x42;
 constexpr u8 s_close_config = 0x43;
@@ -114,6 +116,14 @@ void Cdvd::write_config() {
 void Cdvd::run_s_command(u8 command) {
     s_command_ = command;
     s_results_.clear();
+
+    // MagicGate asks the mechanism to check a memory card with these. The real ones are
+    // cryptography, but SECRMAN only needs to see a first byte of zero, which means success.
+    if ((command & 0xF0) == s_card_auth_first) {
+        s_results_.assign(card_auth_result_size, 0);
+        s_params_.clear();
+        return;
+    }
 
     switch (command) {
     case s_subcommand: run_subcommand(); break;

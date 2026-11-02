@@ -93,6 +93,12 @@ u32 IopDmac::transfer_words(u32 index) const {
     return block_words * std::max(bits(bcr, 31, 16), u32{1});
 }
 
+u32 IopDmac::block_bytes(u32 index) const {
+    const u32 block_words = bits(channels_[index].bcr, 15, 0);
+
+    return (block_words != 0 ? block_words : 0x10000) * 4;
+}
+
 Tick IopDmac::transfer_time(u32 index) const {
     return transfer_words(index) * ticks_per_iop_cycle;
 }
@@ -204,6 +210,10 @@ void IopDmac::run_sio2_in() {
     Channel& channel = channels_[channel_sio2_in];
     const u32 bytes = transfer_words(channel_sio2_in) * 4;
 
+    if (sio2_input_block) {
+        sio2_input_block(block_bytes(channel_sio2_in));
+    }
+
     for (u32 i = 0; i < bytes; ++i) {
         sio2_write(bus_.read<u8>(channel.madr));
         channel.madr += 1;
@@ -221,6 +231,9 @@ void IopDmac::run_sio2_out() {
     const u32 bytes = transfer_words(channel_sio2_out) * 4;
 
     for (u32 i = 0; i < bytes; ++i) {
+        if (sio2_output_block && i % block_bytes(channel_sio2_out) == 0) {
+            sio2_output_block(block_bytes(channel_sio2_out));
+        }
         bus_.write<u8>(channel.madr, sio2_read());
         channel.madr += 1;
     }

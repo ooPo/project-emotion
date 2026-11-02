@@ -16,6 +16,7 @@ target_link_libraries(ps2_vu PUBLIC ps2_bus PRIVATE ps2_warnings)
 add_library(ps2_iop STATIC
     iop/cdvd.cpp
     iop/host_files.cpp
+    iop/memory_card.cpp
     iop/iop.cpp
     iop/iop_dmac.cpp
     iop/iop_intc.cpp

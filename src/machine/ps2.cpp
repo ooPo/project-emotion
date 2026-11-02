@@ -94,6 +94,8 @@ Ps2 make_ps2(std::span<const u8> bios) {
     cdvd.on_interrupt = [&iop_intc] { iop_intc.raise(IopIntc::cdvd); };
     iop_dmac.sio2_write = [&sio2](u8 value) { sio2.write_data(value); };
     iop_dmac.sio2_read = [&sio2] { return sio2.read_data(); };
+    iop_dmac.sio2_input_block = [&sio2](u32 bytes) { sio2.set_input_block(bytes); };
+    iop_dmac.sio2_output_block = [&sio2](u32 bytes) { sio2.pad_next_reply(bytes); };
     iop_dmac.sio2_replies_ready = [&sio2] { return sio2.replies_ready(); };
     sio2.on_replies_ready = [&iop_dmac] { iop_dmac.wake(IopDmac::channel_sio2_out); };
     sio2.on_interrupt = [&iop_intc] { iop_intc.raise(IopIntc::sio2); };

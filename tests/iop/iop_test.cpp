@@ -676,9 +676,19 @@ constexpr u32 sio2_ctrl = 0x1F808268;
 constexpr u32 sio2_recv1 = 0x1F80826C;
 
 // A real length of 3 bytes, on port 0.
-constexpr u32 sio2_command = 3u << 18;
+constexpr u32 sio2_command = (3u << 18) | (3u << 8);
 
 } // namespace
+
+struct Sio2Rig {
+    Ps2 ps2 = make_ps2();
+
+    void write_block(std::initializer_list<u8> bytes) {
+        for (const u8 byte : bytes) {
+            ps2.sio2.write_data(byte);
+        }
+    }
+};
 
 TEST_CASE("IOP: an SIO2 command with nothing connected finishes and interrupts") {
     Ps2 ps2 = make_ps2();
@@ -705,6 +715,34 @@ TEST_CASE("IOP: SIO2 replies with one byte for each byte of a command") {
         CHECK(ps2.sio2.read(sio2_fifo_out, 1).words[0] == 0xFF);
     }
     CHECK(ps2.sio2.read(sio2_fifo_out, 1).words[0] == 0);
+}
+
+TEST_CASE("IOP: an SIO2 queue ends at its first empty slot") {
+    Ps2 ps2 = make_ps2();
+
+    ps2.iop_bus.write<u32>(sio2_send3 + 8, sio2_command);
+    ps2.iop_bus.write<u32>(sio2_ctrl, 1);
+
+    CHECK(ps2.sio2.read(sio2_recv1, 4).words[0] == 0x1100);
+}
+
+TEST_CASE("IOP: DMA gives each SIO2 command a whole block") {
+    Sio2Rig rig;
+
+    rig.write_block({0x01, 0x42, 0xAA, 0xAA});
+    rig.write_block({0x01, 0x42, 0xAA, 0xAA});
+    rig.ps2.sio2.set_input_block(4);
+    rig.ps2.iop_bus.write<u32>(sio2_send3, (2u << 18) | (2u << 8));
+    rig.ps2.iop_bus.write<u32>(sio2_send3 + 4, (2u << 18) | (2u << 8) | 1);
+    rig.ps2.iop_bus.write<u32>(sio2_ctrl, 1);
+
+    rig.ps2.sio2.pad_next_reply(4);
+    rig.ps2.sio2.read_data();
+    rig.ps2.sio2.read_data();
+
+    CHECK(rig.ps2.sio2.read_data() == 0);
+    CHECK(rig.ps2.sio2.read_data() == 0);
+    CHECK(rig.ps2.sio2.read_data() == 0xFF);
 }
 
 TEST_CASE("IOP: resetting SIO2 drops old replies") {
@@ -869,7 +907,7 @@ TEST_CASE("IOP: SIO2 carries a poll to the pad and back through its FIFOs") {
     Ps2 ps2 = make_ps2();
     ps2.sio2.pad().set_button(Pad::Button::Start, true);
 
-    ps2.iop_bus.write<u32>(sio2_send3, 5u << 18);
+    ps2.iop_bus.write<u32>(sio2_send3, (5u << 18) | (5u << 8));
     for (const int byte : {0x01, 0x42, 0x00, 0x00, 0x00}) {
         ps2.iop_bus.write<u8>(0x1F808260, static_cast<u8>(byte));
     }
@@ -898,7 +936,7 @@ TEST_CASE("IOP: DMA moves SIO2 commands and replies") {
 
     rig.ps2.iop_dmac.write(dpcr2, (1u << 19) | (1u << 23));
     rig.ps2.iop_bus.write<u32>(0x1000, 0x00004201);
-    rig.ps2.iop_bus.write<u32>(sio2_send3, 4u << 18);
+    rig.ps2.iop_bus.write<u32>(sio2_send3, (4u << 18) | (4u << 8));
 
     rig.ps2.iop_dmac.write(d11_madr, 0x1000);
     rig.ps2.iop_dmac.write(d11_bcr, 0x00010001);
@@ -919,7 +957,7 @@ TEST_CASE("IOP: DMA moves SIO2 commands and replies") {
 TEST_CASE("IOP: an SIO2 start keeps its queued bytes despite the reset bits") {
     Ps2 ps2 = make_ps2();
 
-    ps2.iop_bus.write<u32>(sio2_send3, 5u << 18);
+    ps2.iop_bus.write<u32>(sio2_send3, (5u << 18) | (5u << 8));
     for (const int byte : {0x01, 0x42, 0x00, 0x00, 0x00}) {
         ps2.iop_bus.write<u8>(0x1F808260, static_cast<u8>(byte));
     }
@@ -971,8 +1009,8 @@ TEST_CASE("IOP: the RTC follows guest time") {
 TEST_CASE("IOP: RECV1 flags each command whose peripheral didn't answer") {
     Ps2 ps2 = make_ps2();
 
-    ps2.iop_bus.write<u32>(sio2_send3, 2u << 18);
-    ps2.iop_bus.write<u32>(sio2_send3 + 4, (2u << 18) | 1);
+    ps2.iop_bus.write<u32>(sio2_send3, (2u << 18) | (2u << 8));
+    ps2.iop_bus.write<u32>(sio2_send3 + 4, (2u << 18) | (2u << 8) | 1);
     for (const int byte : {0x01, 0x42, 0x01, 0x42}) {
         ps2.iop_bus.write<u8>(0x1F808260, static_cast<u8>(byte));
     }

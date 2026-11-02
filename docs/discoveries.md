@@ -513,6 +513,36 @@ The start of the picture matters too. gsKit's targets count h-syncs from v-sync,
 picture begins at `DISPLAY`'s DY rather than straight after blanking. Starting a few lines
 late left one corrupt row above a pass boundary, because the next pass had already begun.
 
+### Memory card replies were read out of the BIOS
+
+*Observed.* What I remembered of the card protocol put the `0x2B` acknowledge at index 1.
+`SECRMAN` and `MCMAN` are in ROM, and they show otherwise: a plain command ends in the
+acknowledge and terminator, and one carrying data has the acknowledge ahead of the data
+and an XOR checksum in its place. A reply's last byte being `0x66` means an error.
+`MCMAN` changes the terminator from `0x55` to `0x5A`, and checks for it.
+
+Each `0xF0` authentication step has its own shape: steps 1, 2, 4, 0xF, 0x11 and 0x13 send
+data, 6, 7 and 0xB take data, and the rest only acknowledge.
+
+### MagicGate is stubbed
+
+*Inferred.* `SECRMAN` asks the mechanism to verify the card with S-commands `0x80` to
+`0x8F`, and only tests the first result byte. All of them answer with zeros, so the card
+sends no real data and any card passes. Software that wants a real MagicGate signature,
+as opposed to `SECRMAN`'s pass, won't get one.
+
+### The SIO2 queue stops at the first empty slot
+
+*Observed.* `sio2man` doesn't clear the queue. Running all 16 slots reran stale commands
+from longer transfers, whose missing peripherals set `RECV1`'s high bits, and `SECRMAN`
+rejected the transfer even though the card had replied correctly.
+
+### SIO2 commands have separate send and receive lengths
+
+*Observed.* A command has a send length at bit 8 and a receive length at bit 18. Under
+DMA, each command takes up a whole block in both directions: `MCMAN` uses 144-byte blocks,
+so input past the send length is thrown away and replies are padded.
+
 ## Still unexplained
 
 - What the block at `0x1A000000` is.

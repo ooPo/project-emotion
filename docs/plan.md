@@ -118,7 +118,9 @@ frame hash is stable across runs.
 - [x] Assets for the gsKit samples that load files
 - [x] Video timing from the sync registers, and a level-driven GS interrupt
 - [x] Build frames line by line, for `hires` and `coverflow`'s beam racing
-- [ ] Memory cards, then entering the Browser
+- [x] A memory card in slot 1 with `--memcard`, shown in the Browser
+- [x] Formatting that card through the Browser, and keeping it across boots
+- [ ] Game saves on the card, which need something that saves
 - [x] Idle loop skipping, swizzle page tables, and `-O3` with LTO on release
 - [ ] GS texture sampling, which still dominates sprite-heavy screens
 - [x] Load an ELF into a booted kernel

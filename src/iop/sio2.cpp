@@ -2,6 +2,7 @@
 
 #include "common/bits.h"
 
+#include <algorithm>
 #include <vector>
 
 namespace {
@@ -29,6 +30,8 @@ constexpr u32 recv2_always = 0xF;
 
 constexpr u8 reply_nothing_connected = 0xFF;
 constexpr u8 peripheral_pad = 0x01;
+constexpr u8 peripheral_memory_card = 0x81;
+constexpr u32 port_memory_card = 2;
 constexpr Tick transfer_time = 1024 * ticks_per_iop_cycle;
 
 } // namespace
@@ -36,7 +39,22 @@ constexpr Tick transfer_time = 1024 * ticks_per_iop_cycle;
 void Sio2::reset() {
     input_.clear();
     replies_.clear();
+    reply_lengths_.clear();
+    input_block_ = 0;
     replies_ready_ = false;
+}
+
+void Sio2::pad_next_reply(u32 block_bytes) {
+    if (reply_lengths_.empty()) {
+        return;
+    }
+
+    const u32 length = reply_lengths_.front();
+    reply_lengths_.pop_front();
+
+    if (block_bytes > length && length <= replies_.size()) {
+        replies_.insert(replies_.begin() + length, block_bytes - length, u8{0});
+    }
 }
 
 u8 Sio2::read_data() {
@@ -61,16 +79,26 @@ void Sio2::run_commands() {
     u32 missing = 0;
     u32 index = 0;
 
+    // The queue ends at the first empty slot. Past that are commands from longer transfers.
     for (const u32 command : commands_) {
-        const u32 length = bits(command, 24, 18);
+        if (command == 0) {
+            break;
+        }
+
+        // A command clocks both ways at once, for the longer of its send and receive lengths. A
+        // memory card read sends a few bytes and receives a whole packet.
+        const u32 send_length = bits(command, 16, 8);
+        const u32 receive_length = bits(command, 26, 18);
+        const u32 length = std::max(send_length, receive_length);
         std::vector<u8> sent(length);
         std::vector<u8> reply(length, reply_nothing_connected);
 
-        for (u8& byte : sent) {
-            if (!input_.empty()) {
-                byte = input_.front();
-                input_.pop_front();
-            }
+        for (u32 i = 0; i < send_length && !input_.empty(); ++i) {
+            sent[i] = input_.front();
+            input_.pop_front();
+        }
+        for (u32 i = send_length; i < input_block_ && !input_.empty(); ++i) {
+            input_.pop_front();
         }
 
         if (length > 1 && warned_(bits(command, 1, 0) << 16 | u32{sent[0]} << 8 | sent[1])) {
@@ -80,10 +108,14 @@ void Sio2::run_commands() {
 
         if (length > 0 && sent[0] == peripheral_pad && bits(command, 1, 0) == 0) {
             pad_.exchange(sent, reply);
+        } else if (length > 0 && sent[0] == peripheral_memory_card &&
+                   bits(command, 1, 0) == port_memory_card && memory_card_.inserted()) {
+            memory_card_.exchange(sent, reply);
         } else if (length > 0) {
             missing |= 1u << index;
         }
-        replies_.insert(replies_.end(), reply.begin(), reply.end());
+        replies_.insert(replies_.end(), reply.begin(), reply.begin() + receive_length);
+        reply_lengths_.push_back(receive_length);
         ++index;
     }
 

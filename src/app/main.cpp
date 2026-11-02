@@ -79,6 +79,7 @@ struct Options {
     std::vector<ScriptedPress> presses;
     std::string_view dump_path;
     std::string_view config_path;
+    std::string_view memory_card_path;
     std::string_view elf_path;
     std::string_view host_path;
 };
@@ -206,6 +207,13 @@ int run(Ps2& ps2, u64 cycles, const Options& options) {
         status = 1;
     }
 
+    if (!options.memory_card_path.empty()) {
+        const auto image = ps2.sio2.memory_card().image();
+        std::ofstream file{std::filesystem::path{options.memory_card_path}, std::ios::binary};
+        file.write(reinterpret_cast<const char*>(image.data()),
+                   static_cast<std::streamsize>(image.size()));
+    }
+
     if (!options.config_path.empty()) {
         const auto config = ps2.cdvd.config();
         std::ofstream file{std::filesystem::path{options.config_path}, std::ios::binary};
@@ -237,6 +245,7 @@ int usage() {
     std::println(stderr, "  --elf <path>  with --bios, run a program once the kernel is up");
     std::println(stderr, "  --host <folder>  serve the host: device from a folder");
     std::println(stderr, "  --config <path>  keep the console's settings in a file");
+    std::println(stderr, "  --memcard <path>  keep a memory card in slot 1 in a file");
     std::println(stderr, "  --press <button>@<cycle>  press a controller button, and repeat");
     std::println(stderr, "  --dump-frame <path>  write the final frame as a PPM");
     return 2;
@@ -337,6 +346,15 @@ int main(int argc, char** argv) {
         args.erase(found, found + 2);
     }
 
+    if (const auto found = std::ranges::find(args, std::string_view{"--memcard"});
+        found != args.end()) {
+        if (found + 1 == args.end()) {
+            return usage();
+        }
+        options.memory_card_path = *(found + 1);
+        args.erase(found, found + 2);
+    }
+
     if (const auto found = std::ranges::find(args, std::string_view{"--config"});
         found != args.end()) {
         if (found + 1 == args.end()) {
@@ -394,6 +412,14 @@ int main(int argc, char** argv) {
             if (const auto saved = read_file(options.config_path);
                 saved && saved->size() == ps2.cdvd.config().size()) {
                 std::ranges::copy(*saved, ps2.cdvd.config().begin());
+            }
+        }
+        if (!options.memory_card_path.empty()) {
+            const auto saved = read_file(options.memory_card_path);
+            if (saved) {
+                ps2.sio2.memory_card().insert(*saved);
+            } else {
+                ps2.sio2.memory_card().insert_blank();
             }
         }
         capture_iop_console(ps2);

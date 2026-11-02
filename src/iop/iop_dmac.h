@@ -38,6 +38,8 @@ public:
     // SIO2's data port, a byte at a time.
     std::function<void(u8)> sio2_write;
     std::function<u8()> sio2_read;
+    std::function<void(u32)> sio2_input_block;
+    std::function<void(u32)> sio2_output_block;
     std::function<bool()> sio2_replies_ready;
 
     // Wakes a channel waiting for its peripheral.
@@ -62,6 +64,7 @@ private:
     void run(u32 index);
     void run_sif0();
     void run_sif1();
+    u32 block_bytes(u32 index) const;
     void run_sio2_in();
     void run_sio2_out();
     u32 transfer_words(u32 index) const;

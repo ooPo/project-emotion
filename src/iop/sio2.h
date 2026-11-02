@@ -3,6 +3,7 @@
 #include "bus/bus.h"
 #include "common/log.h"
 #include "common/types.h"
+#include "iop/memory_card.h"
 #include "iop/pad.h"
 #include "sim/scheduler.h"
 
@@ -10,8 +11,8 @@
 #include <deque>
 #include <functional>
 
-// The serial port behind controllers and memory cards. A controller sits on port 0. Anything else
-// finishes by reporting its peripheral as disconnected.
+// The serial port behind controllers and memory cards. A controller sits on port 0 and a memory
+// card on port 2. Anything else finishes by reporting its peripheral as disconnected.
 class Sio2 : public IoDevice {
 public:
     static constexpr u32 base_address = 0x1F808000;
@@ -25,9 +26,14 @@ public:
     // The IOP's DMA channels for SIO2 move bytes through these.
     void write_data(u8 value) { input_.push_back(value); }
     u8 read_data();
+
+    // DMA gives each command a whole block in both directions, whatever its real lengths.
+    void set_input_block(u32 bytes) { input_block_ = bytes; }
+    void pad_next_reply(u32 block_bytes);
     bool replies_ready() const { return replies_ready_; }
 
     Pad& pad() { return pad_; }
+    MemoryCard& memory_card() { return memory_card_; }
 
     std::function<void()> on_interrupt;
     std::function<void()> on_replies_ready;
@@ -43,8 +49,11 @@ private:
     std::array<u32, 8> port_control_{};
     std::deque<u8> input_;
     std::deque<u8> replies_;
+    std::deque<u32> reply_lengths_;
+    u32 input_block_ = 0;
     bool replies_ready_ = false;
     Pad pad_;
+    MemoryCard memory_card_;
     u32 ctrl_ = 0;
     u32 recv1_ = 0;
     u32 interrupt_status_ = 0;
