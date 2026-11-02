@@ -164,7 +164,10 @@ frame hash is stable across runs.
 - [x] Sound through SDL in `--window`, and to a file with `--dump-audio`
 - [x] SPU2 reverb, which the BIOS's fade-in uses
 - [ ] SPU2 volume sweeps, noise, pitch modulation and Gaussian interpolation
-- [ ] IPU
+- [x] IPU registers, FIFOs and DMA channels 3 and 4
+- [x] IPU commands BCLR, FDEC, SETIQ, SETVQ, SETTH and CSC
+- [ ] IPU block decoding: IDEC, BDEC and VDEC
+- [ ] IPU PACK, dithering, and reading its output FIFO without DMA
 
 **Done when:** a first commercial game is playable from your own disc image.
 

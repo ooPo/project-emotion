@@ -75,23 +75,32 @@ Output<u128>* EeDmac::output_of(u32 index) {
     if (index == channel_gif && gif_output.connected()) {
         return &gif_output;
     }
+    if (index == channel_ipu_to && ipu_output.connected()) {
+        return &ipu_output;
+    }
     return index == channel_sif1 && sif1_output.connected() ? &sif1_output : nullptr;
 }
 
 bool EeDmac::has_peer(u32 index) {
-    return output_of(index) != nullptr || (index == channel_sif0 && sif0_input.connected());
+    return output_of(index) != nullptr || (index == channel_sif0 && sif0_input.connected()) ||
+           (index == channel_ipu_from && ipu_input.connected());
+}
+
+void EeDmac::listen(Input<u128>& input, u32 index) {
+    if (!input.connected()) {
+        return;
+    }
+    input.set_on_data([this, index] {
+        Channel& channel = channels_[index];
+        if ((channel.chcr & chcr_start) != 0 && !channel.event) {
+            schedule_run(index, ticks_per_bus_cycle);
+        }
+    });
 }
 
 void EeDmac::attach() {
-    if (!sif0_input.connected()) {
-        return;
-    }
-    sif0_input.set_on_data([this] {
-        Channel& channel = channels_[channel_sif0];
-        if ((channel.chcr & chcr_start) != 0 && !channel.event) {
-            schedule_run(channel_sif0, ticks_per_bus_cycle);
-        }
-    });
+    listen(sif0_input, channel_sif0);
+    listen(ipu_input, channel_ipu_from);
 }
 
 void EeDmac::publish_signals() {
@@ -263,6 +272,29 @@ void EeDmac::run_sif0() {
     schedule_run(channel_sif0, burst_quadwords * ticks_per_bus_cycle);
 }
 
+// Pictures from the IPU go wherever MADR says, until QWC runs out.
+void EeDmac::run_ipu_from() {
+    Channel& channel = channels_[channel_ipu_from];
+
+    for (u32 moved = 0; moved < burst_quadwords; ++moved) {
+        if (channel.qwc == 0) {
+            finish(channel_ipu_from);
+            return;
+        }
+
+        const std::optional<u128> quadword = ipu_input.try_pop();
+        if (!quadword) {
+            return; // The next quadword to arrive wakes the channel.
+        }
+
+        write_memory(channel.madr, *quadword);
+        channel.madr += quadword_size;
+        --channel.qwc;
+    }
+
+    schedule_run(channel_ipu_from, burst_quadwords * ticks_per_bus_cycle);
+}
+
 // Transfers one burst, one quadword per bus cycle, then comes back for the rest.
 void EeDmac::run(u32 index) {
     Channel& channel = channels_[index];
@@ -275,6 +307,10 @@ void EeDmac::run(u32 index) {
 
     if (index == channel_sif0) {
         run_sif0();
+        return;
+    }
+    if (index == channel_ipu_from) {
+        run_ipu_from();
         return;
     }
 

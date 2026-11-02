@@ -22,6 +22,8 @@ public:
     static constexpr u32 channel_vif0 = 0;
     static constexpr u32 channel_vif1 = 1;
     static constexpr u32 channel_gif = 2;
+    static constexpr u32 channel_ipu_from = 3;
+    static constexpr u32 channel_ipu_to = 4;
     static constexpr u32 channel_sif0 = 5;
     static constexpr u32 channel_sif1 = 6;
 
@@ -37,8 +39,10 @@ public:
     Output<u128> vif0_output;
     Output<u128> vif1_output;
     Output<u128> gif_output;
+    Output<u128> ipu_output;
     Output<u128> sif1_output;
     Input<u128> sif0_input;
+    Input<u128> ipu_input;
 
     std::function<void(bool)> on_int1;
     std::function<void(bool)> on_condition;
@@ -62,6 +66,8 @@ private:
     void start(u32 index);
     void run(u32 index);
     void run_sif0();
+    void run_ipu_from();
+    void listen(Input<u128>& input, u32 index);
     void schedule_run(u32 index, Tick delay);
     void finish(u32 index);
     bool read_tag(u32 index);

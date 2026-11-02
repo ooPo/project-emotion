@@ -15,6 +15,7 @@
 #include "iop/sif.h"
 #include "iop/sio2.h"
 #include "iop/spu2.h"
+#include "ipu/ipu.h"
 #include "machine/machine.h"
 #include "vif/vif.h"
 #include "vu/vector_unit.h"
@@ -53,6 +54,7 @@ struct Ps2 {
     Sio2& sio2;
     Cdvd& cdvd;
     Spu2& spu2;
+    Ipu& ipu;
 };
 
 // `bios` is copied to the start of the ROM, and may be empty. It must fit in ps2_rom_size.

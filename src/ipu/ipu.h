@@ -1,0 +1,92 @@
+#pragma once
+
+#include "bus/bus.h"
+#include "common/log.h"
+#include "common/types.h"
+#include "ipu/ipu_bitstream.h"
+#include "sim/port.h"
+#include "sim/scheduler.h"
+
+#include <array>
+#include <deque>
+#include <functional>
+#include <span>
+
+// The image processing unit: a command-driven MPEG-2 decoder. Compressed data arrives on DMA
+// channel 4 and pictures leave on channel 3. A command stays busy until its data has arrived and
+// its results have left, so everything here can stop and resume. Block decoding isn't here yet, so
+// IDEC, BDEC, VDEC and PACK warn and finish at once.
+class Ipu : public IoDevice {
+public:
+    static constexpr u32 register_address = 0x10002000;
+    static constexpr u32 fifo_address = 0x10007000;
+    static constexpr u32 fifo_capacity = 8;
+
+    explicit Ipu(Scheduler& scheduler) : scheduler_{scheduler} {}
+
+    // Call once the ports are connected.
+    void attach();
+
+    u128 read(u32 address, unsigned bytes) override;
+    void write(u32 address, unsigned bytes, u128 value) override;
+
+    Input<u128> input;        // From DMA
+    Output<u128> fifo_output; // Register writes to the FIFO, which feed `input`
+    Output<u128> output;      // To DMA
+
+    std::function<void()> on_interrupt;
+
+private:
+    enum class Command : u32 {
+        Bclr = 0,
+        Idec = 1,
+        Bdec = 2,
+        Vdec = 3,
+        Fdec = 4,
+        Setiq = 5,
+        Setvq = 6,
+        Csc = 7,
+        Pack = 8,
+        Setth = 9,
+    };
+
+    static constexpr u32 macroblock_bytes = 384;
+
+    void reset();
+    void start(u32 command);
+    void pump();
+    void retry_later();
+    bool run_command();
+    void finish(bool interrupt);
+
+    bool need_bits(u32 count);
+    bool flush_output();
+    bool run_load_table(u8* table, u32 size);
+    bool run_csc();
+    void convert_macroblock();
+    void emit_pixel_words(std::span<const u32> words);
+    void emit_halfwords(std::span<const u16> halfwords);
+
+    u64 read_control() const;
+    u64 read_bit_pointer() const;
+    u64 read_top();
+
+    Scheduler& scheduler_;
+    IpuBitstream stream_;
+    std::deque<u128> pending_output_;
+    logging::FirstSeen warned_;
+
+    bool busy_ = false;
+    bool retry_scheduled_ = false;
+    bool skipped_forward_ = false;
+    u32 command_ = 0;
+    u32 progress_ = 0;
+    u32 result_ = 0;
+    u32 control_ = 0;
+
+    std::array<u8, 64> intra_matrix_{};
+    std::array<u8, 64> non_intra_matrix_{};
+    std::array<u8, 32> vq_table_{};
+    u32 threshold0_ = 0;
+    u32 threshold1_ = 0;
+};

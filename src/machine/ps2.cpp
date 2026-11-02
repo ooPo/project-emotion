@@ -34,6 +34,7 @@ Ps2 make_ps2(std::span<const u8> bios) {
     auto& dmac = m.add<EeDmac>(bus, std::span<u8>{ee.state().scratchpad});
     auto& gif = m.add<Gif>();
     auto& gs = m.add<Gs>();
+    auto& ipu = m.add<Ipu>();
     auto& vu0_core = m.add<VuCore>(vector_units, 0u);
     auto& vu1_core = m.add<VuCore>(vector_units, 1u);
     auto& vif0 = m.add<Vif>(vector_units.vu0(), vu0_core, 0u);
@@ -48,11 +49,15 @@ Ps2 make_ps2(std::span<const u8> bios) {
     m.share_input(vif1.fifo_output, vif1.input);
     m.connect(vu1_core.gif_output, gif.paths[Gif::path1], "gif.path1", Gif::fifo_capacity);
     m.connect(vif1.gif_output, gif.paths[Gif::path2], "gif.path2", Gif::fifo_capacity);
+    m.connect(dmac.ipu_output, ipu.input, "ipu.in", Ipu::fifo_capacity);
+    m.share_input(ipu.fifo_output, ipu.input);
+    m.connect(ipu.output, dmac.ipu_input, "ipu.out", Ipu::fifo_capacity);
     m.connect(dmac.sif1_output, iop_dmac.sif1_input, "sif1", Sif::fifo_capacity);
     m.connect(iop_dmac.sif0_output, dmac.sif0_input, "sif0", Sif::fifo_capacity);
     gif.attach();
     vif0.attach();
     vif1.attach();
+    ipu.attach();
     dmac.attach();
     iop_dmac.attach();
 
@@ -77,6 +82,8 @@ Ps2 make_ps2(std::span<const u8> bios) {
     bus.map_device(Cdvd::base_address, Cdvd::mapped_size, cdvd);
     bus.map_device(EeBootStatusRegisters::base_address, EeBootStatusRegisters::mapped_size,
                    boot_status);
+    bus.map_device(Ipu::register_address, Bus::page_size, ipu);
+    bus.map_device(Ipu::fifo_address, Bus::page_size, ipu);
     bus.map_device(Gif::register_address, Bus::page_size, vif_gif_registers);
     bus.map_device(Vif::fifo_address(0), Bus::page_size, vif0);
     bus.map_device(Vif::fifo_address(1), Bus::page_size, vif1);
@@ -130,6 +137,7 @@ Ps2 make_ps2(std::span<const u8> bios) {
     dmac.on_condition = [&ee](bool condition) { ee.set_cp0_condition(condition); };
     gif.on_gs_write = [&gs](u8 address, u64 value) { gs.write_register(address, value); };
     gif.on_gs_read = [&gs] { return gs.read_hwreg(); };
+    ipu.on_interrupt = [&intc] { intc.raise(EeIntc::ipu); };
     gs.on_interrupt = [&intc] { intc.raise(EeIntc::gs); };
     gs.on_hblank = [&timers, &iop_timers](bool high) {
         timers.set_gate(EeTimers::Gate::HBlank, high);
@@ -167,5 +175,6 @@ Ps2 make_ps2(std::span<const u8> bios) {
         .sio2 = sio2,
         .cdvd = cdvd,
         .spu2 = spu2,
+        .ipu = ipu,
     };
 }

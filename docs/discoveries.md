@@ -607,6 +607,16 @@ BIOS sound's level by 5 to 20 percent, and it stays stable.
 interpolation is linear, because the real Gaussian table isn't to hand. Nobody has yet
 listened to the recording against hardware.
 
+### The IPU's first half
+
+*Decision.* Commands run to completion when their data is there, and otherwise stay busy
+and resume as it arrives. The device draws from its input port only as it needs bits, so
+DMA channel 4 stalls naturally when the FIFO is full.
+
+*Unknown.* Which commands interrupt comes from memory, not from a manual or a trace:
+everything but BCLR and SETTH does. `CSC`'s rounding and its alpha thresholds are also
+from memory, and no real program has run on any of this.
+
 ## Still unexplained
 
 - What the block at `0x1A000000` is.
