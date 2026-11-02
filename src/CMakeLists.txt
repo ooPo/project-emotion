@@ -27,6 +27,7 @@ add_library(ps2_iop STATIC
     iop/sif.cpp
     iop/sio2.cpp
     iop/spu2.cpp
+    iop/spu2_reverb.cpp
     iop/spu2_voice.cpp
 )
 target_link_libraries(ps2_iop PUBLIC ps2_bus ps2_sim PRIVATE ps2_warnings)

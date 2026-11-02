@@ -3,6 +3,7 @@
 #include "common/bits.h"
 
 #include <algorithm>
+#include <bit>
 
 namespace {
 
@@ -19,7 +20,9 @@ constexpr u32 voice_envelope = 0xA;
 constexpr u32 reg_pitch_modulation = 0x180;
 constexpr u32 reg_noise = 0x184;
 constexpr u32 reg_mix_left = 0x188;
+constexpr u32 reg_mix_wet_left = 0x18C;
 constexpr u32 reg_mix_right = 0x190;
+constexpr u32 reg_mix_wet_right = 0x194;
 constexpr u32 reg_output_mix = 0x198;
 constexpr u32 reg_attributes = 0x19A;
 constexpr u32 reg_irq_address = 0x19C;
@@ -34,6 +37,9 @@ constexpr u32 voice_address_stride = 12;
 constexpr u32 voice_start = 0x0;
 constexpr u32 voice_loop = 0x4;
 constexpr u32 voice_next = 0x8;
+constexpr u32 reg_reverb_start = 0x2E0;
+constexpr u32 reg_reverb_offsets = 0x2E4;
+constexpr u32 reg_reverb_end = 0x33C;
 constexpr u32 reg_end_flags = 0x340;
 constexpr u32 reg_status = 0x344;
 
@@ -41,23 +47,27 @@ constexpr u32 reg_status = 0x344;
 constexpr u32 core_volumes = 0x760;
 constexpr u32 core_volumes_stride = 0x28;
 constexpr u32 volume_master = 0x0;
+constexpr u32 volume_effect = 0x4;
 constexpr u32 volume_external = 0x8;
 constexpr u32 volume_input = 0xC;
+constexpr u32 reverb_coefficients = 0x14;
 constexpr u32 reg_irq_info = 0x7C2;
 
 constexpr u16 attribute_enable = 1u << 15;
 constexpr u16 attribute_unmute = 1u << 14;
+constexpr u16 attribute_reverb = 1u << 7;
 constexpr u16 attribute_irq_enable = 1u << 6;
 
 constexpr u16 status_dma_request = 1u << 7;
 
-// In the output mix, each source has dry and wet bits. Only the dry ones matter without reverb.
-constexpr u32 mix_voices_right = 2;
-constexpr u32 mix_voices_left = 3;
-constexpr u32 mix_input_right = 6;
-constexpr u32 mix_input_left = 7;
-constexpr u32 mix_external_right = 10;
-constexpr u32 mix_external_left = 11;
+// In the output mix, each source has wet bits for right and left, then dry ones.
+constexpr u32 source_voices = 0;
+constexpr u32 source_input = 4;
+constexpr u32 source_external = 8;
+constexpr u32 mix_wet_right = 0;
+constexpr u32 mix_wet_left = 1;
+constexpr u32 mix_dry_right = 2;
+constexpr u32 mix_dry_left = 3;
 
 constexpr u32 auto_dma_base = 0x2000;
 constexpr u32 auto_dma_core_stride = 0x400;
@@ -96,6 +106,39 @@ void Spu2::set_core_address(u32 core, u32 offset, u32 value) {
 
     registers_[base / 2] = static_cast<u16>(value >> 16);
     registers_[base / 2 + 1] = static_cast<u16>(value);
+}
+
+// The offset registers are 32-bit pairs in the same order as the fields of Offsets.
+SpuReverb::Settings Spu2::reverb_settings(u32 core) const {
+    SpuReverb::Settings settings;
+
+    settings.start = core_address(core, reg_reverb_start);
+    settings.end = (u32{core_reg(core, reg_reverb_end)} << 16 | 0xFFFF) & ram_mask;
+
+    std::array<u32, sizeof(SpuReverb::Offsets) / sizeof(u32)> offsets;
+    for (u32 i = 0; i < offsets.size(); ++i) {
+        offsets[i] = core_address(core, reg_reverb_offsets + i * 4);
+    }
+    settings.offsets = std::bit_cast<SpuReverb::Offsets>(offsets);
+
+    const u32 base = core_volumes + core * core_volumes_stride + reverb_coefficients;
+    const auto coefficient = [&](u32 index) {
+        return s32{static_cast<s16>(reg(base + index * 2))};
+    };
+
+    settings.coefficients = {
+        .reflection = coefficient(0),
+        .comb1 = coefficient(1),
+        .comb2 = coefficient(2),
+        .comb3 = coefficient(3),
+        .comb4 = coefficient(4),
+        .wall = coefficient(5),
+        .apf1 = coefficient(6),
+        .apf2 = coefficient(7),
+        .input_left = coefficient(8),
+        .input_right = coefficient(9),
+    };
+    return settings;
 }
 
 u32 Spu2::voice_mask(u32 core, u32 offset) const {
@@ -319,11 +362,13 @@ void Spu2::write(u32 address, unsigned bytes, u128 value) {
     }
 }
 
-Spu2::Stereo Spu2::mix_voices(u32 core) {
+Spu2::Sends Spu2::mix_voices(u32 core) {
     Core& state = cores_[core];
     const u32 left_mask = voice_mask(core, reg_mix_left);
     const u32 right_mask = voice_mask(core, reg_mix_right);
-    Stereo mixed;
+    const u32 wet_left_mask = voice_mask(core, reg_mix_wet_left);
+    const u32 wet_right_mask = voice_mask(core, reg_mix_wet_right);
+    Sends mixed;
 
     for (u32 voice = 0; voice < voice_count; ++voice) {
         SpuVoice& channel = state.voices[voice];
@@ -347,15 +392,15 @@ Spu2::Stereo Spu2::mix_voices(u32 core) {
             state.end_flags |= 1u << voice;
         }
 
-        const s32 left = fixed_volume(core_reg(core, registers + voice_volume_left));
-        const s32 right = fixed_volume(core_reg(core, registers + voice_volume_right));
+        const s32 left =
+            apply_volume(step.sample, fixed_volume(core_reg(core, registers + voice_volume_left)));
+        const s32 right =
+            apply_volume(step.sample, fixed_volume(core_reg(core, registers + voice_volume_right)));
 
-        if (bit(left_mask, voice)) {
-            mixed.left += apply_volume(step.sample, left);
-        }
-        if (bit(right_mask, voice)) {
-            mixed.right += apply_volume(step.sample, right);
-        }
+        mixed.dry.left += bit(left_mask, voice) ? left : 0;
+        mixed.dry.right += bit(right_mask, voice) ? right : 0;
+        mixed.wet.left += bit(wet_left_mask, voice) ? left : 0;
+        mixed.wet.right += bit(wet_right_mask, voice) ? right : 0;
     }
     return mixed;
 }
@@ -386,33 +431,39 @@ Spu2::Stereo Spu2::play_auto_dma(u32 core) {
 }
 
 Spu2::Stereo Spu2::mix_core(u32 core, Stereo external) {
-    const Stereo voices = mix_voices(core);
-    const Stereo input = play_auto_dma(core);
     const u16 mix = core_reg(core, reg_output_mix);
     const u16 attributes = core_reg(core, reg_attributes);
     const u32 volumes = core_volumes + core * core_volumes_stride;
-    Stereo output;
 
-    if (bit(mix, mix_voices_left)) {
-        output.left += voices.left;
-    }
-    if (bit(mix, mix_voices_right)) {
-        output.right += voices.right;
-    }
-    if (bit(mix, mix_input_left)) {
-        output.left += apply_volume(input.left, static_cast<s16>(reg(volumes + volume_input)));
-    }
-    if (bit(mix, mix_input_right)) {
-        output.right +=
-            apply_volume(input.right, static_cast<s16>(reg(volumes + volume_input + 2)));
-    }
-    if (bit(mix, mix_external_left)) {
-        output.left +=
-            apply_volume(external.left, static_cast<s16>(reg(volumes + volume_external)));
-    }
-    if (bit(mix, mix_external_right)) {
-        output.right +=
-            apply_volume(external.right, static_cast<s16>(reg(volumes + volume_external + 2)));
+    const auto scaled_by = [this](Stereo source, u32 volume) {
+        return Stereo{apply_volume(source.left, static_cast<s16>(reg(volume))),
+                      apply_volume(source.right, static_cast<s16>(reg(volume + 2)))};
+    };
+
+    Sends sends;
+
+    const auto route = [&](Stereo dry, Stereo wet, u32 source) {
+        sends.dry.left += bit(mix, source + mix_dry_left) ? dry.left : 0;
+        sends.dry.right += bit(mix, source + mix_dry_right) ? dry.right : 0;
+        sends.wet.left += bit(mix, source + mix_wet_left) ? wet.left : 0;
+        sends.wet.right += bit(mix, source + mix_wet_right) ? wet.right : 0;
+    };
+
+    const Sends voices = mix_voices(core);
+    const Stereo input = scaled_by(play_auto_dma(core), volumes + volume_input);
+    const Stereo outside = scaled_by(external, volumes + volume_external);
+
+    route(voices.dry, voices.wet, source_voices);
+    route(input, input, source_input);
+    route(outside, outside, source_external);
+
+    Stereo output = sends.dry;
+
+    if ((attributes & attribute_reverb) != 0) {
+        const Stereo wet = cores_[core].reverb.step(ram_, reverb_settings(core), sends.wet);
+
+        output.left += apply_volume(wet.left, fixed_volume(reg(volumes + volume_effect)));
+        output.right += apply_volume(wet.right, fixed_volume(reg(volumes + volume_effect + 2)));
     }
 
     if ((attributes & attribute_enable) == 0 || (attributes & attribute_unmute) == 0) {

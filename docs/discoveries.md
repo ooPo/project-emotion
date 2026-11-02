@@ -595,10 +595,17 @@ registers ignore it, because `DICR`'s flags clear on a write of 1.
 
 *Observed.* The menu sound uses core 1 and `KON` on voices across both halves, and
 `EVOL` on core 1 climbs slowly from zero to `0x13D2` over a second, so part of the
-intended swell is its reverb, which isn't modelled. The dry signal alone peaks near 16,600.
+intended swell is its reverb.
 
-*Unknown.* Voice interpolation is linear, because the real Gaussian table isn't to hand.
-Nobody has yet listened to the recording against hardware.
+*Observed.* The BIOS's reverb values match the shape of the PS1's presets, with `IN_COEF`
+at `0x8000`, and the registers keep the PS1's order as 32-bit pairs, so the PS1's reverb
+formulas apply. Sound is written ahead of a moving cursor and read back when the cursor
+reaches it, so in a delay line the writer has the larger offset. Adding reverb raises the
+BIOS sound's level by 5 to 20 percent, and it stays stable.
+
+*Unknown.* Reverb runs at half rate with plain averaging, not the real filters. Voice
+interpolation is linear, because the real Gaussian table isn't to hand. Nobody has yet
+listened to the recording against hardware.
 
 ## Still unexplained
 

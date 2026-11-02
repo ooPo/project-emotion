@@ -276,3 +276,67 @@ TEST_CASE("the second core's mix includes the first core's output") {
     m.run_samples(10);
     CHECK(m.left.back() != 0);
 }
+
+TEST_CASE("a voice sent to the reverb comes back through the effect volume") {
+    Machine m;
+    constexpr u32 reg_reverb_start_low = 0x2E2;
+    constexpr u32 reg_reverb_end = 0x33C;
+    constexpr u32 reg_mix_wet_left = 0x18C;
+    constexpr u32 left_same_low = 0x2EE;
+    constexpr u32 left_comb1_low = 0x2F6;
+    constexpr u32 work_area = 0x10000;
+    constexpr u32 delay = 0x40;
+    constexpr u32 reflection = 0x774;
+    constexpr u32 comb1 = 0x776;
+    constexpr u32 input_left = 0x784;
+    constexpr u32 effect_volume = 0x764;
+
+    m.route_everything_out();
+    m.write(reg_output_mix, 0x0002); // Only the voices' wet left.
+    m.write(reg_attributes, enable | 0x80);
+    m.write(reg_mix_wet_left, 1);
+    m.write(reg_reverb_start_low, static_cast<u16>(0));
+    m.write(0x2E0, static_cast<u16>(work_area >> 16));
+    m.write(reg_reverb_end, 1);
+    // Sound is written ahead of the moving cursor, and read back when the cursor arrives. Every
+    // other delay line sits out of the way, so that it can't overwrite that.
+    m.write(left_same_low, delay);
+    m.write(left_comb1_low, 0);
+    m.write(0x2F2, 0x100);
+    m.write(0x30E, 0x100);
+    m.write(0x312, 0x100);
+    m.write(reflection, 0x7FFF);
+    m.write(comb1, 0x7FFF);
+    m.write(input_left, 0x7FFF);
+    m.write(effect_volume, full_volume);
+    m.upload(sample_start, flat_block(4, flag_end));
+    m.set_up_voice();
+
+    m.write(reg_key_on, 1);
+    m.run_samples(20);
+    CHECK(m.left.back() == 0); // The delay hasn't passed, and nothing goes out dry.
+
+    m.run_samples(2 * delay + 20);
+    CHECK(std::ranges::any_of(m.left, [](s16 sample) { return sample != 0; }));
+    CHECK(std::ranges::any_of(m.spu2.ram().subspan(work_area, 0x200),
+                              [](u16 value) { return value != 0; }));
+}
+
+TEST_CASE("reverb leaves sound RAM alone unless the core enables it") {
+    Machine m;
+    constexpr u32 work_area = 0x10000;
+
+    m.route_everything_out();
+    m.write(0x2E0, static_cast<u16>(work_area >> 16));
+    m.write(0x33C, 1);
+    m.write(0x774, 0x7FFF);
+    m.write(0x784, 0x7FFF);
+    m.write(0x18C, 1);
+    m.upload(sample_start, flat_block(4, flag_end));
+    m.set_up_voice();
+
+    m.write(reg_key_on, 1);
+    m.run_samples(40);
+
+    CHECK(m.spu2.ram()[work_area] == 0);
+}

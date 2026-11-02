@@ -3,6 +3,7 @@
 #include "bus/bus.h"
 #include "common/log.h"
 #include "common/types.h"
+#include "iop/spu2_reverb.h"
 #include "iop/spu2_voice.h"
 #include "sim/scheduler.h"
 
@@ -13,8 +14,8 @@
 #include <vector>
 
 // The sound processor: two cores of 24 voices each, sharing 2 MB of sound RAM. Core 0's output
-// feeds core 1, whose output is the console's. It makes one stereo sample at 48 kHz. Reverb, noise
-// and pitch modulation aren't modelled, and voices interpolate linearly.
+// feeds core 1, whose output is the console's. It makes one stereo sample at 48 kHz. Noise and
+// pitch modulation aren't modelled, and voices interpolate linearly.
 class Spu2 : public IoDevice {
 public:
     static constexpr u32 base_address = 0x1F900000;
@@ -53,6 +54,7 @@ public:
 private:
     struct Core {
         std::array<SpuVoice, voice_count> voices;
+        SpuReverb reverb;
         u32 end_flags = 0;
         u32 status = 0;
         // AutoDMA: where the core is playing from, and where the next block lands.
@@ -61,9 +63,12 @@ private:
         u32 free_blocks = 0;
     };
 
-    struct Stereo {
-        s32 left = 0;
-        s32 right = 0;
+    using Stereo = SpuReverb::Stereo;
+
+    // What a source sends straight to the output, and what it sends to the reverb.
+    struct Sends {
+        Stereo dry;
+        Stereo wet;
     };
 
     u16 reg(u32 offset) const { return registers_[offset / 2]; }
@@ -71,6 +76,7 @@ private:
     u32 core_address(u32 core, u32 offset) const;
     void set_core_address(u32 core, u32 offset, u32 value);
     u32 voice_mask(u32 core, u32 offset) const;
+    SpuReverb::Settings reverb_settings(u32 core) const;
 
     u16 read_halfword(u32 offset);
     void write_halfword(u32 offset, u16 value);
@@ -85,7 +91,7 @@ private:
     void check_irq(u32 address, u32 halfwords);
 
     void run_sample();
-    Stereo mix_voices(u32 core);
+    Sends mix_voices(u32 core);
     Stereo play_auto_dma(u32 core);
     Stereo mix_core(u32 core, Stereo external);
 
