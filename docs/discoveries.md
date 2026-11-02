@@ -560,6 +560,13 @@ the key check, and hasn't been tried with a mismatch.
 `unmapped read at 0x1f40200f` on the EE's bus: OSDSYS reads that register directly, so
 the drive's registers have to be mapped on both buses.
 
+### A DVD's path table is at a fixed sector
+
+*Observed.* On a DVD, CDVDMAN ignores the path table location in the volume descriptor
+and reads sector 257. A homemade image without one there fell back to the menu, even
+though the same files boot as a CD. It also reads DVDs with N command `0x06`, not `0x08`,
+at least for opening files, so `0x08`'s sector header hasn't been tested against the BIOS.
+
 ## Still unexplained
 
 - What the block at `0x1A000000` is.

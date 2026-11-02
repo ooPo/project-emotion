@@ -1180,6 +1180,23 @@ TEST_CASE("IOP: no disc means no key") {
     CHECK(ps2.iop_bus.read<u8>(cdvd_key_flag) == 0);
 }
 
+TEST_CASE("IOP: a table of contents arrives over DMA, then interrupts") {
+    Ps2 ps2 = make_ps2();
+    ps2.cdvd.insert_disc(Cdvd::DiscType::Ps2Dvd, fill_sector_with_number);
+
+    ps2.iop_bus.write<u8>(0x1F402004, 0x09);
+    ps2.machine.run_until(1'000'000 * ticks_per_ee_cycle);
+
+    u32 bytes = 0;
+    while (ps2.cdvd.data_ready()) {
+        ps2.cdvd.read_data();
+        ++bytes;
+    }
+
+    CHECK(bytes == 2064);
+    CHECK((ps2.iop_intc.read(IopIntc::stat_address) & (1u << IopIntc::cdvd)) != 0);
+}
+
 TEST_CASE("the EE can read the disc type too") {
     Ps2 ps2 = make_ps2();
     ps2.cdvd.insert_disc(Cdvd::DiscType::Ps2Cd, fill_sector_with_number);

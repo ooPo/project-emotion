@@ -29,6 +29,7 @@ constexpr u32 reg_key_xor = 0x1F402039;
 constexpr u8 n_nop = 0x00;
 constexpr u8 n_read_cd = 0x06;
 constexpr u8 n_read_dvd = 0x08;
+constexpr u8 n_read_toc = 0x09;
 constexpr u8 n_read_key = 0x0C;
 
 constexpr u8 drive_tray_open = 0x01;
@@ -40,6 +41,9 @@ constexpr std::size_t dvd_header_size = 12;
 constexpr std::size_t dvd_trailer_size = 4;
 constexpr u32 dvd_sector_id_base = 0x30000;
 constexpr u8 dvd_layer_zero = 0x20;
+// A table of contents is delivered over DMA like a sector. Its contents aren't modelled yet.
+constexpr std::size_t cd_toc_size = 1024;
+constexpr std::size_t dvd_toc_size = 2064;
 constexpr Tick seek_time = 20'000 * ticks_per_iop_cycle;
 
 constexpr u8 n_status_ready = 1u << 6;
@@ -97,6 +101,13 @@ void Cdvd::start_n_command(u8 command) {
 
     if ((command == n_read_cd || command == n_read_dvd) && disc_type_ != DiscType::None) {
         start_read(command == n_read_dvd);
+    } else if (command == n_read_toc && disc_type_ != DiscType::None) {
+        read_data_.assign(disc_type_ == DiscType::Ps2Dvd ? dvd_toc_size : cd_toc_size, 0);
+        scheduler_.schedule(scheduler_.now() + seek_time, [this] {
+            if (on_data_ready) {
+                on_data_ready();
+            }
+        });
     } else {
         if (command == n_read_key) {
             read_key();

@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
 """Builds a small ISO9660 disc image that boots a program, for testing disc reads.
 
-usage: make_test_disc.py <program.elf> <output.iso>
+usage: make_test_disc.py [--dvd] <program.elf> <output.iso>
+
+With --dvd the image is padded past what a CD can hold, so the drive treats it as a DVD. The padding
+is a sparse file, so it takes no real space.
 """
 import struct
 import sys
@@ -16,6 +19,10 @@ FILES_LBA = 21
 
 # OSDSYS expects the form of a game's serial, which a disc's key spells out.
 BOOT_NAME = "SLUS_000.01"
+DVD_SIZE = 1_000_000_000
+
+# CDVDMAN looks for a DVD's path table here, whatever its volume descriptor says.
+DVD_PATH_TABLE_LBA = 257
 
 
 def both16(value):
@@ -32,6 +39,10 @@ def directory_record(lba, size, name, is_directory):
     if (len(body) + 1) % 2:
         body += b"\0"
     return bytes([len(body) + 1]) + body
+
+
+def path_table():
+    return bytes([1, 0]) + struct.pack("<IH", ROOT_LBA, 1) + b"\0\0"
 
 
 def sectors_for(size):
@@ -72,7 +83,7 @@ def build(program, name):
     terminator[0:6] = b"\xffCD001"
     terminator[6] = 1
 
-    little = bytes([1, 0]) + struct.pack("<IH", ROOT_LBA, 1) + b"\0\0"
+    little = path_table()
     big = bytes([1, 0]) + struct.pack(">IH", ROOT_LBA, 1) + b"\0\0"
 
     image = bytearray(total * SECTOR)
@@ -87,10 +98,20 @@ def build(program, name):
 
 
 def main():
-    if len(sys.argv) != 3:
+    args = sys.argv[1:]
+    dvd = "--dvd" in args
+    if dvd:
+        args.remove("--dvd")
+    if len(args) != 2:
         sys.exit(__doc__)
-    program = Path(sys.argv[1])
-    Path(sys.argv[2]).write_bytes(build(program.read_bytes(), BOOT_NAME))
+
+    output = Path(args[1])
+    output.write_bytes(build(Path(args[0]).read_bytes(), BOOT_NAME))
+    if dvd:
+        with output.open("r+b") as image:
+            image.truncate(DVD_SIZE)
+            image.seek(DVD_PATH_TABLE_LBA * SECTOR)
+            image.write(path_table())
 
 
 if __name__ == "__main__":
