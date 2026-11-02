@@ -77,13 +77,77 @@ void Scheduler::stop() {
 
 EventId Scheduler::schedule(Tick time, Event event) {
     const EventId id{time, next_sequence_++};
-    events_.emplace(id, std::move(event));
+    events_.emplace(id, Pending{std::move(event), 0, 0});
+    limit_running(time);
+    return id;
+}
+
+EventType Scheduler::register_event(std::string name, std::function<void(u32)> handler) {
+    handlers_.push_back({std::move(name), std::move(handler)});
+    return static_cast<EventType>(handlers_.size() - 1);
+}
+
+EventId Scheduler::schedule(Tick time, EventType type, u32 argument) {
+    const EventId id{time, next_sequence_++};
+    events_.emplace(id, Pending{{}, type, argument});
     limit_running(time);
     return id;
 }
 
 bool Scheduler::cancel(EventId id) {
     return events_.erase(id) != 0;
+}
+
+void Scheduler::serialize(StateArchive& archive) {
+    std::vector<std::string> names;
+    for (const EventHandler& handler : handlers_) {
+        names.push_back(handler.name);
+    }
+
+    std::vector<std::string> saved_names = names;
+    archive(saved_names);
+    if (saved_names != names) {
+        throw StateError{"this state's events don't match this build"};
+    }
+
+    struct SavedEvent {
+        EventId id;
+        EventType type;
+        u32 argument;
+    };
+
+    std::vector<SavedEvent> saved;
+    for (const auto& [id, event] : events_) {
+        if (!event.closure) {
+            saved.push_back({id, event.type, event.argument});
+        }
+    }
+
+    archive(saved, next_sequence_, event_time_);
+
+    if (archive.loading()) {
+        events_.clear();
+        for (const SavedEvent& event : saved) {
+            events_.emplace(event.id, Pending{{}, event.type, event.argument});
+        }
+    }
+
+    for (Process* process : processes_) {
+        archive(process->now_, process->deadline_);
+    }
+}
+
+bool Scheduler::all_parked() const {
+    return std::ranges::all_of(processes_,
+                               [](const Process* process) { return process->parked(); });
+}
+
+Tick Scheduler::latest_time() const {
+    Tick latest = event_time_;
+    for (const Process* process : processes_) {
+        latest = std::max(latest, process->now());
+    }
+    return latest;
 }
 
 Tick Scheduler::now() const {
@@ -106,8 +170,14 @@ void Scheduler::limit_running(Tick limit) {
 void Scheduler::fire_next_event() {
     // Detach the event first, because it may schedule or cancel others.
     auto node = events_.extract(events_.begin());
+    Pending& event = node.mapped();
+
     event_time_ = node.key().time;
-    node.mapped()();
+    if (event.closure) {
+        event.closure();
+    } else {
+        handlers_[event.type].handler(event.argument);
+    }
 }
 
 void Scheduler::report_deadlock() const {

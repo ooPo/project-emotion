@@ -2,6 +2,7 @@
 
 #include "bus/bus.h"
 #include "common/log.h"
+#include "common/state_archive.h"
 #include "common/types.h"
 #include "sim/port.h"
 #include "sim/scheduler.h"
@@ -14,6 +15,12 @@
 // order, so PATH1 is index 0 and PATH3 is index 2. A path keeps the GIF until its packet ends.
 class Gif : public IoDevice {
 public:
+    void serialize(StateArchive& archive) {
+        archive(pump_scheduled_, active_path_, path3_masked_, vif_path3_masked_, paused_, tag_,
+                loops_left_, register_count_, register_index_, items_left_, end_of_packet_, format_,
+                descriptors_, q_);
+    }
+
     static constexpr u32 register_address = 0x10003000;
     static constexpr u32 fifo_address = 0x10006000;
     static constexpr u32 fifo_capacity = 16; // Quadwords, on PATH3 only
@@ -23,7 +30,7 @@ public:
     static constexpr u32 path2 = 1;
     static constexpr u32 path3 = 2;
 
-    explicit Gif(Scheduler& scheduler) : scheduler_{scheduler} {}
+    explicit Gif(Scheduler& scheduler);
 
     // Call once the paths are connected.
     void attach();
@@ -55,6 +62,7 @@ private:
     void reset();
 
     Scheduler& scheduler_;
+    EventType pump_event_;
     bool pump_scheduled_ = false;
     std::optional<u32> active_path_;
 

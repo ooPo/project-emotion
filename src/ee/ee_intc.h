@@ -2,6 +2,7 @@
 
 #include "bus/bus.h"
 #include "common/log.h"
+#include "common/state_archive.h"
 #include "common/types.h"
 
 #include <functional>
@@ -10,6 +11,8 @@
 // is unmasked.
 class EeIntc : public IoDevice {
 public:
+    void serialize(StateArchive& archive) { archive(stat_, mask_); }
+
     static constexpr u32 stat_address = 0x1000F000;
     static constexpr u32 mask_address = 0x1000F010;
 

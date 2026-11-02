@@ -2,6 +2,7 @@
 
 #include "bus/bus.h"
 #include "common/log.h"
+#include "common/state_archive.h"
 #include "common/types.h"
 #include "iop/memory_card.h"
 #include "iop/pad.h"
@@ -15,10 +16,15 @@
 // card on port 2. Anything else finishes by reporting its peripheral as disconnected.
 class Sio2 : public IoDevice {
 public:
+    void serialize(StateArchive& archive) {
+        archive(commands_, port_control_, input_, replies_, reply_lengths_, input_block_,
+                replies_ready_, pad_, memory_card_, ctrl_, recv1_, interrupt_status_);
+    }
+
     static constexpr u32 base_address = 0x1F808000;
     static constexpr u32 mapped_size = 0x1000;
 
-    explicit Sio2(Scheduler& scheduler) : scheduler_{scheduler} {}
+    explicit Sio2(Scheduler& scheduler);
 
     u128 read(u32 address, unsigned bytes) override;
     void write(u32 address, unsigned bytes, u128 value) override;
@@ -45,6 +51,7 @@ private:
     void reset();
 
     Scheduler& scheduler_;
+    EventType finish_transfer_event_;
     std::array<u32, 16> commands_{};
     std::array<u32, 8> port_control_{};
     std::deque<u8> input_;

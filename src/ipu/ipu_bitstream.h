@@ -1,5 +1,6 @@
 #pragma once
 
+#include "common/state_archive.h"
 #include "common/types.h"
 
 #include <deque>
@@ -9,6 +10,8 @@
 // arrives.
 class IpuBitstream {
 public:
+    void serialize(StateArchive& archive) { archive(bytes_, bit_position_, consumed_); }
+
     void feed(const u128& quadword);
     void clear();
 

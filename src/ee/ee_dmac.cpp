@@ -65,6 +65,11 @@ constexpr u32 quadword_size = 16;
 
 } // namespace
 
+EeDmac::EeDmac(Scheduler& scheduler, Bus& bus, std::span<u8> scratchpad)
+    : scheduler_{scheduler},
+      run_event_{scheduler.register_event("ee_dmac.run", [this](u32 index) { run(index); })},
+      bus_{bus}, scratchpad_{scratchpad} {}
+
 Output<u128>* EeDmac::output_of(u32 index) {
     if (index == channel_vif0 && vif0_output.connected()) {
         return &vif0_output;
@@ -136,8 +141,7 @@ void EeDmac::write_memory(u32 address, u128 value) {
 }
 
 void EeDmac::schedule_run(u32 index, Tick delay) {
-    channels_[index].event =
-        scheduler_.schedule(scheduler_.now() + delay, [this, index] { run(index); });
+    channels_[index].event = scheduler_.schedule(scheduler_.now() + delay, run_event_, index);
 }
 
 void EeDmac::start(u32 index) {

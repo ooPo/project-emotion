@@ -1,6 +1,7 @@
 #pragma once
 
 #include "common/log.h"
+#include "common/state_archive.h"
 #include "common/types.h"
 
 #include <cassert>
@@ -13,6 +14,8 @@
 // Host storage for a block of guest memory.
 class Memory {
 public:
+    void serialize(StateArchive& archive) { archive(bytes_); }
+
     explicit Memory(std::size_t size) : bytes_(size) {}
 
     std::span<u8> bytes() { return bytes_; }

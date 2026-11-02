@@ -10,7 +10,7 @@ void Ee::main() {
         if (next_engine_) {
             engine_ = std::move(next_engine_);
         }
-        wait(engine_->run(state_, cycles_until_limit()));
+        wait_parked(engine_->run(state_, cycles_until_limit()));
     }
 }
 

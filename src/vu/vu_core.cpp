@@ -7,6 +7,7 @@
 #include <bit>
 #include <cmath>
 #include <cstring>
+#include <format>
 
 namespace {
 
@@ -60,11 +61,12 @@ u32 as_raw(float value) {
 } // namespace
 
 VuCore::VuCore(Scheduler& scheduler, VectorUnits& units, u32 index)
-    : scheduler_{scheduler}, units_{units}, unit_{index == 0 ? units.vu0() : units.vu1()},
-      index_{index} {}
+    : scheduler_{scheduler},
+      run_event_{scheduler.register_event(std::format("vu{}.run", index), [this](u32) { run(); })},
+      units_{units}, unit_{index == 0 ? units.vu0() : units.vu1()}, index_{index} {}
 
 void VuCore::schedule(Tick delay) {
-    event_ = scheduler_.schedule(scheduler_.now() + delay, [this] { run(); });
+    event_ = scheduler_.schedule(scheduler_.now() + delay, run_event_);
 }
 
 void VuCore::start(u32 address) {

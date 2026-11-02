@@ -69,6 +69,10 @@ void EeTimers::update_count(Timer& timer) {
     timer.updated_at += counts * rate;
 }
 
+EeTimers::EeTimers(Scheduler& scheduler)
+    : scheduler_{scheduler}, boundary_event_{scheduler.register_event(
+                                 "ee_timers.boundary", [this](u32 index) { on_event(index); })} {}
+
 void EeTimers::schedule_next(u32 index) {
     Timer& timer = timers_[index];
 
@@ -90,7 +94,7 @@ void EeTimers::schedule_next(u32 index) {
     timer.event_is_compare = to_compare == counts;
     timer.event_is_overflow = to_overflow == counts;
     timer.event = scheduler_.schedule(timer.updated_at + counts * ticks_per_count(timer.mode),
-                                      [this, index] { on_event(index); });
+                                      boundary_event_, index);
 }
 
 void EeTimers::reach_boundary(u32 index, bool compare, bool overflow) {

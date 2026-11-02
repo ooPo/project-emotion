@@ -2,6 +2,7 @@
 
 #include "bus/bus.h"
 #include "common/log.h"
+#include "common/state_archive.h"
 #include "common/types.h"
 #include "sim/port.h"
 #include "sim/scheduler.h"
@@ -15,6 +16,11 @@
 // driver waiting on it carries on.
 class IopDmac {
 public:
+    void serialize(StateArchive& archive) {
+        archive(channels_, dpcr_, dpcr2_, dicr_, dicr2_, enable_, interrupt_enable_,
+                interrupt_asserted_);
+    }
+
     static constexpr u32 channel_count = 13;
     static constexpr u32 channel_cdvd = 3;
     static constexpr u32 channel_spu2_core0 = 4;
@@ -24,7 +30,7 @@ public:
     static constexpr u32 channel_sio2_in = 11;
     static constexpr u32 channel_sio2_out = 12;
 
-    IopDmac(Scheduler& scheduler, Bus& bus) : scheduler_{scheduler}, bus_{bus} {}
+    IopDmac(Scheduler& scheduler, Bus& bus);
 
     static bool contains(u32 address);
     u32 read(u32 address);
@@ -93,6 +99,7 @@ private:
     void update_interrupt();
 
     Scheduler& scheduler_;
+    EventType run_event_;
     Bus& bus_;
     std::array<Channel, channel_count> channels_;
 

@@ -2,6 +2,7 @@
 
 #include "bus/bus.h"
 #include "common/log.h"
+#include "common/state_archive.h"
 #include "common/types.h"
 #include "ee/ee_intc.h"
 #include "iop/sif.h"
@@ -18,6 +19,8 @@
 // through 0, 1 and 2, by memory, which is all this stub does.
 class EeBootStatusRegisters : public IoDevice {
 public:
+    void serialize(StateArchive& archive) { archive(status_); }
+
     static constexpr u32 base_address = 0x1A000000;
     static constexpr u32 mapped_size = Bus::page_size;
 
@@ -30,6 +33,10 @@ private:
 
 class EeSystemRegisters : public IoDevice {
 public:
+    void serialize(StateArchive& archive) {
+        archive(console_line_, dma_enable_, rdram_command_, rdram_data_, rdram_devices_found_);
+    }
+
     static constexpr u32 base_address = 0x1000F000;
     static constexpr u32 mapped_size = Bus::page_size;
 

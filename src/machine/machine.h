@@ -1,5 +1,6 @@
 #pragma once
 
+#include "common/state_archive.h"
 #include "common/types.h"
 #include "sim/channel.h"
 #include "sim/port.h"
@@ -8,8 +9,11 @@
 #include <cassert>
 #include <concepts>
 #include <cstddef>
+#include <functional>
 #include <memory>
+#include <span>
 #include <string>
+#include <typeinfo>
 #include <utility>
 #include <vector>
 
@@ -24,8 +28,17 @@ public:
     void run_until(Tick target) { scheduler_->run_until(target); }
     Scheduler& scheduler() { return *scheduler_; }
 
+    // The whole machine as bytes. Saving first runs a little further, to a point where nothing is
+    // midway through an instruction, so that it can change the time slightly.
+    std::vector<u8> save_state();
+
+    // Restores a state into a machine that hasn't run yet.
+    void load_state(std::span<const u8> bytes);
+
 private:
     friend class MachineBuilder;
+
+    void serialize(StateArchive& archive);
 
     explicit Machine(Tick slice) : scheduler_{std::make_unique<Scheduler>(slice)} {}
 
@@ -33,6 +46,7 @@ private:
     // are type-erased because a machine only owns these objects, and never uses them.
     std::unique_ptr<Scheduler> scheduler_;
     std::vector<std::shared_ptr<void>> channels_;
+    std::vector<std::function<void(StateArchive&)>> serializers_;
     std::vector<std::shared_ptr<void>> devices_;
 };
 
@@ -50,6 +64,12 @@ public:
             device = std::make_shared<T>(std::forward<Args>(args)...);
         }
         T& reference = *device;
+        if constexpr (requires(StateArchive& archive) { reference.serialize(archive); }) {
+            machine_.serializers_.push_back([&reference](StateArchive& archive) {
+                archive.section(typeid(T).name());
+                reference.serialize(archive);
+            });
+        }
         machine_.devices_.push_back(std::move(device));
         return reference;
     }
@@ -62,6 +82,8 @@ public:
             std::make_shared<Channel<T>>(machine_.scheduler(), std::move(name), capacity);
         from.channel_ = channel.get();
         to.channel_ = channel.get();
+        machine_.serializers_.push_back(
+            [&channel = *channel](StateArchive& archive) { channel.serialize(archive); });
         machine_.channels_.push_back(std::move(channel));
     }
 

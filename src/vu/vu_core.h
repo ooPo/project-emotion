@@ -1,6 +1,7 @@
 #pragma once
 
 #include "common/log.h"
+#include "common/state_archive.h"
 #include "common/types.h"
 #include "sim/port.h"
 #include "sim/scheduler.h"
@@ -14,6 +15,12 @@
 // that relies on reading a stale register doesn't.
 class VuCore {
 public:
+    void serialize(StateArchive& archive) {
+        archive(running_, stop_after_next_, branch_pending_, pc_, branch_target_, top_, itop_,
+                deferred_register_, deferred_value_, kick_active_, kick_last_packet_, kick_address_,
+                kick_quadwords_left_, event_);
+    }
+
     VuCore(Scheduler& scheduler, VectorUnits& units, u32 index);
 
     // Starts at a byte address in micro memory. Starting a running unit is ignored.
@@ -56,6 +63,7 @@ private:
     void jump(u32 target);
 
     Scheduler& scheduler_;
+    EventType run_event_;
     VectorUnits& units_;
     VectorUnit& unit_;
     u32 index_;

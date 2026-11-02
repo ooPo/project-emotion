@@ -1,5 +1,6 @@
 #pragma once
 
+#include "common/state_archive.h"
 #include "common/types.h"
 #include "sim/scheduler.h"
 
@@ -11,9 +12,11 @@
 // Gates aren't modelled yet.
 class IopTimers {
 public:
+    void serialize(StateArchive& archive) { archive(timers_); }
+
     static constexpr u32 timer_count = 6;
 
-    explicit IopTimers(Scheduler& scheduler) : scheduler_{scheduler} {}
+    explicit IopTimers(Scheduler& scheduler);
 
     static bool contains(u32 address);
     u32 read(u32 address);
@@ -46,5 +49,6 @@ private:
     void raise_flag(u32 index, u32 flag);
 
     Scheduler& scheduler_;
+    EventType boundary_event_;
     std::array<Timer, timer_count> timers_;
 };

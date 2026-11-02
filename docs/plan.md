@@ -174,6 +174,7 @@ frame hash is stable across runs.
 - [x] P pictures through `libmpeg`, with motion vectors and non-intra blocks
 - [x] Scratchpad DMA on channels 8 and 9, which `libmpeg` needs for motion compensation
 - [ ] Destination chains on channel 8, and B pictures through `libmpeg`
+- [x] Saving and resuming the machine with `--save-state` and `--load-state`
 
 **Done when:** a first commercial game is playable from your own disc image.
 
@@ -208,8 +209,9 @@ BIOS dumps and disc images are never committed. The test suite must run without
 them, so its programs need to be homebrew built with PS2SDK.
 
 `scripts/check-system` covers what needs the BIOS: the sound, booting CD and DVD images,
-frame hashes for gsKit samples, and `libmpeg` playing a test stream. It takes about
-three minutes once the console settings exist. Frame hashes live in
+frame hashes for gsKit samples, `libmpeg` playing a test stream, and resuming a saved
+state to the same picture and sound as an unbroken run. It takes about
+five minutes once the console settings exist. Frame hashes live in
 `tests/system/hashes.txt`, and `--update` records new ones after a change that's meant
 to alter them, such as timing work. Check those frames by eye first.
 

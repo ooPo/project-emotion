@@ -680,6 +680,24 @@ were taken under `perf`, so the real gain is a little smaller.
 
 *Unknown.* None of these workloads uses VU1 much, so its cost in a real game isn't known.
 
+### Saving the machine
+
+*Decision.* Events are registered handlers with one number as an argument, so the scheduler
+can save its own queue, and sequence numbers keep events at the same time in order. Each
+device has one `serialize()` that runs both ways, and `MachineBuilder` finds it by itself,
+so a device that doesn't define one is skipped silently. The round trip is the check for
+that: an overlooked field shows up as a different hash.
+
+*Decision.* The EE and IOP only ever hold state on their stacks mid-instruction. Saving runs
+on to a point where both are at the top of `main()`, and resuming starts `main()` afresh, so
+fibers never need saving. No process blocks on a channel in this machine, and saving
+refuses if one does.
+
+*Observed.* A state is 47 MB. It holds the BIOS and whatever a game has in memory, so states
+stay in `build/` and are never committed. Files in use through the `host:` device aren't
+saved, so a state taken while a program has one open won't resume properly. Scripted
+presses before a state's time are ignored.
+
 ## Still unexplained
 
 - What the block at `0x1A000000` is.

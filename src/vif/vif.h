@@ -2,6 +2,7 @@
 
 #include "bus/bus.h"
 #include "common/log.h"
+#include "common/state_archive.h"
 #include "common/types.h"
 #include "sim/port.h"
 #include "sim/scheduler.h"
@@ -17,14 +18,22 @@
 // memory, starting it, and on VIF1, passing data straight to the GIF.
 class Vif : public IoDevice {
 public:
+    void serialize(StateArchive& archive) {
+        archive(event_, words_, next_word_, receiving_, words_left_, word_index_, program_address_,
+                interrupt_after_, interrupt_stall_, interrupt_flag_, force_break_, direct_quadword_,
+                code_, mark_, mark_flag_, error_mask_, cycle_length_, write_length_, mode_, mask_,
+                itop_, itops_, top_, tops_, base_, offset_, double_buffer_, row_, column_,
+                unpack_components_, unpack_element_bits_, unpack_masked_, unpack_unsigned_,
+                unpack_address_, unpack_writes_left_, unpack_cycle_, unpack_bytes_);
+    }
+
     static constexpr u32 fifo_capacity(u32 index) { return index == 0 ? 8 : 16; }
     static constexpr u32 register_address(u32 index) {
         return index == 0 ? 0x10003800 : 0x10003C00;
     }
     static constexpr u32 fifo_address(u32 index) { return index == 0 ? 0x10004000 : 0x10005000; }
 
-    Vif(Scheduler& scheduler, VectorUnit& unit, VuCore& core, u32 index)
-        : scheduler_{scheduler}, unit_{unit}, core_{core}, index_{index} {}
+    Vif(Scheduler& scheduler, VectorUnit& unit, VuCore& core, u32 index);
 
     // Call once the ports are connected.
     void attach();
@@ -64,6 +73,7 @@ private:
     void start_core(std::optional<u32> address);
 
     Scheduler& scheduler_;
+    EventType pump_event_;
     VectorUnit& unit_;
     VuCore& core_;
     u32 index_;

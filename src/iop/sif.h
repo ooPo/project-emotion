@@ -2,6 +2,7 @@
 
 #include "bus/bus.h"
 #include "common/log.h"
+#include "common/state_archive.h"
 #include "common/types.h"
 
 #include <cstddef>
@@ -10,6 +11,10 @@
 // and each flag register is set by one side and cleared by the other.
 class Sif {
 public:
+    void serialize(StateArchive& archive) {
+        archive(ms_com_, sm_com_, ms_flag_, sm_flag_, control_);
+    }
+
     static constexpr u32 ee_base = 0x1000F200;
     static constexpr u32 ee_end = 0x1000F270;
     static constexpr u32 iop_base = 0x1D000000;

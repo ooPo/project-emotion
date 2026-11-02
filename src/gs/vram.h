@@ -1,5 +1,6 @@
 #pragma once
 
+#include "common/state_archive.h"
 #include "common/types.h"
 
 #include <algorithm>
@@ -151,6 +152,8 @@ private:
 // chapter 8 of the GS User's Manual.
 class Vram {
 public:
+    void serialize(StateArchive& archive) { archive(bytes_); }
+
     static constexpr u32 size = vram_size;
 
     Vram() : bytes_(size) {}

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "common/log.h"
+#include "common/state_archive.h"
 #include "common/types.h"
 
 #include <cstddef>
@@ -11,6 +12,8 @@
 // sent. Its contents are pages of 512 data bytes and 16 ECC bytes, in the layout of a .ps2 image.
 class MemoryCard {
 public:
+    void serialize(StateArchive& archive) { archive(image_, address_, page_, terminator_); }
+
     static constexpr u32 page_size = 512;
     static constexpr u32 ecc_size = 16;
     static constexpr u32 pages = 0x4000;

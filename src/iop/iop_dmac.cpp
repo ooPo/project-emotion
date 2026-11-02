@@ -66,6 +66,11 @@ constexpr bool is_spu2(u32 index) {
 
 } // namespace
 
+IopDmac::IopDmac(Scheduler& scheduler, Bus& bus)
+    : scheduler_{scheduler},
+      run_event_{scheduler.register_event("iop_dmac.run", [this](u32 index) { run(index); })},
+      bus_{bus} {}
+
 bool IopDmac::contains(u32 address) {
     return (address >= legacy_base && address < legacy_end) ||
            (address >= new_base && address < new_end + 0x10) || address == reg_dpcr ||
@@ -112,8 +117,7 @@ Tick IopDmac::transfer_time(u32 index) const {
 }
 
 void IopDmac::schedule_run(u32 index, Tick delay) {
-    channels_[index].event =
-        scheduler_.schedule(scheduler_.now() + delay, [this, index] { run(index); });
+    channels_[index].event = scheduler_.schedule(scheduler_.now() + delay, run_event_, index);
 }
 
 void IopDmac::wake(u32 index) {

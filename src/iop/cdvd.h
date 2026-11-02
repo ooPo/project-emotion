@@ -2,6 +2,7 @@
 
 #include "bus/bus.h"
 #include "common/log.h"
+#include "common/state_archive.h"
 #include "common/types.h"
 #include "iop/disc_boot.h"
 #include "sim/scheduler.h"
@@ -18,10 +19,19 @@
 // answer immediately through a result FIFO. Read data leaves through IOP DMA channel 3.
 class Cdvd : public IoDevice {
 public:
+    void serialize(StateArchive& archive) {
+        archive(config_, config_area_, config_block_, disc_type_, boot_name_, n_params_, read_data_,
+                read_sector_number_, read_count_, reading_dvd_, sticky_status_, key_, s_params_,
+                s_results_, n_command_, s_command_, interrupt_status_, n_busy_);
+        if (archive.loading() && disc_type_ != DiscType::None && !read_sector_) {
+            throw StateError{"this state had a disc in the drive, so it needs --disc"};
+        }
+    }
+
     static constexpr u32 base_address = 0x1F402000;
     static constexpr u32 mapped_size = 0x1000;
 
-    explicit Cdvd(Scheduler& scheduler) : scheduler_{scheduler} {}
+    explicit Cdvd(Scheduler& scheduler);
 
     u128 read(u32 address, unsigned bytes) override;
     void write(u32 address, unsigned bytes, u128 value) override;
@@ -56,6 +66,9 @@ private:
     std::size_t config_offset() const;
 
     Scheduler& scheduler_;
+    EventType data_ready_event_;
+    EventType finish_command_event_;
+    EventType finish_seek_event_;
     std::array<u8, config_size> config_{};
     u32 config_area_ = 0;
     u32 config_block_ = 0;

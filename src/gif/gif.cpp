@@ -49,10 +49,14 @@ void Gif::attach() {
     }
 }
 
+Gif::Gif(Scheduler& scheduler)
+    : scheduler_{scheduler},
+      pump_event_{scheduler.register_event("gif.pump", [this](u32) { pump(); })} {}
+
 void Gif::schedule_pump() {
     if (!pump_scheduled_) {
         pump_scheduled_ = true;
-        scheduler_.schedule(scheduler_.now() + ticks_per_bus_cycle, [this] { pump(); });
+        scheduler_.schedule(scheduler_.now() + ticks_per_bus_cycle, pump_event_);
     }
 }
 
@@ -98,7 +102,7 @@ void Gif::pump() {
 
     if (moved > 0) {
         pump_scheduled_ = true;
-        scheduler_.schedule(scheduler_.now() + moved * ticks_per_bus_cycle, [this] { pump(); });
+        scheduler_.schedule(scheduler_.now() + moved * ticks_per_bus_cycle, pump_event_);
     }
 }
 

@@ -2,6 +2,7 @@
 
 #include "bus/bus.h"
 #include "common/log.h"
+#include "common/state_archive.h"
 #include "common/types.h"
 #include "sim/scheduler.h"
 
@@ -16,12 +17,14 @@
 // how a gated timer behaves between edges needs confirming on hardware.
 class EeTimers : public IoDevice {
 public:
+    void serialize(StateArchive& archive) { archive(timers_); }
+
     static constexpr u32 base_address = 0x10000000;
     static constexpr u32 mapped_size = 0x2000;
 
     enum class Gate { HBlank, VBlank };
 
-    explicit EeTimers(Scheduler& scheduler) : scheduler_{scheduler} {}
+    explicit EeTimers(Scheduler& scheduler);
 
     // Reports a level change on a gate signal.
     void set_gate(Gate gate, bool high);
@@ -54,6 +57,7 @@ private:
     bool counts_by_time(const Timer& timer) const;
 
     Scheduler& scheduler_;
+    EventType boundary_event_;
     std::array<Timer, 4> timers_;
     logging::FirstSeen warned_;
 };

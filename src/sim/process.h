@@ -28,6 +28,10 @@ public:
     bool blocked() const { return !blocked_on_.empty(); }
     std::string_view blocked_on() const { return blocked_on_; }
 
+    // Whether this process has stopped at a point where its stack holds nothing that matters, so
+    // that a saved state can resume it by starting main() again.
+    bool parked() const { return parked_; }
+
 protected:
     virtual void main() = 0;
 
@@ -37,6 +41,13 @@ protected:
         if (cycles != 0 && now_ >= deadline_) {
             fiber_->suspend();
         }
+    }
+
+    // Like wait(), for the point at the top of main()'s loop.
+    void wait_parked(u64 cycles) {
+        parked_ = true;
+        wait(cycles);
+        parked_ = false;
     }
 
     // How many of this process's cycles remain before it must yield, which is always at least one.
@@ -66,5 +77,6 @@ private:
     Tick now_ = 0;
     Tick deadline_ = 0;
     std::string_view blocked_on_;
+    bool parked_ = true;
     std::unique_ptr<Fiber> fiber_;
 };

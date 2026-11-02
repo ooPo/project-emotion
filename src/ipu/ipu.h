@@ -2,6 +2,7 @@
 
 #include "bus/bus.h"
 #include "common/log.h"
+#include "common/state_archive.h"
 #include "common/types.h"
 #include "ipu/ipu_bitstream.h"
 #include "ipu/ipu_macroblock.h"
@@ -19,11 +20,18 @@
 // its results have left, so everything here can stop and resume.
 class Ipu : public IoDevice {
 public:
+    void serialize(StateArchive& archive) {
+        archive(stream_, pending_output_, busy_, retry_scheduled_, skipped_forward_, command_,
+                progress_, result_, control_, start_code_, error_code_, command_sent_, slice_ended_,
+                slice_quantiser_, coded_blocks_, intra_matrix_, non_intra_matrix_, vq_table_,
+                threshold0_, threshold1_, dc_predictors_);
+    }
+
     static constexpr u32 register_address = 0x10002000;
     static constexpr u32 fifo_address = 0x10007000;
     static constexpr u32 fifo_capacity = 8;
 
-    explicit Ipu(Scheduler& scheduler) : scheduler_{scheduler} {}
+    explicit Ipu(Scheduler& scheduler);
 
     // Call once the ports are connected.
     void attach();
@@ -81,6 +89,7 @@ private:
     u64 read_top();
 
     Scheduler& scheduler_;
+    EventType retry_event_;
     IpuBitstream stream_;
     std::deque<u128> pending_output_;
     logging::FirstSeen warned_;

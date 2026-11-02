@@ -59,6 +59,13 @@ public:
         return accepted;
     }
 
+    void serialize(StateArchive& archive) {
+        if (reader_ != nullptr || writer_ != nullptr) {
+            throw StateError{"a process is blocked on channel " + name_};
+        }
+        archive(items_, head_, size_);
+    }
+
     // Called after each push, for a reader that isn't a process.
     void set_on_data(std::function<void()> callback) { on_data_ = std::move(callback); }
 

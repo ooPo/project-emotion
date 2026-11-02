@@ -1,6 +1,7 @@
 #pragma once
 
 #include "bus/bus.h"
+#include "common/state_archive.h"
 #include "common/types.h"
 
 #include <array>
@@ -39,6 +40,8 @@ struct VuConfig {
 // connections.
 class VectorUnit {
 public:
+    void serialize(StateArchive& archive) { archive(registers_, code_, data_); }
+
     explicit VectorUnit(VuConfig config) : code_{config.code_size}, data_{config.data_size} {}
 
     VuRegisters& registers() { return registers_; }
@@ -59,6 +62,8 @@ private:
 // Both units, with the control registers they share. The EE reaches these through COP2.
 class VectorUnits {
 public:
+    void serialize(StateArchive& archive) { archive(vu0_, vu1_, fbrst_, cmsar0_, cmsar1_); }
+
     static constexpr u32 vu0_code_address = 0x11000000;
     static constexpr u32 vu0_data_address = 0x11004000;
     static constexpr u32 vu1_code_address = 0x11008000;

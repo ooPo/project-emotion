@@ -407,7 +407,7 @@ Iop::Iop(Scheduler& scheduler, Bus& bus)
 
 void Iop::main() {
     for (;;) {
-        wait(interpreter_.run(state_, cycles_until_limit()));
+        wait_parked(interpreter_.run(state_, cycles_until_limit()));
     }
 }
 

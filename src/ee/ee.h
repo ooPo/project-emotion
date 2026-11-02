@@ -1,5 +1,6 @@
 #pragma once
 
+#include "common/state_archive.h"
 #include "ee/ee_engine.h"
 #include "ee/ee_state.h"
 #include "sim/process.h"
@@ -9,6 +10,8 @@
 
 class Ee : public Process {
 public:
+    void serialize(StateArchive& archive) { archive(state_); }
+
     Ee(Scheduler& scheduler, std::unique_ptr<EeEngine> engine);
 
     EeState& state() { return state_; }

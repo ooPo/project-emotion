@@ -1,5 +1,6 @@
 #pragma once
 
+#include "common/state_archive.h"
 #include "common/types.h"
 #include "gs/vram.h"
 
@@ -11,6 +12,8 @@ struct GsFrame {
     u32 width = 0;
     u32 height = 0;
     std::vector<u32> pixels;
+
+    void serialize(StateArchive& archive) { archive(width, height, pixels); }
 };
 
 // The privileged registers, indexed by their address / 0x10.

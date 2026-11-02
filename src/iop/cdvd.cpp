@@ -88,6 +88,18 @@ constexpr Tick n_command_time = 1024 * ticks_per_iop_cycle;
 
 } // namespace
 
+Cdvd::Cdvd(Scheduler& scheduler)
+    : scheduler_{scheduler}, data_ready_event_{scheduler.register_event("cdvd.data_ready",
+                                                                        [this](u32) {
+                                                                            if (on_data_ready) {
+                                                                                on_data_ready();
+                                                                            }
+                                                                        })},
+      finish_command_event_{
+          scheduler.register_event("cdvd.finish_command", [this](u32) { finish_n_command(); })},
+      finish_seek_event_{
+          scheduler.register_event("cdvd.finish_seek", [this](u32) { finish_seek(); })} {}
+
 void Cdvd::insert_disc(DiscType type, DiscSectorReader reader) {
     disc_type_ = type;
     read_sector_ = std::move(reader);
@@ -103,11 +115,7 @@ void Cdvd::start_n_command(u8 command) {
         start_read(command == n_read_dvd);
     } else if (command == n_read_toc && disc_type_ != DiscType::None) {
         read_data_.assign(disc_type_ == DiscType::Ps2Dvd ? dvd_toc_size : cd_toc_size, 0);
-        scheduler_.schedule(scheduler_.now() + seek_time, [this] {
-            if (on_data_ready) {
-                on_data_ready();
-            }
-        });
+        scheduler_.schedule(scheduler_.now() + seek_time, data_ready_event_);
     } else {
         if (command == n_read_key) {
             read_key();
@@ -115,7 +123,7 @@ void Cdvd::start_n_command(u8 command) {
         if (command != n_nop && warned_(0x100u | command)) {
             logging::info("cdvd", "N command {:#04x}", command);
         }
-        scheduler_.schedule(scheduler_.now() + n_command_time, [this] { finish_n_command(); });
+        scheduler_.schedule(scheduler_.now() + n_command_time, finish_command_event_);
     }
     n_params_.clear();
 }
@@ -133,7 +141,7 @@ void Cdvd::start_read(bool dvd) {
     read_sector_number_ = word(0);
     read_count_ = word(4);
     reading_dvd_ = dvd;
-    scheduler_.schedule(scheduler_.now() + seek_time, [this] { finish_seek(); });
+    scheduler_.schedule(scheduler_.now() + seek_time, finish_seek_event_);
 }
 
 void Cdvd::finish_seek() {

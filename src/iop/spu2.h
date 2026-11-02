@@ -2,6 +2,7 @@
 
 #include "bus/bus.h"
 #include "common/log.h"
+#include "common/state_archive.h"
 #include "common/types.h"
 #include "iop/spu2_reverb.h"
 #include "iop/spu2_voice.h"
@@ -18,6 +19,8 @@
 // pitch modulation aren't modelled, and voices interpolate linearly.
 class Spu2 : public IoDevice {
 public:
+    void serialize(StateArchive& archive) { archive(registers_, ram_, cores_, irq_info_); }
+
     static constexpr u32 base_address = 0x1F900000;
     static constexpr u32 mapped_size = 0x1000;
 
@@ -99,6 +102,7 @@ private:
     static constexpr std::size_t halfword_count = mapped_size / 2;
 
     Scheduler& scheduler_;
+    EventType sample_event_;
     std::array<u16, halfword_count> registers_{};
     std::vector<u16> ram_;
     std::array<Core, core_count> cores_;

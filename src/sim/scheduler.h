@@ -1,11 +1,13 @@
 #pragma once
 
+#include "common/state_archive.h"
 #include "common/types.h"
 
 #include <compare>
 #include <functional>
 #include <map>
 #include <stdexcept>
+#include <string>
 #include <vector>
 
 class Process;
@@ -24,6 +26,9 @@ struct EventId {
 
     auto operator<=>(const EventId&) const = default;
 };
+
+// A kind of event that can be saved: a handler and its name, with one number as its argument.
+using EventType = u32;
 
 // Runs the processes of one domain on the calling thread. The process furthest behind always
 // runs next, and ties go to the process that was added first, so a run depends only on guest
@@ -50,10 +55,25 @@ public:
 
     // Events run on the scheduler's stack, so they must not block.
     EventId schedule(Tick time, Event event);
+
+    // A device's events go through a handler it registers once, in its constructor, because a
+    // queue of closures can't be written to a file. Events scheduled as closures aren't saved.
+    EventType register_event(std::string name, std::function<void(u32)> handler);
+    EventId schedule(Tick time, EventType type, u32 argument = 0);
+
     bool cancel(EventId id);
 
     // The time of the running process or event.
     Tick now() const;
+
+    // Saves or restores the queue and every process's time. Only a new machine can be loaded into.
+    void serialize(StateArchive& archive);
+
+    // Whether every process is at a point where it holds nothing on its stack.
+    bool all_parked() const;
+
+    // The furthest time any process has reached.
+    Tick latest_time() const;
 
     // The running process, if there is one. Events run outside any process.
     bool has_current() const { return current_ != nullptr; }
@@ -68,9 +88,21 @@ private:
     void fire_next_event();
     [[noreturn]] void report_deadlock() const;
 
+    struct EventHandler {
+        std::string name;
+        std::function<void(u32)> handler;
+    };
+
+    struct Pending {
+        Event closure; // Empty for a registered event.
+        EventType type = 0;
+        u32 argument = 0;
+    };
+
     Tick slice_;
     std::vector<Process*> processes_;
-    std::map<EventId, Event> events_;
+    std::vector<EventHandler> handlers_;
+    std::map<EventId, Pending> events_;
     u64 next_sequence_ = 0;
     Process* current_ = nullptr;
     Tick event_time_ = 0;

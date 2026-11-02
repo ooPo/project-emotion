@@ -2,6 +2,7 @@
 
 #include "bus/bus.h"
 #include "common/log.h"
+#include "common/state_archive.h"
 #include "common/types.h"
 #include "sim/port.h"
 #include "sim/scheduler.h"
@@ -15,6 +16,10 @@
 // A channel with no peer yet warns once, and stays busy.
 class EeDmac : public IoDevice {
 public:
+    void serialize(StateArchive& archive) {
+        archive(channels_, ctrl_, stat_, pcr_, sqwc_, rbsr_, rbor_);
+    }
+
     static constexpr u32 base_address = 0x10008000;
     static constexpr u32 mapped_size = 0x7000;
 
@@ -29,8 +34,7 @@ public:
     static constexpr u32 channel_from_scratchpad = 8;
     static constexpr u32 channel_to_scratchpad = 9;
 
-    EeDmac(Scheduler& scheduler, Bus& bus, std::span<u8> scratchpad)
-        : scheduler_{scheduler}, bus_{bus}, scratchpad_{scratchpad} {}
+    EeDmac(Scheduler& scheduler, Bus& bus, std::span<u8> scratchpad);
 
     u128 read(u32 address, unsigned bytes) override;
     void write(u32 address, unsigned bytes, u128 value) override;
@@ -80,6 +84,7 @@ private:
     bool has_peer(u32 index);
 
     Scheduler& scheduler_;
+    EventType run_event_;
     Bus& bus_;
     std::span<u8> scratchpad_;
     std::array<Channel, channel_count> channels_;

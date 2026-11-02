@@ -102,6 +102,12 @@ u32 skip_bits_of(u32 command) {
 
 } // namespace
 
+Ipu::Ipu(Scheduler& scheduler)
+    : scheduler_{scheduler}, retry_event_{scheduler.register_event("ipu.retry", [this](u32) {
+          retry_scheduled_ = false;
+          pump();
+      })} {}
+
 void Ipu::attach() {
     if (input.connected()) {
         input.set_on_data([this] { pump(); });
@@ -136,10 +142,7 @@ void Ipu::finish() {
 void Ipu::retry_later() {
     if (!retry_scheduled_) {
         retry_scheduled_ = true;
-        scheduler_.schedule(scheduler_.now() + retry_delay, [this] {
-            retry_scheduled_ = false;
-            pump();
-        });
+        scheduler_.schedule(scheduler_.now() + retry_delay, retry_event_);
     }
 }
 

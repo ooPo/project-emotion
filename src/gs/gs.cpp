@@ -51,9 +51,14 @@ constexpr u64 stored_bits_per_pixel(Psm psm) {
 } // namespace
 
 Gs::Gs(Scheduler& scheduler)
-    : scheduler_{scheduler}, renderer_{std::make_unique<SoftwareRenderer>()} {
+    : scheduler_{scheduler},
+      begin_line_event_{scheduler.register_event("gs.begin_line", [this](u32) { begin_line(); })},
+      end_hblank_event_{scheduler.register_event("gs.end_hblank", [this](u32) { end_hblank(); })},
+      finish_event_{
+          scheduler.register_event("gs.finish", [this](u32) { raise_status(csr_finish); })},
+      renderer_{std::make_unique<SoftwareRenderer>()} {
     registers_[reg_prmodecont] = 1;
-    scheduler_.schedule(ticks_per_line, [this] { begin_line(); });
+    scheduler_.schedule(ticks_per_line, begin_line_event_);
 }
 
 void Gs::raise_status(u32 flag) {
@@ -108,8 +113,8 @@ void Gs::begin_line() {
         }
     }
 
-    scheduler_.schedule(now + timing_.ticks_per_line / 6, [this] { end_hblank(); });
-    scheduler_.schedule(now + timing_.ticks_per_line, [this] { begin_line(); });
+    scheduler_.schedule(now + timing_.ticks_per_line / 6, end_hblank_event_);
+    scheduler_.schedule(now + timing_.ticks_per_line, begin_line_event_);
 }
 
 void Gs::end_hblank() {
@@ -157,7 +162,7 @@ void Gs::write_register(u8 address, u64 value) {
         // FINISH waits for drawing to end, unlike SIGNAL.
         const Tick now = scheduler_.now();
         if (busy_until_ > now) {
-            scheduler_.schedule(busy_until_, [this] { raise_status(csr_finish); });
+            scheduler_.schedule(busy_until_, finish_event_);
         } else {
             raise_status(csr_finish);
         }

@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <format>
 
 namespace {
 
@@ -80,6 +81,11 @@ constexpr u32 elements_5551 = 3;
 
 } // namespace
 
+Vif::Vif(Scheduler& scheduler, VectorUnit& unit, VuCore& core, u32 index)
+    : scheduler_{scheduler}, pump_event_{scheduler.register_event(std::format("vif{}.pump", index),
+                                                                  [this](u32) { pump(); })},
+      unit_{unit}, core_{core}, index_{index} {}
+
 void Vif::attach() {
     if (input.connected()) {
         input.set_on_data([this] { wake(); });
@@ -87,7 +93,7 @@ void Vif::attach() {
 }
 
 void Vif::schedule(Tick delay) {
-    event_ = scheduler_.schedule(scheduler_.now() + delay, [this] { pump(); });
+    event_ = scheduler_.schedule(scheduler_.now() + delay, pump_event_);
 }
 
 void Vif::wake() {

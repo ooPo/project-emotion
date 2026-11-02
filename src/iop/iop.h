@@ -1,6 +1,7 @@
 #pragma once
 
 #include "bus/bus.h"
+#include "common/state_archive.h"
 #include "common/types.h"
 #include "sim/process.h"
 
@@ -68,6 +69,10 @@ struct IopState {
 // Executes R3000A instructions one at a time, each costing one IOP cycle for now.
 class IopInterpreter {
 public:
+    void serialize(StateArchive& archive) {
+        archive(written_register_, arriving_register_, arriving_value_);
+    }
+
     // Called before each instruction, for debugging tools.
     using StepHook = std::function<void(const IopState&)>;
 
@@ -107,6 +112,8 @@ private:
 
 class Iop : public Process {
 public:
+    void serialize(StateArchive& archive) { archive(state_, interpreter_); }
+
     Iop(Scheduler& scheduler, Bus& bus);
 
     IopState& state() { return state_; }

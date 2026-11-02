@@ -96,6 +96,10 @@ void IopTimers::update_count(u32 index) {
     timer.updated_at += counts * rate;
 }
 
+IopTimers::IopTimers(Scheduler& scheduler)
+    : scheduler_{scheduler}, boundary_event_{scheduler.register_event(
+                                 "iop_timers.boundary", [this](u32 index) { on_event(index); })} {}
+
 void IopTimers::schedule_next(u32 index) {
     Timer& timer = timers_[index];
 
@@ -118,7 +122,7 @@ void IopTimers::schedule_next(u32 index) {
     timer.event_is_compare = to_compare == counts;
     timer.event_is_overflow = to_overflow == counts;
     timer.event = scheduler_.schedule(timer.updated_at + counts * ticks_per_count(index),
-                                      [this, index] { on_event(index); });
+                                      boundary_event_, index);
 }
 
 void IopTimers::raise_flag(u32 index, u32 flag) {

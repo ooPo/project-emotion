@@ -118,6 +118,9 @@ struct Options {
     std::vector<ScriptedPress> presses;
     std::string_view dump_path;
     std::string_view audio_dump_path;
+    std::string_view save_state_path;
+    u64 save_state_cycle = 0;
+    std::string_view load_state_path;
     std::string_view config_path;
     std::string_view memory_card_path;
     std::string_view disc_path;
@@ -214,6 +217,10 @@ void schedule_presses(Ps2& ps2, const std::vector<ScriptedPress>& presses) {
         Pad& pad = ps2.sio2.pad();
         const Pad::Button button = press.button;
 
+        if (press.cycle * ticks_per_ee_cycle < scheduler.latest_time()) {
+            continue; // It falls before a loaded state.
+        }
+
         scheduler.schedule(press.cycle * ticks_per_ee_cycle,
                            [&pad, button] { pad.set_button(button, true); });
         scheduler.schedule((press.cycle + press_cycles) * ticks_per_ee_cycle,
@@ -221,8 +228,38 @@ void schedule_presses(Ps2& ps2, const std::vector<ScriptedPress>& presses) {
     }
 }
 
+// Runs to `target`, stopping to save the machine if that falls on the way.
+class Runner {
+public:
+    Runner(Ps2& ps2, const Options& options)
+        : ps2_{ps2}, save_path_{options.save_state_path},
+          save_at_{options.save_state_cycle * ticks_per_ee_cycle} {}
+
+    void run_until(Tick target) {
+        if (!save_path_.empty() && target >= save_at_) {
+            ps2_.machine.run_until(save_at_);
+
+            const std::vector<u8> state = ps2_.machine.save_state();
+            std::ofstream file{std::filesystem::path{save_path_}, std::ios::binary};
+
+            file.write(reinterpret_cast<const char*>(state.data()),
+                       static_cast<std::streamsize>(state.size()));
+            std::println(stderr, "saved {} bytes at cycle {}", state.size(),
+                         ps2_.machine.scheduler().latest_time() / ticks_per_ee_cycle);
+            save_path_ = {};
+        }
+        ps2_.machine.run_until(target);
+    }
+
+private:
+    Ps2& ps2_;
+    std::string_view save_path_;
+    Tick save_at_;
+};
+
 int run(Ps2& ps2, u64 cycles, const Options& options) {
     int status = 0;
+    Runner runner{ps2, options};
     std::vector<s16> recorded;
 
     const auto record = [&](s16 left, s16 right) {
@@ -263,11 +300,13 @@ int run(Ps2& ps2, u64 cycles, const Options& options) {
                 }
             };
 
-            for (Tick now = ticks_per_field; now <= limit && window->poll_events(on_key);
+            const Tick first = ps2.machine.scheduler().latest_time() + ticks_per_field;
+
+            for (Tick now = first; now <= limit && window->poll_events(on_key);
                  now += ticks_per_field) {
                 const u64 started = SDL_GetTicks();
 
-                ps2.machine.run_until(now);
+                runner.run_until(now);
                 window->present(ps2.gs.current_frame());
 
                 const u64 spent = SDL_GetTicks() - started;
@@ -278,15 +317,15 @@ int run(Ps2& ps2, u64 cycles, const Options& options) {
             ps2.spu2.on_sample = {};
         } else if (options.progress) {
             for (u64 done = progress_interval; done < cycles; done += progress_interval) {
-                ps2.machine.run_until(done * ticks_per_ee_cycle);
+                runner.run_until(done * ticks_per_ee_cycle);
                 const GsFrame frame = ps2.gs.current_frame();
                 std::println(stderr, "{} cycles: ee {:#010x} iop {:#010x} frame {:#018x}", done,
                              ps2.ee.state().pc, ps2.iop.state().pc,
                              frame.width != 0 ? hash_frame(frame) : 0);
             }
-            ps2.machine.run_until(cycles * ticks_per_ee_cycle);
+            runner.run_until(cycles * ticks_per_ee_cycle);
         } else {
-            ps2.machine.run_until(cycles * ticks_per_ee_cycle);
+            runner.run_until(cycles * ticks_per_ee_cycle);
         }
     } catch (const std::exception& error) {
         std::println(stderr, "stopped: {}", error.what());
@@ -341,6 +380,9 @@ int usage() {
     std::println(stderr, "  --press <button>@<cycle>  press a controller button, and repeat");
     std::println(stderr, "  --dump-frame <path>  write the final frame as a PPM");
     std::println(stderr, "  --dump-audio <path>  write everything played as a WAV file");
+    std::println(stderr, "  --save-state <path>@<cycle>  save the machine on reaching a cycle");
+    std::println(stderr, "  --load-state <path>  with --bios, start from a saved machine, given");
+    std::println(stderr, "                       the same --disc; [cycles] is still a total");
     return 2;
 }
 
@@ -466,6 +508,35 @@ int main(int argc, char** argv) {
         args.erase(found, found + 2);
     }
 
+    if (const auto found = std::ranges::find(args, std::string_view{"--save-state"});
+        found != args.end()) {
+        if (found + 1 == args.end()) {
+            return usage();
+        }
+
+        const std::string_view text = *(found + 1);
+        const std::size_t at = text.rfind('@');
+        if (at == std::string_view::npos) {
+            return usage();
+        }
+
+        const char* end = text.data() + text.size();
+        if (std::from_chars(text.data() + at + 1, end, options.save_state_cycle).ptr != end) {
+            return usage();
+        }
+        options.save_state_path = text.substr(0, at);
+        args.erase(found, found + 2);
+    }
+
+    if (const auto found = std::ranges::find(args, std::string_view{"--load-state"});
+        found != args.end()) {
+        if (found + 1 == args.end()) {
+            return usage();
+        }
+        options.load_state_path = *(found + 1);
+        args.erase(found, found + 2);
+    }
+
     if (const auto found = std::ranges::find(args, std::string_view{"--dump-audio"});
         found != args.end()) {
         if (found + 1 == args.end()) {
@@ -536,6 +607,19 @@ int main(int argc, char** argv) {
         if (!options.disc_path.empty() && !insert_disc(ps2, options.disc_path)) {
             std::println(stderr, "can't open {}", options.disc_path);
             return 1;
+        }
+        if (!options.load_state_path.empty()) {
+            const auto state = read_file(options.load_state_path);
+            if (!state) {
+                std::println(stderr, "{}", state.error());
+                return 1;
+            }
+            try {
+                ps2.machine.load_state(*state);
+            } catch (const StateError& error) {
+                std::println(stderr, "can't load {}: {}", options.load_state_path, error.what());
+                return 1;
+            }
         }
         capture_iop_console(ps2);
         schedule_presses(ps2, options.presses);

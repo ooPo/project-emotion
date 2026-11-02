@@ -2,6 +2,7 @@
 
 #include "bus/bus.h"
 #include "common/log.h"
+#include "common/state_archive.h"
 #include "common/types.h"
 #include "gs/display.h"
 #include "gs/gs_renderer.h"
@@ -17,6 +18,13 @@
 // comes only from guest time, so it can't depend on how fast pixels are drawn.
 class Gs : public IoDevice {
 public:
+    void serialize(StateArchive& archive) {
+        archive(vram_, registers_, queue_, queued_, clut_, clut_base_0_, clut_base_1_, busy_until_,
+                privileged_, csr_, imr_, interrupt_line_, busdir_, signal_id_, label_id_, timing_,
+                scanout_, line_, odd_field_, transfer_active_, transfer_x_, transfer_y_,
+                transfer_bytes_);
+    }
+
     static constexpr u32 base_address = 0x12000000;
     static constexpr u32 mapped_size = 0x2000;
 
@@ -109,6 +117,9 @@ private:
     void copy_local_to_local();
 
     Scheduler& scheduler_;
+    EventType begin_line_event_;
+    EventType end_hblank_event_;
+    EventType finish_event_;
     Vram vram_;
     std::unique_ptr<GsRenderer> renderer_;
     std::array<u64, 256> registers_{};

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "bus/bus.h"
+#include "common/state_archive.h"
 #include "common/types.h"
 
 #include <functional>
@@ -9,6 +10,8 @@
 // asserted while I_CTRL is on and a latched request is unmasked.
 class IopIntc {
 public:
+    void serialize(StateArchive& archive) { archive(stat_, mask_, ctrl_); }
+
     static constexpr u32 stat_address = 0x1F801070;
     static constexpr u32 mask_address = 0x1F801074;
     static constexpr u32 ctrl_address = 0x1F801078;

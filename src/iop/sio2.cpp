@@ -36,6 +36,10 @@ constexpr Tick transfer_time = 1024 * ticks_per_iop_cycle;
 
 } // namespace
 
+Sio2::Sio2(Scheduler& scheduler)
+    : scheduler_{scheduler}, finish_transfer_event_{scheduler.register_event(
+                                 "sio2.finish_transfer", [this](u32) { finish_transfer(); })} {}
+
 void Sio2::reset() {
     input_.clear();
     replies_.clear();
@@ -71,7 +75,7 @@ u8 Sio2::read_data() {
 // there at once. Only the interrupt takes time.
 void Sio2::start_transfer() {
     run_commands();
-    scheduler_.schedule(scheduler_.now() + transfer_time, [this] { finish_transfer(); });
+    scheduler_.schedule(scheduler_.now() + transfer_time, finish_transfer_event_);
 }
 
 // Runs each queued command against what's plugged into its port.

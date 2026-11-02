@@ -93,8 +93,11 @@ s16 saturated(s32 sample) {
 
 } // namespace
 
-Spu2::Spu2(Scheduler& scheduler) : scheduler_{scheduler}, ram_(ram_halfwords) {
-    scheduler_.schedule(ticks_per_sample, [this] { run_sample(); });
+Spu2::Spu2(Scheduler& scheduler)
+    : scheduler_{scheduler},
+      sample_event_{scheduler.register_event("spu2.sample", [this](u32) { run_sample(); })},
+      ram_(ram_halfwords) {
+    scheduler_.schedule(ticks_per_sample, sample_event_);
 }
 
 u32 Spu2::core_address(u32 core, u32 offset) const {
@@ -481,5 +484,5 @@ void Spu2::run_sample() {
     if (on_sample) {
         on_sample(saturated(core1.left), saturated(core1.right));
     }
-    scheduler_.schedule(scheduler_.now() + ticks_per_sample, [this] { run_sample(); });
+    scheduler_.schedule(scheduler_.now() + ticks_per_sample, sample_event_);
 }

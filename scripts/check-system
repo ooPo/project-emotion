@@ -34,11 +34,13 @@ SETTINGS_CYCLES = 14_000_000_000
 
 MENU_CYCLES = 4_000_000_000
 DISC_CYCLES = 10_000_000_000
+SNAPSHOT_CYCLE = 6_000_000_000
 SAMPLE_CYCLES = 3_000_000_000
 PLAYER_CYCLES = 1_200_000_000
 
 SAMPLES = ["basic", "bigtex", "coverflow"]
 QUIET_SOUND = 1000
+WAV_HEADER_BYTES = 44
 
 # A stream of N pictures leaves picture N-2 on screen, so these show pictures 0 to 2.
 MPEG_PICTURES = [2, 3, 4]
@@ -88,7 +90,7 @@ def make_settings():
 
 def peak_of(path):
     samples = array.array("h")
-    samples.frombytes(path.read_bytes()[44:])
+    samples.frombytes(path.read_bytes()[WAV_HEADER_BYTES:])
     return max((abs(sample) for sample in samples), default=0)
 
 
@@ -124,6 +126,43 @@ def boot_disc(flags, name):
 def check_disc(flags, name, expected, actual):
     need_settings()
     return check_hash(name, boot_disc(flags, name), expected, actual)
+
+
+def check_snapshot(expected, actual):
+    """A state saved partway through a disc boot must resume to the same picture and sound."""
+    need_settings()
+    if "disc-dvd" not in expected:
+        raise Skip("needs a recorded disc-dvd hash")
+
+    program = pathlib.Path("roms/basic.elf")
+    if not program.exists():
+        raise Skip("roms/basic.elf is missing")
+
+    image = WORK / "snapshot.iso"
+    state = WORK / "snapshot.state"
+    whole_sound = WORK / "snapshot-whole.wav"
+    resumed_sound = WORK / "snapshot-resumed.wav"
+    subprocess.run([sys.executable, "-B", "scripts/make_test_disc.py", "--dvd", program, image],
+                   check=True, stdout=subprocess.DEVNULL)
+
+    _, saved_run = run_emulator("--config", SETTINGS, "--disc", image, "--dump-audio", whole_sound,
+                                "--save-state", f"{state}@{SNAPSHOT_CYCLE}", "--bios", BIOS,
+                                DISC_CYCLES, log=WORK / "snapshot-saved.log")
+    if saved_run != expected["disc-dvd"]:
+        raise Failure(f"saving changed the run: frame hash {saved_run}")
+
+    _, resumed = run_emulator("--config", SETTINGS, "--disc", image, "--dump-audio", resumed_sound,
+                              "--load-state", state, "--bios", BIOS, DISC_CYCLES,
+                              log=WORK / "snapshot-resumed.log")
+    if resumed != saved_run:
+        raise Failure(f"the resumed run gave frame hash {resumed}, not {saved_run}")
+
+    whole = whole_sound.read_bytes()[WAV_HEADER_BYTES:]
+    tail = resumed_sound.read_bytes()[WAV_HEADER_BYTES:]
+    if not tail or not whole.endswith(tail):
+        raise Failure("the resumed run's sound differs")
+
+    return f"resumes exactly, from a state of {state.stat().st_size // 1_000_000} MB"
 
 
 def check_sample(sample, expected, actual):
@@ -251,6 +290,7 @@ def main():
         "menu": lambda: check_menu(expected, actual),
         "disc-cd": lambda: check_disc([], "disc-cd", expected, actual),
         "disc-dvd": lambda: check_disc(["--dvd"], "disc-dvd", expected, actual),
+        "snapshot": lambda: check_snapshot(expected, actual),
     }
     for sample in SAMPLES:
         checks[sample] = lambda sample=sample: check_sample(sample, expected, actual)
