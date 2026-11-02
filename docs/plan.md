@@ -157,7 +157,10 @@ frame hash is stable across runs.
 - [x] A homemade CD image boots through the BIOS, past the PS2 logo
 - [x] A homemade DVD image boots too, and gives the same frames as the CD
 - [x] N command `0x08`, whose sector format matches ps2tek and PCSX2, and a game uses
-- [x] Sega Genesis Collection reaches its intro, including movies through the IPU
+- [x] Sega Genesis Collection reaches its main menu, and movies play through the IPU
+- [x] Disgaea runs its 3D battle demo, and Katamari Damacy plays its intro
+- [ ] Starting a game from the Genesis menu, which stalls
+- [ ] Saving to a memory card in a game, and memory card command `0xBF`
 - [ ] GetToc's contents, which are zeros so far
 - [ ] CD images with raw sectors
 - [ ] Streaming reads and read timing

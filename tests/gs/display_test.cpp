@@ -118,7 +118,7 @@ TEST_CASE("the buffer offset selects a different part of memory") {
     rig.put(0, 5, 6, 0x80ABCDEF);
     rig.registers[pmode] = enable_1 | fixed_alpha | (u64{255} << 8);
     rig.registers[dispfb1] = dispfb(0, 1, Psm::Ct32, 5, 6);
-    rig.registers[display1] = display(1, 1);
+    rig.registers[display1] = display(2, 2);
 
     CHECK(rig.frame().pixels[0] == opaque(0xABCDEF));
 }
@@ -128,7 +128,7 @@ TEST_CASE("16-bit buffers expand") {
     rig.vram->write_pixel(Psm::Ct16, 0, 1, 0, 0, 0x001F);
     rig.registers[pmode] = enable_1 | fixed_alpha | (u64{255} << 8);
     rig.registers[dispfb1] = dispfb(0, 1, Psm::Ct16);
-    rig.registers[display1] = display(1, 1);
+    rig.registers[display1] = display(2, 2);
 
     CHECK(rig.frame().pixels[0] == opaque(0xF8));
 }
@@ -139,9 +139,9 @@ TEST_CASE("the fixed alpha blends circuit 1 over circuit 2") {
     rig.put(1, 0, 0, 0x80000000);
     rig.registers[pmode] = enable_1 | enable_2 | fixed_alpha | (u64{0x80} << 8);
     rig.registers[dispfb1] = dispfb(0, 1);
-    rig.registers[display1] = display(1, 1);
+    rig.registers[display1] = display(2, 2);
     rig.registers[dispfb2] = dispfb(1, 1);
-    rig.registers[display2] = display(1, 1);
+    rig.registers[display2] = display(2, 2);
 
     CHECK(rig.frame().pixels[0] == opaque(0x80));
 }
@@ -152,9 +152,9 @@ TEST_CASE("pixel alpha treats 0x80 as opaque") {
     rig.put(1, 0, 0, 0x80000022);
     rig.registers[pmode] = enable_1 | enable_2;
     rig.registers[dispfb1] = dispfb(0, 1);
-    rig.registers[display1] = display(1, 1);
+    rig.registers[display1] = display(2, 2);
     rig.registers[dispfb2] = dispfb(1, 1);
-    rig.registers[display2] = display(1, 1);
+    rig.registers[display2] = display(2, 2);
 
     CHECK(rig.frame().pixels[0] == opaque(0xFF));
 }
@@ -165,9 +165,9 @@ TEST_CASE("SLBG blends with the background colour instead") {
     rig.put(1, 0, 0, 0x800000FF);
     rig.registers[pmode] = enable_1 | enable_2 | over_background;
     rig.registers[dispfb1] = dispfb(0, 1);
-    rig.registers[display1] = display(1, 1);
+    rig.registers[display1] = display(2, 2);
     rig.registers[dispfb2] = dispfb(1, 1);
-    rig.registers[display2] = display(1, 1);
+    rig.registers[display2] = display(2, 2);
     rig.registers[bgcolor] = 0x00AA00;
 
     CHECK(rig.frame().pixels[0] == opaque(0x00AA00));
@@ -178,7 +178,7 @@ TEST_CASE("circuit 2 alone shows through") {
     rig.put(1, 0, 0, 0x80123456);
     rig.registers[pmode] = enable_2;
     rig.registers[dispfb2] = dispfb(1, 1);
-    rig.registers[display2] = display(1, 1);
+    rig.registers[display2] = display(4, 2);
 
     CHECK(rig.frame().pixels[0] == opaque(0x123456));
 }
@@ -189,16 +189,16 @@ TEST_CASE("circuits can sit at different positions") {
     rig.put(1, 0, 0, 0x8000FF00);
     rig.registers[pmode] = enable_1 | enable_2 | fixed_alpha | (u64{255} << 8);
     rig.registers[dispfb1] = dispfb(0, 1);
-    rig.registers[display1] = display(1, 1, 1, 1, 100, 50);
+    rig.registers[display1] = display(2, 2, 1, 1, 100, 50);
     rig.registers[dispfb2] = dispfb(1, 1);
-    rig.registers[display2] = display(1, 1, 1, 1, 101, 50);
+    rig.registers[display2] = display(2, 2, 1, 1, 102, 50);
 
     const GsFrame frame = rig.frame();
 
-    REQUIRE(frame.width == 2);
-    REQUIRE(frame.height == 1);
+    REQUIRE(frame.width == 4);
+    REQUIRE(frame.height == 2);
     CHECK(frame.pixels[0] == opaque(0xFF));
-    CHECK(frame.pixels[1] == opaque(0xFF00));
+    CHECK(frame.pixels[2] == opaque(0xFF00));
 }
 
 TEST_CASE("a frame hash changes with any pixel") {
@@ -368,4 +368,20 @@ TEST_CASE("a picture too low for the field is still shown whole") {
     compose_line(rig.registers, *rig.vram, {19, 20, false, false}, frame);
 
     CHECK((frame.pixels[1] & 0xFFFFFF) == 0x0000FF);
+}
+
+TEST_CASE("a circuit that was enabled but never set up doesn't stretch the picture") {
+    Vram vram;
+    GsPrivilegedRegisters registers{};
+    constexpr u32 dx = 125;
+    constexpr u32 dy = 50;
+
+    registers[pmode] = enable_1 | enable_2;
+    registers[dispfb2] = dispfb(0, 1);
+    registers[display2] = display(64, 32, 1, 1, dx, dy);
+
+    const GsFrame frame = compose_frame(registers, vram);
+
+    CHECK(frame.width == 64);
+    CHECK(frame.height == 32);
 }

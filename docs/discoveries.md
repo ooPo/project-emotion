@@ -728,6 +728,12 @@ had never really sent.
 game may also just be a menu: the "hang" after this fix was the game's own Autoload dialog,
 waiting for a button.
 
+### A circuit that's on but was never set up
+
+*Observed.* Genesis Collection enables both read circuits in `PMODE` but only sets `DISPLAY2`.
+`DISPLAY1` stays zero, a single pixel at the origin, and it stretched our frame out to
+829x497 with the picture in the corner. A circuit with no size no longer counts.
+
 ## Still unexplained
 
 - What the block at `0x1A000000` is.

@@ -154,10 +154,14 @@ Picture read_picture(const GsPrivilegedRegisters& registers) {
     // the woven picture.
     picture.lines_per_row = bit(smode2, 0) && bit(smode2, 1) ? 2 : 1;
 
-    if (bit(pmode, 0)) {
+    // Games can enable a circuit that they never set up. Its DISPLAY is a single pixel at the
+    // origin, which would otherwise stretch the picture out to the corner of the signal.
+    const auto usable = [](u64 display) { return bits(display, 54, 32) != 0; };
+
+    if (bit(pmode, 0) && usable(registers[reg_display1])) {
         picture.circuit1 = read_circuit(registers[reg_dispfb1], registers[reg_display1]);
     }
-    if (bit(pmode, 1)) {
+    if (bit(pmode, 1) && usable(registers[reg_display2])) {
         picture.circuit2 = read_circuit(registers[reg_dispfb2], registers[reg_display2]);
     }
 
