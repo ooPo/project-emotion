@@ -734,6 +734,17 @@ waiting for a button.
 `DISPLAY1` stays zero, a single pixel at the origin, and it stretched our frame out to
 829x497 with the picture in the corner. A circuit with no size no longer counts.
 
+### A VIF1 channel that runs backwards
+
+*Observed.* Sonic, launched from Genesis Collection, stalled waiting for VIF1 to go idle, with
+`0xFFFFFFFF` as its current command. The game sets `FDR` in `VIF1_STAT` and starts channel 1
+with direction 0, to read a picture back from the GS. We ignored the direction and fed the
+destination buffer to VIF1 as commands. The channel now reads from `HWREG`.
+
+*Observed.* Sonic's freeze at 0:01 was a scripted Start landing in the level, which pauses it.
+Check for that before debugging a still picture. A snapshot taken at a press's cycle also
+drops that press, so resume from before it.
+
 ## Still unexplained
 
 - What the block at `0x1A000000` is.

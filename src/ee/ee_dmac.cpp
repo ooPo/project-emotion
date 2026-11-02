@@ -31,6 +31,7 @@ constexpr u32 d_rbor = 0x1000E050;
 
 constexpr u32 chcr_tte = 1u << 6;
 constexpr u32 chcr_tie = 1u << 7;
+constexpr u32 chcr_direction_from_memory = 1u << 0;
 constexpr u32 chcr_start = 1u << 8;
 
 constexpr unsigned chcr_mode_high = 3;
@@ -300,6 +301,27 @@ void EeDmac::run_ipu_from() {
     schedule_run(channel_ipu_from, burst_quadwords * ticks_per_bus_cycle);
 }
 
+// With VIF1 reversed, its channel carries a picture from the GS to memory.
+void EeDmac::run_vif1_download() {
+    Channel& channel = channels_[channel_vif1];
+    u32 moved = 0;
+
+    for (; moved < burst_quadwords && channel.qwc > 0; ++moved) {
+        u128 quadword{};
+        quadword.dwords[0] = gs_read();
+        quadword.dwords[1] = gs_read();
+        write_memory(channel.madr, quadword);
+        channel.madr += quadword_size;
+        --channel.qwc;
+    }
+
+    if (channel.qwc == 0) {
+        finish(channel_vif1);
+    } else {
+        schedule_run(channel_vif1, moved * ticks_per_bus_cycle);
+    }
+}
+
 // Scratchpad to memory. SADR steps through the scratchpad, wrapping at its end.
 void EeDmac::run_from_scratchpad() {
     Channel& channel = channels_[channel_from_scratchpad];
@@ -340,6 +362,10 @@ void EeDmac::run(u32 index) {
 
     if (index == channel_from_scratchpad) {
         run_from_scratchpad();
+        return;
+    }
+    if (index == channel_vif1 && (channel.chcr & chcr_direction_from_memory) == 0 && gs_read) {
+        run_vif1_download();
         return;
     }
 

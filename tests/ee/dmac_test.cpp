@@ -454,3 +454,24 @@ TEST_CASE("stopping a running chain keeps its tag, so it can restart where it le
     CHECK(ps2.ee.state().scratchpad[(quadwords - 1) * 16] == 0xBB);
     CHECK(ps2.ee.state().scratchpad[quadwords * 16] == 0xCC); // The second tag still ran.
 }
+
+TEST_CASE("with its direction reversed, VIF1's channel reads a picture from the GS") {
+    Ps2 ps2 = make_ps2();
+    constexpr u32 d_ctrl = 0x1000E000;
+    constexpr u32 channel = 0x10009000;
+    constexpr u32 start = 0x100;
+    constexpr u32 destination = 0x2000;
+    u64 next = 1;
+
+    ps2.dmac.gs_read = [&next] { return next++; };
+    ps2.bus.write<u32>(d_ctrl, 1);
+    ps2.bus.write<u32>(channel + 0x10, destination);
+    ps2.bus.write<u32>(channel + 0x20, 2);
+    ps2.bus.write<u32>(channel, start);
+    ps2.machine.run_until(ps2.machine.scheduler().now() + 1000 * ticks_per_ee_cycle);
+
+    CHECK((ps2.bus.read<u32>(channel) & start) == 0);
+    CHECK(ps2.bus.read<u64>(destination) == 1);
+    CHECK(ps2.bus.read<u64>(destination + 8) == 2);
+    CHECK(ps2.bus.read<u64>(destination + 16) == 3);
+}

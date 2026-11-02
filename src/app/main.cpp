@@ -171,6 +171,23 @@ void write_png(const GsFrame& frame, const std::filesystem::path& path) {
     put_chunk("IEND", {});
 }
 
+// A TV shows every picture at 4:3, however many lines it has. A field-sized frame needs each line
+// doubled to look right, so this repeats lines by whole numbers only.
+GsFrame as_shown_on_tv(const GsFrame& frame) {
+    const u32 wanted_height = frame.width * 3 / 4;
+    const u32 repeats = std::max((wanted_height + frame.height / 2) / frame.height, 1u);
+
+    GsFrame shown{.width = frame.width, .height = frame.height * repeats, .pixels = {}};
+    shown.pixels.reserve(std::size_t{shown.width} * shown.height);
+    for (u32 y = 0; y < frame.height; ++y) {
+        for (u32 repeat = 0; repeat < repeats; ++repeat) {
+            const auto row = frame.pixels.begin() + std::size_t{y} * frame.width;
+            shown.pixels.insert(shown.pixels.end(), row, row + frame.width);
+        }
+    }
+    return shown;
+}
+
 // Saves the current frame in screenshots/, named by its subject and the time.
 void take_screenshot(const GsFrame& frame, std::string_view subject) {
     if (frame.width == 0) {
@@ -183,7 +200,7 @@ void take_screenshot(const GsFrame& frame, std::string_view subject) {
 
     const std::filesystem::path folder{"screenshots"};
     std::filesystem::create_directories(folder);
-    write_png(frame, folder / std::format("{}_{}.png", subject, stamp.data()));
+    write_png(as_shown_on_tv(frame), folder / std::format("{}_{}.png", subject, stamp.data()));
 }
 
 void print_state(const EeState& state) {

@@ -159,7 +159,7 @@ frame hash is stable across runs.
 - [x] N command `0x08`, whose sector format matches ps2tek and PCSX2, and a game uses
 - [x] Sega Genesis Collection reaches its main menu, and movies play through the IPU
 - [x] Disgaea runs its 3D battle demo, and Katamari Damacy plays its intro
-- [ ] Starting a game from the Genesis menu, which stalls
+- [x] Sonic the Hedgehog, from Genesis Collection, runs and takes input in Green Hill Zone
 - [ ] Saving to a memory card in a game, and memory card command `0xBF`
 - [ ] GetToc's contents, which are zeros so far
 - [ ] CD images with raw sectors

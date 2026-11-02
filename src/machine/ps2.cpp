@@ -137,6 +137,7 @@ Ps2 make_ps2(std::span<const u8> bios) {
     dmac.on_condition = [&ee](bool condition) { ee.set_cp0_condition(condition); };
     gif.on_gs_write = [&gs](u8 address, u64 value) { gs.write_register(address, value); };
     gif.on_gs_read = [&gs] { return gs.read_hwreg(); };
+    dmac.gs_read = [&gs] { return gs.read_hwreg(); };
     ipu.on_interrupt = [&intc] { intc.raise(EeIntc::ipu); };
     gs.on_interrupt = [&intc] { intc.raise(EeIntc::gs); };
     gs.on_hblank = [&timers, &iop_timers](bool high) {

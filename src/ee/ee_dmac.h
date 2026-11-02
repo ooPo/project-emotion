@@ -50,6 +50,9 @@ public:
     Input<u128> sif0_input;
     Input<u128> ipu_input;
 
+    // The GS's HWREG, which a VIF1 download reads pictures out through.
+    std::function<u64()> gs_read;
+
     std::function<void(bool)> on_int1;
     std::function<void(bool)> on_condition;
 
@@ -73,6 +76,7 @@ private:
     void run(u32 index);
     void run_sif0();
     void run_ipu_from();
+    void run_vif1_download();
     void run_from_scratchpad();
     void listen(Input<u128>& input, u32 index);
     void schedule_run(u32 index, Tick delay);
