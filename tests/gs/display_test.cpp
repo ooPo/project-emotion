@@ -1,5 +1,6 @@
 #include "gs/display.h"
 
+#include <algorithm>
 #include <catch2/catch_test_macros.hpp>
 #include <memory>
 
@@ -281,4 +282,90 @@ TEST_CASE("720p scans all 750 lines in one field") {
     CHECK(timing.lines_in_odd_field == 750);
     CHECK(timing.display_lines == 720);
     CHECK(timing.ticks_per_line == 525 * ntsc_ticks_per_line / 2 / 750);
+}
+
+TEST_CASE("composing line by line matches composing a whole frame") {
+    Rig rig;
+    rig.registers[pmode] = enable_1;
+    rig.registers[dispfb1] = dispfb(0, 1);
+    rig.registers[display1] = display(4, 4);
+    for (u32 y = 0; y < 4; ++y) {
+        for (u32 x = 0; x < 4; ++x) {
+            rig.vram->write_pixel(Psm::Ct32, 0, 1, x, y, 0x80000000 + 0x10000 * y + x + 1);
+        }
+    }
+
+    GsFrame frame = compose_frame(rig.registers, *rig.vram);
+    std::ranges::fill(frame.pixels, 0u);
+
+    for (u32 line = 0; line < 4; ++line) {
+        compose_line(rig.registers, *rig.vram, {line, 4, false, false}, frame);
+    }
+
+    CHECK(frame.pixels == rig.frame().pixels);
+}
+
+TEST_CASE("a line shows VRAM as it was when the beam passed") {
+    Rig rig;
+    rig.registers[pmode] = enable_1;
+    rig.registers[dispfb1] = dispfb(0, 1);
+    rig.registers[display1] = display(1, 2);
+
+    GsFrame frame = rig.frame();
+
+    rig.vram->write_pixel(Psm::Ct32, 0, 1, 0, 0, 0x800000FF);
+    compose_line(rig.registers, *rig.vram, {0, 2, false, false}, frame);
+    rig.vram->write_pixel(Psm::Ct32, 0, 1, 0, 0, 0x8000FF00);
+    rig.vram->write_pixel(Psm::Ct32, 0, 1, 0, 1, 0x8000FF00);
+    compose_line(rig.registers, *rig.vram, {1, 2, false, false}, frame);
+
+    CHECK((frame.pixels[0] & 0xFFFFFF) == 0x0000FF);
+    CHECK((frame.pixels[1] & 0xFFFFFF) == 0x00FF00);
+}
+
+TEST_CASE("interlaced FIELD mode leaves the other field's rows alone") {
+    Rig rig;
+    rig.registers[pmode] = enable_1;
+    rig.registers[smode2] = 0b01;
+    rig.registers[dispfb1] = dispfb(0, 1);
+    rig.registers[display1] = display(1, 2);
+
+    GsFrame frame = rig.frame();
+
+    rig.vram->write_pixel(Psm::Ct32, 0, 1, 0, 0, 0x800000FF);
+    rig.vram->write_pixel(Psm::Ct32, 0, 1, 0, 1, 0x800000FF);
+    compose_line(rig.registers, *rig.vram, {0, 1, true, true}, frame);
+
+    CHECK((frame.pixels[0] & 0xFFFFFF) == 0);
+    CHECK((frame.pixels[1] & 0xFFFFFF) == 0x0000FF);
+}
+
+TEST_CASE("the beam reaches a picture at DISPLAY's offset") {
+    Rig rig;
+    rig.registers[pmode] = enable_1;
+    rig.registers[dispfb1] = dispfb(0, 1);
+    rig.registers[display1] = display(1, 2, 1, 1, 0, 10);
+
+    GsFrame frame = rig.frame();
+    rig.vram->write_pixel(Psm::Ct32, 0, 1, 0, 0, 0x800000FF);
+
+    compose_line(rig.registers, *rig.vram, {9, 20, false, false}, frame);
+    CHECK((frame.pixels[0] & 0xFFFFFF) == 0);
+
+    compose_line(rig.registers, *rig.vram, {10, 20, false, false}, frame);
+    CHECK((frame.pixels[0] & 0xFFFFFF) == 0x0000FF);
+}
+
+TEST_CASE("a picture too low for the field is still shown whole") {
+    Rig rig;
+    rig.registers[pmode] = enable_1;
+    rig.registers[dispfb1] = dispfb(0, 1);
+    rig.registers[display1] = display(1, 2, 1, 1, 0, 19);
+
+    GsFrame frame = rig.frame();
+    rig.vram->write_pixel(Psm::Ct32, 0, 1, 0, 1, 0x800000FF);
+
+    compose_line(rig.registers, *rig.vram, {19, 20, false, false}, frame);
+
+    CHECK((frame.pixels[1] & 0xFFFFFF) == 0x0000FF);
 }

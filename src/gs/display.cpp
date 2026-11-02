@@ -30,6 +30,7 @@ struct Circuit {
     u32 screen_y;
     u32 width;
     u32 height;
+    u32 vertical_scale;
 };
 
 Circuit read_circuit(u64 dispfb, u64 display) {
@@ -46,6 +47,7 @@ Circuit read_circuit(u64 dispfb, u64 display) {
         .screen_y = static_cast<u32>(bits(display, 22, 12)) / vertical_scale,
         .width = (static_cast<u32>(bits(display, 43, 32)) + 1) / horizontal_scale,
         .height = (static_cast<u32>(bits(display, 54, 44)) + 1) / vertical_scale,
+        .vertical_scale = vertical_scale,
     };
 }
 
@@ -115,85 +117,159 @@ GsVideoTiming video_timing(const GsPrivilegedRegisters& registers) {
     return {.lines_in_even_field = lines,
             .lines_in_odd_field = lines,
             .display_lines = active,
-            .ticks_per_line = ticks_per_frame / 2 / lines};
+            .ticks_per_line = ticks_per_frame / 2 / lines,
+            .two_fields = false};
 }
 
-GsFrame compose_frame(const GsPrivilegedRegisters& registers, const Vram& vram) {
-    const u64 pmode = registers[reg_pmode];
-    const u64 background = registers[reg_bgcolor];
+namespace {
 
-    // In interlaced FRAME mode, both fields read every line, so each buffer line fills two lines of
-    // the woven picture.
-    const u64 smode2 = registers[reg_smode2];
-    const u32 lines_per_row = bit(smode2, 0) && bit(smode2, 1) ? 2 : 1;
-
+// What the two read circuits put on screen, in one place so that a line can be drawn at a time.
+struct Picture {
     std::optional<Circuit> circuit1;
     std::optional<Circuit> circuit2;
-
-    if (bit(pmode, 0)) {
-        circuit1 = read_circuit(registers[reg_dispfb1], registers[reg_display1]);
-    }
-    if (bit(pmode, 1)) {
-        circuit2 = read_circuit(registers[reg_dispfb2], registers[reg_display2]);
-    }
-    if (!circuit1 && !circuit2) {
-        return {};
-    }
-
     u32 left = std::numeric_limits<u32>::max();
     u32 top = std::numeric_limits<u32>::max();
     u32 right = 0;
     u32 bottom = 0;
+    u32 lines_per_row = 1;
+    u32 vertical_scale = 1;
+    bool fixed_alpha = false;
+    bool over_background = false;
+    u32 alpha_value = 0;
+    Rgba back_color{};
 
-    for (const auto& circuit : {circuit1, circuit2}) {
+    u32 width() const { return right - left; }
+    u32 height() const { return bottom - top; }
+    bool visible() const { return circuit1 || circuit2; }
+};
+
+Picture read_picture(const GsPrivilegedRegisters& registers) {
+    const u64 pmode = registers[reg_pmode];
+    const u64 background = registers[reg_bgcolor];
+    const u64 smode2 = registers[reg_smode2];
+
+    Picture picture;
+
+    // In interlaced FRAME mode, both fields read every line, so each buffer line fills two lines of
+    // the woven picture.
+    picture.lines_per_row = bit(smode2, 0) && bit(smode2, 1) ? 2 : 1;
+
+    if (bit(pmode, 0)) {
+        picture.circuit1 = read_circuit(registers[reg_dispfb1], registers[reg_display1]);
+    }
+    if (bit(pmode, 1)) {
+        picture.circuit2 = read_circuit(registers[reg_dispfb2], registers[reg_display2]);
+    }
+
+    for (const auto& circuit : {picture.circuit1, picture.circuit2}) {
         if (circuit) {
-            left = std::min(left, circuit->screen_x);
-            top = std::min(top, circuit->screen_y);
-            right = std::max(right, circuit->screen_x + circuit->width);
-            bottom = std::max(bottom, circuit->screen_y + circuit->height);
+            picture.vertical_scale = circuit->vertical_scale;
+            picture.left = std::min(picture.left, circuit->screen_x);
+            picture.top = std::min(picture.top, circuit->screen_y);
+            picture.right = std::max(picture.right, circuit->screen_x + circuit->width);
+            picture.bottom = std::max(picture.bottom, circuit->screen_y + circuit->height);
         }
     }
 
-    GsFrame frame{.width = right - left, .height = bottom - top, .pixels = {}};
-    frame.pixels.resize(std::size_t{frame.width} * frame.height);
-
-    const bool fixed_alpha = bit(pmode, 5);
-    const bool over_background = bit(pmode, 7);
-    const auto alpha_value = static_cast<u32>(bits(pmode, 15, 8));
-
-    const Rgba back_color{static_cast<u32>(bits(background, 7, 0)),
+    picture.fixed_alpha = bit(pmode, 5);
+    picture.over_background = bit(pmode, 7);
+    picture.alpha_value = static_cast<u32>(bits(pmode, 15, 8));
+    picture.back_color = {static_cast<u32>(bits(background, 7, 0)),
                           static_cast<u32>(bits(background, 15, 8)),
                           static_cast<u32>(bits(background, 23, 16)), 0};
 
-    for (u32 y = 0; y < frame.height; ++y) {
-        for (u32 x = 0; x < frame.width; ++x) {
-            const u32 screen_x = x + left;
-            const u32 screen_y = y + top;
+    return picture;
+}
 
-            Rgba under = back_color;
-            if (circuit2 && !over_background && inside(*circuit2, screen_x, screen_y)) {
-                under = read_pixel(*circuit2, vram, screen_x - circuit2->screen_x,
-                                   (screen_y - circuit2->screen_y) / lines_per_row);
-            }
+void compose_row(const Picture& picture, const Vram& vram, u32 y, GsFrame& frame) {
+    for (u32 x = 0; x < frame.width; ++x) {
+        const u32 screen_x = x + picture.left;
+        const u32 screen_y = y + picture.top;
+        const auto& circuit1 = picture.circuit1;
+        const auto& circuit2 = picture.circuit2;
 
-            Rgba out = under;
-            if (circuit1 && inside(*circuit1, screen_x, screen_y)) {
-                const Rgba over = read_pixel(*circuit1, vram, screen_x - circuit1->screen_x,
-                                             (screen_y - circuit1->screen_y) / lines_per_row);
-
-                // Frame alpha treats 0x80 as 1.0, which is an assumption from the rest of the GS.
-                const u32 alpha = fixed_alpha ? alpha_value : std::min(over.a * 2, 255u);
-
-                out = {mix(over.r, under.r, alpha), mix(over.g, under.g, alpha),
-                       mix(over.b, under.b, alpha), 0};
-            }
-
-            frame.pixels[std::size_t{y} * frame.width + x] =
-                out.r | (out.g << 8) | (out.b << 16) | 0xFF000000;
+        Rgba under = picture.back_color;
+        if (circuit2 && !picture.over_background && inside(*circuit2, screen_x, screen_y)) {
+            under = read_pixel(*circuit2, vram, screen_x - circuit2->screen_x,
+                               (screen_y - circuit2->screen_y) / picture.lines_per_row);
         }
+
+        Rgba out = under;
+        if (circuit1 && inside(*circuit1, screen_x, screen_y)) {
+            const Rgba over = read_pixel(*circuit1, vram, screen_x - circuit1->screen_x,
+                                         (screen_y - circuit1->screen_y) / picture.lines_per_row);
+
+            // Frame alpha treats 0x80 as 1.0, which is an assumption from the rest of the GS.
+            const u32 alpha =
+                picture.fixed_alpha ? picture.alpha_value : std::min(over.a * 2, 255u);
+
+            out = {mix(over.r, under.r, alpha), mix(over.g, under.g, alpha),
+                   mix(over.b, under.b, alpha), 0};
+        }
+
+        frame.pixels[std::size_t{y} * frame.width + x] =
+            out.r | (out.g << 8) | (out.b << 16) | 0xFF000000;
+    }
+}
+
+} // namespace
+
+GsFrame compose_frame(const GsPrivilegedRegisters& registers, const Vram& vram) {
+    const Picture picture = read_picture(registers);
+
+    if (!picture.visible()) {
+        return {};
     }
 
+    GsFrame frame{.width = picture.width(), .height = picture.height(), .pixels = {}};
+    frame.pixels.resize(std::size_t{frame.width} * frame.height);
+
+    for (u32 y = 0; y < frame.height; ++y) {
+        compose_row(picture, vram, y, frame);
+    }
     return frame;
+}
+
+void compose_line(const GsPrivilegedRegisters& registers, const Vram& vram, const GsBeam& beam,
+                  GsFrame& frame) {
+    const Picture picture = read_picture(registers);
+
+    if (!picture.visible()) {
+        frame = {};
+        return;
+    }
+
+    if (frame.width != picture.width() || frame.height != picture.height()) {
+        frame = compose_frame(registers, vram);
+        return;
+    }
+
+    // Interlaced FIELD mode reads only every other line, so each field leaves the other's alone.
+    const u64 smode2 = registers[reg_smode2];
+    const bool alternate_rows = bit(smode2, 0) && !bit(smode2, 1);
+
+    // The picture starts where DISPLAY's offset puts it, counted in lines since v-sync. Racing code
+    // is tuned against this. A picture too low to fit still has to be shown whole.
+    const u32 lines_per_row_shown = picture.vertical_scale;
+    const u32 rows_per_line = beam.two_fields ? 2 : 1;
+    const u32 height_in_lines =
+        (frame.height * lines_per_row_shown + rows_per_line - 1) / rows_per_line;
+    const u32 latest_start = beam.lines_in_field - std::min(beam.lines_in_field, height_in_lines);
+    const u32 start = std::min(picture.top * lines_per_row_shown / rows_per_line, latest_start);
+
+    if (beam.line < start) {
+        return;
+    }
+
+    const u32 line = beam.line - start;
+    const u32 first = line * rows_per_line / lines_per_row_shown;
+    const u32 last = std::min((line + 1) * rows_per_line / lines_per_row_shown, frame.height);
+
+    for (u32 y = first; y < last; ++y) {
+        if (!alternate_rows || (y % 2 != 0) == beam.odd_field) {
+            compose_row(picture, vram, y, frame);
+        }
+    }
 }
 
 u64 hash_frame(const GsFrame& frame) {

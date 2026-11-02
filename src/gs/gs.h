@@ -81,7 +81,7 @@ public:
     Vram& vram() { return vram_; }
 
     // The picture the display registers currently describe.
-    GsFrame current_frame() const { return compose_frame(privileged_, vram_); }
+    const GsFrame& current_frame() const { return scanout_; }
 
     // Takes effect at the next draw.
     void set_renderer(std::unique_ptr<GsRenderer> renderer) { renderer_ = std::move(renderer); }
@@ -129,6 +129,7 @@ private:
     u32 label_id_ = 0;
 
     GsVideoTiming timing_{};
+    GsFrame scanout_;
     u32 line_ = 0;
     bool odd_field_ = false;
 

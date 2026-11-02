@@ -78,6 +78,15 @@ void Gs::begin_line() {
     const Tick now = scheduler_.now();
     const u32 lines = odd_field_ ? timing_.lines_in_odd_field : timing_.lines_in_even_field;
 
+    const u32 since_vsync = line_ >= timing_.display_lines ? line_ - timing_.display_lines
+                                                           : line_ + lines - timing_.display_lines;
+    compose_line(privileged_, vram_,
+                 {.line = since_vsync,
+                  .lines_in_field = lines,
+                  .two_fields = timing_.two_fields,
+                  .odd_field = odd_field_},
+                 scanout_);
+
     raise_status(csr_hsync);
     if (on_hblank) {
         on_hblank(true);

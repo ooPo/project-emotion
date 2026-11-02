@@ -506,8 +506,12 @@ to answer byte reads away from their base address.
 *Observed.* gsKit's `hires` writes `DISPFB` once, then redraws slices of the buffer from
 h-sync interrupts while it is being scanned out, in three passes at lines 0, 192 and 384.
 Each line is only correct when the beam reaches it, so no single moment of VRAM holds the
-picture. Composing a frame at one instant shows bands of stale drawing. It needs a
-frame built line by line, which isn't done yet.
+picture. Composing a frame at one instant shows bands of stale drawing, so frames are now
+built line by line as the beam passes.
+
+The start of the picture matters too. gsKit's targets count h-syncs from v-sync, and the
+picture begins at `DISPLAY`'s DY rather than straight after blanking. Starting a few lines
+late left one corrupt row above a pass boundary, because the next pass had already begun.
 
 ## Still unexplained
 

@@ -117,7 +117,7 @@ frame hash is stable across runs.
 - [x] A `host:` device, served from a folder with `--host`
 - [x] Assets for the gsKit samples that load files
 - [x] Video timing from the sync registers, and a level-driven GS interrupt
-- [ ] Build frames line by line, for `hires` and `coverflow`'s beam racing
+- [x] Build frames line by line, for `hires` and `coverflow`'s beam racing
 - [ ] Memory cards, then entering the Browser
 - [x] Idle loop skipping, swizzle page tables, and `-O3` with LTO on release
 - [ ] GS texture sampling, which still dominates sprite-heavy screens
