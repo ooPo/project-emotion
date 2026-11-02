@@ -18,6 +18,7 @@ public:
     static constexpr u32 cdvd = 2;
     static constexpr u32 dma = 3;
     static constexpr u32 timer0 = 4;
+    static constexpr u32 spu2 = 9;
     static constexpr u32 vblank_end = 11;
     static constexpr u32 timer3 = 14;
     static constexpr u32 sio2 = 17;

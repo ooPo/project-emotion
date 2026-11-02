@@ -102,6 +102,15 @@ Ps2 make_ps2(std::span<const u8> bios) {
     iop_dmac.sio2_input_block = [&sio2](u32 bytes) { sio2.set_input_block(bytes); };
     iop_dmac.sio2_output_block = [&sio2](u32 bytes) { sio2.pad_next_reply(bytes); };
     iop_dmac.sio2_replies_ready = [&sio2] { return sio2.replies_ready(); };
+    iop_dmac.spu2_auto_dma = [&spu2](u32 core) { return spu2.auto_dma(core); };
+    iop_dmac.spu2_ready = [&spu2](u32 core) { return spu2.dma_ready(core); };
+    iop_dmac.spu2_write = [&spu2](u32 core, u16 value) { spu2.dma_write(core, value); };
+    iop_dmac.spu2_read = [&spu2](u32 core) { return spu2.dma_read(core); };
+    iop_dmac.spu2_finished = [&spu2](u32 core) { spu2.dma_finished(core); };
+    spu2.on_dma_request = [&iop_dmac](u32 core) {
+        iop_dmac.wake(core == 0 ? IopDmac::channel_spu2_core0 : IopDmac::channel_spu2_core1);
+    };
+    spu2.on_interrupt = [&iop_intc] { iop_intc.raise(IopIntc::spu2); };
     sio2.on_replies_ready = [&iop_dmac] { iop_dmac.wake(IopDmac::channel_sio2_out); };
     sio2.on_interrupt = [&iop_intc] { iop_intc.raise(IopIntc::sio2); };
     vector_units.on_start = [&vu0_core, &vu1_core](u32 unit, u32 address) {
@@ -157,5 +166,6 @@ Ps2 make_ps2(std::span<const u8> bios) {
         .iop_timers = iop_timers,
         .sio2 = sio2,
         .cdvd = cdvd,
+        .spu2 = spu2,
     };
 }

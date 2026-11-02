@@ -17,6 +17,8 @@ class IopDmac {
 public:
     static constexpr u32 channel_count = 13;
     static constexpr u32 channel_cdvd = 3;
+    static constexpr u32 channel_spu2_core0 = 4;
+    static constexpr u32 channel_spu2_core1 = 7;
     static constexpr u32 channel_sif0 = 9;
     static constexpr u32 channel_sif1 = 10;
     static constexpr u32 channel_sio2_in = 11;
@@ -26,7 +28,8 @@ public:
 
     static bool contains(u32 address);
     u32 read(u32 address);
-    void write(u32 address, u32 value);
+    // A channel's registers can be written a halfword at a time, so `mask` says which bits count.
+    void write(u32 address, u32 value, u32 mask = 0xFFFFFFFF);
 
     // Starts listening to the inputs, once they are connected.
     void attach();
@@ -46,6 +49,13 @@ public:
     // The disc drive's data port, also a byte at a time.
     std::function<u8()> cdvd_read;
     std::function<bool()> cdvd_data_ready;
+
+    // The sound processor's data ports, a halfword at a time for either core.
+    std::function<bool(u32)> spu2_auto_dma;
+    std::function<bool(u32)> spu2_ready;
+    std::function<void(u32, u16)> spu2_write;
+    std::function<u16(u32)> spu2_read;
+    std::function<void(u32)> spu2_finished;
 
     // Wakes a channel waiting for its peripheral.
     void wake(u32 index);
@@ -71,6 +81,7 @@ private:
     void run_sif1();
     u32 block_bytes(u32 index) const;
     void run_cdvd();
+    void run_spu2(u32 index);
     void run_sio2_in();
     void run_sio2_out();
     u32 transfer_words(u32 index) const;

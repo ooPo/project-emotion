@@ -25,6 +25,7 @@ constexpr u32 reg_dicr2 = 0x1F801574;
 constexpr u32 reg_dmacen = 0x1F801578;
 constexpr u32 reg_dmacinten = 0x1F80157C;
 
+constexpr u32 chcr_to_device = 1u << 0;
 constexpr u32 chcr_tag_payload = 1u << 8;
 constexpr u32 chcr_start = 1u << 24;
 
@@ -42,6 +43,8 @@ constexpr u32 dicr_master_flag = 1u << 31;
 constexpr u32 interrupt_enable_channels = 1u << 0;
 constexpr u32 interrupt_disable_line = 1u << 1;
 
+constexpr u32 spu2_auto_dma_words = 256;
+
 constexpr u32 words_per_quadword = 4;
 constexpr u32 burst_quadwords = 8;
 constexpr Tick ticks_per_quadword = words_per_quadword * ticks_per_iop_cycle;
@@ -55,6 +58,10 @@ u32 index_of(u32 address) {
 // Data crosses the SIF in quadwords, so a tag's size always rounds up to one.
 constexpr u32 rounded_to_quadwords(u32 words) {
     return (words + words_per_quadword - 1) & ~(words_per_quadword - 1);
+}
+
+constexpr bool is_spu2(u32 index) {
+    return index == IopDmac::channel_spu2_core0 || index == IopDmac::channel_spu2_core1;
 }
 
 } // namespace
@@ -82,8 +89,8 @@ bool IopDmac::enabled(u32 index) const {
 bool IopDmac::has_peer(u32 index) const {
     return (index == channel_sif0 && sif0_output.connected()) ||
            (index == channel_sif1 && sif1_input.connected()) ||
-           (index == channel_cdvd && cdvd_read) || (index == channel_sio2_in && sio2_write) ||
-           (index == channel_sio2_out && sio2_read);
+           (index == channel_cdvd && cdvd_read) || (is_spu2(index) && spu2_write) ||
+           (index == channel_sio2_in && sio2_write) || (index == channel_sio2_out && sio2_read);
 }
 
 // The size of a transfer from BCR's block size and count.
@@ -130,6 +137,9 @@ void IopDmac::start(u32 index) {
     channel.words_left = 0;
     channel.tag_end = false;
     channel.tag_interrupt = false;
+    if (is_spu2(index)) {
+        channel.words_left = transfer_words(index);
+    }
     wake_channels();
 }
 
@@ -223,6 +233,38 @@ void IopDmac::run_cdvd() {
     finish(channel_cdvd);
 }
 
+// A plain transfer moves everything, then takes its time to finish. In AutoDMA the core asks for a
+// block whenever it has played one, which is what paces the channel.
+void IopDmac::run_spu2(u32 index) {
+    Channel& channel = channels_[index];
+    const u32 core = index == channel_spu2_core0 ? 0 : 1;
+
+    if (channel.words_left == 0) {
+        finish(index);
+        spu2_finished(core);
+        return;
+    }
+    if (!spu2_ready(core)) {
+        return; // The core wakes this when it has room.
+    }
+
+    const bool streaming = spu2_auto_dma(core);
+    const u32 words =
+        streaming ? std::min(channel.words_left, spu2_auto_dma_words) : channel.words_left;
+
+    for (u32 i = 0; i < words * 2; ++i) {
+        if ((channel.chcr & chcr_to_device) != 0) {
+            spu2_write(core, bus_.read<u16>(channel.madr));
+        } else {
+            bus_.write<u16>(channel.madr, spu2_read(core));
+        }
+        channel.madr += 2;
+    }
+
+    channel.words_left -= words;
+    schedule_run(index, words * ticks_per_iop_cycle);
+}
+
 void IopDmac::run_sio2_in() {
     Channel& channel = channels_[channel_sio2_in];
     const u32 bytes = transfer_words(channel_sio2_in) * 4;
@@ -271,6 +313,8 @@ void IopDmac::run(u32 index) {
         run_sif1();
     } else if (index == channel_cdvd) {
         run_cdvd();
+    } else if (is_spu2(index)) {
+        run_spu2(index);
     } else if (index == channel_sio2_in) {
         run_sio2_in();
     } else {
@@ -351,7 +395,7 @@ u32 IopDmac::read(u32 address) {
     }
 }
 
-void IopDmac::write(u32 address, u32 value) {
+void IopDmac::write(u32 address, u32 value, u32 mask) {
     switch (address) {
     case reg_dpcr:
         dpcr_ = value;
@@ -386,15 +430,16 @@ void IopDmac::write(u32 address, u32 value) {
 
     const u32 index = index_of(address);
     Channel& channel = channels_[index];
+    const auto merged = [value, mask](u32 old) { return (old & ~mask) | (value & mask); };
 
     switch (address & (channel_stride - 1)) {
-    case reg_madr: channel.madr = value & tag_address_mask; break;
-    case reg_bcr: channel.bcr = value; break;
-    case reg_tadr: channel.tadr = value & tag_address_mask; break;
+    case reg_madr: channel.madr = merged(channel.madr) & tag_address_mask; break;
+    case reg_bcr: channel.bcr = merged(channel.bcr); break;
+    case reg_tadr: channel.tadr = merged(channel.tadr) & tag_address_mask; break;
     case reg_chcr: {
         const bool was_running = (channel.chcr & chcr_start) != 0;
-        channel.chcr = value;
-        if (!was_running && (value & chcr_start) != 0) {
+        channel.chcr = merged(channel.chcr);
+        if (!was_running && (channel.chcr & chcr_start) != 0) {
             start(index);
         }
         break;

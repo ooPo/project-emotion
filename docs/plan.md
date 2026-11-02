@@ -160,7 +160,10 @@ frame hash is stable across runs.
 - [ ] CD images with raw sectors
 - [ ] Streaming reads and read timing
 - [ ] SIO2 and controllers
-- [ ] SPU2 with output
+- [x] SPU2 sound RAM, DMA, AutoDMA, voices and mixing, with the BIOS's boot sound
+- [x] Sound through SDL in `--window`, and to a file with `--dump-audio`
+- [ ] SPU2 reverb, which the BIOS's fade-in uses
+- [ ] SPU2 volume sweeps, noise, pitch modulation and Gaussian interpolation
 - [ ] IPU
 
 **Done when:** a first commercial game is playable from your own disc image.

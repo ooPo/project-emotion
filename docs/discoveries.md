@@ -567,6 +567,39 @@ and reads sector 257. A homemade image without one there fell back to the menu, 
 though the same files boot as a CD. It also reads DVDs with N command `0x06`, not `0x08`,
 at least for opening files, so `0x08`'s sector header hasn't been tested against the BIOS.
 
+### SPU2 status and the BIOS's sound drivers
+
+*Observed.* The `SPU:T/O [wait (reset)]` messages came from answering `STATX` with bit 7
+always set. Disassembling `LIBSD` and `CLEARSPU` from ROM shows three separate waits:
+after enabling a core a driver wants `STATX & 0x7FF` to be zero, before a transfer it
+waits for bit 10 to clear, with no timeout in one place, and in its DMA callback it waits
+for bit 7 to rise.
+
+*Decision.* `STATX` is now zero after enabling, loses bit 7 when `ATTR` picks a transfer
+mode, and gains it when the DMA channel finishes. Port transfers finish at once, so bit
+10 stays clear.
+
+*Observed.* `ATTR` bit 14 unmutes, as on the PS1. Reading it as a mute bit gave a perfectly
+silent run with every voice keyed on correctly, since both cores write `0xC000`.
+
+### Halfword writes to IOP DMA registers
+
+*Observed.* `CLEARSPU` writes `BCR`'s block size and count as two halfwords, unlike the
+drivers seen so far, and the register file kept only the count. Channel 4 showed `BCR`
+`0x00300000`, which read as a 12 MB transfer.
+
+*Decision.* Channel registers now take a mask, so that a partial write merges. Global
+registers ignore it, because `DICR`'s flags clear on a write of 1.
+
+### How the BIOS's sound starts
+
+*Observed.* The menu sound uses core 1 and `KON` on voices across both halves, and
+`EVOL` on core 1 climbs slowly from zero to `0x13D2` over a second, so part of the
+intended swell is its reverb, which isn't modelled. The dry signal alone peaks near 16,600.
+
+*Unknown.* Voice interpolation is linear, because the real Gaussian table isn't to hand.
+Nobody has yet listened to the recording against hardware.
+
 ## Still unexplained
 
 - What the block at `0x1A000000` is.

@@ -1,23 +1,101 @@
 #pragma once
 
 #include "bus/bus.h"
+#include "common/log.h"
 #include "common/types.h"
+#include "iop/spu2_voice.h"
+#include "sim/scheduler.h"
 
 #include <array>
 #include <cstddef>
+#include <functional>
+#include <span>
+#include <vector>
 
-// The sound processor's registers, and nothing behind them yet: writes read back, no voice ever
-// plays, and both cores always say they're ready for DMA.
+// The sound processor: two cores of 24 voices each, sharing 2 MB of sound RAM. Core 0's output
+// feeds core 1, whose output is the console's. It makes one stereo sample at 48 kHz. Reverb, noise
+// and pitch modulation aren't modelled, and voices interpolate linearly.
 class Spu2 : public IoDevice {
 public:
     static constexpr u32 base_address = 0x1F900000;
     static constexpr u32 mapped_size = 0x1000;
 
+    static constexpr u32 core_count = 2;
+    static constexpr u32 voice_count = 24;
+    static constexpr u32 sample_rate = 48000;
+    static constexpr Tick ticks_per_sample = 6144 * ticks_per_ee_cycle;
+
+    // Sound RAM is addressed in 16-bit halfwords.
+    static constexpr std::size_t ram_halfwords = 0x100000;
+
+    explicit Spu2(Scheduler& scheduler);
+
     u128 read(u32 address, unsigned bytes) override;
     void write(u32 address, unsigned bytes, u128 value) override;
 
+    // Each output sample, left and right.
+    std::function<void(s16, s16)> on_sample;
+    std::function<void()> on_interrupt;
+    // A core's AutoDMA buffer has room, so its DMA channel can move another block.
+    std::function<void(u32 core)> on_dma_request;
+
+    // The DMA channel's side of a transfer. In AutoDMA a core takes a block at a time, as it plays.
+    static constexpr u32 auto_dma_block_halfwords = 512;
+
+    bool auto_dma(u32 core) const;
+    bool dma_ready(u32 core) const;
+    void dma_write(u32 core, u16 value);
+    u16 dma_read(u32 core);
+    void dma_finished(u32 core);
+
+    std::span<const u16> ram() const { return ram_; }
+
 private:
+    struct Core {
+        std::array<SpuVoice, voice_count> voices;
+        u32 end_flags = 0;
+        u32 status = 0;
+        // AutoDMA: where the core is playing from, and where the next block lands.
+        u32 play_position = 0;
+        u32 fill_halfwords = 0;
+        u32 free_blocks = 0;
+    };
+
+    struct Stereo {
+        s32 left = 0;
+        s32 right = 0;
+    };
+
+    u16 reg(u32 offset) const { return registers_[offset / 2]; }
+    u16 core_reg(u32 core, u32 offset) const { return reg(core * core_stride + offset); }
+    u32 core_address(u32 core, u32 offset) const;
+    void set_core_address(u32 core, u32 offset, u32 value);
+    u32 voice_mask(u32 core, u32 offset) const;
+
+    u16 read_halfword(u32 offset);
+    void write_halfword(u32 offset, u16 value);
+    void write_core_register(u32 core, u32 offset, u16 value);
+    void write_attributes(u32 core, u16 value);
+    void key_on(u32 core, u32 voices);
+    void key_off(u32 core, u32 voices);
+    void reset_auto_dma(u32 core);
+
+    void transfer_write(u32 core, u16 value);
+    u16 transfer_read(u32 core);
+    void check_irq(u32 address, u32 halfwords);
+
+    void run_sample();
+    Stereo mix_voices(u32 core);
+    Stereo play_auto_dma(u32 core);
+    Stereo mix_core(u32 core, Stereo external);
+
+    static constexpr u32 core_stride = 0x400;
     static constexpr std::size_t halfword_count = mapped_size / 2;
 
+    Scheduler& scheduler_;
     std::array<u16, halfword_count> registers_{};
+    std::vector<u16> ram_;
+    std::array<Core, core_count> cores_;
+    u16 irq_info_ = 0;
+    logging::FirstSeen warned_;
 };

@@ -850,13 +850,6 @@ TEST_CASE("IOP: SPU2 registers read back") {
     CHECK(ps2.iop_bus.read<u16>(0x1F900192) == 0xAABB);
 }
 
-TEST_CASE("IOP: both SPU2 cores are ready for DMA") {
-    Ps2 ps2 = make_ps2();
-
-    CHECK((ps2.iop_bus.read<u16>(0x1F900344) & 0x80) != 0);
-    CHECK((ps2.iop_bus.read<u16>(0x1F900744) & 0x80) != 0);
-}
-
 TEST_CASE("IOP: a pad is digital at first, and reports held buttons as zero bits") {
     Pad pad;
     pad.set_button(Pad::Button::Cross, true);
@@ -1243,4 +1236,49 @@ TEST_CASE("IOP: a DVD read puts each sector between its header and trailer") {
     CHECK(bytes[3] == 5);
     CHECK(bytes[12] == 5);
     CHECK(bytes[2059] == 5);
+}
+
+TEST_CASE("a DMA channel's registers can be written a halfword at a time") {
+    Scheduler scheduler;
+    Bus bus;
+    IopDmac dmac{scheduler, bus};
+    constexpr u32 bcr = 0x1F8010C4;
+
+    dmac.write(bcr, 16, 0x0000FFFF);
+    dmac.write(bcr, 48u << 16, 0xFFFF0000);
+
+    CHECK(dmac.read(bcr) == ((48u << 16) | 16));
+}
+
+TEST_CASE("the sound channels move data to their core, and finish") {
+    Scheduler scheduler;
+    Memory ram{0x1000};
+    Bus bus;
+    bus.map_memory(0, ram, Bus::Access::ReadWrite);
+    IopDmac dmac{scheduler, bus};
+    std::vector<u16> received;
+    int finished = 0;
+
+    dmac.spu2_auto_dma = [](u32) { return false; };
+    dmac.spu2_ready = [](u32) { return true; };
+    dmac.spu2_write = [&](u32 core, u16 value) {
+        CHECK(core == 0);
+        received.push_back(value);
+    };
+    dmac.spu2_read = [](u32) -> u16 { return 0; };
+    dmac.spu2_finished = [&](u32) { ++finished; };
+
+    bus.write<u16>(0x100, 0x1234);
+    bus.write<u16>(0x102, 0x5678);
+
+    dmac.write(0x1F801578, 1);
+    dmac.write(0x1F8010F0, 0x08 << 16);
+    dmac.write(0x1F8010C0, 0x100);
+    dmac.write(0x1F8010C4, (1u << 16) | 1);
+    dmac.write(0x1F8010C8, 0x01000201);
+
+    scheduler.run_until(1000 * ticks_per_iop_cycle);
+
+    CHECK(received == std::vector<u16>{0x1234, 0x5678});
+    CHECK(finished == 1);
 }

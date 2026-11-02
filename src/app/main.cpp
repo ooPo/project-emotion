@@ -3,6 +3,7 @@
 #include "ee/ee_decoder.h"
 #include "ee/ee_interpreter.h"
 #include "ee/ee_state.h"
+#include "host/audio.h"
 #include "host/window.h"
 #include "iop/host_files.h"
 #include "machine/elf.h"
@@ -23,6 +24,7 @@
 #include <memory>
 #include <optional>
 #include <print>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -52,6 +54,42 @@ void write_ppm(const GsFrame& frame, std::string_view path) {
     }
 }
 
+// Writes interleaved stereo samples as a WAV file.
+void write_wav(std::span<const s16> samples, std::string_view path) {
+    constexpr u32 header_after_size = 36;
+    constexpr u32 channels = 2;
+    constexpr u32 bytes_per_sample = sizeof(s16);
+
+    const auto u32_bytes = [](u32 value) {
+        return std::array<char, 4>{static_cast<char>(value), static_cast<char>(value >> 8),
+                                   static_cast<char>(value >> 16), static_cast<char>(value >> 24)};
+    };
+    const auto u16_bytes = [](u32 value) {
+        return std::array<char, 2>{static_cast<char>(value), static_cast<char>(value >> 8)};
+    };
+
+    std::ofstream file{std::filesystem::path{path}, std::ios::binary};
+    const auto put = [&file](const auto& bytes) {
+        file.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+    };
+    const u32 data_bytes = static_cast<u32>(samples.size_bytes());
+
+    file << "RIFF";
+    put(u32_bytes(header_after_size + data_bytes));
+    file << "WAVEfmt ";
+    put(u32_bytes(16));
+    put(u16_bytes(1)); // Uncompressed.
+    put(u16_bytes(channels));
+    put(u32_bytes(Spu2::sample_rate));
+    put(u32_bytes(Spu2::sample_rate * channels * bytes_per_sample));
+    put(u16_bytes(channels * bytes_per_sample));
+    put(u16_bytes(bytes_per_sample * 8));
+    file << "data";
+    put(u32_bytes(data_bytes));
+    file.write(reinterpret_cast<const char*>(samples.data()),
+               static_cast<std::streamsize>(data_bytes));
+}
+
 void print_state(const EeState& state) {
     std::println("pc {:#010x}", state.pc);
     for (std::size_t reg = 1; reg < state.gpr.size(); ++reg) {
@@ -79,6 +117,7 @@ struct Options {
     bool progress = false;
     std::vector<ScriptedPress> presses;
     std::string_view dump_path;
+    std::string_view audio_dump_path;
     std::string_view config_path;
     std::string_view memory_card_path;
     std::string_view disc_path;
@@ -184,6 +223,16 @@ void schedule_presses(Ps2& ps2, const std::vector<ScriptedPress>& presses) {
 
 int run(Ps2& ps2, u64 cycles, const Options& options) {
     int status = 0;
+    std::vector<s16> recorded;
+
+    const auto record = [&](s16 left, s16 right) {
+        if (!options.audio_dump_path.empty()) {
+            recorded.push_back(left);
+            recorded.push_back(right);
+        }
+    };
+
+    ps2.spu2.on_sample = record;
 
     try {
         if (options.window) {
@@ -191,6 +240,19 @@ int run(Ps2& ps2, u64 cycles, const Options& options) {
             if (!window) {
                 std::println(stderr, "{}", window.error());
                 return 1;
+            }
+
+            // Declared after the window, because closing the window shuts SDL down.
+            std::optional<HostAudio> audio;
+
+            if (auto opened = HostAudio::open(Spu2::sample_rate)) {
+                audio.emplace(std::move(*opened));
+                ps2.spu2.on_sample = [&](s16 left, s16 right) {
+                    record(left, right);
+                    audio->play(left, right);
+                };
+            } else {
+                std::println(stderr, "no sound: {}", opened.error());
             }
 
             const Tick limit = cycles * ticks_per_ee_cycle;
@@ -213,6 +275,7 @@ int run(Ps2& ps2, u64 cycles, const Options& options) {
                     SDL_Delay(static_cast<Uint32>(milliseconds_per_field - spent));
                 }
             }
+            ps2.spu2.on_sample = {};
         } else if (options.progress) {
             for (u64 done = progress_interval; done < cycles; done += progress_interval) {
                 ps2.machine.run_until(done * ticks_per_ee_cycle);
@@ -228,6 +291,11 @@ int run(Ps2& ps2, u64 cycles, const Options& options) {
     } catch (const std::exception& error) {
         std::println(stderr, "stopped: {}", error.what());
         status = 1;
+    }
+
+    ps2.spu2.on_sample = {};
+    if (!options.audio_dump_path.empty()) {
+        write_wav(recorded, options.audio_dump_path);
     }
 
     if (!options.memory_card_path.empty()) {
@@ -272,6 +340,7 @@ int usage() {
     std::println(stderr, "  --disc <path>  put a disc image of 2048-byte sectors in the drive");
     std::println(stderr, "  --press <button>@<cycle>  press a controller button, and repeat");
     std::println(stderr, "  --dump-frame <path>  write the final frame as a PPM");
+    std::println(stderr, "  --dump-audio <path>  write everything played as a WAV file");
     return 2;
 }
 
@@ -394,6 +463,15 @@ int main(int argc, char** argv) {
             return usage();
         }
         options.config_path = *(found + 1);
+        args.erase(found, found + 2);
+    }
+
+    if (const auto found = std::ranges::find(args, std::string_view{"--dump-audio"});
+        found != args.end()) {
+        if (found + 1 == args.end()) {
+            return usage();
+        }
+        options.audio_dump_path = *(found + 1);
         args.erase(found, found + 2);
     }
 

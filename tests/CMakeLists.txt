@@ -27,6 +27,7 @@ add_executable(ps2_tests
     iop/disc_boot_test.cpp
     iop/iop_test.cpp
     iop/memory_card_test.cpp
+    iop/spu2_test.cpp
     vif/vif_test.cpp
     vu/vu_core_test.cpp
     machine/elf_test.cpp

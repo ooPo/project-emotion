@@ -28,12 +28,14 @@ u128 IopRegisters::read(u32 address, unsigned bytes) {
 
 void IopRegisters::write(u32 address, unsigned bytes, u128 value) {
     const u32 aligned = address & ~3u;
-    const u32 written = value.words[0] << ((address & 3) * 8);
+    const u32 shift = (address & 3) * 8;
+    const u32 written = value.words[0] << shift;
+    const u32 mask = bytes >= 4 ? 0xFFFFFFFF : ((1u << (bytes * 8)) - 1) << shift;
 
     if (in_intc(address)) {
         intc_.write(aligned, written);
     } else if (IopDmac::contains(address)) {
-        dmac_.write(aligned, written);
+        dmac_.write(aligned, written, mask);
     } else if (IopTimers::contains(address)) {
         timers_.write(aligned, written);
     } else if (warned_(address)) {

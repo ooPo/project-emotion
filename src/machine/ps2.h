@@ -52,6 +52,7 @@ struct Ps2 {
     IopTimers& iop_timers;
     Sio2& sio2;
     Cdvd& cdvd;
+    Spu2& spu2;
 };
 
 // `bios` is copied to the start of the ROM, and may be empty. It must fit in ps2_rom_size.
