@@ -543,6 +543,23 @@ rejected the transfer even though the card had replied correctly.
 DMA, each command takes up a whole block in both directions: `MCMAN` uses 144-byte blocks,
 so input past the send length is thrown away and replies are padded.
 
+### A disc's key spells out its boot program
+
+*Observed.* OSDSYS reads the disc key twice, with modes 75 and 3075, and rejects a key
+whose first five bytes are zero or differ between reads. It then rebuilds a name such as
+`SLUS_123.45` from the key's bits, to compare with `BOOT2` in `SYSTEM.CNF`. A disc image
+has no key, but it can be worked out from that file, which is what the drive does when a
+disc goes in. The program's name has to have that form, so a disc can't boot `MYGAME.ELF`.
+
+The check of the name against `SYSTEM.CNF` is inferred from the comparison routine beside
+the key check, and hasn't been tried with a mismatch.
+
+### OSDSYS reads the disc type from the EE
+
+*Observed.* The drive looked like it was being ignored. The warning was
+`unmapped read at 0x1f40200f` on the EE's bus: OSDSYS reads that register directly, so
+the drive's registers have to be mapped on both buses.
+
 ## Still unexplained
 
 - What the block at `0x1A000000` is.
@@ -554,3 +571,4 @@ so input past the send length is thrown away and replies are padded.
 - How the GS's `AA1` coverage works in detail.
 - `DMACINTEN`'s reset value, and whether SIF needs its SBUS interrupts.
 - How the IOP's timer gates behave, which aren't modelled.
+- What the writes to CDVD registers `0x1F402006` and `0x1F40203A` do.

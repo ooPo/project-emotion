@@ -1137,3 +1137,93 @@ TEST_CASE("IOP: host files serve reads from a folder, and stay inside it") {
 
     std::filesystem::remove_all(folder);
 }
+
+namespace {
+
+constexpr u32 cdvd_n_params = 0x1F402005;
+constexpr u32 cdvd_drive_status = 0x1F40200A;
+constexpr u32 cdvd_disc_type = 0x1F40200F;
+
+void fill_sector_with_number(u32 sector, std::span<u8> out) {
+    std::ranges::fill(out, static_cast<u8>(sector));
+}
+
+void send_read(Ps2& ps2, u8 command, u32 sector, u32 count) {
+    for (u32 i = 0; i < 4; ++i) {
+        ps2.iop_bus.write<u8>(cdvd_n_params, static_cast<u8>(sector >> (i * 8)));
+    }
+    for (u32 i = 0; i < 4; ++i) {
+        ps2.iop_bus.write<u8>(cdvd_n_params, static_cast<u8>(count >> (i * 8)));
+    }
+    ps2.iop_bus.write<u8>(cdvd_n_command, command);
+}
+
+} // namespace
+
+TEST_CASE("IOP: the drive reports the disc in it") {
+    Ps2 ps2 = make_ps2();
+
+    CHECK(ps2.iop_bus.read<u8>(cdvd_disc_type) == 0);
+
+    ps2.cdvd.insert_disc(Cdvd::DiscType::Ps2Dvd, fill_sector_with_number);
+
+    CHECK(ps2.iop_bus.read<u8>(cdvd_disc_type) == 0x14);
+    CHECK(ps2.iop_bus.read<u8>(cdvd_drive_status) != 0);
+}
+
+TEST_CASE("IOP: no disc means no key") {
+    constexpr u32 cdvd_key_flag = 0x1F402038;
+
+    Ps2 ps2 = make_ps2();
+    ps2.iop_bus.write<u8>(0x1F402004, 0x0C);
+
+    CHECK(ps2.iop_bus.read<u8>(cdvd_key_flag) == 0);
+}
+
+TEST_CASE("the EE can read the disc type too") {
+    Ps2 ps2 = make_ps2();
+    ps2.cdvd.insert_disc(Cdvd::DiscType::Ps2Cd, fill_sector_with_number);
+
+    CHECK(ps2.bus.read<u8>(cdvd_disc_type) == 0x12);
+}
+
+TEST_CASE("IOP: a CD read gives the sectors asked for, then interrupts") {
+    Ps2 ps2 = make_ps2();
+    ps2.cdvd.insert_disc(Cdvd::DiscType::Ps2Cd, fill_sector_with_number);
+
+    send_read(ps2, 0x06, 7, 2);
+    ps2.machine.run_until(1'000'000 * ticks_per_ee_cycle);
+
+    REQUIRE(ps2.cdvd.data_ready());
+    CHECK(ps2.cdvd.read_data() == 7);
+    for (u32 i = 1; i < 2048; ++i) {
+        ps2.cdvd.read_data();
+    }
+    CHECK(ps2.cdvd.read_data() == 8);
+    for (u32 i = 1; i < 2048; ++i) {
+        ps2.cdvd.read_data();
+    }
+
+    CHECK_FALSE(ps2.cdvd.data_ready());
+    CHECK((ps2.iop_intc.read(IopIntc::stat_address) & (1u << IopIntc::cdvd)) != 0);
+}
+
+TEST_CASE("IOP: a DVD read puts each sector between its header and trailer") {
+    Ps2 ps2 = make_ps2();
+    ps2.cdvd.insert_disc(Cdvd::DiscType::Ps2Dvd, fill_sector_with_number);
+
+    send_read(ps2, 0x08, 5, 1);
+    ps2.machine.run_until(1'000'000 * ticks_per_ee_cycle);
+
+    REQUIRE(ps2.cdvd.data_ready());
+    std::vector<u8> bytes;
+    while (ps2.cdvd.data_ready()) {
+        bytes.push_back(ps2.cdvd.read_data());
+    }
+
+    REQUIRE(bytes.size() == 2064);
+    CHECK(bytes[1] == 0x03);
+    CHECK(bytes[3] == 5);
+    CHECK(bytes[12] == 5);
+    CHECK(bytes[2059] == 5);
+}

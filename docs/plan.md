@@ -152,7 +152,11 @@ frame hash is stable across runs.
 
 ### M5: Games
 
-- [ ] CDVD reads from disc images
+- [x] CDVD reads from images of 2048-byte sectors, with `--disc`
+- [x] A homemade CD image boots through the BIOS, past the PS2 logo
+- [ ] DVD reads against the BIOS, and GetToc
+- [ ] CD images with raw sectors
+- [ ] Streaming reads and read timing
 - [ ] SIO2 and controllers
 - [ ] SPU2 with output
 - [ ] IPU

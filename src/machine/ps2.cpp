@@ -73,6 +73,8 @@ Ps2 make_ps2(std::span<const u8> bios) {
     iop_bus.before_device_access = [&iop] { iop.catch_up(); };
     iop_bus.after_device_access = [&iop] { iop.update_budget(); };
     bus.map_device(EeTimers::base_address, EeTimers::mapped_size, timers);
+    // OSDSYS reads the disc type straight from the EE, without going through the IOP.
+    bus.map_device(Cdvd::base_address, Cdvd::mapped_size, cdvd);
     bus.map_device(EeBootStatusRegisters::base_address, EeBootStatusRegisters::mapped_size,
                    boot_status);
     bus.map_device(Gif::register_address, Bus::page_size, vif_gif_registers);
@@ -92,6 +94,9 @@ Ps2 make_ps2(std::span<const u8> bios) {
         iop_intc.raise(timer < 3 ? IopIntc::timer0 + timer : IopIntc::timer3 + timer - 3);
     };
     cdvd.on_interrupt = [&iop_intc] { iop_intc.raise(IopIntc::cdvd); };
+    cdvd.on_data_ready = [&iop_dmac] { iop_dmac.wake(IopDmac::channel_cdvd); };
+    iop_dmac.cdvd_read = [&cdvd] { return cdvd.read_data(); };
+    iop_dmac.cdvd_data_ready = [&cdvd] { return cdvd.data_ready(); };
     iop_dmac.sio2_write = [&sio2](u8 value) { sio2.write_data(value); };
     iop_dmac.sio2_read = [&sio2] { return sio2.read_data(); };
     iop_dmac.sio2_input_block = [&sio2](u32 bytes) { sio2.set_input_block(bytes); };

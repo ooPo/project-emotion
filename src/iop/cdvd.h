@@ -3,6 +3,7 @@
 #include "bus/bus.h"
 #include "common/log.h"
 #include "common/types.h"
+#include "iop/disc_boot.h"
 #include "sim/scheduler.h"
 
 #include <array>
@@ -10,10 +11,11 @@
 #include <deque>
 #include <functional>
 #include <span>
+#include <string>
 #include <vector>
 
-// The disc drive's controller, with no disc in it. N commands finish with an interrupt, and S
-// commands answer immediately through a result FIFO.
+// The disc drive's controller. N commands take time and finish with an interrupt, while S commands
+// answer immediately through a result FIFO. Read data leaves through IOP DMA channel 3.
 class Cdvd : public IoDevice {
 public:
     static constexpr u32 base_address = 0x1F402000;
@@ -25,6 +27,15 @@ public:
     void write(u32 address, unsigned bytes, u128 value) override;
 
     std::function<void()> on_interrupt;
+    std::function<void()> on_data_ready;
+
+    enum class DiscType : u8 { None = 0x00, Ps2Cd = 0x12, Ps2Dvd = 0x14 };
+
+    void insert_disc(DiscType type, DiscSectorReader reader);
+
+    // The DMA channel's side of a read.
+    bool data_ready() const { return !read_data_.empty(); }
+    u8 read_data();
 
     // The drive's small settings memory, which outlives a power cycle on real hardware.
     static constexpr std::size_t config_size = 3 * 32 * 16;
@@ -33,6 +44,10 @@ public:
 private:
     void start_n_command(u8 command);
     void finish_n_command();
+    void start_read(bool dvd);
+    void finish_seek();
+    void load_sectors();
+    void read_key();
     void run_s_command(u8 command);
     void run_subcommand();
     void open_config();
@@ -44,6 +59,16 @@ private:
     std::array<u8, config_size> config_{};
     u32 config_area_ = 0;
     u32 config_block_ = 0;
+    DiscType disc_type_ = DiscType::None;
+    DiscSectorReader read_sector_;
+    std::string boot_name_;
+    std::vector<u8> n_params_;
+    std::deque<u8> read_data_;
+    u32 read_sector_number_ = 0;
+    u32 read_count_ = 0;
+    bool reading_dvd_ = false;
+    u8 sticky_status_ = 0;
+    std::array<u8, 16> key_{};
     std::vector<u8> s_params_;
     std::deque<u8> s_results_;
     u8 n_command_ = 0;

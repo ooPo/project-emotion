@@ -17,6 +17,30 @@ constexpr u32 reg_disc_type = 0x1F40200F;
 constexpr u32 reg_s_command = 0x1F402016;
 constexpr u32 reg_s_status = 0x1F402017;
 constexpr u32 reg_s_result = 0x1F402018;
+constexpr u32 reg_key_first = 0x1F402020;
+constexpr u32 reg_key_flag = 0x1F402038;
+
+// The key sits in three runs of five registers, eight apart, then a last byte on its own.
+constexpr u32 key_run_stride = 8;
+constexpr u32 key_run_length = 5;
+constexpr std::size_t key_flag_index = 15;
+constexpr u32 reg_key_xor = 0x1F402039;
+
+constexpr u8 n_nop = 0x00;
+constexpr u8 n_read_cd = 0x06;
+constexpr u8 n_read_dvd = 0x08;
+constexpr u8 n_read_key = 0x0C;
+
+constexpr u8 drive_tray_open = 0x01;
+constexpr u8 drive_spinning = 0x02;
+constexpr u8 drive_paused = 0x0A;
+
+constexpr std::size_t sector_size = 2048;
+constexpr std::size_t dvd_header_size = 12;
+constexpr std::size_t dvd_trailer_size = 4;
+constexpr u32 dvd_sector_id_base = 0x30000;
+constexpr u8 dvd_layer_zero = 0x20;
+constexpr Tick seek_time = 20'000 * ticks_per_iop_cycle;
 
 constexpr u8 n_status_ready = 1u << 6;
 constexpr u8 n_status_busy = 1u << 7;
@@ -60,10 +84,108 @@ constexpr Tick n_command_time = 1024 * ticks_per_iop_cycle;
 
 } // namespace
 
+void Cdvd::insert_disc(DiscType type, DiscSectorReader reader) {
+    disc_type_ = type;
+    read_sector_ = std::move(reader);
+    boot_name_ = find_disc_boot_name(read_sector_);
+    sticky_status_ = drive_tray_open; // The change that software looks for.
+}
+
 void Cdvd::start_n_command(u8 command) {
     n_command_ = command;
     n_busy_ = true;
-    scheduler_.schedule(scheduler_.now() + n_command_time, [this] { finish_n_command(); });
+
+    if ((command == n_read_cd || command == n_read_dvd) && disc_type_ != DiscType::None) {
+        start_read(command == n_read_dvd);
+    } else {
+        if (command == n_read_key) {
+            read_key();
+        }
+        if (command != n_nop && warned_(0x100u | command)) {
+            logging::info("cdvd", "N command {:#04x}", command);
+        }
+        scheduler_.schedule(scheduler_.now() + n_command_time, [this] { finish_n_command(); });
+    }
+    n_params_.clear();
+}
+
+// Parameters are a little-endian sector and sector count, then speed and mode bytes.
+void Cdvd::start_read(bool dvd) {
+    const auto word = [this](std::size_t at) {
+        u32 value = 0;
+        for (std::size_t i = 0; i < 4 && at + i < n_params_.size(); ++i) {
+            value |= u32{n_params_[at + i]} << (i * 8);
+        }
+        return value;
+    };
+
+    read_sector_number_ = word(0);
+    read_count_ = word(4);
+    reading_dvd_ = dvd;
+    scheduler_.schedule(scheduler_.now() + seek_time, [this] { finish_seek(); });
+}
+
+void Cdvd::finish_seek() {
+    load_sectors();
+    if (read_data_.empty()) {
+        finish_n_command();
+    } else if (on_data_ready) {
+        on_data_ready();
+    }
+}
+
+void Cdvd::load_sectors() {
+    std::array<u8, sector_size> sector{};
+
+    for (u32 i = 0; i < read_count_; ++i) {
+        const u32 number = read_sector_number_ + i;
+
+        read_sector_(number, sector);
+        if (reading_dvd_) {
+            const u32 id = number + dvd_sector_id_base;
+            read_data_.push_back(dvd_layer_zero);
+            read_data_.push_back(static_cast<u8>(id >> 16));
+            read_data_.push_back(static_cast<u8>(id >> 8));
+            read_data_.push_back(static_cast<u8>(id));
+            read_data_.insert(read_data_.end(), dvd_header_size - 4, 0);
+        }
+        read_data_.insert(read_data_.end(), sector.begin(), sector.end());
+        if (reading_dvd_) {
+            read_data_.insert(read_data_.end(), dvd_trailer_size, 0);
+        }
+    }
+}
+
+// A pressed disc's key comes from an area that can't be read as data, so an image doesn't have it.
+// It can be worked out instead, as it's only a spelling of the boot program's name. Parameters are
+// a byte, a word, and then the mode.
+void Cdvd::read_key() {
+    constexpr std::size_t mode_offset = 3;
+    constexpr u32 extended_mode = 75;
+
+    if (disc_type_ == DiscType::None) {
+        key_.fill(0);
+        return;
+    }
+
+    u32 mode = 0;
+    for (std::size_t i = 0; i < 4 && mode_offset + i < n_params_.size(); ++i) {
+        mode |= u32{n_params_[mode_offset + i]} << (i * 8);
+    }
+    key_ = disc_key_for(boot_name_, mode == extended_mode);
+}
+
+u8 Cdvd::read_data() {
+    if (read_data_.empty()) {
+        return 0;
+    }
+
+    const u8 value = read_data_.front();
+    read_data_.pop_front();
+    if (read_data_.empty()) {
+        finish_n_command();
+    }
+    return value;
 }
 
 void Cdvd::finish_n_command() {
@@ -145,6 +267,9 @@ void Cdvd::run_s_command(u8 command) {
     case s_read_config: read_config(); break;
     case s_write_config: write_config(); break;
     case s_update_sticky_flags:
+        sticky_status_ = 0;
+        s_results_.push_back(0);
+        break;
     case s_write_rtc:
     case s_close_config: s_results_.push_back(0); break;
     default:
@@ -160,6 +285,16 @@ void Cdvd::run_s_command(u8 command) {
 u128 Cdvd::read(u32 address, unsigned bytes) {
     u128 value{};
 
+    if (address >= reg_key_first && address < reg_key_flag) {
+        const u32 offset = address - reg_key_first;
+        const u32 run = offset / key_run_stride;
+        const u32 index = offset % key_run_stride;
+        if (index < key_run_length) {
+            value.words[0] = key_[run * key_run_length + index];
+        }
+        return value;
+    }
+
     switch (address) {
     case reg_n_command: value.words[0] = n_command_; break;
     case reg_n_status: value.words[0] = n_busy_ ? n_status_busy : n_status_ready; break;
@@ -172,10 +307,16 @@ u128 Cdvd::read(u32 address, unsigned bytes) {
             s_results_.pop_front();
         }
         break;
-    case reg_error:
+    case reg_key_flag: value.words[0] = key_[key_flag_index]; break;
+    case reg_key_xor: break; // The key isn't scrambled.
+    case reg_error: break;
     case reg_drive_status:
-    case reg_sticky_status:
-    case reg_disc_type: break; // No disc, no error, nothing spinning.
+        if (disc_type_ != DiscType::None) {
+            value.words[0] = n_busy_ ? drive_spinning : drive_paused;
+        }
+        break;
+    case reg_sticky_status: value.words[0] = sticky_status_; break;
+    case reg_disc_type: value.words[0] = static_cast<u8>(disc_type_); break;
     default:
         if (warned_(address)) {
             logging::warn("cdvd", "unknown {}-byte register read at {:#010x}", bytes, address);
@@ -190,7 +331,7 @@ void Cdvd::write(u32 address, unsigned bytes, u128 value) {
 
     switch (address) {
     case reg_n_command: start_n_command(written); break;
-    case reg_n_status: break; // Parameters, which nothing needs with no disc.
+    case reg_n_status: n_params_.push_back(written); break;
     case reg_break: break;
     case reg_interrupt_status: interrupt_status_ &= ~written; break;
     case reg_s_command: run_s_command(written); break;

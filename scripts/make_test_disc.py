@@ -1,0 +1,97 @@
+#!/usr/bin/env python3
+"""Builds a small ISO9660 disc image that boots a program, for testing disc reads.
+
+usage: make_test_disc.py <program.elf> <output.iso>
+"""
+import struct
+import sys
+from pathlib import Path
+
+SECTOR = 2048
+PVD_LBA = 16
+TERMINATOR_LBA = 17
+PATH_TABLE_LBA = 18
+ROOT_LBA = 20
+FILES_LBA = 21
+
+# OSDSYS expects the form of a game's serial, which a disc's key spells out.
+BOOT_NAME = "SLUS_000.01"
+
+
+def both16(value):
+    return struct.pack("<H", value) + struct.pack(">H", value)
+
+
+def both32(value):
+    return struct.pack("<I", value) + struct.pack(">I", value)
+
+
+def directory_record(lba, size, name, is_directory):
+    body = bytes([0]) + both32(lba) + both32(size) + bytes(7)
+    body += bytes([2 if is_directory else 0, 0, 0]) + both16(1) + bytes([len(name)]) + name
+    if (len(body) + 1) % 2:
+        body += b"\0"
+    return bytes([len(body) + 1]) + body
+
+
+def sectors_for(size):
+    return (size + SECTOR - 1) // SECTOR
+
+
+def build(program, name):
+    system_cnf = f"BOOT2 = cdrom0:\\{name};1\r\nVER = 1.00\r\nVMODE = NTSC\r\n".encode()
+    files = [("SYSTEM.CNF;1", system_cnf), (f"{name};1", program)]
+
+    records = directory_record(ROOT_LBA, SECTOR, b"\0", True)
+    records += directory_record(ROOT_LBA, SECTOR, b"\1", True)
+    lba = FILES_LBA
+    placed = []
+    for filename, data in files:
+        records += directory_record(lba, len(data), filename.encode(), False)
+        placed.append((lba, data))
+        lba += sectors_for(len(data))
+    total = lba
+
+    root = directory_record(ROOT_LBA, SECTOR, b"\0", True)
+    pvd = bytearray(SECTOR)
+    pvd[0:6] = b"\1CD001"
+    pvd[6] = 1
+    pvd[8:40] = b"PLAYSTATION".ljust(32)
+    pvd[40:72] = b"TEST_DISC".ljust(32)
+    pvd[80:88] = both32(total)
+    pvd[120:124] = both16(1)
+    pvd[124:128] = both16(1)
+    pvd[128:132] = both16(SECTOR)
+    pvd[132:140] = both32(10)
+    pvd[140:144] = struct.pack("<I", PATH_TABLE_LBA)
+    pvd[148:152] = struct.pack(">I", PATH_TABLE_LBA + 1)
+    pvd[156:156 + len(root)] = root
+    pvd[881] = 1
+
+    terminator = bytearray(SECTOR)
+    terminator[0:6] = b"\xffCD001"
+    terminator[6] = 1
+
+    little = bytes([1, 0]) + struct.pack("<IH", ROOT_LBA, 1) + b"\0\0"
+    big = bytes([1, 0]) + struct.pack(">IH", ROOT_LBA, 1) + b"\0\0"
+
+    image = bytearray(total * SECTOR)
+    image[PVD_LBA * SECTOR:(PVD_LBA + 1) * SECTOR] = pvd
+    image[TERMINATOR_LBA * SECTOR:(TERMINATOR_LBA + 1) * SECTOR] = terminator
+    image[PATH_TABLE_LBA * SECTOR:PATH_TABLE_LBA * SECTOR + len(little)] = little
+    image[(PATH_TABLE_LBA + 1) * SECTOR:(PATH_TABLE_LBA + 1) * SECTOR + len(big)] = big
+    image[ROOT_LBA * SECTOR:ROOT_LBA * SECTOR + len(records)] = records
+    for at, data in placed:
+        image[at * SECTOR:at * SECTOR + len(data)] = data
+    return image
+
+
+def main():
+    if len(sys.argv) != 3:
+        sys.exit(__doc__)
+    program = Path(sys.argv[1])
+    Path(sys.argv[2]).write_bytes(build(program.read_bytes(), BOOT_NAME))
+
+
+if __name__ == "__main__":
+    main()

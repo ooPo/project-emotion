@@ -7,6 +7,7 @@
 #include "iop/host_files.h"
 #include "machine/elf.h"
 #include "machine/ps2.h"
+#include <memory>
 
 #include <SDL3/SDL_timer.h>
 #include <algorithm>
@@ -80,6 +81,7 @@ struct Options {
     std::string_view dump_path;
     std::string_view config_path;
     std::string_view memory_card_path;
+    std::string_view disc_path;
     std::string_view elf_path;
     std::string_view host_path;
 };
@@ -87,6 +89,27 @@ struct Options {
 // The kernel starts OSDSYS here, with the machine fully set up, which is the moment to swap a
 // program in instead.
 constexpr u32 osdsys_entry = 0x00100008;
+
+// Discs too big for a CD are DVDs. Reads past the end of the image give zeros.
+bool insert_disc(Ps2& ps2, const std::filesystem::path& path) {
+    constexpr std::uintmax_t largest_cd = 900'000'000;
+    constexpr std::streamoff sector_size = 2048;
+
+    auto file = std::make_shared<std::ifstream>(path, std::ios::binary);
+    if (!*file) {
+        return false;
+    }
+
+    const auto type = std::filesystem::file_size(path) > largest_cd ? Cdvd::DiscType::Ps2Dvd
+                                                                    : Cdvd::DiscType::Ps2Cd;
+    ps2.cdvd.insert_disc(type, [file](u32 sector, std::span<u8> out) {
+        std::ranges::fill(out, u8{0});
+        file->clear();
+        file->seekg(static_cast<std::streamoff>(sector) * sector_size);
+        file->read(reinterpret_cast<char*>(out.data()), static_cast<std::streamsize>(out.size()));
+    });
+    return true;
+}
 
 std::optional<Pad::Button> button_named(std::string_view name) {
     constexpr std::array<std::pair<std::string_view, Pad::Button>, 16> names = {{
@@ -246,6 +269,7 @@ int usage() {
     std::println(stderr, "  --host <folder>  serve the host: device from a folder");
     std::println(stderr, "  --config <path>  keep the console's settings in a file");
     std::println(stderr, "  --memcard <path>  keep a memory card in slot 1 in a file");
+    std::println(stderr, "  --disc <path>  put a disc image of 2048-byte sectors in the drive");
     std::println(stderr, "  --press <button>@<cycle>  press a controller button, and repeat");
     std::println(stderr, "  --dump-frame <path>  write the final frame as a PPM");
     return 2;
@@ -346,6 +370,15 @@ int main(int argc, char** argv) {
         args.erase(found, found + 2);
     }
 
+    if (const auto found = std::ranges::find(args, std::string_view{"--disc"});
+        found != args.end()) {
+        if (found + 1 == args.end()) {
+            return usage();
+        }
+        options.disc_path = *(found + 1);
+        args.erase(found, found + 2);
+    }
+
     if (const auto found = std::ranges::find(args, std::string_view{"--memcard"});
         found != args.end()) {
         if (found + 1 == args.end()) {
@@ -421,6 +454,10 @@ int main(int argc, char** argv) {
             } else {
                 ps2.sio2.memory_card().insert_blank();
             }
+        }
+        if (!options.disc_path.empty() && !insert_disc(ps2, options.disc_path)) {
+            std::println(stderr, "can't open {}", options.disc_path);
+            return 1;
         }
         capture_iop_console(ps2);
         schedule_presses(ps2, options.presses);

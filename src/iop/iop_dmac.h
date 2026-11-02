@@ -16,6 +16,7 @@
 class IopDmac {
 public:
     static constexpr u32 channel_count = 13;
+    static constexpr u32 channel_cdvd = 3;
     static constexpr u32 channel_sif0 = 9;
     static constexpr u32 channel_sif1 = 10;
     static constexpr u32 channel_sio2_in = 11;
@@ -42,6 +43,10 @@ public:
     std::function<void(u32)> sio2_output_block;
     std::function<bool()> sio2_replies_ready;
 
+    // The disc drive's data port, also a byte at a time.
+    std::function<u8()> cdvd_read;
+    std::function<bool()> cdvd_data_ready;
+
     // Wakes a channel waiting for its peripheral.
     void wake(u32 index);
 
@@ -65,6 +70,7 @@ private:
     void run_sif0();
     void run_sif1();
     u32 block_bytes(u32 index) const;
+    void run_cdvd();
     void run_sio2_in();
     void run_sio2_out();
     u32 transfer_words(u32 index) const;

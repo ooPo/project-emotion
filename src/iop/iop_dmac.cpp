@@ -82,7 +82,8 @@ bool IopDmac::enabled(u32 index) const {
 bool IopDmac::has_peer(u32 index) const {
     return (index == channel_sif0 && sif0_output.connected()) ||
            (index == channel_sif1 && sif1_input.connected()) ||
-           (index == channel_sio2_in && sio2_write) || (index == channel_sio2_out && sio2_read);
+           (index == channel_cdvd && cdvd_read) || (index == channel_sio2_in && sio2_write) ||
+           (index == channel_sio2_out && sio2_read);
 }
 
 // The size of a transfer from BCR's block size and count.
@@ -206,6 +207,22 @@ void IopDmac::run_sif1() {
     schedule_run(channel_sif1, burst_quadwords * ticks_per_quadword);
 }
 
+void IopDmac::run_cdvd() {
+    Channel& channel = channels_[channel_cdvd];
+
+    if (!cdvd_data_ready()) {
+        return; // The drive wakes this when its sectors arrive.
+    }
+
+    const u32 bytes = transfer_words(channel_cdvd) * 4;
+
+    for (u32 i = 0; i < bytes; ++i) {
+        bus_.write<u8>(channel.madr, cdvd_read());
+        channel.madr += 1;
+    }
+    finish(channel_cdvd);
+}
+
 void IopDmac::run_sio2_in() {
     Channel& channel = channels_[channel_sio2_in];
     const u32 bytes = transfer_words(channel_sio2_in) * 4;
@@ -252,6 +269,8 @@ void IopDmac::run(u32 index) {
         run_sif0();
     } else if (index == channel_sif1) {
         run_sif1();
+    } else if (index == channel_cdvd) {
+        run_cdvd();
     } else if (index == channel_sio2_in) {
         run_sio2_in();
     } else {
