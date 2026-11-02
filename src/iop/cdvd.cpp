@@ -14,6 +14,7 @@ constexpr u32 reg_interrupt_status = 0x1F402008;
 constexpr u32 reg_drive_status = 0x1F40200A;
 constexpr u32 reg_sticky_status = 0x1F40200B;
 constexpr u32 reg_disc_type = 0x1F40200F;
+constexpr u32 reg_speed = 0x1F402013;
 constexpr u32 reg_s_command = 0x1F402016;
 constexpr u32 reg_s_status = 0x1F402017;
 constexpr u32 reg_s_result = 0x1F402018;
@@ -25,6 +26,12 @@ constexpr u32 key_run_stride = 8;
 constexpr u32 key_run_length = 5;
 constexpr std::size_t key_flag_index = 15;
 constexpr u32 reg_key_xor = 0x1F402039;
+
+constexpr std::size_t read_spindle_param = 9;
+constexpr u8 spindle_speed_mask = 0x3F;
+constexpr u8 default_dvd_speed = 3;
+constexpr u8 default_cd_speed = 5;
+constexpr u8 dvd_speed_base = 0xF;
 
 constexpr u8 n_nop = 0x00;
 constexpr u8 n_read_cd = 0x06;
@@ -141,6 +148,7 @@ void Cdvd::start_read(bool dvd) {
     read_sector_number_ = word(0);
     read_count_ = word(4);
     reading_dvd_ = dvd;
+    spindle_ = n_params_.size() > read_spindle_param ? n_params_[read_spindle_param] : u8{0};
     scheduler_.schedule(scheduler_.now() + seek_time, finish_seek_event_);
 }
 
@@ -151,6 +159,21 @@ void Cdvd::finish_seek() {
     } else if (on_data_ready) {
         on_data_ready();
     }
+}
+
+// A multiple of the base speed, with DVDs numbered after CDs. PCSX2 is the source for this.
+u8 Cdvd::read_speed() const {
+    if (disc_type_ == DiscType::None) {
+        return 0;
+    }
+
+    const bool dvd = disc_type_ == DiscType::Ps2Dvd;
+    u8 speed = spindle_ & spindle_speed_mask;
+
+    if (speed == 0) {
+        speed = dvd ? default_dvd_speed : default_cd_speed;
+    }
+    return dvd ? speed + dvd_speed_base : speed - 1;
 }
 
 void Cdvd::load_sectors() {
@@ -336,6 +359,7 @@ u128 Cdvd::read(u32 address, unsigned bytes) {
         break;
     case reg_sticky_status: value.words[0] = sticky_status_; break;
     case reg_disc_type: value.words[0] = static_cast<u8>(disc_type_); break;
+    case reg_speed: value.words[0] = read_speed(); break;
     default:
         if (warned_(address)) {
             logging::warn("cdvd", "unknown {}-byte register read at {:#010x}", bytes, address);

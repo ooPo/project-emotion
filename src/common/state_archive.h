@@ -65,6 +65,10 @@ private:
     std::size_t length_of(std::size_t size) {
         u64 length = size;
         raw(&length, sizeof(length));
+        // Every item takes at least a byte, so a mismatched state can't ask for more than is left.
+        if (loading_ && length > source_.size() - position_) {
+            throw StateError{"this state doesn't match this build: a list is too long"};
+        }
         return length;
     }
 

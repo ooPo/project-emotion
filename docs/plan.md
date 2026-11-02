@@ -156,7 +156,8 @@ frame hash is stable across runs.
 - [x] CDVD reads from images of 2048-byte sectors, with `--disc`
 - [x] A homemade CD image boots through the BIOS, past the PS2 logo
 - [x] A homemade DVD image boots too, and gives the same frames as the CD
-- [ ] N command `0x08`, whose sector header nothing has checked yet
+- [x] N command `0x08`, whose sector format matches ps2tek and PCSX2, and a game uses
+- [x] Sega Genesis Collection reaches its intro, including movies through the IPU
 - [ ] GetToc's contents, which are zeros so far
 - [ ] CD images with raw sectors
 - [ ] Streaming reads and read timing

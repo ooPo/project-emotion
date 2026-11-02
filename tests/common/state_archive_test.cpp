@@ -71,3 +71,15 @@ TEST_CASE("a section that doesn't match names what was expected") {
 
     CHECK_THROWS_AS(reader.section("second"), StateError);
 }
+
+TEST_CASE("a list longer than the state is an error, not an allocation") {
+    u64 huge = u64{1} << 60;
+    StateArchive writer = StateArchive::for_saving();
+    writer(huge);
+    const std::vector<u8> bytes = writer.take_bytes();
+
+    std::vector<u8> list;
+    StateArchive reader = StateArchive::for_loading(bytes);
+
+    CHECK_THROWS_AS(reader(list), StateError);
+}

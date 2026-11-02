@@ -427,9 +427,21 @@ void EeDmac::write(u32 address, unsigned, u128 value) {
             Channel& channel = channels_[i];
             switch (address - channel_bases[i]) {
             case reg_chcr: {
-                const bool was_running = (channel.chcr & chcr_start) != 0;
+                // Only STR can change while a channel runs. The kernel relies on this: it stops
+                // SIF1 by writing zero, then restarts it by setting bits in what it reads back,
+                // which needs TAG to have survived.
+                if ((channel.chcr & chcr_start) != 0) {
+                    if ((written & chcr_start) == 0) {
+                        channel.chcr &= ~chcr_start;
+                        if (channel.event) {
+                            scheduler_.cancel(*channel.event);
+                            channel.event.reset();
+                        }
+                    }
+                    break;
+                }
                 channel.chcr = written;
-                if (!was_running && (written & chcr_start) != 0) {
+                if ((written & chcr_start) != 0) {
                     start(i);
                 }
                 break;

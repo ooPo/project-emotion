@@ -714,6 +714,20 @@ comes from what `sifman` expects.
 object. The IOP console capture watches fixed addresses, so its silence proves nothing:
 "Update reboot complete" appeared only once tracing showed it.
 
+### Stopping a DMA channel keeps its tag
+
+*Observed.* The kernel's `SifSetDma` stops SIF1 by writing zero to `D6_CHCR`, then reads it back
+and sets `0x184` to carry on. The manual says only `STR` can change while a channel runs, so
+the tag survives. We were clearing it, which read as `REFE`, so a chain ended after its data
+and before its command packet. Any EE-to-IOP transfer big enough to still be running at the
+next `SifSetDma` could lose what followed. The game hung waiting for a reply to a command it
+had never really sent.
+
+*Observed.* Several promising explanations were wrong on the way: a sleeping IOP thread, timer
+5, `0x1F801510`, and making `TAG` read-only, which the manual contradicts. A busy-looking
+game may also just be a menu: the "hang" after this fix was the game's own Autoload dialog,
+waiting for a button.
+
 ## Still unexplained
 
 - What the block at `0x1A000000` is.

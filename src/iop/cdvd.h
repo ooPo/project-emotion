@@ -21,8 +21,8 @@ class Cdvd : public IoDevice {
 public:
     void serialize(StateArchive& archive) {
         archive(config_, config_area_, config_block_, disc_type_, boot_name_, n_params_, read_data_,
-                read_sector_number_, read_count_, reading_dvd_, sticky_status_, key_, s_params_,
-                s_results_, n_command_, s_command_, interrupt_status_, n_busy_);
+                read_sector_number_, read_count_, reading_dvd_, sticky_status_, spindle_, key_,
+                s_params_, s_results_, n_command_, s_command_, interrupt_status_, n_busy_);
         if (archive.loading() && disc_type_ != DiscType::None && !read_sector_) {
             throw StateError{"this state had a disc in the drive, so it needs --disc"};
         }
@@ -57,6 +57,7 @@ private:
     void start_read(bool dvd);
     void finish_seek();
     void load_sectors();
+    u8 read_speed() const;
     void read_key();
     void run_s_command(u8 command);
     void run_subcommand();
@@ -80,6 +81,7 @@ private:
     u32 read_sector_number_ = 0;
     u32 read_count_ = 0;
     bool reading_dvd_ = false;
+    u8 spindle_ = 0;
     u8 sticky_status_ = 0;
     std::array<u8, 16> key_{};
     std::vector<u8> s_params_;
