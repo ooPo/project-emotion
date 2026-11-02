@@ -5,6 +5,7 @@ compile_commands.json
 # Copyrighted system software and game images are never committed.
 /bios/
 /roms/
+/screenshots/
 *.iso
 *.bin
 

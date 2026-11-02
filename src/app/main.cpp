@@ -15,6 +15,7 @@
 #include <array>
 #include <charconv>
 #include <cstdio>
+#include <ctime>
 #include <exception>
 #include <expected>
 #include <filesystem>
@@ -90,6 +91,101 @@ void write_wav(std::span<const s16> samples, std::string_view path) {
                static_cast<std::streamsize>(data_bytes));
 }
 
+// Writes a frame as an uncompressed PNG, which any image viewer can open.
+void write_png(const GsFrame& frame, const std::filesystem::path& path) {
+    constexpr std::size_t bytes_per_pixel = 3;
+    constexpr std::size_t largest_block = 0xFFFF;
+
+    std::array<u32, 256> crc_table{};
+    for (u32 i = 0; i < crc_table.size(); ++i) {
+        u32 value = i;
+        for (int bit = 0; bit < 8; ++bit) {
+            value = (value & 1) != 0 ? 0xEDB88320 ^ (value >> 1) : value >> 1;
+        }
+        crc_table[i] = value;
+    }
+
+    const auto put_u32 = [](std::string& out, u32 value) {
+        for (int shift = 24; shift >= 0; shift -= 8) {
+            out.push_back(static_cast<char>(value >> shift));
+        }
+    };
+
+    std::ofstream file{path, std::ios::binary};
+    const auto put_chunk = [&](std::string_view type, std::string_view body) {
+        std::string chunk;
+        put_u32(chunk, static_cast<u32>(body.size()));
+        chunk += type;
+        chunk += body;
+
+        u32 crc = 0xFFFFFFFF;
+        for (const char byte : std::string_view{chunk}.substr(4)) {
+            crc = crc_table[(crc ^ static_cast<u8>(byte)) & 0xFF] ^ (crc >> 8);
+        }
+        put_u32(chunk, ~crc);
+        file.write(chunk.data(), static_cast<std::streamsize>(chunk.size()));
+    };
+
+    std::string rows;
+    rows.reserve((frame.width * bytes_per_pixel + 1) * frame.height);
+    for (u32 y = 0; y < frame.height; ++y) {
+        rows.push_back(0); // No filter.
+        for (u32 x = 0; x < frame.width; ++x) {
+            const u32 pixel = frame.pixels[y * frame.width + x];
+            rows.push_back(static_cast<char>(pixel));
+            rows.push_back(static_cast<char>(pixel >> 8));
+            rows.push_back(static_cast<char>(pixel >> 16));
+        }
+    }
+
+    // A zlib stream of stored blocks, which only need a checksum.
+    std::string compressed{"\x78\x01", 2};
+    u32 low = 1;
+    u32 high = 0;
+    for (const char byte : rows) {
+        low = (low + static_cast<u8>(byte)) % 65521;
+        high = (high + low) % 65521;
+    }
+    for (std::size_t at = 0; at < rows.size(); at += largest_block) {
+        const std::size_t size = std::min(largest_block, rows.size() - at);
+        const u32 length = static_cast<u32>(size);
+        const bool last = at + size == rows.size();
+
+        compressed.push_back(last ? 1 : 0);
+        compressed.push_back(static_cast<char>(length));
+        compressed.push_back(static_cast<char>(length >> 8));
+        compressed.push_back(static_cast<char>(~length));
+        compressed.push_back(static_cast<char>(~length >> 8));
+        compressed.append(rows, at, size);
+    }
+    put_u32(compressed, high << 16 | low);
+
+    std::string header;
+    put_u32(header, frame.width);
+    put_u32(header, frame.height);
+    header.append("\x08\x02\x00\x00\x00", 5); // 8-bit RGB.
+
+    file.write("\x89PNG\r\n\x1A\n", 8);
+    put_chunk("IHDR", header);
+    put_chunk("IDAT", compressed);
+    put_chunk("IEND", {});
+}
+
+// Saves the current frame in screenshots/, named by its subject and the time.
+void take_screenshot(const GsFrame& frame, std::string_view subject) {
+    if (frame.width == 0) {
+        return;
+    }
+
+    const std::time_t now = std::time(nullptr);
+    std::array<char, 32> stamp{};
+    std::strftime(stamp.data(), stamp.size(), "%Y-%m-%d_%H-%M-%S", std::localtime(&now));
+
+    const std::filesystem::path folder{"screenshots"};
+    std::filesystem::create_directories(folder);
+    write_png(frame, folder / std::format("{}_{}.png", subject, stamp.data()));
+}
+
 void print_state(const EeState& state) {
     std::println("pc {:#010x}", state.pc);
     for (std::size_t reg = 1; reg < state.gpr.size(); ++reg) {
@@ -121,6 +217,8 @@ struct Options {
     std::string_view save_state_path;
     u64 save_state_cycle = 0;
     std::string_view load_state_path;
+    std::string_view screenshot_subject;
+    u64 screenshot_interval = 0;
     std::string_view config_path;
     std::string_view memory_card_path;
     std::string_view disc_path;
@@ -233,9 +331,25 @@ class Runner {
 public:
     Runner(Ps2& ps2, const Options& options)
         : ps2_{ps2}, save_path_{options.save_state_path},
-          save_at_{options.save_state_cycle * ticks_per_ee_cycle} {}
+          save_at_{options.save_state_cycle * ticks_per_ee_cycle},
+          subject_{options.screenshot_subject},
+          interval_{options.screenshot_interval * ticks_per_ee_cycle} {
+        if (interval_ != 0) {
+            next_screenshot_ = (ps2.machine.scheduler().latest_time() / interval_ + 1) * interval_;
+        }
+    }
 
     void run_until(Tick target) {
+        while (interval_ != 0 && next_screenshot_ <= target) {
+            run_and_save(next_screenshot_);
+            take_screenshot(ps2_.gs.current_frame(), subject_);
+            next_screenshot_ += interval_;
+        }
+        run_and_save(target);
+    }
+
+private:
+    void run_and_save(Tick target) {
         if (!save_path_.empty() && target >= save_at_) {
             ps2_.machine.run_until(save_at_);
 
@@ -251,10 +365,12 @@ public:
         ps2_.machine.run_until(target);
     }
 
-private:
     Ps2& ps2_;
     std::string_view save_path_;
     Tick save_at_;
+    std::string_view subject_;
+    Tick interval_;
+    Tick next_screenshot_ = 0;
 };
 
 int run(Ps2& ps2, u64 cycles, const Options& options) {
@@ -380,6 +496,7 @@ int usage() {
     std::println(stderr, "  --press <button>@<cycle>  press a controller button, and repeat");
     std::println(stderr, "  --dump-frame <path>  write the final frame as a PPM");
     std::println(stderr, "  --dump-audio <path>  write everything played as a WAV file");
+    std::println(stderr, "  --screenshots <name>@<cycles>  save a picture every so many cycles");
     std::println(stderr, "  --save-state <path>@<cycle>  save the machine on reaching a cycle");
     std::println(stderr, "  --load-state <path>  with --bios, start from a saved machine, given");
     std::println(stderr, "                       the same --disc; [cycles] is still a total");
@@ -505,6 +622,27 @@ int main(int argc, char** argv) {
             return usage();
         }
         options.config_path = *(found + 1);
+        args.erase(found, found + 2);
+    }
+
+    if (const auto found = std::ranges::find(args, std::string_view{"--screenshots"});
+        found != args.end()) {
+        if (found + 1 == args.end()) {
+            return usage();
+        }
+
+        const std::string_view text = *(found + 1);
+        const std::size_t at = text.rfind('@');
+        if (at == std::string_view::npos) {
+            return usage();
+        }
+
+        const char* end = text.data() + text.size();
+        if (std::from_chars(text.data() + at + 1, end, options.screenshot_interval).ptr != end ||
+            options.screenshot_interval == 0) {
+            return usage();
+        }
+        options.screenshot_subject = text.substr(0, at);
         args.erase(found, found + 2);
     }
 

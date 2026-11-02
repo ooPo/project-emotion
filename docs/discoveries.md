@@ -698,6 +698,22 @@ stay in `build/` and are never committed. Files in use through the `host:` devic
 saved, so a state taken while a program has one open won't resume properly. Scripted
 presses before a state's time are ignored.
 
+### The first game, and a channel that doesn't exist
+
+*Observed.* Sega Genesis Collection boots to its own loading screen, then reboots the IOP
+with modules from its disc and waits forever in `SifInitRpc`. The EE was waiting for a reply
+the IOP never sent, because the disc's `sifman` reads `0x1F801560` before starting SIF0, and
+skips the transfer if it isn't zero. The BIOS's `sifman` doesn't seem to check it, so no boot
+ever showed this. That address is a thirteenth "new" channel, one past our array, so the read
+ran off the end, and writes there could have corrupted the registers after it.
+
+*Decision.* The block reads as zero and ignores writes. ps2tek doesn't describe it, so zero
+comes from what `sifman` expects.
+
+*Observed.* AddressSanitizer can't catch this kind of overrun, because it stays inside the
+object. The IOP console capture watches fixed addresses, so its silence proves nothing:
+"Update reboot complete" appeared only once tracing showed it.
+
 ## Still unexplained
 
 - What the block at `0x1A000000` is.

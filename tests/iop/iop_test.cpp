@@ -1290,3 +1290,22 @@ TEST_CASE("the sound channels move data to their core, and finish") {
     CHECK(received == std::vector<u16>{0x1234, 0x5678});
     CHECK(finished == 1);
 }
+
+TEST_CASE("the block after the last DMA channel reads as zero, and ignores writes") {
+    Scheduler scheduler;
+    Bus bus;
+    IopDmac dmac{scheduler, bus};
+    constexpr u32 past_last_channel = 0x1F801560;
+    constexpr u32 dpcr2 = 0x1F801570;
+
+    const u32 priorities = dmac.read(dpcr2);
+
+    // A newer sifman won't start SIF0 unless this reads as zero.
+    CHECK(dmac.read(past_last_channel) == 0);
+
+    dmac.write(past_last_channel, 0xFFFFFFFF);
+    dmac.write(past_last_channel + 8, 0xFFFFFFFF);
+
+    CHECK(dmac.read(past_last_channel) == 0);
+    CHECK(dmac.read(dpcr2) == priorities);
+}

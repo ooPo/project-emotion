@@ -10,6 +10,7 @@ constexpr u32 legacy_base = 0x1F801080;
 constexpr u32 legacy_end = 0x1F8010F0;
 constexpr u32 new_base = 0x1F801500;
 constexpr u32 new_end = 0x1F801570;
+constexpr u32 new_channels_end = 0x1F801560; // Past this is a block with no channel behind it.
 constexpr u32 channel_stride = 0x10;
 constexpr u32 legacy_channels = 7;
 
@@ -384,7 +385,7 @@ u32 IopDmac::read(u32 address) {
     default: break;
     }
 
-    if (address >= new_end) {
+    if (address >= new_channels_end) {
         return 0;
     }
 
@@ -428,7 +429,7 @@ void IopDmac::write(u32 address, u32 value, u32 mask) {
     default: break;
     }
 
-    if (address >= new_end) {
+    if (address >= new_channels_end) {
         return;
     }
 
