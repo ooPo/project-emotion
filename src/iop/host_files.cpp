@@ -36,7 +36,9 @@ std::string HostFiles::read_guest_string(u32 address) {
 }
 
 s32 HostFiles::open(const std::string& name) {
-    const std::filesystem::path relative = std::filesystem::path{name}.lexically_normal();
+    // Guests may write host:/name as well as host:name, and both mean the served folder.
+    const std::filesystem::path relative =
+        std::filesystem::path{name}.relative_path().lexically_normal();
 
     // The guest chooses this path, so it mustn't reach outside the folder.
     if (relative.empty() || relative.is_absolute() || *relative.begin() == "..") {

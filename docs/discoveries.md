@@ -634,6 +634,30 @@ commits its bits and DC predictors once it has decoded whole.
 *Observed.* ps2tek says `IPU_CMD` shows the top of the stream before the first command,
 and that a reset interrupts if a command is running. Both are implemented on its word.
 
+### Checking the IPU with real software
+
+*Observed.* FFmpeg's `mpeg12data.c`, `mathtables.c`, `idctdsp.c` and `mpegvideodata.c`
+agree with every table written from memory: B-14, B-15, the DC sizes, coded block
+patterns, both scans and the non-linear scale. A deliberately wrong entry was reported, so
+the comparison does detect errors.
+
+*Observed.* PS2SDK's `libmpeg` sample plays a stream from `scripts/make_test_mpeg.py`
+through `VDEC`, `BDEC`, `CSC` and DMA with no changes. A separate reconstruction in Python
+agrees with the emulated output to within 4 on every channel, with a mean squared error of
+0.18. The stream is intra only, so motion codes and non-intra blocks haven't run this way.
+
+*Observed.* The quantiser matrix is indexed by position in the scan, not by position in the
+block, as PCSX2 does too. So with the alternate scan the weights land differently from what
+the MPEG-2 standard implies, and a stream encoded by the standard decodes slightly off: an
+error of 1.1 against 0.23 when the reference does the same. No hardware has confirmed this.
+
+*Observed.* `libmpeg` shows a picture only when the next one arrives, so a stream's last
+picture never appears. That looked like a decoder failure at first: a single-picture
+stream leaves the screen black.
+
+*Observed.* The sample opens `host:/test.bin`. The leading slash made the path absolute,
+so the `host:` device refused it. Both spellings now mean the served folder.
+
 ## Still unexplained
 
 - What the block at `0x1A000000` is.

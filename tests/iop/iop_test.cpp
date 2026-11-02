@@ -1114,6 +1114,14 @@ TEST_CASE("IOP: host files serve reads from a folder, and stay inside it") {
     put_name("host:../hello.txt");
     CHECK(call(4, data_base) < 0);
 
+    put_name("host:/../hello.txt");
+    CHECK(call(4, data_base) < 0);
+
+    put_name("host:/hello.txt");
+    const s32 with_slash = call(4, data_base);
+    REQUIRE(with_slash >= 0);
+    CHECK(call(5, static_cast<u32>(with_slash)) == 0);
+
     put_name("host:hello.txt");
     const s32 file = call(4, data_base);
     REQUIRE(file >= 0);
