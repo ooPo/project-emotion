@@ -82,7 +82,8 @@ Output<u128>* EeDmac::output_of(u32 index) {
 }
 
 bool EeDmac::has_peer(u32 index) {
-    return output_of(index) != nullptr || (index == channel_sif0 && sif0_input.connected()) ||
+    return output_of(index) != nullptr || index == channel_from_scratchpad ||
+           index == channel_to_scratchpad || (index == channel_sif0 && sif0_input.connected()) ||
            (index == channel_ipu_from && ipu_input.connected());
 }
 
@@ -295,6 +296,25 @@ void EeDmac::run_ipu_from() {
     schedule_run(channel_ipu_from, burst_quadwords * ticks_per_bus_cycle);
 }
 
+// Scratchpad to memory. SADR steps through the scratchpad, wrapping at its end.
+void EeDmac::run_from_scratchpad() {
+    Channel& channel = channels_[channel_from_scratchpad];
+    u32 moved = 0;
+
+    for (; moved < burst_quadwords && channel.qwc > 0; ++moved) {
+        write_memory(channel.madr, read_memory(memory_scratchpad | channel.sadr));
+        channel.madr += quadword_size;
+        channel.sadr = (channel.sadr + quadword_size) & scratchpad_mask;
+        --channel.qwc;
+    }
+
+    if (channel.qwc == 0) {
+        finish(channel_from_scratchpad);
+    } else {
+        schedule_run(channel_from_scratchpad, moved * ticks_per_bus_cycle);
+    }
+}
+
 // Transfers one burst, one quadword per bus cycle, then comes back for the rest.
 void EeDmac::run(u32 index) {
     Channel& channel = channels_[index];
@@ -314,7 +334,12 @@ void EeDmac::run(u32 index) {
         return;
     }
 
-    Output<u128>& output = *output_of(index);
+    if (index == channel_from_scratchpad) {
+        run_from_scratchpad();
+        return;
+    }
+
+    Output<u128>* output = output_of(index);
     const u32 mode = bits(channel.chcr, chcr_mode_high, chcr_mode_low);
     u32 moved = 0;
 
@@ -331,11 +356,15 @@ void EeDmac::run(u32 index) {
             continue;
         }
 
-        if (output.full()) {
+        if (output == nullptr) {
+            write_memory(memory_scratchpad | channel.sadr, read_memory(channel.madr));
+            channel.sadr = (channel.sadr + quadword_size) & scratchpad_mask;
+        } else if (output->full()) {
             break;
+        } else {
+            output->try_push(read_memory(channel.madr));
         }
 
-        output.try_push(read_memory(channel.madr));
         channel.madr += quadword_size;
         --channel.qwc;
         ++moved;

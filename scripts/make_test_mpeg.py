@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
 """Writes a small MPEG-2 video stream, as a test for the IPU.
 
-usage: make_test_mpeg.py <output.m2v> [expected.ppm]
+usage: make_test_mpeg.py <output.m2v> [expected.ppm] [pictures]
 
-Each picture is a colour test pattern, coded as intra macroblocks. The first uses DCT table B-14,
-the second B-15, and the third the alternate scan, so that a decoder meets all of them. libmpeg
-shows a picture when the next one arrives, so the fourth is there to bring out the third. The code
-tables come from src/ipu/ipu_tables.cpp, and the optional PPM is the third picture before coding.
+Each picture is a colour test pattern. The first is intra coded with DCT table B-14, the second with
+B-15, the third predicts from the second, the fourth uses the alternate scan, and the fifth is plain
+intra. libmpeg shows a picture when the next one arrives, so a stream of N pictures shows picture
+N-2 last, and the optional PPM is the encoder's own reconstruction of that picture. It's only
+meaningful for picture 0, 1 or 2: the IPU weights the alternate scan differently from the standard.
+The code tables come from src/ipu/ipu_tables.cpp.
 """
 
 import math
@@ -17,7 +19,14 @@ import sys
 WIDTH = 320
 HEIGHT = 240
 MACROBLOCK = 16
-PICTURES = 4
+PICTURES = 5
+PREDICTED_PICTURE = 2
+
+# The predicted picture moves this far from the last, which is a whole pixel in chroma too.
+MOTION_PIXELS = 6
+MOTION_UNITS = MOTION_PIXELS * 2
+CHROMA_MOTION_PIXELS = MOTION_PIXELS // 2
+NON_INTRA_WEIGHT = 16
 QUANTISER_CODE = 2
 
 DEFAULT_INTRA_MATRIX = [
@@ -46,6 +55,14 @@ COSINES = [
 ]
 
 
+class Tables:
+    def __init__(self, coefficients, sizes, motion, patterns):
+        self.coefficients = coefficients
+        self.sizes = sizes
+        self.motion = motion
+        self.patterns = patterns
+
+
 def load_tables():
     source = pathlib.Path(__file__).parent.parent / "src/ipu/ipu_tables.cpp"
     text = source.read_text()
@@ -60,14 +77,27 @@ def load_tables():
             codes["end" if "end" in run else "escape" if "escape" in run else (int(run), int(level))] = bits
         return codes
 
+    def motion_table():
+        start = text.index("vdec_motion")
+        return {
+            ((int(result, 16) & 0xFFFF) ^ 0x8000) - 0x8000: bits
+            for bits, result in re.findall(r'\{"([01]+)", 0x([0-9a-f]+), ', text[start:text.index("}};", start)])
+        }
+
+    def pattern_table():
+        start = text.index("coded_block_patterns")
+        return {int(pattern): bits.replace(" ", "") for bits, pattern in re.findall(
+            r'\{"([01 ]+)", (\d+)\}', text[start:text.index("}};", start)]
+        )}
+
     def size_table(name):
         start = text.index(name)
         return {int(size): bits.replace(" ", "") for bits, size in re.findall(
             r'\{"([01 ]+)", (\d+)\}', text[start:text.index("}};", start)]
         )}
 
-    return ([coefficient_table("table_zero"), coefficient_table("table_one")],
-            [size_table("dc_luma"), size_table("dc_chroma")])
+    return Tables([coefficient_table("table_zero"), coefficient_table("table_one")],
+                  [size_table("dc_luma"), size_table("dc_chroma")], motion_table(), pattern_table())
 
 
 class Bits:
@@ -96,12 +126,16 @@ class Bits:
         return int(joined, 2).to_bytes(len(joined) // 8, "big")
 
 
+def offset_of(picture):
+    return MOTION_PIXELS if picture == PREDICTED_PICTURE else 0
+
+
 def pixel(x, y, picture):
-    """Bars across the top, then a diagonal gradient that moves between pictures."""
+    """Bars across the top, then a diagonal gradient. The third picture moves the gradient."""
     if y < 80:
         bar = x * 8 // WIDTH
         return (255 * (bar & 1), 255 * (bar >> 1 & 1), 255 * (bar >> 2 & 1))
-    shifted = x + picture * 16
+    shifted = x + 16 + offset_of(picture)
     return (shifted * 255 // (WIDTH + 48), (y - 80) * 255 // (HEIGHT - 80),
             (shifted + y) * 2 % 256)
 
@@ -113,6 +147,20 @@ def to_ycbcr(rgb):
             128 + 0.439 * r - 0.368 * g - 0.071 * b)
 
 
+def to_rgb(y, cb, cr):
+    """The IPU's colour conversion, from the EE User's Manual."""
+    cb -= 128
+    cr -= 128
+    light = (0x95 * max(y - 16, 0)) & ~0x3F
+
+    def byte(value):
+        return max(0, min(255, (value + 64) >> 7))
+
+    return (byte(light + ((0xCC * cr) & ~0x3F)),
+            byte(light - ((0x32 * cb) & ~0x3F) - ((0x68 * cr) & ~0x3F)),
+            byte(light + ((0x102 * cb) & ~0x3F)))
+
+
 def forward_dct(block):
     rows = [[sum(block[y * 8 + x] * COSINES[u][x] for x in range(8)) for u in range(8)]
             for y in range(8)]
@@ -120,58 +168,116 @@ def forward_dct(block):
             for v in range(8) for u in range(8)]
 
 
-def dc_bits(difference):
+def inverse_dct(frequencies):
+    rows = [[sum(frequencies[y * 8 + u] * COSINES[u][x] for u in range(8)) for x in range(8)]
+            for y in range(8)]
+    return [sum(rows[v][x] * COSINES[v][y] for v in range(8))
+            for y in range(8) for x in range(8)]
+
+
+def mismatch_controlled(frequencies):
+    if sum(frequencies) % 2 == 0:
+        frequencies[63] ^= 1
+    return frequencies
+
+
+def scale(sample):
+    return max(-256, min(255, round(sample)))
+
+
+def put_coefficient(out, table, run, level, first):
+    if first and run == 0 and abs(level) == 1:
+        out.code("1")
+        out.put(1 if level < 0 else 0, 1)
+    elif (run, abs(level)) in table:
+        out.code(table[(run, abs(level))])
+        out.put(1 if level < 0 else 0, 1)
+    else:
+        out.code(table["escape"])
+        out.put(run, 6)
+        out.put(level, 12)
+
+
+def dc_size(difference):
     return 0 if difference == 0 else abs(difference).bit_length()
 
 
-def put_block(out, block, plane, predictors, tables, table_one, scan):
-    coefficients, sizes = tables
-    table = coefficients[1 if table_one else 0]
+def put_intra_block(out, block, plane, predictors, tables, table_one, scan):
+    """Codes a block, and returns what a decoder will make of it."""
+    table = tables.coefficients[1 if table_one else 0]
     frequencies = forward_dct(block)
+    decoded = [0] * 64
 
     dc = round(frequencies[0] / 8)
     difference = dc - predictors[plane]
     predictors[plane] = dc
-    size = dc_bits(difference)
+    decoded[0] = dc * 8
+    size = dc_size(difference)
 
-    out.code(sizes[1 if plane else 0][size])
+    out.code(tables.sizes[1 if plane else 0][size])
     if size:
         out.put(difference if difference > 0 else difference + (1 << size) - 1, size)
 
     run = 0
+    quantiser = QUANTISER_CODE * 2
     for index in range(1, 64):
         position = scan[index]
         weight = DEFAULT_INTRA_MATRIX[position]
-        level = round(16 * frequencies[position] / (weight * QUANTISER_CODE * 2))
+        level = round(16 * frequencies[position] / (weight * quantiser))
         if level == 0:
             run += 1
             continue
-        key = (run, abs(level))
-        if key in table:
-            out.code(table[key])
-            out.put(1 if level < 0 else 0, 1)
-        else:
-            out.code(table["escape"])
-            out.put(run, 6)
-            out.put(level, 12)
+        put_coefficient(out, table, run, level, False)
+        decoded[position] = int(2 * level * weight * quantiser / 32)
+        run = 0
+    out.code(table["end"])
+    return [max(0, scale(sample)) for sample in inverse_dct(mismatch_controlled(decoded))]
+
+
+def quantised_non_intra(block):
+    """Returns the levels of a residual block, in scan order, and what a decoder gets from them."""
+    frequencies = forward_dct(block)
+    quantiser = QUANTISER_CODE * 2
+    levels = [0] * 64
+    decoded = [0] * 64
+
+    for index in range(64):
+        position = ZIGZAG[index]
+        level = int(16 * frequencies[position] / (2 * NON_INTRA_WEIGHT * quantiser))
+        levels[index] = level
+        if level:
+            sign = 1 if level > 0 else -1
+            decoded[position] = int((2 * level + sign) * NON_INTRA_WEIGHT * quantiser / 32)
+    return levels, decoded
+
+
+def put_non_intra_block(out, levels, tables):
+    table = tables.coefficients[0]
+    run = 0
+    first = True
+    for level in levels:
+        if level == 0:
+            run += 1
+            continue
+        put_coefficient(out, table, run, level, first)
+        first = False
         run = 0
     out.code(table["end"])
 
 
-def put_picture(out, picture, tables):
-    table_one = picture == 1
-    alternate = picture == 2
-    scan = ALTERNATE if alternate else ZIGZAG
-
+def put_picture_headers(out, picture, picture_type, table_one, alternate):
     out.start_code(0x00)
     out.put(picture, 10)
-    out.put(1, 3)  # An I picture.
+    out.put(picture_type, 3)
     out.put(0xFFFF, 16)
+    if picture_type == 2:
+        out.put(0, 1)  # Vectors are in half pixels.
+        out.put(7, 3)  # MPEG-2 keeps its f_codes in the extension.
     out.put(0, 1)
 
     out.start_code(0xB5)
     out.put(8, 4)  # Picture coding extension.
-    out.put(0xFFFF, 16)  # f_codes, unused in I pictures.
+    out.put(0x11FF if picture_type == 2 else 0xFFFF, 16)  # f_codes.
     out.put(0, 2)  # 8-bit DC.
     out.put(3, 2)  # A frame picture.
     out.put(0, 1)
@@ -185,7 +291,45 @@ def put_picture(out, picture, tables):
     out.put(1, 1)
     out.put(0, 1)
 
-    planes = [[to_ycbcr(pixel(x, y, picture)) for x in range(WIDTH)] for y in range(HEIGHT)]
+
+def source_planes(picture):
+    converted = [[to_ycbcr(pixel(x, y, picture)) for x in range(WIDTH)] for y in range(HEIGHT)]
+    luma = [[converted[y][x][0] for x in range(WIDTH)] for y in range(HEIGHT)]
+    chroma = [
+        [[sum(converted[y * 2 + j][x * 2 + i][plane] for j in range(2) for i in range(2)) / 4
+          for x in range(WIDTH // 2)] for y in range(HEIGHT // 2)]
+        for plane in (1, 2)
+    ]
+    return [luma, chroma[0], chroma[1]]
+
+
+def blocks_of(left, top):
+    """Each block of a macroblock: its plane, and its corner in that plane."""
+    for corner in range(4):
+        yield 0, left + (corner & 1) * 8, top + (corner >> 1) * 8
+    yield 1, left // 2, top // 2
+    yield 2, left // 2, top // 2
+
+
+def store(frame, plane, x0, y0, samples):
+    for y in range(8):
+        for x in range(8):
+            frame[plane][y0 + y][x0 + x] = samples[y * 8 + x]
+
+
+def new_frame():
+    return [[[0] * (WIDTH if plane == 0 else WIDTH // 2)
+             for _ in range(HEIGHT if plane == 0 else HEIGHT // 2)] for plane in range(3)]
+
+
+def put_intra_picture(out, picture, tables):
+    table_one = picture == 1
+    alternate = picture == 3
+    scan = ALTERNATE if alternate else ZIGZAG
+    source = source_planes(picture)
+    frame = new_frame()
+
+    put_picture_headers(out, picture, 1, table_one, alternate)
 
     for row in range(HEIGHT // MACROBLOCK):
         out.start_code(row + 1)
@@ -196,26 +340,69 @@ def put_picture(out, picture, tables):
         for column in range(WIDTH // MACROBLOCK):
             out.code("1")  # The next macroblock.
             out.code("1")  # Intra.
+            for plane, x0, y0 in blocks_of(column * MACROBLOCK, row * MACROBLOCK):
+                block = [source[plane][y0 + y][x0 + x] for y in range(8) for x in range(8)]
+                store(frame, plane, x0, y0, put_intra_block(
+                    out, block, plane, predictors, tables, table_one, scan))
+    return frame
+
+
+def put_predicted_picture(out, picture, tables, reference):
+    source = source_planes(picture)
+    frame = new_frame()
+
+    put_picture_headers(out, picture, 2, False, False)
+
+    for row in range(HEIGHT // MACROBLOCK):
+        out.start_code(row + 1)
+        out.put(QUANTISER_CODE, 5)
+        out.put(0, 1)
+        last_vector = 0
+
+        for column in range(WIDTH // MACROBLOCK):
             left = column * MACROBLOCK
             top = row * MACROBLOCK
 
-            for corner in range(4):
-                x0 = left + (corner & 1) * 8
-                y0 = top + (corner >> 1) * 8
-                block = [planes[y0 + y][x0 + x][0] for y in range(8) for x in range(8)]
-                put_block(out, block, 0, predictors, tables, table_one, scan)
+            # The bars stay still and the gradient moves, and the last column can't reach right.
+            moves = top >= 80 and left + MACROBLOCK + MOTION_PIXELS <= WIDTH
+            vector = MOTION_UNITS if moves else 0
 
-            for plane in (1, 2):
-                block = [
-                    sum(planes[top + y * 2 + j][left + x * 2 + i][plane]
-                        for j in range(2) for i in range(2)) / 4
-                    for y in range(8) for x in range(8)
-                ]
-                put_block(out, block, plane, predictors, tables, table_one, scan)
+            predictions = []
+            residuals = []
+            for plane, x0, y0 in blocks_of(left, top):
+                shift = (MOTION_PIXELS if plane == 0 else CHROMA_MOTION_PIXELS) if moves else 0
+                predicted = [reference[plane][y0 + y][x0 + x + shift]
+                             for y in range(8) for x in range(8)]
+                predictions.append(predicted)
+                residuals.append(quantised_non_intra(
+                    [source[plane][y0 + y][x0 + x] - predicted[y * 8 + x]
+                     for y in range(8) for x in range(8)]))
+
+            pattern = sum((1 << (5 - i)) for i, (levels, _) in enumerate(residuals) if any(levels))
+
+            out.code("1")  # The next macroblock.
+            out.code("1" if pattern else "001")  # Predicted, with or without a residual.
+            out.code(tables.motion[vector - last_vector])
+            out.code(tables.motion[0])
+            last_vector = vector
+
+            if pattern:
+                out.code(tables.patterns[pattern])
+
+            for i, (plane, x0, y0) in enumerate(blocks_of(left, top)):
+                levels, decoded = residuals[i]
+                samples = predictions[i]
+                if (pattern >> (5 - i)) & 1:
+                    put_non_intra_block(out, levels, tables)
+                    difference = inverse_dct(mismatch_controlled(decoded))
+                    samples = [max(0, min(255, round(p) + scale(d)))
+                               for p, d in zip(samples, difference)]
+                store(frame, plane, x0, y0, samples)
+    return frame
 
 
 def main():
-    if len(sys.argv) not in (2, 3):
+    if len(sys.argv) not in (2, 3, 4):
         sys.exit(__doc__)
 
     tables = load_tables()
@@ -249,19 +436,26 @@ def main():
     out.put(1, 1)  # A closed group.
     out.put(0, 1)
 
-    for picture in range(PICTURES):
-        put_picture(out, picture, tables)
+    count = int(sys.argv[3]) if len(sys.argv) == 4 else PICTURES
+    frames = []
+    for picture in range(count):
+        if picture == PREDICTED_PICTURE:
+            frames.append(put_predicted_picture(out, picture, tables, frames[-1]))
+        else:
+            frames.append(put_intra_picture(out, picture, tables))
 
     out.start_code(0xB7)
     out.align()
     pathlib.Path(sys.argv[1]).write_bytes(out.to_bytes() + bytes(2048))
 
-    if len(sys.argv) == 3:
+    if len(sys.argv) >= 3:
+        luma, blue, red = frames[count - 2]
         with open(sys.argv[2], "wb") as file:
             file.write(f"P6 {WIDTH} {HEIGHT} 255\n".encode())
             for y in range(HEIGHT):
                 for x in range(WIDTH):
-                    file.write(bytes(pixel(x, y, PICTURES - 2)))
+                    file.write(bytes(to_rgb(round(luma[y][x]), round(blue[y // 2][x // 2]),
+                                            round(red[y // 2][x // 2]))))
 
 
 if __name__ == "__main__":

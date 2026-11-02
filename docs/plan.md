@@ -170,7 +170,9 @@ frame hash is stable across runs.
 - [x] IPU commands IDEC, VDEC and PACK, with dithering and vector quantisation
 - [ ] Reading the IPU's output FIFO without DMA
 - [x] PS2SDK's `libmpeg` sample plays a stream from `scripts/make_test_mpeg.py`
-- [ ] P and B pictures through `libmpeg`, which use motion codes and CPU motion compensation
+- [x] P pictures through `libmpeg`, with motion vectors and non-intra blocks
+- [x] Scratchpad DMA on channels 8 and 9, which `libmpeg` needs for motion compensation
+- [ ] Destination chains on channel 8, and B pictures through `libmpeg`
 
 **Done when:** a first commercial game is playable from your own disc image.
 

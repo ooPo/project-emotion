@@ -26,6 +26,8 @@ public:
     static constexpr u32 channel_ipu_to = 4;
     static constexpr u32 channel_sif0 = 5;
     static constexpr u32 channel_sif1 = 6;
+    static constexpr u32 channel_from_scratchpad = 8;
+    static constexpr u32 channel_to_scratchpad = 9;
 
     EeDmac(Scheduler& scheduler, Bus& bus, std::span<u8> scratchpad)
         : scheduler_{scheduler}, bus_{bus}, scratchpad_{scratchpad} {}
@@ -67,6 +69,7 @@ private:
     void run(u32 index);
     void run_sif0();
     void run_ipu_from();
+    void run_from_scratchpad();
     void listen(Input<u128>& input, u32 index);
     void schedule_run(u32 index, Tick delay);
     void finish(u32 index);

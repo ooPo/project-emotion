@@ -343,8 +343,63 @@ TEST_CASE("the BC0 condition follows D_PCR and D_STAT") {
 TEST_CASE("a channel with no peer stays busy") {
     Rig rig;
 
-    rig.ps2.bus.write<u32>(0x1000D400, chcr_start);
+    rig.ps2.bus.write<u32>(0x1000C800, chcr_start);
     rig.run();
 
-    CHECK((rig.ps2.bus.read<u32>(0x1000D400) & chcr_start) != 0);
+    CHECK((rig.ps2.bus.read<u32>(0x1000C800) & chcr_start) != 0);
+}
+
+TEST_CASE("DMA moves data between memory and the scratchpad, through SADR") {
+    Ps2 ps2 = make_ps2();
+    constexpr u32 d_ctrl = 0x1000E000;
+    constexpr u32 from_scratchpad = 0x1000D000;
+    constexpr u32 to_scratchpad = 0x1000D400;
+    constexpr u32 madr = 0x10;
+    constexpr u32 qwc = 0x20;
+    constexpr u32 tadr = 0x30;
+    constexpr u32 sadr = 0x80;
+    constexpr u32 start = 0x100;
+    constexpr u32 chain_mode = 1u << 2;
+    constexpr u32 tag_refe = 0u << 28;
+
+    ps2.bus.write<u32>(d_ctrl, 1);
+
+    SECTION("a normal transfer in") {
+        ps2.bus.write<u32>(0x1000, 0x11223344);
+        ps2.bus.write<u32>(to_scratchpad + madr, 0x1000);
+        ps2.bus.write<u32>(to_scratchpad + qwc, 1);
+        ps2.bus.write<u32>(to_scratchpad + sadr, 0x40);
+        ps2.bus.write<u32>(to_scratchpad, start);
+        ps2.machine.run_until(1000 * ticks_per_ee_cycle);
+
+        CHECK(ps2.ee.state().scratchpad[0x40] == 0x44);
+        CHECK(ps2.ee.state().scratchpad[0x43] == 0x11);
+        CHECK((ps2.bus.read<u32>(to_scratchpad) & start) == 0);
+    }
+
+    SECTION("a source chain in, as libmpeg uses") {
+        ps2.bus.write<u32>(0x2000, 0x55667788);
+        ps2.bus.write<u32>(0x1000, tag_refe | 1);
+        ps2.bus.write<u32>(0x1004, 0x2000);
+        ps2.bus.write<u32>(to_scratchpad + qwc, 0);
+        ps2.bus.write<u32>(to_scratchpad + tadr, 0x1000);
+        ps2.bus.write<u32>(to_scratchpad + sadr, 0x80);
+        ps2.bus.write<u32>(to_scratchpad, start | chain_mode);
+        ps2.machine.run_until(1000 * ticks_per_ee_cycle);
+
+        CHECK(ps2.ee.state().scratchpad[0x80] == 0x88);
+        CHECK((ps2.bus.read<u32>(to_scratchpad) & start) == 0);
+    }
+
+    SECTION("a normal transfer out") {
+        ps2.ee.state().scratchpad[0x10] = 0xAB;
+        ps2.bus.write<u32>(from_scratchpad + madr, 0x3000);
+        ps2.bus.write<u32>(from_scratchpad + qwc, 1);
+        ps2.bus.write<u32>(from_scratchpad + sadr, 0x10);
+        ps2.bus.write<u32>(from_scratchpad, start);
+        ps2.machine.run_until(1000 * ticks_per_ee_cycle);
+
+        CHECK(ps2.bus.read<u8>(0x3000) == 0xAB);
+        CHECK((ps2.bus.read<u32>(from_scratchpad) & start) == 0);
+    }
 }

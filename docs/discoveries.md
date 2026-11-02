@@ -644,7 +644,8 @@ the comparison does detect errors.
 *Observed.* PS2SDK's `libmpeg` sample plays a stream from `scripts/make_test_mpeg.py`
 through `VDEC`, `BDEC`, `CSC` and DMA with no changes. A separate reconstruction in Python
 agrees with the emulated output to within 4 on every channel, with a mean squared error of
-0.18. The stream is intra only, so motion codes and non-intra blocks haven't run this way.
+0.18. A predicted picture, with motion vectors, coded block patterns and non-intra blocks, then
+matched the encoder's own reconstruction exactly on every pixel. B pictures haven't run.
 
 *Observed.* The quantiser matrix is indexed by position in the scan, not by position in the
 block, as PCSX2 does too. So with the alternate scan the weights land differently from what
@@ -654,6 +655,10 @@ error of 1.1 against 0.23 when the reference does the same. No hardware has conf
 *Observed.* `libmpeg` shows a picture only when the next one arrives, so a stream's last
 picture never appears. That looked like a decoder failure at first: a single-picture
 stream leaves the screen black.
+
+*Observed.* The first predicted picture hung. `libmpeg` copies blocks through DMA channel 9,
+memory to scratchpad, for motion compensation, and that channel had no peer, so it stayed
+busy forever. Channels 8 and 9 now work. Channel 8's destination chain mode doesn't.
 
 *Observed.* The sample opens `host:/test.bin`. The leading slash made the path absolute,
 so the `host:` device refused it. Both spellings now mean the served folder.
