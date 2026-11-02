@@ -19,7 +19,10 @@ constexpr u32 fifo_write_offset = 0x10;
 constexpr u64 busy_bit = u64{1} << 63;
 constexpr u32 control_busy = 1u << 31;
 constexpr u32 control_reset = 1u << 30;
-constexpr u32 control_writable = 0x03FF0000;
+constexpr u32 control_writable = 0x07F30000;
+constexpr u32 control_coded_blocks_low = 8;
+constexpr u32 control_error_code = 1u << 14;
+constexpr u32 control_start_code = 1u << 15;
 
 constexpr Tick retry_delay = 64 * ticks_per_bus_cycle;
 
@@ -28,12 +31,35 @@ constexpr u32 top_bits = 32;
 constexpr u32 csc_format_rgb16 = 1u << 27;
 constexpr u32 csc_dither = 1u << 26;
 
+// Fields of IPU_CTRL.
+constexpr u32 control_dc_precision_high = 17;
+constexpr u32 control_dc_precision_low = 16;
+constexpr u32 control_alternate_scan = 20;
+constexpr u32 control_table_one = 21;
+constexpr u32 control_nonlinear_scale = 22;
+constexpr u32 control_mpeg1 = 23;
+
+// Fields of the BDEC command.
+constexpr u32 bdec_intra = 27;
+constexpr u32 bdec_reset_dc = 26;
+constexpr u32 bdec_field_dct = 25;
+
 constexpr u32 macroblock_size = 16;
 constexpr u32 luma_bytes = macroblock_size * macroblock_size;
 constexpr u32 chroma_size = 8;
 
 constexpr u32 alpha_opaque = 0x80;
 constexpr u32 alpha_translucent = 0x40;
+
+// The colour conversion's weights, with 7 fraction bits, which keep only 1 bit of each product.
+constexpr s32 csc_luma = 0x095;
+constexpr s32 csc_cr_to_r = 0x0CC;
+constexpr s32 csc_cr_to_g = 0x068;
+constexpr s32 csc_cb_to_g = 0x032;
+constexpr s32 csc_cb_to_b = 0x102;
+constexpr s32 csc_fraction_mask = 0x3F;
+constexpr s32 csc_shift = 7;
+constexpr s32 csc_half = 1 << (csc_shift - 1);
 
 u8 clamped_byte(s32 value) {
     return static_cast<u8>(std::clamp(value, 0, 255));
@@ -52,6 +78,8 @@ void Ipu::attach() {
 }
 
 void Ipu::reset() {
+    const bool was_busy = busy_;
+
     stream_.clear();
     while (input.connected() && input.try_pop()) {
     }
@@ -59,11 +87,17 @@ void Ipu::reset() {
     busy_ = false;
     progress_ = 0;
     skipped_forward_ = false;
+    start_code_ = false;
+    error_code_ = false;
+
+    if (was_busy && on_interrupt) {
+        on_interrupt();
+    }
 }
 
-void Ipu::finish(bool interrupt) {
+void Ipu::finish() {
     busy_ = false;
-    if (interrupt && on_interrupt) {
+    if (on_interrupt) {
         on_interrupt();
     }
 }
@@ -104,6 +138,9 @@ bool Ipu::flush_output() {
 
 void Ipu::start(u32 command) {
     command_ = command;
+    command_sent_ = true;
+    start_code_ = false;
+    error_code_ = false;
     progress_ = 0;
     skipped_forward_ = false;
     busy_ = true;
@@ -112,9 +149,7 @@ void Ipu::start(u32 command) {
 
 void Ipu::pump() {
     if (busy_ && run_command()) {
-        const auto code = static_cast<Command>(command_ >> 28);
-
-        finish(code != Command::Bclr && code != Command::Setth);
+        finish();
     }
     if (busy_ && !pending_output_.empty()) {
         retry_later();
@@ -137,23 +172,15 @@ bool Ipu::run_load_table(u8* table, u32 size) {
     return true;
 }
 
-void Ipu::emit_pixel_words(std::span<const u32> words) {
-    for (std::size_t i = 0; i < words.size(); i += 4) {
+void Ipu::emit(std::span<const std::byte> bytes) {
+    for (std::size_t i = 0; i < bytes.size(); i += sizeof(u128)) {
         u128 quadword{};
-        std::memcpy(&quadword, words.data() + i, sizeof(quadword));
+        std::memcpy(&quadword, bytes.data() + i, sizeof(quadword));
         pending_output_.push_back(quadword);
     }
 }
 
-void Ipu::emit_halfwords(std::span<const u16> halfwords) {
-    for (std::size_t i = 0; i < halfwords.size(); i += 8) {
-        u128 quadword{};
-        std::memcpy(&quadword, halfwords.data() + i, sizeof(quadword));
-        pending_output_.push_back(quadword);
-    }
-}
-
-// Converts a macroblock from 4:2:0 YCbCr, using the fixed point weights of BT.601.
+// Converts a macroblock from 4:2:0 YCbCr, following the manual's fixed point steps exactly.
 void Ipu::convert_macroblock() {
     std::array<u8, macroblock_bytes> block;
 
@@ -166,23 +193,30 @@ void Ipu::convert_macroblock() {
     const u8* blue = block.data() + luma_bytes;
     const u8* red = blue + chroma_size * chroma_size;
 
+    const auto truncated = [](s32 value) { return value & ~csc_fraction_mask; };
+    const auto to_byte = [](s32 value) { return clamped_byte((value + csc_half) >> csc_shift); };
+
     std::array<u32, luma_bytes> pixels;
     std::array<u16, luma_bytes> short_pixels;
 
     for (u32 y = 0; y < macroblock_size; ++y) {
         for (u32 x = 0; x < macroblock_size; ++x) {
             const u32 chroma = (y / 2) * chroma_size + x / 2;
-            const s32 scaled_y = 298 * (std::max<s32>(luma[y * macroblock_size + x], 16) - 16);
             const s32 cb = blue[chroma] - 128;
             const s32 cr = red[chroma] - 128;
+            const s32 light = truncated(csc_luma * std::max(luma[y * macroblock_size + x] - 16, 0));
 
-            const u32 r = clamped_byte((scaled_y + 409 * cr + 128) >> 8);
-            const u32 g = clamped_byte((scaled_y - 100 * cb - 208 * cr + 128) >> 8);
-            const u32 b = clamped_byte((scaled_y + 516 * cb + 128) >> 8);
+            u32 r = to_byte(light + truncated(csc_cr_to_r * cr));
+            u32 g = to_byte(light - truncated(csc_cb_to_g * cb) - truncated(csc_cr_to_g * cr));
+            u32 b = to_byte(light + truncated(csc_cb_to_b * cb));
+            u32 alpha = alpha_opaque;
 
-            const bool below0 = r < threshold0_ && g < threshold0_ && b < threshold0_;
-            const bool below1 = r < threshold1_ && g < threshold1_ && b < threshold1_;
-            const u32 alpha = below0 ? 0 : below1 ? alpha_translucent : alpha_opaque;
+            if (r < threshold0_ && g < threshold0_ && b < threshold0_) {
+                r = g = b = alpha = 0;
+            } else if (r < threshold1_ && g < threshold1_ && b < threshold1_) {
+                alpha = alpha_translucent;
+            }
+
             const u32 at = y * macroblock_size + x;
 
             pixels[at] = r | g << 8 | b << 16 | alpha << 24;
@@ -192,9 +226,9 @@ void Ipu::convert_macroblock() {
     }
 
     if ((command_ & csc_format_rgb16) != 0) {
-        emit_halfwords(short_pixels);
+        emit(std::as_bytes(std::span{short_pixels}));
     } else {
-        emit_pixel_words(pixels);
+        emit(std::as_bytes(std::span{pixels}));
     }
 }
 
@@ -215,10 +249,66 @@ bool Ipu::run_csc() {
     return flush_output();
 }
 
+// The macroblock's length isn't known in advance, so each try reads ahead, and only consumes its
+// bits once the whole macroblock has decoded.
+bool Ipu::run_bdec() {
+    if (!skipped_forward_) {
+        stream_.skip(skip_bits_of(command_));
+        skipped_forward_ = true;
+
+        if (bit(command_, bdec_reset_dc)) {
+            const u32 precision =
+                bits(control_, control_dc_precision_high, control_dc_precision_low);
+
+            dc_predictors_.fill(128 << precision);
+        }
+    }
+    if (!pending_output_.empty()) {
+        return flush_output();
+    }
+
+    const IpuBlockSettings settings{
+        .intra = bit(command_, bdec_intra),
+        .field_dct = bit(command_, bdec_field_dct),
+        .table_one = bit(control_, control_table_one),
+        .alternate_scan = bit(control_, control_alternate_scan),
+        .nonlinear_scale = bit(control_, control_nonlinear_scale),
+        .mpeg1 = bit(control_, control_mpeg1),
+        .quantiser_code = bits(command_, 20, 16),
+        .dc_precision = bits(control_, control_dc_precision_high, control_dc_precision_low),
+        .intra_matrix = intra_matrix_,
+        .non_intra_matrix = non_intra_matrix_,
+    };
+
+    while (true) {
+        if (const auto decoded = ipu_decode_macroblock(stream_, settings, dc_predictors_)) {
+            stream_.skip(decoded->bits);
+            dc_predictors_ = decoded->predictors;
+            coded_blocks_ = decoded->coded_blocks;
+            error_code_ = decoded->error;
+            start_code_ = decoded->start_code;
+
+            // A start code begins on a byte, after the zeros that pad the last macroblock.
+            if (start_code_) {
+                stream_.skip((8 - stream_.quadword_position() % 8) % 8);
+            }
+            if (!decoded->error) {
+                emit(std::as_bytes(std::span{decoded->samples}));
+            }
+            return flush_output();
+        }
+        if (!need_bits(stream_.available() + IpuBitstream::quadword_bits)) {
+            return false;
+        }
+    }
+}
+
 bool Ipu::run_command() {
     switch (static_cast<Command>(command_ >> 28)) {
     case Command::Bclr:
-        reset();
+        stream_.clear();
+        while (input.connected() && input.try_pop()) {
+        }
         stream_.skip(bits(command_, 6, 0));
         return true;
     case Command::Fdec:
@@ -236,12 +326,12 @@ bool Ipu::run_command() {
                                  : run_load_table(intra_matrix_.data(), 64);
     case Command::Setvq: return run_load_table(vq_table_.data(), 32);
     case Command::Csc: return run_csc();
+    case Command::Bdec: return run_bdec();
     case Command::Setth:
         threshold0_ = bits(command_, 8, 0);
         threshold1_ = bits(command_, 24, 16);
         return true;
     case Command::Idec:
-    case Command::Bdec:
     case Command::Vdec:
     case Command::Pack:
     default:
@@ -255,7 +345,9 @@ bool Ipu::run_command() {
 u64 Ipu::read_control() const {
     const u32 input_count = input.connected() ? static_cast<u32>(input.size()) : 0;
 
-    return (control_ & control_writable) | (input_count & 0xF) | (busy_ ? control_busy : 0);
+    return (control_ & control_writable) | (input_count & 0xF) |
+           coded_blocks_ << control_coded_blocks_low | (error_code_ ? control_error_code : 0) |
+           (start_code_ ? control_start_code : 0) | (busy_ ? control_busy : 0);
 }
 
 u64 Ipu::read_bit_pointer() const {
@@ -267,7 +359,7 @@ u64 Ipu::read_bit_pointer() const {
 }
 
 u64 Ipu::read_top() {
-    if (!need_bits(top_bits)) {
+    if (busy_ || !need_bits(top_bits)) {
         return busy_bit;
     }
     return stream_.peek(top_bits);
@@ -286,7 +378,10 @@ u128 Ipu::read(u32 address, unsigned bytes) {
     const u32 offset = address & page_mask;
 
     switch (offset & ~7u) {
-    case reg_command: value.dwords[0] = result_ | (busy_ ? busy_bit : 0); break;
+    case reg_command:
+        // Before the first command, the register shows the top of the stream.
+        value.dwords[0] = command_sent_ ? result_ | (busy_ ? busy_bit : 0) : read_top();
+        break;
     case reg_control: value.dwords[0] = read_control(); break;
     case reg_bit_pointer: value.dwords[0] = read_bit_pointer(); break;
     case reg_top: value.dwords[0] = read_top(); break;

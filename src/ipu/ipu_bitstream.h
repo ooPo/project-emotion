@@ -15,7 +15,9 @@ public:
     // Bits that can be read now.
     u32 available() const;
     // The next `count` bits, up to 32, which must be available.
-    u32 peek(u32 count) const;
+    u32 peek(u32 count) const { return peek_at(0, count); }
+    // The same, starting `offset` bits ahead.
+    u32 peek_at(u32 offset, u32 count) const;
     void skip(u32 count);
 
     // Bits consumed from the current quadword.

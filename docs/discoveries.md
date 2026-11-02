@@ -613,9 +613,22 @@ listened to the recording against hardware.
 and resume as it arrives. The device draws from its input port only as it needs bits, so
 DMA channel 4 stalls naturally when the FIFO is full.
 
-*Unknown.* Which commands interrupt comes from memory, not from a manual or a trace:
-everything but BCLR and SETTH does. `CSC`'s rounding and its alpha thresholds are also
-from memory, and no real program has run on any of this.
+*Observed.* The EE User's Manual corrected several guesses. `BDEC` reads the coded block
+pattern from the stream itself, since `CTRL.CBP` is read-only. Every command interrupts as
+it ends, and `TOP` reports busy during one. `CSC` truncates each product to one fraction
+bit before adding, and pixels under `TH0` lose their colour as well as their alpha.
+
+*Observed.* The manual leaves MPEG-2's code tables to the standard, so they're written
+from memory. A test that they're prefix free and fill the code space found one real error
+in table B-15. Table B-15 leaves gaps on purpose, so that test can only prove its shape,
+and it can't catch a wrong run or level in any table.
+
+*Decision.* A macroblock's length isn't known in advance, so `BDEC` decodes from a copy of
+the read position, and starts again with more data if it runs out. A macroblock only
+commits its bits and DC predictors once it has decoded whole.
+
+*Observed.* ps2tek says `IPU_CMD` shows the top of the stream before the first command,
+and that a reset interrupts if a command is running. Both are implemented on its word.
 
 ## Still unexplained
 

@@ -166,7 +166,8 @@ frame hash is stable across runs.
 - [ ] SPU2 volume sweeps, noise, pitch modulation and Gaussian interpolation
 - [x] IPU registers, FIFOs and DMA channels 3 and 4
 - [x] IPU commands BCLR, FDEC, SETIQ, SETVQ, SETTH and CSC
-- [ ] IPU block decoding: IDEC, BDEC and VDEC
+- [x] IPU block decoding with BDEC
+- [ ] IPU commands IDEC and VDEC
 - [ ] IPU PACK, dithering, and reading its output FIFO without DMA
 
 **Done when:** a first commercial game is playable from your own disc image.

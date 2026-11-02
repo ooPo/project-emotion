@@ -4,18 +4,20 @@
 #include "common/log.h"
 #include "common/types.h"
 #include "ipu/ipu_bitstream.h"
+#include "ipu/ipu_macroblock.h"
 #include "sim/port.h"
 #include "sim/scheduler.h"
 
 #include <array>
+#include <cstddef>
 #include <deque>
 #include <functional>
 #include <span>
 
 // The image processing unit: a command-driven MPEG-2 decoder. Compressed data arrives on DMA
 // channel 4 and pictures leave on channel 3. A command stays busy until its data has arrived and
-// its results have left, so everything here can stop and resume. Block decoding isn't here yet, so
-// IDEC, BDEC, VDEC and PACK warn and finish at once.
+// its results have left, so everything here can stop and resume. IDEC, VDEC and PACK aren't here
+// yet, so they warn and finish at once.
 class Ipu : public IoDevice {
 public:
     static constexpr u32 register_address = 0x10002000;
@@ -57,15 +59,15 @@ private:
     void pump();
     void retry_later();
     bool run_command();
-    void finish(bool interrupt);
+    void finish();
 
     bool need_bits(u32 count);
     bool flush_output();
     bool run_load_table(u8* table, u32 size);
     bool run_csc();
+    bool run_bdec();
     void convert_macroblock();
-    void emit_pixel_words(std::span<const u32> words);
-    void emit_halfwords(std::span<const u16> halfwords);
+    void emit(std::span<const std::byte> bytes);
 
     u64 read_control() const;
     u64 read_bit_pointer() const;
@@ -83,10 +85,15 @@ private:
     u32 progress_ = 0;
     u32 result_ = 0;
     u32 control_ = 0;
+    bool start_code_ = false;
+    bool error_code_ = false;
+    bool command_sent_ = false;
+    u32 coded_blocks_ = 0;
 
     std::array<u8, 64> intra_matrix_{};
     std::array<u8, 64> non_intra_matrix_{};
     std::array<u8, 32> vq_table_{};
     u32 threshold0_ = 0;
     u32 threshold1_ = 0;
+    IpuDcPredictors dc_predictors_{};
 };

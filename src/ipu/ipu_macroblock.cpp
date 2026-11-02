@@ -1,0 +1,395 @@
+#include "ipu/ipu_macroblock.h"
+
+#include "ipu/ipu_tables.h"
+
+#include <algorithm>
+#include <cmath>
+#include <memory>
+#include <numbers>
+#include <vector>
+
+namespace {
+
+constexpr u32 lookup_bits = 16;
+constexpr u32 block_size = 8;
+constexpr u32 coefficients = 64;
+constexpr u32 luma_blocks = 4;
+constexpr u32 block_count = 6;
+constexpr u32 luma_size = 16;
+constexpr s32 coefficient_limit = 2047;
+constexpr u32 start_code_zero_bits = 8;
+
+constexpr std::array<u8, coefficients> zigzag_scan{
+    0,  1,  8,  16, 9,  2,  3,  10, 17, 24, 32, 25, 18, 11, 4,  5,  12, 19, 26, 33, 40, 48,
+    41, 34, 27, 20, 13, 6,  7,  14, 21, 28, 35, 42, 49, 56, 57, 50, 43, 36, 29, 22, 15, 23,
+    30, 37, 44, 51, 58, 59, 52, 45, 38, 31, 39, 46, 53, 60, 61, 54, 47, 55, 62, 63};
+
+constexpr std::array<u8, coefficients> alternate_scan{
+    0,  8,  16, 24, 1,  9,  2,  10, 17, 25, 32, 40, 48, 56, 57, 49, 41, 33, 26, 18, 3,  11,
+    4,  12, 19, 27, 34, 42, 50, 58, 35, 43, 51, 59, 20, 28, 5,  13, 6,  14, 21, 29, 36, 44,
+    52, 60, 37, 45, 53, 61, 22, 30, 7,  15, 23, 31, 38, 46, 54, 62, 39, 47, 55, 63};
+
+constexpr std::array<u8, 32> nonlinear_scales{0,  1,  2,  3,  4,  5,  6,  7,  8,   10, 12,
+                                              14, 16, 18, 20, 22, 24, 28, 32, 36,  40, 44,
+                                              48, 52, 56, 64, 72, 80, 88, 96, 104, 112};
+
+struct Lookup {
+    u8 length = 0;
+    s8 run = 0;
+    u8 level = 0;
+};
+
+// Finding a code means looking up the next 16 bits, so every value of those bits that starts with
+// a code gets that code's entry.
+void add_code(std::vector<Lookup>& table, std::string_view text, Lookup entry) {
+    u32 code = 0;
+    u32 length = 0;
+
+    for (const char digit : text) {
+        if (digit != ' ') {
+            code = code << 1 | (digit == '1' ? 1u : 0u);
+            ++length;
+        }
+    }
+
+    entry.length = static_cast<u8>(length);
+
+    const u32 free_bits = lookup_bits - length;
+
+    std::fill_n(table.begin() + (code << free_bits), 1u << free_bits, entry);
+}
+
+const std::vector<Lookup>& coefficient_lookup(bool table_one) {
+    static const auto build = [](bool one) {
+        std::vector<Lookup> table(1u << lookup_bits);
+        for (const IpuCoefficientCode& code : ipu_coefficient_codes(one)) {
+            add_code(table, code.bits, {0, code.run, code.level});
+        }
+        return table;
+    };
+    static const std::array tables{build(false), build(true)};
+
+    return tables[table_one ? 1 : 0];
+}
+
+const std::vector<Lookup>& pattern_lookup() {
+    static const auto table = [] {
+        std::vector<Lookup> entries(1u << lookup_bits);
+        for (const IpuPatternCode& code : ipu_coded_block_pattern_codes()) {
+            add_code(entries, code.bits, {0, 0, code.pattern});
+        }
+        return entries;
+    }();
+
+    return table;
+}
+
+const std::vector<Lookup>& dc_lookup(bool chroma) {
+    static const auto build = [](bool is_chroma) {
+        std::vector<Lookup> table(1u << lookup_bits);
+        for (const IpuDcSizeCode& code : ipu_dc_size_codes(is_chroma)) {
+            add_code(table, code.bits, {0, 0, code.size});
+        }
+        return table;
+    };
+    static const std::array tables{build(false), build(true)};
+
+    return tables[chroma ? 1 : 0];
+}
+
+// Reads ahead in the stream, and notes when it runs out instead of stopping. The caller checks
+// `failed` once per block, because a block's length is bounded.
+class Reader {
+public:
+    explicit Reader(const IpuBitstream& stream) : stream_{stream} {}
+
+    u32 bits(u32 count) {
+        const u32 value = peek(count);
+        position_ += count;
+        return value;
+    }
+
+    u32 peek(u32 count) {
+        if (position_ + count > stream_.available()) {
+            failed_ = true;
+            return 0;
+        }
+        return stream_.peek_at(position_, count);
+    }
+
+    void skip(u32 count) { position_ += count; }
+
+    bool failed() const { return failed_; }
+    void mark_error() { error_ = true; }
+    bool error() const { return error_; }
+    u32 position() const { return position_; }
+
+private:
+    const IpuBitstream& stream_;
+    u32 position_ = 0;
+    bool failed_ = false;
+    bool error_ = false;
+};
+
+// The inverse DCT, in the direct form. It's slow but plainly matches the definition.
+void inverse_dct(std::span<const s32, coefficients> input, std::span<s32, coefficients> output) {
+    static const auto basis = [] {
+        std::array<std::array<double, block_size>, block_size> table{};
+
+        for (u32 x = 0; x < block_size; ++x) {
+            for (u32 u = 0; u < block_size; ++u) {
+                const double scale = u == 0 ? std::numbers::sqrt2 / 2 : 1.0;
+
+                table[x][u] =
+                    scale * std::cos((2 * x + 1) * u * std::numbers::pi / (2 * block_size)) / 2;
+            }
+        }
+        return table;
+    }();
+
+    std::array<double, coefficients> rows{};
+
+    for (u32 y = 0; y < block_size; ++y) {
+        for (u32 x = 0; x < block_size; ++x) {
+            double sum = 0;
+            for (u32 u = 0; u < block_size; ++u) {
+                sum += basis[x][u] * input[y * block_size + u];
+            }
+            rows[y * block_size + x] = sum;
+        }
+    }
+
+    for (u32 x = 0; x < block_size; ++x) {
+        for (u32 y = 0; y < block_size; ++y) {
+            double sum = 0;
+            for (u32 v = 0; v < block_size; ++v) {
+                sum += basis[y][v] * rows[v * block_size + x];
+            }
+            output[y * block_size + x] = static_cast<s32>(std::lround(sum));
+        }
+    }
+}
+
+s32 sign_extend_level(u32 value, u32 width) {
+    const s32 shift = 32 - static_cast<s32>(width);
+
+    return static_cast<s32>(value << shift) >> shift;
+}
+
+class BlockDecoder {
+public:
+    BlockDecoder(Reader& reader, const IpuBlockSettings& settings)
+        : reader_{reader}, settings_{settings},
+          scan_{settings.alternate_scan ? alternate_scan : zigzag_scan},
+          lookup_{coefficient_lookup(settings.intra && settings.table_one)},
+          matrix_{settings.intra ? settings.intra_matrix : settings.non_intra_matrix},
+          quantiser_{settings.nonlinear_scale ? s32{nonlinear_scales[settings.quantiser_code]}
+                                              : static_cast<s32>(settings.quantiser_code * 2)} {}
+
+    void decode(bool chroma, s32& predictor, std::span<s32, coefficients> block) {
+        std::fill(block.begin(), block.end(), 0);
+        sum_ = 0;
+
+        u32 index = 0;
+        bool first = !settings_.intra;
+
+        if (settings_.intra) {
+            predictor += read_dc_difference(chroma);
+            store(block, 0, predictor << (3 - settings_.dc_precision));
+        }
+
+        while (!reader_.failed() && !reader_.error()) {
+            u32 run = 0;
+            s32 level = 0;
+
+            if (first && reader_.peek(1) != 0) {
+                // A non-intra block's first coefficient can't be the end of the block.
+                reader_.skip(1);
+                level = reader_.bits(1) != 0 ? -1 : 1;
+            } else {
+                const Lookup entry = lookup_[reader_.peek(lookup_bits)];
+
+                if (entry.length == 0) {
+                    reader_.mark_error();
+                    break;
+                }
+                reader_.skip(entry.length);
+
+                if (entry.run == IpuCoefficientCode::end_of_block) {
+                    break;
+                }
+
+                if (entry.run == IpuCoefficientCode::escape) {
+                    run = reader_.bits(6);
+                    level = read_escape_level();
+                } else {
+                    run = static_cast<u32>(entry.run);
+                    level = reader_.bits(1) != 0 ? -s32{entry.level} : s32{entry.level};
+                }
+            }
+
+            index = first ? run : index + run + 1;
+            first = false;
+
+            if (index >= coefficients) {
+                reader_.mark_error();
+                break;
+            }
+            store(block, scan_[index], quantise(level, index));
+        }
+
+        if (!settings_.mpeg1 && (sum_ & 1) == 0) {
+            block[coefficients - 1] ^= 1;
+        }
+    }
+
+private:
+    s32 read_dc_difference(bool chroma) {
+        const Lookup entry = dc_lookup(chroma)[reader_.peek(lookup_bits)];
+
+        if (entry.length == 0) {
+            reader_.mark_error();
+            return 0;
+        }
+        reader_.skip(entry.length);
+
+        const u32 size = entry.level;
+
+        if (size == 0) {
+            return 0;
+        }
+
+        const u32 value = reader_.bits(size);
+
+        return (value >> (size - 1)) != 0
+                   ? static_cast<s32>(value)
+                   : static_cast<s32>(value) - static_cast<s32>((1u << size) - 1);
+    }
+
+    s32 read_escape_level() {
+        if (!settings_.mpeg1) {
+            return sign_extend_level(reader_.bits(12), 12);
+        }
+
+        const s32 level = sign_extend_level(reader_.bits(8), 8);
+
+        if (level == 0) {
+            return static_cast<s32>(reader_.bits(8));
+        }
+        return level == -128 ? static_cast<s32>(reader_.bits(8)) - 256 : level;
+    }
+
+    s32 quantise(s32 level, u32 index) const {
+        const s32 weight = matrix_[index];
+        const s32 sign = level < 0 ? -1 : level > 0 ? 1 : 0;
+        const s32 doubled = settings_.intra ? 2 * level : 2 * level + sign;
+        const s32 value = doubled * weight * quantiser_ / 32;
+
+        if (!settings_.mpeg1 || value == 0) {
+            return value;
+        }
+
+        // MPEG-1 forces every value odd, instead of adjusting the last coefficient.
+        return (value & 1) != 0 ? value : value - sign;
+    }
+
+    void store(std::span<s32, coefficients> block, u32 position, s32 value) {
+        block[position] = std::clamp(value, -coefficient_limit - 1, coefficient_limit);
+        sum_ += block[position];
+    }
+
+    Reader& reader_;
+    const IpuBlockSettings& settings_;
+    const std::array<u8, coefficients>& scan_;
+    const std::vector<Lookup>& lookup_;
+    std::span<const u8, coefficients> matrix_;
+    s32 quantiser_;
+    s32 sum_ = 0;
+};
+
+void place_luma(IpuMacroblock& samples, std::span<const s32, coefficients> pixels, u32 index,
+                bool field_dct) {
+    const u32 left = (index & 1) * block_size;
+    const u32 top = field_dct ? index >> 1 : (index >> 1) * block_size;
+    const u32 stride = field_dct ? 2 : 1;
+
+    for (u32 y = 0; y < block_size; ++y) {
+        for (u32 x = 0; x < block_size; ++x) {
+            samples[(top + y * stride) * luma_size + left + x] =
+                static_cast<s16>(std::clamp(pixels[y * block_size + x], -256, 255));
+        }
+    }
+}
+
+void place_chroma(IpuMacroblock& samples, std::span<const s32, coefficients> pixels, u32 plane) {
+    const u32 base = luma_size * luma_size + plane * coefficients;
+
+    for (u32 i = 0; i < coefficients; ++i) {
+        samples[base + i] = static_cast<s16>(std::clamp(pixels[i], -256, 255));
+    }
+}
+
+} // namespace
+
+std::optional<IpuDecoded> ipu_decode_macroblock(const IpuBitstream& stream,
+                                                const IpuBlockSettings& settings,
+                                                const IpuDcPredictors& predictors) {
+    Reader reader{stream};
+    BlockDecoder decoder{reader, settings};
+    IpuDecoded decoded;
+
+    decoded.predictors = predictors;
+    decoded.coded_blocks = 0x3F;
+
+    if (!settings.intra) {
+        const Lookup entry = pattern_lookup()[reader.peek(lookup_bits)];
+
+        if (reader.failed()) {
+            return std::nullopt;
+        }
+        if (entry.length == 0) {
+            decoded.error = true;
+            return decoded;
+        }
+        reader.skip(entry.length);
+        decoded.coded_blocks = entry.level;
+    }
+
+    for (u32 index = 0; index < block_count; ++index) {
+        const bool chroma = index >= luma_blocks;
+
+        if (((decoded.coded_blocks >> (block_count - 1 - index)) & 1) == 0) {
+            continue;
+        }
+
+        const u32 plane = chroma ? index - luma_blocks + 1 : 0;
+        std::array<s32, coefficients> frequencies;
+        std::array<s32, coefficients> pixels;
+
+        decoder.decode(chroma, decoded.predictors[plane], frequencies);
+        if (reader.failed()) {
+            return std::nullopt;
+        }
+        if (reader.error()) {
+            decoded.error = true;
+            decoded.bits = reader.position();
+            return decoded;
+        }
+
+        inverse_dct(frequencies, pixels);
+
+        if (chroma) {
+            place_chroma(decoded.samples, pixels, plane - 1);
+        } else {
+            place_luma(decoded.samples, pixels, index, settings.field_dct);
+        }
+    }
+
+    decoded.start_code = reader.peek(start_code_zero_bits) == 0;
+    if (reader.failed()) {
+        return std::nullopt;
+    }
+
+    decoded.bits = reader.position();
+    return decoded;
+}

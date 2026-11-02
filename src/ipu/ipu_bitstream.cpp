@@ -22,12 +22,13 @@ u32 IpuBitstream::available() const {
     return held > bit_position_ ? held - bit_position_ : 0;
 }
 
-u32 IpuBitstream::peek(u32 count) const {
-    assert(count <= 32 && count <= available());
+u32 IpuBitstream::peek_at(u32 offset, u32 count) const {
+    assert(count <= 32 && offset + count <= available());
 
     u64 value = 0;
+    const u32 first = bit_position_ + offset;
 
-    for (u32 bit = bit_position_; bit < bit_position_ + count; ++bit) {
+    for (u32 bit = first; bit < first + count; ++bit) {
         value = value << 1 | ((bytes_[bit / 8] >> (7 - bit % 8)) & 1);
     }
     return static_cast<u32>(value);

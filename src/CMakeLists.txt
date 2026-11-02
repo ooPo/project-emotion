@@ -32,7 +32,7 @@ add_library(ps2_iop STATIC
 )
 target_link_libraries(ps2_iop PUBLIC ps2_bus ps2_sim PRIVATE ps2_warnings)
 
-add_library(ps2_ipu STATIC ipu/ipu.cpp ipu/ipu_bitstream.cpp)
+add_library(ps2_ipu STATIC ipu/ipu.cpp ipu/ipu_bitstream.cpp ipu/ipu_macroblock.cpp ipu/ipu_tables.cpp)
 target_link_libraries(ps2_ipu PUBLIC ps2_bus ps2_sim PRIVATE ps2_warnings)
 
 add_library(ps2_vif STATIC vif/vif.cpp)
