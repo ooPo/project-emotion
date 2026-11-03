@@ -24,6 +24,7 @@ constexpr u8 cmd_erase_block = 0x82;
 constexpr u8 cmd_auth = 0xF0;
 constexpr u8 cmd_auth_reset = 0xF3;
 constexpr u8 cmd_auth_end = 0xF7;
+constexpr u8 cmd_boot = 0xBF; // Games send this at startup. PCSX2 answers it like a probe.
 
 constexpr u8 xor_bytes(std::span<const u8> bytes) {
     return std::accumulate(bytes.begin(), bytes.end(), u8{0},
@@ -61,6 +62,7 @@ void MemoryCard::exchange(std::span<const u8> command, std::span<u8> reply) {
     case cmd_write_erase_end:
     case cmd_detect_ps1:
     case cmd_read_write_end:
+    case cmd_boot:
     case cmd_auth_reset:
     case cmd_auth_end: break;
     case cmd_set_erase_address:

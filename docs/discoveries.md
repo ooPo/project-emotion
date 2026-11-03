@@ -753,6 +753,14 @@ VIFcodes. We updated the channel, then tried to push that half, and a full FIFO 
 the data after it ran as commands. Only heavy VIF traffic fills the FIFO that way. A tag now waits
 until its half fits.
 
+### What the card shows after a boot
+
+*Observed.* Booting a disc with a formatted card leaves a `BADATA-SYSTEM` folder holding `history`
+and `icon.sys`, with mirrored pages in the backup blocks at the end of the card. The BIOS writes
+this itself, so it isn't a game save, and "no data" from Katamari afterwards is right. It does
+show MCMAN writing and reading a real filesystem: a second boot updated `history` in place, and
+the structure parses as expected. Command `0xBF` needs only the acknowledge and terminator.
+
 ## Still unexplained
 
 - What the block at `0x1A000000` is.
