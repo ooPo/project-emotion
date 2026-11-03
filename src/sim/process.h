@@ -61,6 +61,7 @@ protected:
 
 private:
     friend class Scheduler;
+    friend class Clock;
     template <class T> friend class Channel;
 
     void run_until(Tick deadline);

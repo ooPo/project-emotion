@@ -1,38 +1,81 @@
 #include "machine/machine.h"
 
+#include <algorithm>
+#include <stdexcept>
 #include <string_view>
 
 Machine::~Machine() {
     // A moved-from machine has nothing to stop.
-    if (scheduler_) {
-        scheduler_->stop();
+    clock_.reset();
+    for (const auto& scheduler : schedulers_) {
+        if (scheduler) {
+            scheduler->stop();
+        }
     }
 }
 
 namespace {
 
 // Part of what must match for a state to load, with the fields each device lists.
-constexpr std::string_view state_format = "ps2emu state 1";
+constexpr std::string_view state_format = "ps2emu state 2";
 
-constexpr Tick settling_step = Scheduler::default_slice;
 constexpr u32 settling_steps = 100000;
 
 } // namespace
 
+void Machine::run_until(Tick target) {
+    if (clock_) {
+        clock_->run_until(target);
+    } else {
+        schedulers_.front()->run_until(target);
+    }
+}
+
+Tick Machine::latest_time() const {
+    Tick latest = clock_ ? clock_->time() : 0;
+    for (const auto& scheduler : schedulers_) {
+        latest = std::max(latest, scheduler->latest_time());
+    }
+    return latest;
+}
+
+bool Machine::all_parked() const {
+    return std::ranges::all_of(schedulers_,
+                               [](const auto& scheduler) { return scheduler->all_parked(); });
+}
+
 void Machine::serialize(StateArchive& archive) {
     archive.section(state_format);
-    scheduler_->serialize(archive);
+
+    u64 domains = schedulers_.size();
+    archive(domains);
+    if (domains != schedulers_.size()) {
+        throw StateError{"this state has a different number of domains"};
+    }
+    if (clock_) {
+        Tick time = clock_->time();
+        archive(time);
+        if (archive.loading()) {
+            clock_->set_time(time);
+        }
+    }
+    for (const auto& scheduler : schedulers_) {
+        scheduler->serialize(archive);
+    }
     for (const auto& serializer : serializers_) {
         serializer(archive);
     }
 }
 
+// With a clock, a state is taken at a boundary, where nothing is in flight between domains.
 std::vector<u8> Machine::save_state() {
-    for (u32 step = 0; !scheduler_->all_parked(); ++step) {
-        if (step == settling_steps) {
+    const Tick step = clock_ ? clock_->window() : slice_;
+
+    for (u32 settled = 0; !all_parked(); ++settled) {
+        if (settled == settling_steps) {
             throw StateError{"the machine never reached a point where it could be saved"};
         }
-        scheduler_->run_until(scheduler_->latest_time() + settling_step);
+        run_until((clock_ ? clock_->time() : latest_time()) + step);
     }
 
     StateArchive archive = StateArchive::for_saving();
@@ -46,4 +89,54 @@ void Machine::load_state(std::span<const u8> bytes) {
     if (!archive.at_end()) {
         throw StateError{"this state is too long for this build"};
     }
+}
+
+u128 RemoteDevice::read(u32 address, unsigned bytes) {
+    u128 value{};
+    clock_->stall_until_boundary(from_, [&] { value = device_.read(address, bytes); });
+    return value;
+}
+
+void RemoteDevice::write(u32 address, unsigned bytes, u128 value) {
+    clock_->stall_until_boundary(from_, [&] { device_.write(address, bytes, value); });
+}
+
+void MachineBuilder::use_domain(std::size_t domain) {
+    while (machine_.schedulers_.size() <= domain) {
+        machine_.schedulers_.push_back(std::make_unique<Scheduler>(machine_.slice_));
+    }
+    if (!machine_.clock_ && machine_.schedulers_.size() > 1) {
+        machine_.clock_ = std::make_unique<Clock>(machine_.window_);
+        for (const auto& scheduler : machine_.schedulers_) {
+            machine_.clock_->add_domain(*scheduler);
+        }
+    } else if (machine_.clock_) {
+        while (machine_.clock_->domains() < machine_.schedulers_.size()) {
+            machine_.clock_->add_domain(*machine_.schedulers_[machine_.clock_->domains()]);
+        }
+    }
+    current_ = domain;
+}
+
+std::size_t MachineBuilder::domain_of(const void* part) const {
+    const auto* address = static_cast<const char*>(part);
+    for (const Place& place : places_) {
+        if (address >= place.start && address < place.start + place.size) {
+            return place.domain;
+        }
+    }
+    throw std::logic_error{"that isn't part of any device in this machine"};
+}
+
+IoDevice& MachineBuilder::reach(const void* from, IoDevice& device) {
+    const std::size_t accessor = domain_of(from);
+    if (accessor == domain_of(&device)) {
+        return device;
+    }
+
+    auto remote = std::make_shared<RemoteDevice>(machine_.clock_.get(),
+                                                 *machine_.schedulers_[accessor], device);
+    RemoteDevice& reference = *remote;
+    machine_.devices_.push_back(std::move(remote));
+    return reference;
 }

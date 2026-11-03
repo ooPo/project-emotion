@@ -1,8 +1,10 @@
 #pragma once
 
+#include "bus/bus.h"
 #include "common/state_archive.h"
 #include "common/types.h"
 #include "sim/channel.h"
+#include "sim/clock.h"
 #include "sim/port.h"
 #include "sim/scheduler.h"
 
@@ -17,16 +19,24 @@
 #include <utility>
 #include <vector>
 
-// A set of connected devices and the scheduler that runs them. A machine description is a function
-// that uses MachineBuilder, so a different machine is a different function.
+// A set of connected devices and the schedulers that run them. A machine description is a function
+// that uses MachineBuilder, so a different machine is a different function. With more than one
+// domain, a clock keeps them in step on threads of their own.
 class Machine {
 public:
     Machine(Machine&&) noexcept = default;
     Machine& operator=(Machine&&) = delete;
     ~Machine();
 
-    void run_until(Tick target) { scheduler_->run_until(target); }
-    Scheduler& scheduler() { return *scheduler_; }
+    void run_until(Tick target);
+
+    // The first domain's scheduler, which is the only one in a machine of one domain.
+    Scheduler& scheduler() { return *schedulers_.front(); }
+    Scheduler& scheduler(std::size_t domain) { return *schedulers_.at(domain); }
+    std::size_t domains() const { return schedulers_.size(); }
+
+    // The furthest time any domain has reached.
+    Tick latest_time() const;
 
     // The whole machine as bytes. Saving first runs a little further, to a point where nothing is
     // midway through an instruction, so that it can change the time slightly.
@@ -39,31 +49,65 @@ private:
     friend class MachineBuilder;
 
     void serialize(StateArchive& archive);
+    bool all_parked() const;
 
-    explicit Machine(Tick slice) : scheduler_{std::make_unique<Scheduler>(slice)} {}
+    Machine(Tick slice, Tick window) : slice_{slice}, window_{window} {
+        schedulers_.push_back(std::make_unique<Scheduler>(slice));
+    }
 
-    // Destroyed in reverse order: devices use channels, and both use the scheduler. The pointers
-    // are type-erased because a machine only owns these objects, and never uses them.
-    std::unique_ptr<Scheduler> scheduler_;
+    Tick slice_;
+    Tick window_;
+
+    // Destroyed in reverse order: the clock's threads stop first, then devices, which use
+    // channels, and both use the schedulers. The pointers are type-erased because a machine only
+    // owns these objects, and never uses them.
+    std::vector<std::unique_ptr<Scheduler>> schedulers_;
     std::vector<std::shared_ptr<void>> channels_;
     std::vector<std::function<void(StateArchive&)>> serializers_;
     std::vector<std::shared_ptr<void>> devices_;
+    std::unique_ptr<Clock> clock_;
+};
+
+// A device on another domain's bus. Reaching it means waiting for the next boundary, where the
+// access happens with every domain paused, so it's for registers touched now and then.
+class RemoteDevice : public IoDevice {
+public:
+    RemoteDevice(Clock* clock, Scheduler& from, IoDevice& device)
+        : clock_{clock}, from_{from}, device_{device} {}
+
+    u128 read(u32 address, unsigned bytes) override;
+    void write(u32 address, unsigned bytes, u128 value) override;
+
+private:
+    Clock* clock_;
+    Scheduler& from_;
+    IoDevice& device_;
 };
 
 class MachineBuilder {
 public:
-    explicit MachineBuilder(Tick slice = Scheduler::default_slice) : machine_{slice} {}
+    // A window is how far domains may run before they meet. 1,024 EE cycles is the starting guess.
+    static constexpr Tick default_window = 1024 * ticks_per_ee_cycle;
 
-    // Creates a device, passing the scheduler as its first constructor argument if it takes one.
-    // The reference stays valid for the life of the machine.
+    explicit MachineBuilder(Tick slice = Scheduler::default_slice, Tick window = default_window)
+        : machine_{slice, window} {}
+
+    // Devices added after this live in `domain`, which is created if it's new. Domain 0 runs on
+    // the caller's thread.
+    void use_domain(std::size_t domain);
+
+    // Creates a device, passing its domain's scheduler as its first constructor argument if it
+    // takes one. The reference stays valid for the life of the machine.
     template <class T, class... Args> T& add(Args&&... args) {
+        Scheduler& scheduler = *machine_.schedulers_[current_];
         std::shared_ptr<T> device;
         if constexpr (std::constructible_from<T, Scheduler&, Args...>) {
-            device = std::make_shared<T>(machine_.scheduler(), std::forward<Args>(args)...);
+            device = std::make_shared<T>(scheduler, std::forward<Args>(args)...);
         } else {
             device = std::make_shared<T>(std::forward<Args>(args)...);
         }
         T& reference = *device;
+        places_.push_back({reinterpret_cast<const char*>(&reference), sizeof(T), current_});
         if constexpr (requires(StateArchive& archive) { reference.serialize(archive); }) {
             machine_.serializers_.push_back([&reference](StateArchive& archive) {
                 archive.section(typeid(T).name());
@@ -74,28 +118,81 @@ public:
         return reference;
     }
 
+    // Connects two ports. Between domains, the channel is an outbox and an inbox, and its contents
+    // move at boundaries, as much as the inbox has room for.
     template <class T>
     void connect(Output<T>& from, Input<T>& to, std::string name, std::size_t capacity) {
         assert(from.channel_ == nullptr && to.channel_ == nullptr);
 
-        auto channel =
-            std::make_shared<Channel<T>>(machine_.scheduler(), std::move(name), capacity);
-        from.channel_ = channel.get();
-        to.channel_ = channel.get();
-        machine_.serializers_.push_back(
-            [&channel = *channel](StateArchive& archive) { channel.serialize(archive); });
-        machine_.channels_.push_back(std::move(channel));
+        const std::size_t sender = domain_of(&from);
+        const std::size_t receiver = domain_of(&to);
+
+        auto outbox = make_channel<T>(sender, name, capacity);
+        from.channel_ = outbox;
+        to.channel_ = sender == receiver ? outbox : make_channel<T>(receiver, name, capacity);
+
+        if (sender != receiver) {
+            machine_.clock_->on_boundary([outbox, inbox = to.channel_](Tick) {
+                while (!outbox->empty() && !inbox->full()) {
+                    inbox->try_push(*outbox->try_pop());
+                }
+            });
+        }
     }
 
     // Connects a second writer to a channel that already exists, such as a FIFO that both a DMA
-    // channel and registers feed.
+    // channel and registers feed. Both writers must be in the reader's domain.
     template <class T> void share_input(Output<T>& extra, const Input<T>& to) {
         assert(extra.channel_ == nullptr && to.channel_ != nullptr);
+        assert(domain_of(&extra) == domain_of(&to));
         extra.channel_ = to.channel_;
     }
+
+    // A callback for `from` that calls `action` in `to`'s domain: at once in the same domain, or at
+    // the next boundary from another, with the arguments it was given.
+    template <class Action> auto link(const void* from, const void* to, Action action) {
+        const std::size_t sender = domain_of(from);
+        const std::size_t receiver = domain_of(to);
+        Clock* clock = machine_.clock_.get();
+        Scheduler* from_scheduler = machine_.schedulers_[sender].get();
+        Scheduler* to_scheduler = machine_.schedulers_[receiver].get();
+
+        return [=](auto... arguments) {
+            if (sender == receiver) {
+                action(arguments...);
+            } else {
+                clock->post(*from_scheduler, *to_scheduler,
+                            [action, arguments...] { action(arguments...); });
+            }
+        };
+    }
+
+    // The device as `from` should see it on a bus: itself in the same domain, or a stand-in that
+    // waits for a boundary from another.
+    IoDevice& reach(const void* from, IoDevice& device);
 
     Machine build() { return std::move(machine_); }
 
 private:
+    struct Place {
+        const char* start;
+        std::size_t size;
+        std::size_t domain;
+    };
+
+    std::size_t domain_of(const void* part) const;
+
+    template <class T>
+    Channel<T>* make_channel(std::size_t domain, const std::string& name, std::size_t capacity) {
+        auto channel = std::make_shared<Channel<T>>(*machine_.schedulers_[domain], name, capacity);
+        Channel<T>* pointer = channel.get();
+        machine_.serializers_.push_back(
+            [pointer](StateArchive& archive) { pointer->serialize(archive); });
+        machine_.channels_.push_back(std::move(channel));
+        return pointer;
+    }
+
     Machine machine_;
+    std::size_t current_ = 0;
+    std::vector<Place> places_;
 };

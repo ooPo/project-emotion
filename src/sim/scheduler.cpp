@@ -48,7 +48,7 @@ void Scheduler::run_until(Tick target) {
         }
 
         if (next == nullptr) {
-            if (any_blocked && events_.empty()) {
+            if (any_blocked && events_.empty() && clock_ == nullptr) {
                 report_deadlock();
             }
             return;

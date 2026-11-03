@@ -799,6 +799,24 @@ the host's threads less two, up to 8.
 real speed, and gave the same frame hash with 1, 3, 8 and 16 threads. Sonic gained 5%, because
 little of its time is drawing.
 
+### The clock between domains
+
+*Decision.* Domains run to the same boundary, one window at a time, each on its own thread, and
+then meet. Everything that crosses domains happens at the meeting, with every domain paused, in a
+fixed order: accesses that had to wait, then channel contents, then posted calls. A run therefore
+depends only on guest state. `MachineBuilder` works out which domain a port or device is in from
+its address, since ports are members of their devices, so links between devices in one domain
+stay direct calls, and a machine of one domain runs exactly as before. A cross-domain channel is
+an outbox and an inbox of the same size, so it holds up to twice as much as one would.
+
+*Decision.* A device reached from another domain's bus becomes a stand-in that stalls the caller
+until the boundary, as the architecture planned. Only processes can stall, since an event can't
+wait. A state saved from several domains is taken at a boundary, where nothing is in flight.
+
+*Observed.* Processes that keep state on their stacks, or block on channels, can't be saved,
+since saving needs every process parked with nothing on its stack. The CPUs already work that
+way, and the clock's tests had to follow suit.
+
 ## Still unexplained
 
 - What the block at `0x1A000000` is.

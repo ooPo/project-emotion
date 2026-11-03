@@ -36,6 +36,7 @@ add_executable(ps2_tests
     machine/machine_test.cpp
     machine/snapshot_test.cpp
     sim/channel_test.cpp
+    sim/clock_test.cpp
     sim/event_test.cpp
     sim/fiber_test.cpp
     sim/scheduler_test.cpp

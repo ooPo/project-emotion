@@ -3,6 +3,7 @@
 #include "common/state_archive.h"
 #include "common/types.h"
 
+#include <algorithm>
 #include <compare>
 #include <functional>
 #include <map>
@@ -10,6 +11,7 @@
 #include <string>
 #include <vector>
 
+class Clock;
 class Process;
 
 // Thrown when processes are blocked and nothing can ever wake them. The message describes every
@@ -72,6 +74,15 @@ public:
     // Whether every process is at a point where it holds nothing on its stack.
     bool all_parked() const;
 
+    // The clock this scheduler is a domain of, if any. In a domain, a blocked process can be woken
+    // from outside, so blocking isn't a deadlock.
+    Clock* clock() const { return clock_; }
+    void join_clock(Clock& clock) { clock_ = &clock; }
+
+    // Called by the clock at a boundary, once this domain has run to it, so that work done there
+    // happens at the boundary's time.
+    void reach(Tick time) { event_time_ = std::max(event_time_, time); }
+
     // The furthest time any process has reached.
     Tick latest_time() const;
 
@@ -105,5 +116,6 @@ private:
     std::map<EventId, Pending> events_;
     u64 next_sequence_ = 0;
     Process* current_ = nullptr;
+    Clock* clock_ = nullptr;
     Tick event_time_ = 0;
 };

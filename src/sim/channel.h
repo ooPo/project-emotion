@@ -28,6 +28,7 @@ public:
     Channel(const Channel&) = delete;
     Channel& operator=(const Channel&) = delete;
 
+    Scheduler& scheduler() const { return scheduler_; }
     std::size_t capacity() const { return items_.size(); }
     std::size_t size() const { return size_; }
     bool empty() const { return size_ == 0; }

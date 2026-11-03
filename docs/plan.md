@@ -185,8 +185,8 @@ frame hash is stable across runs.
 
 ### M6: Parallelism
 
-- [ ] `Clock` and boundary message delivery
-- [ ] Cross-domain channels and timestamped requests
+- [x] `Clock` and boundary message delivery
+- [x] Cross-domain channels, links and stalled accesses
 - [x] Draw on a thread of its own, with the same frames, waiting only where pages overlap
 - [x] Split drawing across threads by bands of rows, with the same frames at any count
 - [ ] Move VU1 to its own domain
