@@ -191,7 +191,7 @@ frame hash is stable across runs.
 - [x] Split drawing across threads by bands of rows, with the same frames at any count
 - [x] Move VU1 to its own domain, with VIF1, the GIF and the GS (`--threaded`)
 - [x] Move the IOP to its own domain (`--threaded`)
-- [ ] Tune the window against real games
+- [x] Tune the window against real games (4,096 EE cycles; M8 replaces windows)
 
 **Done when:** each split produces reproducible frame hashes, and any changes
 from the single-domain baseline are understood.
@@ -202,6 +202,35 @@ from the single-domain baseline are understood.
 - [ ] VU JIT
 - [ ] Vulkan GS rasterizer
 - [ ] `make_super_ps2()` experiments
+
+### M8: The PS2 as a network
+
+The PS2 is separate processors that cooperate only by communicating, and keep control through
+handshakes, not timing. This milestone makes the emulator the same: units that each keep their
+own time and synchronise only through links, in place of domains kept in lockstep by a global
+clock. [starting-over.md](starting-over.md) sets out why, the units, and the four kinds of
+links: streams, mailboxes, interrupts and doorbells.
+
+- [ ] Count handshakes in the benchmark scenes: mailbox reads across units, unmasked
+      interrupts, and how far each unit could run ahead before needing input, per frame
+- [ ] Links as types of their own, each item or value carrying its time: streams, mailboxes
+      with a short history, interrupts and doorbells
+- [ ] Units that run on their own clocks to the newest input they have, and wait only at a link
+- [ ] The GS as a unit of its own, consuming the GIF's stream, and raising its interrupts and
+      vblank as messages
+- [ ] VIF1 and VU1 as a unit following the EE, with `VPU_STAT`, VIF status and VU1's memory as
+      synchronising reads
+- [ ] The GIF merging PATH1, PATH2 and PATH3 in time order, by the hardware's priorities
+- [ ] The IOP as a unit following the EE, its SIF registers as mailboxes
+- [ ] The EE checking for interrupts at points of its own, waiting only while a sender that
+      could raise an unmasked one is still running
+- [ ] Fewer events: VU1 running to its next handshake, SPU2 in batches, timers worked out when
+      read
+- [ ] One model for every layout, so that the number of threads changes speed and nothing else
+- [ ] The global clock, its windows and its boundary views retired
+
+**Done when:** the benchmark scenes give the same frames with any number of threads, and each
+runs at real speed or better.
 
 ## Testing
 

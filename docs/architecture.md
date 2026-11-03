@@ -4,6 +4,9 @@ This records the design decisions behind the emulator. It's an educational
 project, so clear structure comes before raw speed. See [plan.md](plan.md) for
 the build order.
 
+The clock and domains described below are the design as built through M7. M8 replaces them with
+units that synchronise only through links; [starting-over.md](starting-over.md) explains why.
+
 ## Principles
 
 - The code should have the shape of the hardware: independent parts that
