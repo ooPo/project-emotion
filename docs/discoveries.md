@@ -745,6 +745,14 @@ destination buffer to VIF1 as commands. The channel now reads from `HWREG`.
 Check for that before debugging a still picture. A snapshot taken at a press's cycle also
 drops that press, so resume from before it.
 
+### A full FIFO could lose a tag's VIFcodes
+
+*Observed.* Katamari crashed into a kernel loop soon after entering a 3D scene, with VIF1 reporting
+"unknown" commands like `0x3F800000`, which is 1.0. With `TTE` on, a tag's upper half holds
+VIFcodes. We updated the channel, then tried to push that half, and a full FIFO threw it away, so
+the data after it ran as commands. Only heavy VIF traffic fills the FIFO that way. A tag now waits
+until its half fits.
+
 ## Still unexplained
 
 - What the block at `0x1A000000` is.

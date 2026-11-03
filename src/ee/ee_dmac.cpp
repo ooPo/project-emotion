@@ -169,6 +169,14 @@ void EeDmac::start(u32 index) {
 
 bool EeDmac::read_tag(u32 index) {
     Channel& channel = channels_[index];
+    Output<u128>* output = output_of(index);
+    const bool transfers_tag = (channel.chcr & chcr_tte) != 0 && output != nullptr;
+
+    // A tag can carry commands in its upper half, so it mustn't be taken until those fit.
+    if (transfers_tag && output->full()) {
+        return false;
+    }
+
     const u128 tag = read_memory(channel.tadr);
     const auto header = tag.words[0];
     const u32 address = tag.words[1];
@@ -235,12 +243,10 @@ bool EeDmac::read_tag(u32 index) {
         channel.tag_end = true;
     }
 
-    if ((channel.chcr & chcr_tte) != 0) {
+    if (transfers_tag) {
         u128 transferred{};
         transferred.dwords[1] = tag.dwords[1];
-        if (!output_of(index)->try_push(transferred)) {
-            return false;
-        }
+        output->try_push(transferred);
     }
     return true;
 }

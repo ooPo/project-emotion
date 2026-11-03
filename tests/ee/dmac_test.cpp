@@ -475,3 +475,39 @@ TEST_CASE("with its direction reversed, VIF1's channel reads a picture from the 
     CHECK(ps2.bus.read<u64>(destination + 8) == 2);
     CHECK(ps2.bus.read<u64>(destination + 16) == 3);
 }
+
+TEST_CASE("a tag that carries VIFcodes waits for room, and none are lost") {
+    Rig rig;
+    constexpr u32 chain = 0x4;
+    constexpr u32 transfer_tag = 1u << 6;
+    constexpr u32 from_memory = 1;
+    constexpr u32 vif1_fbrst = 0x10003C10;
+    constexpr u32 start = 0x100;
+    constexpr u32 channel = 0x10009000; // VIF1
+    constexpr u32 packets = 9; // Eight tags and their data fill the FIFO, so the last one waits.
+    constexpr u32 tags = 0x10000;
+    constexpr u32 mark_command = 0x07000000;
+    constexpr u32 tag_cnt = 1u << 28;
+    constexpr u32 tag_end = 7u << 28;
+
+    // Each tag holds a MARK in its upper half, then one quadword of NOPs. Losing the last tag
+    // would leave MARK a step short.
+    for (u32 i = 0; i < packets; ++i) {
+        const u32 at = tags + i * 32;
+        rig.ps2.bus.write<u32>(at, (i + 1 == packets ? tag_end : tag_cnt) | 1);
+        rig.ps2.bus.write<u32>(at + 12, mark_command | (i + 1));
+    }
+
+    rig.ps2.bus.write<u32>(channel + 0x20, 0);
+    rig.ps2.bus.write<u32>(channel + 0x30, tags);
+    // Holding VIF1 fills its FIFO, so the last tag finds it full.
+    rig.ps2.bus.write<u32>(vif1_fbrst, 1u << 1);
+    rig.ps2.bus.write<u32>(channel, start | chain | transfer_tag | from_memory);
+    rig.ps2.machine.run_until(rig.ps2.machine.scheduler().now() + 2000 * ticks_per_ee_cycle);
+
+    rig.ps2.bus.write<u32>(vif1_fbrst, 1u << 3);
+    rig.ps2.machine.run_until(rig.ps2.machine.scheduler().now() + 100000 * ticks_per_ee_cycle);
+
+    CHECK((rig.ps2.bus.read<u32>(channel) & start) == 0);
+    CHECK(rig.ps2.bus.read<u32>(0x10003C30) == packets);
+}
