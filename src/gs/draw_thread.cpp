@@ -81,10 +81,89 @@ GsDrawThread::~GsDrawThread() {
 void GsDrawThread::submit(const GsPrimitive& primitive, std::shared_ptr<const GsClut> clut) {
     {
         const std::lock_guard lock{mutex_};
-        queue_.push_back({primitive, std::move(clut)});
+        queue_.push_back({primitive, std::move(clut), nullptr, nullptr});
     }
     ++submitted_;
     work_ready_.notify_one();
+}
+
+void GsDrawThread::submit(std::shared_ptr<const GsUpload> upload) {
+    {
+        const std::lock_guard lock{mutex_};
+        queue_.push_back({{}, nullptr, std::move(upload), nullptr});
+    }
+    ++submitted_;
+    work_ready_.notify_one();
+}
+
+void GsDrawThread::submit(std::shared_ptr<const GsClutLoad> load) {
+    {
+        const std::lock_guard lock{mutex_};
+        queue_.push_back({{}, nullptr, nullptr, std::move(load)});
+    }
+    ++submitted_;
+    work_ready_.notify_one();
+}
+
+void GsClutLoad::apply(const Vram& vram) const {
+    *to = *from;
+    load_gs_clut(*to, vram, tex0, texclut);
+}
+
+namespace {
+
+// The CLUT's position in memory for each entry. CSM1 arranges 256 entries in a 16x16 square with
+// two index bits swapped, and 16 entries in an 8x2 rectangle. CSM2 is a plain row.
+u32 clut_entry(const Vram& vram, u32 index, bool four_bit, u64 tex0, u64 texclut) {
+    const auto base = static_cast<u32>(bits(tex0, 50, 37));
+    const auto format = static_cast<Psm>(bits(tex0, 54, 51));
+
+    if (bit(tex0, 55)) {
+        const auto width = static_cast<u32>(bits(texclut, 5, 0));
+        const u32 x = static_cast<u32>(bits(texclut, 11, 6)) * 16 + index;
+        const auto y = static_cast<u32>(bits(texclut, 21, 12));
+        return vram.read_pixel(format, base, width, x, y);
+    }
+
+    if (four_bit) {
+        return vram.read_pixel(format, base, 1, index & 7, index >> 3);
+    }
+
+    const u32 swapped = (index & 0xE7) | ((index & 0x08) << 1) | ((index & 0x10) >> 1);
+    return vram.read_pixel(format, base, 1, swapped & 0xF, swapped >> 4);
+}
+
+} // namespace
+
+void load_gs_clut(GsClut& clut, const Vram& vram, u64 tex0, u64 texclut) {
+    const auto psm = static_cast<Psm>(bits(tex0, 25, 20));
+    const bool four_bit = psm == Psm::T4 || psm == Psm::T4hl || psm == Psm::T4hh;
+
+    if (four_bit) {
+        const u32 offset = static_cast<u32>(bits(tex0, 60, 56)) * 16;
+        for (u32 i = 0; i < 16; ++i) {
+            clut[(offset + i) & 0xFF] = clut_entry(vram, i, true, tex0, texclut);
+        }
+    } else {
+        for (u32 i = 0; i < clut.size(); ++i) {
+            clut[i] = clut_entry(vram, i, false, tex0, texclut);
+        }
+    }
+}
+
+void GsUpload::apply(Vram& vram) const {
+    constexpr u32 coordinate_range = 2048;
+    VramSurface surface = vram.surface(psm, base, width);
+    u32 column = x;
+    u32 row = y;
+
+    for (const u32 pixel : pixels) {
+        surface.write((left + column) % coordinate_range, (top + row) % coordinate_range, pixel);
+        if (++column >= columns) {
+            column = 0;
+            ++row;
+        }
+    }
 }
 
 std::vector<u64> GsDrawThread::finish() {
@@ -133,14 +212,19 @@ void GsDrawThread::draw_batch(std::span<const Job> batch, std::vector<u64>& draw
     if (bands_ == 1 || !renderer_->draws_in_bands()) {
         const auto started = std::chrono::steady_clock::now();
         for (std::size_t i = 0; i < batch.size(); ++i) {
-            drawn[i] = renderer_->draw(batch[i].primitive, vram_, *batch[i].clut);
+            if (!batch[i].draws()) {
+                batch[i].apply(vram_);
+            } else {
+                drawn[i] = renderer_->draw(batch[i].primitive, vram_, *batch[i].clut);
+            }
         }
         count_drawing(started);
         return;
     }
 
     std::size_t start = 0;
-    VramPages drawn_pages;
+    VramPages drawn_pages; // What the segment's draws so far write, and read as texture
+    VramPages read_pages;
 
     const auto flush = [&](std::size_t end) {
         if (end > start) {
@@ -149,10 +233,27 @@ void GsDrawThread::draw_batch(std::span<const Job> batch, std::vector<u64>& draw
         }
         start = end;
         drawn_pages = {};
+        read_pages = {};
     };
 
     for (std::size_t i = 0; i < batch.size(); ++i) {
         const GsPrimitive& primitive = batch[i].primitive;
+
+        // An upload or CLUT load happens now, before the segment is drawn, unless the draws
+        // already in the segment touch its pages, in which case they're drawn first. Draws in the
+        // segment after it see what it did, as they would in order.
+        if (const Job& job = batch[i]; !job.draws()) {
+            const bool conflicts = job.upload ? job.upload->pages.overlaps(drawn_pages) ||
+                                                    job.upload->pages.overlaps(read_pages)
+                                              : job.clut_load->pages.overlaps(drawn_pages);
+            if (conflicts) {
+                flush(i);
+            }
+            const auto started = std::chrono::steady_clock::now();
+            job.apply(vram_);
+            count_drawing(started);
+            continue;
+        }
 
         if (targets_alias(primitive)) {
             flush(i);
@@ -176,6 +277,9 @@ void GsDrawThread::draw_batch(std::span<const Job> batch, std::vector<u64>& draw
             flush(i);
         }
         drawn_pages.add(targets);
+        if (primitive.textured) {
+            read_pages.add(texture_pages(primitive.tex0, primitive.tex1));
+        }
     }
     flush(batch.size());
 }
@@ -195,8 +299,10 @@ void GsDrawThread::draw_segment(std::span<const Job> segment, std::span<u64> dra
 
     const auto started = std::chrono::steady_clock::now();
     for (std::size_t i = 0; i < segment.size(); ++i) {
-        band_pixels_[0][i] =
-            renderer_->draw_band(segment[i].primitive, vram_, *segment[i].clut, GsBand{0, bands_});
+        if (segment[i].draws()) {
+            band_pixels_[0][i] = renderer_->draw_band(segment[i].primitive, vram_, *segment[i].clut,
+                                                      GsBand{0, bands_});
+        }
     }
     count_drawing(started);
 
@@ -229,8 +335,10 @@ void GsDrawThread::help(const std::stop_token& stop, u32 band) {
         const auto started = std::chrono::steady_clock::now();
         std::vector<u64>& pixels = band_pixels_[band];
         for (std::size_t i = 0; i < segment.size(); ++i) {
-            pixels[i] = renderer_->draw_band(segment[i].primitive, vram_, *segment[i].clut,
-                                             GsBand{band, bands_});
+            if (segment[i].draws()) {
+                pixels[i] = renderer_->draw_band(segment[i].primitive, vram_, *segment[i].clut,
+                                                 GsBand{band, bands_});
+            }
         }
         count_drawing(started);
 

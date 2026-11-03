@@ -288,10 +288,8 @@ void Gs::draw_primitive() {
     primitive.dimx = registers_[reg_dimx];
     primitive.scanmsk = registers_[reg_scanmsk];
 
-    if (!clut_for_drawing_) {
-        clut_for_drawing_ = std::make_shared<const GsClut>(clut_);
-    }
-    drawing_.submit(primitive, clut_for_drawing_);
+    submit_upload();
+    drawing_.submit(primitive, clut_);
     pending_draws_.push_back({scheduler_.now(), primitive.textured});
 
     // Drawing can only reach as far down as the scissor allows.
@@ -304,14 +302,12 @@ void Gs::draw_primitive() {
         drawn_pages_.add(image_pages(static_cast<u32>(bits(primitive.zbuf, 8, 0)) * 32, width,
                                      lines, static_cast<Psm>(bits(primitive.zbuf, 27, 24) | 0x30)));
     }
-    if (primitive.textured) {
-        read_pages_.add(texture_pages(primitive.tex0, primitive.tex1));
-    }
 }
 
 // Brings VRAM up to date, and works out when drawing ends from what each primitive wrote. Each
 // primitive's cost starts when it was sent, or when the one before it ended, as it always did.
 void Gs::finish_drawing() {
+    submit_upload();
     if (drawing_.idle()) {
         return;
     }
@@ -319,6 +315,9 @@ void Gs::finish_drawing() {
     const std::vector<u64> pixels = drawing_.finish();
 
     for (std::size_t i = 0; i < pixels.size(); ++i) {
+        if (!pending_draws_[i].costs) {
+            continue;
+        }
         // The GS draws 16 plain or 8 textured pixels each cycle at best, so this is optimistic.
         const u64 pixels_per_cycle = pending_draws_[i].textured ? 8 : 16;
         const Tick cost = (pixels[i] / pixels_per_cycle + 1) * ticks_per_bus_cycle;
@@ -327,7 +326,6 @@ void Gs::finish_drawing() {
     }
     pending_draws_.clear();
     drawn_pages_ = {};
-    read_pages_ = {};
 }
 
 // With MTBA set, levels 1 to 3 follow each other in memory, each halved in both directions.
@@ -350,28 +348,6 @@ void Gs::set_automatic_mip_bases(u32 context, u64 tex0) {
     }
 
     registers_[reg_miptbp1_1 + context] = packed;
-}
-
-// The CLUT's position in memory for each entry. CSM1 arranges 256 entries in a 16x16 square with
-// two index bits swapped, and 16 entries in an 8x2 rectangle. CSM2 is a plain row.
-u32 Gs::clut_entry(u32 index, bool four_bit, u64 tex0) const {
-    const auto base = static_cast<u32>(bits(tex0, 50, 37));
-    const auto format = static_cast<Psm>(bits(tex0, 54, 51));
-
-    if (bit(tex0, 55)) {
-        const u64 position = registers_[reg_texclut];
-        const auto width = static_cast<u32>(bits(position, 5, 0));
-        const u32 x = static_cast<u32>(bits(position, 11, 6)) * 16 + index;
-        const auto y = static_cast<u32>(bits(position, 21, 12));
-        return vram_.read_pixel(format, base, width, x, y);
-    }
-
-    if (four_bit) {
-        return vram_.read_pixel(format, base, 1, index & 7, index >> 3);
-    }
-
-    const u32 swapped = (index & 0xE7) | ((index & 0x08) << 1) | ((index & 0x10) >> 1);
-    return vram_.read_pixel(format, base, 1, swapped & 0xF, swapped >> 4);
 }
 
 void Gs::load_clut(u64 tex0) {
@@ -412,26 +388,31 @@ void Gs::load_clut(u64 tex0) {
         return;
     }
 
-    // A CLUT only reads VRAM, so it only has to wait for draws that might write to it.
-    constexpr u32 clut_lines = 16;
-    if (drawn_pages_.overlaps(image_pages(base, 1, clut_lines, Psm::Ct32))) {
-        finish_drawing();
-    }
-    clut_for_drawing_.reset();
-
-    if (four_bit) {
-        const u32 offset = static_cast<u32>(bits(tex0, 60, 56)) * 16;
-        for (u32 i = 0; i < 16; ++i) {
-            clut_[(offset + i) & 0xFF] = clut_entry(i, true, tex0);
-        }
+    // Draws already sent keep the CLUT they had. With draws queued, the load waits in line
+    // behind them, since they might write what it reads.
+    submit_upload();
+    auto loaded = std::make_shared<GsClut>();
+    if (drawing_.idle()) {
+        *loaded = *clut_;
+        load_gs_clut(*loaded, vram_, tex0, registers_[reg_texclut]);
     } else {
-        for (u32 i = 0; i < clut_.size(); ++i) {
-            clut_[i] = clut_entry(i, false, tex0);
-        }
+        // The area it reads: a 16x16 or 8x2 block, or with CSM2, a row of the buffer TEXCLUT
+        // describes.
+        const u64 texclut = registers_[reg_texclut];
+        const auto format = static_cast<Psm>(bits(tex0, 54, 51));
+        const VramPages pages =
+            bit(tex0, 55) ? image_pages(base, std::max(1u, static_cast<u32>(bits(texclut, 5, 0))),
+                                        static_cast<u32>(bits(texclut, 21, 12)) + 1, format)
+                          : image_pages(base, 1, 16, Psm::Ct32);
+        drawing_.submit(
+            std::make_shared<const GsClutLoad>(GsClutLoad{tex0, texclut, clut_, loaded, pages}));
+        pending_draws_.push_back({scheduler_.now(), false, false});
     }
+    clut_ = std::move(loaded);
 }
 
 void Gs::start_transfer(u32 direction) {
+    submit_upload();
     transfer_x_ = 0;
     transfer_y_ = 0;
     transfer_bytes_.clear();
@@ -486,19 +467,48 @@ void Gs::advance_transfer() {
 }
 
 void Gs::write_transfer_pixel(u32 value) {
-    // A draw still queued might read what this replaces, or write over it later.
-    if (drawn_pages_.overlaps(transfer_pages_) || read_pages_.overlaps(transfer_pages_)) {
-        finish_drawing();
-    }
     const u64 buffer = registers_[reg_bitbltbuf];
     const u64 position = registers_[reg_trxpos];
 
-    vram_.write_pixel(
-        static_cast<Psm>(bits(buffer, 61, 56)), static_cast<u32>(bits(buffer, 45, 32)),
-        static_cast<u32>(bits(buffer, 53, 48)),
-        (static_cast<u32>(bits(position, 42, 32)) + transfer_x_) % coordinate_range,
-        (static_cast<u32>(bits(position, 58, 48)) + transfer_y_) % coordinate_range, value);
+    if (drawing_.idle() && !upload_) {
+        vram_.write_pixel(
+            static_cast<Psm>(bits(buffer, 61, 56)), static_cast<u32>(bits(buffer, 45, 32)),
+            static_cast<u32>(bits(buffer, 53, 48)),
+            (static_cast<u32>(bits(position, 42, 32)) + transfer_x_) % coordinate_range,
+            (static_cast<u32>(bits(position, 58, 48)) + transfer_y_) % coordinate_range, value);
+    } else {
+        // Queued draws might read what this replaces, or write over it later, so it waits in
+        // line behind them. Until then, its pages count as being drawn.
+        if (!upload_) {
+            upload_ = std::make_shared<GsUpload>(GsUpload{
+                .psm = static_cast<Psm>(bits(buffer, 61, 56)),
+                .base = static_cast<u32>(bits(buffer, 45, 32)),
+                .width = static_cast<u32>(bits(buffer, 53, 48)),
+                .left = static_cast<u32>(bits(position, 42, 32)),
+                .top = static_cast<u32>(bits(position, 58, 48)),
+                .columns = static_cast<u32>(bits(registers_[reg_trxreg], 11, 0)),
+                .x = transfer_x_,
+                .y = transfer_y_,
+                .pixels = {},
+                .pages = transfer_pages_,
+            });
+            drawn_pages_.add(transfer_pages_);
+        }
+        upload_->pixels.push_back(value);
+    }
+
     advance_transfer();
+    if (!transfer_active_) {
+        submit_upload();
+    }
+}
+
+void Gs::submit_upload() {
+    if (upload_) {
+        drawing_.submit(std::move(upload_));
+        pending_draws_.push_back({scheduler_.now(), false, false});
+        upload_.reset();
+    }
 }
 
 // Transfer data packs pixels with no regard for doublewords, so bytes queue between writes.
@@ -656,6 +666,7 @@ void Gs::write(u32 address, unsigned, u128 value) {
         if ((written & csr_reset) != 0) {
             csr_ = 0;
             transfer_active_ = false;
+            submit_upload();
         }
         update_interrupt();
         break;

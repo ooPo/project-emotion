@@ -14,6 +14,37 @@
 #include <thread>
 #include <vector>
 
+// Pixels sent to local memory while draws were queued, written in order with them.
+struct GsUpload {
+    Psm psm; // The destination, as BITBLTBUF and TRXPOS give it
+    u32 base;
+    u32 width;
+    u32 left;
+    u32 top;
+    u32 columns; // The area's width, from TRXREG
+    u32 x;       // Where the first pixel goes, within the area
+    u32 y;
+    std::vector<u32> pixels;
+    VramPages pages; // Every page the area covers
+
+    void apply(Vram& vram) const;
+};
+
+// A CLUT load from local memory, made in order with the draws around it: `to` becomes `from` with
+// the entries TEX0 asks for read from VRAM.
+struct GsClutLoad {
+    u64 tex0;
+    u64 texclut;
+    std::shared_ptr<const GsClut> from;
+    std::shared_ptr<GsClut> to;
+    VramPages pages; // Every page it reads
+
+    void apply(const Vram& vram) const;
+};
+
+// Fills the entries of `clut` that a load with TEX0 and TEXCLUT replaces.
+void load_gs_clut(GsClut& clut, const Vram& vram, u64 tex0, u64 texclut);
+
 // Draws primitives on host threads of its own, in the order they arrive. Nothing else may touch
 // VRAM until finish() returns, so the GS calls it before every other use. Guest time never
 // depends on when the threads run, which keeps runs reproducible.
@@ -30,6 +61,10 @@ public:
     GsDrawThread& operator=(const GsDrawThread&) = delete;
 
     void submit(const GsPrimitive& primitive, std::shared_ptr<const GsClut> clut);
+    // Writes pixels, or loads a CLUT, in turn with the primitives around them. Each counts as
+    // drawing nothing.
+    void submit(std::shared_ptr<const GsUpload> upload);
+    void submit(std::shared_ptr<const GsClutLoad> load);
 
     // Swaps the renderer, which only works between draws, so finish() first.
     void use(GsRenderer& renderer) { renderer_ = &renderer; }
@@ -57,6 +92,17 @@ private:
     struct Job {
         GsPrimitive primitive;
         std::shared_ptr<const GsClut> clut;
+        std::shared_ptr<const GsUpload> upload;      // Set instead of the others for an upload
+        std::shared_ptr<const GsClutLoad> clut_load; // Or for a CLUT load
+
+        bool draws() const { return !upload && !clut_load; }
+        void apply(Vram& vram) const {
+            if (upload) {
+                upload->apply(vram);
+            } else {
+                clut_load->apply(vram);
+            }
+        }
     };
 
     void run(const std::stop_token& stop);

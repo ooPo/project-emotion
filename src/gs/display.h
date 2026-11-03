@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bitset>
 #include <vector>
 
 // A finished picture. Pixels are 8-bit R, G, B and an unused byte, in memory order.
@@ -17,28 +18,36 @@ struct GsFrame {
     void serialize(StateArchive& archive) { archive(width, height, pixels); }
 };
 
-// A span of VRAM in 8 KB pages, from `first` up to but not including `end`.
+// A set of VRAM's 8 KB pages. A set, rather than a span from lowest to highest, keeps a frame
+// buffer, a Z buffer and a texture far apart from covering everything between them.
 struct VramPages {
-    u32 first = 0;
-    u32 end = 0;
+    static constexpr u32 count = 512;
 
-    bool empty() const { return first >= end; }
-    bool overlaps(const VramPages& other) const {
-        return !empty() && !other.empty() && first < other.end && other.first < end;
-    }
-    void add(const VramPages& other) {
-        if (other.empty()) {
-            return;
+    // From `first` up to but not including `end`, wrapping around the end of VRAM as addresses do.
+    static constexpr VramPages range(u32 first, u32 end) {
+        VramPages result;
+        if (end >= first + count) {
+            result.pages.set();
+            return result;
         }
-        *this = empty() ? other : VramPages{std::min(first, other.first), std::max(end, other.end)};
+        for (u32 page = first; page < end; ++page) {
+            result.pages.set(page % count);
+        }
+        return result;
     }
+
+    bool empty() const { return pages.none(); }
+    bool overlaps(const VramPages& other) const { return (pages & other.pages).any(); }
+    void add(const VramPages& other) { pages |= other.pages; }
+
+    std::bitset<count> pages;
 };
 
 // The pages an image could cover, given where it starts in 256-byte blocks, its width in 64-pixel
 // units, and its height in lines. It errs on the side of too many.
 VramPages image_pages(u32 first_block, u32 width_units, u32 lines, Psm psm);
 
-inline constexpr VramPages all_of_vram{0, 512};
+inline constexpr VramPages all_of_vram = VramPages::range(0, VramPages::count);
 
 // What a texture could read. Mipmaps can live anywhere, so they could read anything.
 VramPages texture_pages(u64 tex0, u64 tex1);

@@ -973,6 +973,29 @@ real speed instead of 35%, and Sonic at 156% instead of 45%. With one thread, So
 59%, because the IOP's and SPU2's events end the EE's slices often, and a skip only reaches the
 end of one.
 
+### Why the GS waited for drawing
+
+*Observed.* Before changing the rasterizer, timing each place the GS waits for its drawing
+threads showed that in Katamari Damacy, 4.7 s of 5.6 s was texture uploads. An upload into pages
+that queued draws used made the GS wait for all of them, pixel data in hand, 2,436 times in ten
+seconds of play. Drawing wasn't slow; the drawing threads were idle two thirds of the time.
+
+*Decision.* Uploads and CLUT loads now queue on the drawing thread, in order with the draws
+around them, whenever draws are queued. An upload's pixels gather into a job, and a CLUT load
+fills a new CLUT that later draws point at, so the GS thread never needs VRAM for either. The
+drawing thread applies one as soon as the draws ahead of it in a segment can't be affected, and
+only otherwise draws them first, since splitting a segment for each load made Disgaea, which
+loads a CLUT for each sprite, take twice as long.
+
+*Observed.* Then Disgaea waited for scanout instead. `VramPages` was one span from the lowest page
+to the highest, so a frame buffer, a Z buffer and a texture far apart covered everything between
+them, including the picture on screen. It's now a set of VRAM's 512 pages.
+
+*Observed.* With both, the waits fall from 9.4 s to 1.9 s in Katamari Damacy and from 11.3 s to
+1.7 s in Disgaea, and with the JIT and `--threaded` they run at 89% and 73% of real speed instead
+of 71% and 55%. Every frame is unchanged, as only the waits moved. Drawing itself is no longer
+what either game waits for: the drawing threads are idle half the time.
+
 ## Still unexplained
 
 - What the block at `0x1A000000` is.

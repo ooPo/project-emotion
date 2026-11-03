@@ -332,7 +332,7 @@ VramPages image_pages(u32 first_block, u32 width_units, u32 lines, Psm psm) {
     const u32 first = first_block / blocks_per_page;
     const u32 straddles = first_block % blocks_per_page != 0 ? 1 : 0;
 
-    return {first, first + columns * rows + straddles};
+    return VramPages::range(first, first + columns * rows + straddles);
 }
 
 VramPages displayed_pages(const GsPrivilegedRegisters& registers) {

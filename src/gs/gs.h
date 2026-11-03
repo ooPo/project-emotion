@@ -22,7 +22,10 @@ class Gs : public IoDevice {
 public:
     void serialize(StateArchive& archive) {
         finish_drawing();
-        archive(vram_, registers_, queue_, queued_, clut_, clut_base_0_, clut_base_1_, busy_until_,
+        if (archive.loading()) {
+            clut_ = std::make_shared<GsClut>();
+        }
+        archive(vram_, registers_, queue_, queued_, *clut_, clut_base_0_, clut_base_1_, busy_until_,
                 privileged_, csr_, imr_, interrupt_line_, busdir_, signal_id_, label_id_, timing_,
                 scanout_, line_, odd_field_, transfer_active_, transfer_x_, transfer_y_,
                 transfer_bytes_, download_scheduled_);
@@ -121,7 +124,6 @@ private:
     void finish_drawing();
     void load_clut(u64 tex0);
     void set_automatic_mip_bases(u32 context, u64 tex0);
-    u32 clut_entry(u32 index, bool four_bit, u64 tex0) const;
 
     void begin_line();
     void end_hblank();
@@ -148,18 +150,24 @@ private:
     struct PendingDraw {
         Tick sent;
         bool textured;
+        bool costs = true; // An upload costs nothing here, as before it was queued
     };
 
     std::vector<PendingDraw> pending_draws_;
     VramPages drawn_pages_; // Everything the queued draws might write.
-    VramPages read_pages_;  // And everything they might read as texture.
     VramPages transfer_pages_;
-    std::shared_ptr<const GsClut> clut_for_drawing_; // A copy for the thread, until the next load.
+
+    // Pixels of the current upload, which go to the drawing thread while it has draws queued, so
+    // the GS doesn't wait for them to finish.
+    std::shared_ptr<GsUpload> upload_;
+    void submit_upload();
     std::array<u64, 256> registers_{};
 
     std::array<GsVertex, 3> queue_{};
     u32 queued_ = 0;
-    GsClut clut_{};
+    // The CLUT that draws from now on use. Draws hold on to the one they were sent with, so a load
+    // makes a new one. A load queued behind draws fills it on the drawing thread.
+    std::shared_ptr<GsClut> clut_ = std::make_shared<GsClut>();
     u32 clut_base_0_ = 0;
     u32 clut_base_1_ = 0;
     Tick busy_until_ = 0;
