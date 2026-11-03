@@ -10,6 +10,7 @@
 #include <array>
 #include <cstddef>
 #include <cstring>
+#include <deque>
 #include <new>
 #include <optional>
 #include <type_traits>
@@ -228,8 +229,9 @@ constexpr u32 delay_flag = 1u << 8;
 // Emits one block's instructions.
 class BlockCompiler {
 public:
-    BlockCompiler(Emitter& emitter, const u8* exit, VectorUnits* vector_units)
-        : e_{emitter}, exit_{exit}, vector_units_{vector_units} {}
+    BlockCompiler(Emitter& emitter, const u8* exit, VectorUnits* vector_units,
+                  std::deque<VuFields>& macro_fields)
+        : e_{emitter}, exit_{exit}, vector_units_{vector_units}, macro_fields_{macro_fields} {}
 
     struct Item {
         EeInstruction in;
@@ -252,10 +254,7 @@ public:
             case Kind::Checked:
                 checked(item, address, count - i - 1, Target::after(address));
                 break;
-            case Kind::Macro:
-                interpreted(item, address, count - i - 1, Target::after(address), false,
-                            reinterpret_cast<const void*>(&call_macro));
-                break;
+            case Kind::Macro: macro(item, address, count - i - 1, Target::after(address)); break;
             case Kind::Interpreted:
             case Kind::Last:
                 interpreted(item, address, count - i - 1, Target::after(address));
@@ -461,6 +460,32 @@ private:
         e_.bind(done);
     }
 
+    // A COP2 macro instruction. One that VU0's arithmetic runs is decoded now and called
+    // directly: it neither faults nor depends on time, so nothing else needs doing. The rest, or
+    // any while COP2 isn't usable, go through the vector units' own decoding.
+    void macro(const Item& item, u32 address, u32 left, Target running_pc,
+               bool in_delay_slot = false) {
+        const auto call_slow = reinterpret_cast<const void*>(&call_macro);
+        const VuUpperOp op = VectorUnits::decode_macro_arithmetic(item.in.raw);
+        if (op.run == nullptr || vector_units_ == nullptr) {
+            interpreted(item, address, left, running_pc, in_delay_slot, call_slow);
+            return;
+        }
+
+        const VuFields& fields = macro_fields_.emplace_back(op.fields);
+        e_.load32(x64::rcx, status_offset);
+        e_.alu(false, Alu::and_, x64::rcx, static_cast<s32>(cop0::status_cu2));
+        const Label unusable = e_.jump(Cond::equal);
+        e_.mov64(x64::rdi, reinterpret_cast<u64>(&vector_units_->vu0()));
+        e_.mov64(x64::rsi, reinterpret_cast<u64>(&fields));
+        e_.call(reinterpret_cast<const void*>(op.run));
+        const Label done = e_.jump();
+
+        e_.bind(unusable);
+        interpreted(item, address, left, running_pc, in_delay_slot, call_slow);
+        e_.bind(done);
+    }
+
     // Native with a way out: an instruction that's usually simple, but may need the interpreter,
     // as when it overflows or its coprocessor isn't usable.
     void checked(const Item& item, u32 address, u32 left, Target running_pc,
@@ -585,8 +610,7 @@ private:
         } else if (delay.kind == Kind::Checked) {
             checked(delay, address + 4, 0, target, true);
         } else if (delay.kind == Kind::Macro) {
-            interpreted(delay, address + 4, 0, target, true,
-                        reinterpret_cast<const void*>(&call_macro));
+            macro(delay, address + 4, 0, target, true);
         } else {
             interpreted(delay, address + 4, 0, target, true);
         }
@@ -806,6 +830,7 @@ private:
     Emitter& e_;
     const u8* exit_;
     VectorUnits* vector_units_;
+    std::deque<VuFields>& macro_fields_;
     u32 counted_ = 0; // Instructions so far in the block
     std::vector<Label> stops_;
 };
@@ -940,6 +965,7 @@ void EeJit::forget_recent() {
 }
 
 void EeJit::forget_code() {
+    macro_fields_.clear();
     clear_fast_pages();
     for (const auto& [page, record] : code_pages_) {
         bus_.unwatch(page << page_bits);
@@ -1076,7 +1102,7 @@ const EeJit::Block* EeJit::compile(u32 virtual_start, u32 physical_start) {
 
     if (!items.empty()) {
         Emitter emitter{code_.subspan(code_used_, largest_block_code)};
-        BlockCompiler{emitter, exit_, vector_units_}.compile(virtual_start, items);
+        BlockCompiler{emitter, exit_, vector_units_, macro_fields_}.compile(virtual_start, items);
         if (!emitter.overflowed()) {
             block->code = code_.data() + code_used_;
             code_used_ = (code_used_ + emitter.size() + 15) & ~std::size_t{15};

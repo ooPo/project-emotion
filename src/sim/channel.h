@@ -4,6 +4,7 @@
 #include "sim/process.h"
 #include "sim/scheduler.h"
 
+#include <algorithm>
 #include <cassert>
 #include <cstddef>
 #include <functional>
@@ -49,6 +50,36 @@ public:
             on_data_();
         }
         return true;
+    }
+
+    // Moves as much as fits into `to`, as a pop here and a push there would for each item, but
+    // waking each side once. Every waiting reader and writer only waits for some change, so
+    // once is the same as for each item.
+    std::size_t move_into(Channel& to) {
+        const std::size_t count = std::min(size_, to.capacity() - to.size_);
+        if (count == 0) {
+            return 0;
+        }
+
+        const Tick arrived = to.scheduler_.now();
+        for (std::size_t i = 0; i < count; ++i) {
+            Item& item = items_[head_];
+            head_ = (head_ + 1) % capacity();
+            to.items_[(to.head_ + to.size_) % to.capacity()] = {std::move(item.value), arrived};
+            ++to.size_;
+        }
+        size_ -= count;
+
+        if (writer_ != nullptr) {
+            std::exchange(writer_, nullptr)->wake(scheduler_.now());
+        }
+        if (to.reader_ != nullptr) {
+            std::exchange(to.reader_, nullptr)->wake(arrived);
+        }
+        if (to.on_data_) {
+            to.on_data_();
+        }
+        return count;
     }
 
     // Pushes as much as fits, and returns how many items went in.

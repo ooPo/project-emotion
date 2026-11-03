@@ -162,11 +162,8 @@ public:
         to.channel_ = sender == receiver ? outbox : make_channel<T>(receiver, name, capacity);
 
         if (sender != receiver) {
-            machine_.clock_->on_boundary([outbox, inbox = to.channel_](Tick) {
-                while (!outbox->empty() && !inbox->full()) {
-                    inbox->try_push(*outbox->try_pop());
-                }
-            });
+            machine_.clock_->on_boundary(
+                [outbox, inbox = to.channel_](Tick) { outbox->move_into(*inbox); });
         }
     }
 

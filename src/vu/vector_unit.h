@@ -3,6 +3,7 @@
 #include "bus/bus.h"
 #include "common/state_archive.h"
 #include "common/types.h"
+#include "vu/vu_arithmetic.h"
 
 #include <array>
 #include <functional>
@@ -85,6 +86,10 @@ public:
 
     // Runs a COP2 macro instruction, and returns false for one that isn't implemented yet.
     bool execute_macro(u32 raw);
+
+    // A macro instruction decoded as VU0's arithmetic, if that's what execute_macro() would run
+    // it as, so a JIT can decode it once. `run` is null for any other.
+    static VuUpperOp decode_macro_arithmetic(u32 raw);
 
     // The condition that BC2 tests: whether VU0 is running.
     bool vu0_busy() const { return busy && busy(0); }

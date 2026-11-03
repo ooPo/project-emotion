@@ -1057,6 +1057,17 @@ speed. What's left in VU1 is spread out: the step around each pair, the operands
 each instruction, and the lower decoder, a third each, so a compiler for whole microprograms is
 what would move it further.
 
+### Macros decoded at compile time
+
+*Decision.* A COP2 macro instruction that VU0's arithmetic runs is now decoded when its block is
+compiled, and the block calls its function directly after checking COP2 is usable. It neither
+faults nor depends on time, so it needs no PC, no cycle count and no way out. Cross-domain
+channels also move their contents in one go at a boundary, waking each side once, since every
+reader and writer that waits on a channel only waits for some change.
+
+*Observed.* Disgaea's battle demo runs at 91% of real speed instead of 87%, and its EE now runs
+about half the time, as its graphics thread does, so neither alone is its limit any more.
+
 ## Still unexplained
 
 - What the block at `0x1A000000` is.

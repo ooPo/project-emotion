@@ -171,6 +171,34 @@ void VectorUnits::write_vu0_data(u32 quadword, u32 lane, u32 value) {
                 sizeof(value));
 }
 
+VuUpperOp VectorUnits::decode_macro_arithmetic(u32 raw) {
+    // The codes execute_macro() handles itself, before handing the rest to the arithmetic.
+    switch (raw & 0x7FF) {
+    case 0x2FF:
+    case 0x3FF:
+    case 0x3FE:
+    case 0x33C:
+    case 0x33D:
+    case 0x3FD:
+    case 0x3FC:
+    case 0x37C:
+    case 0x37D:
+    case 0x37E:
+    case 0x37F: return {};
+    default: break;
+    }
+    switch (raw & 0x3F) {
+    case 0x30:
+    case 0x31:
+    case 0x32:
+    case 0x34:
+    case 0x35:
+    case 0x38:
+    case 0x39: return {};
+    default: return decode_vu_upper(raw);
+    }
+}
+
 bool VectorUnits::execute_macro(u32 raw) {
     constexpr u32 nop = 0x2FF;
 

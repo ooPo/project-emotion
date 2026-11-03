@@ -8,6 +8,7 @@
 #include <array>
 #include <bitset>
 #include <cstddef>
+#include <deque>
 #include <memory>
 #include <span>
 #include <unordered_map>
@@ -113,6 +114,7 @@ private:
     std::vector<u8> unwind_info_;
 
     std::unordered_map<u32, std::unique_ptr<Block>> blocks_;
+    std::deque<VuFields> macro_fields_; // Fields compiled macro instructions point at
     std::unordered_map<u32, CodePage> code_pages_;
     std::array<Recent, recent_blocks> recent_;
     u64 forgotten_ = 0; // Counts pages forgotten, so a block can tell its own page went
