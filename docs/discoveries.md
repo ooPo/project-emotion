@@ -1068,6 +1068,35 @@ reader and writer that waits on a channel only waits for some change.
 *Observed.* Disgaea's battle demo runs at 91% of real speed instead of 87%, and its EE now runs
 about half the time, as its graphics thread does, so neither alone is its limit any more.
 
+### How often the units need each other
+
+*Observed.* Before building M8, temporary counters measured every way the EE touches another
+unit in the three benchmark scenes, over ten seconds of each. A burst is a run of reads with no
+gap over 2,048 cycles, which would cost one wait, since once a unit has caught up, reading it
+again costs nothing.
+
+| Per frame | Katamari Damacy | Disgaea | Sonic |
+|---|---|---|---|
+| Bursts of reads of the GIF and GS: GIF_STAT, CSR | 1 | 1.2 | 5 |
+| Bursts of reads of VIF1 and VU1: VPU_STAT, VIF1_STAT | 18 | 1.2 | 4 |
+| Reads of anything the IOP owns: SIF registers, IOP RAM, CDVD | 0 | 0 | 0 |
+| SIF0 transfers finishing, from the IOP | 1 | 0.1 | 2.2 |
+| Unmasked interrupts from other units | 1 (vblank) | 0 | 1 (vblank) |
+
+*Observed.* So the units barely need each other. The GS could run most of a frame behind: in
+Katamari Damacy, half the gaps between reads of it are 4.9 million cycles, a frame. The IOP is
+never read at all during play; it talks only through SIF DMA, a transfer or two a frame. Disgaea
+reads GIF_STAT 606 times a frame, but all in one burst a frame, seven cycles apart, waiting for
+the GIF to go idle.
+
+*Observed.* VU1 is the one real coupling. Katamari Damacy polls `VPU_STAT` in 18 bursts a frame,
+a median 6,500 cycles apart, waiting for VU1 to finish before it sends the next batch. The EE
+genuinely waits for VU1 there on hardware too, so what M8 can give is overlap between those
+points, and the GS and IOP running free beside both.
+
+*Decision.* The GS goes first, as the plan guessed: it needs the EE least, and has no state the
+EE reads often. VU1 and VIF1 follow, then the IOP, whose only coupling is SIF0's data arriving.
+
 ## Still unexplained
 
 - What the block at `0x1A000000` is.

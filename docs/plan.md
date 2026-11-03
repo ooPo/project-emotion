@@ -211,7 +211,7 @@ own time and synchronise only through links, in place of domains kept in lockste
 clock. [starting-over.md](starting-over.md) sets out why, the units, and the four kinds of
 links: streams, mailboxes, interrupts and doorbells.
 
-- [ ] Count handshakes in the benchmark scenes: mailbox reads across units, unmasked
+- [x] Count handshakes in the benchmark scenes: mailbox reads across units, unmasked
       interrupts, and how far each unit could run ahead before needing input, per frame
 - [ ] Links as types of their own, each item or value carrying its time: streams, mailboxes
       with a short history, interrupts and doorbells
