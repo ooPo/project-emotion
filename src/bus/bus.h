@@ -34,6 +34,28 @@ public:
     virtual void write(u32 address, unsigned bytes, u128 value) = 0;
 };
 
+// Memory reached as a device, for a bus that can't share it directly, such as one in another
+// domain.
+class MemoryPort : public IoDevice {
+public:
+    MemoryPort(Memory& memory, u32 base) : memory_{memory}, base_{base} {}
+
+    u128 read(u32 address, unsigned bytes) override {
+        u128 value{};
+        std::memcpy(&value, memory_.bytes().data() + offset(address), bytes);
+        return value;
+    }
+    void write(u32 address, unsigned bytes, u128 value) override {
+        std::memcpy(memory_.bytes().data() + offset(address), &value, bytes);
+    }
+
+private:
+    std::size_t offset(u32 address) const { return (address - base_) % memory_.size(); }
+
+    Memory& memory_;
+    u32 base_;
+};
+
 // The physical address space. Each page leads to host memory, a device or nothing, so an access
 // to memory costs one table lookup. Unmapped reads return zero, and unmapped or read-only writes
 // are dropped, with one warning for each address.

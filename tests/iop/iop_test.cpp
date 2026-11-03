@@ -317,6 +317,64 @@ TEST_CASE("IOP: each COM register is written from one side") {
     CHECK(sif.read(0x10) == 3);
 }
 
+namespace {
+
+// Two copies of the SIF, as the EE and IOP keep them in domains of their own.
+struct SplitSif {
+    SplitSif() {
+        ee.keep_journal();
+        iop.keep_journal();
+    }
+
+    // Runs both sides to `time`, then meets.
+    void meet(Tick time) {
+        ee_scheduler.run_until(time);
+        iop_scheduler.run_until(time);
+        Sif::reconcile(ee, iop);
+    }
+
+    Scheduler ee_scheduler;
+    Scheduler iop_scheduler;
+    Sif ee{ee_scheduler};
+    Sif iop{iop_scheduler};
+};
+
+} // namespace
+
+TEST_CASE("IOP: a SIF write reaches the other side at the next boundary") {
+    SplitSif sif;
+
+    sif.ee_scheduler.schedule(10, [&] { sif.ee.write_from_ee(0x00, 0x1234); });
+    sif.ee_scheduler.run_until(20);
+    CHECK(sif.ee.read(0x00) == 0x1234);
+    CHECK(sif.iop.read(0x00) == 0);
+
+    sif.meet(20);
+    CHECK(sif.iop.read(0x00) == 0x1234);
+}
+
+TEST_CASE("IOP: SIF writes from both sides land in time order") {
+    SplitSif sif;
+    sif.ee.write_from_ee(0x20, 0x1);
+    sif.meet(10);
+
+    SECTION("a clear before a set leaves the flag set") {
+        sif.iop_scheduler.schedule(20, [&] { sif.iop.write_from_iop(0x20, 0x1); });
+        sif.ee_scheduler.schedule(30, [&] { sif.ee.write_from_ee(0x20, 0x1); });
+        sif.meet(40);
+        CHECK(sif.ee.read(0x20) == 0x1);
+        CHECK(sif.iop.read(0x20) == 0x1);
+    }
+
+    SECTION("a set before a clear leaves the flag clear") {
+        sif.ee_scheduler.schedule(20, [&] { sif.ee.write_from_ee(0x20, 0x1); });
+        sif.iop_scheduler.schedule(30, [&] { sif.iop.write_from_iop(0x20, 0x1); });
+        sif.meet(40);
+        CHECK(sif.ee.read(0x20) == 0);
+        CHECK(sif.iop.read(0x20) == 0);
+    }
+}
+
 TEST_CASE("IOP: the EE sees IOP RAM") {
     Ps2 ps2 = make_ps2();
 

@@ -190,7 +190,7 @@ frame hash is stable across runs.
 - [x] Draw on a thread of its own, with the same frames, waiting only where pages overlap
 - [x] Split drawing across threads by bands of rows, with the same frames at any count
 - [ ] Move VU1 to its own domain
-- [ ] Move the IOP to its own domain
+- [x] Move the IOP to its own domain (`--threaded`)
 - [ ] Tune the window against real games
 
 **Done when:** each split produces reproducible frame hashes, and any changes
@@ -216,7 +216,8 @@ them, so its programs need to be homebrew built with PS2SDK.
 
 `scripts/check-system` covers what needs the BIOS: the sound, booting CD and DVD images,
 frame hashes for gsKit samples, `libmpeg` playing a test stream, and resuming a saved
-state to the same picture and sound as an unbroken run. It takes about
+state to the same picture and sound as an unbroken run. Checks ending in `-t` repeat the menu,
+a DVD boot and the snapshot with `--threaded`, which has hashes of its own. It takes about
 five minutes once the console settings exist. Frame hashes live in
 `tests/system/hashes.txt`, and `--update` records new ones after a change that's meant
 to alter them, such as timing work. Check those frames by eye first.

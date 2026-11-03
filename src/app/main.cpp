@@ -236,6 +236,7 @@ struct ScriptedStick {
 struct Options {
     bool window = false;
     bool progress = false;
+    bool threaded = false;
     std::vector<ScriptedPress> presses;
     std::vector<ScriptedStick> sticks;
     std::string_view dump_path;
@@ -402,10 +403,10 @@ std::optional<ScriptedStick> parse_stick(std::string_view text) {
 // Holds and releases buttons at fixed cycles, so that a boot without a window can get past menus.
 void schedule_presses(Ps2& ps2, const Options& options) {
     for (const ScriptedStick& move : options.sticks) {
-        Scheduler& scheduler = ps2.machine.scheduler();
+        Scheduler& scheduler = ps2.iop_scheduler;
         Pad& pad = ps2.sio2.pad();
 
-        if (move.cycle * ticks_per_ee_cycle < scheduler.latest_time()) {
+        if (move.cycle * ticks_per_ee_cycle < ps2.machine.latest_time()) {
             continue;
         }
 
@@ -417,11 +418,11 @@ void schedule_presses(Ps2& ps2, const Options& options) {
     }
 
     for (const ScriptedPress& press : options.presses) {
-        Scheduler& scheduler = ps2.machine.scheduler();
+        Scheduler& scheduler = ps2.iop_scheduler;
         Pad& pad = ps2.sio2.pad();
         const Pad::Button button = press.button;
 
-        if (press.cycle * ticks_per_ee_cycle < scheduler.latest_time()) {
+        if (press.cycle * ticks_per_ee_cycle < ps2.machine.latest_time()) {
             continue; // It falls before a loaded state.
         }
 
@@ -441,7 +442,7 @@ public:
           subject_{options.screenshot_subject},
           interval_{options.screenshot_interval * ticks_per_ee_cycle} {
         if (interval_ != 0) {
-            next_screenshot_ = (ps2.machine.scheduler().latest_time() / interval_ + 1) * interval_;
+            next_screenshot_ = (ps2.machine.latest_time() / interval_ + 1) * interval_;
         }
     }
 
@@ -465,7 +466,7 @@ private:
             file.write(reinterpret_cast<const char*>(state.data()),
                        static_cast<std::streamsize>(state.size()));
             std::println(stderr, "saved {} bytes at cycle {}", state.size(),
-                         ps2_.machine.scheduler().latest_time() / ticks_per_ee_cycle);
+                         ps2_.machine.latest_time() / ticks_per_ee_cycle);
             save_path_ = {};
         }
         ps2_.machine.run_until(target);
@@ -525,7 +526,7 @@ int run(Ps2& ps2, u64 cycles, const Options& options) {
                 stick_keys.update(key, pressed, ps2.sio2.pad());
             };
 
-            const Tick first = ps2.machine.scheduler().latest_time() + ticks_per_field;
+            const Tick first = ps2.machine.latest_time() + ticks_per_field;
 
             for (Tick now = first; now <= limit && window->poll_events(on_key);
                  now += ticks_per_field) {
@@ -597,6 +598,7 @@ int usage() {
     std::println(stderr, "  --trace       also log every instruction");
     std::println(stderr, "  --window      show the display in a window");
     std::println(stderr, "  --progress    print the machine's state every billion cycles");
+    std::println(stderr, "  --threaded    run the IOP on a thread of its own");
     std::println(stderr, "  --elf <path>  with --bios, run a program once the kernel is up");
     std::println(stderr, "  --host <folder>  serve the host: device from a folder");
     std::println(stderr, "  --config <path>  keep the console's settings in a file");
@@ -671,6 +673,7 @@ int main(int argc, char** argv) {
     Options options;
     options.window = take_flag("--window");
     options.progress = take_flag("--progress");
+    options.threaded = take_flag("--threaded");
 
     for (auto found = std::ranges::find(args, std::string_view{"--press"}); found != args.end();
          found = std::ranges::find(args, std::string_view{"--press"})) {
@@ -826,6 +829,7 @@ int main(int argc, char** argv) {
         logging::set_level(logging::Level::Trace);
     }
 
+    const Ps2Layout layout = options.threaded ? Ps2Layout::IopThread : Ps2Layout::OneDomain;
     const bool boot_bios = !args.empty() && args[0] == "--bios";
     const std::size_t path_index = boot_bios ? 1 : 0;
 
@@ -853,7 +857,7 @@ int main(int argc, char** argv) {
             std::println(stderr, "BIOS is larger than the {} byte ROM", ps2_rom_size);
             return 1;
         }
-        Ps2 ps2 = make_ps2(*file);
+        Ps2 ps2 = make_ps2(*file, layout);
         if (!options.config_path.empty()) {
             if (const auto saved = read_file(options.config_path);
                 saved && saved->size() == ps2.cdvd.config().size()) {
@@ -921,7 +925,7 @@ int main(int argc, char** argv) {
         return run(ps2, cycles, options);
     }
 
-    Ps2 ps2 = make_ps2();
+    Ps2 ps2 = make_ps2({}, layout);
     const auto image = load_elf(*file, ps2.bus);
     if (!image) {
         std::println(stderr, "{}", image.error());

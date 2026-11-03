@@ -6,10 +6,12 @@
 #include <cassert>
 #include <memory>
 
-Ps2 make_ps2(std::span<const u8> bios) {
+Ps2 make_ps2(std::span<const u8> bios, Ps2Layout layout) {
     assert(bios.size() <= ps2_rom_size);
 
     MachineBuilder m;
+
+    // The EE's side: domain 0.
     auto& bus = m.add<Bus>();
     auto& ram = m.add<Memory>(ps2_ram_size);
     auto& rom = m.add<Memory>(ps2_rom_size);
@@ -19,17 +21,6 @@ Ps2 make_ps2(std::span<const u8> bios) {
     auto& timers = m.add<EeTimers>();
     auto& sif = m.add<Sif>();
     auto& system_registers = m.add<EeSystemRegisters>(intc, sif);
-    auto& iop_bus = m.add<Bus>();
-    auto& iop_ram = m.add<Memory>(ps2_iop_ram_size);
-    auto& iop = m.add<Iop>(iop_bus);
-    auto& iop_intc = m.add<IopIntc>();
-    auto& iop_dmac = m.add<IopDmac>(iop_bus);
-    auto& iop_timers = m.add<IopTimers>();
-    auto& iop_registers = m.add<IopRegisters>(iop_intc, iop_dmac, iop_timers);
-    auto& sio2 = m.add<Sio2>();
-    auto& cdvd = m.add<Cdvd>();
-    auto& spu2 = m.add<Spu2>();
-    auto& sif_port = m.add<SifIopPort>(sif);
     auto& boot_status = m.add<EeBootStatusRegisters>();
     auto& dmac = m.add<EeDmac>(bus, std::span<u8>{ee.state().scratchpad});
     auto& gif = m.add<Gif>();
@@ -40,6 +31,31 @@ Ps2 make_ps2(std::span<const u8> bios) {
     auto& vif0 = m.add<Vif>(vector_units.vu0(), vu0_core, 0u);
     auto& vif1 = m.add<Vif>(vector_units.vu1(), vu1_core, 1u);
     auto& vif_gif_registers = m.add<VifGifRegisters>(gif, vif0, vif1);
+
+    // The IOP's side, which can run in a domain of its own.
+    const bool iop_thread = layout == Ps2Layout::IopThread;
+    if (iop_thread) {
+        m.use_domain(1);
+    }
+    auto& iop_bus = m.add<Bus>();
+    auto& iop_ram = m.add<Memory>(ps2_iop_ram_size);
+    auto& iop = m.add<Iop>(iop_bus);
+    auto& iop_intc = m.add<IopIntc>();
+    auto& iop_dmac = m.add<IopDmac>(iop_bus);
+    auto& iop_timers = m.add<IopTimers>();
+    auto& iop_registers = m.add<IopRegisters>(iop_intc, iop_dmac, iop_timers);
+    auto& sio2 = m.add<Sio2>();
+    auto& cdvd = m.add<Cdvd>();
+    auto& spu2 = m.add<Spu2>();
+    auto& iop_sif = iop_thread ? m.add<Sif>() : sif;
+    auto& sif_port = m.add<SifIopPort>(iop_sif);
+    auto& iop_ram_port = m.add<MemoryPort>(iop_ram, ps2_iop_ram_on_ee);
+
+    if (iop_thread) {
+        sif.keep_journal();
+        iop_sif.keep_journal();
+        m.on_boundary([&sif, &iop_sif](Tick) { Sif::reconcile(sif, iop_sif); });
+    }
 
     m.connect(dmac.gif_output, gif.paths[Gif::path3], "gif.path3", Gif::fifo_capacity);
     m.share_input(gif.fifo_output, gif.paths[Gif::path3]);
@@ -66,7 +82,13 @@ Ps2 make_ps2(std::span<const u8> bios) {
     bus.map_memory(0, ram, Bus::Access::ReadWrite);
     bus.map_memory(ps2_rom_base, rom, Bus::Access::ReadOnly);
     vector_units.map(bus);
-    bus.map_memory(ps2_iop_ram_on_ee, iop_ram, Bus::Access::ReadWrite);
+    // The EE can reach IOP RAM directly, which in another domain means waiting for a boundary.
+    if (iop_thread) {
+        bus.map_device(ps2_iop_ram_on_ee, static_cast<u32>(ps2_iop_ram_size),
+                       m.reach(&ee, iop_ram_port));
+    } else {
+        bus.map_memory(ps2_iop_ram_on_ee, iop_ram, Bus::Access::ReadWrite);
+    }
 
     iop_bus.map_memory(0, iop_ram, Bus::Access::ReadWrite);
     iop_bus.map_memory(ps2_rom_base, rom, Bus::Access::ReadOnly);
@@ -79,7 +101,7 @@ Ps2 make_ps2(std::span<const u8> bios) {
     iop_bus.after_device_access = [&iop] { iop.update_budget(); };
     bus.map_device(EeTimers::base_address, EeTimers::mapped_size, timers);
     // OSDSYS reads the disc type straight from the EE, without going through the IOP.
-    bus.map_device(Cdvd::base_address, Cdvd::mapped_size, cdvd);
+    bus.map_device(Cdvd::base_address, Cdvd::mapped_size, m.reach(&ee, cdvd));
     bus.map_device(EeBootStatusRegisters::base_address, EeBootStatusRegisters::mapped_size,
                    boot_status);
     bus.map_device(Ipu::register_address, Bus::page_size, ipu);
@@ -140,21 +162,28 @@ Ps2 make_ps2(std::span<const u8> bios) {
     dmac.gs_read = [&gs] { return gs.read_hwreg(); };
     ipu.on_interrupt = [&intc] { intc.raise(EeIntc::ipu); };
     gs.on_interrupt = [&intc] { intc.raise(EeIntc::gs); };
-    gs.on_hblank = [&timers, &iop_timers](bool high) {
+    // The blanks reach the IOP too, at the next boundary when it has a domain of its own.
+    auto iop_hblank = m.link(&gs, &iop_timers, [&iop_timers] { iop_timers.hblank(); });
+    auto iop_vblank = m.link(&gs, &iop_intc, [&iop_intc](bool high) {
+        iop_intc.raise(high ? IopIntc::vblank_start : IopIntc::vblank_end);
+    });
+    gs.on_hblank = [&timers, iop_hblank](bool high) {
         timers.set_gate(EeTimers::Gate::HBlank, high);
         if (high) {
-            iop_timers.hblank();
+            iop_hblank();
         }
     };
-    gs.on_vblank = [&intc, &timers, &iop_intc](bool high) {
+    gs.on_vblank = [&intc, &timers, iop_vblank](bool high) {
         intc.raise(high ? EeIntc::vblank_start : EeIntc::vblank_end);
-        iop_intc.raise(high ? IopIntc::vblank_start : IopIntc::vblank_end);
+        iop_vblank(high);
         timers.set_gate(EeTimers::Gate::VBlank, high);
     };
     dmac.publish_signals();
 
+    Machine machine = m.build();
+    Scheduler& iop_scheduler = machine.scheduler(iop_thread ? 1 : 0);
     return Ps2{
-        .machine = m.build(),
+        .machine = std::move(machine),
         .bus = bus,
         .ram = ram,
         .ee = ee,
@@ -168,6 +197,7 @@ Ps2 make_ps2(std::span<const u8> bios) {
         .vu1_core = vu1_core,
         .vif0 = vif0,
         .vif1 = vif1,
+        .iop_scheduler = iop_scheduler,
         .iop_bus = iop_bus,
         .iop = iop,
         .iop_intc = iop_intc,

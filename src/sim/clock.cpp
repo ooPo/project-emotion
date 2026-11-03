@@ -9,14 +9,23 @@
 
 namespace {
 
-// Waiting spins briefly first, since the other threads usually finish within microseconds.
-constexpr int spins_before_sleeping = 2000;
+// Waiting spins first, since a window takes only microseconds and waking a sleeping thread takes
+// longer than that. Spinning for some windows' length before sleeping keeps a busy machine off
+// the kernel, while one that's paused, such as between frames in a window, still sleeps.
+constexpr int spins_before_sleeping = 1 << 14;
+
+void relax() {
+#if defined(__x86_64__) || defined(__i386__)
+    __builtin_ia32_pause();
+#endif
+}
 
 template <class T, class Predicate> void wait_for(std::atomic<T>& value, Predicate done) {
     for (int i = 0; i < spins_before_sleeping; ++i) {
         if (done(value.load(std::memory_order_acquire))) {
             return;
         }
+        relax();
     }
     for (T seen = value.load(std::memory_order_acquire); !done(seen);
          seen = value.load(std::memory_order_acquire)) {

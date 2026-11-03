@@ -86,8 +86,10 @@ private:
 
 class MachineBuilder {
 public:
-    // A window is how far domains may run before they meet. 1,024 EE cycles is the starting guess.
-    static constexpr Tick default_window = 1024 * ticks_per_ee_cycle;
+    // A window is how far domains may run before they meet. Each meeting costs about a
+    // microsecond, while anything crossing domains waits up to a window in guest time. In
+    // Katamari Damacy, 4,096 EE cycles (14 µs) gains most of what longer windows would.
+    static constexpr Tick default_window = 4096 * ticks_per_ee_cycle;
 
     explicit MachineBuilder(Tick slice = Scheduler::default_slice, Tick window = default_window)
         : machine_{slice, window} {}
@@ -170,6 +172,14 @@ public:
     // The device as `from` should see it on a bus: itself in the same domain, or a stand-in that
     // waits for a boundary from another.
     IoDevice& reach(const void* from, IoDevice& device);
+
+    // Work to do at every boundary, after channel contents move. A machine of one domain has
+    // no boundaries, so this does nothing there.
+    void on_boundary(std::function<void(Tick)> work) {
+        if (machine_.clock_) {
+            machine_.clock_->on_boundary(std::move(work));
+        }
+    }
 
     Machine build() { return std::move(machine_); }
 

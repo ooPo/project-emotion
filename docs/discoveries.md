@@ -817,6 +817,27 @@ wait. A state saved from several domains is taken at a boundary, where nothing i
 since saving needs every process parked with nothing on its stack. The CPUs already work that
 way, and the clock's tests had to follow suit.
 
+### The IOP on a thread of its own
+
+*Decision.* The SIF registers are the one place both sides poll, so each domain keeps its own
+copy. Each copy applies its own side's writes at once and records them with the time, and at a
+boundary both records replay over the agreed registers in time order. Replaying all of one side
+first would lose a flag the EE set after the IOP cleared it in the same window. A write reaches
+the other side at the next boundary, and polling never waits. Every other crossing already had a mechanism: SIF
+DMA uses cross-domain channels, the blanks reach the IOP's timers and INTC through links, and the
+EE's direct reads of IOP RAM and the CDVD wait for a boundary.
+
+*Observed.* The first try gained only 5% in Katamari Damacy, although the IOP had taken 12% of the
+one thread. Each meeting cost about a microsecond, because a worker that finished its window
+early spun for only 2,000 loads and then slept, and waking it took longer than a window. Spinning
+longer, with `pause`, and a window of 4,096 cycles instead of 1,024 bring the tutorial from
+56.9 s to 48.3 s, which is 49% of real speed instead of 42%. Waking only threads known to be
+asleep made no difference, since the standard library already skips the system call.
+
+*Observed.* Katamari Damacy's frame after the tutorial was the same with windows of 1,024, 4,096
+and 16,384 cycles. A different window changes when crossings land, but the game's picture
+doesn't depend on it there. The BIOS menu differs from the one-thread run, as expected.
+
 ## Still unexplained
 
 - What the block at `0x1A000000` is.
