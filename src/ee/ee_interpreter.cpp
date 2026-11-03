@@ -248,8 +248,9 @@ EeTranslation EeInterpreter::translate(EeState& state, u32 address, EeAccess acc
     constexpr u32 mode_mask = 0x1F; // KSU, ERL and EXL.
     constexpr u32 asid_mask = 0xFF;
 
-    TranslatedPage& known = translated_pages_[static_cast<std::size_t>(access)];
     const u32 page = address >> page_bits;
+    TranslatedPage& known =
+        translated_pages_[static_cast<std::size_t>(access)][page % remembered_pages];
     const u32 context =
         (state.cop0[cop0::status] & mode_mask) << 8 | (state.cop0[cop0::entry_hi] & asid_mask);
 

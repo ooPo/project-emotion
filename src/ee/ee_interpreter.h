@@ -65,9 +65,9 @@ private:
     u32 fetch_tlb_hint_ = 0;
     u32 data_tlb_hint_ = 0;
 
-    // The last answer for each kind of access. Code stays on a page for a long time, so most
-    // translations repeat. An answer holds for its page while nothing it depends on changes: the
-    // processor's mode, the ASID and the TLB.
+    // Recent answers for each kind of access, by page, since most translations repeat. An answer
+    // holds for its page while nothing it depends on changes: the processor's mode, the ASID and
+    // the TLB. Code that moves between many pages, such as an emulator's, needs more than one.
     struct TranslatedPage {
         u32 page = no_page;
         u32 context = 0;
@@ -78,5 +78,7 @@ private:
 
     static constexpr u32 no_page = 0xFFFFFFFF;
 
-    std::array<TranslatedPage, 3> translated_pages_;
+    static constexpr std::size_t remembered_pages = 256;
+
+    std::array<std::array<TranslatedPage, remembered_pages>, 3> translated_pages_;
 };
