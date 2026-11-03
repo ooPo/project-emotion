@@ -58,9 +58,13 @@ struct Rgba {
     u32 a;
 };
 
-Rgba read_pixel(const Circuit& circuit, const Vram& vram, u32 x, u32 y) {
-    const u32 raw = vram.read_pixel(circuit.psm, circuit.base, circuit.width_units,
-                                    circuit.buffer_x + x, circuit.buffer_y + y);
+// A circuit's picture in local memory.
+VramView circuit_view(const Circuit& circuit, const Vram& vram) {
+    return vram.view(circuit.psm, circuit.base, circuit.width_units);
+}
+
+Rgba read_pixel(const Circuit& circuit, const VramView& view, u32 x, u32 y) {
+    const u32 raw = view.read(circuit.buffer_x + x, circuit.buffer_y + y);
 
     switch (circuit.psm) {
     case Psm::Ct16:
@@ -186,21 +190,28 @@ Picture read_picture(const GsPrivilegedRegisters& registers) {
 }
 
 void compose_row(const Picture& picture, const Vram& vram, u32 y, GsFrame& frame) {
+    const auto& circuit1 = picture.circuit1;
+    const auto& circuit2 = picture.circuit2;
+
+    // Each view looks up its format once, rather than for every pixel.
+    const std::optional<VramView> view1 =
+        circuit1 ? std::optional{circuit_view(*circuit1, vram)} : std::nullopt;
+    const std::optional<VramView> view2 =
+        circuit2 ? std::optional{circuit_view(*circuit2, vram)} : std::nullopt;
+
     for (u32 x = 0; x < frame.width; ++x) {
         const u32 screen_x = x + picture.left;
         const u32 screen_y = y + picture.top;
-        const auto& circuit1 = picture.circuit1;
-        const auto& circuit2 = picture.circuit2;
 
         Rgba under = picture.back_color;
         if (circuit2 && !picture.over_background && inside(*circuit2, screen_x, screen_y)) {
-            under = read_pixel(*circuit2, vram, screen_x - circuit2->screen_x,
+            under = read_pixel(*circuit2, *view2, screen_x - circuit2->screen_x,
                                (screen_y - circuit2->screen_y) / picture.lines_per_row);
         }
 
         Rgba out = under;
         if (circuit1 && inside(*circuit1, screen_x, screen_y)) {
-            const Rgba over = read_pixel(*circuit1, vram, screen_x - circuit1->screen_x,
+            const Rgba over = read_pixel(*circuit1, *view1, screen_x - circuit1->screen_x,
                                          (screen_y - circuit1->screen_y) / picture.lines_per_row);
 
             // Frame alpha treats 0x80 as 1.0, which is an assumption from the rest of the GS.

@@ -89,7 +89,8 @@ private:
     u32 sticky_ = 0;
 };
 
-ps2_float::Result calculate(Operation operation, u32 accumulator, u32 a, u32 b, Flags& flags) {
+template <Operation operation>
+ps2_float::Result calculate(u32 accumulator, u32 a, u32 b, Flags& flags) {
     switch (operation) {
     case Operation::Add: return ps2_float::add(a, b);
     case Operation::Subtract: return ps2_float::subtract(a, b);
@@ -117,36 +118,41 @@ struct Fields {
     u32 broadcast;
 };
 
-void arithmetic(VectorUnit& unit, const Fields& f, Operation operation, Second second,
-                Destination destination) {
+// A template, so that each instruction gets a loop of its own with no choices left in it. This
+// is most of what VU1 spends its time on.
+template <Operation operation, Second second, Destination destination>
+void arithmetic(VectorUnit& unit, const Fields& f) {
     VuRegisters& registers = unit.registers();
 
     const VuVector& a = registers.vf[f.fs];
     const VuVector& b = registers.vf[f.ft];
 
     const auto operand = [&](u32 lane) {
-        switch (second) {
-        case Second::Register: return b[lane];
-        case Second::Broadcast: return b[f.broadcast];
-        case Second::I: return registers.i;
-        default: return registers.q;
+        if constexpr (second == Second::Register) {
+            return b[lane];
+        } else if constexpr (second == Second::Broadcast) {
+            return b[f.broadcast];
+        } else if constexpr (second == Second::I) {
+            return registers.i;
+        } else {
+            return registers.q;
         }
     };
 
-    const bool to_accumulator = destination == Destination::Accumulator;
+    constexpr bool to_accumulator = destination == Destination::Accumulator;
     VuVector result = to_accumulator ? registers.acc : registers.vf[f.fd];
     Flags flags;
 
     for (u32 lane = 0; lane < 4; ++lane) {
         if (has_lane(f.dest, lane)) {
             const ps2_float::Result value =
-                calculate(operation, registers.acc[lane], a[lane], operand(lane), flags);
+                calculate<operation>(registers.acc[lane], a[lane], operand(lane), flags);
             result[lane] = value.value;
             flags.record(lane, value);
         }
     }
 
-    if (to_accumulator) {
+    if constexpr (to_accumulator) {
         registers.acc = result;
     } else {
         unit.write_float(f.fd, result);
@@ -163,14 +169,15 @@ void outer_product(VectorUnit& unit, const Fields& f, bool to_accumulator) {
     constexpr std::array<u32, 3> first = {1, 2, 0};
     constexpr std::array<u32, 3> second = {2, 0, 1};
 
-    const Operation operation = to_accumulator ? Operation::Multiply : Operation::MultiplySubtract;
-
     VuVector result = to_accumulator ? registers.acc : registers.vf[f.fd];
     Flags flags;
 
     for (u32 lane = 0; lane < 3; ++lane) {
         const ps2_float::Result value =
-            calculate(operation, registers.acc[lane], a[first[lane]], b[second[lane]], flags);
+            to_accumulator ? calculate<Operation::Multiply>(registers.acc[lane], a[first[lane]],
+                                                            b[second[lane]], flags)
+                           : calculate<Operation::MultiplySubtract>(
+                                 registers.acc[lane], a[first[lane]], b[second[lane]], flags);
         result[lane] = value.value;
         flags.record(lane, value);
     }
@@ -286,16 +293,23 @@ bool execute_special(VectorUnit& unit, const Fields& f, u32 raw) {
     const u32 group = code & ~3u;
     const Fields bc{f.dest, f.ft, f.fs, f.fd, code & 3};
 
-    const auto accumulate = [&](Operation operation, Second second) {
-        arithmetic(unit, bc, operation, second, Destination::Accumulator);
-    };
-
     switch (group) {
-    case 0x03C: accumulate(Operation::Add, Second::Broadcast); return true;
-    case 0x07C: accumulate(Operation::Subtract, Second::Broadcast); return true;
-    case 0x0BC: accumulate(Operation::MultiplyAdd, Second::Broadcast); return true;
-    case 0x0FC: accumulate(Operation::MultiplySubtract, Second::Broadcast); return true;
-    case 0x1BC: accumulate(Operation::Multiply, Second::Broadcast); return true;
+    case 0x03C:
+        arithmetic<Operation::Add, Second::Broadcast, Destination::Accumulator>(unit, bc);
+        return true;
+    case 0x07C:
+        arithmetic<Operation::Subtract, Second::Broadcast, Destination::Accumulator>(unit, bc);
+        return true;
+    case 0x0BC:
+        arithmetic<Operation::MultiplyAdd, Second::Broadcast, Destination::Accumulator>(unit, bc);
+        return true;
+    case 0x0FC:
+        arithmetic<Operation::MultiplySubtract, Second::Broadcast, Destination::Accumulator>(unit,
+                                                                                             bc);
+        return true;
+    case 0x1BC:
+        arithmetic<Operation::Multiply, Second::Broadcast, Destination::Accumulator>(unit, bc);
+        return true;
     case 0x13C: {
         static constexpr std::array<u32, 4> fractions = {0, 4, 12, 15};
         const VuVector source = registers.vf[f.fs];
@@ -316,21 +330,52 @@ bool execute_special(VectorUnit& unit, const Fields& f, u32 raw) {
     }
 
     switch (code) {
-    case 0x1FC: accumulate(Operation::Multiply, Second::Q); return true;
-    case 0x1FE: accumulate(Operation::Multiply, Second::I); return true;
-    case 0x23C: accumulate(Operation::Add, Second::Q); return true;
-    case 0x23D: accumulate(Operation::MultiplyAdd, Second::Q); return true;
-    case 0x23E: accumulate(Operation::Add, Second::I); return true;
-    case 0x23F: accumulate(Operation::MultiplyAdd, Second::I); return true;
-    case 0x27C: accumulate(Operation::Subtract, Second::Q); return true;
-    case 0x27D: accumulate(Operation::MultiplySubtract, Second::Q); return true;
-    case 0x27E: accumulate(Operation::Subtract, Second::I); return true;
-    case 0x27F: accumulate(Operation::MultiplySubtract, Second::I); return true;
-    case 0x2BC: accumulate(Operation::Add, Second::Register); return true;
-    case 0x2BD: accumulate(Operation::MultiplyAdd, Second::Register); return true;
-    case 0x2BE: accumulate(Operation::Multiply, Second::Register); return true;
-    case 0x2FC: accumulate(Operation::Subtract, Second::Register); return true;
-    case 0x2FD: accumulate(Operation::MultiplySubtract, Second::Register); return true;
+    case 0x1FC:
+        arithmetic<Operation::Multiply, Second::Q, Destination::Accumulator>(unit, bc);
+        return true;
+    case 0x1FE:
+        arithmetic<Operation::Multiply, Second::I, Destination::Accumulator>(unit, bc);
+        return true;
+    case 0x23C:
+        arithmetic<Operation::Add, Second::Q, Destination::Accumulator>(unit, bc);
+        return true;
+    case 0x23D:
+        arithmetic<Operation::MultiplyAdd, Second::Q, Destination::Accumulator>(unit, bc);
+        return true;
+    case 0x23E:
+        arithmetic<Operation::Add, Second::I, Destination::Accumulator>(unit, bc);
+        return true;
+    case 0x23F:
+        arithmetic<Operation::MultiplyAdd, Second::I, Destination::Accumulator>(unit, bc);
+        return true;
+    case 0x27C:
+        arithmetic<Operation::Subtract, Second::Q, Destination::Accumulator>(unit, bc);
+        return true;
+    case 0x27D:
+        arithmetic<Operation::MultiplySubtract, Second::Q, Destination::Accumulator>(unit, bc);
+        return true;
+    case 0x27E:
+        arithmetic<Operation::Subtract, Second::I, Destination::Accumulator>(unit, bc);
+        return true;
+    case 0x27F:
+        arithmetic<Operation::MultiplySubtract, Second::I, Destination::Accumulator>(unit, bc);
+        return true;
+    case 0x2BC:
+        arithmetic<Operation::Add, Second::Register, Destination::Accumulator>(unit, bc);
+        return true;
+    case 0x2BD:
+        arithmetic<Operation::MultiplyAdd, Second::Register, Destination::Accumulator>(unit, bc);
+        return true;
+    case 0x2BE:
+        arithmetic<Operation::Multiply, Second::Register, Destination::Accumulator>(unit, bc);
+        return true;
+    case 0x2FC:
+        arithmetic<Operation::Subtract, Second::Register, Destination::Accumulator>(unit, bc);
+        return true;
+    case 0x2FD:
+        arithmetic<Operation::MultiplySubtract, Second::Register, Destination::Accumulator>(unit,
+                                                                                            bc);
+        return true;
 
     case 0x2FE: outer_product(unit, f, true); return true;
 
@@ -391,41 +436,74 @@ bool execute_vu_arithmetic(VectorUnit& unit, u32 raw) {
         return execute_special(unit, f, raw);
     }
 
-    const auto to_register = [&](Operation operation, Second second) {
-        arithmetic(unit, f, operation, second, Destination::Register);
-    };
-
     if (funct < 0x1C) {
         switch (funct & ~3u) {
-        case 0x00: to_register(Operation::Add, Second::Broadcast); return true;
-        case 0x04: to_register(Operation::Subtract, Second::Broadcast); return true;
-        case 0x08: to_register(Operation::MultiplyAdd, Second::Broadcast); return true;
-        case 0x0C: to_register(Operation::MultiplySubtract, Second::Broadcast); return true;
+        case 0x00:
+            arithmetic<Operation::Add, Second::Broadcast, Destination::Register>(unit, f);
+            return true;
+        case 0x04:
+            arithmetic<Operation::Subtract, Second::Broadcast, Destination::Register>(unit, f);
+            return true;
+        case 0x08:
+            arithmetic<Operation::MultiplyAdd, Second::Broadcast, Destination::Register>(unit, f);
+            return true;
+        case 0x0C:
+            arithmetic<Operation::MultiplySubtract, Second::Broadcast, Destination::Register>(unit,
+                                                                                              f);
+            return true;
         case 0x10: maximum(unit, f, Second::Broadcast, true); return true;
         case 0x14: maximum(unit, f, Second::Broadcast, false); return true;
-        default: to_register(Operation::Multiply, Second::Broadcast); return true;
+        default:
+            arithmetic<Operation::Multiply, Second::Broadcast, Destination::Register>(unit, f);
+            return true;
         }
     }
 
     switch (funct) {
-    case 0x1C: to_register(Operation::Multiply, Second::Q); return true;
+    case 0x1C:
+        arithmetic<Operation::Multiply, Second::Q, Destination::Register>(unit, f);
+        return true;
     case 0x1D: maximum(unit, f, Second::I, true); return true;
-    case 0x1E: to_register(Operation::Multiply, Second::I); return true;
+    case 0x1E:
+        arithmetic<Operation::Multiply, Second::I, Destination::Register>(unit, f);
+        return true;
     case 0x1F: maximum(unit, f, Second::I, false); return true;
-    case 0x20: to_register(Operation::Add, Second::Q); return true;
-    case 0x21: to_register(Operation::MultiplyAdd, Second::Q); return true;
-    case 0x22: to_register(Operation::Add, Second::I); return true;
-    case 0x23: to_register(Operation::MultiplyAdd, Second::I); return true;
-    case 0x24: to_register(Operation::Subtract, Second::Q); return true;
-    case 0x25: to_register(Operation::MultiplySubtract, Second::Q); return true;
-    case 0x26: to_register(Operation::Subtract, Second::I); return true;
-    case 0x27: to_register(Operation::MultiplySubtract, Second::I); return true;
-    case 0x28: to_register(Operation::Add, Second::Register); return true;
-    case 0x29: to_register(Operation::MultiplyAdd, Second::Register); return true;
-    case 0x2A: to_register(Operation::Multiply, Second::Register); return true;
+    case 0x20: arithmetic<Operation::Add, Second::Q, Destination::Register>(unit, f); return true;
+    case 0x21:
+        arithmetic<Operation::MultiplyAdd, Second::Q, Destination::Register>(unit, f);
+        return true;
+    case 0x22: arithmetic<Operation::Add, Second::I, Destination::Register>(unit, f); return true;
+    case 0x23:
+        arithmetic<Operation::MultiplyAdd, Second::I, Destination::Register>(unit, f);
+        return true;
+    case 0x24:
+        arithmetic<Operation::Subtract, Second::Q, Destination::Register>(unit, f);
+        return true;
+    case 0x25:
+        arithmetic<Operation::MultiplySubtract, Second::Q, Destination::Register>(unit, f);
+        return true;
+    case 0x26:
+        arithmetic<Operation::Subtract, Second::I, Destination::Register>(unit, f);
+        return true;
+    case 0x27:
+        arithmetic<Operation::MultiplySubtract, Second::I, Destination::Register>(unit, f);
+        return true;
+    case 0x28:
+        arithmetic<Operation::Add, Second::Register, Destination::Register>(unit, f);
+        return true;
+    case 0x29:
+        arithmetic<Operation::MultiplyAdd, Second::Register, Destination::Register>(unit, f);
+        return true;
+    case 0x2A:
+        arithmetic<Operation::Multiply, Second::Register, Destination::Register>(unit, f);
+        return true;
     case 0x2B: maximum(unit, f, Second::Register, true); return true;
-    case 0x2C: to_register(Operation::Subtract, Second::Register); return true;
-    case 0x2D: to_register(Operation::MultiplySubtract, Second::Register); return true;
+    case 0x2C:
+        arithmetic<Operation::Subtract, Second::Register, Destination::Register>(unit, f);
+        return true;
+    case 0x2D:
+        arithmetic<Operation::MultiplySubtract, Second::Register, Destination::Register>(unit, f);
+        return true;
     case 0x2E: outer_product(unit, f, false); return true;
     case 0x2F: maximum(unit, f, Second::Register, false); return true;
     default: return false;

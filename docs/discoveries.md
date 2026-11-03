@@ -899,6 +899,22 @@ tenth of the profile, behind drawing, VU1 and the IOP. With `--threaded`, the EE
 two thirds of its time waiting for the graphics thread, and the JIT takes the tutorial from 41.2 s
 to 39.7 s.
 
+### What limits the threaded machine
+
+*Observed.* Profiling Katamari Damacy's tutorial with `--threaded` showed the graphics thread busy
+throughout, two thirds of it in VU1 arithmetic and a seventh in the display reading VRAM. Making
+the VU's arithmetic a template, so each instruction form gets a loop with no choices left in it,
+and building each display circuit's VRAM view once per row instead of once per pixel, left the
+graphics thread waiting two thirds of the time, but the run took 40.6 s instead of 41.2 s. The
+IOP's thread was the limit underneath it.
+
+*Observed.* The IOP's console capture was a hook called before every instruction, and any hook
+also turned off the IOP's idle-loop skipping, so the IOP spun through its idle loop instead of
+skipping it. Watching only the three console addresses keeps both: the tutorial then runs in
+36.7 s threaded instead of 40.6 s, and 51.7 s on one thread instead of 56.0 s, with every frame
+hash unchanged, as skipping an idle loop should leave them. The IOP is still the slowest thread,
+with most of its time in the interpreter and a fifth in SPU2 mixing.
+
 ## Still unexplained
 
 - What the block at `0x1A000000` is.

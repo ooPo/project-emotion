@@ -5,12 +5,14 @@
 #include "common/types.h"
 #include "sim/process.h"
 
+#include <algorithm>
 #include <array>
 #include <functional>
 #include <memory>
 #include <stdexcept>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 // Thrown for IOP behaviour the emulator can't handle yet.
 class IopFault : public std::runtime_error {
@@ -73,8 +75,9 @@ public:
         archive(written_register_, arriving_register_, arriving_value_);
     }
 
-    // Called before each instruction, for debugging tools.
-    using StepHook = std::function<void(const IopState&)>;
+    // Called before an instruction at a watched address, compared without the segment bits.
+    // Watching only some addresses keeps the rest at full speed, idle loops included.
+    using WatchHook = std::function<void(const IopState&)>;
 
     // Called when a module calls another through an import stub. Returning true means the call was
     // answered, so it returns to its caller without running the real function.
@@ -85,7 +88,10 @@ public:
     u64 run(IopState& state, u64 max_cycles);
     u64 take_elapsed_cycles();
     void set_remaining_cycles(u64 cycles) { remaining_cycles_ = cycles; }
-    void set_step_hook(StepHook hook) { step_hook_ = std::move(hook); }
+    void watch(std::vector<u32> addresses, WatchHook hook) {
+        watched_ = std::move(addresses);
+        watch_hook_ = std::move(hook);
+    }
     void set_import_hook(ImportHook hook) { import_hook_ = std::move(hook); }
 
 private:
@@ -101,7 +107,12 @@ private:
     u32 load_merge_base(const IopState& state, u32 reg) const;
 
     Bus& bus_;
-    StepHook step_hook_;
+    bool watched(u32 address) const {
+        return std::ranges::find(watched_, address & 0x1FFFFFFF) != watched_.end();
+    }
+
+    std::vector<u32> watched_;
+    WatchHook watch_hook_;
     ImportHook import_hook_;
     u64 elapsed_cycles_ = 0;
     u64 remaining_cycles_ = 0;
@@ -119,8 +130,8 @@ public:
     IopState& state() { return state_; }
 
     void set_interrupt_line(bool asserted);
-    void set_step_hook(IopInterpreter::StepHook hook) {
-        interpreter_.set_step_hook(std::move(hook));
+    void watch(std::vector<u32> addresses, IopInterpreter::WatchHook hook) {
+        interpreter_.watch(std::move(addresses), std::move(hook));
     }
     void set_import_hook(IopInterpreter::ImportHook hook) {
         interpreter_.set_import_hook(std::move(hook));

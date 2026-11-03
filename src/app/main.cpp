@@ -641,28 +641,25 @@ constexpr u32 max_console_write = 1024;
 // The IOP has no console device. Its print routines are in RAM, and ps2tek lists where they land,
 // so this catches their arguments. The addresses suit the BIOSes ps2tek's authors tested.
 void capture_iop_console(Ps2& ps2) {
-    ps2.iop.set_step_hook([&ps2, line = std::string{}](const IopState& state) mutable {
-        const u32 address = state.pc & 0x1FFFFFFF;
-        if (address != 0x12C48 && address != 0x1420C && address != 0x1430C) {
-            return;
-        }
-        // Other code can land at these addresses once modules move around.
-        if (state.gpr[6] > max_console_write) {
-            return;
-        }
-        for (u32 i = 0; i < state.gpr[6]; ++i) {
-            const char c = static_cast<char>(ps2.iop_bus.read<u8>(state.gpr[5] + i));
-            if (c == '\r') {
-                continue;
-            }
-            if (c != '\n') {
-                line.push_back(c);
-                continue;
-            }
-            logging::info("iop console", "{}", line);
-            line.clear();
-        }
-    });
+    ps2.iop.watch({0x12C48, 0x1420C, 0x1430C},
+                  [&ps2, line = std::string{}](const IopState& state) mutable {
+                      // Other code can land at these addresses once modules move around.
+                      if (state.gpr[6] > max_console_write) {
+                          return;
+                      }
+                      for (u32 i = 0; i < state.gpr[6]; ++i) {
+                          const char c = static_cast<char>(ps2.iop_bus.read<u8>(state.gpr[5] + i));
+                          if (c == '\r') {
+                              continue;
+                          }
+                          if (c != '\n') {
+                              line.push_back(c);
+                              continue;
+                          }
+                          logging::info("iop console", "{}", line);
+                          line.clear();
+                      }
+                  });
 }
 
 } // namespace
