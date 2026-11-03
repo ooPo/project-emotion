@@ -62,8 +62,16 @@ Ps2 make_ps2(std::span<const u8> bios, Ps2Layout layout) {
     auto& vif_gif_registers = m.add<VifGifRegisters>(gif_on_ee, vif0, vif1_on_ee);
 
     if (graphics_thread) {
-        vector_units.share_vu1(m.link(&vector_units, &vu1_core,
-                                      [](const std::function<void()>& change) { change(); }));
+        vector_units.share_vu1({
+            .write_window = m.link(&vector_units, &vu1_core,
+                                   [&vector_units](u32 quadword, u32 lane, u32 value) {
+                                       vector_units.write_vu1_window(quadword, lane, value);
+                                   }),
+            .start = m.link(&vector_units, &vu1_core,
+                            [&vu1_core](u32 address) { vu1_core.start(address); }),
+            .reset =
+                m.link(&vector_units, &vu1_core, [&vector_units] { vector_units.vu1().reset(); }),
+        });
         m.after_boundary(
             [&vector_units, &vu1_core] { vector_units.update_vu1_view(vu1_core.running()); });
     }

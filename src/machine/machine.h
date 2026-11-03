@@ -18,6 +18,8 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <tuple>
+#include <type_traits>
 #include <typeinfo>
 #include <utility>
 #include <vector>
@@ -176,28 +178,58 @@ public:
     }
 
     // A callback for `from` that calls `action` in `to`'s domain: at once in the same domain, or at
-    // the next boundary from another, with the arguments it was given.
+    // the next boundary from another, with the arguments it was given. Arguments are up to four
+    // integers or flags, which travel between domains as plain data.
     template <class Action> auto link(const void* from, const void* to, Action action) {
-        const std::size_t sender = domain_of(from);
-        const std::size_t receiver = domain_of(to);
-        Clock* clock = machine_.clock_.get();
-        Scheduler* from_scheduler = machine_.schedulers_[sender].get();
-        Scheduler* to_scheduler = machine_.schedulers_[receiver].get();
-
-        return [=](auto... arguments) {
-            if (sender == receiver) {
-                action(arguments...);
-            } else {
-                clock->post(*from_scheduler, *to_scheduler,
-                            [action, arguments...] { action(arguments...); });
-            }
-        };
+        return link_with(from, to, std::move(action), argument_types<Action>{});
     }
 
     // The device as `from` should see it on a bus: itself in the same domain, or a stand-in that
     // waits for a boundary from another.
     IoDevice& reach(const void* from, IoDevice& device);
 
+private:
+    // The parameter types of a lambda's call operator.
+    template <class Function> struct parameters_of;
+    template <class Object, class Result, class... Parameters>
+    struct parameters_of<Result (Object::*)(Parameters...) const> {
+        using type = std::tuple<std::decay_t<Parameters>...>;
+    };
+    template <class Action>
+    using argument_types = typename parameters_of<decltype(&Action::operator())>::type;
+
+    template <class Action, class... Parameters>
+    auto link_with(const void* from, const void* to, Action action, std::tuple<Parameters...>) {
+        static_assert(sizeof...(Parameters) <= 4, "a link carries at most four arguments");
+        static_assert(((std::is_integral_v<Parameters> && sizeof(Parameters) <= 4) && ...),
+                      "a link's arguments must be integers or flags");
+
+        const std::size_t sender = domain_of(from);
+        const std::size_t receiver = domain_of(to);
+        Clock* clock = machine_.clock_.get();
+        Scheduler* from_scheduler = machine_.schedulers_[sender].get();
+        Scheduler* to_scheduler = machine_.schedulers_[receiver].get();
+
+        u32 handler = 0;
+        if (sender != receiver) {
+            handler = clock->add_handler([action](const Clock::Arguments& arguments) {
+                [&]<std::size_t... I>(std::index_sequence<I...>) {
+                    action(static_cast<Parameters>(arguments[I])...);
+                }(std::index_sequence_for<Parameters...>{});
+            });
+        }
+
+        return [=](Parameters... arguments) {
+            if (sender == receiver) {
+                action(arguments...);
+            } else {
+                clock->post(*from_scheduler, *to_scheduler, handler,
+                            Clock::Arguments{static_cast<u32>(arguments)...});
+            }
+        };
+    }
+
+public:
     // As reach(), with registers that `from` reads from a view taken at each boundary, so that
     // polling them doesn't wait. Each is an address and a size in bytes.
     IoDevice& reach(const void* from, IoDevice& device,

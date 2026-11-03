@@ -99,17 +99,8 @@ constexpr bool has_lane(u32 dest, u32 lane) {
 
 } // namespace
 
-// Changes VU1 at once, or at the next boundary when it's in another domain.
-void VectorUnits::touch_vu1(std::function<void()> change) {
-    if (post_to_vu1_) {
-        post_to_vu1_(std::move(change));
-    } else {
-        change();
-    }
-}
-
 bool VectorUnits::vu1_busy() {
-    if (post_to_vu1_) {
+    if (vu1_shared_) {
         return vu1_running_view_;
     }
     return busy && busy(1);
@@ -135,7 +126,7 @@ void VectorUnits::write_vu1_window(VuRegisters& registers, u32 quadword, u32 lan
 
 u32 VectorUnits::read_vu0_data(u32 quadword, u32 lane) {
     if (quadword >= window_start && quadword < window_end) {
-        VuRegisters& registers = post_to_vu1_ ? vu1_view_ : vu1_.registers();
+        VuRegisters& registers = vu1_shared_ ? vu1_view_ : vu1_.registers();
 
         if (quadword < window_integers) {
             return registers.vf[quadword - window_start][lane];
@@ -158,12 +149,12 @@ u32 VectorUnits::read_vu0_data(u32 quadword, u32 lane) {
 
 void VectorUnits::write_vu0_data(u32 quadword, u32 lane, u32 value) {
     if (quadword >= window_start && quadword < window_end) {
-        if (post_to_vu1_) {
+        if (vu1_shared_) {
             write_vu1_window(vu1_view_, quadword, lane, value); // So the EE sees its own write
+            vu1_changes_.write_window(quadword, lane, value);
+        } else {
+            write_vu1_window(quadword, lane, value);
         }
-        touch_vu1([this, quadword, lane, value] {
-            write_vu1_window(vu1_.registers(), quadword, lane, value);
-        });
         return;
     }
 
@@ -358,8 +349,10 @@ void VectorUnits::write_control(u32 reg, u32 value) {
     case reg_cmsar0: cmsar0_ = value; break;
     case reg_cmsar1:
         cmsar1_ = value;
-        if (on_start) {
-            touch_vu1([this, value] { on_start(1, value * micro_instruction_size); });
+        if (vu1_shared_) {
+            vu1_changes_.start(value * micro_instruction_size);
+        } else if (on_start) {
+            on_start(1, value * micro_instruction_size);
         }
         break;
     case reg_fbrst:
@@ -367,10 +360,12 @@ void VectorUnits::write_control(u32 reg, u32 value) {
             vu0_.reset();
         }
         if ((value & fbrst_reset_vu1) != 0) {
-            if (post_to_vu1_) {
+            if (vu1_shared_) {
                 vu1_view_.reset();
+                vu1_changes_.reset();
+            } else {
+                vu1_.reset();
             }
-            touch_vu1([this] { vu1_.reset(); });
         }
         fbrst_ = value & fbrst_stored;
         break;

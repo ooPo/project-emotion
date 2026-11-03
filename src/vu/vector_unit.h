@@ -101,9 +101,21 @@ public:
     void map(Bus& bus);
 
     // For VU1 in another domain. The EE then sees VU1's registers, and whether it's running, as
-    // they were at the last boundary, and its own changes reach VU1 through `post` at the next.
-    void share_vu1(std::function<void(std::function<void()>)> post) {
-        post_to_vu1_ = std::move(post);
+    // they were at the last boundary, and its own changes go out through these, to reach VU1 at
+    // the next.
+    struct Vu1Changes {
+        std::function<void(u32 quadword, u32 lane, u32 value)> write_window;
+        std::function<void(u32 address)> start;
+        std::function<void()> reset;
+    };
+    void share_vu1(Vu1Changes changes) {
+        vu1_changes_ = std::move(changes);
+        vu1_shared_ = true;
+    }
+
+    // A write through VU0's window into VU1's registers, as it lands in VU1.
+    void write_vu1_window(u32 quadword, u32 lane, u32 value) {
+        write_vu1_window(vu1_.registers(), quadword, lane, value);
     }
 
     // Takes the view the EE sees, at a boundary.
@@ -115,7 +127,6 @@ public:
 private:
     bool vu1_busy();
     void write_vu1_window(VuRegisters& registers, u32 quadword, u32 lane, u32 value);
-    void touch_vu1(std::function<void()> change);
 
     VectorUnit vu0_{VuConfig::vu0()};
     VectorUnit vu1_{VuConfig::vu1()};
@@ -123,7 +134,8 @@ private:
     u32 cmsar0_ = 0;
     u32 cmsar1_ = 0;
 
-    std::function<void(std::function<void()>)> post_to_vu1_;
+    bool vu1_shared_ = false;
+    Vu1Changes vu1_changes_;
     VuRegisters vu1_view_;
     bool vu1_running_view_ = false;
 };

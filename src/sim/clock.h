@@ -1,7 +1,9 @@
 #pragma once
 
+#include "common/state_archive.h"
 #include "common/types.h"
 
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <exception>
@@ -44,8 +46,17 @@ public:
 
     void run_until(Tick target);
 
-    // From a domain's own thread: `action` runs at the next boundary, in the time of `to`.
-    void post(Scheduler& from, Scheduler& to, std::function<void()> action);
+    // A message between domains is a handler, registered while the machine is built, and up to
+    // four 32-bit arguments: plain data, so that messages still in flight can be saved.
+    using Arguments = std::array<u32, 4>;
+    using Handler = std::function<void(const Arguments&)>;
+    u32 add_handler(Handler handler);
+
+    // From a domain's own thread: the handler runs at the next boundary, in the time of `to`.
+    void post(Scheduler& from, Scheduler& to, u32 handler, const Arguments& arguments);
+
+    // The messages still waiting for a boundary.
+    void serialize(StateArchive& archive);
 
     // From a process: it stops until the next boundary, where `action` runs with every domain
     // paused, and then it carries on from the boundary's time.
@@ -71,8 +82,9 @@ private:
     };
 
     struct Post {
-        Scheduler* to;
-        std::function<void()> action;
+        u32 to; // A domain
+        u32 handler;
+        Arguments arguments;
     };
 
     struct Domain {
@@ -94,6 +106,7 @@ private:
     std::vector<std::unique_ptr<Domain>> domains_;
     std::vector<std::function<void(Tick)>> transfers_;
     std::vector<std::function<void()>> endings_;
+    std::vector<Handler> handlers_;
     std::chrono::nanoseconds meeting_{};
 
     // Each window, the coordinator publishes a boundary and bumps the round, and each worker

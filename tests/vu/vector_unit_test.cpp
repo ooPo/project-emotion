@@ -447,7 +447,16 @@ TEST_CASE("VU: with VU1 in another domain, the EE sees a view of it and changes 
 
     VectorUnits units;
     std::vector<std::function<void()>> posted;
-    units.share_vu1([&](std::function<void()> change) { posted.push_back(std::move(change)); });
+    units.share_vu1({
+        .write_window =
+            [&](u32 quadword, u32 lane, u32 value) {
+                posted.push_back([&units, quadword, lane, value] {
+                    units.write_vu1_window(quadword, lane, value);
+                });
+            },
+        .start = [](u32) {},
+        .reset = [] {},
+    });
 
     units.vu1().registers().vi[1] = 7;
     CHECK(units.read_vu0_data(vi_window + 1, 0) == 0);

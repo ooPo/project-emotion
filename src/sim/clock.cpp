@@ -63,8 +63,25 @@ Clock::Domain& Clock::domain_of(Scheduler& scheduler) {
     throw std::logic_error{"that scheduler isn't one of this clock's domains"};
 }
 
-void Clock::post(Scheduler& from, Scheduler& to, std::function<void()> action) {
-    domain_of(from).posts.push_back({&to, std::move(action)});
+u32 Clock::add_handler(Handler handler) {
+    handlers_.push_back(std::move(handler));
+    return static_cast<u32>(handlers_.size() - 1);
+}
+
+void Clock::post(Scheduler& from, Scheduler& to, u32 handler, const Arguments& arguments) {
+    const auto target = std::ranges::find_if(
+        domains_, [&](const auto& domain) { return domain->scheduler == &to; });
+    if (target == domains_.end()) {
+        throw std::logic_error{"that scheduler isn't one of this clock's domains"};
+    }
+    domain_of(from).posts.push_back(
+        {static_cast<u32>(target - domains_.begin()), handler, arguments});
+}
+
+void Clock::serialize(StateArchive& archive) {
+    for (const auto& domain : domains_) {
+        archive(domain->posts);
+    }
 }
 
 void Clock::stall_until_boundary(Scheduler& from, std::function<void()> action) {
@@ -161,8 +178,8 @@ void Clock::meet(Tick boundary) {
     for (const auto& domain : domains_) {
         // Posting here only reaches the next boundary, which keeps the order fixed.
         std::vector<Post> posts = std::exchange(domain->posts, {});
-        for (Post& post : posts) {
-            post.action();
+        for (const Post& post : posts) {
+            handlers_.at(post.handler)(post.arguments);
         }
     }
 

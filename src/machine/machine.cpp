@@ -23,7 +23,7 @@ Machine::~Machine() {
 namespace {
 
 // Part of what must match for a state to load, with the fields each device lists.
-constexpr std::string_view state_format = "ps2emu state 2";
+constexpr std::string_view state_format = "ps2emu state 3";
 
 constexpr u32 settling_steps = 100000;
 
@@ -64,6 +64,7 @@ void Machine::serialize(StateArchive& archive) {
         if (archive.loading()) {
             clock_->set_time(time);
         }
+        clock_->serialize(archive);
     }
     for (const auto& scheduler : schedulers_) {
         scheduler->serialize(archive);
