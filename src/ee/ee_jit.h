@@ -39,6 +39,10 @@ public:
     bool run_in_interpreter(EeState& state, u64 raw_and_op, u32 address, u32 pending,
                             u32 left_and_delay);
 
+    // The same, for a COP2 macro instruction, which runs in VU0 without the interpreter when it
+    // can.
+    bool run_macro(EeState& state, u64 raw_and_op, u32 address, u32 pending, u32 left_and_delay);
+
     // The same, for a load or store, which also remembers its page if it's plain memory.
     bool run_memory_access(EeState& state, u64 raw_and_op, u32 address, u32 pending,
                            u32 left_and_delay);
@@ -71,9 +75,13 @@ private:
         std::vector<u32> virtual_starts; // The blocks compiled from it
     };
 
+    // A block found lately, with the translation it was found under: while that holds, the block
+    // can run without translating its address again.
     struct Recent {
         u32 pc = no_pc;
         const Block* block = nullptr;
+        u32 context = 0;
+        u32 tlb = 0;
     };
 
     static constexpr u32 no_pc = 1; // No instruction is at an odd address
@@ -89,10 +97,12 @@ private:
     void forget_recent();
     bool compare_due(const EeState& state, u32 length) const;
     void choose_fast_pages(EeState& state);
+    static u32 translation_context(const EeState& state);
     void clear_fast_pages();
     void remember_page(EeState& state, u32 address, bool store);
 
     Bus& bus_;
+    VectorUnits* vector_units_;
     EeInterpreter interpreter_;
 
     std::span<u8> code_;
@@ -118,5 +128,6 @@ private:
     };
     std::array<FastPagesFor, 4> fast_pages_sets_;
     FastPages* fast_pages_ = fast_pages_sets_[0].pages.get();
+    FastPagesFor* fast_pages_for_ = nullptr;
     u64 fast_pages_uses_ = 0;
 };

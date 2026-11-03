@@ -47,6 +47,10 @@ constexpr s32 gpr_offset(u32 reg) {
 }
 constexpr auto pc_offset = static_cast<s32>(offsetof(EeState, pc));
 constexpr auto next_pc_offset = static_cast<s32>(offsetof(EeState, next_pc));
+constexpr auto status_offset = static_cast<s32>(offsetof(EeState, cop0) + cop0::status * 4);
+constexpr s32 fpr_offset(u32 reg) {
+    return static_cast<s32>(offsetof(EeState, fpr) + reg * sizeof(u32));
+}
 constexpr auto hi_offset = static_cast<s32>(offsetof(EeState, hi));
 constexpr auto lo_offset = static_cast<s32>(offsetof(EeState, lo));
 
@@ -69,6 +73,8 @@ enum class Kind {
     Native,      // Compiled to x86-64
     Branch,      // Compiled, with its delay slot, and ends the block
     Memory,      // A load or store, compiled with the interpreter behind it
+    Checked,     // Compiled, with the interpreter behind it when it overflows or can't run
+    Macro,       // A COP2 macro instruction, run by the vector units without the interpreter
     Interpreted, // Handed to the interpreter
     Last,        // Handed to the interpreter, and ends the block, as it may change the flow
 };
@@ -136,7 +142,18 @@ Kind classify(EeOp op, EeInstruction in, u32 address) {
     case EeOp::Sh:
     case EeOp::Sw:
     case EeOp::Sd:
-    case EeOp::Sq: return Kind::Memory;
+    case EeOp::Sq:
+    case EeOp::Lwc1:
+    case EeOp::Swc1:
+    case EeOp::Lqc2:
+    case EeOp::Sqc2: return Kind::Memory;
+
+    case EeOp::Addi:
+    case EeOp::Mtc1:
+    case EeOp::Mfc1: return Kind::Checked;
+
+    // VCALLMS and VCALLMSR start VU0, which takes the time, so they go to the interpreter.
+    case EeOp::Cop2Macro: return (in.raw & 0x3E) == 0x38 ? Kind::Interpreted : Kind::Macro;
 
     case EeOp::Beq:
         // The interpreter decides whether to skip an idle loop, so it takes those branches.
@@ -196,6 +213,11 @@ u64 call_interpreter(EeJit* jit, EeState* state, u64 raw_and_op, u32 address, u3
     return jit->run_in_interpreter(*state, raw_and_op, address, pending, left_and_delay) ? 1 : 0;
 }
 
+u64 call_macro(EeJit* jit, EeState* state, u64 raw_and_op, u32 address, u32 pending,
+               u32 left_and_delay) {
+    return jit->run_macro(*state, raw_and_op, address, pending, left_and_delay) ? 1 : 0;
+}
+
 u64 call_memory(EeJit* jit, EeState* state, u64 raw_and_op, u32 address, u32 pending,
                 u32 left_and_delay) {
     return jit->run_memory_access(*state, raw_and_op, address, pending, left_and_delay) ? 1 : 0;
@@ -206,7 +228,8 @@ constexpr u32 delay_flag = 1u << 8;
 // Emits one block's instructions.
 class BlockCompiler {
 public:
-    BlockCompiler(Emitter& emitter, const u8* exit) : e_{emitter}, exit_{exit} {}
+    BlockCompiler(Emitter& emitter, const u8* exit, VectorUnits* vector_units)
+        : e_{emitter}, exit_{exit}, vector_units_{vector_units} {}
 
     struct Item {
         EeInstruction in;
@@ -226,6 +249,13 @@ public:
             switch (item.kind) {
             case Kind::Native: native(item.op, item.in); break;
             case Kind::Memory: memory(item, address, count - i - 1, Target::after(address)); break;
+            case Kind::Checked:
+                checked(item, address, count - i - 1, Target::after(address));
+                break;
+            case Kind::Macro:
+                interpreted(item, address, count - i - 1, Target::after(address), false,
+                            reinterpret_cast<const void*>(&call_macro));
+                break;
             case Kind::Interpreted:
             case Kind::Last:
                 interpreted(item, address, count - i - 1, Target::after(address));
@@ -306,18 +336,22 @@ private:
 
     // A load or store goes straight to host memory when its page is in the JIT's table of
     // pages known to be plain memory, and to the interpreter otherwise, which also adds pages
-    // to the table. R15 points at the tables.
+    // to the table. R15 points at the tables. The guest register may be a GPR, an FPU register or
+    // one of VU0's, which need their coprocessor usable.
     void memory(const Item& item, u32 address, u32 left, Target running_pc,
                 bool in_delay_slot = false) {
         const EeInstruction in = item.in;
         const u32 rs = in.rs();
         const u32 rt = in.rt();
 
+        enum class Holder { gpr, fpr, vf };
         struct Access {
             bool store;
             u32 size;
             x64::Load load = x64::Load::u64;
             x64::Width width = x64::Width::b64;
+            Holder holder = Holder::gpr;
+            u32 usable = 0; // The Status bit the instruction's coprocessor needs
         };
         Access access{};
         switch (item.op) {
@@ -333,17 +367,48 @@ private:
         case EeOp::Sh: access = {true, 2, {}, x64::Width::b16}; break;
         case EeOp::Sw: access = {true, 4, {}, x64::Width::b32}; break;
         case EeOp::Sd: access = {true, 8, {}, x64::Width::b64}; break;
-        default: access = {true, 16}; break; // SQ
+        case EeOp::Sq: access = {true, 16}; break;
+        case EeOp::Lwc1:
+            access = {false, 4, x64::Load::u32, {}, Holder::fpr, cop0::status_cu1};
+            break;
+        case EeOp::Swc1:
+            access = {true, 4, {}, x64::Width::b32, Holder::fpr, cop0::status_cu1};
+            break;
+        case EeOp::Lqc2: access = {false, 16, {}, {}, Holder::vf, cop0::status_cu2}; break;
+        default: access = {true, 16, {}, {}, Holder::vf, cop0::status_cu2}; break; // SQC2
         }
 
-        // A load into R0 still has to fault like one, so it's left to the interpreter.
-        if (!access.store && rt == 0) {
+        // A load into R0, or VF00, still has to fault like one, so it's left to the interpreter.
+        if (!access.store && rt == 0 && access.holder != Holder::fpr) {
+            interpreted(item, address, left, running_pc, in_delay_slot);
+            return;
+        }
+        if (access.holder == Holder::vf && vector_units_ == nullptr) {
             interpreted(item, address, left, running_pc, in_delay_slot);
             return;
         }
 
         const auto call_slow = reinterpret_cast<const void*>(&call_memory);
         std::vector<Label> slow;
+
+        if (access.usable != 0) {
+            e_.load32(x64::rcx, status_offset);
+            e_.alu(false, Alu::and_, x64::rcx, static_cast<s32>(access.usable));
+            slow.push_back(e_.jump(Cond::equal));
+        }
+
+        // Where the guest register lives: in the state, or for VU0, at an address RSI holds.
+        if (access.holder == Holder::vf) {
+            e_.mov64(x64::rsi,
+                     reinterpret_cast<u64>(vector_units_->vu0().registers().vf[rt].data()));
+        }
+        const auto held = [&](s32 offset) {
+            switch (access.holder) {
+            case Holder::gpr: return x64::Mem{x64::rbx, gpr_offset(rt) + offset};
+            case Holder::fpr: return x64::Mem{x64::rbx, fpr_offset(rt) + offset};
+            default: return x64::Mem{x64::rsi, offset};
+            }
+        };
 
         // The address, in EAX.
         load32(x64::rax, rs);
@@ -369,29 +434,23 @@ private:
         e_.alu(false, Alu::and_, x64::rax, static_cast<s32>(page_offset_mask));
 
         const auto at = [](s32 offset) { return x64::Mem{x64::rdx, offset, x64::rax}; };
-        const s32 gpr = gpr_offset(rt);
-        if (access.store) {
-            if (access.size == 16) {
-                load64(x64::rcx, rt);
-                e_.store(x64::Width::b64, at(0), x64::rcx);
-                if (rt == 0) {
-                    e_.store(x64::Width::b64, at(8), x64::rcx);
+        if (access.size == 16) {
+            for (const s32 half : {0, 8}) {
+                if (access.store) {
+                    e_.load(x64::Load::u64, x64::rcx, held(half));
+                    e_.store(x64::Width::b64, at(half), x64::rcx);
                 } else {
-                    e_.load64(x64::rcx, gpr + 8);
-                    e_.store(x64::Width::b64, at(8), x64::rcx);
+                    e_.load(x64::Load::u64, x64::rcx, at(half));
+                    e_.store(x64::Width::b64, held(half), x64::rcx);
                 }
-            } else {
-                load64(x64::rcx, rt);
-                e_.store(access.width, at(0), x64::rcx);
             }
-        } else if (access.size == 16) {
-            e_.load(x64::Load::u64, x64::rcx, at(0));
-            e_.store64(gpr, x64::rcx);
-            e_.load(x64::Load::u64, x64::rcx, at(8));
-            e_.store64(gpr + 8, x64::rcx);
+        } else if (access.store) {
+            e_.load(x64::Load::u64, x64::rcx, held(0));
+            e_.store(access.width, at(0), x64::rcx);
         } else {
             e_.load(access.load, x64::rcx, at(0));
-            e_.store64(gpr, x64::rcx);
+            e_.store(access.holder == Holder::fpr ? x64::Width::b32 : x64::Width::b64, held(0),
+                     x64::rcx);
         }
         const Label done = e_.jump();
 
@@ -399,6 +458,48 @@ private:
             e_.bind(label);
         }
         interpreted(item, address, left, running_pc, in_delay_slot, call_slow);
+        e_.bind(done);
+    }
+
+    // Native with a way out: an instruction that's usually simple, but may need the interpreter,
+    // as when it overflows or its coprocessor isn't usable.
+    void checked(const Item& item, u32 address, u32 left, Target running_pc,
+                 bool in_delay_slot = false) {
+        const EeInstruction in = item.in;
+        std::vector<Label> slow;
+
+        switch (item.op) {
+        case EeOp::Addi:
+            load32(x64::rax, in.rs());
+            e_.alu(false, Alu::add, x64::rax, static_cast<s32>(in.signed_immediate()));
+            slow.push_back(e_.jump(Cond::overflow));
+            if (in.rt() != 0) {
+                store_word(in.rt());
+            }
+            break;
+        case EeOp::Mtc1:
+            e_.load32(x64::rcx, status_offset);
+            e_.alu(false, Alu::and_, x64::rcx, static_cast<s32>(cop0::status_cu1));
+            slow.push_back(e_.jump(Cond::equal));
+            load32(x64::rax, in.rt());
+            e_.store32(fpr_offset(in.rd()), x64::rax);
+            break;
+        default: // MFC1
+            e_.load32(x64::rcx, status_offset);
+            e_.alu(false, Alu::and_, x64::rcx, static_cast<s32>(cop0::status_cu1));
+            slow.push_back(e_.jump(Cond::equal));
+            if (in.rt() != 0) {
+                e_.load32(x64::rax, fpr_offset(in.rd()));
+                store_word(in.rt());
+            }
+            break;
+        }
+        const Label done = e_.jump();
+
+        for (const Label& label : slow) {
+            e_.bind(label);
+        }
+        interpreted(item, address, left, running_pc, in_delay_slot);
         e_.bind(done);
     }
 
@@ -481,6 +582,11 @@ private:
             native(delay.op, delay.in);
         } else if (delay.kind == Kind::Memory) {
             memory(delay, address + 4, 0, target, true);
+        } else if (delay.kind == Kind::Checked) {
+            checked(delay, address + 4, 0, target, true);
+        } else if (delay.kind == Kind::Macro) {
+            interpreted(delay, address + 4, 0, target, true,
+                        reinterpret_cast<const void*>(&call_macro));
         } else {
             interpreted(delay, address + 4, 0, target, true);
         }
@@ -699,6 +805,7 @@ private:
 
     Emitter& e_;
     const u8* exit_;
+    VectorUnits* vector_units_;
     u32 counted_ = 0; // Instructions so far in the block
     std::vector<Label> stops_;
 };
@@ -729,7 +836,8 @@ void pad_record(std::vector<u8>& out, std::size_t start) {
 
 } // namespace
 
-EeJit::EeJit(Bus& bus, VectorUnits* vector_units) : bus_{bus}, interpreter_{bus, vector_units} {
+EeJit::EeJit(Bus& bus, VectorUnits* vector_units)
+    : bus_{bus}, vector_units_{vector_units}, interpreter_{bus, vector_units} {
     void* memory = mmap(nullptr, code_size, PROT_READ | PROT_WRITE | PROT_EXEC,
                         MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     if (memory == MAP_FAILED) {
@@ -878,6 +986,14 @@ void EeJit::watched_write(u32 address, unsigned bytes) {
     }
 }
 
+// What a virtual address's translation depends on, besides the TLB: the mode, as KSU, ERL and
+// EXL, and the ASID. The interpreter keys its own cache of translations the same way.
+u32 EeJit::translation_context(const EeState& state) {
+    constexpr u32 mode_mask = 0x1F;
+    constexpr u32 asid_mask = 0xFF;
+    return (state.cop0[cop0::status] & mode_mask) << 8 | (state.cop0[cop0::entry_hi] & asid_mask);
+}
+
 bool EeJit::compare_due(const EeState& state, u32 length) const {
     // Count reaching Compare before the block's last instruction would interrupt it partway.
     const u32 ahead = state.cop0[cop0::compare] - state.cop0[cop0::count];
@@ -886,14 +1002,16 @@ bool EeJit::compare_due(const EeState& state, u32 length) const {
 
 const EeJit::Block* EeJit::find_block(EeState& state) {
     const u32 pc = state.pc;
+    const u32 context = translation_context(state);
+
+    Recent& recent = recent_[(pc >> 2) % recent_blocks];
+    if (recent.pc == pc && recent.context == context && recent.tlb == state.tlb_generation) {
+        return recent.block->code != nullptr ? recent.block : nullptr;
+    }
+
     const auto translation = interpreter_.fetch_translation(state, pc);
     if (!translation || translation->scratchpad) {
         return nullptr;
-    }
-
-    Recent& recent = recent_[(pc >> 2) % recent_blocks];
-    if (recent.pc == pc && recent.block->physical_start == translation->address) {
-        return recent.block->code != nullptr ? recent.block : nullptr;
     }
 
     const Block* block = nullptr;
@@ -907,7 +1025,7 @@ const EeJit::Block* EeJit::find_block(EeState& state) {
         }
     }
 
-    recent = {pc, block};
+    recent = {pc, block, context, state.tlb_generation};
     return block->code != nullptr ? block : nullptr;
 }
 
@@ -939,6 +1057,7 @@ const EeJit::Block* EeJit::compile(u32 virtual_start, u32 physical_start) {
             if (i + 1 < words_left) {
                 const BlockCompiler::Item delay = fetch(i + 1);
                 if (delay.kind == Kind::Native || delay.kind == Kind::Memory ||
+                    delay.kind == Kind::Checked || delay.kind == Kind::Macro ||
                     delay.kind == Kind::Interpreted) {
                     items.push_back(item);
                     items.push_back(delay);
@@ -957,7 +1076,7 @@ const EeJit::Block* EeJit::compile(u32 virtual_start, u32 physical_start) {
 
     if (!items.empty()) {
         Emitter emitter{code_.subspan(code_used_, largest_block_code)};
-        BlockCompiler{emitter, exit_}.compile(virtual_start, items);
+        BlockCompiler{emitter, exit_, vector_units_}.compile(virtual_start, items);
         if (!emitter.overflowed()) {
             block->code = code_.data() + code_used_;
             code_used_ = (code_used_ + emitter.size() + 15) & ~std::size_t{15};
@@ -1044,10 +1163,11 @@ void EeJit::remember_page(EeState& state, u32 address, bool store) {
 // Picks the tables for the current translation, taking over the least recently used set for a
 // new one. Each set holds only while the translation it came from does.
 void EeJit::choose_fast_pages(EeState& state) {
-    constexpr u32 mode_mask = 0x1F; // KSU, ERL and EXL, as the interpreter's own cache keys them
-    constexpr u32 asid_mask = 0xFF;
-    const u32 context =
-        (state.cop0[cop0::status] & mode_mask) << 8 | (state.cop0[cop0::entry_hi] & asid_mask);
+    const u32 context = translation_context(state);
+    if (fast_pages_for_ != nullptr && fast_pages_for_->state == &state &&
+        fast_pages_for_->context == context && fast_pages_for_->tlb == state.tlb_generation) {
+        return;
+    }
     ++fast_pages_uses_;
 
     FastPagesFor* chosen = &fast_pages_sets_[0];
@@ -1071,6 +1191,7 @@ void EeJit::choose_fast_pages(EeState& state) {
     }
     chosen->last_used = fast_pages_uses_;
     fast_pages_ = chosen->pages.get();
+    fast_pages_for_ = chosen;
 }
 
 void EeJit::clear_fast_pages() {
@@ -1078,6 +1199,20 @@ void EeJit::clear_fast_pages() {
         set.pages->load.fill({});
         set.pages->store.fill({});
     }
+}
+
+bool EeJit::run_macro(EeState& state, u64 raw_and_op, u32 address, u32 pending,
+                      u32 left_and_delay) {
+    if ((state.cop0[cop0::status] & cop0::status_cu2) == 0 || vector_units_ == nullptr) {
+        return run_in_interpreter(state, raw_and_op, address, pending, left_and_delay);
+    }
+
+    // Arithmetic in VU0 neither faults nor depends on time, so it runs without the interpreter.
+    interpreter_.spend(state, pending);
+    if (!vector_units_->execute_macro(static_cast<u32>(raw_and_op))) {
+        return run_in_interpreter(state, raw_and_op, address, 0, left_and_delay); // It faults
+    }
+    return interpreter_.remaining_cycles() >= (left_and_delay & 0xFF);
 }
 
 u64 EeJit::run(EeState& state, u64 max_cycles) {

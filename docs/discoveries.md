@@ -996,6 +996,24 @@ them, including the picture on screen. It's now a set of VRAM's 512 pages.
 of 71% and 55%. Every frame is unchanged, as only the waits moved. Drawing itself is no longer
 what either game waits for: the drawing threads are idle half the time.
 
+### What Disgaea's EE still interpreted
+
+*Observed.* With drawing out of the way, Disgaea's EE was the limit again. Of 675 million
+instructions, 200 million still went to the interpreter: 95 million COP2 macro instructions,
+41 million LQC2 and SQC2, 13 million ADDI, 10 million BC0F and 20 million FPU moves, loads and
+stores. Handing an instruction over cost as much as VU0's arithmetic itself.
+
+*Decision.* The JIT now runs COP2 macro instructions straight through the vector units, except
+VCALLMS and VCALLMSR, which start VU0 and so depend on time. LQC2, SQC2, LWC1 and SWC1 use the
+same fast path as other loads and stores, after checking the coprocessor is usable. ADDI, MTC1
+and MFC1 are native, falling back to the interpreter when ADDI overflows or COP1 isn't usable.
+A block found again under the same translation no longer translates its address again. BC0F and
+BC0T back to themselves are idle loops, since CPCOND only changes when the DMAC does.
+
+*Observed.* With the JIT and `--threaded`, Disgaea's battle demo runs at 85% of real speed
+instead of 73%, Katamari Damacy's tutorial at 94% instead of 89%, and Sonic at 171% instead of
+154%, with every frame unchanged.
+
 ## Still unexplained
 
 - What the block at `0x1A000000` is.

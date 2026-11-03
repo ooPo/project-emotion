@@ -212,8 +212,8 @@ u64 EeInterpreter::run(EeState& state, u64 max_cycles) {
     return take_elapsed_cycles();
 }
 
-// A loop of nothing but NOPs can only end with an interrupt, which only arrives between time
-// slices, so the rest of this slice can be spent at once.
+// A loop of nothing but NOPs can only end with an interrupt, or for BC0 a change in the DMAC,
+// which both only happen between time slices, so the rest of this slice can be spent at once.
 void EeInterpreter::skip_idle_loop(EeState& state, u32 branch_address) {
     constexpr u32 longest_idle_loop = 64;
 
@@ -715,13 +715,16 @@ void EeInterpreter::execute(EeState& state, EeOp op, EeInstruction in, u32 addre
         require_cop0(state);
         write_cop0(state, rd, in.raw, low_word(state, rt));
         break;
+    // CPCOND only changes when the DMAC does, at an event, so waiting on it is an idle loop.
     case EeOp::Bc0f:
         require_cop0(state);
         branch(state, in, !state.cp0_condition);
+        skip_idle_loop(state, address);
         break;
     case EeOp::Bc0t:
         require_cop0(state);
         branch(state, in, state.cp0_condition);
+        skip_idle_loop(state, address);
         break;
     case EeOp::Bc0fl:
         require_cop0(state);

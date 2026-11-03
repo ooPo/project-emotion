@@ -79,6 +79,7 @@ void check_same(Rig& interpreted, Rig& compiled) {
         CHECK(a.gpr[reg].dwords[0] == b.gpr[reg].dwords[0]);
         CHECK(a.gpr[reg].dwords[1] == b.gpr[reg].dwords[1]);
     }
+    CHECK(a.fpr == b.fpr);
     CHECK(a.hi.dwords[0] == b.hi.dwords[0]);
     CHECK(a.lo.dwords[0] == b.lo.dwords[0]);
     for (u32 reg = 0; reg < 32; ++reg) {
@@ -137,9 +138,19 @@ std::vector<u32> random_program(std::mt19937& random, u32 length) {
         } else if (kind < 88) {
             code.push_back(i_type(loads[pick(loads.size())], base_reg, destination(),
                                   pick(data_size / 8) * 8));
-        } else if (kind < 95) {
+        } else if (kind < 93) {
             code.push_back(
                 i_type(stores[pick(stores.size())], base_reg, source(), pick(data_size / 8) * 8));
+        } else if (kind < 94) {
+            code.push_back(i_type(0x08, source(), destination(), pick(0x10000))); // addi
+        } else if (kind < 96) {
+            // mtc1 or mfc1, which need COP1 usable.
+            const u32 move = pick(2) == 0 ? 4 : 0;
+            code.push_back((0x11u << 26) | (move << 21) | (destination() << 16) | (pick(32) << 11));
+        } else if (kind < 98) {
+            // lwc1 or swc1
+            code.push_back(
+                i_type(pick(2) == 0 ? 0x31 : 0x39, base_reg, pick(32), pick(data_size / 4) * 4));
         } else {
             code.push_back(0); // nop
         }
@@ -162,6 +173,12 @@ void seed_registers(std::mt19937& random, EeState& state) {
     state.gpr[base_reg].dwords[0] = data_base;
     state.gpr[code_reg].dwords[0] = code_base;
     state.gpr[31].dwords[0] = code_base;
+    if (random() % 2 == 0) {
+        state.cop0[cop0::status] |= cop0::status_cu1;
+    }
+    for (u32& reg : state.fpr) {
+        reg = static_cast<u32>(random());
+    }
 }
 
 } // namespace

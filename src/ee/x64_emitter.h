@@ -35,6 +35,7 @@ enum Reg : u8 {
 
 // Condition codes, as they appear in Jcc, SETcc and CMOVcc.
 enum Cond : u8 {
+    overflow = 0x0,
     below = 0x2,
     above_equal = 0x3,
     equal = 0x4,
