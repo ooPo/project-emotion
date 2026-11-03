@@ -4,6 +4,27 @@
 
 class VectorUnit;
 
-// Runs a floating-point vector instruction, selected by the low 11 bits and fields it shares
-// between macro instructions and microprograms. Returns false if `raw` isn't one of these.
+// The register fields that floating-point vector instructions share, between macro instructions
+// and microprograms.
+struct VuFields {
+    u32 dest;
+    u32 ft;
+    u32 fs;
+    u32 fd;
+    u32 broadcast; // The lane a broadcast instruction uses, or ITOF's and FTOI's fraction
+};
+
+using VuUpperFn = void (*)(VectorUnit& unit, const VuFields& fields);
+
+// A floating-point vector instruction, decoded: what runs it, and its fields. `run` is null if
+// it isn't one of these.
+struct VuUpperOp {
+    VuUpperFn run = nullptr;
+    VuFields fields{};
+};
+
+// Selected by the low 11 bits. A microprogram decodes each instruction once and keeps the result.
+VuUpperOp decode_vu_upper(u32 raw);
+
+// Decodes and runs one. Returns false if `raw` isn't one of these.
 bool execute_vu_arithmetic(VectorUnit& unit, u32 raw);

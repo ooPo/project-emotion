@@ -6,9 +6,11 @@
 #include "sim/port.h"
 #include "sim/scheduler.h"
 #include "vu/vector_unit.h"
+#include "vu/vu_arithmetic.h"
 
 #include <functional>
 #include <optional>
+#include <vector>
 
 // Runs one vector unit's microprograms. Each instruction pair takes one EE cycle and its results
 // are ready at once, so there's no pipeline yet: a program that relies on stalls works, and one
@@ -61,6 +63,17 @@ private:
 
     void defer_float(u32 reg, u32 dest, const VuVector& source);
     void jump(u32 target);
+
+    u32 code_bytes() const { return static_cast<u32>(unit_.code().size()); }
+
+    // Upper instructions as decoded, by pair, for as long as each word stays the same. Nothing
+    // needs to know when micro memory changes, since a changed word decodes again.
+    struct DecodedUpper {
+        u32 raw = 0;
+        VuUpperOp op;
+        bool valid = false;
+    };
+    std::vector<DecodedUpper> decoded_upper_;
 
     Scheduler& scheduler_;
     EventType run_event_;

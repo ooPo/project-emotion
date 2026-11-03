@@ -125,14 +125,7 @@ ps2_float::Result calculate(u32 accumulator, u32 a, u32 b, Flags& flags) {
     return {};
 }
 
-// Decoded register fields, shared by every instruction here.
-struct Fields {
-    u32 dest;
-    u32 ft;
-    u32 fs;
-    u32 fd;
-    u32 broadcast;
-};
+using Fields = VuFields;
 
 // A template, so that each instruction gets a loop of its own with no choices left in it. This
 // is most of what VU1 spends its time on.
@@ -316,229 +309,201 @@ u32 next_random(u32 value) {
     return ((value << 1) ^ feedback) & random_mantissa_mask;
 }
 
-bool execute_special(VectorUnit& unit, const Fields& f, u32 raw) {
+// Each instruction as a function of its fields, which decode_vu_upper() picks once.
+template <Second second, bool want_larger> void maximum_of(VectorUnit& unit, const Fields& f) {
+    maximum(unit, f, second, want_larger);
+}
+
+template <bool to_accumulator> void outer_product_of(VectorUnit& unit, const Fields& f) {
+    outer_product(unit, f, to_accumulator);
+}
+
+constexpr std::array<u32, 4> fixed_point_fractions = {0, 4, 12, 15};
+
+void integer_to_float_of(VectorUnit& unit, const Fields& f) { // ITOF0 to ITOF15
+    const VuVector source = unit.registers().vf[f.fs];
+    masked_result(unit, f.ft, f.dest, [&](u32 lane) {
+        return integer_to_float(source[lane], fixed_point_fractions[f.broadcast]);
+    });
+}
+
+void float_to_integer_of(VectorUnit& unit, const Fields& f) { // FTOI0 to FTOI15
+    const VuVector source = unit.registers().vf[f.fs];
+    masked_result(unit, f.ft, f.dest, [&](u32 lane) {
+        return float_to_integer(source[lane], fixed_point_fractions[f.broadcast]);
+    });
+}
+
+void absolute(VectorUnit& unit, const Fields& f) {
+    const VuVector source = unit.registers().vf[f.fs];
+    masked_result(unit, f.ft, f.dest,
+                  [&](u32 lane) { return source[lane] & ~ps2_float::sign_bit; });
+}
+
+void clip_of(VectorUnit& unit, const Fields& f) {
+    clip(unit.registers(), f);
+}
+
+// DIV, SQRT and RSQRT name one lane of each operand, in the bits DEST otherwise holds.
+u32 fs_lane(const Fields& f) {
+    return f.dest & 3;
+}
+u32 ft_lane(const Fields& f) {
+    return f.dest >> 2;
+}
+
+void divide_of(VectorUnit& unit, const Fields& f) {
     VuRegisters& registers = unit.registers();
+    const ps2_float::Result result =
+        ps2_float::divide(registers.vf[f.fs][fs_lane(f)], registers.vf[f.ft][ft_lane(f)]);
+    registers.q = result.value;
+    store_division_flags(registers, result, false);
+}
 
-    const u32 code = raw & 0x7FF;
-    const u32 fsf = bits(raw, 22, 21);
-    const u32 ftf = bits(raw, 24, 23);
+void square_root_of(VectorUnit& unit, const Fields& f) {
+    VuRegisters& registers = unit.registers();
+    const ps2_float::Result result = ps2_float::square_root(registers.vf[f.ft][ft_lane(f)]);
+    registers.q = result.value;
+    store_division_flags(registers, result, true);
+}
 
-    const u32 group = code & ~3u;
-    const Fields bc{f.dest, f.ft, f.fs, f.fd, code & 3};
+void reciprocal_square_root_of(VectorUnit& unit, const Fields& f) {
+    VuRegisters& registers = unit.registers();
+    const ps2_float::Result result = ps2_float::reciprocal_square_root(
+        registers.vf[f.fs][fs_lane(f)], registers.vf[f.ft][ft_lane(f)]);
+    registers.q = result.value;
+    store_division_flags(registers, result, false);
+}
 
-    switch (group) {
-    case 0x03C:
-        arithmetic<Operation::Add, Second::Broadcast, Destination::Accumulator>(unit, bc);
-        return true;
-    case 0x07C:
-        arithmetic<Operation::Subtract, Second::Broadcast, Destination::Accumulator>(unit, bc);
-        return true;
-    case 0x0BC:
-        arithmetic<Operation::MultiplyAdd, Second::Broadcast, Destination::Accumulator>(unit, bc);
-        return true;
-    case 0x0FC:
-        arithmetic<Operation::MultiplySubtract, Second::Broadcast, Destination::Accumulator>(unit,
-                                                                                             bc);
-        return true;
-    case 0x1BC:
-        arithmetic<Operation::Multiply, Second::Broadcast, Destination::Accumulator>(unit, bc);
-        return true;
-    case 0x13C: {
-        static constexpr std::array<u32, 4> fractions = {0, 4, 12, 15};
-        const VuVector source = registers.vf[f.fs];
-        masked_result(unit, f.ft, f.dest, [&](u32 lane) {
-            return integer_to_float(source[lane], fractions[code & 3]);
-        });
-        return true;
-    }
-    case 0x17C: {
-        static constexpr std::array<u32, 4> fractions = {0, 4, 12, 15};
-        const VuVector source = registers.vf[f.fs];
-        masked_result(unit, f.ft, f.dest, [&](u32 lane) {
-            return float_to_integer(source[lane], fractions[code & 3]);
-        });
-        return true;
-    }
+void wait_q(VectorUnit&, const Fields&) {} // Division finishes at once
+
+void random_get(VectorUnit& unit, const Fields& f) { // RGET
+    VuRegisters& registers = unit.registers();
+    masked_result(unit, f.ft, f.dest, [&](u32) { return registers.r | random_exponent; });
+}
+
+void random_next(VectorUnit& unit, const Fields& f) { // RNEXT
+    unit.registers().r = next_random(unit.registers().r);
+    random_get(unit, f);
+}
+
+void random_init(VectorUnit& unit, const Fields& f) { // RINIT
+    VuRegisters& registers = unit.registers();
+    registers.r = registers.vf[f.fs][fs_lane(f)] & random_mantissa_mask;
+}
+
+void random_xor(VectorUnit& unit, const Fields& f) { // RXOR
+    VuRegisters& registers = unit.registers();
+    registers.r = (registers.r ^ registers.vf[f.fs][fs_lane(f)]) & random_mantissa_mask;
+}
+
+template <Operation operation, Second second, Destination destination>
+constexpr VuUpperFn op = &arithmetic<operation, second, destination>;
+
+constexpr auto to_acc = Destination::Accumulator;
+constexpr auto to_reg = Destination::Register;
+
+// The instructions with FUNCT from 0x3C up, which use all eleven low bits.
+VuUpperFn decode_special(u32 code) {
+    switch (code & ~3u) {
+    case 0x03C: return op<Operation::Add, Second::Broadcast, to_acc>;
+    case 0x07C: return op<Operation::Subtract, Second::Broadcast, to_acc>;
+    case 0x0BC: return op<Operation::MultiplyAdd, Second::Broadcast, to_acc>;
+    case 0x0FC: return op<Operation::MultiplySubtract, Second::Broadcast, to_acc>;
+    case 0x1BC: return op<Operation::Multiply, Second::Broadcast, to_acc>;
+    case 0x13C: return &integer_to_float_of;
+    case 0x17C: return &float_to_integer_of;
     default: break;
     }
 
     switch (code) {
-    case 0x1FC:
-        arithmetic<Operation::Multiply, Second::Q, Destination::Accumulator>(unit, bc);
-        return true;
-    case 0x1FE:
-        arithmetic<Operation::Multiply, Second::I, Destination::Accumulator>(unit, bc);
-        return true;
-    case 0x23C:
-        arithmetic<Operation::Add, Second::Q, Destination::Accumulator>(unit, bc);
-        return true;
-    case 0x23D:
-        arithmetic<Operation::MultiplyAdd, Second::Q, Destination::Accumulator>(unit, bc);
-        return true;
-    case 0x23E:
-        arithmetic<Operation::Add, Second::I, Destination::Accumulator>(unit, bc);
-        return true;
-    case 0x23F:
-        arithmetic<Operation::MultiplyAdd, Second::I, Destination::Accumulator>(unit, bc);
-        return true;
-    case 0x27C:
-        arithmetic<Operation::Subtract, Second::Q, Destination::Accumulator>(unit, bc);
-        return true;
-    case 0x27D:
-        arithmetic<Operation::MultiplySubtract, Second::Q, Destination::Accumulator>(unit, bc);
-        return true;
-    case 0x27E:
-        arithmetic<Operation::Subtract, Second::I, Destination::Accumulator>(unit, bc);
-        return true;
-    case 0x27F:
-        arithmetic<Operation::MultiplySubtract, Second::I, Destination::Accumulator>(unit, bc);
-        return true;
-    case 0x2BC:
-        arithmetic<Operation::Add, Second::Register, Destination::Accumulator>(unit, bc);
-        return true;
-    case 0x2BD:
-        arithmetic<Operation::MultiplyAdd, Second::Register, Destination::Accumulator>(unit, bc);
-        return true;
-    case 0x2BE:
-        arithmetic<Operation::Multiply, Second::Register, Destination::Accumulator>(unit, bc);
-        return true;
-    case 0x2FC:
-        arithmetic<Operation::Subtract, Second::Register, Destination::Accumulator>(unit, bc);
-        return true;
-    case 0x2FD:
-        arithmetic<Operation::MultiplySubtract, Second::Register, Destination::Accumulator>(unit,
-                                                                                            bc);
-        return true;
-
-    case 0x2FE: outer_product(unit, f, true); return true;
-
-    case 0x1FD: { // ABS
-        const VuVector source = registers.vf[f.fs];
-        masked_result(unit, f.ft, f.dest,
-                      [&](u32 lane) { return source[lane] & ~ps2_float::sign_bit; });
-        return true;
+    case 0x1FC: return op<Operation::Multiply, Second::Q, to_acc>;
+    case 0x1FE: return op<Operation::Multiply, Second::I, to_acc>;
+    case 0x23C: return op<Operation::Add, Second::Q, to_acc>;
+    case 0x23D: return op<Operation::MultiplyAdd, Second::Q, to_acc>;
+    case 0x23E: return op<Operation::Add, Second::I, to_acc>;
+    case 0x23F: return op<Operation::MultiplyAdd, Second::I, to_acc>;
+    case 0x27C: return op<Operation::Subtract, Second::Q, to_acc>;
+    case 0x27D: return op<Operation::MultiplySubtract, Second::Q, to_acc>;
+    case 0x27E: return op<Operation::Subtract, Second::I, to_acc>;
+    case 0x27F: return op<Operation::MultiplySubtract, Second::I, to_acc>;
+    case 0x2BC: return op<Operation::Add, Second::Register, to_acc>;
+    case 0x2BD: return op<Operation::MultiplyAdd, Second::Register, to_acc>;
+    case 0x2BE: return op<Operation::Multiply, Second::Register, to_acc>;
+    case 0x2FC: return op<Operation::Subtract, Second::Register, to_acc>;
+    case 0x2FD: return op<Operation::MultiplySubtract, Second::Register, to_acc>;
+    case 0x2FE: return &outer_product_of<true>;
+    case 0x1FD: return &absolute;
+    case 0x1FF: return &clip_of;
+    case 0x3BC: return &divide_of;
+    case 0x3BD: return &square_root_of;
+    case 0x3BE: return &reciprocal_square_root_of;
+    case 0x3BF: return &wait_q;
+    case 0x43C: return &random_next;
+    case 0x43D: return &random_get;
+    case 0x43E: return &random_init;
+    case 0x43F: return &random_xor;
+    default: return nullptr;
     }
-    case 0x1FF: clip(registers, f); return true;
+}
 
-    case 0x3BC: { // DIV
-        const ps2_float::Result result =
-            ps2_float::divide(registers.vf[f.fs][fsf], registers.vf[f.ft][ftf]);
-        registers.q = result.value;
-        store_division_flags(registers, result, false);
-        return true;
-    }
-    case 0x3BD: { // SQRT
-        const ps2_float::Result result = ps2_float::square_root(registers.vf[f.ft][ftf]);
-        registers.q = result.value;
-        store_division_flags(registers, result, true);
-        return true;
-    }
-    case 0x3BE: { // RSQRT
-        const ps2_float::Result result =
-            ps2_float::reciprocal_square_root(registers.vf[f.fs][fsf], registers.vf[f.ft][ftf]);
-        registers.q = result.value;
-        store_division_flags(registers, result, false);
-        return true;
-    }
-    case 0x3BF: return true; // WAITQ, as division finishes at once
+VuUpperFn decode_function(u32 raw) {
+    const u32 funct = raw & 0x3F;
 
-    case 0x43C: // RNEXT
-        registers.r = next_random(registers.r);
-        [[fallthrough]];
-    case 0x43D: // RGET
-        masked_result(unit, f.ft, f.dest, [&](u32) { return registers.r | random_exponent; });
-        return true;
-    case 0x43E: registers.r = registers.vf[f.fs][fsf] & random_mantissa_mask; return true;
-    case 0x43F: // RXOR
-        registers.r = (registers.r ^ registers.vf[f.fs][fsf]) & random_mantissa_mask;
-        return true;
+    if (funct >= 0x3C) {
+        return decode_special(raw & 0x7FF);
+    }
 
-    default: return false;
+    if (funct < 0x1C) {
+        switch (funct & ~3u) {
+        case 0x00: return op<Operation::Add, Second::Broadcast, to_reg>;
+        case 0x04: return op<Operation::Subtract, Second::Broadcast, to_reg>;
+        case 0x08: return op<Operation::MultiplyAdd, Second::Broadcast, to_reg>;
+        case 0x0C: return op<Operation::MultiplySubtract, Second::Broadcast, to_reg>;
+        case 0x10: return &maximum_of<Second::Broadcast, true>;
+        case 0x14: return &maximum_of<Second::Broadcast, false>;
+        default: return op<Operation::Multiply, Second::Broadcast, to_reg>;
+        }
+    }
+
+    switch (funct) {
+    case 0x1C: return op<Operation::Multiply, Second::Q, to_reg>;
+    case 0x1D: return &maximum_of<Second::I, true>;
+    case 0x1E: return op<Operation::Multiply, Second::I, to_reg>;
+    case 0x1F: return &maximum_of<Second::I, false>;
+    case 0x20: return op<Operation::Add, Second::Q, to_reg>;
+    case 0x21: return op<Operation::MultiplyAdd, Second::Q, to_reg>;
+    case 0x22: return op<Operation::Add, Second::I, to_reg>;
+    case 0x23: return op<Operation::MultiplyAdd, Second::I, to_reg>;
+    case 0x24: return op<Operation::Subtract, Second::Q, to_reg>;
+    case 0x25: return op<Operation::MultiplySubtract, Second::Q, to_reg>;
+    case 0x26: return op<Operation::Subtract, Second::I, to_reg>;
+    case 0x27: return op<Operation::MultiplySubtract, Second::I, to_reg>;
+    case 0x28: return op<Operation::Add, Second::Register, to_reg>;
+    case 0x29: return op<Operation::MultiplyAdd, Second::Register, to_reg>;
+    case 0x2A: return op<Operation::Multiply, Second::Register, to_reg>;
+    case 0x2B: return &maximum_of<Second::Register, true>;
+    case 0x2C: return op<Operation::Subtract, Second::Register, to_reg>;
+    case 0x2D: return op<Operation::MultiplySubtract, Second::Register, to_reg>;
+    case 0x2E: return &outer_product_of<false>;
+    case 0x2F: return &maximum_of<Second::Register, false>;
+    default: return nullptr;
     }
 }
 
 } // namespace
 
+VuUpperOp decode_vu_upper(u32 raw) {
+    const VuFields fields{bits(raw, 24, 21), bits(raw, 20, 16), bits(raw, 15, 11), bits(raw, 10, 6),
+                          raw & 3};
+    return {decode_function(raw), fields};
+}
+
 bool execute_vu_arithmetic(VectorUnit& unit, u32 raw) {
-    const Fields f{bits(raw, 24, 21), bits(raw, 20, 16), bits(raw, 15, 11), bits(raw, 10, 6),
-                   raw & 3};
-
-    const u32 funct = raw & 0x3F;
-
-    if (funct >= 0x3C) {
-        return execute_special(unit, f, raw);
+    const VuUpperOp op = decode_vu_upper(raw);
+    if (op.run == nullptr) {
+        return false;
     }
-
-    if (funct < 0x1C) {
-        switch (funct & ~3u) {
-        case 0x00:
-            arithmetic<Operation::Add, Second::Broadcast, Destination::Register>(unit, f);
-            return true;
-        case 0x04:
-            arithmetic<Operation::Subtract, Second::Broadcast, Destination::Register>(unit, f);
-            return true;
-        case 0x08:
-            arithmetic<Operation::MultiplyAdd, Second::Broadcast, Destination::Register>(unit, f);
-            return true;
-        case 0x0C:
-            arithmetic<Operation::MultiplySubtract, Second::Broadcast, Destination::Register>(unit,
-                                                                                              f);
-            return true;
-        case 0x10: maximum(unit, f, Second::Broadcast, true); return true;
-        case 0x14: maximum(unit, f, Second::Broadcast, false); return true;
-        default:
-            arithmetic<Operation::Multiply, Second::Broadcast, Destination::Register>(unit, f);
-            return true;
-        }
-    }
-
-    switch (funct) {
-    case 0x1C:
-        arithmetic<Operation::Multiply, Second::Q, Destination::Register>(unit, f);
-        return true;
-    case 0x1D: maximum(unit, f, Second::I, true); return true;
-    case 0x1E:
-        arithmetic<Operation::Multiply, Second::I, Destination::Register>(unit, f);
-        return true;
-    case 0x1F: maximum(unit, f, Second::I, false); return true;
-    case 0x20: arithmetic<Operation::Add, Second::Q, Destination::Register>(unit, f); return true;
-    case 0x21:
-        arithmetic<Operation::MultiplyAdd, Second::Q, Destination::Register>(unit, f);
-        return true;
-    case 0x22: arithmetic<Operation::Add, Second::I, Destination::Register>(unit, f); return true;
-    case 0x23:
-        arithmetic<Operation::MultiplyAdd, Second::I, Destination::Register>(unit, f);
-        return true;
-    case 0x24:
-        arithmetic<Operation::Subtract, Second::Q, Destination::Register>(unit, f);
-        return true;
-    case 0x25:
-        arithmetic<Operation::MultiplySubtract, Second::Q, Destination::Register>(unit, f);
-        return true;
-    case 0x26:
-        arithmetic<Operation::Subtract, Second::I, Destination::Register>(unit, f);
-        return true;
-    case 0x27:
-        arithmetic<Operation::MultiplySubtract, Second::I, Destination::Register>(unit, f);
-        return true;
-    case 0x28:
-        arithmetic<Operation::Add, Second::Register, Destination::Register>(unit, f);
-        return true;
-    case 0x29:
-        arithmetic<Operation::MultiplyAdd, Second::Register, Destination::Register>(unit, f);
-        return true;
-    case 0x2A:
-        arithmetic<Operation::Multiply, Second::Register, Destination::Register>(unit, f);
-        return true;
-    case 0x2B: maximum(unit, f, Second::Register, true); return true;
-    case 0x2C:
-        arithmetic<Operation::Subtract, Second::Register, Destination::Register>(unit, f);
-        return true;
-    case 0x2D:
-        arithmetic<Operation::MultiplySubtract, Second::Register, Destination::Register>(unit, f);
-        return true;
-    case 0x2E: outer_product(unit, f, false); return true;
-    case 0x2F: maximum(unit, f, Second::Register, false); return true;
-    default: return false;
-    }
+    op.run(unit, op.fields);
+    return true;
 }

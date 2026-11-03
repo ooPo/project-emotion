@@ -1049,6 +1049,14 @@ overflow, underflow and cancellation. Hosts without AVX2 run the single operatio
 Damacy's tutorial, with the JIT and `--threaded`, runs at 102% of real speed instead of 96%,
 with every frame unchanged.
 
+*Decision.* The upper instructions now decode once into a function and its fields, which the VU
+core keeps for each address and checks against the word each time it runs, so micro memory can
+change by any route without telling anyone. The decoders became tables of small functions,
+templated where the old code branched on a constant. That takes the tutorial to 107% of real
+speed. What's left in VU1 is spread out: the step around each pair, the operands and flags in
+each instruction, and the lower decoder, a third each, so a compiler for whole microprograms is
+what would move it further.
+
 ## Still unexplained
 
 - What the block at `0x1A000000` is.

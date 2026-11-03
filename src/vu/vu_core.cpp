@@ -62,7 +62,8 @@ u32 as_raw(float value) {
 } // namespace
 
 VuCore::VuCore(Scheduler& scheduler, VectorUnits& units, u32 index)
-    : scheduler_{scheduler},
+    : decoded_upper_((index == 0 ? units.vu0() : units.vu1()).code().size() / instruction_size),
+      scheduler_{scheduler},
       run_event_{scheduler.register_event(std::format("vu{}.run", index), [this](u32) { run(); })},
       units_{units}, unit_{index == 0 ? units.vu0() : units.vu1()}, index_{index} {}
 
@@ -234,9 +235,17 @@ bool VuCore::step() {
     const u32 q_after = registers.q;
     registers.q = q_before;
 
-    if ((upper & 0x7FF) != upper_nop && !execute_vu_arithmetic(unit_, upper) &&
-        warned_(upper & 0x7FF)) {
-        logging::warn("vu", "unknown upper instruction {:#010x}", upper);
+    if ((upper & 0x7FF) != upper_nop) {
+        // Decoded once, while the word stays the same.
+        DecodedUpper& decoded = decoded_upper_[(this_pc & (code_bytes() - 1)) / instruction_size];
+        if (!decoded.valid || decoded.raw != upper) {
+            decoded = {upper, decode_vu_upper(upper), true};
+        }
+        if (decoded.op.run != nullptr) {
+            decoded.op.run(unit_, decoded.op.fields);
+        } else if (warned_(upper & 0x7FF)) {
+            logging::warn("vu", "unknown upper instruction {:#010x}", upper);
+        }
     }
     registers.q = q_after;
 
