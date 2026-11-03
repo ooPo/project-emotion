@@ -2,6 +2,7 @@
 
 #include "common/bits.h"
 #include "common/ps2_float.h"
+#include "common/ps2_float_vector.h"
 #include "vu/vector_unit.h"
 
 #include <array>
@@ -40,23 +41,38 @@ constexpr bool has_lane(u32 dest, u32 lane) {
 class Flags {
 public:
     void record(u32 lane, const ps2_float::Result& result) {
+        record(lane, result.value, result.underflow, result.overflow);
+    }
+
+    void record(u32 lane, u32 value, bool underflow, bool overflow) {
         const u32 bit_for_lane = 1u << (3 - lane);
 
-        if (ps2_float::is_zero(result.value)) {
+        if (ps2_float::is_zero(value)) {
             mac_ |= bit_for_lane;
         }
-        if (ps2_float::sign(result.value) != 0) {
+        if (ps2_float::sign(value) != 0) {
             mac_ |= bit_for_lane << 4;
         }
-        if (result.underflow) {
+        if (underflow) {
             mac_ |= bit_for_lane << 8;
         }
-        if (result.overflow) {
+        if (overflow) {
             mac_ |= bit_for_lane << 12;
         }
     }
 
-    // A multiply inside a multiply-add only reaches the sticky flags.
+    // A multiply inside a multiply-add only reaches the sticky flags, from the lanes it wrote.
+    void record_products(const ps2_float::Results4& products, u32 dest) {
+        for (u32 lane = 0; lane < 4; ++lane) {
+            if (has_lane(dest, lane)) {
+                const u32 bit = 1u << lane;
+                record_product(ps2_float::Result{.value = products.value[lane],
+                                                 .overflow = (products.overflow & bit) != 0,
+                                                 .underflow = (products.underflow & bit) != 0});
+            }
+        }
+    }
+
     void record_product(const ps2_float::Result& result) {
         if (ps2_float::is_zero(result.value)) {
             sticky_ |= status_zero;
@@ -127,28 +143,45 @@ void arithmetic(VectorUnit& unit, const Fields& f) {
     const VuVector& a = registers.vf[f.fs];
     const VuVector& b = registers.vf[f.ft];
 
-    const auto operand = [&](u32 lane) {
+    // The second operand for every lane, and all four lanes at once. Lanes outside DEST are
+    // worked out too, but nothing of them is kept.
+    ps2_float::Lanes other;
+    for (u32 lane = 0; lane < 4; ++lane) {
         if constexpr (second == Second::Register) {
-            return b[lane];
+            other[lane] = b[lane];
         } else if constexpr (second == Second::Broadcast) {
-            return b[f.broadcast];
+            other[lane] = b[f.broadcast];
         } else if constexpr (second == Second::I) {
-            return registers.i;
+            other[lane] = registers.i;
         } else {
-            return registers.q;
+            other[lane] = registers.q;
         }
-    };
+    }
+
+    Flags flags;
+    ps2_float::Results4 results;
+    if constexpr (operation == Operation::Add) {
+        results = ps2_float::add4(a, other);
+    } else if constexpr (operation == Operation::Subtract) {
+        results = ps2_float::subtract4(a, other);
+    } else if constexpr (operation == Operation::Multiply) {
+        results = ps2_float::multiply4(a, other);
+    } else {
+        const ps2_float::Results4 products = ps2_float::multiply4(a, other);
+        flags.record_products(products, f.dest);
+        results = operation == Operation::MultiplyAdd
+                      ? ps2_float::add4(registers.acc, products.value)
+                      : ps2_float::subtract4(registers.acc, products.value);
+    }
 
     constexpr bool to_accumulator = destination == Destination::Accumulator;
     VuVector result = to_accumulator ? registers.acc : registers.vf[f.fd];
-    Flags flags;
-
     for (u32 lane = 0; lane < 4; ++lane) {
         if (has_lane(f.dest, lane)) {
-            const ps2_float::Result value =
-                calculate<operation>(registers.acc[lane], a[lane], operand(lane), flags);
-            result[lane] = value.value;
-            flags.record(lane, value);
+            const u32 bit = 1u << lane;
+            result[lane] = results.value[lane];
+            flags.record(lane, results.value[lane], (results.underflow & bit) != 0,
+                         (results.overflow & bit) != 0);
         }
     }
 

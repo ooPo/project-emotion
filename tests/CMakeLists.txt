@@ -6,6 +6,7 @@ add_executable(ps2_tests
     common/bits_test.cpp
     common/log_test.cpp
     common/ps2_float_test.cpp
+    common/ps2_float_vector_test.cpp
     common/types_test.cpp
     common/state_archive_test.cpp
     ee/decoder_test.cpp

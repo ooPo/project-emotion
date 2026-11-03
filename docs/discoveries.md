@@ -1036,6 +1036,19 @@ subtract and multiply took the benchmark from 41.9 ns a pair to 26.9 ns.
 instructions' exact arithmetic itself, lane by lane, so a JIT that only removed decoding would
 gain little there. Doing four lanes at once, bit for bit as the scalar code does, is what would.
 
+### Four lanes at once
+
+*Decision.* Add, subtract and multiply now have four-lane versions that give exactly what the
+single operations give, flags included, and VU arithmetic uses them for whole vectors. With
+AVX2, the smaller operand is aligned with per-lane shifts, the leading bit is found by
+converting it, alone, to a float, and the special cases blend in last in the scalar code's order.
+A test compares both over eight million random operations biased towards zeros, exponent 255,
+overflow, underflow and cancellation. Hosts without AVX2 run the single operations.
+
+*Observed.* The VU benchmark goes from 26.9 ns per instruction pair to 19.5 ns, and Katamari
+Damacy's tutorial, with the JIT and `--threaded`, runs at 102% of real speed instead of 96%,
+with every frame unchanged.
+
 ## Still unexplained
 
 - What the block at `0x1A000000` is.

@@ -1,6 +1,6 @@
 find_package(Boost 1.83 CONFIG REQUIRED COMPONENTS context)
 
-add_library(ps2_common STATIC common/log.cpp common/ps2_float.cpp)
+add_library(ps2_common STATIC common/log.cpp common/ps2_float.cpp common/ps2_float_vector.cpp)
 target_include_directories(ps2_common PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(ps2_common PRIVATE ps2_warnings)
 
