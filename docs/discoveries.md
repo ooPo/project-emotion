@@ -761,6 +761,14 @@ this itself, so it isn't a game save, and "no data" from Katamari afterwards is 
 show MCMAN writing and reading a real filesystem: a second boot updated `history` in place, and
 the structure parses as expected. Command `0xBF` needs only the acknowledge and terminator.
 
+### The first game save
+
+*Observed.* Genesis Collection's Save Settings wrote a `BASLUS-21542SCORES` folder, with its data,
+icon and `icon.sys`, to a card formatted through the BIOS. After a cold boot it skipped its "no
+data" dialog and went straight to its intro. Its Yes/No prompts default to No, which blind
+scripted presses answer without saving. The zoomed menu seen before Sonic was a frame frozen
+mid-transition: the Options screen fits the display normally.
+
 ## Still unexplained
 
 - What the block at `0x1A000000` is.

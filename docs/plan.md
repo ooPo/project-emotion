@@ -120,7 +120,7 @@ frame hash is stable across runs.
 - [x] Build frames line by line, for `hires` and `coverflow`'s beam racing
 - [x] A memory card in slot 1 with `--memcard`, shown in the Browser
 - [x] Formatting that card through the Browser, and keeping it across boots
-- [ ] Game saves on the card, which need something that saves
+- [x] Game saves on the card
 - [x] Idle loop skipping, swizzle page tables, and `-O3` with LTO on release
 - [x] Cheaper GS pixel access, with each format's table looked up once per draw
 - [ ] GS texture sampling, which still dominates sprite-heavy screens
@@ -160,7 +160,8 @@ frame hash is stable across runs.
 - [x] Sega Genesis Collection reaches its main menu, and movies play through the IPU
 - [x] Disgaea runs its 3D battle demo and title menu, and Katamari Damacy reaches its 3D scenes
 - [x] Sonic the Hedgehog, from Genesis Collection, runs and takes input in Green Hill Zone
-- [ ] Saving to a memory card in a game, and memory card command `0xBF`
+- [x] A game save: Genesis Collection saves its settings, and finds them after a cold boot
+- [ ] Analog sticks in `--press`, which Katamari needs for play
 - [ ] GetToc's contents, which are zeros so far
 - [ ] CD images with raw sectors
 - [ ] Streaming reads and read timing
