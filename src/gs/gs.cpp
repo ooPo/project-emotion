@@ -56,7 +56,7 @@ Gs::Gs(Scheduler& scheduler)
       end_hblank_event_{scheduler.register_event("gs.end_hblank", [this](u32) { end_hblank(); })},
       finish_event_{
           scheduler.register_event("gs.finish", [this](u32) { raise_status(csr_finish); })},
-      renderer_{std::make_unique<SoftwareRenderer>()} {
+      renderer_{std::make_unique<SoftwareRenderer>()}, drawing_{*renderer_, vram_} {
     registers_[reg_prmodecont] = 1;
     scheduler_.schedule(ticks_per_line, begin_line_event_);
 }
@@ -85,6 +85,11 @@ void Gs::begin_line() {
 
     const u32 since_vsync = line_ >= timing_.display_lines ? line_ - timing_.display_lines
                                                            : line_ + lines - timing_.display_lines;
+    // A line only needs to wait for draws that could reach what's on screen. Games draw into one
+    // buffer while showing another, so the drawing thread usually keeps going.
+    if (drawn_pages_.overlaps(displayed_pages(privileged_))) {
+        finish_drawing();
+    }
     compose_line(privileged_, vram_,
                  {.line = since_vsync,
                   .lines_in_field = lines,
@@ -160,6 +165,7 @@ void Gs::write_register(u8 address, u64 value) {
     }
     case reg_finish: {
         // FINISH waits for drawing to end, unlike SIGNAL.
+        finish_drawing();
         const Tick now = scheduler_.now();
         if (busy_until_ > now) {
             scheduler_.schedule(busy_until_, finish_event_);
@@ -276,13 +282,56 @@ void Gs::draw_primitive() {
     primitive.dimx = registers_[reg_dimx];
     primitive.scanmsk = registers_[reg_scanmsk];
 
-    const u64 pixels = renderer_->draw(primitive, vram_, clut_);
+    if (!clut_for_drawing_) {
+        clut_for_drawing_ = std::make_shared<const GsClut>(clut_);
+    }
+    drawing_.submit(primitive, clut_for_drawing_);
+    pending_draws_.push_back({scheduler_.now(), primitive.textured});
 
-    // The GS draws 16 plain or 8 textured pixels each cycle at best, so this is optimistic.
-    const u64 pixels_per_cycle = primitive.textured ? 8 : 16;
-    const Tick cost = (pixels / pixels_per_cycle + 1) * ticks_per_bus_cycle;
+    // Drawing can only reach as far down as the scissor allows.
+    const u32 lines = static_cast<u32>(bits(primitive.scissor, 58, 48)) + 1;
+    const u32 width = static_cast<u32>(bits(primitive.frame, 21, 16));
 
-    busy_until_ = std::max(busy_until_, scheduler_.now()) + cost;
+    drawn_pages_.add(image_pages(static_cast<u32>(bits(primitive.frame, 8, 0)) * 32, width, lines,
+                                 static_cast<Psm>(bits(primitive.frame, 29, 24))));
+    if (!bit(primitive.zbuf, 32)) {
+        drawn_pages_.add(image_pages(static_cast<u32>(bits(primitive.zbuf, 8, 0)) * 32, width,
+                                     lines, static_cast<Psm>(bits(primitive.zbuf, 27, 24) | 0x30)));
+    }
+    if (primitive.textured) {
+        read_pages_.add(texture_pages(primitive.tex0, primitive.tex1));
+    }
+}
+
+// Brings VRAM up to date, and works out when drawing ends from what each primitive wrote. Each
+// primitive's cost starts when it was sent, or when the one before it ended, as it always did.
+void Gs::finish_drawing() {
+    if (drawing_.idle()) {
+        return;
+    }
+
+    const std::vector<u64> pixels = drawing_.finish();
+
+    for (std::size_t i = 0; i < pixels.size(); ++i) {
+        // The GS draws 16 plain or 8 textured pixels each cycle at best, so this is optimistic.
+        const u64 pixels_per_cycle = pending_draws_[i].textured ? 8 : 16;
+        const Tick cost = (pixels[i] / pixels_per_cycle + 1) * ticks_per_bus_cycle;
+
+        busy_until_ = std::max(busy_until_, pending_draws_[i].sent) + cost;
+    }
+    pending_draws_.clear();
+    drawn_pages_ = {};
+    read_pages_ = {};
+}
+
+// What a texture could read. Mipmaps can live anywhere, so they could read anything.
+VramPages Gs::texture_pages(u64 tex0, u64 tex1) {
+    if (bits(tex1, 4, 2) != 0) {
+        return all_of_vram;
+    }
+    return image_pages(static_cast<u32>(bits(tex0, 13, 0)), static_cast<u32>(bits(tex0, 19, 14)),
+                       1u << std::min<u32>(static_cast<u32>(bits(tex0, 33, 30)), 10),
+                       static_cast<Psm>(bits(tex0, 25, 20)));
 }
 
 // With MTBA set, levels 1 to 3 follow each other in memory, each halved in both directions.
@@ -367,6 +416,13 @@ void Gs::load_clut(u64 tex0) {
         return;
     }
 
+    // A CLUT only reads VRAM, so it only has to wait for draws that might write to it.
+    constexpr u32 clut_lines = 16;
+    if (drawn_pages_.overlaps(image_pages(base, 1, clut_lines, Psm::Ct32))) {
+        finish_drawing();
+    }
+    clut_for_drawing_.reset();
+
     if (four_bit) {
         const u32 offset = static_cast<u32>(bits(tex0, 60, 56)) * 16;
         for (u32 i = 0; i < 16; ++i) {
@@ -384,6 +440,14 @@ void Gs::start_transfer(u32 direction) {
     transfer_y_ = 0;
     transfer_bytes_.clear();
     transfer_active_ = false;
+
+    const u64 buffer = registers_[reg_bitbltbuf];
+    const u64 position = registers_[reg_trxpos];
+    const u64 size = registers_[reg_trxreg];
+    transfer_pages_ =
+        image_pages(static_cast<u32>(bits(buffer, 45, 32)), static_cast<u32>(bits(buffer, 53, 48)),
+                    static_cast<u32>(bits(position, 58, 48) + bits(size, 43, 32)),
+                    static_cast<Psm>(bits(buffer, 61, 56)));
 
     switch (direction) {
     case transfer_host_to_local:
@@ -405,6 +469,10 @@ void Gs::advance_transfer() {
 }
 
 void Gs::write_transfer_pixel(u32 value) {
+    // A draw still queued might read what this replaces, or write over it later.
+    if (drawn_pages_.overlaps(transfer_pages_) || read_pages_.overlaps(transfer_pages_)) {
+        finish_drawing();
+    }
     const u64 buffer = registers_[reg_bitbltbuf];
     const u64 position = registers_[reg_trxpos];
 
@@ -450,6 +518,7 @@ void Gs::write_transfer_bytes(u64 value) {
 }
 
 u32 Gs::read_transfer_pixel() {
+    finish_drawing();
     const u64 buffer = registers_[reg_bitbltbuf];
     const u64 position = registers_[reg_trxpos];
 
@@ -492,6 +561,7 @@ u64 Gs::read_hwreg() {
 }
 
 void Gs::copy_local_to_local() {
+    finish_drawing();
     const u64 buffer = registers_[reg_bitbltbuf];
     const u64 position = registers_[reg_trxpos];
     const u64 size = registers_[reg_trxreg];

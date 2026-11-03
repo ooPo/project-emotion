@@ -57,11 +57,13 @@ target_link_libraries(ps2_ee PUBLIC ps2_bus ps2_iop ps2_sim ps2_vu PRIVATE ps2_w
 add_library(ps2_gs STATIC
     gif/gif.cpp
     gs/display.cpp
+    gs/draw_thread.cpp
     gs/gs.cpp
     gs/software_renderer.cpp
     gs/vram.cpp
 )
-target_link_libraries(ps2_gs PUBLIC ps2_bus ps2_sim PRIVATE ps2_warnings)
+find_package(Threads REQUIRED)
+target_link_libraries(ps2_gs PUBLIC ps2_bus ps2_sim Threads::Threads PRIVATE ps2_warnings)
 
 add_library(ps2_machine STATIC machine/elf.cpp machine/machine.cpp machine/ps2.cpp)
 target_link_libraries(ps2_machine PUBLIC ps2_bus ps2_ee ps2_gs ps2_iop ps2_ipu ps2_sim ps2_vif PRIVATE ps2_warnings)

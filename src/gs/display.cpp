@@ -290,3 +290,58 @@ u64 hash_frame(const GsFrame& frame) {
     }
     return hash;
 }
+
+VramPages image_pages(u32 first_block, u32 width_units, u32 lines, Psm psm) {
+    constexpr u32 blocks_per_page = 32;
+
+    // Pages are 64x32 pixels in 32-bit formats, 64x64 in 16-bit ones, 128x64 for 8-bit indices
+    // and 128x128 for 4-bit ones. Formats that keep indices in the top of a 32-bit pixel use its
+    // pages.
+    u32 page_width = 64;
+    u32 page_height = 32;
+    switch (psm) {
+    case Psm::Ct16:
+    case Psm::Ct16s:
+    case Psm::Z16:
+    case Psm::Z16s: page_height = 64; break;
+    case Psm::T8:
+        page_width = 128;
+        page_height = 64;
+        break;
+    case Psm::T4:
+        page_width = 128;
+        page_height = 128;
+        break;
+    default: break;
+    }
+
+    const u32 width = std::max(width_units, 1u) * 64;
+    const u32 columns = (width + page_width - 1) / page_width;
+    const u32 rows = (std::max(lines, 1u) + page_height - 1) / page_height;
+    const u32 first = first_block / blocks_per_page;
+    const u32 straddles = first_block % blocks_per_page != 0 ? 1 : 0;
+
+    return {first, first + columns * rows + straddles};
+}
+
+VramPages displayed_pages(const GsPrivilegedRegisters& registers) {
+    const u64 pmode = registers[reg_pmode];
+    VramPages pages;
+
+    const auto add = [&](u64 dispfb, u64 display) {
+        const u32 buffer_y = static_cast<u32>(bits(dispfb, 53, 43));
+        const u32 lines = buffer_y + static_cast<u32>(bits(display, 54, 44)) + 1;
+
+        pages.add(image_pages(static_cast<u32>(bits(dispfb, 8, 0)) * 32,
+                              static_cast<u32>(bits(dispfb, 14, 9)), lines,
+                              static_cast<Psm>(bits(dispfb, 19, 15))));
+    };
+
+    if (bit(pmode, 0)) {
+        add(registers[reg_dispfb1], registers[reg_display1]);
+    }
+    if (bit(pmode, 1)) {
+        add(registers[reg_dispfb2], registers[reg_display2]);
+    }
+    return pages;
+}

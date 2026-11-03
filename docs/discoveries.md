@@ -769,6 +769,21 @@ data" dialog and went straight to its intro. Its Yes/No prompts default to No, w
 scripted presses answer without saving. The zoomed menu seen before Sonic was a frame frozen
 mid-transition: the Options screen fits the display normally.
 
+### Drawing on a thread of its own
+
+*Decision.* Primitives go to a drawing thread in order, and the GS waits for it before anything
+else touches VRAM. Guest time doesn't depend on the thread: the cost of each draw is still
+worked out from its pixel count, just later, when FINISH or anything else needs it. Frame hashes
+stayed identical. The waits only happen when they could matter: a display line waits only for
+draws that could reach a displayed page, a CLUT load only for draws that could write its page,
+and an upload only for draws that could read or write where it lands. Mipmaps could read
+anywhere, so they always count as touching everything.
+
+*Observed.* Waiting before every CLUT load and display line gave no speed-up at all. Katamari
+waited 22,120 times in 3 billion cycles for CLUT loads, mostly ones that don't load. With the
+page checks, Katamari's 3D tutorial runs 14% faster and Sonic 10%. The drawing itself is still
+one thread, so this is overlap, not yet parallel drawing.
+
 ## Still unexplained
 
 - What the block at `0x1A000000` is.

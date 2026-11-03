@@ -187,7 +187,8 @@ frame hash is stable across runs.
 
 - [ ] `Clock` and boundary message delivery
 - [ ] Cross-domain channels and timestamped requests
-- [ ] Move the GS rasterizer to its own domain, then parallelize it
+- [x] Draw on a thread of its own, with the same frames, waiting only where pages overlap
+- [ ] Split drawing across threads
 - [ ] Move VU1 to its own domain
 - [ ] Move the IOP to its own domain
 - [ ] Tune the window against real games

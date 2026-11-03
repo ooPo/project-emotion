@@ -4,6 +4,7 @@
 #include "common/types.h"
 #include "gs/vram.h"
 
+#include <algorithm>
 #include <array>
 #include <vector>
 
@@ -15,6 +16,29 @@ struct GsFrame {
 
     void serialize(StateArchive& archive) { archive(width, height, pixels); }
 };
+
+// A span of VRAM in 8 KB pages, from `first` up to but not including `end`.
+struct VramPages {
+    u32 first = 0;
+    u32 end = 0;
+
+    bool empty() const { return first >= end; }
+    bool overlaps(const VramPages& other) const {
+        return !empty() && !other.empty() && first < other.end && other.first < end;
+    }
+    void add(const VramPages& other) {
+        if (other.empty()) {
+            return;
+        }
+        *this = empty() ? other : VramPages{std::min(first, other.first), std::max(end, other.end)};
+    }
+};
+
+// The pages an image could cover, given where it starts in 256-byte blocks, its width in 64-pixel
+// units, and its height in lines. It errs on the side of too many.
+VramPages image_pages(u32 first_block, u32 width_units, u32 lines, Psm psm);
+
+inline constexpr VramPages all_of_vram{0, 512};
 
 // The privileged registers, indexed by their address / 0x10.
 using GsPrivilegedRegisters = std::array<u64, 16>;
@@ -46,6 +70,9 @@ GsVideoTiming video_timing(const GsPrivilegedRegisters& registers);
 // Each circuit's image is scaled back down by its magnification, so a frame is in framebuffer
 // pixels rather than video clocks. Interlaced field reading isn't modelled.
 GsFrame compose_frame(const GsPrivilegedRegisters& registers, const Vram& vram);
+
+// Every page the display could read, from both read circuits.
+VramPages displayed_pages(const GsPrivilegedRegisters& registers);
 
 // Draws what the beam shows on one line of a field into an existing frame. Software can redraw VRAM
 // while it is being shown, so a picture only exists line by line. A frame of the wrong size is

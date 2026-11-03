@@ -1001,8 +1001,9 @@ TEST_CASE("a custom renderer sees each primitive") {
 
     rig.draw_sprite(0, 0, 4, 4, red);
 
-    CHECK(draws == 1);
+    // Reading VRAM waits for the drawing thread, so the count is only final after it.
     CHECK(rig.pixel(0, 0) == clear);
+    CHECK(draws == 1);
 }
 
 namespace {
@@ -1175,6 +1176,7 @@ TEST_CASE("MTBA lays levels 1 to 3 out after the texture") {
     rig.gs.set_renderer(std::make_unique<Capture>(mips));
     rig.vertex(0, 0);
     rig.vertex(1, 1);
+    rig.gs.vram(); // Waits for the drawing thread.
 
     CHECK((mips & 0x3FFF) == texture_base + 16);
     CHECK(((mips >> 14) & 0x3F) == 1);

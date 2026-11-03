@@ -5,6 +5,7 @@
 #include "common/state_archive.h"
 #include "common/types.h"
 #include "gs/display.h"
+#include "gs/draw_thread.h"
 #include "gs/gs_renderer.h"
 #include "gs/vram.h"
 #include "sim/scheduler.h"
@@ -19,6 +20,7 @@
 class Gs : public IoDevice {
 public:
     void serialize(StateArchive& archive) {
+        finish_drawing();
         archive(vram_, registers_, queue_, queued_, clut_, clut_base_0_, clut_base_1_, busy_until_,
                 privileged_, csr_, imr_, interrupt_line_, busdir_, signal_id_, label_id_, timing_,
                 scanout_, line_, odd_field_, transfer_active_, transfer_x_, transfer_y_,
@@ -86,13 +88,20 @@ public:
     u128 read(u32 address, unsigned bytes) override;
     void write(u32 address, unsigned bytes, u128 value) override;
 
-    Vram& vram() { return vram_; }
+    Vram& vram() {
+        finish_drawing();
+        return vram_;
+    }
 
     // The picture the display registers currently describe.
     const GsFrame& current_frame() const { return scanout_; }
 
     // Takes effect at the next draw.
-    void set_renderer(std::unique_ptr<GsRenderer> renderer) { renderer_ = std::move(renderer); }
+    void set_renderer(std::unique_ptr<GsRenderer> renderer) {
+        finish_drawing();
+        renderer_ = std::move(renderer);
+        drawing_.use(*renderer_);
+    }
 
     std::function<void()> on_interrupt;
     std::function<void(bool)> on_hblank;
@@ -101,6 +110,8 @@ public:
 private:
     void kick_vertex(u64 packed_xy_z, bool has_fog, bool draws);
     void draw_primitive();
+    void finish_drawing();
+    static VramPages texture_pages(u64 tex0, u64 tex1);
     void load_clut(u64 tex0);
     void set_automatic_mip_bases(u32 context, u64 tex0);
     u32 clut_entry(u32 index, bool four_bit, u64 tex0) const;
@@ -122,6 +133,18 @@ private:
     EventType finish_event_;
     Vram vram_;
     std::unique_ptr<GsRenderer> renderer_;
+    GsDrawThread drawing_;
+
+    struct PendingDraw {
+        Tick sent;
+        bool textured;
+    };
+
+    std::vector<PendingDraw> pending_draws_;
+    VramPages drawn_pages_; // Everything the queued draws might write.
+    VramPages read_pages_;  // And everything they might read as texture.
+    VramPages transfer_pages_;
+    std::shared_ptr<const GsClut> clut_for_drawing_; // A copy for the thread, until the next load.
     std::array<u64, 256> registers_{};
 
     std::array<GsVertex, 3> queue_{};
