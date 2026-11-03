@@ -15,6 +15,7 @@ constexpr u32 upper_flag_load_i = 1u << 31;
 constexpr u32 upper_flag_end = 1u << 30;
 
 constexpr u32 upper_nop = 0x2FF;
+constexpr u32 lower_nop = 0x8000033C; // The whole word, which many programs fill gaps with
 
 constexpr u32 clip_mask = 0xFFFFFF;
 constexpr u32 sticky_mask = 0xFC0;
@@ -225,7 +226,7 @@ bool VuCore::step() {
 
     const u32 q_before = registers.q;
 
-    if ((upper & upper_flag_load_i) == 0) {
+    if ((upper & upper_flag_load_i) == 0 && lower != lower_nop) {
         execute_lower(lower);
     }
 

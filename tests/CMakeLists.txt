@@ -34,6 +34,7 @@ add_executable(ps2_tests
     ipu/ipu_test.cpp
     vif/vif_test.cpp
     vu/vu_core_test.cpp
+    vu/vu_benchmark_test.cpp
     machine/elf_test.cpp
     machine/machine_test.cpp
     machine/snapshot_test.cpp

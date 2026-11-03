@@ -1022,6 +1022,20 @@ inlined the domain's work into that loop, so `perf` credited it there. Built wit
 graphics thread's work is 70% VU1 microcode, 12% scanout and 7% the GIF and VIF, and the rest
 the scheduler. Katamari Damacy now waits on interpreting VU1.
 
+### What VU1's time goes on
+
+*Observed.* Katamari Damacy runs 155 million VU1 instruction pairs in 4 billion cycles, at about
+53 ns each, where four lanes of exact float arithmetic should take nearer 15 ns. A hidden
+benchmark, `ps2_tests "[benchmark]"`, times a vertex transform loop on VU1 alone, so changes to
+the VU can be measured in seconds. It showed a lower NOP going through two decoders, and every
+float operation being a call returning a structure. Skipping lower NOPs and inlining add,
+subtract and multiply took the benchmark from 41.9 ns a pair to 26.9 ns.
+
+*Observed.* The game gained little from that, since its programs are dense: 1.7 million of
+155 million lower instructions are NOPs. Most of VU1's time in Katamari goes on the upper
+instructions' exact arithmetic itself, lane by lane, so a JIT that only removed decoding would
+gain little there. Doing four lanes at once, bit for bit as the scalar code does, is what would.
+
 ## Still unexplained
 
 - What the block at `0x1A000000` is.
