@@ -153,6 +153,15 @@ order without changing either.
 to it. A follower waiting for the leader only waits for a domain that's ahead of it, and the
 leader only waits for followers that are behind it, which can always move.
 
+**Nothing may depend on where a slice ends.** Without boundaries, how far a domain runs at a time
+depends on how far the others have got, which the host decides. Results stay exact only if
+nothing a domain does depends on where a run stops. Idle and polling loops break that today,
+since they spend "the rest of the slice". They must instead skip to a time the guest decides: the
+domain's own next event, or the earliest a message could arrive, once the domains that could
+send one have run far enough to show there is none. Streams likewise deliver each item at its
+own time, never in batches made per run: a stream between domains holds items marked "not
+before", and wakes its reader only when it goes from empty to holding something.
+
 **Choosing `L`.** It bounds how far the leader runs ahead, and delays the followers' messages to
 it: interrupts, SIF0's data, GS downloads. A few thousand cycles keeps those delays where they
 are today. Blanking needs no messages at all once both sides work it out from the time.
