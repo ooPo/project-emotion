@@ -211,6 +211,8 @@ from the single-domain baseline are understood.
 - **System checks:** `scripts/check-system`, with the BIOS, run by hand.
 - **Benchmarks:** `scripts/benchmark` times scenes from real games, reached from a formatted card
   by fixed recipes, and reports where host time went, from the emulator's own `--stats`.
+- **Profiling:** the `profile` preset builds release code without link-time optimization, since
+  with it `perf` credits inlined code to whatever it landed in, such as the clock's wait loop.
 - **Sanitizers:** the `asan` preset runs throughout. TSan joins at M6.
 
 BIOS dumps and disc images are never committed. The test suite must run without

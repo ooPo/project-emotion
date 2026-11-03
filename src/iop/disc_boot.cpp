@@ -46,7 +46,7 @@ u32 find_in_root(const DiscSectorReader& read_sector, u32 root, u32 root_size,
     Sector sector{};
 
     for (u32 done = 0; done < root_size; done += sector_size) {
-        read_sector(root + done / sector_size, sector);
+        read_sector(root + static_cast<u32>(done / sector_size), sector);
 
         for (std::size_t at = 0; at < sector_size && sector[at] != 0; at += sector[at]) {
             const std::size_t length = sector[at + record_name_length_offset];

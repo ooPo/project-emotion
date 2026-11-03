@@ -22,6 +22,15 @@
             }
         },
         {
+            "name": "profile",
+            "inherits": "base",
+            "description": "Release code without link-time optimization, so profiles name functions truly",
+            "cacheVariables": {
+                "CMAKE_BUILD_TYPE": "RelWithDebInfo",
+                "CMAKE_CXX_FLAGS_RELWITHDEBINFO": "-O3 -g -DNDEBUG -fno-omit-frame-pointer"
+            }
+        },
+        {
             "name": "asan",
             "inherits": "base",
             "cacheVariables": {
@@ -33,6 +42,7 @@
     "buildPresets": [
         { "name": "debug", "configurePreset": "debug" },
         { "name": "release", "configurePreset": "release" },
+        { "name": "profile", "configurePreset": "profile" },
         { "name": "asan", "configurePreset": "asan" }
     ],
     "testPresets": [

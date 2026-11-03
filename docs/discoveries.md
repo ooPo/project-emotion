@@ -1014,6 +1014,14 @@ BC0T back to themselves are idle loops, since CPCOND only changes when the DMAC 
 instead of 73%, Katamari Damacy's tutorial at 94% instead of 89%, and Sonic at 171% instead of
 154%, with every frame unchanged.
 
+### What Katamari's graphics thread does
+
+*Observed.* Profiles of the release build kept putting most of the graphics thread in the clock's
+wait loop, while `--stats` said it ran three quarters of the time. Link-time optimization had
+inlined the domain's work into that loop, so `perf` credited it there. Built without it, the
+graphics thread's work is 70% VU1 microcode, 12% scanout and 7% the GIF and VIF, and the rest
+the scheduler. Katamari Damacy now waits on interpreting VU1.
+
 ## Still unexplained
 
 - What the block at `0x1A000000` is.
