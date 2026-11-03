@@ -86,3 +86,7 @@ TFGH push the left and right sticks.
   we'd build again knowing what we know now.
 - [Discoveries](docs/discoveries.md): everything that turned out differently from expected,
   kept as the work goes.
+
+## Licence
+
+BSD 3-Clause; see [LICENSE](LICENSE).
