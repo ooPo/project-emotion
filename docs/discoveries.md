@@ -915,6 +915,16 @@ skipping it. Watching only the three console addresses keeps both: the tutorial 
 hash unchanged, as skipping an idle loop should leave them. The IOP is still the slowest thread,
 with most of its time in the interpreter and a fifth in SPU2 mixing.
 
+*Observed.* The profile misled there. Turning SPU2 mixing off changed nothing, and neither did
+windows of 16,384 or 65,536 cycles, so neither the IOP nor lockstep was the limit. Drawing was:
+the tutorial takes 54.2 s with 2 drawing threads, 40.2 s with 4, 36.6 s with 8 and 34.6 s with
+13. A thread that's waiting for drawing to catch up shows as idle, not as busy, which is why the
+domain threads all looked as if they had time to spare. Building each mip level's VRAM view once
+per primitive, and skipping the level of detail's logarithm when the texture has one level and
+the same filter both ways, bring the tutorial to 35.5 s threaded and 50.3 s on one thread, with
+every frame unchanged. Texture reads remain about a quarter of all the work, spread over the
+formats, so the next step there is a sampler specialised per format rather than a quick fix.
+
 ## Still unexplained
 
 - What the block at `0x1A000000` is.

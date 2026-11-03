@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <limits>
+#include <vector>
 
 namespace {
 
@@ -113,6 +114,20 @@ public:
         tex_width_ = static_cast<u32>(bits(p_.tex0, 19, 14));
         tex_w_ = 1 << std::min<u32>(static_cast<u32>(bits(p_.tex0, 29, 26)), 10);
         tex_h_ = 1 << std::min<u32>(static_cast<u32>(bits(p_.tex0, 33, 30)), 10);
+
+        if (p_.textured) {
+            // Each level the texture can use, looked up once rather than for every sample.
+            const auto last_level = static_cast<u32>(bits(p_.tex1, 4, 2));
+            for (u32 level = 0; level <= last_level; ++level) {
+                mips_.push_back(mip_level(level));
+            }
+
+            // With no levels beyond the first, and the same filter both ways, every sample reads
+            // level 0 alike, whatever the level of detail.
+            const auto mode = static_cast<u32>(bits(p_.tex1, 8, 6));
+            const bool minify_linear = mode == 1 || mode >= 4;
+            lod_matters_ = last_level != 0 || bit(p_.tex1, 5) != minify_linear;
+        }
     }
 
     u64 run() {
@@ -393,7 +408,7 @@ private:
 
     // Samples one mip level. Coordinates are in level 0 texels, and texel centres sit on .5.
     Rgba sample_level(u32 level, double u, double v, bool linear) const {
-        const Mip mip = mip_level(level);
+        const Mip& mip = mips_[level];
         const double scale = 1 << level;
         const double level_u = u / scale;
         const double level_v = v / scale;
@@ -447,7 +462,7 @@ private:
             v = f.t / q * tex_h_;
         }
 
-        const double lod = level_of_detail(f.q);
+        const double lod = lod_matters_ ? level_of_detail(f.q) : 0.0;
 
         if (lod <= 0.0) {
             return sample_level(0, u, v, bit(p_.tex1, 5));
@@ -709,6 +724,8 @@ private:
     u32 tex_width_;
     s32 tex_w_;
     s32 tex_h_;
+    std::vector<Mip> mips_;
+    bool lod_matters_ = false;
 
     u64 pixels_written_ = 0;
 };
