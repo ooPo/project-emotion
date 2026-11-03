@@ -189,7 +189,7 @@ frame hash is stable across runs.
 - [x] Cross-domain channels, links and stalled accesses
 - [x] Draw on a thread of its own, with the same frames, waiting only where pages overlap
 - [x] Split drawing across threads by bands of rows, with the same frames at any count
-- [ ] Move VU1 to its own domain
+- [x] Move VU1 to its own domain, with VIF1, the GIF and the GS (`--threaded`)
 - [x] Move the IOP to its own domain (`--threaded`)
 - [ ] Tune the window against real games
 

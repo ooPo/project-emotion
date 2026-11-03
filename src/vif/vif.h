@@ -127,7 +127,8 @@ private:
 // The page shared by the GIF's registers and both VIFs'.
 class VifGifRegisters : public IoDevice {
 public:
-    VifGifRegisters(IoDevice& gif, Vif& vif0, Vif& vif1) : gif_{gif}, vif0_{vif0}, vif1_{vif1} {}
+    VifGifRegisters(IoDevice& gif, IoDevice& vif0, IoDevice& vif1)
+        : gif_{gif}, vif0_{vif0}, vif1_{vif1} {}
 
     u128 read(u32 address, unsigned bytes) override { return device(address).read(address, bytes); }
     void write(u32 address, unsigned bytes, u128 value) override {
@@ -143,6 +144,6 @@ private:
     }
 
     IoDevice& gif_;
-    Vif& vif0_;
-    Vif& vif1_;
+    IoDevice& vif0_;
+    IoDevice& vif1_;
 };

@@ -56,6 +56,11 @@ Gs::Gs(Scheduler& scheduler)
       end_hblank_event_{scheduler.register_event("gs.end_hblank", [this](u32) { end_hblank(); })},
       finish_event_{
           scheduler.register_event("gs.finish", [this](u32) { raise_status(csr_finish); })},
+      download_event_{scheduler.register_event("gs.download",
+                                               [this](u32) {
+                                                   download_scheduled_ = false;
+                                                   push_download();
+                                               })},
       renderer_{std::make_unique<SoftwareRenderer>()},
       drawing_{*renderer_, vram_, GsDrawThread::default_bands()} {
     registers_[reg_prmodecont] = 1;
@@ -441,10 +446,31 @@ void Gs::start_transfer(u32 direction) {
                     static_cast<Psm>(bits(buffer, 61, 56)));
 
     switch (direction) {
-    case transfer_host_to_local:
-    case transfer_local_to_host: transfer_active_ = true; break;
+    case transfer_host_to_local: transfer_active_ = true; break;
+    case transfer_local_to_host:
+        transfer_active_ = true;
+        if (download_output.connected()) {
+            push_download();
+        }
+        break;
     case transfer_local_to_local: copy_local_to_local(); break;
     default: break;
+    }
+}
+
+// Pushes as much of the picture as fits, and tries again later while any is left.
+void Gs::push_download() {
+    constexpr Tick retry_delay = 64 * ticks_per_ee_cycle;
+
+    while ((transfer_active_ || !transfer_bytes_.empty()) && !download_output.full()) {
+        u128 quadword{};
+        quadword.dwords[0] = read_hwreg();
+        quadword.dwords[1] = read_hwreg();
+        download_output.try_push(quadword);
+    }
+    if ((transfer_active_ || !transfer_bytes_.empty()) && !download_scheduled_) {
+        download_scheduled_ = true;
+        scheduler_.schedule(scheduler_.now() + retry_delay, download_event_);
     }
 }
 

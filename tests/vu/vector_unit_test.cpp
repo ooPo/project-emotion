@@ -3,7 +3,9 @@
 #include "vu/vector_unit.h"
 
 #include <catch2/catch_test_macros.hpp>
+#include <functional>
 #include <initializer_list>
+#include <vector>
 
 namespace {
 
@@ -436,4 +438,30 @@ TEST_CASE("unimplemented macro instructions report themselves") {
     VectorUnits units;
 
     CHECK_FALSE(units.execute_macro(0x4A00003A)); // Reserved
+}
+
+TEST_CASE("VU: with VU1 in another domain, the EE sees a view of it and changes it later") {
+    constexpr u32 vi_window = 0x420;
+    constexpr u32 vpu_stat = 29;
+    constexpr u32 vu1_busy = 1u << 8;
+
+    VectorUnits units;
+    std::vector<std::function<void()>> posted;
+    units.share_vu1([&](std::function<void()> change) { posted.push_back(std::move(change)); });
+
+    units.vu1().registers().vi[1] = 7;
+    CHECK(units.read_vu0_data(vi_window + 1, 0) == 0);
+
+    units.update_vu1_view(true);
+    CHECK(units.read_vu0_data(vi_window + 1, 0) == 7);
+    CHECK((units.read_control(vpu_stat) & vu1_busy) != 0);
+
+    units.write_vu0_data(vi_window + 2, 0, 9);
+    CHECK(units.read_vu0_data(vi_window + 2, 0) == 9);
+    CHECK(units.vu1().registers().vi[2] == 0);
+
+    for (const auto& change : posted) {
+        change();
+    }
+    CHECK(units.vu1().registers().vi[2] == 9);
 }

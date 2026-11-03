@@ -99,9 +99,43 @@ constexpr bool has_lane(u32 dest, u32 lane) {
 
 } // namespace
 
+// Changes VU1 at once, or at the next boundary when it's in another domain.
+void VectorUnits::touch_vu1(std::function<void()> change) {
+    if (post_to_vu1_) {
+        post_to_vu1_(std::move(change));
+    } else {
+        change();
+    }
+}
+
+bool VectorUnits::vu1_busy() {
+    if (post_to_vu1_) {
+        return vu1_running_view_;
+    }
+    return busy && busy(1);
+}
+
+void VectorUnits::write_vu1_window(VuRegisters& registers, u32 quadword, u32 lane, u32 value) {
+    if (quadword < window_integers) {
+        const u32 reg = quadword - window_start;
+        if (reg != 0) {
+            registers.vf[reg][lane] = value;
+        }
+    } else if (lane == 0 && quadword < window_controls) {
+        const u32 reg = quadword - window_integers;
+        if (reg != 0) {
+            registers.vi[reg] = static_cast<u16>(value);
+        }
+    } else if (lane == 0) {
+        if (u32* control = window_control(registers, quadword - window_controls)) {
+            *control = value;
+        }
+    }
+}
+
 u32 VectorUnits::read_vu0_data(u32 quadword, u32 lane) {
     if (quadword >= window_start && quadword < window_end) {
-        VuRegisters& registers = vu1_.registers();
+        VuRegisters& registers = post_to_vu1_ ? vu1_view_ : vu1_.registers();
 
         if (quadword < window_integers) {
             return registers.vf[quadword - window_start][lane];
@@ -124,20 +158,12 @@ u32 VectorUnits::read_vu0_data(u32 quadword, u32 lane) {
 
 void VectorUnits::write_vu0_data(u32 quadword, u32 lane, u32 value) {
     if (quadword >= window_start && quadword < window_end) {
-        VuRegisters& registers = vu1_.registers();
-
-        if (quadword < window_integers) {
-            const u32 reg = quadword - window_start;
-            if (reg != 0) {
-                registers.vf[reg][lane] = value;
-            }
-        } else if (lane == 0 && quadword < window_controls) {
-            vu1_.write_integer(quadword - window_integers, static_cast<u16>(value));
-        } else if (lane == 0) {
-            if (u32* control = window_control(registers, quadword - window_controls)) {
-                *control = value;
-            }
+        if (post_to_vu1_) {
+            write_vu1_window(vu1_view_, quadword, lane, value); // So the EE sees its own write
         }
+        touch_vu1([this, quadword, lane, value] {
+            write_vu1_window(vu1_.registers(), quadword, lane, value);
+        });
         return;
     }
 
@@ -282,8 +308,7 @@ u32 VectorUnits::read_control(u32 reg) {
     case reg_cmsar0: return cmsar0_;
     case reg_fbrst: return fbrst_;
     case reg_vpu_stat:
-        return (busy && busy(0) ? vpu_stat_vu0_busy : 0) |
-               (busy && busy(1) ? vpu_stat_vu1_busy : 0);
+        return (busy && busy(0) ? vpu_stat_vu0_busy : 0) | (vu1_busy() ? vpu_stat_vu1_busy : 0);
     default: return 0; // CMSAR1 is write-only, and the rest are reserved
     }
 }
@@ -306,7 +331,7 @@ void VectorUnits::write_control(u32 reg, u32 value) {
     case reg_cmsar1:
         cmsar1_ = value;
         if (on_start) {
-            on_start(1, value * micro_instruction_size);
+            touch_vu1([this, value] { on_start(1, value * micro_instruction_size); });
         }
         break;
     case reg_fbrst:
@@ -314,7 +339,10 @@ void VectorUnits::write_control(u32 reg, u32 value) {
             vu0_.reset();
         }
         if ((value & fbrst_reset_vu1) != 0) {
-            vu1_.reset();
+            if (post_to_vu1_) {
+                vu1_view_.reset();
+            }
+            touch_vu1([this] { vu1_.reset(); });
         }
         fbrst_ = value & fbrst_stored;
         break;

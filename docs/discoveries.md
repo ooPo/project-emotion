@@ -803,11 +803,12 @@ little of its time is drawing.
 
 *Decision.* Domains run to the same boundary, one window at a time, each on its own thread, and
 then meet. Everything that crosses domains happens at the meeting, with every domain paused, in a
-fixed order: accesses that had to wait, then channel contents, then posted calls. A run therefore
+fixed order: channel contents, then posted calls, then accesses that had to wait. (The first
+order put waiting accesses first; see the graphics domain below for why it changed.) A run therefore
 depends only on guest state. `MachineBuilder` works out which domain a port or device is in from
 its address, since ports are members of their devices, so links between devices in one domain
 stay direct calls, and a machine of one domain runs exactly as before. A cross-domain channel is
-an outbox and an inbox of the same size, so it holds up to twice as much as one would.
+an outbox and an inbox, each holding a window's worth at one item per EE cycle.
 
 *Decision.* A device reached from another domain's bus becomes a stand-in that stalls the caller
 until the boundary, as the architecture planned. Only processes can stall, since an event can't
@@ -837,6 +838,35 @@ asleep made no difference, since the standard library already skips the system c
 *Observed.* Katamari Damacy's frame after the tutorial was the same with windows of 1,024, 4,096
 and 16,384 cycles. A different window changes when crossings land, but the game's picture
 doesn't depend on it there. The BIOS menu differs from the one-thread run, as expected.
+
+### The graphics side on a thread of its own
+
+*Decision.* VU1 moved with VIF1, the GIF and the GS, not alone. The GIF arbitrates between PATH1
+and PATH2 from VU1 and VIF1 and PATH3 from the DMAC, and VIF1's MSKPATH3 must take effect in step
+with PATH2's data, so splitting the GIF from VU1 would delay masks against the paths they mask.
+PATH3 and VIF1's DMA arrive through channels instead. The EE sees VU1's registers and whether it
+is running as they were at the last boundary, and its CMSAR1 and FBRST writes reach VU1 at the
+next. A VIF1 download comes back from the GS through a channel, as on hardware, where the
+single-domain machine still reads HWREG directly.
+
+*Observed.* Three things went wrong on the way, each worth knowing:
+
+- A cross-domain channel first had the FIFO's own size at each end, and contents move only at
+  boundaries, so DMA could carry 16 quadwords per window, about 18 MB/s. Textures arrived late
+  and the menu's button icons came out garbled. The IOP's SIF DMA had had the same limit
+  unnoticed. Each end now holds a window's worth.
+- Boundaries ran waiting accesses before channel contents. The DMAC reports a transfer done as
+  soon as its data is in the outbox, so the EE could reset the GIF, a waiting write, and have the
+  reset land before the data it had sent earlier. Channel contents and posts now come first, since
+  an access that waits is the last thing its process did in the window.
+- PS2LOGO waits for the GIF to go idle by polling GIF_STAT up to 16 million times. A waiting read
+  costs a whole window, so that loop took minutes of guest time instead of a fraction of a
+  second. Status registers that software polls, GIF_STAT, VIF1_STAT and the GS's CSR, now read
+  from a view taken at each boundary, as the SIF registers do, and never wait.
+
+*Observed.* With three domains, Katamari Damacy's tutorial runs in 41.2 s instead of 56.9 s on one
+thread, 58% of real speed instead of 42%, and boots to it in 473 s instead of 627 s. Its frame
+there is the same as with one thread or two.
 
 ## Still unexplained
 

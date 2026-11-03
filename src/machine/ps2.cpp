@@ -23,17 +23,53 @@ Ps2 make_ps2(std::span<const u8> bios, Ps2Layout layout) {
     auto& system_registers = m.add<EeSystemRegisters>(intc, sif);
     auto& boot_status = m.add<EeBootStatusRegisters>();
     auto& dmac = m.add<EeDmac>(bus, std::span<u8>{ee.state().scratchpad});
+    // VU1, VIF1, the GIF and the GS make up the graphics side, which can run in a domain of its
+    // own. Devices go in the same order either way, so that one domain runs exactly as before.
+    const bool graphics_thread = layout == Ps2Layout::Threads;
+    const auto graphics_side = [&] {
+        if (graphics_thread) {
+            m.use_domain(2);
+        }
+    };
+    const auto ee_side = [&] { m.use_domain(0); };
+
+    graphics_side();
     auto& gif = m.add<Gif>();
     auto& gs = m.add<Gs>();
+    ee_side();
     auto& ipu = m.add<Ipu>();
     auto& vu0_core = m.add<VuCore>(vector_units, 0u);
+    graphics_side();
     auto& vu1_core = m.add<VuCore>(vector_units, 1u);
+    ee_side();
     auto& vif0 = m.add<Vif>(vector_units.vu0(), vu0_core, 0u);
+    graphics_side();
     auto& vif1 = m.add<Vif>(vector_units.vu1(), vu1_core, 1u);
-    auto& vif_gif_registers = m.add<VifGifRegisters>(gif, vif0, vif1);
+    auto& vu1_code_port =
+        m.add<MemoryPort>(vector_units.vu1().code(), VectorUnits::vu1_code_address);
+    auto& vu1_data_port =
+        m.add<MemoryPort>(vector_units.vu1().data(), VectorUnits::vu1_data_address);
+    ee_side();
+
+    // The EE reaches the graphics side's registers directly, or by waiting for a boundary. The
+    // status registers that software polls come from a view instead, so a polling loop runs at
+    // full speed and sees each boundary's status.
+    constexpr u32 gif_stat = Gif::register_address + 0x20;
+    constexpr u32 gs_csr = Gs::base_address + 0x1000;
+    auto& gif_on_ee = m.reach(&ee, gif, {{gif_stat, 4}});
+    auto& gs_on_ee = m.reach(&ee, gs, {{gs_csr, 4}, {gs_csr, 8}});
+    auto& vif1_on_ee = m.reach(&ee, vif1, {{Vif::register_address(1), 4}});
+    auto& vif_gif_registers = m.add<VifGifRegisters>(gif_on_ee, vif0, vif1_on_ee);
+
+    if (graphics_thread) {
+        vector_units.share_vu1(m.link(&vector_units, &vu1_core,
+                                      [](const std::function<void()>& change) { change(); }));
+        m.after_boundary(
+            [&vector_units, &vu1_core] { vector_units.update_vu1_view(vu1_core.running()); });
+    }
 
     // The IOP's side, which can run in a domain of its own.
-    const bool iop_thread = layout == Ps2Layout::IopThread;
+    const bool iop_thread = layout != Ps2Layout::OneDomain;
     if (iop_thread) {
         m.use_domain(1);
     }
@@ -70,6 +106,11 @@ Ps2 make_ps2(std::span<const u8> bios, Ps2Layout layout) {
     m.connect(ipu.output, dmac.ipu_input, "ipu.out", Ipu::fifo_capacity);
     m.connect(dmac.sif1_output, iop_dmac.sif1_input, "sif1", Sif::fifo_capacity);
     m.connect(iop_dmac.sif0_output, dmac.sif0_input, "sif0", Sif::fifo_capacity);
+    // A VIF1 download reads the GS directly, or through a channel from another domain.
+    if (graphics_thread) {
+        m.connect(gs.download_output, dmac.vif1_download_input, "gs.download",
+                  Vif::fifo_capacity(1));
+    }
     gif.attach();
     vif0.attach();
     vif1.attach();
@@ -82,6 +123,14 @@ Ps2 make_ps2(std::span<const u8> bios, Ps2Layout layout) {
     bus.map_memory(0, ram, Bus::Access::ReadWrite);
     bus.map_memory(ps2_rom_base, rom, Bus::Access::ReadOnly);
     vector_units.map(bus);
+    if (graphics_thread) {
+        bus.map_device(VectorUnits::vu1_code_address,
+                       static_cast<u32>(vector_units.vu1().code().size()),
+                       m.reach(&ee, vu1_code_port));
+        bus.map_device(VectorUnits::vu1_data_address,
+                       static_cast<u32>(vector_units.vu1().data().size()),
+                       m.reach(&ee, vu1_data_port));
+    }
     // The EE can reach IOP RAM directly, which in another domain means waiting for a boundary.
     if (iop_thread) {
         bus.map_device(ps2_iop_ram_on_ee, static_cast<u32>(ps2_iop_ram_size),
@@ -108,10 +157,10 @@ Ps2 make_ps2(std::span<const u8> bios, Ps2Layout layout) {
     bus.map_device(Ipu::fifo_address, Bus::page_size, ipu);
     bus.map_device(Gif::register_address, Bus::page_size, vif_gif_registers);
     bus.map_device(Vif::fifo_address(0), Bus::page_size, vif0);
-    bus.map_device(Vif::fifo_address(1), Bus::page_size, vif1);
-    bus.map_device(Gif::fifo_address, Bus::page_size, gif);
+    bus.map_device(Vif::fifo_address(1), Bus::page_size, vif1_on_ee);
+    bus.map_device(Gif::fifo_address, Bus::page_size, gif_on_ee);
     bus.map_device(EeDmac::base_address, EeDmac::mapped_size, dmac);
-    bus.map_device(Gs::base_address, Gs::mapped_size, gs);
+    bus.map_device(Gs::base_address, Gs::mapped_size, gs_on_ee);
     bus.map_device(EeSystemRegisters::base_address, EeSystemRegisters::mapped_size,
                    system_registers);
 
@@ -151,7 +200,7 @@ Ps2 make_ps2(std::span<const u8> bios, Ps2Layout layout) {
     vu0_core.on_idle = [&vif0] { vif0.wake(); };
     vu1_core.on_idle = [&vif1] { vif1.wake(); };
     vif0.on_interrupt = [&intc] { intc.raise(EeIntc::vif0); };
-    vif1.on_interrupt = [&intc] { intc.raise(EeIntc::vif1); };
+    vif1.on_interrupt = m.link(&vif1, &intc, [&intc] { intc.raise(EeIntc::vif1); });
     vif1.on_path3_mask = [&gif](bool masked) { gif.set_vif_path3_mask(masked); };
     timers.on_interrupt = [&intc](u32 timer) { intc.raise(EeIntc::timer0 + timer); };
     intc.on_int0 = [&ee](bool asserted) { ee.set_interrupt_line(cop0::cause_ip2, asserted); };
@@ -159,24 +208,33 @@ Ps2 make_ps2(std::span<const u8> bios, Ps2Layout layout) {
     dmac.on_condition = [&ee](bool condition) { ee.set_cp0_condition(condition); };
     gif.on_gs_write = [&gs](u8 address, u64 value) { gs.write_register(address, value); };
     gif.on_gs_read = [&gs] { return gs.read_hwreg(); };
-    dmac.gs_read = [&gs] { return gs.read_hwreg(); };
+    if (!graphics_thread) {
+        dmac.gs_read = [&gs] { return gs.read_hwreg(); };
+    }
     ipu.on_interrupt = [&intc] { intc.raise(EeIntc::ipu); };
-    gs.on_interrupt = [&intc] { intc.raise(EeIntc::gs); };
-    // The blanks reach the IOP too, at the next boundary when it has a domain of its own.
+    gs.on_interrupt = m.link(&gs, &intc, [&intc] { intc.raise(EeIntc::gs); });
+    // The blanks reach the EE and IOP, at the next boundary from another domain.
     auto iop_hblank = m.link(&gs, &iop_timers, [&iop_timers] { iop_timers.hblank(); });
     auto iop_vblank = m.link(&gs, &iop_intc, [&iop_intc](bool high) {
         iop_intc.raise(high ? IopIntc::vblank_start : IopIntc::vblank_end);
     });
-    gs.on_hblank = [&timers, iop_hblank](bool high) {
-        timers.set_gate(EeTimers::Gate::HBlank, high);
+    auto ee_hblank = m.link(
+        &gs, &timers, [&timers](bool high) { timers.set_gate(EeTimers::Gate::HBlank, high); });
+    auto ee_vblank = m.link(&gs, &intc, [&intc](bool high) {
+        intc.raise(high ? EeIntc::vblank_start : EeIntc::vblank_end);
+    });
+    auto ee_vblank_gate = m.link(
+        &gs, &timers, [&timers](bool high) { timers.set_gate(EeTimers::Gate::VBlank, high); });
+    gs.on_hblank = [ee_hblank, iop_hblank](bool high) {
+        ee_hblank(high);
         if (high) {
             iop_hblank();
         }
     };
-    gs.on_vblank = [&intc, &timers, iop_vblank](bool high) {
-        intc.raise(high ? EeIntc::vblank_start : EeIntc::vblank_end);
+    gs.on_vblank = [ee_vblank, iop_vblank, ee_vblank_gate](bool high) {
+        ee_vblank(high);
         iop_vblank(high);
-        timers.set_gate(EeTimers::Gate::VBlank, high);
+        ee_vblank_gate(high);
     };
     dmac.publish_signals();
 

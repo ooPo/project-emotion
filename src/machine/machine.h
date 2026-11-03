@@ -8,10 +8,12 @@
 #include "sim/port.h"
 #include "sim/scheduler.h"
 
+#include <algorithm>
 #include <cassert>
 #include <concepts>
 #include <cstddef>
 #include <functional>
+#include <initializer_list>
 #include <memory>
 #include <span>
 #include <string>
@@ -78,10 +80,24 @@ public:
     u128 read(u32 address, unsigned bytes) override;
     void write(u32 address, unsigned bytes, u128 value) override;
 
+    // A register to read from a view taken at each boundary, instead of waiting for one. It must
+    // be one that reading doesn't change, such as a status register that software polls.
+    void view(u32 address, unsigned bytes) { views_.push_back({address, bytes, {}}); }
+
+    // Takes the views again, with every domain paused.
+    void update_views();
+
 private:
+    struct View {
+        u32 address;
+        unsigned bytes;
+        u128 value;
+    };
+
     Clock* clock_;
     Scheduler& from_;
     IoDevice& device_;
+    std::vector<View> views_;
 };
 
 class MachineBuilder {
@@ -129,6 +145,12 @@ public:
         const std::size_t sender = domain_of(&from);
         const std::size_t receiver = domain_of(&to);
 
+        // Across domains, contents move only at boundaries, so each end holds a window's worth at
+        // one item per EE cycle. A FIFO's own size would limit a DMA channel to a FIFO per window.
+        if (sender != receiver) {
+            capacity = std::max<std::size_t>(capacity, machine_.window_ / ticks_per_ee_cycle);
+        }
+
         auto outbox = make_channel<T>(sender, name, capacity);
         from.channel_ = outbox;
         to.channel_ = sender == receiver ? outbox : make_channel<T>(receiver, name, capacity);
@@ -173,11 +195,23 @@ public:
     // waits for a boundary from another.
     IoDevice& reach(const void* from, IoDevice& device);
 
+    // As reach(), with registers that `from` reads from a view taken at each boundary, so that
+    // polling them doesn't wait. Each is an address and a size in bytes.
+    IoDevice& reach(const void* from, IoDevice& device,
+                    std::initializer_list<std::pair<u32, unsigned>> views);
+
     // Work to do at every boundary, after channel contents move. A machine of one domain has
     // no boundaries, so this does nothing there.
     void on_boundary(std::function<void(Tick)> work) {
         if (machine_.clock_) {
             machine_.clock_->on_boundary(std::move(work));
+        }
+    }
+
+    // Work to do last at every boundary, after posted calls.
+    void after_boundary(std::function<void()> work) {
+        if (machine_.clock_) {
+            machine_.clock_->after_boundary(std::move(work));
         }
     }
 

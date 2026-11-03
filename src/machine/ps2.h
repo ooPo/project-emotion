@@ -35,6 +35,7 @@ inline constexpr u32 ps2_iop_ram_on_ee = 0x1C000000;
 enum class Ps2Layout {
     OneDomain, // Everything on one thread.
     IopThread, // The IOP and its devices on a thread of their own.
+    Threads,   // The IOP on one thread, and VU1 with VIF1 on another.
 };
 
 // A running stock PS2. The references stay valid for the life of `machine`.

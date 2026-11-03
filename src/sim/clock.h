@@ -14,9 +14,10 @@ class Scheduler;
 
 // Keeps several domains in step. Each domain is a scheduler on a host thread of its own, and they
 // all run to the same boundary, one window at a time, then meet. Everything that crosses domains
-// happens there, with every domain paused, in a fixed order: accesses that had to wait, then
-// channel contents, then posted messages. A run therefore depends only on guest state, however
-// the threads happen to be timed.
+// happens there, with every domain paused, in a fixed order: channel contents, then posted
+// messages, then accesses that had to wait. An access that waits is the last thing its process
+// did in the window, so what it sent before arrives first. A run depends only on guest state,
+// however the threads happen to be timed.
 class Clock {
 public:
     explicit Clock(Tick window);
@@ -41,11 +42,18 @@ public:
     // paused, and then it carries on from the boundary's time.
     void stall_until_boundary(Scheduler& from, std::function<void()> action);
 
-    // Runs at every boundary, after the stalls, in the order added. Cross-domain channels move
-    // their contents here.
+    // Runs at every boundary, before posts and stalls, in the order added. Cross-domain channels
+    // move their contents here.
     void on_boundary(std::function<void(Tick)> transfer) {
         transfers_.push_back(std::move(transfer));
     }
+
+    // Runs last at every boundary, once posted calls have run, such as to take a view of one
+    // domain for others to read in the next window.
+    void after_boundary(std::function<void()> work) { endings_.push_back(std::move(work)); }
+
+    // Runs the after_boundary() work, such as after loading a state.
+    void finish_boundary();
 
 private:
     struct Stall {
@@ -75,6 +83,7 @@ private:
     Tick time_ = 0;
     std::vector<std::unique_ptr<Domain>> domains_;
     std::vector<std::function<void(Tick)>> transfers_;
+    std::vector<std::function<void()>> endings_;
 
     // Each window, the coordinator publishes a boundary and bumps the round, and each worker
     // runs its domain and counts itself done.

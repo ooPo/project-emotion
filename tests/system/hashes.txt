@@ -3,6 +3,6 @@ bigtex 0x1f48452c58a190f1
 coverflow 0xd9a110cca296d485
 disc-cd 0xdd07f3045b756a3b
 disc-dvd 0xdd07f3045b756a3b
-disc-dvd-t 0xe33b6900b07236bb
+disc-dvd-t 0x5ad63a9968a1e1bb
 menu 0x1e24c935358c8111
-menu-t 0x1a82d573b16a1fb1
+menu-t 0x9dfab58a6af0ca2d

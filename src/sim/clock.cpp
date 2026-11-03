@@ -142,14 +142,6 @@ void Clock::meet(Tick boundary) {
         domain->scheduler->reach(boundary);
     }
 
-    for (const auto& domain : domains_) {
-        for (Stall& stall : domain->stalls) {
-            stall.action();
-            stall.process->wake(boundary);
-        }
-        domain->stalls.clear();
-    }
-
     for (const auto& transfer : transfers_) {
         transfer(boundary);
     }
@@ -160,5 +152,21 @@ void Clock::meet(Tick boundary) {
         for (Post& post : posts) {
             post.action();
         }
+    }
+
+    for (const auto& domain : domains_) {
+        for (Stall& stall : domain->stalls) {
+            stall.action();
+            stall.process->wake(boundary);
+        }
+        domain->stalls.clear();
+    }
+
+    finish_boundary();
+}
+
+void Clock::finish_boundary() {
+    for (const auto& ending : endings_) {
+        ending();
     }
 }

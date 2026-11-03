@@ -8,6 +8,7 @@
 #include "gs/draw_thread.h"
 #include "gs/gs_renderer.h"
 #include "gs/vram.h"
+#include "sim/port.h"
 #include "sim/scheduler.h"
 
 #include <array>
@@ -24,7 +25,7 @@ public:
         archive(vram_, registers_, queue_, queued_, clut_, clut_base_0_, clut_base_1_, busy_until_,
                 privileged_, csr_, imr_, interrupt_line_, busdir_, signal_id_, label_id_, timing_,
                 scanout_, line_, odd_field_, transfer_active_, transfer_x_, transfer_y_,
-                transfer_bytes_);
+                transfer_bytes_, download_scheduled_);
     }
 
     static constexpr u32 base_address = 0x12000000;
@@ -103,6 +104,10 @@ public:
         drawing_.use(*renderer_);
     }
 
+    // When connected, a VRAM to host transfer is pushed out here as it starts, for a reader in
+    // another domain. Otherwise the reader takes it from read_hwreg().
+    Output<u128> download_output;
+
     std::function<void()> on_interrupt;
     std::function<void(bool)> on_hblank;
     std::function<void(bool)> on_vblank;
@@ -120,6 +125,7 @@ private:
     void raise_status(u32 flag);
     void update_interrupt();
     void start_transfer(u32 direction);
+    void push_download();
     void write_transfer_bytes(u64 value);
     void write_transfer_pixel(u32 value);
     u32 read_transfer_pixel();
@@ -130,6 +136,8 @@ private:
     EventType begin_line_event_;
     EventType end_hblank_event_;
     EventType finish_event_;
+    EventType download_event_;
+    bool download_scheduled_ = false;
     Vram vram_;
     std::unique_ptr<GsRenderer> renderer_;
     GsDrawThread drawing_;

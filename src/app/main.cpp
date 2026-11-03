@@ -598,7 +598,7 @@ int usage() {
     std::println(stderr, "  --trace       also log every instruction");
     std::println(stderr, "  --window      show the display in a window");
     std::println(stderr, "  --progress    print the machine's state every billion cycles");
-    std::println(stderr, "  --threaded    run the IOP on a thread of its own");
+    std::println(stderr, "  --threaded    run the IOP, and VU1 with VIF1, on threads of their own");
     std::println(stderr, "  --elf <path>  with --bios, run a program once the kernel is up");
     std::println(stderr, "  --host <folder>  serve the host: device from a folder");
     std::println(stderr, "  --config <path>  keep the console's settings in a file");
@@ -829,7 +829,7 @@ int main(int argc, char** argv) {
         logging::set_level(logging::Level::Trace);
     }
 
-    const Ps2Layout layout = options.threaded ? Ps2Layout::IopThread : Ps2Layout::OneDomain;
+    const Ps2Layout layout = options.threaded ? Ps2Layout::Threads : Ps2Layout::OneDomain;
     const bool boot_bios = !args.empty() && args[0] == "--bios";
     const std::size_t path_index = boot_bios ? 1 : 0;
 

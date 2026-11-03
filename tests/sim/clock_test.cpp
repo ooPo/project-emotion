@@ -229,6 +229,24 @@ TEST_CASE("reaching into another domain waits for a boundary, and sees it as it 
     CHECK(reader.seen == expected);
 }
 
+TEST_CASE("a viewed register reads as it was at the last boundary, without waiting") {
+    MachineBuilder m{Scheduler::default_slice, window};
+    auto& counter = m.add<Counter>();
+    auto& reg = m.add<Register>();
+    counter.target = &reg;
+    m.use_domain(1);
+    auto& reader = m.add<Reader>();
+    reader.target = &m.reach(&reader, reg, {{0, 4}});
+
+    Machine machine = m.build();
+    machine.run_until(290);
+
+    // Each read answers at once, with what the counter had written by the boundary before.
+    const std::vector<Received> expected = {{0, 30},   {0, 60},   {0, 90},   {14, 120}, {14, 150},
+                                            {14, 180}, {28, 210}, {28, 240}, {28, 270}};
+    CHECK(reader.seen == expected);
+}
+
 TEST_CASE("a machine with two domains saves and resumes exactly") {
     const auto build = [](std::vector<Received>& trace) {
         MachineBuilder m{Scheduler::default_slice, window};

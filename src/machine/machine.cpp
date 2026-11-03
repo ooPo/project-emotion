@@ -89,9 +89,18 @@ void Machine::load_state(std::span<const u8> bytes) {
     if (!archive.at_end()) {
         throw StateError{"this state is too long for this build"};
     }
+    if (clock_) {
+        clock_->finish_boundary(); // Views of other domains follow the loaded state.
+    }
 }
 
 u128 RemoteDevice::read(u32 address, unsigned bytes) {
+    for (const View& view : views_) {
+        if (view.address == address && view.bytes == bytes) {
+            return view.value;
+        }
+    }
+
     u128 value{};
     clock_->stall_until_boundary(from_, [&] { value = device_.read(address, bytes); });
     return value;
@@ -126,6 +135,25 @@ std::size_t MachineBuilder::domain_of(const void* part) const {
         }
     }
     throw std::logic_error{"that isn't part of any device in this machine"};
+}
+
+void RemoteDevice::update_views() {
+    for (View& view : views_) {
+        view.value = device_.read(view.address, view.bytes);
+    }
+}
+
+IoDevice& MachineBuilder::reach(const void* from, IoDevice& device,
+                                std::initializer_list<std::pair<u32, unsigned>> views) {
+    IoDevice& reached = reach(from, device);
+    if (auto* remote = dynamic_cast<RemoteDevice*>(&reached)) {
+        for (const auto& [address, bytes] : views) {
+            remote->view(address, bytes);
+        }
+        machine_.clock_->after_boundary([remote] { remote->update_views(); });
+        remote->update_views();
+    }
+    return reached;
 }
 
 IoDevice& MachineBuilder::reach(const void* from, IoDevice& device) {
