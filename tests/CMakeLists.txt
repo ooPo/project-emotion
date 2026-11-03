@@ -18,6 +18,7 @@ add_executable(ps2_tests
     ee/jit_test.cpp
     ee/mmi_test.cpp
     ee/mmu_test.cpp
+    ee/poll_loop_test.cpp
     ee/programs_test.cpp
     ee/system_registers_test.cpp
     ee/timers_test.cpp

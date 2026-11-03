@@ -944,6 +944,35 @@ Disgaea's battle demo runs at 35% of real speed instead of 22%, and Sonic at 45%
 with the same frames. Their EE still runs 74% to 91% of the time with the JIT, so what it hands
 to the interpreter, loads and stores above all, is worth compiling next.
 
+### Loads, stores and poll loops
+
+*Decision.* The JIT now compiles loads and stores. A small table per translation context maps
+virtual pages to host memory, one for loads and one for stores, and an access whose page is
+there goes straight to it. Anything else goes to the interpreter as before, which adds plain
+memory pages to the table. Pages holding code are left out of the store table, so writes to them
+still reach the bus, which forgets the code. Since a block may or may not call the interpreter
+on the way, R14 holds the cycles already reported, and every exit hands back the rest.
+
+*Observed.* That made Disgaea slower. Counting what still reached the interpreter showed why:
+220 million reads of `INTC_STAT` in two billion cycles, from a loop waiting for vblank, each now
+costing a little more. Sonic, running in an emulator on the EE, had the same loop with an early
+exit. Both games spent most of their EE time asking whether vblank had come.
+
+*Decision.* Such a loop can be skipped like a loop of NOPs. A read of a status register that only
+changes when an event runs, and that reading doesn't change, arms a search for a short backward
+branch after it. The loop between must hold only loads, integer arithmetic and forward exits,
+none of them carrying a value from one pass to the next, so running it again leaves just what
+running it once did. Every load must read memory or such a register. Then, when the branch goes
+round, the rest of the slice is spent at once. The interpreter does this, and the JIT lets it
+finish any loop it arms, so both engines stay identical. Nothing armed outlives a slice, so a
+saved state never needs it.
+
+*Observed.* Every system check kept its hash, and the gsKit samples, which wait for vblank too,
+check four times as fast. With the JIT and `--threaded`, Disgaea's battle demo runs at 55% of
+real speed instead of 35%, and Sonic at 156% instead of 45%. With one thread, Sonic only reaches
+59%, because the IOP's and SPU2's events end the EE's slices often, and a skip only reaches the
+end of one.
+
 ## Still unexplained
 
 - What the block at `0x1A000000` is.

@@ -48,6 +48,7 @@ add_library(ps2_ee STATIC
     ee/ee_intc.cpp
     ee/ee_interpreter.cpp
     ee/ee_jit.cpp
+    ee/ee_poll_loop.cpp
     ee/ee_mmi.cpp
     ee/ee_mmu.cpp
     ee/ee_state.cpp

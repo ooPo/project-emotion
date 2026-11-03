@@ -5,6 +5,8 @@
 #include <cassert>
 #include <cstddef>
 #include <cstring>
+#include <initializer_list>
+#include <optional>
 #include <span>
 
 // Writes x86-64 machine code into a buffer. It covers only what the EE JIT needs: moves between
@@ -52,6 +54,17 @@ enum class Alu : u8 { add = 0, or_ = 1, and_ = 4, sub = 5, xor_ = 6, cmp = 7 };
 
 // Group 2 shifts, by /digit.
 enum class Shift : u8 { shl = 4, shr = 5, sar = 7 };
+
+// A memory operand: base + index + offset. The index may be left out.
+struct Mem {
+    Reg base;
+    s32 offset = 0;
+    std::optional<Reg> index = std::nullopt;
+};
+
+// Widths of memory accesses, and how a narrow load fills the rest of its register.
+enum class Load : u8 { s8, u8, s16, u16, s32, u32, u64 };
+enum class Width : u8 { b8, b16, b32, b64 };
 
 // A place in the code that a jump can be pointed at later.
 struct Label {
@@ -192,6 +205,35 @@ public:
         modrm(3, 4, reg);
     }
 
+    // Loads from any memory operand into a 64-bit register, extended as asked.
+    void load(Load kind, Reg dst, Mem at) {
+        switch (kind) {
+        case Load::s8: address(true, {0x0F, 0xBE}, dst, at); break;
+        case Load::u8: address(false, {0x0F, 0xB6}, dst, at); break;
+        case Load::s16: address(true, {0x0F, 0xBF}, dst, at); break;
+        case Load::u16: address(false, {0x0F, 0xB7}, dst, at); break;
+        case Load::s32: address(true, {0x63}, dst, at); break;
+        case Load::u32: address(false, {0x8B}, dst, at); break;
+        case Load::u64: address(true, {0x8B}, dst, at); break;
+        }
+    }
+
+    // Stores the low part of `src`. For a byte, `src` must be RAX, RCX, RDX or RBX.
+    void store(Width width, Mem at, Reg src) {
+        switch (width) {
+        case Width::b8: address(false, {0x88}, src, at); break;
+        case Width::b16:
+            byte(0x66);
+            address(false, {0x89}, src, at);
+            break;
+        case Width::b32: address(false, {0x89}, src, at); break;
+        case Width::b64: address(true, {0x89}, src, at); break;
+        }
+    }
+
+    // Compares a 32-bit value in memory with a register.
+    void compare(Mem at, Reg reg) { address(false, {0x39}, reg, at); }
+
     void call(const void* function) {
         mov64(rax, reinterpret_cast<u64>(function));
         byte(0xFF);
@@ -244,6 +286,21 @@ private:
         byte(opcode);
         modrm(3, reg, rm);
     }
+    // Any memory operand, always through a SIB byte and with a 32-bit offset, which keeps one
+    // encoding for every base, RSP and R12 included.
+    void address(bool wide, std::initializer_list<u8> opcode, Reg reg, Mem at) {
+        constexpr u8 no_index = 4;
+        const u8 index = at.index ? static_cast<u8>(*at.index) : no_index;
+        assert(index != x64::rsp);
+        rex(wide, reg, at.index ? index : 0, at.base);
+        for (const u8 part : opcode) {
+            byte(part);
+        }
+        modrm(2, reg, 4);
+        byte(static_cast<u8>(((index & 7) << 3) | (at.base & 7)));
+        u32_(static_cast<u32>(at.offset));
+    }
+
     // [RBX + offset], with a 32-bit offset.
     void memory(bool wide, u8 opcode, Reg reg, s32 offset) {
         rex(wide, reg, 0, rbx);

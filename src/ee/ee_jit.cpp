@@ -51,8 +51,14 @@ constexpr auto hi_offset = static_cast<s32>(offsetof(EeState, hi));
 constexpr auto lo_offset = static_cast<s32>(offsetof(EeState, lo));
 
 // Blocks run inside the trampoline's frame: RBX holds the guest state, RBP the JIT, and R12 and
-// R13 a branch's target across its delay slot. RSP stays put, this far below the frame's top.
+// R13 a branch's target across its delay slot, R14 the cycles already reported, and R15 the
+// tables of fast pages. RSP stays put, this far below the frame's top.
 constexpr u8 frame_size = 64;
+
+constexpr s32 load_table_offset = static_cast<s32>(offsetof(EeJit::FastPages, load));
+constexpr s32 store_table_offset = static_cast<s32>(offsetof(EeJit::FastPages, store));
+constexpr auto fast_page_entries = static_cast<s32>(EeJit::fast_page_entries);
+static_assert(sizeof(EeJit::FastPage) == 16 && offsetof(EeJit::FastPage, host) == 8);
 
 constexpr Cond inverse(Cond cond) {
     return static_cast<Cond>(cond ^ 1);
@@ -62,6 +68,7 @@ constexpr Cond inverse(Cond cond) {
 enum class Kind {
     Native,      // Compiled to x86-64
     Branch,      // Compiled, with its delay slot, and ends the block
+    Memory,      // A load or store, compiled with the interpreter behind it
     Interpreted, // Handed to the interpreter
     Last,        // Handed to the interpreter, and ends the block, as it may change the flow
 };
@@ -116,6 +123,20 @@ Kind classify(EeOp op, EeInstruction in, u32 address) {
     case EeOp::Xori:
     case EeOp::Lui:
     case EeOp::Daddiu: return Kind::Native;
+
+    case EeOp::Lb:
+    case EeOp::Lbu:
+    case EeOp::Lh:
+    case EeOp::Lhu:
+    case EeOp::Lw:
+    case EeOp::Lwu:
+    case EeOp::Ld:
+    case EeOp::Lq:
+    case EeOp::Sb:
+    case EeOp::Sh:
+    case EeOp::Sw:
+    case EeOp::Sd:
+    case EeOp::Sq: return Kind::Memory;
 
     case EeOp::Beq:
         // The interpreter decides whether to skip an idle loop, so it takes those branches.
@@ -175,6 +196,11 @@ u64 call_interpreter(EeJit* jit, EeState* state, u64 raw_and_op, u32 address, u3
     return jit->run_in_interpreter(*state, raw_and_op, address, pending, left_and_delay) ? 1 : 0;
 }
 
+u64 call_memory(EeJit* jit, EeState* state, u64 raw_and_op, u32 address, u32 pending,
+                u32 left_and_delay) {
+    return jit->run_memory_access(*state, raw_and_op, address, pending, left_and_delay) ? 1 : 0;
+}
+
 constexpr u32 delay_flag = 1u << 8;
 
 // Emits one block's instructions.
@@ -190,14 +216,16 @@ public:
 
     void compile(u32 start, std::span<const Item> items) {
         const auto count = static_cast<u32>(items.size());
+        e_.mov32(x64::r14, 0); // Nothing reported yet
 
         for (u32 i = 0; i < count; ++i) {
             const Item& item = items[i];
             const u32 address = start + i * 4;
-            ++unsynced_;
+            ++counted_;
 
             switch (item.kind) {
             case Kind::Native: native(item.op, item.in); break;
+            case Kind::Memory: memory(item, address, count - i - 1, Target::after(address)); break;
             case Kind::Interpreted:
             case Kind::Last:
                 interpreted(item, address, count - i - 1, Target::after(address));
@@ -246,26 +274,132 @@ private:
         }
     }
 
+    // Puts the cycles counted so far and not yet reported in `dst`. Whether the interpreter has
+    // been called, and so how many it has been told of, can depend on the path taken, so R14
+    // holds that at run time.
+    void unreported(Reg dst) {
+        e_.mov32(dst, counted_);
+        e_.alu(false, Alu::sub, dst, x64::r14);
+    }
+
     // Ends the block, handing back the cycles it hasn't reported yet.
     void leave(Target target) {
         store_pc(target);
-        e_.mov32(x64::rax, unsynced_);
+        unreported(x64::rax);
         e_.jump_to(exit_);
     }
 
     void interpreted(const Item& item, u32 address, u32 left, Target running_pc,
-                     bool in_delay_slot = false) {
+                     bool in_delay_slot = false, const void* thunk = nullptr) {
         store_pc(running_pc);
         e_.mov(true, x64::rdi, x64::rbp);
         e_.mov(true, x64::rsi, x64::rbx);
         e_.mov64(x64::rdx, u64{item.in.raw} | (u64{static_cast<u16>(item.op)} << 32));
         e_.mov32(x64::rcx, address);
-        e_.mov32(x64::r8, unsynced_);
+        unreported(x64::r8);
         e_.mov32(x64::r9, left | (in_delay_slot ? delay_flag : 0));
-        e_.call(reinterpret_cast<const void*>(&call_interpreter));
+        e_.call(thunk != nullptr ? thunk : reinterpret_cast<const void*>(&call_interpreter));
         e_.test(true, x64::rax, x64::rax);
         stops_.push_back(e_.jump(Cond::equal));
-        unsynced_ = 0;
+        e_.mov32(x64::r14, counted_);
+    }
+
+    // A load or store goes straight to host memory when its page is in the JIT's table of
+    // pages known to be plain memory, and to the interpreter otherwise, which also adds pages
+    // to the table. R15 points at the tables.
+    void memory(const Item& item, u32 address, u32 left, Target running_pc,
+                bool in_delay_slot = false) {
+        const EeInstruction in = item.in;
+        const u32 rs = in.rs();
+        const u32 rt = in.rt();
+
+        struct Access {
+            bool store;
+            u32 size;
+            x64::Load load = x64::Load::u64;
+            x64::Width width = x64::Width::b64;
+        };
+        Access access{};
+        switch (item.op) {
+        case EeOp::Lb: access = {false, 1, x64::Load::s8}; break;
+        case EeOp::Lbu: access = {false, 1, x64::Load::u8}; break;
+        case EeOp::Lh: access = {false, 2, x64::Load::s16}; break;
+        case EeOp::Lhu: access = {false, 2, x64::Load::u16}; break;
+        case EeOp::Lw: access = {false, 4, x64::Load::s32}; break;
+        case EeOp::Lwu: access = {false, 4, x64::Load::u32}; break;
+        case EeOp::Ld: access = {false, 8, x64::Load::u64}; break;
+        case EeOp::Lq: access = {false, 16}; break;
+        case EeOp::Sb: access = {true, 1, {}, x64::Width::b8}; break;
+        case EeOp::Sh: access = {true, 2, {}, x64::Width::b16}; break;
+        case EeOp::Sw: access = {true, 4, {}, x64::Width::b32}; break;
+        case EeOp::Sd: access = {true, 8, {}, x64::Width::b64}; break;
+        default: access = {true, 16}; break; // SQ
+        }
+
+        // A load into R0 still has to fault like one, so it's left to the interpreter.
+        if (!access.store && rt == 0) {
+            interpreted(item, address, left, running_pc, in_delay_slot);
+            return;
+        }
+
+        const auto call_slow = reinterpret_cast<const void*>(&call_memory);
+        std::vector<Label> slow;
+
+        // The address, in EAX.
+        load32(x64::rax, rs);
+        e_.alu(false, Alu::add, x64::rax, static_cast<s32>(in.signed_immediate()));
+        if (access.size == 16) {
+            e_.alu(false, Alu::and_, x64::rax, -16); // LQ and SQ ignore the low bits
+        } else if (access.size > 1) {
+            e_.mov(false, x64::rcx, x64::rax);
+            e_.alu(false, Alu::and_, x64::rcx, static_cast<s32>(access.size - 1));
+            slow.push_back(e_.jump(Cond::not_equal));
+        }
+
+        // The page's entry, at R15 + table + (page % entries) * 16, must name this page.
+        const s32 table = access.store ? store_table_offset : load_table_offset;
+        e_.mov(false, x64::rcx, x64::rax);
+        e_.shift(false, Shift::shr, x64::rcx, static_cast<u8>(page_bits));
+        e_.mov(false, x64::rdx, x64::rcx);
+        e_.alu(false, Alu::and_, x64::rdx, fast_page_entries - 1);
+        e_.shift(false, Shift::shl, x64::rdx, 4);
+        e_.compare(x64::Mem{x64::r15, table, x64::rdx}, x64::rcx);
+        slow.push_back(e_.jump(Cond::not_equal));
+        e_.load(x64::Load::u64, x64::rdx, x64::Mem{x64::r15, table + 8, x64::rdx});
+        e_.alu(false, Alu::and_, x64::rax, static_cast<s32>(page_offset_mask));
+
+        const auto at = [](s32 offset) { return x64::Mem{x64::rdx, offset, x64::rax}; };
+        const s32 gpr = gpr_offset(rt);
+        if (access.store) {
+            if (access.size == 16) {
+                load64(x64::rcx, rt);
+                e_.store(x64::Width::b64, at(0), x64::rcx);
+                if (rt == 0) {
+                    e_.store(x64::Width::b64, at(8), x64::rcx);
+                } else {
+                    e_.load64(x64::rcx, gpr + 8);
+                    e_.store(x64::Width::b64, at(8), x64::rcx);
+                }
+            } else {
+                load64(x64::rcx, rt);
+                e_.store(access.width, at(0), x64::rcx);
+            }
+        } else if (access.size == 16) {
+            e_.load(x64::Load::u64, x64::rcx, at(0));
+            e_.store64(gpr, x64::rcx);
+            e_.load(x64::Load::u64, x64::rcx, at(8));
+            e_.store64(gpr + 8, x64::rcx);
+        } else {
+            e_.load(access.load, x64::rcx, at(0));
+            e_.store64(gpr, x64::rcx);
+        }
+        const Label done = e_.jump();
+
+        for (const Label& label : slow) {
+            e_.bind(label);
+        }
+        interpreted(item, address, left, running_pc, in_delay_slot, call_slow);
+        e_.bind(done);
     }
 
     void branch(const Item& item, const Item& delay, u32 address) {
@@ -336,15 +470,17 @@ private:
         }
 
         std::optional<Label> not_taken;
-        u32 unsynced_at_branch = unsynced_;
+        const u32 counted_at_branch = counted_;
         if (likely) {
             not_taken = e_.jump(inverse(*taken));
         }
 
         // The delay slot.
-        ++unsynced_;
+        ++counted_;
         if (delay.kind == Kind::Native) {
             native(delay.op, delay.in);
+        } else if (delay.kind == Kind::Memory) {
+            memory(delay, address + 4, 0, target, true);
         } else {
             interpreted(delay, address + 4, 0, target, true);
         }
@@ -353,7 +489,7 @@ private:
         if (not_taken) {
             // A likely branch that isn't taken skips its delay slot.
             e_.bind(*not_taken);
-            unsynced_ = unsynced_at_branch;
+            counted_ = counted_at_branch;
             leave(Target::fixed(address + 8));
         }
     }
@@ -563,7 +699,7 @@ private:
 
     Emitter& e_;
     const u8* exit_;
-    u32 unsynced_ = 0;
+    u32 counted_ = 0; // Instructions so far in the block
     std::vector<Label> stops_;
 };
 
@@ -631,6 +767,7 @@ void EeJit::write_trampoline() {
     e.alu(true, Alu::sub, x64::rsp, 8); // Keeps calls from blocks 16-byte aligned
     e.mov(true, x64::rbx, x64::rdi);
     e.mov(true, x64::rbp, x64::rsi);
+    e.mov(true, x64::r15, x64::rcx);
     e.jump_to(x64::rdx);
 
     const std::size_t exit = e.size();
@@ -643,7 +780,7 @@ void EeJit::write_trampoline() {
     e.pop(x64::rbx);
     e.ret();
 
-    enter_ = reinterpret_cast<u64 (*)(EeState*, EeJit*, const u8*)>(code_.data());
+    enter_ = reinterpret_cast<u64 (*)(EeState*, EeJit*, const u8*, FastPages*)>(code_.data());
     exit_ = code_.data() + exit;
     blocks_start_ = (e.size() + 15) & ~std::size_t{15};
     code_used_ = blocks_start_;
@@ -695,6 +832,7 @@ void EeJit::forget_recent() {
 }
 
 void EeJit::forget_code() {
+    clear_fast_pages();
     for (const auto& [page, record] : code_pages_) {
         bus_.unwatch(page << page_bits);
     }
@@ -800,7 +938,8 @@ const EeJit::Block* EeJit::compile(u32 virtual_start, u32 physical_start) {
             // The delay slot must be on the same page, and something a block can run there.
             if (i + 1 < words_left) {
                 const BlockCompiler::Item delay = fetch(i + 1);
-                if (delay.kind == Kind::Native || delay.kind == Kind::Interpreted) {
+                if (delay.kind == Kind::Native || delay.kind == Kind::Memory ||
+                    delay.kind == Kind::Interpreted) {
                     items.push_back(item);
                     items.push_back(delay);
                 }
@@ -827,7 +966,14 @@ const EeJit::Block* EeJit::compile(u32 virtual_start, u32 physical_start) {
 
     // Writes to the words it came from must forget it, even if it couldn't be compiled.
     if (bus_.writable(physical_start)) {
-        CodePage& page = code_pages_[physical_start >> page_bits];
+        const u32 page_number = physical_start >> page_bits;
+        if (!code_pages_.contains(page_number)) {
+            // Stores to the page must now go through the bus, which watches it.
+            for (FastPagesFor& set : fast_pages_sets_) {
+                set.pages->store.fill({});
+            }
+        }
+        CodePage& page = code_pages_[page_number];
         const u32 first = (physical_start & page_offset_mask) / 4;
         for (u32 i = 0; i < std::max<u32>(1, block->length); ++i) {
             page.words[first + i] = true;
@@ -854,7 +1000,84 @@ bool EeJit::run_in_interpreter(EeState& state, u64 raw_and_op, u32 address, u32 
     // The block carries on only if nothing changed under it.
     return state.pc == expected_pc && !state.in_delay_slot && forgotten == forgotten_ &&
            interpreter_.remaining_cycles() >= (left_and_delay & 0xFF) &&
-           !ee_interrupt_pending(state);
+           !ee_interrupt_pending(state) && !interpreter_.poll_armed();
+}
+
+bool EeJit::run_memory_access(EeState& state, u64 raw_and_op, u32 address, u32 pending,
+                              u32 left_and_delay) {
+    const EeInstruction in{static_cast<u32>(raw_and_op)};
+    const auto op = static_cast<EeOp>(raw_and_op >> 32);
+    const bool store =
+        op == EeOp::Sb || op == EeOp::Sh || op == EeOp::Sw || op == EeOp::Sd || op == EeOp::Sq;
+    const u32 target = state.gpr[in.rs()].words[0] + static_cast<u32>(in.signed_immediate());
+    const u32 expected_pc = state.pc; // Anything else afterwards means it faulted
+
+    const bool carry_on = run_in_interpreter(state, raw_and_op, address, pending, left_and_delay);
+    if (state.pc == expected_pc) {
+        remember_page(state, target, store);
+    }
+    return carry_on;
+}
+
+// Adds a page that an access just reached without a fault, if it's plain memory.
+void EeJit::remember_page(EeState& state, u32 address, bool store) {
+    const auto translation =
+        interpreter_.data_translation(state, address, store ? EeAccess::Store : EeAccess::Load);
+    if (!translation) {
+        return;
+    }
+
+    const u32 frame = translation->address & ~page_offset_mask;
+    u8* host = nullptr;
+    if (translation->scratchpad) {
+        host = state.scratchpad.data() + frame;
+    } else {
+        host = store ? bus_.host_for_write(frame) : bus_.host_for_read(frame);
+    }
+    if (host != nullptr) {
+        const u32 page = address >> page_bits;
+        auto& table = store ? fast_pages_->store : fast_pages_->load;
+        table[page % fast_page_entries] = {page, 0, host};
+    }
+}
+
+// Picks the tables for the current translation, taking over the least recently used set for a
+// new one. Each set holds only while the translation it came from does.
+void EeJit::choose_fast_pages(EeState& state) {
+    constexpr u32 mode_mask = 0x1F; // KSU, ERL and EXL, as the interpreter's own cache keys them
+    constexpr u32 asid_mask = 0xFF;
+    const u32 context =
+        (state.cop0[cop0::status] & mode_mask) << 8 | (state.cop0[cop0::entry_hi] & asid_mask);
+    ++fast_pages_uses_;
+
+    FastPagesFor* chosen = &fast_pages_sets_[0];
+    for (FastPagesFor& set : fast_pages_sets_) {
+        if (set.state == &state && set.context == context) {
+            chosen = &set;
+            break;
+        }
+        if (set.last_used < chosen->last_used) {
+            chosen = &set;
+        }
+    }
+
+    if (chosen->state != &state || chosen->context != context ||
+        chosen->tlb != state.tlb_generation) {
+        chosen->pages->load.fill({});
+        chosen->pages->store.fill({});
+        chosen->state = &state;
+        chosen->context = context;
+        chosen->tlb = state.tlb_generation;
+    }
+    chosen->last_used = fast_pages_uses_;
+    fast_pages_ = chosen->pages.get();
+}
+
+void EeJit::clear_fast_pages() {
+    for (FastPagesFor& set : fast_pages_sets_) {
+        set.pages->load.fill({});
+        set.pages->store.fill({});
+    }
 }
 
 u64 EeJit::run(EeState& state, u64 max_cycles) {
@@ -862,7 +1085,9 @@ u64 EeJit::run(EeState& state, u64 max_cycles) {
 
     while (interpreter_.remaining_cycles() > 0) {
         const Block* block = nullptr;
-        if (!state.in_delay_slot && !ee_interrupt_pending(state) && !interpreter_.tracing()) {
+        // The interpreter finishes a poll loop it found, since only it skips them.
+        if (!state.in_delay_slot && !ee_interrupt_pending(state) && !interpreter_.tracing() &&
+            !interpreter_.poll_armed()) {
             block = find_block(state);
         }
 
@@ -874,7 +1099,8 @@ u64 EeJit::run(EeState& state, u64 max_cycles) {
             continue;
         }
 
-        const u64 unsynced = enter_(&state, this, block->code);
+        choose_fast_pages(state);
+        const u64 unsynced = enter_(&state, this, block->code, fast_pages_);
         interpreter_.spend(state, static_cast<u32>(unsynced));
     }
     return interpreter_.take_elapsed_cycles();

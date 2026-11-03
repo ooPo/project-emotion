@@ -39,6 +39,24 @@ public:
     bool run_in_interpreter(EeState& state, u64 raw_and_op, u32 address, u32 pending,
                             u32 left_and_delay);
 
+    // The same, for a load or store, which also remembers its page if it's plain memory.
+    bool run_memory_access(EeState& state, u64 raw_and_op, u32 address, u32 pending,
+                           u32 left_and_delay);
+
+    // Pages known to be plain memory, by virtual page, for loads and for stores. A compiled access
+    // whose page is here goes straight to host memory.
+    struct FastPage {
+        u32 page = no_page;
+        u32 unused = 0;
+        u8* host = nullptr;
+    };
+    static constexpr u32 no_page = 0xFFFFFFFF;
+    static constexpr std::size_t fast_page_entries = 4096;
+    struct FastPages {
+        std::array<FastPage, fast_page_entries> load;
+        std::array<FastPage, fast_page_entries> store;
+    };
+
 private:
     struct Block {
         u32 virtual_start;
@@ -70,6 +88,9 @@ private:
     void forget_page(u32 page);
     void forget_recent();
     bool compare_due(const EeState& state, u32 length) const;
+    void choose_fast_pages(EeState& state);
+    void clear_fast_pages();
+    void remember_page(EeState& state, u32 address, bool store);
 
     Bus& bus_;
     EeInterpreter interpreter_;
@@ -77,7 +98,7 @@ private:
     std::span<u8> code_;
     std::size_t code_used_ = 0;
     std::size_t blocks_start_ = 0;
-    u64 (*enter_)(EeState*, EeJit*, const u8*) = nullptr;
+    u64 (*enter_)(EeState*, EeJit*, const u8*, FastPages*) = nullptr;
     const u8* exit_ = nullptr;
     std::vector<u8> unwind_info_;
 
@@ -85,4 +106,17 @@ private:
     std::unordered_map<u32, CodePage> code_pages_;
     std::array<Recent, recent_blocks> recent_;
     u64 forgotten_ = 0; // Counts pages forgotten, so a block can tell its own page went
+
+    // Tables hold for one state, mode, ASID and TLB. Code moves between a few modes all the time,
+    // as interrupts come and go, so each recent one keeps tables of its own.
+    struct FastPagesFor {
+        std::unique_ptr<FastPages> pages = std::make_unique<FastPages>();
+        const EeState* state = nullptr;
+        u32 context = 0;
+        u32 tlb = 0;
+        u64 last_used = 0;
+    };
+    std::array<FastPagesFor, 4> fast_pages_sets_;
+    FastPages* fast_pages_ = fast_pages_sets_[0].pages.get();
+    u64 fast_pages_uses_ = 0;
 };

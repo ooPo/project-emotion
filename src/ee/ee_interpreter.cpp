@@ -4,7 +4,9 @@
 #include "ee/ee_exceptions.h"
 #include "ee/ee_fpu.h"
 #include "ee/ee_mmi.h"
+#include "ee/ee_poll_loop.h"
 
+#include <algorithm>
 #include <cstring>
 #include <format>
 #include <limits>
@@ -188,8 +190,19 @@ std::optional<EeTranslation> EeInterpreter::fetch_translation(EeState& state, u3
     }
 }
 
+std::optional<EeTranslation> EeInterpreter::data_translation(EeState& state, u32 address,
+                                                             EeAccess access) {
+    try {
+        return translate(state, address, access);
+    } catch (const GuestException&) {
+        return std::nullopt;
+    }
+}
+
 u64 EeInterpreter::run(EeState& state, u64 max_cycles) {
     remaining_cycles_ = max_cycles;
+    poll_loop_.reset();
+    rejected_poll_load_.reset();
 
     while (remaining_cycles_ > 0) {
         --remaining_cycles_;
@@ -219,6 +232,69 @@ void EeInterpreter::skip_idle_loop(EeState& state, u32 branch_address) {
     remaining_cycles_ = 0;
 }
 
+namespace {
+
+// Status registers that only change when an event runs, and that reading doesn't change: the
+// INTC's, SIF's, DMAC's, GIF's and VIFs', and the GS's CSR. A timer's count changes with time, and
+// a FIFO's reads take data, so neither is here.
+bool stable_status_register(u32 address) {
+    return address == 0x1000F000 || address == 0x1000F010 ||
+           (address >= 0x1000F200 && address < 0x1000F250) ||
+           (address >= 0x1000F520 && address < 0x1000F5A0) ||
+           (address >= 0x10008000 && address < 0x1000E070) || address == 0x10003020 ||
+           address == 0x10003800 || address == 0x10003C00 || address == 0x12001000;
+}
+
+} // namespace
+
+// Called on a read of a stable status register, which may be a poll loop's.
+void EeInterpreter::arm_poll_loop(EeState& state) {
+    if (trace_hook_ || poll_loop_ || rejected_poll_load_ == executing_) {
+        return;
+    }
+
+    const auto fetch = [&](u32 address) -> std::optional<u32> {
+        u32 hint = fetch_tlb_hint_;
+        const auto translation = translate_ee(state, address, EeAccess::Fetch, hint);
+        const u8* host =
+            translation && !translation->scratchpad ? bus_.host(translation->address) : nullptr;
+        if (host == nullptr) {
+            return std::nullopt;
+        }
+        u32 word;
+        std::memcpy(&word, host, sizeof(word));
+        return word;
+    };
+
+    const auto loop = find_ee_poll_loop(executing_, fetch);
+    const auto stable = [&](const EePollLoop::Load& load) {
+        u32 hint = data_tlb_hint_;
+        const u32 address = state.gpr[load.base].words[0] + static_cast<u32>(load.offset);
+        const auto translation = translate_ee(state, address, EeAccess::Load, hint);
+        return translation && (translation->scratchpad || bus_.host(translation->address) ||
+                               stable_status_register(translation->address));
+    };
+
+    if (loop && std::ranges::all_of(loop->loads, stable)) {
+        poll_loop_ = ArmedLoop{loop->start, loop->branch};
+    } else {
+        rejected_poll_load_ = executing_;
+    }
+}
+
+// At an armed loop's branch: going round again would only read the same again until an event
+// runs, which happens between slices, so the rest of the slice is spent at once.
+void EeInterpreter::skip_poll_loop(EeState& state, u32 branch_address) {
+    if (!poll_loop_ || poll_loop_->branch != branch_address) {
+        return;
+    }
+    if (state.in_delay_slot && state.next_pc == poll_loop_->start) {
+        elapsed_cycles_ += remaining_cycles_;
+        remaining_cycles_ = 0;
+    }
+    poll_loop_.reset();
+}
+
 u64 EeInterpreter::take_elapsed_cycles() {
     return std::exchange(elapsed_cycles_, 0);
 }
@@ -240,6 +316,11 @@ void EeInterpreter::step(EeState& state) {
 
     const u32 address = state.pc;
     const bool in_delay_slot = std::exchange(state.in_delay_slot, false);
+
+    // A poll loop is only armed while it's running.
+    if (poll_loop_ && (address < poll_loop_->start || address > poll_loop_->branch + 4)) {
+        poll_loop_.reset();
+    }
 
     tick_ee_cycle(state);
 
@@ -310,6 +391,10 @@ template <class T> T EeInterpreter::load(EeState& state, u32 address, EeAccess a
         T value;
         std::memcpy(&value, state.scratchpad.data() + target.address, sizeof(T));
         return value;
+    }
+    if (access == EeAccess::Load && bus_.host(target.address) == nullptr &&
+        stable_status_register(target.address)) {
+        arm_poll_loop(state);
     }
     return bus_.read<T>(target.address);
 }
@@ -399,6 +484,7 @@ void EeInterpreter::store_right(EeState& state, EeInstruction in, u32 address, b
 }
 
 void EeInterpreter::execute(EeState& state, EeOp op, EeInstruction in, u32 address) {
+    executing_ = address;
     const u32 rs = in.rs();
     const u32 rt = in.rt();
     const u32 rd = in.rd();
@@ -513,8 +599,14 @@ void EeInterpreter::execute(EeState& state, EeOp op, EeInstruction in, u32 addre
     case EeOp::Dsrl32: write_gpr(state, rd, rt_value >> (sa + 32)); break;
     case EeOp::Dsra32: write_gpr(state, rd, static_cast<u64>(rt_signed >> (sa + 32))); break;
 
-    case EeOp::Bltz: branch(state, in, rs_signed < 0); break;
-    case EeOp::Bgez: branch(state, in, rs_signed >= 0); break;
+    case EeOp::Bltz:
+        branch(state, in, rs_signed < 0);
+        skip_poll_loop(state, address);
+        break;
+    case EeOp::Bgez:
+        branch(state, in, rs_signed >= 0);
+        skip_poll_loop(state, address);
+        break;
     case EeOp::Bltzl: branch_likely(state, in, rs_signed < 0); break;
     case EeOp::Bgezl: branch_likely(state, in, rs_signed >= 0); break;
     case EeOp::Bltzal:
@@ -544,10 +636,20 @@ void EeInterpreter::execute(EeState& state, EeOp op, EeInstruction in, u32 addre
         if (in.rs() == 0 && in.rt() == 0) {
             skip_idle_loop(state, address);
         }
+        skip_poll_loop(state, address);
         break;
-    case EeOp::Bne: branch(state, in, rs_value != rt_value); break;
-    case EeOp::Blez: branch(state, in, rs_signed <= 0); break;
-    case EeOp::Bgtz: branch(state, in, rs_signed > 0); break;
+    case EeOp::Bne:
+        branch(state, in, rs_value != rt_value);
+        skip_poll_loop(state, address);
+        break;
+    case EeOp::Blez:
+        branch(state, in, rs_signed <= 0);
+        skip_poll_loop(state, address);
+        break;
+    case EeOp::Bgtz:
+        branch(state, in, rs_signed > 0);
+        skip_poll_loop(state, address);
+        break;
     case EeOp::Beql: branch_likely(state, in, rs_value == rt_value); break;
     case EeOp::Bnel: branch_likely(state, in, rs_value != rt_value); break;
     case EeOp::Blezl: branch_likely(state, in, rs_signed <= 0); break;

@@ -80,6 +80,13 @@ public:
         const Page& entry = page(address);
         return entry.read != nullptr ? entry.read + offset_in_page(address) : nullptr;
     }
+    // The same for a JIT, which reads through a pointer it also keeps for writing.
+    u8* host_for_read(u32 address) const { return const_cast<u8*>(host(address)); }
+    // Host memory that a write can go straight to: not a device, read-only or watched.
+    u8* host_for_write(u32 address) const {
+        const Page& entry = page(address);
+        return entry.write != nullptr ? entry.write + offset_in_page(address) : nullptr;
+    }
 
     // Sends writes to the memory page holding `address` through `on_watched_write` first, until
     // unwatched. A JIT uses this to notice code it compiled being overwritten.

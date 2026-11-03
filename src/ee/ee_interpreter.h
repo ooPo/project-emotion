@@ -51,7 +51,12 @@ public:
     u64 remaining_cycles() const { return remaining_cycles_; }
     // Where an instruction would be fetched from, or nothing if fetching it would fault.
     std::optional<EeTranslation> fetch_translation(EeState& state, u32 address);
+    // Where a load or store would go, or nothing if it would fault. Only call it for an address
+    // that was just reached without a fault, since a failed translation records the fault.
+    std::optional<EeTranslation> data_translation(EeState& state, u32 address, EeAccess access);
     bool tracing() const { return trace_hook_ != nullptr; }
+    // Whether a poll loop is under way, which the interpreter must finish, as only it skips them.
+    bool poll_armed() const { return poll_loop_.has_value(); }
     // Whether a breakpoint is waiting from `start` up to `end`.
     bool breakpoint_between(u32 start, u32 end) const {
         return breakpoint_ && breakpoint_address_ >= start && breakpoint_address_ < end;
@@ -69,6 +74,8 @@ private:
 
     EeTranslation translate(EeState& state, u32 address, EeAccess access);
     void skip_idle_loop(EeState& state, u32 branch_address);
+    void arm_poll_loop(EeState& state);
+    void skip_poll_loop(EeState& state, u32 branch_address);
 
     template <class T> T load(EeState& state, u32 address, EeAccess access = EeAccess::Load);
     template <class T> void store(EeState& state, u32 address, T value);
@@ -88,6 +95,16 @@ private:
     u64 elapsed_cycles_ = 0;
     u64 remaining_cycles_ = 0;
     u32 fetch_tlb_hint_ = 0;
+
+    // A poll loop found around the running load, which skips the rest of the slice when its
+    // branch goes round again. Neither lasts past the slice, so a saved state never needs them.
+    struct ArmedLoop {
+        u32 start;
+        u32 branch;
+    };
+    std::optional<ArmedLoop> poll_loop_;
+    std::optional<u32> rejected_poll_load_; // A load already found not to be in one
+    u32 executing_ = 0;                     // The address of the running instruction
     u32 data_tlb_hint_ = 0;
 
     // Recent answers for each kind of access, by page, since most translations repeat. An answer
