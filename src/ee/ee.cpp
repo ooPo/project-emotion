@@ -10,7 +10,12 @@ void Ee::main() {
         if (next_engine_) {
             engine_ = std::move(next_engine_);
         }
-        wait_parked(engine_->run(state_, cycles_until_limit()));
+        const u64 spent = engine_->run(state_, cycles_until_limit());
+        if (engine_->ended_idle()) {
+            wait_idle(spent);
+        } else {
+            wait_parked(spent);
+        }
     }
 }
 

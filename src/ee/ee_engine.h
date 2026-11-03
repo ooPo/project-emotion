@@ -28,6 +28,10 @@ public:
     using Breakpoint = std::function<void(EeState&)>;
     virtual void set_breakpoint(u32, Breakpoint) {}
 
+    // Whether the last run ended in a loop that only waits for something to happen, so that the
+    // EE can stay idle until it does.
+    virtual bool ended_idle() const { return false; }
+
     // Drops anything derived from guest memory, such as compiled code, because the memory was
     // replaced, as by loading a state.
     virtual void forget_code() {}

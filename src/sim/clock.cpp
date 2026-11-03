@@ -191,6 +191,10 @@ void Clock::meet(Tick boundary) {
         domain->stalls.clear();
     }
 
+    // A boundary changes domains outside their events, so idle processes look again.
+    for (const auto& domain : domains_) {
+        domain->scheduler->note_happening();
+    }
     finish_boundary();
 }
 

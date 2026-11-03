@@ -34,6 +34,7 @@ public:
         interpreter_.set_breakpoint(address, std::move(action));
     }
     void forget_code() override;
+    bool ended_idle() const override { return interpreter_.ended_idle(); }
 
     // Runs one instruction through the interpreter, for a block. Returns whether the block may
     // carry on.

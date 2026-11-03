@@ -32,6 +32,8 @@ public:
     void set_trace_hook(TraceHook hook) { trace_hook_ = std::move(hook); }
 
     u64 run(EeState& state, u64 max_cycles) override;
+    bool ended_idle() const override { return ended_idle_; }
+    void clear_idle() { ended_idle_ = false; }
 
     // For a JIT, which runs most code itself and hands the rest over. These keep the same counts
     // and state that run() and step() would.
@@ -94,6 +96,7 @@ private:
     u32 breakpoint_address_ = 0;
     u64 elapsed_cycles_ = 0;
     u64 remaining_cycles_ = 0;
+    bool ended_idle_ = false;
     u32 fetch_tlb_hint_ = 0;
 
     // A poll loop found around the running load, which skips the rest of the slice when its

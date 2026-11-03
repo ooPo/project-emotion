@@ -50,6 +50,12 @@ protected:
         parked_ = false;
     }
 
+    // Like wait_parked(), for a process that has nothing to do until something happens, as in an
+    // idle loop. It stays idle until an event fires in its domain, or until it's a slice ahead of
+    // another process there, however many times its domain's run stops in between. So where a run
+    // stops, which can depend on the host, never changes what it does.
+    void wait_idle(u64 cycles);
+
     // How many of this process's cycles remain before it must yield, which is always at least one.
     u64 cycles_until_limit() const {
         return deadline_ > now_ ? (deadline_ - now_ + ticks_per_cycle_ - 1) / ticks_per_cycle_ : 1;
@@ -79,5 +85,8 @@ private:
     Tick deadline_ = 0;
     std::string_view blocked_on_;
     bool parked_ = true;
+    bool idle_ = false;
+    bool resume_idle_ = false; // Reached another process's slice while idle
+    u64 idle_since_ = 0;       // The domain's count of happenings when it went idle
     std::unique_ptr<Fiber> fiber_;
 };

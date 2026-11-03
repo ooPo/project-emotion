@@ -1243,6 +1243,7 @@ bool EeJit::run_macro(EeState& state, u64 raw_and_op, u32 address, u32 pending,
 
 u64 EeJit::run(EeState& state, u64 max_cycles) {
     interpreter_.set_remaining_cycles(max_cycles);
+    interpreter_.clear_idle();
 
     while (interpreter_.remaining_cycles() > 0) {
         const Block* block = nullptr;

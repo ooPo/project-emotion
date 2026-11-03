@@ -63,6 +63,20 @@ void Scheduler::run_until(Tick target) {
             limit = std::min(limit, runner_up + slice_);
         }
 
+        // An idle process with nothing new to see just moves on in time, without running, so
+        // that stopping at `target` changes nothing.
+        if (next->idle_) {
+            if (next->idle_since_ == happenings_ && !next->resume_idle_) {
+                next->now_ = std::max(next->now_, limit);
+                if (limit < target && limit < next_event) {
+                    next->resume_idle_ = true; // Another process's turn, as a run would end
+                }
+                continue;
+            }
+            next->idle_ = false;
+            next->resume_idle_ = false;
+        }
+
         current_ = next;
         next->run_until(limit);
         current_ = nullptr;
@@ -123,7 +137,7 @@ void Scheduler::serialize(StateArchive& archive) {
         }
     }
 
-    archive(saved, next_sequence_, event_time_);
+    archive(saved, next_sequence_, event_time_, happenings_);
 
     if (archive.loading()) {
         events_.clear();
@@ -133,7 +147,8 @@ void Scheduler::serialize(StateArchive& archive) {
     }
 
     for (Process* process : processes_) {
-        archive(process->now_, process->deadline_);
+        archive(process->now_, process->deadline_, process->idle_, process->resume_idle_,
+                process->idle_since_);
     }
 }
 
@@ -173,6 +188,7 @@ void Scheduler::fire_next_event() {
     Pending& event = node.mapped();
 
     event_time_ = node.key().time;
+    ++happenings_;
     if (event.closure) {
         event.closure();
     } else {

@@ -86,6 +86,8 @@ public:
     explicit IopInterpreter(Bus& bus) : bus_{bus} {}
 
     u64 run(IopState& state, u64 max_cycles);
+    // Whether the last run ended in an idle loop.
+    bool ended_idle() const { return ended_idle_; }
     u64 take_elapsed_cycles();
     void set_remaining_cycles(u64 cycles) { remaining_cycles_ = cycles; }
     void watch(std::vector<u32> addresses, WatchHook hook) {
@@ -116,6 +118,7 @@ private:
     ImportHook import_hook_;
     u64 elapsed_cycles_ = 0;
     u64 remaining_cycles_ = 0;
+    bool ended_idle_ = false;
     u32 written_register_ = 0;
     u32 arriving_register_ = 0;
     u32 arriving_value_ = 0;

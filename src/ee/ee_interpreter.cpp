@@ -201,6 +201,7 @@ std::optional<EeTranslation> EeInterpreter::data_translation(EeState& state, u32
 
 u64 EeInterpreter::run(EeState& state, u64 max_cycles) {
     remaining_cycles_ = max_cycles;
+    ended_idle_ = false;
     poll_loop_.reset();
     rejected_poll_load_.reset();
 
@@ -230,6 +231,7 @@ void EeInterpreter::skip_idle_loop(EeState& state, u32 branch_address) {
 
     elapsed_cycles_ += remaining_cycles_;
     remaining_cycles_ = 0;
+    ended_idle_ = true;
 }
 
 namespace {
@@ -291,6 +293,7 @@ void EeInterpreter::skip_poll_loop(EeState& state, u32 branch_address) {
     if (state.in_delay_slot && state.next_pc == poll_loop_->start) {
         elapsed_cycles_ += remaining_cycles_;
         remaining_cycles_ = 0;
+        ended_idle_ = true;
     }
     poll_loop_.reset();
 }

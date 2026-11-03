@@ -234,3 +234,47 @@ TEST_CASE("stop unwinds suspended and unstarted processes") {
 
     CHECK(resource.use_count() == 1);
 }
+
+namespace {
+
+// Works for a few cycles, then has nothing to do until something happens.
+class Idler : public Process {
+public:
+    explicit Idler(Scheduler& scheduler) : Process{scheduler, "idler", 1} {}
+
+    std::vector<Tick> ran_at;
+
+private:
+    void main() override {
+        for (;;) {
+            ran_at.push_back(now());
+            wait(3);
+            wait_idle(1);
+        }
+    }
+};
+
+std::vector<Tick> idle_times(Tick step) {
+    Scheduler scheduler;
+    Idler idler{scheduler};
+    for (Tick at = 100; at <= 1000; at += 250) {
+        scheduler.schedule(at, [] {});
+    }
+    for (Tick target = step; target <= 1200; target += step) {
+        scheduler.run_until(target);
+    }
+    scheduler.run_until(1200);
+    scheduler.stop();
+    return idler.ran_at;
+}
+
+} // namespace
+
+TEST_CASE("an idle process wakes when something happens, wherever runs stop") {
+    const std::vector<Tick> whole = idle_times(1200);
+
+    const std::vector<Tick> expected = {0, 100, 350, 600, 850};
+    CHECK(whole == expected);
+    CHECK(idle_times(7) == whole);
+    CHECK(idle_times(101) == whole);
+}

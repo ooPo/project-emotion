@@ -68,6 +68,10 @@ public:
     // The time of the running process or event.
     Tick now() const;
 
+    // Counts something that changed the domain outside an event, such as a clock's boundary, so
+    // that idle processes look again.
+    void note_happening() { ++happenings_; }
+
     // Saves or restores the queue and every process's time. Only a new machine can be loaded into.
     void serialize(StateArchive& archive);
 
@@ -115,6 +119,7 @@ private:
     std::vector<EventHandler> handlers_;
     std::map<EventId, Pending> events_;
     u64 next_sequence_ = 0;
+    u64 happenings_ = 0; // Events fired, and other changes, so that idle processes know
     Process* current_ = nullptr;
     Clock* clock_ = nullptr;
     Tick event_time_ = 0;

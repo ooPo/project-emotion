@@ -1097,6 +1097,16 @@ points, and the GS and IOP running free beside both.
 *Decision.* The GS goes first, as the plan guessed: it needs the EE least, and has no state the
 EE reads often. VU1 and VIF1 follow, then the IOP, whose only coupling is SIF0's data arriving.
 
+### Idle until something happens
+
+*Decision.* An idle or polling loop used to spend "the rest of the slice", and the EE or IOP ran
+it again wherever its domain's run stopped. Where a run stops is decided by `main` today, and by
+how far the other threads have got under M8's clock, so it must not change what happens. An
+engine now reports a run that ended in such a loop, and its process waits idle: it moves on in
+time without running until an event fires in its domain, it gets a slice ahead of another
+process there, or a boundary changes things. Every system check kept its hash, and runs stopped
+every billion cycles by `--progress` now match unbroken ones by design.
+
 ## Still unexplained
 
 - What the block at `0x1A000000` is.

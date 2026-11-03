@@ -23,7 +23,7 @@ Machine::~Machine() {
 namespace {
 
 // Part of what must match for a state to load, with the fields each device lists.
-constexpr std::string_view state_format = "ps2emu state 3";
+constexpr std::string_view state_format = "ps2emu state 4";
 
 constexpr u32 settling_steps = 100000;
 

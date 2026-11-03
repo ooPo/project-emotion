@@ -26,6 +26,16 @@ void Process::run_until(Tick deadline) {
     fiber_->resume();
 }
 
+void Process::wait_idle(u64 cycles) {
+    parked_ = true;
+    idle_ = true;
+    resume_idle_ = false;
+    idle_since_ = scheduler_.happenings_;
+    now_ += cycles * ticks_per_cycle_;
+    fiber_->suspend();
+    parked_ = false;
+}
+
 void Process::block(std::string_view reason) {
     assert(!reason.empty());
 

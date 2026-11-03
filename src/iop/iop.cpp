@@ -67,6 +67,7 @@ void IopState::reset() {
 
 u64 IopInterpreter::run(IopState& state, u64 max_cycles) {
     remaining_cycles_ = max_cycles;
+    ended_idle_ = false;
 
     while (remaining_cycles_ > 0) {
         --remaining_cycles_;
@@ -86,6 +87,7 @@ void IopInterpreter::skip_idle_loop(IopState& state, u32 jump_address) {
 
     elapsed_cycles_ += remaining_cycles_;
     remaining_cycles_ = 0;
+    ended_idle_ = true;
 }
 
 // Stubs are two words each, and follow a header that names the module they import from.
@@ -408,7 +410,12 @@ Iop::Iop(Scheduler& scheduler, Bus& bus)
 
 void Iop::main() {
     for (;;) {
-        wait_parked(interpreter_.run(state_, cycles_until_limit()));
+        const u64 spent = interpreter_.run(state_, cycles_until_limit());
+        if (interpreter_.ended_idle()) {
+            wait_idle(spent);
+        } else {
+            wait_parked(spent);
+        }
     }
 }
 
