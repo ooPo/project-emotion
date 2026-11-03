@@ -925,6 +925,25 @@ the same filter both ways, bring the tutorial to 35.5 s threaded and 50.3 s on o
 every frame unchanged. Texture reads remain about a quarter of all the work, spread over the
 formats, so the next step there is a sampler specialised per format rather than a quick fix.
 
+### Measuring before tuning
+
+*Decision.* `--stats` has the emulator report where host time went: how long each domain ran and
+waited, how long meetings took, how long the GS waited for its drawing threads, and how busy those
+were. `scripts/benchmark` runs fixed scenes from real games with it. Reaching a scene from a
+formatted card by a recipe of presses means anyone with the same discs gets the same scene.
+
+*Observed.* Profiles had pointed the wrong way twice. `perf` showed the IOP's thread busy, but
+`--stats` shows it running 3% of the time in Katamari Damacy, since a spinning wait and the
+interpreter look alike in a profile. The graphics domain is what Katamari waits for: it runs 79%
+of the time, a third of that waiting for drawing, while the drawing threads are each busy only a
+third of the time. Disgaea's battle demo and Sonic are different again: their EE runs almost all
+the time, so they wait for the EE, not for drawing.
+
+*Observed.* So the JIT, which barely moved Katamari Damacy, matters a lot in those two: with it,
+Disgaea's battle demo runs at 35% of real speed instead of 22%, and Sonic at 45% instead of 24%,
+with the same frames. Their EE still runs 74% to 91% of the time with the JIT, so what it hands
+to the interpreter, loads and stores above all, is worth compiling next.
+
 ## Still unexplained
 
 - What the block at `0x1A000000` is.

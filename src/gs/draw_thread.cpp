@@ -92,8 +92,10 @@ std::vector<u64> GsDrawThread::finish() {
         return {};
     }
 
+    const auto started = std::chrono::steady_clock::now();
     std::unique_lock lock{mutex_};
     done_.wait(lock, [this] { return completed_ == submitted_; });
+    waiting_ += std::chrono::steady_clock::now() - started;
 
     submitted_ = 0;
     completed_ = 0;
@@ -129,9 +131,11 @@ void GsDrawThread::run(const std::stop_token& stop) {
 
 void GsDrawThread::draw_batch(std::span<const Job> batch, std::vector<u64>& drawn) {
     if (bands_ == 1 || !renderer_->draws_in_bands()) {
+        const auto started = std::chrono::steady_clock::now();
         for (std::size_t i = 0; i < batch.size(); ++i) {
             drawn[i] = renderer_->draw(batch[i].primitive, vram_, *batch[i].clut);
         }
+        count_drawing(started);
         return;
     }
 
@@ -152,7 +156,9 @@ void GsDrawThread::draw_batch(std::span<const Job> batch, std::vector<u64>& draw
 
         if (targets_alias(primitive)) {
             flush(i);
+            const auto started = std::chrono::steady_clock::now();
             drawn[i] = renderer_->draw(primitive, vram_, *batch[i].clut);
+            count_drawing(started);
             start = i + 1;
             continue;
         }
@@ -187,10 +193,12 @@ void GsDrawThread::draw_segment(std::span<const Job> segment, std::span<u64> dra
     }
     segment_ready_.notify_all();
 
+    const auto started = std::chrono::steady_clock::now();
     for (std::size_t i = 0; i < segment.size(); ++i) {
         band_pixels_[0][i] =
             renderer_->draw_band(segment[i].primitive, vram_, *segment[i].clut, GsBand{0, bands_});
     }
+    count_drawing(started);
 
     std::unique_lock lock{segment_mutex_};
     segment_done_.wait(lock, [this] { return helpers_left_ == 0; });
@@ -218,11 +226,13 @@ void GsDrawThread::help(const std::stop_token& stop, u32 band) {
             segment = segment_;
         }
 
+        const auto started = std::chrono::steady_clock::now();
         std::vector<u64>& pixels = band_pixels_[band];
         for (std::size_t i = 0; i < segment.size(); ++i) {
             pixels[i] = renderer_->draw_band(segment[i].primitive, vram_, *segment[i].clut,
                                              GsBand{band, bands_});
         }
+        count_drawing(started);
 
         {
             const std::lock_guard lock{segment_mutex_};

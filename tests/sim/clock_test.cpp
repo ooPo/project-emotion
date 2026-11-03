@@ -275,3 +275,21 @@ TEST_CASE("a machine with two domains saves and resumes exactly") {
     CHECK(std::vector<Received>(whole.begin() + static_cast<std::ptrdiff_t>(saved_at),
                                 whole.end()) == resumed_trace);
 }
+
+TEST_CASE("the clock reports host time for each domain") {
+    MachineBuilder m{Scheduler::default_slice, window};
+    auto& source = m.add<Source>();
+    m.use_domain(1);
+    std::vector<Received> trace;
+    auto& sink = m.add<Sink>(trace);
+    m.connect(source.output, sink.input, "pipe", 4);
+
+    Machine machine = m.build();
+    machine.run_until(5000);
+
+    const auto time = machine.host_time();
+    REQUIRE(time.has_value());
+    REQUIRE(time->running.size() == 2);
+    CHECK(time->running[0].count() > 0);
+    CHECK(time->running[1].count() > 0);
+}

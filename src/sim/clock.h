@@ -3,6 +3,7 @@
 #include "common/types.h"
 
 #include <atomic>
+#include <chrono>
 #include <exception>
 #include <functional>
 #include <memory>
@@ -32,6 +33,14 @@ public:
     Tick window() const { return window_; }
     Tick time() const { return time_; }
     void set_time(Tick time) { time_ = time; }
+
+    // Host time spent so far, for seeing where it goes: running each domain, and meeting. The
+    // rest of each domain's thread is waiting for the others. Read it between runs.
+    struct HostTime {
+        std::vector<std::chrono::nanoseconds> running;
+        std::chrono::nanoseconds meeting{};
+    };
+    HostTime host_time() const;
 
     void run_until(Tick target);
 
@@ -71,6 +80,7 @@ private:
         std::vector<Stall> stalls;
         std::vector<Post> posts;
         std::exception_ptr failure;
+        std::chrono::nanoseconds running{}; // Written only by the domain's own thread
     };
 
     void start_threads();
@@ -84,6 +94,7 @@ private:
     std::vector<std::unique_ptr<Domain>> domains_;
     std::vector<std::function<void(Tick)>> transfers_;
     std::vector<std::function<void()>> endings_;
+    std::chrono::nanoseconds meeting_{};
 
     // Each window, the coordinator publishes a boundary and bumps the round, and each worker
     // runs its domain and counts itself done.

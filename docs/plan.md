@@ -209,6 +209,8 @@ from the single-domain baseline are understood.
 - **Differential tests:** compare engines from the same starting state.
 - **Regression tests:** compare frame hashes and traces for homebrew programs.
 - **System checks:** `scripts/check-system`, with the BIOS, run by hand.
+- **Benchmarks:** `scripts/benchmark` times scenes from real games, reached from a formatted card
+  by fixed recipes, and reports where host time went, from the emulator's own `--stats`.
 - **Sanitizers:** the `asan` preset runs throughout. TSan joins at M6.
 
 BIOS dumps and disc images are never committed. The test suite must run without

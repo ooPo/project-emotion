@@ -84,11 +84,21 @@ void Clock::start_threads() {
 }
 
 void Clock::run_domain(Domain& domain, Tick boundary) {
+    const auto started = std::chrono::steady_clock::now();
     try {
         domain.scheduler->run_until(boundary);
     } catch (...) {
         domain.failure = std::current_exception();
     }
+    domain.running += std::chrono::steady_clock::now() - started;
+}
+
+Clock::HostTime Clock::host_time() const {
+    HostTime time{.running = {}, .meeting = meeting_};
+    for (const auto& domain : domains_) {
+        time.running.push_back(domain->running);
+    }
+    return time;
 }
 
 void Clock::work(std::size_t index) {
@@ -131,7 +141,9 @@ void Clock::run_until(Tick target) {
             }
         }
 
+        const auto meeting = std::chrono::steady_clock::now();
         meet(boundary);
+        meeting_ += std::chrono::steady_clock::now() - meeting;
         time_ = boundary;
     }
 }

@@ -94,6 +94,9 @@ public:
         return vram_;
     }
 
+    // Host time the drawing threads have spent, and the GS has waited for them.
+    GsDrawThread::HostTime drawing_time() const { return drawing_.host_time(); }
+
     // The picture the display registers currently describe.
     const GsFrame& current_frame() const { return scanout_; }
 

@@ -9,12 +9,12 @@
 #include "iop/host_files.h"
 #include "machine/elf.h"
 #include "machine/ps2.h"
-#include <memory>
 
 #include <SDL3/SDL_timer.h>
 #include <algorithm>
 #include <array>
 #include <charconv>
+#include <chrono>
 #include <cstdio>
 #include <ctime>
 #include <exception>
@@ -239,6 +239,7 @@ struct Options {
     bool progress = false;
     bool threaded = false;
     bool jit = false;
+    bool stats = false;
     std::vector<ScriptedPress> presses;
     std::vector<ScriptedStick> sticks;
     std::string_view dump_path;
@@ -488,8 +489,50 @@ private:
     Tick next_screenshot_ = 0;
 };
 
+// Reports how fast a run went, and how each thread spent its time, so that the slowest part
+// stands out. A thread's time is running its domain, or waiting for the others.
+void print_stats(const Ps2& ps2, Tick guest, std::chrono::nanoseconds wall) {
+    constexpr double ee_cycles_per_second = 294'912'000.0;
+    const auto seconds = [](std::chrono::nanoseconds time) {
+        return std::chrono::duration<double>(time).count();
+    };
+    const double host = seconds(wall);
+    const double cycles = static_cast<double>(guest / ticks_per_ee_cycle);
+    const auto share = [host](double part) { return host > 0 ? 100.0 * part / host : 0.0; };
+
+    std::println("stats: {:.0f} cycles in {:.2f} s, {:.1f}% of real speed", cycles, host,
+                 100.0 * cycles / ee_cycles_per_second / host);
+
+    const std::size_t domains = ps2.machine.domains();
+    constexpr std::array<std::string_view, 3> names = {"EE", "IOP", "graphics"};
+    const std::size_t gs_domain = domains == 3 ? 2 : 0;
+    const GsDrawThread::HostTime drawing = ps2.gs.drawing_time();
+    const auto host_time = ps2.machine.host_time();
+
+    for (std::size_t domain = 0; domain < domains; ++domain) {
+        const double running = host_time ? seconds(host_time->running[domain]) : host;
+        const std::string_view name = domains == 1 ? "machine" : names[domain];
+        std::print("stats: {:<9} running {:6.2f} s {:5.1f}%, waiting {:6.2f} s {:5.1f}%", name,
+                   running, share(running), host - running, share(host - running));
+        if (domain == gs_domain) {
+            std::print(", of its running {:.2f} s waiting for drawing", seconds(drawing.waiting));
+        }
+        std::println("");
+    }
+    if (host_time) {
+        std::println("stats: meetings {:.2f} s {:.1f}%", seconds(host_time->meeting),
+                     share(seconds(host_time->meeting)));
+    }
+
+    const double drawn = seconds(drawing.drawing);
+    std::println("stats: drawing   {} threads, {:.2f} s of work, {:.1f}% of each thread",
+                 drawing.threads, drawn, share(drawn / drawing.threads));
+}
+
 int run(Ps2& ps2, u64 cycles, const Options& options) {
     int status = 0;
+    const Tick started_at = ps2.machine.latest_time();
+    const auto run_started = std::chrono::steady_clock::now();
     Runner runner{ps2, options};
     std::vector<s16> recorded;
 
@@ -566,6 +609,11 @@ int run(Ps2& ps2, u64 cycles, const Options& options) {
         status = 1;
     }
 
+    if (options.stats) {
+        print_stats(ps2, ps2.machine.latest_time() - started_at,
+                    std::chrono::steady_clock::now() - run_started);
+    }
+
     ps2.spu2.on_sample = {};
     if (!options.audio_dump_path.empty()) {
         write_wav(recorded, options.audio_dump_path);
@@ -608,6 +656,7 @@ int usage() {
     std::println(stderr, "  --progress    print the machine's state every billion cycles");
     std::println(stderr, "  --threaded    run the IOP, and VU1 with VIF1, on threads of their own");
     std::println(stderr, "  --jit         compile EE code instead of interpreting it");
+    std::println(stderr, "  --stats       report the speed, and where host time went");
     std::println(stderr, "  --elf <path>  with --bios, run a program once the kernel is up");
     std::println(stderr, "  --host <folder>  serve the host: device from a folder");
     std::println(stderr, "  --config <path>  keep the console's settings in a file");
@@ -681,6 +730,7 @@ int main(int argc, char** argv) {
     options.progress = take_flag("--progress");
     options.threaded = take_flag("--threaded");
     options.jit = take_flag("--jit");
+    options.stats = take_flag("--stats");
 
     for (auto found = std::ranges::find(args, std::string_view{"--press"}); found != args.end();
          found = std::ranges::find(args, std::string_view{"--press"})) {

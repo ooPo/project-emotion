@@ -5,6 +5,8 @@
 #include "gs/gs_renderer.h"
 #include "gs/vram.h"
 
+#include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <memory>
 #include <mutex>
@@ -37,6 +39,17 @@ public:
 
     bool idle() const { return submitted_ == 0; }
 
+    // Host time spent so far: drawing, summed over every thread, and waiting in finish().
+    struct HostTime {
+        std::chrono::nanoseconds drawing{};
+        std::chrono::nanoseconds waiting{};
+        u32 threads = 1;
+    };
+    HostTime host_time() const {
+        return {std::chrono::nanoseconds{drawing_.load(std::memory_order_relaxed)}, waiting_,
+                bands_};
+    }
+
     // A sensible number of bands for this host, which PS2EMU_GS_THREADS can override.
     static u32 default_bands();
 
@@ -62,6 +75,14 @@ private:
     std::vector<u64> pixels_;
     std::size_t submitted_ = 0; // Only the GS's thread uses this.
     std::size_t completed_ = 0;
+
+    // Adds the time since `started` to the drawing total.
+    void count_drawing(std::chrono::steady_clock::time_point started) {
+        drawing_.fetch_add((std::chrono::steady_clock::now() - started).count(),
+                           std::memory_order_relaxed);
+    }
+    std::atomic<std::chrono::nanoseconds::rep> drawing_{0};
+    std::chrono::nanoseconds waiting_{}; // Only the GS's thread uses this.
 
     // A segment that the helpers draw their bands of.
     std::mutex segment_mutex_;

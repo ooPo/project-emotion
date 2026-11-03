@@ -1,0 +1,232 @@
+#!/usr/bin/env python3
+"""Measures how fast the emulator runs real games, and where its host time goes.
+
+usage: benchmark [--only <text>] [--layout one|threaded|both] [--jit] [--jobs <n>]
+
+Each benchmark is a scene in a game from roms/, reached from a freshly formatted memory card by a
+fixed recipe of presses and saved as a state, then run for a fixed span. Reaching a scene takes
+minutes, so states are kept in build/bench and made again only when missing; delete them after a
+change that alters how games run up to that point. Results print as a table and are added to
+build/bench/results.csv with the commit they came from.
+
+Runs time the host, so they go one at a time, with nothing else heavy running.
+"""
+
+import argparse
+import concurrent.futures
+import csv
+import datetime
+import os
+import pathlib
+import re
+import shutil
+import subprocess
+import sys
+from dataclasses import dataclass, field
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+WORK = pathlib.Path("build/bench")
+EMULATOR = "build/release/src/ps2emu"
+BIOS = "bios/SCPH-39001_BIOS_V7_USA_160.BIN"
+SETTINGS = pathlib.Path("build/checks/console.cfg")
+FORMATTED_CARD = WORK / "formatted.ps2"
+RESULTS = WORK / "results.csv"
+
+# Formatting a card in the BIOS browser: enter it, pick the card, and confirm.
+FORMAT_PRESSES = [("cross", 8_000_000_000), ("cross", 10_500_000_000), ("left", 12_000_000_000),
+                  ("cross", 13_000_000_000)]
+FORMAT_CYCLES = 16_000_000_000
+
+LAYOUTS = {"one": [], "threaded": ["--threaded"]}
+
+
+def presses(*pairs):
+    return [item for button, cycle in pairs for item in ("--press", f"{button}@{cycle}")]
+
+
+def katamari_boot():
+    # Through the logos and the opening, then into the tutorial.
+    result = presses(("left", 16_500_000_000), ("cross", 17_500_000_000))
+    for hundred_millions in range(185, 801, 20):
+        result += presses(("cross", hundred_millions * 100_000_000),
+                          ("start", (hundred_millions + 10) * 100_000_000))
+    return result
+
+
+@dataclass
+class Benchmark:
+    name: str
+    disc: str
+    save_at: int  # The scene starts here
+    end: int  # And is measured until here
+    boot: list = field(default_factory=list)  # Arguments that reach the scene
+    during: list = field(default_factory=list)  # Arguments while it's measured
+
+
+BENCHMARKS = [
+    Benchmark(
+        name="katamari-tutorial",
+        disc="roms/Katamari Damacy (USA).iso",
+        save_at=75_000_000_000,
+        end=82_000_000_000,
+        boot=katamari_boot(),
+        during=["--stick", "left:128,0@76000000000+6000000000",
+                "--stick", "right:128,255@76000000000+6000000000"],
+    ),
+    Benchmark(
+        # Left at its title, the game plays a battle as a demo.
+        name="disgaea-battle-demo",
+        disc="roms/Disgaea - Hour of Darkness (USA).iso",
+        save_at=30_000_000_000,
+        end=37_000_000_000,
+    ),
+    Benchmark(
+        name="sonic-green-hill",
+        disc="roms/Sega Genesis Collection (USA).iso",
+        save_at=36_000_000_000,
+        end=43_000_000_000,
+        boot=presses(("cross", 11_000_000_000), ("cross", 17_800_000_000),
+                     ("start", 19_000_000_000), ("cross", 20_000_000_000),
+                     ("cross", 24_000_000_000), ("cross", 26_000_000_000),
+                     ("start", 30_500_000_000),
+                     *[("right", c * 1_000_000_000) for c in range(35, 36)]),
+        during=presses(*[("right", c * 100_000_000) for c in range(361, 430, 4)]),
+    ),
+]
+
+
+def emulate(arguments, log):
+    """Runs the emulator, and returns its output."""
+    with open(log, "wb") as file:
+        subprocess.run([EMULATOR, *map(str, arguments)], stdout=file, stderr=subprocess.STDOUT,
+                       check=False)
+    text = pathlib.Path(log).read_text(errors="replace")
+    if "stopped:" in text:
+        sys.exit(f"{log}: {re.search(r'stopped:.*', text).group()}")
+    return text
+
+
+def make_formatted_card():
+    if FORMATTED_CARD.exists():
+        return
+    print("formatting a memory card, which takes a few minutes", flush=True)
+    card = WORK / "formatting.ps2"
+    config = WORK / "formatting.cfg"
+    shutil.copy(SETTINGS, config)
+    card.unlink(missing_ok=True)
+    emulate([*presses(*FORMAT_PRESSES), "--config", config, "--memcard", card, "--bios", BIOS,
+             FORMAT_CYCLES], WORK / "formatting.log")
+    card.rename(FORMATTED_CARD)
+
+
+def files_for(benchmark, layout):
+    folder = WORK / f"{benchmark.name}-{layout}"
+    return folder, folder / "scene.state", folder / "card.ps2", folder / "console.cfg"
+
+
+def make_state(benchmark, layout):
+    folder, state, card, config = files_for(benchmark, layout)
+    if state.exists():
+        return
+    folder.mkdir(parents=True, exist_ok=True)
+    shutil.copy(FORMATTED_CARD, card)
+    shutil.copy(SETTINGS, config)
+    emulate([*LAYOUTS[layout], *benchmark.boot, "--config", config, "--memcard", card,
+             "--disc", benchmark.disc, "--save-state", f"{state}@{benchmark.save_at}",
+             "--bios", BIOS, benchmark.save_at + 1], folder / "boot.log")
+    if not state.exists():
+        sys.exit(f"{folder / 'boot.log'}: no state was saved")
+    print(f"made {state}", flush=True)
+
+
+def measure(benchmark, layout, jit):
+    folder, state, card, config = files_for(benchmark, layout)
+    # The run writes the card and settings back, so it gets copies.
+    run_card = folder / "run.ps2"
+    run_config = folder / "run.cfg"
+    shutil.copy(card, run_card)
+    shutil.copy(config, run_config)
+
+    text = emulate([*LAYOUTS[layout], *(["--jit"] if jit else []), "--stats", *benchmark.during,
+                    "--config", run_config, "--memcard", run_card, "--disc", benchmark.disc,
+                    "--load-state", state, "--bios", BIOS, benchmark.end], folder / "run.log")
+
+    result = {"seconds": None, "speed": None, "hash": "none", "running": {}, "drawing wait": 0.0,
+              "drawing": 0.0}
+    for line in text.splitlines():
+        if found := re.match(r"stats: \d+ cycles in ([\d.]+) s, ([\d.]+)% of real speed", line):
+            result["seconds"], result["speed"] = float(found[1]), float(found[2])
+        elif found := re.match(r"stats: (\w+) +running +[\d.]+ s +([\d.]+)%", line):
+            result["running"][found[1]] = float(found[2])
+            if waited := re.search(r"of its running ([\d.]+) s waiting for drawing", line):
+                result["drawing wait"] = float(waited[1])
+        elif found := re.match(r"stats: drawing +\d+ threads, [\d.]+ s of work, ([\d.]+)%", line):
+            result["drawing"] = float(found[1])
+        elif found := re.match(r"frame \d+x\d+ hash 0x([0-9a-f]+)", line):
+            result["hash"] = found[1][:8]
+    if result["seconds"] is None:
+        sys.exit(f"{folder / 'run.log'}: no stats")
+    return result
+
+
+def commit():
+    found = subprocess.run(["git", "describe", "--always", "--dirty"], capture_output=True,
+                           text=True, check=False)
+    return found.stdout.strip() or "unknown"
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__,
+                                     formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--only", default="")
+    parser.add_argument("--layout", choices=["one", "threaded", "both"], default="threaded")
+    parser.add_argument("--jit", action="store_true")
+    parser.add_argument("--jobs", type=int, default=3, help="states made at once")
+    options = parser.parse_args()
+
+    os.chdir(ROOT)
+    if not pathlib.Path(EMULATOR).exists():
+        sys.exit("build the release preset first")
+    if not SETTINGS.exists():
+        sys.exit(f"{SETTINGS} is needed, which scripts/check-system makes")
+    WORK.mkdir(parents=True, exist_ok=True)
+
+    layouts = ["one", "threaded"] if options.layout == "both" else [options.layout]
+    chosen = [b for b in BENCHMARKS if options.only in b.name and pathlib.Path(b.disc).exists()]
+    for missing in [b for b in BENCHMARKS if not pathlib.Path(b.disc).exists()]:
+        print(f"skipping {missing.name}: {missing.disc} is missing")
+
+    make_formatted_card()
+    with concurrent.futures.ThreadPoolExecutor(options.jobs) as pool:
+        list(pool.map(lambda pair: make_state(*pair),
+                      [(b, layout) for b in chosen for layout in layouts]))
+
+    engine = "jit" if options.jit else "interpreter"
+    print(f"{'benchmark':20}{'layout':10}{'time':>8}{'speed':>8}{'EE':>7}{'IOP':>7}"
+          f"{'gfx':>7}{'draw wait':>11}{'drawing':>9}  frame")
+    when = datetime.datetime.now().isoformat(timespec="seconds")
+    version = commit()
+
+    new_file = not RESULTS.exists()
+    with open(RESULTS, "a", newline="") as file:
+        writer = csv.writer(file)
+        if new_file:
+            writer.writerow(["when", "commit", "benchmark", "layout", "engine", "seconds",
+                             "speed", "ee", "iop", "graphics", "drawing_wait", "drawing", "hash"])
+        for benchmark in chosen:
+            for layout in layouts:
+                r = measure(benchmark, layout, options.jit)
+                running = r["running"]
+                ee = running.get("EE", running.get("machine", 0.0))
+                print(f"{benchmark.name:20}{layout:10}{r['seconds']:7.1f}s{r['speed']:7.1f}%"
+                      f"{ee:6.0f}%{running.get('IOP', 0.0):6.0f}%"
+                      f"{running.get('graphics', 0.0):6.0f}%{r['drawing wait']:10.1f}s"
+                      f"{r['drawing']:8.0f}%  {r['hash']}", flush=True)
+                writer.writerow([when, version, benchmark.name, layout, engine, r["seconds"],
+                                 r["speed"], ee, running.get("IOP", ""),
+                                 running.get("graphics", ""), r["drawing wait"], r["drawing"],
+                                 r["hash"]])
+
+
+if __name__ == "__main__":
+    main()
