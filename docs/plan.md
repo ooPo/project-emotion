@@ -146,7 +146,7 @@ frame hash is stable across runs.
 - [x] IOP DMA
 - [x] SIF registers
 - [x] SIF DMA
-- [ ] CDVD enough to reach the browser
+- [x] CDVD enough to reach the browser
 - [ ] Remaining EE and IOP timers and registers that the BIOS touches
 
 **Done when:** a BIOS dumped from your own console reaches its menu.
@@ -161,11 +161,11 @@ frame hash is stable across runs.
 - [x] Disgaea runs its 3D battle demo and title menu, and Katamari Damacy reaches its 3D scenes
 - [x] Sonic the Hedgehog, from Genesis Collection, runs and takes input in Green Hill Zone
 - [x] A game save: Genesis Collection saves its settings, and finds them after a cold boot
-- [ ] Analog sticks in `--press`, which Katamari needs for play
+- [x] Analog sticks, scripted with `--stick` and on IJKL and TFGH in `--window`
 - [ ] GetToc's contents, which are zeros so far
 - [ ] CD images with raw sectors
 - [ ] Streaming reads and read timing
-- [ ] SIO2 and controllers
+- [x] SIO2, the pad and the memory card
 - [x] SPU2 sound RAM, DMA, AutoDMA, voices and mixing, with the BIOS's boot sound
 - [x] Sound through SDL in `--window`, and to a file with `--dump-audio`
 - [x] SPU2 reverb, which the BIOS's fade-in uses

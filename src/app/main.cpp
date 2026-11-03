@@ -225,10 +225,19 @@ struct ScriptedPress {
     u64 cycle;
 };
 
+struct ScriptedStick {
+    Pad::Stick stick;
+    u8 x;
+    u8 y;
+    u64 cycle;
+    u64 duration;
+};
+
 struct Options {
     bool window = false;
     bool progress = false;
     std::vector<ScriptedPress> presses;
+    std::vector<ScriptedStick> sticks;
     std::string_view dump_path;
     std::string_view audio_dump_path;
     std::string_view save_state_path;
@@ -325,9 +334,89 @@ std::optional<Pad::Button> button_for_key(std::string_view key) {
     return std::nullopt;
 }
 
+// Keys that push the sticks all the way: IJKL for the left, and TFGH for the right.
+class StickKeys {
+public:
+    void update(std::string_view key, bool pressed, Pad& pad) {
+        for (std::size_t i = 0; i < keys_.size(); ++i) {
+            if (keys_[i] == key) {
+                held_[i] = pressed;
+                const std::size_t side = i / keys_per_stick * keys_per_stick;
+                const auto [x, y] = position(side);
+                pad.set_stick(side == 0 ? Pad::Stick::Left : Pad::Stick::Right, x, y);
+            }
+        }
+    }
+
+private:
+    static constexpr std::size_t keys_per_stick = 4;
+    static constexpr std::array<std::string_view, 8> keys_ = {"J", "L", "I", "K",
+                                                              "F", "H", "T", "G"};
+
+    static u8 axis(bool low, bool high) {
+        if (low == high) {
+            return Pad::stick_centre;
+        }
+        return low ? u8{0} : u8{255};
+    }
+
+    std::pair<u8, u8> position(std::size_t side) const {
+        return {axis(held_[side], held_[side + 1]), axis(held_[side + 2], held_[side + 3])};
+    }
+
+    std::array<bool, 8> held_{};
+};
+
+// Reads <left|right>:<x>,<y>@<cycle>+<cycles>, with the position from 0 to 255 on each axis.
+std::optional<ScriptedStick> parse_stick(std::string_view text) {
+    const std::size_t colon = text.find(':');
+    if (colon == std::string_view::npos) {
+        return std::nullopt;
+    }
+
+    const std::string_view name = text.substr(0, colon);
+    if (name != "left" && name != "right") {
+        return std::nullopt;
+    }
+
+    ScriptedStick result{name == "left" ? Pad::Stick::Left : Pad::Stick::Right, 0, 0, 0, 0};
+    const char* at = text.data() + colon + 1;
+    const char* const end = text.data() + text.size();
+
+    const auto number = [&](auto& value, char after) {
+        const auto [next, error] = std::from_chars(at, end, value);
+        if (error != std::errc{} || (after != 0 && (next == end || *next != after))) {
+            return false;
+        }
+        at = after != 0 ? next + 1 : next;
+        return true;
+    };
+
+    if (!number(result.x, ',') || !number(result.y, '@') || !number(result.cycle, '+') ||
+        !number(result.duration, 0) || at != end) {
+        return std::nullopt;
+    }
+    return result;
+}
+
 // Holds and releases buttons at fixed cycles, so that a boot without a window can get past menus.
-void schedule_presses(Ps2& ps2, const std::vector<ScriptedPress>& presses) {
-    for (const ScriptedPress& press : presses) {
+void schedule_presses(Ps2& ps2, const Options& options) {
+    for (const ScriptedStick& move : options.sticks) {
+        Scheduler& scheduler = ps2.machine.scheduler();
+        Pad& pad = ps2.sio2.pad();
+
+        if (move.cycle * ticks_per_ee_cycle < scheduler.latest_time()) {
+            continue;
+        }
+
+        scheduler.schedule(move.cycle * ticks_per_ee_cycle,
+                           [&pad, move] { pad.set_stick(move.stick, move.x, move.y); });
+        scheduler.schedule((move.cycle + move.duration) * ticks_per_ee_cycle, [&pad, move] {
+            pad.set_stick(move.stick, Pad::stick_centre, Pad::stick_centre);
+        });
+    }
+
+    for (const ScriptedPress& press : options.presses) {
         Scheduler& scheduler = ps2.machine.scheduler();
         Pad& pad = ps2.sio2.pad();
         const Pad::Button button = press.button;
@@ -427,10 +516,13 @@ int run(Ps2& ps2, u64 cycles, const Options& options) {
 
             const Tick limit = cycles * ticks_per_ee_cycle;
 
-            const auto on_key = [&ps2](std::string_view key, bool pressed) {
+            StickKeys stick_keys;
+
+            const auto on_key = [&ps2, &stick_keys](std::string_view key, bool pressed) {
                 if (const auto button = button_for_key(key)) {
                     ps2.sio2.pad().set_button(*button, pressed);
                 }
+                stick_keys.update(key, pressed, ps2.sio2.pad());
             };
 
             const Tick first = ps2.machine.scheduler().latest_time() + ticks_per_field;
@@ -513,6 +605,9 @@ int usage() {
     std::println(stderr, "  --press <button>@<cycle>  press a controller button, and repeat");
     std::println(stderr, "  --dump-frame <path>  write the final frame as a PPM");
     std::println(stderr, "  --dump-audio <path>  write everything played as a WAV file");
+    std::println(stderr,
+                 "  --stick <left|right>:<x>,<y>@<cycle>+<cycles>  hold a stick, each axis");
+    std::println(stderr, "                                 from 0 to 255, with 128 at rest");
     std::println(stderr, "  --screenshots <name>@<cycles>  save a picture every so many cycles");
     std::println(stderr, "  --save-state <path>@<cycle>  save the machine on reaching a cycle");
     std::println(stderr, "  --load-state <path>  with --bios, start from a saved machine, given");
@@ -594,6 +689,20 @@ int main(int argc, char** argv) {
             return usage();
         }
         options.presses.push_back({*button, cycle});
+        args.erase(found, found + 2);
+    }
+
+    for (auto found = std::ranges::find(args, std::string_view{"--stick"}); found != args.end();
+         found = std::ranges::find(args, std::string_view{"--stick"})) {
+        if (found + 1 == args.end()) {
+            return usage();
+        }
+
+        const auto stick = parse_stick(*(found + 1));
+        if (!stick) {
+            return usage();
+        }
+        options.sticks.push_back(*stick);
         args.erase(found, found + 2);
     }
 
@@ -777,7 +886,7 @@ int main(int argc, char** argv) {
             }
         }
         capture_iop_console(ps2);
-        schedule_presses(ps2, options.presses);
+        schedule_presses(ps2, options);
 
         std::optional<HostFiles> host_files;
         if (!options.host_path.empty()) {

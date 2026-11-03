@@ -1309,3 +1309,27 @@ TEST_CASE("the block after the last DMA channel reads as zero, and ignores write
     CHECK(dmac.read(past_last_channel) == 0);
     CHECK(dmac.read(dpcr2) == priorities);
 }
+
+TEST_CASE("IOP: an analog pad reports its sticks, right then left") {
+    Pad pad;
+    pad.set_stick(Pad::Stick::Right, 1, 2);
+    pad.set_stick(Pad::Stick::Left, 3, 4);
+
+    // Lock analog mode through config mode, as a game does.
+    const auto exchange = [&pad](std::vector<u8> command) {
+        std::vector<u8> reply(command.size());
+        pad.exchange(command, reply);
+        return reply;
+    };
+    exchange({0x01, 0x43, 0, 1, 0});
+    exchange({0x01, 0x44, 0, 1, 3, 0, 0, 0, 0});
+    exchange({0x01, 0x43, 0, 0, 0});
+
+    const auto reply = exchange({0x01, 0x42, 0, 0, 0, 0, 0, 0, 0});
+
+    CHECK(reply[1] == 0x73);
+    CHECK(reply[5] == 1);
+    CHECK(reply[6] == 2);
+    CHECK(reply[7] == 3);
+    CHECK(reply[8] == 4);
+}

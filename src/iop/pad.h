@@ -31,6 +31,12 @@ public:
 
     void set_button(Button button, bool pressed);
 
+    // Positions run from 0 to 255 on each axis, with 128 at rest, and up and left at 0.
+    enum class Stick : u32 { Right = 0, Left = 2 };
+    static constexpr u8 stick_centre = 0x80;
+
+    void set_stick(Stick stick, u8 x, u8 y);
+
     // `reply` is as long as `command`, whose first byte is the peripheral byte.
     void exchange(std::span<const u8> command, std::span<u8> reply);
 
@@ -39,6 +45,7 @@ private:
     void write_buttons(std::span<u8> reply) const;
 
     u16 buttons_ = 0xFFFF;
+    std::array<u8, 4> sticks_ = {stick_centre, stick_centre, stick_centre, stick_centre};
     bool analog_ = false;
     bool pressures_ = false;
     bool config_ = false;

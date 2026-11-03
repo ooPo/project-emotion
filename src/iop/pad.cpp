@@ -13,13 +13,11 @@ constexpr u8 mode_config = 0xF3;
 
 constexpr u8 reply_hi_z = 0xFF;
 constexpr u8 reply_ready = 0x5A;
-constexpr u8 stick_centre = 0x80;
 constexpr u8 pressure_full = 0xFF;
 constexpr u8 model_dualshock2 = 3;
 
 constexpr std::size_t header_size = 3;
 constexpr std::size_t buttons_size = 2;
-constexpr std::size_t sticks_size = 4;
 
 constexpr u8 cmd_query_mask = 0x41;
 constexpr u8 cmd_read_data = 0x42;
@@ -58,6 +56,13 @@ u8 Pad::mode_byte() const {
     return pressures_ ? mode_pressure : mode_analog;
 }
 
+void Pad::set_stick(Stick stick, u8 x, u8 y) {
+    const auto first = static_cast<std::size_t>(stick);
+
+    sticks_[first] = x;
+    sticks_[first + 1] = y;
+}
+
 void Pad::write_buttons(std::span<u8> reply) const {
     const std::array<u8, 2> state = {static_cast<u8>(buttons_), static_cast<u8>(buttons_ >> 8)};
     std::size_t at = header_size;
@@ -70,8 +75,8 @@ void Pad::write_buttons(std::span<u8> reply) const {
     if (!analog_) {
         return;
     }
-    for (std::size_t i = 0; i < sticks_size && at < reply.size(); ++i) {
-        reply[at++] = stick_centre;
+    for (std::size_t i = 0; i < sticks_.size() && at < reply.size(); ++i) {
+        reply[at++] = sticks_[i];
     }
     if (!pressures_) {
         return;
