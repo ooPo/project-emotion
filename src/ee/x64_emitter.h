@@ -1,0 +1,260 @@
+#pragma once
+
+#include "common/types.h"
+
+#include <cassert>
+#include <cstddef>
+#include <cstring>
+#include <span>
+
+// Writes x86-64 machine code into a buffer. It covers only what the EE JIT needs: moves between
+// registers and memory based at RBX, integer arithmetic, shifts, compares, conditional moves and
+// jumps, and calls to C++.
+namespace x64 {
+
+enum Reg : u8 {
+    rax = 0,
+    rcx = 1,
+    rdx = 2,
+    rbx = 3,
+    rsp = 4,
+    rbp = 5,
+    rsi = 6,
+    rdi = 7,
+    r8 = 8,
+    r9 = 9,
+    r10 = 10,
+    r11 = 11,
+    r12 = 12,
+    r13 = 13,
+    r14 = 14,
+    r15 = 15,
+};
+
+// Condition codes, as they appear in Jcc, SETcc and CMOVcc.
+enum Cond : u8 {
+    below = 0x2,
+    above_equal = 0x3,
+    equal = 0x4,
+    not_equal = 0x5,
+    below_equal = 0x6,
+    above = 0x7,
+    sign = 0x8,
+    not_sign = 0x9,
+    less = 0xC,
+    greater_equal = 0xD,
+    less_equal = 0xE,
+    greater = 0xF,
+};
+
+// Group 1 arithmetic, by the opcode of its register form and the /digit of its immediate form.
+enum class Alu : u8 { add = 0, or_ = 1, and_ = 4, sub = 5, xor_ = 6, cmp = 7 };
+
+// Group 2 shifts, by /digit.
+enum class Shift : u8 { shl = 4, shr = 5, sar = 7 };
+
+// A place in the code that a jump can be pointed at later.
+struct Label {
+    std::size_t at;
+};
+
+class Emitter {
+public:
+    explicit Emitter(std::span<u8> buffer) : buffer_{buffer} {}
+
+    std::size_t size() const { return used_; }
+    bool overflowed() const { return overflowed_; }
+    u8* at(std::size_t offset) const { return buffer_.data() + offset; }
+
+    // Loads and stores of a field at an offset from RBX, the guest state.
+    void load64(Reg dst, s32 offset) { memory(true, 0x8B, dst, offset); }
+    void load32(Reg dst, s32 offset) { memory(false, 0x8B, dst, offset); }
+    void store64(s32 offset, Reg src) { memory(true, 0x89, src, offset); }
+    void store32(s32 offset, Reg src) { memory(false, 0x89, src, offset); }
+
+    void store32(s32 offset, u32 value) {
+        memory(false, 0xC7, Reg{0}, offset);
+        u32_(value);
+    }
+    // The value is sign-extended to 64 bits.
+    void store64(s32 offset, s32 value) {
+        memory(true, 0xC7, Reg{0}, offset);
+        u32_(static_cast<u32>(value));
+    }
+    void store8(s32 offset, u8 value) {
+        memory(false, 0xC6, Reg{0}, offset);
+        byte(value);
+    }
+
+    void mov64(Reg dst, u64 value) {
+        rex(true, 0, 0, dst);
+        byte(0xB8 + (dst & 7));
+        u64_(value);
+    }
+    // Zero-extends into the whole register.
+    void mov32(Reg dst, u32 value) {
+        rex(false, 0, 0, dst);
+        byte(0xB8 + (dst & 7));
+        u32_(value);
+    }
+    void mov(bool wide, Reg dst, Reg src) { register_op(wide, 0x89, src, dst); }
+
+    // Sign-extends the low 32 bits of `src` into all of `dst`.
+    void movsxd(Reg dst, Reg src) {
+        rex(true, dst, 0, src);
+        byte(0x63);
+        modrm(3, dst, src);
+    }
+
+    void alu(bool wide, Alu op, Reg dst, Reg src) {
+        register_op(wide, static_cast<u8>(static_cast<u8>(op) * 8 + 1), src, dst);
+    }
+    void alu(bool wide, Alu op, Reg dst, s32 value) {
+        rex(wide, 0, 0, dst);
+        byte(0x81);
+        modrm(3, static_cast<u8>(op), dst);
+        u32_(static_cast<u32>(value));
+    }
+
+    void shift(bool wide, Shift op, Reg reg, u8 count) {
+        rex(wide, 0, 0, reg);
+        byte(0xC1);
+        modrm(3, static_cast<u8>(op), reg);
+        byte(count);
+    }
+    // Shifts by CL.
+    void shift(bool wide, Shift op, Reg reg) {
+        rex(wide, 0, 0, reg);
+        byte(0xD3);
+        modrm(3, static_cast<u8>(op), reg);
+    }
+
+    void not_(bool wide, Reg reg) {
+        rex(wide, 0, 0, reg);
+        byte(0xF7);
+        modrm(3, 2, reg);
+    }
+
+    void test(bool wide, Reg a, Reg b) { register_op(wide, 0x85, b, a); }
+
+    // Sets the low byte of `dst` from a condition, then zero-extends it. `dst` must be RAX, RCX
+    // or RDX.
+    void set(Cond cond, Reg dst) {
+        assert(dst <= rdx);
+        byte(0x0F);
+        byte(0x90 + cond);
+        modrm(3, 0, dst);
+        byte(0x0F);
+        byte(0xB6);
+        modrm(3, dst, dst);
+    }
+
+    void cmov(bool wide, Cond cond, Reg dst, Reg src) {
+        rex(wide, dst, 0, src);
+        byte(0x0F);
+        byte(0x40 + cond);
+        modrm(3, dst, src);
+    }
+
+    // A jump to be bound later.
+    Label jump(Cond cond) {
+        byte(0x0F);
+        byte(0x80 + cond);
+        u32_(0);
+        return {used_};
+    }
+    Label jump() {
+        byte(0xE9);
+        u32_(0);
+        return {used_};
+    }
+    // Points a jump at the current position.
+    void bind(Label label) { patch(label, used_); }
+    // Points a jump at an earlier position.
+    void patch(Label label, std::size_t target) {
+        if (overflowed_) {
+            return;
+        }
+        const auto relative = static_cast<s32>(static_cast<std::ptrdiff_t>(target) -
+                                               static_cast<std::ptrdiff_t>(label.at));
+        std::memcpy(buffer_.data() + label.at - 4, &relative, sizeof(relative));
+    }
+    void jump_to(const void* target) {
+        byte(0xE9);
+        const auto relative =
+            static_cast<s32>(static_cast<const u8*>(target) - (buffer_.data() + used_ + 4));
+        u32_(static_cast<u32>(relative));
+    }
+    // Jumps to the address in a register.
+    void jump_to(Reg reg) {
+        rex(false, 0, 0, reg);
+        byte(0xFF);
+        modrm(3, 4, reg);
+    }
+
+    void call(const void* function) {
+        mov64(rax, reinterpret_cast<u64>(function));
+        byte(0xFF);
+        modrm(3, 2, rax);
+    }
+
+    void push(Reg reg) {
+        rex(false, 0, 0, reg);
+        byte(0x50 + (reg & 7));
+    }
+    void pop(Reg reg) {
+        rex(false, 0, 0, reg);
+        byte(0x58 + (reg & 7));
+    }
+    void ret() { byte(0xC3); }
+
+private:
+    void byte(u8 value) {
+        if (used_ < buffer_.size()) {
+            buffer_[used_] = value;
+        } else {
+            overflowed_ = true;
+        }
+        ++used_;
+    }
+    void u32_(u32 value) {
+        for (int i = 0; i < 4; ++i) {
+            byte(static_cast<u8>(value >> (i * 8)));
+        }
+    }
+    void u64_(u64 value) {
+        for (int i = 0; i < 8; ++i) {
+            byte(static_cast<u8>(value >> (i * 8)));
+        }
+    }
+
+    // REX is needed for 64-bit operands and the upper eight registers.
+    void rex(bool wide, u8 reg, u8 index, u8 base) {
+        const u8 value = static_cast<u8>(0x40 | (wide ? 8 : 0) | ((reg & 8) >> 1) |
+                                         ((index & 8) >> 2) | ((base & 8) >> 3));
+        if (value != 0x40) {
+            byte(value);
+        }
+    }
+    void modrm(u8 mod, u8 reg, u8 rm) {
+        byte(static_cast<u8>((mod << 6) | ((reg & 7) << 3) | (rm & 7)));
+    }
+    void register_op(bool wide, u8 opcode, Reg reg, Reg rm) {
+        rex(wide, reg, 0, rm);
+        byte(opcode);
+        modrm(3, reg, rm);
+    }
+    // [RBX + offset], with a 32-bit offset.
+    void memory(bool wide, u8 opcode, Reg reg, s32 offset) {
+        rex(wide, reg, 0, rbx);
+        byte(opcode);
+        modrm(2, reg, rbx);
+        u32_(static_cast<u32>(offset));
+    }
+
+    std::span<u8> buffer_;
+    std::size_t used_ = 0;
+    bool overflowed_ = false;
+};
+
+} // namespace x64

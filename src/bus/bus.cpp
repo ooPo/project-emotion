@@ -3,6 +3,8 @@
 #include "common/log.h"
 
 #include <cassert>
+#include <cstring>
+#include <utility>
 
 namespace {
 
@@ -48,8 +50,30 @@ u128 Bus::read_slow(u32 address, unsigned bytes) {
     return u128{};
 }
 
+void Bus::watch(u32 address) {
+    Page& entry = page(address);
+    if (entry.write != nullptr) {
+        entry.watched = std::exchange(entry.write, nullptr);
+    }
+}
+
+void Bus::unwatch(u32 address) {
+    Page& entry = page(address);
+    if (entry.watched != nullptr) {
+        entry.write = std::exchange(entry.watched, nullptr);
+    }
+}
+
 void Bus::write_slow(u32 address, unsigned bytes, u128 value) {
     logging::trace("bus", "write{} {:#010x} = {:#x}", bytes * 8, address, value.dwords[0]);
+
+    if (u8* host = page(address).watched) {
+        if (on_watched_write) {
+            on_watched_write(address, bytes);
+        }
+        std::memcpy(host + offset_in_page(address), &value, bytes);
+        return;
+    }
 
     if (IoDevice* device = page(address).device) {
         notify(before_device_access);

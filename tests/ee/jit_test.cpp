@@ -1,0 +1,260 @@
+#include "bus/bus.h"
+#include "ee/ee_exceptions.h"
+#include "ee/ee_interpreter.h"
+#include "ee/ee_jit.h"
+
+#include <catch2/catch_test_macros.hpp>
+#include <cstring>
+#include <initializer_list>
+#include <memory>
+#include <random>
+#include <vector>
+
+// The JIT must leave exactly what the interpreter leaves, cycle for cycle, so these run the same
+// code through both and compare everything.
+
+namespace {
+
+constexpr u32 code_base = 0x00100000;
+constexpr u32 data_base = 0x00200000;
+constexpr u32 base_reg = 28; // Holds data_base, and nothing writes it
+constexpr u32 code_reg = 30; // Holds code_base, and nothing writes it
+constexpr u32 data_size = 0x800;
+
+constexpr u32 i_type(u32 opcode, u32 rs, u32 rt, u32 immediate) {
+    return (opcode << 26) | (rs << 21) | (rt << 16) | (immediate & 0xFFFF);
+}
+constexpr u32 r_type(u32 funct, u32 rs, u32 rt, u32 rd, u32 sa = 0) {
+    return (rs << 21) | (rt << 16) | (rd << 11) | ((sa & 31) << 6) | funct;
+}
+constexpr u32 regimm(u32 kind, u32 rs, u32 immediate) {
+    return i_type(0x01, rs, kind, immediate);
+}
+constexpr u32 jump(u32 opcode, u32 address) {
+    return (opcode << 26) | ((address >> 2) & 0x03FFFFFF);
+}
+
+// One machine, running one engine.
+struct Rig {
+    explicit Rig(bool jit) {
+        bus.map_memory(0, ram, Bus::Access::ReadWrite);
+        if (jit) {
+            engine = std::make_unique<EeJit>(bus);
+        } else {
+            engine = std::make_unique<EeInterpreter>(bus);
+        }
+        state.jump_to(code_base);
+    }
+
+    void load(const std::vector<u32>& code) {
+        for (std::size_t i = 0; i < code.size(); ++i) {
+            bus.write<u32>(code_base + static_cast<u32>(i * 4), code[i]);
+        }
+    }
+
+    // Runs in slices of the given sizes, as the scheduler hands out time.
+    u64 run(const std::vector<u64>& slices) {
+        u64 total = 0;
+        for (const u64 slice : slices) {
+            total += engine->run(state, slice);
+        }
+        return total;
+    }
+
+    Memory ram{4 * 1024 * 1024};
+    Bus bus;
+    EeState state;
+    std::unique_ptr<EeEngine> engine;
+};
+
+void check_same(Rig& interpreted, Rig& compiled) {
+    const EeState& a = interpreted.state;
+    const EeState& b = compiled.state;
+
+    CHECK(a.pc == b.pc);
+    CHECK(a.next_pc == b.next_pc);
+    CHECK(a.in_delay_slot == b.in_delay_slot);
+    for (u32 reg = 0; reg < 32; ++reg) {
+        INFO("register " << reg);
+        CHECK(a.gpr[reg].dwords[0] == b.gpr[reg].dwords[0]);
+        CHECK(a.gpr[reg].dwords[1] == b.gpr[reg].dwords[1]);
+    }
+    CHECK(a.hi.dwords[0] == b.hi.dwords[0]);
+    CHECK(a.lo.dwords[0] == b.lo.dwords[0]);
+    for (u32 reg = 0; reg < 32; ++reg) {
+        INFO("COP0 register " << reg);
+        CHECK(a.cop0[reg] == b.cop0[reg]);
+    }
+
+    const auto memory_a = interpreted.ram.bytes();
+    const auto memory_b = compiled.ram.bytes();
+    CHECK(std::memcmp(memory_a.data() + data_base, memory_b.data() + data_base, data_size) == 0);
+    CHECK(std::memcmp(memory_a.data() + code_base, memory_b.data() + code_base, 0x1000) == 0);
+}
+
+// Random code from the instructions the JIT compiles itself, with loads and stores, multiplies
+// and the rest for the interpreter mixed in, and branches that stay inside the program.
+std::vector<u32> random_program(std::mt19937& random, u32 length) {
+    const auto pick = [&](u32 count) { return static_cast<u32>(random() % count); };
+    const auto destination = [&] { return 1 + pick(27); }; // Never R28, R30 or R31
+    const auto source = [&] { return pick(32); };
+    const auto offset_to = [&](u32 from) {
+        const u32 to = pick(length);
+        return static_cast<u32>(static_cast<s32>(to) - static_cast<s32>(from) - 1);
+    };
+
+    constexpr std::array r_functs{0x00u, 0x02u, 0x03u, 0x04u, 0x06u, 0x07u, 0x0Au, 0x0Bu, 0x10u,
+                                  0x11u, 0x12u, 0x13u, 0x14u, 0x16u, 0x17u, 0x18u, 0x19u, 0x1Au,
+                                  0x1Bu, 0x21u, 0x23u, 0x24u, 0x25u, 0x26u, 0x27u, 0x2Au, 0x2Bu,
+                                  0x2Du, 0x2Fu, 0x38u, 0x3Au, 0x3Bu, 0x3Cu, 0x3Eu, 0x3Fu};
+    constexpr std::array i_opcodes{0x09u, 0x0Au, 0x0Bu, 0x0Cu, 0x0Du, 0x0Eu, 0x0Fu, 0x19u};
+    constexpr std::array branch_opcodes{0x04u, 0x05u, 0x06u, 0x07u, 0x14u, 0x15u, 0x16u, 0x17u};
+    constexpr std::array regimm_kinds{0x00u, 0x01u, 0x02u, 0x03u, 0x10u, 0x11u, 0x12u, 0x13u};
+    constexpr std::array loads{0x20u, 0x21u, 0x23u, 0x24u, 0x25u, 0x27u, 0x37u};
+    constexpr std::array stores{0x28u, 0x29u, 0x2Bu, 0x3Fu};
+
+    std::vector<u32> code;
+    for (u32 at = 0; at < length; ++at) {
+        const u32 kind = pick(100);
+        if (kind < 40) {
+            const u32 funct = r_functs[pick(r_functs.size())];
+            const bool shifts_by_sa = funct <= 0x03 || funct >= 0x38;
+            code.push_back(
+                r_type(funct, source(), source(), destination(), shifts_by_sa ? pick(32) : 0));
+        } else if (kind < 60) {
+            code.push_back(
+                i_type(i_opcodes[pick(i_opcodes.size())], source(), destination(), pick(0x10000)));
+        } else if (kind < 70) {
+            code.push_back(i_type(branch_opcodes[pick(branch_opcodes.size())], source(), source(),
+                                  offset_to(at)));
+        } else if (kind < 74) {
+            code.push_back(
+                regimm(regimm_kinds[pick(regimm_kinds.size())], source(), offset_to(at)));
+        } else if (kind < 77) {
+            code.push_back(jump(pick(2) == 0 ? 0x02 : 0x03, code_base + pick(length) * 4));
+        } else if (kind < 79) {
+            code.push_back(r_type(0x08, 31, 0, 0)); // jr ra, which a jal set
+        } else if (kind < 88) {
+            code.push_back(i_type(loads[pick(loads.size())], base_reg, destination(),
+                                  pick(data_size / 8) * 8));
+        } else if (kind < 95) {
+            code.push_back(
+                i_type(stores[pick(stores.size())], base_reg, source(), pick(data_size / 8) * 8));
+        } else {
+            code.push_back(0); // nop
+        }
+    }
+
+    // Anything that runs off the end starts again.
+    code.push_back(jump(0x02, code_base));
+    code.push_back(0);
+    return code;
+}
+
+void seed_registers(std::mt19937& random, EeState& state) {
+    for (u32 reg = 1; reg < 32; ++reg) {
+        state.gpr[reg].dwords[0] = (u64{random()} << 32) | random();
+        // Small values make branches on comparisons go both ways.
+        if (random() % 2 == 0) {
+            state.gpr[reg].dwords[0] = static_cast<u64>(static_cast<s64>(random() % 16) - 8);
+        }
+    }
+    state.gpr[base_reg].dwords[0] = data_base;
+    state.gpr[code_reg].dwords[0] = code_base;
+    state.gpr[31].dwords[0] = code_base;
+}
+
+} // namespace
+
+TEST_CASE("the JIT matches the interpreter on random programs") {
+    for (u32 seed = 1; seed <= 200; ++seed) {
+        INFO("seed " << seed);
+        std::mt19937 random{seed};
+        const std::vector<u32> program = random_program(random, 64 + seed % 192);
+
+        Rig interpreted{false};
+        Rig compiled{true};
+        interpreted.load(program);
+        compiled.load(program);
+        seed_registers(random, interpreted.state);
+        compiled.state = interpreted.state;
+
+        // Slices of every size, so that budgets end inside blocks.
+        std::vector<u64> slices;
+        for (int i = 0; i < 100; ++i) {
+            slices.push_back(1 + random() % (i % 3 == 0 ? 7 : 300));
+        }
+
+        const u64 interpreted_cycles = interpreted.run(slices);
+        const u64 compiled_cycles = compiled.run(slices);
+        CHECK(interpreted_cycles == compiled_cycles);
+        check_same(interpreted, compiled);
+    }
+}
+
+TEST_CASE("the JIT notices code changing under it") {
+    constexpr u32 add_five = i_type(0x09, 3, 3, 5); // addiu r3, r3, 5
+
+    const std::vector<u32> program = {
+        i_type(0x0F, 0, 1, add_five >> 16),    // lui r1, upper
+        i_type(0x0D, 1, 1, add_five & 0xFFFF), // ori r1, r1, lower
+        i_type(0x2B, code_reg, 1, 16),         // sw r1, 16(r30): replaces the addiu below
+        i_type(0x09, 4, 4, 1),                 // addiu r4, r4, 1
+        i_type(0x09, 3, 3, 1),                 // addiu r3, r3, 1
+        jump(0x02, code_base),
+        0,
+    };
+
+    Rig interpreted{false};
+    Rig compiled{true};
+    for (Rig* rig : {&interpreted, &compiled}) {
+        rig->load(program);
+        rig->state.gpr[code_reg].dwords[0] = code_base;
+    }
+
+    SECTION("from a store inside the block") {
+        interpreted.run({500});
+        compiled.run({500});
+        check_same(interpreted, compiled);
+        CHECK(compiled.state.gpr[3].dwords[0] > 100);
+    }
+
+    SECTION("from a write that isn't the EE's, such as DMA") {
+        const std::vector<u32> plain = {i_type(0x09, 3, 3, 1), jump(0x02, code_base), 0};
+        interpreted.load(plain);
+        compiled.load(plain);
+        interpreted.run({300});
+        compiled.run({300});
+
+        interpreted.bus.write<u32>(code_base, add_five);
+        compiled.bus.write<u32>(code_base, add_five);
+        interpreted.run({300});
+        compiled.run({300});
+        check_same(interpreted, compiled);
+    }
+}
+
+TEST_CASE("the JIT keeps the timer interrupt on the same instruction") {
+    // Count reaches Compare partway through a long block, with interrupts enabled.
+    std::vector<u32> program;
+    for (u32 i = 0; i < 40; ++i) {
+        program.push_back(i_type(0x09, 3, 3, 1)); // addiu r3, r3, 1
+    }
+    program.push_back(jump(0x02, code_base));
+    program.push_back(0);
+
+    Rig interpreted{false};
+    Rig compiled{true};
+    for (Rig* rig : {&interpreted, &compiled}) {
+        rig->load(program);
+        EeState& state = rig->state;
+        state.cop0[cop0::status] =
+            cop0::status_ie | cop0::status_eie | cop0::status_im7 | cop0::status_bev;
+        state.cop0[cop0::count] = 0;
+        state.cop0[cop0::compare] = 117;
+    }
+
+    interpreted.run({50, 50, 50});
+    compiled.run({50, 50, 50});
+    check_same(interpreted, compiled);
+}

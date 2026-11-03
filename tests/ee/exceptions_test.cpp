@@ -490,3 +490,31 @@ TEST_CASE("bc0 branches on the coprocessor condition") {
         CHECK(cpu.state.pc == code_base + 8);
     }
 }
+
+TEST_CASE("advancing many cycles at once matches ticking each one") {
+    for (u32 wired = 0; wired < 50; wired += 7) {
+        for (u32 random = 0; random < 48; random += 5) {
+            for (u32 ahead : {0u, 1u, 2u, 30u, 31u, 100u}) {
+                for (u32 cycles : {0u, 1u, 2u, 31u, 47u, 48u, 49u, 200u}) {
+                    EeState ticked;
+                    ticked.cop0[cop0::wired] = wired;
+                    ticked.cop0[cop0::random] = random;
+                    ticked.cop0[cop0::count] = 0xFFFFFFF0;
+                    ticked.cop0[cop0::compare] = 0xFFFFFFF0 + ahead;
+                    EeState advanced = ticked;
+
+                    for (u32 i = 0; i < cycles; ++i) {
+                        tick_ee_cycle(ticked);
+                    }
+                    advance_ee_cycles(advanced, cycles);
+
+                    INFO("wired " << wired << " random " << random << " ahead " << ahead
+                                  << " cycles " << cycles);
+                    CHECK(advanced.cop0[cop0::random] == ticked.cop0[cop0::random]);
+                    CHECK(advanced.cop0[cop0::count] == ticked.cop0[cop0::count]);
+                    CHECK(advanced.cop0[cop0::cause] == ticked.cop0[cop0::cause]);
+                }
+            }
+        }
+    }
+}

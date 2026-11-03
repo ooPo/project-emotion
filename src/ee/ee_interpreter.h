@@ -8,6 +8,7 @@
 
 #include <array>
 #include <functional>
+#include <optional>
 #include <stdexcept>
 
 // Thrown for guest behaviour the emulator can't handle yet, such as a valid instruction it doesn't
@@ -31,6 +32,30 @@ public:
     void set_trace_hook(TraceHook hook) { trace_hook_ = std::move(hook); }
 
     u64 run(EeState& state, u64 max_cycles) override;
+
+    // For a JIT, which runs most code itself and hands the rest over. These keep the same counts
+    // and state that run() and step() would.
+
+    // Counts cycles already spent, as step() does before each instruction.
+    void spend(EeState& state, u32 cycles);
+    // Runs an instruction that step() has already fetched and counted, with `state.pc` and
+    // `state.next_pc` already moved past it. A guest exception is taken as step() takes it.
+    void execute_fetched(EeState& state, EeOp op, EeInstruction in, u32 address,
+                         bool in_delay_slot);
+    // Runs one whole instruction, as run() does.
+    void step_counted(EeState& state) {
+        --remaining_cycles_;
+        ++elapsed_cycles_;
+        step(state);
+    }
+    u64 remaining_cycles() const { return remaining_cycles_; }
+    // Where an instruction would be fetched from, or nothing if fetching it would fault.
+    std::optional<EeTranslation> fetch_translation(EeState& state, u32 address);
+    bool tracing() const { return trace_hook_ != nullptr; }
+    // Whether a breakpoint is waiting from `start` up to `end`.
+    bool breakpoint_between(u32 start, u32 end) const {
+        return breakpoint_ && breakpoint_address_ >= start && breakpoint_address_ < end;
+    }
     u64 take_elapsed_cycles() override;
     void set_remaining_cycles(u64 cycles) override { remaining_cycles_ = cycles; }
     void set_breakpoint(u32 address, Breakpoint action) override {

@@ -27,4 +27,8 @@ public:
     // `action` may change the state, such as to continue somewhere else.
     using Breakpoint = std::function<void(EeState&)>;
     virtual void set_breakpoint(u32, Breakpoint) {}
+
+    // Drops anything derived from guest memory, such as compiled code, because the memory was
+    // replaced, as by loading a state.
+    virtual void forget_code() {}
 };

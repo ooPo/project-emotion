@@ -12,6 +12,12 @@ Machine::~Machine() {
             scheduler->stop();
         }
     }
+
+    // Devices go in the reverse of the order they were added, so each outlives those that may
+    // refer to it, as the bus outlives the CPU on it.
+    while (!devices_.empty()) {
+        devices_.pop_back();
+    }
 }
 
 namespace {

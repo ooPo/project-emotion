@@ -85,6 +85,38 @@ void tick_ee_cycle(EeState& state) {
     }
 }
 
+void advance_ee_cycles(EeState& state, u32 cycles) {
+    if (cycles == 0) {
+        return;
+    }
+
+    // Random counts down from the upper bound to Wired, then starts again.
+    u32& random = state.cop0[cop0::random];
+    const u32 wired = state.cop0[cop0::wired];
+    u32 left = cycles;
+    if (wired >= tlb_random_upper_bound) {
+        random = tlb_random_upper_bound;
+    } else {
+        if (random <= wired) {
+            random = tlb_random_upper_bound;
+            --left;
+        }
+        if (left <= random - wired) {
+            random -= left;
+        } else {
+            left -= random - wired + 1;
+            random = tlb_random_upper_bound - left % (tlb_random_upper_bound - wired + 1);
+        }
+    }
+
+    // Count reaches Compare on one of these cycles if Compare is from 1 to `cycles` ahead.
+    u32& count = state.cop0[cop0::count];
+    if (state.cop0[cop0::compare] - count - 1 < cycles) {
+        state.cop0[cop0::cause] |= cop0::cause_ip7;
+    }
+    count += cycles;
+}
+
 u32 read_cop0(const EeState& state, u32 reg, u32 raw) {
     switch (reg) {
     case cop0::debug: return state.debug[raw & 7];

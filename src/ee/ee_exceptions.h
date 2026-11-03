@@ -32,6 +32,9 @@ void take_ee_exception(EeState& state, EeException exception, u32 address, bool 
 // Advances Count and Random by one cycle, raising the timer interrupt when Count reaches Compare.
 void tick_ee_cycle(EeState& state);
 
+// Has the same effect as `cycles` calls to tick_ee_cycle(), in constant time.
+void advance_ee_cycles(EeState& state, u32 cycles);
+
 // Applies each register's writable bits. Registers 24 and 25 are the debug and performance
 // groups, selected by the low bits of `raw`.
 u32 read_cop0(const EeState& state, u32 reg, u32 raw);

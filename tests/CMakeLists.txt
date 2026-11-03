@@ -15,6 +15,7 @@ add_executable(ps2_tests
     ee/fpu_test.cpp
     ee/intc_test.cpp
     ee/interpreter_test.cpp
+    ee/jit_test.cpp
     ee/mmi_test.cpp
     ee/mmu_test.cpp
     ee/programs_test.cpp

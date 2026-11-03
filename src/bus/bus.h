@@ -71,7 +71,21 @@ public:
     void map_memory(u32 base, Memory& memory, Access access);
     void map_device(u32 base, u32 size, IoDevice& device);
 
-    bool writable(u32 address) const { return page(address).write != nullptr; }
+    bool writable(u32 address) const {
+        return page(address).write != nullptr || page(address).watched != nullptr;
+    }
+
+    // Host memory behind an address, for reading, or nullptr for a device or nothing.
+    const u8* host(u32 address) const {
+        const Page& entry = page(address);
+        return entry.read != nullptr ? entry.read + offset_in_page(address) : nullptr;
+    }
+
+    // Sends writes to the memory page holding `address` through `on_watched_write` first, until
+    // unwatched. A JIT uses this to notice code it compiled being overwritten.
+    void watch(u32 address);
+    void unwatch(u32 address);
+    std::function<void(u32 address, unsigned bytes)> on_watched_write;
 
     // These surround every device access, which is the one place a CPU must catch up to guest
     // time, and where it learns of any event the device scheduled.
@@ -109,9 +123,11 @@ private:
         const u8* read = nullptr;
         u8* write = nullptr;
         IoDevice* device = nullptr;
+        u8* watched = nullptr; // Where writes go while the page is watched
     };
 
     const Page& page(u32 address) const { return pages_[address / page_size]; }
+    Page& page(u32 address) { return pages_[address / page_size]; }
     static u32 offset_in_page(u32 address) { return address % page_size; }
 
     void notify(const std::function<void()>& hook) {

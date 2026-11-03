@@ -198,7 +198,7 @@ from the single-domain baseline are understood.
 
 ### M7: Speed and extensions
 
-- [ ] EE JIT with differential testing against the interpreter
+- [x] EE JIT with differential testing against the interpreter (`--jit`)
 - [ ] VU JIT
 - [ ] Vulkan GS rasterizer
 - [ ] `make_super_ps2()` experiments
@@ -217,7 +217,8 @@ them, so its programs need to be homebrew built with PS2SDK.
 `scripts/check-system` covers what needs the BIOS: the sound, booting CD and DVD images,
 frame hashes for gsKit samples, `libmpeg` playing a test stream, and resuming a saved
 state to the same picture and sound as an unbroken run. Checks ending in `-t` repeat the menu,
-a DVD boot and the snapshot with `--threaded`, which has hashes of its own. It takes about
+a DVD boot and the snapshot with `--threaded`, which has hashes of its own. `--jit` runs
+every check with the EE JIT, which must match the interpreter's hashes exactly. It takes about
 five minutes once the console settings exist. Frame hashes live in
 `tests/system/hashes.txt`, and `--update` records new ones after a change that's meant
 to alter them, such as timing work. Check those frames by eye first.

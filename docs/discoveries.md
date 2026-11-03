@@ -868,6 +868,37 @@ single-domain machine still reads HWREG directly.
 thread, 58% of real speed instead of 42%, and boots to it in 473 s instead of 627 s. Its frame
 there is the same as with one thread or two.
 
+### The EE JIT
+
+*Decision.* The JIT compiles blocks to x86-64 and gives the interpreter whatever it doesn't
+compile, one instruction at a time, so it can start small and still run everything. Integer
+arithmetic, shifts, compares, moves and branches are native; loads, stores, multiplies, the FPU,
+MMI and the coprocessors go to the interpreter. It keeps guest time exactly as the interpreter
+does: cycles are counted before each handed-over instruction, a block runs only if the budget
+covers all of it and Count won't reach Compare partway, and it stops after any instruction that
+changed the flow, the budget or pending interrupts. So the JIT and interpreter give the same
+frames, and every system check doubles as a differential test with `check-system --jit`.
+
+*Decision.* Blocks are found by virtual address and checked against the physical one each time,
+since kseg0, kseg1 and the TLB can show one page at several addresses. Code is forgotten when a
+write lands on a word a block came from, which the bus reports for watched pages whoever writes,
+the EE or DMA. A page that only shares data with code costs a slower write, not a recompile.
+
+*Decision.* Blocks run inside one frame that a small trampoline sets up, and one unwind record,
+registered with `__register_frame`, describes it. An exception from a device, or a fiber being
+unwound, can then pass through generated code.
+
+*Observed.* The machine destroyed devices in the order they were added, which freed the bus
+before the EE. Nothing minded until the JIT's destructor unwatched pages on the bus, and the
+crash lost the buffered results of every run. Devices now go in reverse order.
+
+*Observed.* The JIT boots Katamari Damacy to its tutorial in 568 s instead of 627 s, and runs the
+tutorial in 54.0 s instead of 56.3 s, ending on exactly the interpreter's frames. That is little,
+because the EE is no longer much of the work there: after the JIT, the EE's own code is under a
+tenth of the profile, behind drawing, VU1 and the IOP. With `--threaded`, the EE's thread spends
+two thirds of its time waiting for the graphics thread, and the JIT takes the tutorial from 41.2 s
+to 39.7 s.
+
 ## Still unexplained
 
 - What the block at `0x1A000000` is.

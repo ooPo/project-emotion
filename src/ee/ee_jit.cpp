@@ -1,0 +1,881 @@
+#include "ee/ee_jit.h"
+
+#include "ee/ee_decoder.h"
+#include "ee/ee_exceptions.h"
+#include "ee/x64_emitter.h"
+
+#include <sys/mman.h>
+
+#include <algorithm>
+#include <array>
+#include <cstddef>
+#include <cstring>
+#include <new>
+#include <optional>
+#include <type_traits>
+#include <utility>
+#include <vector>
+
+// libgcc's unwinder learns about generated code from these.
+extern "C" void __register_frame(void* eh_frame);
+extern "C" void __deregister_frame(void* eh_frame);
+
+namespace {
+
+using x64::Alu;
+using x64::Cond;
+using x64::Emitter;
+using x64::Label;
+using x64::Reg;
+using x64::Shift;
+
+constexpr std::size_t code_size = 64 * 1024 * 1024;
+// The most one block can take, so a block is never cut short by the buffer filling up.
+constexpr std::size_t largest_block_code = 64 * 1024;
+
+constexpr u32 page_bits = 12;
+constexpr u32 page_offset_mask = (1u << page_bits) - 1;
+constexpr u32 words_per_page = Bus::page_size / 4;
+
+// The interpreter skips a loop of nothing but NOPs, as long as this, when its branch is taken.
+constexpr u32 longest_idle_loop = 64;
+
+static_assert(std::is_standard_layout_v<EeState>);
+
+constexpr s32 gpr_offset(u32 reg) {
+    return static_cast<s32>(offsetof(EeState, gpr) + reg * sizeof(u128));
+}
+constexpr auto pc_offset = static_cast<s32>(offsetof(EeState, pc));
+constexpr auto next_pc_offset = static_cast<s32>(offsetof(EeState, next_pc));
+constexpr auto hi_offset = static_cast<s32>(offsetof(EeState, hi));
+constexpr auto lo_offset = static_cast<s32>(offsetof(EeState, lo));
+
+// Blocks run inside the trampoline's frame: RBX holds the guest state, RBP the JIT, and R12 and
+// R13 a branch's target across its delay slot. RSP stays put, this far below the frame's top.
+constexpr u8 frame_size = 64;
+
+constexpr Cond inverse(Cond cond) {
+    return static_cast<Cond>(cond ^ 1);
+}
+
+// How a block treats each instruction.
+enum class Kind {
+    Native,      // Compiled to x86-64
+    Branch,      // Compiled, with its delay slot, and ends the block
+    Interpreted, // Handed to the interpreter
+    Last,        // Handed to the interpreter, and ends the block, as it may change the flow
+};
+
+bool is_idle_loop_branch(EeInstruction in, u32 address) {
+    const u32 target = address + 4 + (static_cast<u32>(in.signed_immediate()) << 2);
+    return in.rs() == 0 && in.rt() == 0 && target <= address &&
+           address - target <= longest_idle_loop;
+}
+
+Kind classify(EeOp op, EeInstruction in, u32 address) {
+    switch (op) {
+    case EeOp::Sll:
+    case EeOp::Srl:
+    case EeOp::Sra:
+    case EeOp::Sllv:
+    case EeOp::Srlv:
+    case EeOp::Srav:
+    case EeOp::Movz:
+    case EeOp::Movn:
+    case EeOp::Sync:
+    case EeOp::Cache:
+    case EeOp::Pref:
+    case EeOp::Mfhi:
+    case EeOp::Mthi:
+    case EeOp::Mflo:
+    case EeOp::Mtlo:
+    case EeOp::Dsllv:
+    case EeOp::Dsrlv:
+    case EeOp::Dsrav:
+    case EeOp::Addu:
+    case EeOp::Subu:
+    case EeOp::And:
+    case EeOp::Or:
+    case EeOp::Xor:
+    case EeOp::Nor:
+    case EeOp::Slt:
+    case EeOp::Sltu:
+    case EeOp::Daddu:
+    case EeOp::Dsubu:
+    case EeOp::Dsll:
+    case EeOp::Dsrl:
+    case EeOp::Dsra:
+    case EeOp::Dsll32:
+    case EeOp::Dsrl32:
+    case EeOp::Dsra32:
+    case EeOp::Addiu:
+    case EeOp::Slti:
+    case EeOp::Sltiu:
+    case EeOp::Andi:
+    case EeOp::Ori:
+    case EeOp::Xori:
+    case EeOp::Lui:
+    case EeOp::Daddiu: return Kind::Native;
+
+    case EeOp::Beq:
+        // The interpreter decides whether to skip an idle loop, so it takes those branches.
+        return is_idle_loop_branch(in, address) ? Kind::Last : Kind::Branch;
+    case EeOp::J:
+    case EeOp::Jal:
+    case EeOp::Jr:
+    case EeOp::Jalr:
+    case EeOp::Bne:
+    case EeOp::Blez:
+    case EeOp::Bgtz:
+    case EeOp::Bltz:
+    case EeOp::Bgez:
+    case EeOp::Beql:
+    case EeOp::Bnel:
+    case EeOp::Blezl:
+    case EeOp::Bgtzl:
+    case EeOp::Bltzl:
+    case EeOp::Bgezl:
+    case EeOp::Bltzal:
+    case EeOp::Bgezal:
+    case EeOp::Bltzall:
+    case EeOp::Bgezall: return Kind::Branch;
+
+    // These can change the flow, the mode, the translation or the timer, so a block ends after
+    // them and the next one starts from whatever they left.
+    case EeOp::Syscall:
+    case EeOp::Break:
+    case EeOp::Mtc0:
+    case EeOp::Bc0f:
+    case EeOp::Bc0t:
+    case EeOp::Bc0fl:
+    case EeOp::Bc0tl:
+    case EeOp::Bc1f:
+    case EeOp::Bc1t:
+    case EeOp::Bc1fl:
+    case EeOp::Bc1tl:
+    case EeOp::Bc2f:
+    case EeOp::Bc2t:
+    case EeOp::Bc2fl:
+    case EeOp::Bc2tl:
+    case EeOp::Tlbr:
+    case EeOp::Tlbwi:
+    case EeOp::Tlbwr:
+    case EeOp::Eret:
+    case EeOp::Ei:
+    case EeOp::Di:
+    case EeOp::Reserved:
+    case EeOp::Unimplemented: return Kind::Last;
+
+    default: return Kind::Interpreted;
+    }
+}
+
+u64 call_interpreter(EeJit* jit, EeState* state, u64 raw_and_op, u32 address, u32 pending,
+                     u32 left_and_delay) {
+    return jit->run_in_interpreter(*state, raw_and_op, address, pending, left_and_delay) ? 1 : 0;
+}
+
+constexpr u32 delay_flag = 1u << 8;
+
+// Emits one block's instructions.
+class BlockCompiler {
+public:
+    BlockCompiler(Emitter& emitter, const u8* exit) : e_{emitter}, exit_{exit} {}
+
+    struct Item {
+        EeInstruction in;
+        EeOp op;
+        Kind kind;
+    };
+
+    void compile(u32 start, std::span<const Item> items) {
+        const auto count = static_cast<u32>(items.size());
+
+        for (u32 i = 0; i < count; ++i) {
+            const Item& item = items[i];
+            const u32 address = start + i * 4;
+            ++unsynced_;
+
+            switch (item.kind) {
+            case Kind::Native: native(item.op, item.in); break;
+            case Kind::Interpreted:
+            case Kind::Last:
+                interpreted(item, address, count - i - 1, Target::after(address));
+                break;
+            case Kind::Branch:
+                branch(item, items[i + 1], address);
+                finish_exits();
+                return;
+            }
+
+            if (item.kind == Kind::Last) {
+                // The interpreter left the state as it should be, so return without touching it.
+                e_.mov32(x64::rax, 0);
+                e_.jump_to(exit_);
+                finish_exits();
+                return;
+            }
+        }
+
+        leave(Target::fixed(start + count * 4));
+        finish_exits();
+    }
+
+private:
+    // Where execution goes next: a known address, or one in R12.
+    struct Target {
+        bool dynamic;
+        u32 address;
+
+        static Target after(u32 address) { return {false, address + 4}; }
+        static Target fixed(u32 address) { return {false, address}; }
+        static Target in_r12() { return {true, 0}; }
+    };
+
+    // Sets PC and next PC as the interpreter has them while running an instruction, or once the
+    // block is done.
+    void store_pc(Target target) {
+        if (target.dynamic) {
+            e_.store32(pc_offset, x64::r12);
+            e_.mov(false, x64::r13, x64::r12);
+            e_.alu(false, Alu::add, x64::r13, 4);
+            e_.store32(next_pc_offset, x64::r13);
+        } else {
+            e_.store32(pc_offset, target.address);
+            e_.store32(next_pc_offset, target.address + 4);
+        }
+    }
+
+    // Ends the block, handing back the cycles it hasn't reported yet.
+    void leave(Target target) {
+        store_pc(target);
+        e_.mov32(x64::rax, unsynced_);
+        e_.jump_to(exit_);
+    }
+
+    void interpreted(const Item& item, u32 address, u32 left, Target running_pc,
+                     bool in_delay_slot = false) {
+        store_pc(running_pc);
+        e_.mov(true, x64::rdi, x64::rbp);
+        e_.mov(true, x64::rsi, x64::rbx);
+        e_.mov64(x64::rdx, u64{item.in.raw} | (u64{static_cast<u16>(item.op)} << 32));
+        e_.mov32(x64::rcx, address);
+        e_.mov32(x64::r8, unsynced_);
+        e_.mov32(x64::r9, left | (in_delay_slot ? delay_flag : 0));
+        e_.call(reinterpret_cast<const void*>(&call_interpreter));
+        e_.test(true, x64::rax, x64::rax);
+        stops_.push_back(e_.jump(Cond::equal));
+        unsynced_ = 0;
+    }
+
+    void branch(const Item& item, const Item& delay, u32 address) {
+        const EeInstruction in = item.in;
+        const u32 link_value = address + 8;
+        const u32 relative_target = address + 4 + (static_cast<u32>(in.signed_immediate()) << 2);
+
+        std::optional<Cond> taken;
+        bool likely = false;
+        bool link_31 = false;
+        Target target = Target::fixed(relative_target);
+
+        switch (item.op) {
+        case EeOp::J:
+        case EeOp::Jal:
+            target = Target::fixed(((address + 4) & 0xF0000000) | (in.target() << 2));
+            link_31 = item.op == EeOp::Jal;
+            break;
+        case EeOp::Jr:
+        case EeOp::Jalr:
+            load32(x64::r12, in.rs());
+            target = Target::in_r12();
+            if (item.op == EeOp::Jalr && in.rd() != 0) {
+                e_.store64(gpr_offset(in.rd()), static_cast<s32>(link_value));
+            }
+            break;
+        case EeOp::Beq:
+        case EeOp::Beql:
+        case EeOp::Bne:
+        case EeOp::Bnel:
+            load64(x64::rax, in.rs());
+            load64(x64::rcx, in.rt());
+            e_.alu(true, Alu::cmp, x64::rax, x64::rcx);
+            taken = item.op == EeOp::Beq || item.op == EeOp::Beql ? Cond::equal : Cond::not_equal;
+            likely = item.op == EeOp::Beql || item.op == EeOp::Bnel;
+            break;
+        default:
+            load64(x64::rax, in.rs());
+            e_.test(true, x64::rax, x64::rax);
+            switch (item.op) {
+            case EeOp::Blez:
+            case EeOp::Blezl: taken = Cond::less_equal; break;
+            case EeOp::Bgtz:
+            case EeOp::Bgtzl: taken = Cond::greater; break;
+            case EeOp::Bltz:
+            case EeOp::Bltzl:
+            case EeOp::Bltzal:
+            case EeOp::Bltzall: taken = Cond::less; break;
+            default: taken = Cond::greater_equal; break;
+            }
+            likely = item.op == EeOp::Blezl || item.op == EeOp::Bgtzl || item.op == EeOp::Bltzl ||
+                     item.op == EeOp::Bgezl || item.op == EeOp::Bltzall || item.op == EeOp::Bgezall;
+            link_31 = item.op == EeOp::Bltzal || item.op == EeOp::Bgezal ||
+                      item.op == EeOp::Bltzall || item.op == EeOp::Bgezall;
+            break;
+        }
+
+        // A conditional branch picks its next PC now, since the delay slot may change what it
+        // tested. Moves and stores leave the flags alone.
+        if (taken && !likely) {
+            e_.mov32(x64::r12, link_value);
+            e_.mov32(x64::r13, relative_target);
+            e_.cmov(false, *taken, x64::r12, x64::r13);
+            target = Target::in_r12();
+        }
+        if (link_31) {
+            e_.store64(gpr_offset(31), static_cast<s32>(link_value));
+        }
+
+        std::optional<Label> not_taken;
+        u32 unsynced_at_branch = unsynced_;
+        if (likely) {
+            not_taken = e_.jump(inverse(*taken));
+        }
+
+        // The delay slot.
+        ++unsynced_;
+        if (delay.kind == Kind::Native) {
+            native(delay.op, delay.in);
+        } else {
+            interpreted(delay, address + 4, 0, target, true);
+        }
+        leave(target);
+
+        if (not_taken) {
+            // A likely branch that isn't taken skips its delay slot.
+            e_.bind(*not_taken);
+            unsynced_ = unsynced_at_branch;
+            leave(Target::fixed(address + 8));
+        }
+    }
+
+    // A block that stops early has already reported its cycles to the interpreter.
+    void finish_exits() {
+        if (stops_.empty()) {
+            return;
+        }
+        for (const Label& stop : stops_) {
+            e_.bind(stop);
+        }
+        e_.mov32(x64::rax, 0);
+        e_.jump_to(exit_);
+    }
+
+    void load64(Reg dst, u32 reg) {
+        if (reg == 0) {
+            e_.mov32(dst, 0);
+        } else {
+            e_.load64(dst, gpr_offset(reg));
+        }
+    }
+    void load32(Reg dst, u32 reg) {
+        if (reg == 0) {
+            e_.mov32(dst, 0);
+        } else {
+            e_.load32(dst, gpr_offset(reg));
+        }
+    }
+    // Writes the low 32 bits of RAX, sign-extended, as the interpreter's write_word() does.
+    void store_word(u32 reg) {
+        e_.movsxd(x64::rax, x64::rax);
+        e_.store64(gpr_offset(reg), x64::rax);
+    }
+    void store64(u32 reg) { e_.store64(gpr_offset(reg), x64::rax); }
+
+    void shift_word(Shift op, u32 rd, u32 rt, u8 amount) {
+        load32(x64::rax, rt);
+        e_.shift(false, op, x64::rax, amount);
+        store_word(rd);
+    }
+    void shift_word_variable(Shift op, u32 rd, u32 rt, u32 rs) {
+        load32(x64::rcx, rs);
+        load32(x64::rax, rt);
+        e_.shift(false, op, x64::rax);
+        store_word(rd);
+    }
+    void shift_doubleword(Shift op, u32 rd, u32 rt, u8 amount) {
+        load64(x64::rax, rt);
+        e_.shift(true, op, x64::rax, amount);
+        store64(rd);
+    }
+    void shift_doubleword_variable(Shift op, u32 rd, u32 rt, u32 rs) {
+        load32(x64::rcx, rs);
+        load64(x64::rax, rt);
+        e_.shift(true, op, x64::rax);
+        store64(rd);
+    }
+    void arithmetic_word(Alu op, u32 rd, u32 rs, u32 rt) {
+        load32(x64::rax, rs);
+        load32(x64::rcx, rt);
+        e_.alu(false, op, x64::rax, x64::rcx);
+        store_word(rd);
+    }
+    void arithmetic_doubleword(Alu op, u32 rd, u32 rs, u32 rt) {
+        load64(x64::rax, rs);
+        load64(x64::rcx, rt);
+        e_.alu(true, op, x64::rax, x64::rcx);
+        store64(rd);
+    }
+    void set_if(Cond cond, u32 rd, u32 rs, u32 rt) {
+        load64(x64::rax, rs);
+        load64(x64::rcx, rt);
+        e_.alu(true, Alu::cmp, x64::rax, x64::rcx);
+        e_.set(cond, x64::rax);
+        store64(rd);
+    }
+    void set_if_immediate(Cond cond, u32 rt, u32 rs, s32 immediate) {
+        load64(x64::rax, rs);
+        e_.alu(true, Alu::cmp, x64::rax, immediate);
+        e_.set(cond, x64::rax);
+        store64(rt);
+    }
+    void logic_immediate(Alu op, u32 rt, u32 rs, u32 immediate) {
+        load64(x64::rax, rs);
+        e_.alu(true, op, x64::rax, static_cast<s32>(immediate));
+        store64(rt);
+    }
+    // Copies RS to RD if RT is zero, or isn't.
+    void move_if(bool zero, u32 rd, u32 rs, u32 rt) {
+        load64(x64::rcx, rt);
+        e_.test(true, x64::rcx, x64::rcx);
+        const Label skip = e_.jump(zero ? Cond::not_equal : Cond::equal);
+        load64(x64::rax, rs);
+        store64(rd);
+        e_.bind(skip);
+    }
+
+    // The register an instruction writes, or none for one that only has other effects.
+    static std::optional<u32> destination(EeOp op, EeInstruction in) {
+        switch (op) {
+        case EeOp::Sync:
+        case EeOp::Cache:
+        case EeOp::Pref:
+        case EeOp::Mthi:
+        case EeOp::Mtlo: return std::nullopt;
+        case EeOp::Addiu:
+        case EeOp::Daddiu:
+        case EeOp::Slti:
+        case EeOp::Sltiu:
+        case EeOp::Andi:
+        case EeOp::Ori:
+        case EeOp::Xori:
+        case EeOp::Lui: return in.rt();
+        default: return in.rd();
+        }
+    }
+
+    void native(EeOp op, EeInstruction in) {
+        const u32 rs = in.rs();
+        const u32 rt = in.rt();
+        const u32 rd = in.rd();
+        const auto sa = static_cast<u8>(in.sa());
+        const auto immediate = static_cast<s32>(in.signed_immediate());
+        const u32 zero_extended = in.immediate();
+
+        // A result for R0 is thrown away, and these have no other effect.
+        if (destination(op, in) == 0u) {
+            return;
+        }
+
+        switch (op) {
+        case EeOp::Sll: shift_word(Shift::shl, rd, rt, sa); break;
+        case EeOp::Srl: shift_word(Shift::shr, rd, rt, sa); break;
+        case EeOp::Sra: shift_word(Shift::sar, rd, rt, sa); break;
+        case EeOp::Sllv: shift_word_variable(Shift::shl, rd, rt, rs); break;
+        case EeOp::Srlv: shift_word_variable(Shift::shr, rd, rt, rs); break;
+        case EeOp::Srav: shift_word_variable(Shift::sar, rd, rt, rs); break;
+        case EeOp::Dsll: shift_doubleword(Shift::shl, rd, rt, sa); break;
+        case EeOp::Dsrl: shift_doubleword(Shift::shr, rd, rt, sa); break;
+        case EeOp::Dsra: shift_doubleword(Shift::sar, rd, rt, sa); break;
+        case EeOp::Dsll32: shift_doubleword(Shift::shl, rd, rt, static_cast<u8>(sa + 32)); break;
+        case EeOp::Dsrl32: shift_doubleword(Shift::shr, rd, rt, static_cast<u8>(sa + 32)); break;
+        case EeOp::Dsra32: shift_doubleword(Shift::sar, rd, rt, static_cast<u8>(sa + 32)); break;
+        case EeOp::Dsllv: shift_doubleword_variable(Shift::shl, rd, rt, rs); break;
+        case EeOp::Dsrlv: shift_doubleword_variable(Shift::shr, rd, rt, rs); break;
+        case EeOp::Dsrav: shift_doubleword_variable(Shift::sar, rd, rt, rs); break;
+
+        case EeOp::Movz: move_if(true, rd, rs, rt); break;
+        case EeOp::Movn: move_if(false, rd, rs, rt); break;
+
+        case EeOp::Mfhi:
+            e_.load64(x64::rax, hi_offset);
+            store64(rd);
+            break;
+        case EeOp::Mflo:
+            e_.load64(x64::rax, lo_offset);
+            store64(rd);
+            break;
+        case EeOp::Mthi:
+            load64(x64::rax, rs);
+            e_.store64(hi_offset, x64::rax);
+            break;
+        case EeOp::Mtlo:
+            load64(x64::rax, rs);
+            e_.store64(lo_offset, x64::rax);
+            break;
+
+        case EeOp::Addu: arithmetic_word(Alu::add, rd, rs, rt); break;
+        case EeOp::Subu: arithmetic_word(Alu::sub, rd, rs, rt); break;
+        case EeOp::Daddu: arithmetic_doubleword(Alu::add, rd, rs, rt); break;
+        case EeOp::Dsubu: arithmetic_doubleword(Alu::sub, rd, rs, rt); break;
+        case EeOp::And: arithmetic_doubleword(Alu::and_, rd, rs, rt); break;
+        case EeOp::Or: arithmetic_doubleword(Alu::or_, rd, rs, rt); break;
+        case EeOp::Xor: arithmetic_doubleword(Alu::xor_, rd, rs, rt); break;
+        case EeOp::Nor:
+            load64(x64::rax, rs);
+            load64(x64::rcx, rt);
+            e_.alu(true, Alu::or_, x64::rax, x64::rcx);
+            e_.not_(true, x64::rax);
+            store64(rd);
+            break;
+        case EeOp::Slt: set_if(Cond::less, rd, rs, rt); break;
+        case EeOp::Sltu: set_if(Cond::below, rd, rs, rt); break;
+
+        case EeOp::Addiu:
+            load32(x64::rax, rs);
+            e_.alu(false, Alu::add, x64::rax, immediate);
+            store_word(rt);
+            break;
+        case EeOp::Daddiu:
+            load64(x64::rax, rs);
+            e_.alu(true, Alu::add, x64::rax, immediate);
+            store64(rt);
+            break;
+        case EeOp::Slti: set_if_immediate(Cond::less, rt, rs, immediate); break;
+        case EeOp::Sltiu: set_if_immediate(Cond::below, rt, rs, immediate); break;
+        case EeOp::Andi: logic_immediate(Alu::and_, rt, rs, zero_extended); break;
+        case EeOp::Ori: logic_immediate(Alu::or_, rt, rs, zero_extended); break;
+        case EeOp::Xori: logic_immediate(Alu::xor_, rt, rs, zero_extended); break;
+        case EeOp::Lui: e_.store64(gpr_offset(rt), static_cast<s32>(zero_extended << 16)); break;
+
+        default: break;
+        }
+    }
+
+    Emitter& e_;
+    const u8* exit_;
+    u32 unsynced_ = 0;
+    std::vector<Label> stops_;
+};
+
+// Little-endian writers for the unwind tables.
+void put(std::vector<u8>& out, u64 value, int bytes) {
+    for (int i = 0; i < bytes; ++i) {
+        out.push_back(static_cast<u8>(value >> (i * 8)));
+    }
+}
+void put_uleb(std::vector<u8>& out, u32 value) {
+    do {
+        u8 byte = value & 0x7F;
+        value >>= 7;
+        if (value != 0) {
+            byte |= 0x80;
+        }
+        out.push_back(byte);
+    } while (value != 0);
+}
+void pad_record(std::vector<u8>& out, std::size_t start) {
+    while ((out.size() - start) % 8 != 0) {
+        out.push_back(0); // DW_CFA_nop
+    }
+    const auto length = static_cast<u32>(out.size() - start - 4);
+    std::memcpy(out.data() + start, &length, sizeof(length));
+}
+
+} // namespace
+
+EeJit::EeJit(Bus& bus, VectorUnits* vector_units) : bus_{bus}, interpreter_{bus, vector_units} {
+    void* memory = mmap(nullptr, code_size, PROT_READ | PROT_WRITE | PROT_EXEC,
+                        MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (memory == MAP_FAILED) {
+        throw std::bad_alloc{};
+    }
+    code_ = {static_cast<u8*>(memory), code_size};
+
+    write_trampoline();
+    register_unwind_info();
+    forget_recent();
+
+    bus_.on_watched_write = [this](u32 address, unsigned bytes) { watched_write(address, bytes); };
+}
+
+EeJit::~EeJit() {
+    bus_.on_watched_write = nullptr;
+    for (const auto& [page, record] : code_pages_) {
+        bus_.unwatch(page << page_bits);
+    }
+    __deregister_frame(unwind_info_.data());
+    munmap(code_.data(), code_.size());
+}
+
+// The way in and out of blocks. It saves what the ABI asks a callee to keep, then jumps to the
+// block, which jumps back to the exit with the cycles it hasn't reported in RAX.
+void EeJit::write_trampoline() {
+    Emitter e{code_};
+
+    e.push(x64::rbx);
+    e.push(x64::rbp);
+    e.push(x64::r12);
+    e.push(x64::r13);
+    e.push(x64::r14);
+    e.push(x64::r15);
+    e.alu(true, Alu::sub, x64::rsp, 8); // Keeps calls from blocks 16-byte aligned
+    e.mov(true, x64::rbx, x64::rdi);
+    e.mov(true, x64::rbp, x64::rsi);
+    e.jump_to(x64::rdx);
+
+    const std::size_t exit = e.size();
+    e.alu(true, Alu::add, x64::rsp, 8);
+    e.pop(x64::r15);
+    e.pop(x64::r14);
+    e.pop(x64::r13);
+    e.pop(x64::r12);
+    e.pop(x64::rbp);
+    e.pop(x64::rbx);
+    e.ret();
+
+    enter_ = reinterpret_cast<u64 (*)(EeState*, EeJit*, const u8*)>(code_.data());
+    exit_ = code_.data() + exit;
+    blocks_start_ = (e.size() + 15) & ~std::size_t{15};
+    code_used_ = blocks_start_;
+}
+
+// Describes the frame every block runs in, so that an exception can unwind through a block, as
+// one from a device or the end of a fiber may. One record covers every block, since they all
+// leave RSP where the trampoline put it.
+void EeJit::register_unwind_info() {
+    std::vector<u8>& out = unwind_info_;
+
+    const std::size_t cie = out.size();
+    put(out, 0, 4); // Length, filled in later
+    put(out, 0, 4); // CIE id
+    out.push_back(1);
+    out.insert(out.end(), {'z', 'R', 0});
+    put_uleb(out, 1);    // Code alignment
+    out.push_back(0x78); // Data alignment, -8
+    put_uleb(out, 16);   // The return address is in "register" 16, RIP
+    put_uleb(out, 1);    // Augmentation data length
+    out.push_back(0);    // Addresses are absolute
+    out.push_back(0x0C); // DW_CFA_def_cfa: RSP + frame_size
+    put_uleb(out, 7);
+    put_uleb(out, frame_size);
+    // DW_CFA_offset for each saved register, in units of 8 below the CFA.
+    // RIP, then RBX, RBP and R12 to R15, as the trampoline pushes them.
+    constexpr std::array<std::pair<u8, u8>, 7> saved{
+        {{16, 1}, {3, 2}, {6, 3}, {12, 4}, {13, 5}, {14, 6}, {15, 7}}};
+    for (const auto& [dwarf, slot] : saved) {
+        out.push_back(static_cast<u8>(0x80 | dwarf));
+        put_uleb(out, slot);
+    }
+    pad_record(out, cie);
+
+    const std::size_t fde = out.size();
+    put(out, 0, 4);
+    put(out, fde + 4 - cie, 4); // Back to the CIE
+    put(out, reinterpret_cast<u64>(code_.data() + blocks_start_), 8);
+    put(out, code_.size() - blocks_start_, 8);
+    put_uleb(out, 0);
+    pad_record(out, fde);
+
+    put(out, 0, 4); // The end
+    __register_frame(out.data());
+}
+
+void EeJit::forget_recent() {
+    recent_.fill({});
+}
+
+void EeJit::forget_code() {
+    for (const auto& [page, record] : code_pages_) {
+        bus_.unwatch(page << page_bits);
+    }
+    code_pages_.clear();
+    blocks_.clear();
+    code_used_ = blocks_start_;
+    ++forgotten_;
+    forget_recent();
+}
+
+void EeJit::forget_page(u32 page) {
+    const auto found = code_pages_.find(page);
+    if (found == code_pages_.end()) {
+        return;
+    }
+    for (const u32 start : found->second.virtual_starts) {
+        const auto block = blocks_.find(start);
+        if (block != blocks_.end() && block->second->physical_start >> page_bits == page) {
+            blocks_.erase(block);
+        }
+    }
+    code_pages_.erase(found);
+    bus_.unwatch(page << page_bits);
+    ++forgotten_;
+    forget_recent();
+}
+
+void EeJit::watched_write(u32 address, unsigned bytes) {
+    const u32 page = address >> page_bits;
+    const auto found = code_pages_.find(page);
+    if (found == code_pages_.end()) {
+        bus_.unwatch(address);
+        return;
+    }
+
+    const u32 first = (address & page_offset_mask) / 4;
+    const u32 last = ((address + bytes - 1) & page_offset_mask) / 4;
+    for (u32 word = first; word <= last; ++word) {
+        if (found->second.words[word]) {
+            forget_page(page);
+            return;
+        }
+    }
+}
+
+bool EeJit::compare_due(const EeState& state, u32 length) const {
+    // Count reaching Compare before the block's last instruction would interrupt it partway.
+    const u32 ahead = state.cop0[cop0::compare] - state.cop0[cop0::count];
+    return ahead - 1 < length - 1;
+}
+
+const EeJit::Block* EeJit::find_block(EeState& state) {
+    const u32 pc = state.pc;
+    const auto translation = interpreter_.fetch_translation(state, pc);
+    if (!translation || translation->scratchpad) {
+        return nullptr;
+    }
+
+    Recent& recent = recent_[(pc >> 2) % recent_blocks];
+    if (recent.pc == pc && recent.block->physical_start == translation->address) {
+        return recent.block->code != nullptr ? recent.block : nullptr;
+    }
+
+    const Block* block = nullptr;
+    if (const auto found = blocks_.find(pc);
+        found != blocks_.end() && found->second->physical_start == translation->address) {
+        block = found->second.get();
+    } else {
+        block = compile(pc, translation->address);
+        if (block == nullptr) {
+            return nullptr;
+        }
+    }
+
+    recent = {pc, block};
+    return block->code != nullptr ? block : nullptr;
+}
+
+const EeJit::Block* EeJit::compile(u32 virtual_start, u32 physical_start) {
+    const u8* host = bus_.host(physical_start);
+    if (host == nullptr) {
+        return nullptr; // Code in a device, which runs in the interpreter.
+    }
+    if (code_.size() - code_used_ < largest_block_code) {
+        forget_code();
+    }
+
+    // Gather the block: up to a branch and its delay slot, an instruction that may change the
+    // flow, the end of the page or the longest block.
+    std::vector<BlockCompiler::Item> items;
+    const u32 words_left = words_per_page - (physical_start & page_offset_mask) / 4;
+    const auto fetch = [&](u32 index) {
+        u32 raw;
+        std::memcpy(&raw, host + index * 4, sizeof(raw));
+        const EeInstruction in{raw};
+        const EeOp op = decode_ee(in);
+        return BlockCompiler::Item{in, op, classify(op, in, virtual_start + index * 4)};
+    };
+
+    for (u32 i = 0; i < longest_block && i < words_left; ++i) {
+        const BlockCompiler::Item item = fetch(i);
+        if (item.kind == Kind::Branch) {
+            // The delay slot must be on the same page, and something a block can run there.
+            if (i + 1 < words_left) {
+                const BlockCompiler::Item delay = fetch(i + 1);
+                if (delay.kind == Kind::Native || delay.kind == Kind::Interpreted) {
+                    items.push_back(item);
+                    items.push_back(delay);
+                }
+            }
+            break;
+        }
+        items.push_back(item);
+        if (item.kind == Kind::Last) {
+            break;
+        }
+    }
+
+    auto block = std::make_unique<Block>(
+        Block{virtual_start, physical_start, static_cast<u32>(items.size()), nullptr});
+
+    if (!items.empty()) {
+        Emitter emitter{code_.subspan(code_used_, largest_block_code)};
+        BlockCompiler{emitter, exit_}.compile(virtual_start, items);
+        if (!emitter.overflowed()) {
+            block->code = code_.data() + code_used_;
+            code_used_ = (code_used_ + emitter.size() + 15) & ~std::size_t{15};
+        }
+    }
+
+    // Writes to the words it came from must forget it, even if it couldn't be compiled.
+    if (bus_.writable(physical_start)) {
+        CodePage& page = code_pages_[physical_start >> page_bits];
+        const u32 first = (physical_start & page_offset_mask) / 4;
+        for (u32 i = 0; i < std::max<u32>(1, block->length); ++i) {
+            page.words[first + i] = true;
+        }
+        page.virtual_starts.push_back(virtual_start);
+        bus_.watch(physical_start);
+    }
+
+    const Block* result = block.get();
+    blocks_[virtual_start] = std::move(block);
+    return result;
+}
+
+bool EeJit::run_in_interpreter(EeState& state, u64 raw_and_op, u32 address, u32 pending,
+                               u32 left_and_delay) {
+    interpreter_.spend(state, pending);
+
+    const u32 expected_pc = state.pc;
+    const u64 forgotten = forgotten_;
+    interpreter_.execute_fetched(state, static_cast<EeOp>(raw_and_op >> 32),
+                                 EeInstruction{static_cast<u32>(raw_and_op)}, address,
+                                 (left_and_delay & delay_flag) != 0);
+
+    // The block carries on only if nothing changed under it.
+    return state.pc == expected_pc && !state.in_delay_slot && forgotten == forgotten_ &&
+           interpreter_.remaining_cycles() >= (left_and_delay & 0xFF) &&
+           !ee_interrupt_pending(state);
+}
+
+u64 EeJit::run(EeState& state, u64 max_cycles) {
+    interpreter_.set_remaining_cycles(max_cycles);
+
+    while (interpreter_.remaining_cycles() > 0) {
+        const Block* block = nullptr;
+        if (!state.in_delay_slot && !ee_interrupt_pending(state) && !interpreter_.tracing()) {
+            block = find_block(state);
+        }
+
+        if (block == nullptr || block->length > interpreter_.remaining_cycles() ||
+            compare_due(state, block->length) ||
+            interpreter_.breakpoint_between(block->virtual_start,
+                                            block->virtual_start + block->length * 4)) {
+            interpreter_.step_counted(state);
+            continue;
+        }
+
+        const u64 unsynced = enter_(&state, this, block->code);
+        interpreter_.spend(state, static_cast<u32>(unsynced));
+    }
+    return interpreter_.take_elapsed_cycles();
+}

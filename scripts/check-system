@@ -1,13 +1,16 @@
 #!/usr/bin/env python3
 """Checks the whole machine with the BIOS, which the test suite can't use.
 
-usage: check-system [--update] [--fresh] [--only <text>] [--jobs <n>]
+usage: check-system [--update] [--fresh] [--only <text>] [--jobs <n>] [--jit]
 
 Runs the release build through the BIOS and reports each check. Files go in build/checks, and it
 exits with an error if any check fails. Frame hashes are compared with tests/system/hashes.txt, and
 --update records the current ones after a change that's meant to alter them. --fresh makes the
 console settings again, and --only runs the checks with that text in their names. A check skips,
 rather than fails, if something it needs is missing: a ROM from roms/, or the toolchain.
+
+--jit runs everything with the EE JIT, which must give exactly the interpreter's results, so it
+compares with the same hashes and can't record new ones.
 """
 
 import argparse
@@ -24,6 +27,7 @@ import time
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 WORK = pathlib.Path("build/checks")
 EMULATOR = "build/release/src/ps2emu"
+ENGINE = []  # Flags that choose the EE engine for every run
 BIOS = "bios/SCPH-39001_BIOS_V7_USA_160.BIN"
 HASHES = pathlib.Path("tests/system/hashes.txt")
 SETTINGS = WORK / "console.cfg"
@@ -59,8 +63,8 @@ class Failure(Exception):
 def run_emulator(*arguments, log):
     """Runs the emulator, and returns its output with the frame's hash."""
     with open(log, "wb") as file:
-        subprocess.run([EMULATOR, *map(str, arguments)], stdout=file, stderr=subprocess.STDOUT,
-                       check=False)
+        subprocess.run([EMULATOR, *ENGINE, *map(str, arguments)], stdout=file,
+                       stderr=subprocess.STDOUT, check=False)
     text = pathlib.Path(log).read_text(errors="replace")
     if "stopped:" in text:
         raise Failure(re.search(r"stopped:.*", text).group())
@@ -265,7 +269,12 @@ def main():
     parser.add_argument("--fresh", action="store_true")
     parser.add_argument("--only", default="")
     parser.add_argument("--jobs", type=int, default=8)
+    parser.add_argument("--jit", action="store_true")
     options = parser.parse_args()
+    if options.jit:
+        if options.update:
+            sys.exit("the JIT must match the interpreter's hashes, so --jit can't record them")
+        ENGINE.append("--jit")
 
     sys.dont_write_bytecode = True
     if not (ROOT / BIOS).exists():

@@ -162,6 +162,32 @@ template <class T> u64 subtract_checked(T a, T b) {
 
 } // namespace
 
+void EeInterpreter::spend(EeState& state, u32 cycles) {
+    remaining_cycles_ -= cycles;
+    elapsed_cycles_ += cycles;
+    advance_ee_cycles(state, cycles);
+}
+
+void EeInterpreter::execute_fetched(EeState& state, EeOp op, EeInstruction in, u32 address,
+                                    bool in_delay_slot) {
+    try {
+        execute(state, op, in, address);
+    } catch (const GuestException& guest) {
+        take_ee_exception(state, guest.exception, address, in_delay_slot);
+    }
+}
+
+std::optional<EeTranslation> EeInterpreter::fetch_translation(EeState& state, u32 address) {
+    if (address % 4 != 0) {
+        return std::nullopt;
+    }
+    try {
+        return translate(state, address, EeAccess::Fetch);
+    } catch (const GuestException&) {
+        return std::nullopt;
+    }
+}
+
 u64 EeInterpreter::run(EeState& state, u64 max_cycles) {
     remaining_cycles_ = max_cycles;
 

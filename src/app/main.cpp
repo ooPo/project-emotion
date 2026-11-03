@@ -2,6 +2,7 @@
 #include "common/types.h"
 #include "ee/ee_decoder.h"
 #include "ee/ee_interpreter.h"
+#include "ee/ee_jit.h"
 #include "ee/ee_state.h"
 #include "host/audio.h"
 #include "host/window.h"
@@ -237,6 +238,7 @@ struct Options {
     bool window = false;
     bool progress = false;
     bool threaded = false;
+    bool jit = false;
     std::vector<ScriptedPress> presses;
     std::vector<ScriptedStick> sticks;
     std::string_view dump_path;
@@ -398,6 +400,12 @@ std::optional<ScriptedStick> parse_stick(std::string_view text) {
         return std::nullopt;
     }
     return result;
+}
+
+void use_engine(Ps2& ps2, const Options& options) {
+    if (options.jit) {
+        ps2.ee.set_engine(std::make_unique<EeJit>(ps2.bus, &ps2.vector_units));
+    }
 }
 
 // Holds and releases buttons at fixed cycles, so that a boot without a window can get past menus.
@@ -599,6 +607,7 @@ int usage() {
     std::println(stderr, "  --window      show the display in a window");
     std::println(stderr, "  --progress    print the machine's state every billion cycles");
     std::println(stderr, "  --threaded    run the IOP, and VU1 with VIF1, on threads of their own");
+    std::println(stderr, "  --jit         compile EE code instead of interpreting it");
     std::println(stderr, "  --elf <path>  with --bios, run a program once the kernel is up");
     std::println(stderr, "  --host <folder>  serve the host: device from a folder");
     std::println(stderr, "  --config <path>  keep the console's settings in a file");
@@ -674,6 +683,7 @@ int main(int argc, char** argv) {
     options.window = take_flag("--window");
     options.progress = take_flag("--progress");
     options.threaded = take_flag("--threaded");
+    options.jit = take_flag("--jit");
 
     for (auto found = std::ranges::find(args, std::string_view{"--press"}); found != args.end();
          found = std::ranges::find(args, std::string_view{"--press"})) {
@@ -858,6 +868,7 @@ int main(int argc, char** argv) {
             return 1;
         }
         Ps2 ps2 = make_ps2(*file, layout);
+        use_engine(ps2, options);
         if (!options.config_path.empty()) {
             if (const auto saved = read_file(options.config_path);
                 saved && saved->size() == ps2.cdvd.config().size()) {
@@ -926,6 +937,7 @@ int main(int argc, char** argv) {
     }
 
     Ps2 ps2 = make_ps2({}, layout);
+    use_engine(ps2, options);
     const auto image = load_elf(*file, ps2.bus);
     if (!image) {
         std::println(stderr, "{}", image.error());

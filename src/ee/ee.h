@@ -10,7 +10,12 @@
 
 class Ee : public Process {
 public:
-    void serialize(StateArchive& archive) { archive(state_); }
+    void serialize(StateArchive& archive) {
+        archive(state_);
+        if (archive.loading()) {
+            (next_engine_ ? next_engine_ : engine_)->forget_code();
+        }
+    }
 
     Ee(Scheduler& scheduler, std::unique_ptr<EeEngine> engine);
 
