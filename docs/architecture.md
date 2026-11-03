@@ -118,6 +118,45 @@ state, stalls and `FINISH`/`SIGNAL`. Its rasterizer drains a queue on other
 cores, and only readbacks must wait for it. Guest timing therefore doesn't
 depend on host rendering speed.
 
+## M8's clock, as designed
+
+M8 replaces the lockstep clock above. This is its design, to build against; see
+[starting-over.md](starting-over.md) for why.
+
+**A leader and followers.** The EE's domain leads. Every other domain follows it: the GS, VU1
+with VIF1, and the IOP. Each domain publishes how far it has run, and none waits at a boundary.
+
+- A follower may run up to the leader's published time, never past it. Everything the leader
+  sends it is therefore already there when its time comes.
+- The leader may run up to a lookahead, `L`, ahead of the slowest follower. A follower's messages
+  to the leader take `L` to arrive, so the leader has them all before their time.
+- Followers' messages to each other, such as the GS's blanks to the IOP's timers, take `L` too.
+
+**Messages.** Every crossing is a message with a time: its sender's time, plus `L` from a
+follower. A domain takes in each message as an event at that time, in a fixed order: by time,
+then sender, then the order sent. Messages are plain data (a registered handler and its
+arguments, or a stream's items), so a saved state includes those in flight.
+
+**Reads wait; writes don't.** The leader reading a follower's state, such as GIF_STAT, CSR,
+`VPU_STAT`, the SIF registers or IOP RAM, publishes its time, waits until that follower has run
+to exactly it, and reads. The answer is exact, with no view a window old, and once the follower
+has caught up, reading again costs nothing until the leader moves on. Writes and doorbells are
+messages, landing at the time they were made. The SIF registers keep one copy, the IOP's, since
+the IOP always has every EE write up to its own time.
+
+**Why it repeats exactly.** What a domain sees depends only on message times and the fixed order
+among them. A domain only runs to a time once every message for it up to then exists, and a read
+only happens once the follower stands exactly at the reader's time. Host threads can run in any
+order without changing either.
+
+**Why it can't deadlock.** A waiting leader has published its time, so every follower can run up
+to it. A follower waiting for the leader only waits for a domain that's ahead of it, and the
+leader only waits for followers that are behind it, which can always move.
+
+**Choosing `L`.** It bounds how far the leader runs ahead, and delays the followers' messages to
+it: interrupts, SIF0's data, GS downloads. A few thousand cycles keeps those delays where they
+are today. Blanking needs no messages at all once both sides work it out from the time.
+
 ## Time
 
 Time is counted in `Tick`s, with 16 ticks per EE cycle and a rate per chip.
