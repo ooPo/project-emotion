@@ -56,7 +56,8 @@ Gs::Gs(Scheduler& scheduler)
       end_hblank_event_{scheduler.register_event("gs.end_hblank", [this](u32) { end_hblank(); })},
       finish_event_{
           scheduler.register_event("gs.finish", [this](u32) { raise_status(csr_finish); })},
-      renderer_{std::make_unique<SoftwareRenderer>()}, drawing_{*renderer_, vram_} {
+      renderer_{std::make_unique<SoftwareRenderer>()},
+      drawing_{*renderer_, vram_, GsDrawThread::default_bands()} {
     registers_[reg_prmodecont] = 1;
     scheduler_.schedule(ticks_per_line, begin_line_event_);
 }
@@ -322,16 +323,6 @@ void Gs::finish_drawing() {
     pending_draws_.clear();
     drawn_pages_ = {};
     read_pages_ = {};
-}
-
-// What a texture could read. Mipmaps can live anywhere, so they could read anything.
-VramPages Gs::texture_pages(u64 tex0, u64 tex1) {
-    if (bits(tex1, 4, 2) != 0) {
-        return all_of_vram;
-    }
-    return image_pages(static_cast<u32>(bits(tex0, 13, 0)), static_cast<u32>(bits(tex0, 19, 14)),
-                       1u << std::min<u32>(static_cast<u32>(bits(tex0, 33, 30)), 10),
-                       static_cast<Psm>(bits(tex0, 25, 20)));
 }
 
 // With MTBA set, levels 1 to 3 follow each other in memory, each halved in both directions.

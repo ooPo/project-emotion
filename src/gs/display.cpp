@@ -345,3 +345,12 @@ VramPages displayed_pages(const GsPrivilegedRegisters& registers) {
     }
     return pages;
 }
+
+VramPages texture_pages(u64 tex0, u64 tex1) {
+    if (bits(tex1, 4, 2) != 0) {
+        return all_of_vram;
+    }
+    return image_pages(static_cast<u32>(bits(tex0, 13, 0)), static_cast<u32>(bits(tex0, 19, 14)),
+                       1u << std::min<u32>(static_cast<u32>(bits(tex0, 33, 30)), 10),
+                       static_cast<Psm>(bits(tex0, 25, 20)));
+}

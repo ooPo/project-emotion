@@ -67,6 +67,17 @@ struct GsPrimitive {
     u64 scanmsk;
 };
 
+// Which rows one of several drawing threads owns: stripes of 8, dealt out in turn. Each pixel of a
+// frame or Z buffer has bytes of its own, so threads on different rows never share any.
+struct GsBand {
+    static constexpr u32 rows = 8;
+
+    u32 index = 0;
+    u32 count = 1;
+
+    bool owns(s32 y) const { return count == 1 || (static_cast<u32>(y) / rows) % count == index; }
+};
+
 // A way of turning primitives into pixels in VRAM.
 class GsRenderer {
 public:
@@ -74,4 +85,10 @@ public:
 
     // Returns how many pixels it wrote, which sets how long the draw takes in guest time.
     virtual u64 draw(const GsPrimitive& primitive, Vram& vram, const GsClut& clut) = 0;
+
+    // A renderer that can draw just one band's rows lets several threads share a primitive.
+    virtual bool draws_in_bands() const { return false; }
+    virtual u64 draw_band(const GsPrimitive& primitive, Vram& vram, const GsClut& clut, GsBand) {
+        return draw(primitive, vram, clut);
+    }
 };

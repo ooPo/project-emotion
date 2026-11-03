@@ -87,8 +87,8 @@ s32 wrap(s32 coordinate, s32 size, u32 mode, s32 minimum, s32 maximum) {
 
 class Draw {
 public:
-    Draw(const GsPrimitive& primitive, Vram& vram, const GsClut& clut)
-        : p_{primitive}, vram_{vram}, clut_{clut},
+    Draw(const GsPrimitive& primitive, Vram& vram, const GsClut& clut, GsBand band = {})
+        : p_{primitive}, vram_{vram}, clut_{clut}, band_{band},
           frame_surface_{
               vram.surface(static_cast<Psm>(bits(p_.frame, 29, 24)),
                            static_cast<u32>(bits(p_.frame, 8, 0)) * blocks_per_frame_unit,
@@ -236,6 +236,9 @@ private:
         const double height = b.y - a.y;
 
         for (s32 y = first_y; y <= end_y; ++y) {
+            if (!band_.owns(y)) {
+                continue;
+            }
             const double ty = (y * subpixels - a.y) / height;
             f.y = y;
             f.t = as_float(a.t) + (as_float(b.t) - as_float(a.t)) * ty;
@@ -292,6 +295,9 @@ private:
         const s32 last_y = std::min(bottom >> 4, scissor_y1_);
 
         for (s32 y = first_y; y <= last_y; ++y) {
+            if (!band_.owns(y)) {
+                continue;
+            }
             for (s32 x = first_x; x <= last_x; ++x) {
                 const s64 px = s64{x} * subpixels;
                 const s64 py = s64{y} * subpixels;
@@ -604,7 +610,8 @@ private:
     }
 
     void shade(const Fragment& f) {
-        if (f.x < scissor_x0_ || f.x > scissor_x1_ || f.y < scissor_y0_ || f.y > scissor_y1_) {
+        if (f.x < scissor_x0_ || f.x > scissor_x1_ || f.y < scissor_y0_ || f.y > scissor_y1_ ||
+            !band_.owns(f.y)) {
             return;
         }
 
@@ -681,6 +688,7 @@ private:
     const GsPrimitive& p_;
     Vram& vram_;
     const GsClut& clut_;
+    GsBand band_;
     VramSurface frame_surface_;
     VramSurface z_surface_;
 
@@ -709,4 +717,9 @@ private:
 
 u64 SoftwareRenderer::draw(const GsPrimitive& primitive, Vram& vram, const GsClut& clut) {
     return Draw{primitive, vram, clut}.run();
+}
+
+u64 SoftwareRenderer::draw_band(const GsPrimitive& primitive, Vram& vram, const GsClut& clut,
+                                GsBand band) {
+    return Draw{primitive, vram, clut, band}.run();
 }

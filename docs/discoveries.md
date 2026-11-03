@@ -784,6 +784,21 @@ waited 22,120 times in 3 billion cycles for CLUT loads, mostly ones that don't l
 page checks, Katamari's 3D tutorial runs 14% faster and Sonic 10%. The drawing itself is still
 one thread, so this is overlap, not yet parallel drawing.
 
+### Drawing in bands
+
+*Decision.* Each drawing thread owns stripes of 8 rows, dealt out in turn, and draws its rows of
+every primitive in order. The rasterizer works out each pixel from the vertices rather than
+stepping from row to row, so a band draws exactly the pixels it would have drawn alone, and frame
+and Z pixels never share bytes. Threads meet at the end of a segment, and a batch starts a new
+segment when a primitive could see another band's work: a texture over pages drawn earlier in
+the segment, or a new target over them. A primitive whose frame and Z buffer overlap at
+different addresses is drawn whole, alone. `PS2EMU_GS_THREADS` sets the count, which defaults to
+the host's threads less two, up to 8.
+
+*Observed.* Katamari's 3D tutorial went from 96 to 57 seconds for 7 billion cycles, about 42% of
+real speed, and gave the same frame hash with 1, 3, 8 and 16 threads. Sonic gained 5%, because
+little of its time is drawing.
+
 ## Still unexplained
 
 - What the block at `0x1A000000` is.

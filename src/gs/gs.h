@@ -111,7 +111,6 @@ private:
     void kick_vertex(u64 packed_xy_z, bool has_fog, bool draws);
     void draw_primitive();
     void finish_drawing();
-    static VramPages texture_pages(u64 tex0, u64 tex1);
     void load_clut(u64 tex0);
     void set_automatic_mip_bases(u32 context, u64 tex0);
     u32 clut_entry(u32 index, bool four_bit, u64 tex0) const;

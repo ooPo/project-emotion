@@ -40,6 +40,9 @@ VramPages image_pages(u32 first_block, u32 width_units, u32 lines, Psm psm);
 
 inline constexpr VramPages all_of_vram{0, 512};
 
+// What a texture could read. Mipmaps can live anywhere, so they could read anything.
+VramPages texture_pages(u64 tex0, u64 tex1);
+
 // The privileged registers, indexed by their address / 0x10.
 using GsPrivilegedRegisters = std::array<u64, 16>;
 

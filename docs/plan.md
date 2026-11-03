@@ -188,7 +188,7 @@ frame hash is stable across runs.
 - [ ] `Clock` and boundary message delivery
 - [ ] Cross-domain channels and timestamped requests
 - [x] Draw on a thread of its own, with the same frames, waiting only where pages overlap
-- [ ] Split drawing across threads
+- [x] Split drawing across threads by bands of rows, with the same frames at any count
 - [ ] Move VU1 to its own domain
 - [ ] Move the IOP to its own domain
 - [ ] Tune the window against real games

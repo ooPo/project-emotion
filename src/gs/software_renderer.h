@@ -7,4 +7,8 @@
 class SoftwareRenderer final : public GsRenderer {
 public:
     u64 draw(const GsPrimitive& primitive, Vram& vram, const GsClut& clut) override;
+
+    bool draws_in_bands() const override { return true; }
+    u64 draw_band(const GsPrimitive& primitive, Vram& vram, const GsClut& clut,
+                  GsBand band) override;
 };

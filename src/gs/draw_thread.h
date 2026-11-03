@@ -1,21 +1,27 @@
 #pragma once
 
 #include "common/types.h"
+#include "gs/display.h"
 #include "gs/gs_renderer.h"
 #include "gs/vram.h"
 
 #include <condition_variable>
 #include <memory>
 #include <mutex>
+#include <span>
 #include <thread>
 #include <vector>
 
-// Draws primitives on a host thread of its own, in the order they arrive. Nothing else may touch
+// Draws primitives on host threads of its own, in the order they arrive. Nothing else may touch
 // VRAM until finish() returns, so the GS calls it before every other use. Guest time never
-// depends on when the thread runs, which keeps runs reproducible.
+// depends on when the threads run, which keeps runs reproducible.
+//
+// With more than one band, each thread draws every primitive's rows in its band, so a batch runs
+// in segments: a primitive that could read what another band drew in the same segment, such as a
+// texture drawn a moment ago, starts a new one, and the threads meet at each boundary.
 class GsDrawThread {
 public:
-    GsDrawThread(GsRenderer& renderer, Vram& vram);
+    GsDrawThread(GsRenderer& renderer, Vram& vram, u32 bands = 1);
     ~GsDrawThread();
 
     GsDrawThread(const GsDrawThread&) = delete;
@@ -31,6 +37,9 @@ public:
 
     bool idle() const { return submitted_ == 0; }
 
+    // A sensible number of bands for this host, which PS2EMU_GS_THREADS can override.
+    static u32 default_bands();
+
 private:
     struct Job {
         GsPrimitive primitive;
@@ -38,9 +47,13 @@ private:
     };
 
     void run(const std::stop_token& stop);
+    void draw_batch(std::span<const Job> batch, std::vector<u64>& drawn);
+    void draw_segment(std::span<const Job> segment, std::span<u64> drawn);
+    void help(const std::stop_token& stop, u32 band);
 
     GsRenderer* renderer_;
     Vram& vram_;
+    u32 bands_;
 
     std::mutex mutex_;
     std::condition_variable_any work_ready_;
@@ -50,6 +63,16 @@ private:
     std::size_t submitted_ = 0; // Only the GS's thread uses this.
     std::size_t completed_ = 0;
 
-    // Declared last, so that it stops before anything it uses goes away.
+    // A segment that the helpers draw their bands of.
+    std::mutex segment_mutex_;
+    std::condition_variable_any segment_ready_;
+    std::condition_variable segment_done_;
+    std::span<const Job> segment_;
+    std::vector<std::vector<u64>> band_pixels_;
+    u64 segment_number_ = 0;
+    u32 helpers_left_ = 0;
+
+    // Declared last, so that they stop before anything they use goes away.
+    std::vector<std::jthread> helpers_;
     std::jthread thread_;
 };
