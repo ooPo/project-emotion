@@ -202,8 +202,9 @@ std::optional<EeTranslation> EeInterpreter::data_translation(EeState& state, u32
 u64 EeInterpreter::run(EeState& state, u64 max_cycles) {
     remaining_cycles_ = max_cycles;
     ended_idle_ = false;
-    poll_loop_.reset();
-    rejected_poll_load_.reset();
+    polls_remote_ = false;
+    skipped_cycles_ = 0;
+    no_poll_loop_at_.reset();
     if (skip_known_poll(state)) {
         return take_elapsed_cycles();
     }
@@ -232,9 +233,11 @@ void EeInterpreter::skip_idle_loop(EeState& state, u32 branch_address) {
         }
     }
 
+    skipped_cycles_ = remaining_cycles_;
     elapsed_cycles_ += remaining_cycles_;
     remaining_cycles_ = 0;
     ended_idle_ = true;
+    ++idle_skips_;
 }
 
 namespace {
@@ -297,11 +300,15 @@ std::optional<EePollLoop> EeInterpreter::find_poll_loop(EeState& state) {
 
 // Called on a read of a stable status register, which may be a poll loop's.
 void EeInterpreter::arm_poll_loop(EeState& state) {
-    if (trace_hook_ || poll_loop_ || rejected_poll_load_ == executing_) {
+    if (trace_hook_ || poll_loop_ || no_poll_loop_at_ == executing_) {
         return;
     }
 
     const auto loop = find_poll_loop(state);
+    if (!loop) {
+        no_poll_loop_at_ = executing_;
+        return;
+    }
     const auto stable = [&](const EePollLoop::Load& load) {
         u32 hint = data_tlb_hint_;
         const u32 address = state.gpr[load.base].words[0] + static_cast<u32>(load.offset);
@@ -313,8 +320,7 @@ void EeInterpreter::arm_poll_loop(EeState& state) {
     if (loop && std::ranges::all_of(loop->loads, stable)) {
         poll_loop_ = ArmedLoop{loop->start, loop->branch, loop->loads.size()};
         poll_reads_.clear();
-    } else {
-        rejected_poll_load_ = executing_;
+        reads_at_arm_ = remote_reads_ ? remote_reads_() : 0;
     }
 }
 
@@ -326,11 +332,15 @@ void EeInterpreter::skip_poll_loop(EeState& state, u32 branch_address) {
     }
     known_poll_.reset();
     if (state.in_delay_slot && state.next_pc == poll_loop_->start) {
+        skipped_cycles_ = remaining_cycles_;
         elapsed_cycles_ += remaining_cycles_;
         remaining_cycles_ = 0;
         ended_idle_ = true;
+        polls_remote_ = remote_reads_ && remote_reads_() != reads_at_arm_;
+        ++poll_skips_;
         if (poll_reads_.size() == poll_loop_->loads) {
-            known_poll_ = KnownPoll{poll_loop_->start, poll_loop_->branch, poll_reads_};
+            known_poll_ =
+                KnownPoll{poll_loop_->start, poll_loop_->branch, poll_reads_, polls_remote_};
         }
     }
     poll_loop_.reset();
@@ -363,6 +373,12 @@ bool EeInterpreter::skip_known_poll(EeState& state) {
         return false;
     }
     const KnownPoll& known = *known_poll_;
+    // Reading another domain a few cycles early, at the pass's start rather than its load, could
+    // change what it answers and when the EE looks again, so such a loop runs its pass.
+    if (known.remote) {
+        known_poll_.reset();
+        return false;
+    }
     if (!state.in_delay_slot || state.pc != known.branch + 4 || state.next_pc != known.start ||
         ee_interrupt_pending(state)) {
         known_poll_.reset();
@@ -377,6 +393,7 @@ bool EeInterpreter::skip_known_poll(EeState& state) {
         known_poll_.reset();
         return false;
     }
+    const u64 reads_before = remote_reads_ ? remote_reads_() : 0;
     for (const PollRead& read : known.reads) {
         if (peek(state, read.address, read.bytes) != read.value) {
             known_poll_.reset();
@@ -392,9 +409,13 @@ bool EeInterpreter::skip_known_poll(EeState& state) {
     for (u32 i = 0; i < pass; ++i) {
         tick_ee_cycle(state);
     }
+    skipped_cycles_ = remaining_cycles_ - pass; // The pass counts as run
     elapsed_cycles_ += remaining_cycles_;
     remaining_cycles_ = 0;
     ended_idle_ = true;
+    ++poll_skips_;
+    ++known_poll_skips_;
+    polls_remote_ = remote_reads_ && remote_reads_() != reads_before;
     return true;
 }
 

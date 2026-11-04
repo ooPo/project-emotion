@@ -28,20 +28,23 @@ void Process::run_until(Tick deadline) {
     fiber_->resume();
 }
 
-void Process::wait_idle(u64 cycles, u64 at_most) {
+void Process::wait_idle(u64 cycles, Tick look_again) {
     parked_ = true;
     idle_ = true;
     resume_idle_ = false;
     idle_since_ = scheduler_.happenings_;
     now_ += cycles * ticks_per_cycle_;
-    idle_until_ =
-        at_most == no_limit ? std::numeric_limits<Tick>::max() : now_ + at_most * ticks_per_cycle_;
+    idle_until_ = look_again;
     fiber_->suspend();
     parked_ = false;
 }
 
 u64 Process::remote_reads() const {
     return scheduler_.remote_reads();
+}
+
+Tick Process::last_remote_read() const {
+    return scheduler_.last_remote_read();
 }
 
 void Process::block(std::string_view reason) {

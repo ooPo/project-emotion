@@ -73,8 +73,12 @@ public:
     void note_happening() { ++happenings_; }
 
     // Counts reads of another domain, which a clock makes while this domain's process waits.
-    void note_remote_read() { ++remote_reads_; }
+    void note_remote_read(Tick time) {
+        ++remote_reads_;
+        last_remote_read_ = time;
+    }
     u64 remote_reads() const { return remote_reads_; }
+    Tick last_remote_read() const { return last_remote_read_; }
 
     // Saves or restores the queue and every process's time. Only a new machine can be loaded into.
     void serialize(StateArchive& archive);
@@ -123,9 +127,15 @@ private:
     std::vector<EventHandler> handlers_;
     std::map<EventId, Pending> events_;
     u64 next_sequence_ = 0;
-    u64 remote_reads_ = 0; // Not saved: only a run's own reads matter, counted afresh
-    u64 happenings_ = 0;   // Events fired, and other changes, so that idle processes know
+    u64 remote_reads_ = 0;
+    Tick last_remote_read_ = 0;
+    u64 happenings_ = 0; // Events fired, and other changes, so that idle processes know
     Process* current_ = nullptr;
+
+    // A process whose slice a run's target cut short, which carries on first next time, to the
+    // same end, so that where runs stop doesn't change which process runs when.
+    Process* slice_owner_ = nullptr;
+    Tick slice_end_ = 0;
     Clock* clock_ = nullptr;
     Tick event_time_ = 0;
 };

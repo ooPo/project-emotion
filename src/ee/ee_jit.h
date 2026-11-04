@@ -35,6 +35,15 @@ public:
     }
     void forget_code() override;
     bool ended_idle() const override { return interpreter_.ended_idle(); }
+    void watch_remote_reads(ReadCount count) override {
+        interpreter_.watch_remote_reads(std::move(count));
+    }
+    bool idle_polls_another_domain() const override {
+        return interpreter_.idle_polls_another_domain();
+    }
+    u64 skipped_cycles() const override { return interpreter_.skipped_cycles(); }
+    void serialize(StateArchive& archive) override { interpreter_.serialize(archive); }
+    Counts counts() const override;
 
     // Runs one instruction through the interpreter, for a block. Returns whether the block may
     // carry on.
@@ -125,6 +134,13 @@ private:
     std::unordered_map<u32, CodePage> code_pages_;
     std::array<Recent, recent_blocks> recent_;
     u64 forgotten_ = 0; // Counts pages forgotten, so a block can tell its own page went
+
+    // Why instructions ran in the interpreter instead of a block, and how much ran in blocks.
+    enum class Fallback { DelaySlot, Interrupt, PollLoop, NoBlock, SliceEnd, Compare, Other };
+    std::array<u64, 7> fallbacks_{};
+    Fallback fallback_reason(const EeState& state, const Block* block, bool cut_short) const;
+    u64 blocks_run_ = 0;
+    u64 instructions_in_blocks_ = 0;
 
     // Tables hold for one state, mode, ASID and TLB. Code moves between a few modes all the time,
     // as interrupts come and go, so each recent one keeps tables of its own.

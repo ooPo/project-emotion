@@ -19,6 +19,9 @@ void set_sink(Sink sink); // An empty sink restores the default, which writes to
 bool enabled(Level level);
 void write(Level level, std::string_view tag, std::string_view message);
 
+// What the default sink does, for a sink that adds to it.
+void write_to_stderr(Level level, std::string_view tag, std::string_view message);
+
 // Limits a repeating warning, such as a loop polling a missing register. It returns true the first
 // time it sees each key.
 class FirstSeen {

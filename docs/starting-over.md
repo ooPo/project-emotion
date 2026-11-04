@@ -147,3 +147,27 @@ communications.* The principles were right. The implementation drifted from them
 clock grew into lockstep, and events grew dense, one reasonable step at a time, with nothing to
 show what each step cost. Holding the implementation to its principles needs measuring all along,
 not only once something is slow.
+
+## What building it taught us
+
+M8 built the network, and three things turned out differently from what this document expected.
+
+**Threads were the smaller win.** Units do rarely interact, but in the benchmark scenes they
+take turns: the EE kicks VU1 and waits for it, and waits for the GS when its bursts fall behind.
+Threads give about 1.1 to 1.4 times the speed of one thread. The larger gains came from doing
+less on each thread: skipping poll loops without running them took Sonic from 80% to 127% on
+one thread, where the whole of threading adds about 15%. Most of what's left is in each unit's
+own work, and in the messages between them.
+
+**Latency is guest-visible, and frames aren't enough to see it.** A follower's signals arriving
+a lookahead late broke gsKit's coverflow sample for weeks, in threaded runs only, which no check
+covered. Signals that follow from guest time, such as the blanks, belong to whoever needs them,
+worked out locally. Everything else needs checking for what the game does in guest time: the
+pictures it shows per second, how long it takes to load, and whether its output changes when
+the lookahead does.
+
+**Measuring has to be built in.** Every turn of this work came from a count we didn't have:
+who held the EE back, how many reads waited, why the JIT fell back. Each was written as a
+throwaway census, then again. They're now part of `--stats`, alongside the guest's pictures per
+second, and the benchmark records each scene's frame.
+

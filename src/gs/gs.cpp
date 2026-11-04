@@ -62,6 +62,12 @@ Gs::Gs(Scheduler& scheduler)
     video_.on_vblank = [this](bool high) {
         if (high) {
             raise_status(csr_vsync);
+            if (counting_pictures_) {
+                const u64 picture = hash_frame(scanout_);
+                ++pictures_.fields;
+                pictures_.new_pictures += picture != last_picture_ ? 1 : 0;
+                last_picture_ = picture;
+            }
         }
     };
 }

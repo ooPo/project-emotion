@@ -163,3 +163,35 @@ TEST_CASE("a program gives the same results on any number of threads") {
         CHECK(run_with(threads) == alone);
     }
 }
+
+TEST_CASE("a program gives the same results wherever its runs stop") {
+    const std::string name = GENERATE("scene", "timer");
+    INFO(name);
+
+    // How far the program got by `end`, run in steps of `step` cycles.
+    const auto run_to = [&](Tick end, u64 step, std::size_t threads) {
+        Ps2 ps2 = make_ps2();
+        ps2.machine.set_threads(threads);
+        const std::vector<u8> program = read_program(name);
+        const auto image = load_elf(program, ps2.bus);
+        REQUIRE(image.has_value());
+        ps2.ee.state().jump_to(image->entry);
+        for (Tick time = step * ticks_per_ee_cycle; time < end; time += step * ticks_per_ee_cycle) {
+            ps2.machine.run_until(time);
+        }
+        ps2.machine.run_until(end);
+        u64 ram = 14695981039346656037ULL;
+        for (const u8 byte : ps2.ram.bytes()) {
+            ram = (ram ^ byte) * 1099511628211ULL;
+        }
+        return std::pair{ram, hash_frame(ps2.gs.current_frame())};
+    };
+
+    constexpr Tick end = 2'000'000 * ticks_per_ee_cycle;
+    const auto whole = run_to(end, 2'000'000, 0);
+    for (const u64 step : {u64{997}, u64{10'007}, u64{65'536}}) {
+        INFO("steps of " << step);
+        CHECK(run_to(end, step, 0) == whole);
+        CHECK(run_to(end, step, 3) == whole);
+    }
+}

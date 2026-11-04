@@ -1243,6 +1243,50 @@ hands each quadword to the clock as it goes, and can't see the FIFO fill. Credit
 the GIF would bring that back, but they'd take a lookahead to return, so a window as small as
 the FIFO would slow every transfer to a crawl.
 
+### What the games do in guest time
+
+*Observed.* Host speed can't show a game slowing down in guest time, so `--stats` now counts the
+fields whose picture changed. Katamari Damacy and Disgaea show a new picture every field, 59.9
+a second; the Sonic scene shows 44.5. None of the three changes its pictures per second or its
+last frame when the lookahead goes from 2,048 to 32,768 cycles, so none depends on how promptly
+the domains hear from each other; Sonic's rate is its own.
+
+*Observed.* In 7 billion cycles of threaded Disgaea, 204 million messages crossed domains: 86
+million from the EE, mostly DMA, and 119 million from the graphics domain, one for each of the
+GIF's writes to the GS. Sending them is 9% of the EE's thread, and VU0's arithmetic, through
+COP2 macro instructions, is 22%.
+
+*Surprise.* `perf report --comm ps2emu` also counted the domains' threads, which carried the
+process's name before renaming themselves, so the EE's thread looked like 80% clock. Matching
+the name per sample gives a third waiting, which is what `--stats` says.
+
+*Surprise.* Recording when a disc's program loads, to the cycle, found that runs weren't
+repeatable in their detail. The load time moved by a few cycles between thread counts, and
+between runs with threads, though every frame and the final state matched. A trace of every
+event, message and read across domains, compared domain by domain, led to five things that
+depended on where a run stops, which threads decide:
+
+- A process whose slice the run's target cut short lost its turn, so another could run first
+  next time. The scheduler now remembers the cut slice and finishes it first, idle or not.
+- An idle or poll loop spends the rest of its slice, rounded up to a whole cycle past the
+  slice's end, wherever that fell. Processes now go idle from the time they really reached, and
+  the scheduler moves them on from there.
+- The EE decided whether its idle loop was polling another domain by whether any such read
+  happened in the current run, and counted the time to look again from where the run ended.
+  Both now come from the loop's own last pass and read.
+- A pass of a poll loop that spanned two runs wasn't skipped, because each run forgot the loop
+  it had armed, and a run-long memo of rejected loops included rejections that depend on
+  registers. The armed loop now lasts until the code leaves it, and goes into saved states; the
+  memo keeps only rejections that depend on the code.
+- The fast path for unchanged poll loops read their registers at the start of the pass rather
+  than at each load. For another domain's register, when it's read matters, so those loops run
+  their pass.
+
+Every event, message and read now matches between thread counts, and a unit test runs
+programs to the same end in steps from 997 cycles to the whole run at once. The IOP's console is
+caught inside a run, so its lines are stamped with the IOP's exact time, including cycles its
+interpreter hasn't reported yet.
+
 ## Still unexplained
 
 - What the block at `0x1A000000` is.

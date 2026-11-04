@@ -3,17 +3,23 @@
 #include <utility>
 
 Ee::Ee(Scheduler& scheduler, std::unique_ptr<EeEngine> engine)
-    : Process{scheduler, "ee", ticks_per_ee_cycle}, engine_{std::move(engine)} {}
+    : Process{scheduler, "ee", ticks_per_ee_cycle}, engine_{std::move(engine)} {
+    engine_->watch_remote_reads([this] { return remote_reads(); });
+}
 
 void Ee::main() {
     for (;;) {
         if (next_engine_) {
             engine_ = std::move(next_engine_);
+            engine_->watch_remote_reads([this] { return remote_reads(); });
         }
-        const u64 reads = remote_reads();
         const u64 spent = engine_->run(state_, cycles_until_limit());
         if (engine_->ended_idle()) {
-            wait_idle(spent, remote_reads() != reads ? remote_poll_interval : no_limit);
+            // A loop polling another domain looks again a while after it read, by guest time.
+            wait_idle(spent - engine_->skipped_cycles(),
+                      engine_->idle_polls_another_domain()
+                          ? last_remote_read() + remote_poll_interval * ticks_per_ee_cycle
+                          : never_look_again);
         } else {
             wait_parked(spent);
         }

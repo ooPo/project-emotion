@@ -2,6 +2,7 @@
 """Measures how fast the emulator runs real games, and where its host time goes.
 
 usage: benchmark [--only <text>] [--layout one|threaded|both] [--jit] [--jobs <n>]
+                 [--lookahead <cycles>] [--update]
 
 Each benchmark is a scene in a game from roms/, reached from a freshly formatted memory card by a
 fixed recipe of presses and saved as a state, then run for a fixed span. Reaching a scene takes
@@ -9,11 +10,22 @@ minutes, so states are kept in build/bench and made again only when missing; del
 change that alters how games run up to that point. Results print as a table and are added to
 build/bench/results.csv with the commit they came from.
 
+Each run also checks what the game did in guest time: the pictures it showed per second, which
+host speed can't show, and its last frame, which must match the hash recorded for the scene in
+tests/system/scenes.txt with any number of threads. The frame is saved as frame.png beside the
+run's log. --update records new hashes, after a change that's meant to alter them; check the
+frames by eye first.
+
+--lookahead runs with a different lookahead, as a probe: a scene whose pictures per second or
+frame change with it depends on how promptly the domains hear from each other.
+
 Runs time the host, so they go one at a time, with nothing else heavy running.
 """
 
 import argparse
 import concurrent.futures
+import struct
+import zlib
 import csv
 import datetime
 import os
@@ -31,6 +43,10 @@ BIOS = "bios/SCPH-39001_BIOS_V7_USA_160.BIN"
 SETTINGS = pathlib.Path("build/checks/console.cfg")
 FORMATTED_CARD = WORK / "formatted.ps2"
 RESULTS = WORK / "results.csv"
+RESULT_COLUMNS = ["when", "commit", "benchmark", "layout", "engine", "lookahead", "seconds", "speed",
+                  "pictures_per_second", "ee", "iop", "graphics", "gs", "drawing_wait", "drawing",
+                  "hash"]
+SCENE_HASHES = pathlib.Path("tests/system/scenes.txt")
 
 # Formatting a card in the BIOS browser: enter it, pick the card, and confirm.
 FORMAT_PRESSES = [("cross", 8_000_000_000), ("cross", 10_500_000_000), ("left", 12_000_000_000),
@@ -139,7 +155,33 @@ def make_state(benchmark, layout):
     print(f"made {state}", flush=True)
 
 
-def measure(benchmark, layout, jit):
+def write_png(ppm, png):
+    """Converts the emulator's frame dump to a PNG, which needs nothing outside the standard
+    library."""
+    _, width, height, _, rest = ppm.read_bytes().split(maxsplit=4)  # P6, width, height, 255
+    width, height = int(width), int(height)
+    rows = b"".join(b"\0" + rest[y * width * 3:(y + 1) * width * 3] for y in range(height))
+
+    def chunk(kind, data):
+        return (struct.pack(">I", len(data)) + kind + data +
+                struct.pack(">I", zlib.crc32(kind + data) & 0xFFFFFFFF))
+
+    png.write_bytes(b"\x89PNG\r\n\x1a\n" +
+                    chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)) +
+                    chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b""))
+
+
+def read_scene_hashes():
+    if not SCENE_HASHES.exists():
+        return {}
+    return dict(line.split() for line in SCENE_HASHES.read_text().splitlines() if line.strip())
+
+
+def write_scene_hashes(hashes):
+    SCENE_HASHES.write_text("".join(f"{name} {value}\n" for name, value in sorted(hashes.items())))
+
+
+def measure(benchmark, layout, jit, lookahead):
     folder, state, card, config = files_for(benchmark, layout)
     # The run writes the card and settings back, so it gets copies.
     run_card = folder / "run.ps2"
@@ -147,12 +189,19 @@ def measure(benchmark, layout, jit):
     shutil.copy(card, run_card)
     shutil.copy(config, run_config)
 
-    text = emulate([*LAYOUTS[layout], *(["--jit"] if jit else []), "--stats", *benchmark.during,
-                    "--config", run_config, "--memcard", run_card, "--disc", benchmark.disc,
-                    "--load-state", state, "--bios", BIOS, benchmark.end], folder / "run.log")
+    frame = folder / "frame.ppm"
+    frame.unlink(missing_ok=True)
+    text = emulate([*LAYOUTS[layout], *(["--jit"] if jit else []),
+                    *(["--lookahead", lookahead] if lookahead else []), "--stats",
+                    "--dump-frame", frame, *benchmark.during, "--config", run_config,
+                    "--memcard", run_card, "--disc", benchmark.disc, "--load-state", state,
+                    "--bios", BIOS, benchmark.end], folder / "run.log")
+    if frame.exists():
+        write_png(frame, folder / "frame.png")
+        frame.unlink()
 
     result = {"seconds": None, "speed": None, "hash": "none", "running": {}, "drawing wait": 0.0,
-              "drawing": 0.0}
+              "drawing": 0.0, "pictures": 0.0}
     for line in text.splitlines():
         if found := re.match(r"stats: \d+ cycles in ([\d.]+) s, ([\d.]+)% of real speed", line):
             result["seconds"], result["speed"] = float(found[1]), float(found[2])
@@ -162,8 +211,10 @@ def measure(benchmark, layout, jit):
                 result["drawing wait"] = float(waited[1])
         elif found := re.match(r"stats: drawing +\d+ threads, [\d.]+ s of work, ([\d.]+)%", line):
             result["drawing"] = float(found[1])
-        elif found := re.match(r"frame \d+x\d+ hash 0x([0-9a-f]+)", line):
-            result["hash"] = found[1][:8]
+        elif found := re.match(r"stats: guest .*, ([\d.]+) pictures per second", line):
+            result["pictures"] = float(found[1])
+        elif found := re.match(r"frame \d+x\d+ hash (0x[0-9a-f]+)", line):
+            result["hash"] = found[1]
     if result["seconds"] is None:
         sys.exit(f"{folder / 'run.log'}: no stats")
     return result
@@ -182,6 +233,8 @@ def main():
     parser.add_argument("--layout", choices=["one", "threaded", "both"], default="threaded")
     parser.add_argument("--jit", action="store_true")
     parser.add_argument("--jobs", type=int, default=3, help="states made at once")
+    parser.add_argument("--lookahead", help="the clock's lookahead, in EE cycles")
+    parser.add_argument("--update", action="store_true", help="record the frames' hashes")
     options = parser.parse_args()
 
     os.chdir(ROOT)
@@ -202,31 +255,53 @@ def main():
                       [(b, layout) for b in chosen for layout in layouts]))
 
     engine = "jit" if options.jit else "interpreter"
-    print(f"{'benchmark':20}{'layout':10}{'time':>8}{'speed':>8}{'EE':>7}{'IOP':>7}"
-          f"{'gfx':>7}{'GS':>7}{'draw wait':>11}{'drawing':>9}  frame")
+    print(f"{'benchmark':20}{'layout':10}{'time':>8}{'speed':>8}{'pics/s':>8}{'EE':>6}{'IOP':>6}"
+          f"{'gfx':>6}{'GS':>6}{'draw wait':>11}{'drawing':>9}  frame")
     when = datetime.datetime.now().isoformat(timespec="seconds")
     version = commit()
+    expected = read_scene_hashes()
+    recorded = dict(expected)
+    changed = False
+
+    # Results from before these columns go to a file of their own.
+    if RESULTS.exists() and RESULTS.read_text().split("\n", 1)[0] != ",".join(RESULT_COLUMNS):
+        RESULTS.rename(RESULTS.with_name("results-before-pictures.csv"))
 
     new_file = not RESULTS.exists()
     with open(RESULTS, "a", newline="") as file:
         writer = csv.writer(file)
         if new_file:
-            writer.writerow(["when", "commit", "benchmark", "layout", "engine", "seconds",
-                             "speed", "ee", "iop", "graphics", "drawing_wait", "drawing", "hash"])
+            writer.writerow(RESULT_COLUMNS)
         for benchmark in chosen:
             for layout in layouts:
-                r = measure(benchmark, layout, options.jit)
+                r = measure(benchmark, layout, options.jit, options.lookahead)
                 running = r["running"]
                 ee = running.get("EE", running.get("machine", 0.0))
+                if benchmark.name not in expected:
+                    verdict = "new"
+                elif expected[benchmark.name] == r["hash"]:
+                    verdict = "ok"
+                else:
+                    verdict = "CHANGED"
+                    changed = True
+                recorded[benchmark.name] = r["hash"]
                 print(f"{benchmark.name:20}{layout:10}{r['seconds']:7.1f}s{r['speed']:7.1f}%"
-                      f"{ee:6.0f}%{running.get('IOP', 0.0):6.0f}%"
-                      f"{running.get('graphics', 0.0):6.0f}%{running.get('GS', 0.0):6.0f}%"
-                      f"{r['drawing wait']:10.1f}s"
-                      f"{r['drawing']:8.0f}%  {r['hash']}", flush=True)
-                writer.writerow([when, version, benchmark.name, layout, engine, r["seconds"],
-                                 r["speed"], ee, running.get("IOP", ""),
-                                 running.get("graphics", ""), r["drawing wait"], r["drawing"],
+                      f"{r['pictures']:8.1f}{ee:5.0f}%{running.get('IOP', 0.0):5.0f}%"
+                      f"{running.get('graphics', 0.0):5.0f}%{running.get('GS', 0.0):5.0f}%"
+                      f"{r['drawing wait']:10.1f}s{r['drawing']:8.0f}%  {r['hash'][2:10]} "
+                      f"{verdict}", flush=True)
+                writer.writerow([when, version, benchmark.name, layout, engine,
+                                 options.lookahead or "", r["seconds"], r["speed"], r["pictures"],
+                                 ee, running.get("IOP", ""), running.get("graphics", ""),
+                                 running.get("GS", ""), r["drawing wait"], r["drawing"],
                                  r["hash"]])
+
+    if options.update:
+        write_scene_hashes(recorded)
+        print(f"recorded {len(recorded)} frames in {SCENE_HASHES}")
+    elif changed:
+        print(f"a frame differs from {SCENE_HASHES}; see frame.png in each run's folder")
+        sys.exit(1)
 
 
 if __name__ == "__main__":

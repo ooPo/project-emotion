@@ -55,13 +55,15 @@ protected:
     // another process there, however many times its domain's run stops in between. So where a run
     // stops, which can depend on the host, never changes what it does.
     //
-    // A loop that polls another domain can't hear of a change there, so it looks again after
-    // `at_most` cycles idle.
-    void wait_idle(u64 cycles, u64 at_most = no_limit);
-    static constexpr u64 no_limit = ~u64{0};
+    // A loop that polls another domain can't hear of a change there, so it looks again at
+    // `look_again`, a time worked out from when it read, never from where the run stopped.
+    void wait_idle(u64 cycles, Tick look_again = never_look_again);
+    static constexpr Tick never_look_again = ~Tick{0};
 
-    // How many times this process's domain has read another's, to tell a loop that polls one.
+    // How many times this process's domain has read another's, and when it last did, to tell a
+    // loop that polls one.
     u64 remote_reads() const;
+    Tick last_remote_read() const;
 
     // How many of this process's cycles remain before it must yield, which is always at least one.
     u64 cycles_until_limit() const {

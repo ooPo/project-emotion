@@ -88,7 +88,10 @@ public:
     u64 run(IopState& state, u64 max_cycles);
     // Whether the last run ended in an idle loop.
     bool ended_idle() const { return ended_idle_; }
+    // How much of the last run an idle loop skipped, rather than ran.
+    u64 skipped_cycles() const { return skipped_cycles_; }
     u64 take_elapsed_cycles();
+    u64 elapsed_cycles() const { return elapsed_cycles_; } // Not yet taken
     void set_remaining_cycles(u64 cycles) { remaining_cycles_ = cycles; }
     void watch(std::vector<u32> addresses, WatchHook hook) {
         watched_ = std::move(addresses);
@@ -117,6 +120,7 @@ private:
     WatchHook watch_hook_;
     ImportHook import_hook_;
     u64 elapsed_cycles_ = 0;
+    u64 skipped_cycles_ = 0;
     u64 remaining_cycles_ = 0;
     bool ended_idle_ = false;
     u32 written_register_ = 0;
@@ -143,6 +147,10 @@ public:
     // These bring guest time up to date around a device access, like the EE's.
     void catch_up();
     void update_budget();
+
+    // The running instruction's time, where now() may still be where the run began. It doesn't
+    // depend on where runs stop, as now() does between device accesses.
+    Tick exact_time() const { return now() + interpreter_.elapsed_cycles() * ticks_per_iop_cycle; }
 
 private:
     void main() override;

@@ -13,10 +13,10 @@ constexpr Tick gif_to_gs_latency = 64 * ticks_per_ee_cycle;
 
 } // namespace
 
-Ps2 make_ps2(std::span<const u8> bios) {
+Ps2 make_ps2(std::span<const u8> bios, Tick lookahead) {
     assert(bios.size() <= ps2_rom_size);
 
-    MachineBuilder m;
+    MachineBuilder m{Scheduler::default_slice, lookahead};
 
     // The EE's side: domain 0.
     auto& bus = m.add<Bus>();

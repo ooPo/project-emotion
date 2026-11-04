@@ -39,6 +39,20 @@ void Scheduler::run_until(Tick target) {
             }
         }
 
+        // A slice cut short by the last run's target carries on, as if the run hadn't stopped.
+        Tick slice_end = never;
+        if (slice_owner_ != nullptr) {
+            if (!slice_owner_->finished() && !slice_owner_->blocked() &&
+                slice_owner_->now() < slice_end_) {
+                next = slice_owner_;
+                slice_end = slice_end_;
+            } else {
+                slice_owner_ = nullptr;
+            }
+        } else if (runner_up != never) {
+            slice_end = runner_up + slice_;
+        }
+
         const Tick next_event = events_.empty() ? never : events_.begin()->first.time;
         const Tick next_process = next == nullptr ? never : next->now();
 
@@ -58,10 +72,7 @@ void Scheduler::run_until(Tick target) {
             return;
         }
 
-        Tick limit = std::min(target, next_event);
-        if (runner_up != never) {
-            limit = std::min(limit, runner_up + slice_);
-        }
+        const Tick limit = std::min({target, next_event, slice_end});
 
         // An idle process with nothing new to see just moves on in time, without running, so
         // that stopping at `target` changes nothing.
@@ -73,6 +84,11 @@ void Scheduler::run_until(Tick target) {
                 if (until == limit && limit < target && limit < next_event) {
                     next->resume_idle_ = true; // Another process's turn, as a run would end
                 }
+                // Cut short by the target, it carries on first next time, as a busy one does.
+                const bool cut_short = until == target && target < slice_end &&
+                                       target < next_event && target < next->idle_until_;
+                slice_owner_ = cut_short ? next : nullptr;
+                slice_end_ = slice_end;
                 continue;
             }
             next->idle_ = false;
@@ -82,6 +98,17 @@ void Scheduler::run_until(Tick target) {
         current_ = next;
         next->run_until(limit);
         current_ = nullptr;
+
+        // Stopped by the target before its slice ended, it owns the rest of the slice.
+        const bool cut_short = target < slice_end && target < next_event && next->now() >= target &&
+                               next->now() < slice_end && !next->finished() && !next->blocked() &&
+                               !next->idle_;
+        if (cut_short) {
+            slice_owner_ = next;
+            slice_end_ = slice_end;
+        } else {
+            slice_owner_ = nullptr;
+        }
     }
 }
 
@@ -139,7 +166,18 @@ void Scheduler::serialize(StateArchive& archive) {
         }
     }
 
-    archive(saved, next_sequence_, event_time_, happenings_);
+    // The slice's owner, by its place among the processes, or none.
+    auto owner = static_cast<u32>(processes_.size());
+    for (u32 index = 0; index < processes_.size(); ++index) {
+        if (processes_[index] == slice_owner_) {
+            owner = index;
+        }
+    }
+    archive(saved, next_sequence_, event_time_, happenings_, owner, slice_end_, remote_reads_,
+            last_remote_read_);
+    if (archive.loading()) {
+        slice_owner_ = owner < processes_.size() ? processes_[owner] : nullptr;
+    }
 
     if (archive.loading()) {
         events_.clear();

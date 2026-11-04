@@ -52,9 +52,9 @@ public:
     // The furthest time any domain has reached.
     Tick latest_time() const;
 
-    // Where host time went, with more than one domain.
-    std::optional<Clock::HostTime> host_time() const {
-        return clock_ ? std::optional{clock_->host_time()} : std::nullopt;
+    // Where host time and messages went, with more than one domain.
+    std::optional<Clock::Stats> clock_stats() const {
+        return clock_ ? std::optional{clock_->stats()} : std::nullopt;
     }
 
     // The whole machine as bytes. Saving first runs a little further, to a point where nothing is

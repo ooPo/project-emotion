@@ -533,7 +533,8 @@ TEST_CASE("a poll loop skipped again without its pass ends as if the pass had ru
     };
 
     // One interpreter, which remembers the loop between slices, and one made afresh for each
-    // slice, which runs a pass each time.
+    // slice from what the last one saved, as resuming a state would, which runs a pass each
+    // time, since a saved state leaves out what's only there to go faster.
     Cpu kept;
     Cpu fresh;
     StatusRegister kept_status;
@@ -546,10 +547,18 @@ TEST_CASE("a poll loop skipped again without its pass ends as if the pass had ru
         }
     }
 
+    std::vector<u8> saved;
     const auto run_both = [&](u64 cycles) {
         const u64 kept_spent = kept.interpreter.run(kept.state, cycles);
         EeInterpreter once{fresh.bus};
+        if (!saved.empty()) {
+            StateArchive loading = StateArchive::for_loading(saved);
+            once.serialize(loading);
+        }
         const u64 fresh_spent = once.run(fresh.state, cycles);
+        StateArchive saving = StateArchive::for_saving();
+        once.serialize(saving);
+        saved = saving.take_bytes();
         CHECK(kept_spent == fresh_spent);
         CHECK(kept.state.pc == fresh.state.pc);
         CHECK(kept.state.in_delay_slot == fresh.state.in_delay_slot);

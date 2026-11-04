@@ -1266,6 +1266,50 @@ bool EeJit::run_macro(EeState& state, u64 raw_and_op, u32 address, u32 pending,
     return interpreter_.remaining_cycles() >= (left_and_delay & 0xFF);
 }
 
+EeJit::Fallback EeJit::fallback_reason(const EeState& state, const Block* block,
+                                       bool cut_short) const {
+    if (state.in_delay_slot) {
+        return Fallback::DelaySlot;
+    }
+    if (ee_interrupt_pending(state)) {
+        return Fallback::Interrupt;
+    }
+    if (interpreter_.poll_armed()) {
+        return Fallback::PollLoop;
+    }
+    if (interpreter_.tracing()) {
+        return Fallback::Other;
+    }
+    if (cut_short) {
+        return Fallback::SliceEnd; // A block, but none short enough for what's left of the slice
+    }
+    if (block == nullptr) {
+        return Fallback::NoBlock;
+    }
+    if (block->length > interpreter_.remaining_cycles()) {
+        return Fallback::SliceEnd;
+    }
+    return compare_due(state, block->length) ? Fallback::Compare : Fallback::Other;
+}
+
+EeEngine::Counts EeJit::counts() const {
+    Counts counts = {
+        {"blocks run", blocks_run_},
+        {"instructions in blocks", instructions_in_blocks_},
+        {"interpreted in a delay slot", fallbacks_[0]},
+        {"interpreted for an interrupt", fallbacks_[1]},
+        {"interpreted in a poll loop", fallbacks_[2]},
+        {"interpreted without a block", fallbacks_[3]},
+        {"interpreted at a slice's end", fallbacks_[4]},
+        {"interpreted for Compare", fallbacks_[5]},
+        {"interpreted otherwise", fallbacks_[6]},
+    };
+    for (const auto& count : interpreter_.counts()) {
+        counts.push_back(count);
+    }
+    return counts;
+}
+
 u64 EeJit::run(EeState& state, u64 max_cycles) {
     interpreter_.set_remaining_cycles(max_cycles);
     interpreter_.clear_idle();
@@ -1281,17 +1325,22 @@ u64 EeJit::run(EeState& state, u64 max_cycles) {
             block = find_block(state);
         }
 
+        bool cut_short = false;
         if (block != nullptr && block->length > interpreter_.remaining_cycles()) {
             block = shorter_block(*block, interpreter_.remaining_cycles());
+            cut_short = block == nullptr;
         }
         if (block == nullptr || block->length > interpreter_.remaining_cycles() ||
             compare_due(state, block->length) ||
             interpreter_.breakpoint_between(block->virtual_start,
                                             block->virtual_start + block->length * 4)) {
+            ++fallbacks_[static_cast<std::size_t>(fallback_reason(state, block, cut_short))];
             interpreter_.step_counted(state);
             continue;
         }
 
+        ++blocks_run_;
+        instructions_in_blocks_ += block->length;
         choose_fast_pages(state);
         const u64 unsynced = enter_(&state, this, block->code, fast_pages_);
         interpreter_.spend(state, static_cast<u32>(unsynced));

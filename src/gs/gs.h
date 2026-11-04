@@ -114,6 +114,16 @@ public:
 
     std::function<void()> on_interrupt;
 
+    // How many fields have been shown since counting began, and in how many the picture had
+    // changed, which is the frame rate the game reached. Hashing each field's picture costs a
+    // little, so it's off until asked for.
+    struct Pictures {
+        u64 fields = 0;
+        u64 new_pictures = 0;
+    };
+    void count_pictures() { counting_pictures_ = true; }
+    Pictures pictures() const { return pictures_; }
+
     // Leaves HSINT and VSINT out of on_interrupt, for when something that follows the beam on
     // the EE's side raises them instead, such as GsBlanks.
     void leave_beam_interrupts() { beam_interrupts_ = false; }
@@ -174,6 +184,9 @@ private:
     u64 imr_ = 0x7F00;
     bool interrupt_line_ = false;
     bool beam_interrupts_ = true;
+    bool counting_pictures_ = false;
+    Pictures pictures_;
+    u64 last_picture_ = 0;
     u64 busdir_ = 0;
     u32 signal_id_ = 0;
     u32 label_id_ = 0;

@@ -27,6 +27,11 @@ EMULATOR = "build/profile/src/ps2emu"
 
 # Each sample goes to the first part whose test its shared object and symbol pass.
 PARTS = [
+    ("Messages between domains",
+     lambda dso, symbol: any(name in symbol for name in [
+         "Clock::send", "Clock::arrive", "Clock::post", "Clock::deliver", "Clock::take_arrivals",
+         "MachineBuilder::connect", "MachineBuilder::link_with"])),
+    ("Waiting for other domains", lambda dso, symbol: "Clock" in symbol),
     ("EE compiled code",
      lambda dso, symbol: dso.startswith("[JIT]") or dso == "[unknown]" or symbol.startswith("0x")),
     ("EE poll-loop detection",
@@ -65,7 +70,6 @@ PARTS = [
     ("Scheduler, fibers and events",
      lambda dso, symbol: any(name in symbol for name in [
          "Scheduler", "Process", "Fiber", "fcontext", "Rb_tree", "EventId", "Channel"])),
-    ("Clock", lambda dso, symbol: "Clock::" in symbol),
     ("Bus and memory", lambda dso, symbol: any(name in symbol for name in ["Bus::", "Memory"])),
     ("Allocation and libraries",
      lambda dso, symbol: dso.startswith("lib") or "malloc" in symbol or "cfree" in symbol),
@@ -107,14 +111,18 @@ def record(bench, benchmark, layout):
 
 def parts_of(data, thread):
     """Shares of one thread's samples, by part, largest first."""
-    report = subprocess.run(["perf", "report", "--input", data, "--no-children", "--comm", thread,
-                             "--sort", "dso,symbol", "--stdio", "--percent-limit", "0"],
+    # perf's own --comm filter also takes threads that had the name before they renamed
+    # themselves, as every thread starts with the process's, so the name is matched here.
+    report = subprocess.run(["perf", "report", "--input", data, "--no-children", "--sort",
+                             "comm,dso,symbol", "--field-separator", "\t", "--stdio",
+                             "--percent-limit", "0"],
                             capture_output=True, text=True, check=True).stdout
     shares = {}
     for line in report.splitlines():
-        found = re.match(r"\s+([\d.]+)%\s+(.+?)\s+\[.\]\s+(.*)", line)
-        if found:
-            share, dso, symbol = float(found[1]), found[2].strip(), found[3].strip()
+        fields = [field.strip() for field in line.split("\t")]
+        if len(fields) >= 4 and fields[0].endswith("%") and fields[1] == thread:
+            share, dso = float(fields[0].rstrip("%")), fields[2]
+            symbol = re.sub(r"^\[.\]\s+", "", fields[3])
             part = next((name for name, test in PARTS if test(dso, symbol)), "Other")
             shares[part] = shares.get(part, 0.0) + share
     total = sum(shares.values()) or 1.0

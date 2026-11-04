@@ -179,7 +179,9 @@ depends on how far the others have got, which the host decides. Results stay exa
 nothing a domain does depends on where a run stops. Idle and polling loops break that today,
 since they spent "the rest of the slice". An idle process now stays idle until something happens
 in its domain, wherever runs stop. A loop polling another domain's register can't hear of a
-change there, so it looks again after 1,024 cycles, a span the guest's time decides. Streams
+change there, so it looks again after 1,024 cycles, a span the guest's time decides. The
+scheduler finishes a slice that a run's target cut short before giving another process a turn,
+and a process goes idle from the time it really reached, not the end of a slice. Streams
 likewise deliver each item at its own time, never in batches made per run. Today that's one
 message per quadword, delivered between run segments; a stream holding items marked "not
 before" would avoid a segment per item.

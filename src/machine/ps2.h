@@ -62,4 +62,5 @@ struct Ps2 {
 // `bios` is copied to the start of the ROM, and may be empty. It must fit in ps2_rom_size.
 // It's four domains, which run on as many threads as Machine::set_threads() gives them, each
 // number giving the same results.
-Ps2 make_ps2(std::span<const u8> bios = {});
+// `lookahead` is the clock's; see MachineBuilder::default_window.
+Ps2 make_ps2(std::span<const u8> bios = {}, Tick lookahead = MachineBuilder::default_window);

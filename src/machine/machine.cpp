@@ -23,7 +23,7 @@ Machine::~Machine() {
 namespace {
 
 // Part of what must match for a state to load, with the fields each device lists.
-constexpr std::string_view state_format = "ps2emu state 6";
+constexpr std::string_view state_format = "ps2emu state 7";
 
 constexpr u32 settling_steps = 100000;
 
@@ -111,6 +111,7 @@ u128 RemoteDevice::read(u32 address, unsigned bytes) {
             continue;
         }
         const Tick now = from_.now();
+        from_.note_remote_read(now); // A loop polling it must look again, as for any read
         if (!polled.valid || now >= polled.read_at + polled_age) {
             polled.value = read_now(address, bytes);
             polled.read_at = now;

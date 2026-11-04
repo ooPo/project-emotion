@@ -36,7 +36,15 @@ public:
 
     u64 run(EeState& state, u64 max_cycles) override;
     bool ended_idle() const override { return ended_idle_; }
-    void clear_idle() { ended_idle_ = false; }
+    void watch_remote_reads(ReadCount count) override { remote_reads_ = std::move(count); }
+    bool idle_polls_another_domain() const override { return polls_remote_; }
+    u64 skipped_cycles() const override { return skipped_cycles_; }
+    void clear_idle() {
+        ended_idle_ = false;
+        polls_remote_ = false;
+        skipped_cycles_ = 0;
+        no_poll_loop_at_.reset();
+    }
 
     // For a JIT, which runs most code itself and hands the rest over. These keep the same counts
     // and state that run() and step() would.
@@ -71,6 +79,18 @@ public:
         return breakpoint_ && breakpoint_address_ >= start && breakpoint_address_ < end;
     }
     u64 take_elapsed_cycles() override;
+    void serialize(StateArchive& archive) override {
+        bool armed = poll_loop_.has_value();
+        ArmedLoop loop = poll_loop_.value_or(ArmedLoop{});
+        archive(armed, loop.start, loop.branch, loop.loads, poll_reads_, reads_at_arm_);
+        poll_loop_ = armed ? std::optional{loop} : std::nullopt;
+    }
+
+    Counts counts() const override {
+        return {{"idle loops skipped", idle_skips_},
+                {"poll loops skipped", poll_skips_},
+                {"of them without a pass", known_poll_skips_}};
+    }
     void set_remaining_cycles(u64 cycles) override { remaining_cycles_ = cycles; }
     void set_breakpoint(u32 address, Breakpoint action) override {
         breakpoint_address_ = address;
@@ -107,11 +127,12 @@ private:
     u32 fetch_tlb_hint_ = 0;
 
     // A poll loop found around the running load, which skips the rest of the slice when its
-    // branch goes round again. Neither lasts past the slice, so a saved state never needs them.
+    // branch goes round again. A pass can span runs, so it lasts until the code leaves the loop,
+    // and goes into saved states.
     struct ArmedLoop {
         u32 start;
         u32 branch;
-        std::size_t loads;
+        u64 loads;
     };
     std::optional<ArmedLoop> poll_loop_;
 
@@ -126,11 +147,18 @@ private:
         u32 start;
         u32 branch;
         std::vector<PollRead> reads;
+        bool remote; // It read another domain, where when it reads matters
     };
     std::vector<PollRead> poll_reads_;
     std::optional<KnownPoll> known_poll_;
+    ReadCount remote_reads_;
+    u64 reads_at_arm_ = 0;      // The count when the armed loop's pass began
+    bool polls_remote_ = false; // Whether the pass that ended the run read another domain
+    u64 skipped_cycles_ = 0;
+    u64 idle_skips_ = 0;
+    u64 poll_skips_ = 0;
+    u64 known_poll_skips_ = 0;
     std::optional<u64> peek(EeState& state, u32 address, u32 bytes);
-    std::optional<u32> rejected_poll_load_; // A load already found not to be in one
 
     // What find_ee_poll_loop() said about each load, with the words it could have looked at,
     // since a loop is looked for again each time it comes round. While those words stay the
@@ -140,6 +168,12 @@ private:
         std::optional<EePollLoop> loop;
     };
     std::unordered_map<u32, PollLoopAnswer> poll_loop_answers_;
+
+    // A load with no poll loop around it, for the rest of the run, so that a loop that counts
+    // as it polls isn't looked at on every pass. That answer comes from the code alone, so
+    // remembering it can't change what happens, wherever a run stops. A loop whose loads aren't
+    // stable just now is looked at again each time.
+    std::optional<u32> no_poll_loop_at_;
     std::optional<EePollLoop> find_poll_loop(EeState& state);
     u32 executing_ = 0; // The address of the running instruction
     u32 data_tlb_hint_ = 0;

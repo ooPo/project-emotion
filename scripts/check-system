@@ -77,12 +77,12 @@ def need_settings():
         raise Failure("the console settings weren't made")
 
 
-def check_hash(name, value, expected, actual):
+def check_hash(name, value, expected, actual, what="frame hash"):
     actual[name] = value
     if name not in expected:
         raise Skip(f"{value}, which isn't recorded yet")
     if expected[name] != value:
-        raise Failure(f"frame hash {value}, expected {expected[name]}")
+        raise Failure(f"{what} {value}, expected {expected[name]}")
     return value
 
 
@@ -120,16 +120,23 @@ def boot_disc(layout, flags, name):
     image = WORK / f"{name}.iso"
     subprocess.run([sys.executable, "-B", "scripts/make_test_disc.py", *flags, program, image],
                    check=True, stdout=subprocess.DEVNULL)
-    text, value = run_emulator(*layout, "--config", SETTINGS, "--disc", image, "--bios", BIOS,
-                               DISC_CYCLES, log=WORK / f"{name}.log")
-    if "Loaded, cdrom0:\\SLUS_000.01;1" not in text:
+    text, value = run_emulator(*layout, "--stats", "--config", SETTINGS, "--disc", image, "--bios",
+                               BIOS, DISC_CYCLES, log=WORK / f"{name}.log")
+    loaded = re.search(r"^stats: iop console at (\d+) cycles: Loaded, cdrom0:\\SLUS_000.01;1",
+                       text, re.MULTILINE)
+    if not loaded:
         raise Failure("the program on the disc didn't load")
-    return value
+    return value, int(loaded[1])
 
 
 def check_disc(layout, flags, name, expected, actual, key=None):
+    """A disc boots to the right picture, loading its program at the same guest time as ever:
+    a change there means guest-visible timing changed, such as a slower round trip to the IOP."""
     need_settings()
-    return check_hash(key or name, boot_disc(layout, flags, name), expected, actual)
+    value, loaded = boot_disc(layout, flags, name)
+    check_hash(key or name, value, expected, actual)
+    check_hash(f"{key or name}-loaded", str(loaded), expected, actual, what="loaded at cycle")
+    return f"{value}, loaded at cycle {loaded:,}"
 
 
 def check_snapshot(layout, name, reference, expected):

@@ -240,6 +240,7 @@ struct Options {
     bool threaded = false;
     bool jit = false;
     bool stats = false;
+    u64 lookahead = 0; // In EE cycles, or none for the default
     std::vector<ScriptedPress> presses;
     std::vector<ScriptedStick> sticks;
     std::string_view dump_path;
@@ -507,10 +508,19 @@ void print_stats(const Ps2& ps2, Tick guest, std::chrono::nanoseconds wall) {
     constexpr std::array<std::string_view, 4> names = {"EE", "IOP", "graphics", "GS"};
     const std::size_t gs_domain = domains == 4 ? 3 : 0;
     const GsDrawThread::HostTime drawing = ps2.gs.drawing_time();
-    const auto host_time = ps2.machine.host_time();
+    const auto clock = ps2.machine.clock_stats();
+
+    // What the game itself managed, in guest time: a game that slows down in guest time can
+    // look no different above.
+    const Gs::Pictures pictures = ps2.gs.pictures();
+    const double guest_seconds = cycles / ee_cycles_per_second;
+    std::println("stats: guest     {} fields, {} new pictures, {:.1f} pictures per second",
+                 pictures.fields, pictures.new_pictures,
+                 guest_seconds > 0 ? static_cast<double>(pictures.new_pictures) / guest_seconds
+                                   : 0.0);
 
     for (std::size_t domain = 0; domain < domains; ++domain) {
-        const double running = host_time ? seconds(host_time->running[domain]) : host;
+        const double running = clock ? seconds(clock->running[domain]) : host;
         const std::string_view name = domains == 1 ? "machine" : names[domain];
         std::print("stats: {:<9} running {:6.2f} s {:5.1f}%, waiting {:6.2f} s {:5.1f}%", name,
                    running, share(running), host - running, share(host - running));
@@ -523,12 +533,55 @@ void print_stats(const Ps2& ps2, Tick guest, std::chrono::nanoseconds wall) {
     const double drawn = seconds(drawing.drawing);
     std::println("stats: drawing   {} threads, {:.2f} s of work, {:.1f}% of each thread",
                  drawing.threads, drawn, share(drawn / drawing.threads));
+
+    if (clock) {
+        // Why the EE's domain waited: held back by a follower too far behind, counted by the one
+        // furthest behind, or reading another domain that hadn't caught up.
+        std::print("stats: EE held   {:.2f} s, behind", seconds(clock->held));
+        for (std::size_t domain = 1; domain < domains; ++domain) {
+            std::print(" {} {}", names[domain], clock->held_by[domain]);
+        }
+        std::println(" times");
+        std::print("stats: EE reads  {:.2f} s waiting,", seconds(clock->reading));
+        for (std::size_t domain = 1; domain < domains; ++domain) {
+            std::print(" {} {} of {}", names[domain], clock->read_waits[domain],
+                       clock->reads[domain]);
+        }
+        std::println("");
+        std::print("stats: messages ");
+        for (std::size_t domain = 0; domain < domains; ++domain) {
+            std::print(" {} {}", names[domain], clock->messages[domain]);
+        }
+        std::println(" sent");
+    }
+
+    for (const auto& [name, count] : ps2.ee.engine().counts()) {
+        std::println("stats: EE engine {} {}", count, name);
+    }
 }
 
 int run(Ps2& ps2, u64 cycles, const Options& options) {
     int status = 0;
     const Tick started_at = ps2.machine.latest_time();
     const auto run_started = std::chrono::steady_clock::now();
+    if (options.stats) {
+        ps2.gs.count_pictures();
+        // Each console line with the guest time it came at, such as when a disc's program
+        // loaded. A line comes from the EE's domain or the IOP's, on its thread, so that
+        // domain's time is the line's.
+        // The EE's console is a device, which brings its time up to date; the IOP's is caught
+        // from inside a run, so it needs the exact time.
+        Scheduler& ee_scheduler = ps2.machine.scheduler(0);
+        const Iop& iop = ps2.iop;
+        logging::set_sink([&ee_scheduler, &iop](logging::Level level, std::string_view tag,
+                                                std::string_view message) {
+            logging::write_to_stderr(level, tag, message);
+            if (tag == "console" || tag == "iop console") {
+                const Tick time = tag == "console" ? ee_scheduler.now() : iop.exact_time();
+                std::println("stats: {} at {} cycles: {}", tag, time / ticks_per_ee_cycle, message);
+            }
+        });
+    }
     Runner runner{ps2, options};
     std::vector<s16> recorded;
 
@@ -639,6 +692,7 @@ int run(Ps2& ps2, u64 cycles, const Options& options) {
     if (!options.dump_path.empty()) {
         write_ppm(frame, options.dump_path);
     }
+    logging::set_sink({}); // It refers to the machine, which goes with the caller
     return status;
 }
 
@@ -658,6 +712,8 @@ int usage() {
     std::println(stderr, "  --host <folder>  serve the host: device from a folder");
     std::println(stderr, "  --config <path>  keep the console's settings in a file");
     std::println(stderr, "  --memcard <path>  keep a memory card in slot 1 in a file");
+    std::println(stderr, "  --lookahead <cycles>  how far domains may run apart, which only");
+    std::println(stderr, "                software sensitive to their timing should notice");
     std::println(stderr, "  --disc <path>  put a disc image of 2048-byte sectors in the drive");
     std::println(stderr, "  --press <button>@<cycle>  press a controller button, and repeat");
     std::println(stderr, "  --dump-frame <path>  write the final frame as a PPM");
@@ -790,6 +846,20 @@ int main(int argc, char** argv) {
         args.erase(found, found + 2);
     }
 
+    if (const auto found = std::ranges::find(args, std::string_view{"--lookahead"});
+        found != args.end()) {
+        if (found + 1 == args.end()) {
+            return usage();
+        }
+        const std::string_view text = *(found + 1);
+        const auto [end, error] =
+            std::from_chars(text.data(), text.data() + text.size(), options.lookahead);
+        if (error != std::errc{} || end != text.data() + text.size() || options.lookahead == 0) {
+            return usage();
+        }
+        args.erase(found, found + 2);
+    }
+
     if (const auto found = std::ranges::find(args, std::string_view{"--memcard"});
         found != args.end()) {
         if (found + 1 == args.end()) {
@@ -885,7 +955,8 @@ int main(int argc, char** argv) {
 
     // Threads change only how fast the machine runs: with none, the main thread runs everything.
     const auto make_machine = [&options](std::span<const u8> bios) {
-        Ps2 ps2 = make_ps2(bios);
+        Ps2 ps2 = options.lookahead != 0 ? make_ps2(bios, options.lookahead * ticks_per_ee_cycle)
+                                         : make_ps2(bios);
         ps2.machine.set_threads(options.threaded ? ps2.machine.domains() - 1 : 0);
         return ps2;
     };

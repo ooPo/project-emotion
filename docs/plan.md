@@ -249,7 +249,13 @@ runs at real speed or better.
 - **Regression tests:** compare frame hashes and traces for homebrew programs.
 - **System checks:** `scripts/check-system`, with the BIOS, run by hand.
 - **Benchmarks:** `scripts/benchmark` times scenes from real games, reached from a formatted card
-  by fixed recipes, and reports where host time went, from the emulator's own `--stats`.
+  by fixed recipes, and reports where host time went, from the emulator's own `--stats`. It
+  also checks what the game did in guest time: the pictures it showed per second, and its last
+  frame, saved as `frame.png` and held to `tests/system/scenes.txt` on any number of threads.
+  `--lookahead` probes for software that depends on how promptly domains hear from each other.
+- **Counters:** `--stats` reports why the EE's domain waited and for whom, the reads it made of
+  other domains, the messages each domain sent, why the EE's JIT fell back to the interpreter,
+  and each console line with the guest cycle it came at.
 - **Profiling:** the `profile` preset builds release code without link-time optimization, since
   with it `perf` credits inlined code to whatever it landed in, such as the clock's wait loop.
   `scripts/profile-scenes` runs the benchmark scenes under `perf` and sorts a thread's time by
@@ -262,7 +268,9 @@ them, so its programs need to be homebrew built with PS2SDK.
 
 `scripts/check-system` covers what needs the BIOS: the sound, booting CD and DVD images,
 frame hashes for gsKit samples, `libmpeg` playing a test stream, and resuming a saved
-state to the same picture and sound as an unbroken run. Checks ending in `-t` repeat the menu,
+state to the same picture and sound as an unbroken run. A disc boot also records the guest
+cycle its program loaded at, so a change in guest-visible timing shows up there. Checks ending
+in `-t` repeat the menu,
 a DVD boot and the snapshot with `--threaded`, which must match the same hashes. `--jit` runs
 every check with the EE JIT, which must match the interpreter's hashes exactly. It takes about
 five minutes once the console settings exist. Frame hashes live in

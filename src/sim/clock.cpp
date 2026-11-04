@@ -87,12 +87,16 @@ void Clock::set_time(Tick time) {
     }
 }
 
-Clock::HostTime Clock::host_time() const {
-    HostTime time;
+Clock::Stats Clock::stats() const {
+    Stats stats{.held = held_, .reading = reading_};
     for (const auto& domain : domains_) {
-        time.running.push_back(domain->running);
+        stats.running.push_back(domain->running);
+        stats.messages.push_back(domain->messages);
+        stats.held_by.push_back(domain->held_by);
+        stats.reads.push_back(domain->reads);
+        stats.read_waits.push_back(domain->read_waits);
     }
-    return time;
+    return stats;
 }
 
 Clock::Domain& Clock::domain_of(const Scheduler& scheduler) {
@@ -124,6 +128,7 @@ void Clock::arrive(Domain& to, Message message) {
 void Clock::post(Scheduler& from, Scheduler& to, u32 handler, const Arguments& arguments) {
     Domain& sender = domain_of(from);
     Domain& receiver = domain_of(to);
+    ++sender.messages;
     arrive(receiver, Message{from.now() + latency(sender.index, receiver.index),
                              sender.index,
                              sender.sent++,
@@ -136,6 +141,7 @@ void Clock::post(Scheduler& from, Scheduler& to, u32 handler, const Arguments& a
 void Clock::send(Scheduler& from, u32 stream, const u128& item) {
     Domain& sender = domain_of(from);
     const u32 receiver = stream_domains_.at(stream);
+    ++sender.messages;
     arrive(*domains_[receiver], Message{from.now() + latency(sender.index, receiver),
                                         sender.index,
                                         sender.sent++,
@@ -357,9 +363,25 @@ void Clock::run_until(Tick target) {
             continue;
         }
         // Held back, the leader steps the followers itself, which those without a thread need.
+        Domain* furthest_behind = nullptr;
+        for (std::size_t index = 1; index < domains_.size(); ++index) {
+            Domain& follower = *domains_[index];
+            const Tick limit = follower.time.load(std::memory_order_relaxed) +
+                               latency(follower.index, leader.index);
+            if (furthest_behind == nullptr ||
+                limit < furthest_behind->time.load(std::memory_order_relaxed) +
+                            latency(furthest_behind->index, leader.index)) {
+                furthest_behind = &follower;
+            }
+        }
+        if (furthest_behind != nullptr) {
+            ++furthest_behind->held_by;
+        }
+        const auto started = std::chrono::steady_clock::now();
         if (!step_followers()) {
             wait_for_progress(seen);
         }
+        held_ += std::chrono::steady_clock::now() - started;
     }
 
     // Then every follower catches up, so that the whole machine stands at `target`.
@@ -388,10 +410,15 @@ void Clock::synchronize(Scheduler& from, Scheduler& to, const std::function<void
 
     // Everything the leader has done and sent comes before its present time, so the follower can
     // run up to it, and no further until the leader moves on.
-    from.note_remote_read();
+    ++follower.reads;
     const Tick now = from.now();
+    from.note_remote_read(now);
     if (now > leader.time.load(std::memory_order_relaxed)) {
         publish(leader, now);
+    }
+    const auto started = std::chrono::steady_clock::now();
+    if (follower.time.load(std::memory_order_acquire) < now) {
+        ++follower.read_waits;
     }
     for (;;) {
         const u64 seen = progress_.load(std::memory_order_acquire);
@@ -404,6 +431,8 @@ void Clock::synchronize(Scheduler& from, Scheduler& to, const std::function<void
             wait_for_progress(seen);
         }
     }
+
+    reading_ += std::chrono::steady_clock::now() - started;
 
     // The follower is held where it stands, so this thread can take its part. Messages due now,
     // such as the leader's own writes just before, land first, as they would before its events.

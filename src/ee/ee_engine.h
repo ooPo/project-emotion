@@ -1,9 +1,13 @@
 #pragma once
 
+#include "common/state_archive.h"
 #include "common/types.h"
 #include "ee/ee_state.h"
 
 #include <functional>
+#include <string_view>
+#include <utility>
+#include <vector>
 
 // A way of executing EE code, such as an interpreter or a JIT.
 class EeEngine {
@@ -32,7 +36,26 @@ public:
     // EE can stay idle until it does.
     virtual bool ended_idle() const { return false; }
 
+    // Counts reads of another domain, which a poll loop's last pass made if the count moved
+    // during it. Such a loop can't hear of a change there, so the EE looks again before long.
+    using ReadCount = std::function<u64()>;
+    virtual void watch_remote_reads(ReadCount) {}
+    virtual bool idle_polls_another_domain() const { return false; }
+
+    // How much of the last run an idle or poll loop skipped, rather than ran. The run reports it
+    // as spent, but where the skip ends depends on where the run was told to stop, so the EE
+    // goes idle from where it really got to, and the scheduler moves it on from there.
+    virtual u64 skipped_cycles() const { return 0; }
+
     // Drops anything derived from guest memory, such as compiled code, because the memory was
     // replaced, as by loading a state.
     virtual void forget_code() {}
+
+    // What it keeps between runs that changes what later runs do, such as a poll loop under
+    // way. A run can stop anywhere, so this goes into saved states.
+    virtual void serialize(StateArchive&) {}
+
+    // Counts of what it did, by name, for reporting how the time went.
+    using Counts = std::vector<std::pair<std::string_view, u64>>;
+    virtual Counts counts() const { return {}; }
 };

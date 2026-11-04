@@ -12,14 +12,18 @@ class Ee : public Process {
 public:
     void serialize(StateArchive& archive) {
         archive(state_);
+        EeEngine& engine = next_engine_ ? *next_engine_ : *engine_;
+        engine.serialize(archive);
         if (archive.loading()) {
-            (next_engine_ ? next_engine_ : engine_)->forget_code();
+            engine.forget_code();
         }
     }
 
     Ee(Scheduler& scheduler, std::unique_ptr<EeEngine> engine);
 
     EeState& state() { return state_; }
+
+    const EeEngine& engine() const { return *engine_; }
 
     // Takes effect at the next run, because the EE may be suspended inside the current engine.
     // The new engine continues from the same state.

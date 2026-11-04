@@ -62,12 +62,21 @@ public:
     Tick time() const { return time_; }
     void set_time(Tick time);
 
-    // Host time spent so far running each domain. The rest of each domain's thread is waiting
-    // for the others. Read it between runs.
-    struct HostTime {
-        std::vector<std::chrono::nanoseconds> running;
+    // Where host time and messages have gone so far. Read it between runs.
+    struct Stats {
+        std::vector<std::chrono::nanoseconds> running; // Each domain's steps, on any thread
+        std::vector<u64> messages;                     // Messages and stream items each sent
+
+        // The leader's waits: held back because a follower was too far behind, counted by the
+        // follower furthest behind, and for reads, by the domain read. Held time includes
+        // stepping followers itself.
+        std::chrono::nanoseconds held{};
+        std::vector<u64> held_by;
+        std::chrono::nanoseconds reading{};
+        std::vector<u64> reads;
+        std::vector<u64> read_waits; // Reads that had to wait for the domain to catch up
     };
-    HostTime host_time() const;
+    Stats stats() const;
 
     // Runs every domain to `target`, and returns with all of them there.
     void run_until(Tick target);
@@ -119,7 +128,13 @@ private:
         u64 sent = 0;
 
         std::exception_ptr failure;
-        std::chrono::nanoseconds running{}; // Written only by the domain's own thread
+        std::chrono::nanoseconds running{}; // Written only by whichever thread steps it
+        u64 messages = 0;                   // The same
+
+        // Kept by the leader's thread, about this domain.
+        u64 held_by = 0;
+        u64 reads = 0;
+        u64 read_waits = 0;
     };
 
     Domain& domain_of(const Scheduler& scheduler);
@@ -152,5 +167,7 @@ private:
     std::atomic<bool> stopping_{false};
     std::vector<std::thread> threads_;
     std::optional<std::size_t> thread_count_; // Threads for followers, or one each
+    std::chrono::nanoseconds held_{};         // The leader's, kept by its thread
+    std::chrono::nanoseconds reading_{};
     bool started_ = false;
 };

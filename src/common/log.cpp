@@ -40,8 +40,12 @@ void write(Level level, std::string_view tag, std::string_view message) {
     if (current_sink) {
         current_sink(level, tag, message);
     } else {
-        std::println(stderr, "[{}] {}: {}", level_name(level), tag, message);
+        write_to_stderr(level, tag, message);
     }
+}
+
+void write_to_stderr(Level level, std::string_view tag, std::string_view message) {
+    std::println(stderr, "[{}] {}: {}", level_name(level), tag, message);
 }
 
 } // namespace logging
