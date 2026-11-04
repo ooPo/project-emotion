@@ -252,6 +252,93 @@ Extensions such as extra vector units need these things:
 A replacement IOP must still run R3000 modules, or implement their services at
 a high level, because games upload their own modules.
 
+## The GPU GS
+
+M9 measured drawing as what limits the scenes: Katamari Damacy shades 1.3 million pixels a frame
+at about 31 ns each, 70 ms of host time a frame over eight threads. Several times real speed
+needs thousands of pixels drawn at once, so the GS's drawing moves to the GPU, through Vulkan.
+
+### What moves and what stays
+
+The GS splits in two, and only one half moves.
+
+- **The GS as a device stays on the CPU,** in the GS domain: GIF packets, register writes,
+  building primitives from vertex kicks, the privileged registers, SIGNAL, FINISH and the
+  interrupts, and guest timing. It's control, tied to guest time, and cheap.
+- **The drawing engine becomes compute shaders, whole:** rasterizing, texturing, CLUTs, fog, the
+  alpha, destination alpha and depth tests, blending, dithering, and frame and Z writes, and the
+  transfers into, within and out of VRAM. No pixel is decided on the CPU.
+
+This isn't a hardware renderer of the usual kind, which turns GS triangles into GPU triangles,
+PS2 textures into GPU textures and frame buffers into render targets. That is fast and can
+upscale, but it loses VRAM as one thing, so formats that alias, drawing into a texture and reads
+of VRAM all need a texture cache full of heuristics. Here VRAM stays one 4 MB storage buffer on
+the GPU, in the PS2's own swizzled layout, and every shader reads and writes it through the same
+page, block and column arrangement as `Vram`. Aliasing and drawing into a texture need nothing
+special.
+
+### A batch's way through the GPU
+
+1. **Batching, on the CPU.** The GS builds `GsPrimitive`s as now and appends them, with uploads
+   and CLUT loads, to a batch rather than drawing them. A primitive that reads pages an earlier
+   one in the batch writes starts a new batch, the same test `GsDrawThread`'s segments make. A
+   batch is submitted and the GS runs on without waiting.
+2. **Setup.** One invocation per primitive works out its edges and its gradients in the GS's
+   fixed point, and its bounds.
+3. **Binning.** The screen is cut into tiles, of 32 by 32 pixels to start with. Each tile gets
+   a list of the primitives that touch it, in the order they came.
+4. **Shading.** One workgroup per tile, one invocation per pixel, walks its tile's list in
+   order, so every pixel sees primitives in the order the PS2 drew them. Tiles share no pixels,
+   so they all run at once with no atomics or locks.
+5. **Transfers.** Uploads from the host and copies within VRAM are small shaders of their own,
+   which do the swizzle, ordered with the draws around them.
+
+### Back to the CPU
+
+- **The display** composes each line from VRAM at its own moment in guest time. On the GPU,
+  composing a line is a small job queued among the draws at the point the beam reached it, so
+  it sees exactly what the CPU version does without waiting for anything. The window shows the
+  result through a swapchain; headless runs read it back to hash and save it.
+- **Readbacks.** When the guest reads VRAM back to the host, or a snapshot or frame dump needs
+  it, the CPU waits for the GPU and copies the buffer. These come at fixed points in guest time,
+  so runs stay deterministic. Software that reads back often pays for each wait.
+- **Guest time never depends on the GPU.** Each draw's cost in guest time is worked out on the
+  CPU when it's batched, so nothing waits for the GPU to say how long a draw took.
+
+### Exactness
+
+Everything in the GS's pixel pipeline is integer, and integer arithmetic is exact on every GPU,
+so the shaders give the same VRAM on any GPU, as long as nothing in them is a float. A float
+division may be up to 2.5 ULP out in Vulkan, so dividing S and T by Q has to be done in integers
+too.
+
+The software renderer stays as the reference, and follows the same rules as the shaders: the
+GS's fixed-point rasterizing and interpolation in place of the doubles it uses now. Its frames
+change once, on purpose, when it does. A differential test replays recorded batches through both
+renderers and compares the whole of VRAM. Without a GPU, the tests run on lavapipe, Mesa's
+Vulkan on the CPU, so they need no GPU to pass.
+
+### Decided
+
+- **Integer only.** The shaders use no floats, the division by Q included, so VRAM comes out the
+  same on every GPU and the differential test can ask for exact equality.
+- **The GS's own rules, from what paraLLEl-GS found on hardware.** The GS User's Manual leaves
+  the exact edge, interpolation and texture coordinate rules out. paraLLEl-GS measured them on
+  real consoles; its findings are credited in [discoveries.md](discoveries.md) as they're used,
+  and anything that disagrees with experience on the hardware is tested and recorded.
+- **Draws cost guest time by the pixels they cover,** counted on the CPU from each row's span,
+  not by the pixels the tests let through, which only the GPU knows. Rejected pixels pass through
+  the real GS's pipeline too.
+- **Native resolution only.** Supersampling could come later, with extra samples beside an
+  exact VRAM, without undoing anything.
+
+### Platforms
+
+Vulkan 1.2 compute, with shaders in GLSL compiled to SPIR-V at build time and built into the
+executable. Linux and Windows run it natively, and macOS through MoltenVK, which translates it
+to Metal. The emulator talks to the loader directly, with no wrapper libraries. With no Vulkan
+device, or with `--software-gs`, it draws with the software renderer as before.
+
 ## Chips
 
 - **Vector units:** one concrete core with non-virtual hot paths, configured by

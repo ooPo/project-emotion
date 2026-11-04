@@ -269,7 +269,24 @@ changes them:
       Count worked out when read
 - [ ] Coarse scheduling: units run to their next handshake, DMA moves whole transfers, and
       streams move in bulk
-- [ ] A GPU GS, once the CPU side stops being the limit
+- [ ] A GPU GS, as [architecture.md](architecture.md#the-gpu-gs) describes, which drawing
+      calls for first: Katamari's frames take 70 ms of host time to draw over eight threads,
+      and no change to the software renderer's pixels makes that several times less. In
+      stages, each held to the reference by a differential test of the whole of VRAM:
+  - [ ] Draw times in guest time worked out on the CPU, before anything moves, so that the
+        GPU never has to report back
+  - [ ] The software renderer moved to the GS's fixed-point rules, with recorded batches to
+        replay through it, which changes its frames once
+  - [ ] Vulkan brought up: a device, VRAM as a buffer, shaders built into the executable,
+        uploads, readbacks, and the tests running on lavapipe
+  - [ ] Flat and Gouraud triangles and sprites, through setup, binning and shading, with the
+        depth test
+  - [ ] Textures in every format, CLUTs, filtering and mipmaps
+  - [ ] The tests, blending, fog, dithering and the rest of the pipeline, then lines and points
+  - [ ] The display composed on the GPU, line by line in order with the draws, and shown
+        through a swapchain
+  - [ ] Snapshots, frame dumps and `--software-gs`, with the system checks and scenes passing
+        on both renderers
 
 **Done when:** the benchmark scenes run at several times real speed, with the same frames on
 any number of threads, and the exact paths still pass their differential tests.
@@ -314,7 +331,8 @@ to alter them, such as timing work. Check those frames by eye first.
 Install the tools and libraries:
 
 ```sh
-sudo apt install cmake ninja-build gdb ccache catch2 libboost-context-dev libsdl3-dev
+sudo apt install cmake ninja-build gdb ccache catch2 libboost-context-dev libsdl3-dev \
+    libvulkan-dev glslc vulkan-validationlayers mesa-vulkan-drivers
 ```
 
 Configure, build and test:

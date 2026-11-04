@@ -52,6 +52,7 @@ public:
         bool high_nibble;
     };
 
+    VramView() = default;
     VramView(const u8* bytes, Psm psm, u32 base, u32 width)
         : bytes_{bytes}, table_{&vram_page_table(psm)}, psm_{psm}, base_{base},
           pages_per_row_{std::max(1u, width >> table_->row_shift)} {}
@@ -98,11 +99,11 @@ protected:
     Psm psm() const { return psm_; }
 
 private:
-    const u8* bytes_;
-    const VramPageTable* table_;
-    Psm psm_;
-    u32 base_;
-    u32 pages_per_row_;
+    const u8* bytes_ = nullptr;
+    const VramPageTable* table_ = nullptr;
+    Psm psm_ = Psm::Ct32;
+    u32 base_ = 0;
+    u32 pages_per_row_ = 1;
 };
 
 // The same, for drawing too.

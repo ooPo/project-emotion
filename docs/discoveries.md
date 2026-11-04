@@ -1361,6 +1361,23 @@ speed on threads and Disgaea's battle at 91%, with the same frames as before. Th
 longer most of the work there; its flags, worked out for every instruction whether read or not,
 and the slices it runs in are what's left.
 
+### What limits the scenes now
+
+*Observed.* With the VUs compiled, no domain is busy for most of a run: in Katamari's tutorial
+the EE runs 55% of the time, the graphics domain 46% and the GS 28%, and a lookahead 64 times
+longer changes nothing. Drawing is what's left. The eight drawing threads do 101 s of work in a
+22 s run, against 12 s for the EE, and Disgaea's do 120 s. Katamari shades 1.3 million pixels a
+frame, nearly six times its screen, at about 31 ns each; Disgaea filters every texel at about 59.
+Those threads share the host's eight cores with the domains, so the EE runs slower beside them:
+9.4 s with two drawing threads against 12.4 s with twelve.
+
+*Decision.* The software renderer now finds each row's run of pixels from its three edges, rather
+than testing every pixel of the bounding box, interpolates only what a primitive uses, and decodes
+its registers once per primitive. Every frame is unchanged, and drawing takes 10 to 14% less.
+A cache of decoded texels, kept for each thread through a segment, saved only 3 to 5%, so it's
+gone: a texel's cost is mostly the call, the wrap and the filter around it, not the swizzle.
+Several times faster drawing means many pixels at once, and that is the GPU's job.
+
 ## Still unexplained
 
 - What the block at `0x1A000000` is.
