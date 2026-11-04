@@ -59,13 +59,16 @@ constexpr u32 half = 0x3F000000;
 
 } // namespace
 
-TEST_CASE("VU: how fast VU1 runs a vertex transform", "[.benchmark]") {
+namespace {
+
+void run_transform_benchmark(bool jit) {
     constexpr u32 vertices = 256;
     constexpr u32 passes = 2000;
 
     Scheduler scheduler;
     VectorUnits units;
     VuCore core{scheduler, units, 1};
+    core.use_jit(jit);
 
     // Transforms each vertex by the matrix in VF10 to VF13, from data memory onto itself.
     const std::vector<std::pair<u32, u32>> program = {
@@ -110,6 +113,18 @@ TEST_CASE("VU: how fast VU1 runs a vertex transform", "[.benchmark]") {
     const std::chrono::duration<double, std::nano> spent =
         std::chrono::steady_clock::now() - started;
 
-    std::printf("VU1: %.1f ns per instruction pair, over %llu pairs\n",
+    std::printf("VU1%s: %.1f ns per instruction pair, over %llu pairs\n", jit ? " compiled" : "",
                 spent.count() / static_cast<double>(pairs), static_cast<unsigned long long>(pairs));
+}
+
+} // namespace
+
+TEST_CASE("VU: how fast VU1 runs a vertex transform", "[.benchmark]") {
+    for (const bool exact : {true, false}) {
+        use_exact_vu_floats(exact);
+        std::printf("%s floats:\n", exact ? "exact" : "fast");
+        run_transform_benchmark(false);
+        run_transform_benchmark(true);
+    }
+    use_exact_vu_floats(true);
 }

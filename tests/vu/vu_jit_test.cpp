@@ -1,0 +1,190 @@
+#include "sim/scheduler.h"
+#include "vu/vector_unit.h"
+#include "vu/vu_core.h"
+
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
+#include <cstring>
+#include <random>
+#include <vector>
+
+// The VU JIT must leave everything exactly as the interpreter does. These run random programs
+// both ways and compare the whole unit.
+
+namespace {
+
+constexpr u32 lower_nop = 0x8000033C;
+constexpr u32 upper_nop = 0x000002FF;
+constexpr u32 flag_end = 1u << 30;
+constexpr u32 flag_load_i = 1u << 31;
+
+u32 field(u32 value, u32 low) {
+    return value << low;
+}
+
+struct Generator {
+    std::mt19937 random;
+
+    u32 pick(u32 count) { return random() % count; }
+    u32 reg() { return pick(32); }
+    u32 ireg() { return pick(15); } // VI15 is left for loops to count with
+    u32 dest() { return 1 + pick(15); }
+
+    u32 upper() {
+        const u32 dest_fields = field(dest(), 21) | field(reg(), 16) | field(reg(), 11);
+        static constexpr u32 to_register[] = {0x28, 0x2C, 0x2A, 0x29, 0x2D, 0x00, 0x01, 0x02,
+                                              0x03, 0x18, 0x1B, 0x08, 0x0B, 0x1E, 0x1C, 0x22,
+                                              0x20, 0x2B, 0x2F, 0x2E, 0x24, 0x25, 0x26, 0x27};
+        static constexpr u32 special[] = {0x2BC, 0x2BE, 0x0BC, 0x0BF, 0x1BC, 0x1BE, 0x1FD,
+                                          0x17C, 0x13C, 0x1FF, 0x2FE, 0x2FD, 0x23C, 0x27E};
+        switch (pick(5)) {
+        case 0: return upper_nop;
+        case 1:
+        case 2: return dest_fields | field(reg(), 6) | to_register[pick(std::size(to_register))];
+        default: return dest_fields | special[pick(std::size(special))];
+        }
+    }
+
+    u32 lower() {
+        const u32 imm11 = pick(0x800);
+        const u32 group = 0x40u << 25;
+        switch (pick(16)) {
+        case 0: return lower_nop;
+        case 1: return field(dest(), 21) | field(reg(), 16) | field(ireg(), 11) | imm11; // LQ
+        case 2:                                                                          // SQ
+            return (0x01u << 25) | field(dest(), 21) | field(ireg(), 16) | field(reg(), 11) | imm11;
+        case 3: return (0x08u << 25) | field(ireg(), 16) | field(ireg(), 11) | imm11; // IADDIU
+        case 4: return (0x09u << 25) | field(ireg(), 16) | field(ireg(), 11) | imm11; // ISUBIU
+        case 5: // IADD, ISUB, IAND or IOR
+            return group | field(ireg(), 16) | field(ireg(), 11) | field(ireg(), 6) |
+                   (0x30 + std::array{0u, 1u, 4u, 5u}[pick(4)]);
+        case 6: return group | field(dest(), 21) | field(reg(), 16) | field(reg(), 11) | 0x33C;
+        case 7: return group | field(dest(), 21) | field(reg(), 16) | field(reg(), 11) | 0x33D;
+        case 8: return group | field(dest(), 21) | field(reg(), 16) | field(ireg(), 11) | 0x37C;
+        case 9: return group | field(dest(), 21) | field(ireg(), 16) | field(reg(), 11) | 0x37D;
+        case 10: // DIV, SQRT or RSQRT
+            return group | field(pick(4), 23) | field(pick(4), 21) | field(reg(), 16) |
+                   field(reg(), 11) | (0x3BC + pick(3));
+        case 11: return group | field(pick(4), 21) | field(ireg(), 16) | field(reg(), 11) | 0x3FC;
+        case 12: return group | field(dest(), 21) | field(reg(), 16) | field(ireg(), 11) | 0x3FD;
+        case 13:
+            return (0x04u << 25) | field(dest(), 21) | field(ireg(), 16) | field(ireg(), 11) |
+                   imm11;
+        case 14: return group | field(dest(), 21) | field(reg(), 16) | field(reg(), 11) | 0x73C;
+        default:
+            return (0x05u << 25) | field(dest(), 21) | field(ireg(), 16) | field(ireg(), 11) |
+                   imm11;
+        }
+    }
+
+    u32 value() {
+        const u32 exponent = 110 + pick(40);
+        return (random() & 0x80000000) | (exponent << 23) | (random() & 0x7FFFFF);
+    }
+};
+
+struct Machine {
+    Scheduler scheduler;
+    VectorUnits units;
+    VuCore core{scheduler, units, 1};
+
+    void load(const std::vector<std::pair<u32, u32>>& program) {
+        for (std::size_t i = 0; i < program.size(); ++i) {
+            const u32 lower = program[i].first;
+            const u32 upper = program[i].second;
+            std::memcpy(units.vu1().code().bytes().data() + i * 8, &lower, 4);
+            std::memcpy(units.vu1().code().bytes().data() + i * 8 + 4, &upper, 4);
+        }
+    }
+};
+
+void check_same(Machine& a, Machine& b) {
+    const VuRegisters& x = a.units.vu1().registers();
+    const VuRegisters& y = b.units.vu1().registers();
+    for (u32 reg = 0; reg < 32; ++reg) {
+        INFO("VF" << reg);
+        CHECK(x.vf[reg] == y.vf[reg]);
+    }
+    CHECK(x.vi == y.vi);
+    CHECK(x.acc == y.acc);
+    CHECK(x.q == y.q);
+    CHECK(x.p == y.p);
+    CHECK(x.i == y.i);
+    CHECK(x.status == y.status);
+    CHECK(x.mac == y.mac);
+    CHECK(x.clipping == y.clipping);
+    CHECK(x.tpc == y.tpc);
+    const auto data_a = a.units.vu1().data().bytes();
+    const auto data_b = b.units.vu1().data().bytes();
+    CHECK(std::memcmp(data_a.data(), data_b.data(), data_a.size()) == 0);
+}
+
+} // namespace
+
+TEST_CASE("the VU JIT leaves everything as the interpreter does") {
+    // With exact floats it calls the same arithmetic; with fast ones it has its own, which must
+    // give the same bits as the interpreter's.
+    const bool exact = GENERATE(true, false);
+    use_exact_vu_floats(exact);
+    INFO((exact ? "exact" : "fast") << " floats");
+    for (u32 seed = 1; seed <= 300; ++seed) {
+        INFO("seed " << seed);
+        Generator generate{std::mt19937{seed}};
+
+        // Straight-line pairs, with I loads among them, and sometimes a loop back over them.
+        std::vector<std::pair<u32, u32>> program;
+        const u32 length = 4 + generate.pick(60);
+        for (u32 i = 0; i < length; ++i) {
+            if (generate.pick(10) == 0) {
+                program.push_back({generate.value(), generate.upper() | flag_load_i});
+            } else {
+                program.push_back({generate.lower(), generate.upper()});
+            }
+        }
+        if (seed % 3 == 0) {
+            // VI15 counts down from 3, back to the start: IBNE VI15, VI0, start.
+            program.insert(program.begin(),
+                           {(0x08u << 25) | field(15, 16) | 3, upper_nop}); // IADDIU VI15, VI0, 3
+            const u32 back = static_cast<u32>(-static_cast<s32>(program.size())) & 0x7FF;
+            program.push_back({(0x09u << 25) | field(15, 16) | field(15, 11) | 1, upper_nop});
+            program.push_back({(0x29u << 25) | field(0, 16) | field(15, 11) | back, upper_nop});
+            program.push_back({lower_nop, upper_nop});
+        }
+        program.push_back({lower_nop, upper_nop | flag_end});
+        program.push_back({lower_nop, upper_nop});
+
+        Machine interpreted;
+        Machine compiled;
+        compiled.core.use_jit(true);
+        for (Machine* m : {&interpreted, &compiled}) {
+            m->load(program);
+        }
+
+        VuRegisters& registers = interpreted.units.vu1().registers();
+        for (u32 reg = 1; reg < 32; ++reg) {
+            registers.vf[reg] = {generate.value(), generate.value(), generate.value(),
+                                 generate.value()};
+        }
+        for (u32 reg = 1; reg < 16; ++reg) {
+            registers.vi[reg] = static_cast<u16>(generate.pick(0x400));
+        }
+        registers.acc = {generate.value(), generate.value(), generate.value(), generate.value()};
+        registers.i = generate.value();
+        registers.q = generate.value();
+        compiled.units.vu1().registers() = registers;
+        auto data = interpreted.units.vu1().data().bytes();
+        for (std::size_t i = 0; i < data.size(); i += 4) {
+            const u32 value = generate.value();
+            std::memcpy(data.data() + i, &value, 4);
+        }
+        std::memcpy(compiled.units.vu1().data().bytes().data(), data.data(), data.size());
+
+        for (Machine* m : {&interpreted, &compiled}) {
+            m->core.start(0);
+            m->scheduler.run_until(100'000 * ticks_per_ee_cycle);
+            REQUIRE_FALSE(m->core.running());
+        }
+        check_same(interpreted, compiled);
+    }
+    use_exact_vu_floats(true);
+}

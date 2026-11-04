@@ -1344,6 +1344,23 @@ thread runs a domain, its float code sees the same mode.
 scenes by a few percent at most: the call through a pointer and the flags are most of what's
 left, and both are what a JIT removes. The BIOS menu's frame changed, and looked the same.
 
+### Compiling the vector units
+
+*Decision.* Under `--jit` the vector units now compile their microprograms, a block of pairs at
+a time. A block runs straight through or ends with a branch and its delay slot, and one that
+branches back to its own start goes round natively while a whole pass fits the budget. XGKICK
+and the E bit end a block, and the interpreter runs them. Each pair keeps what the interpreter
+does: the upper instruction sees Q from before the lower one's division, a lower float result
+lands after the upper unless both write the same register, and the I bit loads I. Fast
+arithmetic, the integer lowers, and VU1's loads and stores are native; the rest are calls.
+A test runs random programs both ways, with both kinds of floats, and compares the whole unit.
+
+*Observed.* A transform pair costs 4.9 ns compiled with fast floats, against 13.1 interpreted
+and 19.8 exact: four times faster. The scenes moved less: Katamari's tutorial is at 108% of real
+speed on threads and Disgaea's battle at 91%, with the same frames as before. The VU is no
+longer most of the work there; its flags, worked out for every instruction whether read or not,
+and the slices it runs in are what's left.
+
 ## Still unexplained
 
 - What the block at `0x1A000000` is.

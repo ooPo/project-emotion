@@ -9,8 +9,23 @@
 #include "vu/vu_arithmetic.h"
 
 #include <functional>
+#include <memory>
 #include <optional>
 #include <vector>
+
+class VuCore;
+class VuJit;
+
+// What compiled microprograms call: each does one part of a pair as VuCore::step() would.
+struct VuJitCalls {
+    // A lower instruction, with `next_pc` where step() would have moved PC to.
+    static void lower(VuCore* core, u32 raw, u32 next_pc);
+    static void upper(VuCore* core, const VuUpperOp* op);
+    // The end of a pair: a lower instruction's float result lands, unless the upper one wrote
+    // `upper_destination` and it's the same register.
+    static void finish(VuCore* core, u32 upper_destination);
+    static u32 upper_destination(u32 upper);
+};
 
 // Runs one vector unit's microprograms. Each instruction pair takes one EE cycle and its results
 // are ready at once, so there's no pipeline yet: a program that relies on stalls works, and one
@@ -24,12 +39,16 @@ public:
     }
 
     VuCore(Scheduler& scheduler, VectorUnits& units, u32 index);
+    ~VuCore();
 
     // Starts at a byte address in micro memory. Starting a running unit is ignored.
     void start(u32 address);
     void resume();
 
     bool running() const { return running_; }
+
+    // Runs microprograms compiled, where they can be, rather than a pair at a time.
+    void use_jit(bool use);
 
     // Whether PATH1 still has data to send from an XGKICK.
     bool kicking() const { return kick_active_; }
@@ -45,6 +64,7 @@ public:
     std::function<void()> on_idle;
 
 private:
+    friend struct VuJitCalls;
     static constexpr u32 no_register = 32;
 
     void schedule(Tick delay);
@@ -98,5 +118,6 @@ private:
     u32 kick_quadwords_left_ = 0;
 
     std::optional<EventId> event_;
+    std::unique_ptr<VuJit> jit_;
     logging::FirstSeen warned_;
 };

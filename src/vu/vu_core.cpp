@@ -3,6 +3,7 @@
 #include "common/bits.h"
 #include "common/host_float.h"
 #include "vu/vu_arithmetic.h"
+#include "vu/vu_jit.h"
 
 #include <algorithm>
 #include <bit>
@@ -67,6 +68,39 @@ VuCore::VuCore(Scheduler& scheduler, VectorUnits& units, u32 index)
       scheduler_{scheduler},
       run_event_{scheduler.register_event(std::format("vu{}.run", index), [this](u32) { run(); })},
       units_{units}, unit_{index == 0 ? units.vu0() : units.vu1()}, index_{index} {}
+
+VuCore::~VuCore() = default;
+
+void VuCore::use_jit(bool use) {
+    if (use && !jit_) {
+        // VU0's data has VU1's registers in it, so its accesses go to the interpreter.
+        jit_ = std::make_unique<VuJit>(index_ == 1 ? unit_.data().bytes() : std::span<u8>{});
+    } else if (!use) {
+        jit_.reset();
+    }
+}
+
+void VuJitCalls::lower(VuCore* core, u32 raw, u32 next_pc) {
+    core->pc_ = next_pc;
+    core->execute_lower(raw);
+}
+
+void VuJitCalls::upper(VuCore* core, const VuUpperOp* op) {
+    op->run(core->unit_, op->fields);
+}
+
+void VuJitCalls::finish(VuCore* core, u32 upper_destination) {
+    if (core->deferred_register_ != VuCore::no_register) {
+        if (upper_destination != core->deferred_register_) {
+            core->unit_.write_float(core->deferred_register_, core->deferred_value_);
+        }
+        core->deferred_register_ = VuCore::no_register;
+    }
+}
+
+u32 VuJitCalls::upper_destination(u32 upper) {
+    return ::upper_destination(upper);
+}
 
 void VuCore::schedule(Tick delay) {
     event_ = scheduler_.schedule(scheduler_.now() + delay, run_event_);
@@ -199,6 +233,19 @@ void VuCore::run() {
 
     u32 cycles = 0;
     while (running_ && cycles < burst_instructions) {
+        // A block runs whole, so it must fit what's left of the burst, and it can't start
+        // while a branch or the end is pending, since it has neither.
+        if (jit_ && !branch_pending_ && !stop_after_next_) {
+            const VuJit::Block* block =
+                jit_->block_at(pc_ & (code_bytes() - 1), unit_.code().bytes());
+            if (block != nullptr && block->pairs <= burst_instructions - cycles) {
+                const u64 ran =
+                    block->code(this, &unit_.registers(), pc_, burst_instructions - cycles);
+                pc_ = static_cast<u32>(ran);
+                cycles += static_cast<u32>(ran >> 32);
+                continue;
+            }
+        }
         if (!step()) {
             break;
         }

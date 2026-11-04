@@ -9,9 +9,9 @@
 #include <optional>
 #include <span>
 
-// Writes x86-64 machine code into a buffer. It covers only what the EE JIT needs: moves between
+// Writes x86-64 machine code into a buffer. It covers only what the JITs need: moves between
 // registers and memory based at RBX, integer arithmetic, shifts, compares, conditional moves and
-// jumps, and calls to C++.
+// jumps, calls to C++, and the SSE instructions that the VU JIT does its vectors with.
 namespace x64 {
 
 enum Reg : u8 {
@@ -31,6 +31,29 @@ enum Reg : u8 {
     r13 = 13,
     r14 = 14,
     r15 = 15,
+};
+
+// SSE registers. Only the first eight, which need no REX prefix of their own.
+enum Xmm : u8 { xmm0, xmm1, xmm2, xmm3, xmm4, xmm5, xmm6, xmm7 };
+
+// SSE operations between two registers, or a register and memory, by their prefix and opcode
+// after 0F. The destination is the first operand.
+enum class Sse : u16 {
+    movdqu_load = 0xF36F, // F3 0F 6F
+    movaps = 0x0028,
+    addps = 0x0058,
+    subps = 0x005C,
+    mulps = 0x0059,
+    andps = 0x0054,
+    andnps = 0x0055,
+    orps = 0x0056,
+    xorps = 0x0057,
+    pand = 0x66DB,
+    pandn = 0x66DF,
+    por = 0x66EB,
+    pxor = 0x66EF,
+    pcmpeqd = 0x6676,
+    psubd = 0x66FA,
 };
 
 // Condition codes, as they appear in Jcc, SETcc and CMOVcc.
@@ -241,6 +264,60 @@ public:
         modrm(3, 2, rax);
     }
 
+    // dst = dst op src, or dst op memory.
+    void sse(Sse op, Xmm dst, Xmm src) {
+        sse_prefix(op);
+        rex(false, dst, 0, src);
+        byte(0x0F);
+        byte(static_cast<u8>(op));
+        modrm(3, dst, src);
+    }
+    void sse(Sse op, Xmm dst, Mem at) {
+        sse_prefix(op);
+        address(false, {0x0F, static_cast<u8>(op)}, Reg{dst}, at);
+    }
+    // MOVDQU to memory.
+    void movdqu(Mem at, Xmm src) {
+        byte(0xF3);
+        address(false, {0x0F, 0x7F}, Reg{src}, at);
+    }
+    // The low 32 bits of a general register into an XMM register, the rest zeroed, and back.
+    void movd(Xmm dst, Reg src) {
+        byte(0x66);
+        rex(false, dst, 0, src);
+        byte(0x0F);
+        byte(0x6E);
+        modrm(3, dst, src);
+    }
+    void movd(Reg dst, Xmm src) {
+        byte(0x66);
+        rex(false, src, 0, dst);
+        byte(0x0F);
+        byte(0x7E);
+        modrm(3, src, dst);
+    }
+    // The sign bits of four floats, into the low bits of a general register.
+    void movmskps(Reg dst, Xmm src) {
+        rex(false, dst, 0, src);
+        byte(0x0F);
+        byte(0x50);
+        modrm(3, dst, src);
+    }
+    void pshufd(Xmm dst, Xmm src, u8 order) {
+        byte(0x66);
+        byte(0x0F);
+        byte(0x70);
+        modrm(3, dst, src);
+        byte(order);
+    }
+    // CMPPS, by its predicate: 0 equal, 4 not equal.
+    void cmpps(Xmm dst, Xmm src, u8 predicate) {
+        byte(0x0F);
+        byte(0xC2);
+        modrm(3, dst, src);
+        byte(predicate);
+    }
+
     void push(Reg reg) {
         rex(false, 0, 0, reg);
         byte(0x50 + (reg & 7));
@@ -252,6 +329,13 @@ public:
     void ret() { byte(0xC3); }
 
 private:
+    void sse_prefix(Sse op) {
+        const auto prefix = static_cast<u8>(static_cast<u16>(op) >> 8);
+        if (prefix != 0) {
+            byte(prefix);
+        }
+    }
+
     void byte(u8 value) {
         if (used_ < buffer_.size()) {
             buffer_[used_] = value;

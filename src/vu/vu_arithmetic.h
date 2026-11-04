@@ -2,6 +2,8 @@
 
 #include "common/types.h"
 
+#include <optional>
+
 class VectorUnit;
 
 // The register fields that floating-point vector instructions share, between macro instructions
@@ -29,6 +31,19 @@ struct VuUpperOp {
 // already keep the choice they were decoded with. Exact is the default.
 void use_exact_vu_floats(bool exact);
 bool exact_vu_floats();
+
+// What one of the four-lane arithmetic instructions does, for a JIT to compile it.
+enum class VuOperation { Add, Subtract, Multiply, MultiplyAdd, MultiplySubtract };
+enum class VuSecond { Register, Broadcast, I, Q };
+struct VuArithmetic {
+    VuOperation operation;
+    VuSecond second;
+    bool to_accumulator;
+    VuFields fields;
+};
+
+// What `raw` does, if it's one of those.
+std::optional<VuArithmetic> vu_arithmetic_of(u32 raw);
 
 // Selected by the low 11 bits. A microprogram decodes each instruction once and keeps the result.
 VuUpperOp decode_vu_upper(u32 raw);

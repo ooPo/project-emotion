@@ -32,9 +32,8 @@ constexpr u32 clip_shift = 6;
 constexpr u32 random_mantissa_mask = 0x7FFFFF;
 constexpr u32 random_exponent = 0x3F800000;
 
-enum class Operation { Add, Subtract, Multiply, MultiplyAdd, MultiplySubtract };
-
-enum class Second { Register, Broadcast, I, Q };
+using Operation = VuOperation;
+using Second = VuSecond;
 
 enum class Destination { Register, Accumulator };
 
@@ -653,6 +652,67 @@ VuUpperOp decode_vu_upper(u32 raw) {
     const VuFields fields{bits(raw, 24, 21), bits(raw, 20, 16), bits(raw, 15, 11), bits(raw, 10, 6),
                           raw & 3};
     return {decode_function(raw), fields};
+}
+
+namespace {
+
+// Every arithmetic instantiation, either way, with what it does.
+struct Instantiation {
+    VuUpperFn exact;
+    VuUpperFn fast;
+    VuOperation operation;
+    VuSecond second;
+    bool to_accumulator;
+};
+
+template <Operation operation, Second second, Destination destination>
+constexpr Instantiation instantiation() {
+    return {&arithmetic<operation, second, destination>,
+#if defined(__x86_64__)
+            &arithmetic_fast<operation, second, destination>,
+#else
+            nullptr,
+#endif
+            operation, second, destination == Destination::Accumulator};
+}
+
+template <Operation operation, Destination destination>
+constexpr std::array<Instantiation, 4> every_second() {
+    return {instantiation<operation, Second::Register, destination>(),
+            instantiation<operation, Second::Broadcast, destination>(),
+            instantiation<operation, Second::I, destination>(),
+            instantiation<operation, Second::Q, destination>()};
+}
+
+template <Destination destination> constexpr std::array<Instantiation, 20> every_operation() {
+    std::array<Instantiation, 20> all{};
+    std::size_t at = 0;
+    for (const auto& group : {every_second<Operation::Add, destination>(),
+                              every_second<Operation::Subtract, destination>(),
+                              every_second<Operation::Multiply, destination>(),
+                              every_second<Operation::MultiplyAdd, destination>(),
+                              every_second<Operation::MultiplySubtract, destination>()}) {
+        for (const Instantiation& each : group) {
+            all[at++] = each;
+        }
+    }
+    return all;
+}
+
+} // namespace
+
+std::optional<VuArithmetic> vu_arithmetic_of(u32 raw) {
+    static const auto to_register = every_operation<Destination::Register>();
+    static const auto to_accumulator = every_operation<Destination::Accumulator>();
+    const VuUpperOp op = decode_vu_upper(raw);
+    for (const auto* table : {&to_register, &to_accumulator}) {
+        for (const Instantiation& each : *table) {
+            if (op.run != nullptr && (op.run == each.exact || op.run == each.fast)) {
+                return VuArithmetic{each.operation, each.second, each.to_accumulator, op.fields};
+            }
+        }
+    }
+    return std::nullopt;
 }
 
 bool execute_vu_arithmetic(VectorUnit& unit, u32 raw) {

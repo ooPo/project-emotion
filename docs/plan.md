@@ -259,8 +259,9 @@ changes them:
   something will read. The bit-exact emulation stays behind a switch, and differential tests
   report where the two disagree.
 
-- [ ] VU JIT: microprograms compiled to native SIMD, whole programs at a time, with flag
-      liveness, matching a reference VU that keeps the same timing
+- [x] VU JIT, first stage: blocks of pairs compiled to native SIMD, with fast arithmetic and
+      integer and memory lowers native, branches and loops, and the rest called
+- [ ] VU JIT flag liveness, and units run in longer bursts so whole programs go at once
 - [x] Fast floats for the vector units: host SIMD with PS2 clamping, rounding toward zero in a
       host mode set per run, and the exact path behind `--exact-floats`
 - [ ] Fast floats for the EE's FPU

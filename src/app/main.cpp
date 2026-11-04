@@ -408,6 +408,8 @@ std::optional<ScriptedStick> parse_stick(std::string_view text) {
 void use_engine(Ps2& ps2, const Options& options) {
     if (options.jit) {
         ps2.ee.set_engine(std::make_unique<EeJit>(ps2.bus, &ps2.vector_units));
+        ps2.vu0_core.use_jit(true);
+        ps2.vu1_core.use_jit(true);
     }
 }
 
@@ -707,7 +709,7 @@ int usage() {
     std::println(stderr, "  --progress    print the machine's state every billion cycles");
     std::println(stderr,
                  "  --threaded    run the IOP, graphics and GS on threads, which is faster");
-    std::println(stderr, "  --jit         compile EE code instead of interpreting it");
+    std::println(stderr, "  --jit         compile EE and VU code instead of interpreting it");
     std::println(stderr, "  --stats       report the speed, and where host time went");
     std::println(stderr, "  --exact-floats  round VU floats exactly as the PS2 does, more slowly");
     std::println(stderr, "  --elf <path>  with --bios, run a program once the kernel is up");
