@@ -1,0 +1,149 @@
+#!/usr/bin/env python3
+"""Shows where the emulator's host time goes in each benchmark scene, by part of the machine.
+
+usage: profile-scenes [--only <text>] [--layout one|threaded] [--thread <name>]
+
+Runs each scene from scripts/benchmark under `perf record`, with the profile preset's build and
+the EE JIT, and sorts the samples of one host thread into parts: the EE's compiled code, its JIT
+and interpreter, VU1, the GS, the scheduler and so on. In one domain the main thread does all of
+the machine's work, so its parts add up to the whole; with --layout threaded, --thread picks a
+domain's thread, such as "domain 2". The states come from scripts/benchmark, which must have made
+them. Profiles stay in build/profile-scenes for `perf report`.
+"""
+
+import argparse
+import importlib.machinery
+import importlib.util
+import os
+import pathlib
+import re
+import shutil
+import subprocess
+import sys
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+WORK = pathlib.Path("build/profile-scenes")
+EMULATOR = "build/profile/src/ps2emu"
+
+# Each sample goes to the first part whose test its shared object and symbol pass.
+PARTS = [
+    ("EE compiled code",
+     lambda dso, symbol: dso.startswith("[JIT]") or dso == "[unknown]" or symbol.startswith("0x")),
+    ("EE poll-loop detection",
+     lambda dso, symbol: any(name in symbol for name in [
+         "find_ee_poll_loop", "effects_of", "arm_poll_loop", "find_poll_loop", "skip_known_poll",
+         "stable_status_register"])),
+    ("EE interpreter, for the JIT",
+     lambda dso, symbol: any(name in symbol for name in [
+         "call_interpreter", "run_in_interpreter", "run_macro", "run_memory_access"])),
+    ("EE JIT dispatch", lambda dso, symbol: "EeJit::" in symbol),
+    ("EE FPU, MMI and COP2 macros",
+     lambda dso, symbol: any(name in symbol for name in [
+         "execute_ee_fpu", "multiply_accumulate", "ee_mmi", "execute_macro", "VectorUnits::"])),
+    ("EE interpreter",
+     lambda dso, symbol: any(name in symbol for name in [
+         "EeInterpreter", "decode_ee", "advance_ee_cycles", "tick_ee_cycle", "ee_interrupt",
+         "translate_ee", "Ee::", "take_ee_exception"])),
+    ("VU1 dispatch",
+     lambda dso, symbol: any(name in symbol for name in [
+         "VuCore::", "VectorUnit::write"])),
+    ("VU arithmetic",
+     lambda dso, symbol: any(name in symbol for name in [
+         "ps2_float", "arithmetic<", "outer_product", "float_to_integer", "integer_to_float",
+         "VectorUnit&", "scalbn", "ldexp"])),
+    ("VIF", lambda dso, symbol: "Vif" in symbol),
+    ("GIF", lambda dso, symbol: "Gif" in symbol),
+    ("GS timing, transfers and display",
+     lambda dso, symbol: any(name in symbol for name in [
+         "Gs", "compose_line", "read_pixel", "image_pages", "Vram", "vram_", "transfer_bits"])),
+    ("IOP and its devices",
+     lambda dso, symbol: any(name in symbol for name in [
+         "Iop", "Spu", "Cdvd", "Sio2"])),
+    ("EE DMAC, INTC, timers and IPU",
+     lambda dso, symbol: any(name in symbol for name in [
+         "EeDmac", "EeIntc", "EeTimers", "Ipu", "Mpeg"])),
+    ("Scheduler, fibers and events",
+     lambda dso, symbol: any(name in symbol for name in [
+         "Scheduler", "Process", "Fiber", "fcontext", "Rb_tree", "EventId", "Channel"])),
+    ("Clock", lambda dso, symbol: "Clock::" in symbol),
+    ("Bus and memory", lambda dso, symbol: any(name in symbol for name in ["Bus::", "Memory"])),
+    ("Allocation and libraries",
+     lambda dso, symbol: dso.startswith("lib") or "malloc" in symbol or "cfree" in symbol),
+    ("Kernel", lambda dso, symbol: dso.startswith("[kernel")),
+]
+
+
+def load_benchmarks():
+    sys.dont_write_bytecode = True  # scripts/benchmark is imported, and stays out of the tree
+    loader = importlib.machinery.SourceFileLoader("benchmark", str(ROOT / "scripts/benchmark"))
+    spec = importlib.util.spec_from_loader("benchmark", loader)
+    module = importlib.util.module_from_spec(spec)
+    loader.exec_module(module)
+    return module
+
+
+def record(bench, benchmark, layout):
+    """Profiles one scene, and returns where the profile went."""
+    folder = bench.WORK / f"{benchmark.name}-{layout}"
+    state = folder / "scene.state"
+    if not state.exists():
+        sys.exit(f"{state} is missing; run scripts/benchmark --layout {layout} first")
+
+    # The run writes the card and settings back, so it gets copies.
+    card = WORK / "run.ps2"
+    config = WORK / "run.cfg"
+    shutil.copy(folder / "run.ps2", card)
+    shutil.copy(folder / "run.cfg", config)
+
+    data = WORK / f"{benchmark.name}-{layout}.data"
+    with open(WORK / f"{benchmark.name}-{layout}.log", "wb") as log:
+        subprocess.run(["perf", "record", "--freq", "999", "--output", data, EMULATOR,
+                        *bench.LAYOUTS[layout], "--jit", *benchmark.during, "--config", config,
+                        "--memcard", card, "--disc", benchmark.disc, "--load-state", state,
+                        "--bios", bench.BIOS, str(benchmark.end)],
+                       stdout=log, stderr=subprocess.STDOUT, check=True)
+    return data
+
+
+def parts_of(data, thread):
+    """Shares of one thread's samples, by part, largest first."""
+    report = subprocess.run(["perf", "report", "--input", data, "--no-children", "--comm", thread,
+                             "--sort", "dso,symbol", "--stdio", "--percent-limit", "0"],
+                            capture_output=True, text=True, check=True).stdout
+    shares = {}
+    for line in report.splitlines():
+        found = re.match(r"\s+([\d.]+)%\s+(.+?)\s+\[.\]\s+(.*)", line)
+        if found:
+            share, dso, symbol = float(found[1]), found[2].strip(), found[3].strip()
+            part = next((name for name, test in PARTS if test(dso, symbol)), "Other")
+            shares[part] = shares.get(part, 0.0) + share
+    total = sum(shares.values()) or 1.0
+    return sorted(((share * 100 / total, part) for part, share in shares.items()), reverse=True)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__,
+                                     formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--only", default="")
+    parser.add_argument("--layout", choices=["one", "threaded"], default="one")
+    parser.add_argument("--thread", default="ps2emu", help="the host thread to sort")
+    options = parser.parse_args()
+
+    os.chdir(ROOT)
+    if not pathlib.Path(EMULATOR).exists():
+        sys.exit("build the profile preset first")
+    WORK.mkdir(parents=True, exist_ok=True)
+
+    bench = load_benchmarks()
+    for benchmark in bench.BENCHMARKS:
+        if options.only not in benchmark.name or not pathlib.Path(benchmark.disc).exists():
+            continue
+        data = record(bench, benchmark, options.layout)
+        print(f"{benchmark.name} ({options.layout}, thread {options.thread}):")
+        for share, part in parts_of(data, options.thread):
+            if share >= 0.5:
+                print(f"  {share:5.1f}%  {part}")
+
+
+if __name__ == "__main__":
+    main()

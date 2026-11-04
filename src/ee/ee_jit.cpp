@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cstddef>
 #include <cstring>
 #include <deque>
@@ -1056,13 +1057,39 @@ const EeJit::Block* EeJit::find_block(EeState& state) {
 }
 
 const EeJit::Block* EeJit::compile(u32 virtual_start, u32 physical_start) {
-    const u8* host = bus_.host(physical_start);
-    if (host == nullptr) {
+    if (bus_.host(physical_start) == nullptr) {
         return nullptr; // Code in a device, which runs in the interpreter.
     }
     if (code_.size() - code_used_ < largest_block_code) {
         forget_code();
     }
+    std::unique_ptr<Block> block = build(virtual_start, physical_start, longest_block);
+    const Block* result = block.get();
+    blocks_[virtual_start] = std::move(block);
+    return result;
+}
+
+// A block from the same start that fits in `cycles`, or nothing if none can be made now.
+// Running the slice's last few instructions as a short block, rather than one at a time in the
+// interpreter, matters in one domain, where slices are short.
+const EeJit::Block* EeJit::shorter_block(const Block& block, u64 cycles) {
+    const u32 most = std::bit_floor(static_cast<u32>(std::min<u64>(cycles, longest_block / 2)));
+    if (most == 0) {
+        return nullptr;
+    }
+    std::unique_ptr<Block>& shorter = block.shorter[std::countr_zero(most)];
+    if (!shorter) {
+        // Making room would forget `block` itself, so the interpreter runs this one instead.
+        if (code_.size() - code_used_ < largest_block_code) {
+            return nullptr;
+        }
+        shorter = build(block.virtual_start, block.physical_start, most);
+    }
+    return shorter->code != nullptr ? shorter.get() : nullptr;
+}
+
+std::unique_ptr<EeJit::Block> EeJit::build(u32 virtual_start, u32 physical_start, u32 most) {
+    const u8* host = bus_.host(physical_start);
 
     // Gather the block: up to a branch and its delay slot, an instruction that may change the
     // flow, the end of the page or the longest block.
@@ -1076,11 +1103,12 @@ const EeJit::Block* EeJit::compile(u32 virtual_start, u32 physical_start) {
         return BlockCompiler::Item{in, op, classify(op, in, virtual_start + index * 4)};
     };
 
-    for (u32 i = 0; i < longest_block && i < words_left; ++i) {
+    for (u32 i = 0; i < most && i < words_left; ++i) {
         const BlockCompiler::Item item = fetch(i);
         if (item.kind == Kind::Branch) {
-            // The delay slot must be on the same page, and something a block can run there.
-            if (i + 1 < words_left) {
+            // The delay slot must be on the same page, within the length, and something a block
+            // can run there.
+            if (i + 1 < words_left && i + 1 < most) {
                 const BlockCompiler::Item delay = fetch(i + 1);
                 if (delay.kind == Kind::Native || delay.kind == Kind::Memory ||
                     delay.kind == Kind::Checked || delay.kind == Kind::Macro ||
@@ -1126,10 +1154,7 @@ const EeJit::Block* EeJit::compile(u32 virtual_start, u32 physical_start) {
         page.virtual_starts.push_back(virtual_start);
         bus_.watch(physical_start);
     }
-
-    const Block* result = block.get();
-    blocks_[virtual_start] = std::move(block);
-    return result;
+    return block;
 }
 
 bool EeJit::run_in_interpreter(EeState& state, u64 raw_and_op, u32 address, u32 pending,
@@ -1244,6 +1269,9 @@ bool EeJit::run_macro(EeState& state, u64 raw_and_op, u32 address, u32 pending,
 u64 EeJit::run(EeState& state, u64 max_cycles) {
     interpreter_.set_remaining_cycles(max_cycles);
     interpreter_.clear_idle();
+    if (interpreter_.skip_known_poll(state)) {
+        return interpreter_.take_elapsed_cycles();
+    }
 
     while (interpreter_.remaining_cycles() > 0) {
         const Block* block = nullptr;
@@ -1253,6 +1281,9 @@ u64 EeJit::run(EeState& state, u64 max_cycles) {
             block = find_block(state);
         }
 
+        if (block != nullptr && block->length > interpreter_.remaining_cycles()) {
+            block = shorter_block(*block, interpreter_.remaining_cycles());
+        }
         if (block == nullptr || block->length > interpreter_.remaining_cycles() ||
             compare_due(state, block->length) ||
             interpreter_.breakpoint_between(block->virtual_start,

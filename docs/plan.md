@@ -247,6 +247,9 @@ runs at real speed or better.
   by fixed recipes, and reports where host time went, from the emulator's own `--stats`.
 - **Profiling:** the `profile` preset builds release code without link-time optimization, since
   with it `perf` credits inlined code to whatever it landed in, such as the clock's wait loop.
+  `scripts/profile-scenes` runs the benchmark scenes under `perf` and sorts a thread's time by
+  part of the machine: the EE's compiled code, JIT and interpreter, VU1, the GS, the scheduler
+  and so on. Host threads are named, so `perf report --sort comm` splits time by domain.
 - **Sanitizers:** the `asan` preset runs throughout. TSan joins at M6.
 
 BIOS dumps and disc images are never committed. The test suite must run without

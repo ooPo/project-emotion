@@ -204,6 +204,9 @@ u64 EeInterpreter::run(EeState& state, u64 max_cycles) {
     ended_idle_ = false;
     poll_loop_.reset();
     rejected_poll_load_.reset();
+    if (skip_known_poll(state)) {
+        return take_elapsed_cycles();
+    }
 
     while (remaining_cycles_ > 0) {
         --remaining_cycles_;
@@ -249,17 +252,15 @@ bool stable_status_register(u32 address) {
 
 } // namespace
 
-// Called on a read of a stable status register, which may be a poll loop's.
-void EeInterpreter::arm_poll_loop(EeState& state) {
-    if (trace_hook_ || poll_loop_ || rejected_poll_load_ == executing_) {
-        return;
-    }
-
-    const auto fetch = [&](u32 address) -> std::optional<u32> {
+// Looks for a poll loop around the running load, or remembers what it found last time.
+std::optional<EePollLoop> EeInterpreter::find_poll_loop(EeState& state) {
+    const auto host_of = [&](u32 address) -> const u8* {
         u32 hint = fetch_tlb_hint_;
         const auto translation = translate_ee(state, address, EeAccess::Fetch, hint);
-        const u8* host =
-            translation && !translation->scratchpad ? bus_.host(translation->address) : nullptr;
+        return translation && !translation->scratchpad ? bus_.host(translation->address) : nullptr;
+    };
+    const auto fetch = [&](u32 address) -> std::optional<u32> {
+        const u8* host = host_of(address);
         if (host == nullptr) {
             return std::nullopt;
         }
@@ -268,7 +269,39 @@ void EeInterpreter::arm_poll_loop(EeState& state) {
         return word;
     };
 
-    const auto loop = find_ee_poll_loop(executing_, fetch);
+    // The search looks no further than 64 bytes either side of the load. Those words come from
+    // one page of plain memory, or the answer isn't kept.
+    constexpr u32 reach = 64;
+    const u32 first = executing_ - reach;
+    PollLoopAnswer answer;
+    constexpr auto window_bytes = static_cast<u32>(sizeof(answer.words));
+    const bool one_page = (first >> 12) == ((first + window_bytes - 1) >> 12) && first < executing_;
+    const u8* host = one_page ? host_of(first) : nullptr;
+    if (host == nullptr) {
+        return find_ee_poll_loop(executing_, fetch);
+    }
+
+    std::memcpy(answer.words.data(), host, window_bytes);
+    if (const auto found = poll_loop_answers_.find(executing_);
+        found != poll_loop_answers_.end() && found->second.words == answer.words) {
+        return found->second.loop;
+    }
+
+    constexpr std::size_t most_answers = 4096;
+    if (poll_loop_answers_.size() >= most_answers) {
+        poll_loop_answers_.clear();
+    }
+    answer.loop = find_ee_poll_loop(executing_, fetch);
+    return poll_loop_answers_.insert_or_assign(executing_, answer).first->second.loop;
+}
+
+// Called on a read of a stable status register, which may be a poll loop's.
+void EeInterpreter::arm_poll_loop(EeState& state) {
+    if (trace_hook_ || poll_loop_ || rejected_poll_load_ == executing_) {
+        return;
+    }
+
+    const auto loop = find_poll_loop(state);
     const auto stable = [&](const EePollLoop::Load& load) {
         u32 hint = data_tlb_hint_;
         const u32 address = state.gpr[load.base].words[0] + static_cast<u32>(load.offset);
@@ -278,7 +311,8 @@ void EeInterpreter::arm_poll_loop(EeState& state) {
     };
 
     if (loop && std::ranges::all_of(loop->loads, stable)) {
-        poll_loop_ = ArmedLoop{loop->start, loop->branch};
+        poll_loop_ = ArmedLoop{loop->start, loop->branch, loop->loads.size()};
+        poll_reads_.clear();
     } else {
         rejected_poll_load_ = executing_;
     }
@@ -290,12 +324,78 @@ void EeInterpreter::skip_poll_loop(EeState& state, u32 branch_address) {
     if (!poll_loop_ || poll_loop_->branch != branch_address) {
         return;
     }
+    known_poll_.reset();
     if (state.in_delay_slot && state.next_pc == poll_loop_->start) {
         elapsed_cycles_ += remaining_cycles_;
         remaining_cycles_ = 0;
         ended_idle_ = true;
+        if (poll_reads_.size() == poll_loop_->loads) {
+            known_poll_ = KnownPoll{poll_loop_->start, poll_loop_->branch, poll_reads_};
+        }
     }
     poll_loop_.reset();
+}
+
+// A load as the poll loop would make it, without its side effects on the interpreter. Poll loops
+// only read memory and status registers, which reading doesn't change.
+std::optional<u64> EeInterpreter::peek(EeState& state, u32 address, u32 bytes) {
+    u32 hint = data_tlb_hint_;
+    const auto translation = translate_ee(state, address, EeAccess::Load, hint);
+    if (!translation) {
+        return std::nullopt;
+    }
+    if (translation->scratchpad) {
+        u64 value = 0;
+        std::memcpy(&value, state.scratchpad.data() + translation->address, bytes);
+        return value;
+    }
+    switch (bytes) {
+    case 1: return bus_.read<u8>(translation->address);
+    case 2: return bus_.read<u16>(translation->address);
+    case 4: return bus_.read<u32>(translation->address);
+    case 8: return bus_.read<u64>(translation->address);
+    default: return std::nullopt;
+    }
+}
+
+bool EeInterpreter::skip_known_poll(EeState& state) {
+    if (!known_poll_ || trace_hook_ || breakpoint_) {
+        return false;
+    }
+    const KnownPoll& known = *known_poll_;
+    if (!state.in_delay_slot || state.pc != known.branch + 4 || state.next_pc != known.start ||
+        ee_interrupt_pending(state)) {
+        known_poll_.reset();
+        return false;
+    }
+
+    // The pass would run the delay slot, then the loop up to its branch, ticking each, and it
+    // must get that far without Count reaching Compare.
+    const u32 pass = 1 + (known.branch - known.start) / 4 + 1;
+    const u32 until_compare = state.cop0[cop0::compare] - state.cop0[cop0::count] - 1;
+    if (until_compare < pass) {
+        known_poll_.reset();
+        return false;
+    }
+    for (const PollRead& read : known.reads) {
+        if (peek(state, read.address, read.bytes) != read.value) {
+            known_poll_.reset();
+            return false;
+        }
+    }
+    // Reading a device can change the budget, so this comes after.
+    if (remaining_cycles_ < pass) {
+        known_poll_.reset();
+        return false;
+    }
+
+    for (u32 i = 0; i < pass; ++i) {
+        tick_ee_cycle(state);
+    }
+    elapsed_cycles_ += remaining_cycles_;
+    remaining_cycles_ = 0;
+    ended_idle_ = true;
+    return true;
 }
 
 u64 EeInterpreter::take_elapsed_cycles() {
@@ -390,16 +490,22 @@ template <class T> T EeInterpreter::load(EeState& state, u32 address, EeAccess a
     }
 
     const EeTranslation target = translate(state, address, access);
+    T value;
     if (target.scratchpad) {
-        T value;
         std::memcpy(&value, state.scratchpad.data() + target.address, sizeof(T));
-        return value;
+    } else {
+        if (access == EeAccess::Load && bus_.host(target.address) == nullptr &&
+            stable_status_register(target.address)) {
+            arm_poll_loop(state);
+        }
+        value = bus_.read<T>(target.address);
     }
-    if (access == EeAccess::Load && bus_.host(target.address) == nullptr &&
-        stable_status_register(target.address)) {
-        arm_poll_loop(state);
+    if constexpr (sizeof(T) <= sizeof(u64)) {
+        if (poll_loop_ && access == EeAccess::Load) {
+            poll_reads_.push_back({address, sizeof(T), static_cast<u64>(value)});
+        }
     }
-    return bus_.read<T>(target.address);
+    return value;
 }
 
 template <class T> void EeInterpreter::store(EeState& state, u32 address, T value) {

@@ -69,6 +69,10 @@ private:
         u32 physical_start;
         u32 length; // Instructions, at most, including a final delay slot
         const u8* code;
+
+        // The same start compiled to 1, 2, 4, 8, 16 and 32 instructions at most, made when a
+        // slice has too few cycles left for the whole block.
+        mutable std::array<std::unique_ptr<Block>, 6> shorter{};
     };
 
     // What's known about a page of guest memory that holds compiled code.
@@ -92,6 +96,8 @@ private:
 
     const Block* find_block(EeState& state);
     const Block* compile(u32 virtual_start, u32 physical_start);
+    std::unique_ptr<Block> build(u32 virtual_start, u32 physical_start, u32 most);
+    const Block* shorter_block(const Block& block, u64 cycles);
     void write_trampoline();
     void register_unwind_info();
     void watched_write(u32 address, unsigned bytes);

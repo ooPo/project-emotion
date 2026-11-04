@@ -6,6 +6,7 @@
 #include <catch2/matchers/catch_matchers_string.hpp>
 #include <initializer_list>
 #include <memory>
+#include <vector>
 
 namespace {
 
@@ -497,4 +498,75 @@ TEST_CASE("a breakpoint fires once, and can redirect execution") {
 
     CHECK(fired == 1);
     CHECK(cpu.reg(3) == 7);
+}
+
+namespace {
+
+// A status register that only changes when the test says so, as INTC_STAT does between events.
+class StatusRegister : public IoDevice {
+public:
+    u32 value = 0;
+
+    u128 read(u32, unsigned) override {
+        u128 result{};
+        result.words[0] = value;
+        return result;
+    }
+    void write(u32, unsigned, u128) override {}
+};
+
+} // namespace
+
+TEST_CASE("a poll loop skipped again without its pass ends as if the pass had run") {
+    constexpr u32 intc_stat = 0x1000F000;
+
+    // Waits for bit 2 of INTC_STAT, then counts in $4.
+    const std::vector<u32> program = {
+        0x3C031001, // lui $3, 0x1001
+        0x8C62F000, // loop: lw $2, -0x1000($3), which is INTC_STAT
+        0x30420004, // andi $2, $2, 4
+        0x1040FFFD, // beq $2, $0, loop
+        0x00000000, // nop
+        0x24840001, // done: addiu $4, $4, 1
+        0x1000FFFE, // b done
+        0x00000000, // nop
+    };
+
+    // One interpreter, which remembers the loop between slices, and one made afresh for each
+    // slice, which runs a pass each time.
+    Cpu kept;
+    Cpu fresh;
+    StatusRegister kept_status;
+    StatusRegister fresh_status;
+    kept.bus.map_device(intc_stat, Bus::page_size, kept_status);
+    fresh.bus.map_device(intc_stat, Bus::page_size, fresh_status);
+    for (Cpu* cpu : {&kept, &fresh}) {
+        for (std::size_t i = 0; i < program.size(); ++i) {
+            cpu->bus.write<u32>(code_base + static_cast<u32>(i * 4), program[i]);
+        }
+    }
+
+    const auto run_both = [&](u64 cycles) {
+        const u64 kept_spent = kept.interpreter.run(kept.state, cycles);
+        EeInterpreter once{fresh.bus};
+        const u64 fresh_spent = once.run(fresh.state, cycles);
+        CHECK(kept_spent == fresh_spent);
+        CHECK(kept.state.pc == fresh.state.pc);
+        CHECK(kept.state.in_delay_slot == fresh.state.in_delay_slot);
+        CHECK(kept.state.cop0 == fresh.state.cop0);
+        for (u32 reg = 0; reg < 32; ++reg) {
+            INFO("register " << reg);
+            CHECK(kept.state.gpr[reg].dwords[0] == fresh.state.gpr[reg].dwords[0]);
+        }
+    };
+
+    for (u64 cycles : {50, 3, 64, 64, 2, 64, 100}) {
+        run_both(cycles);
+    }
+    kept_status.value = 4;
+    fresh_status.value = 4;
+    for (u64 cycles : {64, 64}) {
+        run_both(cycles);
+    }
+    CHECK(kept.state.gpr[4].dwords[0] > 0);
 }

@@ -4,12 +4,15 @@
 #include "ee/ee_decoder.h"
 #include "ee/ee_engine.h"
 #include "ee/ee_mmu.h"
+#include "ee/ee_poll_loop.h"
 #include "vu/vector_unit.h"
 
 #include <array>
 #include <functional>
 #include <optional>
 #include <stdexcept>
+#include <unordered_map>
+#include <vector>
 
 // Thrown for guest behaviour the emulator can't handle yet, such as a valid instruction it doesn't
 // have. It ends the run with a message, rather than letting the guest continue incorrectly.
@@ -59,6 +62,10 @@ public:
     bool tracing() const { return trace_hook_ != nullptr; }
     // Whether a poll loop is under way, which the interpreter must finish, as only it skips them.
     bool poll_armed() const { return poll_loop_.has_value(); }
+    // Skips the rest of the slice at once if the run starts where a poll loop was just skipped,
+    // and every load it makes would read what the last pass did, so that the pass would go the
+    // same way again. Returns whether it did.
+    bool skip_known_poll(EeState& state);
     // Whether a breakpoint is waiting from `start` up to `end`.
     bool breakpoint_between(u32 start, u32 end) const {
         return breakpoint_ && breakpoint_address_ >= start && breakpoint_address_ < end;
@@ -104,10 +111,37 @@ private:
     struct ArmedLoop {
         u32 start;
         u32 branch;
+        std::size_t loads;
     };
     std::optional<ArmedLoop> poll_loop_;
+
+    // What the armed loop's pass has read, and, once it goes round, the loop it was. A skipped
+    // pass leaves the next run in the branch's delay slot.
+    struct PollRead {
+        u32 address;
+        u32 bytes;
+        u64 value;
+    };
+    struct KnownPoll {
+        u32 start;
+        u32 branch;
+        std::vector<PollRead> reads;
+    };
+    std::vector<PollRead> poll_reads_;
+    std::optional<KnownPoll> known_poll_;
+    std::optional<u64> peek(EeState& state, u32 address, u32 bytes);
     std::optional<u32> rejected_poll_load_; // A load already found not to be in one
-    u32 executing_ = 0;                     // The address of the running instruction
+
+    // What find_ee_poll_loop() said about each load, with the words it could have looked at,
+    // since a loop is looked for again each time it comes round. While those words stay the
+    // same, so does the answer, whatever the addresses map to.
+    struct PollLoopAnswer {
+        std::array<u32, 34> words;
+        std::optional<EePollLoop> loop;
+    };
+    std::unordered_map<u32, PollLoopAnswer> poll_loop_answers_;
+    std::optional<EePollLoop> find_poll_loop(EeState& state);
+    u32 executing_ = 0; // The address of the running instruction
     u32 data_tlb_hint_ = 0;
 
     // Recent answers for each kind of access, by page, since most translations repeat. An answer

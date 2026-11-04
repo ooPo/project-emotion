@@ -1153,6 +1153,35 @@ its speed would gain about 15%. Decoding each instruction pair once, and gatheri
 flags of all four lanes at once, didn't move the VU microbenchmark (19 ns a pair) beyond noise,
 though the profile blamed dispatch and those flags; both were dropped.
 
+### Where one domain's time went
+
+*Observed.* Sorting a profile of each scene by part of the machine (`scripts/profile-scenes`)
+showed the EE's JIT running its compiled code for under 7% of the time, while handing over to
+the interpreter took far more. Sonic spent 15% finding poll loops, 13% in JIT dispatch and 34%
+in the interpreter.
+
+*Decision.* Three fixes, all leaving every frame as it was:
+
+- A poll loop's analysis is kept for each load, with the 33 words around it that the search can
+  look at. It was being redone every time a loop came round, translating each word it fetched,
+  since a rejection lasted only for its slice and a skipped loop was looked for again on the
+  next.
+- When a slice has too few cycles left for the next block, the JIT runs the same start compiled
+  to 32, 16, 8, 4, 2 or 1 instructions, instead of single-stepping the interpreter. In one
+  domain slices are often short; Sonic stepped 170 million instructions that way.
+- A run that starts where a poll loop was just skipped re-reads the loop's loads, and if each
+  reads what the last pass did, skips the slice without running the pass, ticking Count as the
+  pass would. Instruction fetches go through the same load function, which at first filled the
+  record and kept this from ever firing.
+
+One domain went from 80% to 127% of real speed in Sonic and from 65% to 83% in Disgaea. Threaded
+runs gained little, since there the EE mostly waits for the other domains.
+
+*Observed.* What's left in one domain is spread out. The GS's own work on the main thread is
+13–25%: uploads written a pixel at a time, and the picture composed line by line. The scheduler
+is 12–16%, VU1 27% of Katamari Damacy, and the EE's dispatch and interpreter still about 40% of
+Sonic.
+
 ## Still unexplained
 
 - What the block at `0x1A000000` is.
