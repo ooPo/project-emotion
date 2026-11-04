@@ -1302,6 +1302,17 @@ event, message and read still matches between thread counts. Katamari Damacy thr
 96% to 101% of real speed, Disgaea from 84% to 91% and Sonic from 167% to 176%, and on one thread
 from 86%, 74% and 140% to 95%, 86% and 152%.
 
+### Chaining blocks
+
+*Observed.* With chaining, a block that ends at a known address, or at a branch's either way,
+calls one helper that makes run()'s checks and jumps straight to the next block, found through
+a link kept for that exit. 99% of Sonic's 316 million blocks were entered that way, yet it
+gained only 3 to 4%: going back to run() wasn't the cost. The checks are: reporting each block's
+cycles to Count and Random, whether an interrupt is due, the next block's length against the
+slice, Compare, and the page tables for the translation. Together they're still about a fifth
+of Sonic's main thread, and each is a few percent. Fewer, longer blocks, or the checks compiled
+into the blocks, would be the next step.
+
 ## Still unexplained
 
 - What the block at `0x1A000000` is.

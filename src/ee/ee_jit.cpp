@@ -210,6 +210,10 @@ Kind classify(EeOp op, EeInstruction in, u32 address) {
     }
 }
 
+EeJit::ChainTarget call_chain(EeJit* jit, EeState* state, u32 unreported, EeJit::ChainLink* link) {
+    return jit->chain(*state, unreported, *link);
+}
+
 u64 call_interpreter(EeJit* jit, EeState* state, u64 raw_and_op, u32 address, u32 pending,
                      u32 left_and_delay) {
     return jit->run_in_interpreter(*state, raw_and_op, address, pending, left_and_delay) ? 1 : 0;
@@ -231,8 +235,9 @@ constexpr u32 delay_flag = 1u << 8;
 class BlockCompiler {
 public:
     BlockCompiler(Emitter& emitter, const u8* exit, VectorUnits* vector_units,
-                  std::deque<VuFields>& macro_fields)
-        : e_{emitter}, exit_{exit}, vector_units_{vector_units}, macro_fields_{macro_fields} {}
+                  std::deque<VuFields>& macro_fields, std::deque<EeJit::ChainLink>& chain_links)
+        : e_{emitter}, exit_{exit}, vector_units_{vector_units}, macro_fields_{macro_fields},
+          chain_links_{chain_links} {}
 
     struct Item {
         EeInstruction in;
@@ -312,11 +317,30 @@ private:
         e_.alu(false, Alu::sub, dst, x64::r14);
     }
 
-    // Ends the block, handing back the cycles it hasn't reported yet.
-    void leave(Target target) {
+    // Ends the block, and goes on to the next one if run() would: the chain helper reports the
+    // cycles it hasn't yet, and hands back the next block's code and page tables, or nothing.
+    // A conditional branch's two ways out each have a link of their own.
+    void leave(Target target, std::optional<std::pair<u32, u32>> ways = std::nullopt) {
+        if (ways) {
+            e_.alu(false, Alu::cmp, x64::r12, static_cast<s32>(ways->first));
+            const Label second = e_.jump(Cond::not_equal);
+            leave(Target::fixed(ways->first));
+            e_.bind(second);
+            leave(Target::fixed(ways->second));
+            return;
+        }
         store_pc(target);
-        unreported(x64::rax);
-        e_.jump_to(exit_);
+        e_.mov(true, x64::rdi, x64::rbp);
+        e_.mov(true, x64::rsi, x64::rbx);
+        unreported(x64::rdx);
+        e_.mov64(x64::rcx, reinterpret_cast<u64>(&chain_links_.emplace_back()));
+        e_.call(reinterpret_cast<const void*>(&call_chain));
+        e_.test(true, x64::rax, x64::rax);
+        const Label onward = e_.jump(Cond::not_equal);
+        e_.jump_to(exit_); // Nothing left to report, as RAX says
+        e_.bind(onward);
+        e_.mov(true, x64::r15, x64::rdx);
+        e_.jump_to(x64::rax);
     }
 
     void interpreted(const Item& item, u32 address, u32 left, Target running_pc,
@@ -586,7 +610,9 @@ private:
 
         // A conditional branch picks its next PC now, since the delay slot may change what it
         // tested. Moves and stores leave the flags alone.
+        std::optional<std::pair<u32, u32>> ways;
         if (taken && !likely) {
+            ways = std::pair{relative_target, link_value};
             e_.mov32(x64::r12, link_value);
             e_.mov32(x64::r13, relative_target);
             e_.cmov(false, *taken, x64::r12, x64::r13);
@@ -615,7 +641,7 @@ private:
         } else {
             interpreted(delay, address + 4, 0, target, true);
         }
-        leave(target);
+        leave(target, ways);
 
         if (not_taken) {
             // A likely branch that isn't taken skips its delay slot.
@@ -832,6 +858,7 @@ private:
     const u8* exit_;
     VectorUnits* vector_units_;
     std::deque<VuFields>& macro_fields_;
+    std::deque<EeJit::ChainLink>& chain_links_;
     u32 counted_ = 0; // Instructions so far in the block
     std::vector<Label> stops_;
 };
@@ -967,6 +994,7 @@ void EeJit::forget_recent() {
 
 void EeJit::forget_code() {
     macro_fields_.clear();
+    chain_links_.clear();
     clear_fast_pages();
     for (const auto& [page, record] : code_pages_) {
         bus_.unwatch(page << page_bits);
@@ -1027,7 +1055,7 @@ bool EeJit::compare_due(const EeState& state, u32 length) const {
     return ahead - 1 < length - 1;
 }
 
-const EeJit::Block* EeJit::find_block(EeState& state) {
+const EeJit::Block* EeJit::find_block(EeState& state, bool may_compile) {
     const u32 pc = state.pc;
     const u32 context = translation_context(state);
 
@@ -1045,6 +1073,8 @@ const EeJit::Block* EeJit::find_block(EeState& state) {
     if (const auto found = blocks_.find(pc);
         found != blocks_.end() && found->second->physical_start == translation->address) {
         block = found->second.get();
+    } else if (!may_compile) {
+        return nullptr;
     } else {
         block = compile(pc, translation->address);
         if (block == nullptr) {
@@ -1130,7 +1160,8 @@ std::unique_ptr<EeJit::Block> EeJit::build(u32 virtual_start, u32 physical_start
 
     if (!items.empty()) {
         Emitter emitter{code_.subspan(code_used_, largest_block_code)};
-        BlockCompiler{emitter, exit_, vector_units_, macro_fields_}.compile(virtual_start, items);
+        BlockCompiler{emitter, exit_, vector_units_, macro_fields_, chain_links_}.compile(
+            virtual_start, items);
         if (!emitter.overflowed()) {
             block->code = code_.data() + code_used_;
             code_used_ = (code_used_ + emitter.size() + 15) & ~std::size_t{15};
@@ -1266,6 +1297,48 @@ bool EeJit::run_macro(EeState& state, u64 raw_and_op, u32 address, u32 pending,
     return interpreter_.remaining_cycles() >= (left_and_delay & 0xFF);
 }
 
+// The checks run() makes before entering a block, in the same order, so that a chained block
+// runs exactly when run() would have run it. It never compiles: making room could reuse the
+// memory the calling block is running from, so a block that isn't ready goes back to run().
+EeJit::ChainTarget EeJit::chain(EeState& state, u32 unreported, ChainLink& link) {
+    interpreter_.spend(state, unreported);
+    if (interpreter_.remaining_cycles() == 0 || state.in_delay_slot ||
+        ee_interrupt_pending(state) || interpreter_.tracing() || interpreter_.poll_armed()) {
+        return {nullptr, nullptr};
+    }
+
+    const u32 context = translation_context(state);
+    const Block* block = nullptr;
+    if (link.pc == state.pc && link.forgotten == forgotten_ && link.context == context &&
+        link.tlb == state.tlb_generation) {
+        block = link.block;
+    } else {
+        block = find_block(state, false);
+        if (block == nullptr) {
+            return {nullptr, nullptr};
+        }
+        link = {state.pc, context, state.tlb_generation, forgotten_, block};
+    }
+
+    if (block->length > interpreter_.remaining_cycles()) {
+        block = shorter_block(*block, interpreter_.remaining_cycles());
+        if (block == nullptr) {
+            return {nullptr, nullptr};
+        }
+    }
+    if (compare_due(state, block->length) ||
+        interpreter_.breakpoint_between(block->virtual_start,
+                                        block->virtual_start + block->length * 4)) {
+        return {nullptr, nullptr};
+    }
+
+    ++blocks_run_;
+    ++blocks_chained_;
+    instructions_in_blocks_ += block->length;
+    choose_fast_pages(state);
+    return {block->code, fast_pages_};
+}
+
 EeJit::Fallback EeJit::fallback_reason(const EeState& state, const Block* block,
                                        bool cut_short) const {
     if (state.in_delay_slot) {
@@ -1295,6 +1368,7 @@ EeJit::Fallback EeJit::fallback_reason(const EeState& state, const Block* block,
 EeEngine::Counts EeJit::counts() const {
     Counts counts = {
         {"blocks run", blocks_run_},
+        {"of them chained from the last", blocks_chained_},
         {"instructions in blocks", instructions_in_blocks_},
         {"interpreted in a delay slot", fallbacks_[0]},
         {"interpreted for an interrupt", fallbacks_[1]},

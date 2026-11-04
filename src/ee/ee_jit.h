@@ -66,13 +66,33 @@ public:
         u8* host = nullptr;
     };
     static constexpr u32 no_page = 0xFFFFFFFF;
+    static constexpr u32 no_pc = 1; // No instruction is at an odd address
     static constexpr std::size_t fast_page_entries = 4096;
     struct FastPages {
         std::array<FastPage, fast_page_entries> load;
         std::array<FastPage, fast_page_entries> store;
     };
 
-private:
+    // Where one of a block's exits last led, so the next block can follow without going back to
+    // run(). It holds while the address, translation and compiled code are the same.
+    struct Block;
+    struct ChainLink {
+        u32 pc = no_pc;
+        u32 context = 0;
+        u32 tlb = 0;
+        u64 forgotten = 0;
+        const Block* block = nullptr;
+    };
+    struct ChainTarget {
+        const u8* code; // Null to return to run()
+        FastPages* pages;
+    };
+
+    // Called by a block as it leaves with `unreported` cycles: reports them, and if run() would
+    // go straight on into another block, returns it, so that the block can jump there. Otherwise
+    // run() carries on as it would have.
+    ChainTarget chain(EeState& state, u32 unreported, ChainLink& link);
+
     struct Block {
         u32 virtual_start;
         u32 physical_start;
@@ -84,6 +104,7 @@ private:
         mutable std::array<std::unique_ptr<Block>, 6> shorter{};
     };
 
+private:
     // What's known about a page of guest memory that holds compiled code.
     struct CodePage {
         std::bitset<1024> words;         // Each word that some block was compiled from
@@ -99,11 +120,10 @@ private:
         u32 tlb = 0;
     };
 
-    static constexpr u32 no_pc = 1; // No instruction is at an odd address
     static constexpr std::size_t recent_blocks = 4096;
     static constexpr u32 longest_block = 64;
 
-    const Block* find_block(EeState& state);
+    const Block* find_block(EeState& state, bool may_compile = true);
     const Block* compile(u32 virtual_start, u32 physical_start);
     std::unique_ptr<Block> build(u32 virtual_start, u32 physical_start, u32 most);
     const Block* shorter_block(const Block& block, u64 cycles);
@@ -131,6 +151,7 @@ private:
 
     std::unordered_map<u32, std::unique_ptr<Block>> blocks_;
     std::deque<VuFields> macro_fields_; // Fields compiled macro instructions point at
+    std::deque<ChainLink> chain_links_; // Cells that compiled exits point at
     std::unordered_map<u32, CodePage> code_pages_;
     std::array<Recent, recent_blocks> recent_;
     u64 forgotten_ = 0; // Counts pages forgotten, so a block can tell its own page went
@@ -140,6 +161,7 @@ private:
     std::array<u64, 7> fallbacks_{};
     Fallback fallback_reason(const EeState& state, const Block* block, bool cut_short) const;
     u64 blocks_run_ = 0;
+    u64 blocks_chained_ = 0;
     u64 instructions_in_blocks_ = 0;
 
     // Tables hold for one state, mode, ASID and TLB. Code moves between a few modes all the time,
