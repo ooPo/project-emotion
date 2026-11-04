@@ -4,6 +4,7 @@
 #include "gs/software_renderer.h"
 
 #include <algorithm>
+#include <array>
 
 namespace {
 
@@ -466,6 +467,36 @@ void Gs::advance_transfer() {
     }
 }
 
+// The same as write_transfer_pixel() for each, with the registers read once. Whether drawing is
+// idle can't change between them, since only the GS gives the drawing threads work.
+void Gs::write_transfer_pixels(std::span<const u32> pixels) {
+    const u64 buffer = registers_[reg_bitbltbuf];
+    const u64 position = registers_[reg_trxpos];
+    const auto psm = static_cast<Psm>(bits(buffer, 61, 56));
+    const auto base = static_cast<u32>(bits(buffer, 45, 32));
+    const auto width = static_cast<u32>(bits(buffer, 53, 48));
+    const auto left = static_cast<u32>(bits(position, 42, 32));
+    const auto top = static_cast<u32>(bits(position, 58, 48));
+    const bool direct = drawing_.idle() && !upload_;
+    VramSurface surface = vram_.surface(psm, base, width);
+
+    for (const u32 pixel : pixels) {
+        if (!transfer_active_) {
+            break;
+        }
+        if (direct) {
+            surface.write((left + transfer_x_) % coordinate_range,
+                          (top + transfer_y_) % coordinate_range, pixel);
+            advance_transfer();
+        } else {
+            write_transfer_pixel(pixel);
+        }
+    }
+    if (!transfer_active_) {
+        submit_upload();
+    }
+}
+
 void Gs::write_transfer_pixel(u32 value) {
     const u64 buffer = registers_[reg_bitbltbuf];
     const u64 position = registers_[reg_trxpos];
@@ -513,6 +544,22 @@ void Gs::submit_upload() {
 
 // Transfer data packs pixels with no regard for doublewords, so bytes queue between writes.
 void Gs::write_transfer_bytes(u64 value) {
+    const auto format = static_cast<Psm>(bits(registers_[reg_bitbltbuf], 61, 56));
+    const unsigned bits_per_pixel = transfer_bits_per_pixel(format);
+
+    // Most formats fit a whole number of pixels in a doubleword, so one that starts with nothing
+    // queued decodes straight from it.
+    if (transfer_bytes_.empty() && 64 % bits_per_pixel == 0) {
+        std::array<u32, 16> pixels;
+        const unsigned count = 64 / bits_per_pixel;
+        const u64 mask = bits_per_pixel == 32 ? 0xFFFFFFFF : (u64{1} << bits_per_pixel) - 1;
+        for (unsigned i = 0; i < count; ++i) {
+            pixels[i] = static_cast<u32>((value >> (i * bits_per_pixel)) & mask);
+        }
+        write_transfer_pixels(std::span{pixels}.first(count));
+        return;
+    }
+
     for (unsigned i = 0; i < 8; ++i) {
         transfer_bytes_.push_back(static_cast<u8>(value >> (i * 8)));
     }

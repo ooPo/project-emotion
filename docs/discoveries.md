@@ -1182,6 +1182,15 @@ runs gained little, since there the EE mostly waits for the other domains.
 is 12–16%, VU1 27% of Katamari Damacy, and the EE's dispatch and interpreter still about 40% of
 Sonic.
 
+### Uploads and the picture are small
+
+*Observed.* The GS's share of one domain looked large, but it's spread thin. Uploads wrote each
+pixel through a queue of bytes, re-reading the transfer registers and building a view of local
+memory, with its format's page table, for every pixel. Decoding whole doublewords straight into
+pixels, with one view per doubleword, took Sonic from 127% to 133% and left the others as they
+were. Building the picture a line at a time costs about as much again, and each of its pixels
+is already one lookup and a blend, so it was left alone.
+
 ## Still unexplained
 
 - What the block at `0x1A000000` is.

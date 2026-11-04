@@ -14,6 +14,7 @@
 #include <array>
 #include <functional>
 #include <memory>
+#include <span>
 #include <vector>
 
 // The GS as the rest of the machine sees it: registers, video timing and local memory. Timing
@@ -133,6 +134,7 @@ private:
     void push_download();
     void write_transfer_bytes(u64 value);
     void write_transfer_pixel(u32 value);
+    void write_transfer_pixels(std::span<const u32> pixels);
     u32 read_transfer_pixel();
     void advance_transfer();
     void copy_local_to_local();
