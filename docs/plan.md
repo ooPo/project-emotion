@@ -214,7 +214,8 @@ links: streams, mailboxes, interrupts and doorbells.
 - [x] Count handshakes in the benchmark scenes: mailbox reads across units, unmasked
       interrupts, and how far each unit could run ahead before needing input, per frame
 - [ ] Links as types of their own, each item or value carrying its time: streams, mailboxes
-      with a short history, interrupts and doorbells
+      with a short history, interrupts and doorbells (messages now go over in batches, a lock
+      per receiver each time a domain publishes)
 - [x] Units that run on their own clocks to the newest input they have, and wait only at a link
       (a leading EE and following domains, with messages carrying their times, synchronised
       reads in place of boundary views, and one copy of the SIF's registers)

@@ -191,13 +191,13 @@ public:
             throw std::logic_error{"a channel between domains must carry quadwords"};
         } else {
             Clock* clock = machine_.clock_.get();
-            Scheduler* writer = machine_.schedulers_[sender].get();
+            const auto writer = static_cast<u32>(sender);
             const u32 stream = clock->add_stream(
                 *machine_.schedulers_[receiver],
                 [inbox = to.channel_](const u128& item) { return inbox->try_push(item); });
             outbox->set_on_data([outbox, clock, writer, stream] {
                 while (const auto item = outbox->try_pop()) {
-                    clock->send(*writer, stream, *item);
+                    clock->send(writer, stream, *item);
                 }
             });
         }
@@ -255,8 +255,6 @@ private:
         const std::size_t sender = domain_of(from);
         const std::size_t receiver = domain_of(to);
         Clock* clock = machine_.clock_.get();
-        Scheduler* from_scheduler = machine_.schedulers_[sender].get();
-        Scheduler* to_scheduler = machine_.schedulers_[receiver].get();
 
         u32 handler = 0;
         if (sender != receiver) {
@@ -271,7 +269,7 @@ private:
             if (sender == receiver) {
                 action(arguments...);
             } else {
-                clock->post(*from_scheduler, *to_scheduler, handler,
+                clock->post(static_cast<u32>(sender), static_cast<u32>(receiver), handler,
                             Clock::Arguments{static_cast<u32>(arguments)...});
             }
         };

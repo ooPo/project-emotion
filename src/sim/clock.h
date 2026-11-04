@@ -90,11 +90,14 @@ public:
     // From a domain's own thread: the handler runs in `to`'s domain at the sender's time, plus the
     // latency between them.
     void post(Scheduler& from, Scheduler& to, u32 handler, const Arguments& arguments);
+    // The same, by domain, in the order added, as a machine's links and channels know them.
+    void post(u32 from, u32 to, u32 handler, const Arguments& arguments);
 
     // A stream between domains: each item sent arrives at the sender's time, plus the latency
     // between them, through `accept`, which returns false if there's no room yet.
     u32 add_stream(Scheduler& to, std::function<bool(const u128&)> accept);
     void send(Scheduler& from, u32 stream, const u128& item);
+    void send(u32 from, u32 stream, const u128& item);
 
     // From the leader's thread, while it runs: waits until `to` stands at the leader's time, then
     // runs `action`, with `to` held there. The leader sees `to` exactly as it is at that moment.
@@ -120,10 +123,16 @@ private:
         std::atomic<Tick> time{0};         // How far it has run, published to the others
         std::atomic<bool> stepping{false}; // Claimed by whichever thread runs it next
 
+        // What it has sent each domain since it last published, which no domain can need until
+        // it publishes a time past them, so they go over then, a batch at a time.
+        std::vector<std::vector<Message>> outgoing;
+
         std::mutex arrivals_lock;
         std::atomic<bool> has_arrivals{false}; // So that taking none needs no lock
-        std::vector<Message> arrivals;         // Sent here, not yet taken in
-        std::deque<Message> pending;           // Taken in, waiting for their time, in order
+        std::vector<Message> arrivals;         // Batches handed over, not yet taken in
+        std::vector<Message> taking;           // Where arrivals go to be taken, keeping room
+        std::vector<Message> pending;          // Taken in, waiting for their time, in order
+        std::size_t delivered = 0;             // How many at the front of pending are done
         Tick held_until = 0;                   // A stream item found no room, and tries again then
         u64 sent = 0;
 
@@ -139,7 +148,9 @@ private:
 
     Domain& domain_of(const Scheduler& scheduler);
     Tick latency(u32 from, u32 to) const;
-    void arrive(Domain& to, Message message);
+    void arrive(Domain& from, const Domain& to, const Message& message);
+    void hand_over(Domain& from);
+    void compact(Domain& domain);
     Tick safe_time(const Domain& domain) const;
     void step(Domain& domain, Tick safe);
     bool try_step(Domain& domain);

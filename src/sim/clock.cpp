@@ -63,6 +63,9 @@ void Clock::add_domain(Scheduler& scheduler) {
 
     // From the leader, nothing; from a follower, the lookahead.
     const std::size_t count = domains_.size();
+    for (const auto& each : domains_) {
+        each->outgoing.resize(count);
+    }
     latency_.assign(count * count, lookahead_);
     for (std::size_t to = 0; to < count; ++to) {
         latency_[to] = 0;
@@ -119,36 +122,62 @@ u32 Clock::add_stream(Scheduler& to, std::function<bool(const u128&)> accept) {
     return static_cast<u32>(streams_.size() - 1);
 }
 
-void Clock::arrive(Domain& to, Message message) {
-    const std::lock_guard lock{to.arrivals_lock};
-    to.arrivals.push_back(message);
-    to.has_arrivals.store(true, std::memory_order_release);
+void Clock::arrive(Domain& from, const Domain& to, const Message& message) {
+    from.outgoing[to.index].push_back(message);
+}
+
+// Gives each domain what `from` has sent it, in one lock each, before `from` publishes a time
+// that would let it run as far as those messages.
+void Clock::hand_over(Domain& from) {
+    for (std::size_t index = 0; index < from.outgoing.size(); ++index) {
+        std::vector<Message>& batch = from.outgoing[index];
+        if (batch.empty()) {
+            continue;
+        }
+        Domain& to = *domains_[index];
+        {
+            const std::lock_guard lock{to.arrivals_lock};
+            to.arrivals.insert(to.arrivals.end(), batch.begin(), batch.end());
+            to.has_arrivals.store(true, std::memory_order_release);
+        }
+        batch.clear();
+    }
 }
 
 void Clock::post(Scheduler& from, Scheduler& to, u32 handler, const Arguments& arguments) {
-    Domain& sender = domain_of(from);
-    Domain& receiver = domain_of(to);
-    ++sender.messages;
-    arrive(receiver, Message{from.now() + latency(sender.index, receiver.index),
-                             sender.index,
-                             sender.sent++,
-                             handler,
-                             0,
-                             arguments,
-                             {}});
+    post(domain_of(from).index, domain_of(to).index, handler, arguments);
 }
 
 void Clock::send(Scheduler& from, u32 stream, const u128& item) {
-    Domain& sender = domain_of(from);
-    const u32 receiver = stream_domains_.at(stream);
+    send(domain_of(from).index, stream, item);
+}
+
+void Clock::post(u32 from, u32 to, u32 handler, const Arguments& arguments) {
+    Domain& sender = *domains_[from];
+    const Domain& receiver = *domains_[to];
     ++sender.messages;
-    arrive(*domains_[receiver], Message{from.now() + latency(sender.index, receiver),
-                                        sender.index,
-                                        sender.sent++,
-                                        stream,
-                                        1,
-                                        {},
-                                        item});
+    arrive(sender, receiver,
+           Message{sender.scheduler->now() + latency(sender.index, receiver.index),
+                   sender.index,
+                   sender.sent++,
+                   handler,
+                   0,
+                   arguments,
+                   {}});
+}
+
+void Clock::send(u32 from, u32 stream, const u128& item) {
+    Domain& sender = *domains_[from];
+    const u32 receiver = stream_domains_[stream];
+    ++sender.messages;
+    arrive(sender, *domains_[receiver],
+           Message{sender.scheduler->now() + latency(sender.index, receiver),
+                   sender.index,
+                   sender.sent++,
+                   stream,
+                   1,
+                   {},
+                   item});
 }
 
 // The furthest a domain can run without missing anything sent to it.
@@ -170,7 +199,7 @@ void Clock::take_arrivals(Domain& domain) {
     if (!domain.has_arrivals.load(std::memory_order_acquire)) {
         return;
     }
-    std::vector<Message> arrived;
+    std::vector<Message>& arrived = domain.taking;
     {
         domain.has_arrivals.store(false, std::memory_order_relaxed);
         const std::lock_guard lock{domain.arrivals_lock};
@@ -179,11 +208,12 @@ void Clock::take_arrivals(Domain& domain) {
     if (arrived.empty()) {
         return;
     }
-    // Each sender's messages come in order, so usually they all go on the end as they are.
+    // Each sender's batches come in order, so usually they all go on the end as they are.
     const auto order = [](const Message& a, const Message& b) { return before(a, b); };
     if (!std::ranges::is_sorted(arrived, order)) {
         std::ranges::sort(arrived, order);
     }
+    compact(domain);
     const auto middle = static_cast<std::ptrdiff_t>(domain.pending.size());
     const bool in_order = domain.pending.empty() || !before(arrived.front(), domain.pending.back());
     domain.pending.insert(domain.pending.end(), arrived.begin(), arrived.end());
@@ -191,20 +221,29 @@ void Clock::take_arrivals(Domain& domain) {
         std::inplace_merge(domain.pending.begin(), domain.pending.begin() + middle,
                            domain.pending.end(), order);
     }
+    arrived.clear(); // Keeping its room for next time
+}
+
+// Drops the messages already delivered from the front of pending.
+void Clock::compact(Domain& domain) {
+    domain.pending.erase(domain.pending.begin(),
+                         domain.pending.begin() + static_cast<std::ptrdiff_t>(domain.delivered));
+    domain.delivered = 0;
 }
 
 Tick Clock::next_delivery(const Domain& domain) const {
-    if (domain.pending.empty()) {
+    if (domain.delivered == domain.pending.size()) {
         return never;
     }
-    return std::max(domain.pending.front().time, domain.held_until);
+    return std::max(domain.pending[domain.delivered].time, domain.held_until);
 }
 
 // Hands over everything due by now, in order. A stream item that finds no room waits, and so does
 // everything behind it, which keeps the order.
 void Clock::deliver(Domain& domain, Tick now) {
-    while (!domain.pending.empty() && domain.pending.front().time <= now) {
-        const Message& message = domain.pending.front();
+    while (domain.delivered < domain.pending.size() &&
+           domain.pending[domain.delivered].time <= now) {
+        const Message& message = domain.pending[domain.delivered];
         if (message.is_stream != 0) {
             if (!streams_[message.target](message.item)) {
                 domain.held_until = now + retry_delay;
@@ -214,12 +253,13 @@ void Clock::deliver(Domain& domain, Tick now) {
         } else {
             handlers_[message.target](message.arguments);
         }
-        domain.pending.pop_front();
+        ++domain.delivered;
     }
     domain.scheduler->note_happening();
 }
 
 void Clock::publish(Domain& domain, Tick time) {
+    hand_over(domain);
     domain.time.store(time, std::memory_order_release);
     progress_.fetch_add(1, std::memory_order_acq_rel);
     progress_.notify_all();
@@ -415,6 +455,8 @@ void Clock::synchronize(Scheduler& from, Scheduler& to, const std::function<void
     from.note_remote_read(now);
     if (now > leader.time.load(std::memory_order_relaxed)) {
         publish(leader, now);
+    } else {
+        hand_over(leader); // What it sent just now must still reach the follower
     }
     const auto started = std::chrono::steady_clock::now();
     if (follower.time.load(std::memory_order_acquire) < now) {
@@ -445,7 +487,11 @@ void Clock::synchronize(Scheduler& from, Scheduler& to, const std::function<void
 
 void Clock::serialize(StateArchive& archive) {
     for (const auto& domain : domains_) {
+        hand_over(*domain); // Anything sent between runs
+    }
+    for (const auto& domain : domains_) {
         take_arrivals(*domain);
+        compact(*domain);
         archive(domain->pending, domain->sent, domain->held_until);
     }
 }

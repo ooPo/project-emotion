@@ -1287,6 +1287,21 @@ programs to the same end in steps from 997 cycles to the whole run at once. The 
 caught inside a run, so its lines are stamped with the IOP's exact time, including cycles its
 interpreter hasn't reported yet.
 
+### Messages in batches
+
+*Observed.* Sending a message took the receiver's lock and pushed onto a vector that taking the
+messages in had just emptied, so the next push allocated again; taking them in copied each into
+a deque, which delivery then popped. For the graphics domain in threaded Disgaea, messages and
+allocation were about two-thirds of its real work.
+
+*Decision.* A domain's messages can't be needed until it publishes a time past them, since no
+receiver can run that far before then. So each domain now collects what it sends, per receiver,
+without a lock, and hands each batch over in one lock when it publishes, or when the EE reads
+another domain. Receivers keep their buffers' room, and walk pending messages by index. Every
+event, message and read still matches between thread counts. Katamari Damacy threaded went from
+96% to 101% of real speed, Disgaea from 84% to 91% and Sonic from 167% to 176%, and on one thread
+from 86%, 74% and 140% to 95%, 86% and 152%.
+
 ## Still unexplained
 
 - What the block at `0x1A000000` is.
