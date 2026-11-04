@@ -1,5 +1,6 @@
 #include "sim/scheduler.h"
 
+#include "common/host_float.h"
 #include "sim/process.h"
 
 #include <algorithm>
@@ -16,6 +17,9 @@ constexpr Tick never = std::numeric_limits<Tick>::max();
 } // namespace
 
 void Scheduler::run_until(Tick target) {
+    // Events and the scheduler's own code run in the standard float mode, whichever thread runs
+    // them and whatever mode it was in; each process brings its own.
+    const host_float::StandardRounding standard;
     for (;;) {
         Process* next = nullptr;
         Tick runner_up = never;

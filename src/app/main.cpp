@@ -9,6 +9,7 @@
 #include "iop/host_files.h"
 #include "machine/elf.h"
 #include "machine/ps2.h"
+#include "vu/vu_arithmetic.h"
 
 #include <SDL3/SDL_timer.h>
 #include <algorithm>
@@ -708,6 +709,7 @@ int usage() {
                  "  --threaded    run the IOP, graphics and GS on threads, which is faster");
     std::println(stderr, "  --jit         compile EE code instead of interpreting it");
     std::println(stderr, "  --stats       report the speed, and where host time went");
+    std::println(stderr, "  --exact-floats  round VU floats exactly as the PS2 does, more slowly");
     std::println(stderr, "  --elf <path>  with --bios, run a program once the kernel is up");
     std::println(stderr, "  --host <folder>  serve the host: device from a folder");
     std::println(stderr, "  --config <path>  keep the console's settings in a file");
@@ -784,6 +786,8 @@ int main(int argc, char** argv) {
     options.threaded = take_flag("--threaded");
     options.jit = take_flag("--jit");
     options.stats = take_flag("--stats");
+    // The vector units' floats are done with the host's SIMD unless asked to be bit-exact.
+    use_exact_vu_floats(take_flag("--exact-floats"));
 
     for (auto found = std::ranges::find(args, std::string_view{"--press"}); found != args.end();
          found = std::ranges::find(args, std::string_view{"--press"})) {

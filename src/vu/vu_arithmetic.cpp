@@ -6,10 +6,15 @@
 #include "vu/vector_unit.h"
 
 #include <array>
+#if defined(__x86_64__)
+#include <emmintrin.h>
+#endif
 #include <cmath>
 #include <limits>
 
 namespace {
+
+bool exact_floats = true;
 
 constexpr u32 status_zero = 1u << 0;
 constexpr u32 status_sign = 1u << 1;
@@ -185,6 +190,142 @@ void arithmetic(VectorUnit& unit, const Fields& f) {
     }
     flags.store(registers);
 }
+
+#if defined(__x86_64__)
+
+// The same with the host's SIMD, in the rounding that host_float::Ps2Rounding sets, which a run
+// must set first. PS2 floats have no infinities or denormals: exponent 255 is just large, so it's
+// clamped to the host's largest, and exponent 0 is zero. Rounding toward zero gives the largest
+// value on overflow, as the PS2 clamps. Results can differ from the exact path's in the last
+// place, where the PS2 keeps fewer guard bits, and underflow is flagged only where a result of
+// non-zero operands came out zero.
+__m128i to_host(__m128i value) {
+    const __m128i sign = _mm_and_si128(value, _mm_set1_epi32(static_cast<int>(0x80000000)));
+    const __m128i exponent = _mm_and_si128(value, _mm_set1_epi32(0x7F800000));
+    const __m128i zero = _mm_cmpeq_epi32(exponent, _mm_setzero_si128());
+    const __m128i huge = _mm_cmpeq_epi32(exponent, _mm_set1_epi32(0x7F800000));
+    const __m128i largest = _mm_or_si128(sign, _mm_set1_epi32(0x7F7FFFFF));
+    value = _mm_or_si128(_mm_andnot_si128(zero, value), _mm_and_si128(zero, sign));
+    return _mm_or_si128(_mm_andnot_si128(huge, value), _mm_and_si128(huge, largest));
+}
+
+__m128i load_lanes(const VuVector& lanes) {
+    return _mm_loadu_si128(reinterpret_cast<const __m128i*>(lanes.data()));
+}
+
+// A lane mask from movemask's order, lane 0 lowest, to the VU's, X highest.
+constexpr u32 vu_lane_order(u32 lanes) {
+    return ((lanes & 1) << 3) | ((lanes & 2) << 1) | ((lanes & 4) >> 1) | ((lanes & 8) >> 3);
+}
+
+struct FastFlags {
+    u32 zero;
+    u32 sign;
+    u32 underflow;
+    u32 overflow;
+};
+
+// A result's flags, VU lane order, from the result and whether each lane's operands were both
+// non-zero, which a zero result then means underflowed.
+FastFlags fast_flags(__m128i result, __m128i operands_nonzero) {
+    const __m128i exponent = _mm_and_si128(result, _mm_set1_epi32(0x7F800000));
+    const __m128i zero = _mm_cmpeq_epi32(exponent, _mm_setzero_si128());
+    const __m128i magnitude = _mm_and_si128(result, _mm_set1_epi32(0x7FFFFFFF));
+    const __m128i over = _mm_cmpeq_epi32(magnitude, _mm_set1_epi32(0x7F7FFFFF));
+    const __m128i under = _mm_and_si128(zero, operands_nonzero);
+    const auto mask = [](__m128i lanes) {
+        return vu_lane_order(static_cast<u32>(_mm_movemask_ps(_mm_castsi128_ps(lanes))));
+    };
+    return {mask(zero), mask(result), mask(under), mask(over)};
+}
+
+__m128i nonzero(__m128 value) {
+    return _mm_castps_si128(_mm_cmpneq_ps(value, _mm_setzero_ps()));
+}
+
+// Lanes where a sum of non-zero operands could only be zero by underflowing: not where they
+// cancel exactly, which gives zero without it.
+__m128i sum_could_underflow(__m128 a, __m128 b) {
+    const __m128i cancel = _mm_castps_si128(_mm_cmpeq_ps(a, _mm_sub_ps(_mm_setzero_ps(), b)));
+    return _mm_andnot_si128(cancel, _mm_and_si128(nonzero(a), nonzero(b)));
+}
+
+template <Operation operation, Second second, Destination destination>
+void arithmetic_fast(VectorUnit& unit, const Fields& f) {
+    VuRegisters& registers = unit.registers();
+
+    const __m128 a = _mm_castsi128_ps(to_host(load_lanes(registers.vf[f.fs])));
+    __m128 b;
+    if constexpr (second == Second::Register) {
+        b = _mm_castsi128_ps(to_host(load_lanes(registers.vf[f.ft])));
+    } else {
+        u32 value;
+        if constexpr (second == Second::Broadcast) {
+            value = registers.vf[f.ft][f.broadcast];
+        } else if constexpr (second == Second::I) {
+            value = registers.i;
+        } else {
+            value = registers.q;
+        }
+        b = _mm_castsi128_ps(to_host(_mm_set1_epi32(static_cast<int>(value))));
+    }
+
+    const u32 dest = f.dest;
+    u32 sticky = 0;
+    __m128 result;
+    __m128i operands_nonzero;
+    if constexpr (operation == Operation::Add) {
+        operands_nonzero = sum_could_underflow(a, b);
+        result = _mm_add_ps(a, b);
+    } else if constexpr (operation == Operation::Subtract) {
+        const __m128 negative = _mm_sub_ps(_mm_setzero_ps(), b);
+        operands_nonzero = sum_could_underflow(a, negative);
+        result = _mm_add_ps(a, negative);
+    } else if constexpr (operation == Operation::Multiply) {
+        operands_nonzero = _mm_and_si128(nonzero(a), nonzero(b));
+        result = _mm_mul_ps(a, b);
+    } else {
+        // A multiply inside a multiply-add only reaches the sticky flags, from the lanes it wrote.
+        const __m128 product = _mm_mul_ps(a, b);
+        const FastFlags products =
+            fast_flags(_mm_castps_si128(product), _mm_and_si128(nonzero(a), nonzero(b)));
+        sticky = ((products.zero & dest) != 0 ? status_zero : 0) |
+                 ((products.sign & dest) != 0 ? status_sign : 0) |
+                 ((products.underflow & dest) != 0 ? status_underflow : 0) |
+                 ((products.overflow & dest) != 0 ? status_overflow : 0);
+        const __m128 accumulator = _mm_castsi128_ps(to_host(load_lanes(registers.acc)));
+        const __m128 term =
+            operation == Operation::MultiplyAdd ? product : _mm_sub_ps(_mm_setzero_ps(), product);
+        operands_nonzero = sum_could_underflow(accumulator, term);
+        result = _mm_add_ps(accumulator, term);
+    }
+
+    const __m128i value = _mm_castps_si128(result);
+    const FastFlags flags = fast_flags(value, operands_nonzero);
+
+    // Only the lanes in DEST change, and only they set flags.
+    VuVector& target = destination == Destination::Accumulator ? registers.acc : registers.vf[f.fd];
+    const __m128i chosen = _mm_cmpeq_epi32(
+        _mm_and_si128(_mm_set1_epi32(static_cast<int>(dest)), _mm_set_epi32(1, 2, 4, 8)),
+        _mm_set_epi32(1, 2, 4, 8));
+    if (destination == Destination::Accumulator || f.fd != 0) {
+        const __m128i kept = load_lanes(target);
+        _mm_storeu_si128(
+            reinterpret_cast<__m128i*>(target.data()),
+            _mm_or_si128(_mm_and_si128(chosen, value), _mm_andnot_si128(chosen, kept)));
+    }
+
+    const u32 mac = (flags.zero & dest) | ((flags.sign & dest) << 4) |
+                    ((flags.underflow & dest) << 8) | ((flags.overflow & dest) << 12);
+    const u32 current =
+        ((mac & 0x000F) != 0 ? status_zero : 0) | ((mac & 0x00F0) != 0 ? status_sign : 0) |
+        ((mac & 0x0F00) != 0 ? status_underflow : 0) | ((mac & 0xF000) != 0 ? status_overflow : 0);
+    registers.mac = mac;
+    registers.status = (registers.status & ~status_mac_bits) | current |
+                       ((current | sticky) << status_sticky_shift);
+}
+
+#endif
 
 void outer_product(VectorUnit& unit, const Fields& f, bool to_accumulator) {
     VuRegisters& registers = unit.registers();
@@ -397,8 +538,15 @@ void random_xor(VectorUnit& unit, const Fields& f) { // RXOR
     registers.r = (registers.r ^ registers.vf[f.fs][fs_lane(f)]) & random_mantissa_mask;
 }
 
-template <Operation operation, Second second, Destination destination>
-constexpr VuUpperFn op = &arithmetic<operation, second, destination>;
+// Exact, or with the host's SIMD, as chosen when it's decoded.
+template <Operation operation, Second second, Destination destination> VuUpperFn op() {
+#if defined(__x86_64__)
+    if (!exact_floats) {
+        return &arithmetic_fast<operation, second, destination>;
+    }
+#endif
+    return &arithmetic<operation, second, destination>;
+}
 
 constexpr auto to_acc = Destination::Accumulator;
 constexpr auto to_reg = Destination::Register;
@@ -406,32 +554,32 @@ constexpr auto to_reg = Destination::Register;
 // The instructions with FUNCT from 0x3C up, which use all eleven low bits.
 VuUpperFn decode_special(u32 code) {
     switch (code & ~3u) {
-    case 0x03C: return op<Operation::Add, Second::Broadcast, to_acc>;
-    case 0x07C: return op<Operation::Subtract, Second::Broadcast, to_acc>;
-    case 0x0BC: return op<Operation::MultiplyAdd, Second::Broadcast, to_acc>;
-    case 0x0FC: return op<Operation::MultiplySubtract, Second::Broadcast, to_acc>;
-    case 0x1BC: return op<Operation::Multiply, Second::Broadcast, to_acc>;
+    case 0x03C: return op<Operation::Add, Second::Broadcast, to_acc>();
+    case 0x07C: return op<Operation::Subtract, Second::Broadcast, to_acc>();
+    case 0x0BC: return op<Operation::MultiplyAdd, Second::Broadcast, to_acc>();
+    case 0x0FC: return op<Operation::MultiplySubtract, Second::Broadcast, to_acc>();
+    case 0x1BC: return op<Operation::Multiply, Second::Broadcast, to_acc>();
     case 0x13C: return &integer_to_float_of;
     case 0x17C: return &float_to_integer_of;
     default: break;
     }
 
     switch (code) {
-    case 0x1FC: return op<Operation::Multiply, Second::Q, to_acc>;
-    case 0x1FE: return op<Operation::Multiply, Second::I, to_acc>;
-    case 0x23C: return op<Operation::Add, Second::Q, to_acc>;
-    case 0x23D: return op<Operation::MultiplyAdd, Second::Q, to_acc>;
-    case 0x23E: return op<Operation::Add, Second::I, to_acc>;
-    case 0x23F: return op<Operation::MultiplyAdd, Second::I, to_acc>;
-    case 0x27C: return op<Operation::Subtract, Second::Q, to_acc>;
-    case 0x27D: return op<Operation::MultiplySubtract, Second::Q, to_acc>;
-    case 0x27E: return op<Operation::Subtract, Second::I, to_acc>;
-    case 0x27F: return op<Operation::MultiplySubtract, Second::I, to_acc>;
-    case 0x2BC: return op<Operation::Add, Second::Register, to_acc>;
-    case 0x2BD: return op<Operation::MultiplyAdd, Second::Register, to_acc>;
-    case 0x2BE: return op<Operation::Multiply, Second::Register, to_acc>;
-    case 0x2FC: return op<Operation::Subtract, Second::Register, to_acc>;
-    case 0x2FD: return op<Operation::MultiplySubtract, Second::Register, to_acc>;
+    case 0x1FC: return op<Operation::Multiply, Second::Q, to_acc>();
+    case 0x1FE: return op<Operation::Multiply, Second::I, to_acc>();
+    case 0x23C: return op<Operation::Add, Second::Q, to_acc>();
+    case 0x23D: return op<Operation::MultiplyAdd, Second::Q, to_acc>();
+    case 0x23E: return op<Operation::Add, Second::I, to_acc>();
+    case 0x23F: return op<Operation::MultiplyAdd, Second::I, to_acc>();
+    case 0x27C: return op<Operation::Subtract, Second::Q, to_acc>();
+    case 0x27D: return op<Operation::MultiplySubtract, Second::Q, to_acc>();
+    case 0x27E: return op<Operation::Subtract, Second::I, to_acc>();
+    case 0x27F: return op<Operation::MultiplySubtract, Second::I, to_acc>();
+    case 0x2BC: return op<Operation::Add, Second::Register, to_acc>();
+    case 0x2BD: return op<Operation::MultiplyAdd, Second::Register, to_acc>();
+    case 0x2BE: return op<Operation::Multiply, Second::Register, to_acc>();
+    case 0x2FC: return op<Operation::Subtract, Second::Register, to_acc>();
+    case 0x2FD: return op<Operation::MultiplySubtract, Second::Register, to_acc>();
     case 0x2FE: return &outer_product_of<true>;
     case 0x1FD: return &absolute;
     case 0x1FF: return &clip_of;
@@ -456,35 +604,35 @@ VuUpperFn decode_function(u32 raw) {
 
     if (funct < 0x1C) {
         switch (funct & ~3u) {
-        case 0x00: return op<Operation::Add, Second::Broadcast, to_reg>;
-        case 0x04: return op<Operation::Subtract, Second::Broadcast, to_reg>;
-        case 0x08: return op<Operation::MultiplyAdd, Second::Broadcast, to_reg>;
-        case 0x0C: return op<Operation::MultiplySubtract, Second::Broadcast, to_reg>;
+        case 0x00: return op<Operation::Add, Second::Broadcast, to_reg>();
+        case 0x04: return op<Operation::Subtract, Second::Broadcast, to_reg>();
+        case 0x08: return op<Operation::MultiplyAdd, Second::Broadcast, to_reg>();
+        case 0x0C: return op<Operation::MultiplySubtract, Second::Broadcast, to_reg>();
         case 0x10: return &maximum_of<Second::Broadcast, true>;
         case 0x14: return &maximum_of<Second::Broadcast, false>;
-        default: return op<Operation::Multiply, Second::Broadcast, to_reg>;
+        default: return op<Operation::Multiply, Second::Broadcast, to_reg>();
         }
     }
 
     switch (funct) {
-    case 0x1C: return op<Operation::Multiply, Second::Q, to_reg>;
+    case 0x1C: return op<Operation::Multiply, Second::Q, to_reg>();
     case 0x1D: return &maximum_of<Second::I, true>;
-    case 0x1E: return op<Operation::Multiply, Second::I, to_reg>;
+    case 0x1E: return op<Operation::Multiply, Second::I, to_reg>();
     case 0x1F: return &maximum_of<Second::I, false>;
-    case 0x20: return op<Operation::Add, Second::Q, to_reg>;
-    case 0x21: return op<Operation::MultiplyAdd, Second::Q, to_reg>;
-    case 0x22: return op<Operation::Add, Second::I, to_reg>;
-    case 0x23: return op<Operation::MultiplyAdd, Second::I, to_reg>;
-    case 0x24: return op<Operation::Subtract, Second::Q, to_reg>;
-    case 0x25: return op<Operation::MultiplySubtract, Second::Q, to_reg>;
-    case 0x26: return op<Operation::Subtract, Second::I, to_reg>;
-    case 0x27: return op<Operation::MultiplySubtract, Second::I, to_reg>;
-    case 0x28: return op<Operation::Add, Second::Register, to_reg>;
-    case 0x29: return op<Operation::MultiplyAdd, Second::Register, to_reg>;
-    case 0x2A: return op<Operation::Multiply, Second::Register, to_reg>;
+    case 0x20: return op<Operation::Add, Second::Q, to_reg>();
+    case 0x21: return op<Operation::MultiplyAdd, Second::Q, to_reg>();
+    case 0x22: return op<Operation::Add, Second::I, to_reg>();
+    case 0x23: return op<Operation::MultiplyAdd, Second::I, to_reg>();
+    case 0x24: return op<Operation::Subtract, Second::Q, to_reg>();
+    case 0x25: return op<Operation::MultiplySubtract, Second::Q, to_reg>();
+    case 0x26: return op<Operation::Subtract, Second::I, to_reg>();
+    case 0x27: return op<Operation::MultiplySubtract, Second::I, to_reg>();
+    case 0x28: return op<Operation::Add, Second::Register, to_reg>();
+    case 0x29: return op<Operation::MultiplyAdd, Second::Register, to_reg>();
+    case 0x2A: return op<Operation::Multiply, Second::Register, to_reg>();
     case 0x2B: return &maximum_of<Second::Register, true>;
-    case 0x2C: return op<Operation::Subtract, Second::Register, to_reg>;
-    case 0x2D: return op<Operation::MultiplySubtract, Second::Register, to_reg>;
+    case 0x2C: return op<Operation::Subtract, Second::Register, to_reg>();
+    case 0x2D: return op<Operation::MultiplySubtract, Second::Register, to_reg>();
     case 0x2E: return &outer_product_of<false>;
     case 0x2F: return &maximum_of<Second::Register, false>;
     default: return nullptr;
@@ -492,6 +640,14 @@ VuUpperFn decode_function(u32 raw) {
 }
 
 } // namespace
+
+void use_exact_vu_floats(bool exact) {
+    exact_floats = exact;
+}
+
+bool exact_vu_floats() {
+    return exact_floats;
+}
 
 VuUpperOp decode_vu_upper(u32 raw) {
     const VuFields fields{bits(raw, 24, 21), bits(raw, 20, 16), bits(raw, 15, 11), bits(raw, 10, 6),

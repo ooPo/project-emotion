@@ -1,6 +1,7 @@
 #include "vu/vu_core.h"
 
 #include "common/bits.h"
+#include "common/host_float.h"
 #include "vu/vu_arithmetic.h"
 
 #include <algorithm>
@@ -188,6 +189,11 @@ void VuCore::pump_kick() {
 }
 
 void VuCore::run() {
+    // Fast float arithmetic rounds as the PS2 does only in the host mode set for it.
+    std::optional<host_float::Ps2Rounding> rounding;
+    if (!exact_vu_floats()) {
+        rounding.emplace();
+    }
     event_.reset();
     pump_kick();
 

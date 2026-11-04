@@ -1,5 +1,7 @@
 #include "sim/process.h"
 
+#include "common/host_float.h"
+
 #include "sim/scheduler.h"
 
 #include <limits>
@@ -9,7 +11,7 @@
 
 Process::Process(Scheduler& scheduler, std::string name, Tick ticks_per_cycle)
     : scheduler_{scheduler}, name_{std::move(name)}, ticks_per_cycle_{ticks_per_cycle},
-      fiber_{std::make_unique<Fiber>([this] { main(); })} {
+      float_mode_{host_float::standard_mode}, fiber_{std::make_unique<Fiber>([this] { main(); })} {
     scheduler.add(*this);
 }
 
@@ -23,9 +25,15 @@ void Process::sync(const Process& other) {
     }
 }
 
+// A process runs in the host float mode it left off in, and whatever runs it gets its own back,
+// since the mode belongs to the thread and a process can stop anywhere.
 void Process::run_until(Tick deadline) {
     deadline_ = deadline;
+    const unsigned outer = host_float::current();
+    host_float::set(float_mode_);
     fiber_->resume();
+    float_mode_ = host_float::current();
+    host_float::set(outer);
 }
 
 void Process::wait_idle(u64 cycles, Tick look_again) {

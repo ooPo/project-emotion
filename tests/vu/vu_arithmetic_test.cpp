@@ -1,7 +1,11 @@
+#include "common/host_float.h"
 #include "vu/vector_unit.h"
 #include "vu/vu_arithmetic.h"
 
 #include <catch2/catch_test_macros.hpp>
+#include <iterator>
+#include <random>
+#include <utility>
 
 // Encodings come from the real assembler, and use $vf1 = $vf2 op $vf3 unless noted.
 
@@ -18,7 +22,7 @@ constexpr u32 minus_one = 0xBF800000;
 constexpr u32 minus_two = 0xC0000000;
 constexpr u32 huge = 0x7F000000;
 constexpr u32 tiny = 0x00800000;
-constexpr u32 fmax = 0x7FFFFFFF;
+constexpr u32 largest = 0x7FFFFFFF;
 
 constexpr u32 vadd = 0x4BE31068;
 constexpr u32 vsub = 0x4BE3106C;
@@ -304,7 +308,7 @@ TEST_CASE("overflow and underflow clamp and set flags") {
     SECTION("overflow") {
         rig.set({huge, one, one, one}, {huge, one, one, one});
         rig.run(vmul);
-        CHECK(rig.r.vf[1][0] == fmax);
+        CHECK(rig.r.vf[1][0] == largest);
         CHECK((rig.r.mac & mac_o_x) != 0);
         CHECK((rig.r.mac & mac_o_y) == 0);
         CHECK((rig.r.status & (status_o | sticky_o)) == (status_o | sticky_o));
@@ -344,7 +348,7 @@ TEST_CASE("status bits fall but sticky bits stay") {
 TEST_CASE("a multiply-add's product only reaches the sticky flags") {
     Rig rig;
     rig.set({huge, huge, huge, huge}, {huge, huge, huge, huge});
-    rig.r.acc = {fmax, fmax, fmax, fmax};
+    rig.r.acc = {largest, largest, largest, largest};
 
     rig.run(vmsub); // Fmax - Fmax is exactly zero, so the sum itself doesn't overflow
 
@@ -413,7 +417,7 @@ TEST_CASE("division by zero sets D and clamps") {
 
     rig.run(vdiv);
 
-    CHECK(rig.r.q == fmax);
+    CHECK(rig.r.q == largest);
     CHECK((rig.r.status & (status_d | sticky_d)) == (status_d | sticky_d));
 }
 
@@ -482,4 +486,89 @@ TEST_CASE("unknown codes report themselves") {
     Rig rig;
 
     CHECK_FALSE(execute_vu_arithmetic(rig.unit, 0x4A000030));
+}
+
+namespace {
+
+// Runs `raw` with fast floats, in the host mode they need, and puts exact floats back after.
+void run_fast(Rig& rig, u32 raw) {
+    use_exact_vu_floats(false);
+    {
+        const host_float::Ps2Rounding rounding;
+        rig.run(raw);
+    }
+    use_exact_vu_floats(true);
+}
+
+} // namespace
+
+TEST_CASE(
+    "fast floats are within the last place of exact ones, with the same zero and sign flags") {
+    std::mt19937 random{1};
+    const auto value = [&] {
+        // Exponents well inside the range, where neither path clamps or flushes.
+        const u32 exponent = 100 + random() % 55;
+        return (random() & 0x80000000) | (exponent << 23) | (random() & 0x7FFFFF);
+    };
+    const u32 instructions[] = {vadd,  vsub,  vmul,  vmadd, vmsub, vaddx, vaddw,  vmulx,
+                                vmuli, vmulq, vaddi, vaddq, vadda, vmula, vmsuba, vmaddax};
+
+    for (int trial = 0; trial < 2000; ++trial) {
+        const u32 raw = dest_of(instructions[trial % std::size(instructions)], 1 + random() % 15);
+        Rig exact;
+        exact.set({value(), value(), value(), value()}, {value(), value(), value(), value()});
+        exact.r.acc = {value(), value(), value(), value()};
+        exact.r.i = value();
+        exact.r.q = value();
+        exact.r.vf[1] = {value(), value(), value(), value()};
+        Rig fast;
+        fast.r = exact.r;
+
+        exact.run(raw);
+        run_fast(fast, raw);
+
+        INFO("instruction " << std::hex << raw);
+        for (u32 lane = 0; lane < 4; ++lane) {
+            for (const auto& [e, f] : {std::pair{exact.r.vf[1][lane], fast.r.vf[1][lane]},
+                                       std::pair{exact.r.acc[lane], fast.r.acc[lane]}}) {
+                const s64 distance = static_cast<s64>(e & 0x7FFFFFFF) - (f & 0x7FFFFFFF);
+                const bool both_zero = (e & 0x7F800000) == 0 && (f & 0x7F800000) == 0;
+                CHECK((both_zero || ((e ^ f) & 0x80000000) == 0));
+                CHECK((both_zero || (distance >= -1 && distance <= 1)));
+            }
+        }
+        CHECK((exact.r.mac & 0xFF) == (fast.r.mac & 0xFF)); // Zero and sign, for every lane
+        CHECK((exact.r.status & 3) == (fast.r.status & 3));
+    }
+}
+
+TEST_CASE("fast floats clamp, flush and flag as the PS2 does") {
+    Rig rig;
+
+    SECTION("an overflow clamps to the largest value, and flags it") {
+        rig.set({huge, one, one, one}, {huge, one, one, one});
+        run_fast(rig, dest_of(vmul, 8));
+        CHECK(rig.r.vf[1][0] == 0x7F7FFFFF);
+        CHECK((rig.r.mac & mac_o_x) != 0);
+        CHECK((rig.r.status & status_o) != 0);
+    }
+    SECTION("exponent 255 is a large number, not infinity") {
+        rig.set({0x7FFFFFFF, one, one, one}, {minus_one, one, one, one});
+        run_fast(rig, dest_of(vmul, 8));
+        CHECK(rig.r.vf[1][0] == 0xFF7FFFFF);
+    }
+    SECTION("an underflow gives zero, and flags it") {
+        rig.set({tiny, one, one, one}, {tiny, one, one, one});
+        run_fast(rig, dest_of(vmul, 8));
+        CHECK((rig.r.vf[1][0] & 0x7FFFFFFF) == 0);
+        CHECK((rig.r.mac & mac_u_x) != 0);
+        CHECK((rig.r.mac & mac_z_x) != 0);
+    }
+    SECTION("an exact cancellation gives zero without underflowing") {
+        rig.set({three, one, one, one}, {three, one, one, one});
+        run_fast(rig, dest_of(vsub, 8));
+        CHECK(rig.r.vf[1][0] == zero);
+        CHECK((rig.r.mac & mac_z_x) != 0);
+        CHECK((rig.r.mac & mac_u_x) == 0);
+    }
 }

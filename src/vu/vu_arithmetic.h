@@ -23,6 +23,13 @@ struct VuUpperOp {
     VuFields fields{};
 };
 
+// Whether float arithmetic rounds exactly as the PS2 does, in integer code, or uses the host's
+// SIMD, which is several times faster and can differ in the last place. Fast arithmetic needs
+// host_float::Ps2Rounding set around it. Choose before decoding anything: instructions decoded
+// already keep the choice they were decoded with. Exact is the default.
+void use_exact_vu_floats(bool exact);
+bool exact_vu_floats();
+
 // Selected by the low 11 bits. A microprogram decodes each instruction once and keeps the result.
 VuUpperOp decode_vu_upper(u32 raw);
 

@@ -171,3 +171,12 @@ who held the EE back, how many reads waited, why the JIT fell back. Each was wri
 throwaway census, then again. They're now part of `--stats`, alongside the guest's pictures per
 second, and the benchmark records each scene's frame.
 
+**The accuracy contract sets the ceiling.** After all of that, Katamari Damacy's compiled EE code
+was about 1% of one thread's time. The rest went on keeping timing exact at every instruction,
+which made each 8-instruction block check Count, interrupts and page tables, and on emulating
+the PS2's floats bit for bit, which made one VU instruction cost what a host does in a twentieth
+of the time. Both were good choices for learning the machine, and both found real bugs. Neither
+is what the guest needs to run correctly: it needs determinism, and floats that clamp and round
+as the PS2's do, and fast emulators keep both at the granularity of blocks and handshakes. M9
+moves the contract there, and keeps the exact paths as references to test against.
+

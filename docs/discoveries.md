@@ -1324,6 +1324,26 @@ quarter of the EE's thread in Disgaea; halving their cost would gain about 5% th
 also waits on the GS. The larger lever is the one VU JITs use: most flags are overwritten before
 anything reads them, so with their liveness known they needn't be worked out at all.
 
+### Fast floats
+
+*Decision.* The vector units' arithmetic now uses the host's SIMD by default. PS2 floats have
+no infinities or denormals, so operands with exponent 255 clamp to the host's largest value and
+exponent 0 reads as zero, and rounding toward zero, set in the host's float mode, gives the
+largest value on overflow as the PS2 clamps. Flags come from the result with a few vector
+instructions. Across 2,000 random instructions of every kind it's within the last place of the
+exact path, with the same zero and sign flags; underflow is flagged where non-zero operands
+give zero, but not for an exact cancellation. `--exact-floats` keeps the bit-exact path, and the
+system checks run the BIOS menu both ways.
+
+*Surprise.* The host's float mode belongs to the thread, not the fiber, and a process can stop
+in the middle of a run. So each process now keeps the mode it left off in, the scheduler and its
+events always run in the standard mode, and only VU runs and EE runs set the PS2 one: whichever
+thread runs a domain, its float code sees the same mode.
+
+*Observed.* One instruction went from 14 to 30 ns down to 9 to 15, which moved the benchmark
+scenes by a few percent at most: the call through a pointer and the flags are most of what's
+left, and both are what a JIT removes. The BIOS menu's frame changed, and looked the same.
+
 ## Still unexplained
 
 - What the block at `0x1A000000` is.

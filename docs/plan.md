@@ -199,8 +199,8 @@ from the single-domain baseline are understood.
 ### M7: Speed and extensions
 
 - [x] EE JIT with differential testing against the interpreter (`--jit`)
-- [ ] VU JIT
-- [ ] Vulkan GS rasterizer
+- [ ] VU JIT (now in M9)
+- [ ] Vulkan GS rasterizer (now in M9, as a GPU GS)
 - [ ] `make_super_ps2()` experiments
 
 ### M8: The PS2 as a network
@@ -242,6 +242,36 @@ links: streams, mailboxes, interrupts and doorbells.
 
 **Done when:** the benchmark scenes give the same frames with any number of threads, and each
 runs at real speed or better.
+
+### M9: Several times real speed
+
+Measuring M8 showed where the time goes: in Katamari Damacy on one thread, the EE's compiled code
+is about 1%, while the scheduler, the interpreter behind the JIT, VU arithmetic and VU1's
+dispatch are 15% each. Two parts of the accuracy contract set that ceiling, and this milestone
+changes them:
+
+- **Timing per block and per handshake, not per instruction.** Runs stay deterministic, and
+  give the same frames on any number of threads, and snapshots stay exact. But a JIT matches a
+  reference model of its own granularity rather than the interpreter instruction by instruction,
+  and units run to their next handshake instead of in slices.
+- **Fast floats by default, exact floats as a reference.** The vector units and the FPU use the
+  host's SIMD, with the PS2's clamping and rounding toward zero, and work out only the flags
+  something will read. The bit-exact emulation stays behind a switch, and differential tests
+  report where the two disagree.
+
+- [ ] VU JIT: microprograms compiled to native SIMD, whole programs at a time, with flag
+      liveness, matching a reference VU that keeps the same timing
+- [x] Fast floats for the vector units: host SIMD with PS2 clamping, rounding toward zero in a
+      host mode set per run, and the exact path behind `--exact-floats`
+- [ ] Fast floats for the EE's FPU
+- [ ] EE JIT compiling the FPU, MMI and COP2 natively, with one cycle counter per run and
+      Count worked out when read
+- [ ] Coarse scheduling: units run to their next handshake, DMA moves whole transfers, and
+      streams move in bulk
+- [ ] A GPU GS, once the CPU side stops being the limit
+
+**Done when:** the benchmark scenes run at several times real speed, with the same frames on
+any number of threads, and the exact paths still pass their differential tests.
 
 ## Testing
 

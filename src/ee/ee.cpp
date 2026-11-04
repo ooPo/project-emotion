@@ -1,5 +1,10 @@
 #include "ee/ee.h"
 
+#include "common/host_float.h"
+#include "vu/vu_arithmetic.h"
+
+#include <optional>
+
 #include <utility>
 
 Ee::Ee(Scheduler& scheduler, std::unique_ptr<EeEngine> engine)
@@ -13,7 +18,15 @@ void Ee::main() {
             engine_ = std::move(next_engine_);
             engine_->watch_remote_reads([this] { return remote_reads(); });
         }
-        const u64 spent = engine_->run(state_, cycles_until_limit());
+        u64 spent = 0;
+        {
+            // VU0's macro instructions, done fast, need the host mode set for them.
+            std::optional<host_float::Ps2Rounding> rounding;
+            if (!exact_vu_floats()) {
+                rounding.emplace();
+            }
+            spent = engine_->run(state_, cycles_until_limit());
+        }
         if (engine_->ended_idle()) {
             // A loop polling another domain looks again a while after it read, by guest time.
             wait_idle(spent - engine_->skipped_cycles(),

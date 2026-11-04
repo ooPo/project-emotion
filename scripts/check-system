@@ -310,6 +310,8 @@ def main():
         "disc-dvd": lambda: check_disc(one, ["--dvd"], "disc-dvd", expected, actual),
         "snapshot": lambda: check_snapshot(one, "snapshot", "disc-dvd", expected),
         "menu-t": lambda: check_menu(threaded, "menu-t", expected, actual, key="menu"),
+        # The bit-exact floats stay a reference, with a hash of their own.
+        "menu-exact": lambda: check_menu(["--exact-floats"], "menu-exact", expected, actual),
         "disc-dvd-t": lambda: check_disc(threaded, ["--dvd"], "disc-dvd-t", expected, actual,
                                          key="disc-dvd"),
         "snapshot-t": lambda: check_snapshot(threaded, "snapshot-t", "disc-dvd", expected),

@@ -94,6 +94,7 @@ private:
     Tick deadline_ = 0;
     std::string_view blocked_on_;
     bool parked_ = true;
+    unsigned float_mode_; // The host float mode it left off in, which its thread can't keep
     bool idle_ = false;
     bool resume_idle_ = false; // Reached another process's slice while idle
     u64 idle_since_ = 0;       // The domain's count of happenings when it went idle
