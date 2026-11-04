@@ -132,6 +132,7 @@ private:
     void write_transfer_bytes(u64 value);
     void write_transfer_pixel(u32 value);
     void write_transfer_pixels(std::span<const u32> pixels);
+    void queue_transfer_pixel(u32 value);
     u32 read_transfer_pixel();
     void advance_transfer();
     void copy_local_to_local();

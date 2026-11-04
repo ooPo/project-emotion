@@ -416,24 +416,53 @@ void Gs::write_transfer_pixels(std::span<const u32> pixels) {
     const auto width = static_cast<u32>(bits(buffer, 53, 48));
     const auto left = static_cast<u32>(bits(position, 42, 32));
     const auto top = static_cast<u32>(bits(position, 58, 48));
-    const bool direct = drawing_.idle() && !upload_;
-    VramSurface surface = vram_.surface(psm, base, width);
-
-    for (const u32 pixel : pixels) {
-        if (!transfer_active_) {
-            break;
-        }
-        if (direct) {
+    if (drawing_.idle() && !upload_) {
+        VramSurface surface = vram_.surface(psm, base, width);
+        for (const u32 pixel : pixels) {
+            if (!transfer_active_) {
+                break;
+            }
             surface.write((left + transfer_x_) % coordinate_range,
                           (top + transfer_y_) % coordinate_range, pixel);
             advance_transfer();
-        } else {
-            write_transfer_pixel(pixel);
+        }
+    } else {
+        for (const u32 pixel : pixels) {
+            if (!transfer_active_) {
+                break;
+            }
+            queue_transfer_pixel(pixel);
+            advance_transfer();
         }
     }
     if (!transfer_active_) {
         submit_upload();
     }
+}
+
+// Queued draws might read what an upload replaces, or write over it later, so it waits in line
+// behind them. Until then, its pages count as being drawn.
+void Gs::queue_transfer_pixel(u32 value) {
+    if (!upload_) {
+        const u64 buffer = registers_[reg_bitbltbuf];
+        const u64 position = registers_[reg_trxpos];
+        const u64 size = registers_[reg_trxreg];
+        upload_ = std::make_shared<GsUpload>(GsUpload{
+            .psm = static_cast<Psm>(bits(buffer, 61, 56)),
+            .base = static_cast<u32>(bits(buffer, 45, 32)),
+            .width = static_cast<u32>(bits(buffer, 53, 48)),
+            .left = static_cast<u32>(bits(position, 42, 32)),
+            .top = static_cast<u32>(bits(position, 58, 48)),
+            .columns = static_cast<u32>(bits(size, 11, 0)),
+            .x = transfer_x_,
+            .y = transfer_y_,
+            .pixels = {},
+            .pages = transfer_pages_,
+        });
+        upload_->pixels.reserve(bits(size, 11, 0) * bits(size, 43, 32));
+        drawn_pages_.add(transfer_pages_);
+    }
+    upload_->pixels.push_back(value);
 }
 
 void Gs::write_transfer_pixel(u32 value) {
@@ -447,24 +476,7 @@ void Gs::write_transfer_pixel(u32 value) {
             (static_cast<u32>(bits(position, 42, 32)) + transfer_x_) % coordinate_range,
             (static_cast<u32>(bits(position, 58, 48)) + transfer_y_) % coordinate_range, value);
     } else {
-        // Queued draws might read what this replaces, or write over it later, so it waits in
-        // line behind them. Until then, its pages count as being drawn.
-        if (!upload_) {
-            upload_ = std::make_shared<GsUpload>(GsUpload{
-                .psm = static_cast<Psm>(bits(buffer, 61, 56)),
-                .base = static_cast<u32>(bits(buffer, 45, 32)),
-                .width = static_cast<u32>(bits(buffer, 53, 48)),
-                .left = static_cast<u32>(bits(position, 42, 32)),
-                .top = static_cast<u32>(bits(position, 58, 48)),
-                .columns = static_cast<u32>(bits(registers_[reg_trxreg], 11, 0)),
-                .x = transfer_x_,
-                .y = transfer_y_,
-                .pixels = {},
-                .pages = transfer_pages_,
-            });
-            drawn_pages_.add(transfer_pages_);
-        }
-        upload_->pixels.push_back(value);
+        queue_transfer_pixel(value);
     }
 
     advance_transfer();
