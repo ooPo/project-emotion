@@ -100,10 +100,14 @@ constexpr bool has_lane(u32 dest, u32 lane) {
 } // namespace
 
 bool VectorUnits::vu1_busy() {
+    bool running = false;
+    const auto look = [&] { running = busy && busy(1); };
     if (vu1_shared_) {
-        return vu1_running_view_;
+        vu1_changes_.synchronize(look);
+    } else {
+        look();
     }
-    return busy && busy(1);
+    return running;
 }
 
 void VectorUnits::write_vu1_window(VuRegisters& registers, u32 quadword, u32 lane, u32 value) {
@@ -124,21 +128,31 @@ void VectorUnits::write_vu1_window(VuRegisters& registers, u32 quadword, u32 lan
     }
 }
 
+u32 VectorUnits::read_vu1_window(u32 quadword, u32 lane) {
+    VuRegisters& registers = vu1_.registers();
+    if (quadword < window_integers) {
+        return registers.vf[quadword - window_start][lane];
+    }
+    if (lane != 0) {
+        return 0;
+    }
+    if (quadword < window_controls) {
+        return registers.vi[quadword - window_integers];
+    }
+    const u32* control = window_control(registers, quadword - window_controls);
+    return control != nullptr ? *control : 0;
+}
+
 u32 VectorUnits::read_vu0_data(u32 quadword, u32 lane) {
     if (quadword >= window_start && quadword < window_end) {
-        VuRegisters& registers = vu1_shared_ ? vu1_view_ : vu1_.registers();
-
-        if (quadword < window_integers) {
-            return registers.vf[quadword - window_start][lane];
+        u32 value = 0;
+        const auto look = [&] { value = read_vu1_window(quadword, lane); };
+        if (vu1_shared_) {
+            vu1_changes_.synchronize(look);
+        } else {
+            look();
         }
-        if (lane != 0) {
-            return 0;
-        }
-        if (quadword < window_controls) {
-            return registers.vi[quadword - window_integers];
-        }
-        const u32* control = window_control(registers, quadword - window_controls);
-        return control != nullptr ? *control : 0;
+        return value;
     }
 
     u32 value;
@@ -150,7 +164,6 @@ u32 VectorUnits::read_vu0_data(u32 quadword, u32 lane) {
 void VectorUnits::write_vu0_data(u32 quadword, u32 lane, u32 value) {
     if (quadword >= window_start && quadword < window_end) {
         if (vu1_shared_) {
-            write_vu1_window(vu1_view_, quadword, lane, value); // So the EE sees its own write
             vu1_changes_.write_window(quadword, lane, value);
         } else {
             write_vu1_window(quadword, lane, value);
@@ -361,7 +374,6 @@ void VectorUnits::write_control(u32 reg, u32 value) {
         }
         if ((value & fbrst_reset_vu1) != 0) {
             if (vu1_shared_) {
-                vu1_view_.reset();
                 vu1_changes_.reset();
             } else {
                 vu1_.reset();

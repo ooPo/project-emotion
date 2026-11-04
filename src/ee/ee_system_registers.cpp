@@ -81,8 +81,7 @@ u128 EeSystemRegisters::read(u32 address, unsigned bytes) {
     u128 value{};
 
     if (address >= Sif::ee_base && address < Sif::ee_end) {
-        value.words[0] = sif_.read(address - Sif::ee_base);
-        return value;
+        return sif_.read(address, bytes);
     }
 
     switch (address) {
@@ -102,7 +101,7 @@ u128 EeSystemRegisters::read(u32 address, unsigned bytes) {
 
 void EeSystemRegisters::write(u32 address, unsigned bytes, u128 value) {
     if (address >= Sif::ee_base && address < Sif::ee_end) {
-        sif_.write_from_ee(address - Sif::ee_base, value.words[0]);
+        sif_.write(address, bytes, value);
         return;
     }
 

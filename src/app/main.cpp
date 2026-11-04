@@ -504,8 +504,8 @@ void print_stats(const Ps2& ps2, Tick guest, std::chrono::nanoseconds wall) {
                  100.0 * cycles / ee_cycles_per_second / host);
 
     const std::size_t domains = ps2.machine.domains();
-    constexpr std::array<std::string_view, 3> names = {"EE", "IOP", "graphics"};
-    const std::size_t gs_domain = domains == 3 ? 2 : 0;
+    constexpr std::array<std::string_view, 4> names = {"EE", "IOP", "graphics", "GS"};
+    const std::size_t gs_domain = domains == 4 ? 3 : 0;
     const GsDrawThread::HostTime drawing = ps2.gs.drawing_time();
     const auto host_time = ps2.machine.host_time();
 
@@ -518,10 +518,6 @@ void print_stats(const Ps2& ps2, Tick guest, std::chrono::nanoseconds wall) {
             std::print(", of its running {:.2f} s waiting for drawing", seconds(drawing.waiting));
         }
         std::println("");
-    }
-    if (host_time) {
-        std::println("stats: meetings {:.2f} s {:.1f}%", seconds(host_time->meeting),
-                     share(seconds(host_time->meeting)));
     }
 
     const double drawn = seconds(drawing.drawing);
@@ -654,7 +650,7 @@ int usage() {
     std::println(stderr, "  --trace       also log every instruction");
     std::println(stderr, "  --window      show the display in a window");
     std::println(stderr, "  --progress    print the machine's state every billion cycles");
-    std::println(stderr, "  --threaded    run the IOP, and VU1 with VIF1, on threads of their own");
+    std::println(stderr, "  --threaded    run the IOP, VU1 and VIF1, and the GS on threads");
     std::println(stderr, "  --jit         compile EE code instead of interpreting it");
     std::println(stderr, "  --stats       report the speed, and where host time went");
     std::println(stderr, "  --elf <path>  with --bios, run a program once the kernel is up");

@@ -2,6 +2,8 @@
 
 #include "sim/scheduler.h"
 
+#include <limits>
+
 #include <cassert>
 #include <utility>
 
@@ -26,14 +28,20 @@ void Process::run_until(Tick deadline) {
     fiber_->resume();
 }
 
-void Process::wait_idle(u64 cycles) {
+void Process::wait_idle(u64 cycles, u64 at_most) {
     parked_ = true;
     idle_ = true;
     resume_idle_ = false;
     idle_since_ = scheduler_.happenings_;
     now_ += cycles * ticks_per_cycle_;
+    idle_until_ =
+        at_most == no_limit ? std::numeric_limits<Tick>::max() : now_ + at_most * ticks_per_cycle_;
     fiber_->suspend();
     parked_ = false;
+}
+
+u64 Process::remote_reads() const {
+    return scheduler_.remote_reads();
 }
 
 void Process::block(std::string_view reason) {

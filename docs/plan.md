@@ -215,9 +215,14 @@ links: streams, mailboxes, interrupts and doorbells.
       interrupts, and how far each unit could run ahead before needing input, per frame
 - [ ] Links as types of their own, each item or value carrying its time: streams, mailboxes
       with a short history, interrupts and doorbells
-- [ ] Units that run on their own clocks to the newest input they have, and wait only at a link
-- [ ] The GS as a unit of its own, consuming the GIF's stream, and raising its interrupts and
-      vblank as messages
+- [x] Units that run on their own clocks to the newest input they have, and wait only at a link
+      (a leading EE and following domains, with messages carrying their times, synchronised
+      reads in place of boundary views, and one copy of the SIF's registers)
+- [x] Loops that poll with a timeout counter, as gsKit waits for PATH3, cheap across domains:
+      polled status registers answer from a synchronised read up to 256 cycles old
+- [x] The GS as a unit of its own, consuming the GIF's stream, and raising its interrupts and
+      vblank as messages (its own domain in `--threaded`, the GIF's writes reaching it as
+      messages)
 - [ ] VIF1 and VU1 as a unit following the EE, with `VPU_STAT`, VIF status and VU1's memory as
       synchronising reads
 - [ ] The GIF merging PATH1, PATH2 and PATH3 in time order, by the hardware's priorities
@@ -227,7 +232,7 @@ links: streams, mailboxes, interrupts and doorbells.
 - [ ] Fewer events: VU1 running to its next handshake, SPU2 in batches, timers worked out when
       read
 - [ ] One model for every layout, so that the number of threads changes speed and nothing else
-- [ ] The global clock, its windows and its boundary views retired
+- [x] The global clock, its windows and its boundary views retired
 
 **Done when:** the benchmark scenes give the same frames with any number of threads, and each
 runs at real speed or better.

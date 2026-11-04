@@ -1107,6 +1107,52 @@ time without running until an event fires in its domain, it gets a slice ahead o
 process there, or a boundary changes things. Every system check kept its hash, and runs stopped
 every billion cycles by `--progress` now match unbroken ones by design.
 
+### A clock without boundaries
+
+*Decision.* M8's clock is built: the EE's domain leads, the others follow, every crossing is a
+message carrying its time, and the EE reads another domain by waiting until it stands at exactly
+the EE's time. Boundary views and the SIF's two journalled copies are gone. Threaded runs repeat
+exactly, saved states resume exactly, and one domain's hashes didn't move. The threaded menu and
+disc boot have new hashes, since followers' signals now arrive a lookahead late rather than at
+the next boundary; the frames looked right.
+
+*Surprise.* The first version ran threaded Katamari Damacy at 60% where the lockstep clock gave
+104%, and the graphics domain's busy time doubled. Each streamed quadword is a message, and
+messages waited in a vector that was sorted whole on every arrival and erased from the front on
+every delivery. A deque, with a merge only when senders interleave, brought it back to 95%.
+
+*Surprise.* A synchronised read is exact, but each one costs a step of the other domain. gsKit
+waits for PATH3 with a loop that reads GIF_STAT and counts to a timeout, which the poll-loop
+detector rejects because of the counter, so a threaded disc boot synchronises with the graphics
+domain on every pass: about 100 million times in three billion cycles. Letting the EE step the
+graphics domain itself, rather than waking its thread, and skipping the lock when nothing has
+arrived, brought the boot from twice one domain's time to 1.7 times.
+
+*Decision.* Rather than teach the EE to skip counted loops, which means working out how many
+passes remain, a polled status register in another domain answers from a synchronised read up
+to 256 cycles old, unless the EE has written to that device since. The threaded disc boot went
+from 445 s to 193 s, the same as one domain, and no hash moved: nothing in the system checks
+depended on seeing those registers change within 256 cycles.
+
+*Observed.* A loop polling another domain's register, such as SIF's flags, can't hear of a
+change there, since nothing happens in its own domain. Such a loop now goes idle for at most
+1,024 cycles before reading again, which cost nothing measurable.
+
+### The EE and VU1 take turns
+
+*Observed.* Giving the GS a domain of its own cut the graphics domain's busy time in Katamari
+Damacy from 68% to 51%, and gained nothing. Timing the EE's thread showed why: of 25.3 s, it
+spent 11.9 s held back because a follower was a lookahead behind, and only 1.7 s waiting at
+reads, while the EE's own work (11.9 s) and the graphics domain's (13.3 s) add up to the whole
+run. The game kicks VU1 and polls `VPU_STAT` until it's done, so the two barely overlap, as on
+hardware. Publishing progress four times per lookahead, letting the EE step held-back followers
+itself (the IOP's sleeping thread held it back most often, but waking it wasn't the cost), and a
+lookahead four times longer (101% against 94%) each changed little, so they were dropped. What's
+left is each unit's own speed, not the clock. VU1 is only about 7.4 s of the 25, so even doubling
+its speed would gain about 15%. Decoding each instruction pair once, and gathering the float
+flags of all four lanes at once, didn't move the VU microbenchmark (19 ns a pair) beyond noise,
+though the profile blamed dispatch and those flags; both were dropped.
+
 ## Still unexplained
 
 - What the block at `0x1A000000` is.

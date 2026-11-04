@@ -10,9 +10,10 @@ void Ee::main() {
         if (next_engine_) {
             engine_ = std::move(next_engine_);
         }
+        const u64 reads = remote_reads();
         const u64 spent = engine_->run(state_, cycles_until_limit());
         if (engine_->ended_idle()) {
-            wait_idle(spent);
+            wait_idle(spent, remote_reads() != reads ? remote_poll_interval : no_limit);
         } else {
             wait_parked(spent);
         }

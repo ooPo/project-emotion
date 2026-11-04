@@ -17,6 +17,7 @@
 #include <memory>
 #include <optional>
 #include <span>
+#include <stdexcept>
 #include <string>
 #include <tuple>
 #include <type_traits>
@@ -78,41 +79,52 @@ private:
     std::unique_ptr<Clock> clock_;
 };
 
-// A device on another domain's bus. Reaching it means waiting for the next boundary, where the
-// access happens with every domain paused, so it's for registers touched now and then.
+// A device in another domain, as the leading domain's bus sees it. Each access waits until that
+// domain stands at the accessor's time, so it sees the device exactly as it is then.
+//
+// Registers that software polls are the exception. Waiting on every pass of a polling loop costs
+// a step of the other domain each time, so a polled register answers from the last read, if that
+// was at most `polled_age` ago and nothing has been written to the device since. That depends
+// only on guest time, so runs still repeat exactly.
 class RemoteDevice : public IoDevice {
 public:
-    RemoteDevice(Clock* clock, Scheduler& from, IoDevice& device)
-        : clock_{clock}, from_{from}, device_{device} {}
+    void serialize(StateArchive& archive) { archive(polled_); }
+
+    // 256 EE cycles: under a microsecond, and a few dozen passes of a polling loop.
+    static constexpr Tick polled_age = 256 * ticks_per_ee_cycle;
+
+    RemoteDevice(Clock* clock, Scheduler& from, Scheduler& to, IoDevice& device)
+        : clock_{clock}, from_{from}, to_{to}, device_{device} {}
+
+    // A register, by address and size in bytes, that may answer from a recent read.
+    void poll(u32 address, unsigned bytes) { polled_.push_back({address, bytes, {}, 0, false}); }
 
     u128 read(u32 address, unsigned bytes) override;
     void write(u32 address, unsigned bytes, u128 value) override;
 
-    // A register to read from a view taken at each boundary, instead of waiting for one. It must
-    // be one that reading doesn't change, such as a status register that software polls.
-    void view(u32 address, unsigned bytes) { views_.push_back({address, bytes, {}}); }
-
-    // Takes the views again, with every domain paused.
-    void update_views();
-
 private:
-    struct View {
+    struct Polled {
         u32 address;
-        unsigned bytes;
+        u32 bytes;
         u128 value;
+        Tick read_at;
+        bool valid;
     };
+
+    u128 read_now(u32 address, unsigned bytes);
 
     Clock* clock_;
     Scheduler& from_;
+    Scheduler& to_;
     IoDevice& device_;
-    std::vector<View> views_;
+    std::vector<Polled> polled_;
 };
 
 class MachineBuilder {
 public:
-    // A window is how far domains may run before they meet. Each meeting costs about a
-    // microsecond, while anything crossing domains waits up to a window in guest time. In
-    // Katamari Damacy, 4,096 EE cycles (14 µs) gains most of what longer windows would.
+    // The lookahead: how far the leading domain may run ahead of the slowest follower, and so how
+    // long a follower's messages take to reach it. 4,096 EE cycles (14 µs) keeps those delays
+    // where the boundaries of earlier clocks put them.
     static constexpr Tick default_window = 4096 * ticks_per_ee_cycle;
 
     explicit MachineBuilder(Tick slice = Scheduler::default_slice, Tick window = default_window)
@@ -144,8 +156,8 @@ public:
         return reference;
     }
 
-    // Connects two ports. Between domains, the channel is an outbox and an inbox, and its contents
-    // move at boundaries, as much as the inbox has room for.
+    // Connects two ports. Between domains, the writer's channel hands each item straight to the
+    // clock, which delivers it to the reader's channel at its time.
     template <class T>
     void connect(Output<T>& from, Input<T>& to, std::string name, std::size_t capacity) {
         assert(from.channel_ == nullptr && to.channel_ == nullptr);
@@ -153,8 +165,8 @@ public:
         const std::size_t sender = domain_of(&from);
         const std::size_t receiver = domain_of(&to);
 
-        // Across domains, contents move only at boundaries, so each end holds a window's worth at
-        // one item per EE cycle. A FIFO's own size would limit a DMA channel to a FIFO per window.
+        // A follower's items arrive a lookahead late, in bursts as long as the reader takes to
+        // catch up, so the reader's end holds a lookahead's worth at one item per EE cycle.
         if (sender != receiver) {
             capacity = std::max<std::size_t>(capacity, machine_.window_ / ticks_per_ee_cycle);
         }
@@ -163,9 +175,22 @@ public:
         from.channel_ = outbox;
         to.channel_ = sender == receiver ? outbox : make_channel<T>(receiver, name, capacity);
 
-        if (sender != receiver) {
-            machine_.clock_->on_boundary(
-                [outbox, inbox = to.channel_](Tick) { outbox->move_into(*inbox); });
+        if (sender == receiver) {
+            return;
+        }
+        if constexpr (!std::is_same_v<T, u128>) {
+            throw std::logic_error{"a channel between domains must carry quadwords"};
+        } else {
+            Clock* clock = machine_.clock_.get();
+            Scheduler* writer = machine_.schedulers_[sender].get();
+            const u32 stream = clock->add_stream(
+                *machine_.schedulers_[receiver],
+                [inbox = to.channel_](const u128& item) { return inbox->try_push(item); });
+            outbox->set_on_data([outbox, clock, writer, stream] {
+                while (const auto item = outbox->try_pop()) {
+                    clock->send(*writer, stream, *item);
+                }
+            });
         }
     }
 
@@ -177,16 +202,23 @@ public:
         extra.channel_ = to.channel_;
     }
 
-    // A callback for `from` that calls `action` in `to`'s domain: at once in the same domain, or at
-    // the next boundary from another, with the arguments it was given. Arguments are up to four
-    // integers or flags, which travel between domains as plain data.
+    // A callback for `from` that calls `action` in `to`'s domain: at once in the same domain, or as
+    // a message at the sender's time from another, with the arguments it was given. Arguments are
+    // up to four integers or flags, which travel between domains as plain data.
     template <class Action> auto link(const void* from, const void* to, Action action) {
         return link_with(from, to, std::move(action), argument_types<Action>{});
     }
 
     // The device as `from` should see it on a bus: itself in the same domain, or a stand-in that
-    // waits for a boundary from another.
-    IoDevice& reach(const void* from, IoDevice& device);
+    // waits for its domain to reach `from`'s time. `polled` lists registers, by address and size
+    // in bytes, that software polls, which may answer from a recent read; see RemoteDevice.
+    IoDevice& reach(const void* from, IoDevice& device,
+                    std::initializer_list<std::pair<u32, unsigned>> polled = {});
+
+    // A way for `from`, in the leading domain, to run an action with `to`'s domain standing at
+    // `from`'s time, as for reading a device there. In one domain, it just runs the action.
+    std::function<void(const std::function<void()>&)> synchronizer(const void* from,
+                                                                   const void* to);
 
 private:
     // The parameter types of a lambda's call operator.
@@ -230,26 +262,6 @@ private:
     }
 
 public:
-    // As reach(), with registers that `from` reads from a view taken at each boundary, so that
-    // polling them doesn't wait. Each is an address and a size in bytes.
-    IoDevice& reach(const void* from, IoDevice& device,
-                    std::initializer_list<std::pair<u32, unsigned>> views);
-
-    // Work to do at every boundary, after channel contents move. A machine of one domain has
-    // no boundaries, so this does nothing there.
-    void on_boundary(std::function<void(Tick)> work) {
-        if (machine_.clock_) {
-            machine_.clock_->on_boundary(std::move(work));
-        }
-    }
-
-    // Work to do last at every boundary, after posted calls.
-    void after_boundary(std::function<void()> work) {
-        if (machine_.clock_) {
-            machine_.clock_->after_boundary(std::move(work));
-        }
-    }
-
     Machine build() { return std::move(machine_); }
 
 private:

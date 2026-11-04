@@ -2,118 +2,140 @@
 
 #include "common/state_archive.h"
 #include "common/types.h"
+#include "sim/scheduler.h"
 
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <deque>
 #include <exception>
 #include <functional>
 #include <memory>
+#include <mutex>
+#include <optional>
 #include <thread>
 #include <vector>
 
-class Process;
 class Scheduler;
 
-// Keeps several domains in step. Each domain is a scheduler on a host thread of its own, and they
-// all run to the same boundary, one window at a time, then meet. Everything that crosses domains
-// happens there, with every domain paused, in a fixed order: channel contents, then posted
-// messages, then accesses that had to wait. An access that waits is the last thing its process
-// did in the window, so what it sent before arrives first. A run depends only on guest state,
-// however the threads happen to be timed.
+// Keeps several domains in step, each a scheduler on a host thread of its own. The first domain
+// leads, and the rest follow it. There are no boundaries: each domain publishes how far it has
+// run, and runs on as far as is safe.
+//
+// - A follower runs no further than the leader has. Whatever the leader sends it is there before
+//   its time comes.
+// - The leader runs no further than the slowest follower plus the lookahead. A follower's
+//   messages take the lookahead to arrive, so the leader has them before their time.
+//
+// Everything that crosses domains is a message with a time: its sender's time, plus the lookahead
+// from a follower. A domain runs in segments up to each message's time, and takes messages in
+// between: after every event before their time, before any at it, ordered by sender and then the
+// order sent. Where those segments fall doesn't matter, since nothing depends on where a run
+// stops. The leader reads a follower's state by waiting until the follower stands
+// exactly at the leader's time. So what a domain sees depends only on guest time, never on how
+// the host's threads happen to run. See docs/architecture.md.
 class Clock {
 public:
-    explicit Clock(Tick window);
+    explicit Clock(Tick lookahead);
     ~Clock();
 
     Clock(const Clock&) = delete;
     Clock& operator=(const Clock&) = delete;
 
-    // The first domain runs on the thread that calls run_until().
+    // The first domain leads, and runs on the thread that calls run_until().
     void add_domain(Scheduler& scheduler);
     std::size_t domains() const { return domains_.size(); }
-    Tick window() const { return window_; }
-    Tick time() const { return time_; }
-    void set_time(Tick time) { time_ = time; }
+    Tick lookahead() const { return lookahead_; }
 
-    // Host time spent so far, for seeing where it goes: running each domain, and meeting. The
-    // rest of each domain's thread is waiting for the others. Read it between runs.
+    // Where the last run_until() left every domain.
+    Tick time() const { return time_; }
+    void set_time(Tick time);
+
+    // Host time spent so far running each domain. The rest of each domain's thread is waiting
+    // for the others. Read it between runs.
     struct HostTime {
         std::vector<std::chrono::nanoseconds> running;
-        std::chrono::nanoseconds meeting{};
     };
     HostTime host_time() const;
 
+    // Runs every domain to `target`, and returns with all of them there.
     void run_until(Tick target);
 
-    // A message between domains is a handler, registered while the machine is built, and up to
-    // four 32-bit arguments: plain data, so that messages still in flight can be saved.
+    // A message's handler, registered while the machine is built, with up to four 32-bit
+    // arguments: plain data, so that messages in flight can be saved.
     using Arguments = std::array<u32, 4>;
     using Handler = std::function<void(const Arguments&)>;
     u32 add_handler(Handler handler);
 
-    // From a domain's own thread: the handler runs at the next boundary, in the time of `to`.
+    // From a domain's own thread: the handler runs in `to`'s domain at the sender's time, plus the
+    // lookahead if a follower sends it.
     void post(Scheduler& from, Scheduler& to, u32 handler, const Arguments& arguments);
 
-    // The messages still waiting for a boundary.
+    // A stream between domains: each item sent arrives at the sender's time, plus the lookahead
+    // from a follower, through `accept`, which returns false if there's no room yet.
+    u32 add_stream(Scheduler& to, std::function<bool(const u128&)> accept);
+    void send(Scheduler& from, u32 stream, const u128& item);
+
+    // From the leader's thread, while it runs: waits until `to` stands at the leader's time, then
+    // runs `action`, with `to` held there. The leader sees `to` exactly as it is at that moment.
+    void synchronize(Scheduler& from, Scheduler& to, const std::function<void()>& action);
+
+    // Messages and stream items in flight.
     void serialize(StateArchive& archive);
 
-    // From a process: it stops until the next boundary, where `action` runs with every domain
-    // paused, and then it carries on from the boundary's time.
-    void stall_until_boundary(Scheduler& from, std::function<void()> action);
-
-    // Runs at every boundary, before posts and stalls, in the order added. Cross-domain channels
-    // move their contents here.
-    void on_boundary(std::function<void(Tick)> transfer) {
-        transfers_.push_back(std::move(transfer));
-    }
-
-    // Runs last at every boundary, once posted calls have run, such as to take a view of one
-    // domain for others to read in the next window.
-    void after_boundary(std::function<void()> work) { endings_.push_back(std::move(work)); }
-
-    // Runs the after_boundary() work, such as after loading a state.
-    void finish_boundary();
-
 private:
-    struct Stall {
-        Process* process;
-        std::function<void()> action;
-    };
-
-    struct Post {
-        u32 to; // A domain
-        u32 handler;
+    struct Message {
+        Tick time;
+        u32 sender;
+        u64 sequence;
+        u32 target; // A handler, or a stream
+        u32 is_stream;
         Arguments arguments;
+        u128 item;
     };
 
     struct Domain {
         Scheduler* scheduler;
-        std::vector<Stall> stalls;
-        std::vector<Post> posts;
+        u32 index;
+        std::atomic<Tick> time{0};         // How far it has run, published to the others
+        std::atomic<bool> stepping{false}; // Claimed by whichever thread runs it next
+
+        std::mutex arrivals_lock;
+        std::atomic<bool> has_arrivals{false}; // So that taking none needs no lock
+        std::vector<Message> arrivals;         // Sent here, not yet taken in
+        std::deque<Message> pending;           // Taken in, waiting for their time, in order
+        Tick held_until = 0;                   // A stream item found no room, and tries again then
+        u64 sent = 0;
+
         std::exception_ptr failure;
         std::chrono::nanoseconds running{}; // Written only by the domain's own thread
     };
 
-    void start_threads();
-    void run_domain(Domain& domain, Tick boundary);
+    Domain& domain_of(const Scheduler& scheduler);
+    Tick latency_from(const Domain& sender) const;
+    void arrive(Domain& to, Message message);
+    Tick safe_time(const Domain& domain) const;
+    void step(Domain& domain, Tick safe);
+    bool try_step(Domain& domain);
+    void rethrow_failure(const Domain& domain) const;
+    void take_arrivals(Domain& domain);
+    Tick next_delivery(const Domain& domain) const;
+    void deliver(Domain& domain, Tick now);
+    void publish(Domain& domain, Tick time);
+    void wait_for_progress(u64 seen);
     void work(std::size_t index);
-    void meet(Tick boundary);
-    Domain& domain_of(Scheduler& scheduler);
+    void start_threads();
 
-    Tick window_;
+    Tick lookahead_;
     Tick time_ = 0;
     std::vector<std::unique_ptr<Domain>> domains_;
-    std::vector<std::function<void(Tick)>> transfers_;
-    std::vector<std::function<void()>> endings_;
     std::vector<Handler> handlers_;
-    std::chrono::nanoseconds meeting_{};
+    std::vector<std::function<bool(const u128&)>> streams_;
+    std::vector<u32> stream_domains_; // Each stream's reader's domain
 
-    // Each window, the coordinator publishes a boundary and bumps the round, and each worker
-    // runs its domain and counts itself done.
-    std::atomic<u64> round_{0};
-    std::atomic<u32> running_{0};
-    Tick boundary_ = 0;
-    bool stopping_ = false;
+    // Every publish and every new target bumps progress, which waiting threads watch.
+    std::atomic<Tick> target_{0};
+    std::atomic<u64> progress_{0};
+    std::atomic<bool> stopping_{false};
     std::vector<std::thread> threads_;
 };

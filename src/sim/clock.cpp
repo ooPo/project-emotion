@@ -1,17 +1,25 @@
 #include "sim/clock.h"
 
-#include "sim/process.h"
+#include "common/thread_name.h"
 #include "sim/scheduler.h"
 
 #include <algorithm>
 #include <cassert>
+#include <limits>
 #include <stdexcept>
+#include <string>
+#include <utility>
 
 namespace {
 
-// Waiting spins first, since a window takes only microseconds and waking a sleeping thread takes
-// longer than that. Spinning for some windows' length before sleeping keeps a busy machine off
-// the kernel, while one that's paused, such as between frames in a window, still sleeps.
+constexpr Tick never = std::numeric_limits<Tick>::max();
+
+// A stream item that found its reader's FIFO full tries again this much later.
+constexpr Tick retry_delay = 8 * ticks_per_ee_cycle;
+
+// Waiting spins first, since another domain usually moves on within microseconds and waking a
+// sleeping thread takes longer than that. A paused machine, such as between frames in a window,
+// still goes to sleep.
 constexpr int spins_before_sleeping = 1 << 14;
 
 void relax() {
@@ -20,29 +28,26 @@ void relax() {
 #endif
 }
 
-template <class T, class Predicate> void wait_for(std::atomic<T>& value, Predicate done) {
-    for (int i = 0; i < spins_before_sleeping; ++i) {
-        if (done(value.load(std::memory_order_acquire))) {
-            return;
-        }
-        relax();
+bool before(const auto& a, const auto& b) {
+    if (a.time != b.time) {
+        return a.time < b.time;
     }
-    for (T seen = value.load(std::memory_order_acquire); !done(seen);
-         seen = value.load(std::memory_order_acquire)) {
-        value.wait(seen, std::memory_order_acquire);
+    if (a.sender != b.sender) {
+        return a.sender < b.sender;
     }
+    return a.sequence < b.sequence;
 }
 
 } // namespace
 
-Clock::Clock(Tick window) : window_{window} {
-    assert(window > 0);
+Clock::Clock(Tick lookahead) : lookahead_{lookahead} {
+    assert(lookahead > 0);
 }
 
 Clock::~Clock() {
     stopping_ = true;
-    round_.fetch_add(1, std::memory_order_release);
-    round_.notify_all();
+    progress_.fetch_add(1);
+    progress_.notify_all();
     for (std::thread& thread : threads_) {
         thread.join();
     }
@@ -50,11 +55,30 @@ Clock::~Clock() {
 
 void Clock::add_domain(Scheduler& scheduler) {
     assert(threads_.empty() && "domains must all exist before the clock first runs");
+    auto domain = std::make_unique<Domain>();
+    domain->scheduler = &scheduler;
+    domain->index = static_cast<u32>(domains_.size());
     scheduler.join_clock(*this);
-    domains_.push_back(std::make_unique<Domain>(Domain{&scheduler, {}, {}, {}}));
+    domains_.push_back(std::move(domain));
 }
 
-Clock::Domain& Clock::domain_of(Scheduler& scheduler) {
+void Clock::set_time(Tick time) {
+    time_ = time;
+    target_ = time;
+    for (const auto& domain : domains_) {
+        domain->time = time;
+    }
+}
+
+Clock::HostTime Clock::host_time() const {
+    HostTime time;
+    for (const auto& domain : domains_) {
+        time.running.push_back(domain->running);
+    }
+    return time;
+}
+
+Clock::Domain& Clock::domain_of(const Scheduler& scheduler) {
     for (const auto& domain : domains_) {
         if (domain->scheduler == &scheduler) {
             return *domain;
@@ -63,76 +87,203 @@ Clock::Domain& Clock::domain_of(Scheduler& scheduler) {
     throw std::logic_error{"that scheduler isn't one of this clock's domains"};
 }
 
+Tick Clock::latency_from(const Domain& sender) const {
+    return sender.index == 0 ? 0 : lookahead_;
+}
+
 u32 Clock::add_handler(Handler handler) {
     handlers_.push_back(std::move(handler));
     return static_cast<u32>(handlers_.size() - 1);
 }
 
+u32 Clock::add_stream(Scheduler& to, std::function<bool(const u128&)> accept) {
+    stream_domains_.push_back(domain_of(to).index);
+    streams_.push_back(std::move(accept));
+    return static_cast<u32>(streams_.size() - 1);
+}
+
+void Clock::arrive(Domain& to, Message message) {
+    const std::lock_guard lock{to.arrivals_lock};
+    to.arrivals.push_back(message);
+    to.has_arrivals.store(true, std::memory_order_release);
+}
+
 void Clock::post(Scheduler& from, Scheduler& to, u32 handler, const Arguments& arguments) {
-    const auto target = std::ranges::find_if(
-        domains_, [&](const auto& domain) { return domain->scheduler == &to; });
-    if (target == domains_.end()) {
-        throw std::logic_error{"that scheduler isn't one of this clock's domains"};
-    }
-    domain_of(from).posts.push_back(
-        {static_cast<u32>(target - domains_.begin()), handler, arguments});
+    Domain& sender = domain_of(from);
+    arrive(domain_of(to), Message{from.now() + latency_from(sender),
+                                  sender.index,
+                                  sender.sent++,
+                                  handler,
+                                  0,
+                                  arguments,
+                                  {}});
 }
 
-void Clock::serialize(StateArchive& archive) {
-    for (const auto& domain : domains_) {
-        archive(domain->posts);
+void Clock::send(Scheduler& from, u32 stream, const u128& item) {
+    Domain& sender = domain_of(from);
+    arrive(
+        *domains_[stream_domains_.at(stream)],
+        Message{
+            from.now() + latency_from(sender), sender.index, sender.sent++, stream, 1, {}, item});
+}
+
+// The furthest a domain can run without missing anything sent to it.
+Tick Clock::safe_time(const Domain& domain) const {
+    Tick safe = target_.load(std::memory_order_acquire);
+    for (const auto& other : domains_) {
+        if (other.get() == &domain) {
+            continue;
+        }
+        const Tick reached = other->time.load(std::memory_order_acquire);
+        const Tick limit = other->index == 0 ? reached : reached + lookahead_;
+        safe = std::min(safe, limit);
+    }
+    return safe;
+}
+
+// Merges what has arrived into the pending messages, in order. When each arrived doesn't matter,
+// since the order is the messages' own.
+void Clock::take_arrivals(Domain& domain) {
+    if (!domain.has_arrivals.load(std::memory_order_acquire)) {
+        return;
+    }
+    std::vector<Message> arrived;
+    {
+        domain.has_arrivals.store(false, std::memory_order_relaxed);
+        const std::lock_guard lock{domain.arrivals_lock};
+        arrived.swap(domain.arrivals);
+    }
+    if (arrived.empty()) {
+        return;
+    }
+    // Each sender's messages come in order, so usually they all go on the end as they are.
+    const auto order = [](const Message& a, const Message& b) { return before(a, b); };
+    if (!std::ranges::is_sorted(arrived, order)) {
+        std::ranges::sort(arrived, order);
+    }
+    const auto middle = static_cast<std::ptrdiff_t>(domain.pending.size());
+    const bool in_order = domain.pending.empty() || !before(arrived.front(), domain.pending.back());
+    domain.pending.insert(domain.pending.end(), arrived.begin(), arrived.end());
+    if (!in_order) {
+        std::inplace_merge(domain.pending.begin(), domain.pending.begin() + middle,
+                           domain.pending.end(), order);
     }
 }
 
-void Clock::stall_until_boundary(Scheduler& from, std::function<void()> action) {
-    if (!from.has_current()) {
-        throw std::logic_error{"only a process can wait for another domain"};
+Tick Clock::next_delivery(const Domain& domain) const {
+    if (domain.pending.empty()) {
+        return never;
     }
+    return std::max(domain.pending.front().time, domain.held_until);
+}
 
-    Process& process = from.current();
-    domain_of(from).stalls.push_back({&process, std::move(action)});
-    process.block("another domain");
+// Hands over everything due by now, in order. A stream item that finds no room waits, and so does
+// everything behind it, which keeps the order.
+void Clock::deliver(Domain& domain, Tick now) {
+    while (!domain.pending.empty() && domain.pending.front().time <= now) {
+        const Message& message = domain.pending.front();
+        if (message.is_stream != 0) {
+            if (!streams_[message.target](message.item)) {
+                domain.held_until = now + retry_delay;
+                break;
+            }
+            domain.held_until = 0;
+        } else {
+            handlers_[message.target](message.arguments);
+        }
+        domain.pending.pop_front();
+    }
+    domain.scheduler->note_happening();
+}
+
+void Clock::publish(Domain& domain, Tick time) {
+    domain.time.store(time, std::memory_order_release);
+    progress_.fetch_add(1, std::memory_order_acq_rel);
+    progress_.notify_all();
+}
+
+void Clock::wait_for_progress(u64 seen) {
+    for (int i = 0; i < spins_before_sleeping; ++i) {
+        if (progress_.load(std::memory_order_acquire) != seen) {
+            return;
+        }
+        relax();
+    }
+    progress_.wait(seen, std::memory_order_acquire);
+}
+
+// Runs a domain to `safe`, in segments that end where messages are due.
+void Clock::step(Domain& domain, Tick safe) {
+    const auto started = std::chrono::steady_clock::now();
+    take_arrivals(domain);
+    for (;;) {
+        // Messages due exactly at `safe` wait for the next step, which delivers them before the
+        // events at that time, as every delivery is.
+        const Tick due = next_delivery(domain);
+        if (due >= safe) {
+            domain.scheduler->run_until(safe);
+            domain.scheduler->reach(safe);
+            break;
+        }
+        domain.scheduler->run_until(due);
+        domain.scheduler->reach(due);
+        deliver(domain, due);
+    }
+    domain.running += std::chrono::steady_clock::now() - started;
+    publish(domain, safe);
+}
+
+// Steps a follower as far as is safe, if no other thread is stepping it, and returns whether it
+// moved. A follower usually runs on its own thread, but the leader steps it itself when it
+// needs it to catch up for a read, which saves handing over between threads. Which thread runs
+// a step doesn't change what it does.
+bool Clock::try_step(Domain& domain) {
+    if (safe_time(domain) <= domain.time.load(std::memory_order_acquire) ||
+        domain.stepping.exchange(true, std::memory_order_acquire)) {
+        return false;
+    }
+    bool moved = false;
+    try {
+        const Tick safe = safe_time(domain);
+        if (domain.failure == nullptr && safe > domain.time.load(std::memory_order_relaxed)) {
+            step(domain, safe);
+            moved = true;
+        }
+    } catch (...) {
+        domain.failure = std::current_exception();
+        publish(domain, never); // So nothing waits for it
+    }
+    domain.stepping.store(false, std::memory_order_release);
+    return moved;
+}
+
+// A failed domain publishes `never` after storing its exception, so seeing that time makes the
+// exception safe to read from any thread.
+void Clock::rethrow_failure(const Domain& domain) const {
+    if (domain.time.load(std::memory_order_acquire) == never && domain.failure != nullptr) {
+        std::rethrow_exception(domain.failure);
+    }
+}
+
+void Clock::work(std::size_t index) {
+    Domain& domain = *domains_[index];
+    for (;;) {
+        const u64 seen = progress_.load(std::memory_order_acquire);
+        if (stopping_) {
+            return;
+        }
+        if (!try_step(domain)) {
+            wait_for_progress(seen);
+        }
+    }
 }
 
 void Clock::start_threads() {
     for (std::size_t index = 1; index < domains_.size(); ++index) {
-        threads_.emplace_back([this, index] { work(index); });
-    }
-}
-
-void Clock::run_domain(Domain& domain, Tick boundary) {
-    const auto started = std::chrono::steady_clock::now();
-    try {
-        domain.scheduler->run_until(boundary);
-    } catch (...) {
-        domain.failure = std::current_exception();
-    }
-    domain.running += std::chrono::steady_clock::now() - started;
-}
-
-Clock::HostTime Clock::host_time() const {
-    HostTime time{.running = {}, .meeting = meeting_};
-    for (const auto& domain : domains_) {
-        time.running.push_back(domain->running);
-    }
-    return time;
-}
-
-void Clock::work(std::size_t index) {
-    u64 seen = 0;
-
-    for (;;) {
-        wait_for(round_, [seen](u64 round) { return round != seen; });
-        seen = round_.load(std::memory_order_acquire);
-        if (stopping_) {
-            return;
-        }
-
-        run_domain(*domains_[index], boundary_);
-
-        if (running_.fetch_sub(1, std::memory_order_acq_rel) == 1) {
-            running_.notify_one();
-        }
+        threads_.emplace_back([this, index] {
+            name_this_thread("domain " + std::to_string(index));
+            work(index);
+        });
     }
 }
 
@@ -141,65 +292,81 @@ void Clock::run_until(Tick target) {
         start_threads();
     }
 
-    while (time_ < target) {
-        const Tick boundary = std::min(target, (time_ / window_ + 1) * window_);
+    Domain& leader = *domains_.front();
+    target_.store(target, std::memory_order_release);
+    progress_.fetch_add(1, std::memory_order_acq_rel);
+    progress_.notify_all();
 
-        boundary_ = boundary;
-        running_.store(static_cast<u32>(domains_.size() - 1), std::memory_order_release);
-        round_.fetch_add(1, std::memory_order_release);
-        round_.notify_all();
-
-        run_domain(*domains_[0], boundary);
-        wait_for(running_, [](u32 left) { return left == 0; });
-
+    const auto failed = [this] {
         for (const auto& domain : domains_) {
-            if (domain->failure) {
-                std::rethrow_exception(std::exchange(domain->failure, nullptr));
-            }
+            rethrow_failure(*domain);
         }
+    };
 
-        const auto meeting = std::chrono::steady_clock::now();
-        meet(boundary);
-        meeting_ += std::chrono::steady_clock::now() - meeting;
-        time_ = boundary;
+    // The leader runs on this thread.
+    while (leader.time.load(std::memory_order_relaxed) < target) {
+        const u64 seen = progress_.load(std::memory_order_acquire);
+        failed();
+        const Tick safe = safe_time(leader);
+        if (safe > leader.time.load(std::memory_order_relaxed)) {
+            step(leader, safe);
+            continue;
+        }
+        wait_for_progress(seen);
     }
+
+    // Then every follower catches up, so that the whole machine stands at `target`.
+    for (;;) {
+        const u64 seen = progress_.load(std::memory_order_acquire);
+        failed();
+        const bool all_there = std::ranges::all_of(domains_, [target](const auto& domain) {
+            return domain->time.load(std::memory_order_acquire) >= target;
+        });
+        if (all_there) {
+            break;
+        }
+        wait_for_progress(seen);
+    }
+    time_ = target;
 }
 
-// Every domain has reached the boundary, so nothing else is running.
-void Clock::meet(Tick boundary) {
-    for (const auto& domain : domains_) {
-        domain->scheduler->reach(boundary);
+void Clock::synchronize(Scheduler& from, Scheduler& to, const std::function<void()>& action) {
+    Domain& leader = domain_of(from);
+    Domain& follower = domain_of(to);
+    if (leader.index != 0) {
+        throw std::logic_error{"only the leading domain can wait for another"};
     }
 
-    for (const auto& transfer : transfers_) {
-        transfer(boundary);
+    // Everything the leader has done and sent comes before its present time, so the follower can
+    // run up to it, and no further until the leader moves on.
+    from.note_remote_read();
+    const Tick now = from.now();
+    if (now > leader.time.load(std::memory_order_relaxed)) {
+        publish(leader, now);
     }
-
-    for (const auto& domain : domains_) {
-        // Posting here only reaches the next boundary, which keeps the order fixed.
-        std::vector<Post> posts = std::exchange(domain->posts, {});
-        for (const Post& post : posts) {
-            handlers_.at(post.handler)(post.arguments);
+    for (;;) {
+        const u64 seen = progress_.load(std::memory_order_acquire);
+        rethrow_failure(follower);
+        if (follower.time.load(std::memory_order_acquire) >= now) {
+            break;
+        }
+        if (!try_step(follower)) {
+            wait_for_progress(seen);
         }
     }
 
-    for (const auto& domain : domains_) {
-        for (Stall& stall : domain->stalls) {
-            stall.action();
-            stall.process->wake(boundary);
-        }
-        domain->stalls.clear();
+    // The follower is held where it stands, so this thread can take its part. Messages due now,
+    // such as the leader's own writes just before, land first, as they would before its events.
+    take_arrivals(follower);
+    if (next_delivery(follower) <= now) {
+        deliver(follower, now);
     }
-
-    // A boundary changes domains outside their events, so idle processes look again.
-    for (const auto& domain : domains_) {
-        domain->scheduler->note_happening();
-    }
-    finish_boundary();
+    action();
 }
 
-void Clock::finish_boundary() {
-    for (const auto& ending : endings_) {
-        ending();
+void Clock::serialize(StateArchive& archive) {
+    for (const auto& domain : domains_) {
+        take_arrivals(*domain);
+        archive(domain->pending, domain->sent, domain->held_until);
     }
 }

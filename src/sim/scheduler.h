@@ -72,6 +72,10 @@ public:
     // that idle processes look again.
     void note_happening() { ++happenings_; }
 
+    // Counts reads of another domain, which a clock makes while this domain's process waits.
+    void note_remote_read() { ++remote_reads_; }
+    u64 remote_reads() const { return remote_reads_; }
+
     // Saves or restores the queue and every process's time. Only a new machine can be loaded into.
     void serialize(StateArchive& archive);
 
@@ -119,7 +123,8 @@ private:
     std::vector<EventHandler> handlers_;
     std::map<EventId, Pending> events_;
     u64 next_sequence_ = 0;
-    u64 happenings_ = 0; // Events fired, and other changes, so that idle processes know
+    u64 remote_reads_ = 0; // Not saved: only a run's own reads matter, counted afresh
+    u64 happenings_ = 0;   // Events fired, and other changes, so that idle processes know
     Process* current_ = nullptr;
     Clock* clock_ = nullptr;
     Tick event_time_ = 0;

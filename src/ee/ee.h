@@ -42,6 +42,10 @@ public:
     void update_budget();
 
 private:
+    // How long a loop polling another domain's register, such as SIF's flags or the GS's CSR,
+    // stays idle before reading it again: about 3.5 µs, under a quarter of a scanline.
+    static constexpr u64 remote_poll_interval = 1024;
+
     void main() override;
 
     EeState state_;

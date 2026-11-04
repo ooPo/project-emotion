@@ -4,8 +4,10 @@ This records the design decisions behind the emulator. It's an educational
 project, so clear structure comes before raw speed. See [plan.md](plan.md) for
 the build order.
 
-The clock and domains described below are the design as built through M7. M8 replaces them with
-units that synchronise only through links; [starting-over.md](starting-over.md) explains why.
+M8 is replacing the lockstep clock of M6 and M7 with units that synchronise only through links;
+[starting-over.md](starting-over.md) explains why. The clock below is M8's, as built so far.
+`--threaded` runs four domains: the EE's, the IOP's, VU1 with VIF1 and the GIF, and the GS, whose
+register writes from the GIF arrive as messages.
 
 ## Principles
 
@@ -82,28 +84,27 @@ runs in batches, so the EE reports its elapsed cycles at that point, and may
 suspend there mid-instruction. That keeps device time exact, and it's the one
 place MMIO syncs belong.
 
-Only channels and clocks cross domains. A cross-domain read is a timestamped
-request, not a direct access.
+Only channels, links and synchronised reads cross domains, all through the
+clock.
 
 ### Clock
 
-The clock is passive: domains publish their guest time, and nobody may run past
-the horizon, which is the next window boundary after the slowest domain's time.
-Domains are therefore never more than one window apart.
+The clock has no boundaries. The EE's domain leads and the others follow, each
+publishing how far it has run; [M8's clock](#m8s-clock-as-built) below has the
+rules. In brief:
 
-- The initial window is 1,024 EE cycles. This is a starting guess to tune
-  against real games, and it can be overridden per game.
-- Cross-domain messages are delivered at window boundaries, so threaded runs
-  are reproducible.
-- A cross-domain read stalls until the next boundary and gets its answer there.
-- A domain blocked on a channel doesn't hold back the horizon. Its time jumps
-  to the timestamp of the next message.
+- A follower runs up to the leader's time; the leader runs up to the slowest
+  follower plus a lookahead of 4,096 EE cycles.
+- Everything that crosses is a message carrying a time, delivered between run
+  segments in a fixed order, so threaded runs repeat exactly.
+- The leader reads another domain by waiting until it stands at exactly the
+  leader's time.
 - Waits spin briefly, then back off to sleeping.
 - The GS rasterizer isn't clocked. It only has a queue with backpressure.
 
-A single-domain run is the strict regression baseline. Threaded runs should be
-reproducible, but won't match it exactly, because signals can arrive up to one
-window late.
+A single-domain run is the strict regression baseline. Threaded runs repeat
+exactly, but don't match it, because a follower's messages arrive a lookahead
+late.
 
 ### Events and processes
 
@@ -118,10 +119,10 @@ state, stalls and `FINISH`/`SIGNAL`. Its rasterizer drains a queue on other
 cores, and only readbacks must wait for it. Guest timing therefore doesn't
 depend on host rendering speed.
 
-## M8's clock, as designed
+## M8's clock, as built
 
-M8 replaces the lockstep clock above. This is its design, to build against; see
-[starting-over.md](starting-over.md) for why.
+M8 replaced the lockstep clock of M6 and M7 with this one; see
+[starting-over.md](starting-over.md) for why. It lives in `src/sim/clock.h`.
 
 **A leader and followers.** The EE's domain leads. Every other domain follows it: the GS, VU1
 with VIF1, and the IOP. Each domain publishes how far it has run, and none waits at a boundary.
@@ -137,12 +138,23 @@ follower. A domain takes in each message as an event at that time, in a fixed or
 then sender, then the order sent. Messages are plain data (a registered handler and its
 arguments, or a stream's items), so a saved state includes those in flight.
 
-**Reads wait; writes don't.** The leader reading a follower's state, such as GIF_STAT, CSR,
-`VPU_STAT`, the SIF registers or IOP RAM, publishes its time, waits until that follower has run
-to exactly it, and reads. The answer is exact, with no view a window old, and once the follower
-has caught up, reading again costs nothing until the leader moves on. Writes and doorbells are
-messages, landing at the time they were made. The SIF registers keep one copy, the IOP's, since
-the IOP always has every EE write up to its own time.
+**Reads wait.** The leader reading a follower's state, such as GIF_STAT, CSR, `VPU_STAT`, the
+SIF registers or IOP RAM, publishes its time, waits until that follower has run to exactly it,
+and reads. The answer is exact, with no view a window old. Messages for the follower due at that
+very time, such as the leader's own writes just before, land first. If the follower's thread
+hasn't caught up, the leader steps it itself, which saves handing over between threads; which
+thread runs a step doesn't change what it does. Doorbells and VU1's window writes are messages,
+landing at the time they were made. Writes to a device on another domain's bus wait as reads do,
+which is simpler than a message carrying an address, size and quadword, and rare enough not to
+matter. The SIF registers keep one copy, the IOP's.
+
+**Polled registers answer from a recent read.** Each synchronised read costs a step of the other
+domain, and a polling loop that counts to a timeout, as gsKit's wait for PATH3 does, isn't one
+the EE can skip. So the status registers software polls (GIF_STAT, CSR, VIF1's STAT and the SIF
+registers) answer from the last synchronised read if it was at most 256 EE cycles ago and
+nothing has been written to that device since. Whether a read waits depends only on guest time,
+so runs still repeat exactly, and the reads in flight are saved in states. Everything else reads
+exactly.
 
 **Why it repeats exactly.** What a domain sees depends only on message times and the fixed order
 among them. A domain only runs to a time once every message for it up to then exists, and a read
@@ -156,11 +168,12 @@ leader only waits for followers that are behind it, which can always move.
 **Nothing may depend on where a slice ends.** Without boundaries, how far a domain runs at a time
 depends on how far the others have got, which the host decides. Results stay exact only if
 nothing a domain does depends on where a run stops. Idle and polling loops break that today,
-since they spend "the rest of the slice". They must instead skip to a time the guest decides: the
-domain's own next event, or the earliest a message could arrive, once the domains that could
-send one have run far enough to show there is none. Streams likewise deliver each item at its
-own time, never in batches made per run: a stream between domains holds items marked "not
-before", and wakes its reader only when it goes from empty to holding something.
+since they spent "the rest of the slice". An idle process now stays idle until something happens
+in its domain, wherever runs stop. A loop polling another domain's register can't hear of a
+change there, so it looks again after 1,024 cycles, a span the guest's time decides. Streams
+likewise deliver each item at its own time, never in batches made per run. Today that's one
+message per quadword, delivered between run segments; a stream holding items marked "not
+before" would avoid a segment per item.
 
 **Choosing `L`.** It bounds how far the leader runs ahead, and delays the followers' messages to
 it: interrupts, SIF0's data, GS downloads. A few thousand cycles keeps those delays where they

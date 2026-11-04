@@ -63,9 +63,7 @@ private:
 // Both units, with the control registers they share. The EE reaches these through COP2.
 class VectorUnits {
 public:
-    void serialize(StateArchive& archive) {
-        archive(vu0_, vu1_, fbrst_, cmsar0_, cmsar1_, vu1_view_, vu1_running_view_);
-    }
+    void serialize(StateArchive& archive) { archive(vu0_, vu1_, fbrst_, cmsar0_, cmsar1_); }
 
     static constexpr u32 vu0_code_address = 0x11000000;
     static constexpr u32 vu0_data_address = 0x11004000;
@@ -100,10 +98,11 @@ public:
 
     void map(Bus& bus);
 
-    // For VU1 in another domain. The EE then sees VU1's registers, and whether it's running, as
-    // they were at the last boundary, and its own changes go out through these, to reach VU1 at
-    // the next.
+    // For VU1 in another domain. The EE reads VU1's registers, and whether it's running, through
+    // `synchronize`, which runs what it's given with VU1's domain standing at the EE's time. Its
+    // changes go out through the rest, to reach VU1 as messages.
     struct Vu1Changes {
+        std::function<void(const std::function<void()>&)> synchronize;
         std::function<void(u32 quadword, u32 lane, u32 value)> write_window;
         std::function<void(u32 address)> start;
         std::function<void()> reset;
@@ -118,14 +117,9 @@ public:
         write_vu1_window(vu1_.registers(), quadword, lane, value);
     }
 
-    // Takes the view the EE sees, at a boundary.
-    void update_vu1_view(bool running) {
-        vu1_view_ = vu1_.registers();
-        vu1_running_view_ = running;
-    }
-
 private:
     bool vu1_busy();
+    u32 read_vu1_window(u32 quadword, u32 lane);
     void write_vu1_window(VuRegisters& registers, u32 quadword, u32 lane, u32 value);
 
     VectorUnit vu0_{VuConfig::vu0()};
@@ -136,6 +130,4 @@ private:
 
     bool vu1_shared_ = false;
     Vu1Changes vu1_changes_;
-    VuRegisters vu1_view_;
-    bool vu1_running_view_ = false;
 };

@@ -23,7 +23,7 @@ Machine::~Machine() {
 namespace {
 
 // Part of what must match for a state to load, with the fields each device lists.
-constexpr std::string_view state_format = "ps2emu state 4";
+constexpr std::string_view state_format = "ps2emu state 5";
 
 constexpr u32 settling_steps = 100000;
 
@@ -74,9 +74,10 @@ void Machine::serialize(StateArchive& archive) {
     }
 }
 
-// With a clock, a state is taken at a boundary, where nothing is in flight between domains.
+// A state is taken with every process parked, and with a clock, every domain at one time and
+// the messages in flight saved with it.
 std::vector<u8> Machine::save_state() {
-    const Tick step = clock_ ? clock_->window() : slice_;
+    const Tick step = clock_ ? clock_->lookahead() : slice_;
 
     for (u32 settled = 0; !all_parked(); ++settled) {
         if (settled == settling_steps) {
@@ -96,25 +97,35 @@ void Machine::load_state(std::span<const u8> bytes) {
     if (!archive.at_end()) {
         throw StateError{"this state is too long for this build"};
     }
-    if (clock_) {
-        clock_->finish_boundary(); // Views of other domains follow the loaded state.
-    }
 }
 
-u128 RemoteDevice::read(u32 address, unsigned bytes) {
-    for (const View& view : views_) {
-        if (view.address == address && view.bytes == bytes) {
-            return view.value;
-        }
-    }
-
+u128 RemoteDevice::read_now(u32 address, unsigned bytes) {
     u128 value{};
-    clock_->stall_until_boundary(from_, [&] { value = device_.read(address, bytes); });
+    clock_->synchronize(from_, to_, [&] { value = device_.read(address, bytes); });
     return value;
 }
 
+u128 RemoteDevice::read(u32 address, unsigned bytes) {
+    for (Polled& polled : polled_) {
+        if (polled.address != address || polled.bytes != bytes) {
+            continue;
+        }
+        const Tick now = from_.now();
+        if (!polled.valid || now >= polled.read_at + polled_age) {
+            polled.value = read_now(address, bytes);
+            polled.read_at = now;
+            polled.valid = true;
+        }
+        return polled.value;
+    }
+    return read_now(address, bytes);
+}
+
 void RemoteDevice::write(u32 address, unsigned bytes, u128 value) {
-    clock_->stall_until_boundary(from_, [&] { device_.write(address, bytes, value); });
+    for (Polled& polled : polled_) {
+        polled.valid = false; // A write may change what the registers read
+    }
+    clock_->synchronize(from_, to_, [&] { device_.write(address, bytes, value); });
 }
 
 void MachineBuilder::use_domain(std::size_t domain) {
@@ -144,34 +155,41 @@ std::size_t MachineBuilder::domain_of(const void* part) const {
     throw std::logic_error{"that isn't part of any device in this machine"};
 }
 
-void RemoteDevice::update_views() {
-    for (View& view : views_) {
-        view.value = device_.read(view.address, view.bytes);
+std::function<void(const std::function<void()>&)> MachineBuilder::synchronizer(const void* from,
+                                                                               const void* to) {
+    const std::size_t accessor = domain_of(from);
+    const std::size_t owner = domain_of(to);
+    if (accessor == owner) {
+        return [](const std::function<void()>& action) { action(); };
     }
+    Clock* clock = machine_.clock_.get();
+    Scheduler* leader = machine_.schedulers_[accessor].get();
+    Scheduler* follower = machine_.schedulers_[owner].get();
+    return [clock, leader, follower](const std::function<void()>& action) {
+        clock->synchronize(*leader, *follower, action);
+    };
 }
 
 IoDevice& MachineBuilder::reach(const void* from, IoDevice& device,
-                                std::initializer_list<std::pair<u32, unsigned>> views) {
-    IoDevice& reached = reach(from, device);
-    if (auto* remote = dynamic_cast<RemoteDevice*>(&reached)) {
-        for (const auto& [address, bytes] : views) {
-            remote->view(address, bytes);
-        }
-        machine_.clock_->after_boundary([remote] { remote->update_views(); });
-        remote->update_views();
-    }
-    return reached;
-}
-
-IoDevice& MachineBuilder::reach(const void* from, IoDevice& device) {
+                                std::initializer_list<std::pair<u32, unsigned>> polled) {
     const std::size_t accessor = domain_of(from);
     if (accessor == domain_of(&device)) {
         return device;
     }
 
-    auto remote = std::make_shared<RemoteDevice>(machine_.clock_.get(),
-                                                 *machine_.schedulers_[accessor], device);
+    auto remote =
+        std::make_shared<RemoteDevice>(machine_.clock_.get(), *machine_.schedulers_[accessor],
+                                       *machine_.schedulers_[domain_of(&device)], device);
     RemoteDevice& reference = *remote;
+    for (const auto& [address, bytes] : polled) {
+        reference.poll(address, bytes);
+    }
+    if (polled.size() != 0) {
+        machine_.serializers_.push_back([&reference](StateArchive& archive) {
+            archive.section("RemoteDevice");
+            reference.serialize(archive);
+        });
+    }
     machine_.devices_.push_back(std::move(remote));
     return reference;
 }

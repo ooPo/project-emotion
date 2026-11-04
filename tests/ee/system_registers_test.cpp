@@ -28,7 +28,8 @@ public:
 
     EeIntc intc;
     Sif sif;
-    EeSystemRegisters registers{intc, sif};
+    SifEePort sif_port{sif};
+    EeSystemRegisters registers{intc, sif_port};
 };
 
 class CapturedConsole {

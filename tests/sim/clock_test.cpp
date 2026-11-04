@@ -24,14 +24,16 @@ class Source : public Process {
 public:
     explicit Source(Scheduler& scheduler) : Process{scheduler, "source", 1} {}
 
-    Output<int> output;
+    Output<u128> output;
 
     void serialize(StateArchive& archive) { archive(next_); }
 
 private:
     void main() override {
         for (;;) {
-            if (output.try_push(next_)) {
+            u128 item{};
+            item.words[0] = static_cast<u32>(next_);
+            if (output.try_push(item)) {
                 ++next_;
             }
             wait_parked(3 + next_ % 7);
@@ -46,13 +48,13 @@ public:
     Sink(Scheduler& scheduler, std::vector<Received>& trace)
         : Process{scheduler, "sink", 1}, trace_{trace} {}
 
-    Input<int> input;
+    Input<u128> input;
 
 private:
     void main() override {
         for (;;) {
-            if (const auto value = input.try_pop()) {
-                trace_.push_back({*value, now()});
+            if (const auto item = input.try_pop()) {
+                trace_.push_back({static_cast<int>(item->words[0]), now()});
             }
             wait_parked(5);
         }
@@ -70,7 +72,7 @@ public:
     std::function<void(int)> on_tick;
     std::vector<Received> heard;
 
-    // Records the time a call arrives, which is the caller's time, or a boundary's.
+    // Records the time a call arrives.
     void hear(int value) { heard.push_back({value, scheduler_.now()}); }
 
 private:
@@ -130,19 +132,45 @@ private:
     }
 };
 
-std::vector<Received> channel_trace(bool split) {
+enum class Split { LeaderToFollower, FollowerToLeader };
+
+// A source feeding a sink, run to 5,000 in steps of `step`.
+std::vector<Received> channel_trace(Split split, Tick step = 5000) {
     MachineBuilder m{Scheduler::default_slice, window};
-    auto& source = m.add<Source>();
-    if (split) {
-        m.use_domain(1);
-    }
     std::vector<Received> trace;
-    auto& sink = m.add<Sink>(trace);
-    m.connect(source.output, sink.input, "pipe", 4);
+    if (split == Split::FollowerToLeader) {
+        auto& sink = m.add<Sink>(trace);
+        m.use_domain(1);
+        auto& source = m.add<Source>();
+        m.connect(source.output, sink.input, "pipe", 4);
+    } else {
+        auto& source = m.add<Source>();
+        m.use_domain(1);
+        auto& sink = m.add<Sink>(trace);
+        m.connect(source.output, sink.input, "pipe", 4);
+    }
 
     Machine machine = m.build();
-    machine.run_until(5000);
+    for (Tick time = step; time <= 5000; time += step) {
+        machine.run_until(time);
+    }
     return trace;
+}
+
+// A reader in the leading domain, sampling a counter in another. (In one domain, processes run
+// in slices, so the reader would see the counter as it was a slice ago.)
+std::vector<Received> read_trace() {
+    MachineBuilder m{Scheduler::default_slice, window};
+    auto& reader = m.add<Reader>();
+    m.use_domain(1);
+    auto& counter = m.add<Counter>();
+    auto& reg = m.add<Register>();
+    counter.target = &reg;
+    reader.target = &m.reach(&reader, reg);
+
+    Machine machine = m.build();
+    machine.run_until(200);
+    return reader.seen;
 }
 
 } // namespace
@@ -153,32 +181,42 @@ template <> struct Catch::StringMaker<Received> {
     }
 };
 
-TEST_CASE("a channel between domains delivers everything, in order, from a boundary on") {
-    const auto trace = channel_trace(true);
+TEST_CASE("a channel from the leader delivers everything, in order, without delay") {
+    const auto trace = channel_trace(Split::LeaderToFollower);
 
     REQUIRE(trace.size() > 50);
     for (std::size_t i = 0; i < trace.size(); ++i) {
         CHECK(trace[i].value == static_cast<int>(i + 1));
     }
-    // Nothing can arrive before the first boundary.
+    CHECK(trace.front().time < window);
+}
+
+TEST_CASE("a channel from a follower delivers everything, in order, a lookahead late") {
+    const auto trace = channel_trace(Split::FollowerToLeader);
+
+    REQUIRE(trace.size() > 50);
+    for (std::size_t i = 0; i < trace.size(); ++i) {
+        CHECK(trace[i].value == static_cast<int>(i + 1));
+    }
     CHECK(trace.front().time >= window);
 }
 
 TEST_CASE("threaded runs repeat exactly") {
-    const auto first = channel_trace(true);
+    const auto first = channel_trace(Split::FollowerToLeader);
     for (int run = 0; run < 20; ++run) {
-        REQUIRE(channel_trace(true) == first);
+        REQUIRE(channel_trace(Split::FollowerToLeader) == first);
     }
 }
 
-TEST_CASE("one domain is unchanged by the clock existing elsewhere") {
-    const auto alone = channel_trace(false);
-
-    REQUIRE(!alone.empty());
-    CHECK(alone.front().time < window); // Nothing waits for a boundary.
+TEST_CASE("threaded runs don't depend on where runs stop") {
+    for (const Split split : {Split::LeaderToFollower, Split::FollowerToLeader}) {
+        const auto whole = channel_trace(split);
+        CHECK(channel_trace(split, 50) == whole);
+        CHECK(channel_trace(split, 1000) == whole);
+    }
 }
 
-TEST_CASE("a link to another domain arrives at the next boundary, in order") {
+TEST_CASE("a link from the leader arrives at the sender's time") {
     MachineBuilder m{Scheduler::default_slice, window};
     auto& sender = m.add<Ticker>(Tick{40});
     m.use_domain(1);
@@ -187,13 +225,26 @@ TEST_CASE("a link to another domain arrives at the next boundary, in order") {
     listener.on_tick = [](int) {};
 
     Machine machine = m.build();
+    machine.run_until(130);
+
+    const std::vector<Received> expected = {{1, 40}, {2, 80}, {3, 120}};
+    CHECK(listener.heard == expected);
+}
+
+TEST_CASE("a link from a follower arrives a lookahead after the sender's time") {
+    MachineBuilder m{Scheduler::default_slice, window};
+    auto& listener = m.add<Ticker>(Tick{1000000});
+    m.use_domain(1);
+    auto& sender = m.add<Ticker>(Tick{40});
+    sender.on_tick = m.link(&sender, &listener, [&listener](int value) { listener.hear(value); });
+    listener.on_tick = [](int) {};
+
+    Machine machine = m.build();
     machine.run_until(450);
 
-    // Ticks at 40 and 80 arrive at 100, at 120 and 160 at 200, and so on. The last window ends
-    // at the target, 450.
-    const std::vector<Received> expected = {{1, 100}, {2, 100},  {3, 200}, {4, 200},
-                                            {5, 300}, {6, 300},  {7, 300}, {8, 400},
-                                            {9, 400}, {10, 450}, {11, 450}};
+    // Ticks at 40 to 320 arrive 100 later. The tick at 360 is due at 460, past the run.
+    const std::vector<Received> expected = {{1, 140}, {2, 180}, {3, 220}, {4, 260},
+                                            {5, 300}, {6, 340}, {7, 380}, {8, 420}};
     CHECK(listener.heard == expected);
 }
 
@@ -211,48 +262,40 @@ TEST_CASE("a link in the same domain calls straight away") {
     CHECK(listener.heard == expected);
 }
 
-TEST_CASE("reaching into another domain waits for a boundary, and sees it as it is there") {
-    MachineBuilder m{Scheduler::default_slice, window};
-    auto& counter = m.add<Counter>();
-    auto& reg = m.add<Register>();
-    counter.target = &reg;
-    m.use_domain(1);
-    auto& reader = m.add<Reader>();
-    reader.target = &m.reach(&reader, reg);
-
-    Machine machine = m.build();
-    machine.run_until(450);
-
-    // The reader asks at 30, waits for 100, and sees what the counter wrote by then: 14 at 98.
-    // It asks again at 130 and gets its answer at 200, and so on.
-    const std::vector<Received> expected = {{14, 100}, {28, 200}, {42, 300}, {57, 400}};
-    CHECK(reader.seen == expected);
+TEST_CASE("reaching into another domain sees it exactly as it is at the reader's time") {
+    // The counter writes every 7, so at 30 it has written 4, at 60 8, and so on.
+    const std::vector<Received> expected = {{4, 30},   {8, 60},   {12, 90},
+                                            {17, 120}, {21, 150}, {25, 180}};
+    CHECK(read_trace() == expected);
 }
 
-TEST_CASE("a viewed register reads as it was at the last boundary, without waiting") {
+TEST_CASE("a polled register in another domain answers from a read a moment old") {
     MachineBuilder m{Scheduler::default_slice, window};
+    auto& reader = m.add<Reader>();
+    m.use_domain(1);
     auto& counter = m.add<Counter>();
     auto& reg = m.add<Register>();
     counter.target = &reg;
-    m.use_domain(1);
-    auto& reader = m.add<Reader>();
     reader.target = &m.reach(&reader, reg, {{0, 4}});
 
     Machine machine = m.build();
-    machine.run_until(290);
+    machine.run_until(9000);
 
-    // Each read answers at once, with what the counter had written by the boundary before.
-    const std::vector<Received> expected = {{0, 30},   {0, 60},   {0, 90},   {14, 120}, {14, 150},
-                                            {14, 180}, {28, 210}, {28, 240}, {28, 270}};
-    CHECK(reader.seen == expected);
+    // The read at 30 waits, and sees 4. Later ones answer with it until it's `polled_age`
+    // (4,096) old: the read at 4,140 waits again, and sees 591, and the one at 8,250 sees 1,178.
+    REQUIRE(reader.seen.size() == 299);
+    for (const Received& seen : reader.seen) {
+        const int expected = seen.time < 4140 ? 4 : seen.time < 8250 ? 591 : 1178;
+        CHECK(seen.value == expected);
+    }
 }
 
 TEST_CASE("a machine with two domains saves and resumes exactly") {
     const auto build = [](std::vector<Received>& trace) {
         MachineBuilder m{Scheduler::default_slice, window};
-        auto& source = m.add<Source>();
-        m.use_domain(1);
         auto& sink = m.add<Sink>(trace);
+        m.use_domain(1);
+        auto& source = m.add<Source>();
         m.connect(source.output, sink.input, "pipe", 4);
         return m.build();
     };

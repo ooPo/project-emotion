@@ -203,7 +203,7 @@ def main():
 
     engine = "jit" if options.jit else "interpreter"
     print(f"{'benchmark':20}{'layout':10}{'time':>8}{'speed':>8}{'EE':>7}{'IOP':>7}"
-          f"{'gfx':>7}{'draw wait':>11}{'drawing':>9}  frame")
+          f"{'gfx':>7}{'GS':>7}{'draw wait':>11}{'drawing':>9}  frame")
     when = datetime.datetime.now().isoformat(timespec="seconds")
     version = commit()
 
@@ -220,7 +220,8 @@ def main():
                 ee = running.get("EE", running.get("machine", 0.0))
                 print(f"{benchmark.name:20}{layout:10}{r['seconds']:7.1f}s{r['speed']:7.1f}%"
                       f"{ee:6.0f}%{running.get('IOP', 0.0):6.0f}%"
-                      f"{running.get('graphics', 0.0):6.0f}%{r['drawing wait']:10.1f}s"
+                      f"{running.get('graphics', 0.0):6.0f}%{running.get('GS', 0.0):6.0f}%"
+                      f"{r['drawing wait']:10.1f}s"
                       f"{r['drawing']:8.0f}%  {r['hash']}", flush=True)
                 writer.writerow([when, version, benchmark.name, layout, engine, r["seconds"],
                                  r["speed"], ee, running.get("IOP", ""),

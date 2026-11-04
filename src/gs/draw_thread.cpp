@@ -1,6 +1,7 @@
 #include "gs/draw_thread.h"
 
 #include "common/bits.h"
+#include "common/thread_name.h"
 
 #include <algorithm>
 #include <charconv>
@@ -63,9 +64,15 @@ u32 GsDrawThread::default_bands() {
 GsDrawThread::GsDrawThread(GsRenderer& renderer, Vram& vram, u32 bands)
     : renderer_{&renderer}, vram_{vram}, bands_{std::max(bands, 1u)}, band_pixels_(bands_) {
     for (u32 band = 1; band < bands_; ++band) {
-        helpers_.emplace_back([this, band](const std::stop_token& stop) { help(stop, band); });
+        helpers_.emplace_back([this, band](const std::stop_token& stop) {
+            name_this_thread("draw band " + std::to_string(band));
+            help(stop, band);
+        });
     }
-    thread_ = std::jthread{[this](const std::stop_token& stop) { run(stop); }};
+    thread_ = std::jthread{[this](const std::stop_token& stop) {
+        name_this_thread("draw");
+        run(stop);
+    }};
 }
 
 GsDrawThread::~GsDrawThread() {
