@@ -650,7 +650,8 @@ int usage() {
     std::println(stderr, "  --trace       also log every instruction");
     std::println(stderr, "  --window      show the display in a window");
     std::println(stderr, "  --progress    print the machine's state every billion cycles");
-    std::println(stderr, "  --threaded    run the IOP, VU1 and VIF1, and the GS on threads");
+    std::println(stderr,
+                 "  --threaded    run the IOP, graphics and GS on threads, which is faster");
     std::println(stderr, "  --jit         compile EE code instead of interpreting it");
     std::println(stderr, "  --stats       report the speed, and where host time went");
     std::println(stderr, "  --elf <path>  with --bios, run a program once the kernel is up");
@@ -882,7 +883,12 @@ int main(int argc, char** argv) {
         logging::set_level(logging::Level::Trace);
     }
 
-    const Ps2Layout layout = options.threaded ? Ps2Layout::Threads : Ps2Layout::OneDomain;
+    // Threads change only how fast the machine runs: with none, the main thread runs everything.
+    const auto make_machine = [&options](std::span<const u8> bios) {
+        Ps2 ps2 = make_ps2(bios);
+        ps2.machine.set_threads(options.threaded ? ps2.machine.domains() - 1 : 0);
+        return ps2;
+    };
     const bool boot_bios = !args.empty() && args[0] == "--bios";
     const std::size_t path_index = boot_bios ? 1 : 0;
 
@@ -910,7 +916,7 @@ int main(int argc, char** argv) {
             std::println(stderr, "BIOS is larger than the {} byte ROM", ps2_rom_size);
             return 1;
         }
-        Ps2 ps2 = make_ps2(*file, layout);
+        Ps2 ps2 = make_machine(*file);
         use_engine(ps2, options);
         if (!options.config_path.empty()) {
             if (const auto saved = read_file(options.config_path);
@@ -979,7 +985,7 @@ int main(int argc, char** argv) {
         return run(ps2, cycles, options);
     }
 
-    Ps2 ps2 = make_ps2({}, layout);
+    Ps2 ps2 = make_machine({});
     use_engine(ps2, options);
     const auto image = load_elf(*file, ps2.bus);
     if (!image) {

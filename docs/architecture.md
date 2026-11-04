@@ -6,8 +6,9 @@ the build order.
 
 M8 is replacing the lockstep clock of M6 and M7 with units that synchronise only through links;
 [starting-over.md](starting-over.md) explains why. The clock below is M8's, as built so far.
-`--threaded` runs four domains: the EE's, the IOP's, VU1 with VIF1 and the GIF, and the GS, whose
-register writes from the GIF arrive as messages.
+The machine is always four domains: the EE's, the IOP's, VU1 with VIF1 and the GIF, and the GS.
+`--threaded` gives the three followers threads of their own; without it, the EE's thread runs
+them all. Either way the results are the same.
 
 ## Principles
 
@@ -71,13 +72,15 @@ from `Process`, so its members would otherwise be gone when `main()` unwinds.
 
 | Domain | Contains | Why |
 |---|---|---|
-| **Main** | EE, VU0, DMAC, INTC, timers, GS timing | Tightly coupled, and shares EE RAM |
-| **VU1** | VU1, possibly VIF1 | Heavy work with a channel-shaped boundary |
-| **GS** | Rasterizer and its workers | The best parallel win |
-| **IOP** | IOP, SPU2, CDVD | Modest load, so it's split last |
+| **EE** | EE, VU0, DMAC, INTC, timers, IPU, the blanks | Tightly coupled, and shares EE RAM |
+| **IOP** | IOP, SPU2, CDVD, SIO2, SIF | Talks to the EE through the SIF |
+| **Graphics** | VU1, VIF1, the GIF | Heavy work with a channel-shaped boundary |
+| **GS** | The GS, and its drawing threads | Only hears from the GIF |
 
 The topology is configuration. Chip code doesn't change when it moves between
-domains. Development starts with a single domain.
+domains. The blanks, and the GS's HSINT and VSINT, are worked out on the EE's
+side from the same registers and time as the GS's own beam, by `GsBlanks`, so
+that they need no messages, which would arrive a lookahead late.
 
 The bus calls back into the running CPU before every device access. An engine
 runs in batches, so the EE reports its elapsed cycles at that point, and may
@@ -100,12 +103,17 @@ rules. In brief:
   segments in a fixed order, so threaded runs repeat exactly.
 - The leader reads another domain by waiting until it stands at exactly the
   leader's time.
+- Messages between two followers can take less than the lookahead, set per
+  pair: the GIF's writes reach the GS in 64 cycles, since the GS never speaks
+  back.
+- Any number of threads can run the followers, the leader's included, since
+  which thread runs a step doesn't change what it does.
 - Waits spin briefly, then back off to sleeping.
 - The GS rasterizer isn't clocked. It only has a queue with backpressure.
 
-A single-domain run is the strict regression baseline. Threaded runs repeat
-exactly, but don't match it, because a follower's messages arrive a lookahead
-late.
+Every run of the same machine gives the same results, on any number of threads.
+One cost: a stream between domains hands its items to the clock as they're
+written, so a writer can't see its reader's FIFO fill.
 
 ### Events and processes
 

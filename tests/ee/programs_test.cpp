@@ -132,3 +132,34 @@ TEST_CASE("frames match their stored hashes") {
 
     CHECK(hash_frame(ps2.gs.current_frame()) == expected);
 }
+
+TEST_CASE("a program gives the same results on any number of threads") {
+    const std::string name = GENERATE("scene", "draw", "timer");
+    INFO(name);
+
+    struct Outcome {
+        u64 frame;
+        u64 ram;
+        Tick time;
+        u32 pc;
+
+        bool operator==(const Outcome&) const = default;
+    };
+    const auto run_with = [&](std::size_t threads) {
+        Ps2 ps2 = make_ps2();
+        ps2.machine.set_threads(threads);
+        REQUIRE(run_program(ps2, name) == result_passed);
+        u64 ram = 14695981039346656037ULL;
+        for (const u8 byte : ps2.ram.bytes()) {
+            ram = (ram ^ byte) * 1099511628211ULL;
+        }
+        return Outcome{hash_frame(ps2.gs.current_frame()), ram, ps2.machine.latest_time(),
+                       ps2.ee.state().pc};
+    };
+
+    const Outcome alone = run_with(0);
+    for (const std::size_t threads : {1, 2, 3}) {
+        INFO(threads << " threads");
+        CHECK(run_with(threads) == alone);
+    }
+}

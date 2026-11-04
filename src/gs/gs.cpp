@@ -52,20 +52,18 @@ constexpr u64 stored_bits_per_pixel(Psm psm) {
 } // namespace
 
 Gs::Gs(Scheduler& scheduler)
-    : scheduler_{scheduler},
-      begin_line_event_{scheduler.register_event("gs.begin_line", [this](u32) { begin_line(); })},
-      end_hblank_event_{scheduler.register_event("gs.end_hblank", [this](u32) { end_hblank(); })},
+    : scheduler_{scheduler}, video_{scheduler, "gs", privileged_},
       finish_event_{
           scheduler.register_event("gs.finish", [this](u32) { raise_status(csr_finish); })},
-      download_event_{scheduler.register_event("gs.download",
-                                               [this](u32) {
-                                                   download_scheduled_ = false;
-                                                   push_download();
-                                               })},
       renderer_{std::make_unique<SoftwareRenderer>()},
       drawing_{*renderer_, vram_, GsDrawThread::default_bands()} {
     registers_[reg_prmodecont] = 1;
-    scheduler_.schedule(ticks_per_line, begin_line_event_);
+    video_.on_line = [this](const GsBeam& beam) { begin_line(beam); };
+    video_.on_vblank = [this](bool high) {
+        if (high) {
+            raise_status(csr_vsync);
+        }
+    };
 }
 
 void Gs::raise_status(u32 flag) {
@@ -76,7 +74,8 @@ void Gs::raise_status(u32 flag) {
 // The line follows whichever flags are set and unmasked, so unmasking a flag that went up long ago
 // interrupts straight away. gsKit installs its h-sync handler that way, and waits on it forever.
 void Gs::update_interrupt() {
-    const bool asserted = (csr_ & csr_flags & ~(imr_ >> imr_shift)) != 0;
+    const u64 sources = beam_interrupts_ ? csr_flags : csr_flags & ~(csr_hsync | csr_vsync);
+    const bool asserted = (csr_ & sources & ~(imr_ >> imr_shift)) != 0;
     const bool rising = asserted && !interrupt_line_;
 
     interrupt_line_ = asserted;
@@ -86,53 +85,14 @@ void Gs::update_interrupt() {
     }
 }
 
-void Gs::begin_line() {
-    const Tick now = scheduler_.now();
-    const u32 lines = odd_field_ ? timing_.lines_in_odd_field : timing_.lines_in_even_field;
-
-    const u32 since_vsync = line_ >= timing_.display_lines ? line_ - timing_.display_lines
-                                                           : line_ + lines - timing_.display_lines;
+void Gs::begin_line(const GsBeam& beam) {
     // A line only needs to wait for draws that could reach what's on screen. Games draw into one
     // buffer while showing another, so the drawing thread usually keeps going.
     if (drawn_pages_.overlaps(displayed_pages(privileged_))) {
         finish_drawing();
     }
-    compose_line(privileged_, vram_,
-                 {.line = since_vsync,
-                  .lines_in_field = lines,
-                  .two_fields = timing_.two_fields,
-                  .odd_field = odd_field_},
-                 scanout_);
-
+    compose_line(privileged_, vram_, beam, scanout_);
     raise_status(csr_hsync);
-    if (on_hblank) {
-        on_hblank(true);
-    }
-
-    ++line_;
-
-    if (line_ == timing_.display_lines) {
-        raise_status(csr_vsync);
-        if (on_vblank) {
-            on_vblank(true);
-        }
-    } else if (line_ >= lines) {
-        line_ = 0;
-        odd_field_ = !odd_field_;
-        timing_ = video_timing(privileged_);
-        if (on_vblank) {
-            on_vblank(false);
-        }
-    }
-
-    scheduler_.schedule(now + timing_.ticks_per_line / 6, end_hblank_event_);
-    scheduler_.schedule(now + timing_.ticks_per_line, begin_line_event_);
-}
-
-void Gs::end_hblank() {
-    if (on_hblank) {
-        on_hblank(false);
-    }
 }
 
 void Gs::write_register(u8 address, u64 value) {
@@ -429,30 +389,9 @@ void Gs::start_transfer(u32 direction) {
 
     switch (direction) {
     case transfer_host_to_local: transfer_active_ = true; break;
-    case transfer_local_to_host:
-        transfer_active_ = true;
-        if (download_output.connected()) {
-            push_download();
-        }
-        break;
+    case transfer_local_to_host: transfer_active_ = true; break;
     case transfer_local_to_local: copy_local_to_local(); break;
     default: break;
-    }
-}
-
-// Pushes as much of the picture as fits, and tries again later while any is left.
-void Gs::push_download() {
-    constexpr Tick retry_delay = 64 * ticks_per_ee_cycle;
-
-    while ((transfer_active_ || !transfer_bytes_.empty()) && !download_output.full()) {
-        u128 quadword{};
-        quadword.dwords[0] = read_hwreg();
-        quadword.dwords[1] = read_hwreg();
-        download_output.try_push(quadword);
-    }
-    if ((transfer_active_ || !transfer_bytes_.empty()) && !download_scheduled_) {
-        download_scheduled_ = true;
-        scheduler_.schedule(scheduler_.now() + retry_delay, download_event_);
     }
 }
 
@@ -685,8 +624,8 @@ u128 Gs::read(u32 address, unsigned size) {
 
     switch (address) {
     case csr_address:
-        value.dwords[0] = (csr_ & csr_flags) | (odd_field_ ? csr_field : 0) | csr_fifo_empty |
-                          (csr_revision << 16) | (csr_id << 24);
+        value.dwords[0] = (csr_ & csr_flags) | (video_.odd_field() ? csr_field : 0) |
+                          csr_fifo_empty | (csr_revision << 16) | (csr_id << 24);
         break;
     case imr_address: value.dwords[0] = imr_; break;
     case busdir_address: value.dwords[0] = busdir_; break;

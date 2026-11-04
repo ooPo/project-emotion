@@ -36,6 +36,14 @@ public:
 
     void run_until(Tick target);
 
+    // How many threads run the domains besides the first, which runs on the caller's: none runs
+    // them all there. Each number gives the same results. Call it before the first run.
+    void set_threads(std::size_t threads) {
+        if (clock_) {
+            clock_->set_threads(threads);
+        }
+    }
+
     // The first domain's scheduler, which is the only one in a machine of one domain.
     Scheduler& scheduler() { return *schedulers_.front(); }
     Scheduler& scheduler(std::size_t domain) { return *schedulers_.at(domain); }
@@ -215,6 +223,13 @@ public:
     // in bytes, that software polls, which may answer from a recent read; see RemoteDevice.
     IoDevice& reach(const void* from, IoDevice& device,
                     std::initializer_list<std::pair<u32, unsigned>> polled = {});
+
+    // Messages from `from`'s domain reach `to`'s after `latency`, rather than the lookahead. See
+    // Clock::set_latency().
+    void set_latency(const void* from, const void* to, Tick latency) {
+        machine_.clock_->set_latency(*machine_.schedulers_[domain_of(from)],
+                                     *machine_.schedulers_[domain_of(to)], latency);
+    }
 
     // A way for `from`, in the leading domain, to run an action with `to`'s domain standing at
     // `from`'s time, as for reading a device there. In one domain, it just runs the action.

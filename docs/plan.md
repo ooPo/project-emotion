@@ -232,7 +232,11 @@ links: streams, mailboxes, interrupts and doorbells.
       could raise an unmasked one is still running
 - [ ] Fewer events: VU1 running to its next handshake, SPU2 in batches, timers worked out when
       read
-- [ ] One model for every layout, so that the number of threads changes speed and nothing else
+- [x] One model for every layout, so that the number of threads changes speed and nothing else
+      (always four domains, on as many threads as `--threaded` gives; the blanks and the GS's
+      HSINT and VSINT worked out on the EE's side; downloads read from the GS in step)
+- [ ] Backpressure between domains: a writer seeing its reader's FIFO fill, as a masked PATH3
+      stalls its DMA channel on hardware, without slowing transfers to a crawl
 - [x] The global clock, its windows and its boundary views retired
 
 **Done when:** the benchmark scenes give the same frames with any number of threads, and each
@@ -259,7 +263,7 @@ them, so its programs need to be homebrew built with PS2SDK.
 `scripts/check-system` covers what needs the BIOS: the sound, booting CD and DVD images,
 frame hashes for gsKit samples, `libmpeg` playing a test stream, and resuming a saved
 state to the same picture and sound as an unbroken run. Checks ending in `-t` repeat the menu,
-a DVD boot and the snapshot with `--threaded`, which has hashes of its own. `--jit` runs
+a DVD boot and the snapshot with `--threaded`, which must match the same hashes. `--jit` runs
 every check with the EE JIT, which must match the interpreter's hashes exactly. It takes about
 five minutes once the console settings exist. Frame hashes live in
 `tests/system/hashes.txt`, and `--update` records new ones after a change that's meant

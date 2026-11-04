@@ -108,7 +108,6 @@ void EeDmac::listen(Input<u128>& input, u32 index) {
 void EeDmac::attach() {
     listen(sif0_input, channel_sif0);
     listen(ipu_input, channel_ipu_from);
-    listen(vif1_download_input, channel_vif1);
 }
 
 void EeDmac::publish_signals() {
@@ -315,16 +314,8 @@ void EeDmac::run_vif1_download() {
 
     for (; moved < burst_quadwords && channel.qwc > 0; ++moved) {
         u128 quadword{};
-        if (vif1_download_input.connected()) {
-            const std::optional<u128> arrived = vif1_download_input.try_pop();
-            if (!arrived) {
-                return; // The next quadword to arrive wakes the channel.
-            }
-            quadword = *arrived;
-        } else {
-            quadword.dwords[0] = gs_read();
-            quadword.dwords[1] = gs_read();
-        }
+        quadword.dwords[0] = gs_read();
+        quadword.dwords[1] = gs_read();
         write_memory(channel.madr, quadword);
         channel.madr += quadword_size;
         --channel.qwc;
@@ -379,8 +370,7 @@ void EeDmac::run(u32 index) {
         run_from_scratchpad();
         return;
     }
-    if (index == channel_vif1 && (channel.chcr & chcr_direction_from_memory) == 0 &&
-        (gs_read || vif1_download_input.connected())) {
+    if (index == channel_vif1 && (channel.chcr & chcr_direction_from_memory) == 0 && gs_read) {
         run_vif1_download();
         return;
     }

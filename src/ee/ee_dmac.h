@@ -49,7 +49,6 @@ public:
     Output<u128> sif1_output;
     Input<u128> sif0_input;
     Input<u128> ipu_input;
-    Input<u128> vif1_download_input; // From the GS, when it's in another domain
 
     // The GS's HWREG, which a VIF1 download reads pictures out through.
     std::function<u64()> gs_read;

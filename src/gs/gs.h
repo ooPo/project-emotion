@@ -7,6 +7,7 @@
 #include "gs/display.h"
 #include "gs/draw_thread.h"
 #include "gs/gs_renderer.h"
+#include "gs/video_clock.h"
 #include "gs/vram.h"
 #include "sim/port.h"
 #include "sim/scheduler.h"
@@ -27,9 +28,9 @@ public:
             clut_ = std::make_shared<GsClut>();
         }
         archive(vram_, registers_, queue_, queued_, *clut_, clut_base_0_, clut_base_1_, busy_until_,
-                privileged_, csr_, imr_, interrupt_line_, busdir_, signal_id_, label_id_, timing_,
-                scanout_, line_, odd_field_, transfer_active_, transfer_x_, transfer_y_,
-                transfer_bytes_, download_scheduled_);
+                privileged_, csr_, imr_, interrupt_line_, busdir_, signal_id_, label_id_, scanout_,
+                transfer_active_, transfer_x_, transfer_y_, transfer_bytes_);
+        video_.serialize(archive);
     }
 
     static constexpr u32 base_address = 0x12000000;
@@ -111,13 +112,11 @@ public:
         drawing_.use(*renderer_);
     }
 
-    // When connected, a VRAM to host transfer is pushed out here as it starts, for a reader in
-    // another domain. Otherwise the reader takes it from read_hwreg().
-    Output<u128> download_output;
-
     std::function<void()> on_interrupt;
-    std::function<void(bool)> on_hblank;
-    std::function<void(bool)> on_vblank;
+
+    // Leaves HSINT and VSINT out of on_interrupt, for when something that follows the beam on
+    // the EE's side raises them instead, such as GsBlanks.
+    void leave_beam_interrupts() { beam_interrupts_ = false; }
 
 private:
     void kick_vertex(u64 packed_xy_z, bool has_fog, bool draws);
@@ -126,12 +125,10 @@ private:
     void load_clut(u64 tex0);
     void set_automatic_mip_bases(u32 context, u64 tex0);
 
-    void begin_line();
-    void end_hblank();
+    void begin_line(const GsBeam& beam);
     void raise_status(u32 flag);
     void update_interrupt();
     void start_transfer(u32 direction);
-    void push_download();
     void write_transfer_bytes(u64 value);
     void write_transfer_pixel(u32 value);
     void write_transfer_pixels(std::span<const u32> pixels);
@@ -140,11 +137,8 @@ private:
     void copy_local_to_local();
 
     Scheduler& scheduler_;
-    EventType begin_line_event_;
-    EventType end_hblank_event_;
+    GsVideoClock video_; // Reads privileged_, declared below, only once its events run
     EventType finish_event_;
-    EventType download_event_;
-    bool download_scheduled_ = false;
     Vram vram_;
     std::unique_ptr<GsRenderer> renderer_;
     GsDrawThread drawing_;
@@ -178,14 +172,12 @@ private:
     u64 csr_ = 0;
     u64 imr_ = 0x7F00;
     bool interrupt_line_ = false;
+    bool beam_interrupts_ = true;
     u64 busdir_ = 0;
     u32 signal_id_ = 0;
     u32 label_id_ = 0;
 
-    GsVideoTiming timing_{};
     GsFrame scanout_;
-    u32 line_ = 0;
-    bool odd_field_ = false;
 
     bool transfer_active_ = false;
     u32 transfer_x_ = 0;

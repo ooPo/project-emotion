@@ -1215,6 +1215,34 @@ Slack of four steps is what matters, and steps much shorter than 2,048 cycles co
 they gain. 8,192 gets nearly all of 16,384's gain with half the delay on the followers'
 messages, about 28 µs. Every system check kept its hash.
 
+### One machine on any number of threads
+
+*Decision.* The machine is always the four domains, and threads change only how fast it runs:
+without `--threaded`, the EE's thread steps the followers itself. The old single domain gave
+different frames from the threaded layout, since there a follower's signals arrived a
+lookahead late, so there were two references to keep. Now there's one, and a unit test runs
+programs on 0 to 3 threads and compares them.
+
+*Surprise.* gsKit's coverflow sample drew its covers wrong in every threaded run since the new
+clock, which nothing had checked: its vsync work hangs off the GS's VSINT interrupt, which
+reached the EE 28 µs late. Moving the blanks to the EE's side alone didn't fix it; moving
+HSINT and VSINT too did, giving exactly the old single domain's frame. The GS's interrupt is now
+two lines, the beam's from the EE's side and the rest from the GS, each raising the INTC on its
+own rising edge, where hardware has one line. That differs only if the EE clears the INTC
+while the other source still holds the line up.
+
+*Surprise.* An EE program that set up a download through the GIF and read it back 600 cycles
+later read nothing, for two reasons. The GIF's writes reached the GS a lookahead late, as
+messages between followers did; the clock now lets a pair have a shorter latency, and the GIF's
+reach the GS in 64 cycles, which is safe because the GS never speaks back. And the GS pushed
+every download into a channel to the DMAC as it started, leaving nothing for the GIF's FIFO;
+downloads are now read from the GS in step, by whichever side wants them.
+
+*Observed.* A masked PATH3 no longer stalls its DMA channel at the GIF's FIFO: the channel
+hands each quadword to the clock as it goes, and can't see the FIFO fill. Credits returned by
+the GIF would bring that back, but they'd take a lookahead to return, so a window as small as
+the FIFO would slow every transfer to a crawl.
+
 ## Still unexplained
 
 - What the block at `0x1A000000` is.

@@ -30,14 +30,6 @@ inline constexpr u32 ps2_rom_base = 0x1FC00000;
 inline constexpr std::size_t ps2_iop_ram_size = 2 * 1024 * 1024;
 inline constexpr u32 ps2_iop_ram_on_ee = 0x1C000000;
 
-// How a PS2's devices are spread over threads. Both run the same machine and give the same
-// results on every run, but results differ between layouts, since crossing domains takes time.
-enum class Ps2Layout {
-    OneDomain, // Everything on one thread.
-    IopThread, // The IOP and its devices on a thread of their own.
-    Threads,   // The IOP, VU1 with VIF1 and the GIF, and the GS, each on a thread of its own.
-};
-
 // A running stock PS2. The references stay valid for the life of `machine`.
 struct Ps2 {
     Machine machine;
@@ -68,4 +60,6 @@ struct Ps2 {
 };
 
 // `bios` is copied to the start of the ROM, and may be empty. It must fit in ps2_rom_size.
-Ps2 make_ps2(std::span<const u8> bios = {}, Ps2Layout layout = Ps2Layout::OneDomain);
+// It's four domains, which run on as many threads as Machine::set_threads() gives them, each
+// number giving the same results.
+Ps2 make_ps2(std::span<const u8> bios = {});

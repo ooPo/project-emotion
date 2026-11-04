@@ -18,22 +18,22 @@
 
 class Scheduler;
 
-// Keeps several domains in step, each a scheduler on a host thread of its own. The first domain
-// leads, and the rest follow it. There are no boundaries: each domain publishes how far it has
-// run, and runs on as far as is safe.
+// Keeps several domains in step, each a scheduler, on as many host threads as it's given. The
+// first domain leads, and the rest follow it. There are no boundaries: each domain publishes how
+// far it has run, and runs on as far as is safe.
 //
 // - A follower runs no further than the leader has. Whatever the leader sends it is there before
 //   its time comes.
-// - The leader runs no further than the slowest follower plus the lookahead. A follower's
-//   messages take the lookahead to arrive, so the leader has them before their time.
+// - Every domain runs no further than each follower plus the latency of its messages, which is
+//   the lookahead unless set otherwise. So it has them all before their time.
 //
-// Everything that crosses domains is a message with a time: its sender's time, plus the lookahead
-// from a follower. A domain runs in segments up to each message's time, and takes messages in
-// between: after every event before their time, before any at it, ordered by sender and then the
-// order sent. Where those segments fall doesn't matter, since nothing depends on where a run
-// stops. The leader reads a follower's state by waiting until the follower stands
-// exactly at the leader's time. So what a domain sees depends only on guest time, never on how
-// the host's threads happen to run. See docs/architecture.md.
+// Everything that crosses domains is a message with a time: its sender's time, plus the latency
+// from sender to receiver, none from the leader. A domain runs in segments up to each message's
+// time, and takes messages in between: after every event before their time, before any at it,
+// ordered by sender and then the order sent. Where those segments fall doesn't matter, since
+// nothing depends on where a run stops. The leader reads a follower's state by waiting until the
+// follower stands exactly at the leader's time. So what a domain sees depends only on guest time,
+// never on how the host's threads happen to run. See docs/architecture.md.
 class Clock {
 public:
     explicit Clock(Tick lookahead);
@@ -44,6 +44,17 @@ public:
 
     // The first domain leads, and runs on the thread that calls run_until().
     void add_domain(Scheduler& scheduler);
+
+    // How many threads run the followers, besides the leader's, which steps them itself when it
+    // has to: none runs everything on the leader's thread. Which thread runs a domain changes
+    // only how fast the machine goes. By default, each follower has a thread of its own. Set it
+    // before the first run.
+    void set_threads(std::size_t threads);
+
+    // How long messages from a follower take to reach another domain, instead of the lookahead.
+    // A short one keeps the receiver close behind the sender, so it suits a pair where only one
+    // speaks to the other, as the GIF does to the GS. Set it before the first run.
+    void set_latency(Scheduler& from, Scheduler& to, Tick latency);
     std::size_t domains() const { return domains_.size(); }
     Tick lookahead() const { return lookahead_; }
 
@@ -68,11 +79,11 @@ public:
     u32 add_handler(Handler handler);
 
     // From a domain's own thread: the handler runs in `to`'s domain at the sender's time, plus the
-    // lookahead if a follower sends it.
+    // latency between them.
     void post(Scheduler& from, Scheduler& to, u32 handler, const Arguments& arguments);
 
-    // A stream between domains: each item sent arrives at the sender's time, plus the lookahead
-    // from a follower, through `accept`, which returns false if there's no room yet.
+    // A stream between domains: each item sent arrives at the sender's time, plus the latency
+    // between them, through `accept`, which returns false if there's no room yet.
     u32 add_stream(Scheduler& to, std::function<bool(const u128&)> accept);
     void send(Scheduler& from, u32 stream, const u128& item);
 
@@ -112,7 +123,7 @@ private:
     };
 
     Domain& domain_of(const Scheduler& scheduler);
-    Tick latency_from(const Domain& sender) const;
+    Tick latency(u32 from, u32 to) const;
     void arrive(Domain& to, Message message);
     Tick safe_time(const Domain& domain) const;
     void step(Domain& domain, Tick safe);
@@ -123,10 +134,12 @@ private:
     void deliver(Domain& domain, Tick now);
     void publish(Domain& domain, Tick time);
     void wait_for_progress(u64 seen);
-    void work(std::size_t index);
+    void work(std::size_t thread, std::size_t count);
     void start_threads();
+    bool step_followers();
 
     Tick lookahead_;
+    std::vector<Tick> latency_; // By sender, then receiver
     Tick time_ = 0;
     std::vector<std::unique_ptr<Domain>> domains_;
     std::vector<Handler> handlers_;
@@ -138,4 +151,6 @@ private:
     std::atomic<u64> progress_{0};
     std::atomic<bool> stopping_{false};
     std::vector<std::thread> threads_;
+    std::optional<std::size_t> thread_count_; // Threads for followers, or one each
+    bool started_ = false;
 };

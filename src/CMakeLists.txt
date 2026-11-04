@@ -64,6 +64,7 @@ add_library(ps2_gs STATIC
     gs/draw_thread.cpp
     gs/gs.cpp
     gs/software_renderer.cpp
+    gs/video_clock.cpp
     gs/vram.cpp
 )
 find_package(Threads REQUIRED)

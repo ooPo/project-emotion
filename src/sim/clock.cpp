@@ -54,12 +54,29 @@ Clock::~Clock() {
 }
 
 void Clock::add_domain(Scheduler& scheduler) {
-    assert(threads_.empty() && "domains must all exist before the clock first runs");
+    assert(!started_ && "domains must all exist before the clock first runs");
     auto domain = std::make_unique<Domain>();
     domain->scheduler = &scheduler;
     domain->index = static_cast<u32>(domains_.size());
     scheduler.join_clock(*this);
     domains_.push_back(std::move(domain));
+
+    // From the leader, nothing; from a follower, the lookahead.
+    const std::size_t count = domains_.size();
+    latency_.assign(count * count, lookahead_);
+    for (std::size_t to = 0; to < count; ++to) {
+        latency_[to] = 0;
+    }
+}
+
+void Clock::set_latency(Scheduler& from, Scheduler& to, Tick latency) {
+    assert(!started_ && "latencies must be set before the clock first runs");
+    assert(domain_of(from).index != 0 && latency > 0);
+    latency_[domain_of(from).index * domains_.size() + domain_of(to).index] = latency;
+}
+
+Tick Clock::latency(u32 from, u32 to) const {
+    return latency_[from * domains_.size() + to];
 }
 
 void Clock::set_time(Tick time) {
@@ -87,10 +104,6 @@ Clock::Domain& Clock::domain_of(const Scheduler& scheduler) {
     throw std::logic_error{"that scheduler isn't one of this clock's domains"};
 }
 
-Tick Clock::latency_from(const Domain& sender) const {
-    return sender.index == 0 ? 0 : lookahead_;
-}
-
 u32 Clock::add_handler(Handler handler) {
     handlers_.push_back(std::move(handler));
     return static_cast<u32>(handlers_.size() - 1);
@@ -110,21 +123,26 @@ void Clock::arrive(Domain& to, Message message) {
 
 void Clock::post(Scheduler& from, Scheduler& to, u32 handler, const Arguments& arguments) {
     Domain& sender = domain_of(from);
-    arrive(domain_of(to), Message{from.now() + latency_from(sender),
-                                  sender.index,
-                                  sender.sent++,
-                                  handler,
-                                  0,
-                                  arguments,
-                                  {}});
+    Domain& receiver = domain_of(to);
+    arrive(receiver, Message{from.now() + latency(sender.index, receiver.index),
+                             sender.index,
+                             sender.sent++,
+                             handler,
+                             0,
+                             arguments,
+                             {}});
 }
 
 void Clock::send(Scheduler& from, u32 stream, const u128& item) {
     Domain& sender = domain_of(from);
-    arrive(
-        *domains_[stream_domains_.at(stream)],
-        Message{
-            from.now() + latency_from(sender), sender.index, sender.sent++, stream, 1, {}, item});
+    const u32 receiver = stream_domains_.at(stream);
+    arrive(*domains_[receiver], Message{from.now() + latency(sender.index, receiver),
+                                        sender.index,
+                                        sender.sent++,
+                                        stream,
+                                        1,
+                                        {},
+                                        item});
 }
 
 // The furthest a domain can run without missing anything sent to it.
@@ -135,8 +153,7 @@ Tick Clock::safe_time(const Domain& domain) const {
             continue;
         }
         const Tick reached = other->time.load(std::memory_order_acquire);
-        const Tick limit = other->index == 0 ? reached : reached + lookahead_;
-        safe = std::min(safe, limit);
+        safe = std::min(safe, reached + latency(other->index, domain.index));
     }
     return safe;
 }
@@ -268,30 +285,54 @@ void Clock::rethrow_failure(const Domain& domain) const {
     }
 }
 
-void Clock::work(std::size_t index) {
-    Domain& domain = *domains_[index];
+void Clock::set_threads(std::size_t threads) {
+    assert(!started_ && "the clock's threads must be chosen before it first runs");
+    thread_count_ = threads;
+}
+
+// Steps every follower that can move and that no other thread is stepping, and returns whether
+// any moved.
+bool Clock::step_followers() {
+    bool moved = false;
+    for (std::size_t index = 1; index < domains_.size(); ++index) {
+        moved = try_step(*domains_[index]) || moved;
+    }
+    return moved;
+}
+
+// A follower thread's loop. Thread `thread` of `n` runs followers `thread + 1`, `thread + 1 + n`
+// and so on.
+void Clock::work(std::size_t thread, std::size_t count) {
     for (;;) {
         const u64 seen = progress_.load(std::memory_order_acquire);
         if (stopping_) {
             return;
         }
-        if (!try_step(domain)) {
+        bool moved = false;
+        for (std::size_t index = thread + 1; index < domains_.size(); index += count) {
+            moved = try_step(*domains_[index]) || moved;
+        }
+        if (!moved) {
             wait_for_progress(seen);
         }
     }
 }
 
 void Clock::start_threads() {
-    for (std::size_t index = 1; index < domains_.size(); ++index) {
-        threads_.emplace_back([this, index] {
-            name_this_thread("domain " + std::to_string(index));
-            work(index);
+    const std::size_t followers = domains_.size() - 1;
+    const std::size_t count = std::min(thread_count_.value_or(followers), followers);
+    for (std::size_t thread = 0; thread < count; ++thread) {
+        threads_.emplace_back([this, thread, count] {
+            name_this_thread(count == domains_.size() - 1 ? "domain " + std::to_string(thread + 1)
+                                                          : "followers " + std::to_string(thread));
+            work(thread, count);
         });
     }
+    started_ = true;
 }
 
 void Clock::run_until(Tick target) {
-    if (domains_.size() > 1 && threads_.empty()) {
+    if (domains_.size() > 1 && !started_) {
         start_threads();
     }
 
@@ -315,7 +356,10 @@ void Clock::run_until(Tick target) {
             step(leader, safe);
             continue;
         }
-        wait_for_progress(seen);
+        // Held back, the leader steps the followers itself, which those without a thread need.
+        if (!step_followers()) {
+            wait_for_progress(seen);
+        }
     }
 
     // Then every follower catches up, so that the whole machine stands at `target`.
@@ -328,7 +372,9 @@ void Clock::run_until(Tick target) {
         if (all_there) {
             break;
         }
-        wait_for_progress(seen);
+        if (!step_followers()) {
+            wait_for_progress(seen);
+        }
     }
     time_ = target;
 }
@@ -353,7 +399,8 @@ void Clock::synchronize(Scheduler& from, Scheduler& to, const std::function<void
         if (follower.time.load(std::memory_order_acquire) >= now) {
             break;
         }
-        if (!try_step(follower)) {
+        // The follower may need another to move first, which may have no thread of its own.
+        if (!try_step(follower) && !step_followers()) {
             wait_for_progress(seen);
         }
     }

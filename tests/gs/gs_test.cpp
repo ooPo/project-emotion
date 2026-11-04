@@ -42,8 +42,8 @@ class Rig {
 public:
     Rig() {
         gs.on_interrupt = [this] { ++interrupts; };
-        gs.on_hblank = [this](bool high) { hblanks += high ? 1 : 0; };
-        gs.on_vblank = [this](bool high) { (high ? vblank_starts : vblank_ends)++; };
+        blanks.on_hblank = [this](bool high) { hblanks += high ? 1 : 0; };
+        blanks.on_vblank = [this](bool high) { (high ? vblank_starts : vblank_ends)++; };
     }
 
     void begin_upload(Psm psm, u32 width, u32 height, u32 x = 0, u32 y = 0) {
@@ -66,6 +66,7 @@ public:
 
     Scheduler scheduler;
     Gs gs{scheduler};
+    GsBlanks blanks{scheduler, gs}; // The blanks as the EE sees them, with the GS behind
     int interrupts = 0;
     int hblanks = 0;
     int vblank_starts = 0;
@@ -312,8 +313,8 @@ TEST_CASE("a new video mode takes effect at the next field") {
     interlaced.dwords[0] = 1;
     u128 hd1080{};
     hd1080.dwords[0] = 0x0150E00201C00005;
-    rig.gs.write(smode2, 8, interlaced);
-    rig.gs.write(syncv, 8, hd1080);
+    rig.blanks.write(smode2, 8, interlaced);
+    rig.blanks.write(syncv, 8, hd1080);
 
     rig.run_lines(262);
     CHECK(rig.vblank_ends == 1);
