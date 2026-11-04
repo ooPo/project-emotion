@@ -1191,6 +1191,30 @@ pixels, with one view per doubleword, took Sonic from 127% to 133% and left the 
 were. Building the picture a line at a time costs about as much again, and each of its pixels
 is already one lookup and a blend, so it was left alone.
 
+### Slack, not the IOP
+
+*Observed.* In threaded Disgaea the EE spent 15.8 s of 30 held back by a follower more than a
+lookahead behind, and almost every time the follower furthest behind was the IOP, though it was
+busy only 4% of the time. Putting the IOP back on the EE's thread made every scene slower
+(Disgaea 69% against 79%), so the IOP was a symptom. The cause was that every domain ran a whole
+lookahead at a time and published only at the end: each one ran while the others, having caught
+up with it, waited.
+
+*Decision.* Steps are capped at a quarter of the lookahead, and the lookahead is 8,192 cycles.
+A sweep gave, for Katamari Damacy, Disgaea and Sonic threaded:
+
+| Lookahead | Step | Katamari | Disgaea | Sonic |
+|---|---|---|---|---|
+| 4,096 | 4,096 | 96% | 78% | 174% |
+| 4,096 | 1,024 | 96% | 85% | 168% |
+| 8,192 | 2,048 | 101% | 90% | 182% |
+| 16,384 | 4,096 | 101% | 91% | 185% |
+| 16,384 | 1,024 | 97% | 89% | 169% |
+
+Slack of four steps is what matters, and steps much shorter than 2,048 cycles cost more than
+they gain. 8,192 gets nearly all of 16,384's gain with half the delay on the followers'
+messages, about 28 µs. Every system check kept its hash.
+
 ## Still unexplained
 
 - What the block at `0x1A000000` is.

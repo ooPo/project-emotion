@@ -94,7 +94,8 @@ publishing how far it has run; [M8's clock](#m8s-clock-as-built) below has the
 rules. In brief:
 
 - A follower runs up to the leader's time; the leader runs up to the slowest
-  follower plus a lookahead of 4,096 EE cycles.
+  follower plus a lookahead of 8,192 EE cycles. Each domain steps a quarter of
+  that at a time, so the others see its progress while they still have room.
 - Everything that crosses is a message carrying a time, delivered between run
   segments in a fixed order, so threaded runs repeat exactly.
 - The leader reads another domain by waiting until it stands at exactly the

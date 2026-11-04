@@ -123,9 +123,10 @@ private:
 class MachineBuilder {
 public:
     // The lookahead: how far the leading domain may run ahead of the slowest follower, and so how
-    // long a follower's messages take to reach it. 4,096 EE cycles (14 µs) keeps those delays
-    // where the boundaries of earlier clocks put them.
-    static constexpr Tick default_window = 4096 * ticks_per_ee_cycle;
+    // long a follower's messages take to reach it. Domains step a quarter of it at a time, so
+    // the slack lets them run alongside each other. 8,192 EE cycles (28 µs) gained most of what
+    // 16,384 did in the benchmark scenes, with half the delay.
+    static constexpr Tick default_window = 8192 * ticks_per_ee_cycle;
 
     explicit MachineBuilder(Tick slice = Scheduler::default_slice, Tick window = default_window)
         : machine_{slice, window} {}

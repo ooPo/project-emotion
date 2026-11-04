@@ -212,8 +212,11 @@ void Clock::wait_for_progress(u64 seen) {
     progress_.wait(seen, std::memory_order_acquire);
 }
 
-// Runs a domain to `safe`, in segments that end where messages are due.
+// Runs a domain to `safe`, in segments that end where messages are due. A step goes no further
+// than a quarter of the lookahead, so that a domain shows its progress while the others still
+// have room to run. With whole lookaheads, each domain ran while the others waited for it.
 void Clock::step(Domain& domain, Tick safe) {
+    safe = std::min(safe, domain.time.load(std::memory_order_relaxed) + lookahead_ / 4);
     const auto started = std::chrono::steady_clock::now();
     take_arrivals(domain);
     for (;;) {

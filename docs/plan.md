@@ -223,10 +223,11 @@ links: streams, mailboxes, interrupts and doorbells.
 - [x] The GS as a unit of its own, consuming the GIF's stream, and raising its interrupts and
       vblank as messages (its own domain in `--threaded`, the GIF's writes reaching it as
       messages)
-- [ ] VIF1 and VU1 as a unit following the EE, with `VPU_STAT`, VIF status and VU1's memory as
-      synchronising reads
+- [x] VIF1 and VU1 as a unit following the EE, with `VPU_STAT`, VIF status and VU1's memory as
+      synchronising reads (the graphics domain, with the GIF)
 - [ ] The GIF merging PATH1, PATH2 and PATH3 in time order, by the hardware's priorities
-- [ ] The IOP as a unit following the EE, its SIF registers as mailboxes
+- [x] The IOP as a unit following the EE (its SIF registers one copy on its side, which the EE
+      reads in step)
 - [ ] The EE checking for interrupts at points of its own, waiting only while a sender that
       could raise an unmasked one is still running
 - [ ] Fewer events: VU1 running to its next handshake, SPU2 in batches, timers worked out when
