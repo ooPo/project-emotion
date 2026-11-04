@@ -23,6 +23,7 @@ add_executable(ps2_tests
     ee/programs_test.cpp
     ee/system_registers_test.cpp
     ee/timers_test.cpp
+    gs/coverage_test.cpp
     gs/display_test.cpp
     gs/gif_test.cpp
     gs/gs_test.cpp

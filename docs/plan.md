@@ -273,7 +273,7 @@ changes them:
       calls for first: Katamari's frames take 70 ms of host time to draw over eight threads,
       and no change to the software renderer's pixels makes that several times less. In
       stages, each held to the reference by a differential test of the whole of VRAM:
-  - [ ] Draw times in guest time worked out on the CPU, before anything moves, so that the
+  - [x] Draw times in guest time worked out on the CPU, before anything moves, so that the
         GPU never has to report back
   - [ ] The software renderer moved to the GS's fixed-point rules, with recorded batches to
         replay through it, which changes its frames once

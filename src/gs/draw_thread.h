@@ -69,8 +69,8 @@ public:
     // Swaps the renderer, which only works between draws, so finish() first.
     void use(GsRenderer& renderer) { renderer_ = &renderer; }
 
-    // Waits for everything submitted, and returns how many pixels each primitive wrote, in order.
-    std::vector<u64> finish();
+    // Waits for everything submitted.
+    void finish();
 
     bool idle() const { return submitted_ == 0; }
 
@@ -106,8 +106,8 @@ private:
     };
 
     void run(const std::stop_token& stop);
-    void draw_batch(std::span<const Job> batch, std::vector<u64>& drawn);
-    void draw_segment(std::span<const Job> segment, std::span<u64> drawn);
+    void draw_batch(std::span<const Job> batch);
+    void draw_segment(std::span<const Job> segment);
     void help(const std::stop_token& stop, u32 band);
 
     GsRenderer* renderer_;
@@ -118,7 +118,6 @@ private:
     std::condition_variable_any work_ready_;
     std::condition_variable done_;
     std::vector<Job> queue_;
-    std::vector<u64> pixels_;
     std::size_t submitted_ = 0; // Only the GS's thread uses this.
     std::size_t completed_ = 0;
 
@@ -135,7 +134,6 @@ private:
     std::condition_variable_any segment_ready_;
     std::condition_variable segment_done_;
     std::span<const Job> segment_;
-    std::vector<std::vector<u64>> band_pixels_;
     u64 segment_number_ = 0;
     u32 helpers_left_ = 0;
 

@@ -1,0 +1,83 @@
+#include "gs/coverage.h"
+#include "gs/software_renderer.h"
+#include "gs/vram.h"
+
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
+#include <random>
+
+// The GS charges guest time by covered_pixels(), so it must count exactly the pixels a renderer
+// draws when nothing turns any away.
+
+namespace {
+
+constexpr u32 width = 640;
+constexpr u32 height = 448;
+
+GsPrimitive plain(GsPrimitiveType type) {
+    GsPrimitive primitive{};
+    primitive.type = type;
+    primitive.frame = u64{width / 64} << 16; // CT32 at block 0, nothing masked
+    primitive.zbuf = u64{1} << 32;           // Z writes off
+    primitive.scissor = u64{width - 1} << 16 | u64{height - 1} << 48;
+    return primitive;
+}
+
+u64 drawn_pixels(const GsPrimitive& primitive) {
+    Vram vram;
+    SoftwareRenderer{}.draw(primitive, vram, GsClut{});
+    u64 count = 0;
+    for (u32 y = 0; y < height; ++y) {
+        for (u32 x = 0; x < width; ++x) {
+            count += vram.read_pixel(Psm::Ct32, 0, width / 64, x, y) != 0 ? 1 : 0;
+        }
+    }
+    return count;
+}
+
+GsVertex vertex(std::mt19937& random) {
+    // Some way past every edge of the scissor, at any subpixel.
+    GsVertex v{};
+    v.x = static_cast<s32>(random() % ((width + 64) * 16)) - 32 * 16;
+    v.y = static_cast<s32>(random() % ((height + 64) * 16)) - 32 * 16;
+    v.r = 0xFF;
+    v.a = 0x80;
+    return v;
+}
+
+} // namespace
+
+TEST_CASE("covered pixels are the pixels drawn") {
+    const auto type = GENERATE(GsPrimitiveType::Triangle, GsPrimitiveType::Sprite,
+                               GsPrimitiveType::Line, GsPrimitiveType::Point);
+    std::mt19937 random{static_cast<u32>(type) + 1};
+    for (int i = 0; i < 40; ++i) {
+        GsPrimitive primitive = plain(type);
+        for (GsVertex& v : primitive.vertices) {
+            v = vertex(random);
+        }
+        if (i % 4 == 0) {
+            // Small ones, as most are, whose edges cross few pixel centres.
+            for (GsVertex& v : primitive.vertices) {
+                v.x = primitive.vertices[0].x + static_cast<s32>(random() % 64);
+                v.y = primitive.vertices[0].y + static_cast<s32>(random() % 64);
+            }
+        }
+        INFO("primitive " << i);
+        CHECK(covered_pixels(primitive) == drawn_pixels(primitive));
+    }
+}
+
+TEST_CASE("triangles sharing an edge cover each pixel once") {
+    GsPrimitive first = plain(GsPrimitiveType::Triangle);
+    GsPrimitive second = first;
+    const auto at = [](s32 x, s32 y) {
+        GsVertex v{};
+        v.x = x * 16;
+        v.y = y * 16;
+        return v;
+    };
+    first.vertices = {at(10, 10), at(110, 10), at(10, 90)};
+    second.vertices = {at(110, 10), at(110, 90), at(10, 90)};
+    CHECK(covered_pixels(first) + covered_pixels(second) == 100 * 80);
+}

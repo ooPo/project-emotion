@@ -1,6 +1,7 @@
 #include "gs/software_renderer.h"
 
 #include "common/bits.h"
+#include "gs/coverage.h"
 
 #include <algorithm>
 #include <array>
@@ -8,6 +9,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <limits>
+#include <optional>
 
 namespace {
 
@@ -88,11 +90,6 @@ s32 wrap(s32 coordinate, s32 size, u32 mode, s32 minimum, s32 maximum) {
     case 2: return std::clamp(coordinate, minimum, maximum);
     default: return (coordinate & minimum) | maximum;
     }
-}
-
-// Rounds a quotient down, for a positive divisor.
-s64 floor_divide(s64 dividend, s64 divisor) {
-    return dividend >= 0 ? dividend / divisor : -((-dividend + divisor - 1) / divisor);
 }
 
 // One value at each of a triangle's three vertices, to blend by weights that sum to one.
@@ -190,7 +187,7 @@ public:
         }
     }
 
-    u64 run() {
+    void run() {
         switch (p_.type) {
         case GsPrimitiveType::Point: draw_point(); break;
         case GsPrimitiveType::Line:
@@ -198,7 +195,6 @@ public:
         case GsPrimitiveType::Sprite: draw_sprite(); break;
         default: draw_triangle(); break;
         }
-        return pixels_written_;
     }
 
 private:
@@ -259,21 +255,7 @@ private:
     void draw_sprite() {
         const GsVertex& a = p_.vertices[0];
         const GsVertex& b = p_.vertices[1];
-
-        const s32 left = std::min(a.x, b.x);
-        const s32 right = std::max(a.x, b.x);
-        const s32 top = std::min(a.y, b.y);
-        const s32 bottom = std::max(a.y, b.y);
-
-        if (left == right || top == bottom) {
-            return;
-        }
-
-        // Pixels sit at integer positions, and the right and bottom edges aren't drawn.
-        const s32 first_x = std::max((left + subpixels - 1) >> 4, scissor_x0_);
-        const s32 end_x = std::min(((right + subpixels - 1) >> 4) - 1, scissor_x1_);
-        const s32 first_y = std::max((top + subpixels - 1) >> 4, scissor_y0_);
-        const s32 end_y = std::min(((bottom + subpixels - 1) >> 4) - 1, scissor_y1_);
+        const GsRectangle rectangle = sprite_rectangle(p_);
 
         Fragment f = fragment_from(b, 0, 0);
 
@@ -281,7 +263,7 @@ private:
         const double height = b.y - a.y;
         const bool textured = p_.textured;
 
-        for (s32 y = first_y; y <= end_y; ++y) {
+        for (s32 y = rectangle.rows.first; y <= rectangle.rows.last; ++y) {
             if (!band_.owns(y)) {
                 continue;
             }
@@ -292,7 +274,7 @@ private:
                 f.v = (a.v + (static_cast<double>(b.v) - a.v) * ty) / 16.0;
             }
 
-            for (s32 x = first_x; x <= end_x; ++x) {
+            for (s32 x = rectangle.columns.first; x <= rectangle.columns.last; ++x) {
                 f.x = x;
                 if (textured) {
                     const double tx = (x * subpixels - a.x) / width;
@@ -304,61 +286,15 @@ private:
         }
     }
 
-    // Covers the pixels whose centres are inside, with the top and left edges' own. Each row
-    // works out where its run of pixels starts and ends, from each edge, rather than testing
-    // every pixel of the bounding box, and only the values the primitive uses are interpolated.
+    // Each row's run of pixels comes from GsTriangle, and only the values the primitive uses are
+    // interpolated across it.
     void draw_triangle() {
-        const GsVertex* a = &p_.vertices[0];
-        const GsVertex* b = &p_.vertices[1];
-        const GsVertex* c = &p_.vertices[2];
-
-        const auto cross = [](const GsVertex& from, const GsVertex& to, s64 x, s64 y) {
-            return (s64{to.x} - from.x) * (y - from.y) - (s64{to.y} - from.y) * (x - from.x);
-        };
-
-        const s64 area = cross(*a, *b, c->x, c->y);
-        if (area == 0) {
+        const std::optional<GsTriangle> triangle = GsTriangle::of(p_);
+        if (!triangle) {
             return;
         }
-
-        // Keeps a consistent winding, while the weights still follow the original vertices.
-        const bool flipped = area < 0;
-        if (flipped) {
-            std::swap(a, b);
-        }
-        const double total = static_cast<double>(std::abs(area));
-
-        const auto top_or_left = [](const GsVertex& from, const GsVertex& to) {
-            const s32 dy = to.y - from.y;
-            return dy < 0 || (dy == 0 && to.x > from.x);
-        };
-
-        // An edge's function falls by `step` for each pixel to the right; a pixel is inside it
-        // where the function is at least `least`, which takes in zero only on top or left edges.
-        struct Edge {
-            const GsVertex* from;
-            const GsVertex* to;
-            s64 step;
-            s64 least;
-        };
-        const auto edge = [&](const GsVertex* from, const GsVertex* to) {
-            return Edge{from, to, (s64{to->y} - from->y) * subpixels,
-                        top_or_left(*from, *to) ? 0 : 1};
-        };
-        const std::array edges{edge(a, b), edge(b, c), edge(c, a)};
-
-        const s32 left = std::min({a->x, b->x, c->x});
-        const s32 right = std::max({a->x, b->x, c->x});
-        const s32 top = std::min({a->y, b->y, c->y});
-        const s32 bottom = std::max({a->y, b->y, c->y});
-
-        const s32 first_x = std::max((left + subpixels - 1) >> 4, scissor_x0_);
-        const s32 last_x = std::min(right >> 4, scissor_x1_);
-        const s32 first_y = std::max((top + subpixels - 1) >> 4, scissor_y0_);
-        const s32 last_y = std::min(bottom >> 4, scissor_y1_);
-        if (first_x > last_x) {
-            return;
-        }
+        const bool flipped = triangle->flipped();
+        const double total = static_cast<double>(triangle->area());
 
         const GsVertex& v0 = p_.vertices[0];
         const GsVertex& v1 = p_.vertices[1];
@@ -389,43 +325,27 @@ private:
         // Unshaded colour, and anything not interpolated, comes from the last vertex.
         Fragment f = fragment_from(v2, 0, 0);
 
-        for (s32 y = first_y; y <= last_y; ++y) {
+        for (s32 y = triangle->first_row(); y <= triangle->last_row(); ++y) {
             if (!band_.owns(y)) {
                 continue;
             }
-            const s64 py = s64{y} * subpixels;
-
-            // Where the row is inside all three edges.
-            s64 from_x = first_x;
-            s64 to_x = last_x;
-            for (const Edge& e : edges) {
-                const s64 at_zero = cross(*e.from, *e.to, 0, py);
-                if (e.step == 0) {
-                    if (at_zero < e.least) {
-                        to_x = from_x - 1;
-                    }
-                } else if (e.step > 0) {
-                    to_x = std::min(to_x, floor_divide(at_zero - e.least, e.step));
-                } else {
-                    from_x = std::max(from_x, -floor_divide(at_zero - e.least, -e.step));
-                }
-            }
-            if (from_x > to_x) {
+            const GsSpan span = triangle->row(y);
+            if (span.empty()) {
                 continue;
             }
 
-            s64 e_ab = cross(*edges[0].from, *edges[0].to, from_x * subpixels, py);
-            s64 e_bc = cross(*edges[1].from, *edges[1].to, from_x * subpixels, py);
-            s64 e_ca = cross(*edges[2].from, *edges[2].to, from_x * subpixels, py);
+            s64 e_ab = triangle->inside(0, span.first, y);
+            s64 e_bc = triangle->inside(1, span.first, y);
+            s64 e_ca = triangle->inside(2, span.first, y);
             f.y = y;
 
-            for (s64 x = from_x; x <= to_x; ++x) {
+            for (s32 x = span.first; x <= span.last; ++x) {
                 const double wc = static_cast<double>(e_ab) / total;
                 const double wa = static_cast<double>(e_bc) / total;
                 const double wb = static_cast<double>(e_ca) / total;
                 const double w[3] = {flipped ? wb : wa, flipped ? wa : wb, wc};
 
-                f.x = static_cast<s32>(x);
+                f.x = x;
                 f.z = static_cast<u32>(z.mix(w));
                 if (fogged) {
                     f.fog = static_cast<s32>(fog.mix(w));
@@ -447,9 +367,9 @@ private:
                 }
                 shade(f);
 
-                e_ab -= edges[0].step;
-                e_bc -= edges[1].step;
-                e_ca -= edges[2].step;
+                e_ab -= triangle->step(0);
+                e_bc -= triangle->step(1);
+                e_ca -= triangle->step(2);
             }
         }
     }
@@ -789,7 +709,6 @@ private:
         }
 
         write_frame(f.x, f.y, (pack_ct32(color) & ~mask) | (destination & mask));
-        ++pixels_written_;
     }
 
     const GsPrimitive& p_;
@@ -860,17 +779,15 @@ private:
     double lod_scale_;
     std::array<Mip, 8> mips_{};
     bool lod_matters_ = false;
-
-    u64 pixels_written_ = 0;
 };
 
 } // namespace
 
-u64 SoftwareRenderer::draw(const GsPrimitive& primitive, Vram& vram, const GsClut& clut) {
-    return Draw{primitive, vram, clut}.run();
+void SoftwareRenderer::draw(const GsPrimitive& primitive, Vram& vram, const GsClut& clut) {
+    Draw{primitive, vram, clut}.run();
 }
 
-u64 SoftwareRenderer::draw_band(const GsPrimitive& primitive, Vram& vram, const GsClut& clut,
-                                GsBand band) {
-    return Draw{primitive, vram, clut, band}.run();
+void SoftwareRenderer::draw_band(const GsPrimitive& primitive, Vram& vram, const GsClut& clut,
+                                 GsBand band) {
+    Draw{primitive, vram, clut, band}.run();
 }

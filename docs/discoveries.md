@@ -1378,6 +1378,27 @@ A cache of decoded texels, kept for each thread through a segment, saved only 3 
 gone: a texel's cost is mostly the call, the wrap and the filter around it, not the swizzle.
 Several times faster drawing means many pixels at once, and that is the GPU's job.
 
+### Charging draws by the pixels they cover
+
+*Decision.* A draw now costs guest time by the pixels it covers inside the scissor, counted when
+the GS sends it, rather than by the pixels the drawing thread reported writing. `gs/coverage.h`
+holds the rules, a row's span from a triangle's three edges and a sprite's rectangle, and the
+software renderer draws by the same code, so the two can't disagree; a test holds the count to
+what's drawn with every test off. FINISH no longer waits for the drawing thread, since when
+drawing ends is known as soon as the draws are sent.
+
+*Observed.* Nothing the guest can see moved: every system check, disc load cycle and scene frame
+is the same. The GS finishes its draws long before anything waits on them, so how long each
+took hardly matters to these programs.
+
+### No one has the GS's exact rules
+
+*Surprise.* paraLLEl-GS was expected to be the source of the GS's exact rasterizing rules, found
+on hardware. It isn't: it interpolates with floats and barycentrics rather than the GS's DDA,
+its author writes that it "isn't really aiming for bit-accuracy against hardware" and that GSdx's
+software renderer isn't either, and its findings come from debugging games, not from measuring
+consoles. An exact, integer reference has to define its own rules, or measure them.
+
 ## Still unexplained
 
 - What the block at `0x1A000000` is.

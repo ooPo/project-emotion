@@ -60,6 +60,7 @@ target_link_libraries(ps2_ee PUBLIC ps2_bus ps2_iop ps2_sim ps2_vu PRIVATE ps2_w
 
 add_library(ps2_gs STATIC
     gif/gif.cpp
+    gs/coverage.cpp
     gs/display.cpp
     gs/draw_thread.cpp
     gs/gs.cpp

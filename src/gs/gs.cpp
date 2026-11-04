@@ -1,5 +1,7 @@
 #include "gs/gs.h"
 
+#include "gs/coverage.h"
+
 #include "common/bits.h"
 #include "gs/software_renderer.h"
 
@@ -137,8 +139,8 @@ void Gs::write_register(u8 address, u64 value) {
         break;
     }
     case reg_finish: {
-        // FINISH waits for drawing to end, unlike SIGNAL.
-        finish_drawing();
+        // FINISH waits for drawing to end, unlike SIGNAL. When it ends is known already, without
+        // waiting for the drawing thread.
         const Tick now = scheduler_.now();
         if (busy_until_ > now) {
             scheduler_.schedule(busy_until_, finish_event_);
@@ -257,7 +259,12 @@ void Gs::draw_primitive() {
 
     submit_upload();
     drawing_.submit(primitive, clut_);
-    pending_draws_.push_back({scheduler_.now(), primitive.textured});
+
+    // The GS draws 16 plain or 8 textured pixels each cycle at best, so this is optimistic. Each
+    // primitive starts when it's sent, or when the one before it ends.
+    const u64 pixels_per_cycle = primitive.textured ? 8 : 16;
+    const Tick cost = (covered_pixels(primitive) / pixels_per_cycle + 1) * ticks_per_bus_cycle;
+    busy_until_ = std::max(busy_until_, scheduler_.now()) + cost;
 
     // Drawing can only reach as far down as the scissor allows.
     const u32 lines = static_cast<u32>(bits(primitive.scissor, 58, 48)) + 1;
@@ -271,27 +278,13 @@ void Gs::draw_primitive() {
     }
 }
 
-// Brings VRAM up to date, and works out when drawing ends from what each primitive wrote. Each
-// primitive's cost starts when it was sent, or when the one before it ended, as it always did.
+// Brings VRAM up to date.
 void Gs::finish_drawing() {
     submit_upload();
     if (drawing_.idle()) {
         return;
     }
-
-    const std::vector<u64> pixels = drawing_.finish();
-
-    for (std::size_t i = 0; i < pixels.size(); ++i) {
-        if (!pending_draws_[i].costs) {
-            continue;
-        }
-        // The GS draws 16 plain or 8 textured pixels each cycle at best, so this is optimistic.
-        const u64 pixels_per_cycle = pending_draws_[i].textured ? 8 : 16;
-        const Tick cost = (pixels[i] / pixels_per_cycle + 1) * ticks_per_bus_cycle;
-
-        busy_until_ = std::max(busy_until_, pending_draws_[i].sent) + cost;
-    }
-    pending_draws_.clear();
+    drawing_.finish();
     drawn_pages_ = {};
 }
 
@@ -373,7 +366,6 @@ void Gs::load_clut(u64 tex0) {
                           : image_pages(base, 1, 16, Psm::Ct32);
         drawing_.submit(
             std::make_shared<const GsClutLoad>(GsClutLoad{tex0, texclut, clut_, loaded, pages}));
-        pending_draws_.push_back({scheduler_.now(), false, false});
     }
     clut_ = std::move(loaded);
 }
@@ -494,7 +486,6 @@ void Gs::write_transfer_pixel(u32 value) {
 void Gs::submit_upload() {
     if (upload_) {
         drawing_.submit(std::move(upload_));
-        pending_draws_.push_back({scheduler_.now(), false, false});
         upload_.reset();
     }
 }

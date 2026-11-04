@@ -985,10 +985,9 @@ TEST_CASE("a custom renderer sees each primitive") {
     public:
         explicit Counter(int& draws) : draws_{draws} {}
 
-        u64 draw(const GsPrimitive& primitive, Vram&, const GsClut&) override {
+        void draw(const GsPrimitive& primitive, Vram&, const GsClut&) override {
             CHECK(primitive.type == GsPrimitiveType::Sprite);
             ++draws_;
-            return 0;
         }
 
     private:
@@ -1163,9 +1162,8 @@ TEST_CASE("MTBA lays levels 1 to 3 out after the texture") {
     public:
         explicit Capture(u64& result) : result_{result} {}
 
-        u64 draw(const GsPrimitive& primitive, Vram&, const GsClut&) override {
+        void draw(const GsPrimitive& primitive, Vram&, const GsClut&) override {
             result_ = primitive.miptbp1;
-            return 0;
         }
 
     private:

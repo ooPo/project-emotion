@@ -154,13 +154,6 @@ private:
     std::unique_ptr<GsRenderer> renderer_;
     GsDrawThread drawing_;
 
-    struct PendingDraw {
-        Tick sent;
-        bool textured;
-        bool costs = true; // An upload costs nothing here, as before it was queued
-    };
-
-    std::vector<PendingDraw> pending_draws_;
     VramPages drawn_pages_; // Everything the queued draws might write.
     VramPages transfer_pages_;
 

@@ -6,9 +6,9 @@
 // ignored, because the manual doesn't describe its coverage closely enough to reproduce.
 class SoftwareRenderer final : public GsRenderer {
 public:
-    u64 draw(const GsPrimitive& primitive, Vram& vram, const GsClut& clut) override;
+    void draw(const GsPrimitive& primitive, Vram& vram, const GsClut& clut) override;
 
     bool draws_in_bands() const override { return true; }
-    u64 draw_band(const GsPrimitive& primitive, Vram& vram, const GsClut& clut,
-                  GsBand band) override;
+    void draw_band(const GsPrimitive& primitive, Vram& vram, const GsClut& clut,
+                   GsBand band) override;
 };

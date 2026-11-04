@@ -83,12 +83,13 @@ class GsRenderer {
 public:
     virtual ~GsRenderer() = default;
 
-    // Returns how many pixels it wrote, which sets how long the draw takes in guest time.
-    virtual u64 draw(const GsPrimitive& primitive, Vram& vram, const GsClut& clut) = 0;
+    // Draws the pixels gs/coverage.h says the primitive covers. What it finds there never
+    // changes how long the draw takes in guest time.
+    virtual void draw(const GsPrimitive& primitive, Vram& vram, const GsClut& clut) = 0;
 
     // A renderer that can draw just one band's rows lets several threads share a primitive.
     virtual bool draws_in_bands() const { return false; }
-    virtual u64 draw_band(const GsPrimitive& primitive, Vram& vram, const GsClut& clut, GsBand) {
-        return draw(primitive, vram, clut);
+    virtual void draw_band(const GsPrimitive& primitive, Vram& vram, const GsClut& clut, GsBand) {
+        draw(primitive, vram, clut);
     }
 };
