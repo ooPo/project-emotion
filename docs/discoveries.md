@@ -1313,6 +1313,17 @@ slice, Compare, and the page tables for the translation. Together they're still 
 of Sonic's main thread, and each is a few percent. Fewer, longer blocks, or the checks compiled
 into the blocks, would be the next step.
 
+### What one VU instruction costs
+
+*Observed.* Timed alone, one four-lane VU instruction takes 14 ns for MUL, 19 for ADD and 30 for
+MADD, which is 70 to 150 host cycles for what the AVX2 code does in about ten. Building operands
+whole rather than a lane at a time, so that no wide load waited on narrow stores, changed
+nothing. The time is spread over the MAC and status flags, worked out lane by lane for every
+instruction, and the integer emulation of the PS2's floats. VU0's macro instructions are about a
+quarter of the EE's thread in Disgaea; halving their cost would gain about 5% there, since the EE
+also waits on the GS. The larger lever is the one VU JITs use: most flags are overwritten before
+anything reads them, so with their liveness known they needn't be worked out at all.
+
 ## Still unexplained
 
 - What the block at `0x1A000000` is.
