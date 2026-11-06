@@ -6,6 +6,7 @@
 #include "gs/texture.h"
 
 #include <algorithm>
+#include <cstdlib>
 #include <iterator>
 
 namespace {
@@ -55,19 +56,21 @@ void set_texture(GpuPrimitive& g, const GsPrimitive& p, u32 clut_index) {
 } // namespace
 
 std::optional<GpuPrimitive> gpu_primitive_of(const GsPrimitive& p, u32 clut_index) {
-    const bool alpha_test = bit(p.test, 0);
-    const bool destination_alpha_test = bit(p.test, 14);
     const auto frame_psm = static_cast<u32>(bits(p.frame, 29, 24));
-    const bool dither = bit(p.dthe, 0) && is_16_bit(frame_psm);
-    if (p.fogged || p.blended || alpha_test || destination_alpha_test || dither) {
-        return std::nullopt;
-    }
+    const bool no_alpha = frame_psm == 0x01;
 
     GpuPrimitive g{};
     g.flags = (p.gouraud ? GpuPrimitive::gouraud : 0) |
               (bit(p.test, 16) ? GpuPrimitive::depth_test : 0) |
               (!bit(p.zbuf, 32) ? GpuPrimitive::depth_write : 0) |
-              (bit(p.fba, 0) ? GpuPrimitive::force_alpha : 0);
+              (bit(p.fba, 0) ? GpuPrimitive::force_alpha : 0) |
+              (p.fogged ? GpuPrimitive::fogged : 0) | (p.blended ? GpuPrimitive::blended : 0) |
+              (bit(p.pabe, 0) ? GpuPrimitive::per_pixel_blend : 0) |
+              (bit(p.colclamp, 0) ? GpuPrimitive::clamp_colors : 0) |
+              (bit(p.dthe, 0) && is_16_bit(frame_psm) ? GpuPrimitive::dither : 0) |
+              (bit(p.test, 0) ? GpuPrimitive::alpha_test : 0) |
+              (bit(p.test, 14) && !no_alpha ? GpuPrimitive::destination_alpha_test : 0) |
+              (bit(p.test, 15) ? GpuPrimitive::destination_alpha_wanted : 0);
     g.scan_mask = static_cast<s32>(bits(p.scanmsk, 1, 0));
     g.frame_base = static_cast<u32>(bits(p.frame, 8, 0)) * blocks_per_frame_unit;
     g.frame_width = static_cast<u32>(bits(p.frame, 21, 16));
@@ -77,11 +80,70 @@ std::optional<GpuPrimitive> gpu_primitive_of(const GsPrimitive& p, u32 clut_inde
     g.z_psm = static_cast<u32>(bits(p.zbuf, 27, 24)) | 0x30;
     g.z_method = static_cast<u32>(bits(p.test, 18, 17));
     g.z_limit = g.z_psm == 0x30 ? 0xFFFFFFFF : g.z_psm == 0x31 ? 0xFFFFFF : 0xFFFF;
+    g.alpha_method = static_cast<u32>(bits(p.test, 3, 1));
+    g.alpha_reference = static_cast<s32>(bits(p.test, 11, 4));
+    g.alpha_fail = static_cast<u32>(bits(p.test, 13, 12));
+    g.blend_a = static_cast<u32>(bits(p.alpha, 1, 0));
+    g.blend_b = static_cast<u32>(bits(p.alpha, 3, 2));
+    g.blend_c = static_cast<u32>(bits(p.alpha, 5, 4));
+    g.blend_d = static_cast<u32>(bits(p.alpha, 7, 6));
+    g.blend_fix = static_cast<s32>(bits(p.alpha, 39, 32));
+    g.fog_color[0] = static_cast<s32>(bits(p.fogcol, 7, 0));
+    g.fog_color[1] = static_cast<s32>(bits(p.fogcol, 15, 8));
+    g.fog_color[2] = static_cast<s32>(bits(p.fogcol, 23, 16));
+    g.dimx_low = static_cast<u32>(p.dimx);
+    g.dimx_high = static_cast<u32>(p.dimx >> 32);
+
+    const s32 scissor_x0 = static_cast<s32>(bits(p.scissor, 10, 0));
+    const s32 scissor_x1 = static_cast<s32>(bits(p.scissor, 26, 16));
+    const s32 scissor_y0 = static_cast<s32>(bits(p.scissor, 42, 32));
+    const s32 scissor_y1 = static_cast<s32>(bits(p.scissor, 58, 48));
 
     set_texture(g, p, clut_index);
+    const auto color_of = [](const GsVertex& v) {
+        return u32{v.r} | (u32{v.g} << 8) | (u32{v.b} << 16) | (u32{v.a} << 24);
+    };
+    const auto ends = [](s64 from, s64 to) { return GpuPlane{from, to, 0, 0, 0}; };
 
     switch (p.type) {
+    case GsPrimitiveType::Point:
+    case GsPrimitiveType::Line:
+    case GsPrimitiveType::LineStrip: {
+        // A point is a line from its vertex to itself, one pixel long.
+        const bool point = p.type == GsPrimitiveType::Point;
+        const GsVertex& a = p.vertices[0];
+        const GsVertex& b = point ? a : p.vertices[1];
+        g.kind = point ? GpuPrimitive::point : GpuPrimitive::line;
+        g.line_x0 = (a.x + 8) >> 4;
+        g.line_y0 = (a.y + 8) >> 4;
+        g.line_x1 = (b.x + 8) >> 4;
+        g.line_y1 = (b.y + 8) >> 4;
+        g.line_steps =
+            point ? 1 : std::max(std::abs(g.line_x1 - g.line_x0), std::abs(g.line_y1 - g.line_y0));
+        g.first_x = std::max(std::min(g.line_x0, g.line_x1), scissor_x0);
+        g.last_x = std::min(std::max(g.line_x0, g.line_x1), scissor_x1);
+        g.first_y = std::max(std::min(g.line_y0, g.line_y1), scissor_y0);
+        g.last_y = std::min(std::max(g.line_y0, g.line_y1), scissor_y1);
+        g.color = color_of(b);
+        g.z = b.z;
+        g.exponent_s = common_exponent(a.s, b.s, b.s);
+        g.exponent_t = common_exponent(a.t, b.t, b.t);
+        g.exponent_q = common_exponent(a.q, b.q, b.q);
+        g.planes[0] = ends(a.z, b.z);
+        g.planes[1] = ends(a.r, b.r);
+        g.planes[2] = ends(a.g, b.g);
+        g.planes[3] = ends(a.b, b.b);
+        g.planes[4] = ends(a.a, b.a);
+        g.planes[5] = ends(scaled(a.s, g.exponent_s), scaled(b.s, g.exponent_s));
+        g.planes[6] = ends(scaled(a.t, g.exponent_t), scaled(b.t, g.exponent_t));
+        g.planes[7] = ends(scaled(a.q, g.exponent_q), scaled(b.q, g.exponent_q));
+        g.planes[8] = ends(a.u, b.u);
+        g.planes[9] = ends(a.v, b.v);
+        g.planes[10] = ends(a.fog, b.fog);
+        return g;
+    }
     case GsPrimitiveType::Sprite: {
+        const GsVertex& a = p.vertices[0];
         const GsVertex& b = p.vertices[1];
         const GsRectangle rectangle = sprite_rectangle(p);
         g.kind = GpuPrimitive::sprite;
@@ -89,10 +151,10 @@ std::optional<GpuPrimitive> gpu_primitive_of(const GsPrimitive& p, u32 clut_inde
         g.last_x = rectangle.columns.last;
         g.first_y = rectangle.rows.first;
         g.last_y = rectangle.rows.last;
-        g.color = u32{b.r} | (u32{b.g} << 8) | (u32{b.b} << 16) | (u32{b.a} << 24);
+        g.color = color_of(b);
         g.z = b.z;
+        g.planes[10] = ends(b.fog, b.fog);
         g.flags &= ~GpuPrimitive::gouraud;
-        const GsVertex& a = p.vertices[0];
         g.sprite_x0 = a.x;
         g.sprite_x1 = b.x;
         g.sprite_y0 = a.y;
@@ -111,10 +173,7 @@ std::optional<GpuPrimitive> gpu_primitive_of(const GsPrimitive& p, u32 clut_inde
         g.sprite_q = scaled(b.q, g.exponent_q);
         return g;
     }
-    case GsPrimitiveType::Triangle:
-    case GsPrimitiveType::TriangleStrip:
-    case GsPrimitiveType::TriangleFan: break;
-    default: return std::nullopt;
+    default: break;
     }
 
     const std::optional<GsTriangle> triangle = GsTriangle::of(p);
@@ -151,11 +210,12 @@ std::optional<GpuPrimitive> gpu_primitive_of(const GsPrimitive& p, u32 clut_inde
         g.least[edge] = (dy < 0 || (dy == 0 && to.x > from.x)) ? 0 : 1;
     }
 
+    const GsVertex& v0 = p.vertices[0];
+    const GsVertex& v1 = p.vertices[1];
     const GsVertex& c = p.vertices[2];
-    g.color = u32{c.r} | (u32{c.g} << 8) | (u32{c.b} << 16) | (u32{c.a} << 24);
+    g.color = color_of(c);
     const auto plane = [&](auto field) {
-        const GsPlane made = plane_of(p, field(p.vertices[0]), field(p.vertices[1]),
-                                      field(p.vertices[2]), g.origin_x, g.origin_y);
+        const GsPlane made = plane_of(p, field(v0), field(v1), field(c), g.origin_x, g.origin_y);
         g.exact = made.exact ? 1 : 0;
         if (made.exact) {
             g.area = made.area;
@@ -171,8 +231,6 @@ std::optional<GpuPrimitive> gpu_primitive_of(const GsPrimitive& p, u32 clut_inde
     g.planes[2] = plane([](const GsVertex& v) { return s64{v.g}; });
     g.planes[3] = plane([](const GsVertex& v) { return s64{v.b}; });
     g.planes[4] = plane([](const GsVertex& v) { return s64{v.a}; });
-    const GsVertex& v0 = p.vertices[0];
-    const GsVertex& v1 = p.vertices[1];
     g.exponent_s = common_exponent(v0.s, v1.s, c.s);
     g.exponent_t = common_exponent(v0.t, v1.t, c.t);
     g.exponent_q = common_exponent(v0.q, v1.q, c.q);
@@ -181,5 +239,6 @@ std::optional<GpuPrimitive> gpu_primitive_of(const GsPrimitive& p, u32 clut_inde
     g.planes[7] = plane([&](const GsVertex& v) { return scaled(v.q, g.exponent_q); });
     g.planes[8] = plane([](const GsVertex& v) { return s64{v.u}; });
     g.planes[9] = plane([](const GsVertex& v) { return s64{v.v}; });
+    g.planes[10] = plane([](const GsVertex& v) { return s64{v.fog}; });
     return g;
 }

@@ -150,9 +150,8 @@ u64 covered_pixels(const GsPrimitive& primitive) {
         const s32 steps = std::max(std::abs(x1 - x0), std::abs(y1 - y0));
         u64 count = 0;
         for (s32 step = 0; step < steps; ++step) {
-            const double t = static_cast<double>(step) / steps;
-            const s32 x = x0 + static_cast<s32>(std::lround((x1 - x0) * t));
-            const s32 y = y0 + static_cast<s32>(std::lround((y1 - y0) * t));
+            const s32 x = x0 + line_offset(x1 - x0, step, steps);
+            const s32 y = y0 + line_offset(y1 - y0, step, steps);
             count += inside_scissor(scissor, x, y) ? 1 : 0;
         }
         return count;

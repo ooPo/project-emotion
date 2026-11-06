@@ -19,12 +19,20 @@ struct GpuPlane {
 };
 
 struct GpuPrimitive {
-    enum Kind : s32 { triangle = 0, sprite = 1 };
+    enum Kind : s32 { triangle = 0, sprite = 1, line = 2, point = 3 };
     enum Flags : s32 {
         gouraud = 1 << 0,
         depth_test = 1 << 1,
         depth_write = 1 << 2,
         force_alpha = 1 << 3,
+        fogged = 1 << 4,
+        blended = 1 << 5,
+        per_pixel_blend = 1 << 6,
+        clamp_colors = 1 << 7,
+        dither = 1 << 8,
+        alpha_test = 1 << 9,
+        destination_alpha_test = 1 << 10,
+        destination_alpha_wanted = 1 << 11,
     };
 
     s32 kind;
@@ -53,7 +61,28 @@ struct GpuPrimitive {
     s32 third_edge[4];
     s32 padding;
     s64 area;
-    GpuPlane planes[10]; // Z, red, green, blue, alpha, then S, T and Q scaled, U and V
+    // Z, red, green, blue, alpha, S, T and Q scaled, U, V and fog. A line's hold its values at
+    // its first vertex in `origin` and at its second in `step_x`; a point's, its own in `origin`.
+    GpuPlane planes[11];
+
+    // The rest of the pixel pipeline, as TEST, ALPHA, FOGCOL and DIMX give it.
+    u32 alpha_method;
+    s32 alpha_reference;
+    u32 alpha_fail;
+    u32 blend_a;
+    u32 blend_b;
+    u32 blend_c;
+    u32 blend_d;
+    s32 blend_fix;
+    s32 fog_color[3];
+    u32 dimx_low;
+    u32 dimx_high;
+    // A line's ends, in pixels, and how many pixels it covers; a point's pixel is its start.
+    s32 line_x0;
+    s32 line_y0;
+    s32 line_x1;
+    s32 line_y1;
+    s32 line_steps;
 
     // Texturing, as the software renderer decodes it.
     s32 textured;
@@ -104,6 +133,5 @@ struct GpuPrimitive {
 };
 static_assert(sizeof(GpuPrimitive) % 8 == 0);
 
-// The primitive's GPU form, or nothing if it uses something the GPU doesn't draw yet: fog,
-// blending, the alpha tests, dithering, lines and points. It reads CLUT `clut_index` of its batch.
+// The primitive's GPU form, which reads CLUT `clut_index` of its batch.
 std::optional<GpuPrimitive> gpu_primitive_of(const GsPrimitive& primitive, u32 clut_index = 0);

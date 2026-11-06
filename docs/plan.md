@@ -288,7 +288,8 @@ changes them:
   - [ ] Binning into tiles, so a pixel only walks the primitives that touch its tile
   - [x] Textures in every format, CLUTs, filtering and mipmaps, with S, T and Q, the division
         by Q and the level of detail in integers, the same on the CPU and the GPU
-  - [ ] The tests, blending, fog, dithering and the rest of the pipeline, then lines and points
+  - [x] The tests, blending, fog, dithering and the rest of the pipeline, then lines and points,
+        with blending, the alpha tests, dithering and fog confirmed on the console
   - [ ] The display composed on the GPU, line by line in order with the draws, and shown
         through a swapchain
   - [ ] Snapshots, frame dumps and `--software-gs`, with the system checks and scenes passing

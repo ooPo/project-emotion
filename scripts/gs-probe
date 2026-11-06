@@ -34,12 +34,14 @@ Z_PAGE = 64  # Right after a 512x256 32-bit frame
 
 # GS registers.
 PRIM, RGBAQ, ST, UV, XYZ2, TEX0_1, CLAMP_1 = 0x00, 0x01, 0x02, 0x03, 0x05, 0x06, 0x08
-TEX1_1, XYOFFSET_1, PRMODECONT, TEXFLUSH = 0x14, 0x18, 0x1A, 0x3F
+XYZF2, TEX1_1, XYOFFSET_1, PRMODECONT, TEXFLUSH = 0x04, 0x14, 0x18, 0x1A, 0x3F
+FOGCOL, DIMX = 0x3D, 0x44
 BITBLTBUF, TRXPOS, TRXREG, TRXDIR, HWREG = 0x50, 0x51, 0x52, 0x53, 0x54
 SCANMSK, SCISSOR_1, ALPHA_1, DTHE, COLCLAMP, TEST_1 = 0x22, 0x40, 0x42, 0x45, 0x46, 0x47
 PABE, FBA_1, FRAME_1, ZBUF_1 = 0x49, 0x4A, 0x4C, 0x4E
 TRIANGLE, SPRITE = 3, 6
-GOURAUD, TEXTURED, USE_UV = 1 << 3, 1 << 4, 1 << 8
+GOURAUD, TEXTURED, FOGGED, BLENDED, USE_UV = 1 << 3, 1 << 4, 1 << 5, 1 << 6, 1 << 8
+PSMCT16 = 0x02
 TEXTURE_PAGE = 128  # After the frame and the Z buffer
 
 PSMCT32, PSMZ32 = 0x00, 0x30
@@ -52,11 +54,11 @@ class Commands:
     def reg(self, register, value):
         self.words.append(struct.pack("<QQQ", 1, register, value & (2**64 - 1)))
 
-    def read(self, page, psm):
-        """Reads the whole frame back, from a buffer starting at `page`."""
+    def read(self, page, psm, height=HEIGHT):
+        """Reads the frame back, from a buffer starting at `page`."""
         bitbltbuf = (page * 32) | ((WIDTH // 64) << 16) | (psm << 24)
-        self.words.append(struct.pack("<QQQQQ", 2, bitbltbuf, 0, WIDTH | (HEIGHT << 32),
-                                      WIDTH * HEIGHT * 4 // 16))
+        self.words.append(struct.pack("<QQQQQ", 2, bitbltbuf, 0, WIDTH | (height << 32),
+                                      WIDTH * height * 4 // 16))
 
     def bytes(self):
         return b"".join(self.words) + struct.pack("<Q", 0)
@@ -296,6 +298,153 @@ def large_sprites(seed, bilinear):
     return commands
 
 
+def random_background(commands, random_, page, psm=PSMCT32, height=HEIGHT):
+    """Fills a buffer with random pixels, alpha included."""
+    pixels = [random_.getrandbits(32) for _ in range(WIDTH * height)]
+    if psm == PSMCT16:
+        # Two 16-bit pixels a word, as HWREG takes them.
+        pixels = [random_.getrandbits(16) for _ in range(WIDTH * height)]
+        words = [pixels[i] | (pixels[i + 1] << 16) for i in range(0, len(pixels), 2)]
+        commands.reg(BITBLTBUF, (page * 32 << 32) | ((WIDTH // 64) << 48) | (psm << 56))
+        commands.reg(TRXPOS, 0)
+        commands.reg(TRXREG, WIDTH | (height << 32))
+        commands.reg(TRXDIR, 0)
+        for i in range(0, len(words), 2):
+            commands.reg(HWREG, words[i] | (words[i + 1] << 32))
+        return
+    upload(commands, page * 32, WIDTH // 64, psm, WIDTH, height, pixels)
+
+
+def blending(seed):
+    """Sprites blended over a random background, with every blend selector, FIX, COLCLAMP,
+    PABE and FBA random."""
+    random_ = random.Random(seed)
+    commands = Commands()
+    setup(commands)
+    random_background(commands, random_, FRAME_PAGE)
+    for x, y in cells():
+        scissor(commands, x, y, x + CELL - 1, y + CELL - 1)
+        commands.reg(ALPHA_1, sum(random_.randrange(3) << shift for shift in (0, 2, 4, 6)) |
+                     (random_.randrange(256) << 32))
+        commands.reg(COLCLAMP, random_.randrange(2))
+        commands.reg(PABE, random_.randrange(2))
+        commands.reg(FBA_1, random_.randrange(2))
+        commands.reg(PRIM, SPRITE | BLENDED)
+        color(commands, random_.randrange(256), random_.randrange(256), random_.randrange(256),
+              random_.randrange(256))
+        vertex(commands, x * 16, y * 16)
+        vertex(commands, (x + CELL) * 16, (y + CELL) * 16)
+    commands.read(FRAME_PAGE, PSMCT32)
+    return commands
+
+
+def fog(seed):
+    """Gouraud triangles with fog that varies across them, toward a random colour."""
+    random_ = random.Random(seed)
+    commands = Commands()
+    setup(commands)
+    random_background(commands, random_, FRAME_PAGE)
+    for index, (x, y) in enumerate(cells()):
+        scissor(commands, x, y, x + CELL - 1, y + CELL - 1)
+        commands.reg(FOGCOL, random_.getrandbits(24))
+        commands.reg(PRIM, TRIANGLE | GOURAUD | FOGGED)
+        for _ in range(3):
+            color(commands, random_.randrange(256), random_.randrange(256), random_.randrange(256))
+            px, py = point_in(random_, x, y, index % 3)
+            commands.reg(XYZF2, px | (py << 16) | (random_.getrandbits(24) << 32) |
+                         (random_.randrange(256) << 56))
+    commands.read(FRAME_PAGE, PSMCT32)
+    return commands
+
+
+def alpha_tests(seed):
+    """Sprites with every alpha test and failure mode, and the destination alpha test, over a
+    frame and Z buffer of random values; both are read back."""
+    random_ = random.Random(seed)
+    commands = Commands()
+    setup(commands, z_writes=True)
+    random_background(commands, random_, FRAME_PAGE)
+    random_background(commands, random_, Z_PAGE)
+    for x, y in cells():
+        scissor(commands, x, y, x + CELL - 1, y + CELL - 1)
+        commands.reg(TEST_1, 1 | (random_.randrange(8) << 1) | (random_.randrange(256) << 4) |
+                     (random_.randrange(4) << 12) | (random_.randrange(2) << 14) |
+                     (random_.randrange(2) << 15) | (1 << 16) | (random_.randrange(1, 4) << 17))
+        # Alpha varies across the cell's pixels by drawing it as rows of its own.
+        for row in range(CELL):
+            commands.reg(PRIM, SPRITE)
+            color(commands, random_.randrange(256), random_.randrange(256), random_.randrange(256),
+                  random_.randrange(256))
+            vertex(commands, x * 16, (y + row) * 16, random_.getrandbits(32))
+            vertex(commands, (x + CELL) * 16, (y + row + 1) * 16, random_.getrandbits(32))
+    commands.read(FRAME_PAGE, PSMCT32)
+    commands.read(Z_PAGE, PSMZ32)
+    return commands
+
+
+def dithering(seed):
+    """Gouraud triangles into a 16-bit frame, dithered by a random DIMX, read back as words."""
+    random_ = random.Random(seed)
+    commands = Commands()
+    setup(commands)
+    commands.reg(FRAME_1, FRAME_PAGE | ((WIDTH // 64) << 16) | (PSMCT16 << 24))
+    random_background(commands, random_, FRAME_PAGE, PSMCT16)
+    for index, (x, y) in enumerate(cells()):
+        scissor(commands, x, y, x + CELL - 1, y + CELL - 1)
+        commands.reg(DTHE, 1)
+        commands.reg(DIMX, random_.getrandbits(64) & 0x7777777777777777)
+        commands.reg(COLCLAMP, random_.randrange(2))
+        commands.reg(PRIM, TRIANGLE | GOURAUD)
+        for _ in range(3):
+            color(commands, random_.randrange(256), random_.randrange(256), random_.randrange(256),
+                  random_.randrange(256))
+            vertex(commands, *point_in(random_, x, y, index % 3))
+    # A 16-bit 512x256 frame has the same pages as a 32-bit 512x128 one.
+    commands.read(FRAME_PAGE, PSMCT32, HEIGHT // 2)
+    return commands
+
+
+def flat_fog(seed):
+    """Fog on rows of flat sprites, each with its own fog value, so only the fog formula shows."""
+    random_ = random.Random(seed)
+    commands = Commands()
+    setup(commands)
+    random_background(commands, random_, FRAME_PAGE)
+    for x, y in cells():
+        scissor(commands, x, y, x + CELL - 1, y + CELL - 1)
+        commands.reg(FOGCOL, random_.getrandbits(24))
+        for row in range(CELL):
+            commands.reg(PRIM, SPRITE | FOGGED)
+            color(commands, random_.randrange(256), random_.randrange(256), random_.randrange(256))
+            fog_value = random_.randrange(256) << 56
+            commands.reg(XYZF2, (x * 16) | ((y + row) * 16 << 16) | fog_value)
+            commands.reg(XYZF2, ((x + CELL) * 16) | ((y + row + 1) * 16 << 16) | fog_value)
+    commands.read(FRAME_PAGE, PSMCT32)
+    return commands
+
+
+def flat_dithering(seed):
+    """Rows of flat sprites into a 16-bit frame, dithered, so only the dither shows."""
+    random_ = random.Random(seed)
+    commands = Commands()
+    setup(commands)
+    commands.reg(FRAME_1, FRAME_PAGE | ((WIDTH // 64) << 16) | (PSMCT16 << 24))
+    random_background(commands, random_, FRAME_PAGE, PSMCT16)
+    for x, y in cells():
+        scissor(commands, x, y, x + CELL - 1, y + CELL - 1)
+        commands.reg(DTHE, 1)
+        commands.reg(DIMX, random_.getrandbits(64) & 0x7777777777777777)
+        commands.reg(COLCLAMP, random_.randrange(2))
+        for row in range(CELL):
+            commands.reg(PRIM, SPRITE)
+            color(commands, random_.randrange(256), random_.randrange(256), random_.randrange(256),
+                  random_.randrange(256))
+            vertex(commands, x * 16, (y + row) * 16)
+            vertex(commands, (x + CELL) * 16, (y + row + 1) * 16)
+    commands.read(FRAME_PAGE, PSMCT32, HEIGHT // 2)
+    return commands
+
+
 def depth_ramps(seed):
     """Long triangles whose depth changes only from left to right, across the whole of Z32, so
     that each pixel's low bits show the GS's arithmetic."""
@@ -393,6 +542,12 @@ SUITES = {
     "bilinear-stq": lambda: texture_suite(13, "stq", True),
     "large-sprites": lambda: large_sprites(14, False),
     "large-bilinear-sprites": lambda: large_sprites(15, True),
+    "blending": lambda: blending(16),
+    "fog": lambda: fog(17),
+    "alpha-tests": lambda: alpha_tests(18),
+    "dithering": lambda: dithering(19),
+    "flat-fog": lambda: flat_fog(20),
+    "flat-dithering": lambda: flat_dithering(21),
 }
 
 
@@ -447,11 +602,13 @@ def write_png(path, words):
 
 
 def compare(name, hardware, emulator):
-    count = WIDTH * HEIGHT
+    """Compares every word read back; cells are counted as if each read were a frame."""
+    count = len(hardware) // 4
     ps2 = struct.unpack(f"<{count}I", hardware[:count * 4])
     ours = struct.unpack(f"<{count}I", emulator[:count * 4])
-    write_png(WORK / f"{name}-ps2.png", ps2)
-    write_png(WORK / f"{name}-emulator.png", ours)
+    if count >= WIDTH * HEIGHT:
+        write_png(WORK / f"{name}-ps2.png", ps2[:WIDTH * HEIGHT])
+        write_png(WORK / f"{name}-emulator.png", ours[:WIDTH * HEIGHT])
 
     covered_wrong = 0  # Pixels drawn by one and not the other
     value_wrong = 0    # Pixels both drew, with different values
@@ -461,7 +618,7 @@ def compare(name, hardware, emulator):
         a, b = ps2[i], ours[i]
         if a == b:
             continue
-        cell = ((i % WIDTH) // CELL, (i // WIDTH) // CELL)
+        cell = ((i % WIDTH) // CELL, (i % (WIDTH * HEIGHT) // WIDTH) // CELL)
         cells_wrong.add(cell)
         if (a == 0) != (b == 0):
             covered_wrong += 1

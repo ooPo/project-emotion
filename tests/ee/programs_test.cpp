@@ -123,7 +123,7 @@ TEST_CASE("frames match their stored hashes") {
     // These were recorded after checking each frame by eye. A change here means pixels changed.
     const auto [name, expected] = GENERATE(table<std::string, u64>({
         {"draw", 0x227DE42D4D1E4251},
-        {"scene", 0xD65C0FBF8B5BEE24},
+        {"scene", 0xA6C4D53DCE61B169},
     }));
     INFO(name);
 

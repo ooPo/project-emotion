@@ -54,7 +54,24 @@ struct Primitive {
     int third_edge[4];
     int padding;
     int64_t area;
-    Plane planes[10];
+    Plane planes[11];
+
+    uint alpha_method;
+    int alpha_reference;
+    uint alpha_fail;
+    uint blend_a;
+    uint blend_b;
+    uint blend_c;
+    uint blend_d;
+    int blend_fix;
+    int fog_color[3];
+    uint dimx_low;
+    uint dimx_high;
+    int line_x0;
+    int line_y0;
+    int line_x1;
+    int line_y1;
+    int line_steps;
 
     int textured;
     int use_uv;
@@ -117,8 +134,10 @@ layout(push_constant) uniform Batch {
     uint count;
 } batch;
 
-const int TRIANGLE = 0;
-const int GOURAUD = 1, DEPTH_TEST = 2, DEPTH_WRITE = 4, FORCE_ALPHA = 8;
+const int TRIANGLE = 0, SPRITE = 1, LINE = 2, POINT = 3;
+const int GOURAUD = 1, DEPTH_TEST = 2, DEPTH_WRITE = 4, FORCE_ALPHA = 8, FOGGED = 16,
+          BLENDED = 32, PER_PIXEL_BLEND = 64, CLAMP_COLORS = 128, DITHER = 256, ALPHA_TEST = 512,
+          DESTINATION_ALPHA_TEST = 1024, DESTINATION_ALPHA_WANTED = 2048;
 const uint CT32 = 0x00u, CT24 = 0x01u, CT16 = 0x02u, CT16S = 0x0Au, T8 = 0x13u, T4 = 0x14u,
            T8H = 0x1Bu, T4HL = 0x24u, T4HH = 0x2Cu, Z32 = 0x30u, Z24 = 0x31u, Z16 = 0x32u,
            Z16S = 0x3Au;
@@ -409,42 +428,135 @@ ivec3 place(Primitive p, int64_t s, int64_t t, int64_t q, int64_t u, int64_t v) 
     return result;
 }
 
-ivec4 textured_color(Primitive p, ivec4 color, int x, int y) {
-    ivec3 position;
-    if (p.kind == TRIANGLE) {
-        position = place(p, plane_at(p.planes[5], p, x, y), plane_at(p.planes[6], p, x, y),
-                         plane_at(p.planes[7], p, x, y), plane_at(p.planes[8], p, x, y),
-                         plane_at(p.planes[9], p, x, y));
-    } else {
-        const int64_t px = int64_t(x) * 16, py = int64_t(y) * 16;
-        position = place(p, along(p.sprite_s[0], p.sprite_s[1], p.sprite_x0, p.sprite_x1, px),
-                         along(p.sprite_t[0], p.sprite_t[1], p.sprite_y0, p.sprite_y1, py),
-                         p.sprite_q,
-                         along(p.sprite_u[0], p.sprite_u[1], p.sprite_x0, p.sprite_x1, px),
-                         along(p.sprite_v[0], p.sprite_v[1], p.sprite_y0, p.sprite_y1, py));
-    }
-    return apply_texture(p, color, sample_texture(p, position.x, position.y, position.z));
+// A line's step at pixel (x, y), or -1 if the line doesn't cover it: the inverse of the
+// software renderer's walk, whose major axis moves one pixel a step.
+int line_offset(int distance, int step, int steps) {
+    const int64_t product = int64_t(distance) * step;
+    const int64_t magnitude = (2 * abs(product) + steps) / (2 * int64_t(steps));
+    return int(product < 0 ? -magnitude : magnitude);
 }
 
-void shade(Primitive p, int x, int y) {
+int line_step(Primitive p, int x, int y) {
+    const int dx = p.line_x1 - p.line_x0;
+    const int dy = p.line_y1 - p.line_y0;
+    int step;
+    if (abs(dx) >= abs(dy)) {
+        step = dx == 0 ? -1 : (x - p.line_x0) * sign(dx);
+    } else {
+        step = (y - p.line_y0) * sign(dy);
+    }
+    if (step < 0 || step >= p.line_steps) {
+        return -1;
+    }
+    const bool on = x == p.line_x0 + line_offset(dx, step, p.line_steps) &&
+                    y == p.line_y0 + line_offset(dy, step, p.line_steps);
+    return on ? step : -1;
+}
+
+// The values a primitive gives pixel (x, y), before the pipeline.
+struct Fragment {
+    ivec4 color;
+    uint z;
+    int fog;
+    ivec3 texel; // Texel position and level of detail
+};
+
+Fragment fragment_of(Primitive p, int x, int y, int step) {
+    Fragment f;
+    f.color = unpack_ct32(p.color);
+    f.z = p.z;
+    f.fog = int(p.planes[10].origin);
+    f.texel = ivec3(0);
+    if (p.kind == TRIANGLE) {
+        f.z = uint(plane_at(p.planes[0], p, x, y));
+        f.fog = int(plane_at(p.planes[10], p, x, y));
+        if ((p.flags & GOURAUD) != 0) {
+            f.color = ivec4(plane_at(p.planes[1], p, x, y), plane_at(p.planes[2], p, x, y),
+                            plane_at(p.planes[3], p, x, y), plane_at(p.planes[4], p, x, y));
+        }
+        if (p.textured != 0) {
+            f.texel = place(p, plane_at(p.planes[5], p, x, y), plane_at(p.planes[6], p, x, y),
+                            plane_at(p.planes[7], p, x, y), plane_at(p.planes[8], p, x, y),
+                            plane_at(p.planes[9], p, x, y));
+        }
+    } else if (p.kind == SPRITE) {
+        if (p.textured != 0) {
+            const int64_t px = int64_t(x) * 16, py = int64_t(y) * 16;
+            f.texel = place(p, along(p.sprite_s[0], p.sprite_s[1], p.sprite_x0, p.sprite_x1, px),
+                            along(p.sprite_t[0], p.sprite_t[1], p.sprite_y0, p.sprite_y1, py),
+                            p.sprite_q,
+                            along(p.sprite_u[0], p.sprite_u[1], p.sprite_x0, p.sprite_x1, px),
+                            along(p.sprite_v[0], p.sprite_v[1], p.sprite_y0, p.sprite_y1, py));
+        }
+    } else {
+        // Lines run from their first vertex's values to their second's; a point has its own.
+        const int64_t n = p.line_steps;
+        const int64_t i = p.kind == POINT ? 0 : step;
+        f.z = uint(along(p.planes[0].origin, p.planes[0].step_x, 0, n, i));
+        f.fog = int(along(p.planes[10].origin, p.planes[10].step_x, 0, n, i));
+        if ((p.flags & GOURAUD) != 0 && p.kind == LINE) {
+            f.color = ivec4(along(p.planes[1].origin, p.planes[1].step_x, 0, n, i),
+                            along(p.planes[2].origin, p.planes[2].step_x, 0, n, i),
+                            along(p.planes[3].origin, p.planes[3].step_x, 0, n, i),
+                            along(p.planes[4].origin, p.planes[4].step_x, 0, n, i));
+        }
+        if (p.textured != 0) {
+            f.texel = place(p, along(p.planes[5].origin, p.planes[5].step_x, 0, n, i),
+                            along(p.planes[6].origin, p.planes[6].step_x, 0, n, i),
+                            along(p.planes[7].origin, p.planes[7].step_x, 0, n, i),
+                            along(p.planes[8].origin, p.planes[8].step_x, 0, n, i),
+                            along(p.planes[9].origin, p.planes[9].step_x, 0, n, i));
+        }
+    }
+    return f;
+}
+
+bool alpha_passes(Primitive p, int a) {
+    const int reference = p.alpha_reference;
+    switch (p.alpha_method) {
+    case 0u: return false;
+    case 1u: return true;
+    case 2u: return a < reference;
+    case 3u: return a <= reference;
+    case 4u: return a == reference;
+    case 5u: return a >= reference;
+    case 6u: return a > reference;
+    default: return a != reference;
+    }
+}
+
+int choose(uint selector, int source, int destination) {
+    return selector == 0u ? source : (selector == 1u ? destination : 0);
+}
+
+// Software renderer: shade(), step for step.
+void shade(Primitive p, int x, int y, int step) {
     if ((p.scan_mask == 2 && (y & 1) == 0) || (p.scan_mask == 3 && (y & 1) != 0)) {
         return;
     }
-
-    uint color = p.color;
-    uint z = p.z;
-    if (p.kind == TRIANGLE) {
-        z = uint(plane_at(p.planes[0], p, x, y));
-        if ((p.flags & GOURAUD) != 0) {
-            color = uint(plane_at(p.planes[1], p, x, y)) | (uint(plane_at(p.planes[2], p, x, y)) << 8) |
-                    (uint(plane_at(p.planes[3], p, x, y)) << 16) |
-                    (uint(plane_at(p.planes[4], p, x, y)) << 24);
-        }
+    const Fragment f = fragment_of(p, x, y, step);
+    ivec4 color = f.color;
+    if (p.textured != 0) {
+        color = apply_texture(p, color, sample_texture(p, f.texel.x, f.texel.y, f.texel.z));
+    }
+    if ((p.flags & FOGGED) != 0) {
+        const ivec3 distant = ivec3(p.fog_color[0], p.fog_color[1], p.fog_color[2]);
+        color.rgb = (f.fog * color.rgb + (256 - f.fog) * distant) >> 8;
     }
 
-    if (p.textured != 0) {
-        const ivec4 c = textured_color(p, unpack_ct32(color), x, y);
-        color = uint(c.r) | (uint(c.g) << 8) | (uint(c.b) << 16) | (uint(c.a & 0xFF) << 24);
+    bool write_color = true;
+    bool write_alpha = true;
+    bool write_depth = (p.flags & DEPTH_WRITE) != 0;
+    if ((p.flags & ALPHA_TEST) != 0 && !alpha_passes(p, color.a)) {
+        switch (p.alpha_fail) {
+        case 0u: return;
+        case 1u: write_depth = false; break;
+        case 2u: write_color = false; break;
+        default:
+            write_alpha = false;
+            write_depth = false;
+            break;
+        }
     }
 
     const uint frame_address = address_of(p.frame_psm, p.frame_base, p.frame_width, x, y);
@@ -452,10 +564,14 @@ void shade(Primitive p, int x, int y) {
     const uint destination = is_16_bit(p.frame_psm) ? unpack_to_ct32(raw)
                              : has_no_alpha(p.frame_psm) ? raw | 0x80000000u
                                                          : raw;
+    if ((p.flags & DESTINATION_ALPHA_TEST) != 0 &&
+        ((destination >> 31) != 0u) != ((p.flags & DESTINATION_ALPHA_WANTED) != 0)) {
+        return;
+    }
 
-    z = min(z, p.z_limit);
+    const uint z = min(f.z, p.z_limit);
+    const uint z_address = address_of(p.z_psm, p.z_base, p.frame_width, x, y);
     if ((p.flags & DEPTH_TEST) != 0) {
-        const uint z_address = address_of(p.z_psm, p.z_base, p.frame_width, x, y);
         const uint stored = read_pixel(p.z_psm, z_address);
         const bool passes = p.z_method == 1u || (p.z_method == 2u && z >= stored) ||
                             (p.z_method == 3u && z > stored);
@@ -463,14 +579,43 @@ void shade(Primitive p, int x, int y) {
             return;
         }
     }
-    if ((p.flags & DEPTH_WRITE) != 0) {
-        write_pixel(p.z_psm, address_of(p.z_psm, p.z_base, p.frame_width, x, y), z);
+    if (write_depth) {
+        write_pixel(p.z_psm, z_address, z);
+    }
+    if (!write_color) {
+        return;
     }
 
-    if ((p.flags & FORCE_ALPHA) != 0) {
-        color |= 0x80000000u;
+    const bool per_pixel_off = (p.flags & PER_PIXEL_BLEND) != 0 && color.a < 0x80;
+    if ((p.flags & BLENDED) != 0 && !per_pixel_off) {
+        const ivec4 d = unpack_ct32(destination);
+        const int alpha = p.blend_c == 0u ? color.a : (p.blend_c == 1u ? d.a : p.blend_fix);
+        ivec3 blended;
+        for (int i = 0; i < 3; ++i) {
+            const int difference = choose(p.blend_a, color[i], d[i]) - choose(p.blend_b, color[i], d[i]);
+            blended[i] = ((difference * alpha) >> 7) + choose(p.blend_d, color[i], d[i]);
+        }
+        color.rgb = blended;
     }
-    const uint value = (color & ~p.frame_mask) | (destination & p.frame_mask);
+
+    if ((p.flags & DITHER) != 0) {
+        const uint shift = uint((y & 3) * 16 + (x & 3) * 4);
+        const uint entry = (shift < 32u ? p.dimx_low >> shift : p.dimx_high >> (shift - 32u)) & 7u;
+        const int offset = int(entry << 29) >> 29;
+        color.rgb += offset;
+    }
+    color.rgb = (p.flags & CLAMP_COLORS) != 0 ? clamp(color.rgb, 0, 255) : color.rgb & 0xFF;
+    if ((p.flags & FORCE_ALPHA) != 0) {
+        color.a |= 0x80;
+    }
+
+    uint mask = p.frame_mask;
+    if (!write_alpha) {
+        mask |= 0xFF000000u;
+    }
+    const uint packed = uint(color.r & 0xFF) | (uint(color.g & 0xFF) << 8) |
+                        (uint(color.b & 0xFF) << 16) | (uint(color.a & 0xFF) << 24);
+    const uint value = (packed & ~mask) | (destination & mask);
     write_pixel(p.frame_psm, frame_address, is_16_bit(p.frame_psm) ? pack_ct16(value) : value);
 }
 
@@ -485,6 +630,7 @@ void main() {
         if (x < p.first_x || x > p.last_x || y < p.first_y || y > p.last_y) {
             continue;
         }
+        int step = 0;
         if (p.kind == TRIANGLE) {
             bool inside = true;
             for (int edge = 0; edge < 3; ++edge) {
@@ -493,7 +639,14 @@ void main() {
             if (!inside) {
                 continue;
             }
+        } else if (p.kind == LINE) {
+            step = line_step(p, x, y);
+            if (step < 0) {
+                continue;
+            }
+        } else if (p.kind == POINT && (x != p.line_x0 || y != p.line_y0)) {
+            continue;
         }
-        shade(p, x, y);
+        shade(p, x, y, step);
     }
 }

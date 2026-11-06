@@ -91,12 +91,28 @@ namespace {
 GsPrimitive random_primitive(std::mt19937& random, Psm frame_psm, Psm z_psm) {
     const auto below = [&](u32 limit) { return static_cast<u32>(random() % limit); };
     GsPrimitive p{};
-    p.type = below(3) == 0 ? GsPrimitiveType::Sprite : GsPrimitiveType::Triangle;
+    constexpr GsPrimitiveType types[] = {GsPrimitiveType::Triangle,  GsPrimitiveType::Triangle,
+                                         GsPrimitiveType::Triangle,  GsPrimitiveType::Sprite,
+                                         GsPrimitiveType::Sprite,    GsPrimitiveType::Line,
+                                         GsPrimitiveType::LineStrip, GsPrimitiveType::Point};
+    p.type = types[below(8)];
     p.gouraud = below(2) == 0;
     p.frame = u64{0} | (u64{4} << 16) | (u64{static_cast<u8>(frame_psm)} << 24) |
               (below(4) == 0 ? u64{below(0x10000)} << 32 | (u64{0xFF} << 56) : 0);
     p.zbuf = u64{64} | (u64{static_cast<u8>(z_psm) & 0xFu} << 24) | (u64{below(4) == 0} << 32);
-    p.test = (u64{1} << 16) | (u64{below(4)} << 17);
+    // Every test and stage of the pipeline, each on about half the time.
+    p.test = (u64{1} << 16) | (u64{below(4)} << 17) | below(2) | (u64{below(8)} << 1) |
+             (u64{below(256)} << 4) | (u64{below(4)} << 12) | (u64{below(2)} << 14) |
+             (u64{below(2)} << 15);
+    p.fogged = below(2) == 0;
+    p.fogcol = below(0x1000000);
+    p.blended = below(2) == 0;
+    p.alpha = below(4) | (u64{below(4)} << 2) | (u64{below(4)} << 4) | (u64{below(4)} << 6) |
+              (u64{below(256)} << 32);
+    p.pabe = below(2);
+    p.colclamp = below(2);
+    p.dthe = below(2);
+    p.dimx = (u64{static_cast<u32>(random())} << 32) | static_cast<u32>(random());
     p.scissor = u64{below(16)} | (u64{240 + below(16)} << 16) | (u64{below(16)} << 32) |
                 (u64{240 + below(16)} << 48);
     p.fba = below(4) == 0;
@@ -109,6 +125,7 @@ GsPrimitive random_primitive(std::mt19937& random, Psm frame_psm, Psm z_psm) {
         v.g = static_cast<u8>(random());
         v.b = static_cast<u8>(random());
         v.a = static_cast<u8>(random());
+        v.fog = static_cast<u8>(random());
     }
     if (below(3) == 0) {
         // Small ones, as most are.
@@ -183,13 +200,14 @@ u32 float_bits(float value) {
 void texture(GsPrimitive& p, std::mt19937& random) {
     const auto below = [&](u32 limit) { return static_cast<u64>(random() % limit); };
     constexpr u64 texture_formats[] = {0x00, 0x01, 0x02, 0x0A, 0x13, 0x14, 0x1B,
-                               0x24, 0x2C, 0x30, 0x31, 0x32, 0x3A};
+                                       0x24, 0x2C, 0x30, 0x31, 0x32, 0x3A};
     constexpr u64 clut_formats[] = {0x00, 0x02, 0x0A};
     p.textured = true;
     p.use_uv = below(2) == 0;
-    p.tex0 = (0x2000 + below(0x1000)) | ((1 + below(8)) << 14) | (texture_formats[below(13)] << 20) |
-             (below(9) << 26) | (below(9) << 30) | (below(2) << 34) | (below(4) << 35) |
-             (clut_formats[below(3)] << 51) | (below(32) << 56);
+    p.tex0 = (0x2000 + below(0x1000)) | ((1 + below(8)) << 14) |
+             (texture_formats[below(13)] << 20) | (below(9) << 26) | (below(9) << 30) |
+             (below(2) << 34) | (below(4) << 35) | (clut_formats[below(3)] << 51) |
+             (below(32) << 56);
     p.tex1 = below(2) | (below(4) << 2) | (below(2) << 5) | (below(6) << 6) | (below(4) << 19) |
              (below(0x1000) << 32);
     const auto mip = [&] { return (0x2000 + below(0x1000)) | ((1 + below(8)) << 14); };
@@ -279,12 +297,12 @@ TEST_CASE("the GPU textures as the software renderer does", "[vulkan]") {
                                        << b.x << "," << b.y << " uv " << b.u << "," << b.v
                                        << " color " << int(b.r) << " " << int(b.g) << " "
                                        << int(b.b) << " " << int(b.a));
-                    FAIL("batch " << batch << " primitive " << i << " type "
-                                  << int(primitive.type) << " uv " << primitive.use_uv
-                                  << " tex0 " << std::hex << primitive.tex0 << " tex1 "
-                                  << primitive.tex1 << " clamp " << primitive.clamp << " texa "
-                                  << primitive.texa << std::dec << " at " << at << " gpu "
-                                  << int(now[at]) << " cpu " << int(cpu.bytes()[at]));
+                    FAIL("batch " << batch << " primitive " << i << " type " << int(primitive.type)
+                                  << " uv " << primitive.use_uv << " tex0 " << std::hex
+                                  << primitive.tex0 << " tex1 " << primitive.tex1 << " clamp "
+                                  << primitive.clamp << " texa " << primitive.texa << std::dec
+                                  << " at " << at << " gpu " << int(now[at]) << " cpu "
+                                  << int(cpu.bytes()[at]));
                 }
             }
         }

@@ -1490,6 +1490,21 @@ that its pages don't cover, and a batch could read what it's drawing. `texture_p
 those textures as able to read anything, which makes the drawing threads split their segments
 there.
 
+### The whole pipeline on the GPU, and fog as the console does it
+
+*Observed.* The rest of the pixel pipeline moved to the GPU, step for step with the software
+renderer's shade(): the alpha test and its failure modes, the destination alpha test, fog,
+blending with PABE, dithering, COLCLAMP and FBA, and lines and points, whose pixels now come from
+integer rounding, halves away from zero, rather than lround() of a double. It matched the software
+renderer on its first run, on both devices; breaking the blend's shift on purpose failed all 32
+configurations, so the test does reach it.
+
+*Surprise.* The console's fog isn't the formula the software renderer had. Measured on rows of
+flat sprites, it's (F C + (256 - F) FOGCOL) >> 8: the fog colour weighs 256 - F, and the sum
+rounds once. The old ((F C) >> 8) + (((255 - F) FOGCOL) >> 8) matched 18% of channels; this
+matches all of them. Blending, both alpha tests and dithering matched the console exactly as the
+manual has them.
+
 ## Still unexplained
 
 - What the block at `0x1A000000` is.

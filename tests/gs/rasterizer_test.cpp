@@ -682,7 +682,8 @@ TEST_CASE("fog blends toward FOGCOL") {
 
     rig.set(Gs::reg_xyzf2, u64{0x80} << 56);
 
-    CHECK((rig.pixel(0, 0) & 0xFF) == ((255 - 0x80) * 0xFF >> 8));
+    // As measured on a PS2: the fog colour weighs 256 - F.
+    CHECK((rig.pixel(0, 0) & 0xFF) == ((256 - 0x80) * 0xFF >> 8));
 }
 
 TEST_CASE("SCANMSK skips alternate lines") {

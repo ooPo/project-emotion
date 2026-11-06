@@ -182,11 +182,56 @@ above a whole number, by at most 0.0024 of a texel. Truncating S, T and Q's mant
 23 bits, before or after dividing, doesn't account for them, so they come from interpolating S,
 T and Q, as with colour.
 
+### Alpha blending
+
+Confirmed in every pixel of 128 sprites blended over random backgrounds, with every choice of
+A, B, C and D, random FIX, COLCLAMP, PABE and FBA (131,072 pixels): each colour channel is
+
+    ((A - B) * C >> 7) + D
+
+where A, B and D are the source's channel, the destination's or zero, and C is the source's
+alpha, the destination's or FIX. The shift rounds toward minus infinity, so a negative
+difference stays negative. Then COLCLAMP clamps each channel to 0 to 255, or with it off, keeps
+the low 8 bits. With PABE on, a source whose alpha is below 0x80 isn't blended. The destination
+is read as 32 bits: a CT24 frame's alpha reads as 0x80, and a CT16 frame's channels as their 5
+bits shifted up, its alpha as 0x80 or 0.
+
+### The alpha and destination alpha tests
+
+Confirmed in every pixel of 128 cells of sprites with every alpha test method, reference and
+failure mode, and the destination alpha test either way, over a random frame and Z buffer, both
+read back (262,144 values):
+
+- The alpha test compares the alpha after texturing and fog.
+- When it fails, AFAIL 0 writes nothing; 1, the frame but not Z; 2, Z but not the frame; and 3,
+  the frame's colour but neither its alpha nor Z.
+- The destination alpha test, unless the frame is CT24, compares the frame's alpha bit (bit 31,
+  or a CT16 pixel's bit 15) with DATM, before the depth test, and fails to write anything.
+
+### Dithering
+
+Confirmed in every pixel of 128 cells of flat sprites into a CT16 frame, with random DIMX and
+COLCLAMP (65,536 pixels): DIMX's entry for the pixel's position, (y mod 4, x mod 4), sign-extended
+from 3 bits, is added to red, green and blue before COLCLAMP clamps or wraps them, and the result
+is then cut to 5 bits a channel.
+
+### Fog
+
+Measured, and the rule the manual implies is wrong. With fog value F and the fog colour FOGCOL,
+each colour channel C becomes
+
+    (F * C + (256 - F) * FOGCOL) >> 8
+
+That is, FOGCOL weighs 256 - F, not 255 - F, and the sum is rounded down once rather than each
+product on its own. It matched all 12,288 channels of rows of flat fogged sprites, where
+((F * C) >> 8) + (((255 - F) * FOGCOL) >> 8) matched 2,217. On Gouraud triangles, where F also
+varies across the triangle, the remaining differences come from interpolating F, as with
+colour.
+
 ## Still to measure
 
 - The exact arithmetic of colour, Z and texture coordinates across triangles, within and
   between blocks of 8 pixels.
 - What large sprites do beyond the truncated reciprocal.
 - S and T on sprites, and levels of detail and mipmaps.
-- Lines and points, fog, alpha blending, the alpha and destination alpha tests, dithering, and
-  the 16 and 24 bit formats.
+- Lines and points, and drawing into the 16 and 24 bit formats.

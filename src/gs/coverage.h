@@ -73,5 +73,13 @@ struct GsRectangle {
 };
 GsRectangle sprite_rectangle(const GsPrimitive& primitive);
 
+// How far along a line's minor axis step `step` of `steps` is, for a line `distance` pixels long
+// on that axis: distance * step / steps, rounded to nearest with halves away from zero.
+inline s32 line_offset(s32 distance, s32 step, s32 steps) {
+    const s64 product = s64{distance} * step;
+    const s64 magnitude = (2 * (product < 0 ? -product : product) + steps) / (2 * s64{steps});
+    return static_cast<s32>(product < 0 ? -magnitude : magnitude);
+}
+
 // How many pixels a primitive covers.
 u64 covered_pixels(const GsPrimitive& primitive);

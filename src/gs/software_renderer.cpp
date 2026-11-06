@@ -243,8 +243,8 @@ private:
 
         for (s32 step = 0; step < steps; ++step) {
             const auto mix = [&](s64 from, s64 to) { return along(from, to, 0, steps, step); };
-            const s32 x = x0 + static_cast<s32>(std::lround((x1 - x0) * (double(step) / steps)));
-            const s32 y = y0 + static_cast<s32>(std::lround((y1 - y0) * (double(step) / steps)));
+            const s32 x = x0 + line_offset(x1 - x0, step, steps);
+            const s32 y = y0 + line_offset(y1 - y0, step, steps);
 
             Fragment f = fragment_from(b, x, y);
             f.z = static_cast<u32>(mix(a.z, b.z));
@@ -531,9 +531,11 @@ private:
         }
     }
 
+    // Measured on a PS2: the fog colour weighs 256 - F, not 255 - F, and the sum rounds down
+    // once. See docs/gs-hardware.md.
     Rgba apply_fog(const Rgba& c, s32 fog) const {
         const auto mix = [&](s32 color, s32 distant) {
-            return ((fog * color) >> 8) + (((255 - fog) * distant) >> 8);
+            return (fog * color + (256 - fog) * distant) >> 8;
         };
         return {mix(c.r, fog_r_), mix(c.g, fog_g_), mix(c.b, fog_b_), c.a};
     }
