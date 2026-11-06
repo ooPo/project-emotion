@@ -1416,6 +1416,23 @@ tried explains.
 but does not answer": ps2link's console output comes from another source port than commands go
 to. `scripts/ps2link` speaks its protocol directly.
 
+### Sprites divide through a truncated reciprocal
+
+*Observed.* On a real PS2, a small sprite's U and V step from its first vertex by the change in
+U times a reciprocal of its width truncated toward zero. That rule picks the same texel and the
+same bilinear weights as the hardware in every pixel of 256 sprites up to 32 pixels across,
+where the exact quotient misses 575: whenever a coordinate lands exactly on a texel boundary,
+the hardware falls just short.
+
+*Surprise.* It doesn't hold for large sprites at any one precision. Put in the renderer with
+24 bits below the point, it moved most of `bigtex`'s 640-pixel picture by a texel, and large
+sprites measured on the console showed that's wrong: there, the exact quotient is closer. The
+renderer keeps the exact quotient until the whole rule is known.
+
+*Observed.* Triangles interpolate in blocks of 8 pixels lined up with the screen: inside a block
+the GS steps by a gradient slightly short of the exact one, and each block starts again from a
+more accurate value. [gs-hardware.md](gs-hardware.md) has the patterns.
+
 ## Still unexplained
 
 - What the block at `0x1A000000` is.

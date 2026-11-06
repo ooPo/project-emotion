@@ -33,11 +33,14 @@ FRAME_PAGE = 0
 Z_PAGE = 64  # Right after a 512x256 32-bit frame
 
 # GS registers.
-PRIM, RGBAQ, XYZ2, XYOFFSET_1, PRMODECONT = 0x00, 0x01, 0x05, 0x18, 0x1A
+PRIM, RGBAQ, ST, UV, XYZ2, TEX0_1, CLAMP_1 = 0x00, 0x01, 0x02, 0x03, 0x05, 0x06, 0x08
+TEX1_1, XYOFFSET_1, PRMODECONT, TEXFLUSH = 0x14, 0x18, 0x1A, 0x3F
+BITBLTBUF, TRXPOS, TRXREG, TRXDIR, HWREG = 0x50, 0x51, 0x52, 0x53, 0x54
 SCANMSK, SCISSOR_1, ALPHA_1, DTHE, COLCLAMP, TEST_1 = 0x22, 0x40, 0x42, 0x45, 0x46, 0x47
 PABE, FBA_1, FRAME_1, ZBUF_1 = 0x49, 0x4A, 0x4C, 0x4E
 TRIANGLE, SPRITE = 3, 6
-GOURAUD = 1 << 3
+GOURAUD, TEXTURED, USE_UV = 1 << 3, 1 << 4, 1 << 8
+TEXTURE_PAGE = 128  # After the frame and the Z buffer
 
 PSMCT32, PSMZ32 = 0x00, 0x30
 
@@ -191,6 +194,160 @@ def ramps(seed):
     return commands
 
 
+def upload(commands, block, width_units, psm, width, height, pixels):
+    """Writes 32-bit pixels into VRAM through HWREG, as IMAGE mode would."""
+    commands.reg(BITBLTBUF, (block << 32) | (width_units << 48) | (psm << 56))
+    commands.reg(TRXPOS, 0)
+    commands.reg(TRXREG, width | (height << 32))
+    commands.reg(TRXDIR, 0)
+    for i in range(0, len(pixels), 2):
+        commands.reg(HWREG, pixels[i] | (pixels[i + 1] << 32))
+    commands.reg(TEXFLUSH, 0)
+
+
+def coordinate_texture():
+    """64x64 texels, each holding its own U in red and V in green, opaque."""
+    return [u | (v << 8) | (0x80 << 24) for v in range(64) for u in range(64)]
+
+
+def checker_texture():
+    """Red alternates 0 and 255 between columns and green between rows, so a filtered pixel's
+    red and green are the weights of the texels to the right and below."""
+    return [(0xFF if u & 1 else 0) | ((0xFF if v & 1 else 0) << 8) | (0x80 << 24)
+            for v in range(64) for u in range(64)]
+
+
+def textured(commands, texels, bilinear):
+    upload(commands, TEXTURE_PAGE * 32, 1, PSMCT32, 64, 64, texels)
+    # 64x64 CT32 at TEXTURE_PAGE, RGBA from the texture, DECAL: the pixel is the texel.
+    commands.reg(TEX0_1, (TEXTURE_PAGE * 32) | (1 << 14) | (PSMCT32 << 20) | (6 << 26) |
+                 (6 << 30) | (1 << 34) | (1 << 35))
+    # Level of detail fixed at 0, so only the magnifying filter is used.
+    commands.reg(TEX1_1, 1 | ((1 if bilinear else 0) << 5) | ((1 if bilinear else 0) << 6))
+    commands.reg(CLAMP_1, 0)  # Repeat both ways
+
+
+def as_float_bits(value):
+    return struct.unpack("<I", struct.pack("<f", value))[0]
+
+
+def texture_suite(seed, kind, bilinear):
+    """Sprites or triangles with U and V, or triangles with S, T and Q, each over a random part
+    of the texture at a random scale."""
+    random_ = random.Random(seed)
+    commands = Commands()
+    setup(commands)
+    clear(commands)
+    textured(commands, checker_texture() if bilinear else coordinate_texture(), bilinear)
+    for index, (x, y) in enumerate(cells()):
+        scissor(commands, x, y, x + CELL - 1, y + CELL - 1)
+        if kind == "sprite":
+            commands.reg(PRIM, SPRITE | TEXTURED | USE_UV)
+            color(commands, 0x80, 0x80, 0x80)
+            for _ in range(2):
+                commands.reg(UV, random_.randrange(64 * 16) | (random_.randrange(64 * 16) << 16))
+                vertex(commands, *point_in(random_, x, y, index % 3))
+        elif kind == "uv":
+            commands.reg(PRIM, TRIANGLE | TEXTURED | USE_UV)
+            color(commands, 0x80, 0x80, 0x80)
+            for _ in range(3):
+                commands.reg(UV, random_.randrange(64 * 16) | (random_.randrange(64 * 16) << 16))
+                vertex(commands, *point_in(random_, x, y, index % 3))
+        else:
+            commands.reg(PRIM, TRIANGLE | TEXTURED)
+            for _ in range(3):
+                q = random_.uniform(0.25, 4.0)
+                s_, t_ = random_.uniform(0, 1), random_.uniform(0, 1)
+                commands.reg(ST, as_float_bits(s_ * q) | (as_float_bits(t_ * q) << 32))
+                commands.reg(RGBAQ, 0x80808080 | (as_float_bits(q) << 32))
+                vertex(commands, *point_in(random_, x, y, index % 3))
+    commands.read(FRAME_PAGE, PSMCT32)
+    return commands
+
+
+def large_sprites(seed, bilinear):
+    """Sprites as wide as the frame in the top half, and 128 rows tall in the bottom half, over
+    large ranges of U and V, so that the reciprocal's precision shows at their far ends."""
+    random_ = random.Random(seed)
+    commands = Commands()
+    setup(commands)
+    clear(commands)
+    textured(commands, checker_texture() if bilinear else coordinate_texture(), bilinear)
+    for index in range(32):
+        if index < 16:
+            x0, x1 = 0, WIDTH - 1
+            y0 = index * 8
+            y1 = y0 + 7
+            first = (random_.randrange(0, 64 * 16), y0 * 16 + random_.randrange(16))
+            last = (random_.randrange(128 * 16, WIDTH * 16), (y1 + 1) * 16 + random_.randrange(16))
+        else:
+            x0 = (index - 16) * 32
+            x1 = x0 + 31
+            y0, y1 = 128, HEIGHT - 1
+            first = (x0 * 16 + random_.randrange(16), random_.randrange(128 * 16, 140 * 16))
+            last = ((x1 + 1) * 16 + random_.randrange(16), random_.randrange(200 * 16, HEIGHT * 16))
+        scissor(commands, x0, y0, x1, y1)
+        commands.reg(PRIM, SPRITE | TEXTURED | USE_UV)
+        color(commands, 0x80, 0x80, 0x80)
+        for position in (first, last):
+            commands.reg(UV, random_.randrange(1024 * 16) | (random_.randrange(1024 * 16) << 16))
+            vertex(commands, *position)
+    commands.read(FRAME_PAGE, PSMCT32)
+    return commands
+
+
+def depth_ramps(seed):
+    """Long triangles whose depth changes only from left to right, across the whole of Z32, so
+    that each pixel's low bits show the GS's arithmetic."""
+    random_ = random.Random(seed)
+    commands = Commands()
+    setup(commands, z_writes=True)
+    clear(commands)
+    for band in range(HEIGHT // 8):
+        y = band * 8
+        scissor(commands, 0, y, WIDTH - 1, y + 7)
+        commands.reg(PRIM, TRIANGLE)
+        color(commands, 0xFF, 0xFF, 0xFF)
+        x0 = random_.randrange(0, 32 * 16)
+        x1 = x0 + random_.randrange(64 * 16, (WIDTH - 1) * 16 - x0)
+        start, end = random_.randrange(2**32), random_.randrange(2**32)
+        top = y * 16 + random_.randrange(16)
+        for vx, vy, z in ((x0, top, start), (x1, top, end), (x0, top + 7 * 16, start)):
+            vertex(commands, vx, vy, z)
+    commands.read(Z_PAGE, PSMZ32)
+    return commands
+
+
+def unit_ramps():
+    """Colour ramps of exactly 1, 2 and 1/2 a step a pixel, up and down, starting at every
+    sixteenth of a pixel, so any difference comes from how the GS starts and steps."""
+    commands = Commands()
+    setup(commands)
+    clear(commands)
+    slopes = [(255, 0, 255), (255, 255, 0), (127.5, 0, 255), (127.5, 255, 0)]
+    for band in range(HEIGHT // 8):
+        y = band * 8
+        length, start, end = slopes[band % 4] if band < 16 else [(255 * 2 - 18, 0, 255),
+                                                                  (255 * 2 - 18, 255, 0)][band % 2]
+        if band >= 16:
+            length = 510
+        fraction = band % 16 if band < 16 else (band - 16) // 2 * 2
+        # Half a step a pixel needs nearly the whole frame, so those start at its left edge.
+        x0 = (16 * 16 if band < 16 else 0) + fraction
+        scissor(commands, 0, y, WIDTH - 1, y + 7)
+        commands.reg(PRIM, TRIANGLE | GOURAUD)
+        x1 = x0 + int(length * 16)
+        if x1 > (WIDTH - 1) * 16:
+            x0 -= x1 - (WIDTH - 1) * 16
+            x1 = (WIDTH - 1) * 16
+        top = y * 16
+        for vx, vy, value in ((x0, top, start), (x1, top, end), (x0, top + 7 * 16, start)):
+            color(commands, value, value, value, 0x80)
+            vertex(commands, vx, vy)
+    commands.read(FRAME_PAGE, PSMCT32)
+    return commands
+
+
 INVARIANCE_ORDERS = [(0, 1, 2), (0, 2, 1), (1, 0, 2), (1, 2, 0), (2, 0, 1), (2, 1, 0)]
 
 
@@ -226,6 +383,16 @@ SUITES = {
     "depth": lambda: depth(4),
     "ramps": lambda: ramps(5),
     "invariance": lambda: invariance(6),
+    "depth-ramps": lambda: depth_ramps(7),
+    "unit-ramps": unit_ramps,
+    "texture-sprites": lambda: texture_suite(8, "sprite", False),
+    "texture-uv": lambda: texture_suite(9, "uv", False),
+    "texture-stq": lambda: texture_suite(10, "stq", False),
+    "bilinear-sprites": lambda: texture_suite(11, "sprite", True),
+    "bilinear-uv": lambda: texture_suite(12, "uv", True),
+    "bilinear-stq": lambda: texture_suite(13, "stq", True),
+    "large-sprites": lambda: large_sprites(14, False),
+    "large-bilinear-sprites": lambda: large_sprites(15, True),
 }
 
 

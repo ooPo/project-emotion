@@ -88,31 +88,105 @@ including `ceil(x1)`, and the same down. Either corner may come first.
 
 The hardware doesn't give the value of the exact plane through the three vertices' colours,
 rounded down. Across 128 random triangles, 19% of channel values differ from that by one, and
-nine of 36,164 by two. It's sometimes higher and sometimes lower, and
-the difference reaches a whole step even where the exact value is nowhere near a whole number.
+nine of 36,164 by two. What it does is still being worked out, but its shape is clear.
 
-What it does is still being worked out. What's known:
+**It works in blocks of 8 pixels, lined up with the screen.** Ramps whose colour changes only
+from left to right, by exactly 1, 2 or 1/2 a step a pixel, show it. Below, each character is a
+pixel of a row, `.` where the hardware gives the exact value rounded down, `-` where it gives
+one less and `+` one more, and the rows are lined up so that each 8 characters are a block at a
+multiple of 8 on screen:
 
-- **It doesn't depend on the vertices' order.** The same triangle sent in all six orders gave
-  the same pixels, in 16 triangles of 16.
-- **It doesn't depend on where the triangle is,** at least when moved by multiples of 32 pixels:
-  32 moved copies of 32 matched.
-- **It isn't a straight line along a row.** On long ramps, whose colour changes only from left
-  to right, no single line passes through every pixel's value once a row is longer than a few
-  dozen pixels.
-- **It isn't a gradient in fixed point,** stepped from a vertex. Gradients of 4 to 16 fractional
-  bits, rounded down or toward zero, with products rounded to 0 to 8 bits, from any vertex or
-  the top one, match at best 90% of samples.
+```text
+slope +1/2, from x 0.875   ..-.-.-...-.-.-...-.-.-...-.-.-...-.-.-...-.-.-.-.-.-.-.-.-
+slope -1/2, from x 0.875   ..+.+.+...+.+.+...+.+.+...+.+.+...+.+.+...+.+.+.+.+.+.+.+.+
+slope +1,   from x 16.75   .....--......--.....---....----...-----...-----..------.---
+slope -1,   from x 16.8125 ....+++.....+++....++++...+++++..++++++..++++++.++++++++++
+slope +1,   from x 16      ..------..------.------------------------------------------
+```
+
+- Within a block, the errors fall where the exact value is a whole number, and they grow along
+  the block. The GS steps from pixel to pixel by a gradient slightly smaller than the exact one,
+  toward zero, so a rising ramp falls just short of each whole number and a falling one stays
+  just above.
+- Each block starts again from a more accurate value, so its first pixel is almost always
+  right. Its start drifts too, more slowly, so more pixels of each block go wrong further along.
+- Rising and falling ramps of the same size mirror each other exactly.
+
+**It doesn't depend on the vertices' order,** or where the triangle is. The same triangle sent
+in all six orders gave the same pixels, in 16 triangles of 16, and so did 32 copies moved by
+multiples of 32 pixels.
+
+**What doesn't explain it:** a gradient in fixed point with 4 to 16 fractional bits, rounded
+down, toward zero or to nearest, stepped from any vertex or the top one, with or without its
+products rounded, matches 90% of values at best; nor does a truncated reciprocal of the
+triangle's area, as sprites use.
 
 ### Depth
 
-Z interpolated across random triangles into a PSMZ32 buffer, with ranges from 4 to 32 bits,
-differs from the exact plane rounded down by one in 3.6% of pixels, and never by more.
+Z is nearly exact, at any size. Across 128 random triangles into a PSMZ32 buffer, with ranges
+from 4 to 32 bits, and 32 long ramps across the whole of Z32, it's the exact plane rounded down
+in 90% of pixels, and otherwise one more or one less, never further.
+
+- **The error is small and absolute.** It's off by one only where the exact value is within
+  about 0.15 of a whole number, whether Z is near 2 or near 4 billion. So Z isn't a float: its
+  error doesn't grow with its size.
+- **It isn't a straight line along a row, and it doesn't restart in blocks.** On a ramp whose
+  depth changes only from left to right, every row of a triangle has the same errors, so they
+  depend only on x. But in most ramps no straight line fits the error, while short runs of
+  pixels fit one equally well wherever they start: there's no 4, 8, 16, 32 or 64 pixel block
+  that the GS starts again from.
+- **It isn't a fixed-point gradient** stepped from a vertex, with 8 to 24 fractional bits,
+  rounded down or toward zero.
+
+### Texture coordinates on sprites
+
+Partly solved. For sprites up to 32 pixels across, this rule gave the same texel as the hardware
+for every pixel of 128 random sprites with nearest sampling (12,346 pixels), and the same
+filtered colour for every pixel of 128 with bilinear filtering (11,102):
+
+- U and V step from the sprite's **first vertex**, the one sent first, not the top-left one.
+- The gradient is the change in U, in sixteenths of a texel, times the reciprocal of the
+  sprite's width in sixteenths of a pixel, and the same for V and its height. **The reciprocal
+  is truncated toward zero.** So the gradient is a hair smaller than the exact one, unless the
+  width is a power of two, and a coordinate that would land exactly on a texel boundary lands
+  just short of it, toward the first vertex.
+- The texel is the coordinate rounded down.
+
+The exact quotient instead chooses the wrong texel 21 times in those sprites, all where the
+coordinate is exactly a whole number of texels.
+
+**Large sprites don't follow it exactly.** Sprites as wide as a 512-pixel frame, or 128 rows
+tall, over ranges of up to 1,024 texels, land on the exact quotient's texel in all but 181 of
+85,364 pixels, and the misses again fall just short of a boundary in the direction of travel.
+But no single precision for the reciprocal fits both sizes: keeping 28 bits below the point
+fits every small sprite and all but 70 large ones, and every other precision tried, fixed or
+floating, from 14 to 32 bits, does worse. With bilinear filtering, large sprites miss more,
+1,922 of 79,305 pixels at best. Something else, perhaps the 8-pixel blocks that triangles use,
+comes in as sprites grow.
+
+### Bilinear filtering
+
+Confirmed on every pixel of the 128 small sprites:
+
+- Texel centres sit at half a texel, so the filter starts from `u - 0.5` and `v - 0.5`.
+- The left and top texels are those coordinates rounded down, and the weights are the four
+  bits below: `wu = floor(frac(u - 0.5) * 16)`, and the same for `wv`.
+- Each channel is `((c00 * (16 - wu) + c10 * wu) * (16 - wv) + (c01 * (16 - wu) + c11 * wu) *
+  wv) >> 8`.
+
+### Texture coordinates on triangles
+
+Nearly the exact plane, rounded down. With U and V, 5 of 16,856 coordinates in 128 random
+triangles took the texel below; with S, T and Q, 24 of 18,084, where the exact value lay just
+above a whole number, by at most 0.0024 of a texel. Truncating S, T and Q's mantissas to 14 to
+23 bits, before or after dividing, doesn't account for them, so they come from interpolating S,
+T and Q, as with colour.
 
 ## Still to measure
 
-- Gouraud colour's rule, and Z's.
-- Texture coordinates: S, T and Q with perspective division, and U and V; filtering, and
-  which texels bilinear filtering reads with what weights; levels of detail.
+- The exact arithmetic of colour, Z and texture coordinates across triangles, within and
+  between blocks of 8 pixels.
+- What large sprites do beyond the truncated reciprocal.
+- S and T on sprites, and levels of detail and mipmaps.
 - Lines and points, fog, alpha blending, the alpha and destination alpha tests, dithering, and
   the 16 and 24 bit formats.
