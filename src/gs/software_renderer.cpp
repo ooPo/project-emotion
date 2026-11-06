@@ -3,6 +3,7 @@
 #include "common/bits.h"
 #include "gs/coverage.h"
 #include "gs/interpolation.h"
+#include "gs/texture.h"
 
 #include <algorithm>
 #include <array>
@@ -44,11 +45,9 @@ struct Fragment {
     u32 z;
     Rgba color;
     s32 fog;
-    double s;
-    double t;
-    double q;
-    double u;
-    double v;
+    s32 u; // Texel coordinates in sixteenths of a texel, after any division by Q
+    s32 v;
+    s32 lod; // Level of detail, in sixteenths of a level
 };
 
 constexpr u32 pack_ct32(const Rgba& c) {
@@ -79,10 +78,6 @@ constexpr bool has_no_alpha(Psm psm) {
     return psm == Psm::Ct24 || psm == Psm::Z24;
 }
 
-float as_float(u32 bits_value) {
-    return std::bit_cast<float>(bits_value);
-}
-
 // Applies a wrap mode to a texel coordinate.
 s32 wrap(s32 coordinate, s32 size, u32 mode, s32 minimum, s32 maximum) {
     switch (mode) {
@@ -92,13 +87,6 @@ s32 wrap(s32 coordinate, s32 size, u32 mode, s32 minimum, s32 maximum) {
     default: return (coordinate & minimum) | maximum;
     }
 }
-
-// One value at each of a triangle's three vertices, to blend by weights that sum to one.
-struct Corners {
-    double at[3];
-
-    double mix(const double (&w)[3]) const { return w[0] * at[0] + w[1] * at[1] + w[2] * at[2]; }
-};
 
 // Draws one primitive. Every register field it depends on is decoded once, when it's made, and
 // each pixel reads them from here.
@@ -172,19 +160,25 @@ public:
         minify_mode_ = static_cast<u32>(bits(p_.tex1, 8, 6));
         last_level_ = static_cast<u32>(bits(p_.tex1, 4, 2));
         lod_fixed_ = bit(p_.tex1, 0);
-        lod_k_ = sign_extend<12>(static_cast<u32>(bits(p_.tex1, 43, 32))) / 16.0;
-        lod_scale_ = 1 << static_cast<u32>(bits(p_.tex1, 20, 19));
+        lod_k_ = sign_extend<12>(static_cast<u32>(bits(p_.tex1, 43, 32)));
+        lod_shift_ = static_cast<u32>(bits(p_.tex1, 20, 19));
+        tex_w_log2_ = std::min<u32>(static_cast<u32>(bits(p_.tex0, 29, 26)), 10);
+        tex_h_log2_ = std::min<u32>(static_cast<u32>(bits(p_.tex0, 33, 30)), 10);
 
         if (p_.textured) {
-            // Each level the texture can use, looked up once rather than for every sample.
+            const GsTextureLevels levels = texture_levels(p_);
             for (u32 level = 0; level <= last_level_; ++level) {
-                mips_[level] = mip_level(level);
+                const GsMipLevel& from = levels.levels[level];
+                Mip& mip = mips_[level];
+                mip.view = vram_.view(tex_psm_, from.base, from.buffer_width);
+                mip.width = from.width;
+                mip.height = from.height;
+                mip.u_minimum = from.u_minimum;
+                mip.u_maximum = from.u_maximum;
+                mip.v_minimum = from.v_minimum;
+                mip.v_maximum = from.v_maximum;
             }
-
-            // With no levels beyond the first, and the same filter both ways, every sample reads
-            // level 0 alike, whatever the level of detail.
-            const bool minify_linear = minify_mode_ == 1 || minify_mode_ >= 4;
-            lod_matters_ = last_level_ != 0 || magnify_linear_ != minify_linear;
+            lod_matters_ = levels.lod_matters;
         }
     }
 
@@ -199,17 +193,31 @@ public:
     }
 
 private:
+    // A vertex's own values, its texel position from its own S, T and Q or its U and V.
     Fragment fragment_from(const GsVertex& v, s32 x, s32 y) const {
-        return {x,
-                y,
-                v.z,
-                Rgba{v.r, v.g, v.b, v.a},
-                v.fog,
-                as_float(v.s),
-                as_float(v.t),
-                as_float(v.q),
-                v.u / 16.0,
-                v.v / 16.0};
+        Fragment f{x, y, v.z, Rgba{v.r, v.g, v.b, v.a}, v.fog, 0, 0, 0};
+        if (p_.textured) {
+            const s32 exponent_s = common_exponent(v.s, v.s, v.s);
+            const s32 exponent_t = common_exponent(v.t, v.t, v.t);
+            const s32 exponent_q = common_exponent(v.q, v.q, v.q);
+            place(f, scaled(v.s, exponent_s), exponent_s, scaled(v.t, exponent_t), exponent_t,
+                  scaled(v.q, exponent_q), exponent_q, s64{v.u}, s64{v.v});
+        }
+        return f;
+    }
+
+    // Sets a fragment's texel position and level of detail from S, T and Q, scaled, or from U and
+    // V, in sixteenths.
+    void place(Fragment& f, s64 s, s32 exponent_s, s64 t, s32 exponent_t, s64 q, s32 exponent_q,
+               s64 u, s64 v) const {
+        if (p_.use_uv) {
+            f.u = static_cast<s32>(u);
+            f.v = static_cast<s32>(v);
+        } else {
+            f.u = texel_coordinate(s, exponent_s, q, exponent_q, tex_w_log2_);
+            f.v = texel_coordinate(t, exponent_t, q, exponent_q, tex_h_log2_);
+        }
+        f.lod = lod_matters_ ? level_of_detail(q, exponent_q, lod_shift_, lod_k_, lod_fixed_) : 0;
     }
 
     void draw_point() {
@@ -218,6 +226,7 @@ private:
     }
 
     // A line covers the pixels it passes through, without its end point, so strips join cleanly.
+    // Its values run from the first vertex to the second, rounded down.
     void draw_line() {
         const GsVertex& a = p_.vertices[0];
         const GsVertex& b = p_.vertices[1];
@@ -228,74 +237,76 @@ private:
         const s32 y1 = (b.y + subpixels / 2) >> 4;
 
         const s32 steps = std::max(std::abs(x1 - x0), std::abs(y1 - y0));
+        const s32 exponent_s = common_exponent(a.s, b.s, b.s);
+        const s32 exponent_t = common_exponent(a.t, b.t, b.t);
+        const s32 exponent_q = common_exponent(a.q, b.q, b.q);
 
         for (s32 step = 0; step < steps; ++step) {
-            const double t = static_cast<double>(step) / steps;
-            const s32 x = x0 + static_cast<s32>(std::lround((x1 - x0) * t));
-            const s32 y = y0 + static_cast<s32>(std::lround((y1 - y0) * t));
+            const auto mix = [&](s64 from, s64 to) { return along(from, to, 0, steps, step); };
+            const s32 x = x0 + static_cast<s32>(std::lround((x1 - x0) * (double(step) / steps)));
+            const s32 y = y0 + static_cast<s32>(std::lround((y1 - y0) * (double(step) / steps)));
 
             Fragment f = fragment_from(b, x, y);
-            const auto mix = [t](double from, double to) { return from + (to - from) * t; };
-
             f.z = static_cast<u32>(mix(a.z, b.z));
             f.fog = static_cast<s32>(mix(a.fog, b.fog));
-            f.s = mix(as_float(a.s), as_float(b.s));
-            f.t = mix(as_float(a.t), as_float(b.t));
-            f.q = mix(as_float(a.q), as_float(b.q));
-            f.u = mix(a.u, b.u) / 16.0;
-            f.v = mix(a.v, b.v) / 16.0;
-
             if (p_.gouraud) {
                 f.color = Rgba{static_cast<s32>(mix(a.r, b.r)), static_cast<s32>(mix(a.g, b.g)),
                                static_cast<s32>(mix(a.b, b.b)), static_cast<s32>(mix(a.a, b.a))};
+            }
+            if (p_.textured) {
+                place(f, mix(scaled(a.s, exponent_s), scaled(b.s, exponent_s)), exponent_s,
+                      mix(scaled(a.t, exponent_t), scaled(b.t, exponent_t)), exponent_t,
+                      mix(scaled(a.q, exponent_q), scaled(b.q, exponent_q)), exponent_q,
+                      mix(a.u, b.u), mix(a.v, b.v));
             }
             shade(f);
         }
     }
 
+    // A sprite's S and U run from its first vertex to its second across it, and T and V down
+    // it, rounded down; Q is the second vertex's.
     void draw_sprite() {
         const GsVertex& a = p_.vertices[0];
         const GsVertex& b = p_.vertices[1];
         const GsRectangle rectangle = sprite_rectangle(p_);
 
         Fragment f = fragment_from(b, 0, 0);
-
-        const double width = b.x - a.x;
-        const double height = b.y - a.y;
         const bool textured = p_.textured;
+        const s32 exponent_s = common_exponent(a.s, b.s, b.s);
+        const s32 exponent_t = common_exponent(a.t, b.t, b.t);
+        const s32 exponent_q = common_exponent(b.q, b.q, b.q);
+        const s64 q = scaled(b.q, exponent_q);
 
         for (s32 y = rectangle.rows.first; y <= rectangle.rows.last; ++y) {
             if (!band_.owns(y)) {
                 continue;
             }
             f.y = y;
-            if (textured) {
-                const double ty = (y * subpixels - a.y) / height;
-                f.t = as_float(a.t) + (as_float(b.t) - as_float(a.t)) * ty;
-                f.v = (a.v + (static_cast<double>(b.v) - a.v) * ty) / 16.0;
-            }
-
+            const s64 t = along(scaled(a.t, exponent_t), scaled(b.t, exponent_t), a.y, b.y,
+                                s64{y} * subpixels);
+            const s64 v = along(a.v, b.v, a.y, b.y, s64{y} * subpixels);
+            const s64 first = s64{rectangle.columns.first} * subpixels;
+            GsStepper s(scaled(a.s, exponent_s), scaled(b.s, exponent_s), a.x, b.x, first);
+            GsStepper u(a.u, b.u, a.x, b.x, first);
             for (s32 x = rectangle.columns.first; x <= rectangle.columns.last; ++x) {
                 f.x = x;
                 if (textured) {
-                    const double tx = (x * subpixels - a.x) / width;
-                    f.s = as_float(a.s) + (as_float(b.s) - as_float(a.s)) * tx;
-                    f.u = (a.u + (static_cast<double>(b.u) - a.u) * tx) / 16.0;
+                    place(f, s.value(), exponent_s, t, exponent_t, q, exponent_q, u.value(), v);
+                    s.step();
+                    u.step();
                 }
                 shade(f);
             }
         }
     }
 
-    // Each row's run of pixels comes from GsTriangle, and only the values the primitive uses are
-    // interpolated across it.
+    // Each row's run of pixels comes from GsTriangle, and every value varies by an integer
+    // plane, from gs/interpolation.h.
     void draw_triangle() {
         const std::optional<GsTriangle> triangle = GsTriangle::of(p_);
         if (!triangle) {
             return;
         }
-        const bool flipped = triangle->flipped();
-        const double total = static_cast<double>(triangle->area());
 
         const GsVertex& v0 = p_.vertices[0];
         const GsVertex& v1 = p_.vertices[1];
@@ -314,19 +325,17 @@ private:
         const GsPlane blue = plane([](const GsVertex& vertex) { return s64{vertex.b}; });
         const GsPlane alpha = plane([](const GsVertex& vertex) { return s64{vertex.a}; });
 
-        // S, T and Q are floats, and wait for the GPU's textures to move to integers too.
-        const auto corners = [&](auto field) {
-            return Corners{{static_cast<double>(field(v0)), static_cast<double>(field(v1)),
-                            static_cast<double>(field(v2))}};
-        };
-        const Corners s = corners([](const GsVertex& vertex) { return as_float(vertex.s); });
-        const Corners t = corners([](const GsVertex& vertex) { return as_float(vertex.t); });
-        const Corners q = corners([](const GsVertex& vertex) { return as_float(vertex.q); });
+        const s32 exponent_s = common_exponent(v0.s, v1.s, v2.s);
+        const s32 exponent_t = common_exponent(v0.t, v1.t, v2.t);
+        const s32 exponent_q = common_exponent(v0.q, v1.q, v2.q);
+        const GsPlane s =
+            plane([&](const GsVertex& vertex) { return scaled(vertex.s, exponent_s); });
+        const GsPlane t =
+            plane([&](const GsVertex& vertex) { return scaled(vertex.t, exponent_t); });
+        const GsPlane q =
+            plane([&](const GsVertex& vertex) { return scaled(vertex.q, exponent_q); });
 
         const bool textured = p_.textured;
-        const bool needs_st = textured && !p_.use_uv;
-        const bool needs_q = textured && (!p_.use_uv || lod_matters_);
-        const bool needs_uv = textured && p_.use_uv;
         const bool fogged = p_.fogged;
         const bool gouraud = p_.gouraud;
 
@@ -341,45 +350,53 @@ private:
             if (span.empty()) {
                 continue;
             }
-
-            s64 e_ab = triangle->inside(0, span.first, y);
-            s64 e_bc = triangle->inside(1, span.first, y);
-            s64 e_ca = triangle->inside(2, span.first, y);
             f.y = y;
-
+            // Only the values the primitive uses step along the row.
+            const s32 x0 = span.first;
+            GsPlane::Row z_row(z, x0, y);
+            std::optional<GsPlane::Row> fog_row;
+            std::optional<GsPlane::Row> s_row, t_row, q_row, u_row, v_row;
+            std::optional<GsPlane::Row> red_row, green_row, blue_row, alpha_row;
+            if (fogged) {
+                fog_row.emplace(fog, x0, y);
+            }
+            if (textured) {
+                s_row.emplace(s, x0, y);
+                t_row.emplace(t, x0, y);
+                q_row.emplace(q, x0, y);
+                u_row.emplace(u, x0, y);
+                v_row.emplace(v, x0, y);
+            }
+            if (gouraud) {
+                red_row.emplace(red, x0, y);
+                green_row.emplace(green, x0, y);
+                blue_row.emplace(blue, x0, y);
+                alpha_row.emplace(alpha, x0, y);
+            }
             for (s32 x = span.first; x <= span.last; ++x) {
                 f.x = x;
-                f.z = static_cast<u32>(z.at(x, y));
+                f.z = static_cast<u32>(z_row.value());
+                z_row.step();
                 if (fogged) {
-                    f.fog = static_cast<s32>(fog.at(x, y));
+                    f.fog = static_cast<s32>(fog_row->value());
+                    fog_row->step();
                 }
-                if (needs_st || needs_q) {
-                    const double wc = static_cast<double>(e_ab) / total;
-                    const double wa = static_cast<double>(e_bc) / total;
-                    const double wb = static_cast<double>(e_ca) / total;
-                    const double w[3] = {flipped ? wb : wa, flipped ? wa : wb, wc};
-                    if (needs_st) {
-                        f.s = s.mix(w);
-                        f.t = t.mix(w);
+                if (textured) {
+                    place(f, s_row->value(), exponent_s, t_row->value(), exponent_t, q_row->value(),
+                          exponent_q, u_row->value(), v_row->value());
+                    for (GsPlane::Row* row : {&*s_row, &*t_row, &*q_row, &*u_row, &*v_row}) {
+                        row->step();
                     }
-                    if (needs_q) {
-                        f.q = q.mix(w);
-                    }
-                }
-                if (needs_uv) {
-                    f.u = static_cast<double>(u.at(x, y)) / 16.0;
-                    f.v = static_cast<double>(v.at(x, y)) / 16.0;
                 }
                 if (gouraud) {
-                    f.color =
-                        Rgba{static_cast<s32>(red.at(x, y)), static_cast<s32>(green.at(x, y)),
-                             static_cast<s32>(blue.at(x, y)), static_cast<s32>(alpha.at(x, y))};
+                    f.color = Rgba{
+                        static_cast<s32>(red_row->value()), static_cast<s32>(green_row->value()),
+                        static_cast<s32>(blue_row->value()), static_cast<s32>(alpha_row->value())};
+                    for (GsPlane::Row* row : {&*red_row, &*green_row, &*blue_row, &*alpha_row}) {
+                        row->step();
+                    }
                 }
                 shade(f);
-
-                e_ab -= triangle->step(0);
-                e_bc -= triangle->step(1);
-                e_ca -= triangle->step(2);
             }
         }
     }
@@ -405,30 +422,6 @@ private:
         return unpack_ct32(entry);
     }
 
-    Mip mip_level(u32 level) const {
-        const auto shrink = [level](s32 size) { return std::max(size >> level, 1); };
-        const auto region = [level](u64 value) { return static_cast<s32>(value) >> level; };
-
-        Mip mip;
-        if (level == 0) {
-            mip.view = vram_.view(tex_psm_, tex_base_, tex_width_);
-            mip.width = tex_w_;
-            mip.height = tex_h_;
-        } else {
-            const u64 source = level <= 3 ? p_.miptbp1 : p_.miptbp2;
-            const unsigned low = ((level - 1) % 3) * 20;
-            mip.view = vram_.view(tex_psm_, static_cast<u32>(bits(source, low + 13, low)),
-                                  static_cast<u32>(bits(source, low + 19, low + 14)));
-            mip.width = shrink(tex_w_);
-            mip.height = shrink(tex_h_);
-        }
-        mip.u_minimum = region(bits(p_.clamp, 13, 4));
-        mip.u_maximum = region(bits(p_.clamp, 23, 14));
-        mip.v_minimum = region(bits(p_.clamp, 33, 24));
-        mip.v_maximum = region(bits(p_.clamp, 43, 34));
-        return mip;
-    }
-
     Rgba texel(const Mip& mip, s32 u, s32 v) const {
         const s32 x = wrap(u, mip.width, clamp_mode_u_, mip.u_minimum, mip.u_maximum);
         const s32 y = wrap(v, mip.height, clamp_mode_v_, mip.v_minimum, mip.v_maximum);
@@ -450,24 +443,24 @@ private:
         }
     }
 
-    // Samples one mip level. Coordinates are in level 0 texels, and texel centres sit on .5.
-    Rgba sample_level(u32 level, double u, double v, bool linear) const {
+    // Samples one mip level. Coordinates are in sixteenths of a level 0 texel, and texel
+    // centres sit half a texel in, so filtering starts half a texel back, and its weights are
+    // the four bits below the texel.
+    Rgba sample_level(u32 level, s32 u, s32 v, bool linear) const {
         const Mip& mip = mips_[level];
-        const double scale = 1 << level;
-        const double level_u = u / scale;
-        const double level_v = v / scale;
+        const s32 level_u = u >> level;
+        const s32 level_v = v >> level;
 
         if (!linear) {
-            return texel(mip, static_cast<s32>(std::floor(level_u)),
-                         static_cast<s32>(std::floor(level_v)));
+            return texel(mip, level_u >> 4, level_v >> 4);
         }
 
-        const double fu = level_u - 0.5;
-        const double fv = level_v - 0.5;
-        const auto iu = static_cast<s32>(std::floor(fu));
-        const auto iv = static_cast<s32>(std::floor(fv));
-        const auto wu = static_cast<s32>((fu - iu) * 16);
-        const auto wv = static_cast<s32>((fv - iv) * 16);
+        const s32 fu = level_u - 8;
+        const s32 fv = level_v - 8;
+        const s32 iu = fu >> 4;
+        const s32 iv = fv >> 4;
+        const s32 wu = fu & 15;
+        const s32 wv = fv & 15;
 
         const Rgba c00 = texel(mip, iu, iv);
         const Rgba c10 = texel(mip, iu + 1, iv);
@@ -484,50 +477,31 @@ private:
                 filter(c00.b, c10.b, c01.b, c11.b), filter(c00.a, c10.a, c01.a, c11.a)};
     }
 
-    double level_of_detail(double q) const {
-        if (lod_fixed_) {
-            return lod_k_;
-        }
-        const double magnitude = std::max(std::abs(q), std::numeric_limits<double>::min());
-        return -std::log2(magnitude) * lod_scale_ + lod_k_;
-    }
-
+    // With a level of detail of 0 or less, the texture is magnified; past it, minified, by
+    // TEX1's filter, from the nearest level or blending the two around it.
     Rgba sample(const Fragment& f) const {
-        double u = f.u;
-        double v = f.v;
-
-        if (!p_.use_uv) {
-            const double q = f.q != 0.0 ? f.q : 1.0;
-            u = f.s / q * tex_w_;
-            v = f.t / q * tex_h_;
-        }
-
-        const double lod = lod_matters_ ? level_of_detail(f.q) : 0.0;
-
-        if (lod <= 0.0) {
-            return sample_level(0, u, v, magnify_linear_);
+        const s32 lod = f.lod;
+        if (lod <= 0) {
+            return sample_level(0, f.u, f.v, magnify_linear_);
         }
 
         const u32 mode = minify_mode_;
-
         if (mode <= 1) {
-            return sample_level(0, u, v, mode == 1);
+            return sample_level(0, f.u, f.v, mode == 1);
         }
 
         const bool linear = mode >= 4;
-        const auto last_level = static_cast<double>(last_level_);
-        const double clamped = std::min(lod, last_level);
-
+        const s32 clamped = std::min(lod, static_cast<s32>(last_level_) * 16);
         if (mode == 2 || mode == 4) {
-            return sample_level(static_cast<u32>(std::floor(clamped + 0.5)), u, v, linear);
+            return sample_level(static_cast<u32>((clamped + 8) >> 4), f.u, f.v, linear);
         }
 
-        const auto lower = static_cast<u32>(std::floor(clamped));
+        const auto lower = static_cast<u32>(clamped >> 4);
         const u32 upper = std::min(lower + 1, last_level_);
-        const auto weight = static_cast<s32>((clamped - lower) * 16);
+        const s32 weight = clamped & 15;
 
-        const Rgba a = sample_level(lower, u, v, linear);
-        const Rgba b = sample_level(upper, u, v, linear);
+        const Rgba a = sample_level(lower, f.u, f.v, linear);
+        const Rgba b = sample_level(upper, f.u, f.v, linear);
         const auto blend_levels = [weight](s32 x, s32 y) {
             return (x * (16 - weight) + y * weight) >> 4;
         };
@@ -785,8 +759,10 @@ private:
     u32 minify_mode_;
     u32 last_level_;
     bool lod_fixed_;
-    double lod_k_;
-    double lod_scale_;
+    s32 lod_k_; // Sixteenths of a level
+    u32 lod_shift_;
+    u32 tex_w_log2_;
+    u32 tex_h_log2_;
     std::array<Mip, 8> mips_{};
     bool lod_matters_ = false;
 };

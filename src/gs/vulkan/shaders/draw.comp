@@ -16,6 +16,17 @@ struct Plane {
     int64_t highest;
 };
 
+struct Mip {
+    uint base;
+    uint buffer_width;
+    int width;
+    int height;
+    int u_minimum;
+    int u_maximum;
+    int v_minimum;
+    int v_maximum;
+};
+
 struct Primitive {
     int kind;
     int flags;
@@ -38,7 +49,49 @@ struct Primitive {
     uint z_limit;
     uint color;
     uint z;
-    Plane planes[5];
+    int exact;
+    int second_edge[4];
+    int third_edge[4];
+    int padding;
+    int64_t area;
+    Plane planes[10];
+
+    int textured;
+    int use_uv;
+    uint tex_psm;
+    uint tex_w_log2;
+    uint tex_h_log2;
+    uint texture_alpha;
+    uint texture_function;
+    uint clut_psm;
+    uint clut_offset;
+    uint clut_index;
+    uint clamp_u;
+    uint clamp_v;
+    int texa_alpha0;
+    int texa_alpha1;
+    uint black_is_clear;
+    uint magnify_linear;
+    uint minify_mode;
+    uint last_level;
+    uint lod_matters;
+    uint lod_fixed;
+    int lod_k;
+    uint lod_shift;
+    int exponent_s;
+    int exponent_t;
+    int exponent_q;
+    int sprite_x0;
+    int sprite_x1;
+    int sprite_y0;
+    int sprite_y1;
+    int padding_2;
+    int64_t sprite_s[2];
+    int64_t sprite_t[2];
+    int64_t sprite_u[2];
+    int64_t sprite_v[2];
+    int64_t sprite_q;
+    Mip mips[8];
 };
 
 struct Format {
@@ -54,6 +107,7 @@ layout(std430, binding = 0) buffer Vram { uint words[]; };
 layout(std430, binding = 1) readonly buffer Primitives { Primitive primitives[]; };
 layout(std430, binding = 2) readonly buffer Tables { uint offsets[]; };
 layout(std430, binding = 3) readonly buffer Formats { Format formats[]; };
+layout(std430, binding = 4) readonly buffer Cluts { uint cluts[]; }; // 256 entries each
 
 layout(push_constant) uniform Batch {
     int left;
@@ -65,7 +119,9 @@ layout(push_constant) uniform Batch {
 
 const int TRIANGLE = 0;
 const int GOURAUD = 1, DEPTH_TEST = 2, DEPTH_WRITE = 4, FORCE_ALPHA = 8;
-const uint CT24 = 0x01u, CT16 = 0x02u, CT16S = 0x0Au, Z24 = 0x31u, Z16 = 0x32u, Z16S = 0x3Au;
+const uint CT32 = 0x00u, CT24 = 0x01u, CT16 = 0x02u, CT16S = 0x0Au, T8 = 0x13u, T4 = 0x14u,
+           T8H = 0x1Bu, T4HL = 0x24u, T4HH = 0x2Cu, Z32 = 0x30u, Z24 = 0x31u, Z16 = 0x32u,
+           Z16S = 0x3Au;
 const uint VRAM_BYTES = 4u * 1024u * 1024u;
 
 bool is_16_bit(uint psm) { return psm == CT16 || psm == CT16S || psm == Z16 || psm == Z16S; }
@@ -118,10 +174,256 @@ int64_t edge_function(Primitive p, int edge, int x, int y) {
     return (tx - fx) * (int64_t(y) * 16 - fy) - (ty - fy) * (int64_t(x) * 16 - fx);
 }
 
+int64_t edge_at(int from_x, int from_y, int to_x, int to_y, int x, int y) {
+    return (int64_t(to_x) - from_x) * (int64_t(y) * 16 - from_y) -
+           (int64_t(to_y) - from_y) * (int64_t(x) * 16 - from_x);
+}
+
+// GsPlane::at(): a small triangle's exact value, rounded down, or a large one's fixed point.
 int64_t plane_at(Plane plane, Primitive p, int x, int y) {
-    const int64_t value = plane.origin + plane.step_x * int64_t(x - p.origin_x) +
-                          plane.step_y * int64_t(y - p.origin_y);
-    return clamp(value >> 16, plane.lowest, plane.highest);
+    int64_t value;
+    if (p.exact != 0) {
+        const int64_t w2 = edge_at(p.second_edge[0], p.second_edge[1], p.second_edge[2],
+                                   p.second_edge[3], x, y);
+        const int64_t w3 = edge_at(p.third_edge[0], p.third_edge[1], p.third_edge[2],
+                                   p.third_edge[3], x, y);
+        const int64_t offset = w2 * plane.step_x + w3 * plane.step_y;
+        value = plane.origin + (offset >= 0 ? offset / p.area : -((-offset + p.area - 1) / p.area));
+    } else {
+        value = (plane.origin + plane.step_x * int64_t(x - p.origin_x) +
+                 plane.step_y * int64_t(y - p.origin_y)) >> 16;
+    }
+    return clamp(value, plane.lowest, plane.highest);
+}
+
+// --- Texturing, as gs/interpolation.cpp and the software renderer do it ---
+
+// GLSL leaves division and remainder of negative integers undefined, so this divides only
+// non-negative ones.
+int64_t floor_divide(int64_t dividend, int64_t divisor) {
+    if (divisor < 0) {
+        dividend = -dividend;
+        divisor = -divisor;
+    }
+    return dividend >= 0 ? dividend / divisor : -((-dividend + divisor - 1) / divisor);
+}
+
+int64_t along(int64_t from, int64_t to, int64_t start, int64_t end, int64_t position) {
+    return end == start ? from : from + floor_divide((to - from) * (position - start), end - start);
+}
+
+const int FARTHEST = 1 << 24;
+
+int texel_coordinate(int64_t s, int s_exponent, int64_t q, int q_exponent, uint size_log2) {
+    if (q == 0) {
+        q = int64_t(1) << 30;
+        q_exponent = 0;
+    }
+    const int shift = s_exponent - q_exponent + int(size_log2) + 4;
+    const bool negative = (s < 0) != (q < 0);
+    int64_t result;
+    if (s == 0) {
+        result = 0;
+    } else if (shift > 31) {
+        result = negative ? -FARTHEST : FARTHEST;
+    } else if (shift >= 0) {
+        result = floor_divide(s << shift, q);
+    } else if (shift <= -31) {
+        result = negative ? -1 : 0;
+    } else {
+        result = floor_divide(s, q * (int64_t(1) << -shift));
+    }
+    return int(clamp(result, int64_t(-FARTHEST), int64_t(FARTHEST)));
+}
+
+int highest_bit(uint64_t value) {
+    const uint high = uint(value >> 32);
+    return high != 0u ? 32 + findMSB(high) : findMSB(uint(value));
+}
+
+int level_of_detail(int64_t q, int q_exponent, uint l, int k, bool fixed_level) {
+    if (fixed_level) {
+        return k;
+    }
+    const uint64_t magnitude = uint64_t(q < 0 ? -q : q);
+    if (magnitude == 0) {
+        return 1 << 20;
+    }
+    const int top = highest_bit(magnitude);
+    const uint64_t fraction = top >= 4 ? (magnitude >> (top - 4)) & 15 : (magnitude << (4 - top)) & 15;
+    const int64_t log2_q = int64_t(top + q_exponent - 30) * 16 + int64_t(fraction);
+    return int(clamp(int64_t(k) - (log2_q << l), int64_t(-(1 << 20)), int64_t(1 << 20)));
+}
+
+int wrap(int coordinate, int size, uint mode, int minimum, int maximum) {
+    if (mode == 0u) return coordinate & (size - 1);
+    if (mode == 1u) return clamp(coordinate, 0, size - 1);
+    if (mode == 2u) return clamp(coordinate, minimum, maximum);
+    return (coordinate & minimum) | maximum;
+}
+
+ivec4 unpack_ct32(uint value) {
+    return ivec4(value & 0xFFu, (value >> 8) & 0xFFu, (value >> 16) & 0xFFu, value >> 24);
+}
+
+ivec4 unpack_ct16(uint value) {
+    return ivec4((value & 0x1Fu) << 3, ((value >> 5) & 0x1Fu) << 3, ((value >> 10) & 0x1Fu) << 3,
+                 (value >> 15) * 0x80u);
+}
+
+ivec4 expand_alpha(Primitive p, ivec4 c, uint psm, bool stencil_bit) {
+    const bool black = c.r == 0 && c.g == 0 && c.b == 0;
+    const bool clear = p.black_is_clear != 0u && black;
+    if (has_no_alpha(psm)) {
+        c.a = clear ? 0 : p.texa_alpha0;
+    } else if (is_16_bit(psm)) {
+        c.a = stencil_bit ? p.texa_alpha1 : (clear ? 0 : p.texa_alpha0);
+    }
+    return c;
+}
+
+ivec4 clut_color(Primitive p, uint index) {
+    const uint entry = cluts[p.clut_index * 256u + (index & 0xFFu)];
+    if (is_16_bit(p.clut_psm)) {
+        return expand_alpha(p, unpack_ct16(entry), p.clut_psm, (entry >> 15) != 0u);
+    }
+    return unpack_ct32(entry);
+}
+
+// VramView::read(): a texel's raw value, in any format.
+uint read_texel(uint psm, uint base, uint width, uint x, uint y) {
+    const Format f = formats[psm];
+    const uint pages_per_row = max(1u, width >> f.row_shift);
+    const uint page = (y >> f.y_shift) * pages_per_row + (x >> f.x_shift);
+    const uint entry = offsets[f.table + (((y & f.y_mask) << f.x_shift) | (x & f.x_mask))];
+    const uint address = ((base + page * 32u) * 256u + (entry >> 1)) & (VRAM_BYTES - 1u);
+    const uint word = words[address >> 2];
+    const uint shift = (address & 3u) * 8u;
+    switch (psm) {
+    case CT32:
+    case Z32: return word;
+    case CT24:
+    case Z24: return word & 0xFFFFFFu;
+    case T8H: return word >> 24;
+    case T4HL: return (word >> 24) & 0xFu;
+    case T4HH: return word >> 28;
+    case T8: return (word >> shift) & 0xFFu;
+    case T4: return (word >> (shift + ((entry & 1u) != 0u ? 4u : 0u))) & 0xFu;
+    default: return (word >> shift) & 0xFFFFu;
+    }
+}
+
+ivec4 texel(Primitive p, uint level, int u, int v) {
+    const Mip mip = p.mips[level];
+    const int x = wrap(u, mip.width, p.clamp_u, mip.u_minimum, mip.u_maximum);
+    const int y = wrap(v, mip.height, p.clamp_v, mip.v_minimum, mip.v_maximum);
+    const uint raw = read_texel(p.tex_psm, mip.base, mip.buffer_width, uint(x), uint(y));
+    switch (p.tex_psm) {
+    case CT32:
+    case Z32: return unpack_ct32(raw);
+    case CT24:
+    case Z24: return expand_alpha(p, unpack_ct32(raw), p.tex_psm, false);
+    case CT16:
+    case CT16S:
+    case Z16:
+    case Z16S: return expand_alpha(p, unpack_ct16(raw), p.tex_psm, (raw >> 15) != 0u);
+    case T4:
+    case T4HL:
+    case T4HH: return clut_color(p, raw + p.clut_offset);
+    default: return clut_color(p, raw);
+    }
+}
+
+ivec4 sample_level(Primitive p, uint level, int u, int v, bool linear) {
+    const int level_u = u >> level;
+    const int level_v = v >> level;
+    if (!linear) {
+        return texel(p, level, level_u >> 4, level_v >> 4);
+    }
+    const int fu = level_u - 8;
+    const int fv = level_v - 8;
+    const int iu = fu >> 4;
+    const int iv = fv >> 4;
+    const int wu = fu & 15;
+    const int wv = fv & 15;
+    const ivec4 c00 = texel(p, level, iu, iv);
+    const ivec4 c10 = texel(p, level, iu + 1, iv);
+    const ivec4 c01 = texel(p, level, iu, iv + 1);
+    const ivec4 c11 = texel(p, level, iu + 1, iv + 1);
+    const ivec4 top = c00 * (16 - wu) + c10 * wu;
+    const ivec4 bottom = c01 * (16 - wu) + c11 * wu;
+    return (top * (16 - wv) + bottom * wv) >> 8;
+}
+
+ivec4 sample_texture(Primitive p, int u, int v, int lod) {
+    if (lod <= 0) {
+        return sample_level(p, 0u, u, v, p.magnify_linear != 0u);
+    }
+    const uint mode = p.minify_mode;
+    if (mode <= 1u) {
+        return sample_level(p, 0u, u, v, mode == 1u);
+    }
+    const bool linear = mode >= 4u;
+    const int clamped = min(lod, int(p.last_level) * 16);
+    if (mode == 2u || mode == 4u) {
+        return sample_level(p, uint((clamped + 8) >> 4), u, v, linear);
+    }
+    const uint lower = uint(clamped >> 4);
+    const uint upper = min(lower + 1u, p.last_level);
+    const int weight = clamped & 15;
+    const ivec4 a = sample_level(p, lower, u, v, linear);
+    const ivec4 b = sample_level(p, upper, u, v, linear);
+    return (a * (16 - weight) + b * weight) >> 4;
+}
+
+ivec4 apply_texture(Primitive p, ivec4 vertex, ivec4 t) {
+    const bool texture_alpha = p.texture_alpha != 0u;
+    switch (p.texture_function) {
+    case 0u: { // MODULATE
+        const ivec4 product = min((vertex * t) >> 7, ivec4(255));
+        return ivec4(product.rgb, texture_alpha ? product.a : vertex.a);
+    }
+    case 1u: // DECAL
+        return ivec4(t.rgb, texture_alpha ? t.a : vertex.a);
+    default: { // HIGHLIGHT and HIGHLIGHT2
+        const ivec3 rgb = min(((vertex.rgb * t.rgb) >> 7) + vertex.a, ivec3(255));
+        const int alpha = p.texture_function == 2u ? min(t.a + vertex.a, 255) : t.a;
+        return ivec4(rgb, texture_alpha ? alpha : vertex.a);
+    }
+    }
+}
+
+// The texel position and level of detail, from S, T and Q, scaled, or from U and V.
+ivec3 place(Primitive p, int64_t s, int64_t t, int64_t q, int64_t u, int64_t v) {
+    ivec3 result;
+    if (p.use_uv != 0) {
+        result.x = int(u);
+        result.y = int(v);
+    } else {
+        result.x = texel_coordinate(s, p.exponent_s, q, p.exponent_q, p.tex_w_log2);
+        result.y = texel_coordinate(t, p.exponent_t, q, p.exponent_q, p.tex_h_log2);
+    }
+    result.z = p.lod_matters != 0u
+                   ? level_of_detail(q, p.exponent_q, p.lod_shift, p.lod_k, p.lod_fixed != 0u)
+                   : 0;
+    return result;
+}
+
+ivec4 textured_color(Primitive p, ivec4 color, int x, int y) {
+    ivec3 position;
+    if (p.kind == TRIANGLE) {
+        position = place(p, plane_at(p.planes[5], p, x, y), plane_at(p.planes[6], p, x, y),
+                         plane_at(p.planes[7], p, x, y), plane_at(p.planes[8], p, x, y),
+                         plane_at(p.planes[9], p, x, y));
+    } else {
+        const int64_t px = int64_t(x) * 16, py = int64_t(y) * 16;
+        position = place(p, along(p.sprite_s[0], p.sprite_s[1], p.sprite_x0, p.sprite_x1, px),
+                         along(p.sprite_t[0], p.sprite_t[1], p.sprite_y0, p.sprite_y1, py),
+                         p.sprite_q,
+                         along(p.sprite_u[0], p.sprite_u[1], p.sprite_x0, p.sprite_x1, px),
+                         along(p.sprite_v[0], p.sprite_v[1], p.sprite_y0, p.sprite_y1, py));
+    }
+    return apply_texture(p, color, sample_texture(p, position.x, position.y, position.z));
 }
 
 void shade(Primitive p, int x, int y) {
@@ -138,6 +440,11 @@ void shade(Primitive p, int x, int y) {
                     (uint(plane_at(p.planes[3], p, x, y)) << 16) |
                     (uint(plane_at(p.planes[4], p, x, y)) << 24);
         }
+    }
+
+    if (p.textured != 0) {
+        const ivec4 c = textured_color(p, unpack_ct32(color), x, y);
+        color = uint(c.r) | (uint(c.g) << 8) | (uint(c.b) << 16) | (uint(c.a & 0xFF) << 24);
     }
 
     const uint frame_address = address_of(p.frame_psm, p.frame_base, p.frame_width, x, y);

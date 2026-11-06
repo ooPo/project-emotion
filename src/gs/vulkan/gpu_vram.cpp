@@ -122,7 +122,7 @@ GpuVram::GpuVram(VulkanContext& context) : context_{context} {
     };
     upload_pipeline_ = context_.make_pipeline(upload_spirv, 3, sizeof(UploadConstants));
     upload_set_ = allocate_set(upload_pipeline_);
-    draw_pipeline_ = context_.make_pipeline(draw_spirv, 4, sizeof(BatchConstants));
+    draw_pipeline_ = context_.make_pipeline(draw_spirv, 5, sizeof(BatchConstants));
     draw_set_ = allocate_set(draw_pipeline_);
 
     // Starts as zeros, as the CPU's does.
@@ -138,6 +138,7 @@ GpuVram::~GpuVram() {
     context_.destroy(upload_pipeline_);
     context_.destroy(draw_pipeline_);
     primitives_.destroy(context_);
+    cluts_.destroy(context_);
     formats_.destroy(context_);
     tables_.destroy(context_);
     pixels_.destroy(context_);
@@ -230,7 +231,7 @@ void GpuVram::upload(const GsUpload& upload) {
     }
 }
 
-void GpuVram::draw(std::span<const GpuPrimitive> primitives) {
+void GpuVram::draw(std::span<const GpuPrimitive> primitives, std::span<const GsClut> cluts) {
     if (primitives.empty()) {
         return;
     }
@@ -240,6 +241,15 @@ void GpuVram::draw(std::span<const GpuPrimitive> primitives) {
         primitives_ = VulkanBuffer::make(context_, primitives.size_bytes() * 2, storage, host);
     }
     std::memcpy(primitives_.mapped, primitives.data(), primitives.size_bytes());
+    const std::size_t clut_bytes = std::max<std::size_t>(cluts.size_bytes(), sizeof(GsClut));
+    if (cluts_.size < clut_bytes) {
+        vkDeviceWaitIdle(context_.device());
+        cluts_.destroy(context_);
+        cluts_ = VulkanBuffer::make(context_, clut_bytes * 2, storage, host);
+    }
+    if (!cluts.empty()) {
+        std::memcpy(cluts_.mapped, cluts.data(), cluts.size_bytes());
+    }
 
     // Every pixel any of them could cover.
     BatchConstants batch{.left = 2048,
@@ -259,12 +269,13 @@ void GpuVram::draw(std::span<const GpuPrimitive> primitives) {
         return;
     }
 
-    const std::array<VkDescriptorBufferInfo, 4> buffers{{{vram_.buffer, 0, VK_WHOLE_SIZE},
+    const std::array<VkDescriptorBufferInfo, 5> buffers{{{vram_.buffer, 0, VK_WHOLE_SIZE},
                                                          {primitives_.buffer, 0, VK_WHOLE_SIZE},
                                                          {tables_.buffer, 0, VK_WHOLE_SIZE},
-                                                         {formats_.buffer, 0, VK_WHOLE_SIZE}}};
-    std::array<VkWriteDescriptorSet, 4> writes{};
-    for (u32 i = 0; i < 4; ++i) {
+                                                         {formats_.buffer, 0, VK_WHOLE_SIZE},
+                                                         {cluts_.buffer, 0, VK_WHOLE_SIZE}}};
+    std::array<VkWriteDescriptorSet, 5> writes{};
+    for (u32 i = 0; i < 5; ++i) {
         writes[i] = {.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
                      .dstSet = draw_set_,
                      .dstBinding = i,
@@ -272,7 +283,7 @@ void GpuVram::draw(std::span<const GpuPrimitive> primitives) {
                      .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
                      .pBufferInfo = &buffers[i]};
     }
-    vkUpdateDescriptorSets(context_.device(), 4, writes.data(), 0, nullptr);
+    vkUpdateDescriptorSets(context_.device(), 5, writes.data(), 0, nullptr);
 
     const auto width = static_cast<u32>(batch.right - batch.left + 1);
     const auto height = static_cast<u32>(batch.bottom - batch.top + 1);

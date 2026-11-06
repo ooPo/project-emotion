@@ -8,33 +8,166 @@
 // How a triangle's values vary across it, in integers, so that every renderer gives the same
 // result on any host: the CPU's and the GPU's shaders evaluate these same numbers.
 //
-// A value's plane through the three vertices is worked out exactly once, then kept in 64-bit
-// fixed point with `fraction_bits` below the point: its value at an origin pixel, and how much it
-// changes from one pixel to the next across and down. A pixel's value is that, rounded down, and
-// kept within the range of the vertices' values, which rounding could otherwise step just past.
-// Within 2048 pixels of the origin, the error is less than 1/32. A gradient is held to 2^46, which
-// only touches slivers thinner than a pixel, so that nothing overflows.
+// A small triangle, whose doubled area is at most 2^29 square sixteenths, gives each pixel the
+// exact value of the plane through its vertices, rounded down: A + (w1 (B - A) + w2 (C - A)) /
+// area, where w1 and w2 are how far inside the pixel is from the edges facing the second and
+// third vertices. Those weights are at most the area, so this fits in 64 bits.
 //
-// The GS itself works this out differently, in blocks of 8 pixels, in a way not yet known; see
-// docs/gs-hardware.md. This agrees with it as closely as the exact plane does.
+// A larger one keeps its plane in 64-bit fixed point with `fraction_bits` below the point: its
+// value at an origin pixel, and how much it changes from one pixel to the next across and down.
+// A pixel's value is that, rounded down. Within 2048 pixels of the origin, the error is less
+// than 1/32, and the area keeps each step below 2^40, so nothing overflows.
+//
+// Either way, a value is kept within the range of the vertices' values, which rounding could
+// otherwise step just past. The GS itself works this out differently, in blocks of 8 pixels, in a
+// way not yet known; see docs/gs-hardware.md. This agrees with it as closely as the exact plane.
 struct GsPlane {
     static constexpr unsigned fraction_bits = 16;
-    static constexpr s64 steepest = s64{1} << 46;
+    static constexpr s64 largest_exact_area = s64{1} << 29;
 
+    bool exact;
+    // For a large triangle:
     s64 origin; // At pixel (origin_x, origin_y), with fraction_bits below the point
     s64 step_x; // From one pixel to the next on a row
     s64 step_y; // From one row to the next
-    s64 lowest; // The vertices' smallest value and largest
-    s64 highest;
     s32 origin_x;
     s32 origin_y;
+    // For a small one: the first vertex's value, the others' differences from it, the doubled
+    // area, and the edges facing the second and third vertices, as from x, from y, to x, to y.
+    s64 first;
+    s64 second_difference;
+    s64 third_difference;
+    s64 area;
+    s32 second_edge[4];
+    s32 third_edge[4];
+
+    s64 lowest; // The vertices' smallest value and largest
+    s64 highest;
 
     s64 at(s32 x, s32 y) const {
-        const s64 value = origin + step_x * (s64{x} - origin_x) + step_y * (s64{y} - origin_y);
-        return std::clamp<s64>(value >> fraction_bits, lowest, highest);
+        s64 value = 0;
+        if (exact) {
+            const s64 w2 = edge_at(second_edge, x, y);
+            const s64 w3 = edge_at(third_edge, x, y);
+            const s64 offset = w2 * second_difference + w3 * third_difference;
+            value = first + (offset >= 0 ? offset / area : -((-offset + area - 1) / area));
+        } else {
+            value = (origin + step_x * (s64{x} - origin_x) + step_y * (s64{y} - origin_y)) >>
+                    fraction_bits;
+        }
+        return std::clamp<s64>(value, lowest, highest);
     }
+
+    static s64 edge_at(const s32 (&edge)[4], s32 x, s32 y) {
+        return (s64{edge[2]} - edge[0]) * (s64{y} * 16 - edge[1]) -
+               (s64{edge[3]} - edge[1]) * (s64{x} * 16 - edge[0]);
+    }
+
+    // at() for one pixel of a row after another, from (x, y) rightward, with one division for
+    // the row rather than one a pixel.
+    class Row {
+    public:
+        Row(const GsPlane& plane, s32 x, s32 y) : plane_{&plane} {
+            if (plane.exact) {
+                const s64 offset =
+                    GsPlane::edge_at(plane.second_edge, x, y) * plane.second_difference +
+                    GsPlane::edge_at(plane.third_edge, x, y) * plane.third_difference;
+                // Each step right, an edge's function falls by its rise, in sixteenths.
+                const s64 step =
+                    -(s64{plane.second_edge[3]} - plane.second_edge[1]) * 16 *
+                        plane.second_difference -
+                    (s64{plane.third_edge[3]} - plane.third_edge[1]) * 16 * plane.third_difference;
+                quotient_ = floor_quotient(offset, plane.area);
+                remainder_ = offset - quotient_ * plane.area;
+                whole_step_ = floor_quotient(step, plane.area);
+                part_step_ = step - whole_step_ * plane.area;
+            } else {
+                accumulator_ = plane.origin + plane.step_x * (s64{x} - plane.origin_x) +
+                               plane.step_y * (s64{y} - plane.origin_y);
+            }
+        }
+
+        s64 value() const {
+            const s64 value =
+                plane_->exact ? plane_->first + quotient_ : accumulator_ >> fraction_bits;
+            return std::clamp<s64>(value, plane_->lowest, plane_->highest);
+        }
+
+        void step() {
+            if (plane_->exact) {
+                quotient_ += whole_step_;
+                remainder_ += part_step_;
+                if (remainder_ >= plane_->area) {
+                    remainder_ -= plane_->area;
+                    ++quotient_;
+                }
+            } else {
+                accumulator_ += plane_->step_x;
+            }
+        }
+
+    private:
+        static s64 floor_quotient(s64 dividend, s64 divisor) {
+            return dividend >= 0 ? dividend / divisor : -((-dividend + divisor - 1) / divisor);
+        }
+
+        const GsPlane* plane_;
+        s64 quotient_ = 0;
+        s64 remainder_ = 0;
+        s64 whole_step_ = 0;
+        s64 part_step_ = 0;
+        s64 accumulator_ = 0;
+    };
 };
 
 // The plane through the primitive's three vertices, taking `a`, `b` and `c` as their values in the
 // order they were sent, with its origin at pixel (x, y).
 GsPlane plane_of(const GsPrimitive& primitive, s64 a, s64 b, s64 c, s32 x, s32 y);
+
+// S, T and Q are floats, of any size, so each primitive gives each of them one exponent, the
+// largest among its vertices, and holds each vertex's value as an integer of up to 31 bits at
+// that scale, `value * 2^(exponent - 30)`. Those integers then vary by planes like any other
+// value. PS2 floats have no infinities or denormals: exponent 0 reads as zero.
+s32 common_exponent(u32 a, u32 b, u32 c);
+s64 scaled(u32 float_bits, s32 exponent);
+
+// A texel coordinate, in sixteenths of a texel, from S or T over Q, both scaled as above, for a
+// texture 2^size_log2 texels across: floor(S / Q * 2^size_log2 * 16), by integer division, so it
+// comes out the same on any GPU. Q of zero divides as one. Far out of range, the coordinate is
+// held to 2^24 sixteenths either way.
+s32 texel_coordinate(s64 s, s32 s_exponent, s64 q, s32 q_exponent, u32 size_log2);
+
+// The level of detail, in sixteenths of a level, as TEX1 gives it: K - log2|Q| * 2^L, with log2
+// taking Q's exponent and the top 4 bits of its mantissa as the fraction below it. K is TEX1's
+// 12-bit field, sixteenths already. With LCM set, it's K alone.
+s32 level_of_detail(s64 q, s32 q_exponent, u32 l, s32 k, bool fixed);
+
+// The value at `position` along a line from `from` at `start` to `to` at `end`, rounded down,
+// as sprites and lines use. `position` is between `start` and `end`.
+s64 along(s64 from, s64 to, s64 start, s64 end, s64 position);
+
+// along() from one pixel to the next, by a quotient and a remainder rather than a division
+// each time: the same values, rounded down, for `position` at `first` sixteenths and then 16
+// further each step.
+class GsStepper {
+public:
+    GsStepper(s64 from, s64 to, s64 start, s64 end, s64 first);
+
+    s64 value() const { return from_ + quotient_; }
+    void step() {
+        quotient_ += whole_step_;
+        remainder_ += part_step_;
+        if (remainder_ >= span_) {
+            remainder_ -= span_;
+            ++quotient_;
+        }
+    }
+
+private:
+    s64 from_;
+    s64 span_ = 1;
+    s64 quotient_ = 0;
+    s64 remainder_ = 0;
+    s64 whole_step_ = 0;
+    s64 part_step_ = 0;
+};

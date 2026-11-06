@@ -6,6 +6,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
+#include <cstdlib>
 #include <cstring>
 #include <random>
 #include <vector>
@@ -156,6 +157,140 @@ TEST_CASE("the GPU draws as the software renderer does", "[vulkan]") {
             renderer.draw(primitive, cpu, clut);
         }
         gpu.draw(drawn);
+    }
+
+    std::vector<u8> read(Vram::size);
+    gpu.read(read);
+    std::size_t first_difference = 0;
+    while (first_difference < read.size() &&
+           read[first_difference] == cpu.bytes()[first_difference]) {
+        ++first_difference;
+    }
+    INFO("first difference at byte " << first_difference);
+    CHECK(first_difference == read.size());
+}
+
+namespace {
+
+u32 float_bits(float value) {
+    u32 bits = 0;
+    std::memcpy(&bits, &value, sizeof(bits));
+    return bits;
+}
+
+// A random texture, in the top half of VRAM, away from the frame and Z buffer the primitives draw
+// to, with every texture register random.
+void texture(GsPrimitive& p, std::mt19937& random) {
+    const auto below = [&](u32 limit) { return static_cast<u64>(random() % limit); };
+    constexpr u64 texture_formats[] = {0x00, 0x01, 0x02, 0x0A, 0x13, 0x14, 0x1B,
+                               0x24, 0x2C, 0x30, 0x31, 0x32, 0x3A};
+    constexpr u64 clut_formats[] = {0x00, 0x02, 0x0A};
+    p.textured = true;
+    p.use_uv = below(2) == 0;
+    p.tex0 = (0x2000 + below(0x1000)) | ((1 + below(8)) << 14) | (texture_formats[below(13)] << 20) |
+             (below(9) << 26) | (below(9) << 30) | (below(2) << 34) | (below(4) << 35) |
+             (clut_formats[below(3)] << 51) | (below(32) << 56);
+    p.tex1 = below(2) | (below(4) << 2) | (below(2) << 5) | (below(6) << 6) | (below(4) << 19) |
+             (below(0x1000) << 32);
+    const auto mip = [&] { return (0x2000 + below(0x1000)) | ((1 + below(8)) << 14); };
+    p.miptbp1 = mip() | (mip() << 20) | (mip() << 40);
+    p.miptbp2 = mip() | (mip() << 20) | (mip() << 40);
+    // Region clamps and repeats within 256 texels, so the texture can't reach the frame.
+    p.clamp = below(4) | (below(4) << 2) | (below(256) << 4) | (below(256) << 14) |
+              (below(256) << 24) | (below(256) << 34);
+    p.texa = below(256) | (below(2) << 15) | (below(256) << 32);
+    for (GsVertex& v : p.vertices) {
+        v.u = static_cast<u32>(below(0x4000));
+        v.v = static_cast<u32>(below(0x4000));
+        const float q = below(16) == 0 ? 0.0F
+                                       : (below(8) == 0 ? -1.0F : 1.0F) *
+                                             (0.05F + static_cast<float>(below(4000)) / 1000.0F);
+        v.s = float_bits((static_cast<float>(below(4000)) / 1000.0F - 2.0F) * q);
+        v.t = float_bits((static_cast<float>(below(4000)) / 1000.0F - 2.0F) * q);
+        v.q = float_bits(q);
+    }
+}
+
+} // namespace
+
+TEST_CASE("the GPU textures as the software renderer does", "[vulkan]") {
+    const char* device = GENERATE("llvmpipe", "");
+    auto context = context_on(device);
+    INFO("on " << context->device_name());
+
+    GpuVram gpu{*context};
+    Vram cpu;
+    std::mt19937 random{7};
+    GsUpload fill{};
+    fill.psm = Psm::Ct32;
+    fill.width = 16;
+    fill.columns = 1024;
+    fill.pixels.resize(1024 * 1024);
+    for (u32& pixel : fill.pixels) {
+        pixel = static_cast<u32>(random());
+    }
+    fill.apply(cpu);
+    gpu.upload(fill);
+
+    std::vector<GsClut> cluts(4);
+    for (GsClut& clut : cluts) {
+        for (u32& entry : clut) {
+            entry = static_cast<u32>(random());
+        }
+    }
+
+    SoftwareRenderer renderer;
+    for (int batch = 0; batch < 12; ++batch) {
+        std::vector<GpuPrimitive> drawn;
+        for (int i = 0; i < 40; ++i) {
+            GsPrimitive primitive = random_primitive(random, Psm::Ct32, Psm::Z32);
+            texture(primitive, random);
+            const auto clut = static_cast<u32>(random() % cluts.size());
+            const std::optional<GpuPrimitive> on_gpu = gpu_primitive_of(primitive, clut);
+            REQUIRE(on_gpu);
+            drawn.push_back(*on_gpu);
+            renderer.draw(primitive, cpu, cluts[clut]);
+            if (std::getenv("DEBUG_TEXTURES") != nullptr) {
+                gpu.draw(std::span{&drawn.back(), 1}, cluts);
+                std::vector<u8> now(Vram::size);
+                gpu.read(now);
+                if (now != cpu.bytes()) {
+                    std::size_t at = 0;
+                    while (now[at] == cpu.bytes()[at]) {
+                        ++at;
+                    }
+                    for (u32 py = 0; py < 256; ++py) {
+                        for (u32 px = 0; px < 256; ++px) {
+                            const u32 address = cpu.byte_address(Psm::Ct32, 0, 4, px, py);
+                            u32 mine = 0;
+                            u32 theirs = 0;
+                            std::memcpy(&mine, now.data() + address, 4);
+                            std::memcpy(&theirs, cpu.bytes().data() + address, 4);
+                            if (mine != theirs) {
+                                UNSCOPED_INFO("pixel " << px << "," << py << " gpu " << std::hex
+                                                       << mine << " cpu " << theirs << std::dec);
+                                px = py = 256;
+                            }
+                        }
+                    }
+                    const GsVertex& a = primitive.vertices[0];
+                    const GsVertex& b = primitive.vertices[1];
+                    UNSCOPED_INFO("a " << a.x << "," << a.y << " uv " << a.u << "," << a.v << " b "
+                                       << b.x << "," << b.y << " uv " << b.u << "," << b.v
+                                       << " color " << int(b.r) << " " << int(b.g) << " "
+                                       << int(b.b) << " " << int(b.a));
+                    FAIL("batch " << batch << " primitive " << i << " type "
+                                  << int(primitive.type) << " uv " << primitive.use_uv
+                                  << " tex0 " << std::hex << primitive.tex0 << " tex1 "
+                                  << primitive.tex1 << " clamp " << primitive.clamp << " texa "
+                                  << primitive.texa << std::dec << " at " << at << " gpu "
+                                  << int(now[at]) << " cpu " << int(cpu.bytes()[at]));
+                }
+            }
+        }
+        if (std::getenv("DEBUG_TEXTURES") == nullptr) {
+            gpu.draw(drawn, cluts);
+        }
     }
 
     std::vector<u8> read(Vram::size);

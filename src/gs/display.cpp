@@ -357,8 +357,19 @@ VramPages displayed_pages(const GsPrivilegedRegisters& registers) {
     return pages;
 }
 
-VramPages texture_pages(u64 tex0, u64 tex1) {
+VramPages texture_pages(u64 tex0, u64 tex1, u64 clamp) {
     if (bits(tex1, 4, 2) != 0) {
+        return all_of_vram;
+    }
+    const u64 width = u64{1} << std::min<u64>(bits(tex0, 29, 26), 10);
+    const u64 height = u64{1} << std::min<u64>(bits(tex0, 33, 30), 10);
+    // The furthest a region mode reaches, as REGION_CLAMP's maximum or REGION_REPEAT's
+    // (coordinate & MIN) | MAX can.
+    const auto reach = [&](u64 mode, u64 minimum, u64 maximum) {
+        return mode == 2 ? maximum + 1 : mode == 3 ? (minimum | maximum) + 1 : 0;
+    };
+    if (reach(bits(clamp, 1, 0), bits(clamp, 13, 4), bits(clamp, 23, 14)) > width ||
+        reach(bits(clamp, 3, 2), bits(clamp, 33, 24), bits(clamp, 43, 34)) > height) {
         return all_of_vram;
     }
     return image_pages(static_cast<u32>(bits(tex0, 13, 0)), static_cast<u32>(bits(tex0, 19, 14)),

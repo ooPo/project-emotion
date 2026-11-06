@@ -1,9 +1,9 @@
-basic 0x1571ab797cf9651e
-bigtex 0x1f48452c58a190f1
+basic 0x0c404a8264d96ef9
+bigtex 0xcbfeae3d5ebd064f
 coverflow 0xd9a110cca296d485
-disc-cd 0x2ffca1d8e31f0d5e
+disc-cd 0x099db2877368af39
 disc-cd-loaded 8982495402
-disc-dvd 0x2ffca1d8e31f0d5e
+disc-dvd 0x099db2877368af39
 disc-dvd-loaded 8984078818
-menu 0xbb1ca7d64e727f59
-menu-exact 0xb8143c1c6ac4e359
+menu 0xb3ea88103836e3ed
+menu-exact 0x8429daeba8ff77ed

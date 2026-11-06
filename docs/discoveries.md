@@ -1466,6 +1466,30 @@ format, on lavapipe and on the RTX, with the validation layers quiet. Setting pr
 the CPU with the reference's own code left the shader nothing to disagree about but the per-pixel
 steps.
 
+### Textures on the GPU, and two ways for integers to go wrong
+
+*Decision.* Texturing moved to integers in the reference before it moved to the GPU: S, T and Q
+each take one exponent per primitive and vary as 31-bit integers at that scale, texel coordinates
+come from an integer division by Q in sixteenths of a texel, and the level of detail from Q's
+exponent and the top four bits of its mantissa, in sixteenths of a level as TEX1's K is. The
+GPU's shader then follows the software renderer function by function: every format, CLUTs, TEXA,
+the wrap modes, bilinear filtering, mipmaps and the texture functions. It matches byte for byte
+on lavapipe and the RTX, and the reference still agrees with the console as closely as before.
+
+*Surprise.* Slivers, triangles thinner than a pixel, can change a value by billions from one
+pixel to the next, past what a 64-bit fixed-point step holds. Small triangles now take each
+pixel's exact value from its edge functions instead, which fits 64 bits whenever the doubled area
+is under 2^29; only larger ones use the fixed-point plane, whose steps then stay small. Stepping
+a quotient and a remainder along each row keeps the exact path from costing a division a pixel.
+
+*Surprise.* GLSL leaves division and remainder of negative integers undefined, and both GPUs gave
+a different answer from C++'s. Every division in the shaders now divides non-negative numbers.
+
+*Surprise.* A region clamp or repeat can reach past a texture's size, so a texture can read VRAM
+that its pages don't cover, and a batch could read what it's drawing. `texture_pages()` now counts
+those textures as able to read anything, which makes the drawing threads split their segments
+there.
+
 ## Still unexplained
 
 - What the block at `0x1A000000` is.

@@ -66,6 +66,7 @@ add_library(ps2_gs STATIC
     gs/gs.cpp
     gs/interpolation.cpp
     gs/software_renderer.cpp
+    gs/texture.cpp
     gs/video_clock.cpp
     gs/vram.cpp
 )

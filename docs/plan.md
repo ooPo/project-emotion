@@ -286,7 +286,8 @@ changes them:
         invocation a pixel walking the batch in order; binning into tiles waits for the speed
         work
   - [ ] Binning into tiles, so a pixel only walks the primitives that touch its tile
-  - [ ] Textures in every format, CLUTs, filtering and mipmaps
+  - [x] Textures in every format, CLUTs, filtering and mipmaps, with S, T and Q, the division
+        by Q and the level of detail in integers, the same on the CPU and the GPU
   - [ ] The tests, blending, fog, dithering and the rest of the pipeline, then lines and points
   - [ ] The display composed on the GPU, line by line in order with the draws, and shown
         through a swapchain
