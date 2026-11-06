@@ -507,14 +507,15 @@ TEST_CASE(
     std::mt19937 random{1};
     const auto value = [&] {
         // Exponents well inside the range, where neither path clamps or flushes.
-        const u32 exponent = 100 + random() % 55;
-        return (random() & 0x80000000) | (exponent << 23) | (random() & 0x7FFFFF);
+        const auto exponent = static_cast<u32>(100 + random() % 55);
+        return static_cast<u32>((random() & 0x80000000) | (exponent << 23) | (random() & 0x7FFFFF));
     };
     const u32 instructions[] = {vadd,  vsub,  vmul,  vmadd, vmsub, vaddx, vaddw,  vmulx,
                                 vmuli, vmulq, vaddi, vaddq, vadda, vmula, vmsuba, vmaddax};
 
     for (int trial = 0; trial < 2000; ++trial) {
-        const u32 raw = dest_of(instructions[trial % std::size(instructions)], 1 + random() % 15);
+        const u32 raw = dest_of(instructions[trial % std::size(instructions)],
+                                static_cast<u32>(1 + random() % 15));
         Rig exact;
         exact.set({value(), value(), value(), value()}, {value(), value(), value(), value()});
         exact.r.acc = {value(), value(), value(), value()};

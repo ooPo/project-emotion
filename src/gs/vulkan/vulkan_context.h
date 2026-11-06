@@ -1,0 +1,95 @@
+#pragma once
+
+#include "common/types.h"
+
+#include <memory>
+#include <span>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <vulkan/vulkan.h>
+
+// A Vulkan device with one queue for compute and transfers, which the GPU GS draws through. It
+// talks to the loader directly. PS2EMU_VULKAN_DEVICE picks a device whose name contains it,
+// such as "llvmpipe" for Mesa's lavapipe, which runs on the CPU; otherwise a discrete GPU comes
+// first, then an integrated one, then anything else. PS2EMU_VULKAN_VALIDATION=1 turns on the
+// validation layers.
+class VulkanContext {
+public:
+    // A context on the chosen device, or nothing when there's no Vulkan device to use.
+    static std::unique_ptr<VulkanContext> create();
+    // The same, on a device whose name contains `wanted`, or the preferred one if it's empty.
+    static std::unique_ptr<VulkanContext> create(std::string_view wanted);
+    ~VulkanContext();
+
+    VulkanContext(const VulkanContext&) = delete;
+    VulkanContext& operator=(const VulkanContext&) = delete;
+
+    VkDevice device() const { return device_; }
+    VkPhysicalDevice physical_device() const { return physical_device_; }
+    const std::string& device_name() const { return device_name_; }
+
+    // A memory type with these properties among those `type_bits` allows.
+    u32 memory_type(u32 type_bits, VkMemoryPropertyFlags properties) const;
+
+    // Records commands into a fresh command buffer, submits them, and waits for them to finish.
+    template <typename Record> void run(Record&& record) {
+        begin();
+        record(command_buffer_);
+        submit_and_wait();
+    }
+
+    // A compute pipeline from SPIR-V, with storage buffers at bindings 0 to `buffers - 1` and
+    // `push_bytes` of push constants.
+    struct Pipeline {
+        VkDescriptorSetLayout set_layout = VK_NULL_HANDLE;
+        VkPipelineLayout layout = VK_NULL_HANDLE;
+        VkPipeline pipeline = VK_NULL_HANDLE;
+    };
+    Pipeline make_pipeline(std::span<const u32> spirv, u32 buffers, u32 push_bytes) const;
+    void destroy(Pipeline& pipeline) const;
+
+    VkDescriptorPool descriptor_pool() const { return descriptor_pool_; }
+
+private:
+    VulkanContext() = default;
+    void begin();
+    void submit_and_wait();
+
+    VkInstance instance_ = VK_NULL_HANDLE;
+    VkPhysicalDevice physical_device_ = VK_NULL_HANDLE;
+    VkDevice device_ = VK_NULL_HANDLE;
+    VkQueue queue_ = VK_NULL_HANDLE;
+    u32 queue_family_ = 0;
+    VkCommandPool command_pool_ = VK_NULL_HANDLE;
+    VkCommandBuffer command_buffer_ = VK_NULL_HANDLE;
+    VkFence fence_ = VK_NULL_HANDLE;
+    VkDescriptorPool descriptor_pool_ = VK_NULL_HANDLE;
+    VkPhysicalDeviceMemoryProperties memory_{};
+    std::string device_name_;
+};
+
+// Thrown when a Vulkan call fails.
+class VulkanError : public std::runtime_error {
+public:
+    VulkanError(const char* what, VkResult result)
+        : std::runtime_error{std::string{what} + " failed: " + std::to_string(result)} {}
+};
+
+inline void check(VkResult result, const char* what) {
+    if (result != VK_SUCCESS) {
+        throw VulkanError{what, result};
+    }
+}
+
+// A buffer with its own memory.
+struct VulkanBuffer {
+    VkBuffer buffer = VK_NULL_HANDLE;
+    VkDeviceMemory memory = VK_NULL_HANDLE;
+    VkDeviceSize size = 0;
+    void* mapped = nullptr; // Set for host-visible buffers
+
+    static VulkanBuffer make(const VulkanContext& context, VkDeviceSize size,
+                             VkBufferUsageFlags usage, VkMemoryPropertyFlags properties);
+    void destroy(const VulkanContext& context);
+};

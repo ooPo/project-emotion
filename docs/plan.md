@@ -279,7 +279,7 @@ changes them:
         through `gs-replay`, and compares them; coverage matches the hardware exactly
   - [ ] The software renderer moved to the GS's measured rules for colour, depth and texture
         coordinates, with recorded batches to replay through it, which changes its frames once
-  - [ ] Vulkan brought up: a device, VRAM as a buffer, shaders built into the executable,
+  - [x] Vulkan brought up: a device, VRAM as a buffer, shaders built into the executable,
         uploads, readbacks, and the tests running on lavapipe
   - [ ] Flat and Gouraud triangles and sprites, through setup, binning and shading, with the
         depth test
@@ -316,6 +316,10 @@ any number of threads, and the exact paths still pass their differential tests.
   through `scripts/ps2link`, and in the emulator through `gs-replay`, and compares what each
   reads back. The console's answers are kept in `tests/hardware/results`, so `--offline`
   compares with those without a console. [gs-hardware.md](gs-hardware.md) records the findings.
+- **GPU:** tests tagged `[vulkan]` hold the GPU GS to the CPU's, on lavapipe, which needs no
+  GPU, and on the host's GPU when it has one; they skip a device that isn't there.
+  `PS2EMU_VULKAN_DEVICE` picks a device by name and `PS2EMU_VULKAN_VALIDATION=1` turns on the
+  validation layers.
 - **Sanitizers:** the `asan` preset runs throughout. TSan joins at M6.
 
 BIOS dumps and disc images are never committed. The test suite must run without

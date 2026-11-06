@@ -53,4 +53,8 @@ target_link_libraries(ps2_tests PRIVATE ps2_common ps2_machine ps2_warnings Catc
 target_compile_definitions(ps2_tests PRIVATE
     PS2_TEST_PROGRAM_DIR="${CMAKE_CURRENT_SOURCE_DIR}/ee/programs"
 )
+if(TARGET ps2_gs_vulkan)
+    target_sources(ps2_tests PRIVATE gs/gpu_vram_test.cpp)
+    target_link_libraries(ps2_tests PRIVATE ps2_gs_vulkan)
+endif()
 catch_discover_tests(ps2_tests)

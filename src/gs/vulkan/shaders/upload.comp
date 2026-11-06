@@ -1,0 +1,72 @@
+#version 450
+// Writes an upload's pixels into VRAM, one invocation a pixel, through the same page tables as
+// the CPU's Vram. Formats narrower than a word share words with their neighbours, so they write
+// with atomics.
+
+layout(local_size_x = 64) in;
+
+layout(std430, binding = 0) buffer Vram { uint words[]; };
+layout(std430, binding = 1) readonly buffer Pixels { uint pixels[]; };
+layout(std430, binding = 2) readonly buffer Tables { uint offsets[]; };
+
+layout(push_constant) uniform Upload {
+    uint psm;
+    uint base;        // In blocks of 256 bytes
+    uint pages_per_row;
+    uint left;        // The area's corner, from TRXPOS
+    uint top;
+    uint columns;     // The area's width, from TRXREG
+    uint first;       // Where the first pixel goes, as a position in the area: row * columns + x
+    uint count;
+    uint table;       // Where this format's table starts in `offsets`
+    uint x_mask;
+    uint y_mask;
+    uint x_shift;
+    uint y_shift;
+} upload;
+
+const uint CT32 = 0x00u, CT24 = 0x01u, T8 = 0x13u, T4 = 0x14u, T8H = 0x1Bu, T4HL = 0x24u,
+           T4HH = 0x2Cu, Z32 = 0x30u, Z24 = 0x31u;
+const uint VRAM_BYTES = 4u * 1024u * 1024u;
+
+// Replaces the bits of `mask` in the word holding byte `address` with `value` shifted there.
+void merge(uint address, uint mask, uint value) {
+    const uint word = address >> 2;
+    atomicAnd(words[word], ~mask);
+    atomicOr(words[word], value & mask);
+}
+
+void main() {
+    const uint index = gl_GlobalInvocationID.x;
+    if (index >= upload.count) {
+        return;
+    }
+    const uint position = upload.first + index;
+    const uint x = (upload.left + position % upload.columns) % 2048u;
+    const uint y = (upload.top + position / upload.columns) % 2048u;
+
+    const uint page = (y >> upload.y_shift) * upload.pages_per_row + (x >> upload.x_shift);
+    const uint entry = offsets[upload.table + (((y & upload.y_mask) << upload.x_shift) |
+                                               (x & upload.x_mask))];
+    const uint address = ((upload.base + page * 32u) * 256u + (entry >> 1)) & (VRAM_BYTES - 1u);
+    const bool high_nibble = (entry & 1u) != 0u;
+    const uint pixel = pixels[index];
+    const uint shift = (address & 3u) * 8u;
+
+    switch (upload.psm) {
+    case CT32:
+    case Z32: words[address >> 2] = pixel; break;
+    case CT24:
+    case Z24: merge(address, 0x00FFFFFFu, pixel); break;
+    case T8H: merge(address, 0xFF000000u, pixel << 24); break;
+    case T4HL: merge(address, 0x0F000000u, pixel << 24); break;
+    case T4HH: merge(address, 0xF0000000u, pixel << 28); break;
+    case T8: merge(address, 0xFFu << shift, (pixel & 0xFFu) << shift); break;
+    case T4: {
+        const uint nibble = shift + (high_nibble ? 4u : 0u);
+        merge(address, 0xFu << nibble, (pixel & 0xFu) << nibble);
+        break;
+    }
+    default: merge(address, 0xFFFFu << shift, (pixel & 0xFFFFu) << shift); break;
+    }
+}

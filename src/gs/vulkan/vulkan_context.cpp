@@ -1,0 +1,252 @@
+#include "gs/vulkan/vulkan_context.h"
+
+#include <algorithm>
+#include <cstdlib>
+#include <optional>
+#include <string_view>
+#include <vector>
+
+namespace {
+
+int preference(const VkPhysicalDeviceProperties& properties) {
+    switch (properties.deviceType) {
+    case VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU: return 3;
+    case VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU: return 2;
+    case VK_PHYSICAL_DEVICE_TYPE_VIRTUAL_GPU: return 1;
+    default: return 0;
+    }
+}
+
+// The first queue family that does compute, which can always do transfers too.
+std::optional<u32> compute_family(VkPhysicalDevice device) {
+    u32 count = 0;
+    vkGetPhysicalDeviceQueueFamilyProperties(device, &count, nullptr);
+    std::vector<VkQueueFamilyProperties> families(count);
+    vkGetPhysicalDeviceQueueFamilyProperties(device, &count, families.data());
+    for (u32 i = 0; i < count; ++i) {
+        if ((families[i].queueFlags & VK_QUEUE_COMPUTE_BIT) != 0) {
+            return i;
+        }
+    }
+    return std::nullopt;
+}
+
+} // namespace
+
+std::unique_ptr<VulkanContext> VulkanContext::create() {
+    const char* wanted = std::getenv("PS2EMU_VULKAN_DEVICE");
+    return create(wanted != nullptr ? wanted : "");
+}
+
+std::unique_ptr<VulkanContext> VulkanContext::create(std::string_view wanted) {
+    std::unique_ptr<VulkanContext> context{new VulkanContext};
+
+    const char* validation = std::getenv("PS2EMU_VULKAN_VALIDATION");
+    const char* layer = "VK_LAYER_KHRONOS_validation";
+    const bool validate = validation != nullptr && std::string_view{validation} == "1";
+
+    VkApplicationInfo application{.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO,
+                                  .pApplicationName = "ps2emu",
+                                  .apiVersion = VK_API_VERSION_1_2};
+    VkInstanceCreateInfo instance_info{.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO,
+                                       .pApplicationInfo = &application,
+                                       .enabledLayerCount = validate ? 1u : 0u,
+                                       .ppEnabledLayerNames = validate ? &layer : nullptr};
+    if (vkCreateInstance(&instance_info, nullptr, &context->instance_) != VK_SUCCESS) {
+        return nullptr;
+    }
+
+    u32 count = 0;
+    vkEnumeratePhysicalDevices(context->instance_, &count, nullptr);
+    std::vector<VkPhysicalDevice> devices(count);
+    vkEnumeratePhysicalDevices(context->instance_, &count, devices.data());
+
+    int best = -1;
+    for (VkPhysicalDevice device : devices) {
+        VkPhysicalDeviceProperties properties;
+        vkGetPhysicalDeviceProperties(device, &properties);
+        if (properties.apiVersion < VK_API_VERSION_1_2 || !compute_family(device)) {
+            continue;
+        }
+        const std::string_view name{properties.deviceName};
+        if (!wanted.empty() && name.find(wanted) == std::string_view::npos) {
+            continue;
+        }
+        if (preference(properties) > best) {
+            best = preference(properties);
+            context->physical_device_ = device;
+            context->device_name_ = name;
+        }
+    }
+    if (context->physical_device_ == VK_NULL_HANDLE) {
+        return nullptr;
+    }
+
+    context->queue_family_ = *compute_family(context->physical_device_);
+    const float priority = 1.0F;
+    VkDeviceQueueCreateInfo queue_info{.sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO,
+                                       .queueFamilyIndex = context->queue_family_,
+                                       .queueCount = 1,
+                                       .pQueuePriorities = &priority};
+    VkDeviceCreateInfo device_info{.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO,
+                                   .queueCreateInfoCount = 1,
+                                   .pQueueCreateInfos = &queue_info};
+    check(vkCreateDevice(context->physical_device_, &device_info, nullptr, &context->device_),
+          "vkCreateDevice");
+    vkGetDeviceQueue(context->device_, context->queue_family_, 0, &context->queue_);
+    vkGetPhysicalDeviceMemoryProperties(context->physical_device_, &context->memory_);
+
+    VkCommandPoolCreateInfo pool_info{.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO,
+                                      .flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT,
+                                      .queueFamilyIndex = context->queue_family_};
+    check(vkCreateCommandPool(context->device_, &pool_info, nullptr, &context->command_pool_),
+          "vkCreateCommandPool");
+    VkCommandBufferAllocateInfo buffer_info{.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO,
+                                            .commandPool = context->command_pool_,
+                                            .level = VK_COMMAND_BUFFER_LEVEL_PRIMARY,
+                                            .commandBufferCount = 1};
+    check(vkAllocateCommandBuffers(context->device_, &buffer_info, &context->command_buffer_),
+          "vkAllocateCommandBuffers");
+    VkFenceCreateInfo fence_info{.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
+    check(vkCreateFence(context->device_, &fence_info, nullptr, &context->fence_), "vkCreateFence");
+
+    const VkDescriptorPoolSize sizes{.type = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
+                                     .descriptorCount = 256};
+    VkDescriptorPoolCreateInfo descriptor_info{
+        .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
+        .flags = VK_DESCRIPTOR_POOL_CREATE_FREE_DESCRIPTOR_SET_BIT,
+        .maxSets = 64,
+        .poolSizeCount = 1,
+        .pPoolSizes = &sizes};
+    check(vkCreateDescriptorPool(context->device_, &descriptor_info, nullptr,
+                                 &context->descriptor_pool_),
+          "vkCreateDescriptorPool");
+    return context;
+}
+
+VulkanContext::~VulkanContext() {
+    if (device_ != VK_NULL_HANDLE) {
+        vkDeviceWaitIdle(device_);
+        vkDestroyDescriptorPool(device_, descriptor_pool_, nullptr);
+        vkDestroyFence(device_, fence_, nullptr);
+        vkDestroyCommandPool(device_, command_pool_, nullptr);
+        vkDestroyDevice(device_, nullptr);
+    }
+    if (instance_ != VK_NULL_HANDLE) {
+        vkDestroyInstance(instance_, nullptr);
+    }
+}
+
+u32 VulkanContext::memory_type(u32 type_bits, VkMemoryPropertyFlags properties) const {
+    for (u32 i = 0; i < memory_.memoryTypeCount; ++i) {
+        if ((type_bits & (1u << i)) != 0 &&
+            (memory_.memoryTypes[i].propertyFlags & properties) == properties) {
+            return i;
+        }
+    }
+    throw VulkanError{"finding a memory type", VK_ERROR_OUT_OF_DEVICE_MEMORY};
+}
+
+void VulkanContext::begin() {
+    check(vkResetCommandBuffer(command_buffer_, 0), "vkResetCommandBuffer");
+    VkCommandBufferBeginInfo info{.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
+                                  .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT};
+    check(vkBeginCommandBuffer(command_buffer_, &info), "vkBeginCommandBuffer");
+}
+
+void VulkanContext::submit_and_wait() {
+    check(vkEndCommandBuffer(command_buffer_), "vkEndCommandBuffer");
+    VkSubmitInfo submit{.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO,
+                        .commandBufferCount = 1,
+                        .pCommandBuffers = &command_buffer_};
+    check(vkQueueSubmit(queue_, 1, &submit, fence_), "vkQueueSubmit");
+    check(vkWaitForFences(device_, 1, &fence_, VK_TRUE, UINT64_MAX), "vkWaitForFences");
+    check(vkResetFences(device_, 1, &fence_), "vkResetFences");
+}
+
+VulkanContext::Pipeline VulkanContext::make_pipeline(std::span<const u32> spirv, u32 buffers,
+                                                     u32 push_bytes) const {
+    Pipeline result;
+    std::vector<VkDescriptorSetLayoutBinding> bindings;
+    for (u32 i = 0; i < buffers; ++i) {
+        bindings.push_back({.binding = i,
+                            .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
+                            .descriptorCount = 1,
+                            .stageFlags = VK_SHADER_STAGE_COMPUTE_BIT});
+    }
+    VkDescriptorSetLayoutCreateInfo set_info{
+        .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
+        .bindingCount = buffers,
+        .pBindings = bindings.data()};
+    check(vkCreateDescriptorSetLayout(device_, &set_info, nullptr, &result.set_layout),
+          "vkCreateDescriptorSetLayout");
+
+    const VkPushConstantRange push{
+        .stageFlags = VK_SHADER_STAGE_COMPUTE_BIT, .offset = 0, .size = push_bytes};
+    VkPipelineLayoutCreateInfo layout_info{.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
+                                           .setLayoutCount = 1,
+                                           .pSetLayouts = &result.set_layout,
+                                           .pushConstantRangeCount = push_bytes != 0 ? 1u : 0u,
+                                           .pPushConstantRanges = &push};
+    check(vkCreatePipelineLayout(device_, &layout_info, nullptr, &result.layout),
+          "vkCreatePipelineLayout");
+
+    VkShaderModuleCreateInfo module_info{.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
+                                         .codeSize = spirv.size_bytes(),
+                                         .pCode = spirv.data()};
+    VkShaderModule module = VK_NULL_HANDLE;
+    check(vkCreateShaderModule(device_, &module_info, nullptr, &module), "vkCreateShaderModule");
+    VkComputePipelineCreateInfo pipeline_info{
+        .sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO,
+        .stage = {.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
+                  .stage = VK_SHADER_STAGE_COMPUTE_BIT,
+                  .module = module,
+                  .pName = "main"},
+        .layout = result.layout};
+    const VkResult made = vkCreateComputePipelines(device_, VK_NULL_HANDLE, 1, &pipeline_info,
+                                                   nullptr, &result.pipeline);
+    vkDestroyShaderModule(device_, module, nullptr);
+    check(made, "vkCreateComputePipelines");
+    return result;
+}
+
+void VulkanContext::destroy(Pipeline& pipeline) const {
+    vkDestroyPipeline(device_, pipeline.pipeline, nullptr);
+    vkDestroyPipelineLayout(device_, pipeline.layout, nullptr);
+    vkDestroyDescriptorSetLayout(device_, pipeline.set_layout, nullptr);
+    pipeline = {};
+}
+
+VulkanBuffer VulkanBuffer::make(const VulkanContext& context, VkDeviceSize size,
+                                VkBufferUsageFlags usage, VkMemoryPropertyFlags properties) {
+    VulkanBuffer result;
+    result.size = size;
+    VkBufferCreateInfo info{.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
+                            .size = size,
+                            .usage = usage,
+                            .sharingMode = VK_SHARING_MODE_EXCLUSIVE};
+    check(vkCreateBuffer(context.device(), &info, nullptr, &result.buffer), "vkCreateBuffer");
+    VkMemoryRequirements requirements;
+    vkGetBufferMemoryRequirements(context.device(), result.buffer, &requirements);
+    VkMemoryAllocateInfo allocate{.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,
+                                  .allocationSize = requirements.size,
+                                  .memoryTypeIndex =
+                                      context.memory_type(requirements.memoryTypeBits, properties)};
+    check(vkAllocateMemory(context.device(), &allocate, nullptr, &result.memory),
+          "vkAllocateMemory");
+    check(vkBindBufferMemory(context.device(), result.buffer, result.memory, 0),
+          "vkBindBufferMemory");
+    if ((properties & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT) != 0) {
+        check(vkMapMemory(context.device(), result.memory, 0, size, 0, &result.mapped),
+              "vkMapMemory");
+    }
+    return result;
+}
+
+void VulkanBuffer::destroy(const VulkanContext& context) {
+    if (buffer != VK_NULL_HANDLE) {
+        vkDestroyBuffer(context.device(), buffer, nullptr);
+        vkFreeMemory(context.device(), memory, nullptr);
+    }
+    *this = {};
+}

@@ -1433,6 +1433,22 @@ renderer keeps the exact quotient until the whole rule is known.
 the GS steps by a gradient slightly short of the exact one, and each block starts again from a
 more accurate value. [gs-hardware.md](gs-hardware.md) has the patterns.
 
+### VRAM on the GPU
+
+*Decision.* `gs/vulkan` holds the start of the GPU GS: a Vulkan device with one compute queue,
+VRAM as a 4 MB storage buffer in the GS's own arrangement, and a compute shader that carries out
+uploads through the same page tables as the CPU's `Vram`, one invocation a pixel. Formats
+narrower than a word share words with their neighbours, so they write with atomics. Shaders are
+compiled to SPIR-V at build time and built into the executable. The tests run on lavapipe and on
+the host's GPU, and hold every format's uploads to the CPU's byte for byte.
+
+*Surprise.* An upload can write the same place more than once, and the last write must win: not
+only past 2048 rows or columns, or the end of VRAM, but whenever it's wider than its buffer,
+since a row then runs on into the pages of rows further down. lavapipe happened to run the
+invocations in order and passed; the RTX didn't. Uploads now go in chunks that can't reach the
+same place twice, one dispatch after another: runs of rows within a quarter of VRAM, or single
+rows when the upload is wider than its buffer.
+
 ## Still unexplained
 
 - What the block at `0x1A000000` is.

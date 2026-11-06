@@ -71,6 +71,35 @@ add_library(ps2_gs STATIC
 find_package(Threads REQUIRED)
 target_link_libraries(ps2_gs PUBLIC ps2_bus ps2_sim Threads::Threads PRIVATE ps2_warnings)
 
+# The GPU GS, through Vulkan compute. Shaders are compiled to SPIR-V at build time and built into
+# the executable as headers.
+find_package(Vulkan COMPONENTS glslc)
+if(Vulkan_FOUND AND Vulkan_GLSLC_EXECUTABLE)
+    set(PS2_SHADERS upload)
+    set(shader_headers "")
+    foreach(shader ${PS2_SHADERS})
+        set(source ${CMAKE_CURRENT_SOURCE_DIR}/gs/vulkan/shaders/${shader}.comp)
+        set(spirv ${CMAKE_CURRENT_BINARY_DIR}/gs/vulkan/shaders/${shader}.spv)
+        set(header ${CMAKE_CURRENT_BINARY_DIR}/gs/vulkan/shaders/${shader}.h)
+        add_custom_command(
+            OUTPUT ${header}
+            COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_CURRENT_BINARY_DIR}/gs/vulkan/shaders
+            COMMAND ${Vulkan_GLSLC_EXECUTABLE} --target-env=vulkan1.2 -O -o ${spirv} ${source}
+            COMMAND ${CMAKE_COMMAND} -DINPUT=${spirv} -DOUTPUT=${header} -DNAME=${shader}_spirv
+                    -P ${PROJECT_SOURCE_DIR}/cmake/embed_spirv.cmake
+            DEPENDS ${source} ${PROJECT_SOURCE_DIR}/cmake/embed_spirv.cmake
+            COMMENT "Compiling shader ${shader}")
+        list(APPEND shader_headers ${header})
+    endforeach()
+    add_library(ps2_gs_vulkan STATIC gs/vulkan/gpu_vram.cpp gs/vulkan/vulkan_context.cpp
+                                     ${shader_headers})
+    target_include_directories(ps2_gs_vulkan PUBLIC ${CMAKE_CURRENT_BINARY_DIR})
+    target_link_libraries(ps2_gs_vulkan PUBLIC ps2_gs Vulkan::Vulkan PRIVATE ps2_warnings)
+    target_compile_definitions(ps2_gs_vulkan PUBLIC PS2_HAS_VULKAN=1)
+    # Vulkan's structures are filled with designated initializers, leaving the rest zero on purpose.
+    target_compile_options(ps2_gs_vulkan PRIVATE -Wno-missing-field-initializers)
+endif()
+
 add_library(ps2_machine STATIC machine/elf.cpp machine/machine.cpp machine/ps2.cpp)
 target_link_libraries(ps2_machine PUBLIC ps2_bus ps2_ee ps2_gs ps2_iop ps2_ipu ps2_sim ps2_vif PRIVATE ps2_warnings)
 
