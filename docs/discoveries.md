@@ -1449,6 +1449,23 @@ invocations in order and passed; the RTX didn't. Uploads now go in chunks that c
 same place twice, one dispatch after another: runs of rows within a quarter of VRAM, or single
 rows when the upload is wider than its buffer.
 
+### One interpolation for both renderers
+
+*Decision.* A triangle's colour, depth, fog and U and V now vary across it by integer planes,
+in `gs/interpolation.h`: each worked out exactly once with 128-bit arithmetic, then kept in
+64-bit fixed point with 16 bits below the point, from the top-left pixel of the triangle's
+bounds, and clamped to the vertices' range. The software renderer and the GPU's shader evaluate
+the same numbers, so they agree in every pixel. It changed the reference's frames by at most one
+step a channel, and agrees with the hardware as closely as the doubles did; the frame hashes were
+recorded again.
+
+*Observed.* The GPU's first drawing shader, one invocation a pixel walking a batch's primitives
+in order, matched the software renderer byte for byte across all of VRAM on its first run: flat
+and Gouraud triangles and sprites, with the depth test, in all sixteen pairings of frame and Z
+format, on lavapipe and on the RTX, with the validation layers quiet. Setting primitives up on
+the CPU with the reference's own code left the shader nothing to disagree about but the per-pixel
+steps.
+
 ## Still unexplained
 
 - What the block at `0x1A000000` is.

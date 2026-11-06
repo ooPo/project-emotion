@@ -65,7 +65,11 @@ std::unique_ptr<VulkanContext> VulkanContext::create(std::string_view wanted) {
     for (VkPhysicalDevice device : devices) {
         VkPhysicalDeviceProperties properties;
         vkGetPhysicalDeviceProperties(device, &properties);
-        if (properties.apiVersion < VK_API_VERSION_1_2 || !compute_family(device)) {
+        VkPhysicalDeviceFeatures features;
+        vkGetPhysicalDeviceFeatures(device, &features);
+        // The drawing shader works in 64-bit integers.
+        if (properties.apiVersion < VK_API_VERSION_1_2 || !compute_family(device) ||
+            features.shaderInt64 != VK_TRUE) {
             continue;
         }
         const std::string_view name{properties.deviceName};
@@ -88,9 +92,12 @@ std::unique_ptr<VulkanContext> VulkanContext::create(std::string_view wanted) {
                                        .queueFamilyIndex = context->queue_family_,
                                        .queueCount = 1,
                                        .pQueuePriorities = &priority};
+    VkPhysicalDeviceFeatures features{};
+    features.shaderInt64 = VK_TRUE;
     VkDeviceCreateInfo device_info{.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO,
                                    .queueCreateInfoCount = 1,
-                                   .pQueueCreateInfos = &queue_info};
+                                   .pQueueCreateInfos = &queue_info,
+                                   .pEnabledFeatures = &features};
     check(vkCreateDevice(context->physical_device_, &device_info, nullptr, &context->device_),
           "vkCreateDevice");
     vkGetDeviceQueue(context->device_, context->queue_family_, 0, &context->queue_);

@@ -26,9 +26,10 @@ public:
     // The triangle of a primitive's three vertices, or nothing if it has no area.
     static std::optional<GsTriangle> of(const GsPrimitive& primitive);
 
-    // The rows it could cover, inside the scissor.
+    // The rows it could cover, inside the scissor, and the first column it could.
     s32 first_row() const { return first_y_; }
     s32 last_row() const { return last_y_; }
+    s32 first_column() const { return first_x_; }
 
     // The pixels it covers on row `y`.
     GsSpan row(s32 y) const;

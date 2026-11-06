@@ -2,6 +2,8 @@
 
 #include "gs/draw_thread.h"
 #include "gs/vram.h"
+#include "gs/vulkan/gpu_primitive.h"
+#include "gs/vulkan/shaders/draw.h"
 #include "gs/vulkan/shaders/upload.h"
 
 #include <algorithm>
@@ -30,6 +32,25 @@ struct UploadConstants {
     u32 y_mask;
     u32 x_shift;
     u32 y_shift;
+};
+
+// Matches the draw shader's push constants.
+struct BatchConstants {
+    s32 left;
+    s32 top;
+    s32 right;
+    s32 bottom;
+    u32 count;
+};
+
+// Matches the draw shader's Format.
+struct FormatInfo {
+    u32 table;
+    u32 x_mask;
+    u32 y_mask;
+    u32 x_shift;
+    u32 y_shift;
+    u32 row_shift;
 };
 
 constexpr VkBufferUsageFlags storage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |
@@ -74,13 +95,35 @@ GpuVram::GpuVram(VulkanContext& context) : context_{context} {
     std::memcpy(tables_.mapped, entries.data(), entries.size() * sizeof(u32));
     grow_pixels(4096);
 
+    std::array<FormatInfo, 64> formats{};
+    for (const Psm psm : all_formats) {
+        const VramPageTable& table = vram_page_table(psm);
+        formats[static_cast<u8>(psm)] = {table_starts[static_cast<u8>(psm)],
+                                         table.x_mask,
+                                         table.y_mask,
+                                         table.x_shift,
+                                         table.y_shift,
+                                         table.row_shift};
+    }
+    formats_ = VulkanBuffer::make(context_, sizeof(formats), storage, host);
+    std::memcpy(formats_.mapped, formats.data(), sizeof(formats));
+    primitives_ = VulkanBuffer::make(context_, 256 * sizeof(GpuPrimitive), storage, host);
+
+    const auto allocate_set = [&](const VulkanContext::Pipeline& pipeline) {
+        VkDescriptorSetAllocateInfo allocate{.sType =
+                                                 VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
+                                             .descriptorPool = context_.descriptor_pool(),
+                                             .descriptorSetCount = 1,
+                                             .pSetLayouts = &pipeline.set_layout};
+        VkDescriptorSet set = VK_NULL_HANDLE;
+        check(vkAllocateDescriptorSets(context_.device(), &allocate, &set),
+              "vkAllocateDescriptorSets");
+        return set;
+    };
     upload_pipeline_ = context_.make_pipeline(upload_spirv, 3, sizeof(UploadConstants));
-    VkDescriptorSetAllocateInfo allocate{.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
-                                         .descriptorPool = context_.descriptor_pool(),
-                                         .descriptorSetCount = 1,
-                                         .pSetLayouts = &upload_pipeline_.set_layout};
-    check(vkAllocateDescriptorSets(context_.device(), &allocate, &upload_set_),
-          "vkAllocateDescriptorSets");
+    upload_set_ = allocate_set(upload_pipeline_);
+    draw_pipeline_ = context_.make_pipeline(draw_spirv, 4, sizeof(BatchConstants));
+    draw_set_ = allocate_set(draw_pipeline_);
 
     // Starts as zeros, as the CPU's does.
     context_.run([&](VkCommandBuffer commands) {
@@ -91,7 +134,11 @@ GpuVram::GpuVram(VulkanContext& context) : context_{context} {
 GpuVram::~GpuVram() {
     vkDeviceWaitIdle(context_.device());
     vkFreeDescriptorSets(context_.device(), context_.descriptor_pool(), 1, &upload_set_);
+    vkFreeDescriptorSets(context_.device(), context_.descriptor_pool(), 1, &draw_set_);
     context_.destroy(upload_pipeline_);
+    context_.destroy(draw_pipeline_);
+    primitives_.destroy(context_);
+    formats_.destroy(context_);
     tables_.destroy(context_);
     pixels_.destroy(context_);
     staging_.destroy(context_);
@@ -181,6 +228,63 @@ void GpuVram::upload(const GsUpload& upload) {
         });
         start += count;
     }
+}
+
+void GpuVram::draw(std::span<const GpuPrimitive> primitives) {
+    if (primitives.empty()) {
+        return;
+    }
+    if (primitives_.size < primitives.size_bytes()) {
+        vkDeviceWaitIdle(context_.device());
+        primitives_.destroy(context_);
+        primitives_ = VulkanBuffer::make(context_, primitives.size_bytes() * 2, storage, host);
+    }
+    std::memcpy(primitives_.mapped, primitives.data(), primitives.size_bytes());
+
+    // Every pixel any of them could cover.
+    BatchConstants batch{.left = 2048,
+                         .top = 2048,
+                         .right = -1,
+                         .bottom = -1,
+                         .count = static_cast<u32>(primitives.size())};
+    for (const GpuPrimitive& p : primitives) {
+        if (p.first_x <= p.last_x && p.first_y <= p.last_y) {
+            batch.left = std::min(batch.left, p.first_x);
+            batch.top = std::min(batch.top, p.first_y);
+            batch.right = std::max(batch.right, p.last_x);
+            batch.bottom = std::max(batch.bottom, p.last_y);
+        }
+    }
+    if (batch.right < batch.left || batch.bottom < batch.top) {
+        return;
+    }
+
+    const std::array<VkDescriptorBufferInfo, 4> buffers{{{vram_.buffer, 0, VK_WHOLE_SIZE},
+                                                         {primitives_.buffer, 0, VK_WHOLE_SIZE},
+                                                         {tables_.buffer, 0, VK_WHOLE_SIZE},
+                                                         {formats_.buffer, 0, VK_WHOLE_SIZE}}};
+    std::array<VkWriteDescriptorSet, 4> writes{};
+    for (u32 i = 0; i < 4; ++i) {
+        writes[i] = {.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+                     .dstSet = draw_set_,
+                     .dstBinding = i,
+                     .descriptorCount = 1,
+                     .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
+                     .pBufferInfo = &buffers[i]};
+    }
+    vkUpdateDescriptorSets(context_.device(), 4, writes.data(), 0, nullptr);
+
+    const auto width = static_cast<u32>(batch.right - batch.left + 1);
+    const auto height = static_cast<u32>(batch.bottom - batch.top + 1);
+    context_.run([&](VkCommandBuffer commands) {
+        vkCmdBindPipeline(commands, VK_PIPELINE_BIND_POINT_COMPUTE, draw_pipeline_.pipeline);
+        vkCmdBindDescriptorSets(commands, VK_PIPELINE_BIND_POINT_COMPUTE, draw_pipeline_.layout, 0,
+                                1, &draw_set_, 0, nullptr);
+        vkCmdPushConstants(commands, draw_pipeline_.layout, VK_SHADER_STAGE_COMPUTE_BIT, 0,
+                           sizeof(batch), &batch);
+        vkCmdDispatch(commands, (width + 7) / 8, (height + 7) / 8, 1);
+        barrier(commands);
+    });
 }
 
 void GpuVram::read(std::span<u8> into) {

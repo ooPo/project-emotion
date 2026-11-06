@@ -2,6 +2,7 @@
 
 #include "common/bits.h"
 #include "gs/coverage.h"
+#include "gs/interpolation.h"
 
 #include <algorithm>
 #include <array>
@@ -299,21 +300,28 @@ private:
         const GsVertex& v0 = p_.vertices[0];
         const GsVertex& v1 = p_.vertices[1];
         const GsVertex& v2 = p_.vertices[2];
+        const s32 origin_x = triangle->first_column();
+        const s32 origin_y = triangle->first_row();
+        const auto plane = [&](auto field) {
+            return plane_of(p_, field(v0), field(v1), field(v2), origin_x, origin_y);
+        };
+        const GsPlane z = plane([](const GsVertex& vertex) { return s64{vertex.z}; });
+        const GsPlane fog = plane([](const GsVertex& vertex) { return s64{vertex.fog}; });
+        const GsPlane u = plane([](const GsVertex& vertex) { return s64{vertex.u}; });
+        const GsPlane v = plane([](const GsVertex& vertex) { return s64{vertex.v}; });
+        const GsPlane red = plane([](const GsVertex& vertex) { return s64{vertex.r}; });
+        const GsPlane green = plane([](const GsVertex& vertex) { return s64{vertex.g}; });
+        const GsPlane blue = plane([](const GsVertex& vertex) { return s64{vertex.b}; });
+        const GsPlane alpha = plane([](const GsVertex& vertex) { return s64{vertex.a}; });
+
+        // S, T and Q are floats, and wait for the GPU's textures to move to integers too.
         const auto corners = [&](auto field) {
             return Corners{{static_cast<double>(field(v0)), static_cast<double>(field(v1)),
                             static_cast<double>(field(v2))}};
         };
-        const Corners z = corners([](const GsVertex& vertex) { return vertex.z; });
-        const Corners fog = corners([](const GsVertex& vertex) { return vertex.fog; });
         const Corners s = corners([](const GsVertex& vertex) { return as_float(vertex.s); });
         const Corners t = corners([](const GsVertex& vertex) { return as_float(vertex.t); });
         const Corners q = corners([](const GsVertex& vertex) { return as_float(vertex.q); });
-        const Corners u = corners([](const GsVertex& vertex) { return vertex.u; });
-        const Corners v = corners([](const GsVertex& vertex) { return vertex.v; });
-        const Corners red = corners([](const GsVertex& vertex) { return vertex.r; });
-        const Corners green = corners([](const GsVertex& vertex) { return vertex.g; });
-        const Corners blue = corners([](const GsVertex& vertex) { return vertex.b; });
-        const Corners alpha = corners([](const GsVertex& vertex) { return vertex.a; });
 
         const bool textured = p_.textured;
         const bool needs_st = textured && !p_.use_uv;
@@ -340,30 +348,32 @@ private:
             f.y = y;
 
             for (s32 x = span.first; x <= span.last; ++x) {
-                const double wc = static_cast<double>(e_ab) / total;
-                const double wa = static_cast<double>(e_bc) / total;
-                const double wb = static_cast<double>(e_ca) / total;
-                const double w[3] = {flipped ? wb : wa, flipped ? wa : wb, wc};
-
                 f.x = x;
-                f.z = static_cast<u32>(z.mix(w));
+                f.z = static_cast<u32>(z.at(x, y));
                 if (fogged) {
-                    f.fog = static_cast<s32>(fog.mix(w));
+                    f.fog = static_cast<s32>(fog.at(x, y));
                 }
-                if (needs_st) {
-                    f.s = s.mix(w);
-                    f.t = t.mix(w);
-                }
-                if (needs_q) {
-                    f.q = q.mix(w);
+                if (needs_st || needs_q) {
+                    const double wc = static_cast<double>(e_ab) / total;
+                    const double wa = static_cast<double>(e_bc) / total;
+                    const double wb = static_cast<double>(e_ca) / total;
+                    const double w[3] = {flipped ? wb : wa, flipped ? wa : wb, wc};
+                    if (needs_st) {
+                        f.s = s.mix(w);
+                        f.t = t.mix(w);
+                    }
+                    if (needs_q) {
+                        f.q = q.mix(w);
+                    }
                 }
                 if (needs_uv) {
-                    f.u = u.mix(w) / 16.0;
-                    f.v = v.mix(w) / 16.0;
+                    f.u = static_cast<double>(u.at(x, y)) / 16.0;
+                    f.v = static_cast<double>(v.at(x, y)) / 16.0;
                 }
                 if (gouraud) {
-                    f.color = Rgba{static_cast<s32>(red.mix(w)), static_cast<s32>(green.mix(w)),
-                                   static_cast<s32>(blue.mix(w)), static_cast<s32>(alpha.mix(w))};
+                    f.color =
+                        Rgba{static_cast<s32>(red.at(x, y)), static_cast<s32>(green.at(x, y)),
+                             static_cast<s32>(blue.at(x, y)), static_cast<s32>(alpha.at(x, y))};
                 }
                 shade(f);
 

@@ -281,8 +281,11 @@ changes them:
         coordinates, with recorded batches to replay through it, which changes its frames once
   - [x] Vulkan brought up: a device, VRAM as a buffer, shaders built into the executable,
         uploads, readbacks, and the tests running on lavapipe
-  - [ ] Flat and Gouraud triangles and sprites, through setup, binning and shading, with the
-        depth test
+  - [x] Flat and Gouraud triangles and sprites, with the depth test, every frame and Z format,
+        masks and FBA: set up on the CPU by the software renderer's own code, and shaded one
+        invocation a pixel walking the batch in order; binning into tiles waits for the speed
+        work
+  - [ ] Binning into tiles, so a pixel only walks the primitives that touch its tile
   - [ ] Textures in every format, CLUTs, filtering and mipmaps
   - [ ] The tests, blending, fog, dithering and the rest of the pipeline, then lines and points
   - [ ] The display composed on the GPU, line by line in order with the draws, and shown

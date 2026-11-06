@@ -64,6 +64,7 @@ add_library(ps2_gs STATIC
     gs/display.cpp
     gs/draw_thread.cpp
     gs/gs.cpp
+    gs/interpolation.cpp
     gs/software_renderer.cpp
     gs/video_clock.cpp
     gs/vram.cpp
@@ -75,7 +76,7 @@ target_link_libraries(ps2_gs PUBLIC ps2_bus ps2_sim Threads::Threads PRIVATE ps2
 # the executable as headers.
 find_package(Vulkan COMPONENTS glslc)
 if(Vulkan_FOUND AND Vulkan_GLSLC_EXECUTABLE)
-    set(PS2_SHADERS upload)
+    set(PS2_SHADERS draw upload)
     set(shader_headers "")
     foreach(shader ${PS2_SHADERS})
         set(source ${CMAKE_CURRENT_SOURCE_DIR}/gs/vulkan/shaders/${shader}.comp)
@@ -91,7 +92,8 @@ if(Vulkan_FOUND AND Vulkan_GLSLC_EXECUTABLE)
             COMMENT "Compiling shader ${shader}")
         list(APPEND shader_headers ${header})
     endforeach()
-    add_library(ps2_gs_vulkan STATIC gs/vulkan/gpu_vram.cpp gs/vulkan/vulkan_context.cpp
+    add_library(ps2_gs_vulkan STATIC gs/vulkan/gpu_primitive.cpp gs/vulkan/gpu_vram.cpp
+                                     gs/vulkan/vulkan_context.cpp
                                      ${shader_headers})
     target_include_directories(ps2_gs_vulkan PUBLIC ${CMAKE_CURRENT_BINARY_DIR})
     target_link_libraries(ps2_gs_vulkan PUBLIC ps2_gs Vulkan::Vulkan PRIVATE ps2_warnings)

@@ -5,6 +5,7 @@
 
 #include <span>
 
+struct GpuPrimitive;
 struct GsUpload;
 
 // The GS's 4 MB of local memory on the GPU, in its own page, block and column arrangement, so
@@ -20,6 +21,10 @@ public:
     // Writes an upload's pixels, swizzled on the GPU.
     void upload(const GsUpload& upload);
 
+    // Draws primitives, in order. They must not draw where another of them reads or writes
+    // through a different buffer, which batches of the GS's draws never do.
+    void draw(std::span<const GpuPrimitive> primitives);
+
     // Copies the whole of VRAM to or from the host, as a snapshot or a readback needs.
     void read(std::span<u8> into);
     void write(std::span<const u8> from);
@@ -34,6 +39,10 @@ private:
     VulkanBuffer staging_; // Host-visible, as large as VRAM, for whole copies
     VulkanBuffer pixels_;  // Host-visible, an upload's pixels
     VulkanBuffer tables_;  // Every format's page table, one after another
+    VulkanBuffer formats_; // Where each format's table starts, and its shape
+    VulkanBuffer primitives_;
     VulkanContext::Pipeline upload_pipeline_;
     VkDescriptorSet upload_set_ = VK_NULL_HANDLE;
+    VulkanContext::Pipeline draw_pipeline_;
+    VkDescriptorSet draw_set_ = VK_NULL_HANDLE;
 };

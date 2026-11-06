@@ -1,0 +1,192 @@
+#version 450
+#extension GL_EXT_shader_explicit_arithmetic_types_int64 : require
+// Draws a batch of primitives into VRAM. Each invocation is one pixel of the screen, and walks
+// the batch's primitives in order, so every pixel sees them in the order the GS drew them, and
+// pixels never wait for each other. Formats narrower than a word share words with their
+// neighbours, so they write with atomics. Each step matches the software renderer's shade(),
+// in the same order.
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+struct Plane {
+    int64_t origin;
+    int64_t step_x;
+    int64_t step_y;
+    int64_t lowest;
+    int64_t highest;
+};
+
+struct Primitive {
+    int kind;
+    int flags;
+    int first_x;
+    int last_x;
+    int first_y;
+    int last_y;
+    int origin_x;
+    int origin_y;
+    int edges[12];
+    int least[3];
+    int scan_mask;
+    uint frame_base;
+    uint frame_width;
+    uint frame_psm;
+    uint frame_mask;
+    uint z_base;
+    uint z_psm;
+    uint z_method;
+    uint z_limit;
+    uint color;
+    uint z;
+    Plane planes[5];
+};
+
+struct Format {
+    uint table;
+    uint x_mask;
+    uint y_mask;
+    uint x_shift;
+    uint y_shift;
+    uint row_shift;
+};
+
+layout(std430, binding = 0) buffer Vram { uint words[]; };
+layout(std430, binding = 1) readonly buffer Primitives { Primitive primitives[]; };
+layout(std430, binding = 2) readonly buffer Tables { uint offsets[]; };
+layout(std430, binding = 3) readonly buffer Formats { Format formats[]; };
+
+layout(push_constant) uniform Batch {
+    int left;
+    int top;
+    int right;
+    int bottom;
+    uint count;
+} batch;
+
+const int TRIANGLE = 0;
+const int GOURAUD = 1, DEPTH_TEST = 2, DEPTH_WRITE = 4, FORCE_ALPHA = 8;
+const uint CT24 = 0x01u, CT16 = 0x02u, CT16S = 0x0Au, Z24 = 0x31u, Z16 = 0x32u, Z16S = 0x3Au;
+const uint VRAM_BYTES = 4u * 1024u * 1024u;
+
+bool is_16_bit(uint psm) { return psm == CT16 || psm == CT16S || psm == Z16 || psm == Z16S; }
+bool has_no_alpha(uint psm) { return psm == CT24 || psm == Z24; }
+
+// The byte a pixel of a buffer lives at, through the same page tables as the CPU's Vram.
+uint address_of(uint psm, uint base, uint width, uint x, uint y) {
+    const Format f = formats[psm];
+    const uint pages_per_row = max(1u, width >> f.row_shift);
+    const uint page = (y >> f.y_shift) * pages_per_row + (x >> f.x_shift);
+    const uint entry = offsets[f.table + (((y & f.y_mask) << f.x_shift) | (x & f.x_mask))];
+    return ((base + page * 32u) * 256u + (entry >> 1)) & (VRAM_BYTES - 1u);
+}
+
+uint read_pixel(uint psm, uint address) {
+    const uint word = words[address >> 2];
+    if (is_16_bit(psm)) {
+        return (word >> ((address & 3u) * 8u)) & 0xFFFFu;
+    }
+    return has_no_alpha(psm) ? word & 0xFFFFFFu : word;
+}
+
+void write_pixel(uint psm, uint address, uint value) {
+    const uint index = address >> 2;
+    if (is_16_bit(psm)) {
+        const uint shift = (address & 3u) * 8u;
+        atomicAnd(words[index], ~(0xFFFFu << shift));
+        atomicOr(words[index], (value & 0xFFFFu) << shift);
+    } else if (has_no_alpha(psm)) {
+        atomicAnd(words[index], 0xFF000000u);
+        atomicOr(words[index], value & 0xFFFFFFu);
+    } else {
+        words[index] = value;
+    }
+}
+
+uint pack_ct16(uint value) {
+    return ((value >> 3) & 0x1Fu) | (((value >> 11) & 0x1Fu) << 5) |
+           (((value >> 19) & 0x1Fu) << 10) | ((value >> 31) << 15);
+}
+
+uint unpack_to_ct32(uint value) {
+    return ((value & 0x1Fu) << 3) | (((value >> 5) & 0x1Fu) << 11) |
+           (((value >> 10) & 0x1Fu) << 19) | ((value >> 15) * 0x80u << 24);
+}
+
+int64_t edge_function(Primitive p, int edge, int x, int y) {
+    const int64_t fx = p.edges[edge * 4], fy = p.edges[edge * 4 + 1];
+    const int64_t tx = p.edges[edge * 4 + 2], ty = p.edges[edge * 4 + 3];
+    return (tx - fx) * (int64_t(y) * 16 - fy) - (ty - fy) * (int64_t(x) * 16 - fx);
+}
+
+int64_t plane_at(Plane plane, Primitive p, int x, int y) {
+    const int64_t value = plane.origin + plane.step_x * int64_t(x - p.origin_x) +
+                          plane.step_y * int64_t(y - p.origin_y);
+    return clamp(value >> 16, plane.lowest, plane.highest);
+}
+
+void shade(Primitive p, int x, int y) {
+    if ((p.scan_mask == 2 && (y & 1) == 0) || (p.scan_mask == 3 && (y & 1) != 0)) {
+        return;
+    }
+
+    uint color = p.color;
+    uint z = p.z;
+    if (p.kind == TRIANGLE) {
+        z = uint(plane_at(p.planes[0], p, x, y));
+        if ((p.flags & GOURAUD) != 0) {
+            color = uint(plane_at(p.planes[1], p, x, y)) | (uint(plane_at(p.planes[2], p, x, y)) << 8) |
+                    (uint(plane_at(p.planes[3], p, x, y)) << 16) |
+                    (uint(plane_at(p.planes[4], p, x, y)) << 24);
+        }
+    }
+
+    const uint frame_address = address_of(p.frame_psm, p.frame_base, p.frame_width, x, y);
+    const uint raw = read_pixel(p.frame_psm, frame_address);
+    const uint destination = is_16_bit(p.frame_psm) ? unpack_to_ct32(raw)
+                             : has_no_alpha(p.frame_psm) ? raw | 0x80000000u
+                                                         : raw;
+
+    z = min(z, p.z_limit);
+    if ((p.flags & DEPTH_TEST) != 0) {
+        const uint z_address = address_of(p.z_psm, p.z_base, p.frame_width, x, y);
+        const uint stored = read_pixel(p.z_psm, z_address);
+        const bool passes = p.z_method == 1u || (p.z_method == 2u && z >= stored) ||
+                            (p.z_method == 3u && z > stored);
+        if (!passes) {
+            return;
+        }
+    }
+    if ((p.flags & DEPTH_WRITE) != 0) {
+        write_pixel(p.z_psm, address_of(p.z_psm, p.z_base, p.frame_width, x, y), z);
+    }
+
+    if ((p.flags & FORCE_ALPHA) != 0) {
+        color |= 0x80000000u;
+    }
+    const uint value = (color & ~p.frame_mask) | (destination & p.frame_mask);
+    write_pixel(p.frame_psm, frame_address, is_16_bit(p.frame_psm) ? pack_ct16(value) : value);
+}
+
+void main() {
+    const int x = batch.left + int(gl_GlobalInvocationID.x);
+    const int y = batch.top + int(gl_GlobalInvocationID.y);
+    if (x > batch.right || y > batch.bottom) {
+        return;
+    }
+    for (uint i = 0u; i < batch.count; ++i) {
+        const Primitive p = primitives[i];
+        if (x < p.first_x || x > p.last_x || y < p.first_y || y > p.last_y) {
+            continue;
+        }
+        if (p.kind == TRIANGLE) {
+            bool inside = true;
+            for (int edge = 0; edge < 3; ++edge) {
+                inside = inside && edge_function(p, edge, x, y) >= int64_t(p.least[edge]);
+            }
+            if (!inside) {
+                continue;
+            }
+        }
+        shade(p, x, y);
+    }
+}

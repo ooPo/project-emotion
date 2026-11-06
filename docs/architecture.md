@@ -321,7 +321,9 @@ Vulkan on the CPU, so they need no GPU to pass.
 ### Decided
 
 - **Integer only.** The shaders use no floats, the division by Q included, so VRAM comes out the
-  same on every GPU and the differential test can ask for exact equality.
+  same on every GPU and the differential test can ask for exact equality. A triangle's values
+  vary by `gs/interpolation.h`: each plane is worked out exactly once, on the CPU, then kept in
+  64-bit fixed point that the software renderer and the shaders evaluate alike.
 - **The rules come from a real PS2.** The GS User's Manual leaves the exact edge, interpolation
   and texture coordinate rules out, and paraLLEl-GS isn't a source for them: it interpolates
   with floats and doesn't aim for bit-accuracy. `scripts/gs-probe` measures them on a console
