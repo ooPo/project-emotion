@@ -1,0 +1,346 @@
+#!/usr/bin/env python3
+"""Holds the emulator's GS to a real PS2's, primitive by primitive.
+
+usage: gs-probe [--only <suite>] [--host <address>] [--offline]
+
+Each suite draws primitives into a grid of 32x32 cells, one alone in each with its own scissor,
+and reads VRAM back. tests/hardware/gs_probe.c does that on a PS2 through scripts/ps2link, and
+gs-replay does it in the emulator; this compares the two cell by cell and saves pictures of both
+in build/probe. The PS2's answers are kept in tests/hardware/results, so --offline compares with
+those instead of asking the console again.
+"""
+
+import argparse
+import gzip
+import pathlib
+import random
+import shutil
+import struct
+import subprocess
+import sys
+import zlib
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+WORK = ROOT / "build/probe"
+RESULTS = ROOT / "tests/hardware/results"
+REPLAY = ROOT / "build/release/src/gs-replay"
+PS2DEV = ROOT / "scripts/ps2dev"
+
+WIDTH, HEIGHT = 512, 256  # The frame the cells fill
+CELL = 32
+COLUMNS, ROWS = WIDTH // CELL, HEIGHT // CELL
+FRAME_PAGE = 0
+Z_PAGE = 64  # Right after a 512x256 32-bit frame
+
+# GS registers.
+PRIM, RGBAQ, XYZ2, XYOFFSET_1, PRMODECONT = 0x00, 0x01, 0x05, 0x18, 0x1A
+SCANMSK, SCISSOR_1, ALPHA_1, DTHE, COLCLAMP, TEST_1 = 0x22, 0x40, 0x42, 0x45, 0x46, 0x47
+PABE, FBA_1, FRAME_1, ZBUF_1 = 0x49, 0x4A, 0x4C, 0x4E
+TRIANGLE, SPRITE = 3, 6
+GOURAUD = 1 << 3
+
+PSMCT32, PSMZ32 = 0x00, 0x30
+
+
+class Commands:
+    def __init__(self):
+        self.words = [b"GSPROBE1"]
+
+    def reg(self, register, value):
+        self.words.append(struct.pack("<QQQ", 1, register, value & (2**64 - 1)))
+
+    def read(self, page, psm):
+        """Reads the whole frame back, from a buffer starting at `page`."""
+        bitbltbuf = (page * 32) | ((WIDTH // 64) << 16) | (psm << 24)
+        self.words.append(struct.pack("<QQQQQ", 2, bitbltbuf, 0, WIDTH | (HEIGHT << 32),
+                                      WIDTH * HEIGHT * 4 // 16))
+
+    def bytes(self):
+        return b"".join(self.words) + struct.pack("<Q", 0)
+
+
+def setup(commands, z_writes=False):
+    """Puts every register a draw depends on in a known state, as nothing else has."""
+    commands.reg(PRMODECONT, 1)
+    commands.reg(FRAME_1, FRAME_PAGE | ((WIDTH // 64) << 16) | (PSMCT32 << 24))
+    commands.reg(ZBUF_1, Z_PAGE | (PSMZ32 << 24) | ((0 if z_writes else 1) << 32))
+    commands.reg(XYOFFSET_1, 0)
+    commands.reg(TEST_1, (1 << 16) | (1 << 17))  # Depth test on, always passing
+    commands.reg(ALPHA_1, 0)
+    commands.reg(PABE, 0)
+    commands.reg(FBA_1, 0)
+    commands.reg(DTHE, 0)
+    commands.reg(COLCLAMP, 1)
+    commands.reg(SCANMSK, 0)
+
+
+def scissor(commands, x0, y0, x1, y1):
+    commands.reg(SCISSOR_1, x0 | (x1 << 16) | (y0 << 32) | (y1 << 48))
+
+
+def clear(commands):
+    """Clears the frame and the Z buffer to zero with sprites."""
+    scissor(commands, 0, 0, WIDTH - 1, HEIGHT - 1)
+    for page in (FRAME_PAGE, Z_PAGE):
+        commands.reg(FRAME_1, page | ((WIDTH // 64) << 16) | (PSMCT32 << 24))
+        commands.reg(PRIM, SPRITE)
+        commands.reg(RGBAQ, 0)
+        commands.reg(XYZ2, 0)
+        commands.reg(XYZ2, (WIDTH * 16) | ((HEIGHT * 16) << 16))
+    commands.reg(FRAME_1, FRAME_PAGE | ((WIDTH // 64) << 16) | (PSMCT32 << 24))
+
+
+def cells():
+    for row in range(ROWS):
+        for column in range(COLUMNS):
+            yield column * CELL, row * CELL
+
+
+def point_in(random_, x, y, snap):
+    """A vertex inside a cell, in sixteenths, sometimes on a whole pixel or a half."""
+    px = x * 16 + random_.randrange(1 * 16, (CELL - 1) * 16)
+    py = y * 16 + random_.randrange(1 * 16, (CELL - 1) * 16)
+    if snap == 1:
+        px, py = px & ~15, py & ~15
+    elif snap == 2:
+        px, py = (px & ~15) | 8, (py & ~15) | 8
+    return px, py
+
+
+def vertex(commands, x, y, z=0):
+    commands.reg(XYZ2, x | (y << 16) | (z << 32))
+
+
+def color(commands, r, g, b, a=0x80):
+    commands.reg(RGBAQ, r | (g << 8) | (b << 16) | (a << 24) | (0x3F800000 << 32))
+
+
+def triangles(gouraud, seed):
+    random_ = random.Random(seed)
+    commands = Commands()
+    setup(commands)
+    clear(commands)
+    for index, (x, y) in enumerate(cells()):
+        scissor(commands, x, y, x + CELL - 1, y + CELL - 1)
+        commands.reg(PRIM, TRIANGLE | (GOURAUD if gouraud else 0))
+        snap = index % 3
+        for _ in range(3):
+            if gouraud:
+                color(commands, random_.randrange(256), random_.randrange(256),
+                      random_.randrange(256), random_.randrange(256))
+            else:
+                # A colour no other cell has, so the cell's pixels say which drew them.
+                color(commands, 1 + index % 255, 1 + index // 255, 0x40)
+            vertex(commands, *point_in(random_, x, y, snap))
+    commands.read(FRAME_PAGE, PSMCT32)
+    return commands
+
+
+def sprites(seed):
+    random_ = random.Random(seed)
+    commands = Commands()
+    setup(commands)
+    clear(commands)
+    for index, (x, y) in enumerate(cells()):
+        scissor(commands, x, y, x + CELL - 1, y + CELL - 1)
+        commands.reg(PRIM, SPRITE)
+        color(commands, 1 + index % 255, 1 + index // 255, 0x40)
+        snap = index % 3
+        vertex(commands, *point_in(random_, x, y, snap))
+        vertex(commands, *point_in(random_, x, y, snap))
+    commands.read(FRAME_PAGE, PSMCT32)
+    return commands
+
+
+def depth(seed):
+    random_ = random.Random(seed)
+    commands = Commands()
+    setup(commands, z_writes=True)
+    clear(commands)
+    for index, (x, y) in enumerate(cells()):
+        scissor(commands, x, y, x + CELL - 1, y + CELL - 1)
+        commands.reg(PRIM, TRIANGLE)
+        color(commands, 0xFF, 0xFF, 0xFF)
+        # Each cell picks a range for Z, from a few bits to all 32.
+        bits = 4 + index % 29
+        for _ in range(3):
+            vertex(commands, *point_in(random_, x, y, index % 3), random_.randrange(2**bits))
+    commands.read(Z_PAGE, PSMZ32)
+    return commands
+
+
+def ramps(seed):
+    """Long triangles whose colour changes only from left to right, each in a band of 8 rows, so
+    that a row's steps show how the GS works out and steps a gradient."""
+    random_ = random.Random(seed)
+    commands = Commands()
+    setup(commands)
+    clear(commands)
+    for band in range(HEIGHT // 8):
+        y = band * 8
+        scissor(commands, 0, y, WIDTH - 1, y + 7)
+        commands.reg(PRIM, TRIANGLE | GOURAUD)
+        x0 = random_.randrange(0, 64 * 16)
+        x1 = x0 + random_.randrange(16 * 16, (WIDTH - 1) * 16 - x0)
+        start, end = random_.randrange(256), random_.randrange(256)
+        top = y * 16 + random_.randrange(16)
+        for vx, vy, value in ((x0, top, start), (x1, top, end), (x0, top + 7 * 16, start)):
+            color(commands, value, 255 - value, 0x40, 0x80)
+            vertex(commands, vx, vy)
+    commands.read(FRAME_PAGE, PSMCT32)
+    return commands
+
+
+INVARIANCE_ORDERS = [(0, 1, 2), (0, 2, 1), (1, 0, 2), (1, 2, 0), (2, 0, 1), (2, 1, 0)]
+
+
+def invariance(seed):
+    """Each of 16 Gouraud triangles drawn eight times: in all six vertex orders, then in the
+    first order again in two other places, so cells can be compared with each other."""
+    random_ = random.Random(seed)
+    commands = Commands()
+    setup(commands)
+    clear(commands)
+    places = list(cells())
+    for shape in range(16):
+        corners = [(random_.randrange(16, (CELL - 1) * 16), random_.randrange(16, (CELL - 1) * 16),
+                    random_.randrange(256), random_.randrange(256), random_.randrange(256))
+                   for _ in range(3)]
+        orders = INVARIANCE_ORDERS + [INVARIANCE_ORDERS[0]] * 2
+        for copy, order in enumerate(orders):
+            x, y = places[shape * 8 + copy]
+            scissor(commands, x, y, x + CELL - 1, y + CELL - 1)
+            commands.reg(PRIM, TRIANGLE | GOURAUD)
+            for index in order:
+                cx, cy, r, g, b = corners[index]
+                color(commands, r, g, b, 0x80)
+                vertex(commands, x * 16 + cx, y * 16 + cy)
+    commands.read(FRAME_PAGE, PSMCT32)
+    return commands
+
+
+SUITES = {
+    "flat-triangles": lambda: triangles(False, 1),
+    "gouraud-triangles": lambda: triangles(True, 2),
+    "sprites": lambda: sprites(3),
+    "depth": lambda: depth(4),
+    "ramps": lambda: ramps(5),
+    "invariance": lambda: invariance(6),
+}
+
+
+def build_probe():
+    elf = WORK / "gs_probe.elf"
+    source = ROOT / "tests/hardware/gs_probe.c"
+    if elf.exists() and elf.stat().st_mtime >= source.stat().st_mtime:
+        return
+    script = ("mips64r5900el-ps2-elf-gcc -O2 -G0 -Wall -D_EE -I$PS2SDK/ee/include "
+              "-I$PS2SDK/common/include -T$PS2SDK/ee/startup/linkfile -L$PS2SDK/ee/lib "
+              "-Wl,-zmax-page-size=128 tests/hardware/gs_probe.c -o build/probe/gs_probe.elf "
+              "-ldma -lgs -lkernel")
+    subprocess.run([PS2DEV, "sh", "-c", script], cwd=ROOT, check=True)
+
+
+def run_on_ps2(name, commands, host):
+    build_probe()
+    (WORK / "probe.cmd").write_bytes(commands)
+    (WORK / "probe.out").unlink(missing_ok=True)
+    result = subprocess.run([ROOT / "scripts/ps2link", "--reset", "--host", host, "--root", WORK,
+                             "--marker", "gs_probe finished", "--timeout", "30", "gs_probe.elf"],
+                            capture_output=True, text=True, check=False)
+    if result.returncode != 0 or not (WORK / "probe.out").exists():
+        sys.exit(f"{name}: the PS2 didn't finish:\n{result.stdout}{result.stderr}")
+    data = (WORK / "probe.out").read_bytes()
+    RESULTS.mkdir(parents=True, exist_ok=True)
+    (RESULTS / f"{name}.cmd.gz").write_bytes(gzip.compress(commands, mtime=0))
+    (RESULTS / f"{name}.out.gz").write_bytes(gzip.compress(data, mtime=0))
+    return data
+
+
+def run_in_emulator(commands):
+    (WORK / "replay.cmd").write_bytes(commands)
+    subprocess.run([REPLAY, WORK / "replay.cmd", WORK / "replay.out"], check=True,
+                   capture_output=True)
+    return (WORK / "replay.out").read_bytes()
+
+
+def write_png(path, words):
+    def chunk(kind, data):
+        return (struct.pack(">I", len(data)) + kind + data +
+                struct.pack(">I", zlib.crc32(kind + data) & 0xFFFFFFFF))
+    rows = b""
+    for y in range(HEIGHT):
+        row = bytearray(b"\0")
+        for value in words[y * WIDTH:(y + 1) * WIDTH]:
+            row += bytes((value & 0xFF, (value >> 8) & 0xFF, (value >> 16) & 0xFF))
+        rows += bytes(row)
+    path.write_bytes(b"\x89PNG\r\n\x1a\n" +
+                     chunk(b"IHDR", struct.pack(">IIBBBBB", WIDTH, HEIGHT, 8, 2, 0, 0, 0)) +
+                     chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b""))
+
+
+def compare(name, hardware, emulator):
+    count = WIDTH * HEIGHT
+    ps2 = struct.unpack(f"<{count}I", hardware[:count * 4])
+    ours = struct.unpack(f"<{count}I", emulator[:count * 4])
+    write_png(WORK / f"{name}-ps2.png", ps2)
+    write_png(WORK / f"{name}-emulator.png", ours)
+
+    covered_wrong = 0  # Pixels drawn by one and not the other
+    value_wrong = 0    # Pixels both drew, with different values
+    worst = 0
+    cells_wrong = set()
+    for i in range(count):
+        a, b = ps2[i], ours[i]
+        if a == b:
+            continue
+        cell = ((i % WIDTH) // CELL, (i // WIDTH) // CELL)
+        cells_wrong.add(cell)
+        if (a == 0) != (b == 0):
+            covered_wrong += 1
+        else:
+            value_wrong += 1
+            if name == "depth":
+                worst = max(worst, abs(a - b))
+            else:
+                worst = max(worst, *(abs(((a >> s) & 0xFF) - ((b >> s) & 0xFF))
+                                     for s in (0, 8, 16, 24)))
+    drawn = sum(1 for value in ps2 if value != 0)
+    verdict = "same" if not cells_wrong else "DIFFERENT"
+    print(f"{name:20} {verdict:9} {drawn:6} pixels drawn, {covered_wrong:5} covered differently, "
+          f"{value_wrong:5} valued differently (worst {worst}), "
+          f"{len(cells_wrong)} of {COLUMNS * ROWS} cells")
+    return not cells_wrong
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--only")
+    parser.add_argument("--host", default="192.168.1.251")
+    parser.add_argument("--offline", action="store_true")
+    options = parser.parse_args()
+
+    WORK.mkdir(parents=True, exist_ok=True)
+    all_same = True
+    for name, make in SUITES.items():
+        if options.only and options.only not in name:
+            continue
+        commands = make().bytes()
+        if options.offline:
+            saved = RESULTS / f"{name}.out.gz"
+            if not saved.exists():
+                print(f"{name:20} no saved result")
+                continue
+            if gzip.decompress((RESULTS / f"{name}.cmd.gz").read_bytes()) != commands:
+                print(f"{name:20} the suite changed since its result was saved")
+                all_same = False
+                continue
+            hardware = gzip.decompress(saved.read_bytes())
+        else:
+            hardware = run_on_ps2(name, commands, options.host)
+        all_same = compare(name, hardware, run_in_emulator(commands)) and all_same
+    return 0 if all_same else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -322,12 +322,10 @@ Vulkan on the CPU, so they need no GPU to pass.
 
 - **Integer only.** The shaders use no floats, the division by Q included, so VRAM comes out the
   same on every GPU and the differential test can ask for exact equality.
-- **Where the exact rules come from is still open.** The GS User's Manual leaves the exact edge,
-  interpolation and texture coordinate rules out. paraLLEl-GS isn't a source for them: it
-  interpolates with floats, says it doesn't aim for bit-accuracy against hardware, and its
-  author knows of no exact description of the GS's DDA. What it and GSdx agree on, such as
-  top-left edges, pixel centres on whole coordinates, and bilinear filtering with 4 bits below
-  the texel and rounding down, is a starting point, not a measurement.
+- **The rules come from a real PS2.** The GS User's Manual leaves the exact edge, interpolation
+  and texture coordinate rules out, and paraLLEl-GS isn't a source for them: it interpolates
+  with floats and doesn't aim for bit-accuracy. `scripts/gs-probe` measures them on a console
+  instead, and [gs-hardware.md](gs-hardware.md) records what it finds.
 - **Draws cost guest time by the pixels they cover,** counted on the CPU from each row's span,
   not by the pixels the tests let through, which only the GPU knows. Rejected pixels pass through
   the real GS's pipeline too.

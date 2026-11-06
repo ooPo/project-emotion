@@ -1,0 +1,173 @@
+#!/usr/bin/env python3
+"""Runs a program on a real PS2 through ps2link, serving its host: files from a folder.
+
+usage: ps2link [--host <address>] [--root <folder>] [--marker <text>] [--timeout <seconds>]
+               [--reset] <elf>
+
+Starts `host:<elf>` on the console, answers its requests for host: files from --root (the
+current folder by default), and prints what it writes to its console. It stops when a console
+line contains --marker, or after --timeout seconds with nothing from the console, and exits with
+1 if a line with the marker also says FAILED.
+
+ps2client does this too, but it waits for console output from the port it sends to, while
+ps2link answers from another, so it gives up on consoles that answer perfectly well. This speaks
+ps2link's protocol directly: commands and console output over UDP port 0x4712, and file requests
+over a TCP connection to port 0x4711, each a big-endian header of a command word and a length.
+"""
+
+import argparse
+import os
+import pathlib
+import select
+import socket
+import struct
+import sys
+import time
+
+CONSOLE_PORT = 0x4712
+FILE_PORT = 0x4711
+
+RESET = 0xBABE0201
+EXECEE = 0xBABE0203
+OPEN, OPEN_REPLY = 0xBABE0111, 0xBABE0112
+CLOSE, CLOSE_REPLY = 0xBABE0121, 0xBABE0122
+READ, READ_REPLY = 0xBABE0131, 0xBABE0132
+WRITE, WRITE_REPLY = 0xBABE0141, 0xBABE0142
+LSEEK, LSEEK_REPLY = 0xBABE0151, 0xBABE0152
+
+# ps2link's open flags.
+O_WRONLY, O_RDWR, O_APPEND, O_CREAT, O_TRUNC = 0x2, 0x3, 0x100, 0x200, 0x400
+
+
+class Files:
+    """The console's open host: files, kept inside one folder."""
+
+    def __init__(self, root):
+        self.root = pathlib.Path(root).resolve()
+        self.open_files = {}
+        self.next_fd = 1
+
+    def path(self, name):
+        name = name.split(":", 1)[-1].lstrip("/")
+        path = (self.root / name).resolve()
+        if self.root not in path.parents and path != self.root:
+            raise PermissionError(name)
+        return path
+
+    def open(self, name, flags):
+        try:
+            access = flags & 3
+            mode = os.O_RDONLY if access == 1 else os.O_WRONLY if access == O_WRONLY else os.O_RDWR
+            mode |= os.O_CREAT if flags & O_CREAT else 0
+            mode |= os.O_TRUNC if flags & O_TRUNC else 0
+            mode |= os.O_APPEND if flags & O_APPEND else 0
+            handle = os.open(self.path(name), mode, 0o644)
+        except OSError:
+            return -1
+        fd = self.next_fd
+        self.next_fd += 1
+        self.open_files[fd] = handle
+        return fd
+
+    def close(self, fd):
+        handle = self.open_files.pop(fd, None)
+        if handle is None:
+            return -1
+        os.close(handle)
+        return 0
+
+    def read(self, fd, size):
+        handle = self.open_files.get(fd)
+        return b"" if handle is None else os.read(handle, size)
+
+    def write(self, fd, data):
+        handle = self.open_files.get(fd)
+        return -1 if handle is None else os.write(handle, data)
+
+    def seek(self, fd, offset, whence):
+        handle = self.open_files.get(fd)
+        return -1 if handle is None else os.lseek(handle, offset, whence)
+
+
+def receive_exactly(connection, size):
+    data = b""
+    while len(data) < size:
+        more = connection.recv(size - len(data))
+        if not more:
+            raise ConnectionError("ps2link closed the connection")
+        data += more
+    return data
+
+
+def serve_request(connection, files):
+    command, length = struct.unpack(">IH", receive_exactly(connection, 6))
+    body = receive_exactly(connection, length - 6)
+    if command == OPEN:
+        flags = struct.unpack(">i", body[:4])[0]
+        name = body[4:].split(b"\0", 1)[0].decode("latin-1")
+        connection.sendall(struct.pack(">IHi", OPEN_REPLY, 10, files.open(name, flags)))
+    elif command == CLOSE:
+        fd = struct.unpack(">i", body[:4])[0]
+        connection.sendall(struct.pack(">IHi", CLOSE_REPLY, 10, files.close(fd)))
+    elif command == READ:
+        fd, size = struct.unpack(">ii", body[:8])
+        data = files.read(fd, size)
+        connection.sendall(struct.pack(">IHii", READ_REPLY, 14, len(data), len(data)) + data)
+    elif command == WRITE:
+        fd, size = struct.unpack(">ii", body[:8])
+        written = files.write(fd, receive_exactly(connection, size))
+        connection.sendall(struct.pack(">IHi", WRITE_REPLY, 10, written))
+    elif command == LSEEK:
+        fd, offset, whence = struct.unpack(">iii", body[:12])
+        connection.sendall(struct.pack(">IHi", LSEEK_REPLY, 10, files.seek(fd, offset, whence)))
+    else:
+        # Anything else, such as a directory listing, fails. Its reply comes right after.
+        connection.sendall(struct.pack(">IHi", command + 1, 10, -1))
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("elf")
+    parser.add_argument("--host", default=os.environ.get("PS2HOSTNAME", "192.168.1.251"))
+    parser.add_argument("--root", default=".")
+    parser.add_argument("--marker")
+    parser.add_argument("--timeout", type=float, default=20)
+    parser.add_argument("--reset", action="store_true")
+    options = parser.parse_args()
+
+    files = Files(options.root)
+    console = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    console.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    console.bind(("0.0.0.0", CONSOLE_PORT))
+    if options.reset:
+        console.sendto(struct.pack(">IH", RESET, 6), (options.host, CONSOLE_PORT))
+        time.sleep(4)
+    connection = socket.create_connection((options.host, FILE_PORT), timeout=10)
+    connection.settimeout(None)
+
+    argument = f"host:{options.elf}\0".encode()
+    console.sendto(struct.pack(">IHi", EXECEE, 266, 1) + argument.ljust(256, b"\0"),
+                   (options.host, CONSOLE_PORT))
+
+    last = time.monotonic()
+    line = b""
+    while time.monotonic() - last < options.timeout:
+        ready, _, _ = select.select([console, connection], [], [], 0.5)
+        for source in ready:
+            last = time.monotonic()
+            if source is connection:
+                serve_request(connection, files)
+                continue
+            line += console.recv(65536)
+            while b"\n" in line:
+                text, line = line.split(b"\n", 1)
+                text = text.decode("latin-1").rstrip("\r")
+                print(text, flush=True)
+                if options.marker and options.marker in text:
+                    return 1 if "FAILED" in text else 0
+    print(f"ps2link: nothing from the console for {options.timeout:g} s", file=sys.stderr)
+    return 124
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1399,6 +1399,23 @@ its author writes that it "isn't really aiming for bit-accuracy against hardware
 software renderer isn't either, and its findings come from debugging games, not from measuring
 consoles. An exact, integer reference has to define its own rules, or measure them.
 
+### Measuring the GS on a real PS2
+
+*Decision.* The GS's rules now come from a console: `scripts/gs-probe` draws suites of primitives
+on a PS2 running ps2link and in the emulator, and compares what each reads back from VRAM.
+[gs-hardware.md](gs-hardware.md) records the method and everything found, written to stand on
+its own for other homebrew developers.
+
+*Observed.* Which pixels triangles and sprites cover matched the hardware exactly, in every one
+of over 50,000 pixels, so `gs/coverage.h` is right. Gouraud colour and Z don't: the hardware
+differs from the exact plane by one in 19% of colour values and 3.6% of depths, in a way that
+doesn't depend on the vertices' order or the triangle's place, and that no fixed-point gradient
+tried explains.
+
+*Surprise.* ps2client gave up on a console that worked, saying ps2link "accepted the connection
+but does not answer": ps2link's console output comes from another source port than commands go
+to. `scripts/ps2link` speaks its protocol directly.
+
 ## Still unexplained
 
 - What the block at `0x1A000000` is.

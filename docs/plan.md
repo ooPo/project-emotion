@@ -275,8 +275,10 @@ changes them:
       stages, each held to the reference by a differential test of the whole of VRAM:
   - [x] Draw times in guest time worked out on the CPU, before anything moves, so that the
         GPU never has to report back
-  - [ ] The software renderer moved to the GS's fixed-point rules, with recorded batches to
-        replay through it, which changes its frames once
+  - [x] A way to measure the GS: `scripts/gs-probe` runs suites on a PS2 through ps2link and
+        through `gs-replay`, and compares them; coverage matches the hardware exactly
+  - [ ] The software renderer moved to the GS's measured rules for colour, depth and texture
+        coordinates, with recorded batches to replay through it, which changes its frames once
   - [ ] Vulkan brought up: a device, VRAM as a buffer, shaders built into the executable,
         uploads, readbacks, and the tests running on lavapipe
   - [ ] Flat and Gouraud triangles and sprites, through setup, binning and shading, with the
@@ -310,6 +312,10 @@ any number of threads, and the exact paths still pass their differential tests.
   `scripts/profile-scenes` runs the benchmark scenes under `perf` and sorts a thread's time by
   part of the machine: the EE's compiled code, JIT and interpreter, VU1, the GS, the scheduler
   and so on. Host threads are named, so `perf report --sort comm` splits time by domain.
+- **Hardware:** `scripts/gs-probe` draws suites of primitives on a real PS2 running ps2link,
+  through `scripts/ps2link`, and in the emulator through `gs-replay`, and compares what each
+  reads back. The console's answers are kept in `tests/hardware/results`, so `--offline`
+  compares with those without a console. [gs-hardware.md](gs-hardware.md) records the findings.
 - **Sanitizers:** the `asan` preset runs throughout. TSan joins at M6.
 
 BIOS dumps and disc images are never committed. The test suite must run without

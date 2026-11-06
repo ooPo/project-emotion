@@ -81,3 +81,7 @@ target_link_libraries(ps2_host PUBLIC ps2_gs PRIVATE SDL3::SDL3 ps2_warnings)
 
 add_executable(ps2emu app/main.cpp)
 target_link_libraries(ps2emu PRIVATE ps2_host ps2_machine ps2_warnings)
+
+# Runs GS probe commands through the emulator's GS, to compare with a real PS2's.
+add_executable(gs-replay app/gs_replay.cpp)
+target_link_libraries(gs-replay PRIVATE ps2_gs ps2_warnings)
