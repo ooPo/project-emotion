@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """Builds a small ISO9660 disc image that boots a program, for testing disc reads.
 
-usage: make_test_disc.py [--dvd] <program.elf> <output.iso>
+usage: make_test_disc.py [--dvd | --raw] <program.elf> <output>
 
 With --dvd the image is padded past what a CD can hold, so the drive treats it as a DVD. The padding
-is a sparse file, so it takes no real space.
+is a sparse file, so it takes no real space. With --raw the output is a .cue sheet, beside a .bin of
+raw 2352-byte sectors in mode 2 form 1, as a CD is usually dumped.
 """
 import struct
 import sys
@@ -97,16 +98,42 @@ def build(program, name):
     return image
 
 
+def bcd(value):
+    return (value // 10) << 4 | value % 10
+
+
+def raw_sectors(image):
+    """Each 2048-byte sector inside a raw one: sync, its address, mode 2, form 1's subheader."""
+    sync = bytes([0]) + bytes([0xFF] * 10) + bytes([0])
+    raw = bytearray()
+    for lba in range(len(image) // SECTOR):
+        address = lba + 150
+        header = bytes([bcd(address // 4500), bcd(address // 75 % 60), bcd(address % 75), 2])
+        subheader = bytes([0, 0, 8, 0]) * 2
+        raw += sync + header + subheader + image[lba * SECTOR:(lba + 1) * SECTOR] + bytes(280)
+    return raw
+
+
 def main():
     args = sys.argv[1:]
     dvd = "--dvd" in args
     if dvd:
         args.remove("--dvd")
-    if len(args) != 2:
+    raw = "--raw" in args
+    if raw:
+        args.remove("--raw")
+    if len(args) != 2 or (dvd and raw):
         sys.exit(__doc__)
 
     output = Path(args[1])
-    output.write_bytes(build(Path(args[0]).read_bytes(), BOOT_NAME))
+    image = build(Path(args[0]).read_bytes(), BOOT_NAME)
+    if raw:
+        binary = output.with_suffix(".bin")
+        binary.write_bytes(raw_sectors(image))
+        output.write_text(f'FILE "{binary.name}" BINARY\n  TRACK 01 MODE2/2352\n'
+                          "    INDEX 01 00:00:00\n")
+        return
+    output.write_bytes(image)
     if dvd:
         with output.open("r+b") as image:
             image.truncate(DVD_SIZE)

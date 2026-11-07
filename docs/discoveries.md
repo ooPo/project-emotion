@@ -1718,6 +1718,32 @@ JIT comparing each block's words against code memory before running it is 3.5%, 
 byte buffer 1.9%. Neither is free to remove: the first needs every writer of VU1's code memory
 to say so, or a stale block runs, and the second is part of saved states.
 
+### Disc images beyond plain sectors
+
+*Decision.* `--disc` takes an `.iso` of 2048-byte sectors, a `.bin` of raw 2352-byte ones, found by
+the sync pattern at its start, or a `.cue` sheet over one or more `.bin` files, with tracks in
+modes 1 and 2, audio, pregaps the files leave out, and INDEX 00 before INDEX 01. A raw sector's
+data starts after its header, which says whether it's mode 1 or 2. A CD read can ask for 2328
+bytes a sector, from the data on, or 2340, from the header; for an image with only the data, the
+sync, header and form 1 subheader are made up around it. The system checks boot the homemade CD
+as raw sectors through a cue sheet too, to the same picture and loading at the same cycle.
+
+*Decision.* GetToc now returns a real table of contents, in PCSX2's layout, which hasn't been
+checked on hardware. A CD's lists its first and last tracks and its lead-out, then each track's
+type (0x41 for mode 1, 0x61 for mode 2, 0x01 for audio) and start, in BCD minutes, seconds and
+frames from 00:02:00. PCSX2 puts track n at byte 10n + 30, so track 1 starts at byte 40, ten past
+where the lead-out's entry ends. A DVD's is its physical format information: fixed bytes, and the
+last sector of the first layer, counted from 0x30000.
+
+*Decision.* A dual-layer DVD image holds both layers in turn. The first layer's volume
+descriptor gives its size, and the second layer starts with a volume descriptor of its own, as
+PCSX2 finds it. Reads from the second layer report layer 1 and number its sectors from 0x30000
+again.
+
+*Observed.* A read's sector size is in its parameters, which the drive already keeps in saved
+states. They now stay until the read's seek ends, rather than a new field holding the size, so
+existing states still load.
+
 ## Still unexplained
 
 - What the block at `0x1A000000` is.

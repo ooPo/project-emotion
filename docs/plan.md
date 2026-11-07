@@ -162,8 +162,12 @@ frame hash is stable across runs.
 - [x] Sonic the Hedgehog, from Genesis Collection, runs and takes input in Green Hill Zone
 - [x] A game save: Genesis Collection saves its settings, and finds them after a cold boot
 - [x] Analog sticks, scripted with `--stick` and on IJKL and TFGH in `--window`
-- [ ] GetToc's contents, which are zeros so far
-- [ ] CD images with raw sectors
+- [x] GetToc's contents: a CD's tracks and lead-out, and a DVD's layers, laid out as PCSX2 lays
+      them out
+- [ ] GetToc's layout checked against a pressed CD and DVD on the PS2
+- [x] CD images with raw sectors: `.bin` alone, or `.cue` sheets over one or more files, with
+      pregaps, audio tracks, and reads of 2328 and 2340 bytes a sector
+- [x] Dual-layer DVD images, whose second layer's sectors the drive numbers again
 - [ ] Streaming reads and read timing
 - [x] SIO2, the pad and the memory card
 - [x] SPU2 sound RAM, DMA, AutoDMA, voices and mixing, with the BIOS's boot sound

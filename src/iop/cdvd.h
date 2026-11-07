@@ -5,6 +5,7 @@
 #include "common/state_archive.h"
 #include "common/types.h"
 #include "iop/disc_boot.h"
+#include "iop/disc_image.h"
 #include "sim/scheduler.h"
 
 #include <array>
@@ -41,7 +42,12 @@ public:
 
     enum class DiscType : u8 { None = 0x00, Ps2Cd = 0x12, Ps2Dvd = 0x14 };
 
-    void insert_disc(DiscType type, DiscSectorReader reader);
+    // `layout` gives the table of contents, and `read_raw` whole 2352-byte sectors, for reads
+    // that ask for more than the data. Without them, the disc is one data track, and raw
+    // sectors are made up around the data.
+    using RawSectorReader = std::function<void(u32 sector, std::span<u8> out)>;
+    void insert_disc(DiscType type, DiscSectorReader reader, DiscLayout layout = {},
+                     RawSectorReader read_raw = {});
 
     // The DMA channel's side of a read.
     bool data_ready() const { return !read_data_.empty(); }
@@ -59,6 +65,7 @@ private:
     void load_sectors();
     u8 read_speed() const;
     void read_key();
+    void build_toc();
     void run_s_command(u8 command);
     void run_subcommand();
     void open_config();
@@ -75,6 +82,8 @@ private:
     u32 config_block_ = 0;
     DiscType disc_type_ = DiscType::None;
     DiscSectorReader read_sector_;
+    RawSectorReader read_raw_;
+    DiscLayout layout_;
     std::string boot_name_;
     std::vector<u8> n_params_;
     std::deque<u8> read_data_;

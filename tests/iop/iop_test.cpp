@@ -1,3 +1,4 @@
+#include "iop/disc_image.h"
 #include "iop/host_files.h"
 #include "iop/iop.h"
 #include "iop/iop_dmac.h"
@@ -1244,6 +1245,124 @@ TEST_CASE("IOP: a DVD read puts each sector between its header and trailer") {
     CHECK(bytes[3] == 5);
     CHECK(bytes[12] == 5);
     CHECK(bytes[2059] == 5);
+}
+
+namespace {
+
+// Everything a command leaves for the DMA channel.
+std::vector<u8> drain(Ps2& ps2) {
+    ps2.machine.run_until(ps2.machine.latest_time() + 1'000'000 * ticks_per_ee_cycle);
+    std::vector<u8> bytes;
+    while (ps2.cdvd.data_ready()) {
+        bytes.push_back(ps2.cdvd.read_data());
+    }
+    return bytes;
+}
+
+} // namespace
+
+TEST_CASE("IOP: a CD's table of contents lists its tracks, as PCSX2 lays it out") {
+    Ps2 ps2 = make_ps2();
+    // A mode 2 data track, then an audio track starting at sector 1000.
+    DiscLayout layout;
+    layout.sectors = 4500;
+    layout.tracks = {{.number = 1, .audio = false, .mode = 2, .start = 0},
+                     {.number = 2, .audio = true, .mode = 1, .start = 1000}};
+    ps2.cdvd.insert_disc(Cdvd::DiscType::Ps2Cd, fill_sector_with_number, layout);
+
+    ps2.iop_bus.write<u8>(0x1F402004, 0x09);
+    const std::vector<u8> toc = drain(ps2);
+
+    REQUIRE(toc.size() == 1024);
+    CHECK(toc[2] == 0xA0);
+    CHECK(toc[7] == 0x01); // The first track
+    CHECK(toc[12] == 0xA1);
+    CHECK(toc[17] == 0x02); // The last
+    CHECK(toc[22] == 0xA2);
+    // The lead-out at sector 4500, 4650 frames in: 01:02:00.
+    CHECK(toc[27] == 0x01);
+    CHECK(toc[28] == 0x02);
+    CHECK(toc[29] == 0x00);
+    CHECK(toc[40] == 0x61); // Track 1, mode 2 data, at 00:02:00
+    CHECK(toc[42] == 0x01);
+    CHECK(toc[48] == 0x02);
+    CHECK(toc[50] == 0x01); // Track 2, audio, at sector 1000: 1150 frames, 00:15:25
+    CHECK(toc[52] == 0x02);
+    CHECK(toc[58] == 0x15);
+    CHECK(toc[59] == 0x25);
+}
+
+TEST_CASE("IOP: a DVD's table of contents gives the end of its first layer") {
+    for (const bool dual : {false, true}) {
+        Ps2 ps2 = make_ps2();
+        DiscLayout layout;
+        layout.sectors = 2'000'000;
+        if (dual) {
+            layout.layer1_start = 1'200'000;
+        }
+        ps2.cdvd.insert_disc(Cdvd::DiscType::Ps2Dvd, fill_sector_with_number, layout);
+
+        ps2.iop_bus.write<u8>(0x1F402004, 0x09);
+        const std::vector<u8> toc = drain(ps2);
+
+        REQUIRE(toc.size() == 2064);
+        CHECK(toc[0] == (dual ? 0x24 : 0x04));
+        CHECK(toc[14] == (dual ? 0x21 : 0x01));
+        const u32 last = (u32{toc[20]} << 24) | (u32{toc[21]} << 16) | (u32{toc[22]} << 8) | toc[23];
+        CHECK(last == (dual ? 1'200'000u : 2'000'000u) + 0x30000 - 1);
+    }
+}
+
+TEST_CASE("IOP: a dual-layer DVD numbers its second layer's sectors again") {
+    Ps2 ps2 = make_ps2();
+    DiscLayout layout;
+    layout.sectors = 2'000'000;
+    layout.layer1_start = 1'200'000;
+    ps2.cdvd.insert_disc(Cdvd::DiscType::Ps2Dvd, fill_sector_with_number, layout);
+
+    send_read(ps2, 0x08, 1'200'005, 1);
+    const std::vector<u8> bytes = drain(ps2);
+
+    REQUIRE(bytes.size() == 2064);
+    CHECK(bytes[0] == 0x21);
+    CHECK(bytes[1] == 0x03);
+    CHECK(bytes[2] == 0x00);
+    CHECK(bytes[3] == 0x05);
+}
+
+TEST_CASE("IOP: a CD read can ask for more of each sector than its data") {
+    for (const u8 mode : {u8{1}, u8{2}}) {
+        Ps2 ps2 = make_ps2();
+        ps2.cdvd.insert_disc(Cdvd::DiscType::Ps2Cd, fill_sector_with_number);
+
+        // Retries, spindle and then the sector size, after the sector and count.
+        for (u32 i = 0; i < 4; ++i) {
+            ps2.iop_bus.write<u8>(cdvd_n_params, static_cast<u8>(16 >> (i * 8)));
+        }
+        for (u32 i = 0; i < 4; ++i) {
+            ps2.iop_bus.write<u8>(cdvd_n_params, static_cast<u8>(1 >> (i * 8)));
+        }
+        ps2.iop_bus.write<u8>(cdvd_n_params, 0);
+        ps2.iop_bus.write<u8>(cdvd_n_params, 0);
+        ps2.iop_bus.write<u8>(cdvd_n_params, mode);
+        ps2.iop_bus.write<u8>(cdvd_n_command, 0x06);
+        const std::vector<u8> bytes = drain(ps2);
+
+        if (mode == 1) {
+            // Past the subheader: the data, then the error codes.
+            REQUIRE(bytes.size() == 2328);
+            CHECK(bytes[0] == 16);
+            CHECK(bytes[2047] == 16);
+        } else {
+            // From the header: 00:02:16, mode 2, then the subheader and data.
+            REQUIRE(bytes.size() == 2340);
+            CHECK(bytes[0] == 0x00);
+            CHECK(bytes[1] == 0x02);
+            CHECK(bytes[2] == 0x16);
+            CHECK(bytes[3] == 2);
+            CHECK(bytes[12] == 16);
+        }
+    }
 }
 
 TEST_CASE("a DMA channel's registers can be written a halfword at a time") {

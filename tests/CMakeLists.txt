@@ -30,6 +30,7 @@ add_executable(ps2_tests
     gs/rasterizer_test.cpp
     gs/vram_test.cpp
     iop/disc_boot_test.cpp
+    iop/disc_image_test.cpp
     iop/iop_test.cpp
     iop/memory_card_test.cpp
     iop/spu2_test.cpp

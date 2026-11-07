@@ -48,9 +48,10 @@ constexpr std::size_t dvd_header_size = 12;
 constexpr std::size_t dvd_trailer_size = 4;
 constexpr u32 dvd_sector_id_base = 0x30000;
 constexpr u8 dvd_layer_zero = 0x20;
-// A table of contents is delivered over DMA like a sector. Its contents aren't modelled yet.
+// A table of contents is delivered over DMA like a sector.
 constexpr std::size_t cd_toc_size = 1024;
 constexpr std::size_t dvd_toc_size = 2064;
+constexpr std::size_t read_mode_param = 10; // A CD read's sector size: 2048, 2328 or 2340
 constexpr Tick seek_time = 20'000 * ticks_per_iop_cycle;
 
 constexpr u8 n_status_ready = 1u << 6;
@@ -107,9 +108,15 @@ Cdvd::Cdvd(Scheduler& scheduler)
       finish_seek_event_{
           scheduler.register_event("cdvd.finish_seek", [this](u32) { finish_seek(); })} {}
 
-void Cdvd::insert_disc(DiscType type, DiscSectorReader reader) {
+void Cdvd::insert_disc(DiscType type, DiscSectorReader reader, DiscLayout layout,
+                       RawSectorReader read_raw) {
     disc_type_ = type;
     read_sector_ = std::move(reader);
+    read_raw_ = std::move(read_raw);
+    layout_ = std::move(layout);
+    if (layout_.tracks.empty()) {
+        layout_.tracks.push_back({});
+    }
     boot_name_ = find_disc_boot_name(read_sector_);
     sticky_status_ = drive_tray_open; // The change that software looks for.
 }
@@ -121,7 +128,7 @@ void Cdvd::start_n_command(u8 command) {
     if ((command == n_read_cd || command == n_read_dvd) && disc_type_ != DiscType::None) {
         start_read(command == n_read_dvd);
     } else if (command == n_read_toc && disc_type_ != DiscType::None) {
-        read_data_.assign(disc_type_ == DiscType::Ps2Dvd ? dvd_toc_size : cd_toc_size, 0);
+        build_toc();
         scheduler_.schedule(scheduler_.now() + seek_time, data_ready_event_);
     } else {
         if (command == n_read_key) {
@@ -132,7 +139,10 @@ void Cdvd::start_n_command(u8 command) {
         }
         scheduler_.schedule(scheduler_.now() + n_command_time, finish_command_event_);
     }
-    n_params_.clear();
+    // A read's parameters stay until its seek ends, which needs the sector size from them.
+    if (command != n_read_cd && command != n_read_dvd) {
+        n_params_.clear();
+    }
 }
 
 // Parameters are a little-endian sector and sector count, then speed and mode bytes.
@@ -154,6 +164,7 @@ void Cdvd::start_read(bool dvd) {
 
 void Cdvd::finish_seek() {
     load_sectors();
+    n_params_.clear();
     if (read_data_.empty()) {
         finish_n_command();
     } else if (on_data_ready) {
@@ -178,14 +189,34 @@ u8 Cdvd::read_speed() const {
 
 void Cdvd::load_sectors() {
     std::array<u8, sector_size> sector{};
+    std::array<u8, disc_raw_sector_size> raw{};
+
+    // A CD read can ask for more of each sector than its data: from the subheader, 2328 bytes,
+    // or from the header, 2340. PCSX2 is the source for the parameter's values.
+    const u8 read_mode = n_params_.size() > read_mode_param ? n_params_[read_mode_param] : u8{0};
+    const std::size_t raw_skip = read_mode == 1 ? 24 : read_mode == 2 ? 12 : 0;
 
     for (u32 i = 0; i < read_count_; ++i) {
         const u32 number = read_sector_number_ + i;
 
+        if (!reading_dvd_ && raw_skip != 0) {
+            if (read_raw_) {
+                read_raw_(number, raw);
+            } else {
+                read_sector_(number, sector);
+                make_raw_sector(number, sector, raw);
+            }
+            read_data_.insert(read_data_.end(), raw.begin() + static_cast<std::ptrdiff_t>(raw_skip),
+                              raw.end());
+            continue;
+        }
+
         read_sector_(number, sector);
         if (reading_dvd_) {
-            const u32 id = number + dvd_sector_id_base;
-            read_data_.push_back(dvd_layer_zero);
+            // The second layer of a dual-layer disc numbers its sectors again from the start.
+            const bool second = layout_.layer1_start && number >= *layout_.layer1_start;
+            const u32 id = (second ? number - *layout_.layer1_start : number) + dvd_sector_id_base;
+            read_data_.push_back(static_cast<u8>(dvd_layer_zero | (second ? 1 : 0)));
             read_data_.push_back(static_cast<u8>(id >> 16));
             read_data_.push_back(static_cast<u8>(id >> 8));
             read_data_.push_back(static_cast<u8>(id));
@@ -196,6 +227,54 @@ void Cdvd::load_sectors() {
             read_data_.insert(read_data_.end(), dvd_trailer_size, 0);
         }
     }
+}
+
+// The table of contents, laid out as PCSX2 lays it out; it hasn't been checked on hardware. A
+// DVD's is its physical format information: fixed bytes, and the last sector of the first
+// layer. A CD's lists the first and last tracks, the lead-out, and each track's type and start.
+void Cdvd::build_toc() {
+    const auto msf = [](u32 sector, u8* out) {
+        const u32 address = sector + 150;
+        out[0] = to_bcd(address / (60 * 75));
+        out[1] = to_bcd(address / 75 % 60);
+        out[2] = to_bcd(address % 75);
+    };
+
+    if (disc_type_ == DiscType::Ps2Dvd) {
+        read_data_.assign(dvd_toc_size, 0);
+        const bool dual = layout_.layer1_start.has_value();
+        const std::array<u8, 20> fixed = {
+            u8(dual ? 0x24 : 0x04), 0x02, 0xF2, 0x00, u8(dual ? 0x41 : 0x86), u8(dual ? 0x95 : 0x72),
+            0, 0, 0, 0, 0, 0,
+            0x01, 0x02, u8(dual ? 0x21 : 0x01), u8(dual ? 0x10 : 0x00), 0x00, 0x03, 0x00, 0x00};
+        std::ranges::copy(fixed, read_data_.begin());
+        const u32 last = (dual ? *layout_.layer1_start : layout_.sectors) + dvd_sector_id_base - 1;
+        for (u32 i = 0; i < 4; ++i) {
+            read_data_[20 + i] = static_cast<u8>(last >> (24 - 8 * i));
+        }
+        return;
+    }
+
+    std::vector<u8> toc(cd_toc_size, 0);
+    const u32 first = layout_.tracks.front().number;
+    const u32 last = layout_.tracks.back().number;
+    toc[0] = 0x41;
+    toc[2] = 0xA0;
+    toc[7] = to_bcd(first);
+    toc[12] = 0xA1;
+    toc[17] = to_bcd(last);
+    toc[22] = 0xA2;
+    msf(layout_.sectors, &toc[27]);
+    for (const DiscTrack& track : layout_.tracks) {
+        const std::size_t at = std::size_t{track.number} * 10 + 30;
+        if (at + 10 > toc.size()) {
+            break;
+        }
+        toc[at] = track.audio ? 0x01 : track.mode == 2 ? 0x61 : 0x41;
+        toc[at + 2] = to_bcd(track.number);
+        msf(track.start, &toc[at + 7]);
+    }
+    read_data_.assign(toc.begin(), toc.end());
 }
 
 // A pressed disc's key comes from an area that can't be read as data, so an image doesn't have it.

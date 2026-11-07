@@ -6,6 +6,7 @@
 #include "ee/ee_state.h"
 #include "host/audio.h"
 #include "host/window.h"
+#include "iop/disc_image.h"
 #include "iop/host_files.h"
 #include "machine/elf.h"
 #include "machine/ps2.h"
@@ -267,24 +268,18 @@ struct Options {
 // program in instead.
 constexpr u32 osdsys_entry = 0x00100008;
 
-// Discs too big for a CD are DVDs. Reads past the end of the image give zeros.
+// An .iso, a raw .bin or a .cue sheet. Images of plain sectors too big for a CD are DVDs.
 bool insert_disc(Ps2& ps2, const std::filesystem::path& path) {
-    constexpr std::uintmax_t largest_cd = 900'000'000;
-    constexpr std::streamoff sector_size = 2048;
-
-    auto file = std::make_shared<std::ifstream>(path, std::ios::binary);
-    if (!*file) {
+    auto opened = DiscImage::open(path);
+    if (!opened) {
+        std::println(stderr, "{}", opened.error());
         return false;
     }
-
-    const auto type = std::filesystem::file_size(path) > largest_cd ? Cdvd::DiscType::Ps2Dvd
-                                                                    : Cdvd::DiscType::Ps2Cd;
-    ps2.cdvd.insert_disc(type, [file](u32 sector, std::span<u8> out) {
-        std::ranges::fill(out, u8{0});
-        file->clear();
-        file->seekg(static_cast<std::streamoff>(sector) * sector_size);
-        file->read(reinterpret_cast<char*>(out.data()), static_cast<std::streamsize>(out.size()));
-    });
+    auto image = std::make_shared<const DiscImage>(std::move(*opened));
+    ps2.cdvd.insert_disc(
+        image->dvd() ? Cdvd::DiscType::Ps2Dvd : Cdvd::DiscType::Ps2Cd,
+        [image](u32 sector, std::span<u8> out) { image->read(sector, out); }, image->layout(),
+        [image](u32 sector, std::span<u8> out) { image->read_raw(sector, out); });
     return true;
 }
 

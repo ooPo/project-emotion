@@ -121,7 +121,7 @@ def boot_disc(layout, flags, name):
     if not program.exists():
         raise Skip("roms/basic.elf is missing")
 
-    image = WORK / f"{name}.iso"
+    image = WORK / (f"{name}.cue" if "--raw" in flags else f"{name}.iso")
     subprocess.run([sys.executable, "-B", "scripts/make_test_disc.py", *flags, program, image],
                    check=True, stdout=subprocess.DEVNULL)
     text, value = run_emulator(*layout, "--stats", "--config", SETTINGS, "--disc", image, "--bios",
@@ -322,6 +322,9 @@ def main():
         "menu": lambda: check_menu(one, "menu", expected, actual),
         "disc-cd": lambda: check_disc(one, [], "disc-cd", expected, actual),
         "disc-dvd": lambda: check_disc(one, ["--dvd"], "disc-dvd", expected, actual),
+        # Raw sectors through a cue sheet must read as the plain image does.
+        "disc-cd-raw": lambda: check_disc(one, ["--raw"], "disc-cd-raw", expected, actual,
+                                          key="disc-cd"),
         "snapshot": lambda: check_snapshot(one, "snapshot", "disc-dvd", expected),
         "menu-t": lambda: check_menu(threaded, "menu-t", expected, actual, key="menu"),
         # The bit-exact floats stay a reference, with a hash of their own.
