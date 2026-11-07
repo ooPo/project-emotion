@@ -269,6 +269,8 @@ changes them:
       Count worked out when read
 - [ ] Coarse scheduling: units run to their next handshake, DMA moves whole transfers, and
       streams move in bulk
+- [ ] The EE running ahead of the followers, by promises from the GS and the graphics domain of
+      when they could next send it anything, as [decoupling.md](decoupling.md) plans
 - [ ] A GPU GS, as [architecture.md](architecture.md#the-gpu-gs) describes, which drawing
       calls for first: Katamari's frames take 70 ms of host time to draw over eight threads,
       and no change to the software renderer's pixels makes that several times less. In
