@@ -1528,6 +1528,11 @@ Katamari's tutorial then ran at 135% of real speed against 113% with the CPU's d
 and Disgaea's battle at 102% against 85%; Sonic, which draws little, at 179% against 186%. Without
 drawing at all, Disgaea would run only 4% faster, so the GPU is no longer what limits it.
 
+*Observed.* Then each flip of the picture waited for the whole frame's GPU work, which had only
+been recorded, to run. Starting each batch on the GPU as soon as it's recorded, with sixteen
+command buffers taking turns, left only the last batch and the copy back to wait for: Disgaea's
+battle went from 102% to 125% of real speed.
+
 *Surprise.* Handing the shader a whole primitive by value, about 900 bytes, was faster than
 reading its fields where they lie, by about a third: the compiler does better with the copy.
 

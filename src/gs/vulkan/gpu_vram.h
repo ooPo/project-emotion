@@ -44,9 +44,12 @@ public:
     // its own targets to read its texture from.
     void snapshot(const VramPages& pages);
 
-    // Runs everything recorded so far. Uploads and draws only record, until this, or anything
-    // that reads or writes VRAM from the host, runs them.
+    // Runs everything recorded so far, and waits. Uploads and draws only record, until this,
+    // kick(), or anything that reads or writes VRAM from the host, runs them.
     void submit() { context_.submit(); }
+
+    // Starts everything recorded so far running, without waiting for it.
+    void kick() { context_.kick(); }
 
 private:
     // Host memory that recorded commands read, filled from the start after each submit.

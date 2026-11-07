@@ -19,8 +19,8 @@
 //
 // Draws collect into batches, which a batch's hazards cut short as the drawing threads' segments
 // are: a primitive that reads a texture drawn earlier in the batch, or draws to other buffers over
-// pages already drawn, starts a new one. Everything recorded runs on the GPU only when the CPU
-// needs a result.
+// pages already drawn, starts a new one. Each batch starts running on the GPU as soon as it's
+// recorded, without waiting, so the GPU works while the machine runs on.
 //
 // The GS's own VRAM, on the CPU, holds everything except the pages the GPU has drawn since they
 // last came back. Uploads land in both, so a CLUT load waits for the GPU only when it reads a page

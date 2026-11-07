@@ -111,11 +111,13 @@ std::unique_ptr<VulkanContext> VulkanContext::create(std::string_view wanted) {
     VkCommandBufferAllocateInfo buffer_info{.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO,
                                             .commandPool = context->command_pool_,
                                             .level = VK_COMMAND_BUFFER_LEVEL_PRIMARY,
-                                            .commandBufferCount = 1};
-    check(vkAllocateCommandBuffers(context->device_, &buffer_info, &context->command_buffer_),
+                                            .commandBufferCount = slots};
+    check(vkAllocateCommandBuffers(context->device_, &buffer_info, context->buffers_.data()),
           "vkAllocateCommandBuffers");
     VkFenceCreateInfo fence_info{.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
-    check(vkCreateFence(context->device_, &fence_info, nullptr, &context->fence_), "vkCreateFence");
+    for (VkFence& fence : context->fences_) {
+        check(vkCreateFence(context->device_, &fence_info, nullptr, &fence), "vkCreateFence");
+    }
 
     const VkDescriptorPoolSize sizes{.type = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
                                      .descriptorCount = 256};
@@ -135,7 +137,9 @@ VulkanContext::~VulkanContext() {
     if (device_ != VK_NULL_HANDLE) {
         vkDeviceWaitIdle(device_);
         vkDestroyDescriptorPool(device_, descriptor_pool_, nullptr);
-        vkDestroyFence(device_, fence_, nullptr);
+        for (VkFence fence : fences_) {
+            vkDestroyFence(device_, fence, nullptr);
+        }
         vkDestroyCommandPool(device_, command_pool_, nullptr);
         vkDestroyDevice(device_, nullptr);
     }
@@ -158,21 +162,46 @@ u32 VulkanContext::memory_type(u32 type_bits, VkMemoryPropertyFlags properties) 
     throw VulkanError{"finding a memory type", VK_ERROR_OUT_OF_DEVICE_MEMORY};
 }
 
-void VulkanContext::begin() {
-    check(vkResetCommandBuffer(command_buffer_, 0), "vkResetCommandBuffer");
-    VkCommandBufferBeginInfo info{.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
-                                  .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT};
-    check(vkBeginCommandBuffer(command_buffer_, &info), "vkBeginCommandBuffer");
+void VulkanContext::wait_for(std::size_t slot) {
+    if (running_[slot]) {
+        check(vkWaitForFences(device_, 1, &fences_[slot], VK_TRUE, UINT64_MAX), "vkWaitForFences");
+        check(vkResetFences(device_, 1, &fences_[slot]), "vkResetFences");
+        running_[slot] = false;
+    }
 }
 
-void VulkanContext::submit_and_wait() {
-    check(vkEndCommandBuffer(command_buffer_), "vkEndCommandBuffer");
+VkCommandBuffer VulkanContext::recording() {
+    if (!recording_) {
+        // The slot may still be running from its last turn.
+        wait_for(next_);
+        check(vkResetCommandBuffer(buffers_[next_], 0), "vkResetCommandBuffer");
+        VkCommandBufferBeginInfo info{.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
+                                      .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT};
+        check(vkBeginCommandBuffer(buffers_[next_], &info), "vkBeginCommandBuffer");
+        recording_ = true;
+    }
+    return buffers_[next_];
+}
+
+void VulkanContext::kick() {
+    if (!recording_) {
+        return;
+    }
+    recording_ = false;
+    check(vkEndCommandBuffer(buffers_[next_]), "vkEndCommandBuffer");
     VkSubmitInfo submit{.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO,
                         .commandBufferCount = 1,
-                        .pCommandBuffers = &command_buffer_};
-    check(vkQueueSubmit(queue_, 1, &submit, fence_), "vkQueueSubmit");
-    check(vkWaitForFences(device_, 1, &fence_, VK_TRUE, UINT64_MAX), "vkWaitForFences");
-    check(vkResetFences(device_, 1, &fence_), "vkResetFences");
+                        .pCommandBuffers = &buffers_[next_]};
+    check(vkQueueSubmit(queue_, 1, &submit, fences_[next_]), "vkQueueSubmit");
+    running_[next_] = true;
+    next_ = (next_ + 1) % slots;
+}
+
+void VulkanContext::submit() {
+    kick();
+    for (std::size_t slot = 0; slot < slots; ++slot) {
+        wait_for(slot);
+    }
 }
 
 VulkanContext::Pipeline VulkanContext::make_pipeline(std::span<const u32> spirv, u32 buffers,

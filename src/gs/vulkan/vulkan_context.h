@@ -2,6 +2,7 @@
 
 #include "common/types.h"
 
+#include <array>
 #include <memory>
 #include <span>
 #include <stdexcept>
@@ -32,23 +33,16 @@ public:
     // A memory type with these properties among those `type_bits` allows.
     u32 memory_type(u32 type_bits, VkMemoryPropertyFlags properties) const;
 
-    // The command buffer being recorded, begun if it isn't yet. Nothing in it runs until
-    // submit().
-    VkCommandBuffer recording() {
-        if (!recording_) {
-            begin();
-            recording_ = true;
-        }
-        return command_buffer_;
-    }
+    // The command buffer being recorded, begun if it isn't yet. Nothing in it runs until it's
+    // kicked off or submitted.
+    VkCommandBuffer recording();
 
-    // Runs everything recorded, and waits for it to finish.
-    void submit() {
-        if (recording_) {
-            recording_ = false;
-            submit_and_wait();
-        }
-    }
+    // Starts what's recorded running, without waiting for it, so the GPU works while the host
+    // goes on. Commands run in the order recorded, whichever buffer they're in.
+    void kick();
+
+    // Runs everything recorded, and waits for all of it to finish.
+    void submit();
 
     // Records more commands, then runs everything recorded and waits.
     template <typename Record> void run(Record&& record) {
@@ -70,8 +64,7 @@ public:
 
 private:
     VulkanContext() = default;
-    void begin();
-    void submit_and_wait();
+    void wait_for(std::size_t slot);
 
     VkInstance instance_ = VK_NULL_HANDLE;
     VkPhysicalDevice physical_device_ = VK_NULL_HANDLE;
@@ -79,8 +72,12 @@ private:
     VkQueue queue_ = VK_NULL_HANDLE;
     u32 queue_family_ = 0;
     VkCommandPool command_pool_ = VK_NULL_HANDLE;
-    VkCommandBuffer command_buffer_ = VK_NULL_HANDLE;
-    VkFence fence_ = VK_NULL_HANDLE;
+    // Command buffers in turn, each with a fence: one recording, others running, the rest free.
+    static constexpr std::size_t slots = 16;
+    std::array<VkCommandBuffer, slots> buffers_{};
+    std::array<VkFence, slots> fences_{};
+    std::array<bool, slots> running_{};
+    std::size_t next_ = 0; // The slot to record into next, in turn
     bool recording_ = false;
     VkDescriptorPool descriptor_pool_ = VK_NULL_HANDLE;
     VkPhysicalDeviceMemoryProperties memory_{};

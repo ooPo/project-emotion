@@ -313,7 +313,9 @@ one that talks to Vulkan. Primitives are set up on that thread by the software r
 code, collect into batches that the drawing threads' hazard rules cut short, and are binned into
 16x16 tiles there, so that a tile's pixels walk only the primitives that touch it. Uploads and
 draws are recorded into one command buffer, with their data in arenas the shaders find through
-push constants, and run only when the CPU needs a result.
+push constants. Each batch starts running as soon as it's recorded, with sixteen command buffers
+taking turns, so the GPU works while the machine runs on, and the CPU waits only for what it
+needs.
 
 The GS's VRAM on the CPU holds everything except the pages the GPU has drawn since they last
 came back. Uploads land in both, so a CLUT load waits for the GPU only when it reads a drawn page,

@@ -259,6 +259,8 @@ void GpuDrawing::flush() {
         return;
     }
     gpu_.draw(batch_, cluts_);
+    // The GPU starts on it now, so that by the time the CPU needs the results, little is left.
+    gpu_.kick();
     batch_.clear();
     batch_primitives_.clear();
     clut_pointers_.clear();
