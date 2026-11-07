@@ -314,6 +314,11 @@ changes them:
 **Done when:** the benchmark scenes run at several times real speed, with the same frames on
 any number of threads, and the exact paths still pass their differential tests.
 
+**Paused** at 208%, 207% and 283% of real speed in Katamari, Disgaea and Sonic, with the same frames
+on any number of threads. What's left is spread out or structural: coarser scheduling, about a
+tenth of the work and a change to guest timing, and the display on the GPU, which mostly saves
+CPU time, since the window runs at real speed. The display comes back as a feature of its own.
+
 ## Testing
 
 - **Unit tests:** Catch2, mirroring `src/`.
