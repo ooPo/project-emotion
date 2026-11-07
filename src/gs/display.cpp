@@ -7,6 +7,8 @@
 #include <algorithm>
 #include <limits>
 #include <optional>
+#include <utility>
+#include <vector>
 
 namespace {
 
@@ -78,13 +80,54 @@ Rgba read_pixel(const Circuit& circuit, const VramView& view, u32 x, u32 y) {
     }
 }
 
-bool inside(const Circuit& circuit, u32 x, u32 y) {
-    return x >= circuit.screen_x && x < circuit.screen_x + circuit.width && y >= circuit.screen_y &&
-           y < circuit.screen_y + circuit.height;
+// n / 255 for n up to 255 * 255, without dividing.
+constexpr u32 divide_by_255(u32 n) {
+    return (n + 1 + (n >> 8)) >> 8;
 }
 
 u32 mix(u32 front, u32 back, u32 alpha) {
-    return (front * alpha + back * (255 - alpha)) / 255;
+    return divide_by_255(front * alpha + back * (255 - alpha));
+}
+
+// `count` of a circuit's pixels from (x, y) in its picture, choosing the format once.
+template <Psm psm>
+void read_run(const Circuit& circuit, const VramView& view, u32 x, u32 y, u32 count, Rgba* out) {
+    const u32 row = circuit.buffer_y + y;
+    for (u32 i = 0; i < count; ++i) {
+        const u32 raw = view.read(circuit.buffer_x + x + i, row);
+        if constexpr (psm == Psm::Ct16 || psm == Psm::Ct16s) {
+            out[i] = {(raw & 0x1F) << 3, ((raw >> 5) & 0x1F) << 3, ((raw >> 10) & 0x1F) << 3,
+                      (raw >> 15) * 0x80};
+        } else if constexpr (psm == Psm::Ct24) {
+            out[i] = {raw & 0xFF, (raw >> 8) & 0xFF, (raw >> 16) & 0xFF, 0x80};
+        } else {
+            out[i] = {raw & 0xFF, (raw >> 8) & 0xFF, (raw >> 16) & 0xFF, raw >> 24};
+        }
+    }
+}
+
+void read_run(const Circuit& circuit, const VramView& view, u32 x, u32 y, u32 count, Rgba* out) {
+    switch (circuit.psm) {
+    case Psm::Ct32: read_run<Psm::Ct32>(circuit, view, x, y, count, out); break;
+    case Psm::Ct24: read_run<Psm::Ct24>(circuit, view, x, y, count, out); break;
+    case Psm::Ct16: read_run<Psm::Ct16>(circuit, view, x, y, count, out); break;
+    case Psm::Ct16s: read_run<Psm::Ct16s>(circuit, view, x, y, count, out); break;
+    default:
+        for (u32 i = 0; i < count; ++i) {
+            out[i] = read_pixel(circuit, view, x + i, y);
+        }
+        break;
+    }
+}
+
+// The frame columns, from `left`, that a circuit covers on screen row `screen_y`, as [first, end).
+std::pair<u32, u32> covered(const Circuit& circuit, u32 left, u32 width, u32 screen_y) {
+    if (screen_y < circuit.screen_y || screen_y >= circuit.screen_y + circuit.height) {
+        return {0, 0};
+    }
+    const u32 first = std::clamp(circuit.screen_x, left, left + width) - left;
+    const u32 end = std::clamp(circuit.screen_x + circuit.width, left, left + width) - left;
+    return {first, std::max(first, end)};
 }
 
 } // namespace
@@ -191,41 +234,55 @@ Picture read_picture(const GsPrivilegedRegisters& registers) {
     return picture;
 }
 
+// A row at a time: each circuit's run of pixels, then the mix across the row.
 void compose_row(const Picture& picture, const Vram& vram, u32 y, GsFrame& frame) {
     const auto& circuit1 = picture.circuit1;
     const auto& circuit2 = picture.circuit2;
+    const u32 width = frame.width;
+    const u32 screen_y = y + picture.top;
 
-    // Each view looks up its format once, rather than for every pixel.
-    const std::optional<VramView> view1 =
-        circuit1 ? std::optional{circuit_view(*circuit1, vram)} : std::nullopt;
-    const std::optional<VramView> view2 =
-        circuit2 ? std::optional{circuit_view(*circuit2, vram)} : std::nullopt;
+    thread_local std::vector<Rgba> under;
+    thread_local std::vector<Rgba> over;
+    under.assign(width, picture.back_color);
+    over.resize(width);
 
-    for (u32 x = 0; x < frame.width; ++x) {
-        const u32 screen_x = x + picture.left;
-        const u32 screen_y = y + picture.top;
-
-        Rgba under = picture.back_color;
-        if (circuit2 && !picture.over_background && inside(*circuit2, screen_x, screen_y)) {
-            under = read_pixel(*circuit2, *view2, screen_x - circuit2->screen_x,
-                               (screen_y - circuit2->screen_y) / picture.lines_per_row);
+    if (circuit2 && !picture.over_background) {
+        const auto [first, end] = covered(*circuit2, picture.left, width, screen_y);
+        if (first < end) {
+            read_run(*circuit2, circuit_view(*circuit2, vram),
+                     first + picture.left - circuit2->screen_x,
+                     (screen_y - circuit2->screen_y) / picture.lines_per_row, end - first,
+                     under.data() + first);
         }
+    }
 
-        Rgba out = under;
-        if (circuit1 && inside(*circuit1, screen_x, screen_y)) {
-            const Rgba over = read_pixel(*circuit1, *view1, screen_x - circuit1->screen_x,
-                                         (screen_y - circuit1->screen_y) / picture.lines_per_row);
+    u32* out = frame.pixels.data() + std::size_t{y} * width;
+    const auto pack = [](const Rgba& c) { return c.r | (c.g << 8) | (c.b << 16) | 0xFF000000; };
 
-            // Frame alpha treats 0x80 as 1.0, which is an assumption from the rest of the GS.
-            const u32 alpha =
-                picture.fixed_alpha ? picture.alpha_value : std::min(over.a * 2, 255u);
-
-            out = {mix(over.r, under.r, alpha), mix(over.g, under.g, alpha),
-                   mix(over.b, under.b, alpha), 0};
+    const auto [first, end] =
+        circuit1 ? covered(*circuit1, picture.left, width, screen_y) : std::pair<u32, u32>{0, 0};
+    if (first < end) {
+        read_run(*circuit1, circuit_view(*circuit1, vram), first + picture.left - circuit1->screen_x,
+                 (screen_y - circuit1->screen_y) / picture.lines_per_row, end - first,
+                 over.data() + first);
+    }
+    for (u32 x = 0; x < width; ++x) {
+        if (x < first || x >= end) {
+            out[x] = pack(under[x]);
+            continue;
         }
-
-        frame.pixels[std::size_t{y} * frame.width + x] =
-            out.r | (out.g << 8) | (out.b << 16) | 0xFF000000;
+        // Frame alpha treats 0x80 as 1.0, which is an assumption from the rest of the GS.
+        const Rgba& front = over[x];
+        const u32 alpha = picture.fixed_alpha ? picture.alpha_value : std::min(front.a * 2, 255u);
+        if (alpha == 255) {
+            out[x] = pack(front);
+        } else if (alpha == 0) {
+            out[x] = pack(under[x]);
+        } else {
+            const Rgba& back = under[x];
+            out[x] = pack({mix(front.r, back.r, alpha), mix(front.g, back.g, alpha),
+                           mix(front.b, back.b, alpha), 0});
+        }
     }
 }
 

@@ -1686,6 +1686,16 @@ sprite, though most reload what's there. Leaving out a load that repeats the las
 written since where it reads, gained 2%, and would draw wrong colours if any way of writing
 VRAM were missed, so it was left out.
 
+### Composing scanlines in runs
+
+*Decision.* Each scanline was composed a pixel at a time: whether each circuit covered it, a
+format switch to read it, and three divisions by 255 to mix it, about 30 ns a pixel and 12% of
+Katamari's work on one thread. A line is now each circuit's run of pixels, read with its format
+chosen once, then mixed across the row, with alpha 255 and 0 taking one side and the division
+done as `(n + 1 + (n >> 8)) >> 8`, which equals n / 255 for every n up to 255 * 255. It's 5.8% of
+the work now, with the same pictures in every system check, and Katamari went from 193% of real
+speed to 203%. Composing on the GPU would save the rest, but it's no longer the GS's largest cost.
+
 ## Still unexplained
 
 - What the block at `0x1A000000` is.

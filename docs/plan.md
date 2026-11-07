@@ -279,6 +279,8 @@ changes them:
       left is spread out: lower instructions left to the interpreter, VIF1's pump, the GIF
 - [x] The GS's bookkeeping: page ranges a word at a time, and queued uploads a doubleword at a
       time (Disgaea 173% to 201%)
+- [x] Scanlines composed in runs rather than a pixel at a time: 12% of Katamari's work to 6%
+      (193% to 203%)
 - [x] The EE's FPU without its dispatch: each instruction's function keeps only its own case,
       with the arithmetic inline (Katamari 179% to 194%)
 - [ ] A GPU GS, as [architecture.md](architecture.md#the-gpu-gs) describes, which drawing
@@ -306,8 +308,7 @@ changes them:
         `--software-gs` for the CPU's drawing threads, the system checks and scenes passing on
         both with the same pictures, and snapshots and frame dumps through copies back
   - [ ] The display composed on the GPU, line by line in order with the draws, and shown
-        through a swapchain, so that frames needn't come back to the CPU: composing it is now
-        the largest piece of the GS's own work
+        through a swapchain, so that frames needn't come back to the CPU
 
 **Done when:** the benchmark scenes run at several times real speed, with the same frames on
 any number of threads, and the exact paths still pass their differential tests.
