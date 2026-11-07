@@ -1702,6 +1702,22 @@ each pixel, in every format a display uses, across page edges. Scanout is 7.4% o
 Katamari went to 208%, Disgaea to 207% and Sonic from 270% to 283%. Composing on the GPU would
 save the rest.
 
+### What coarser scheduling could win
+
+*Observed.* Counted over 6.8 s of guest time in Katamari's tutorial: 1.47 million VU1 runs,
+830,000 GIF pumps, 808,000 VIF1 pumps, 635,000 EE slices, 490,000 IOP slices, 334,000 EE DMAC
+runs and 326,000 SPU2 samples, with 107,000 of each of the four line events. That's about 0.8
+million events and 2.2 million messages between domains for each second of guest time. On one
+thread, everything that dispatches them, the schedulers' loops and queues, the clock's posting
+and delivery, channels and the calls through `std::function`, comes to about a tenth of the
+work. That's the most coarser scheduling could win, and it would change when things happen in
+guest time, so every system check's pictures would need looking at again.
+
+*Observed.* The rest of the work is spread out, at 2 to 4% a piece. On the graphics thread, VU1's
+JIT comparing each block's words against code memory before running it is 3.5%, and UNPACK's
+byte buffer 1.9%. Neither is free to remove: the first needs every writer of VU1's code memory
+to say so, or a stale block runs, and the second is part of saved states.
+
 ## Still unexplained
 
 - What the block at `0x1A000000` is.

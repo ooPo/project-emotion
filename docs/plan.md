@@ -268,7 +268,8 @@ changes them:
 - [ ] EE JIT compiling the FPU, MMI and COP2 natively, with one cycle counter per run and
       Count worked out when read
 - [ ] Coarse scheduling: units run to their next handshake, DMA moves whole transfers, and
-      streams move in bulk
+      streams move in bulk. Measured at about a tenth of the work in Katamari, and it changes
+      guest timing, so not yet
 - [x] The EE running ahead of the GS while IMR masks every interrupt, as
       [decoupling.md](decoupling.md) plans: Katamari 154% to 177%, Disgaea 127% to 173%, Sonic
       185% to 264%
