@@ -1622,6 +1622,32 @@ complexity with no gain, and kept as `build/patches/vif-expectations.patch`.
 the lower-instruction interpreter, 8%; VIF1's pump, 6%; OPMULA and OPMSUB, 5%; the GIF, 5%;
 posting the GIF's writes to the GS, 4%; UNPACK's byte buffer, 2%.
 
+### What the work adds up to, and why the clock can't buy more
+
+*Decision.* OPMULA and OPMSUB worked lane by lane through the scalar float routines, about a
+fifth of the graphics thread's samples in Katamari. They now use the four-lane multiply and
+subtract the other instructions use, checked against the scalar routines lane by lane, with
+flags and stickies, on 20,000 random cases. Katamari went from 177% to 179%: the graphics thread
+had less to do, but it wasn't what set the pace.
+
+*Observed.* On one thread, two seconds of Katamari's work comes to 19.7 s: the EE 6.4 s, the
+graphics domain 7.0 s, the GS 5.2 s and the IOP 1.1 s. Threaded, the same run takes 13.3 s, where
+perfect overlap would be the graphics domain's 7 s. None of the clock's levers closed the gap:
+
+- Running ahead of the graphics domain (above) turned holds into reads.
+- Shorter steps for the EE, so that the graphics domain follows it more closely and a read of
+  VPU_STAT finds it nearer, halved the reads' waits at 512 cycles and cut them further at 256,
+  but the extra steps cost as much: 176% and 153%, against 178% at 2,048. With both, 173% to
+  175%.
+- Stepping the IOP on the EE's own thread, rather than its own, doubled the holds behind it:
+  160%.
+
+The remaining waits are the guest's own: the EE builds a packet, kicks VU1 and polls until VU1 is
+done, and VU1's work in between can't overlap the EE's. So what's left is making the work itself
+smaller, the graphics domain's above all. Its time is spread out: VU1's lower instructions and the
+JIT's calls into the interpreter for every instruction, VIF1's pump, the GIF, and posting each
+GIF write to the GS.
+
 ## Still unexplained
 
 - What the block at `0x1A000000` is.

@@ -109,26 +109,6 @@ private:
     u32 sticky_ = 0;
 };
 
-template <Operation operation>
-ps2_float::Result calculate(u32 accumulator, u32 a, u32 b, Flags& flags) {
-    switch (operation) {
-    case Operation::Add: return ps2_float::add(a, b);
-    case Operation::Subtract: return ps2_float::subtract(a, b);
-    case Operation::Multiply: return ps2_float::multiply(a, b);
-    case Operation::MultiplyAdd: {
-        const ps2_float::Result product = ps2_float::multiply(a, b);
-        flags.record_product(product);
-        return ps2_float::add(accumulator, product.value);
-    }
-    case Operation::MultiplySubtract: {
-        const ps2_float::Result product = ps2_float::multiply(a, b);
-        flags.record_product(product);
-        return ps2_float::subtract(accumulator, product.value);
-    }
-    }
-    return {};
-}
-
 using Fields = VuFields;
 
 // A template, so that each instruction gets a loop of its own with no choices left in it. This
@@ -326,26 +306,29 @@ void arithmetic_fast(VectorUnit& unit, const Fields& f) {
 
 #endif
 
+// OPMULA and OPMSUB: the cross product's halves, y*z, z*x and x*y, all three lanes at once.
 void outer_product(VectorUnit& unit, const Fields& f, bool to_accumulator) {
+    constexpr u32 xyz = 0b1110;
     VuRegisters& registers = unit.registers();
 
     const VuVector& a = registers.vf[f.fs];
     const VuVector& b = registers.vf[f.ft];
 
-    constexpr std::array<u32, 3> first = {1, 2, 0};
-    constexpr std::array<u32, 3> second = {2, 0, 1};
+    Flags flags;
+    const ps2_float::Results4 products =
+        ps2_float::multiply4({a[1], a[2], a[0], 0}, {b[2], b[0], b[1], 0});
+    ps2_float::Results4 results = products;
+    if (!to_accumulator) {
+        flags.record_products(products, xyz);
+        results = ps2_float::subtract4(registers.acc, products.value);
+    }
 
     VuVector result = to_accumulator ? registers.acc : registers.vf[f.fd];
-    Flags flags;
-
     for (u32 lane = 0; lane < 3; ++lane) {
-        const ps2_float::Result value =
-            to_accumulator ? calculate<Operation::Multiply>(registers.acc[lane], a[first[lane]],
-                                                            b[second[lane]], flags)
-                           : calculate<Operation::MultiplySubtract>(
-                                 registers.acc[lane], a[first[lane]], b[second[lane]], flags);
-        result[lane] = value.value;
-        flags.record(lane, value);
+        const u32 bit = 1u << lane;
+        result[lane] = results.value[lane];
+        flags.record(lane, results.value[lane], (results.underflow & bit) != 0,
+                     (results.overflow & bit) != 0);
     }
 
     if (to_accumulator) {

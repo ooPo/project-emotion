@@ -1,7 +1,9 @@
 #include "common/host_float.h"
 #include "vu/vector_unit.h"
 #include "vu/vu_arithmetic.h"
+#include "common/ps2_float.h"
 
+#include <array>
 #include <catch2/catch_test_macros.hpp>
 #include <iterator>
 #include <random>
@@ -235,6 +237,86 @@ TEST_CASE("the outer product pair makes a cross product") {
     rig.run(vopmsub_swapped); // The operands swap, as in the manual's example
 
     CHECK(rig.r.vf[1][2] == one);
+}
+
+TEST_CASE("the outer product pair gives each lane's exact result and flags") {
+    // Lanes, flags and stickies as each lane's scalar multiply and subtract give them.
+    struct Expected {
+        VuVector value;
+        u32 mac = 0;
+        u32 status = 0;
+    };
+    const auto flags_of = [](u32 lane, const ps2_float::Result& result) {
+        const u32 bit = 1u << (3 - lane);
+        return (ps2_float::is_zero(result.value) ? bit : 0) |
+               (ps2_float::sign(result.value) != 0 ? bit << 4 : 0) |
+               (result.underflow ? bit << 8 : 0) | (result.overflow ? bit << 12 : 0);
+    };
+    const auto status_of = [](u32 mac, u32 sticky) {
+        const u32 current = ((mac & 0x000F) != 0 ? status_z : 0) |
+                            ((mac & 0x00F0) != 0 ? status_s : 0) |
+                            ((mac & 0x0F00) != 0 ? status_u : 0) |
+                            ((mac & 0xF000) != 0 ? status_o : 0);
+        return current | ((current | sticky) << 6);
+    };
+    const auto outer = [&](const VuVector& start, const VuVector& a, const VuVector& b,
+                           const VuVector* acc) {
+        constexpr std::array<u32, 3> first = {1, 2, 0};
+        constexpr std::array<u32, 3> second = {2, 0, 1};
+        Expected expected{start};
+        u32 sticky = 0;
+        for (u32 lane = 0; lane < 3; ++lane) {
+            const ps2_float::Result product = ps2_float::multiply(a[first[lane]], b[second[lane]]);
+            ps2_float::Result result = product;
+            if (acc != nullptr) {
+                sticky |= (ps2_float::is_zero(product.value) ? status_z : 0) |
+                          (ps2_float::sign(product.value) != 0 ? status_s : 0) |
+                          (product.underflow ? status_u : 0) | (product.overflow ? status_o : 0);
+                result = ps2_float::subtract((*acc)[lane], product.value);
+            }
+            expected.value[lane] = result.value;
+            expected.mac |= flags_of(lane, result);
+        }
+        expected.status = status_of(expected.mac, sticky);
+        return expected;
+    };
+
+    std::mt19937 random{7};
+    constexpr std::array<u32, 8> specials = {zero, 0x80000000, one, minus_one, huge,
+                                              tiny, largest, 0xFF7FFFFF};
+    const auto any = [&]() -> u32 {
+        const u32 roll = random() % 4;
+        if (roll == 0) {
+            return specials[random() % specials.size()];
+        }
+        // Exponents near each other, so that subtraction cancels often.
+        return roll == 1 ? (static_cast<u32>(random()) & 0x80FFFFFF) | 0x3F000000
+                         : static_cast<u32>(random());
+    };
+    const auto vector = [&] { return VuVector{any(), any(), any(), any()}; };
+
+    for (int trial = 0; trial < 20000; ++trial) {
+        Rig rig;
+        rig.set(vector(), vector());
+        rig.r.acc = vector();
+        rig.r.vf[1] = vector();
+        const VuVector a = rig.r.vf[2];
+        const VuVector b = rig.r.vf[3];
+
+        const Expected product = outer(rig.r.acc, a, b, nullptr);
+        rig.run(vopmula);
+        REQUIRE(rig.r.acc == product.value);
+        REQUIRE(rig.r.mac == product.mac);
+        REQUIRE(rig.r.status == product.status);
+
+        rig.r.status = 0;
+        const VuVector acc = rig.r.acc;
+        const Expected difference = outer(rig.r.vf[1], b, a, &acc); // The swapped form
+        rig.run(vopmsub_swapped);
+        REQUIRE(rig.r.vf[1] == difference.value);
+        REQUIRE(rig.r.mac == difference.mac);
+        REQUIRE(rig.r.status == difference.status);
+    }
 }
 
 TEST_CASE("max and min choose by value") {
