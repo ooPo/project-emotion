@@ -1,5 +1,7 @@
 #include "ee/ee_jit.h"
 
+#include "ee/ee_fpu.h"
+
 #include "ee/ee_decoder.h"
 #include "ee/ee_exceptions.h"
 #include "ee/x64_emitter.h"
@@ -77,6 +79,7 @@ enum class Kind {
     Memory,      // A load or store, compiled with the interpreter behind it
     Checked,     // Compiled, with the interpreter behind it when it overflows or can't run
     Macro,       // A COP2 macro instruction, run by the vector units without the interpreter
+    Fpu,         // An FPU instruction, called directly once COP1 is known to be usable
     Interpreted, // Handed to the interpreter
     Last,        // Handed to the interpreter, and ends the block, as it may change the flow
 };
@@ -206,7 +209,7 @@ Kind classify(EeOp op, EeInstruction in, u32 address) {
     case EeOp::Reserved:
     case EeOp::Unimplemented: return Kind::Last;
 
-    default: return Kind::Interpreted;
+    default: return ee_fpu_function(op) != nullptr ? Kind::Fpu : Kind::Interpreted;
     }
 }
 
@@ -261,6 +264,7 @@ public:
                 checked(item, address, count - i - 1, Target::after(address));
                 break;
             case Kind::Macro: macro(item, address, count - i - 1, Target::after(address)); break;
+            case Kind::Fpu: fpu(item, address, count - i - 1, Target::after(address)); break;
             case Kind::Interpreted:
             case Kind::Last:
                 interpreted(item, address, count - i - 1, Target::after(address));
@@ -511,6 +515,23 @@ private:
         e_.bind(done);
     }
 
+    // An FPU instruction is a direct call, without the interpreter's decoding and dispatch, once
+    // COP1 is known to be usable. It neither faults nor depends on time after that.
+    void fpu(const Item& item, u32 address, u32 left, Target running_pc,
+             bool in_delay_slot = false) {
+        e_.load32(x64::rcx, status_offset);
+        e_.alu(false, Alu::and_, x64::rcx, static_cast<s32>(cop0::status_cu1));
+        const Label unusable = e_.jump(Cond::equal);
+        e_.mov(true, x64::rdi, x64::rbx);
+        e_.mov32(x64::rsi, item.in.raw);
+        e_.call(reinterpret_cast<const void*>(ee_fpu_function(item.op)));
+        const Label done = e_.jump();
+
+        e_.bind(unusable);
+        interpreted(item, address, left, running_pc, in_delay_slot);
+        e_.bind(done);
+    }
+
     // Native with a way out: an instruction that's usually simple, but may need the interpreter,
     // as when it overflows or its coprocessor isn't usable.
     void checked(const Item& item, u32 address, u32 left, Target running_pc,
@@ -638,6 +659,8 @@ private:
             checked(delay, address + 4, 0, target, true);
         } else if (delay.kind == Kind::Macro) {
             macro(delay, address + 4, 0, target, true);
+        } else if (delay.kind == Kind::Fpu) {
+            fpu(delay, address + 4, 0, target, true);
         } else {
             interpreted(delay, address + 4, 0, target, true);
         }
@@ -1142,7 +1165,7 @@ std::unique_ptr<EeJit::Block> EeJit::build(u32 virtual_start, u32 physical_start
                 const BlockCompiler::Item delay = fetch(i + 1);
                 if (delay.kind == Kind::Native || delay.kind == Kind::Memory ||
                     delay.kind == Kind::Checked || delay.kind == Kind::Macro ||
-                    delay.kind == Kind::Interpreted) {
+                    delay.kind == Kind::Fpu || delay.kind == Kind::Interpreted) {
                     items.push_back(item);
                     items.push_back(delay);
                 }

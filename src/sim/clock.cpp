@@ -65,6 +65,7 @@ void Clock::add_domain(Scheduler& scheduler) {
     const std::size_t count = domains_.size();
     for (const auto& each : domains_) {
         each->outgoing.resize(count);
+        each->waited_on.assign(count, {});
     }
     latency_.assign(count * count, lookahead_);
     for (std::size_t to = 0; to < count; ++to) {
@@ -91,13 +92,16 @@ void Clock::set_time(Tick time) {
 }
 
 Clock::Stats Clock::stats() const {
-    Stats stats{.held = held_, .reading = reading_};
+    Stats stats;
+    stats.held = held_;
+    stats.reading = reading_;
     for (const auto& domain : domains_) {
         stats.running.push_back(domain->running);
         stats.messages.push_back(domain->messages);
         stats.held_by.push_back(domain->held_by);
         stats.reads.push_back(domain->reads);
         stats.read_waits.push_back(domain->read_waits);
+        stats.waited_on.push_back(domain->waited_on);
     }
     return stats;
 }
@@ -359,7 +363,28 @@ void Clock::work(std::size_t thread, std::size_t count) {
             moved = try_step(*domains_[index]) || moved;
         }
         if (!moved) {
+            // With a domain of its own, the thread's wait counts against whichever domain's time
+            // keeps it from moving.
+            Domain* own = count == domains_.size() - 1 ? domains_[thread + 1].get() : nullptr;
+            u32 limiter = own != nullptr ? own->index : 0;
+            if (own != nullptr) {
+                Tick safe = target_.load(std::memory_order_acquire);
+                for (const auto& other : domains_) {
+                    if (other.get() != own) {
+                        const Tick reached = other->time.load(std::memory_order_acquire) +
+                                             latency(other->index, own->index);
+                        if (reached < safe) {
+                            safe = reached;
+                            limiter = other->index;
+                        }
+                    }
+                }
+            }
+            const auto started = std::chrono::steady_clock::now();
             wait_for_progress(seen);
+            if (own != nullptr) {
+                own->waited_on[limiter] += std::chrono::steady_clock::now() - started;
+            }
         }
     }
 }

@@ -75,6 +75,11 @@ public:
         std::chrono::nanoseconds reading{};
         std::vector<u64> reads;
         std::vector<u64> read_waits; // Reads that had to wait for the domain to catch up
+
+        // A follower's waits on its own thread, by the domain whose time held it back: waited_on
+        // [follower][other]. Time spent waiting for the run's target, with nothing to do, counts
+        // against the follower itself.
+        std::vector<std::vector<std::chrono::nanoseconds>> waited_on;
     };
     Stats stats() const;
 
@@ -139,6 +144,10 @@ private:
         std::exception_ptr failure;
         std::chrono::nanoseconds running{}; // Written only by whichever thread steps it
         u64 messages = 0;                   // The same
+
+        // Kept by the domain's own follower thread: how long it waited, by the domain that held
+        // it back.
+        std::vector<std::chrono::nanoseconds> waited_on;
 
         // Kept by the leader's thread, about this domain.
         u64 held_by = 0;

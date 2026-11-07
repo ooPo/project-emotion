@@ -1536,6 +1536,18 @@ battle went from 102% to 125% of real speed.
 *Surprise.* Handing the shader a whole primitive by value, about 900 bytes, was faster than
 reading its fields where they lie, by about a third: the compiler does better with the copy.
 
+### What the domains wait for
+
+*Observed.* With drawing on the GPU, every domain still waits about half the time. `--stats`
+now says, for each follower, how long its thread waited and for whose time: in Katamari's
+tutorial the graphics domain waits for the EE, the GS for the graphics domain and the EE, and
+the EE is held because the GS is too far behind. They wait on each other in turn, while the EE's
+own work would run the scene at about 250% of real speed. A longer lookahead with short steps
+gains only a few percent (136% to 141%), and messages between domains cost about 3% of a
+thread, so neither is where the time goes. Inside each domain, the EE spends two thirds of its
+working time on instructions its JIT hands back to the interpreter, the FPU, MMI and COP2 macros
+among them, and the graphics domain much of its own on VU instructions its JIT calls out for.
+
 ## Still unexplained
 
 - What the block at `0x1A000000` is.

@@ -571,6 +571,16 @@ void print_stats(const Ps2& ps2, Tick guest, std::chrono::nanoseconds wall) {
                        clock->reads[domain]);
         }
         std::println("");
+        // Why each follower's thread waited: for the domain whose time held it back.
+        for (std::size_t domain = 1; domain < domains && domain < clock->waited_on.size();
+             ++domain) {
+            std::print("stats: {:8} waited", names[domain]);
+            for (std::size_t other = 0; other < domains; ++other) {
+                std::print(" {} {:.2f} s", other == domain ? "target" : names[other],
+                           seconds(clock->waited_on[domain][other]));
+            }
+            std::println("");
+        }
         std::print("stats: messages ");
         for (std::size_t domain = 0; domain < domains; ++domain) {
             std::print(" {} {}", names[domain], clock->messages[domain]);

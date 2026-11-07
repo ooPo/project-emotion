@@ -184,3 +184,22 @@ void execute_ee_fpu(EeState& state, EeOp op, EeInstruction in) {
     default: std::unreachable();
     }
 }
+
+namespace {
+
+// The instruction fixed at compile time, so its case of the switch is all that's left.
+template <EeOp op> void run_fpu(EeState& state, u32 raw) {
+    execute_ee_fpu(state, op, EeInstruction{raw});
+}
+
+} // namespace
+
+EeFpuFunction ee_fpu_function(EeOp op) {
+    switch (op) {
+#define X(name, text)                                                                              \
+    case EeOp::name: return &run_fpu<EeOp::name>;
+        EE_FPU_OPS(X)
+#undef X
+    default: return nullptr;
+    }
+}
