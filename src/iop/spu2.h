@@ -15,8 +15,7 @@
 #include <vector>
 
 // The sound processor: two cores of 24 voices each, sharing 2 MB of sound RAM. Core 0's output
-// feeds core 1, whose output is the console's. It makes one stereo sample at 48 kHz. Noise and
-// pitch modulation aren't modelled, and voices interpolate linearly.
+// feeds core 1, whose output is the console's. It makes one stereo sample at 48 kHz.
 class Spu2 : public IoDevice {
 public:
     void serialize(StateArchive& archive) { archive(registers_, ram_, cores_, irq_info_); }
@@ -57,7 +56,11 @@ public:
 private:
     struct Core {
         std::array<SpuVoice, voice_count> voices;
+        std::array<std::array<SpuSweep, 2>, voice_count> volumes; // Each voice's left and right
+        std::array<SpuSweep, 2> master;
         SpuReverb reverb;
+        u32 noise_level = 0; // 16 bits of shift register
+        s32 noise_timer = 0;
         u32 end_flags = 0;
         u32 status = 0;
         // AutoDMA: where the core is playing from, and where the next block lands.
@@ -97,6 +100,7 @@ private:
     Sends mix_voices(u32 core);
     Stereo play_auto_dma(u32 core);
     Stereo mix_core(u32 core, Stereo external);
+    void step_noise(u32 core);
 
     static constexpr u32 core_stride = 0x400;
     static constexpr std::size_t halfword_count = mapped_size / 2;

@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <bit>
+#include <optional>
 
 namespace {
 
@@ -16,6 +17,8 @@ constexpr u32 voice_pitch = 0x4;
 constexpr u32 voice_adsr1 = 0x6;
 constexpr u32 voice_adsr2 = 0x8;
 constexpr u32 voice_envelope = 0xA;
+constexpr u32 voice_current_left = 0xC; // Where a sweep has reached
+constexpr u32 voice_current_right = 0xE;
 
 constexpr u32 reg_pitch_modulation = 0x180;
 constexpr u32 reg_noise = 0x184;
@@ -77,8 +80,7 @@ constexpr u32 auto_dma_size = 2 * auto_dma_half;
 
 constexpr u32 ram_mask = Spu2::ram_halfwords - 1;
 
-// Voice and master volumes are 15 bits, signed from bit 14, and bit 15 selects a sweep instead.
-// Sweeps aren't modelled, so one reads as whatever its low bits say.
+// Volumes are 15 bits, signed from bit 14. Voice and master volumes can sweep instead.
 s32 fixed_volume(u16 value) {
     return static_cast<s16>(static_cast<u16>(value << 1));
 }
@@ -284,15 +286,6 @@ void Spu2::write_core_register(u32 core, u32 offset, u16 value) {
         registers_[base / 2] = value;
         reset_auto_dma(core);
         return;
-    case reg_pitch_modulation:
-    case reg_pitch_modulation + 2:
-    case reg_noise:
-    case reg_noise + 2:
-        if (value != 0 && warned_(offset)) {
-            logging::warn("spu2", "pitch modulation and noise aren't modelled ({:#x} = {:#06x})",
-                          offset, value);
-        }
-        break;
     default: break;
     }
 
@@ -321,8 +314,11 @@ u16 Spu2::read_halfword(u32 offset) {
     if (local < voice_registers_end) {
         const u32 voice = local / voice_stride;
 
-        if (local % voice_stride == voice_envelope) {
-            return static_cast<u16>(state.voices[voice].envelope_level());
+        switch (local % voice_stride) {
+        case voice_envelope: return static_cast<u16>(state.voices[voice].envelope_level());
+        case voice_current_left: return static_cast<u16>(state.volumes[voice][0].volume());
+        case voice_current_right: return static_cast<u16>(state.volumes[voice][1].volume());
+        default: break;
         }
     } else if (local >= voice_addresses && local < voice_addresses_end) {
         const u32 voice = (local - voice_addresses) / voice_address_stride;
@@ -371,21 +367,37 @@ Spu2::Sends Spu2::mix_voices(u32 core) {
     const u32 right_mask = voice_mask(core, reg_mix_right);
     const u32 wet_left_mask = voice_mask(core, reg_mix_wet_left);
     const u32 wet_right_mask = voice_mask(core, reg_mix_wet_right);
+    const u32 modulated = voice_mask(core, reg_pitch_modulation);
+    const u32 noisy = voice_mask(core, reg_noise);
+    const auto noise = static_cast<s32>(static_cast<s16>(state.noise_level));
     Sends mixed;
+    s32 previous_output = 0; // Voice 0 has no voice before it to modulate it
 
     for (u32 voice = 0; voice < voice_count; ++voice) {
         SpuVoice& channel = state.voices[voice];
+        const u32 registers = voice * voice_stride;
+
+        // Volume sweeps carry on whether the voice plays or not.
+        const s32 volume_left =
+            state.volumes[voice][0].step(core_reg(core, registers + voice_volume_left));
+        const s32 volume_right =
+            state.volumes[voice][1].step(core_reg(core, registers + voice_volume_right));
 
         if (!channel.active()) {
+            previous_output = 0;
             continue;
         }
 
-        const u32 registers = voice * voice_stride;
         const u32 addresses = voice_addresses + voice * voice_address_stride;
         u32 loop_address = core_address(core, addresses + voice_loop);
-        const SpuVoice::Step step = channel.step(
-            ram_, core_reg(core, registers + voice_pitch), core_reg(core, registers + voice_adsr1),
-            core_reg(core, registers + voice_adsr2), loop_address);
+        const u32 pitch = SpuVoice::pitch_step(
+            core_reg(core, registers + voice_pitch),
+            voice > 0 && bit(modulated, voice) ? std::optional{previous_output} : std::nullopt);
+        const SpuVoice::Step step =
+            channel.step(ram_, pitch, core_reg(core, registers + voice_adsr1),
+                         core_reg(core, registers + voice_adsr2), loop_address,
+                         bit(noisy, voice) ? std::optional{noise} : std::nullopt);
+        previous_output = step.sample;
 
         set_core_address(core, addresses + voice_loop, loop_address);
         if (step.fetched) {
@@ -395,10 +407,8 @@ Spu2::Sends Spu2::mix_voices(u32 core) {
             state.end_flags |= 1u << voice;
         }
 
-        const s32 left =
-            apply_volume(step.sample, fixed_volume(core_reg(core, registers + voice_volume_left)));
-        const s32 right =
-            apply_volume(step.sample, fixed_volume(core_reg(core, registers + voice_volume_right)));
+        const s32 left = apply_volume(step.sample, volume_left);
+        const s32 right = apply_volume(step.sample, volume_right);
 
         mixed.dry.left += bit(left_mask, voice) ? left : 0;
         mixed.dry.right += bit(right_mask, voice) ? right : 0;
@@ -433,7 +443,25 @@ Spu2::Stereo Spu2::play_auto_dma(u32 core) {
     return sample;
 }
 
+// The noise every noisy voice of a core plays, as psx-spx gives it: a shift register clocked at a
+// rate from the attributes' shift and step, independent of any voice's pitch.
+void Spu2::step_noise(u32 core) {
+    Core& state = cores_[core];
+    const u16 attributes = core_reg(core, reg_attributes);
+    const u32 shift = bits<u32>(attributes, 13, 10);
+    const u32 step = bits<u32>(attributes, 9, 8) + 4;
+
+    state.noise_timer -= static_cast<s32>(step);
+    if (state.noise_timer < 0) {
+        const u32 level = state.noise_level;
+        const u32 parity = (bit(level, 15) ^ bit(level, 12) ^ bit(level, 11) ^ bit(level, 10) ^ 1u) & 1u;
+        state.noise_level = ((level << 1) | parity) & 0xFFFF;
+        state.noise_timer += static_cast<s32>(0x20000u >> shift);
+    }
+}
+
 Spu2::Stereo Spu2::mix_core(u32 core, Stereo external) {
+    step_noise(core);
     const u16 mix = core_reg(core, reg_output_mix);
     const u16 attributes = core_reg(core, reg_attributes);
     const u32 volumes = core_volumes + core * core_volumes_stride;
@@ -469,12 +497,13 @@ Spu2::Stereo Spu2::mix_core(u32 core, Stereo external) {
         output.right += apply_volume(wet.right, fixed_volume(reg(volumes + volume_effect + 2)));
     }
 
+    const s32 master_left = cores_[core].master[0].step(reg(volumes + volume_master));
+    const s32 master_right = cores_[core].master[1].step(reg(volumes + volume_master + 2));
     if ((attributes & attribute_enable) == 0 || (attributes & attribute_unmute) == 0) {
         return {};
     }
 
-    return Stereo{apply_volume(output.left, fixed_volume(reg(volumes + volume_master))),
-                  apply_volume(output.right, fixed_volume(reg(volumes + volume_master + 2)))};
+    return Stereo{apply_volume(output.left, master_left), apply_volume(output.right, master_right)};
 }
 
 void Spu2::run_sample() {

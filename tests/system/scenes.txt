@@ -1,3 +1,3 @@
 disgaea-battle-demo 0x9959e76ccd780b2a
-katamari-tutorial 0x246c509441f123ae
+katamari-tutorial 0xb7666e4b60115e33
 sonic-green-hill 0x6d2885be1d2fdd9b

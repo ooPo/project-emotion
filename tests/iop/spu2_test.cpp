@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <catch2/catch_test_macros.hpp>
 #include <cstdlib>
+#include <optional>
 #include <vector>
 
 namespace {
@@ -339,4 +340,134 @@ TEST_CASE("reverb leaves sound RAM alone unless the core enables it") {
     m.run_samples(40);
 
     CHECK(m.spu2.ram()[work_area] == 0);
+}
+
+TEST_CASE("a voice interpolates through the Gaussian table") {
+    // A constant 0x4000 at a pitch of exactly one sample per output stays at position 0, where
+    // entries 0x0FF, 0x1FF, 0x100 and 0x000 weigh the last four samples: 16318, not quite 0x4000.
+    SpuVoice voice;
+    std::vector<u16> ram(0x100);
+    ram[0] = static_cast<u16>((flag_loop_start | flag_end | flag_repeat) << 8);
+    for (u32 i = 1; i < 8; ++i) {
+        ram[i] = 0x4444;
+    }
+
+    u32 loop = 0;
+    voice.key_on(0);
+    s32 sample = 0;
+    for (u32 i = 0; i < 2000; ++i) {
+        sample = voice.step(ram, 0x1000, sustain_at_top, 0, loop).sample;
+    }
+    REQUIRE(voice.envelope_level() == SpuEnvelope::maximum);
+    CHECK(sample == (16318 * SpuEnvelope::maximum) >> 15);
+}
+
+TEST_CASE("a pitch step is capped, and pitch modulation scales it by the voice before") {
+    CHECK(SpuVoice::pitch_step(0x1000, std::nullopt) == 0x1000);
+    CHECK(SpuVoice::pitch_step(0x3FFF, std::nullopt) == 0x3FFF);
+    CHECK(SpuVoice::pitch_step(0x5000, std::nullopt) == 0x4000);
+    CHECK(SpuVoice::pitch_step(0x1000, 0) == 0x1000);       // A silent voice before: unchanged
+    CHECK(SpuVoice::pitch_step(0x1000, -0x8000) == 0);      // At its lowest: stopped
+    CHECK(SpuVoice::pitch_step(0x1000, 0x7FFF) == 0x1FFF);  // At its highest: nearly double
+    CHECK(SpuVoice::pitch_step(0x3000, 0x7FFF) == 0x4000);  // And capped again after
+}
+
+TEST_CASE("a modulated voice follows the voice before it") {
+    const auto nax_after = [](bool modulated) {
+        Machine m;
+        m.route_everything_out();
+        // Voice 0 plays the lowest sample there is, over and over, which stops voice 1.
+        m.upload(sample_start, flat_block(8, flag_loop_start | flag_end | flag_repeat));
+        // Voice 1 plays a long sample, 64 blocks, so its address shows how far it got.
+        std::vector<u16> long_sample;
+        for (u32 block = 0; block < 64; ++block) {
+            const auto next = flat_block(4, block == 63 ? flag_end : 0);
+            long_sample.insert(long_sample.end(), next.begin(), next.end());
+        }
+        m.upload(sample_start + 0x100, long_sample);
+        m.set_up_voice();
+        m.write(0x10 + 0x4, 0x1000);
+        m.write(0x10 + 0x6, static_cast<u16>(fastest_attack | sustain_at_top));
+        m.write(0x1CC, 0);
+        m.write(0x1CE, static_cast<u16>(sample_start + 0x100));
+        m.write(0x180, modulated ? 0x0002 : 0);
+
+        m.write(reg_key_on, 3);
+        m.run_samples(100);
+        const u16 before = m.read(0x1D4 + 2);
+        m.run_samples(1000);
+        return static_cast<u16>(m.read(0x1D4 + 2) - before);
+    };
+
+    // Unmodulated, voice 1 moves through 1,000 samples' worth of blocks; modulated, not at all.
+    CHECK(nax_after(false) != 0);
+    CHECK(nax_after(true) == 0);
+}
+
+TEST_CASE("a noisy voice plays the core's noise, at the attributes' rate") {
+    const auto output = [](u16 noise_clock) {
+        Machine m;
+        m.route_everything_out();
+        m.write(reg_attributes, static_cast<u16>(enable | noise_clock));
+        m.upload(sample_start, flat_block(0, flag_loop_start | flag_end | flag_repeat));
+        m.set_up_voice();
+        m.write(0x184, 1); // Voice 0 plays noise
+
+        m.write(reg_key_on, 1);
+        m.run_samples(2000);
+        return std::vector<s16>(m.left.end() - 200, m.left.end());
+    };
+
+    // At the fastest clock, shift 15 and step 4, the noise changes every sample. At the slowest,
+    // shift 0, it holds still for 32,768 of them.
+    const std::vector<s16> fast = output(0x3C00);
+    CHECK(std::ranges::adjacent_find(fast) == fast.end());
+    const std::vector<s16> slow = output(0);
+    CHECK(std::ranges::all_of(slow, [&](s16 sample) { return sample == slow.front(); }));
+}
+
+TEST_CASE("a volume sweep steps from where the volume was, as an envelope does") {
+    SpuSweep sweep;
+    CHECK(sweep.step(0x2000) == 0x4000); // Fixed: 15 bits, signed from bit 14
+
+    // Linear, decreasing, the fastest shift and a step of -8: 0x4000 a sample, from 0x4000.
+    constexpr u16 linear_down = 0x8000 | 0x2000;
+    CHECK(sweep.step(linear_down) == 0);
+    CHECK(sweep.step(linear_down) == 0);
+
+    // Linear, increasing by 7 << 11 a sample, up to the top, and no further.
+    constexpr u16 linear_up = 0x8000;
+    CHECK(sweep.step(linear_up) == 0x3800);
+    CHECK(sweep.step(linear_up) == 0x7000);
+    CHECK(sweep.step(linear_up) == 0x7FFF);
+    CHECK(sweep.step(linear_up) == 0x7FFF);
+
+    // Negative phase gives the same level, inverted.
+    CHECK(sweep.step(linear_up | 0x1000) == -0x7FFF);
+
+    // Exponential decrease takes a share of the level each time, so it slows as it falls.
+    SpuSweep falling;
+    falling.step(0x3FFF);
+    constexpr u16 exponential_down = 0x8000 | 0x4000 | 0x2000 | (8 << 2);
+    s32 last = falling.volume();
+    s32 last_drop = 0x8000;
+    for (int i = 0; i < 20; ++i) {
+        const s32 now = falling.step(exponential_down);
+        if (now != last) {
+            CHECK(last - now <= last_drop);
+            last_drop = last - now;
+        }
+        last = now;
+    }
+    CHECK(last < 0x7FFE);
+}
+
+TEST_CASE("a voice's current volume reads back as its sweep reaches it") {
+    Machine m;
+    m.route_everything_out();
+    m.write(0x0, 0x8000); // Voice 0's left volume sweeps up from nothing, linearly and fast
+    m.run_samples(1);
+    CHECK(m.read(0xC) == 0x3800);
+    m.run_samples(2);
+    CHECK(m.read(0xC) == 0x7FFF);
 }

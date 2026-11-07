@@ -1744,6 +1744,35 @@ again.
 states. They now stay until the read's seek ends, rather than a new field holding the size, so
 existing states still load.
 
+### The SPU2's voices, as the PlayStation's
+
+*Decision.* The SPU2's voices now do what psx-spx describes for the PlayStation's SPU, which they
+descend from; none of it has been checked on a PS2 yet.
+
+- **Interpolation** is the 4-point Gaussian filter, through psx-spx's 512-entry table, weighing
+  the last four samples by the top eight bits of the voice's fraction. It isn't quite unity: a
+  constant 0x4000 at position 0 comes out as 16318.
+- **Pitch** past 0x3FFF becomes 0x4000. With PMON, the previous voice's output, plus 0x8000, scales
+  the step, with psx-spx's sign glitch for pitches past 0x7FFF. Voice 0 can't be modulated.
+- **Noise** is one 16-bit shift register a core, clocked by the attributes' shift and step, and a
+  voice in NON plays it in place of its samples while still stepping through them, so its end
+  flags and address carry on.
+- **Volume sweeps**, for voices and the master volume, step as an envelope does, from wherever the
+  volume was, and a voice's current volume reads back at offsets 0xC and 0xE. Sweeps carry on
+  whether the voice plays or not.
+
+*Observed.* Each core's state grew by the sweeps and the noise, so saved states from before
+don't load, and the benchmark scenes' states were made again. The system checks' pictures didn't
+change: nothing in them used noise, modulation or sweeps, and the voices' positions, which the
+IRQ address and end flags follow, don't depend on how they interpolate.
+
+*Observed.* Made again, Katamari's tutorial ends on another moment of the King's dialogue, though
+Disgaea and Sonic end where they did. Not because of the sound: a state made by the code before
+these changes, or before the disc changes, ends there too. The old state was made by an older
+build, and a change to guest timing since then altered the boot to the scene, which loading the
+old state had hidden. The scene's new frame is recorded. A state made long ago measures
+speed, but it only checks the emulator from the point it was saved.
+
 ## Still unexplained
 
 - What the block at `0x1A000000` is.
