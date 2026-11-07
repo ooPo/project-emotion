@@ -4,6 +4,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <memory>
+#include <random>
 
 // Expected addresses come from the tables in chapter 8 of the GS User's Manual.
 
@@ -223,4 +224,27 @@ TEST_CASE("addresses wrap at the end of memory") {
     const auto vram = std::make_unique<Vram>();
 
     CHECK(vram->byte_address(Psm::Ct32, 16384, 1, 0, 0) == 0);
+}
+
+TEST_CASE("a row read gives what reading each pixel gives") {
+    Vram vram;
+    std::mt19937 random{3};
+    for (u32 y = 0; y < 1024; ++y) { // All 4 MB, as 1024 by 1024 32-bit pixels
+        for (u32 x = 0; x < 1024; ++x) {
+            vram.write_pixel(Psm::Ct32, 0, 16, x, y, static_cast<u32>(random()));
+        }
+    }
+    for (const Psm psm : {Psm::Ct32, Psm::Ct24, Psm::Ct16, Psm::Ct16s, Psm::Z32, Psm::Z16s,
+                          Psm::T8}) {
+        for (const u32 width : {1u, 5u, 10u}) {
+            const VramView view = vram.view(psm, 96, width);
+            for (const u32 y : {0u, 31u, 32u, 63u, 64u, 200u}) {
+                std::array<u32, 300> row{};
+                view.read_row(17, y, static_cast<u32>(row.size()), row.data());
+                for (u32 i = 0; i < row.size(); ++i) {
+                    REQUIRE(row[i] == view.read(17 + i, y));
+                }
+            }
+        }
+    }
 }

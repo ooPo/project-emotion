@@ -1692,9 +1692,15 @@ VRAM were missed, so it was left out.
 format switch to read it, and three divisions by 255 to mix it, about 30 ns a pixel and 12% of
 Katamari's work on one thread. A line is now each circuit's run of pixels, read with its format
 chosen once, then mixed across the row, with alpha 255 and 0 taking one side and the division
-done as `(n + 1 + (n >> 8)) >> 8`, which equals n / 255 for every n up to 255 * 255. It's 5.8% of
-the work now, with the same pictures in every system check, and Katamari went from 193% of real
-speed to 203%. Composing on the GPU would save the rest, but it's no longer the GS's largest cost.
+done as `(n + 1 + (n >> 8)) >> 8`, which equals n / 255 for every n up to 255 * 255. Katamari
+went from 193% of real speed to 203%, with the same pictures in every system check.
+
+*Decision.* That left 9.4% of the work, not the 6% it first seemed, since each pixel's read from
+VRAM was still a call of its own, finding its page and switching on the format again. A row is
+now read with the page table's row and the format worked out once, and checked against reading
+each pixel, in every format a display uses, across page edges. Scanout is 7.4% of the work, and
+Katamari went to 208%, Disgaea to 207% and Sonic from 270% to 283%. Composing on the GPU would
+save the rest.
 
 ## Still unexplained
 

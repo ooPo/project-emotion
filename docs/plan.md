@@ -279,8 +279,8 @@ changes them:
       left is spread out: lower instructions left to the interpreter, VIF1's pump, the GIF
 - [x] The GS's bookkeeping: page ranges a word at a time, and queued uploads a doubleword at a
       time (Disgaea 173% to 201%)
-- [x] Scanlines composed in runs rather than a pixel at a time: 12% of Katamari's work to 6%
-      (193% to 203%)
+- [x] Scanlines composed in runs rather than a pixel at a time, and VRAM read a row at a time:
+      12% of Katamari's work to 7% (193% to 208%; Sonic 270% to 283%)
 - [x] The EE's FPU without its dispatch: each instruction's function keeps only its own case,
       with the arithmetic inline (Katamari 179% to 194%)
 - [ ] A GPU GS, as [architecture.md](architecture.md#the-gpu-gs) describes, which drawing

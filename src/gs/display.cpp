@@ -92,9 +92,11 @@ u32 mix(u32 front, u32 back, u32 alpha) {
 // `count` of a circuit's pixels from (x, y) in its picture, choosing the format once.
 template <Psm psm>
 void read_run(const Circuit& circuit, const VramView& view, u32 x, u32 y, u32 count, Rgba* out) {
-    const u32 row = circuit.buffer_y + y;
+    thread_local std::vector<u32> raws;
+    raws.resize(count);
+    view.read_row(circuit.buffer_x + x, circuit.buffer_y + y, count, raws.data());
     for (u32 i = 0; i < count; ++i) {
-        const u32 raw = view.read(circuit.buffer_x + x + i, row);
+        const u32 raw = raws[i];
         if constexpr (psm == Psm::Ct16 || psm == Psm::Ct16s) {
             out[i] = {(raw & 0x1F) << 3, ((raw >> 5) & 0x1F) << 3, ((raw >> 10) & 0x1F) << 3,
                       (raw >> 15) * 0x80};

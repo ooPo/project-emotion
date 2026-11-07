@@ -89,7 +89,50 @@ public:
         }
     }
 
+    // `count` pixels of row `y` from `x`, as read() gives them, with the row's place in the page
+    // table and the format worked out once.
+    void read_row(u32 x, u32 y, u32 count, u32* out) const {
+        switch (psm_) {
+        case Psm::Ct32:
+        case Psm::Z32: read_row_as<Psm::Ct32>(x, y, count, out); break;
+        case Psm::Ct24:
+        case Psm::Z24: read_row_as<Psm::Ct24>(x, y, count, out); break;
+        case Psm::Ct16:
+        case Psm::Ct16s:
+        case Psm::Z16:
+        case Psm::Z16s: read_row_as<Psm::Ct16>(x, y, count, out); break;
+        default:
+            for (u32 i = 0; i < count; ++i) {
+                out[i] = read(x + i, y);
+            }
+            break;
+        }
+    }
+
 protected:
+    template <Psm psm> void read_row_as(u32 x, u32 y, u32 count, u32* out) const {
+        constexpr u32 blocks_per_page = 32;
+        constexpr u32 bytes_per_block = 256;
+
+        const VramPageTable& table = *table_;
+        const u32 page_row = (y >> table.y_shift) * pages_per_row_;
+        const u32* offsets = table.offsets.data() + ((y & table.y_mask) << table.x_shift);
+        for (u32 i = 0; i < count; ++i) {
+            const u32 column = x + i;
+            const u32 page = page_row + (column >> table.x_shift);
+            const u32 address = ((base_ + page * blocks_per_page) * bytes_per_block +
+                                 (offsets[column & table.x_mask] >> 1)) &
+                                (vram_size - 1);
+            if constexpr (psm == Psm::Ct32) {
+                out[i] = load_word(address);
+            } else if constexpr (psm == Psm::Ct24) {
+                out[i] = load_word(address) & 0xFFFFFF;
+            } else {
+                out[i] = u32{bytes_[address]} | (u32{bytes_[address + 1]} << 8);
+            }
+        }
+    }
+
     u32 load_word(u32 address) const {
         u32 value;
         std::memcpy(&value, bytes_ + address, sizeof(value));
