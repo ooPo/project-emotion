@@ -1566,7 +1566,14 @@ the same pictures.
 *Observed.* Each follower's messages reach the EE a lookahead later, so a longer lookahead lets
 the EE run further ahead, at the cost of hearing about the IOP's and the GS's interrupts later. At
 32,768 cycles rather than 8,192, Katamari ran at 158%, Disgaea's battle at 145% rather than 129%,
-and Sonic at 204% rather than 179%, all with the same pictures; the default is still 8,192.
+and Sonic at 204% rather than 179%, all with the same pictures. But `check-system --lookahead
+32768` booted discs to different pictures, and the CD and DVD images no longer agreed with each
+other, so the default stays at 8,192: the boot notices when the IOP's messages arrive.
+
+*Observed.* Putting the GS in the graphics domain, so the GIF feeds it directly, took one
+handover out of each round, but left the graphics thread busy three quarters of the time:
+Katamari went to 150% from 154%, Disgaea to 130% from 129%, and Sonic to 191% from 179%. It's
+not a clear win, and it changes the number of domains every saved state has, so it was left out.
 
 ## Still unexplained
 

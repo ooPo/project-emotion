@@ -2,6 +2,7 @@
 """Checks the whole machine with the BIOS, which the test suite can't use.
 
 usage: check-system [--update] [--fresh] [--only <text>] [--jobs <n>] [--jit] [--software-gs]
+                    [--lookahead <cycles>]
 
 Runs the release build through the BIOS and reports each check. Files go in build/checks, and it
 exits with an error if any check fails. Frame hashes are compared with tests/system/hashes.txt, and
@@ -12,6 +13,8 @@ rather than fails, if something it needs is missing: a ROM from roms/, or the to
 --jit runs everything with the EE JIT, which must give exactly the interpreter's results, so it
 compares with the same hashes and can't record new ones. Drawing is on the GPU where there's a
 Vulkan device; --software-gs draws on the CPU instead, which must give exactly the same pictures.
+--lookahead runs everything with another lookahead, which changes when the IOP's and the GS's
+messages reach the EE, to see whether anything notices.
 """
 
 import argparse
@@ -279,6 +282,7 @@ def main():
     parser.add_argument("--jobs", type=int, default=8)
     parser.add_argument("--jit", action="store_true")
     parser.add_argument("--software-gs", action="store_true")
+    parser.add_argument("--lookahead")
     options = parser.parse_args()
     if options.jit:
         if options.update:
@@ -288,6 +292,10 @@ def main():
         if options.update:
             sys.exit("the CPU must match the GPU's pictures, so --software-gs can't record them")
         ENGINE.append("--software-gs")
+    if options.lookahead:
+        if options.update:
+            sys.exit("--lookahead is for comparing with the recorded hashes, not recording them")
+        ENGINE.extend(["--lookahead", options.lookahead])
 
     sys.dont_write_bytecode = True
     if not (ROOT / BIOS).exists():
