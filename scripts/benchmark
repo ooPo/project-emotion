@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Measures how fast the emulator runs real games, and where its host time goes.
 
-usage: benchmark [--only <text>] [--layout one|threaded|both] [--jit] [--jobs <n>]
+usage: benchmark [--only <text>] [--layout one|threaded|both] [--jit] [--software-gs] [--jobs <n>]
                  [--lookahead <cycles>] [--update]
 
 Each benchmark is a scene in a game from roms/, reached from a freshly formatted memory card by a
@@ -54,6 +54,7 @@ FORMAT_PRESSES = [("cross", 8_000_000_000), ("cross", 10_500_000_000), ("left", 
 FORMAT_CYCLES = 16_000_000_000
 
 LAYOUTS = {"one": [], "threaded": ["--threaded"]}
+GS_FLAGS = []  # ["--software-gs"] to draw on the CPU
 
 
 def presses(*pairs):
@@ -191,7 +192,7 @@ def measure(benchmark, layout, jit, lookahead):
 
     frame = folder / "frame.ppm"
     frame.unlink(missing_ok=True)
-    text = emulate([*LAYOUTS[layout], *(["--jit"] if jit else []),
+    text = emulate([*LAYOUTS[layout], *(["--jit"] if jit else []), *GS_FLAGS,
                     *(["--lookahead", lookahead] if lookahead else []), "--stats",
                     "--dump-frame", frame, *benchmark.during, "--config", run_config,
                     "--memcard", run_card, "--disc", benchmark.disc, "--load-state", state,
@@ -232,6 +233,7 @@ def main():
     parser.add_argument("--only", default="")
     parser.add_argument("--layout", choices=["one", "threaded", "both"], default="threaded")
     parser.add_argument("--jit", action="store_true")
+    parser.add_argument("--software-gs", action="store_true")
     parser.add_argument("--jobs", type=int, default=3, help="states made at once")
     parser.add_argument("--lookahead", help="the clock's lookahead, in EE cycles")
     parser.add_argument("--update", action="store_true", help="record the frames' hashes")
@@ -254,7 +256,9 @@ def main():
         list(pool.map(lambda pair: make_state(*pair),
                       [(b, layout) for b in chosen for layout in layouts]))
 
-    engine = "jit" if options.jit else "interpreter"
+    engine = ("jit" if options.jit else "interpreter") + ("+cpu-gs" if options.software_gs else "")
+    if options.software_gs:
+        GS_FLAGS.append("--software-gs")
     print(f"{'benchmark':20}{'layout':10}{'time':>8}{'speed':>8}{'pics/s':>8}{'EE':>6}{'IOP':>6}"
           f"{'gfx':>6}{'GS':>6}{'draw wait':>11}{'drawing':>9}  frame")
     when = datetime.datetime.now().isoformat(timespec="seconds")

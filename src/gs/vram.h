@@ -180,6 +180,9 @@ public:
 
     const std::vector<u8>& bytes() const { return bytes_; }
 
+    // All of it, for keeping a copy elsewhere in step, as the GPU's.
+    u8* data() { return bytes_.data(); }
+
 private:
     std::vector<u8> bytes_;
 };

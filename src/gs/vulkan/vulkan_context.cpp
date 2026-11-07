@@ -151,6 +151,10 @@ u32 VulkanContext::memory_type(u32 type_bits, VkMemoryPropertyFlags properties) 
             return i;
         }
     }
+    // Cached host memory is only a preference.
+    if ((properties & VK_MEMORY_PROPERTY_HOST_CACHED_BIT) != 0) {
+        return memory_type(type_bits, properties & ~VK_MEMORY_PROPERTY_HOST_CACHED_BIT);
+    }
     throw VulkanError{"finding a memory type", VK_ERROR_OUT_OF_DEVICE_MEMORY};
 }
 
@@ -256,4 +260,13 @@ void VulkanBuffer::destroy(const VulkanContext& context) {
         vkFreeMemory(context.device(), memory, nullptr);
     }
     *this = {};
+}
+
+void VulkanBuffer::invalidate(const VulkanContext& context) const {
+    const VkMappedMemoryRange range{.sType = VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE,
+                                    .memory = memory,
+                                    .offset = 0,
+                                    .size = VK_WHOLE_SIZE};
+    check(vkInvalidateMappedMemoryRanges(context.device(), 1, &range),
+          "vkInvalidateMappedMemoryRanges");
 }

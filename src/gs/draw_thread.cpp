@@ -14,36 +14,6 @@ namespace {
 constexpr u32 most_bands = 8;
 constexpr u32 threads_left_for_the_rest = 2;
 
-VramPages frame_pages(const GsPrimitive& primitive) {
-    const u32 lines = static_cast<u32>(bits(primitive.scissor, 58, 48)) + 1;
-    return image_pages(static_cast<u32>(bits(primitive.frame, 8, 0)) * 32,
-                       static_cast<u32>(bits(primitive.frame, 21, 16)), lines,
-                       static_cast<Psm>(bits(primitive.frame, 29, 24)));
-}
-
-VramPages z_pages(const GsPrimitive& primitive) {
-    if (bit(primitive.zbuf, 32)) {
-        return {};
-    }
-    const u32 lines = static_cast<u32>(bits(primitive.scissor, 58, 48)) + 1;
-    return image_pages(static_cast<u32>(bits(primitive.zbuf, 8, 0)) * 32,
-                       static_cast<u32>(bits(primitive.frame, 21, 16)), lines,
-                       static_cast<Psm>(bits(primitive.zbuf, 27, 24) | 0x30));
-}
-
-// Bands keep to their own rows only while every primitive draws to the same place. A different
-// target overlapping the pages drawn so far could put one band's row on another band's bytes.
-bool same_targets(const GsPrimitive& a, const GsPrimitive& b) {
-    return bits(a.frame, 31, 0) == bits(b.frame, 31, 0) &&
-           bits(a.zbuf, 31, 0) == bits(b.zbuf, 31, 0);
-}
-
-// A frame and Z buffer that share pages at different addresses mix up rows in one primitive.
-bool targets_alias(const GsPrimitive& primitive) {
-    return bits(primitive.frame, 8, 0) != bits(primitive.zbuf, 8, 0) &&
-           frame_pages(primitive).overlaps(z_pages(primitive));
-}
-
 } // namespace
 
 u32 GsDrawThread::default_bands() {
@@ -121,39 +91,38 @@ namespace {
 
 // The CLUT's position in memory for each entry. CSM1 arranges 256 entries in a 16x16 square with
 // two index bits swapped, and 16 entries in an 8x2 rectangle. CSM2 is a plain row.
-u32 clut_entry(const Vram& vram, u32 index, bool four_bit, u64 tex0, u64 texclut) {
-    const auto base = static_cast<u32>(bits(tex0, 50, 37));
-    const auto format = static_cast<Psm>(bits(tex0, 54, 51));
-
+u32 clut_entry(const VramView& view, u32 index, bool four_bit, u64 tex0, u64 texclut) {
     if (bit(tex0, 55)) {
-        const auto width = static_cast<u32>(bits(texclut, 5, 0));
         const u32 x = static_cast<u32>(bits(texclut, 11, 6)) * 16 + index;
         const auto y = static_cast<u32>(bits(texclut, 21, 12));
-        return vram.read_pixel(format, base, width, x, y);
+        return view.read(x, y);
     }
-
     if (four_bit) {
-        return vram.read_pixel(format, base, 1, index & 7, index >> 3);
+        return view.read(index & 7, index >> 3);
     }
-
     const u32 swapped = (index & 0xE7) | ((index & 0x08) << 1) | ((index & 0x10) >> 1);
-    return vram.read_pixel(format, base, 1, swapped & 0xF, swapped >> 4);
+    return view.read(swapped & 0xF, swapped >> 4);
 }
 
 } // namespace
 
+// Many games load a CLUT for nearly every primitive, so this looks up where it lives once.
 void load_gs_clut(GsClut& clut, const Vram& vram, u64 tex0, u64 texclut) {
     const auto psm = static_cast<Psm>(bits(tex0, 25, 20));
     const bool four_bit = psm == Psm::T4 || psm == Psm::T4hl || psm == Psm::T4hh;
+    const auto base = static_cast<u32>(bits(tex0, 50, 37));
+    const auto format = static_cast<Psm>(bits(tex0, 54, 51));
+    const u32 width = bit(tex0, 55) ? static_cast<u32>(bits(texclut, 5, 0)) : 1;
+    const VramView view = vram.view(format, base, width);
 
     if (four_bit) {
         const u32 offset = static_cast<u32>(bits(tex0, 60, 56)) * 16;
         for (u32 i = 0; i < 16; ++i) {
-            clut[(offset + i) & 0xFF] = clut_entry(vram, i, true, tex0, texclut);
+            clut[(offset + i) & 0xFF] = clut_entry(view, i, true, tex0, texclut);
         }
     } else {
         for (u32 i = 0; i < clut.size(); ++i) {
-            clut[i] = clut_entry(vram, i, false, tex0, texclut);
+            clut[i] = clut_entry(view, i, false, tex0, texclut);
         }
     }
 }
@@ -266,8 +235,21 @@ void GsDrawThread::draw_batch(std::span<const Job> batch) {
             continue;
         }
 
-        VramPages targets = frame_pages(primitive);
-        targets.add(z_pages(primitive));
+        // One that samples its own targets reads them as they were before it began, from a
+        // copy, which also keeps one band from reading what another is writing.
+        if (samples_own_targets(primitive)) {
+            flush(i);
+            copy_pages(snapshot_, vram_,
+                       texture_pages(primitive.tex0, primitive.tex1, primitive.clamp));
+            renderer_->read_textures_from(&snapshot_);
+            draw_segment(batch.subspan(i, 1));
+            renderer_->read_textures_from(nullptr);
+            start = i + 1;
+            continue;
+        }
+
+        VramPages targets = primitive_frame_pages(primitive);
+        targets.add(primitive_z_pages(primitive));
 
         const bool reads_drawn =
             primitive.textured &&

@@ -2,6 +2,7 @@
 
 #include "common/state_archive.h"
 #include "common/types.h"
+#include "gs/gs_renderer.h"
 #include "gs/vram.h"
 
 #include <algorithm>
@@ -52,6 +53,24 @@ inline constexpr VramPages all_of_vram = VramPages::range(0, VramPages::count);
 // What a texture could read. Mipmaps can live anywhere, and a region clamp or repeat can reach
 // past the texture's size, so those could read anything.
 VramPages texture_pages(u64 tex0, u64 tex1, u64 clamp);
+
+// What a primitive's frame and Z buffer could cover, as far down as the scissor reaches.
+VramPages primitive_frame_pages(const GsPrimitive& primitive);
+VramPages primitive_z_pages(const GsPrimitive& primitive);
+
+// Whether two primitives draw to the same frame and Z buffer.
+bool same_targets(const GsPrimitive& a, const GsPrimitive& b);
+
+// Whether a primitive's frame and Z buffer share pages at different addresses, so that one
+// primitive's pixels could write over each other's in either.
+bool targets_alias(const GsPrimitive& primitive);
+
+// Copies `pages` of one VRAM into another.
+void copy_pages(Vram& to, const Vram& from, const VramPages& pages);
+
+// Whether a primitive's texture could read pages it draws to. Such a primitive reads its texture
+// as VRAM was before it began, which every renderer gives it from a copy of those pages.
+bool samples_own_targets(const GsPrimitive& primitive);
 
 // The privileged registers, indexed by their address / 0x10.
 using GsPrivilegedRegisters = std::array<u64, 16>;

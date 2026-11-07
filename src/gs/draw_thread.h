@@ -2,6 +2,7 @@
 
 #include "common/types.h"
 #include "gs/display.h"
+#include "gs/gs_drawing.h"
 #include "gs/gs_renderer.h"
 #include "gs/vram.h"
 
@@ -14,37 +15,6 @@
 #include <thread>
 #include <vector>
 
-// Pixels sent to local memory while draws were queued, written in order with them.
-struct GsUpload {
-    Psm psm; // The destination, as BITBLTBUF and TRXPOS give it
-    u32 base;
-    u32 width;
-    u32 left;
-    u32 top;
-    u32 columns; // The area's width, from TRXREG
-    u32 x;       // Where the first pixel goes, within the area
-    u32 y;
-    std::vector<u32> pixels;
-    VramPages pages; // Every page the area covers
-
-    void apply(Vram& vram) const;
-};
-
-// A CLUT load from local memory, made in order with the draws around it: `to` becomes `from` with
-// the entries TEX0 asks for read from VRAM.
-struct GsClutLoad {
-    u64 tex0;
-    u64 texclut;
-    std::shared_ptr<const GsClut> from;
-    std::shared_ptr<GsClut> to;
-    VramPages pages; // Every page it reads
-
-    void apply(const Vram& vram) const;
-};
-
-// Fills the entries of `clut` that a load with TEX0 and TEXCLUT replaces.
-void load_gs_clut(GsClut& clut, const Vram& vram, u64 tex0, u64 texclut);
-
 // Draws primitives on host threads of its own, in the order they arrive. Nothing else may touch
 // VRAM until finish() returns, so the GS calls it before every other use. Guest time never
 // depends on when the threads run, which keeps runs reproducible.
@@ -52,7 +22,7 @@ void load_gs_clut(GsClut& clut, const Vram& vram, u64 tex0, u64 texclut);
 // With more than one band, each thread draws every primitive's rows in its band, so a batch runs
 // in segments: a primitive that could read what another band drew in the same segment, such as a
 // texture drawn a moment ago, starts a new one, and the threads meet at each boundary.
-class GsDrawThread {
+class GsDrawThread final : public GsDrawing {
 public:
     GsDrawThread(GsRenderer& renderer, Vram& vram, u32 bands = 1);
     ~GsDrawThread();
@@ -60,26 +30,20 @@ public:
     GsDrawThread(const GsDrawThread&) = delete;
     GsDrawThread& operator=(const GsDrawThread&) = delete;
 
-    void submit(const GsPrimitive& primitive, std::shared_ptr<const GsClut> clut);
+    void submit(const GsPrimitive& primitive, std::shared_ptr<const GsClut> clut) override;
     // Writes pixels, or loads a CLUT, in turn with the primitives around them. Each counts as
     // drawing nothing.
-    void submit(std::shared_ptr<const GsUpload> upload);
-    void submit(std::shared_ptr<const GsClutLoad> load);
+    void submit(std::shared_ptr<const GsUpload> upload) override;
+    void submit(std::shared_ptr<const GsClutLoad> load) override;
 
     // Swaps the renderer, which only works between draws, so finish() first.
-    void use(GsRenderer& renderer) { renderer_ = &renderer; }
+    void use(GsRenderer& renderer) override { renderer_ = &renderer; }
 
     // Waits for everything submitted.
-    void finish();
+    void finish() override;
 
-    bool idle() const { return submitted_ == 0; }
+    bool idle() const override { return submitted_ == 0; }
 
-    // Host time spent so far: drawing, summed over every thread, and waiting in finish().
-    struct HostTime {
-        std::chrono::nanoseconds drawing{};
-        std::chrono::nanoseconds waiting{};
-        u32 threads = 1;
-    };
     HostTime host_time() const {
         return {std::chrono::nanoseconds{drawing_.load(std::memory_order_relaxed)}, waiting_,
                 bands_};
@@ -112,6 +76,7 @@ private:
 
     GsRenderer* renderer_;
     Vram& vram_;
+    Vram snapshot_; // The pages a primitive that samples its own targets reads
     u32 bands_;
 
     std::mutex mutex_;

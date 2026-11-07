@@ -23,6 +23,7 @@ layout(push_constant) uniform Upload {
     uint y_mask;
     uint x_shift;
     uint y_shift;
+    uint pixel_base;  // Where this upload's pixels start
 } upload;
 
 const uint CT32 = 0x00u, CT24 = 0x01u, T8 = 0x13u, T4 = 0x14u, T8H = 0x1Bu, T4HL = 0x24u,
@@ -50,7 +51,7 @@ void main() {
                                                (x & upload.x_mask))];
     const uint address = ((upload.base + page * 32u) * 256u + (entry >> 1)) & (VRAM_BYTES - 1u);
     const bool high_nibble = (entry & 1u) != 0u;
-    const uint pixel = pixels[index];
+    const uint pixel = pixels[upload.pixel_base + index];
     const uint shift = (address & 3u) * 8u;
 
     switch (upload.psm) {

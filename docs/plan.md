@@ -290,10 +290,11 @@ changes them:
         by Q and the level of detail in integers, the same on the CPU and the GPU
   - [x] The tests, blending, fog, dithering and the rest of the pipeline, then lines and points,
         with blending, the alpha tests, dithering and fog confirmed on the console
+  - [x] Games drawing through the GPU by default, from a thread of its own, with
+        `--software-gs` for the CPU's drawing threads, the system checks and scenes passing on
+        both with the same pictures, and snapshots and frame dumps through copies back
   - [ ] The display composed on the GPU, line by line in order with the draws, and shown
-        through a swapchain
-  - [ ] Snapshots, frame dumps and `--software-gs`, with the system checks and scenes passing
-        on both renderers
+        through a swapchain, so that frames needn't come back to the CPU
 
 **Done when:** the benchmark scenes run at several times real speed, with the same frames on
 any number of threads, and the exact paths still pass their differential tests.
@@ -321,7 +322,9 @@ any number of threads, and the exact paths still pass their differential tests.
   through `scripts/ps2link`, and in the emulator through `gs-replay`, and compares what each
   reads back. The console's answers are kept in `tests/hardware/results`, so `--offline`
   compares with those without a console. [gs-hardware.md](gs-hardware.md) records the findings.
-- **GPU:** tests tagged `[vulkan]` hold the GPU GS to the CPU's, on lavapipe, which needs no
+- **GPU:** the emulator draws on the GPU wherever there's a Vulkan device, and `--software-gs`
+  draws on the CPU instead; `scripts/check-system` and `scripts/benchmark` take the same flag,
+  and both renderers must give the same pictures. Tests tagged `[vulkan]` hold the GPU GS to the CPU's, on lavapipe, which needs no
   GPU, and on the host's GPU when it has one; they skip a device that isn't there.
   `PS2EMU_VULKAN_DEVICE` picks a device by name and `PS2EMU_VULKAN_VALIDATION=1` turns on the
   validation layers.

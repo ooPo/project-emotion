@@ -2,6 +2,7 @@
 
 #include "common/bits.h"
 #include "gs/coverage.h"
+#include "gs/display.h"
 #include "gs/interpolation.h"
 #include "gs/texture.h"
 
@@ -92,8 +93,10 @@ s32 wrap(s32 coordinate, s32 size, u32 mode, s32 minimum, s32 maximum) {
 // each pixel reads them from here.
 class Draw {
 public:
-    Draw(const GsPrimitive& primitive, Vram& vram, const GsClut& clut, GsBand band = {})
-        : p_{primitive}, vram_{vram}, clut_{clut}, band_{band},
+    // Textures come from `textures`: VRAM itself, or a copy from before the primitive began.
+    Draw(const GsPrimitive& primitive, Vram& vram, const Vram& textures, const GsClut& clut,
+         GsBand band = {})
+        : p_{primitive}, vram_{vram}, textures_{textures}, clut_{clut}, band_{band},
           frame_surface_{
               vram.surface(static_cast<Psm>(bits(p_.frame, 29, 24)),
                            static_cast<u32>(bits(p_.frame, 8, 0)) * blocks_per_frame_unit,
@@ -170,7 +173,7 @@ public:
             for (u32 level = 0; level <= last_level_; ++level) {
                 const GsMipLevel& from = levels.levels[level];
                 Mip& mip = mips_[level];
-                mip.view = vram_.view(tex_psm_, from.base, from.buffer_width);
+                mip.view = textures_.view(tex_psm_, from.base, from.buffer_width);
                 mip.width = from.width;
                 mip.height = from.height;
                 mip.u_minimum = from.u_minimum;
@@ -699,6 +702,7 @@ private:
 
     const GsPrimitive& p_;
     Vram& vram_;
+    const Vram& textures_;
     const GsClut& clut_;
     GsBand band_;
     VramSurface frame_surface_;
@@ -771,11 +775,17 @@ private:
 
 } // namespace
 
+// A primitive that samples its own targets reads them as they were before it began.
 void SoftwareRenderer::draw(const GsPrimitive& primitive, Vram& vram, const GsClut& clut) {
-    Draw{primitive, vram, clut}.run();
+    if (texture_source_ == nullptr && samples_own_targets(primitive)) {
+        copy_pages(snapshot_, vram, texture_pages(primitive.tex0, primitive.tex1, primitive.clamp));
+        Draw{primitive, vram, snapshot_, clut}.run();
+        return;
+    }
+    Draw{primitive, vram, texture_source_ != nullptr ? *texture_source_ : vram, clut}.run();
 }
 
 void SoftwareRenderer::draw_band(const GsPrimitive& primitive, Vram& vram, const GsClut& clut,
                                  GsBand band) {
-    Draw{primitive, vram, clut, band}.run();
+    Draw{primitive, vram, texture_source_ != nullptr ? *texture_source_ : vram, clut, band}.run();
 }

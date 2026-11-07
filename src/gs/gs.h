@@ -100,7 +100,7 @@ public:
     }
 
     // Host time the drawing threads have spent, and the GS has waited for them.
-    GsDrawThread::HostTime drawing_time() const { return drawing_.host_time(); }
+    GsDrawing::HostTime drawing_time() const { return drawing_->host_time(); }
 
     // The picture the display registers currently describe.
     const GsFrame& current_frame() const { return scanout_; }
@@ -109,7 +109,14 @@ public:
     void set_renderer(std::unique_ptr<GsRenderer> renderer) {
         finish_drawing();
         renderer_ = std::move(renderer);
-        drawing_.use(*renderer_);
+        drawing_->use(*renderer_);
+    }
+
+    // Draws through `make`'s backend from now on, such as the GPU's, in place of the CPU's
+    // drawing threads. It's given the GS's VRAM to keep up to date.
+    void use_drawing(const std::function<std::unique_ptr<GsDrawing>(Vram&)>& make) {
+        finish_drawing();
+        drawing_ = make(vram_);
     }
 
     std::function<void()> on_interrupt;
@@ -152,7 +159,7 @@ private:
     EventType finish_event_;
     Vram vram_;
     std::unique_ptr<GsRenderer> renderer_;
-    GsDrawThread drawing_;
+    std::unique_ptr<GsDrawing> drawing_;
 
     VramPages drawn_pages_; // Everything the queued draws might write.
     VramPages transfer_pages_;

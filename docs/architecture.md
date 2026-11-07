@@ -305,6 +305,28 @@ special.
 - **Guest time never depends on the GPU.** Each draw's cost in guest time is worked out on the
   CPU when it's batched, so nothing waits for the GPU to say how long a draw took.
 
+### As built
+
+`GpuDrawing` takes the GS's draws, uploads and CLUT loads in place of the CPU's drawing threads,
+behind the same `GsDrawing` interface, and works through them on a thread of its own, the only
+one that talks to Vulkan. Primitives are set up on that thread by the software renderer's own
+code, collect into batches that the drawing threads' hazard rules cut short, and are binned into
+16x16 tiles there, so that a tile's pixels walk only the primitives that touch it. Uploads and
+draws are recorded into one command buffer, with their data in arenas the shaders find through
+push constants, and run only when the CPU needs a result.
+
+The GS's VRAM on the CPU holds everything except the pages the GPU has drawn since they last
+came back. Uploads land in both, so a CLUT load waits for the GPU only when it reads a drawn page,
+and `finish()` brings back only the drawn pages. While the GS holds its VRAM it may write it
+directly, so before the GPU next works, any page that differs from a copy of what the GPU holds
+is sent.
+
+A primitive that samples its own targets reads its texture as VRAM was before it began, in both
+renderers: from a copy of the pages it reads, made after everything before it. That agrees with
+drawing pixel by pixel whenever no pixel reads a texel the same primitive wrote, as in every
+scene measured, and it keeps the CPU's drawing threads from reading each other's rows. A
+primitive whose frame and Z buffer alias is still drawn on the CPU.
+
 ### Exactness
 
 Everything in the GS's pixel pipeline is integer, and integer arithmetic is exact on every GPU,

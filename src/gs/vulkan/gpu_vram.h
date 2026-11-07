@@ -1,10 +1,13 @@
 #pragma once
 
 #include "common/types.h"
+#include "gs/display.h"
 #include "gs/gs_renderer.h"
 #include "gs/vulkan/vulkan_context.h"
 
+#include <array>
 #include <span>
+#include <vector>
 
 struct GpuPrimitive;
 struct GsUpload;
@@ -31,21 +34,49 @@ public:
     void read(std::span<u8> into);
     void write(std::span<const u8> from);
 
+    // Copies just these pages to the host, into the same places in `into`, or from the host.
+    void read_pages(const VramPages& pages, std::span<u8> into);
+    void write_pages(const VramPages& pages, std::span<const u8> from);
+
     VkBuffer buffer() const { return vram_.buffer; }
 
+    // Copies these pages aside, after everything recorded so far, for a primitive that samples
+    // its own targets to read its texture from.
+    void snapshot(const VramPages& pages);
+
+    // Runs everything recorded so far. Uploads and draws only record, until this, or anything
+    // that reads or writes VRAM from the host, runs them.
+    void submit() { context_.submit(); }
+
 private:
-    void grow_pixels(std::size_t count);
+    // Host memory that recorded commands read, filled from the start after each submit.
+    struct Arena {
+        VulkanBuffer buffer;
+        std::size_t used = 0;
+    };
+
+    // Makes room in each arena for an operation: runs what's recorded and starts the arenas over
+    // if any lacks it, and grows any that still do. Then takes the room, returning where each
+    // part starts.
+    std::array<std::size_t, 5> take(const std::array<std::size_t, 5>& bytes);
+    void write_descriptors();
 
     VulkanContext& context_;
     VulkanBuffer vram_;
-    VulkanBuffer staging_; // Host-visible, as large as VRAM, for whole copies
-    VulkanBuffer pixels_;  // Host-visible, an upload's pixels
-    VulkanBuffer tables_;  // Every format's page table, one after another
-    VulkanBuffer formats_; // Where each format's table starts, and its shape
-    VulkanBuffer primitives_;
-    VulkanBuffer cluts_;
+    VulkanBuffer snapshot_; // The pages a primitive that samples its own targets reads
+    VulkanBuffer staging_;  // Host-visible, as large as VRAM, for copies to the GPU
+    VulkanBuffer readback_; // The same, cached, for copies back, which the CPU reads
+    VulkanBuffer tables_;   // Every format's page table, one after another
+    VulkanBuffer formats_;  // Where each format's table starts, and its shape
+    // Upload pixels, primitives, CLUTs, tiles and tile lists, in that order.
+    std::array<Arena, 5> arenas_;
     VulkanContext::Pipeline upload_pipeline_;
     VkDescriptorSet upload_set_ = VK_NULL_HANDLE;
     VulkanContext::Pipeline draw_pipeline_;
     VkDescriptorSet draw_set_ = VK_NULL_HANDLE;
+
+    std::vector<std::vector<u32>> tile_lists_ = std::vector<std::vector<u32>>(128 * 128);
+    std::vector<u32> touched_tiles_;
+    std::vector<u32> tile_indices_;
+    std::vector<std::array<u32, 4>> tiles_;
 };

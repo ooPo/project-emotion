@@ -93,7 +93,8 @@ if(Vulkan_FOUND AND Vulkan_GLSLC_EXECUTABLE)
             COMMENT "Compiling shader ${shader}")
         list(APPEND shader_headers ${header})
     endforeach()
-    add_library(ps2_gs_vulkan STATIC gs/vulkan/gpu_primitive.cpp gs/vulkan/gpu_vram.cpp
+    add_library(ps2_gs_vulkan STATIC gs/vulkan/gpu_drawing.cpp gs/vulkan/gpu_primitive.cpp
+                                     gs/vulkan/gpu_vram.cpp
                                      gs/vulkan/vulkan_context.cpp
                                      ${shader_headers})
     target_include_directories(ps2_gs_vulkan PUBLIC ${CMAKE_CURRENT_BINARY_DIR})
@@ -113,6 +114,9 @@ target_link_libraries(ps2_host PUBLIC ps2_gs PRIVATE SDL3::SDL3 ps2_warnings)
 
 add_executable(ps2emu app/main.cpp)
 target_link_libraries(ps2emu PRIVATE ps2_host ps2_machine ps2_warnings)
+if(TARGET ps2_gs_vulkan)
+    target_link_libraries(ps2emu PRIVATE ps2_gs_vulkan)
+endif()
 
 # Runs GS probe commands through the emulator's GS, to compare with a real PS2's.
 add_executable(gs-replay app/gs_replay.cpp)

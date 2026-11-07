@@ -92,4 +92,8 @@ public:
     virtual void draw_band(const GsPrimitive& primitive, Vram& vram, const GsClut& clut, GsBand) {
         draw(primitive, vram, clut);
     }
+
+    // Reads textures from `source`, a copy of VRAM from before the primitive began, until called
+    // with nothing: for a primitive that samples its own targets, drawn in bands.
+    virtual void read_textures_from(const Vram* /*source*/) {}
 };

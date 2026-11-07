@@ -11,6 +11,10 @@
 #include "machine/ps2.h"
 #include "vu/vu_arithmetic.h"
 
+#if PS2_HAS_VULKAN
+#include "gs/vulkan/gpu_drawing.h"
+#endif
+
 #include <SDL3/SDL_timer.h>
 #include <algorithm>
 #include <array>
@@ -240,6 +244,7 @@ struct Options {
     bool progress = false;
     bool threaded = false;
     bool jit = false;
+    bool gpu_gs = true; // Where there's a Vulkan device
     bool stats = false;
     u64 lookahead = 0; // In EE cycles, or none for the default
     std::vector<ScriptedPress> presses;
@@ -411,6 +416,21 @@ void use_engine(Ps2& ps2, const Options& options) {
         ps2.vu0_core.use_jit(true);
         ps2.vu1_core.use_jit(true);
     }
+    if (options.gpu_gs) {
+#if PS2_HAS_VULKAN
+        std::unique_ptr<VulkanContext> context = VulkanContext::create();
+        if (!context) {
+            logging::info("gs", "no Vulkan device to draw with, so drawing on the CPU");
+            return;
+        }
+        logging::info("gs", "drawing on {}", context->device_name());
+        ps2.gs.use_drawing([&context](Vram& vram) {
+            return std::make_unique<GpuDrawing>(std::move(context), vram);
+        });
+#else
+        logging::debug("gs", "built without Vulkan, so drawing on the CPU");
+#endif
+    }
 }
 
 // Holds and releases buttons at fixed cycles, so that a boot without a window can get past menus.
@@ -510,7 +530,7 @@ void print_stats(const Ps2& ps2, Tick guest, std::chrono::nanoseconds wall) {
     const std::size_t domains = ps2.machine.domains();
     constexpr std::array<std::string_view, 4> names = {"EE", "IOP", "graphics", "GS"};
     const std::size_t gs_domain = domains == 4 ? 3 : 0;
-    const GsDrawThread::HostTime drawing = ps2.gs.drawing_time();
+    const GsDrawing::HostTime drawing = ps2.gs.drawing_time();
     const auto clock = ps2.machine.clock_stats();
 
     // What the game itself managed, in guest time: a game that slows down in guest time can
@@ -712,6 +732,7 @@ int usage() {
     std::println(stderr, "  --jit         compile EE and VU code instead of interpreting it");
     std::println(stderr, "  --stats       report the speed, and where host time went");
     std::println(stderr, "  --exact-floats  round VU floats exactly as the PS2 does, more slowly");
+    std::println(stderr, "  --software-gs  draw on the CPU instead of the GPU");
     std::println(stderr, "  --elf <path>  with --bios, run a program once the kernel is up");
     std::println(stderr, "  --host <folder>  serve the host: device from a folder");
     std::println(stderr, "  --config <path>  keep the console's settings in a file");
@@ -787,6 +808,7 @@ int main(int argc, char** argv) {
     options.progress = take_flag("--progress");
     options.threaded = take_flag("--threaded");
     options.jit = take_flag("--jit");
+    options.gpu_gs = !take_flag("--software-gs");
     options.stats = take_flag("--stats");
     // The vector units' floats are done with the host's SIMD unless asked to be bit-exact.
     use_exact_vu_floats(take_flag("--exact-floats"));

@@ -6,7 +6,7 @@
 // neighbours, so they write with atomics. Each step matches the software renderer's shade(),
 // in the same order.
 
-layout(local_size_x = 8, local_size_y = 8) in;
+layout(local_size_x = 16, local_size_y = 16) in;
 
 struct Plane {
     int64_t origin;
@@ -125,19 +125,27 @@ layout(std430, binding = 1) readonly buffer Primitives { Primitive primitives[];
 layout(std430, binding = 2) readonly buffer Tables { uint offsets[]; };
 layout(std430, binding = 3) readonly buffer Formats { Format formats[]; };
 layout(std430, binding = 4) readonly buffer Cluts { uint cluts[]; }; // 256 entries each
+// Each workgroup's 16x16 tile: its corner, and where its list of primitives starts and how long.
+layout(std430, binding = 5) readonly buffer Tiles { uvec4 tiles[]; };
+layout(std430, binding = 6) readonly buffer Indices { uint indices[]; };
+// The pages a primitive that samples its own targets reads, as they were before it began.
+layout(std430, binding = 7) readonly buffer Snapshot { uint snapshot[]; };
 
+// Where this batch's parts start in the arenas above: primitives and tiles by element, CLUTs and
+// tile lists by word.
 layout(push_constant) uniform Batch {
-    int left;
-    int top;
-    int right;
-    int bottom;
-    uint count;
+    uint primitive_base;
+    uint clut_base;
+    uint tile_base;
+    uint index_base;
 } batch;
+
 
 const int TRIANGLE = 0, SPRITE = 1, LINE = 2, POINT = 3;
 const int GOURAUD = 1, DEPTH_TEST = 2, DEPTH_WRITE = 4, FORCE_ALPHA = 8, FOGGED = 16,
           BLENDED = 32, PER_PIXEL_BLEND = 64, CLAMP_COLORS = 128, DITHER = 256, ALPHA_TEST = 512,
-          DESTINATION_ALPHA_TEST = 1024, DESTINATION_ALPHA_WANTED = 2048;
+          DESTINATION_ALPHA_TEST = 1024, DESTINATION_ALPHA_WANTED = 2048,
+          TEXTURES_FROM_SNAPSHOT = 4096;
 const uint CT32 = 0x00u, CT24 = 0x01u, CT16 = 0x02u, CT16S = 0x0Au, T8 = 0x13u, T4 = 0x14u,
            T8H = 0x1Bu, T4HL = 0x24u, T4HH = 0x2Cu, Z32 = 0x30u, Z24 = 0x31u, Z16 = 0x32u,
            Z16S = 0x3Au;
@@ -302,7 +310,7 @@ ivec4 expand_alpha(Primitive p, ivec4 c, uint psm, bool stencil_bit) {
 }
 
 ivec4 clut_color(Primitive p, uint index) {
-    const uint entry = cluts[p.clut_index * 256u + (index & 0xFFu)];
+    const uint entry = cluts[batch.clut_base + p.clut_index * 256u + (index & 0xFFu)];
     if (is_16_bit(p.clut_psm)) {
         return expand_alpha(p, unpack_ct16(entry), p.clut_psm, (entry >> 15) != 0u);
     }
@@ -310,13 +318,13 @@ ivec4 clut_color(Primitive p, uint index) {
 }
 
 // VramView::read(): a texel's raw value, in any format.
-uint read_texel(uint psm, uint base, uint width, uint x, uint y) {
+uint read_texel(uint psm, uint base, uint width, uint x, uint y, bool from_snapshot) {
     const Format f = formats[psm];
     const uint pages_per_row = max(1u, width >> f.row_shift);
     const uint page = (y >> f.y_shift) * pages_per_row + (x >> f.x_shift);
     const uint entry = offsets[f.table + (((y & f.y_mask) << f.x_shift) | (x & f.x_mask))];
     const uint address = ((base + page * 32u) * 256u + (entry >> 1)) & (VRAM_BYTES - 1u);
-    const uint word = words[address >> 2];
+    const uint word = from_snapshot ? snapshot[address >> 2] : words[address >> 2];
     const uint shift = (address & 3u) * 8u;
     switch (psm) {
     case CT32:
@@ -336,7 +344,8 @@ ivec4 texel(Primitive p, uint level, int u, int v) {
     const Mip mip = p.mips[level];
     const int x = wrap(u, mip.width, p.clamp_u, mip.u_minimum, mip.u_maximum);
     const int y = wrap(v, mip.height, p.clamp_v, mip.v_minimum, mip.v_maximum);
-    const uint raw = read_texel(p.tex_psm, mip.base, mip.buffer_width, uint(x), uint(y));
+    const uint raw = read_texel(p.tex_psm, mip.base, mip.buffer_width, uint(x), uint(y),
+                                (p.flags & TEXTURES_FROM_SNAPSHOT) != 0);
     switch (p.tex_psm) {
     case CT32:
     case Z32: return unpack_ct32(raw);
@@ -620,13 +629,11 @@ void shade(Primitive p, int x, int y, int step) {
 }
 
 void main() {
-    const int x = batch.left + int(gl_GlobalInvocationID.x);
-    const int y = batch.top + int(gl_GlobalInvocationID.y);
-    if (x > batch.right || y > batch.bottom) {
-        return;
-    }
-    for (uint i = 0u; i < batch.count; ++i) {
-        const Primitive p = primitives[i];
+    const uvec4 tile = tiles[batch.tile_base + gl_WorkGroupID.x];
+    const int x = int(tile.x + gl_LocalInvocationID.x);
+    const int y = int(tile.y + gl_LocalInvocationID.y);
+    for (uint k = 0u; k < tile.w; ++k) {
+        const Primitive p = primitives[batch.primitive_base + indices[batch.index_base + tile.z + k]];
         if (x < p.first_x || x > p.last_x || y < p.first_y || y > p.last_y) {
             continue;
         }

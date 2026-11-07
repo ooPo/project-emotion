@@ -32,11 +32,28 @@ public:
     // A memory type with these properties among those `type_bits` allows.
     u32 memory_type(u32 type_bits, VkMemoryPropertyFlags properties) const;
 
-    // Records commands into a fresh command buffer, submits them, and waits for them to finish.
+    // The command buffer being recorded, begun if it isn't yet. Nothing in it runs until
+    // submit().
+    VkCommandBuffer recording() {
+        if (!recording_) {
+            begin();
+            recording_ = true;
+        }
+        return command_buffer_;
+    }
+
+    // Runs everything recorded, and waits for it to finish.
+    void submit() {
+        if (recording_) {
+            recording_ = false;
+            submit_and_wait();
+        }
+    }
+
+    // Records more commands, then runs everything recorded and waits.
     template <typename Record> void run(Record&& record) {
-        begin();
-        record(command_buffer_);
-        submit_and_wait();
+        record(recording());
+        submit();
     }
 
     // A compute pipeline from SPIR-V, with storage buffers at bindings 0 to `buffers - 1` and
@@ -64,6 +81,7 @@ private:
     VkCommandPool command_pool_ = VK_NULL_HANDLE;
     VkCommandBuffer command_buffer_ = VK_NULL_HANDLE;
     VkFence fence_ = VK_NULL_HANDLE;
+    bool recording_ = false;
     VkDescriptorPool descriptor_pool_ = VK_NULL_HANDLE;
     VkPhysicalDeviceMemoryProperties memory_{};
     std::string device_name_;
@@ -92,4 +110,7 @@ struct VulkanBuffer {
     static VulkanBuffer make(const VulkanContext& context, VkDeviceSize size,
                              VkBufferUsageFlags usage, VkMemoryPropertyFlags properties);
     void destroy(const VulkanContext& context);
+
+    // For host memory that may not be coherent: makes what the GPU wrote visible to reads.
+    void invalidate(const VulkanContext& context) const;
 };

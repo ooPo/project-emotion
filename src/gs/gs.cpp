@@ -58,7 +58,7 @@ Gs::Gs(Scheduler& scheduler)
       finish_event_{
           scheduler.register_event("gs.finish", [this](u32) { raise_status(csr_finish); })},
       renderer_{std::make_unique<SoftwareRenderer>()},
-      drawing_{*renderer_, vram_, GsDrawThread::default_bands()} {
+      drawing_{std::make_unique<GsDrawThread>(*renderer_, vram_, GsDrawThread::default_bands())} {
     registers_[reg_prmodecont] = 1;
     video_.on_line = [this](const GsBeam& beam) { begin_line(beam); };
     video_.on_vblank = [this](bool high) {
@@ -258,7 +258,7 @@ void Gs::draw_primitive() {
     primitive.scanmsk = registers_[reg_scanmsk];
 
     submit_upload();
-    drawing_.submit(primitive, clut_);
+    drawing_->submit(primitive, clut_);
 
     // The GS draws 16 plain or 8 textured pixels each cycle at best, so this is optimistic. Each
     // primitive starts when it's sent, or when the one before it ends.
@@ -281,10 +281,10 @@ void Gs::draw_primitive() {
 // Brings VRAM up to date.
 void Gs::finish_drawing() {
     submit_upload();
-    if (drawing_.idle()) {
+    if (drawing_->idle()) {
         return;
     }
-    drawing_.finish();
+    drawing_->finish();
     drawn_pages_ = {};
 }
 
@@ -352,7 +352,7 @@ void Gs::load_clut(u64 tex0) {
     // behind them, since they might write what it reads.
     submit_upload();
     auto loaded = std::make_shared<GsClut>();
-    if (drawing_.idle()) {
+    if (drawing_->idle()) {
         *loaded = *clut_;
         load_gs_clut(*loaded, vram_, tex0, registers_[reg_texclut]);
     } else {
@@ -364,7 +364,7 @@ void Gs::load_clut(u64 tex0) {
             bit(tex0, 55) ? image_pages(base, std::max(1u, static_cast<u32>(bits(texclut, 5, 0))),
                                         static_cast<u32>(bits(texclut, 21, 12)) + 1, format)
                           : image_pages(base, 1, 16, Psm::Ct32);
-        drawing_.submit(
+        drawing_->submit(
             std::make_shared<const GsClutLoad>(GsClutLoad{tex0, texclut, clut_, loaded, pages}));
     }
     clut_ = std::move(loaded);
@@ -414,7 +414,7 @@ void Gs::write_transfer_pixels(std::span<const u32> pixels) {
     const auto width = static_cast<u32>(bits(buffer, 53, 48));
     const auto left = static_cast<u32>(bits(position, 42, 32));
     const auto top = static_cast<u32>(bits(position, 58, 48));
-    if (drawing_.idle() && !upload_) {
+    if (drawing_->idle() && !upload_) {
         VramSurface surface = vram_.surface(psm, base, width);
         for (const u32 pixel : pixels) {
             if (!transfer_active_) {
@@ -467,7 +467,7 @@ void Gs::write_transfer_pixel(u32 value) {
     const u64 buffer = registers_[reg_bitbltbuf];
     const u64 position = registers_[reg_trxpos];
 
-    if (drawing_.idle() && !upload_) {
+    if (drawing_->idle() && !upload_) {
         vram_.write_pixel(
             static_cast<Psm>(bits(buffer, 61, 56)), static_cast<u32>(bits(buffer, 45, 32)),
             static_cast<u32>(bits(buffer, 53, 48)),
@@ -485,7 +485,7 @@ void Gs::write_transfer_pixel(u32 value) {
 
 void Gs::submit_upload() {
     if (upload_) {
-        drawing_.submit(std::move(upload_));
+        drawing_->submit(std::move(upload_));
         upload_.reset();
     }
 }

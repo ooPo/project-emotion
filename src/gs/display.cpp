@@ -1,5 +1,7 @@
 #include "gs/display.h"
 
+#include <cstring>
+
 #include "common/bits.h"
 
 #include <algorithm>
@@ -375,4 +377,52 @@ VramPages texture_pages(u64 tex0, u64 tex1, u64 clamp) {
     return image_pages(static_cast<u32>(bits(tex0, 13, 0)), static_cast<u32>(bits(tex0, 19, 14)),
                        1u << std::min<u32>(static_cast<u32>(bits(tex0, 33, 30)), 10),
                        static_cast<Psm>(bits(tex0, 25, 20)));
+}
+
+VramPages primitive_frame_pages(const GsPrimitive& primitive) {
+    const u32 lines = static_cast<u32>(bits(primitive.scissor, 58, 48)) + 1;
+    return image_pages(static_cast<u32>(bits(primitive.frame, 8, 0)) * 32,
+                       static_cast<u32>(bits(primitive.frame, 21, 16)), lines,
+                       static_cast<Psm>(bits(primitive.frame, 29, 24)));
+}
+
+VramPages primitive_z_pages(const GsPrimitive& primitive) {
+    if (bit(primitive.zbuf, 32)) {
+        return {};
+    }
+    const u32 lines = static_cast<u32>(bits(primitive.scissor, 58, 48)) + 1;
+    return image_pages(static_cast<u32>(bits(primitive.zbuf, 8, 0)) * 32,
+                       static_cast<u32>(bits(primitive.frame, 21, 16)), lines,
+                       static_cast<Psm>(bits(primitive.zbuf, 27, 24) | 0x30));
+}
+
+// Bands keep to their own rows only while every primitive draws to the same place. A different
+// target overlapping the pages drawn so far could put one band's row on another band's bytes.
+bool same_targets(const GsPrimitive& a, const GsPrimitive& b) {
+    return bits(a.frame, 31, 0) == bits(b.frame, 31, 0) &&
+           bits(a.zbuf, 31, 0) == bits(b.zbuf, 31, 0);
+}
+
+bool targets_alias(const GsPrimitive& primitive) {
+    return bits(primitive.frame, 8, 0) != bits(primitive.zbuf, 8, 0) &&
+           primitive_frame_pages(primitive).overlaps(primitive_z_pages(primitive));
+}
+
+bool samples_own_targets(const GsPrimitive& primitive) {
+    if (!primitive.textured) {
+        return false;
+    }
+    VramPages targets = primitive_frame_pages(primitive);
+    targets.add(primitive_z_pages(primitive));
+    return texture_pages(primitive.tex0, primitive.tex1, primitive.clamp).overlaps(targets);
+}
+
+void copy_pages(Vram& to, const Vram& from, const VramPages& pages) {
+    constexpr std::size_t page_bytes = Vram::size / VramPages::count;
+    for (u32 page = 0; page < VramPages::count; ++page) {
+        if (pages.pages.test(page)) {
+            std::memcpy(to.data() + page * page_bytes, from.bytes().data() + page * page_bytes,
+                        page_bytes);
+        }
+    }
 }

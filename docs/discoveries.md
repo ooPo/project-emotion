@@ -1505,6 +1505,32 @@ rounds once. The old ((F C) >> 8) + (((255 - F) FOGCOL) >> 8) matched 18% of cha
 matches all of them. Blending, both alpha tests and dithering matched the console exactly as the
 manual has them.
 
+### Games on the GPU, and where the time went
+
+*Observed.* Wired into the emulator, the GPU's drawing gave the same pictures as the CPU's in
+every system check and scene on its first run, but ran Katamari at 16% of real speed. The time
+went, in turn, to:
+
+- reading VRAM back through uncached host memory, 19 ms a readback, which cached memory cut to
+  well under one;
+- copying all of VRAM back and forth around every CLUT load and readback, which tracking the
+  pages the GPU drew, and landing uploads in both copies, cut to the drawn pages alone;
+- every pixel walking every primitive in its batch, up to a thousand, which binning into 16x16
+  tiles cut by a factor of ten to forty;
+- waiting for each operation's fence, which recording everything into one command buffer, run
+  only when the CPU needs a result, removed;
+- setting primitives up and applying uploads on the GS's own thread, which a thread for the
+  GPU's work took off it;
+- and drawing primitives that sample their own frame on the CPU, which a copy of the pages they
+  read let the GPU draw instead.
+
+Katamari's tutorial then ran at 135% of real speed against 113% with the CPU's drawing threads,
+and Disgaea's battle at 102% against 85%; Sonic, which draws little, at 179% against 186%. Without
+drawing at all, Disgaea would run only 4% faster, so the GPU is no longer what limits it.
+
+*Surprise.* Handing the shader a whole primitive by value, about 900 bytes, was faster than
+reading its fields where they lie, by about a third: the compiler does better with the copy.
+
 ## Still unexplained
 
 - What the block at `0x1A000000` is.

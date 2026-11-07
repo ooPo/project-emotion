@@ -1,6 +1,7 @@
 #include "gs/draw_thread.h"
 #include "gs/software_renderer.h"
 #include "gs/vram.h"
+#include "gs/vulkan/gpu_drawing.h"
 #include "gs/vulkan/gpu_primitive.h"
 #include "gs/vulkan/gpu_vram.h"
 
@@ -320,4 +321,87 @@ TEST_CASE("the GPU textures as the software renderer does", "[vulkan]") {
     }
     INFO("first difference at byte " << first_difference);
     CHECK(first_difference == read.size());
+}
+
+TEST_CASE("drawing through the GPU leaves VRAM as the software renderer does", "[vulkan]") {
+    const char* device = GENERATE("llvmpipe", "");
+    auto context = context_on(device);
+    INFO("on " << context->device_name());
+
+    std::mt19937 random{11};
+    Vram reference;
+    Vram vram;
+    GsUpload fill{};
+    fill.psm = Psm::Ct32;
+    fill.width = 16;
+    fill.columns = 1024;
+    fill.pixels.resize(1024 * 1024);
+    for (u32& pixel : fill.pixels) {
+        pixel = static_cast<u32>(random());
+    }
+    fill.apply(reference);
+    fill.apply(vram);
+
+    GpuDrawing drawing{std::move(context), vram};
+    SoftwareRenderer renderer;
+    auto clut = std::make_shared<GsClut>();
+    for (u32& entry : *clut) {
+        entry = static_cast<u32>(random());
+    }
+
+    for (int i = 0; i < 400; ++i) {
+        const u32 choice = static_cast<u32>(random() % 10);
+        if (choice == 0) {
+            // An upload somewhere in the texture area.
+            auto upload = std::make_shared<GsUpload>();
+            upload->psm = Psm::Ct32;
+            upload->base = 0x2000 + static_cast<u32>(random() % 0x1000);
+            upload->width = 1 + static_cast<u32>(random() % 4);
+            upload->columns = 1 + static_cast<u32>(random() % 64);
+            upload->pixels.resize(1 + random() % 2000);
+            for (u32& pixel : upload->pixels) {
+                pixel = static_cast<u32>(random());
+            }
+            upload->pages = all_of_vram;
+            upload->apply(reference);
+            drawing.submit(upload);
+        } else if (choice == 1) {
+            // A CLUT load, from the frame the primitives draw to or from the texture area.
+            auto load = std::make_shared<GsClutLoad>();
+            load->tex0 =
+                (u64{random() % 2 == 0 ? 0u : 0x2000u + static_cast<u32>(random() % 0x800)} << 37) |
+                (u64{0x13} << 20);
+            load->from = clut;
+            auto loaded = std::make_shared<GsClut>(*clut);
+            load->to = loaded;
+            load->pages = all_of_vram;
+            GsClut expected = *clut;
+            load_gs_clut(expected, reference, load->tex0, 0);
+            drawing.submit(load);
+            drawing.finish();
+            CHECK(*loaded == expected);
+            clut = loaded;
+        } else {
+            GsPrimitive primitive = random_primitive(random, Psm::Ct32, Psm::Z32);
+            if (random() % 2 == 0) {
+                texture(primitive, random);
+                if (random() % 3 == 0) {
+                    // Sampling the frame it draws to.
+                    primitive.tex0 = (primitive.tex0 & ~u64{0x3FFF}) | 0;
+                    primitive.tex1 &= ~u64{0x1C}; // One level, so its pages are its own
+                }
+            }
+            renderer.draw(primitive, reference, *clut);
+            drawing.submit(primitive, clut);
+        }
+    }
+    drawing.finish();
+
+    std::size_t first_difference = 0;
+    while (first_difference < Vram::size &&
+           vram.bytes()[first_difference] == reference.bytes()[first_difference]) {
+        ++first_difference;
+    }
+    INFO("first difference at byte " << first_difference);
+    CHECK(first_difference == Vram::size);
 }

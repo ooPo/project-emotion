@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Checks the whole machine with the BIOS, which the test suite can't use.
 
-usage: check-system [--update] [--fresh] [--only <text>] [--jobs <n>] [--jit]
+usage: check-system [--update] [--fresh] [--only <text>] [--jobs <n>] [--jit] [--software-gs]
 
 Runs the release build through the BIOS and reports each check. Files go in build/checks, and it
 exits with an error if any check fails. Frame hashes are compared with tests/system/hashes.txt, and
@@ -10,7 +10,8 @@ console settings again, and --only runs the checks with that text in their names
 rather than fails, if something it needs is missing: a ROM from roms/, or the toolchain.
 
 --jit runs everything with the EE JIT, which must give exactly the interpreter's results, so it
-compares with the same hashes and can't record new ones.
+compares with the same hashes and can't record new ones. Drawing is on the GPU where there's a
+Vulkan device; --software-gs draws on the CPU instead, which must give exactly the same pictures.
 """
 
 import argparse
@@ -27,7 +28,7 @@ import time
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 WORK = pathlib.Path("build/checks")
 EMULATOR = "build/release/src/ps2emu"
-ENGINE = []  # Flags that choose the EE engine for every run
+ENGINE = []  # Flags that choose the EE engine and the GS's drawing for every run
 BIOS = "bios/SCPH-39001_BIOS_V7_USA_160.BIN"
 HASHES = pathlib.Path("tests/system/hashes.txt")
 SETTINGS = WORK / "console.cfg"
@@ -277,11 +278,16 @@ def main():
     parser.add_argument("--only", default="")
     parser.add_argument("--jobs", type=int, default=8)
     parser.add_argument("--jit", action="store_true")
+    parser.add_argument("--software-gs", action="store_true")
     options = parser.parse_args()
     if options.jit:
         if options.update:
             sys.exit("the JIT must match the interpreter's hashes, so --jit can't record them")
         ENGINE.append("--jit")
+    if options.software_gs:
+        if options.update:
+            sys.exit("the CPU must match the GPU's pictures, so --software-gs can't record them")
+        ENGINE.append("--software-gs")
 
     sys.dont_write_bytecode = True
     if not (ROOT / BIOS).exists():
