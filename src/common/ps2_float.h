@@ -83,7 +83,7 @@ inline Result operand(u32 value) {
 // The smaller operand is aligned with one guard bit, and bits shifted past that are lost. The
 // manual only says the guard, round and sticky bits aren't used for rounding, so this alignment
 // comes from PCSX2's behaviour and needs confirming on hardware.
-inline Result add(u32 a, u32 b) {
+[[gnu::always_inline]] inline Result add(u32 a, u32 b) {
     if (is_zero(a) && is_zero(b)) {
         return detail::signed_zero(sign(a) & sign(b));
     }
@@ -135,7 +135,7 @@ inline Result subtract(u32 a, u32 b) {
     return add(a, b ^ sign_bit);
 }
 
-inline Result multiply(u32 a, u32 b) {
+[[gnu::always_inline]] inline Result multiply(u32 a, u32 b) {
     const u32 result_sign = sign(a) ^ sign(b);
 
     if (is_zero(a) || is_zero(b)) {

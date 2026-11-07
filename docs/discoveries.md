@@ -1648,6 +1648,24 @@ smaller, the graphics domain's above all. Its time is spread out: VU1's lower in
 JIT's calls into the interpreter for every instruction, VIF1's pump, the GIF, and posting each
 GIF write to the GS.
 
+### The EE's FPU was mostly its own dispatch
+
+*Observed.* On one thread, Katamari's work was 14% the EE's FPU: the shared function that runs
+every COP1 instruction, 5%, the scalar add and multiply it called, 5%, and MADD's handling, 2%.
+The JIT calls a function of its own for each FPU instruction, meant to keep only that
+instruction's case of the switch, but the compiler kept the whole switch out of line, and the
+add and multiply as calls.
+
+*Decision.* The switch and MADD's handling are now forced inline into each instruction's
+function, and so are the scalar add and multiply. The FPU fell to 7% of the work, and Katamari
+went from 179% of real speed to 194%; Disgaea and Sonic, with less floating point, stayed where
+they were. Emitting the FPU's arithmetic in the JIT itself could halve what's left, but that's
+3% or so of the work.
+
+*Observed.* The GS composing each scanline on the CPU, `read_pixel` and the beam's handler, is
+12% of the work on one thread, and finding the pages each primitive draws to another 3.6%. They
+run on the GS's thread, which mostly waits for the graphics domain, so they cost little time.
+
 ## Still unexplained
 
 - What the block at `0x1A000000` is.

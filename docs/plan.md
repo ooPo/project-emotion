@@ -277,6 +277,8 @@ changes them:
 - [ ] The graphics domain faster, now the largest share of the work: OPMULA and OPMSUB on four
       lanes at once is done (177% to 179%); next, VU1's JIT emitting its arithmetic itself
       rather than calling the interpreter for each instruction, VIF1's pump and the GIF
+- [x] The EE's FPU without its dispatch: each instruction's function keeps only its own case,
+      with the arithmetic inline (Katamari 179% to 194%)
 - [ ] A GPU GS, as [architecture.md](architecture.md#the-gpu-gs) describes, which drawing
       calls for first: Katamari's frames take 70 ms of host time to draw over eight threads,
       and no change to the software renderer's pixels makes that several times less. In

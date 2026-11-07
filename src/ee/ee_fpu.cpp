@@ -43,7 +43,8 @@ u32 maximum_with_sign(u32 value) {
 
 // Follows the manual's pseudo-code for MADD.S and its relatives. Here an exponent of 0xFF means
 // overflow, unlike in other instructions, and a multiply underflow only sets the sticky flag.
-u32 multiply_accumulate(EeState& state, u32 fs, u32 ft, bool subtracting) {
+[[gnu::always_inline]] inline u32 multiply_accumulate(EeState& state, u32 fs, u32 ft,
+                                                      bool subtracting) {
     const ps2_float::Result product = ps2_float::multiply(fs, ft);
     const u32 accumulator = state.acc;
 
@@ -81,9 +82,8 @@ u32 multiply_accumulate(EeState& state, u32 fs, u32 ft, bool subtracting) {
     return sum.value;
 }
 
-} // namespace
-
-void execute_ee_fpu(EeState& state, EeOp op, EeInstruction in) {
+// Inlined everywhere, so that each of run_fpu's copies keeps only its own case.
+[[gnu::always_inline]] inline void execute(EeState& state, EeOp op, EeInstruction in) {
     const u32 rt = in.rt();
     const u32 ft_reg = in.rt();
     const u32 fs_reg = in.rd();
@@ -185,14 +185,16 @@ void execute_ee_fpu(EeState& state, EeOp op, EeInstruction in) {
     }
 }
 
-namespace {
-
 // The instruction fixed at compile time, so its case of the switch is all that's left.
 template <EeOp op> void run_fpu(EeState& state, u32 raw) {
-    execute_ee_fpu(state, op, EeInstruction{raw});
+    execute(state, op, EeInstruction{raw});
 }
 
 } // namespace
+
+void execute_ee_fpu(EeState& state, EeOp op, EeInstruction in) {
+    execute(state, op, in);
+}
 
 EeFpuFunction ee_fpu_function(EeOp op) {
     switch (op) {
