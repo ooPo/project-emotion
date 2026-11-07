@@ -120,8 +120,17 @@ It is much larger:
      state and its unanswered times, which changes the format, unless the skimmer can start
      over from VIF1's own state when a state loads.
 
-   It's tested against VIF1's own parsing on random streams, and by the system checks.
-3. **Speculation,** only if what's left is still the IOP or reads, and worth what it costs.
+   Built, and exact, but no faster, so left out (`build/patches/vif-expectations.patch`). A resync
+   from VIF1's own state, what it holds and what the clock still holds for it, after every
+   write to VIF1 and on loading a state, made the saved state's format unnecessary to change.
+   The EE was no longer held by the graphics domain, but its waits moved into reads of
+   VPU_STAT, which games poll until VU1 is done: in Katamari, holds went from 3.4 s to 0.9 s of
+   the run, and read waits from 3.8 s to 6.5 s.
+3. **Speculation** wouldn't help either: what's left is reads, and they wait under speculation
+   too.
+
+What holds the EE now is the guest's own serialisation, waiting for VU1, so the next gains are in
+the graphics domain's speed: VU1, VIF1 and the GIF.
 
 After each, the timeline says what holds the EE next, and the system checks and scenes must give
 the same pictures, since nothing about the guest's timing changes.

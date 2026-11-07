@@ -1600,6 +1600,28 @@ behind the graphics domain, 15% reading the GS and 12% reading the graphics doma
 runs at the graphics domain's pace, so a read of CSR waits for both to catch up, about 470 us
 each.
 
+### Running ahead of the graphics domain only moves the wait
+
+*Observed.* VIF1's interrupt is the only thing the graphics domain sends the EE. Letting the EE run
+ahead of it while no VIFcode with its I bit was on its way worked exactly: the EE's side skimmed
+VIF1's stream for I bits as DMA sent it, VIF1 counted the interrupts it raised, and the clock
+left the graphics domain out of the EE's bound while every one was answered. After each write
+to VIF1, or a state loading, the count started over from VIF1's own state, what it held, and
+what the clock still held for it, so it needed nothing new in saved states. The EE was never
+held by the graphics domain again in any scene, and the pictures were the same. But no scene got
+faster: in Katamari, the EE's waits on reads of the graphics domain went from 3.8 s to 6.5 s of
+the 13.8 s run, as its holds went from 3.4 s to 0.9 s.
+
+*Observed.* Nearly all those reads are of VPU_STAT, through CFC2, about 2,000 a second of guest
+time in Katamari: the game kicks VU1 and polls until it's done. That wait is the guest's own, so
+however far ahead the EE runs, it ends up waiting for VU1's work at the next poll. The graphics
+domain's work, about 7.2 s of host time in that run, is the critical path. It was left out, as
+complexity with no gain, and kept as `build/patches/vif-expectations.patch`.
+
+*Observed.* Where the graphics thread's time goes in Katamari: VU1's exact float addition, 15%;
+the lower-instruction interpreter, 8%; VIF1's pump, 6%; OPMULA and OPMSUB, 5%; the GIF, 5%;
+posting the GIF's writes to the GS, 4%; UNPACK's byte buffer, 2%.
+
 ## Still unexplained
 
 - What the block at `0x1A000000` is.

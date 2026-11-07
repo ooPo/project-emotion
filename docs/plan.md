@@ -272,7 +272,10 @@ changes them:
 - [x] The EE running ahead of the GS while IMR masks every interrupt, as
       [decoupling.md](decoupling.md) plans: Katamari 154% to 177%, Disgaea 127% to 173%, Sonic
       185% to 264%
-- [ ] The EE running ahead of the graphics domain while no VIFcode with its I bit is on its way
+- [x] ~~The EE running ahead of the graphics domain while no VIFcode with its I bit is on its
+      way~~: exact, but the wait moved into reads of VPU_STAT, so no faster; left out
+- [ ] The graphics domain faster, now the critical path: VU1's float addition, its lower
+      instructions, VIF1's pump and the GIF
 - [ ] A GPU GS, as [architecture.md](architecture.md#the-gpu-gs) describes, which drawing
       calls for first: Katamari's frames take 70 ms of host time to draw over eight threads,
       and no change to the software renderer's pixels makes that several times less. In
