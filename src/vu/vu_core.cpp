@@ -182,7 +182,23 @@ void VuCore::jump(u32 target) {
     branch_target_ = target;
 }
 
+// A kick that finds PATH1 full waits for the GIF to take something, rather than looking again
+// every cycle, which is most of what VU1 did while the GIF was busy. The run resumes a cycle
+// after there's room.
+void VuCore::watch_for_room() {
+    if (watching_for_room_ || !gif_output.connected()) {
+        return;
+    }
+    watching_for_room_ = true;
+    gif_output.set_on_room([this] {
+        if (kick_active_ && !event_) {
+            schedule(ticks_per_ee_cycle);
+        }
+    });
+}
+
 void VuCore::begin_kick(u32 address) {
+    watch_for_room();
     kick_active_ = true;
     kick_last_packet_ = false;
     kick_address_ = address;
@@ -232,6 +248,7 @@ void VuCore::run() {
     pump_kick();
 
     u32 cycles = 0;
+    bool stalled = false; // On an XGKICK, waiting for the last to finish
     while (running_ && cycles < burst_instructions) {
         // A block runs whole, so it must fit what's left of the burst, and it can't start
         // while a branch or the end is pending, since it has neither.
@@ -247,11 +264,19 @@ void VuCore::run() {
             }
         }
         if (!step()) {
+            stalled = true;
             break;
         }
         ++cycles;
     }
 
+    // Stopped, or stalled on an XGKICK, with PATH1 full, it has nothing to do until the GIF
+    // makes room, which schedules it again.
+    const bool waiting_for_room =
+        kick_active_ && gif_output.connected() && gif_output.full() && (!running_ || stalled);
+    if (waiting_for_room) {
+        return;
+    }
     if (running_ || kick_active_) {
         schedule(std::max(cycles, u32{1}) * ticks_per_ee_cycle);
     } else if (on_idle) {

@@ -36,6 +36,9 @@ public:
         archive(running_, stop_after_next_, branch_pending_, pc_, branch_target_, top_, itop_,
                 deferred_register_, deferred_value_, kick_active_, kick_last_packet_, kick_address_,
                 kick_quadwords_left_, event_);
+        if (archive.loading()) {
+            watch_for_room(); // It may be waiting for some
+        }
     }
 
     VuCore(Scheduler& scheduler, VectorUnits& units, u32 index);
@@ -68,6 +71,7 @@ private:
     static constexpr u32 no_register = 32;
 
     void schedule(Tick delay);
+    void watch_for_room();
     void run();
     bool step();
     void execute_lower(u32 raw);
@@ -118,6 +122,7 @@ private:
     u32 kick_quadwords_left_ = 0;
 
     std::optional<EventId> event_;
+    bool watching_for_room_ = false;
     std::unique_ptr<VuJit> jit_;
     logging::FirstSeen warned_;
 };

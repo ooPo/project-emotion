@@ -313,6 +313,8 @@ any number of threads, and the exact paths still pass their differential tests.
 - **Counters:** `--stats` reports why the EE's domain waited and for whom, the reads it made of
   other domains, the messages each domain sent, why the EE's JIT fell back to the interpreter,
   and each console line with the guest cycle it came at.
+- **Timelines:** `PS2EMU_CLOCK_TRACE=<file>` writes every domain's steps and waits as a Chrome
+  trace, for Perfetto, with what bounded each step and whom each wait was for.
 - **Profiling:** the `profile` preset builds release code without link-time optimization, since
   with it `perf` credits inlined code to whatever it landed in, such as the clock's wait loop.
   `scripts/profile-scenes` runs the benchmark scenes under `perf` and sorts a thread's time by

@@ -13,6 +13,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <string>
 #include <thread>
 #include <vector>
 
@@ -112,6 +113,29 @@ public:
     void serialize(StateArchive& archive);
 
 private:
+    struct Domain;
+
+    // One stretch of host time in a trace: a step, a wait, a hold or a read.
+    struct TraceEvent {
+        char kind; // 's'tep, 'w'ait, 'h'eld, 'r'ead
+        u8 other;  // The domain it was bounded by or waited on; target or step limit beyond
+        s64 start; // Host nanoseconds since the clock began tracing
+        s64 end;
+        Tick from; // The domain's guest time before and after
+        Tick to;
+    };
+    static constexpr u8 bounded_by_step = 0xFE;
+    static constexpr u8 bounded_by_target = 0xFF;
+
+    void trace(Domain& domain, char kind, u8 other, std::chrono::steady_clock::time_point start,
+               Tick from, Tick to);
+    void write_trace() const;
+    u8 bound_of(const Domain& domain, Tick safe) const;
+
+    bool tracing_ = false;
+    std::string trace_path_;
+    std::chrono::steady_clock::time_point trace_epoch_;
+
     struct Message {
         Tick time;
         u32 sender;
@@ -148,6 +172,11 @@ private:
         // Kept by the domain's own follower thread: how long it waited, by the domain that held
         // it back.
         std::vector<std::chrono::nanoseconds> waited_on;
+
+        // With tracing on, what it did and when: its steps, kept by whichever thread steps it,
+        // which is only ever one at a time, and its waits, kept by its own thread.
+        std::vector<TraceEvent> trace_steps;
+        std::vector<TraceEvent> trace_waits;
 
         // Kept by the leader's thread, about this domain.
         u64 held_by = 0;

@@ -25,7 +25,7 @@ u32 field(u32 value, u32 low) {
 struct Generator {
     std::mt19937 random;
 
-    u32 pick(u32 count) { return random() % count; }
+    u32 pick(u32 count) { return static_cast<u32>(random() % count); }
     u32 reg() { return pick(32); }
     u32 ireg() { return pick(15); } // VI15 is left for loops to count with
     u32 dest() { return 1 + pick(15); }

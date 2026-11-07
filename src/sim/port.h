@@ -20,6 +20,7 @@ public:
     std::size_t try_push(std::span<const T> values) { return channel().try_push(values); }
     bool full() const { return channel().full(); }
     bool connected() const { return channel_ != nullptr; }
+    void set_on_room(std::function<void()> callback) { channel().set_on_room(std::move(callback)); }
 
 private:
     friend class MachineBuilder;

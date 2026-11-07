@@ -1548,6 +1548,26 @@ thread, so neither is where the time goes. Inside each domain, the EE spends two
 working time on instructions its JIT hands back to the interpreter, the FPU, MMI and COP2 macros
 among them, and the graphics domain much of its own on VU instructions its JIT calls out for.
 
+### A timeline of the domains, and VU1 polling PATH1
+
+*Decision.* `PS2EMU_CLOCK_TRACE=<file>` makes the clock record every step, wait, hold and read,
+with the guest cycles each covered and what bounded each step, as a Chrome trace that Perfetto
+opens.
+
+*Observed.* A second of Katamari's tutorial is about 160,000 steps a domain, each at most 2,048
+guest cycles and about 2 us of host time, with about as much again spent handing over. Some of
+the graphics domain's steps take 50 us for their 2,048 cycles, and while they run the EE is held
+and the GS waits. VU1 was why: 1.48 million of its 1.66 million runs a second ended with its
+program stopped and an XGKICK waiting for room in PATH1, and it looked again a cycle later, each
+time through a scheduled event. It now waits for the GIF to take something, through a new
+callback on channels when room appears, and Katamari went from 144% to 154% of real speed with
+the same pictures.
+
+*Observed.* Each follower's messages reach the EE a lookahead later, so a longer lookahead lets
+the EE run further ahead, at the cost of hearing about the IOP's and the GS's interrupts later. At
+32,768 cycles rather than 8,192, Katamari ran at 158%, Disgaea's battle at 145% rather than 129%,
+and Sonic at 204% rather than 179%, all with the same pictures; the default is still 8,192.
+
 ## Still unexplained
 
 - What the block at `0x1A000000` is.

@@ -73,6 +73,9 @@ public:
         if (writer_ != nullptr) {
             std::exchange(writer_, nullptr)->wake(scheduler_.now());
         }
+        if (on_room_) {
+            on_room_();
+        }
         if (to.reader_ != nullptr) {
             std::exchange(to.reader_, nullptr)->wake(arrived);
         }
@@ -101,6 +104,9 @@ public:
     // Called after each push, for a reader that isn't a process.
     void set_on_data(std::function<void()> callback) { on_data_ = std::move(callback); }
 
+    // Called after anything is taken out, for a writer that isn't a process.
+    void set_on_room(std::function<void()> callback) { on_room_ = std::move(callback); }
+
     std::optional<T> try_pop() {
         if (empty()) {
             return std::nullopt;
@@ -115,6 +121,9 @@ public:
         }
         if (writer_ != nullptr) {
             std::exchange(writer_, nullptr)->wake(scheduler_.now());
+        }
+        if (on_room_) {
+            on_room_();
         }
         return std::move(item.value);
     }
@@ -157,4 +166,5 @@ private:
     Process* reader_ = nullptr;
     Process* writer_ = nullptr;
     std::function<void()> on_data_;
+    std::function<void()> on_room_;
 };

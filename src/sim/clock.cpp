@@ -5,6 +5,8 @@
 
 #include <algorithm>
 #include <cassert>
+#include <cstdio>
+#include <cstdlib>
 #include <limits>
 #include <stdexcept>
 #include <string>
@@ -42,6 +44,13 @@ bool before(const auto& a, const auto& b) {
 
 Clock::Clock(Tick lookahead) : lookahead_{lookahead} {
     assert(lookahead > 0);
+    // PS2EMU_CLOCK_TRACE names a file for a trace of every step and wait, in the Chrome trace
+    // format that Perfetto opens.
+    if (const char* path = std::getenv("PS2EMU_CLOCK_TRACE")) {
+        tracing_ = true;
+        trace_path_ = path;
+        trace_epoch_ = std::chrono::steady_clock::now();
+    }
 }
 
 Clock::~Clock() {
@@ -51,6 +60,73 @@ Clock::~Clock() {
     for (std::thread& thread : threads_) {
         thread.join();
     }
+    if (tracing_) {
+        write_trace();
+    }
+}
+
+void Clock::trace(Domain& domain, char kind, u8 other, std::chrono::steady_clock::time_point start,
+                  Tick from, Tick to) {
+    const auto since = [this](std::chrono::steady_clock::time_point at) {
+        return std::chrono::duration_cast<std::chrono::nanoseconds>(at - trace_epoch_).count();
+    };
+    (kind == 's' ? domain.trace_steps : domain.trace_waits)
+        .push_back({kind, other, since(start), since(std::chrono::steady_clock::now()), from, to});
+}
+
+// The domain whose time set `safe` for this one, or the step limit or the run's target.
+u8 Clock::bound_of(const Domain& domain, Tick safe) const {
+    if (safe >= target_.load(std::memory_order_acquire)) {
+        return bounded_by_target;
+    }
+    for (const auto& other : domains_) {
+        if (other.get() != &domain &&
+            other->time.load(std::memory_order_acquire) + latency(other->index, domain.index) ==
+                safe) {
+            return static_cast<u8>(other->index);
+        }
+    }
+    return bounded_by_step;
+}
+
+void Clock::write_trace() const {
+    std::FILE* file = std::fopen(trace_path_.c_str(), "w");
+    if (file == nullptr) {
+        return;
+    }
+    static constexpr const char* names[] = {"EE", "IOP", "graphics", "GS"};
+    const auto name_of = [&](u32 index) {
+        return index < std::size(names) ? names[index] : "domain";
+    };
+    std::fprintf(file, "{\"traceEvents\":[\n");
+    bool first = true;
+    for (const auto& domain : domains_) {
+        std::fprintf(file,
+                     "%s{\"ph\":\"M\",\"pid\":1,\"tid\":%u,\"name\":\"thread_name\","
+                     "\"args\":{\"name\":\"%s\"}}",
+                     first ? "" : ",\n", domain->index, name_of(domain->index));
+        first = false;
+        std::vector<TraceEvent> events = domain->trace_steps;
+        events.insert(events.end(), domain->trace_waits.begin(), domain->trace_waits.end());
+        for (const TraceEvent& event : events) {
+            const char* kind = event.kind == 's'   ? "step"
+                               : event.kind == 'w' ? "wait"
+                               : event.kind == 'h' ? "held"
+                                                   : "read";
+            const char* other = event.other == bounded_by_step     ? "step limit"
+                                : event.other == bounded_by_target ? "target"
+                                                                   : name_of(event.other);
+            std::fprintf(file,
+                         ",\n{\"ph\":\"X\",\"pid\":1,\"tid\":%u,\"name\":\"%s %s\","
+                         "\"ts\":%.3f,\"dur\":%.3f,\"args\":{\"from\":%llu,\"to\":%llu}}",
+                         domain->index, kind, other, static_cast<double>(event.start) / 1000.0,
+                         static_cast<double>(event.end - event.start) / 1000.0,
+                         static_cast<unsigned long long>(event.from / ticks_per_ee_cycle),
+                         static_cast<unsigned long long>(event.to / ticks_per_ee_cycle));
+        }
+    }
+    std::fprintf(file, "\n]}\n");
+    std::fclose(file);
 }
 
 void Clock::add_domain(Scheduler& scheduler) {
@@ -283,7 +359,10 @@ void Clock::wait_for_progress(u64 seen) {
 // than a quarter of the lookahead, so that a domain shows its progress while the others still
 // have room to run. With whole lookaheads, each domain ran while the others waited for it.
 void Clock::step(Domain& domain, Tick safe) {
-    safe = std::min(safe, domain.time.load(std::memory_order_relaxed) + lookahead_ / 4);
+    const Tick from = domain.time.load(std::memory_order_relaxed);
+    const u8 bound =
+        tracing_ ? (from + lookahead_ / 4 < safe ? bounded_by_step : bound_of(domain, safe)) : 0;
+    safe = std::min(safe, from + lookahead_ / 4);
     const auto started = std::chrono::steady_clock::now();
     take_arrivals(domain);
     for (;;) {
@@ -300,6 +379,9 @@ void Clock::step(Domain& domain, Tick safe) {
         deliver(domain, due);
     }
     domain.running += std::chrono::steady_clock::now() - started;
+    if (tracing_) {
+        trace(domain, 's', bound, started, from, safe);
+    }
     publish(domain, safe);
 }
 
@@ -384,6 +466,10 @@ void Clock::work(std::size_t thread, std::size_t count) {
             wait_for_progress(seen);
             if (own != nullptr) {
                 own->waited_on[limiter] += std::chrono::steady_clock::now() - started;
+                if (tracing_) {
+                    const Tick at = own->time.load(std::memory_order_relaxed);
+                    trace(*own, 'w', static_cast<u8>(limiter), started, at, at);
+                }
             }
         }
     }
@@ -447,6 +533,12 @@ void Clock::run_until(Tick target) {
             wait_for_progress(seen);
         }
         held_ += std::chrono::steady_clock::now() - started;
+        if (tracing_) {
+            const Tick at = leader.time.load(std::memory_order_relaxed);
+            trace(leader, 'h',
+                  furthest_behind != nullptr ? static_cast<u8>(furthest_behind->index) : 0, started,
+                  at, at);
+        }
     }
 
     // Then every follower catches up, so that the whole machine stands at `target`.
@@ -500,6 +592,9 @@ void Clock::synchronize(Scheduler& from, Scheduler& to, const std::function<void
     }
 
     reading_ += std::chrono::steady_clock::now() - started;
+    if (tracing_) {
+        trace(leader, 'r', static_cast<u8>(follower.index), started, now, now);
+    }
 
     // The follower is held where it stands, so this thread can take its part. Messages due now,
     // such as the leader's own writes just before, land first, as they would before its events.
