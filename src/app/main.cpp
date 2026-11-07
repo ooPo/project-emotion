@@ -744,7 +744,7 @@ int usage() {
     std::println(stderr, "  --memcard <path>  keep a memory card in slot 1 in a file");
     std::println(stderr, "  --lookahead <cycles>  how far domains may run apart, which only");
     std::println(stderr, "                software sensitive to their timing should notice");
-    std::println(stderr, "  --disc <path>  put a disc image of 2048-byte sectors in the drive");
+    std::println(stderr, "  --disc <path>  put a disc image in the drive: .iso, .bin or .cue");
     std::println(stderr, "  --press <button>@<cycle>  press a controller button, and repeat");
     std::println(stderr, "  --dump-frame <path>  write the final frame as a PPM");
     std::println(stderr, "  --dump-audio <path>  write everything played as a WAV file");

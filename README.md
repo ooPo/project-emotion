@@ -3,9 +3,11 @@
 An educational PlayStation 2 emulator in C++23, named after the PS2's Emotion Engine.
 
 It's written to be read. Each chip is modelled on its own, knows only the ports it talks
-through, and is shaped like the hardware it stands for. Every run is exactly repeatable, so
-frames can be compared hash for hash, saved states resume to the same picture and sound, and the
-JIT is tested against the interpreter result for result.
+through, and is shaped like the hardware it stands for. Every run is exactly repeatable, on any
+number of threads, so frames can be compared hash for hash, saved states resume to the same
+picture and sound, the JIT is tested against the interpreter result for result, and the GPU's
+drawing against the CPU's pixel for pixel. Where the manuals fall short, the GS's rules were
+measured on a real PS2, and are written up in [GS hardware](docs/gs-hardware.md).
 
 ## What runs
 
@@ -15,8 +17,8 @@ JIT is tested against the interpreter result for result.
 - Katamari Damacy, through its tutorial, with analog sticks.
 - Homebrew built with PS2SDK, including gsKit samples and `libmpeg`.
 
-With `--jit --threaded` on a 16-thread desktop, the benchmark scenes run at about 105% of real
-speed for Katamari Damacy, 91% for Disgaea and 170% for Sonic.
+With `--jit --threaded` on a 16-thread desktop with an RTX 4060 Ti, the benchmark scenes run at
+about 205% of real speed for Katamari Damacy, 210% for Disgaea and 280% for Sonic.
 
 ## You supply the BIOS and the discs
 
@@ -24,14 +26,22 @@ Nothing copyrighted is in this repository, and nothing copyrighted should ever b
 it. Dump the BIOS from your own console and your discs from your own copies. `bios/`, `roms/`,
 `manuals/`, `screenshots/` and disc images are ignored by git.
 
+Disc images can be an `.iso` of 2048-byte sectors, a `.bin` of raw 2352-byte sectors, or a `.cue`
+sheet over one or more `.bin` files. Images too big for a CD are DVDs, dual-layer ones included.
+
 ## Building
 
 ```sh
-sudo apt install cmake ninja-build gdb ccache catch2 libboost-context-dev libsdl3-dev
+sudo apt install cmake ninja-build gdb ccache catch2 libboost-context-dev libsdl3-dev \
+    libvulkan-dev glslc vulkan-validationlayers mesa-vulkan-drivers
 cmake --preset release
 cmake --build --preset release
 ctest --preset release
 ```
+
+The GS draws through Vulkan compute shaders when a Vulkan device is there, and on CPU threads
+otherwise, or with `--software-gs`; both give the same pictures. Without the Vulkan packages it
+builds with the CPU's drawing only.
 
 The presets are `debug`, `release`, `asan` (address and undefined-behaviour sanitizers) and
 `profile` (release code without link-time optimization, so that `perf` attributes time to the
@@ -58,8 +68,10 @@ The last number is how many EE cycles to run; the EE runs at 294,912,000 a secon
 
 | Option | Does |
 |---|---|
-| `--jit` | Compiles EE code to x86-64 instead of interpreting it |
-| `--threaded` | Runs the IOP, and the graphics side, on threads of their own |
+| `--jit` | Compiles EE and VU code to x86-64 instead of interpreting it |
+| `--threaded` | Runs the IOP, the graphics side and the GS on threads of their own |
+| `--software-gs` | Draws on CPU threads instead of the GPU |
+| `--exact-floats` | Rounds VU floats exactly as the PS2 does, more slowly |
 | `--stats` | Reports the speed, and where each thread's time went |
 | `--save-state path@cycle`, `--load-state path` | Saves the machine partway, and resumes from it |
 | `--screenshots name@cycles` | Saves a picture to `screenshots/` every so many cycles |
@@ -75,8 +87,11 @@ TFGH push the left and right sticks.
 - `scripts/check-system` boots the BIOS, discs made on the fly, gsKit samples and an MPEG stream,
   and compares frame hashes with `tests/system/hashes.txt`. With `--jit`, it checks the JIT gives
   exactly the interpreter's frames.
-- `scripts/benchmark` times fixed scenes from real games and reports where host time went.
+- `scripts/benchmark --jit` times fixed scenes from real games, checks their frames against
+  `tests/system/scenes.txt`, and reports where host time went.
 - `build/release/tests/ps2_tests "[benchmark]"` times VU1 on its own.
+- `scripts/gs-probe` runs measurements on a real PS2 over ps2link, through `scripts/ps2link`,
+  and `PS2EMU_CLOCK_TRACE=<file>` records a timeline of the threads that Perfetto opens.
 
 ## Documents
 
@@ -86,6 +101,10 @@ TFGH push the left and right sticks.
   we'd build again knowing what we know now.
 - [Discoveries](docs/discoveries.md): everything that turned out differently from expected,
   kept as the work goes.
+- [GS hardware](docs/gs-hardware.md): the GS's rules as measured on a real PS2, for anyone
+  writing for it or emulating it.
+- [Decoupling](docs/decoupling.md): how the threads were taken out of lockstep, and what held
+  them back.
 
 ## Licence
 
