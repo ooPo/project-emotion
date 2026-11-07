@@ -1,8 +1,8 @@
 #include "gs/gs.h"
+#include "gs/gs_drawing.h"
 
 #include <catch2/catch_test_macros.hpp>
 #include <string>
-#include <vector>
 #include <vector>
 
 namespace {
@@ -125,6 +125,57 @@ TEST_CASE("data past the end of a transfer is ignored") {
     rig.gs.write_register(Gs::reg_hwreg, 0x4444444433333333);
 
     CHECK(rig.gs.vram().read_pixel(Psm::Ct32, 0, 1, 1, 0) == 0);
+}
+
+namespace {
+
+// Drawing that's never done until it's finished, so that uploads queue behind it.
+class BusyDrawing : public GsDrawing {
+public:
+    explicit BusyDrawing(Vram& vram) : vram_{vram} {}
+
+    void submit(const GsPrimitive&, std::shared_ptr<const GsClut>) override { busy_ = true; }
+    void submit(std::shared_ptr<const GsUpload> upload) override {
+        uploads_.push_back(std::move(upload));
+    }
+    void submit(std::shared_ptr<const GsClutLoad>) override {}
+    void finish() override {
+        for (const auto& upload : uploads_) {
+            upload->apply(vram_);
+        }
+        uploads_.clear();
+        busy_ = false;
+    }
+    bool idle() const override { return !busy_ && uploads_.empty(); }
+    HostTime host_time() const override { return {}; }
+
+private:
+    Vram& vram_;
+    bool busy_ = true;
+    std::vector<std::shared_ptr<const GsUpload>> uploads_;
+};
+
+} // namespace
+
+TEST_CASE("an upload behind queued draws lands as one written directly does") {
+    Rig rig;
+    rig.gs.use_drawing([](Vram& vram) { return std::make_unique<BusyDrawing>(vram); });
+
+    // Three by three, from the second column: the last doubleword's second pixel is past the
+    // end, and so is all of the one after it.
+    rig.begin_upload(Psm::Ct32, 3, 3, 1, 2);
+    for (u32 pair = 0; pair < 6; ++pair) {
+        rig.gs.write_register(Gs::reg_hwreg, (u64{pair * 2 + 2} << 32) | (pair * 2 + 1));
+    }
+
+    Vram& vram = rig.gs.vram();
+    for (u32 y = 0; y < 3; ++y) {
+        for (u32 x = 0; x < 3; ++x) {
+            CHECK(vram.read_pixel(Psm::Ct32, 0, 1, 1 + x, 2 + y) == y * 3 + x + 1);
+        }
+    }
+    CHECK(vram.read_pixel(Psm::Ct32, 0, 1, 4, 4) == 0);
+    CHECK(vram.read_pixel(Psm::Ct32, 0, 1, 1, 5) == 0);
 }
 
 TEST_CASE("a download returns what an upload wrote") {

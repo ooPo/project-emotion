@@ -31,9 +31,16 @@ struct VramPages {
             result.pages.set();
             return result;
         }
-        for (u32 page = first; page < end; ++page) {
-            result.pages.set(page % count);
-        }
+        // Shifts move whole words, where setting each page in turn took most of the GS's time.
+        const auto run = [](u32 from, u32 to) {
+            std::bitset<count> ones;
+            ones.set();
+            return to <= from ? std::bitset<count>{} : (ones >> (count - (to - from))) << from;
+        };
+        const u32 length = end - first;
+        first %= count;
+        end = first + length;
+        result.pages = end <= count ? run(first, end) : run(first, count) | run(0, end - count);
         return result;
     }
 

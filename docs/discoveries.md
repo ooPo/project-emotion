@@ -1666,6 +1666,26 @@ they were. Emitting the FPU's arithmetic in the JIT itself could halve what's le
 12% of the work on one thread, and finding the pages each primitive draws to another 3.6%. They
 run on the GS's thread, which mostly waits for the graphics domain, so they cost little time.
 
+### The GS's bookkeeping, not its drawing
+
+*Observed.* VU1's JIT already emits its upper arithmetic natively, since host floats are the
+default (`--exact-floats` asks for the exact ones): what it leaves to the interpreter is about
+3% of the work. Grouped by kind, the largest share of the work on one thread was the GS's, and in
+Disgaea's battle its thread was busy three quarters of the time. Of that: queueing uploaded
+pixels one at a time, 21%; register writes, 20%; the page sets of each primitive, 17%; and
+composing scanlines, 16%.
+
+*Decision.* A page set's range now comes from two shifts of a full set, a word at a time, rather
+than setting up to 512 pages one by one. An upload queued behind draws takes a doubleword's
+pixels at once, with the position moved past them by arithmetic. Disgaea went from 173% of real
+speed to 201%, its GS thread from 73% busy to 58%; the others stayed where they were.
+
+*Observed.* Of the register writes, more than a third was making CLUT loads: a 1 KB CLUT and a
+load for the drawing thread each time TEX0 asks for one, which Disgaea does before every
+sprite, though most reload what's there. Leaving out a load that repeats the last, with nothing
+written since where it reads, gained 2%, and would draw wrong colours if any way of writing
+VRAM were missed, so it was left out.
+
 ## Still unexplained
 
 - What the block at `0x1A000000` is.

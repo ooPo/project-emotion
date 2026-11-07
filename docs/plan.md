@@ -274,9 +274,11 @@ changes them:
       185% to 264%
 - [x] ~~The EE running ahead of the graphics domain while no VIFcode with its I bit is on its
       way~~: exact, but the wait moved into reads of VPU_STAT, so no faster; left out
-- [ ] The graphics domain faster, now the largest share of the work: OPMULA and OPMSUB on four
-      lanes at once is done (177% to 179%); next, VU1's JIT emitting its arithmetic itself
-      rather than calling the interpreter for each instruction, VIF1's pump and the GIF
+- [ ] The graphics domain faster: OPMULA and OPMSUB on four lanes at once is done (177% to
+      179%). VU1's JIT already emits its arithmetic with host floats, the default, so what's
+      left is spread out: lower instructions left to the interpreter, VIF1's pump, the GIF
+- [x] The GS's bookkeeping: page ranges a word at a time, and queued uploads a doubleword at a
+      time (Disgaea 173% to 201%)
 - [x] The EE's FPU without its dispatch: each instruction's function keeps only its own case,
       with the arithmetic inline (Katamari 179% to 194%)
 - [ ] A GPU GS, as [architecture.md](architecture.md#the-gpu-gs) describes, which drawing
@@ -304,7 +306,8 @@ changes them:
         `--software-gs` for the CPU's drawing threads, the system checks and scenes passing on
         both with the same pictures, and snapshots and frame dumps through copies back
   - [ ] The display composed on the GPU, line by line in order with the draws, and shown
-        through a swapchain, so that frames needn't come back to the CPU
+        through a swapchain, so that frames needn't come back to the CPU: composing it is now
+        the largest piece of the GS's own work
 
 **Done when:** the benchmark scenes run at several times real speed, with the same frames on
 any number of threads, and the exact paths still pass their differential tests.

@@ -435,6 +435,18 @@ void Gs::write_transfer_pixels(std::span<const u32> pixels) {
                           (top + transfer_y_) % coordinate_range, pixel);
             advance_transfer();
         }
+    } else if (const u32 columns = static_cast<u32>(bits(registers_[reg_trxreg], 11, 0));
+               columns != 0 && transfer_active_) {
+        // As many as are left of the area, in one go, and the position moved past them.
+        const u64 total = u64{columns} * bits(registers_[reg_trxreg], 43, 32);
+        const u64 done = u64{transfer_y_} * columns + transfer_x_;
+        const auto taken = static_cast<std::size_t>(std::min<u64>(pixels.size(), total - done));
+        start_upload();
+        upload_->pixels.insert(upload_->pixels.end(), pixels.begin(), pixels.begin() + taken);
+        const u64 reached = done + taken;
+        transfer_x_ = static_cast<u32>(reached % columns);
+        transfer_y_ = static_cast<u32>(reached / columns);
+        transfer_active_ = reached < total;
     } else {
         for (const u32 pixel : pixels) {
             if (!transfer_active_) {
@@ -452,6 +464,11 @@ void Gs::write_transfer_pixels(std::span<const u32> pixels) {
 // Queued draws might read what an upload replaces, or write over it later, so it waits in line
 // behind them. Until then, its pages count as being drawn.
 void Gs::queue_transfer_pixel(u32 value) {
+    start_upload();
+    upload_->pixels.push_back(value);
+}
+
+void Gs::start_upload() {
     if (!upload_) {
         const u64 buffer = registers_[reg_bitbltbuf];
         const u64 position = registers_[reg_trxpos];
@@ -471,7 +488,6 @@ void Gs::queue_transfer_pixel(u32 value) {
         upload_->pixels.reserve(bits(size, 11, 0) * bits(size, 43, 32));
         drawn_pages_.add(transfer_pages_);
     }
-    upload_->pixels.push_back(value);
 }
 
 void Gs::write_transfer_pixel(u32 value) {
