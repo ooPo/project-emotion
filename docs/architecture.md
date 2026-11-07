@@ -105,7 +105,11 @@ rules. In brief:
   leader's time.
 - Messages between two followers can take less than the lookahead, set per
   pair: the GIF's writes reach the GS in 64 cycles, since the GS never speaks
-  back.
+  back. A pair that nothing was built to connect carries nothing, and doesn't
+  bound the receiver at all.
+- A follower that can't send the leader anything until the leader changes it
+  is quiet, and doesn't bound the leader: the GS, while IMR masks every
+  interrupt it raises. See [decoupling.md](decoupling.md).
 - Any number of threads can run the followers, the leader's included, since
   which thread runs a step doesn't change what it does.
 - Waits spin briefly, then back off to sleeping.

@@ -97,14 +97,30 @@ It is much larger:
 
 ## The plan
 
-1. **The GS's promise.** Small, exact, and measurable at once: the EE no longer waits for the
-   GS in any of the scenes. The EE's side keeps IMR's history from its own writes, and the clock
-   takes a promise from each follower in place of its time plus the lookahead. A test drives a GS
-   that unmasks an interrupt mid-run and checks that its interrupt arrives exactly when it does
-   today.
-2. **The graphics domain's promise,** with a skimmer for VIF1's command stream on the EE's side,
-   tested against VIF1's own parsing on random streams, if the timeline still shows the EE
-   held behind the graphics domain.
+1. **The GS's promise.** Done, more simply than planned. The EE writes IMR synchronously, with
+   the GS standing at the EE's exact time, so no history is needed: the GS tells the clock it's
+   quiet whenever IMR masks everything, and the clock leaves a quiet follower out of the
+   leader's bound. With the JIT, Katamari went from 154% of real speed to 177%, Disgaea's battle
+   from 127% to 173%, and Sonic from 185% to 264%, with the same pictures. Now the EE spends,
+   over two seconds of Katamari, 21% of its time held behind the graphics domain, 15% reading
+   the GS, which keeps the graphics domain's pace, and 12% reading the graphics domain.
+2. **The graphics domain's promise.** VIF1's interrupt is the only thing the graphics domain
+   sends the EE. Unlike IMR, a VIFcode's I bit arrives as data, which VIF1 reaches later, so the
+   promise needs counting on both sides:
+   - On the EE's side, a skimmer reads VIF1's stream as it leaves, DMA and FIFO writes alike,
+     knowing each VIFcode's length from the code and STCYCL, and notes the time of each one
+     with its I bit set.
+   - VIF1 counts the interrupts it has raised, and the graphics domain publishes the count with
+     its time, after handing over the messages, so the EE never sees a count before the
+     interrupts it covers.
+   - The graphics domain's bound for the EE is then never when every I bit the EE has sent has
+     been answered, and otherwise the later of its time and the oldest unanswered one's, plus
+     the lookahead.
+   - A VIF1 reset, written synchronously, clears both. Saved states would need the skimmer's
+     state and its unanswered times, which changes the format, unless the skimmer can start
+     over from VIF1's own state when a state loads.
+
+   It's tested against VIF1's own parsing on random streams, and by the system checks.
 3. **Speculation,** only if what's left is still the IOP or reads, and worth what it costs.
 
 After each, the timeline says what holds the EE next, and the system checks and scenes must give

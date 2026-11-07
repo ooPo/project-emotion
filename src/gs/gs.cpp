@@ -82,14 +82,25 @@ void Gs::raise_status(u32 flag) {
 // The line follows whichever flags are set and unmasked, so unmasking a flag that went up long ago
 // interrupts straight away. gsKit installs its h-sync handler that way, and waits on it forever.
 void Gs::update_interrupt() {
-    const u64 sources = beam_interrupts_ ? csr_flags : csr_flags & ~(csr_hsync | csr_vsync);
-    const bool asserted = (csr_ & sources & ~(imr_ >> imr_shift)) != 0;
+    const bool asserted = (csr_ & unmasked_sources()) != 0;
     const bool rising = asserted && !interrupt_line_;
 
     interrupt_line_ = asserted;
 
     if (rising && on_interrupt) {
         on_interrupt();
+    }
+}
+
+// The CSR flags that raise on_interrupt.
+u64 Gs::unmasked_sources() const {
+    const u64 sources = beam_interrupts_ ? csr_flags : csr_flags & ~(csr_hsync | csr_vsync);
+    return sources & ~(imr_ >> imr_shift);
+}
+
+void Gs::tell_quiet() {
+    if (on_quiet) {
+        on_quiet(unmasked_sources() == 0);
     }
 }
 
@@ -667,6 +678,7 @@ void Gs::write(u32 address, unsigned, u128 value) {
         break;
     case imr_address:
         imr_ = written;
+        tell_quiet(); // First, since unmasking a flag already up interrupts at once
         update_interrupt();
         break;
     case busdir_address: busdir_ = written; break;

@@ -132,6 +132,71 @@ private:
     }
 };
 
+// A follower's switch, which the leader turns on through a reach, as the EE writes the GS's IMR.
+// While off, the follower can't send, and with `quiet`, tells the clock so.
+class Gate : public IoDevice {
+public:
+    bool open = false;
+    std::function<void(bool)> on_quiet;
+
+    u128 read(u32, unsigned) override { return {}; }
+    void write(u32, unsigned, u128 written) override {
+        open = written.words[0] != 0;
+        if (on_quiet) {
+            on_quiet(!open);
+        }
+    }
+};
+
+// Writes `value` to its target at `at`, then idles.
+class Opener : public Process {
+public:
+    Opener(Scheduler& scheduler, Tick at, u32 value)
+        : Process{scheduler, "opener", 1}, at_{at}, value_{value} {}
+
+    IoDevice* target = nullptr;
+
+private:
+    void main() override {
+        wait(at_);
+        u128 value{};
+        value.words[0] = value_;
+        target->write(0, 4, value);
+        for (;;) {
+            wait(1000);
+        }
+    }
+
+    Tick at_;
+    u32 value_;
+};
+
+// A follower ticking every 40, which calls the leader through its gate, opened at 500.
+std::vector<Received> gated_trace(bool quiet, bool cheat = false) {
+    MachineBuilder m{Scheduler::default_slice, window};
+    auto& listener = m.add<Ticker>(Tick{1000000});
+    auto& opener = m.add<Opener>(Tick{500}, 1u);
+    listener.on_tick = [](int) {};
+    m.use_domain(1);
+    auto& sender = m.add<Ticker>(Tick{40});
+    auto& gate = m.add<Gate>();
+    const auto call = m.link(&sender, &listener, [&listener](int value) { listener.hear(value); });
+    sender.on_tick = [&gate, call, cheat](int value) {
+        if (gate.open || cheat) {
+            call(value);
+        }
+    };
+    opener.target = &m.reach(&opener, gate);
+    if (quiet) {
+        gate.on_quiet = m.quieter(&gate);
+        gate.on_quiet(true);
+    }
+
+    Machine machine = m.build();
+    machine.run_until(1000);
+    return listener.heard;
+}
+
 enum class Split { LeaderToFollower, FollowerToLeader };
 
 // A source feeding a sink, run to 5,000 in steps of `step`.
@@ -341,4 +406,20 @@ TEST_CASE("the clock reports host time and messages for each domain") {
     CHECK(stats->messages[0] >= trace.size());
     CHECK(stats->messages[1] == 0);
     CHECK(stats->reads[1] == 0);
+}
+
+TEST_CASE("a quiet follower's messages arrive just as they would have") {
+    // The gate opens at 500, so ticks from 520 to 880 arrive 100 later.
+    std::vector<Received> expected;
+    for (int tick = 13; tick <= 22; ++tick) {
+        expected.push_back({tick, Tick(tick) * 40 + window});
+    }
+    CHECK(gated_trace(false) == expected);
+    for (int run = 0; run < 20; ++run) {
+        REQUIRE(gated_trace(true) == expected);
+    }
+}
+
+TEST_CASE("a quiet follower that sends the leader anything is a mistake") {
+    CHECK_THROWS(gated_trace(true, true));
 }

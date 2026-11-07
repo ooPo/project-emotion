@@ -187,6 +187,7 @@ public:
         if (sender == receiver) {
             return;
         }
+        add_route(sender, receiver);
         if constexpr (!std::is_same_v<T, u128>) {
             throw std::logic_error{"a channel between domains must carry quadwords"};
         } else {
@@ -258,6 +259,7 @@ private:
 
         u32 handler = 0;
         if (sender != receiver) {
+            add_route(sender, receiver);
             handler = clock->add_handler([action](const Clock::Arguments& arguments) {
                 [&]<std::size_t... I>(std::index_sequence<I...>) {
                     action(static_cast<Parameters>(arguments[I])...);
@@ -276,7 +278,13 @@ private:
     }
 
 public:
-    Machine build() { return std::move(machine_); }
+    // Every route between domains that nothing was built to use carries nothing, so the receiver
+    // needn't wait for the sender at all.
+    Machine build();
+
+    // A way for a device in follower `follower` to say whether it is quiet towards the leader: see
+    // Clock::set_quiet(), whose rules for when it may change apply. In one domain, it does nothing.
+    std::function<void(bool)> quieter(const void* follower);
 
 private:
     struct Place {
@@ -299,5 +307,10 @@ private:
 
     Machine machine_;
     std::size_t current_ = 0;
+    std::vector<std::pair<std::size_t, std::size_t>> routes_; // Sender and receiver, by domain
+
+    void add_route(std::size_t sender, std::size_t receiver) {
+        routes_.emplace_back(sender, receiver);
+    }
     std::vector<Place> places_;
 };

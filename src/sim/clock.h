@@ -57,6 +57,12 @@ public:
     // speaks to the other, as the GIF does to the GS. Set it before the first run.
     void set_latency(Scheduler& from, Scheduler& to, Tick latency);
     std::size_t domains() const { return domains_.size(); }
+
+    // Whether a follower can send the leader anything before the leader next changes it, as a GS
+    // can't with every interrupt masked. A quiet follower doesn't hold the leader back, however
+    // far behind it falls. Only the leader changes it, from its own thread, while the follower
+    // can't move: through synchronize(), standing at the leader's time, or between runs.
+    void set_quiet(Scheduler& follower, bool quiet);
     Tick lookahead() const { return lookahead_; }
 
     // Where the last run_until() left every domain.
@@ -151,6 +157,7 @@ private:
         u32 index;
         std::atomic<Tick> time{0};         // How far it has run, published to the others
         std::atomic<bool> stepping{false}; // Claimed by whichever thread runs it next
+        std::atomic<bool> quiet{false};    // Sends the leader nothing; see set_quiet()
 
         // What it has sent each domain since it last published, which no domain can need until
         // it publishes a time past them, so they go over then, a batch at a time.
@@ -186,6 +193,8 @@ private:
 
     Domain& domain_of(const Scheduler& scheduler);
     Tick latency(u32 from, u32 to) const;
+    Tick bound(const Domain& from, const Domain& to) const;
+    void check_route(const Domain& sender, u32 receiver) const;
     void arrive(Domain& from, const Domain& to, const Message& message);
     void hand_over(Domain& from);
     void compact(Domain& domain);

@@ -230,6 +230,8 @@ Ps2 make_ps2(std::span<const u8> bios, Tick lookahead) {
     // follow the beam, from the blanks on the EE's side.
     gs.on_interrupt = m.link(&gs, &intc, [&intc] { intc.raise(EeIntc::gs); });
     gs.leave_beam_interrupts();
+    gs.on_quiet = m.quieter(&gs);
+    gs.tell_quiet();
     blanks.on_interrupt = [&intc] { intc.raise(EeIntc::gs); };
     // The blanks reach the EE at once, and the IOP as messages from the leading domain, which
     // arrive at the time they were sent.

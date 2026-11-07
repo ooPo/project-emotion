@@ -81,8 +81,7 @@ u8 Clock::bound_of(const Domain& domain, Tick safe) const {
     }
     for (const auto& other : domains_) {
         if (other.get() != &domain &&
-            other->time.load(std::memory_order_acquire) + latency(other->index, domain.index) ==
-                safe) {
+            bound(*other, domain) == safe) {
             return static_cast<u8>(other->index);
         }
     }
@@ -159,6 +158,23 @@ Tick Clock::latency(u32 from, u32 to) const {
     return latency_[from * domains_.size() + to];
 }
 
+// How far `to` may run before it could hear from `from`: never, for a follower that can't send it
+// anything, by its latency or by being quiet towards the leader.
+Tick Clock::bound(const Domain& from, const Domain& to) const {
+    const Tick latency = this->latency(from.index, to.index);
+    if (latency == never || (to.index == 0 && from.quiet.load(std::memory_order_relaxed))) {
+        return never;
+    }
+    const Tick reached = from.time.load(std::memory_order_acquire);
+    return reached >= never - latency ? never : reached + latency;
+}
+
+void Clock::set_quiet(Scheduler& follower, bool quiet) {
+    Domain& domain = domain_of(follower);
+    assert(domain.index != 0);
+    domain.quiet.store(quiet, std::memory_order_relaxed);
+}
+
 void Clock::set_time(Tick time) {
     time_ = time;
     target_ = time;
@@ -232,9 +248,21 @@ void Clock::send(Scheduler& from, u32 stream, const u128& item) {
     send(domain_of(from).index, stream, item);
 }
 
+// A message a domain promised never to send would arrive after its receiver had run past it, so
+// sending one is a mistake in how the machine was built, or in a device's quiet.
+void Clock::check_route(const Domain& sender, u32 receiver) const {
+    if (latency(sender.index, receiver) == never) {
+        throw std::logic_error{"a domain sent a message on a route it was built without"};
+    }
+    if (receiver == 0 && sender.quiet.load(std::memory_order_relaxed)) {
+        throw std::logic_error{"a quiet domain sent the leader a message"};
+    }
+}
+
 void Clock::post(u32 from, u32 to, u32 handler, const Arguments& arguments) {
     Domain& sender = *domains_[from];
     const Domain& receiver = *domains_[to];
+    check_route(sender, receiver.index);
     ++sender.messages;
     arrive(sender, receiver,
            Message{sender.scheduler->now() + latency(sender.index, receiver.index),
@@ -249,6 +277,7 @@ void Clock::post(u32 from, u32 to, u32 handler, const Arguments& arguments) {
 void Clock::send(u32 from, u32 stream, const u128& item) {
     Domain& sender = *domains_[from];
     const u32 receiver = stream_domains_[stream];
+    check_route(sender, receiver);
     ++sender.messages;
     arrive(sender, *domains_[receiver],
            Message{sender.scheduler->now() + latency(sender.index, receiver),
@@ -267,8 +296,7 @@ Tick Clock::safe_time(const Domain& domain) const {
         if (other.get() == &domain) {
             continue;
         }
-        const Tick reached = other->time.load(std::memory_order_acquire);
-        safe = std::min(safe, reached + latency(other->index, domain.index));
+        safe = std::min(safe, bound(*other, domain));
     }
     return safe;
 }
@@ -453,8 +481,7 @@ void Clock::work(std::size_t thread, std::size_t count) {
                 Tick safe = target_.load(std::memory_order_acquire);
                 for (const auto& other : domains_) {
                     if (other.get() != own) {
-                        const Tick reached = other->time.load(std::memory_order_acquire) +
-                                             latency(other->index, own->index);
+                        const Tick reached = bound(*other, *own);
                         if (reached < safe) {
                             safe = reached;
                             limiter = other->index;
@@ -517,11 +544,8 @@ void Clock::run_until(Tick target) {
         Domain* furthest_behind = nullptr;
         for (std::size_t index = 1; index < domains_.size(); ++index) {
             Domain& follower = *domains_[index];
-            const Tick limit = follower.time.load(std::memory_order_relaxed) +
-                               latency(follower.index, leader.index);
             if (furthest_behind == nullptr ||
-                limit < furthest_behind->time.load(std::memory_order_relaxed) +
-                            latency(furthest_behind->index, leader.index)) {
+                bound(follower, leader) < bound(*furthest_behind, leader)) {
                 furthest_behind = &follower;
             }
         }

@@ -1,6 +1,8 @@
 #include "gs/gs.h"
 
 #include <catch2/catch_test_macros.hpp>
+#include <string>
+#include <vector>
 #include <vector>
 
 namespace {
@@ -224,6 +226,24 @@ TEST_CASE("an unmasked event interrupts once until acknowledged") {
 
     rig.gs.write_register(Gs::reg_finish, 0);
     CHECK(rig.interrupts == 2);
+}
+
+TEST_CASE("the GS says it's quiet while IMR masks every interrupt, before it interrupts") {
+    Rig rig;
+    std::vector<std::string> heard;
+    rig.gs.on_quiet = [&](bool quiet) { heard.push_back(quiet ? "quiet" : "speaking"); };
+    rig.gs.on_interrupt = [&] { heard.push_back("interrupt"); };
+    rig.gs.leave_beam_interrupts();
+    rig.gs.write_register(Gs::reg_finish, 0);
+
+    // Unmasking only the beam's interrupts, which the GS leaves to the EE's side, keeps it quiet.
+    rig.gs.write(imr, 8, quad(0x7F00 & ~(u64{3} << 10)));
+    // Unmasking FINISH, which is already up, interrupts at once, but after saying so.
+    rig.gs.write(imr, 8, quad(0x7F00 & ~(u64{1} << 9)));
+    rig.gs.write(imr, 8, quad(0xFF00));
+
+    const std::vector<std::string> expected = {"quiet", "speaking", "interrupt", "quiet"};
+    CHECK(heard == expected);
 }
 
 TEST_CASE("privileged registers hold their values") {

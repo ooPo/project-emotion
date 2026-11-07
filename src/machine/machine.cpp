@@ -1,6 +1,8 @@
 #include "machine/machine.h"
 
 #include <algorithm>
+#include <cassert>
+#include <limits>
 #include <stdexcept>
 #include <string_view>
 
@@ -144,6 +146,31 @@ void MachineBuilder::use_domain(std::size_t domain) {
         }
     }
     current_ = domain;
+}
+
+Machine MachineBuilder::build() {
+    if (Clock* clock = machine_.clock_.get()) {
+        const std::size_t count = machine_.schedulers_.size();
+        for (std::size_t from = 1; from < count; ++from) {
+            for (std::size_t to = 0; to < count; ++to) {
+                if (from != to && std::ranges::find(routes_, std::pair{from, to}) == routes_.end()) {
+                    clock->set_latency(*machine_.schedulers_[from], *machine_.schedulers_[to],
+                                       std::numeric_limits<Tick>::max());
+                }
+            }
+        }
+    }
+    return std::move(machine_);
+}
+
+std::function<void(bool)> MachineBuilder::quieter(const void* follower) {
+    Clock* clock = machine_.clock_.get();
+    if (clock == nullptr) {
+        return [](bool) {};
+    }
+    Scheduler* scheduler = machine_.schedulers_[domain_of(follower)].get();
+    assert(scheduler != machine_.schedulers_.front().get());
+    return [clock, scheduler](bool quiet) { clock->set_quiet(*scheduler, quiet); };
 }
 
 std::size_t MachineBuilder::domain_of(const void* part) const {

@@ -1575,6 +1575,31 @@ handover out of each round, but left the graphics thread busy three quarters of 
 Katamari went to 150% from 154%, Disgaea to 130% from 129%, and Sonic to 191% from 179%. It's
 not a clear win, and it changes the number of domains every saved state has, so it was left out.
 
+### The GS can't interrupt, so the EE needn't wait for it
+
+*Observed.* In all three benchmark scenes the GS's IMR is 0xFF00, which masks every GS
+interrupt, yet the GS was what held the EE back most: 130 ms of every second of Katamari. Only
+the EE writes IMR, and it does so through a synchronous write, with the GS standing at the EE's
+exact time.
+
+*Decision.* The GS tells the clock whether IMR masks every interrupt it can raise, whenever IMR
+is written and when a state loads. While it does, the GS is quiet towards the EE and doesn't
+bound how far the EE runs; it tells the clock before letting through an interrupt that
+unmasking releases. Nothing the guest sees changes: the system checks give the same pictures,
+with the interpreter and the JIT, and states resume exactly. With the JIT, Katamari went from
+154% of real speed to 177%, Disgaea's battle from 127% to 173%, and Sonic from 185% to 264%.
+
+*Decision.* Routes between domains that nothing was built to use now carry no messages at all,
+so the receiver never waits on the sender: the GS sends only to the EE, the IOP only to the EE,
+the graphics domain only to the GS and the EE. Alone, that changed nothing measurable, since
+each was bounded by the leader anyway; it stays because a message on such a route is now an
+error, as is one from a quiet domain, instead of a silent loss of determinism.
+
+*Observed.* Over two seconds of Katamari afterwards, the EE spends 21% of its host time held
+behind the graphics domain, 15% reading the GS and 12% reading the graphics domain. The GS now
+runs at the graphics domain's pace, so a read of CSR waits for both to catch up, about 470 us
+each.
+
 ## Still unexplained
 
 - What the block at `0x1A000000` is.

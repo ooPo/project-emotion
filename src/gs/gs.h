@@ -31,6 +31,9 @@ public:
                 privileged_, csr_, imr_, interrupt_line_, busdir_, signal_id_, label_id_, scanout_,
                 transfer_active_, transfer_x_, transfer_y_, transfer_bytes_);
         video_.serialize(archive);
+        if (archive.loading()) {
+            tell_quiet();
+        }
     }
 
     static constexpr u32 base_address = 0x12000000;
@@ -121,6 +124,12 @@ public:
 
     std::function<void()> on_interrupt;
 
+    // Told, whenever IMR changes, whether every source of on_interrupt is masked, so that the GS
+    // can't interrupt until IMR changes again. Only the EE writes IMR, so its side can run ahead
+    // while it's so.
+    std::function<void(bool)> on_quiet;
+    void tell_quiet();
+
     // How many fields have been shown since counting began, and in how many the picture had
     // changed, which is the frame rate the game reached. Hashing each field's picture costs a
     // little, so it's off until asked for.
@@ -136,6 +145,7 @@ public:
     void leave_beam_interrupts() { beam_interrupts_ = false; }
 
 private:
+    u64 unmasked_sources() const;
     void kick_vertex(u64 packed_xy_z, bool has_fog, bool draws);
     void draw_primitive();
     void finish_drawing();
