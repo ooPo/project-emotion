@@ -49,6 +49,14 @@ sequence works, and returned an uploaded 64x32 image unchanged:
 
 Writing image data to HWREG through A+D, one doubleword at a time, uploads as IMAGE mode does.
 
+A read has to fit one DMA: QWC is 16 bits, so at most 65,535 quadwords, and a larger area goes
+in strips of rows, each with its own TRXPOS. Asked for more, the channel moves nothing, and the
+GS, still part-way through the transfer, never signals FINISH for the next one.
+
+Neither a transfer of zero width or height (start-up code writes zero to every register, TRXDIR
+included) nor HWREG writes past the end of an upload leave the GS waiting; a 256x256 PSMCT24
+upload finished with its 24,576 doublewords and with 32,768.
+
 ### Talking to ps2link
 
 ps2link takes commands, and sends console output, as UDP on port `0x4712`, and serves `host:`
@@ -228,6 +236,23 @@ product on its own. It matched all 12,288 channels of rows of flat fogged sprite
 varies across the triangle, the remaining differences come from interpolating F, as with
 colour.
 
+### Whole frames
+
+`ps2emu --record-gs <file>@<frames>` records every GS register write a program makes, up to so
+many FINISH writes, and `scripts/gs-frame` plays the recording on the PS2 and in the emulator,
+after clearing all of VRAM, then compares all of VRAM. Recorded from PS2SDK's draw samples
+(`scripts/ps2sdk-samples`):
+
+- **vu1**, textured cubes drawn through VU1: all 4 MB of VRAM match.
+- **cube**, flat-coloured with AA1 set: everything matches but 665 pixels along the edges, where
+  the GS antialiases. An edge pixel takes its coverage as alpha, blends the colour toward what's
+  there by it, and stores the coverage in the alpha channel; a face's pixel at 0x6F coverage of
+  0x80 blue over black came out as blue 0x6F, alpha 0x6F.
+- **teapot**, Gouraud-shaded and blended: about 3% of pixels differ by one step in one channel,
+  the colour interpolation's ±1 above.
+- **texture**: after a screen clear whose sprites run off the right of the 2048-pixel window, a
+  read back from local memory moves nothing, though FINISH arrives. Why isn't known.
+
 ## Still to measure
 
 - The exact arithmetic of colour, Z and texture coordinates across triangles, within and
@@ -235,3 +260,5 @@ colour.
 - What large sprites do beyond the truncated reciprocal.
 - S and T on sprites, and levels of detail and mipmaps.
 - Lines and points, and drawing into the 16 and 24 bit formats.
+- Antialiasing with AA1: how coverage is worked out, and what it does to Z and blending.
+- Why a read back stops working after sprites drawn past the window's right edge.

@@ -199,7 +199,12 @@ frame hash is stable across runs.
       the EE for a reply, and every IOP thread asleep. S command 0x1B is sceCdCancelPOffRdy,
       which PCSX2 answers with a zero byte too, so a SIF message lost around the reboot is the
       next thing to look for
-- [ ] Gran Turismo 4: grey shapes where its opening should be
+- [ ] Gran Turismo 4: plays its opening film, but with wedges of picture misplaced; next, record
+      one of its frames from a state, with VRAM's contents first, and compare it with the PS2
+- [x] A baseline for 3D: PS2SDK's draw samples, compared with the PS2 frame by frame
+      (`scripts/gs-frame`): VU1's cubes exact, the cube off only where it antialiases
+- [ ] AA1 antialiasing, measured on the PS2
+- [ ] Gouraud colour exactly, rather than within one step
 - [ ] Tekken Tag Tournament's PAL demo: stays on Namco's logo
 - [ ] Shadow of the Colossus: reaches its opening, at a fraction of real speed
 - [x] Saving and resuming the machine with `--save-state` and `--load-state`

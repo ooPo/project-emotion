@@ -115,6 +115,9 @@ void Gs::begin_line(const GsBeam& beam) {
 }
 
 void Gs::write_register(u8 address, u64 value) {
+    if (on_register_write) {
+        on_register_write(address, value);
+    }
     registers_[address] = value;
 
     switch (address) {

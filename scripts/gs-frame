@@ -1,0 +1,245 @@
+#!/usr/bin/env python3
+"""Holds whole frames of real drawing to a real PS2's.
+
+usage: gs-frame <name> [--host <address>] [--offline]
+
+Plays build/gsframe/<name>.rec, which `ps2emu --record-gs` makes from a program running in the
+emulator, through gs-replay and on a PS2 through tests/hardware/gs_probe.c, after clearing all of
+VRAM in both. Then it reads all of VRAM back from each, compares them byte for byte, and saves
+pictures of each frame buffer the recording drew to, from both, in build/gsframe. The PS2's
+answers are kept in tests/hardware/results, so --offline compares with those instead.
+
+For a PS2SDK sample, for example:
+    ps2emu --bios <bios> --elf teapot.elf --record-gs build/gsframe/teapot.rec@5 1500000000
+    scripts/gs-frame teapot
+"""
+import argparse
+import gzip
+import pathlib
+import struct
+import subprocess
+import sys
+import zlib
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+WORK = ROOT / "build/gsframe"
+PROBE_WORK = ROOT / "build/probe"
+RESULTS = ROOT / "tests/hardware/results"
+REPLAY = ROOT / "build/release/src/gs-replay"
+PS2DEV = ROOT / "scripts/ps2dev"
+
+PRIM, RGBAQ, XYZ2, XYOFFSET_1, PRMODECONT = 0x00, 0x01, 0x05, 0x18, 0x1A
+SCANMSK, SCISSOR_1, ALPHA_1, DTHE, COLCLAMP, TEST_1 = 0x22, 0x40, 0x42, 0x45, 0x46, 0x47
+PABE, FBA_1, FRAME_1, ZBUF_1 = 0x49, 0x4A, 0x4C, 0x4E
+SPRITE = 6
+
+VRAM_WIDTH, VRAM_HEIGHT = 2048, 512  # All 4 MB, as 32-bit pixels
+BYTES_PER_PIXEL = {0x00: 4, 0x01: 4, 0x02: 2, 0x0A: 2, 0x30: 4, 0x31: 4, 0x32: 2, 0x3A: 2}
+
+
+class Commands:
+    def __init__(self):
+        self.words = [b"GSPROBE1"]
+
+    def reg(self, register, value):
+        self.words.append(struct.pack("<QQQ", 1, register, value))
+
+    def read(self, bitbltbuf, width, height, bytes_per_pixel):
+        """In strips of rows, since a DMA moves at most 65,535 quadwords."""
+        rows = max(1, 65535 * 16 // (width * bytes_per_pixel))
+        for top in range(0, height, rows):
+            count = min(rows, height - top)
+            self.words.append(struct.pack("<QQQQQ", 2, bitbltbuf, top << 16,
+                                          width | (count << 32),
+                                          width * count * bytes_per_pixel // 16))
+
+    def bytes(self):
+        return b"".join(self.words) + struct.pack("<Q", 0)
+
+
+def clear_vram(commands):
+    """Every byte of VRAM to zero, so the PS2 and the emulator start alike, then the registers a
+    recording might not set back to a known state."""
+    commands.reg(PRMODECONT, 1)
+    commands.reg(FRAME_1, (VRAM_WIDTH // 64) << 16)
+    commands.reg(ZBUF_1, 1 << 32)  # Z writes off
+    commands.reg(XYOFFSET_1, 0)
+    commands.reg(SCISSOR_1, (VRAM_WIDTH - 1) << 16 | (VRAM_HEIGHT - 1) << 48)
+    commands.reg(TEST_1, (1 << 16) | (1 << 17))
+    for register, value in ((ALPHA_1, 0), (PABE, 0), (FBA_1, 0), (DTHE, 0), (COLCLAMP, 1),
+                            (SCANMSK, 0)):
+        commands.reg(register, value)
+    commands.reg(PRIM, SPRITE)
+    commands.reg(RGBAQ, 0)
+    commands.reg(XYZ2, 0)
+    commands.reg(XYZ2, (VRAM_WIDTH * 16) | ((VRAM_HEIGHT * 16) << 16))
+
+
+def recorded_writes(path):
+    data = path.read_bytes()
+    if data[:8] != b"GSPROBE1":
+        sys.exit(f"{path} isn't a recording")
+    return [struct.unpack_from("<QQQ", data, at) for at in range(8, len(data) - 23, 24)]
+
+
+def recorded_writes_from(commands):
+    """The register writes in a saved command file, past the clear that starts it."""
+    writes = []
+    at = 8
+    while at + 8 <= len(commands):
+        kind = struct.unpack_from("<Q", commands, at)[0]
+        if kind == 1:
+            writes.append(struct.unpack_from("<QQQ", commands, at))
+            at += 24
+        elif kind == 2:
+            at += 40
+        else:
+            break
+    return writes
+
+
+def frame_buffers(writes):
+    """The frame buffers drawn to, by base page, with their width and format, the last two."""
+    buffers = {}
+    for _, register, value in writes:
+        if register == FRAME_1:
+            base = value & 0x1FF
+            buffers.pop(base, None)
+            buffers[base] = ((value >> 16) & 0x3F, (value >> 24) & 0x3F)
+    return list(buffers.items())[-2:]
+
+
+def build_commands(writes):
+    commands = Commands()
+    clear_vram(commands)
+    for kind, register, value in writes:
+        commands.words.append(struct.pack("<QQQ", kind, register, value))
+    commands.read(VRAM_WIDTH // 64 << 16, VRAM_WIDTH, VRAM_HEIGHT, 4)
+    frames = []
+    for base, (width_units, psm) in frame_buffers(writes):
+        width = max(width_units, 1) * 64
+        height = min(512, VRAM_WIDTH * VRAM_HEIGHT * 4 // (width * 4))
+        bytes_per_pixel = BYTES_PER_PIXEL.get(psm, 4)
+        commands.read((base * 32) | (width_units << 16) | (psm << 24), width, height,
+                      bytes_per_pixel)
+        frames.append((base, width, height, psm, bytes_per_pixel))
+    return commands.bytes(), frames
+
+
+def build_probe():
+    elf = PROBE_WORK / "gs_probe.elf"
+    source = ROOT / "tests/hardware/gs_probe.c"
+    if elf.exists() and elf.stat().st_mtime >= source.stat().st_mtime:
+        return
+    PROBE_WORK.mkdir(parents=True, exist_ok=True)
+    script = ("mips64r5900el-ps2-elf-gcc -O2 -G0 -Wall -D_EE -I$PS2SDK/ee/include "
+              "-I$PS2SDK/common/include -T$PS2SDK/ee/startup/linkfile -L$PS2SDK/ee/lib "
+              "-Wl,-zmax-page-size=128 tests/hardware/gs_probe.c -o build/probe/gs_probe.elf "
+              "-ldma -lgs -lkernel")
+    subprocess.run([PS2DEV, "sh", "-c", script], cwd=ROOT, check=True)
+
+
+def run_on_ps2(name, commands, host):
+    build_probe()
+    (PROBE_WORK / "probe.cmd").write_bytes(commands)
+    (PROBE_WORK / "probe.out").unlink(missing_ok=True)
+    result = subprocess.run([ROOT / "scripts/ps2link", "--reset", "--host", host, "--root",
+                             PROBE_WORK, "--marker", "gs_probe finished", "--timeout", "180",
+                             "gs_probe.elf"], capture_output=True, text=True, check=False)
+    if result.returncode != 0 or not (PROBE_WORK / "probe.out").exists():
+        sys.exit(f"{name}: the PS2 didn't finish:\n{result.stdout}{result.stderr}")
+    data = (PROBE_WORK / "probe.out").read_bytes()
+    RESULTS.mkdir(parents=True, exist_ok=True)
+    (RESULTS / f"frame-{name}.cmd.gz").write_bytes(gzip.compress(commands, mtime=0))
+    (RESULTS / f"frame-{name}.out.gz").write_bytes(gzip.compress(data, mtime=0))
+    return data
+
+
+def run_in_emulator(commands):
+    (WORK / "replay.cmd").write_bytes(commands)
+    subprocess.run([REPLAY, WORK / "replay.cmd", WORK / "replay.out"], check=True,
+                   capture_output=True)
+    return (WORK / "replay.out").read_bytes()
+
+
+def to_rgb(data, bytes_per_pixel):
+    if bytes_per_pixel == 4:
+        return bytes(b for i in range(0, len(data), 4) for b in data[i:i + 3])
+    out = bytearray()
+    for i in range(0, len(data), 2):
+        value = data[i] | (data[i + 1] << 8)
+        out += bytes(((value & 0x1F) << 3, ((value >> 5) & 0x1F) << 3, ((value >> 10) & 0x1F) << 3))
+    return bytes(out)
+
+
+def write_png(path, width, height, rgb):
+    def chunk(kind, data):
+        return (struct.pack(">I", len(data)) + kind + data +
+                struct.pack(">I", zlib.crc32(kind + data) & 0xFFFFFFFF))
+    rows = b"".join(b"\0" + rgb[y * width * 3:(y + 1) * width * 3] for y in range(height))
+    path.write_bytes(b"\x89PNG\r\n\x1a\n" +
+                     chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)) +
+                     chunk(b"IDAT", zlib.compress(rows, 6)) + chunk(b"IEND", b""))
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("name")
+    parser.add_argument("--host", default="192.168.1.251")
+    parser.add_argument("--offline", action="store_true")
+    options = parser.parse_args()
+
+    WORK.mkdir(parents=True, exist_ok=True)
+    recording = WORK / f"{options.name}.rec"
+    saved_commands = RESULTS / f"frame-{options.name}.cmd.gz"
+    if options.offline and saved_commands.exists():
+        # What the PS2 ran, recording and all, so a comparison needs nothing that isn't kept.
+        commands = gzip.decompress(saved_commands.read_bytes())
+        clearing = Commands()
+        clear_vram(clearing)
+        writes = recorded_writes_from(commands)[len(clearing.words) - 1:]
+        _, frames = build_commands(writes)
+    else:
+        writes = recorded_writes(recording)
+        commands, frames = build_commands(writes)
+
+    emulator = run_in_emulator(commands)
+    if options.offline:
+        saved = RESULTS / f"frame-{options.name}.out.gz"
+        if not saved.exists():
+            sys.exit(f"no saved answer in {saved}")
+        hardware = gzip.decompress(saved.read_bytes())
+    else:
+        hardware = run_on_ps2(options.name, commands, options.host)
+    if len(hardware) != len(emulator):
+        sys.exit(f"the PS2 gave {len(hardware)} bytes, the emulator {len(emulator)}")
+
+    vram_bytes = VRAM_WIDTH * VRAM_HEIGHT * 4
+    differing = sum(1 for i in range(0, vram_bytes, 4)
+                    if hardware[i:i + 4] != emulator[i:i + 4])
+    print(f"{options.name}: {len(writes)} writes; VRAM differs in {differing:,} of "
+          f"{vram_bytes // 4:,} words")
+
+    at = vram_bytes
+    for base, width, height, psm, bytes_per_pixel in frames:
+        size = width * height * bytes_per_pixel
+        ps2, ours = hardware[at:at + size], emulator[at:at + size]
+        at += size
+        pixels = width * height
+        wrong = sum(1 for i in range(0, size, bytes_per_pixel)
+                    if ps2[i:i + bytes_per_pixel] != ours[i:i + bytes_per_pixel])
+        print(f"  frame at page {base}, {width}x{height}, format {psm:#x}: "
+              f"{wrong:,} of {pixels:,} pixels differ")
+        stem = WORK / f"{options.name}-{base}"
+        write_png(stem.with_name(stem.name + "-ps2.png"), width, height, to_rgb(ps2, bytes_per_pixel))
+        write_png(stem.with_name(stem.name + "-emulator.png"), width, height,
+                  to_rgb(ours, bytes_per_pixel))
+        marks = bytearray()
+        for i in range(0, size, bytes_per_pixel):
+            marks += b"\xff\x00\x00" if ps2[i:i + bytes_per_pixel] != ours[i:i + bytes_per_pixel] \
+                else b"\x00\x00\x00"
+        write_png(stem.with_name(stem.name + "-differences.png"), width, height, bytes(marks))
+
+
+if __name__ == "__main__":
+    main()

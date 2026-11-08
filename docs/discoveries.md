@@ -1794,6 +1794,21 @@ further than channel 8 has written. Caught up, the drain waits with D_STAT's MFI
 set, until channel 8 writes again; PCSX2 is the source for the rules. Final Fantasy X now plays
 its opening, credits and first scene.
 
+### A baseline for 3D, from PS2SDK's samples
+
+*Observed.* Gran Turismo 4 plays its opening film, but many frames have wedges of picture in the
+wrong place, so whether 3D drawing had ever been right was in question. PS2SDK's draw samples
+make a baseline: built with `scripts/ps2sdk-samples`, recorded with `ps2emu --record-gs`, and
+played on the PS2 and in the emulator by `scripts/gs-frame`, which compares all of VRAM. The VU1
+sample's textured cubes match the PS2's in every byte. The cube matches except at its edges,
+which it antialiases with AA1, which the renderer doesn't do. The teapot is off by one step on 3%
+of its pixels, the Gouraud rounding that's still unresolved. So depth testing, texturing, VU1 and
+blending hold up where tested, and GT4's wedges are something more particular.
+
+*Observed.* Two causes I first gave for the PS2 stopping were wrong, as rerunning showed: the real
+one was a read back too large for one DMA. Neither zero-sized transfers nor extra HWREG writes
+hang the GS. Those notes in `docs/gs-hardware.md` say so.
+
 ## Still unexplained
 
 - What the block at `0x1A000000` is.

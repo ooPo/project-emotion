@@ -1,0 +1,23 @@
+#!/bin/sh
+# Builds PS2SDK's 3D draw samples into build/ps2sdk-samples, from the copies in the ps2dev
+# container, for a baseline of 3D drawing to hold the GS to; see scripts/gs-frame. The container
+# has no make, so each is compiled directly, as its Makefile would.
+set -eu
+
+root=$(cd "$(dirname "$0")/.." && pwd)
+mkdir -p "$root/build/ps2sdk-samples"
+
+"$root/scripts/ps2dev" sh -c '
+set -e
+cp -r $PS2SDK/samples/draw /work/build/ps2sdk-samples/
+cd /work/build/ps2sdk-samples/draw
+cc="mips64r5900el-ps2-elf-gcc -O2 -D_EE -I$PS2SDK/ee/include -I$PS2SDK/common/include"
+cc="$cc -T$PS2SDK/ee/startup/linkfile -L$PS2SDK/ee/lib"
+(cd cube && $cc cube.c -o cube.elf -ldraw -lgraph -lmath3d -lpacket -ldma)
+(cd teapot && $cc teapot.c -o teapot.elf -ldraw -lgraph -lmath3d -lpacket -ldma)
+(cd texture && bin2c texture.raw flower.c flower &&
+    $cc texture.c -o texture.elf -ldraw -lgraph -lmath3d -lpacket -ldma)
+(cd vu1 && bin2c zbyszek.raw zbyszek.c zbyszek && dvp-as draw_3D.vsm -o draw_3D.o &&
+    $cc draw_3D.o main.c -o vu1.elf -ldraw -lgraph -lmath3d -lpacket2 -ldma)
+ls draw/*/*.elf 2>/dev/null || ls */*.elf
+'

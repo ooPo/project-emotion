@@ -128,6 +128,9 @@ public:
     // can't interrupt until IMR changes again. Only the EE writes IMR, so its side can run ahead
     // while it's so.
     std::function<void(bool)> on_quiet;
+
+    // Every general register write, as it arrives, for recording what software draws.
+    std::function<void(u8 address, u64 value)> on_register_write;
     void tell_quiet();
 
     // How many fields have been shown since counting began, and in how many the picture had

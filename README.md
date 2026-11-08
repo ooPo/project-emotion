@@ -91,7 +91,9 @@ TFGH push the left and right sticks.
   `tests/system/scenes.txt`, and reports where host time went.
 - `build/release/tests/ps2_tests "[benchmark]"` times VU1 on its own.
 - `scripts/gs-probe` runs measurements on a real PS2 over ps2link, through `scripts/ps2link`,
-  and `PS2EMU_CLOCK_TRACE=<file>` records a timeline of the threads that Perfetto opens.
+  and `scripts/gs-frame` compares whole frames that `--record-gs` recorded, such as PS2SDK's
+  draw samples from `scripts/ps2sdk-samples`, with the PS2's.
+- `PS2EMU_CLOCK_TRACE=<file>` records a timeline of the threads that Perfetto opens.
 
 ## Documents
 

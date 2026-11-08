@@ -257,6 +257,8 @@ struct Options {
     std::string_view load_state_path;
     std::string_view screenshot_subject;
     u64 screenshot_interval = 0;
+    std::string_view record_gs_path;
+    u64 record_gs_frames = 0;
     std::string_view config_path;
     std::string_view memory_card_path;
     std::string_view disc_path;
@@ -267,6 +269,30 @@ struct Options {
 // The kernel starts OSDSYS here, with the machine fully set up, which is the moment to swap a
 // program in instead.
 constexpr u32 osdsys_entry = 0x00100008;
+
+// Writes every GS register write, as scripts/gs-frame's probe commands, until `frames` FINISH
+// writes, which samples make once a frame. The same file then runs on a PS2 and through
+// gs-replay, so whole frames can be compared with the hardware's.
+void record_gs(Ps2& ps2, const Options& options) {
+    if (options.record_gs_path.empty()) {
+        return;
+    }
+    auto file =
+        std::make_shared<std::ofstream>(std::string{options.record_gs_path}, std::ios::binary);
+    file->write("GSPROBE1", 8);
+    constexpr u8 reg_finish = 0x61;
+    ps2.gs.on_register_write = [file, frames = options.record_gs_frames](u8 address,
+                                                                          u64 value) mutable {
+        if (frames == 0) {
+            return;
+        }
+        const std::array<u64, 3> command{1, address, value};
+        file->write(reinterpret_cast<const char*>(command.data()), sizeof(command));
+        if (address == reg_finish && --frames == 0) {
+            file->flush();
+        }
+    };
+}
 
 // An .iso, a raw .bin or a .cue sheet. Images of plain sectors too big for a CD are DVDs.
 bool insert_disc(Ps2& ps2, const std::filesystem::path& path) {
@@ -752,6 +778,8 @@ int usage() {
                  "  --stick <left|right>:<x>,<y>@<cycle>+<cycles>  hold a stick, each axis");
     std::println(stderr, "                                 from 0 to 255, with 128 at rest");
     std::println(stderr, "  --screenshots <name>@<cycles>  save a picture every so many cycles");
+    std::println(stderr, "  --record-gs <path>@<frames>  record GS register writes as probe commands,");
+    std::println(stderr, "                               up to so many FINISH writes");
     std::println(stderr, "  --save-state <path>@<cycle>  save the machine on reaching a cycle");
     std::println(stderr, "  --load-state <path>  with --bios, start from a saved machine, given");
     std::println(stderr, "                       the same --disc; [cycles] is still a total");
@@ -932,6 +960,23 @@ int main(int argc, char** argv) {
         args.erase(found, found + 2);
     }
 
+    if (const auto found = std::ranges::find(args, std::string_view{"--record-gs"});
+        found != args.end()) {
+        if (found + 1 == args.end()) {
+            return usage();
+        }
+        const std::string_view text = *(found + 1);
+        const std::size_t at = text.rfind('@');
+        const char* end = text.data() + text.size();
+        if (at == std::string_view::npos ||
+            std::from_chars(text.data() + at + 1, end, options.record_gs_frames).ptr != end ||
+            options.record_gs_frames == 0) {
+            return usage();
+        }
+        options.record_gs_path = text.substr(0, at);
+        args.erase(found, found + 2);
+    }
+
     if (const auto found = std::ranges::find(args, std::string_view{"--save-state"});
         found != args.end()) {
         if (found + 1 == args.end()) {
@@ -1055,6 +1100,7 @@ int main(int argc, char** argv) {
         }
         capture_iop_console(ps2);
         schedule_presses(ps2, options);
+        record_gs(ps2, options);
 
         std::optional<HostFiles> host_files;
         if (!options.host_path.empty()) {
