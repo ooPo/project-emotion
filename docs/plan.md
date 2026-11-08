@@ -193,9 +193,12 @@ frame hash is stable across runs.
       PATH3 as IMAGE tags of 1,792 quadwords without EOP, but the displayed 24-bit buffer stays
       black. When it stops, PATH3 holds the GIF mid-packet with the GIF's channel finished, VIF1
       waits for the rest of a DIRECT, and the EE polls flags in RAM at 0x36d094
-- [ ] Jak and Daxter: The Lost Frontier: never draws past the PS2 logo. The EE waits on VBON each
-      frame and SIF0 waits for the IOP, whose reads stop a moment after an unknown S command
-      0x1B, sent twice, and N command 0x04 (pause)
+- [ ] Jak and Daxter: The Lost Frontier: never draws past the PS2 logo. The IOP reboots with the
+      game's modules, its sound module (importing libsd, cdvdman and the SIF libraries) starts,
+      and then each side waits for the other: SIF1 armed on the IOP for a command, SIF0 armed on
+      the EE for a reply, and every IOP thread asleep. S command 0x1B is sceCdCancelPOffRdy,
+      which PCSX2 answers with a zero byte too, so a SIF message lost around the reboot is the
+      next thing to look for
 - [ ] Gran Turismo 4: grey shapes where its opening should be
 - [ ] Tekken Tag Tournament's PAL demo: stays on Namco's logo
 - [ ] Shadow of the Colossus: reaches its opening, at a fraction of real speed
