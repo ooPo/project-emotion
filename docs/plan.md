@@ -188,8 +188,14 @@ frame hash is stable across runs.
       feeds VIF1 through
 - [ ] DMA stall control (D_STADR, and CNTS tags), which nothing has needed yet
 - [ ] B pictures through `libmpeg`
-- [ ] Tekken 5's demo: black after the PS2 logo, though its program loads and runs
-- [ ] Jak and Daxter: The Lost Frontier: never draws past the PS2 logo
+- [ ] Tekken 5's demo: black after the PS2 logo, though its program loads and runs. It decodes
+      its film on the IPU, about two million commands, and uploads each 640x448 frame through
+      PATH3 as IMAGE tags of 1,792 quadwords without EOP, but the displayed 24-bit buffer stays
+      black. When it stops, PATH3 holds the GIF mid-packet with the GIF's channel finished, VIF1
+      waits for the rest of a DIRECT, and the EE polls flags in RAM at 0x36d094
+- [ ] Jak and Daxter: The Lost Frontier: never draws past the PS2 logo. The EE waits on VBON each
+      frame and SIF0 waits for the IOP, whose reads stop a moment after an unknown S command
+      0x1B, sent twice, and N command 0x04 (pause)
 - [ ] Gran Turismo 4: grey shapes where its opening should be
 - [ ] Tekken Tag Tournament's PAL demo: stays on Namco's logo
 - [ ] Shadow of the Colossus: reaches its opening, at a fraction of real speed
