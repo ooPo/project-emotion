@@ -57,7 +57,7 @@ build/release/src/ps2emu --window --config build/console.cfg \
 # A game, with the fast paths on
 build/release/src/ps2emu --window --jit --threaded \
     --config build/console.cfg --memcard build/card.ps2 \
-    --disc "roms/Katamari Damacy (USA).iso" --bios bios/SCPH-39001.BIN 1000000000000
+    --disc "roms/discs/Katamari Damacy (USA).iso" --bios bios/SCPH-39001.BIN 1000000000000
 
 # A homebrew program, through the BIOS's kernel
 build/release/src/ps2emu --bios bios/SCPH-39001.BIN --elf roms/basic.elf --host roms 3000000000

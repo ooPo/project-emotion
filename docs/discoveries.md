@@ -1773,6 +1773,27 @@ build, and a change to guest timing since then altered the boot to the scene, wh
 old state had hidden. The scene's new frame is recorded. A state made long ago measures
 speed, but it only checks the emulator from the point it was saved.
 
+### Seven more games, and the MFIFO
+
+*Observed.* Booted from a fresh memory card for 80 seconds of guest time, all seven new discs load
+their programs: Final Fantasy X, Gran Turismo 4 (a dual-layer DVD), Jak and Daxter: The Lost
+Frontier, Ōkami, Shadow of the Colossus, and Tekken 5's and Tekken Tag Tournament's demos, raw
+CD images through cue sheets, the second one PAL. Ōkami plays its painted opening, and Shadow of
+the Colossus reaches its own, slowly. The PAL demo's PS2 logo comes out scrambled, as it would
+on the USA console our BIOS is from, which wouldn't boot it at all.
+
+*Observed.* Final Fantasy X stayed black, polling VIF1's TADR against channel 8's MADR. D_CTRL
+was 0x9: its MFD field made VIF1 the drain of an MFIFO, a ring buffer at D_RBOR, D_RBSR in size,
+that channel 8 fills from the scratchpad and VIF1 follows a chain through. Neither was modelled,
+so channel 8, in chain mode, finished at once, and VIF1 ran off the end of its chain.
+
+*Decision.* Channel 8 now follows destination tags in chain mode, as SIF0 does: CNT and CNTS go
+on to the next tag, and END stops after its data. With an MFIFO set up, it wraps its MADR within
+the ring, and the drain wraps its TADR, and the MADR of data that follows a tag, reading no
+further than channel 8 has written. Caught up, the drain waits with D_STAT's MFIFO-empty flag
+set, until channel 8 writes again; PCSX2 is the source for the rules. Final Fantasy X now plays
+its opening, credits and first scene.
+
 ## Still unexplained
 
 - What the block at `0x1A000000` is.

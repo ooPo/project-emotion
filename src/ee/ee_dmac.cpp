@@ -43,6 +43,9 @@ constexpr u32 mode_normal = 0;
 constexpr u32 mode_chain = 1;
 
 constexpr u32 ctrl_enable = 1u << 0;
+constexpr u32 mfifo_drain_vif1 = 2; // D_CTRL's MFD field
+constexpr u32 mfifo_drain_gif = 3;
+constexpr u32 stat_mfifo_empty = 1u << 14;
 
 constexpr u32 channel_status_mask = 0x3FF;
 constexpr u32 stat_status_bits = 0x0000E3FF;
@@ -141,6 +144,40 @@ void EeDmac::write_memory(u32 address, u128 value) {
     bus_.write<u128>(address & 0x7FFFFFF0, value);
 }
 
+std::optional<u32> EeDmac::mfifo_drain() const {
+    switch (bits(ctrl_, 3, 2)) {
+    case mfifo_drain_vif1: return channel_vif1;
+    case mfifo_drain_gif: return channel_gif;
+    default: return std::nullopt;
+    }
+}
+
+bool EeDmac::in_ring(u32 address) const {
+    return address >= rbor_ && address < rbor_ + rbsr_ + quadword_size;
+}
+
+u32 EeDmac::ring(u32 address) const {
+    return rbor_ + (address & rbsr_);
+}
+
+// How much the scratchpad channel has written past `address`, which the drain may read.
+u32 EeDmac::ring_quadwords_after(u32 address) const {
+    const u32 written = channels_[channel_from_scratchpad].madr;
+    if (address <= written) {
+        return (written - address) / quadword_size;
+    }
+    const u32 top = rbor_ + rbsr_ + quadword_size;
+    return ((written - rbor_) + (top - address)) / quadword_size;
+}
+
+// The drain waits when it catches up with the scratchpad channel, until more is written.
+void EeDmac::wake_mfifo_drain() {
+    const std::optional<u32> drain = mfifo_drain();
+    if (drain && (channels_[*drain].chcr & chcr_start) != 0 && !channels_[*drain].event) {
+        schedule_run(*drain, ticks_per_bus_cycle);
+    }
+}
+
 void EeDmac::schedule_run(u32 index, Tick delay) {
     channels_[index].event = scheduler_.schedule(scheduler_.now() + delay, run_event_, index);
 }
@@ -151,10 +188,12 @@ void EeDmac::start(u32 index) {
     channel.tag_end = false;
 
     if (bits(channel.chcr, chcr_mode_high, chcr_mode_low) == mode_chain && channel.qwc > 0) {
-        // Resuming: the tag in CHCR is the one that started this data.
+        // Resuming: the tag in CHCR is the one that started this data. In a destination chain,
+        // ID 0 is CNTS rather than REFE, and only END ends it.
         const u32 id = bits(channel.chcr, 30, 28);
         const bool irq = bit(channel.chcr, 31) && (channel.chcr & chcr_tie) != 0;
-        channel.tag_end = id == tag_refe || id == tag_end || irq;
+        const bool destination = index == channel_from_scratchpad || index == channel_sif0;
+        channel.tag_end = (!destination && id == tag_refe) || id == tag_end || irq;
     }
 
     if (!has_peer(index)) {
@@ -328,23 +367,48 @@ void EeDmac::run_vif1_download() {
     }
 }
 
-// Scratchpad to memory. SADR steps through the scratchpad, wrapping at its end.
+// Scratchpad to memory. SADR steps through the scratchpad, wrapping at its end. In chain mode
+// it's a destination chain, as SIF0 is: each tag sits in the scratchpad before its data, and says
+// how much there is and where in memory it goes. CNT and CNTS carry on to the next tag, and END
+// stops after its data. (CNTS would also update the stall address, which isn't modelled.)
 void EeDmac::run_from_scratchpad() {
     Channel& channel = channels_[channel_from_scratchpad];
+    const bool chain = bits(channel.chcr, chcr_mode_high, chcr_mode_low) == mode_chain;
+    const bool mfifo = mfifo_drain().has_value() && rbsr_ != 0;
     u32 moved = 0;
 
-    for (; moved < burst_quadwords && channel.qwc > 0; ++moved) {
+    for (; moved < burst_quadwords; ++moved) {
+        if (channel.qwc == 0) {
+            if (!chain || channel.tag_end) {
+                finish(channel_from_scratchpad);
+                if (mfifo) {
+                    wake_mfifo_drain();
+                }
+                return;
+            }
+            const u128 tag = read_memory(memory_scratchpad | channel.sadr);
+            const u32 header = tag.words[0];
+            channel.qwc = bits(header, 15, 0);
+            channel.chcr = with_bits(channel.chcr, 31, 16, header >> 16);
+            channel.madr = tag.words[1];
+            channel.tag_end = bits(header, 30, 28) == tag_end ||
+                              (bit(header, 31) && (channel.chcr & chcr_tie) != 0);
+            channel.sadr = (channel.sadr + quadword_size) & scratchpad_mask;
+            continue;
+        }
         write_memory(channel.madr, read_memory(memory_scratchpad | channel.sadr));
         channel.madr += quadword_size;
+        if (mfifo && in_ring(channel.madr - quadword_size)) {
+            channel.madr = ring(channel.madr);
+        }
         channel.sadr = (channel.sadr + quadword_size) & scratchpad_mask;
         --channel.qwc;
     }
 
-    if (channel.qwc == 0) {
-        finish(channel_from_scratchpad);
-    } else {
-        schedule_run(channel_from_scratchpad, moved * ticks_per_bus_cycle);
+    if (mfifo) {
+        wake_mfifo_drain();
     }
+    schedule_run(channel_from_scratchpad, moved * ticks_per_bus_cycle);
 }
 
 // Transfers one burst, one quadword per bus cycle, then comes back for the rest.
@@ -377,6 +441,7 @@ void EeDmac::run(u32 index) {
 
     Output<u128>* output = output_of(index);
     const u32 mode = bits(channel.chcr, chcr_mode_high, chcr_mode_low);
+    const bool draining = mode == mode_chain && mfifo_drain() == index && rbsr_ != 0;
     u32 moved = 0;
 
     while (moved < burst_quadwords) {
@@ -385,11 +450,36 @@ void EeDmac::run(u32 index) {
                 finish(index);
                 return;
             }
+            if (draining) {
+                if (ring_quadwords_after(channel.tadr) == 0) {
+                    stat_ |= stat_mfifo_empty; // Waits for the scratchpad channel to wake it
+                    publish_signals();
+                    return;
+                }
+                channel.tadr = ring(channel.tadr);
+            }
             if (!read_tag(index)) {
                 break;
             }
+            if (draining) {
+                // Data that follows its tag is in the ring too; data a REF tag points at needn't be.
+                const u32 id = bits(channel.chcr, 30, 28);
+                const bool referenced = id == tag_refe || id == tag_ref || id == tag_refs;
+                channel.tadr = ring(channel.tadr);
+                if (!referenced || in_ring(channel.madr)) {
+                    channel.madr = ring(channel.madr);
+                }
+            }
             ++moved;
             continue;
+        }
+
+        // Data inside the ring is only there once the scratchpad channel has written it.
+        const bool from_ring = draining && in_ring(channel.madr);
+        if (from_ring && ring_quadwords_after(channel.madr) == 0) {
+            stat_ |= stat_mfifo_empty;
+            publish_signals();
+            return;
         }
 
         if (output == nullptr) {
@@ -402,6 +492,9 @@ void EeDmac::run(u32 index) {
         }
 
         channel.madr += quadword_size;
+        if (from_ring) {
+            channel.madr = ring(channel.madr);
+        }
         --channel.qwc;
         ++moved;
     }

@@ -87,6 +87,14 @@ private:
     Output<u128>* output_of(u32 index);
     bool has_peer(u32 index);
 
+    // The MFIFO: a ring buffer in memory that the scratchpad channel fills and VIF1 or the GIF
+    // drains, each wrapping their addresses within it.
+    std::optional<u32> mfifo_drain() const;
+    bool in_ring(u32 address) const;
+    u32 ring(u32 address) const;
+    u32 ring_quadwords_after(u32 address) const;
+    void wake_mfifo_drain();
+
     Scheduler& scheduler_;
     EventType run_event_;
     Bus& bus_;

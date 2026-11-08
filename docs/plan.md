@@ -183,7 +183,16 @@ frame hash is stable across runs.
 - [x] PS2SDK's `libmpeg` sample plays a stream from `scripts/make_test_mpeg.py`
 - [x] P pictures through `libmpeg`, with motion vectors and non-intra blocks
 - [x] Scratchpad DMA on channels 8 and 9, which `libmpeg` needs for motion compensation
-- [ ] Destination chains on channel 8, and B pictures through `libmpeg`
+- [x] Destination chains on channel 8, out of the scratchpad
+- [x] The MFIFO: channel 8 filling a ring buffer that VIF1 or the GIF drains, which Final Fantasy X
+      feeds VIF1 through
+- [ ] DMA stall control (D_STADR, and CNTS tags), which nothing has needed yet
+- [ ] B pictures through `libmpeg`
+- [ ] Tekken 5's demo: black after the PS2 logo, though its program loads and runs
+- [ ] Jak and Daxter: The Lost Frontier: never draws past the PS2 logo
+- [ ] Gran Turismo 4: grey shapes where its opening should be
+- [ ] Tekken Tag Tournament's PAL demo: stays on Namco's logo
+- [ ] Shadow of the Colossus: reaches its opening, at a fraction of real speed
 - [x] Saving and resuming the machine with `--save-state` and `--load-state`
 
 **Done when:** a first commercial game is playable from your own disc image.

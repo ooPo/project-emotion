@@ -4,8 +4,8 @@
 usage: benchmark [--only <text>] [--layout one|threaded|both] [--jit] [--software-gs] [--jobs <n>]
                  [--lookahead <cycles>] [--update]
 
-Each benchmark is a scene in a game from roms/, reached from a freshly formatted memory card by a
-fixed recipe of presses and saved as a state, then run for a fixed span. Reaching a scene takes
+Each benchmark is a scene in a game from roms/discs/, reached from a freshly formatted memory card
+by a fixed recipe of presses and saved as a state, then run for a fixed span. Reaching a scene takes
 minutes, so states are kept in build/bench and made again only when missing; delete them after a
 change that alters how games run up to that point. Results print as a table and are added to
 build/bench/results.csv with the commit they came from.
@@ -83,7 +83,7 @@ class Benchmark:
 BENCHMARKS = [
     Benchmark(
         name="katamari-tutorial",
-        disc="roms/Katamari Damacy (USA).iso",
+        disc="roms/discs/Katamari Damacy (USA).iso",
         save_at=75_000_000_000,
         end=82_000_000_000,
         boot=katamari_boot(),
@@ -93,13 +93,13 @@ BENCHMARKS = [
     Benchmark(
         # Left at its title, the game plays a battle as a demo.
         name="disgaea-battle-demo",
-        disc="roms/Disgaea - Hour of Darkness (USA).iso",
+        disc="roms/discs/Disgaea - Hour of Darkness (USA).iso",
         save_at=30_000_000_000,
         end=37_000_000_000,
     ),
     Benchmark(
         name="sonic-green-hill",
-        disc="roms/Sega Genesis Collection (USA).iso",
+        disc="roms/discs/Sega Genesis Collection (USA).iso",
         save_at=36_000_000_000,
         end=43_000_000_000,
         boot=presses(("cross", 11_000_000_000), ("cross", 17_800_000_000),

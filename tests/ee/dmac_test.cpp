@@ -1,6 +1,8 @@
 #include "machine/ps2.h"
 
 #include <algorithm>
+#include <array>
+#include <cstring>
 #include <catch2/catch_test_macros.hpp>
 
 // These run through a whole machine, so that DMA really reaches the GS.
@@ -511,4 +513,84 @@ TEST_CASE("a tag that carries VIFcodes waits for room, and none are lost") {
 
     CHECK((rig.ps2.bus.read<u32>(channel) & start) == 0);
     CHECK(rig.ps2.bus.read<u32>(0x10003C30) == packets);
+}
+
+namespace {
+
+constexpr u32 from_scratchpad = 0x1000D000;
+constexpr u32 d_rbsr = 0x1000E040;
+constexpr u32 d_rbor = 0x1000E050;
+
+void put_scratchpad(Ps2& ps2, u32 offset, const u128& value) {
+    std::memcpy(ps2.ee.state().scratchpad.data() + offset, &value, sizeof(value));
+}
+
+void start_from_scratchpad(Ps2& ps2, u32 madr, u32 qwc, u32 sadr, u32 flags) {
+    ps2.bus.write<u32>(from_scratchpad + 0x10, madr);
+    ps2.bus.write<u32>(from_scratchpad + 0x20, qwc);
+    ps2.bus.write<u32>(from_scratchpad + 0x80, sadr);
+    ps2.bus.write<u32>(from_scratchpad, chcr_start | flags);
+}
+
+} // namespace
+
+TEST_CASE("in chain mode, the scratchpad channel follows destination tags among its data") {
+    Rig rig;
+    // CNT sends one quadword to 0x3000, then END sends one to 0x4000 and stops.
+    put_scratchpad(rig.ps2, 0x00, q(0, dma_tag(1, tag_cnt, 0x3000)));
+    put_scratchpad(rig.ps2, 0x10, q(0, 0x1111));
+    put_scratchpad(rig.ps2, 0x20, q(0, dma_tag(1, tag_end, 0x4000)));
+    put_scratchpad(rig.ps2, 0x30, q(0, 0x2222));
+    put_scratchpad(rig.ps2, 0x40, q(0, 0x3333)); // Past the end, so never sent
+
+    start_from_scratchpad(rig.ps2, 0, 0, 0, chcr_chain);
+    rig.run();
+
+    CHECK(rig.ps2.bus.read<u32>(0x3000) == 0x1111);
+    CHECK(rig.ps2.bus.read<u32>(0x4000) == 0x2222);
+    CHECK(rig.ps2.bus.read<u32>(0x4010) == 0);
+    CHECK((rig.ps2.bus.read<u32>(from_scratchpad) & chcr_start) == 0);
+    CHECK(rig.ps2.bus.read<u32>(from_scratchpad + 0x80) == 0x40); // SADR past the last data
+}
+
+TEST_CASE("an MFIFO drain waits for the scratchpad channel, and wraps around the ring") {
+    constexpr u32 ring_base = 0x200000;
+    constexpr u32 ring_mask = 0x3F0; // A ring of 1 KB
+    constexpr u32 near_top = ring_base + 0x3E0;
+    constexpr u32 mfifo_gif = 3u << 2;
+    constexpr u32 stat_mfifo_empty = 1u << 14;
+
+    Rig rig;
+    rig.ps2.bus.write<u32>(d_ctrl, 1 | mfifo_gif);
+    rig.ps2.bus.write<u32>(d_rbsr, ring_mask);
+    rig.ps2.bus.write<u32>(d_rbor, ring_base);
+
+    // A chain for the GIF, two packets under CNT and END, starting two quadwords from the ring's
+    // top, so the first packet's data wraps around to its bottom.
+    const auto packet = [](u64 value) {
+        return std::array{q(0xE, 1 | (u64{1} << 15) | (u64{1} << 60)), q(gs_register_test, value)};
+    };
+    put_scratchpad(rig.ps2, 0x00, q(0, dma_tag(2, tag_cnt)));
+    put_scratchpad(rig.ps2, 0x10, packet(1)[0]);
+    put_scratchpad(rig.ps2, 0x20, packet(1)[1]);
+    put_scratchpad(rig.ps2, 0x30, q(0, dma_tag(2, tag_end)));
+    put_scratchpad(rig.ps2, 0x40, packet(2)[0]);
+    put_scratchpad(rig.ps2, 0x50, packet(2)[1]);
+
+    // The scratchpad channel's write pointer starts where the GIF reads: the ring is empty.
+    rig.ps2.bus.write<u32>(from_scratchpad + 0x10, near_top);
+    rig.start_chain(near_top);
+    rig.run();
+
+    CHECK((rig.chcr() & chcr_start) != 0); // Waiting, not finished
+    CHECK((rig.stat() & stat_mfifo_empty) != 0);
+    CHECK(rig.gs_value() == 0);
+
+    start_from_scratchpad(rig.ps2, near_top, 6, 0, 0);
+    rig.run();
+
+    CHECK(rig.ps2.bus.read<u32>(from_scratchpad + 0x10) == ring_base + 0x40); // Wrapped
+    CHECK(rig.ps2.bus.read<u32>(ring_base) == 1); // The first packet's data, wrapped
+    CHECK(rig.gs_value() == 2);
+    CHECK((rig.chcr() & chcr_start) == 0);
 }
