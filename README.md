@@ -101,6 +101,8 @@ TFGH push the left and right sticks.
 - `scripts/check-system` boots the BIOS, discs made on the fly, gsKit samples and an MPEG stream,
   and compares frames with `tests/system/hashes.txt`.
 - `scripts/benchmark --jit` times scenes from real games and checks their last frames.
+- `scripts/play <game>` plays a game to a moment from a recipe in `scripts/games.toml`, from boot
+  or a saved checkpoint, and makes a contact sheet of what it showed.
 - `scripts/gs-probe`, `scripts/vu-probe`, `scripts/ee-probe`, `scripts/gif-probe` and
   `scripts/gs-frame` run measurements on a real PS2 over ps2link and compare the emulator with
   it.

@@ -1,0 +1,53 @@
+# How to reach places in games, for scripts/play. Times are guest seconds from boot, with a
+# freshly formatted memory card and the console settings that scripts/check-system makes.
+#
+# Each game has its disc in roms/discs, the presses that get it there, as "button@seconds", and
+# checkpoints: times to keep saved states at, so that a run can start there instead of at boot.
+# Sticks are "left:x,y@seconds+duration", each axis from 0 to 255 with 128 at rest.
+
+[ffx]
+disc = "Final Fantasy X (USA).iso"
+# Through the title to NEW GAME, which the cursor isn't on, then through the opening's dialogue.
+presses = ["start@40", "start@43", "up@49", "cross@52", "cross@60", "cross@65", "cross@70",
+           "cross@75", "cross@80", "cross@85", "cross@95", "cross@101", "cross@107", "cross@113",
+           "cross@119", "cross@125", "cross@131", "cross@137", "cross@143", "cross@149",
+           "cross@155", "cross@161", "cross@167", "cross@173", "cross@179", "cross@185",
+           "cross@191", "cross@197", "cross@203", "cross@209", "cross@215", "cross@221",
+           "cross@227", "cross@233", "cross@239", "cross@245", "cross@251", "cross@257"]
+# 90: the campfire, the heaviest scene so far. 260: Tidus under the player's control in Zanarkand.
+checkpoints = [90, 260]
+
+[gt4]
+disc = "Gran Turismo 4 (USA) (v2.00).iso"
+presses = []
+# 60: the opening film.
+checkpoints = [60]
+
+[okami]
+disc = "Ookami (USA).iso"
+presses = []
+checkpoints = [60]
+
+[sotc]
+disc = "Shadow of the Colossus (USA).iso"
+presses = []
+# 50: the opening, flying in.
+checkpoints = [50]
+
+[jak]
+disc = "Jak and Daxter - The Lost Frontier (USA) (En,Fr,Es).iso"
+presses = []
+# 45: past the PS2 logo, at the first screen.
+checkpoints = [45]
+
+[tekken5]
+disc = "Tekken 5 (USA) (Demo).cue"
+presses = []
+# 40: black after the PS2 logo, where the film should play.
+checkpoints = [40]
+
+[ttt]
+disc = "Tekken Tag Tournament (Europe) (Demo).cue"
+presses = ["start@40", "cross@45"]
+# 50: the character select.
+checkpoints = [50]

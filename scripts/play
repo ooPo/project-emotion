@@ -1,0 +1,284 @@
+#!/usr/bin/env python3
+"""Plays a game from scripts/games.toml to a moment, taking pictures, from boot or a checkpoint.
+
+usage: play <game> [--from <seconds>] [--to <seconds>] [--every <seconds>]
+            [--press <button@seconds>]... [--stick <left|right:x,y@seconds+duration>]...
+            [--interpreter] [--software-gs] [--dump-ram] [--list]
+
+Runs the game with its recipe's presses, and any given here, from boot, or from the checkpoint at
+--from, to --to: by default the next checkpoint, or 30 seconds on. It takes a picture every
+--every seconds, a dozen in all by default, and puts them in a contact sheet, labelled with their
+guest times. Everything goes in build/play/<game>/run: the log, the pictures, sheet.png and, with
+--dump-ram, the RAM. It prints the speed, where the EE stopped and the last frame's hash.
+
+Checkpoints are saved states at the recipe's times, kept in build/play/<game>/<seconds>, each with
+the memory card and console settings as they were then. One that's missing is made from the one
+before it, or from boot, and one that no longer loads, as after a change to the saved-state
+format, is made again, with every one after it.
+
+The formatted memory card comes from scripts/benchmark and the console settings from
+scripts/check-system, which make them if they're missing.
+"""
+
+import argparse
+import pathlib
+import re
+import shutil
+import struct
+import subprocess
+import sys
+import tomllib
+import zlib
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+GAMES = ROOT / "scripts/games.toml"
+WORK = ROOT / "build/play"
+EMULATOR = ROOT / "build/release/src/ps2emu"
+BIOS = ROOT / "bios/SCPH-39001_BIOS_V7_USA_160.BIN"
+SETTINGS = ROOT / "build/checks/console.cfg"
+FORMATTED_CARD = ROOT / "build/bench/formatted.ps2"
+CYCLES_PER_SECOND = 294_912_000
+
+
+def cycles(seconds):
+    return int(round(float(seconds) * CYCLES_PER_SECOND))
+
+
+# --- Running the emulator -------------------------------------------------------------------------
+
+def control_arguments(presses, sticks, after, until):
+    """The presses and sticks that fall after `after` and up to `until`, as arguments."""
+    arguments = []
+    for press in presses:
+        button, at = press.split("@")
+        if after < float(at) <= until:
+            arguments += ["--press", f"{button}@{cycles(at)}"]
+    for stick in sticks:
+        which, rest = stick.split(":")
+        position, timing = rest.split("@")
+        start, duration = timing.split("+")
+        if after < float(start) <= until:
+            arguments += ["--stick", f"{which}:{position}@{cycles(start)}+{cycles(duration)}"]
+    return arguments
+
+
+def run(folder, game, start, end, presses, sticks, flags, save_at=None, every=None):
+    """Runs from `start` (a checkpoint folder, or None for boot) to `end` seconds in `folder`, and
+    returns the log's text."""
+    folder.mkdir(parents=True, exist_ok=True)
+    shutil.rmtree(folder / "screenshots", ignore_errors=True)
+    card, config = folder / "card.ps2", folder / "console.cfg"
+    if start is None:
+        shutil.copy(FORMATTED_CARD, card)
+        shutil.copy(SETTINGS, config)
+        begun = 0.0
+    else:
+        shutil.copy(start / "card.ps2", card)
+        shutil.copy(start / "console.cfg", config)
+        begun = float(start.name)
+    arguments = [EMULATOR, *flags, "--stats", "--config", card.with_name("console.cfg"),
+                 "--memcard", card, "--disc", ROOT / "roms/discs" / game["disc"], "--bios", BIOS,
+                 *control_arguments(presses, sticks, begun, end)]
+    if start is not None:
+        arguments += ["--load-state", start / "state"]
+    if save_at is not None:
+        arguments += ["--save-state", f"{folder / 'state'}@{cycles(save_at)}"]
+    if every is not None:
+        arguments += ["--screenshots", f"shot@{cycles(every)}"]
+    arguments.append(cycles(end) + (1 if save_at is not None else 0))
+    with open(folder / "log.txt", "wb") as log:
+        subprocess.run([str(a) for a in arguments], cwd=folder, stdout=log,
+                       stderr=subprocess.STDOUT, check=False)
+    return (folder / "log.txt").read_bytes().decode(errors="replace")
+
+
+def stale(log):
+    return "can't load" in log
+
+
+# --- Checkpoints --------------------------------------------------------------------------------
+
+def checkpoint(name, game, seconds, flags, remake=False):
+    """The folder holding the checkpoint at `seconds`, made if it's missing, or if `remake`."""
+    folder = WORK / name / f"{seconds:g}"
+    if (folder / "state").exists() and not remake:
+        return folder
+    earlier = [c for c in game.get("checkpoints", []) if c < seconds]
+    start = checkpoint(name, game, max(earlier), flags, remake) if earlier else None
+    print(f"making {name}'s checkpoint at {seconds:g} s", flush=True)
+    shutil.rmtree(folder, ignore_errors=True)
+    log = run(folder, game, start, seconds, game.get("presses", []), game.get("sticks", []),
+              flags, save_at=seconds)
+    if not (folder / "state").exists():
+        sys.exit(f"{folder / 'log.txt'}: no state was saved")
+    return folder
+
+
+# --- Pictures ----------------------------------------------------------------------------------
+
+def read_png(path):
+    """Width, height and rows of RGB bytes, from a non-interlaced 8-bit RGB or RGBA PNG."""
+    data = path.read_bytes()
+    width = height = colour = 0
+    compressed = b""
+    at = 8
+    while at < len(data):
+        length, kind = struct.unpack(">I4s", data[at:at + 8])
+        body = data[at + 8:at + 8 + length]
+        if kind == b"IHDR":
+            width, height, _, colour = struct.unpack(">IIBB", body[:10])
+        elif kind == b"IDAT":
+            compressed += body
+        at += 12 + length
+    channels = 4 if colour == 6 else 3
+    raw = zlib.decompress(compressed)
+    stride = width * channels
+    rows, previous = [], bytearray(stride)
+    for y in range(height):
+        kind = raw[y * (stride + 1)]
+        line = bytearray(raw[y * (stride + 1) + 1:(y + 1) * (stride + 1)])
+        for i in range(stride):
+            left = line[i - channels] if i >= channels else 0
+            up = previous[i]
+            corner = previous[i - channels] if i >= channels else 0
+            if kind == 1:
+                line[i] = (line[i] + left) & 0xFF
+            elif kind == 2:
+                line[i] = (line[i] + up) & 0xFF
+            elif kind == 3:
+                line[i] = (line[i] + (left + up) // 2) & 0xFF
+            elif kind == 4:
+                guess = left + up - corner
+                a, b, c = abs(guess - left), abs(guess - up), abs(guess - corner)
+                line[i] = (line[i] + (left if a <= b and a <= c else up if b <= c else corner)) & 0xFF
+        previous = line
+        rows.append(bytes(line) if channels == 3 else
+                    bytes(b for x in range(width) for b in line[x * 4:x * 4 + 3]))
+    return width, height, rows
+
+
+def write_png(path, width, height, pixels):
+    def chunk(kind, body):
+        return (struct.pack(">I", len(body)) + kind + body +
+                struct.pack(">I", zlib.crc32(kind + body) & 0xFFFFFFFF))
+    raw = b"".join(b"\0" + bytes(pixels[y * width * 3:(y + 1) * width * 3]) for y in range(height))
+    path.write_bytes(b"\x89PNG\r\n\x1a\n" +
+                     chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)) +
+                     chunk(b"IDAT", zlib.compress(raw, 6)) + chunk(b"IEND", b""))
+
+
+# Digits, a point and an s, three pixels wide and five high, for the labels.
+FONT = {
+    "0": "111101101101111", "1": "010110010010111", "2": "111001111100111",
+    "3": "111001111001111", "4": "101101111001001", "5": "111100111001111",
+    "6": "111100111101111", "7": "111001001001001", "8": "111101111101111",
+    "9": "111101111001111", ".": "000000000000010", "s": "000011110011110",
+}
+THUMB_WIDTH, COLUMNS, GAP, LABEL = 256, 4, 4, 14
+
+
+def contact_sheet(pictures, path):
+    """Thumbnails of `pictures`, (seconds, png path) pairs, four to a row, each labelled."""
+    thumbs = []
+    for seconds, picture in pictures:
+        width, height, rows = read_png(picture)
+        thumb_height = height * THUMB_WIDTH // width
+        pixels = bytearray()
+        for y in range(thumb_height):
+            row = rows[y * height // thumb_height]
+            for x in range(THUMB_WIDTH):
+                source = x * width // THUMB_WIDTH * 3
+                pixels += row[source:source + 3]
+        thumbs.append((seconds, thumb_height, pixels))
+    cell_height = max(t[1] for t in thumbs) + LABEL
+    sheet_rows = (len(thumbs) + COLUMNS - 1) // COLUMNS
+    width = COLUMNS * (THUMB_WIDTH + GAP)
+    height = sheet_rows * (cell_height + GAP)
+    sheet = bytearray(b"\x28" * (width * height * 3))
+    for n, (seconds, thumb_height, pixels) in enumerate(thumbs):
+        left = (n % COLUMNS) * (THUMB_WIDTH + GAP)
+        top = (n // COLUMNS) * (cell_height + GAP)
+        for y in range(thumb_height):
+            at = ((top + LABEL + y) * width + left) * 3
+            sheet[at:at + THUMB_WIDTH * 3] = pixels[y * THUMB_WIDTH * 3:(y + 1) * THUMB_WIDTH * 3]
+        for c, character in enumerate(f"{seconds:g}s"):
+            for bit, on in enumerate(FONT.get(character, "0" * 15)):
+                if on == "1":
+                    for dy in range(2):
+                        for dx in range(2):
+                            x = left + 2 + c * 8 + (bit % 3) * 2 + dx
+                            y = top + 2 + (bit // 3) * 2 + dy
+                            sheet[(y * width + x) * 3:(y * width + x) * 3 + 3] = b"\xff\xff\x00"
+    write_png(path, width, height, sheet)
+
+
+# --- The command ------------------------------------------------------------------------------
+
+def prerequisites():
+    if not SETTINGS.exists():
+        print("making the console settings with scripts/check-system", flush=True)
+        subprocess.run([ROOT / "scripts/check-system", "--only", "menu"], cwd=ROOT, check=False)
+    if not FORMATTED_CARD.exists():
+        print("formatting a memory card with scripts/benchmark", flush=True)
+        subprocess.run([ROOT / "scripts/benchmark", "--only", "none"], cwd=ROOT, check=False)
+    if not SETTINGS.exists() or not FORMATTED_CARD.exists():
+        sys.exit("the console settings or the formatted card are still missing")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("game", nargs="?")
+    parser.add_argument("--from", dest="start", type=float, default=0.0)
+    parser.add_argument("--to", type=float)
+    parser.add_argument("--every", type=float)
+    parser.add_argument("--press", action="append", default=[])
+    parser.add_argument("--stick", action="append", default=[])
+    parser.add_argument("--interpreter", action="store_true")
+    parser.add_argument("--software-gs", action="store_true")
+    parser.add_argument("--dump-ram", action="store_true")
+    parser.add_argument("--list", action="store_true")
+    args = parser.parse_args()
+
+    games = tomllib.loads(GAMES.read_text())
+    if args.list or args.game is None:
+        for name, game in games.items():
+            points = ", ".join(f"{c:g}" for c in game.get("checkpoints", []))
+            print(f"{name:10} {game['disc']}; checkpoints at {points or 'none'} s")
+        return
+    if args.game not in games:
+        sys.exit(f"no game {args.game!r} in {GAMES}; --list shows them")
+    game = games[args.game]
+    flags = ["--threaded"] + ([] if args.interpreter else ["--jit"])
+    flags += ["--software-gs"] if args.software_gs else []
+
+    points = game.get("checkpoints", [])
+    if args.start != 0 and args.start not in points:
+        sys.exit(f"--from must be 0 or a checkpoint: {', '.join(f'{c:g}' for c in points)}")
+    end = args.to or min([c for c in points if c > args.start] or [args.start + 30])
+    every = args.every or max(round((end - args.start) / 12, 3), 0.5)
+
+    prerequisites()
+    start = checkpoint(args.game, game, args.start, flags) if args.start else None
+    folder = WORK / args.game / "run"
+    presses = game.get("presses", []) + args.press
+    sticks = game.get("sticks", []) + args.stick
+    extra = ["--dump-ram", folder / "ram"] if args.dump_ram else []
+    log = run(folder, game, start, end, presses, sticks, flags + extra, every=every)
+    if stale(log) and start is not None:
+        print("the checkpoint no longer loads, so they're made again", flush=True)
+        start = checkpoint(args.game, game, args.start, flags, remake=True)
+        log = run(folder, game, start, end, presses, sticks, flags + extra, every=every)
+
+    pictures = sorted((float(m.group(1)), p) for p in (folder / "screenshots").glob("shot_*s.png")
+                      if (m := re.match(r"shot_(\d+\.\d+)s\.png", p.name)))
+    if pictures:
+        contact_sheet(pictures, folder / "sheet.png")
+    for pattern in [r"stats: \d+ cycles in .*", r"stopped: .*", r"^pc .*", r"iop pc .*",
+                    r"frame .*"]:
+        for match in re.finditer(pattern, log, re.MULTILINE):
+            print(match.group(0))
+    print(f"{len(pictures)} pictures in {folder / 'sheet.png'}; the log is {folder / 'log.txt'}")
+
+
+if __name__ == "__main__":
+    main()

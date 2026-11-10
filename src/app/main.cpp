@@ -212,19 +212,18 @@ GsFrame as_shown_on_tv(const GsFrame& frame) {
     return shown;
 }
 
-// Saves the current frame in screenshots/, named by its subject and the time.
-void take_screenshot(const GsFrame& frame, std::string_view subject) {
+constexpr double ee_cycles_per_second = 294'912'000.0;
+
+// Saves the current frame in screenshots/, named by its subject and the guest time it was taken,
+// in seconds, so that a run's pictures sort in order and never share a name.
+void take_screenshot(const GsFrame& frame, std::string_view subject, Tick time) {
     if (frame.width == 0) {
         return;
     }
-
-    const std::time_t now = std::time(nullptr);
-    std::array<char, 32> stamp{};
-    std::strftime(stamp.data(), stamp.size(), "%Y-%m-%d_%H-%M-%S", std::localtime(&now));
-
+    const double seconds = static_cast<double>(time) / ticks_per_ee_cycle / ee_cycles_per_second;
     const std::filesystem::path folder{"screenshots"};
     std::filesystem::create_directories(folder);
-    write_png(as_shown_on_tv(frame), folder / std::format("{}_{}.png", subject, stamp.data()));
+    write_png(as_shown_on_tv(frame), folder / std::format("{}_{:010.3f}s.png", subject, seconds));
 }
 
 void print_state(const EeState& state) {
@@ -567,7 +566,7 @@ public:
     void run_until(Tick target) {
         while (interval_ != 0 && next_screenshot_ <= target) {
             run_and_save(next_screenshot_);
-            take_screenshot(ps2_.gs.current_frame(), subject_);
+            take_screenshot(ps2_.gs.current_frame(), subject_, next_screenshot_);
             next_screenshot_ += interval_;
         }
         run_and_save(target);
@@ -601,7 +600,6 @@ private:
 // Reports how fast a run went, and how each thread spent its time, so that the slowest part
 // stands out. A thread's time is running its domain, or waiting for the others.
 void print_stats(const Ps2& ps2, Tick guest, std::chrono::nanoseconds wall) {
-    constexpr double ee_cycles_per_second = 294'912'000.0;
     const auto seconds = [](std::chrono::nanoseconds time) {
         return std::chrono::duration<double>(time).count();
     };

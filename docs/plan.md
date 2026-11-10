@@ -411,8 +411,11 @@ fault becomes a small test, run on the PS2, fixed, and documented.
 - [ ] Games further on, each fault reduced to a test: Final Fantasy X's first battle, Gran
       Turismo 4's menus, Tekken 5's film (its images are made, but don't show), Tekken Tag
       Tournament's portraits
-- [ ] Tooling for iterating: scripted play with saved states as checkpoints along each game,
-      inputs kept in files, and contact sheets, in `scripts/`
+- [x] Tooling for iterating: `scripts/play`, with recipes and checkpoints for each game in
+      `scripts/games.toml`, and contact sheets labelled with guest time; screenshots are named
+      by guest time
+- [ ] More tools as investigations call for them: a report of where a stopped program is, and
+      tracing of SIF, DMA and GIF traffic that needn't be added by hand each time
 
 ## Testing
 

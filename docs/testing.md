@@ -86,9 +86,17 @@ and [discoveries.md](discoveries.md), with how each was measured.
 A game that stops, or draws wrongly, is reduced to the hardware behaviour it relies on, measured
 on the console, fixed, and written up. These are the tools for each step.
 
-**Getting there and back:** `--save-state path@cycle` and `--load-state path` skip the minutes a
-game takes to reach a scene; `--press button@cycle` and `--stick left:x,y@cycle+cycles` script the
-controller; `--screenshots name@cycles` saves pictures to `screenshots/` for a contact sheet;
+**Getting there and back:** `scripts/play <game>` plays a game from `scripts/games.toml`, which
+keeps each game's disc, the presses that get it somewhere, and checkpoint times, from boot or
+`--from` a checkpoint, `--to` a time, with `--press` and `--stick` for more, and makes a contact
+sheet of pictures labelled with their guest times, in `build/play/<game>/run`. Checkpoints are
+saved states kept in `build/play/<game>`, each with the memory card and settings as they were
+then, made when missing and made again when they stop loading. `scripts/play --list` shows the
+games. A new place in a game is worth a recipe and a checkpoint once it's been reached twice.
+
+Underneath, `--save-state path@cycle` and `--load-state path` skip the minutes a game takes to
+reach a scene; `--press button@cycle` and `--stick left:x,y@cycle+cycles` script the controller;
+`--screenshots name@cycles` saves pictures to `screenshots/`, named by their guest time;
 `--dump-frame` writes the last frame.
 
 **Seeing where it is:** the end of every run prints the EE's registers and PC and the IOP's PC.
