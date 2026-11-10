@@ -582,6 +582,59 @@ def slanted_vertical_ramps():
     return commands
 
 
+def diagonal_ramps(down):
+    """Colour ramps that change both ways, 1/32 a step a pixel along a row and `down`/32 a row
+    down the screen, up in odd bands and down in even ones, so that how the GS combines the two
+    shows where values cross whole numbers. Bands of 32 rows, with a vertical left edge, each
+    starting 9/16 of a pixel further right and 5/16 of a row further down than the last."""
+    commands = Commands()
+    setup(commands)
+    clear(commands)
+    for band in range(HEIGHT // 32):
+        y = band * 32
+        scissor(commands, 0, y, WIDTH - 1, y + 31)
+        commands.reg(PRIM, TRIANGLE | GOURAUD)
+        x0 = 4 * 16 + band * 9
+        top = y * 16 + (band * 5) % 16
+        sign = 1 if band % 2 else -1
+        base = 0 if sign > 0 else down
+        for vx, vy, value in ((x0, top, base), (x0 + 416 * 16, top, base + 13),
+                              (x0, top + 32 * 16, base + sign * down)):
+            color(commands, value, 255 - value, 0x40, 0x80)
+            vertex(commands, vx, vy)
+    commands.read(FRAME_PAGE, PSMCT32)
+    return commands
+
+
+def left_slanted_ramps(shape):
+    """Colour ramps that change only along a row, 1/32 a step a pixel, in bands of 16 rows, in
+    shapes the other ramps don't have, each band starting 9/16 of a pixel further right:
+    "slanted", with the left edge sloping down to the left 64 pixels over the band and the right
+    vertex at the top; "bent", with the left side two edges meeting at a vertex halfway down; and
+    "low-right", with the left edge sloping down to the left and the right vertex halfway down.
+    Every vertex's value is its x less the band's left, over 32, so only x matters."""
+    commands = Commands()
+    setup(commands)
+    clear(commands)
+    for band in range(HEIGHT // 16):
+        y = band * 16
+        scissor(commands, 0, y, WIDTH - 1, y + 15)
+        commands.reg(PRIM, TRIANGLE | GOURAUD)
+        x0 = 8 * 16 + band * 9
+        top = y * 16 + (band * 5) % 16
+        corners = {
+            "slanted": ((64, 0), (416, 0), (0, 16)),
+            "bent": ((64, 0), (0, 8), (416, 16)),
+            "low-right": ((64, 0), (416, 8), (0, 16)),
+        }[shape]
+        for dx, dy in corners:
+            value = dx // 32
+            color(commands, value, 255 - value, 0x40, 0x80)
+            vertex(commands, x0 + dx * 16, top + dy * 16)
+    commands.read(FRAME_PAGE, PSMCT32)
+    return commands
+
+
 INVARIANCE_ORDERS = [(0, 1, 2), (0, 2, 1), (1, 0, 2), (1, 2, 0), (2, 0, 1), (2, 1, 0)]
 
 
@@ -638,6 +691,11 @@ SUITES = {
     "vertical-ramps": lambda: vertical_ramps(7, 240),
     "slanted-ramps": slanted_ramps,
     "slanted-vertical-ramps": slanted_vertical_ramps,
+    "diagonal-ramps": lambda: diagonal_ramps(1),
+    "diagonal-ramps-steep": lambda: diagonal_ramps(4),
+    "left-slanted-ramps": lambda: left_slanted_ramps("slanted"),
+    "bent-left-ramps": lambda: left_slanted_ramps("bent"),
+    "low-right-ramps": lambda: left_slanted_ramps("low-right"),
 }
 
 

@@ -20,7 +20,9 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 RESULTS = ROOT / "tests/hardware/results"
 WIDTH = 512
 SUITES = ["unit-ramps", "ramps", "shallow-ramps", "shallow-ramps-3", "vertical-ramps",
-          "slanted-ramps", "slanted-vertical-ramps", "gouraud-triangles", "invariance"]
+          "slanted-ramps", "slanted-vertical-ramps", "diagonal-ramps", "diagonal-ramps-steep",
+          "left-slanted-ramps", "low-right-ramps", "bent-left-ramps", "gouraud-triangles",
+          "invariance"]
 
 
 def load(name):
@@ -125,21 +127,34 @@ def exact_model(v, rows, channel):
     return value
 
 
+def grid_origin(v):
+    """Where a triangle's blocks start along a row, the same for every pair of rows: from the top
+    vertex's x, up to a whole pixel and then down to an even one when the middle vertex is to
+    the right of the long edge from top to bottom, or straight up to an even pixel when it's to
+    the left."""
+    top, middle, bottom = sorted(v, key=lambda p: (p[1], p[0]))
+    cross = ((bottom[0] - top[0]) * (middle[1] - top[1]) -
+             (bottom[1] - top[1]) * (middle[0] - top[0]))
+    if cross > 0:  # The middle vertex is on the left
+        return 2 * -(-top[0] // 32)
+    return -(-top[0] // 16) // 2 * 2
+
+
 def block_model(v, rows, channel):
     """The rule measured so far. Pixels go in blocks 8 wide and 2 tall: rows in pairs from an
-    even row, and across from the pair's first covered pixel rounded down to an even one. Each
-    block's value is anchored 2 pixels in on its top row, worked out from the top vertex with the
-    gradients cut to 10 bits below the point; blocks along a pair step by 8 of those. Inside a
-    block, pixels step from the anchor by the gradients cut to 4 bits. Exact for rows that vary
-    one way; not yet for triangles that vary both ways."""
+    even row, and along every pair from the same origin (grid_origin). Each block's value is
+    anchored 2 pixels in on its top row, worked out from the top vertex with the gradients cut
+    to 10 bits below the point; blocks along a pair step by 8 of those. Inside a block, pixels
+    step from the anchor by the gradients cut to 4 bits. Exact for triangles whose top vertex
+    starts a single left edge; the anchor of others is off by an amount that depends on their
+    shape, not yet worked out."""
     gx, gy = measured_gradients(v, channel)
     gx_block, gy_block = toward_zero(gx, 10), toward_zero(gy, 10)
     gx_pixel, gy_pixel = toward_zero(gx, 4), toward_zero(gy, 4)
     top = min(v, key=lambda p: (p[1], p[0]))
+    start = grid_origin(v)
     def value(x, y):
         pair = y // 2 * 2
-        first = min(rows[r][0] for r in (pair, pair + 1) if r in rows)
-        start = first // 2 * 2
         block, inside = divmod(x - start, 8)
         anchor = (top[2][channel] + gx_block * (start + 2 - Fraction(top[0], 16)) +
                   gy_block * (pair - Fraction(top[1], 16)))

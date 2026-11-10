@@ -2162,6 +2162,14 @@ a bound in the fitting code, meant for values near zero, turned out to exclude v
 plane's 81%, matching some triangles in every pixel and missing others by one throughout. Then Z
 and fog, then putting it in the renderers.
 
+*Then.* Gentle gradients both ways matched, so it's shape, not direction. Ramps whose left edge
+slopes down to the left showed where blocks really start: every pair of rows shares one grid,
+set by the top vertex, rounded one way when the middle vertex is right of the long edge and the
+other when it's left. Each pair's own first pixel only agreed with that because the earlier
+slanted ramps moved 8 pixels a pair. Those shapes' anchors are still off by a constant per
+triangle that depends on the shape, which random triangles inherit: 85% of them now, and the
+next measurement is of that offset against the left edge's slope and the middle vertex's place.
+
 ## Still unexplained
 
 - What the block at `0x1A000000` is.

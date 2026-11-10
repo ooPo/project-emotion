@@ -135,9 +135,12 @@ measure it far more finely than steep ones. Suites of them (`shallow-ramps`, `ve
 `slanted-ramps` and others in `scripts/gs-probe`) give this, which matches every value of every
 ramp suite but a handful in ten thousand (`scripts/gs-interpolation` scores it):
 
-- **Blocks of 8 by 2.** Rows go in pairs, from an even row. Along a pair, blocks start at the
-  pair's first covered pixel, rounded down to an even one: not at multiples of 8 on screen, which
-  only looked so because the first ramps all started near x = 16.
+- **Blocks of 8 by 2.** Rows go in pairs, from an even row. Along every pair, blocks start at
+  the same place, set by the top vertex's x: up to a whole pixel and then down to an even one
+  when the middle vertex is right of the long edge from top to bottom, or straight up to an even
+  pixel when it's left of it. Not at multiples of 8 on screen, which only looked so because the
+  first ramps all started near x = 16; and not at each pair's own first pixel, which ramps with a
+  left edge sloping down to the right can't tell apart, since their rows move 8 pixels a pair.
 - **Gradients through an 8-bit reciprocal.** The change per pixel is the exact one times a
   reciprocal of the doubled area, `(x1 - x0)(y2 - y0) - (x2 - x0)(y1 - y0)` in sixteenths, with
   8 significant bits, truncated: so it falls short by up to 1/128 of itself. This fits every one
@@ -150,10 +153,15 @@ ramp suite but a handful in ten thousand (`scripts/gs-interpolation` scores it):
   worked out from the top vertex with the 10-bit gradients; the pixels before and after it step
   back and on from there.
 
-**Not yet for triangles that vary both ways.** On random triangles the rule gets 83% of values
-where the exact plane gets 81%: some triangles match in every pixel, others are off by one in
-nearly every pixel, a whole triangle at a time, so the anchor comes from somewhere else when both
-gradients are large. Which vertex it's worked out from, or where in the block, doesn't fix it.
+**Not yet for every shape.** Gentle gradients both ways (`diagonal-ramps`) match too, so it isn't
+that. It's the triangle's shape. Ramps whose values change only along a row, whose left edge
+slopes down to the left (`left-slanted-ramps`, `low-right-ramps`) or bends at a middle vertex
+(`bent-left-ramps`), have their blocks where the rule puts them, but their anchors are off from
+the exact value by a constant for the whole triangle: about -0.07 for the first two shapes and
++0.43 for the bent one, where the ramps above have about 0. Taking the anchor from the leftmost
+vertex instead of the top one fixes the first two exactly, and breaks nothing else among the
+ramps, but not the bent one, or random triangles. So something about how the GS sets a triangle
+up, perhaps along its left edge, moves the anchor; random triangles get 85% (the exact plane 81%).
 
 ### Depth
 
