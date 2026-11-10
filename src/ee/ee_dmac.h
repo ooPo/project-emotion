@@ -79,6 +79,7 @@ private:
     void run_vif1_download();
     void run_from_scratchpad();
     void listen(Input<u128>& input, u32 index);
+    void listen_for_room(Output<u128>& output, u32 index);
     void schedule_run(u32 index, Tick delay);
     void finish(u32 index);
     bool read_tag(u32 index);

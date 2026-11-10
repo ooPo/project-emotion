@@ -64,7 +64,6 @@ constexpr u32 memory_scratchpad = 1u << 31;
 constexpr u32 scratchpad_mask = 0x3FFF;
 
 constexpr u32 burst_quadwords = 16;
-constexpr Tick retry_delay = 16 * ticks_per_bus_cycle;
 constexpr u32 quadword_size = 16;
 
 } // namespace
@@ -108,9 +107,27 @@ void EeDmac::listen(Input<u128>& input, u32 index) {
     });
 }
 
+// A channel whose peer's FIFO is full waits for room there rather than looking again and again.
+void EeDmac::listen_for_room(Output<u128>& output, u32 index) {
+    if (!output.connected()) {
+        return;
+    }
+    output.set_on_room([this, index] {
+        Channel& channel = channels_[index];
+        if ((channel.chcr & chcr_start) != 0 && !channel.event) {
+            schedule_run(index, ticks_per_bus_cycle);
+        }
+    });
+}
+
 void EeDmac::attach() {
     listen(sif0_input, channel_sif0);
     listen(ipu_input, channel_ipu_from);
+    listen_for_room(vif0_output, channel_vif0);
+    listen_for_room(vif1_output, channel_vif1);
+    listen_for_room(gif_output, channel_gif);
+    listen_for_room(ipu_output, channel_ipu_to);
+    listen_for_room(sif1_output, channel_sif1);
 }
 
 void EeDmac::publish_signals() {
@@ -282,10 +299,16 @@ bool EeDmac::read_tag(u32 index) {
         channel.tag_end = true;
     }
 
+    // A VIF takes only a tag's upper half, which can carry VIF codes or the data of one, and
+    // knows the tag for what it is even in the middle of a command; a mark tells it.
     if (transfers_tag) {
         u128 transferred{};
         transferred.dwords[1] = tag.dwords[1];
-        output->try_push(transferred);
+        if (index == channel_vif0 || index == channel_vif1) {
+            output->try_push_marked(transferred);
+        } else {
+            output->try_push(transferred);
+        }
     }
     return true;
 }
@@ -499,7 +522,9 @@ void EeDmac::run(u32 index) {
         ++moved;
     }
 
-    schedule_run(index, moved > 0 ? moved * ticks_per_bus_cycle : retry_delay);
+    if (moved > 0) {
+        schedule_run(index, moved * ticks_per_bus_cycle);
+    } // Otherwise the peer's FIFO is full, and room there wakes the channel.
 }
 
 void EeDmac::finish(u32 index) {

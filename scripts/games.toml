@@ -43,8 +43,8 @@ checkpoints = [45]
 [tekken5]
 disc = "Tekken 5 (USA) (Demo).cue"
 presses = []
-# 40: black after the PS2 logo, where the film should play.
-checkpoints = [40]
+# 40: the attract screen. 46: its opening film.
+checkpoints = [40, 46]
 
 [ttt]
 disc = "Tekken Tag Tournament (Europe) (Demo).cue"

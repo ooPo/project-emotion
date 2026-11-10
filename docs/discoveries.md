@@ -2046,6 +2046,54 @@ given, and it's given nothing: in that second there are no 640x448 uploads at al
 4-bit image and its palette each frame. The fault is before the GS, in the film's decoding or its
 stream from the disc.
 
+### Tekken 5's film, behind a VIF that had lost its place
+
+*Observed.* The DMA did read the film's upload chain, a CALL to a subroutine that for each of 40
+columns sends A+D for TRXPOS, TRXREG and TRXDIR, an IMAGE tag and a REF to the column, yet the
+GIF never saw one of those tags. Counting the stream from the EE's DMA to the GIF's PATH3 told
+why: millions of items sent and only thousands delivered. The graphics domain's queue of
+messages held 2.1 million, the oldest sent 5 seconds of guest time before, and growing: VIF1's
+data, which the clock delivers in order with everything else, so the film's data waited behind
+it. The EE's DMA had no way to see VIF1's FIFO fill, since a stream handed each item to the clock
+as it was written, so the game ran on as if its transfers had ended, and VIF1 fell 0.75 s further
+behind each second from 36.5 s.
+
+*Decision.* A stream between domains now keeps each item in the writer's channel until the
+reader takes it out, and the reader's domain says so with a message back. The writer fills the
+channel as it would the reader's FIFO, only later, and can't be more than the channel's capacity
+ahead (`MachineBuilder::connect`).
+
+*Then.* With that, VIF1 stopped altogether at 35.5 s, its channel full, in an interrupt stall
+on the code `0x8007FFE5`: a NOP carrying the interrupt bit, with a count and an immediate that
+no packet would carry, so data read as a code. Its channel's chain shows why. The game's VIF1
+chain has TTE set, so each DMA tag goes to VIF1 too, and one tag's upper half starts a V2-32
+UNPACK of 9 vectors, 18 words, whose data runs 12 words in a REF, 2 in the next CNT tag's upper
+half, and 4 in that tag's quadword. The emulator gave VIF1 the whole tag, the lower half zeroed, and the UNPACK took the
+two zeros as data, ended two words early, and took the rest as codes. Elsewhere those zeros
+were harmless NOPs.
+
+*Measured* with `scripts/vif-probe`: a chain whose S-32 UNPACK of 16 words runs on through a
+tag's upper half leaves VU1's memory with the 12 words before the tag, the tag's upper two, then
+the first two words after it. So a VIF takes only a tag's upper half, in the middle of a command
+too. The DMAC now marks the tags it gives a VIF, and the VIF skips their lower half; the
+emulator then gives the probe's answer exactly.
+
+*And the interlock it serves.* The game ends its VIF1 chain with a NOP carrying the interrupt
+bit, so VIF1 stalls there, and its GIF chain with an IRQ tag after the film's frame; the channel
+2 handler acknowledges D_STAT and clears VIF1's stall with FBRST.STC. VIF1 waits for PATH3 that
+way each frame. Tekken 5's demo now shows Namco's logo at 34 s, its attract screen at 40 s, and
+the opening film from 42 s. The system checks and the benchmark scenes keep their results.
+
+*What holding writers back cost.* At first the scenes ran 5 to 17% slower. A message back for
+every item taken added millions of messages, so the reader tells the writer in batches of an
+eighth of the channel; that can't leave a writer waiting for ever, since a writer stuck with a
+full channel and an empty reader would mean a whole channel's worth untold, past a batch. Telling
+whenever the reader's FIFO emptied as well undid most of the saving, since a reader that keeps up
+empties it all the time. The rest was the DMA's: Katamari Damacy's VIF1 fills the channel often,
+and its channel looked again every 16 bus cycles, 7 million times in the scene, cutting the EE's
+runs short. A channel whose peer is full now sleeps until room there wakes it, as one waiting on
+an empty input already did, and the scenes are back within a few percent.
+
 ## Still unexplained
 
 - What the block at `0x1A000000` is.

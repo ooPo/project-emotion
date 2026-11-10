@@ -14,6 +14,19 @@ number of threads, so frames can be compared hash for hash, saved states resume 
 picture and sound, the JITs are tested against the interpreter result for result, and the GPU's
 drawing against the CPU's pixel for pixel.
 
+<p>
+  <img src="docs/images/vu1-sample.png" width="32%" alt="PS2SDK's VU1 sample: rows of textured cubes">
+  <img src="docs/images/ipu-stream.png" width="32%" alt="A test MPEG stream decoded on the IPU: colour bars over gradients">
+</p>
+<p>
+  <img src="docs/images/gs-probe.png" width="65%" alt="Flat triangles drawn by a PS2 and by the emulator, side by side and identical">
+</p>
+
+PS2SDK's VU1 sample, which leaves VRAM as a PS2 does to the byte; a test stream decoded on the
+IPU through `libmpeg`; and flat triangles from `scripts/gs-probe`, drawn by a PS2 (left) and the
+emulator (right). Games' pictures aren't ours to publish, so these are all homebrew or made here;
+`scripts/readme-images` makes them again.
+
 ## What runs
 
 - The BIOS, from boot to its menus, with sound, settings and memory cards.
@@ -22,14 +35,14 @@ drawing against the CPU's pixel for pixel.
 - Katamari Damacy, through its tutorial, with analog sticks.
 - Final Fantasy X, from a new game through its opening to Tidus walking in Zanarkand.
 - Gran Turismo 4's and Ōkami's openings, and Shadow of the Colossus's, slowly.
-- Jak and Daxter: The Lost Frontier to its first screen, and Tekken Tag Tournament's demo to its
-  character select.
+- Jak and Daxter: The Lost Frontier to its first screen, Tekken Tag Tournament's demo to its
+  character select, and Tekken 5's demo through its opening film.
 - Homebrew built with PS2SDK, including gsKit samples, `libmpeg` and the draw samples.
 
-Tekken 5's demo goes black after the PS2 logo. [The plan](docs/plan.md) keeps what's open.
+[The plan](docs/plan.md) keeps what's open.
 
 With `--jit --threaded` on a 16-thread desktop with an RTX 4060 Ti, the benchmark scenes run at
-about 255% of real speed for Katamari Damacy, 210% for Disgaea and 320% for Sonic, and Final
+about 250% of real speed for Katamari Damacy, 205% for Disgaea and 320% for Sonic, and Final
 Fantasy X's heaviest scenes at 40% to 55%.
 
 ## You supply the BIOS and the discs
@@ -103,8 +116,8 @@ TFGH push the left and right sticks.
 - `scripts/benchmark --jit` times scenes from real games and checks their last frames.
 - `scripts/play <game>` plays a game to a moment from a recipe in `scripts/games.toml`, from boot
   or a saved checkpoint, and makes a contact sheet of what it showed.
-- `scripts/gs-probe`, `scripts/vu-probe`, `scripts/ee-probe`, `scripts/gif-probe` and
-  `scripts/gs-frame` run measurements on a real PS2 over ps2link and compare the emulator with
+- `scripts/gs-probe`, `scripts/vu-probe`, `scripts/ee-probe`, `scripts/gif-probe`,
+  `scripts/vif-probe` and `scripts/gs-frame` run measurements on a real PS2 over ps2link and compare the emulator with
   it.
 
 [Testing and tooling](docs/testing.md) explains each of these, how to look into a game that

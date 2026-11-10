@@ -1,0 +1,129 @@
+#!/usr/bin/env python3
+"""Makes the README's pictures in docs/images, from programs that are free to show.
+
+usage: readme-images
+
+- vu1-sample.png: PS2SDK's VU1 draw sample at 6 s of guest time, which matches a PS2's VRAM in
+  every byte. Needs scripts/ps2sdk-samples run first.
+- ipu-stream.png: the last frame of scripts/make_test_mpeg.py's stream, decoded on the IPU by
+  PS2SDK's libmpeg. Needs scripts/check-system run first, which makes it.
+- gs-probe.png: scripts/gs-probe's flat triangles, a PS2's on the left and the emulator's on the
+  right. Needs scripts/gs-probe (or --offline) run first.
+
+Never a game's picture: those aren't ours to publish.
+"""
+
+import pathlib
+import struct
+import subprocess
+import sys
+import tempfile
+import zlib
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+OUT = ROOT / "docs/images"
+EMULATOR = ROOT / "build/release/src/ps2emu"
+BIOS = ROOT / "bios/SCPH-39001_BIOS_V7_USA_160.BIN"
+CYCLES_PER_SECOND = 294_912_000
+
+
+def read_png(path):
+    """An 8-bit RGB or RGBA PNG, as its width, height and rows of RGB bytes."""
+    data = path.read_bytes()
+    pos, idat = 8, b""
+    while pos < len(data):
+        length, kind = struct.unpack(">I4s", data[pos:pos + 8])
+        body = data[pos + 8:pos + 8 + length]
+        pos += 12 + length
+        if kind == b"IHDR":
+            width, height, depth, colour, _, _, interlace = struct.unpack(">IIBBBBB", body)
+            if depth != 8 or interlace != 0 or colour not in (2, 6):
+                sys.exit(f"{path}: only plain 8-bit RGB or RGBA PNGs are read")
+            step = 3 if colour == 2 else 4
+        elif kind == b"IDAT":
+            idat += body
+    raw = zlib.decompress(idat)
+    stride = width * step
+    previous = bytearray(stride)
+    rows = []
+    for y in range(height):
+        start = y * (stride + 1)
+        kind, line = raw[start], bytearray(raw[start + 1:start + 1 + stride])
+        for x in range(stride):
+            left = line[x - step] if x >= step else 0
+            up = previous[x]
+            corner = previous[x - step] if x >= step else 0
+            if kind == 1:
+                line[x] = (line[x] + left) & 255
+            elif kind == 2:
+                line[x] = (line[x] + up) & 255
+            elif kind == 3:
+                line[x] = (line[x] + (left + up) // 2) & 255
+            elif kind == 4:
+                guess = left + up - corner
+                near = min((abs(guess - left), 0, left), (abs(guess - up), 1, up),
+                           (abs(guess - corner), 2, corner))[2]
+                line[x] = (line[x] + near) & 255
+        rows.append(bytes(b for i in range(width) for b in line[i * step:i * step + 3]))
+        previous = line
+    return width, height, rows
+
+
+def read_ppm(path):
+    parts = path.read_bytes().split(maxsplit=4)
+    width, height = int(parts[1]), int(parts[2])
+    pixels = parts[4]
+    return width, height, [pixels[y * width * 3:(y + 1) * width * 3] for y in range(height)]
+
+
+def write_png(path, width, height, rows):
+    def chunk(kind, body):
+        return struct.pack(">I", len(body)) + kind + body + struct.pack(">I", zlib.crc32(kind + body))
+    header = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
+    raw = b"".join(b"\0" + row for row in rows)
+    path.write_bytes(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header)
+                     + chunk(b"IDAT", zlib.compress(raw, 9)) + chunk(b"IEND", b""))
+
+
+def side_by_side(left, right, gap=8):
+    grey = b"\x30\x30\x30"
+    height = max(left[1], right[1])
+    rows = []
+    for y in range(height):
+        row = left[2][y] if y < left[1] else grey * left[0]
+        row += grey * gap
+        row += right[2][y] if y < right[1] else grey * right[0]
+        rows.append(row)
+    return left[0] + gap + right[0], height, rows
+
+
+def need(path, made_by):
+    if not path.exists():
+        sys.exit(f"{path.relative_to(ROOT)} is missing: run {made_by} first")
+    return path
+
+
+def vu1_sample():
+    program = need(ROOT / "build/ps2sdk-samples/draw/vu1/vu1.elf", "scripts/ps2sdk-samples")
+    with tempfile.TemporaryDirectory() as folder:
+        at = 6 * CYCLES_PER_SECOND
+        subprocess.run([str(EMULATOR), "--jit", "--bios", str(BIOS), "--elf", str(program),
+                        "--screenshots", f"vu1@{at}", str(at + 1000)], cwd=folder, check=True,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        shots = sorted(pathlib.Path(folder, "screenshots").glob("vu1_*.png"))
+        write_png(OUT / "vu1-sample.png", *read_png(shots[-1]))  # Compressed harder
+
+
+def main():
+    OUT.mkdir(parents=True, exist_ok=True)
+    vu1_sample()
+    write_png(OUT / "ipu-stream.png",
+              *read_ppm(need(ROOT / "build/checks/mpeg4/output.ppm", "scripts/check-system")))
+    ps2 = read_png(need(ROOT / "build/probe/flat-triangles-ps2.png", "scripts/gs-probe"))
+    ours = read_png(need(ROOT / "build/probe/flat-triangles-emulator.png", "scripts/gs-probe"))
+    write_png(OUT / "gs-probe.png", *side_by_side(ps2, ours))
+    for name in ("vu1-sample.png", "ipu-stream.png", "gs-probe.png"):
+        print(OUT / name)
+
+
+main()

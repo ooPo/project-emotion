@@ -1,0 +1,13 @@
+#!/bin/sh
+# Builds tests/hardware/vif_probe.c, runs it on a PS2 through ps2link, and prints what it finds:
+# what VIF1 takes of a DMA tag that its channel transfers, in the middle of an UNPACK.
+# usage: vif-probe [host]
+set -eu
+root=$(cd "$(dirname "$0")/.." && pwd)
+mkdir -p "$root/build/vifprobe"
+cd "$root"
+scripts/ps2dev sh -c "mips64r5900el-ps2-elf-gcc -O2 -G0 -Wall -D_EE -I\$PS2SDK/ee/include \
+    -I\$PS2SDK/common/include -T\$PS2SDK/ee/startup/linkfile -L\$PS2SDK/ee/lib \
+    -Wl,-zmax-page-size=128 tests/hardware/vif_probe.c -o build/vifprobe/vif_probe.elf -lkernel"
+scripts/ps2link --reset --host "${1:-192.168.1.251}" --root build/vifprobe \
+    --marker "vif_probe finished" --timeout 30 vif_probe.elf | grep -a "vif_probe"

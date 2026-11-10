@@ -2,6 +2,7 @@
 #include "sim/port.h"
 #include "sim/process.h"
 
+#include <algorithm>
 #include <catch2/catch_test_macros.hpp>
 #include <functional>
 #include <string>
@@ -402,10 +403,75 @@ TEST_CASE("the clock reports host time and messages for each domain") {
     CHECK(stats->running[1].count() > 0);
 
     // Every item the sink took was a message from the source's domain, and some may still be
-    // on their way.
+    // on their way; the sink's domain told the source's of what it took, in batches.
     CHECK(stats->messages[0] >= trace.size());
-    CHECK(stats->messages[1] == 0);
+    CHECK(stats->messages[1] > 0);
+    CHECK(stats->messages[1] <= trace.size());
     CHECK(stats->reads[1] == 0);
+}
+
+// Pushes whenever there's room, as a DMA channel does.
+class Flood : public Process {
+public:
+    explicit Flood(Scheduler& scheduler) : Process{scheduler, "flood", 1} {}
+
+    Output<u128> output;
+    int pushed = 0;
+
+private:
+    void main() override {
+        for (;;) {
+            u128 item{};
+            item.words[0] = static_cast<u32>(pushed + 1);
+            if (output.try_push(item)) {
+                ++pushed;
+            }
+            wait_parked(1);
+        }
+    }
+};
+
+// Takes an item now and then.
+class SlowSink : public Process {
+public:
+    SlowSink(Scheduler& scheduler, std::vector<Received>& trace)
+        : Process{scheduler, "slow sink", 1}, trace_{trace} {}
+
+    Input<u128> input;
+
+private:
+    void main() override {
+        for (;;) {
+            if (const auto item = input.try_pop()) {
+                trace_.push_back({static_cast<int>(item->words[0]), now()});
+            }
+            wait_parked(200);
+        }
+    }
+
+    std::vector<Received>& trace_;
+};
+
+TEST_CASE("a writer in another domain stays no more than the channel's room ahead of its reader") {
+    MachineBuilder m{Scheduler::default_slice, window};
+    auto& flood = m.add<Flood>();
+    m.use_domain(1);
+    std::vector<Received> trace;
+    auto& sink = m.add<SlowSink>(trace);
+    constexpr std::size_t room = 4;
+    m.connect(flood.output, sink.input, "pipe", room);
+
+    Machine machine = m.build();
+    machine.run_until(20000);
+
+    // The channel has room for at least a lookahead of EE cycles, so the writer can be that far
+    // ahead, and no further: without word of what the reader took, it would have pushed every tick.
+    REQUIRE(trace.size() > 10);
+    const std::size_t capacity = std::max<std::size_t>(room, window / ticks_per_ee_cycle);
+    CHECK(static_cast<std::size_t>(flood.pushed) <= trace.size() + capacity);
+    for (std::size_t i = 0; i < trace.size(); ++i) {
+        CHECK(trace[i].value == static_cast<int>(i + 1));
+    }
 }
 
 TEST_CASE("a quiet follower's messages arrive just as they would have") {

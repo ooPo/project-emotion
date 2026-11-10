@@ -67,13 +67,16 @@ its console output, and stops at a marker line.
 | `scripts/vu-probe` | `tests/hardware/vu_probe.c` | VU1: when Q, P and flags become visible, WAITQ and WAITP, data hazards, the random numbers |
 | `scripts/ee-probe` | `tests/hardware/ee_probe.c` | PRId, FCR0, INT0's and INT1's delays, polls of I_STAT and D_STAT, the registers no manual names |
 | `scripts/gif-probe` | `tests/hardware/gif_probe.c` | The GIF's arbitration when PATH3 stops in the middle of an IMAGE packet |
+| `scripts/vif-probe` | `tests/hardware/vif_probe.c` | What VIF1 takes of a DMA tag its channel transfers, in the middle of an UNPACK |
 
 `gs-probe` and `vu-probe` compare against the emulator themselves, through `gs-replay` and
 `vu-replay`, which run the same commands on the emulator's GS or VU1 alone, and keep the
 console's answers in `tests/hardware/results`, so `--offline` compares without the console.
-`ee-probe` and `gif-probe` print what the console says; the same programs run in the emulator
+`ee-probe`, `gif-probe` and `vif-probe` print what the console says; the same programs run in the emulator
 with `ps2emu --bios <bios> --host build/eeprobe --elf build/eeprobe/ee_probe.elf <cycles>`.
 `scripts/ps2sdk-samples` builds PS2SDK's 3D samples for `gs-frame` to compare.
+`scripts/readme-images` makes the README's pictures in `docs/images` from those samples, the
+system checks' MPEG stream and `gs-probe`'s pictures, never from a game.
 
 Only what's free to share goes in `tests/hardware/results`: never a game's VRAM, which a
 recording from a game holds. `gs-frame` keeps its answers in `build/gsframe` unless told `--save`.

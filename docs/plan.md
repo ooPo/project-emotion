@@ -201,11 +201,11 @@ frame hash is stable across runs.
       feeds VIF1 through
 - [ ] DMA stall control (D_STADR, and CNTS tags), which nothing has needed yet
 - [ ] B pictures through `libmpeg`
-- [ ] Tekken 5's demo: black after the PS2 logo, though its program loads and runs. It decodes
-      its film on the IPU, about two million commands, and uploads each 640x448 frame through
-      PATH3 as IMAGE tags of 1,792 quadwords without EOP, but the displayed 24-bit buffer stays
-      black. When it stops, PATH3 holds the GIF mid-packet with the GIF's channel finished, VIF1
-      waits for the rest of a DIRECT, and the EE polls flags in RAM at 0x36d094
+- [x] Tekken 5's demo: black after the PS2 logo. Its VIF1 data fell ever further behind the EE,
+      since a stream between domains let a writer run on whatever its reader's FIFO held, and
+      the film's frames waited behind it; and VIF1 took a DMA tag's lower half as data in the
+      middle of an UNPACK, where a PS2 takes only the upper half (`scripts/vif-probe`). Streams
+      now hold a writer back, and the VIF skips the lower half; the demo plays its opening film
 - [x] Jak and Daxter: The Lost Frontier: never drew past the PS2 logo. It looked like a SIF
       message lost around the IOP's reboot, but the EE was in a poll for VBLANK start that relies
       on INT0 reaching the core after the request reaches I_STAT; now modelled, see M10
@@ -408,10 +408,12 @@ fault becomes a small test, run on the PS2, fixed, and documented.
       select with the same fix, though the select screen's portraits are grey
 - [x] The GIF's arbitration when PATH3 stops mid-IMAGE, measured (`scripts/gif-probe`): PATH3
       holds it, as the emulator does, whatever IMT says
+- [x] What a VIF takes of a DMA tag (`scripts/vif-probe`): only the upper half, even in the
+      middle of an UNPACK; the emulator gave it the whole tag. With streams between domains
+      holding their writers back, Tekken 5's demo plays its opening film
 - [ ] Games further on, each fault reduced to a test: Final Fantasy X's first battle, Gran
-      Turismo 4's menus, Tekken 5's film (the GS is right on the console; no frames reach it, so
-      the IPU or the disc stream), Tekken Tag Tournament's attract screen, whose portraits are
-      grey
+      Turismo 4's menus, Tekken Tag Tournament's attract screen, whose portraits are grey, and
+      its PS2 logo, drawn as noise
 - [x] Tooling for iterating: `scripts/play`, with recipes and checkpoints for each game in
       `scripts/games.toml`, and contact sheets labelled with guest time; screenshots are named
       by guest time

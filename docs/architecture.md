@@ -116,8 +116,12 @@ rules. In brief:
 - The GS rasterizer isn't clocked. It only has a queue with backpressure.
 
 Every run of the same machine gives the same results, on any number of threads.
-One cost: a stream between domains hands its items to the clock as they're
-written, so a writer can't see its reader's FIFO fill.
+A stream between domains hands each item to the clock as it's written, and the writer's
+channel keeps it until the reader takes it out, which the reader's domain sends back as a
+message, in batches of an eighth of the channel. So a writer fills the channel as it would the
+reader's FIFO, only later: it can be no more than the channel's capacity, about a lookahead's
+worth, ahead of its reader. A DMA channel whose peer is full sleeps until room wakes it. An item can be
+marked, as a DMA tag for a VIF is, and keeps its mark across domains.
 
 ### Events and processes
 

@@ -235,3 +235,47 @@ TEST_CASE("a blocked process doesn't hold up the others") {
     CHECK(idle.blocked());
     CHECK(idle.now() == 0);
 }
+
+TEST_CASE("a channel tells a remote writer what was taken, in batches") {
+    Scheduler scheduler;
+    Channel<int> channel{scheduler, "channel", 16}; // Batches of two
+    std::vector<std::size_t> told;
+    channel.set_on_taken([&](std::size_t count) { told.push_back(count); });
+
+    for (int i = 0; i < 5; ++i) {
+        REQUIRE(channel.try_push_remote(i, false));
+    }
+    REQUIRE(channel.try_push(5)); // A local writer's, which nobody needs telling of
+
+    channel.try_pop();
+    CHECK(told.empty());
+    channel.try_pop();
+    CHECK(told == std::vector<std::size_t>{2});
+    channel.try_pop();
+    channel.try_pop();
+    channel.try_pop();
+    CHECK(told == std::vector<std::size_t>{2, 2});
+    channel.try_pop(); // Empty now, with one remote item untold till the next
+    CHECK(told == std::vector<std::size_t>{2, 2});
+    REQUIRE(channel.try_push_remote(6, false));
+    channel.try_pop();
+    CHECK(told == std::vector<std::size_t>{2, 2, 2});
+}
+
+TEST_CASE("a channel keeps each item's mark") {
+    Scheduler scheduler;
+    Channel<int> from{scheduler, "from", 4};
+    Channel<int> to{scheduler, "to", 4};
+
+    REQUIRE(from.try_push(1));
+    REQUIRE(from.try_push_marked(2));
+    CHECK(!from.front_marked());
+    CHECK(from.newest_marked());
+    REQUIRE(from.move_into(to) == 2);
+
+    CHECK(!to.front_marked());
+    CHECK(to.try_pop() == 1);
+    CHECK(to.front_marked());
+    CHECK(to.try_pop() == 2);
+    CHECK(!to.front_marked());
+}

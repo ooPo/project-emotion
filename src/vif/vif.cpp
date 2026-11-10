@@ -111,12 +111,13 @@ void Vif::pump() {
         }
 
         if (next_word_ == 4) {
+            const bool tag = input.connected() && input.front_marked();
             const std::optional<u128> quadword = input.try_pop();
             if (!quadword) {
                 return; // The next quadword to arrive wakes this.
             }
             words_ = quadword->words;
-            next_word_ = 0;
+            next_word_ = tag ? 2 : 0; // Of a DMA tag, only the upper half is the VIF's
         }
 
         // A whole quadword of an unpack goes at once, when the burst has room for all of it.

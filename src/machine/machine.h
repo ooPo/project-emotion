@@ -165,8 +165,8 @@ public:
         return reference;
     }
 
-    // Connects two ports. Between domains, the writer's channel hands each item straight to the
-    // clock, which delivers it to the reader's channel at its time.
+    // Connects two ports. Between domains, the writer's channel hands each item to the clock,
+    // which delivers it to the reader's channel at its time, and holds it until the reader takes it.
     template <class T>
     void connect(Output<T>& from, Input<T>& to, std::string name, std::size_t capacity) {
         assert(from.channel_ == nullptr && to.channel_ == nullptr);
@@ -174,8 +174,9 @@ public:
         const std::size_t sender = domain_of(&from);
         const std::size_t receiver = domain_of(&to);
 
-        // A follower's items arrive a lookahead late, in bursts as long as the reader takes to
-        // catch up, so the reader's end holds a lookahead's worth at one item per EE cycle.
+        // Word that the reader has taken an item reaches the writer up to a lookahead late, and
+        // the reader may stand a lookahead behind, so a writer sending one item every bus cycle
+        // needs a lookahead's worth of EE cycles of room not to wait for a reader that keeps up.
         if (sender != receiver) {
             capacity = std::max<std::size_t>(capacity, machine_.window_ / ticks_per_ee_cycle);
         }
@@ -191,16 +192,32 @@ public:
         if constexpr (!std::is_same_v<T, u128>) {
             throw std::logic_error{"a channel between domains must carry quadwords"};
         } else {
+            // The writer's channel keeps each item it sends until the reader takes it out, and
+            // hears so as a message back, so a writer fills it as it would the reader's FIFO,
+            // only later: a writer is never more than the channel's capacity ahead of its reader.
             Clock* clock = machine_.clock_.get();
             const auto writer = static_cast<u32>(sender);
-            const u32 stream = clock->add_stream(
-                *machine_.schedulers_[receiver],
-                [inbox = to.channel_](const u128& item) { return inbox->try_push(item); });
-            to.channel_->set_on_room([clock, stream] { clock->room(stream); });
-            outbox->set_on_data([outbox, clock, writer, stream] {
-                while (const auto item = outbox->try_pop()) {
-                    clock->send(writer, stream, *item);
-                }
+            const auto reader = static_cast<u32>(receiver);
+            add_route(receiver, sender);
+            // Marked items take a stream of their own, which keeps their place among the others,
+            // since the clock delivers each sender's messages in the order they were sent.
+            const u32 stream = clock->add_stream(*machine_.schedulers_[receiver],
+                                                 [inbox = to.channel_](const u128& item) {
+                                                     return inbox->try_push_remote(item, false);
+                                                 });
+            const u32 marked_stream = clock->add_stream(*machine_.schedulers_[receiver],
+                                                        [inbox = to.channel_](const u128& item) {
+                                                            return inbox->try_push_remote(item, true);
+                                                        });
+            const u32 taken = clock->add_handler(
+                [outbox](const Clock::Arguments& arguments) { outbox->discard(arguments[0]); });
+            to.channel_->set_on_room([clock, stream] { clock->room(stream); }); // Either stream
+            to.channel_->set_on_taken([clock, reader, writer, taken](std::size_t count) {
+                clock->post(reader, writer, taken, Clock::Arguments{static_cast<u32>(count)});
+            });
+            outbox->set_on_data([outbox, clock, writer, stream, marked_stream] {
+                clock->send(writer, outbox->newest_marked() ? marked_stream : stream,
+                            outbox->newest());
             });
         }
     }

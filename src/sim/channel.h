@@ -35,21 +35,45 @@ public:
     bool empty() const { return size_ == 0; }
     bool full() const { return size_ == capacity(); }
 
-    bool try_push(T value) {
-        if (full()) {
-            return false;
-        }
+    bool try_push(T value) { return push_item(std::move(value), false, false); }
 
-        items_[(head_ + size_) % capacity()] = {std::move(value), scheduler_.now()};
-        ++size_;
+    // A push of an item the reader should treat differently, as VIF1 does a DMA tag.
+    bool try_push_marked(T value) { return push_item(std::move(value), false, true); }
 
-        if (reader_ != nullptr) {
-            std::exchange(reader_, nullptr)->wake(scheduler_.now());
+    // A push from another domain's writer, which hears through on_taken when it's taken out.
+    bool try_push_remote(T value, bool marked) {
+        return push_item(std::move(value), true, marked);
+    }
+
+    // The item pushed last, and whether it was marked.
+    const T& newest() const {
+        assert(!empty());
+        return items_[(head_ + size_ - 1) % capacity()].value;
+    }
+    bool newest_marked() const {
+        assert(!empty());
+        return items_[(head_ + size_ - 1) % capacity()].marked;
+    }
+
+    // Whether the next item to be taken was marked.
+    bool front_marked() const { return !empty() && items_[head_].marked; }
+
+    // Takes `count` items off the front unread, as a writer's own record of what it sent does
+    // once the reader has taken them.
+    void discard(std::size_t count) {
+        count = std::min(count, size_);
+        if (count == 0) {
+            return;
         }
-        if (on_data_) {
-            on_data_();
+        head_ = (head_ + count) % capacity();
+        size_ -= count;
+
+        if (writer_ != nullptr) {
+            std::exchange(writer_, nullptr)->wake(scheduler_.now());
         }
-        return true;
+        if (on_room_) {
+            on_room_();
+        }
     }
 
     // Moves as much as fits into `to`, as a pop here and a push there would for each item, but
@@ -62,10 +86,13 @@ public:
         }
 
         const Tick arrived = to.scheduler_.now();
+        std::size_t remote = 0;
         for (std::size_t i = 0; i < count; ++i) {
             Item& item = items_[head_];
             head_ = (head_ + 1) % capacity();
-            to.items_[(to.head_ + to.size_) % to.capacity()] = {std::move(item.value), arrived};
+            remote += item.remote ? 1 : 0;
+            to.items_[(to.head_ + to.size_) % to.capacity()] = {std::move(item.value), arrived,
+                                                                 false, item.marked};
             ++to.size_;
         }
         size_ -= count;
@@ -76,6 +103,7 @@ public:
         if (on_room_) {
             on_room_();
         }
+        note_taken(remote);
         if (to.reader_ != nullptr) {
             std::exchange(to.reader_, nullptr)->wake(arrived);
         }
@@ -98,7 +126,7 @@ public:
         if (reader_ != nullptr || writer_ != nullptr) {
             throw StateError{"a process is blocked on channel " + name_};
         }
-        archive(items_, head_, size_);
+        archive(items_, head_, size_, untold_);
     }
 
     // Called after each push, for a reader that isn't a process.
@@ -106,6 +134,13 @@ public:
 
     // Called after anything is taken out, for a writer that isn't a process.
     void set_on_room(std::function<void()> callback) { on_room_ = std::move(callback); }
+
+    // Called with how many items from try_push_remote() have been taken out, after on_room, each
+    // time an eighth of the channel's worth have. A writer that holds every item it sent until
+    // told can't wait for ever: the items it holds that are untold here can't be all of them.
+    void set_on_taken(std::function<void(std::size_t)> callback) {
+        on_taken_ = std::move(callback);
+    }
 
     std::optional<T> try_pop() {
         if (empty()) {
@@ -125,6 +160,7 @@ public:
         if (on_room_) {
             on_room_();
         }
+        note_taken(item.remote ? 1 : 0);
         return std::move(item.value);
     }
 
@@ -153,9 +189,38 @@ public:
     }
 
 private:
+    void note_taken(std::size_t remote) {
+        untold_ += remote;
+        if (untold_ >= std::max<std::size_t>(capacity() / 8, 1)) {
+            if (on_taken_) {
+                on_taken_(untold_);
+            }
+            untold_ = 0;
+        }
+    }
+
+    bool push_item(T value, bool remote, bool marked) {
+        if (full()) {
+            return false;
+        }
+
+        items_[(head_ + size_) % capacity()] = {std::move(value), scheduler_.now(), remote, marked};
+        ++size_;
+
+        if (reader_ != nullptr) {
+            std::exchange(reader_, nullptr)->wake(scheduler_.now());
+        }
+        if (on_data_) {
+            on_data_();
+        }
+        return true;
+    }
+
     struct Item {
         T value{};
         Tick time = 0;
+        bool remote = false; // From try_push_remote()
+        bool marked = false; // From try_push_marked(), or marked when sent from another domain
     };
 
     Scheduler& scheduler_;
@@ -163,8 +228,10 @@ private:
     std::vector<Item> items_;
     std::size_t head_ = 0;
     std::size_t size_ = 0;
+    std::size_t untold_ = 0; // Items from try_push_remote() taken out, not yet told of
     Process* reader_ = nullptr;
     Process* writer_ = nullptr;
     std::function<void()> on_data_;
     std::function<void()> on_room_;
+    std::function<void(std::size_t)> on_taken_;
 };
