@@ -614,26 +614,30 @@ void Clock::synchronize(Scheduler& from, Scheduler& to, const std::function<void
     } else {
         hand_over(leader); // What it sent just now must still reach the follower
     }
-    const auto started = std::chrono::steady_clock::now();
-    if (follower.time.load(std::memory_order_acquire) < now) {
-        ++follower.read_waits;
-    }
-    for (;;) {
-        const u64 seen = progress_.load(std::memory_order_acquire);
-        rethrow_failure(follower);
-        if (follower.time.load(std::memory_order_acquire) >= now) {
-            break;
+    // Most reads find the follower there already, and needn't look at the host's clock, which
+    // costs more than the rest of such a read.
+    if (follower.time.load(std::memory_order_acquire) < now || tracing_) {
+        const auto started = std::chrono::steady_clock::now();
+        if (follower.time.load(std::memory_order_acquire) < now) {
+            ++follower.read_waits;
         }
-        // The follower may need another to move first, which may have no thread of its own.
-        if (!try_step(follower) && !step_followers()) {
-            wait_for_progress(seen);
+        for (;;) {
+            const u64 seen = progress_.load(std::memory_order_acquire);
+            rethrow_failure(follower);
+            if (follower.time.load(std::memory_order_acquire) >= now) {
+                break;
+            }
+            // The follower may need another to move first, which may have no thread of its own.
+            if (!try_step(follower) && !step_followers()) {
+                wait_for_progress(seen);
+            }
+        }
+        reading_ += std::chrono::steady_clock::now() - started;
+        if (tracing_) {
+            trace(leader, 'r', static_cast<u8>(follower.index), started, now, now);
         }
     }
-
-    reading_ += std::chrono::steady_clock::now() - started;
-    if (tracing_) {
-        trace(leader, 'r', static_cast<u8>(follower.index), started, now, now);
-    }
+    rethrow_failure(follower);
 
     // The follower is held where it stands, so this thread can take its part. Messages due now,
     // such as the leader's own writes just before, land first, as they would before its events.

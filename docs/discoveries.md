@@ -1902,6 +1902,24 @@ And FFX's mipmapped textures with MXL 1 but a NEAREST minifying filter, whose MI
 looked as if level 1 lay on the frame. The GS reads past level 0 only with a mipmapping filter,
 MMIN 2 to 5, so those aren't counted: 91,000 fewer VRAM snapshots a second, 35% to 40%.
 
+The EE's reads of the graphics domain were costly for another reason: FFX polls VPU_STAT's VU1
+bit 2.8 million times a second, and each read looked at the host's clock twice, for the
+statistics, which cost more than the rest of the read. Only reads that wait are timed now, which
+took the EE's thread from 5.2 s to 4.6 s over three seconds of the campfire.
+
+### Shadow of the Colossus waits for the GPU once a frame
+
+*Observed.* SotC's opening runs at 17% of real speed with no thread busy: the EE 53%, the graphics
+domain 65%, the GS 34%. The GS spends half its running time waiting for the drawing thread, about
+once a frame, 16 ms each: at the first line that shows the buffer just drawn, `begin_line()`
+waits for every draw so far before composing it. SotC unmasks a GS interrupt, so the GS isn't
+quiet, and the EE is held behind it, and the graphics domain then waits for the EE. A longer
+lookahead hardly helps (17.3%). Skipping the wait, as an experiment with wrong pictures, gave
+20.6%, with the graphics domain then the limit, as in FFX.
+
+*Decision.* Composing the display without the GS waiting, on the drawing thread in order with the
+draws, is what removes it: the plan's display on the GPU, or a step towards it. Not yet.
+
 ## Still unexplained
 
 - What the block at `0x1A000000` is.
