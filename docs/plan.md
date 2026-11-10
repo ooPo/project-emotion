@@ -393,8 +393,10 @@ fault becomes a small test, run on the PS2, fixed, and documented.
 - [x] VU1's timing: `scripts/vu-probe` runs microprograms on the console, and measures Q's and
       P's latencies, the flags' delay, WAITQ and WAITP, data hazards and the random numbers, in
       [vu-hardware.md](vu-hardware.md). WAITP let go a cycle late, now fixed
-- [ ] VU data hazards: arithmetic and loaded results readable four cycles on, stalling whatever
-      reads them sooner, with the rules for fields, VI, ACC and the lower unit measured first
+- [x] VU data hazards: arithmetic and loaded results readable four cycles on, stalling whatever
+      reads them sooner, per field, measured first for fields, broadcasts, VI, ACC and the lower
+      unit; in the interpreter and the JIT, which checks only where a stall can happen. VU1's
+      stalls are guest time now. The scenes keep their frames
 - [ ] The EFU's results to the last bit: ELENG, ESIN, EEXP and the EATANs differ by a bit or two
 - [ ] What's still unexplained in [discoveries.md](discoveries.md), each measured on the console
       where it can be: the unknown registers, PRId and FCR0, INT0 and INT1, DMACINTEN's reset

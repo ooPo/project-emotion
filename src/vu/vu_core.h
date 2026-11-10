@@ -16,6 +16,7 @@
 
 class VuCore;
 class VuJit;
+struct VuAccess;
 
 // What compiled microprograms call: each does one part of a pair as VuCore::step() would.
 struct VuJitCalls {
@@ -106,6 +107,8 @@ private:
     using Flags = VuRegisters::FlagSnapshot;
     Flags visible_flags() const;
     void record_flags();
+    void wait_for_operands(const VuAccess& access);
+    void note_results(const VuAccess& access);
     void land_q();
     void land_p();
     void update_settle_at();

@@ -3,6 +3,7 @@
 #include "common/bits.h"
 #include "common/host_float.h"
 #include "vu/vu_arithmetic.h"
+#include "vu/vu_hazards.h"
 #include "vu/vu_jit.h"
 
 #include <algorithm>
@@ -287,9 +288,11 @@ void VuCore::run() {
     event_.reset();
     pump_kick();
 
-    u32 cycles = 0;
+    // The burst's time is the unit's cycles, stalls and all, as a PS2's VU takes them.
+    const u64 started = unit_.registers().cycle;
+    const auto cycles_so_far = [&] { return static_cast<u32>(unit_.registers().cycle - started); };
     bool stalled = false; // On an XGKICK, waiting for the last to finish
-    while (running_ && cycles < burst_instructions) {
+    while (running_ && cycles_so_far() < burst_instructions) {
         // A block runs whole, and may carry the burst past its end, which only moves where the
         // next one starts. It can't start while a branch or the end is pending, since it has
         // neither.
@@ -297,10 +300,9 @@ void VuCore::run() {
             const VuJit::Block* block =
                 jit_->block_at(pc_ & (code_bytes() - 1), unit_.code().bytes());
             if (block != nullptr && block->pairs != 0) {
-                const u64 ran =
-                    block->code(this, &unit_.registers(), pc_, burst_instructions - cycles);
+                const u64 ran = block->code(this, &unit_.registers(), pc_,
+                                            burst_instructions - cycles_so_far());
                 pc_ = static_cast<u32>(ran);
-                cycles += static_cast<u32>(ran >> 32);
                 continue;
             }
         }
@@ -308,8 +310,8 @@ void VuCore::run() {
             stalled = true;
             break;
         }
-        ++cycles;
     }
+    const u32 cycles = cycles_so_far();
 
     // Stopped, or stalled on an XGKICK, with PATH1 full, it has nothing to do until the GIF
     // makes room, which schedules it again.
@@ -371,6 +373,9 @@ bool VuCore::step() {
     branch_pending_ = false;
     pc_ = this_pc + instruction_size;
 
+    // The pair waits for what it reads, then for what lands meanwhile.
+    const VuAccess access = vu_access(lower, upper);
+    wait_for_operands(access);
     settle_results();
 
     if ((upper & upper_flag_load_i) == 0 && lower != lower_nop) {
@@ -389,6 +394,7 @@ bool VuCore::step() {
             logging::warn("vu", "unknown upper instruction {:#010x}", upper);
         }
     }
+    note_results(access);
     record_flags();
 
     if ((upper & upper_flag_load_i) != 0) {
@@ -468,6 +474,45 @@ VuCore::Flags VuCore::visible_flags() const {
         }
     }
     return best != nullptr ? *best : flags_at_start_;
+}
+
+// A pair stalls until every field and VI it reads is ready.
+void VuCore::wait_for_operands(const VuAccess& access) {
+    VuRegisters& registers = unit_.registers();
+    u64 ready = registers.cycle;
+    for (u32 n = 0; n < access.read_count; ++n) {
+        const VuAccess::Fields& fields = access.reads[n];
+        for (u32 lane = 0; lane < 4; ++lane) {
+            if (((fields.lanes >> (3 - lane)) & 1) != 0) {
+                ready = std::max(ready, registers.vf_ready[fields.reg][lane]);
+            }
+        }
+    }
+    for (u32 reg = 1; reg < 16; ++reg) {
+        if (((access.vi_reads >> reg) & 1) != 0) {
+            ready = std::max(ready, registers.vi_ready[reg]);
+        }
+    }
+    registers.cycle = ready;
+}
+
+// What the pair writes is ready four cycles after it issued.
+void VuCore::note_results(const VuAccess& access) {
+    VuRegisters& registers = unit_.registers();
+    const u64 ready = registers.cycle + vu_result_latency;
+    for (u32 n = 0; n < access.write_count; ++n) {
+        const VuAccess::Fields& fields = access.writes[n];
+        for (u32 lane = 0; lane < 4; ++lane) {
+            if (((fields.lanes >> (3 - lane)) & 1) != 0) {
+                registers.vf_ready[fields.reg][lane] = ready;
+            }
+        }
+    }
+    for (u32 reg = 1; reg < 16; ++reg) {
+        if (((access.vi_loads >> reg) & 1) != 0) {
+            registers.vi_ready[reg] = ready;
+        }
+    }
 }
 
 // The end of a pair, as compiled code does it too.

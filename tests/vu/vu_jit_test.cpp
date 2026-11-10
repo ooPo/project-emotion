@@ -26,7 +26,8 @@ struct Generator {
     std::mt19937 random;
 
     u32 pick(u32 count) { return static_cast<u32>(random() % count); }
-    u32 reg() { return pick(32); }
+    u32 registers = 32; // Fewer make more hazards
+    u32 reg() { return pick(registers); }
     u32 ireg() { return pick(15); } // VI15 is left for loops to count with
     u32 dest() { return 1 + pick(15); }
 
@@ -138,6 +139,7 @@ void check_same(Machine& a, Machine& b) {
     CHECK(x.mac == y.mac);
     CHECK(x.clipping == y.clipping);
     CHECK(x.tpc == y.tpc);
+    CHECK(x.cycle == y.cycle); // The same stalls
     const auto data_a = a.units.vu1().data().bytes();
     const auto data_b = b.units.vu1().data().bytes();
     CHECK(std::memcmp(data_a.data(), data_b.data(), data_a.size()) == 0);
@@ -151,9 +153,10 @@ TEST_CASE("the VU JIT leaves everything as the interpreter does") {
     const bool exact = GENERATE(true, false);
     use_exact_vu_floats(exact);
     INFO((exact ? "exact" : "fast") << " floats");
-    for (u32 seed = 1; seed <= 300; ++seed) {
+    for (u32 seed = 1; seed <= 600; ++seed) {
         INFO("seed " << seed);
         Generator generate{std::mt19937{seed}};
+        generate.registers = seed > 300 ? 6 : 32;
 
         // Straight-line pairs, with I loads among them, and sometimes a loop back over them.
         std::vector<std::pair<u32, u32>> program;
@@ -165,14 +168,17 @@ TEST_CASE("the VU JIT leaves everything as the interpreter does") {
                 program.push_back({generate.lower(), generate.upper()});
             }
         }
-        if (seed % 3 == 0) {
+        if (seed % 3 == 0 || seed > 300) {
             // VI15 counts down from 3, back to the start: IBNE VI15, VI0, start.
             program.insert(program.begin(),
                            {(0x08u << 25) | field(15, 16) | 3, upper_nop}); // IADDIU VI15, VI0, 3
             const u32 back = static_cast<u32>(-static_cast<s32>(program.size())) & 0x7FF;
-            program.push_back({(0x09u << 25) | field(15, 16) | field(15, 11) | 1, upper_nop});
-            program.push_back({(0x29u << 25) | field(0, 16) | field(15, 11) | back, upper_nop});
-            program.push_back({lower_nop, upper_nop});
+            // Arithmetic beside them too, which the next pass's first pairs may wait for.
+            program.push_back(
+                {(0x09u << 25) | field(15, 16) | field(15, 11) | 1, generate.upper()});
+            program.push_back(
+                {(0x29u << 25) | field(0, 16) | field(15, 11) | back, generate.upper()});
+            program.push_back({lower_nop, generate.upper()});
         }
         program.push_back({lower_nop, upper_nop | flag_end});
         program.push_back({lower_nop, upper_nop});

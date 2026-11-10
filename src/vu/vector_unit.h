@@ -42,6 +42,11 @@ struct VuRegisters {
     static_assert(sizeof(FlagSnapshot) == 32);
     u64 cycle = 0;
     std::array<FlagSnapshot, 8> flag_history{};
+
+    // The cycle a pair must reach to read each field of each VF, X first, and each VI, without
+    // waiting: a result is ready four cycles after its instruction issues. See vu_hazards.h.
+    std::array<std::array<u64, 4>, 32> vf_ready{};
+    std::array<u64, 16> vi_ready{};
 };
 
 struct VuConfig {

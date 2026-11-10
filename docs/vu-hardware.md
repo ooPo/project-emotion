@@ -129,7 +129,12 @@ had come from memory of another emulator; they're confirmed.
 - Q and P latencies, the flags' four-cycle delay and WAITQ were already modelled this way, and
   match.
 - WAITP, and a new EFU instruction waiting for the last, now let go a cycle before the latency.
-- Data hazards aren't modelled yet: each pair is a cycle unless it waits for Q or P. And
-  the cycles VU1 stalls aren't yet guest time: it runs a pair per EE cycle whatever it waits for.
+- Data hazards are modelled by these rules, in `src/vu/vu_hazards.cpp`: each field of each VF,
+  and each VI, has the cycle it's ready, and a pair waits for whatever it reads, interpreted or
+  compiled. Every timed case above matches the console to within its measurement.
+- VU1's stalls are guest time: a burst lasts as many EE cycles as the unit's own count, stalls
+  included, rather than one a pair.
+- Not yet measured, and assumed like the rest: MFP's, RGET's and RNEXT's results ready four
+  cycles on, and an integer write after an ILW to the same VI still waiting for the load.
 - ELENG, ESIN, EEXP and the three EATANs give results a bit or two off in the last place. The
   EFU's series aren't known exactly yet.

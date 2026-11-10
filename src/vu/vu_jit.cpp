@@ -4,6 +4,7 @@
 #include "ee/x64_emitter.h"
 #include "vu/vector_unit.h"
 #include "vu/vu_core.h"
+#include "vu/vu_hazards.h"
 
 #include <sys/mman.h>
 
@@ -46,6 +47,12 @@ static_assert(offsetof(VuRegisters::FlagSnapshot, mac) == 8 &&
               offsetof(VuRegisters::FlagSnapshot, clipping) == 16);
 constexpr s32 vf_offset(u32 reg) {
     return static_cast<s32>(offsetof(VuRegisters, vf) + reg * sizeof(VuVector));
+}
+constexpr s32 vf_ready_offset(u32 reg, u32 lane) {
+    return static_cast<s32>(offsetof(VuRegisters, vf_ready) + (reg * 4 + lane) * sizeof(u64));
+}
+constexpr s32 vi_ready_offset(u32 reg) {
+    return static_cast<s32>(offsetof(VuRegisters, vi_ready) + reg * sizeof(u64));
 }
 constexpr s32 vi_offset(u32 reg) {
     return static_cast<s32>(offsetof(VuRegisters, vi) + reg * sizeof(u16));
@@ -1010,6 +1017,42 @@ std::unique_ptr<VuJit::Block> VuJit::compile(u32 pc, std::span<const u8> code) {
     LowerCompiler lowers{e, static_cast<u32>(data_.size())};
     const std::size_t top = e.size();
 
+    // Data hazards, as VuCore::step() waits for them, but checked only where a stall can happen:
+    // in the first three pairs, which may read what came before the block, and within three
+    // pairs of a write in it. Dynamic stalls only lengthen the distances. Likewise a write's ready
+    // cycle is recorded only where something could read it too soon: in the last three pairs,
+    // which the next block or pass may read, or when a pair within three reads it.
+    std::vector<VuAccess> accesses(pairs);
+    for (u32 index = 0; index < pairs; ++index) {
+        const u32 at = pc + index * pair_size;
+        accesses[index] = vu_access(word_at(code, at), word_at(code, at + 4));
+    }
+    std::array<std::array<s32, 4>, 32> last_write;
+    for (auto& lanes : last_write) {
+        lanes.fill(-1);
+    }
+    std::array<s32, 16> last_load;
+    last_load.fill(-1);
+    const auto reads_soon = [&](u32 index, u32 reg, u32 lanes) {
+        for (u32 later = index + 1; later < pairs && later <= index + 3; ++later) {
+            const VuAccess& next = accesses[later];
+            for (u32 n = 0; n < next.read_count; ++n) {
+                if (next.reads[n].reg == reg && (next.reads[n].lanes & lanes) != 0) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    };
+    const auto loads_soon = [&](u32 index, u32 reg) {
+        for (u32 later = index + 1; later < pairs && later <= index + 3; ++later) {
+            if (((accesses[later].vi_reads >> reg) & 1) != 0) {
+                return true;
+            }
+        }
+        return false;
+    };
+
     for (u32 index = 0; index < pairs; ++index) {
         const u32 at = pc + index * pair_size;
         const u32 lower = word_at(code, at);
@@ -1017,6 +1060,65 @@ std::unique_ptr<VuJit::Block> VuJit::compile(u32 pc, std::span<const u8> code) {
         const bool load_i = (upper & upper_flag_load_i) != 0;
         const bool branch = branches && index == pairs - 2;
         bool has_lower = !load_i && lower != lower_nop && !branch;
+        const VuAccess& access = accesses[index];
+        const auto could_stall = [&](s32 writer) {
+            return writer < 0 ? index < 3 : static_cast<s32>(index) - writer < 4;
+        };
+        std::vector<s32> waits; // Offsets of ready cycles to wait for
+        for (u32 n = 0; n < access.read_count; ++n) {
+            const VuAccess::Fields& fields = access.reads[n];
+            for (u32 lane = 0; lane < 4; ++lane) {
+                if (((fields.lanes >> (3 - lane)) & 1) != 0 &&
+                    could_stall(last_write[fields.reg][lane])) {
+                    waits.push_back(vf_ready_offset(fields.reg, lane));
+                }
+            }
+        }
+        for (u32 reg = 1; reg < 16; ++reg) {
+            if (((access.vi_reads >> reg) & 1) != 0 && could_stall(last_load[reg])) {
+                waits.push_back(vi_ready_offset(reg));
+            }
+        }
+        if (!waits.empty()) {
+            e.load64(x64::rax, cycle_offset);
+            for (const s32 offset : waits) {
+                e.load(x64::Load::u64, x64::rdx, {x64::rbx, offset});
+                e.alu(true, x64::Alu::cmp, x64::rax, x64::rdx);
+                e.cmov(true, x64::below, x64::rax, x64::rdx);
+            }
+            e.store64(cycle_offset, x64::rax);
+        }
+        for (u32 n = 0; n < access.write_count; ++n) {
+            const VuAccess::Fields& fields = access.writes[n];
+            for (u32 lane = 0; lane < 4; ++lane) {
+                if (((fields.lanes >> (3 - lane)) & 1) != 0) {
+                    last_write[fields.reg][lane] = static_cast<s32>(index);
+                }
+            }
+        }
+        for (u32 reg = 1; reg < 16; ++reg) {
+            if (((access.vi_loads >> reg) & 1) != 0) {
+                last_load[reg] = static_cast<s32>(index);
+            }
+        }
+        std::vector<s32> results; // Offsets of ready cycles to record
+        const bool near_end = index + 3 >= pairs;
+        for (u32 n = 0; n < access.write_count; ++n) {
+            const VuAccess::Fields& fields = access.writes[n];
+            if (near_end || reads_soon(index, fields.reg, fields.lanes)) {
+                for (u32 lane = 0; lane < 4; ++lane) {
+                    if (((fields.lanes >> (3 - lane)) & 1) != 0) {
+                        results.push_back(vf_ready_offset(fields.reg, lane));
+                    }
+                }
+            }
+        }
+        for (u32 reg = 1; reg < 16; ++reg) {
+            if (((access.vi_loads >> reg) & 1) != 0 && (near_end || loads_soon(index, reg))) {
+                results.push_back(vi_ready_offset(reg));
+            }
+        }
+
         // Q or P whose time has come lands first, as VuCore::step() settles it.
         e.load64(x64::rax, cycle_offset);
         e.load(x64::Load::u64, x64::rdx, {x64::r14, 0});
@@ -1059,6 +1161,13 @@ std::unique_ptr<VuJit::Block> VuJit::compile(u32 pc, std::span<const u8> code) {
         }
         if (load_i) {
             e.store32(i_offset, lower);
+        }
+        if (!results.empty()) {
+            e.load64(x64::rax, cycle_offset);
+            e.alu(true, x64::Alu::add, x64::rax, static_cast<s32>(vu_result_latency));
+            for (const s32 offset : results) {
+                e.store(x64::Width::b64, {x64::rbx, offset}, x64::rax);
+            }
         }
         // Flags are read four cycles late, so each pair's go into the history, inline, as
         // VuCore::record_flags() does it.

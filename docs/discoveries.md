@@ -1941,6 +1941,16 @@ emulator doesn't model yet. ELENG, ESIN, EEXP and the EATANs also differ in the 
 *Decision.* WAITP and the EFU now let go a cycle sooner. Data hazards come next, with their rules
 measured first.
 
+*Then.* The rules, measured with a second suite: the stall is per field, a broadcast reads one
+field, writing a register twice doesn't wait, the accumulator doesn't wait, the lower unit's
+moves, loads and stores take part like the FMACs, and of the integer unit only ILW's result waits.
+Both engines stall by them now. The JIT checks a read only where a stall can happen, in a block's
+first three pairs or within three of a write in it, since dynamic stalls only lengthen distances,
+and records a write's ready cycle only where something could read it too soon. Its random
+programs needed fewer registers, and arithmetic beside a loop's last pairs, before they caught
+mistakes in that. And VU1's bursts now last its own cycles in guest time, stalls included, where
+they had lasted a cycle a pair. The three scenes kept their frames through all of it.
+
 *A trap in measuring.* VPU_STAT doesn't show VU1 busy at once after CMSAR1 starts it, so a poll
 that waits for VU1 to stop can find it stopped before it has begun, and read data memory while
 it runs. The first results said EATAN and EEXP finished at 34 cycles, and the random numbers
