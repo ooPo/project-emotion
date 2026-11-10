@@ -1987,6 +1987,34 @@ D_ENABLER reads `0x210C` and `0x1000F590` `0x70`. These are what the BIOS left, 
 reset to, and what they do is still unknown; the emulator reads them as zero, which the BIOS
 tolerates.
 
+### Jak and Daxter, and how late INT0 reaches the core
+
+*Observed.* Jak and Daxter: The Lost Frontier stopped after the PS2 logo. The SIF wasn't at
+fault, whatever the IOP's state suggested: after its IOP reboot, commands and replies carried on,
+the last a request to load `cdrom0:\IOP\989SND.IRX`, answered. The EE had stopped in a wait
+for VBLANK start: it clears the request in I_STAT, enables interrupts, and polls I_STAT until the
+request is back. VBLANK start was unmasked, so the kernel's handler took the request and cleared
+it, at `0x8000040C`, before the poll could read it, every time.
+
+*Measured* with `scripts/ee-probe`, which runs the same wait on a PS2: the poll sees the request
+in 64 of 64 fields, though the handler runs each time and the request is cleared soon after. The
+emulator, running the same program, saw it in 16 of 64. Clearing the request takes effect at once
+and it doesn't come back, so the difference is when the core takes the interrupt. Unmasking a
+pending request with a write to I_MASK, then storing COUNT until the exception, gives 12 to 74
+cycles from the write to the exception, then 212 or more to the handler. So a program reads I_STAT
+before the interrupt it raises arrives, and a loop polling for it sees it.
+
+*Decision.* INT0 now reaches the EE's core 12 cycles after INTC raises it, the shortest measured,
+and drops at once when the request is cleared or masked (`src/ee/ee_interrupt_delay.h`). The
+probe then sees the request in 64 of 64 fields in the emulator too, Jak reaches its first
+screen, and Tekken Tag Tournament's demo, which had stopped on its logo, its character select. The scenes keep their frames. INT1, from the DMAC, isn't measured, and still arrives at
+once.
+
+*A trap in looking.* The shell's `grep` here skips files it decides are binary, and the
+emulator's logs, which carry the consoles' output, can look binary to it: searches of them came
+back empty, which looked like the emulator never touching the SIF's registers. `grep -a` reads
+them as text.
+
 ## Still unexplained
 
 - What the block at `0x1A000000` is.

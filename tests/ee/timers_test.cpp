@@ -429,11 +429,14 @@ TEST_CASE("a timer interrupt reaches the EE through INTC") {
     CHECK((state.cop0[cop0::status] & cop0::status_exl) != 0);
 }
 
-TEST_CASE("clearing the request drops the EE's interrupt line") {
+TEST_CASE("INT0 reaches the EE a little after the request, and clearing it drops it at once") {
     Ps2 ps2 = make_ps2();
 
     ps2.bus.write<u32>(EeIntc::mask_address, 1u);
     ps2.intc.raise(0);
+    // A PS2's core sees it a dozen or more cycles on, so a loop polling I_STAT reads it first.
+    CHECK((ps2.ee.state().cop0[cop0::cause] & cop0::cause_ip2) == 0);
+    ps2.machine.run_until(ps2.machine.latest_time() + EeInterruptDelay::delay + ticks_per_ee_cycle);
     CHECK((ps2.ee.state().cop0[cop0::cause] & cop0::cause_ip2) != 0);
 
     ps2.bus.write<u32>(EeIntc::stat_address, 1u);

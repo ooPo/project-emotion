@@ -206,12 +206,9 @@ frame hash is stable across runs.
       PATH3 as IMAGE tags of 1,792 quadwords without EOP, but the displayed 24-bit buffer stays
       black. When it stops, PATH3 holds the GIF mid-packet with the GIF's channel finished, VIF1
       waits for the rest of a DIRECT, and the EE polls flags in RAM at 0x36d094
-- [ ] Jak and Daxter: The Lost Frontier: never draws past the PS2 logo. The IOP reboots with the
-      game's modules, its sound module (importing libsd, cdvdman and the SIF libraries) starts,
-      and then each side waits for the other: SIF1 armed on the IOP for a command, SIF0 armed on
-      the EE for a reply, and every IOP thread asleep. S command 0x1B is sceCdCancelPOffRdy,
-      which PCSX2 answers with a zero byte too, so a SIF message lost around the reboot is the
-      next thing to look for
+- [x] Jak and Daxter: The Lost Frontier: never drew past the PS2 logo. It looked like a SIF
+      message lost around the IOP's reboot, but the EE was in a poll for VBLANK start that relies
+      on INT0 reaching the core after the request reaches I_STAT; now modelled, see M10
 - [x] Gran Turismo 4: plays its opening film cleanly, now that interlocking COP2 instructions
       wait for VU0's microprogram, as a frame recorded from a state and played on the PS2 showed
 - [x] Final Fantasy X: starts a new game and plays to the harbour in Zanarkand, with its
@@ -402,8 +399,13 @@ fault becomes a small test, run on the PS2, fixed, and documented.
       where it can be. Done: PRId and FCR0 (FCR0 was wrong), INT0 on IP2, and what the unnamed
       registers read after the BIOS. Left: what those registers do, DMACINTEN's reset value, the
       IOP's timer gates
-- [ ] Games further on, each fault reduced to a test: Jak's deadlock after the IOP reboots,
-      Final Fantasy X's first battle, Gran Turismo 4's menus
+- [x] Jak and Daxter's stop after the PS2 logo: a poll for VBLANK start that relies on INT0
+      reaching the core later than the request reaches I_STAT, measured on the console (12 cycles
+      or more) and now modelled
+- [x] Tekken Tag Tournament's demo, stuck on its logo, now reaches its title, menu and character
+      select with the same fix, though the select screen's portraits are grey
+- [ ] Games further on, each fault reduced to a test: Final Fantasy X's first battle, Gran
+      Turismo 4's menus, Tekken 5's film, Tekken Tag Tournament's portraits
 - [ ] Tooling for iterating: scripted play with saved states as checkpoints along each game,
       inputs kept in files, and contact sheets, in `scripts/`
 

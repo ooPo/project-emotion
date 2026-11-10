@@ -5,6 +5,7 @@
 #include "ee/ee.h"
 #include "ee/ee_dmac.h"
 #include "ee/ee_intc.h"
+#include "ee/ee_interrupt_delay.h"
 #include "ee/ee_system_registers.h"
 #include "ee/ee_timers.h"
 #include "gif/gif.h"

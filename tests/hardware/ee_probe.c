@@ -53,6 +53,25 @@ static int vblank(int cause_number) {
     return 0;
 }
 
+static volatile u32* handled_count = 0;
+
+static volatile u32 handler_count_at = 0; // COUNT on entering the handler
+static volatile u32 last_count = 0;       // The last COUNT the program stored
+static volatile u32 handler_last_count = 0; // That, as the handler found it
+
+static int count_vblank(int cause_number) {
+    (void)cause_number;
+    u32 now;
+    asm volatile("mfc0 %0, $9" : "=r"(now));
+    handler_last_count = last_count;
+    handler_count_at = now;
+    if (handled_count != 0) {
+        ++*handled_count;
+    }
+    ExitHandler();
+    return 0;
+}
+
 int main(void) {
     printf("ee_probe: starting\n");
     printf("ee_probe: PRId = %08x\n", (unsigned)prid());
@@ -102,6 +121,175 @@ int main(void) {
     RemoveIntcHandler(INTC_VBLANK_S, again);
     printf("ee_probe: with interrupts off, Cause's IP bits rose to %03x with I_STAT = %08x\n",
            (unsigned)risen, (unsigned)pending);
+
+    // Jak and Daxter's wait for VBLANK start: clear the request in I_STAT, then poll for it with
+    // interrupts on, while a handler for it is enabled. Does the poll ever see it, or does the
+    // kernel take and clear it first?
+    {
+        static volatile u32 handled = 0;
+        const int counter = AddIntcHandler(INTC_VBLANK_S, count_vblank, 0);
+        EnableIntc(INTC_VBLANK_S);
+        handled_count = &handled;
+        u32 seen_polls = 0;
+        u32 seen_after_handler = 0; // The handler had run for this field already
+        u32 still_set = 0;          // And the bit was still there a millisecond later
+        for (int field = 0; field < 64; ++field) {
+            *I_STAT = 4;
+            asm volatile("sync");
+            const u32 handled_before = handled;
+            u32 begun;
+            asm volatile("mfc0 %0, $9" : "=r"(begun));
+            for (;;) {
+                u32 now;
+                asm volatile("mfc0 %0, $9" : "=r"(now));
+                if ((*I_STAT & 4) != 0) {
+                    ++seen_polls;
+                    seen_after_handler += handled != handled_before ? 1 : 0;
+                    u32 waited;
+                    asm volatile("mfc0 %0, $9" : "=r"(waited));
+                    for (;;) {
+                        asm volatile("mfc0 %0, $9" : "=r"(now));
+                        if (now - waited > 294912) {
+                            break;
+                        }
+                    }
+                    still_set += (*I_STAT & 4) != 0 ? 1 : 0;
+                    break;
+                }
+                if (now - begun > 294912000 / 30) {
+                    break;
+                }
+            }
+        }
+        DisableIntc(INTC_VBLANK_S);
+        RemoveIntcHandler(INTC_VBLANK_S, counter);
+        printf("ee_probe: polling I_STAT for VBLANK start with its handler on: seen in %u of 64 "
+               "fields, %u of them after the handler had run, %u still set 1 ms later; the "
+               "handler ran %u times\n", (unsigned)seen_polls, (unsigned)seen_after_handler,
+               (unsigned)still_set, (unsigned)handled);
+    }
+
+    // The same request with no handler and VBLANK start masked off, so only this program touches
+    // it: once it's seen, it's cleared, and read back at once, then after SYNC.L, then watched for
+    // two milliseconds to see whether it comes back.
+    {
+        DisableIntc(INTC_VBLANK_S);
+        u32 at_once = 0, after_sync = 0, came_back = 0, fields = 0;
+        for (int field = 0; field < 16; ++field) {
+            *I_STAT = 4;
+            asm volatile("sync.l");
+            u32 begun, now;
+            asm volatile("mfc0 %0, $9" : "=r"(begun));
+            do {
+                asm volatile("mfc0 %0, $9" : "=r"(now));
+            } while ((*I_STAT & 4) == 0 && now - begun < 294912000 / 30);
+            if ((*I_STAT & 4) == 0) {
+                continue;
+            }
+            ++fields;
+            *I_STAT = 4;
+            at_once += (*I_STAT & 4) != 0 ? 1 : 0;
+            asm volatile("sync.l");
+            after_sync += (*I_STAT & 4) != 0 ? 1 : 0;
+            asm volatile("mfc0 %0, $9" : "=r"(begun));
+            u32 back = 0;
+            do {
+                asm volatile("mfc0 %0, $9" : "=r"(now));
+                back |= *I_STAT & 4;
+            } while (now - begun < 294912 * 2);
+            came_back += back != 0 ? 1 : 0;
+        }
+        printf("ee_probe: VBLANK start masked, cleared once seen, in %u fields: still set at once "
+               "%u, after SYNC.L %u, came back within 2 ms %u\n", (unsigned)fields,
+               (unsigned)at_once, (unsigned)after_sync, (unsigned)came_back);
+    }
+
+    // How long from the poll seeing VBLANK start to the handler starting: COUNT at each, with the
+    // handler on and interrupts on, over 32 fields.
+    {
+        const int timer = AddIntcHandler(INTC_VBLANK_S, count_vblank, 0);
+        EnableIntc(INTC_VBLANK_S);
+        s32 least = 0x7FFFFFFF, most = -0x7FFFFFFF;
+        u32 measured = 0, period_least = 0xFFFFFFFF;
+        for (int field = 0; field < 32; ++field) {
+            *I_STAT = 4;
+            asm volatile("sync.l");
+            handler_count_at = 0;
+            u32 seen_at = 0, previous = 0;
+            for (;;) {
+                u32 now;
+                asm volatile("mfc0 %0, $9" : "=r"(now));
+                if (previous != 0 && now - previous < period_least) {
+                    period_least = now - previous;
+                }
+                previous = now;
+                if ((*I_STAT & 4) != 0) {
+                    seen_at = now;
+                    break;
+                }
+            }
+            u32 waited, now;
+            asm volatile("mfc0 %0, $9" : "=r"(waited));
+            do {
+                asm volatile("mfc0 %0, $9" : "=r"(now));
+            } while (handler_count_at == 0 && now - waited < 294912);
+            if (handler_count_at != 0) {
+                const s32 delta = (s32)(handler_count_at - seen_at);
+                least = delta < least ? delta : least;
+                most = delta > most ? delta : most;
+                ++measured;
+            }
+        }
+        DisableIntc(INTC_VBLANK_S);
+        RemoveIntcHandler(INTC_VBLANK_S, timer);
+        printf("ee_probe: from the poll's COUNT before seeing VBLANK start to the handler's: %d to %d "
+               "cycles in %u fields; a pass of the poll takes at least %u\n", (int)least,
+               (int)most, (unsigned)measured, (unsigned)period_least);
+    }
+
+    // The delay itself: VBLANK start pending but masked, then unmasked by a write to I_MASK at a
+    // known COUNT, while the program keeps storing COUNT, until the handler runs. The last COUNT
+    // the program stored before the exception, less the write's, is the delay to the exception;
+    // the handler's own COUNT, less that, is the kernel's way to it.
+    {
+        const int timer = AddIntcHandler(INTC_VBLANK_S, count_vblank, 0);
+        s32 delay_least = 0x7FFFFFFF, delay_most = -0x7FFFFFFF, kernel_least = 0x7FFFFFFF;
+        u32 measured = 0;
+        for (int field = 0; field < 16; ++field) {
+            DisableIntc(INTC_VBLANK_S);
+            *I_STAT = 4;
+            asm volatile("sync.l");
+            u32 begun, now;
+            asm volatile("mfc0 %0, $9" : "=r"(begun));
+            do {
+                asm volatile("mfc0 %0, $9" : "=r"(now));
+            } while ((*I_STAT & 4) == 0 && now - begun < 294912000 / 15);
+            handler_count_at = 0;
+            u32 written;
+            asm volatile("mfc0 %0, $9" : "=r"(written));
+            *I_MASK = 4; // Unmasks it: a 1 toggles the bit
+            for (;;) {
+                asm volatile("mfc0 %0, $9" : "=r"(now));
+                last_count = now;
+                if (handler_count_at != 0 || now - written > 294912) {
+                    break;
+                }
+            }
+            if (handler_count_at != 0) {
+                const s32 delay = (s32)(handler_last_count - written);
+                const s32 kernel = (s32)(handler_count_at - handler_last_count);
+                delay_least = delay < delay_least ? delay : delay_least;
+                delay_most = delay > delay_most ? delay : delay_most;
+                kernel_least = kernel < kernel_least ? kernel : kernel_least;
+                ++measured;
+            }
+        }
+        DisableIntc(INTC_VBLANK_S);
+        RemoveIntcHandler(INTC_VBLANK_S, timer);
+        printf("ee_probe: from unmasking a pending VBLANK start to the exception: %d to %d cycles, "
+               "then %d or more to the handler, in %u fields\n", (int)delay_least, (int)delay_most,
+               (int)kernel_least, (unsigned)measured);
+    }
 
     printf("ee_probe finished: ok\n");
     SleepThread();
