@@ -66,6 +66,12 @@ void write_ram(Ps2& ps2, std::string_view path) {
     for (u32 reg = 0; reg < 32; ++reg) {
         std::println("iop r{} {:#010x}", reg, ps2.iop.state().gpr[reg]);
     }
+    constexpr std::array<const char*, 15> names = {
+        "pmode",   "smode1",   "smode2",  "srfsh",    "synch1",  "synch2",   "syncv",  "dispfb1",
+        "display1", "dispfb2", "display2", "extbuf", "extdata", "extwrite", "bgcolor"};
+    for (u32 reg = 0; reg < names.size(); ++reg) {
+        std::println("gs {} {:#018x}", names[reg], ps2.gs.privileged()[reg]);
+    }
 }
 
 // Writes a frame as a binary PPM, which needs no libraries to produce or read.
@@ -839,7 +845,8 @@ int usage() {
     std::println(stderr, "  --press <button>@<cycle>  press a controller button, and repeat");
     std::println(stderr, "  --dump-frame <path>  write the final frame as a PPM");
     std::println(stderr, "  --dump-ram <path>  write EE RAM to <path>.ee and IOP RAM to <path>.iop,");
-    std::println(stderr, "                     with the IOP's registers, for looking into a stop");
+    std::println(stderr, "                     with the IOP's and the GS's display registers, for");
+    std::println(stderr, "                     looking into a stop");
     std::println(stderr, "  --dump-audio <path>  write everything played as a WAV file");
     std::println(stderr,
                  "  --stick <left|right>:<x>,<y>@<cycle>+<cycles>  hold a stick, each axis");

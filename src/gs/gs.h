@@ -105,6 +105,9 @@ public:
     // Host time the drawing threads have spent, and the GS has waited for them.
     GsDrawing::HostTime drawing_time() const { return drawing_->host_time(); }
 
+    // PMODE to BGCOLOR, as the EE last wrote them.
+    const GsPrivilegedRegisters& privileged() const { return privileged_; }
+
     // The picture the display registers currently describe, once lines being composed alongside
     // the drawing are done. Only between runs.
     const GsFrame& current_frame() {

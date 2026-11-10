@@ -100,8 +100,8 @@ reach a scene; `--press button@cycle` and `--stick left:x,y@cycle+cycles` script
 `--dump-frame` writes the last frame.
 
 **Seeing where it is:** the end of every run prints the EE's registers and PC and the IOP's PC.
-`--dump-ram <path>` writes EE RAM to `<path>.ee` and IOP RAM to `<path>.iop`, and the IOP's
-registers, to disassemble with the ps2dev image's tools, as
+`--dump-ram <path>` writes EE RAM to `<path>.ee` and IOP RAM to `<path>.iop`, and prints the
+IOP's registers and the GS's display registers, to disassemble with the ps2dev image's tools, as
 `scripts/ps2dev mips64r5900el-ps2-elf-objdump -D -b binary -m mips:5900 -EL --adjust-vma=<address>`
 (or `mipsel-none-elf-objdump` for the IOP, `dvp-objdump -m dvp:vu` for VU code).
 

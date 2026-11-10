@@ -2037,6 +2037,15 @@ sampled in: the flags that loop waits for read zero, so it's a wait each frame. 
 carry 320-quadword images, so the film's frames are being made; why they don't show is the next
 question.
 
+*Then, measured.* At 40 s it shows circuit 2 only, a 24-bit buffer at page 0x118, which each field
+gets by copying a 32-bit 640x448 work buffer at page 0 in 64-pixel strips, twice, the second
+blended at half alpha a line lower, to average the frame's lines into the field's. A second of its
+GS writes, recorded and played on a PS2 with `scripts/gs-frame`, leaves VRAM as the emulator's to
+all but 2 of a million words: the work buffer black on the console too. So the GS draws what it's
+given, and it's given nothing: in that second there are no 640x448 uploads at all, only a 256x40
+4-bit image and its palette each frame. The fault is before the GS, in the film's decoding or its
+stream from the disc.
+
 ## Still unexplained
 
 - What the block at `0x1A000000` is.
