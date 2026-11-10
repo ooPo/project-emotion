@@ -497,6 +497,91 @@ def unit_ramps():
     return commands
 
 
+def shallow_ramps(steps, length):
+    """Colour ramps rising `steps` over `length` pixels, so slowly that each step is many pixels
+    long, in bands of 2 rows, each starting 9/16 of a pixel further on than the last, so that
+    the starts fall at every sixteenth and every place in an 8-pixel block. Where a ramp's value
+    goes up a step shows the GS's error there, enlarged length / steps times. Red rises, green
+    falls by the same, blue stays."""
+    commands = Commands()
+    setup(commands)
+    clear(commands)
+    for band in range(HEIGHT // 2):
+        y = band * 2
+        scissor(commands, 0, y, WIDTH - 1, y + 1)
+        commands.reg(PRIM, TRIANGLE | GOURAUD)
+        x0 = 4 * 16 + band * 9
+        x1 = x0 + length * 16
+        top = y * 16
+        for vx, vy, value in ((x0, top, 0), (x1, top, steps), (x0, top + 2 * 16, 0)):
+            color(commands, value, 255 - value, 0x40, 0x80)
+            vertex(commands, vx, vy)
+    commands.read(FRAME_PAGE, PSMCT32)
+    return commands
+
+
+def vertical_ramps(steps, height):
+    """Colour ramps that change only from row to row, `steps` over `height` rows, in columns 4
+    pixels wide, each with its top 9/16 of a row further down than the last, so that where a
+    column's value goes up a step shows how the GS steps from row to row, as shallow_ramps does
+    along a row. Red rises, green falls by the same, blue stays."""
+    commands = Commands()
+    setup(commands)
+    clear(commands)
+    for band in range(WIDTH // 4):
+        x = band * 4
+        scissor(commands, x, 0, x + 3, HEIGHT - 1)
+        commands.reg(PRIM, TRIANGLE | GOURAUD)
+        top = (band * 9) % 128
+        for vx, vy, value in ((x * 16, top, 0), ((x + 64) * 16, top, 0),
+                              (x * 16, top + height * 16, steps)):
+            color(commands, value, 255 - value, 0x40, 0x80)
+            vertex(commands, vx, vy)
+    commands.read(FRAME_PAGE, PSMCT32)
+    return commands
+
+
+def slanted_ramps():
+    """Colour ramps that change only along a row, 1/32 a pixel, as in shallow_ramps, but whose
+    left edge slants, so that each row starts somewhere else: in bands of 16 rows, the bottom
+    vertex 64 pixels right of the top left one, each band's top 9/16 of a pixel further on."""
+    commands = Commands()
+    setup(commands)
+    clear(commands)
+    for band in range(HEIGHT // 16):
+        y = band * 16
+        scissor(commands, 0, y, WIDTH - 1, y + 15)
+        commands.reg(PRIM, TRIANGLE | GOURAUD)
+        x0 = 4 * 16 + band * 9
+        top = y * 16
+        for vx, vy, value in ((x0, top, 0), (x0 + 416 * 16, top, 13),
+                              (x0 + 64 * 16, top + 16 * 16, 2)):
+            color(commands, value, 255 - value, 0x40, 0x80)
+            vertex(commands, vx, vy)
+    commands.read(FRAME_PAGE, PSMCT32)
+    return commands
+
+
+def slanted_vertical_ramps():
+    """Colour ramps that change only from row to row, 7 steps over 240 rows, as in
+    vertical_ramps, but in columns 32 pixels wide whose left edge slants 16 pixels across the
+    height, so that rows start at different places."""
+    commands = Commands()
+    setup(commands)
+    clear(commands)
+    for band in range(WIDTH // 32):
+        x = band * 32
+        scissor(commands, x, 0, x + 31, HEIGHT - 1)
+        commands.reg(PRIM, TRIANGLE | GOURAUD)
+        top = (band * 9) % 128
+        for vx, vy, value in ((x * 16, top, 0), ((x + 96) * 16, top, 0),
+                              ((x + 16) * 16, top + 240 * 16, 7)):
+            color(commands, value, 255 - value, 0x40, 0x80)
+            vertex(commands, vx, vy)
+    commands.read(FRAME_PAGE, PSMCT32)
+    return commands
+
+
 INVARIANCE_ORDERS = [(0, 1, 2), (0, 2, 1), (1, 0, 2), (1, 2, 0), (2, 0, 1), (2, 1, 0)]
 
 
@@ -548,6 +633,11 @@ SUITES = {
     "dithering": lambda: dithering(19),
     "flat-fog": lambda: flat_fog(20),
     "flat-dithering": lambda: flat_dithering(21),
+    "shallow-ramps": lambda: shallow_ramps(13, 416),
+    "shallow-ramps-3": lambda: shallow_ramps(39, 416),
+    "vertical-ramps": lambda: vertical_ramps(7, 240),
+    "slanted-ramps": slanted_ramps,
+    "slanted-vertical-ramps": slanted_vertical_ramps,
 }
 
 

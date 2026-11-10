@@ -127,7 +127,33 @@ multiples of 32 pixels.
 **What doesn't explain it:** a gradient in fixed point with 4 to 16 fractional bits, rounded
 down, toward zero or to nearest, stepped from any vertex or the top one, with or without its
 products rounded, matches 90% of values at best; nor does a truncated reciprocal of the
-triangle's area, as sprites use.
+triangle's area, as sprites use, on its own.
+
+**The rule, for triangles that vary one way.** Ramps so shallow that each step is many pixels
+long show where the GS's value crosses a whole number to within a fraction of a pixel, and so
+measure it far more finely than steep ones. Suites of them (`shallow-ramps`, `vertical-ramps`,
+`slanted-ramps` and others in `scripts/gs-probe`) give this, which matches every value of every
+ramp suite but a handful in ten thousand (`scripts/gs-interpolation` scores it):
+
+- **Blocks of 8 by 2.** Rows go in pairs, from an even row. Along a pair, blocks start at the
+  pair's first covered pixel, rounded down to an even one: not at multiples of 8 on screen, which
+  only looked so because the first ramps all started near x = 16.
+- **Gradients through an 8-bit reciprocal.** The change per pixel is the exact one times a
+  reciprocal of the doubled area, `(x1 - x0)(y2 - y0) - (x2 - x0)(y1 - y0)` in sixteenths, with
+  8 significant bits, truncated: so it falls short by up to 1/128 of itself. This fits every one
+  of 352 ramps; 7 or 9 bits don't.
+- **Two precisions.** Between blocks, values step by that gradient cut toward zero to 10 bits
+  below the point, 8 of it along a pair and 2 down. Inside a block, pixels step by it cut to 4
+  bits: so a gradient of 1/32 a pixel doesn't change inside a block at all, and one of 1 a pixel
+  falls 1/16 short each pixel.
+- **An anchor 2 pixels in.** Each block's value is anchored at its third pixel along its top row,
+  worked out from the top vertex with the 10-bit gradients; the pixels before and after it step
+  back and on from there.
+
+**Not yet for triangles that vary both ways.** On random triangles the rule gets 83% of values
+where the exact plane gets 81%: some triangles match in every pixel, others are off by one in
+nearly every pixel, a whole triangle at a time, so the anchor comes from somewhere else when both
+gradients are large. Which vertex it's worked out from, or where in the block, doesn't fix it.
 
 ### Depth
 

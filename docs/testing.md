@@ -75,6 +75,8 @@ console's answers in `tests/hardware/results`, so `--offline` compares without t
 `ee-probe`, `gif-probe` and `vif-probe` print what the console says; the same programs run in the emulator
 with `ps2emu --bios <bios> --host build/eeprobe --elf build/eeprobe/ee_probe.elf <cycles>`.
 `scripts/ps2sdk-samples` builds PS2SDK's 3D samples for `gs-frame` to compare.
+`scripts/gs-interpolation` holds models of the GS's Gouraud interpolation to the console's
+answers in `tests/hardware/results`, offline, and says how many values each gets right.
 `scripts/readme-images` makes the README's pictures in `docs/images` from those samples, the
 system checks' MPEG stream and `gs-probe`'s pictures, never from a game.
 

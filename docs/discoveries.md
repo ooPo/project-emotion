@@ -2141,6 +2141,27 @@ along a row, or a block's start comes from the row above. The suites so far can'
 possibilities; a suite built for it, such as Z ramps shifted by sixteenths of a pixel, whose 32
 bits show the stepper's fraction, would.
 
+### Shallow ramps measured how the GS steps Gouraud colour
+
+*Measured.* A ramp of 1/32 a step per pixel crosses a whole number only every 32 pixels, so where
+it does shows the GS's error 32 times larger than a ramp of one a pixel would. 128 of them, each
+starting 9/16 of a pixel further on, stepped only at the starts of blocks, every block flat, and
+each block 1/1024 short per pixel of the exact step. From there, suites of shallow, vertical and
+slanted ramps pinned down a rule that matches every ramp suite to within a handful of values in
+ten thousand: blocks of 8 by 2 starting at a pair of rows' first pixel rounded down to even,
+gradients through a reciprocal of the doubled area with 8 significant bits, stepped at 10 bits
+between blocks and 4 inside them, from an anchor 2 pixels into each block, worked out from the
+top vertex. [gs-hardware.md](gs-hardware.md) has it in full, and `scripts/gs-interpolation`
+scores it, and the exact plane, against every suite the console answered.
+
+*Surprise.* The blocks aren't at multiples of 8 on screen, as the first ramps suggested: those
+all started near x = 16, where the two agree. And a falling ramp looked impossible to fit until
+a bound in the fitting code, meant for values near zero, turned out to exclude values near 255.
+
+*Left.* Triangles that vary both ways: the rule gets 83% of random ones, against the exact
+plane's 81%, matching some triangles in every pixel and missing others by one throughout. Then Z
+and fog, then putting it in the renderers.
+
 ## Still unexplained
 
 - What the block at `0x1A000000` is.

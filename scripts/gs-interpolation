@@ -1,0 +1,186 @@
+#!/usr/bin/env python3
+"""Holds models of how the GS interpolates Gouraud colour to a PS2's answers, offline.
+
+usage: gs-interpolation [suite ...]
+
+Reads gs-probe's suites from tests/hardware/results, works out which pixels each triangle covers
+by the measured rule, and counts how many colour values a model gives as the console did, for
+the exact plane and for the rule measured so far (docs/gs-hardware.md, "Gouraud colour"). With
+no suites named, it scores every suite that draws Gouraud triangles.
+"""
+
+import gzip
+import pathlib
+import struct
+import sys
+from fractions import Fraction
+from math import floor
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+RESULTS = ROOT / "tests/hardware/results"
+WIDTH = 512
+SUITES = ["unit-ramps", "ramps", "shallow-ramps", "shallow-ramps-3", "vertical-ramps",
+          "slanted-ramps", "slanted-vertical-ramps", "gouraud-triangles", "invariance"]
+
+
+def load(name):
+    commands = gzip.decompress((RESULTS / f"{name}.cmd.gz").read_bytes())
+    answers = gzip.decompress((RESULTS / f"{name}.out.gz").read_bytes())
+    return commands, struct.unpack(f"<{len(answers) // 4}I", answers)
+
+
+def triangles(commands):
+    """Each Gouraud triangle the commands draw: its vertices, as (x, y) in sixteenths and RGBA,
+    and the scissor rectangle."""
+    words = struct.unpack(f"<{(len(commands) - 8) // 8}Q", commands[8:])
+    registers, vertices, found, i = {}, [], [], 0
+    while i < len(words) and words[i] != 0:
+        if words[i] == 2:  # A read back
+            i += 5
+            continue
+        register, value = words[i + 1], words[i + 2]
+        i += 3
+        registers[register] = value
+        if register == 0x00:  # PRIM starts a primitive
+            vertices = []
+        elif register in (0x04, 0x05):  # XYZF2, XYZ2
+            rgba = registers.get(0x01, 0)
+            vertices.append((value & 0xFFFF, (value >> 16) & 0xFFFF,
+                             tuple((rgba >> shift) & 0xFF for shift in (0, 8, 16, 24))))
+            prim = registers.get(0x00, 0)
+            if prim & 7 == 6 and len(vertices) == 2:
+                vertices = []
+            elif prim & 7 == 3 and len(vertices) == 3:
+                if prim & 8:
+                    s = registers.get(0x40, 0)
+                    found.append((list(vertices), (s & 0x7FF, (s >> 32) & 0x7FF,
+                                                   (s >> 16) & 0x7FF, (s >> 48) & 0x7FF)))
+                vertices = []
+    return found
+
+
+def doubled_area(v):
+    (x0, y0, _), (x1, y1, _), (x2, y2, _) = v
+    return (x1 - x0) * (y2 - y0) - (x2 - x0) * (y1 - y0)
+
+
+def covered(v, scissor):
+    """The pixels covered, as rows: the sample at each pixel's corner, inside all three edges,
+    or on a top or left one."""
+    d = doubled_area(v)
+    if d == 0:
+        return {}
+    points = [(p[0], p[1]) for p in v]
+    if d < 0:
+        points[1], points[2] = points[2], points[1]
+    edges = [(points[i], points[(i + 1) % 3]) for i in range(3)]
+    sx0, sy0, sx1, sy1 = scissor
+    xs = [p[0] for p in points]
+    ys = [p[1] for p in points]
+    rows = {}
+    for y in range(max(sy0, min(ys) // 16), min(sy1, max(ys) // 16 + 1) + 1):
+        for x in range(max(sx0, min(xs) // 16), min(sx1, max(xs) // 16 + 1) + 1):
+            inside = True
+            for (ax, ay), (bx, by) in edges:
+                e = (bx - ax) * (y * 16 - ay) - (by - ay) * (x * 16 - ax)
+                top_left = (by == ay and bx > ax) or by < ay
+                if e < 0 or (e == 0 and not top_left):
+                    inside = False
+                    break
+            if inside:
+                rows.setdefault(y, []).append(x)
+    return rows
+
+
+def exact_gradients(v, channel):
+    """The plane's change per pixel across and down, exactly."""
+    (x0, y0, c0), (x1, y1, c1), (x2, y2, c2) = v
+    a, b, c = c0[channel], c1[channel], c2[channel]
+    d = doubled_area(v)
+    gx = Fraction(16 * ((b - a) * (y2 - y0) - (c - a) * (y1 - y0)), d)
+    gy = Fraction(16 * ((c - a) * (x1 - x0) - (b - a) * (x2 - x0)), d)
+    return gx, gy
+
+
+def toward_zero(value, bits):
+    sign = 1 if value >= 0 else -1
+    return sign * Fraction(floor(abs(value) * 2**bits), 2**bits)
+
+
+def measured_gradients(v, channel):
+    """The gradients as measured: through a reciprocal of the doubled area with 8 significant
+    bits, truncated, so they fall short of the exact ones by up to 1/128 of themselves."""
+    d = abs(doubled_area(v))
+    shift = 7 + d.bit_length()
+    shortfall = Fraction(((1 << shift) // d) * d, 1 << shift)
+    gx, gy = exact_gradients(v, channel)
+    return gx * shortfall, gy * shortfall
+
+
+def exact_model(v, rows, channel):
+    gx, gy = exact_gradients(v, channel)
+    x0, y0, c0 = v[0]
+    def value(x, y):
+        return floor(c0[channel] + gx * (x - Fraction(x0, 16)) + gy * (y - Fraction(y0, 16)))
+    return value
+
+
+def block_model(v, rows, channel):
+    """The rule measured so far. Pixels go in blocks 8 wide and 2 tall: rows in pairs from an
+    even row, and across from the pair's first covered pixel rounded down to an even one. Each
+    block's value is anchored 2 pixels in on its top row, worked out from the top vertex with the
+    gradients cut to 10 bits below the point; blocks along a pair step by 8 of those. Inside a
+    block, pixels step from the anchor by the gradients cut to 4 bits. Exact for rows that vary
+    one way; not yet for triangles that vary both ways."""
+    gx, gy = measured_gradients(v, channel)
+    gx_block, gy_block = toward_zero(gx, 10), toward_zero(gy, 10)
+    gx_pixel, gy_pixel = toward_zero(gx, 4), toward_zero(gy, 4)
+    top = min(v, key=lambda p: (p[1], p[0]))
+    def value(x, y):
+        pair = y // 2 * 2
+        first = min(rows[r][0] for r in (pair, pair + 1) if r in rows)
+        start = first // 2 * 2
+        block, inside = divmod(x - start, 8)
+        anchor = (top[2][channel] + gx_block * (start + 2 - Fraction(top[0], 16)) +
+                  gy_block * (pair - Fraction(top[1], 16)))
+        return floor(anchor + 8 * block * gx_block + (inside - 2) * gx_pixel +
+                     (y - pair) * gy_pixel)
+    return value
+
+
+def score(name, model):
+    commands, answers = load(name)
+    final = {}
+    for v, scissor in triangles(commands):
+        rows = covered(v, scissor)
+        for y, xs in rows.items():
+            for x in xs:
+                final[(x, y)] = (v, rows)
+    right = total = 0
+    built = {}
+    for (x, y), (v, rows) in final.items():
+        for channel in range(3):
+            key = (id(v), channel)
+            if key not in built:
+                built[key] = model(v, rows, channel)
+            low = min(p[2][channel] for p in v)
+            high = max(p[2][channel] for p in v)
+            want = max(low, min(high, built[key](x, y)))
+            right += want == (answers[y * WIDTH + x] >> (8 * channel)) & 0xFF
+            total += 1
+    return right, total
+
+
+def main():
+    for name in sys.argv[1:] or SUITES:
+        if not (RESULTS / f"{name}.out.gz").exists():
+            print(f"{name:24} no answers from the console")
+            continue
+        line = f"{name:24}"
+        for label, model in (("exact plane", exact_model), ("measured rule", block_model)):
+            right, total = score(name, model)
+            line += f"  {label} {100 * right / total:6.2f}%"
+        print(line)
+
+
+main()

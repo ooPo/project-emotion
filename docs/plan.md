@@ -416,9 +416,11 @@ fault becomes a small test, run on the PS2, fixed, and documented.
       would; the portraits come once a player presses Cross
 - [x] `gs-probe`'s large worst differences, dithering's 225 and depth ramps' 255: a step of one
       counted a byte at a time. Measured in each suite's own format, the worst is two
-- [ ] The GS's Gouraud, fog and Z interpolation, still a step off in places: models of its
-      8-pixel blocks fitted offline don't explain it; needs suites built to measure the
-      stepper's fraction, such as Z ramps shifted by sixteenths of a pixel
+- [ ] The GS's Gouraud, fog and Z interpolation, still a step off in places. Shallow ramps
+      measured the rule for triangles that vary one way: blocks of 8 by 2, gradients through an
+      8-bit reciprocal of the area, stepped at 10 bits between blocks and 4 inside them, from an
+      anchor 2 pixels in (`scripts/gs-interpolation`; docs/gs-hardware.md). Left: triangles that
+      vary both ways, then Z and fog, then the renderers
 - [ ] Games further on, each fault reduced to a test: Final Fantasy X's first battle, Gran
       Turismo 4's menus
 - [x] Tooling for iterating: `scripts/play`, with recipes and checkpoints for each game in
