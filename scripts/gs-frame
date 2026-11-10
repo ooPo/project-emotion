@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
 """Holds whole frames of real drawing to a real PS2's.
 
-usage: gs-frame <name> [--host <address>] [--offline]
+usage: gs-frame <name> [--host <address>] [--offline] [--save]
 
 Plays build/gsframe/<name>.rec, which `ps2emu --record-gs` makes from a program running in the
 emulator, through gs-replay and on a PS2 through tests/hardware/gs_probe.c, after clearing all of
 VRAM in both. Then it reads all of VRAM back from each, compares them byte for byte, and saves
 pictures of each frame buffer the recording drew to, from both, in build/gsframe. The PS2's
-answers are kept in tests/hardware/results, so --offline compares with those instead.
+answers are kept beside them, and with --save in tests/hardware/results instead, so --offline
+compares with those. Only save what's free to share: a recording from a game holds its VRAM.
 
 For a PS2SDK sample, for example:
     ps2emu --bios <bios> --elf teapot.elf --record-gs build/gsframe/teapot.rec@5 1500000000
@@ -34,7 +35,8 @@ PABE, FBA_1, FRAME_1, ZBUF_1 = 0x49, 0x4A, 0x4C, 0x4E
 SPRITE = 6
 
 VRAM_WIDTH, VRAM_HEIGHT = 2048, 512  # All 4 MB, as 32-bit pixels
-BYTES_PER_PIXEL = {0x00: 4, 0x01: 4, 0x02: 2, 0x0A: 2, 0x30: 4, 0x31: 4, 0x32: 2, 0x3A: 2}
+# As a transfer packs them: 24-bit formats take three bytes a pixel.
+BYTES_PER_PIXEL = {0x00: 4, 0x01: 3, 0x02: 2, 0x0A: 2, 0x30: 4, 0x31: 3, 0x32: 2, 0x3A: 2}
 
 
 class Commands:
@@ -139,7 +141,20 @@ def build_probe():
     subprocess.run([PS2DEV, "sh", "-c", script], cwd=ROOT, check=True)
 
 
-def run_on_ps2(name, commands, host):
+def results_folder(save):
+    return RESULTS if save else WORK
+
+
+def saved(name, suffix):
+    """A saved answer, from the repository or from build/gsframe, whichever has it."""
+    for folder in (RESULTS, WORK):
+        path = folder / f"frame-{name}.{suffix}.gz"
+        if path.exists():
+            return path
+    return None
+
+
+def run_on_ps2(name, commands, host, save):
     build_probe()
     (PROBE_WORK / "probe.cmd").write_bytes(commands)
     (PROBE_WORK / "probe.out").unlink(missing_ok=True)
@@ -149,9 +164,10 @@ def run_on_ps2(name, commands, host):
     if result.returncode != 0 or not (PROBE_WORK / "probe.out").exists():
         sys.exit(f"{name}: the PS2 didn't finish:\n{result.stdout}{result.stderr}")
     data = (PROBE_WORK / "probe.out").read_bytes()
-    RESULTS.mkdir(parents=True, exist_ok=True)
-    (RESULTS / f"frame-{name}.cmd.gz").write_bytes(gzip.compress(commands, mtime=0))
-    (RESULTS / f"frame-{name}.out.gz").write_bytes(gzip.compress(data, mtime=0))
+    folder = results_folder(save)
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / f"frame-{name}.cmd.gz").write_bytes(gzip.compress(commands, mtime=0))
+    (folder / f"frame-{name}.out.gz").write_bytes(gzip.compress(data, mtime=0))
     return data
 
 
@@ -163,6 +179,8 @@ def run_in_emulator(commands):
 
 
 def to_rgb(data, bytes_per_pixel):
+    if bytes_per_pixel == 3:
+        return bytes(data)
     if bytes_per_pixel == 4:
         return bytes(b for i in range(0, len(data), 4) for b in data[i:i + 3])
     out = bytearray()
@@ -187,12 +205,14 @@ def main():
     parser.add_argument("name")
     parser.add_argument("--host", default="192.168.1.251")
     parser.add_argument("--offline", action="store_true")
+    parser.add_argument("--save", action="store_true",
+                        help="keep the PS2's answer in tests/hardware/results")
     options = parser.parse_args()
 
     WORK.mkdir(parents=True, exist_ok=True)
     recording = WORK / f"{options.name}.rec"
-    saved_commands = RESULTS / f"frame-{options.name}.cmd.gz"
-    if options.offline and saved_commands.exists():
+    saved_commands = saved(options.name, "cmd")
+    if options.offline and saved_commands is not None:
         # What the PS2 ran, recording and all, so a comparison needs nothing that isn't kept.
         commands = gzip.decompress(saved_commands.read_bytes())
         clearing = Commands()
@@ -205,12 +225,12 @@ def main():
 
     emulator = run_in_emulator(commands)
     if options.offline:
-        saved = RESULTS / f"frame-{options.name}.out.gz"
-        if not saved.exists():
-            sys.exit(f"no saved answer in {saved}")
-        hardware = gzip.decompress(saved.read_bytes())
+        answer = saved(options.name, "out")
+        if answer is None:
+            sys.exit(f"no saved answer for {options.name}")
+        hardware = gzip.decompress(answer.read_bytes())
     else:
-        hardware = run_on_ps2(options.name, commands, options.host)
+        hardware = run_on_ps2(options.name, commands, options.host, options.save)
     if len(hardware) != len(emulator):
         sys.exit(f"the PS2 gave {len(hardware)} bytes, the emulator {len(emulator)}")
 

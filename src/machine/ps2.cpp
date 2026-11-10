@@ -193,6 +193,7 @@ Ps2 make_ps2(std::span<const u8> bios, Tick lookahead) {
     vector_units.on_start = [&vu0_core, &vu1_core](u32 unit, u32 address) {
         (unit == 0 ? vu0_core : vu1_core).start(address);
     };
+    vector_units.finish_vu0 = [&vu0_core] { vu0_core.finish(); };
     vector_units.busy = [&vu0_core, &vu1_core](u32 unit) {
         return (unit == 0 ? vu0_core : vu1_core).running();
     };

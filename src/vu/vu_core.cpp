@@ -284,6 +284,33 @@ void VuCore::run() {
     }
 }
 
+void VuCore::finish() {
+    // A program that never ends gets this far, then carries on in bursts.
+    constexpr u32 most_pairs = 1u << 24;
+
+    if (!running_) {
+        return;
+    }
+    if (event_) {
+        scheduler_.cancel(*event_);
+        event_.reset();
+    }
+    std::optional<host_float::Ps2Rounding> rounding;
+    if (!exact_vu_floats()) {
+        rounding.emplace();
+    }
+    for (u32 pairs = 0; running_ && pairs < most_pairs; ++pairs) {
+        if (!step()) {
+            break; // Waiting for PATH1, which only VU1 has
+        }
+    }
+    if (running_ || kick_active_) {
+        schedule(ticks_per_ee_cycle);
+    } else if (on_idle) {
+        on_idle();
+    }
+}
+
 // Runs one instruction pair, or returns false if it has to wait for PATH1.
 bool VuCore::step() {
     VuRegisters& registers = unit_.registers();

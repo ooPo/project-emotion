@@ -920,15 +920,33 @@ void EeInterpreter::execute(EeState& state, EeOp op, EeInstruction in, u32 addre
         break;
 
     case EeOp::Qmfc2: {
-        const VuVector& value = cop2(state, address).vu0().registers().vf[rd];
+        VectorUnits& units = cop2(state, address);
+        if ((in.raw & 1) != 0) {
+            units.wait_for_vu0(); // QMFC2.I
+        }
+        const VuVector& value = units.vu0().registers().vf[rd];
         if (rt != 0) {
             state.gpr[rt].words = value;
         }
         break;
     }
-    case EeOp::Qmtc2: cop2(state, address).vu0().write_float(rd, state.gpr[rt].words); break;
-    case EeOp::Cfc2: write_word(state, rt, cop2(state, address).read_control(rd)); break;
-    case EeOp::Ctc2: cop2(state, address).write_control(rd, low_word(state, rt)); break;
+    case EeOp::Qmtc2:
+    case EeOp::Cfc2:
+    case EeOp::Ctc2: {
+        // With their I bit, transfers wait for VU0's microprogram to end.
+        VectorUnits& units = cop2(state, address);
+        if ((in.raw & 1) != 0) {
+            units.wait_for_vu0();
+        }
+        if (op == EeOp::Qmtc2) {
+            units.vu0().write_float(rd, state.gpr[rt].words);
+        } else if (op == EeOp::Cfc2) {
+            write_word(state, rt, units.read_control(rd));
+        } else {
+            units.write_control(rd, low_word(state, rt));
+        }
+        break;
+    }
     case EeOp::Lqc2: {
         VectorUnits& units = cop2(state, address);
         units.vu0().write_float(rt, load<u128>(state, effective & ~15u).words);

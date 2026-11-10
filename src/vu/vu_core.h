@@ -48,6 +48,10 @@ public:
     void start(u32 address);
     void resume();
 
+    // Runs the microprogram to its end at once, as the EE waits for VU0 at an interlocking
+    // instruction, rather than in bursts as time passes.
+    void finish();
+
     bool running() const { return running_; }
 
     // Runs microprograms compiled, where they can be, rather than a pair at a time.

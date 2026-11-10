@@ -95,6 +95,13 @@ public:
     // The cores that run microprograms, by unit index and byte address.
     std::function<void(u32 unit, u32 address)> on_start;
     std::function<bool(u32 unit)> busy;
+    // Runs VU0's microprogram to its end, for an instruction that waits for it.
+    std::function<void()> finish_vu0;
+    void wait_for_vu0() {
+        if (finish_vu0 && vu0_busy()) {
+            finish_vu0();
+        }
+    }
 
     void map(Bus& bus);
 

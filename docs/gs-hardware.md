@@ -240,8 +240,11 @@ colour.
 
 `ps2emu --record-gs <file>@<frames>` records every GS register write a program makes, up to so
 many FINISH writes, and `scripts/gs-frame` plays the recording on the PS2 and in the emulator,
-after clearing all of VRAM, then compares all of VRAM. Recorded from PS2SDK's draw samples
-(`scripts/ps2sdk-samples`):
+after clearing all of VRAM, then compares all of VRAM. A recording from a saved state starts
+with VRAM's contents and the drawing registers, so the PS2 starts where the emulator was; the
+GS's CLUT buffer isn't restored. The PS2's answers stay in `build/gsframe`, since a game's hold
+its VRAM, unless `--save` keeps them in `tests/hardware/results`, as for these. Recorded from
+PS2SDK's draw samples (`scripts/ps2sdk-samples`):
 
 - **vu1**, textured cubes drawn through VU1: all 4 MB of VRAM match.
 - **cube**, flat-coloured with AA1 set: everything matches but 665 pixels along the edges, where

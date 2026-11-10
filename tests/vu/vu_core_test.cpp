@@ -314,3 +314,42 @@ TEST_CASE("VU: VCALLMS starts VU0, which BC2 can see") {
     CHECK(ps2.vector_units.vu0().registers().vi[1] == 9);
     CHECK_FALSE(ps2.vector_units.vu0_busy());
 }
+
+TEST_CASE("VU: an interlocking COP2 transfer waits for VU0's microprogram to end") {
+    // A microprogram that idles for 50 pairs, then sets VI1, and an EE program that starts it
+    // and at once reads VI1, with and without the interlock.
+    constexpr u32 idle_pairs = 50;
+    constexpr u32 program = 0x00100000;
+    constexpr u32 vcallms_0 = 0x4A000038;
+    constexpr u32 cfc2_vi1 = 0x48400000 | (1u << 11); // CFC2 rt, vi1
+    constexpr u32 interlock = 1;
+    constexpr u32 spin = 0x1000FFFF;
+
+    for (const bool interlocking : {false, true}) {
+        Ps2 ps2 = make_ps2();
+        for (u32 pair = 0; pair < idle_pairs; ++pair) {
+            ps2.bus.write<u32>(VectorUnits::vu0_code_address + pair * 8, lower_nop);
+            ps2.bus.write<u32>(VectorUnits::vu0_code_address + pair * 8 + 4, upper_nop);
+        }
+        const u32 last = VectorUnits::vu0_code_address + idle_pairs * 8;
+        ps2.bus.write<u32>(last, iaddiu(1, 0, 9));
+        ps2.bus.write<u32>(last + 4, upper_nop | flag_end);
+        ps2.bus.write<u32>(last + 8, lower_nop);
+        ps2.bus.write<u32>(last + 12, upper_nop);
+
+        ps2.bus.write<u32>(program, vcallms_0);
+        ps2.bus.write<u32>(program + 4, cfc2_vi1 | (3u << 16) | (interlocking ? interlock : 0));
+        ps2.bus.write<u32>(program + 8, spin);
+        ps2.bus.write<u32>(program + 12, 0);
+        EeState& state = ps2.ee.state();
+        state.cop0[cop0::status] |= cop0::status_cu2;
+        state.jump_to(program);
+
+        ps2.machine.run_until(2000 * ticks_per_ee_cycle);
+
+        // Interlocked, it sees the result; without, VI1 as it was when the program had only just
+        // been started.
+        CHECK(state.gpr[3].words[0] == (interlocking ? 9u : 0u));
+        CHECK(ps2.vector_units.vu0().registers().vi[1] == 9);
+    }
+}

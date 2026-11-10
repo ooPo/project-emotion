@@ -199,8 +199,8 @@ frame hash is stable across runs.
       the EE for a reply, and every IOP thread asleep. S command 0x1B is sceCdCancelPOffRdy,
       which PCSX2 answers with a zero byte too, so a SIF message lost around the reboot is the
       next thing to look for
-- [ ] Gran Turismo 4: plays its opening film, but with wedges of picture misplaced; next, record
-      one of its frames from a state, with VRAM's contents first, and compare it with the PS2
+- [x] Gran Turismo 4: plays its opening film cleanly, now that interlocking COP2 instructions
+      wait for VU0's microprogram, as a frame recorded from a state and played on the PS2 showed
 - [x] A baseline for 3D: PS2SDK's draw samples, compared with the PS2 frame by frame
       (`scripts/gs-frame`): VU1's cubes exact, the cube off only where it antialiases
 - [ ] AA1 antialiasing, measured on the PS2

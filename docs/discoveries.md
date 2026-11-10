@@ -1809,6 +1809,26 @@ blending hold up where tested, and GT4's wedges are something more particular.
 one was a read back too large for one DMA. Neither zero-sized transfers nor extra HWREG writes
 hang the GS. Those notes in `docs/gs-hardware.md` say so.
 
+### Gran Turismo 4's wedges, and the COP2 interlock
+
+*Observed.* `--record-gs` now starts a recording with what the GS already holds, every page of
+VRAM that isn't zero, as uploads, and the drawing registers, so a frame recorded from a saved
+state plays the same on the PS2. Recorded in the middle of Gran Turismo 4's opening film, the
+PS2's frames came out with the same wedges as ours, a few hundred pixels apart: the GS wasn't at
+fault, the drawing it was given was. Each film frame is one textured quad, a triangle strip of
+four vertices, and on some frames the first vertex arrived at (0, 0) with a Q of 0x7F, which is
+1.0's exponent alone.
+
+*Observed.* Watching the EE's stores to the packet found the loop that builds the vertices. It
+runs each one through a VU0 microprogram: QMTC2.I to load, VCALLMS to start, and QMFC2.I on the
+next pass to read the last result. The I bit means the EE waits for the microprogram to end.
+The emulator ignored it, and VU0 runs in bursts as time passes, so the EE could read VF1 before
+VU0 had written it, and take the vertex's input for its result.
+
+*Decision.* QMFC2, QMTC2, CFC2 and CTC2 with the I bit, and every COP2 macro instruction, VCALLMS
+included, now run VU0's microprogram to its end first, as the EE would wait for it. Gran
+Turismo 4's opening plays clean, and nothing else's frames changed.
+
 ## Still unexplained
 
 - What the block at `0x1A000000` is.

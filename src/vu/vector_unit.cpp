@@ -206,6 +206,9 @@ VuUpperOp VectorUnits::decode_macro_arithmetic(u32 raw) {
 bool VectorUnits::execute_macro(u32 raw) {
     constexpr u32 nop = 0x2FF;
 
+    // A macro instruction, VCALLMS included, waits for a microprogram to end.
+    wait_for_vu0();
+
     VuRegisters& registers = vu0_.registers();
 
     const u32 dest = bits(raw, 24, 21);
