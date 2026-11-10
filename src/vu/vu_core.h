@@ -24,6 +24,11 @@ struct VuJitCalls {
     static void lower(VuCore* core, u32 raw, u32 next_pc);
     // The start of a pair whose cycle has reached `settle_at`: Q or P lands.
     static void settle(VuCore* core);
+    // WAITQ and WAITP, and DIV, SQRT or RSQRT, decoded as `op`, as run_lower() does them.
+    static void wait_q(VuCore* core);
+    static void wait_p(VuCore* core);
+    static void divide(VuCore* core, const VuUpperOp* op, u32 latency);
+    static u32 division_latency(u32 raw);
     static void upper(VuCore* core, const VuUpperOp* op);
     // The end of a pair: a lower instruction's float result lands, unless the upper one wrote
     // `upper_destination` and it's the same register.

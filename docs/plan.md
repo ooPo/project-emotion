@@ -356,6 +356,10 @@ changes them:
 - [x] The display composed on the drawing side, in turn with the draws, when a line shows draws
       still to land, so that the GS never waits for them: Shadow of the Colossus 17% to 20.5%,
       Katamari 219% to 239%, Sonic 296% to 328%
+- [x] The graphics domain, which holds FFX and SotC at about 80% busy: what each change could be
+      worth is measured in [graphics-domain.md](graphics-domain.md), and none alone is worth more
+      than a fifth. The timed VU instructions are compiled or called directly (Katamari 239% to
+      257%); the GIF beside the GS made SotC slower, as the GS isn't quiet there, so it stays
 
 **Done when:** the benchmark scenes run at several times real speed, with the same frames on
 any number of threads, and the exact paths still pass their differential tests.

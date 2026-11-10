@@ -544,6 +544,8 @@ public:
         default: break;
         }
         switch (raw & 0x7FF) {
+        case 0x3FE: return data_size_ != 0 && load_integer_each(ft, fs, dest); // ILWR
+        case 0x3FF: return data_size_ != 0 && store_integer(ft, fs, 0, dest); // ISWR
         case 0x37C: return data_size_ != 0 && load_quadword(ft, fs, 0, dest, true);
         case 0x37D: return data_size_ != 0 && store_quadword(fs, ft, 0, dest, true);
         case 0x33C: // MOVE
@@ -655,6 +657,22 @@ private:
         address(base, offset);
         e_.load(x64::Load::u16, x64::rcx, {x64::r15, static_cast<s32>(lane * 4), x64::rax});
         e_.store(x64::Width::b16, {x64::rbx, vi_offset(it)}, x64::rcx);
+        return true;
+    }
+
+    // ILWR, as the interpreter does it: each lane in DEST in turn, from the address VI[is] holds
+    // then, which the lane before may have just changed.
+    bool load_integer_each(u32 it, u32 base, u32 dest) {
+        if (it == 0) {
+            return true;
+        }
+        for (u32 lane = 0; lane < 4; ++lane) {
+            if (((dest >> (3 - lane)) & 1) != 0) {
+                address(base, 0);
+                e_.load(x64::Load::u16, x64::rcx, {x64::r15, static_cast<s32>(lane * 4), x64::rax});
+                e_.store(x64::Width::b16, {x64::rbx, vi_offset(it)}, x64::rcx);
+            }
+        }
         return true;
     }
 
@@ -823,6 +841,122 @@ void compile_branch(Emitter& e, u32 raw, u32 offset) {
 
 // A block's code is an ordinary function: RBP holds the core and RBX its registers, and R13 and
 // R14 hold Q from before and after a pair's lower instruction.
+// The lower instructions with latency or a delay, called directly rather than through the
+// interpreter's dispatch, and the flag tests inline when the flags of four cycles ago are in the
+// history as they usually are, with the interpreter's way for the rest. Returns false for others.
+bool VuJit::compile_timed(Emitter& e, u32 raw, u32 next_pc) {
+    const u32 opcode = bits(raw, 31, 25);
+    if (opcode == lower_group) {
+        const u32 op = raw & 0x7FF;
+        if (op == 0x3BF || op == 0x7BF) {
+            e.mov(true, x64::rdi, x64::rbp);
+            e.call(reinterpret_cast<const void*>(op == 0x3BF ? &VuJitCalls::wait_q
+                                                               : &VuJitCalls::wait_p));
+            return true;
+        }
+        if (op >= 0x3BC && op <= 0x3BE) {
+            const VuUpperOp& decoded = upper_ops_.emplace_back(decode_vu_upper(raw));
+            e.mov(true, x64::rdi, x64::rbp);
+            e.mov64(x64::rsi, reinterpret_cast<u64>(&decoded));
+            e.mov32(x64::rdx, VuJitCalls::division_latency(raw));
+            e.call(reinterpret_cast<const void*>(&VuJitCalls::divide));
+            return true;
+        }
+        return false;
+    }
+
+    // Which flags each test reads, at what offset into a history entry, and where it writes.
+    s32 field = 0;
+    switch (opcode) {
+    case 0x10: case 0x12: case 0x13: case 0x1C: field = 16; break; // Clipping
+    case 0x14: case 0x16: case 0x17: field = 12; break;            // Status
+    case 0x18: case 0x1A: case 0x1B: field = 8; break;             // MAC
+    default: return false;
+    }
+    const u32 it = bits(raw, 20, 16);
+    const u32 is = bits(raw, 15, 11);
+    const u32 imm12 = (bit(raw, 21) ? 0x800u : 0) | (raw & 0x7FF);
+    const u32 imm24 = raw & 0xFFFFFF;
+    const bool clipping_test = opcode == 0x10 || opcode == 0x12 || opcode == 0x13;
+    const u32 target = clipping_test ? 1 : it;
+
+    // The entry stamped with this cycle less three is the one VuCore::visible_flags() picks.
+    e.load64(x64::rax, cycle_offset);
+    e.alu(true, x64::Alu::sub, x64::rax, 3);
+    const x64::Label too_early = e.jump(x64::less_equal);
+    e.mov(false, x64::rcx, x64::rax);
+    e.alu(false, x64::Alu::and_, x64::rcx, 7);
+    e.shift(false, x64::Shift::shl, x64::rcx, 5);
+    e.load(x64::Load::u64, x64::rdx, {x64::rbx, history_offset, x64::rcx});
+    e.alu(true, x64::Alu::cmp, x64::rdx, x64::rax);
+    const x64::Label missing = e.jump(x64::not_equal);
+    e.load(x64::Load::u32, x64::rdx, {x64::rbx, history_offset + field, x64::rcx});
+    if (opcode == 0x18 || opcode == 0x1A || opcode == 0x1B) {
+        e.load(x64::Load::u16, x64::rcx, {x64::rbx, vi_offset(is)});
+    }
+    switch (opcode) {
+    case 0x10: // FCEQ
+        e.alu(false, x64::Alu::and_, x64::rdx, 0xFFFFFF);
+        e.alu(false, x64::Alu::cmp, x64::rdx, static_cast<s32>(imm24));
+        e.set(x64::equal, x64::rax);
+        break;
+    case 0x12: // FCAND
+        e.alu(false, x64::Alu::and_, x64::rdx, static_cast<s32>(imm24));
+        e.set(x64::not_equal, x64::rax);
+        break;
+    case 0x13: // FCOR
+        e.alu(false, x64::Alu::or_, x64::rdx, static_cast<s32>(imm24));
+        e.alu(false, x64::Alu::and_, x64::rdx, 0xFFFFFF);
+        e.alu(false, x64::Alu::cmp, x64::rdx, 0xFFFFFF);
+        e.set(x64::equal, x64::rax);
+        break;
+    case 0x1C: // FCGET
+        e.alu(false, x64::Alu::and_, x64::rdx, 0xFFF);
+        e.mov(false, x64::rax, x64::rdx);
+        break;
+    case 0x14: // FSEQ
+        e.alu(false, x64::Alu::and_, x64::rdx, 0xFFF);
+        e.alu(false, x64::Alu::cmp, x64::rdx, static_cast<s32>(imm12));
+        e.set(x64::equal, x64::rax);
+        break;
+    case 0x16: // FSAND
+        e.alu(false, x64::Alu::and_, x64::rdx, static_cast<s32>(0xFFF & imm12));
+        e.mov(false, x64::rax, x64::rdx);
+        break;
+    case 0x17: // FSOR
+        e.alu(false, x64::Alu::and_, x64::rdx, 0xFFF);
+        e.alu(false, x64::Alu::or_, x64::rdx, static_cast<s32>(imm12));
+        e.mov(false, x64::rax, x64::rdx);
+        break;
+    case 0x18: // FMEQ
+        e.alu(false, x64::Alu::and_, x64::rdx, 0xFFFF);
+        e.alu(false, x64::Alu::cmp, x64::rdx, x64::rcx);
+        e.set(x64::equal, x64::rax);
+        break;
+    case 0x1A: // FMAND
+        e.alu(false, x64::Alu::and_, x64::rdx, x64::rcx);
+        e.mov(false, x64::rax, x64::rdx);
+        break;
+    default: // FMOR
+        e.alu(false, x64::Alu::and_, x64::rdx, 0xFFFF);
+        e.alu(false, x64::Alu::or_, x64::rdx, x64::rcx);
+        e.mov(false, x64::rax, x64::rdx);
+        break;
+    }
+    if (target != 0) {
+        e.store(x64::Width::b16, {x64::rbx, vi_offset(target)}, x64::rax);
+    }
+    const x64::Label done = e.jump();
+    e.bind(too_early);
+    e.bind(missing);
+    e.mov(true, x64::rdi, x64::rbp);
+    e.mov32(x64::rsi, raw);
+    e.mov32(x64::rdx, next_pc);
+    e.call(reinterpret_cast<const void*>(&VuJitCalls::lower));
+    e.bind(done);
+    return true;
+}
+
 std::unique_ptr<VuJit::Block> VuJit::compile(u32 pc, std::span<const u8> code) {
     auto block = std::make_unique<Block>(Block{pc, 0, {}, nullptr});
 
@@ -894,8 +1028,9 @@ std::unique_ptr<VuJit::Block> VuJit::compile(u32 pc, std::span<const u8> code) {
         if (branch) {
             compile_branch(e, lower, index * pair_size);
         }
-        const bool native_lower = has_lower && lowers.compile(lower);
-        has_lower = has_lower && !native_lower;
+        const bool timed = has_lower && compile_timed(e, lower, at + pair_size);
+        const bool native_lower = has_lower && !timed && lowers.compile(lower);
+        has_lower = has_lower && !native_lower && !timed;
 
         if (has_lower) {
             e.mov(true, x64::rdi, x64::rbp);

@@ -90,6 +90,34 @@ void VuJitCalls::settle(VuCore* core) {
     core->settle_results();
 }
 
+void VuJitCalls::wait_q(VuCore* core) {
+    if (core->q_pending_) {
+        VuRegisters& registers = core->unit_.registers();
+        registers.cycle = std::max(registers.cycle, core->q_ready_at_);
+        core->land_q();
+    }
+}
+
+void VuJitCalls::wait_p(VuCore* core) {
+    if (core->p_pending_) {
+        VuRegisters& registers = core->unit_.registers();
+        registers.cycle = std::max(registers.cycle, core->p_ready_at_);
+        core->land_p();
+    }
+}
+
+void VuJitCalls::divide(VuCore* core, const VuUpperOp* op, u32 latency) {
+    VuRegisters& registers = core->unit_.registers();
+    wait_q(core);
+    const u32 before = registers.q;
+    op->run(core->unit_, op->fields);
+    core->q_pending_value_ = registers.q;
+    registers.q = before;
+    core->q_ready_at_ = registers.cycle + latency;
+    core->q_pending_ = true;
+    core->update_settle_at();
+}
+
 void VuJitCalls::upper(VuCore* core, const VuUpperOp* op) {
     op->run(core->unit_, op->fields);
 }
@@ -422,6 +450,10 @@ std::optional<u32> efu_latency(u32 op) {
 }
 
 } // namespace
+
+u32 VuJitCalls::division_latency(u32 raw) {
+    return fdiv_latency(raw & 0x7FF);
+}
 
 constexpr u64 flag_latency = 4;
 

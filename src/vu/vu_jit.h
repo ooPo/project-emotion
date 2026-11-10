@@ -11,6 +11,9 @@
 #include <vector>
 
 class VuCore;
+namespace x64 {
+class Emitter;
+}
 struct VuRegisters;
 
 // Compiles a vector unit's microprograms to x86-64, a block of instruction pairs at a time. A
@@ -49,6 +52,8 @@ public:
 private:
     std::unique_ptr<Block> compile(u32 pc, std::span<const u8> code);
     void forget();
+
+    bool compile_timed(x64::Emitter& e, u32 raw, u32 next_pc);
 
     std::span<u8> data_;
     const u64* settle_at_;

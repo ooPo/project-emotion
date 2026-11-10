@@ -59,9 +59,14 @@ struct Generator {
         case 18: // FMAND, FMEQ or FMOR
             return (std::array{0x1Au, 0x18u, 0x1Bu}[pick(3)] << 25) | field(ireg(), 16) |
                    field(ireg(), 11);
-        case 19: // FSAND or FCGET
-            return pick(2) == 0 ? (0x16u << 25) | field(ireg(), 16) | pick(0x1000)
-                                : (0x1Cu << 25) | field(ireg(), 16);
+        case 19: // FSAND, FCGET, FSEQ or FSOR, or FCEQ, FCAND or FCOR
+            switch (pick(7)) {
+            case 0: return (0x16u << 25) | field(ireg(), 16) | pick(0x1000);
+            case 1: return (0x1Cu << 25) | field(ireg(), 16);
+            case 2: return (0x14u << 25) | field(ireg(), 16) | pick(0x1000);
+            case 3: return (0x17u << 25) | field(ireg(), 16) | pick(0x1000);
+            default: return (std::array{0x10u, 0x12u, 0x13u}[pick(3)] << 25) | pick(0x1000000);
+            }
         case 20: return (0x11u << 25) | pick(0x1000000); // FCSET
         case 0: return lower_nop;
         case 1: return field(dest(), 21) | field(reg(), 16) | field(ireg(), 11) | imm11; // LQ
@@ -81,6 +86,9 @@ struct Generator {
                    field(reg(), 11) | (0x3BC + pick(3));
         case 11: return group | field(pick(4), 21) | field(ireg(), 16) | field(reg(), 11) | 0x3FC;
         case 12: return group | field(dest(), 21) | field(reg(), 16) | field(ireg(), 11) | 0x3FD;
+        case 15: // ILWR or ISWR
+            return group | field(dest(), 21) | field(ireg(), 16) | field(ireg(), 11) |
+                   (pick(2) == 0 ? 0x3FEu : 0x3FFu);
         case 13:
             return (0x04u << 25) | field(dest(), 21) | field(ireg(), 16) | field(ireg(), 11) |
                    imm11;
