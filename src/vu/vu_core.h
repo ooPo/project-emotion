@@ -10,6 +10,7 @@
 
 #include <functional>
 #include <memory>
+#include <array>
 #include <optional>
 #include <vector>
 
@@ -27,15 +28,17 @@ struct VuJitCalls {
     static u32 upper_destination(u32 upper);
 };
 
-// Runs one vector unit's microprograms. Each instruction pair takes one EE cycle and its results
-// are ready at once, so there's no pipeline yet: a program that relies on stalls works, and one
-// that relies on reading a stale register doesn't.
+// Runs one vector unit's microprograms. Each instruction pair takes one EE cycle. Most results are
+// ready at once, but Q and P land as many cycles after their division or EFU instruction as the
+// hardware takes, since software pipelines its divisions around that: until then, reads see the
+// old value. Other stalls aren't modelled, so a program that relies on them still works.
 class VuCore {
 public:
     void serialize(StateArchive& archive) {
         archive(running_, stop_after_next_, branch_pending_, pc_, branch_target_, top_, itop_,
                 deferred_register_, deferred_value_, kick_active_, kick_last_packet_, kick_address_,
-                kick_quadwords_left_, event_);
+                kick_quadwords_left_, event_, q_pending_, q_pending_value_, q_ready_at_,
+                p_pending_, p_pending_value_, p_ready_at_, flags_at_start_);
         if (archive.loading()) {
             watch_for_room(); // It may be waiting for some
         }
@@ -90,6 +93,13 @@ private:
     u32 read_code(u32 address) const;
 
     void defer_float(u32 reg, u32 dest, const VuVector& source);
+    void settle_results();
+    using Flags = VuRegisters::FlagSnapshot;
+    Flags visible_flags() const;
+    void record_flags();
+    void land_q();
+    void land_p();
+    void run_lower(u32 lower);
     void jump(u32 target);
 
     u32 code_bytes() const { return static_cast<u32>(unit_.code().size()); }
@@ -119,6 +129,17 @@ private:
     // A lower instruction's float result lands after the upper one, which sees the old value.
     u32 deferred_register_ = no_register;
     VuVector deferred_value_{};
+
+    // Q and P still on their way, by the cycle count in the registers.
+    bool q_pending_ = false;
+    u32 q_pending_value_ = 0;
+    u64 q_ready_at_ = 0;
+    bool p_pending_ = false;
+    u32 p_pending_value_ = 0;
+    u64 p_ready_at_ = 0;
+
+    // The flags as a program found them, for tests in its first four cycles.
+    Flags flags_at_start_{};
 
     bool kick_active_ = false;
     bool kick_last_packet_ = false;

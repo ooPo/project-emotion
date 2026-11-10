@@ -201,6 +201,10 @@ frame hash is stable across runs.
       next thing to look for
 - [x] Gran Turismo 4: plays its opening film cleanly, now that interlocking COP2 instructions
       wait for VU0's microprogram, as a frame recorded from a state and played on the PS2 showed
+- [x] Final Fantasy X: starts a new game and plays to the harbour in Zanarkand, with its
+      characters whole now that Q, P and the flags arrive as late as the VU's pipeline has them
+- [ ] VU stalls on data hazards, if a game turns out to need them
+- [ ] Gran Turismo 4's menus and a race, and Ōkami's first area
 - [x] A baseline for 3D: PS2SDK's draw samples, compared with the PS2 frame by frame
       (`scripts/gs-frame`): VU1's cubes exact, the cube off only where it antialiases
 - [ ] AA1 antialiasing, measured on the PS2
@@ -338,12 +342,16 @@ changes them:
         both with the same pictures, and snapshots and frame dumps through copies back
   - [ ] The display composed on the GPU, line by line in order with the draws, and shown
         through a swapchain, so that frames needn't come back to the CPU
+- [ ] VU1's JIT compiling FDIV, WAITQ, the EFU, WAITP and the flag readers with their
+      latencies, and running while Q or P is pending. The VU's exposed pipeline, which Final
+      Fantasy X needs, leaves them to the interpreter, and took Katamari from 208% to 178%
+      (with sharper floor rings, a new frame); Disgaea and Sonic barely moved
 
 **Done when:** the benchmark scenes run at several times real speed, with the same frames on
 any number of threads, and the exact paths still pass their differential tests.
 
 **Paused** at 208%, 207% and 283% of real speed in Katamari, Disgaea and Sonic, with the same frames
-on any number of threads. What's left is spread out or structural: coarser scheduling, about a
+on any number of threads; 178%, 203% and 292% since the VU's exposed pipeline. What's left is spread out or structural: coarser scheduling, about a
 tenth of the work and a change to guest timing, and the display on the GPU, which mostly saves
 CPU time, since the window runs at real speed. The display comes back as a feature of its own.
 

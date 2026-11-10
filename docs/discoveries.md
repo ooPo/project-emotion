@@ -1829,6 +1829,32 @@ VU0 had written it, and take the vertex's input for its result.
 included, now run VU0's microprogram to its end first, as the EE would wait for it. Gran
 Turismo 4's opening plays clean, and nothing else's frames changed.
 
+### Final Fantasy X's characters, and the VU's latency
+
+*Observed.* With Start through its opening, Up and Cross at its title, Final Fantasy X starts a
+new game and plays its in-engine opening to the harbour in Zanarkand. But the characters at the
+campfire were shattered into triangles, the same with the interpreters, the JITs and exact
+floats, while the scenery was right. Most of what's drawn arrives through PATH1, from VU1.
+
+*Observed.* FFX's VU1 code, dumped and disassembled with `dvp-objdump -m dvp:vu`, pipelines its
+work around the VU's latency. It issues a DIV, uses its Q seven pairs later while issuing the
+next, and the pair after that still expects the first quotient. It reads MAC flags with FMAND
+in the same pair as an ADD, expecting the flags of the arithmetic four cycles before. The core
+had Q, P and the flags land at once.
+
+*Decision.* Each pair counts as a cycle. DIV and SQRT's Q lands seven cycles after they issue,
+and RSQRT's thirteen; the EFU's P lands 11 to 54 cycles after, by instruction, as PCSX2 tables
+them from the manual. WAITQ and WAITP wait for them, as does a new division or EFU instruction.
+FMAND, FMEQ, FMOR, FSAND, FSEQ, FSOR, FCAND, FCEQ, FCOR and FCGET see the flags as they were four
+cycles before; FCSET and FSSET write them at once. Compiled VU code records each pair's flags as
+it goes, leaves those instructions to the interpreter, and isn't used while a Q or P is on its
+way. FFX's characters are whole, with the JIT and without. Other stalls aren't modelled, so code
+that relies on them still runs as if there were none.
+
+Katamari's tutorial changed too: the rings on the floor, which had ragged edges, are sharp, so it
+had been reading Q or the flags early as well. It also slowed from 208% to 178% of real speed,
+since VU1's JIT now leaves FDIV, the EFU and the flag readers to the interpreter.
+
 ## Still unexplained
 
 - What the block at `0x1A000000` is.

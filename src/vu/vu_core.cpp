@@ -89,6 +89,7 @@ void VuJitCalls::upper(VuCore* core, const VuUpperOp* op) {
     op->run(core->unit_, op->fields);
 }
 
+
 void VuJitCalls::finish(VuCore* core, u32 upper_destination) {
     if (core->deferred_register_ != VuCore::no_register) {
         if (upper_destination != core->deferred_register_) {
@@ -109,6 +110,12 @@ void VuCore::schedule(Tick delay) {
 void VuCore::start(u32 address) {
     if (running_) {
         return;
+    }
+    {
+        const VuRegisters& registers = unit_.registers();
+        flags_at_start_ = {.mac = registers.mac, .status = registers.status,
+                           .clipping = registers.clipping};
+        unit_.registers().flag_history = {};
     }
 
     running_ = true;
@@ -252,7 +259,8 @@ void VuCore::run() {
     while (running_ && cycles < burst_instructions) {
         // A block runs whole, so it must fit what's left of the burst, and it can't start
         // while a branch or the end is pending, since it has neither.
-        if (jit_ && !branch_pending_ && !stop_after_next_) {
+        // Compiled code knows nothing of Q and P on their way, so it waits until they've landed.
+        if (jit_ && !branch_pending_ && !stop_after_next_ && !q_pending_ && !p_pending_) {
             const VuJit::Block* block =
                 jit_->block_at(pc_ & (code_bytes() - 1), unit_.code().bytes());
             if (block != nullptr && block->pairs <= burst_instructions - cycles) {
@@ -330,15 +338,11 @@ bool VuCore::step() {
     branch_pending_ = false;
     pc_ = this_pc + instruction_size;
 
-    const u32 q_before = registers.q;
+    settle_results();
 
     if ((upper & upper_flag_load_i) == 0 && lower != lower_nop) {
-        execute_lower(lower);
+        run_lower(lower);
     }
-
-    // Division takes several cycles, so the upper instruction beside one still sees the old Q.
-    const u32 q_after = registers.q;
-    registers.q = q_before;
 
     if ((upper & 0x7FF) != upper_nop) {
         // Decoded once, while the word stays the same.
@@ -352,7 +356,7 @@ bool VuCore::step() {
             logging::warn("vu", "unknown upper instruction {:#010x}", upper);
         }
     }
-    registers.q = q_after;
+    record_flags();
 
     if ((upper & upper_flag_load_i) != 0) {
         registers.i = lower;
@@ -371,10 +375,161 @@ bool VuCore::step() {
     if (was_stopping) {
         running_ = false;
         registers.tpc = pc_ / instruction_size;
+        // What's still on its way lands before anything outside can look.
+        land_q();
+        land_p();
     } else if ((upper & upper_flag_end) != 0) {
         stop_after_next_ = true;
     }
     return true;
+}
+
+namespace {
+
+constexpr u32 op_div = 0x3BC;
+constexpr u32 op_sqrt = 0x3BD;
+constexpr u32 op_rsqrt = 0x3BE;
+constexpr u32 op_waitq = 0x3BF;
+constexpr u32 op_waitp = 0x7BF;
+
+// Cycles from issue until the result can be read, from the VU manual, as PCSX2 tables them.
+u32 fdiv_latency(u32 op) {
+    return op == op_rsqrt ? 13 : 7;
+}
+
+std::optional<u32> efu_latency(u32 op) {
+    switch (op) {
+    case 0x73C: return 11; // ESADD
+    case 0x73D: return 18; // ERSADD
+    case 0x73E: return 18; // ELENG
+    case 0x73F: return 24; // ERLENG
+    case 0x77C:            // EATANxy
+    case 0x77D: return 54; // EATANxz
+    case 0x77E: return 12; // ESUM
+    case 0x7BC: return 12; // ESQRT
+    case 0x7BD: return 18; // ERSQRT
+    case 0x7BE: return 12; // ERCPR
+    case 0x7FC: return 29; // ESIN
+    case 0x7FD: return 54; // EATAN
+    case 0x7FE: return 44; // EEXP
+    default: return std::nullopt;
+    }
+}
+
+} // namespace
+
+constexpr u64 flag_latency = 4;
+
+// The flags an instruction reading them sees: as the last pair four or more cycles ago left them.
+VuCore::Flags VuCore::visible_flags() const {
+    const VuRegisters& registers = unit_.registers();
+    const Flags* best = nullptr;
+    for (const Flags& entry : registers.flag_history) {
+        if (entry.stamp != 0 && entry.stamp + flag_latency <= registers.cycle + 1 &&
+            (best == nullptr || entry.stamp > best->stamp)) {
+            best = &entry;
+        }
+    }
+    return best != nullptr ? *best : flags_at_start_;
+}
+
+// The end of a pair, as compiled code does it too.
+void VuCore::record_flags() {
+    VuRegisters& registers = unit_.registers();
+    const u64 stamp = ++registers.cycle;
+    Flags& entry = registers.flag_history[stamp % registers.flag_history.size()];
+    entry.stamp = stamp;
+    entry.mac = registers.mac;
+    entry.status = registers.status;
+    entry.clipping = registers.clipping;
+}
+
+// Q or P whose time has come.
+void VuCore::settle_results() {
+    if (q_pending_ && unit_.registers().cycle >= q_ready_at_) {
+        land_q();
+    }
+    if (p_pending_ && unit_.registers().cycle >= p_ready_at_) {
+        land_p();
+    }
+}
+
+void VuCore::land_q() {
+    if (q_pending_) {
+        unit_.registers().q = q_pending_value_;
+        q_pending_ = false;
+    }
+}
+
+void VuCore::land_p() {
+    if (p_pending_) {
+        unit_.registers().p = p_pending_value_;
+        p_pending_ = false;
+    }
+}
+
+// A lower instruction, with the division unit's and the EFU's latency: a new one, or WAITQ or
+// WAITP, waits for the last to finish, and a result lands only when its time comes.
+void VuCore::run_lower(u32 lower) {
+    VuRegisters& registers = unit_.registers();
+    const u32 op = bits(lower, 31, 25) == lower_group ? lower & 0x7FF : 0;
+    const bool fdiv = op == op_div || op == op_sqrt || op == op_rsqrt;
+    const std::optional<u32> efu = op != 0 ? efu_latency(op) : std::nullopt;
+
+    if ((fdiv || op == op_waitq) && q_pending_) {
+        unit_.registers().cycle = std::max(unit_.registers().cycle, q_ready_at_);
+        land_q();
+    }
+    if ((efu || op == op_waitp) && p_pending_) {
+        unit_.registers().cycle = std::max(unit_.registers().cycle, p_ready_at_);
+        land_p();
+    }
+
+    // The flag tests and FCGET read the flags as they were four cycles ago.
+    const u32 opcode = bits(lower, 31, 25);
+    const bool reads_flags = opcode == 0x10 || (opcode >= 0x12 && opcode <= 0x14) ||
+                             opcode == 0x16 || opcode == 0x17 || opcode == 0x18 || opcode == 0x1A ||
+                             opcode == 0x1B || opcode == 0x1C;
+    const u32 q_before = registers.q;
+    const u32 p_before = registers.p;
+    if (reads_flags) {
+        const Flags now{.mac = registers.mac, .status = registers.status,
+                        .clipping = registers.clipping};
+        const Flags seen = visible_flags();
+        registers.mac = seen.mac;
+        registers.status = seen.status;
+        registers.clipping = seen.clipping;
+        execute_lower(lower);
+        registers.mac = now.mac;
+        registers.status = now.status;
+        registers.clipping = now.clipping;
+    } else {
+        execute_lower(lower);
+    }
+    // FCSET and FSSET write the flags themselves, not through the arithmetic's pipeline, so the
+    // tests see what they wrote straight away.
+    if (opcode == 0x11 || opcode == 0x15) {
+        for (Flags* flags : {&flags_at_start_}) {
+            flags->clipping = registers.clipping;
+            flags->status = registers.status;
+        }
+        for (Flags& entry : registers.flag_history) {
+            entry.clipping = registers.clipping;
+            entry.status = registers.status;
+        }
+    }
+    if (fdiv) {
+        q_pending_value_ = registers.q;
+        registers.q = q_before;
+        q_ready_at_ = unit_.registers().cycle + fdiv_latency(op);
+        q_pending_ = true;
+    }
+    if (efu) {
+        p_pending_value_ = registers.p;
+        registers.p = p_before;
+        p_ready_at_ = unit_.registers().cycle + *efu;
+        p_pending_ = true;
+    }
 }
 
 void VuCore::execute_lower(u32 raw) {
@@ -577,7 +732,7 @@ bool VuCore::execute_special(u32 raw) {
             begin_kick(registers.vi[is]);
         }
         return true;
-    case 0x7BF: return true; // WAITP, as the EFU finishes at once
+    case 0x7BF: return true; // WAITP, which run_lower() waits for
     default: break;
     }
 

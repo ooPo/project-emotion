@@ -27,6 +27,21 @@ struct VuRegisters {
     u32 mac;
     u32 clipping;
     u32 tpc;
+
+    // Timing rather than registers, kept here where compiled code reaches them, and left alone by
+    // a reset: pairs run so far, and the flags as each of the last eight left them, which the flag
+    // tests read four cycles late. Each is stamped with its pair's cycle plus one, so zero is empty,
+    // and goes at its stamp's place in the ring.
+    struct FlagSnapshot {
+        u64 stamp = 0;
+        u32 mac = 0;
+        u32 status = 0;
+        u32 clipping = 0;
+        u32 unused[3] = {};
+    };
+    static_assert(sizeof(FlagSnapshot) == 32);
+    u64 cycle = 0;
+    std::array<FlagSnapshot, 8> flag_history{};
 };
 
 struct VuConfig {

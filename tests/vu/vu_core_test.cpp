@@ -81,6 +81,18 @@ constexpr u32 addq(u32 fd, u32 fs) {
     return xyzw | (fs << 11) | (fd << 6) | 0x20;
 }
 
+constexpr u32 add_x(u32 fd, u32 fs, u32 ft) {
+    return (0x8u << 21) | (ft << 16) | (fs << 11) | (fd << 6) | 0x28;
+}
+
+constexpr u32 fmand(u32 it, u32 is) {
+    return (0x1Au << 25) | (it << 16) | (is << 11);
+}
+
+constexpr u32 waitp() {
+    return lower_group | 0x7BF;
+}
+
 constexpr u32 xgkick(u32 is) {
     return lower_group | (is << 11) | 0x6FC;
 }
@@ -93,7 +105,9 @@ constexpr u32 four = 0x40800000;
 using Pair = std::pair<u32, u32>;
 
 struct Rig {
-    void run(std::initializer_list<Pair> program) {
+    void run(std::initializer_list<Pair> program) { run(std::vector<Pair>{program}); }
+
+    void run(const std::vector<Pair>& program) {
         u32 address = VectorUnits::vu1_code_address;
         for (const auto& [lower, upper] : program) {
             ps2.bus.write<u32>(address, lower);
@@ -234,9 +248,61 @@ TEST_CASE("VU: the EFU's result reaches a register through P") {
     Rig rig;
     rig.registers().vf[1] = {one, one, 0, 0};
 
-    rig.run({{esadd(1), upper_nop}, {mfp(2), upper_nop | flag_end}, {lower_nop, upper_nop}});
+    rig.run({{esadd(1), upper_nop}, {waitp(), upper_nop}, {mfp(2), upper_nop | flag_end},
+             {lower_nop, upper_nop}});
 
     CHECK(rig.registers().vf[2][0] == two);
+}
+
+TEST_CASE("VU: P changes only when the EFU finishes, so MFP before then sees the old one") {
+    Rig rig;
+    rig.registers().vf[1] = {one, one, 0, 0};
+    rig.registers().p = one;
+
+    // ESADD takes 11 cycles; MFP two pairs later still gets 1.0, and after WAITP, 2.0.
+    rig.run({{esadd(1), upper_nop}, {lower_nop, upper_nop}, {mfp(2), upper_nop},
+             {waitp(), upper_nop}, {mfp(3), upper_nop | flag_end}, {lower_nop, upper_nop}});
+
+    CHECK(rig.registers().vf[2][0] == one);
+    CHECK(rig.registers().vf[3][0] == two);
+}
+
+TEST_CASE("VU: Q changes seven cycles after DIV, so software can pipeline its divisions") {
+    Rig rig;
+    rig.registers().q = one;
+    rig.registers().vf[1] = {four, 0, 0, 0};
+    rig.registers().vf[2] = {two, 0, 0, 0};
+    rig.registers().vf[3] = {one, 0, 0, 0};
+
+    // Q = 4 / 2 lands at the seventh pair; ADDQ before then adds the old 1.0, and after, 2.0.
+    std::vector<Pair> program = {{divide(1, 2), upper_nop}, {lower_nop, addq(4, 3)}};
+    for (int pair = 0; pair < 5; ++pair) {
+        program.push_back({lower_nop, upper_nop});
+    }
+    program.push_back({lower_nop, addq(5, 3) | flag_end});
+    program.push_back({lower_nop, upper_nop});
+    rig.run(program);
+
+    CHECK(rig.registers().vf[4][0] == two);
+    CHECK(rig.registers().vf[5][0] == three);
+}
+
+TEST_CASE("VU: the flag tests see the arithmetic's flags four cycles late") {
+    Rig rig;
+    rig.registers().vf[1] = {0, 0, 0, 0};
+    rig.registers().vi[2] = 0xFFFF;
+
+    // ADD.x of zero sets MAC's X zero bit (8). FMAND in the next pair still sees the flags from
+    // before it; four pairs on, it sees them.
+    rig.run({{lower_nop, add_x(3, 1, 1)},
+             {fmand(1, 2), upper_nop},
+             {lower_nop, upper_nop},
+             {lower_nop, upper_nop},
+             {fmand(4, 2), upper_nop | flag_end},
+             {lower_nop, upper_nop}});
+
+    CHECK(rig.registers().vi[1] == 0);
+    CHECK(rig.registers().vi[4] == 8);
 }
 
 TEST_CASE("VU: an upper instruction beside DIV uses the old Q") {

@@ -377,8 +377,9 @@ device, or with `--software-gs`, it draws with the software renderer as before.
 - **Vector units:** one concrete core with non-virtual hot paths, configured by
   memory sizes, EFU presence and an XGKICK sink. VU0 and VU1 are thin wrappers.
   Macro mode runs on the EE's fiber and calls the shared core directly.
-- **Exposed VU pipeline:** upper/lower pairs, Q latency and delayed flags are
-  modelled from the start.
+- **Exposed VU pipeline:** upper/lower pairs, Q and P latency, and flags that
+  the tests read four cycles late, since software pipelines around all three.
+  Each pair counts as a cycle; other stalls aren't modelled.
 - **Floating point:** PS2 floats aren't IEEE 754. One module serves the VUs and
   the EE FPU.
 - **MIPS cores:** the EE and IOP are separate, sharing only small helpers.

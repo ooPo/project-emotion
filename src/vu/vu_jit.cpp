@@ -36,6 +36,12 @@ constexpr auto i_offset = static_cast<s32>(offsetof(VuRegisters, i));
 constexpr auto acc_offset = static_cast<s32>(offsetof(VuRegisters, acc));
 constexpr auto mac_offset = static_cast<s32>(offsetof(VuRegisters, mac));
 constexpr auto status_offset = static_cast<s32>(offsetof(VuRegisters, status));
+constexpr auto clipping_offset = static_cast<s32>(offsetof(VuRegisters, clipping));
+constexpr auto cycle_offset = static_cast<s32>(offsetof(VuRegisters, cycle));
+constexpr auto history_offset = static_cast<s32>(offsetof(VuRegisters, flag_history));
+static_assert(offsetof(VuRegisters::FlagSnapshot, mac) == 8 &&
+              offsetof(VuRegisters::FlagSnapshot, status) == 12 &&
+              offsetof(VuRegisters::FlagSnapshot, clipping) == 16);
 constexpr s32 vf_offset(u32 reg) {
     return static_cast<s32>(offsetof(VuRegisters, vf) + reg * sizeof(VuVector));
 }
@@ -100,7 +106,18 @@ bool ends_block(u32 lower, u32 upper) {
     if (opcode >= 0x20 && opcode <= 0x2F) {
         return true; // Branches and jumps
     }
-    return opcode == lower_group && (lower & 0x7FF) == 0x6FC; // XGKICK, which may wait
+    // The flag tests and FCGET read the flags as they were, which the interpreter looks up.
+    if (opcode == 0x10 || (opcode >= 0x12 && opcode <= 0x14) || opcode == 0x16 || opcode == 0x17 ||
+        opcode == 0x18 || opcode == 0x1A || opcode == 0x1B || opcode == 0x1C) {
+        return true;
+    }
+    if (opcode != lower_group) {
+        return false;
+    }
+    // XGKICK may wait, and the division unit's and the EFU's results land later, which the
+    // interpreter keeps track of: DIV, SQRT, RSQRT, WAITQ, the EFU's and WAITP.
+    const u32 op = lower & 0x7FF;
+    return op == 0x6FC || (op >= 0x3BC && op <= 0x3BF) || op >= 0x73C;
 }
 
 // The fast arithmetic, as vu_arithmetic.cpp's arithmetic_fast does it, instruction for
@@ -668,6 +685,21 @@ std::unique_ptr<VuJit::Block> VuJit::compile(u32 pc, std::span<const u8> code) {
         }
         if (load_i) {
             e.store32(i_offset, lower);
+        }
+        // Flags are read four cycles late, so each pair's go into the history, inline, as
+        // VuCore::record_flags() does it.
+        e.load64(x64::rax, cycle_offset);
+        e.alu(true, x64::Alu::add, x64::rax, 1);
+        e.store64(cycle_offset, x64::rax);
+        e.mov(false, x64::rcx, x64::rax);
+        e.alu(false, x64::Alu::and_, x64::rcx, 7);
+        e.shift(false, x64::Shift::shl, x64::rcx, 5);
+        e.store(x64::Width::b64, {x64::rbx, history_offset, x64::rcx}, x64::rax);
+        for (const auto& [from, to] : {std::pair{mac_offset, history_offset + 8},
+                                       {status_offset, history_offset + 12},
+                                       {clipping_offset, history_offset + 16}}) {
+            e.load32(x64::rdx, from);
+            e.store(x64::Width::b32, {x64::rbx, to, x64::rcx}, x64::rdx);
         }
     }
 
