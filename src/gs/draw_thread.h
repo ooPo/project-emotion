@@ -39,8 +39,10 @@ public:
     // Swaps the renderer, which only works between draws, so finish() first.
     void use(GsRenderer& renderer) override { renderer_ = &renderer; }
 
+    void submit(Task task, const VramPages& pages) override;
     // Waits for everything submitted.
     void finish() override;
+    void settle() override { finish(); }
 
     bool idle() const override { return submitted_ == 0; }
 
@@ -58,13 +60,17 @@ private:
         std::shared_ptr<const GsClut> clut;
         std::shared_ptr<const GsUpload> upload;      // Set instead of the others for an upload
         std::shared_ptr<const GsClutLoad> clut_load; // Or for a CLUT load
+        std::shared_ptr<const Task> task;            // Or for a task, which reads `pages`
+        VramPages pages{};
 
-        bool draws() const { return !upload && !clut_load; }
+        bool draws() const { return !upload && !clut_load && !task; }
         void apply(Vram& vram) const {
             if (upload) {
                 upload->apply(vram);
-            } else {
+            } else if (clut_load) {
                 clut_load->apply(vram);
+            } else {
+                (*task)(vram);
             }
         }
     };

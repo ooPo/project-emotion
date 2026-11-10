@@ -1917,8 +1917,15 @@ quiet, and the EE is held behind it, and the graphics domain then waits for the 
 lookahead hardly helps (17.3%). Skipping the wait, as an experiment with wrong pictures, gave
 20.6%, with the graphics domain then the limit, as in FFX.
 
-*Decision.* Composing the display without the GS waiting, on the drawing thread in order with the
-draws, is what removes it: the plan's display on the GPU, or a step towards it. Not yet.
+*Decision.* The display is composed without the GS waiting. A line that shows draws still to land
+goes to the drawing side as a task, run in turn with the draws after bringing the pages it shows
+up to date, and so does every line after it, and the picture count at the blank, until the GS
+next finishes drawing, so that only one side writes the picture at a time. What's on screen isn't
+something the guest can see, so nothing about the guest's timing changes, and the picture is the
+same: the frames, the scenes and the snapshots are. Reading the picture between runs waits for
+the queued lines. SotC went from 17% to 20.5%, and the scenes, which waited less often, from
+219%, 203% and 296% to 239%, 209% and 328% on the GPU; on the CPU's drawing threads, from 146%,
+88% and 255% to 203%, 168% and 281%.
 
 ## Still unexplained
 

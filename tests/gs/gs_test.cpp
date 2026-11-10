@@ -139,6 +139,11 @@ public:
         uploads_.push_back(std::move(upload));
     }
     void submit(std::shared_ptr<const GsClutLoad>) override {}
+    void submit(Task task, const VramPages&) override {
+        finish();
+        task(vram_);
+    }
+    void settle() override { finish(); }
     void finish() override {
         for (const auto& upload : uploads_) {
             upload->apply(vram_);

@@ -105,8 +105,12 @@ public:
     // Host time the drawing threads have spent, and the GS has waited for them.
     GsDrawing::HostTime drawing_time() const { return drawing_->host_time(); }
 
-    // The picture the display registers currently describe.
-    const GsFrame& current_frame() const { return scanout_; }
+    // The picture the display registers currently describe, once lines being composed alongside
+    // the drawing are done. Only between runs.
+    const GsFrame& current_frame() {
+        settle_display();
+        return scanout_;
+    }
 
     // Takes effect at the next draw.
     void set_renderer(std::unique_ptr<GsRenderer> renderer) {
@@ -141,7 +145,10 @@ public:
         u64 new_pictures = 0;
     };
     void count_pictures() { counting_pictures_ = true; }
-    Pictures pictures() const { return pictures_; }
+    Pictures pictures() {
+        settle_display();
+        return pictures_;
+    }
 
     // Leaves HSINT and VSINT out of on_interrupt, for when something that follows the beam on
     // the EE's side raises them instead, such as GsBlanks.
@@ -182,6 +189,13 @@ private:
     // the GS doesn't wait for them to finish.
     std::shared_ptr<GsUpload> upload_;
     void submit_upload();
+    // Waits for lines the drawing side is composing.
+    void settle_display() {
+        if (composing_) {
+            drawing_->settle();
+            composing_ = false;
+        }
+    }
     std::array<u64, 256> registers_{};
 
     std::array<GsVertex, 3> queue_{};
@@ -199,6 +213,7 @@ private:
     bool interrupt_line_ = false;
     bool beam_interrupts_ = true;
     bool counting_pictures_ = false;
+    bool composing_ = false; // Lines are queued for the drawing side, which writes the picture
     Pictures pictures_;
     u64 last_picture_ = 0;
     u64 busdir_ = 0;

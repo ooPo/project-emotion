@@ -353,12 +353,15 @@ changes them:
       compacted lazily (24% to 35%), more of VU1 compiled, VIF1 unpacking a quadword at a time,
       stream items delivered when the reader makes room, and mip levels counted only for
       mipmapping filters (to 40%); Katamari 183% to 216%
+- [x] The display composed on the drawing side, in turn with the draws, when a line shows draws
+      still to land, so that the GS never waits for them: Shadow of the Colossus 17% to 20.5%,
+      Katamari 219% to 239%, Sonic 296% to 328%
 
 **Done when:** the benchmark scenes run at several times real speed, with the same frames on
 any number of threads, and the exact paths still pass their differential tests.
 
 **Paused** at 208%, 207% and 283% of real speed in Katamari, Disgaea and Sonic, with the same frames
-on any number of threads; 216%, 206% and 295% now. What's left is spread out or structural: coarser scheduling, about a
+on any number of threads; 239%, 209% and 328% now. What's left is spread out or structural: coarser scheduling, about a
 tenth of the work and a change to guest timing, and the display on the GPU, which mostly saves
 CPU time, since the window runs at real speed. The display comes back as a feature of its own.
 

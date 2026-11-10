@@ -6,6 +6,7 @@
 #include "gs/vram.h"
 
 #include <chrono>
+#include <functional>
 #include <memory>
 #include <vector>
 
@@ -53,8 +54,18 @@ public:
     virtual void submit(std::shared_ptr<const GsUpload> upload) = 0;
     virtual void submit(std::shared_ptr<const GsClutLoad> load) = 0;
 
+    // Runs `task` on the drawing side, in turn with what was sent before it, with `pages` of the
+    // GS's VRAM up to date and nothing else promised, as for composing the display while drawing
+    // goes on. It counts as drawing nothing.
+    using Task = std::function<void(const Vram&)>;
+    virtual void submit(Task task, const VramPages& pages) = 0;
+
     // Brings the GS's VRAM up to date with everything sent.
     virtual void finish() = 0;
+
+    // Waits until everything sent has been done, tasks included, without promising the GS's
+    // VRAM is up to date.
+    virtual void settle() = 0;
 
     // Whether nothing sent is still to land in the GS's VRAM.
     virtual bool idle() const = 0;

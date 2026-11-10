@@ -42,19 +42,23 @@ public:
     void submit(const GsPrimitive& primitive, std::shared_ptr<const GsClut> clut) override;
     void submit(std::shared_ptr<const GsUpload> upload) override;
     void submit(std::shared_ptr<const GsClutLoad> load) override;
+    void submit(Task task, const VramPages& pages) override;
     void finish() override;
+    void settle() override;
     // Idle, the GS may write its VRAM directly, so the GPU's must be checked against it after.
     bool idle() const override;
     HostTime host_time() const override;
 
 private:
     struct Job {
-        enum class Kind : u8 { draw, upload, clut_load, finish };
+        enum class Kind : u8 { draw, upload, clut_load, finish, task };
         Kind kind;
         GsPrimitive primitive;
         std::shared_ptr<const GsClut> clut;
         std::shared_ptr<const GsUpload> upload;
         std::shared_ptr<const GsClutLoad> clut_load;
+        std::shared_ptr<const Task> task{};
+        VramPages pages{};
     };
 
     void enqueue(Job job);

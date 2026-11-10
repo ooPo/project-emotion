@@ -51,6 +51,20 @@ void GpuDrawing::submit(std::shared_ptr<const GsClutLoad> load) {
     enqueue({Job::Kind::clut_load, {}, nullptr, nullptr, std::move(load)});
 }
 
+void GpuDrawing::submit(Task task, const VramPages& pages) {
+    enqueue({Job::Kind::task, {}, nullptr, nullptr, nullptr,
+             std::make_shared<const Task>(std::move(task)), pages});
+}
+
+void GpuDrawing::settle() {
+    const auto started = std::chrono::steady_clock::now();
+    std::unique_lock lock{mutex_};
+    done_.wait(lock, [this] { return completed_ == submitted_; });
+    submitted_ = 0;
+    completed_ = 0;
+    waiting_ += std::chrono::steady_clock::now() - started;
+}
+
 void GpuDrawing::finish() {
     const auto started = std::chrono::steady_clock::now();
     enqueue({Job::Kind::finish, {}, nullptr, nullptr, nullptr});
@@ -97,6 +111,10 @@ void GpuDrawing::run(const std::stop_token& stop) {
             case Job::Kind::upload: upload(*job.upload); break;
             case Job::Kind::clut_load: load_clut(*job.clut_load); break;
             case Job::Kind::finish: bring_everything_back(); break;
+            case Job::Kind::task:
+                bring_back(job.pages);
+                (*job.task)(vram_);
+                break;
             }
         }
         drawing_.fetch_add((std::chrono::steady_clock::now() - started).count(),

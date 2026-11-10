@@ -82,6 +82,16 @@ void GsDrawThread::submit(std::shared_ptr<const GsClutLoad> load) {
     work_ready_.notify_one();
 }
 
+void GsDrawThread::submit(Task task, const VramPages& pages) {
+    {
+        const std::lock_guard lock{mutex_};
+        queue_.push_back({{}, nullptr, nullptr, nullptr,
+                          std::make_shared<const Task>(std::move(task)), pages});
+    }
+    ++submitted_;
+    work_ready_.notify_one();
+}
+
 void GsClutLoad::apply(const Vram& vram) const {
     *to = *from;
     load_gs_clut(*to, vram, tex0, texclut);
@@ -214,9 +224,10 @@ void GsDrawThread::draw_batch(std::span<const Job> batch) {
         // already in the segment touch its pages, in which case they're drawn first. Draws in the
         // segment after it see what it did, as they would in order.
         if (const Job& job = batch[i]; !job.draws()) {
-            const bool conflicts = job.upload ? job.upload->pages.overlaps(drawn_pages) ||
-                                                    job.upload->pages.overlaps(read_pages)
-                                              : job.clut_load->pages.overlaps(drawn_pages);
+            const bool conflicts = job.upload    ? job.upload->pages.overlaps(drawn_pages) ||
+                                                       job.upload->pages.overlaps(read_pages)
+                                   : job.clut_load ? job.clut_load->pages.overlaps(drawn_pages)
+                                                   : job.pages.overlaps(drawn_pages);
             if (conflicts) {
                 flush(i);
             }

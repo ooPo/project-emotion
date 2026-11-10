@@ -65,10 +65,18 @@ Gs::Gs(Scheduler& scheduler)
         if (high) {
             raise_status(csr_vsync);
             if (counting_pictures_) {
-                const u64 picture = hash_frame(scanout_);
-                ++pictures_.fields;
-                pictures_.new_pictures += picture != last_picture_ ? 1 : 0;
-                last_picture_ = picture;
+                // After the lines before it, which may still be being composed.
+                const auto count = [this](const Vram&) {
+                    const u64 picture = hash_frame(scanout_);
+                    ++pictures_.fields;
+                    pictures_.new_pictures += picture != last_picture_ ? 1 : 0;
+                    last_picture_ = picture;
+                };
+                if (composing_) {
+                    drawing_->submit(count, {});
+                } else {
+                    count(vram_);
+                }
             }
         }
     };
@@ -105,12 +113,21 @@ void Gs::tell_quiet() {
 }
 
 void Gs::begin_line(const GsBeam& beam) {
-    // A line only needs to wait for draws that could reach what's on screen. Games draw into one
-    // buffer while showing another, so the drawing thread usually keeps going.
-    if (drawn_pages_.overlaps(displayed_pages(privileged_))) {
-        finish_drawing();
+    // A line that shows draws still to land is composed by the drawing side, in turn with them,
+    // so the GS needn't wait: what's on screen isn't something the guest can see. Until that's
+    // done, every line goes the same way, so that only one side writes the picture at a time.
+    const VramPages displayed = displayed_pages(privileged_);
+    if (composing_ || drawn_pages_.overlaps(displayed)) {
+        submit_upload();
+        composing_ = true;
+        drawing_->submit(
+            [this, registers = privileged_, beam](const Vram& vram) {
+                compose_line(registers, vram, beam, scanout_);
+            },
+            displayed);
+    } else {
+        compose_line(privileged_, vram_, beam, scanout_);
     }
-    compose_line(privileged_, vram_, beam, scanout_);
     raise_status(csr_hsync);
 }
 
@@ -296,10 +313,12 @@ void Gs::draw_primitive() {
 void Gs::finish_drawing() {
     submit_upload();
     if (drawing_->idle()) {
+        composing_ = false; // Nothing queued, lines included
         return;
     }
     drawing_->finish();
     drawn_pages_ = {};
+    composing_ = false;
 }
 
 // With MTBA set, levels 1 to 3 follow each other in memory, each halved in both directions.
