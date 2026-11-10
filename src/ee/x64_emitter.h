@@ -54,6 +54,9 @@ enum class Sse : u16 {
     pxor = 0x66EF,
     pcmpeqd = 0x6676,
     psubd = 0x66FA,
+    pcmpgtd = 0x6666,
+    cvttps2dq = 0xF35B, // F3 0F 5B
+    cvtdq2ps = 0x005B,
 };
 
 // Condition codes, as they appear in Jcc, SETcc and CMOVcc.
@@ -309,6 +312,14 @@ public:
         byte(0x70);
         modrm(3, dst, src);
         byte(order);
+    }
+    // PSRAD by a count: each 32-bit lane shifted right, arithmetically.
+    void psrad(Xmm dst, u8 count) {
+        byte(0x66);
+        byte(0x0F);
+        byte(0x72);
+        modrm(3, 4, dst);
+        byte(count);
     }
     // CMPPS, by its predicate: 0 equal, 4 not equal.
     void cmpps(Xmm dst, Xmm src, u8 predicate) {

@@ -196,6 +196,7 @@ public:
             const u32 stream = clock->add_stream(
                 *machine_.schedulers_[receiver],
                 [inbox = to.channel_](const u128& item) { return inbox->try_push(item); });
+            to.channel_->set_on_room([clock, stream] { clock->room(stream); });
             outbox->set_on_data([outbox, clock, writer, stream] {
                 while (const auto item = outbox->try_pop()) {
                     clock->send(writer, stream, *item);

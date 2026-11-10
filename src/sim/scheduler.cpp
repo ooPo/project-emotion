@@ -16,11 +16,16 @@ constexpr Tick never = std::numeric_limits<Tick>::max();
 
 } // namespace
 
-void Scheduler::run_until(Tick target) {
+Tick Scheduler::run_until(Tick target) {
     // Events and the scheduler's own code run in the standard float mode, whichever thread runs
     // them and whatever mode it was in; each process brings its own.
     const host_float::StandardRounding standard;
     for (;;) {
+        if (end_early_) {
+            end_early_ = false;
+            assert(processes_.empty());
+            return std::min(target, now());
+        }
         Process* next = nullptr;
         Tick runner_up = never;
         bool any_blocked = false;
@@ -69,11 +74,11 @@ void Scheduler::run_until(Tick target) {
             if (any_blocked && events_.empty() && clock_ == nullptr) {
                 report_deadlock();
             }
-            return;
+            return target;
         }
 
         if (next->now() >= target) {
-            return;
+            return target;
         }
 
         const Tick limit = std::min({target, next_event, slice_end});
@@ -239,6 +244,7 @@ void Scheduler::fire_next_event() {
         handlers_[event.type].handler(event.argument);
     }
 }
+
 
 void Scheduler::report_deadlock() const {
     std::string report = "deadlock: no process can run and no event is pending";

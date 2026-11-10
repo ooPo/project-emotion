@@ -48,9 +48,15 @@ public:
     Scheduler(const Scheduler&) = delete;
     Scheduler& operator=(const Scheduler&) = delete;
 
-    // Runs until every runnable process has reached `target`, firing events before that time. An
+    // Runs until every runnable process has reached `target`, firing events before that time, and
+    // returns where it stopped: `target`, or earlier if an event asked to end the run early. An
     // exception from a process ends the run.
-    void run_until(Tick target);
+    Tick run_until(Tick target);
+
+    // From an event, in a domain without processes: the run ends after it, at its time, so that
+    // the clock can deliver something that couldn't wait for the run's end.
+    void end_run_early() { end_early_ = true; }
+    bool has_processes() const { return !processes_.empty(); }
 
     // Unwinds every process. Call this while the processes are still alive.
     void stop();
@@ -125,6 +131,7 @@ private:
     Tick slice_;
     std::vector<Process*> processes_;
     std::vector<EventHandler> handlers_;
+    bool end_early_ = false;
     std::map<EventId, Pending> events_;
     u64 next_sequence_ = 0;
     u64 remote_reads_ = 0;

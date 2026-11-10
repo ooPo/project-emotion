@@ -18,6 +18,8 @@ constexpr Tick never = std::numeric_limits<Tick>::max();
 
 // A stream item that found its reader's FIFO full tries again this much later.
 constexpr Tick retry_delay = 8 * ticks_per_ee_cycle;
+// A domain without processes waits for its reader to make room, rather than trying again.
+constexpr Tick waiting_for_room = std::numeric_limits<Tick>::max() - 1;
 
 // Waiting spins first, since another domain usually moves on within microseconds and waking a
 // sleeping thread takes longer than that. A paused machine, such as between frames in a window,
@@ -240,6 +242,14 @@ void Clock::hand_over(Domain& from) {
     }
 }
 
+void Clock::room(u32 stream) {
+    Domain& domain = *domains_[stream_domains_[stream]];
+    if (domain.held_until == waiting_for_room) {
+        domain.held_until = 0;
+        domain.scheduler->end_run_early();
+    }
+}
+
 void Clock::post(Scheduler& from, Scheduler& to, u32 handler, const Arguments& arguments) {
     post(domain_of(from).index, domain_of(to).index, handler, arguments);
 }
@@ -321,19 +331,24 @@ void Clock::take_arrivals(Domain& domain) {
     if (!std::ranges::is_sorted(arrived, order)) {
         std::ranges::sort(arrived, order);
     }
-    compact(domain);
+    compact(domain, false);
     const auto middle = static_cast<std::ptrdiff_t>(domain.pending.size());
-    const bool in_order = domain.pending.empty() || !before(arrived.front(), domain.pending.back());
+    const bool in_order = domain.delivered == domain.pending.size() ||
+                          !before(arrived.front(), domain.pending.back());
     domain.pending.insert(domain.pending.end(), arrived.begin(), arrived.end());
     if (!in_order) {
-        std::inplace_merge(domain.pending.begin(), domain.pending.begin() + middle,
-                           domain.pending.end(), order);
+        std::inplace_merge(domain.pending.begin() + static_cast<std::ptrdiff_t>(domain.delivered),
+                           domain.pending.begin() + middle, domain.pending.end(), order);
     }
     arrived.clear(); // Keeping its room for next time
 }
 
-// Drops the messages already delivered from the front of pending.
-void Clock::compact(Domain& domain) {
+// Drops the messages already delivered from the front of pending: always, or once they're at
+// least half of it, so that a long queue of items waiting for room isn't moved at every step.
+void Clock::compact(Domain& domain, bool always) {
+    if (!always && domain.delivered * 2 < domain.pending.size()) {
+        return;
+    }
     domain.pending.erase(domain.pending.begin(),
                          domain.pending.begin() + static_cast<std::ptrdiff_t>(domain.delivered));
     domain.delivered = 0;
@@ -354,7 +369,8 @@ void Clock::deliver(Domain& domain, Tick now) {
         const Message& message = domain.pending[domain.delivered];
         if (message.is_stream != 0) {
             if (!streams_[message.target](message.item)) {
-                domain.held_until = now + retry_delay;
+                domain.held_until =
+                    domain.scheduler->has_processes() ? now + retry_delay : waiting_for_room;
                 break;
             }
             domain.held_until = 0;
@@ -396,15 +412,14 @@ void Clock::step(Domain& domain, Tick safe) {
     for (;;) {
         // Messages due exactly at `safe` wait for the next step, which delivers them before the
         // events at that time, as every delivery is.
-        const Tick due = next_delivery(domain);
-        if (due >= safe) {
-            domain.scheduler->run_until(safe);
-            domain.scheduler->reach(safe);
+        // A run can end early, where a reader made room for an item waiting for it.
+        const Tick due = std::min(next_delivery(domain), safe);
+        const Tick reached = domain.scheduler->run_until(due);
+        domain.scheduler->reach(reached);
+        if (reached >= safe) {
             break;
         }
-        domain.scheduler->run_until(due);
-        domain.scheduler->reach(due);
-        deliver(domain, due);
+        deliver(domain, reached);
     }
     domain.running += std::chrono::steady_clock::now() - started;
     if (tracing_) {
@@ -635,7 +650,7 @@ void Clock::serialize(StateArchive& archive) {
     }
     for (const auto& domain : domains_) {
         take_arrivals(*domain);
-        compact(*domain);
+        compact(*domain, true);
         archive(domain->pending, domain->sent, domain->held_until);
     }
 }

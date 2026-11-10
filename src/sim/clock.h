@@ -110,6 +110,9 @@ public:
     u32 add_stream(Scheduler& to, std::function<bool(const u128&)> accept);
     void send(Scheduler& from, u32 stream, const u128& item);
     void send(u32 from, u32 stream, const u128& item);
+    // From the receiver's domain: a stream's reader has taken something, so an item waiting for
+    // room can go in now.
+    void room(u32 stream);
 
     // From the leader's thread, while it runs: waits until `to` stands at the leader's time, then
     // runs `action`, with `to` held there. The leader sees `to` exactly as it is at that moment.
@@ -197,7 +200,7 @@ private:
     void check_route(const Domain& sender, u32 receiver) const;
     void arrive(Domain& from, const Domain& to, const Message& message);
     void hand_over(Domain& from);
-    void compact(Domain& domain);
+    void compact(Domain& domain, bool always);
     Tick safe_time(const Domain& domain) const;
     void step(Domain& domain, Tick safe);
     bool try_step(Domain& domain);

@@ -436,7 +436,9 @@ VramPages texture_pages(const GsPrimitive& primitive) {
     const GsTextureLevels levels = texture_levels(primitive);
     const auto psm = static_cast<Psm>(bits(primitive.tex0, 25, 20));
     VramPages pages;
-    for (u32 level = 0; level <= levels.last; ++level) {
+    // Only the mipmapping filters, MMIN 2 to 5, read past level 0.
+    const u32 last = bits(primitive.tex1, 8, 6) >= 2 ? levels.last : 0;
+    for (u32 level = 0; level <= last; ++level) {
         const GsMipLevel& mip = levels.levels[level];
         pages.add(image_pages(mip.base, mip.buffer_width, static_cast<u32>(mip.height), psm));
     }

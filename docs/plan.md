@@ -349,12 +349,16 @@ changes them:
 - [x] A mipmapped texture's pages worked out level by level, rather than all of VRAM, which
       made every mipmapped primitive copy VRAM and draw alone: Final Fantasy X's campfire from
       4% of real speed to 21%
+- [x] The graphics domain faster, measured at FFX's campfire: the clock's pending queue
+      compacted lazily (24% to 35%), more of VU1 compiled, VIF1 unpacking a quadword at a time,
+      stream items delivered when the reader makes room, and mip levels counted only for
+      mipmapping filters (to 40%); Katamari 183% to 216%
 
 **Done when:** the benchmark scenes run at several times real speed, with the same frames on
 any number of threads, and the exact paths still pass their differential tests.
 
 **Paused** at 208%, 207% and 283% of real speed in Katamari, Disgaea and Sonic, with the same frames
-on any number of threads; 183%, 201% and 293% since the VU's exposed pipeline. What's left is spread out or structural: coarser scheduling, about a
+on any number of threads; 216%, 206% and 295% now. What's left is spread out or structural: coarser scheduling, about a
 tenth of the work and a change to guest timing, and the display on the GPU, which mostly saves
 CPU time, since the window runs at real speed. The display comes back as a feature of its own.
 

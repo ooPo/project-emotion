@@ -8,6 +8,7 @@
 #include <sys/mman.h>
 
 #include <array>
+#include <bit>
 #include <cstddef>
 #include <cstring>
 #include <new>
@@ -33,6 +34,7 @@ constexpr u32 lower_group = 0x40;
 static_assert(std::is_standard_layout_v<VuRegisters>);
 constexpr auto q_offset = static_cast<s32>(offsetof(VuRegisters, q));
 constexpr auto i_offset = static_cast<s32>(offsetof(VuRegisters, i));
+constexpr auto p_offset = static_cast<s32>(offsetof(VuRegisters, p));
 constexpr auto acc_offset = static_cast<s32>(offsetof(VuRegisters, acc));
 constexpr auto mac_offset = static_cast<s32>(offsetof(VuRegisters, mac));
 constexpr auto status_offset = static_cast<s32>(offsetof(VuRegisters, status));
@@ -57,7 +59,12 @@ struct alignas(16) Constants {
     VuVector magnitude;
     VuVector zero;
     std::array<VuVector, 16> dest;    // The lanes each DEST selects
+    std::array<VuVector, 4> scale_up; // 2^0, 2^4, 2^12 and 2^15, for FTOI
+    std::array<VuVector, 4> scale_down; // Their inverses, for ITOF
     std::array<u8, 16> vu_lane_order; // A movemask's lanes, X lowest, in the VU's order
+    // CLIP's six new flags, from the lanes above the limit, X lowest, and those below its
+    // negative, three bits up.
+    std::array<u8, 64> clip_flags;
 };
 
 constexpr Constants make_constants() {
@@ -70,6 +77,21 @@ constexpr Constants make_constants() {
         for (u32 lane = 0; lane < 4; ++lane) {
             c.dest[dest][lane] = ((dest >> (3 - lane)) & 1) != 0 ? 0xFFFFFFFF : 0;
         }
+    }
+    constexpr std::array<u32, 4> fractions = {0, 4, 12, 15};
+    for (u32 i = 0; i < 4; ++i) {
+        for (u32 lane = 0; lane < 4; ++lane) {
+            c.scale_up[i][lane] = (127 + fractions[i]) << 23;
+            c.scale_down[i][lane] = (127 - fractions[i]) << 23;
+        }
+    }
+    for (u32 index = 0; index < 64; ++index) {
+        u32 flags = 0;
+        for (u32 lane = 0; lane < 3; ++lane) {
+            flags |= ((index >> lane) & 1) << (lane * 2);
+            flags |= ((index >> (lane + 3)) & 1) << (lane * 2 + 1);
+        }
+        c.clip_flags[index] = static_cast<u8>(flags);
     }
     for (u32 lanes = 0; lanes < 16; ++lanes) {
         c.vu_lane_order[lanes] = static_cast<u8>(((lanes & 1) << 3) | ((lanes & 2) << 1) |
@@ -186,9 +208,168 @@ public:
         store_flags();
     }
 
+    // The other upper instructions VU1 spends its time on, as the interpreter does them, with
+    // fast floats: MAX and MINI, FTOI and ITOF, and CLIP. Returns false for anything else.
+    bool compile_other(u32 raw) {
+        const u32 dest = bits(raw, 24, 21);
+        const u32 ft = bits(raw, 20, 16);
+        const u32 fs = bits(raw, 15, 11);
+        const u32 fd = bits(raw, 10, 6);
+        const u32 low = raw & 3;
+        const u32 funct = raw & 0x3F;
+        if (funct >= 0x3C) {
+            const u32 code = raw & 0x7FF;
+            if ((code & ~3u) == 0x13C) {
+                integer_to_float(ft, fs, dest, low);
+                return true;
+            }
+            if ((code & ~3u) == 0x17C) {
+                float_to_integer(ft, fs, dest, low);
+                return true;
+            }
+            if (code == 0x1FF) {
+                clip(ft, fs);
+                return true;
+            }
+            return false;
+        }
+        if ((funct & ~3u) == 0x10 || (funct & ~3u) == 0x14) {
+            load(x64::xmm1, vf_offset(ft));
+            e_.pshufd(x64::xmm1, x64::xmm1, static_cast<u8>(low * 0x55));
+            maximum(fd, fs, dest, (funct & ~3u) == 0x10);
+            return true;
+        }
+        if (funct == 0x1D || funct == 0x1F) {
+            splat(x64::xmm1, i_offset);
+            maximum(fd, fs, dest, funct == 0x1D);
+            return true;
+        }
+        if (funct == 0x2B || funct == 0x2F) {
+            load(x64::xmm1, vf_offset(ft));
+            maximum(fd, fs, dest, funct == 0x2B);
+            return true;
+        }
+        return false;
+    }
+
 private:
     using Sse = x64::Sse;
     using Xmm = x64::Xmm;
+
+    // `target`'s lanes in DEST become XMM3, unless it's VF0.
+    void write_lanes(u32 target, u32 dest) {
+        if (target == 0) {
+            return;
+        }
+        load(x64::xmm4, vf_offset(target));
+        e_.sse(Sse::movaps, x64::xmm5, pool(offsetof(Constants, dest) + dest * sizeof(VuVector)));
+        e_.sse(Sse::movaps, x64::xmm6, x64::xmm5);
+        e_.sse(Sse::pandn, x64::xmm6, x64::xmm4);
+        e_.sse(Sse::pand, x64::xmm5, x64::xmm3);
+        e_.sse(Sse::por, x64::xmm5, x64::xmm6);
+        e_.movdqu({x64::rbx, vf_offset(target)}, x64::xmm5);
+    }
+
+    // `dst` = keys that order `src` as ps2_float::ordered_less() does: the bits, with a negative
+    // one's magnitude inverted, compared as signed.
+    void ordered_key(Xmm dst, Xmm src) {
+        e_.sse(Sse::movaps, dst, src);
+        e_.psrad(dst, 31);
+        e_.sse(Sse::pand, dst, pool(offsetof(Constants, magnitude)));
+        e_.sse(Sse::pxor, dst, src);
+    }
+
+    // MAX or MINI of VF[fs] and XMM1, into VF[fd].
+    void maximum(u32 fd, u32 fs, u32 dest, bool want_larger) {
+        load(x64::xmm0, vf_offset(fs));
+        ordered_key(x64::xmm2, x64::xmm0);
+        ordered_key(x64::xmm3, x64::xmm1);
+        e_.sse(Sse::pcmpgtd, x64::xmm3, x64::xmm2); // Where VF[fs] is the smaller
+        if (!want_larger) {
+            e_.sse(Sse::movaps, x64::xmm2, x64::xmm0);
+            e_.sse(Sse::movaps, x64::xmm0, x64::xmm1);
+            e_.sse(Sse::movaps, x64::xmm1, x64::xmm2);
+        }
+        // XMM3 = XMM1 where the mask is set, and XMM0 elsewhere.
+        e_.sse(Sse::pand, x64::xmm1, x64::xmm3);
+        e_.sse(Sse::pandn, x64::xmm3, x64::xmm0);
+        e_.sse(Sse::por, x64::xmm3, x64::xmm1);
+        write_lanes(fd, dest);
+    }
+
+    // FTOI: scaled by a power of two, truncated, and limited, a positive overflow to the
+    // largest integer, as conversion gives 0x80000000 for both.
+    void float_to_integer(u32 ft, u32 fs, u32 dest, u32 fraction) {
+        load(x64::xmm0, vf_offset(fs));
+        to_host(x64::xmm0);
+        if (fraction != 0) {
+            e_.sse(Sse::mulps, x64::xmm0,
+                   pool(offsetof(Constants, scale_up) + fraction * sizeof(VuVector)));
+        }
+        e_.sse(Sse::cvttps2dq, x64::xmm3, x64::xmm0);
+        e_.sse(Sse::movaps, x64::xmm1, x64::xmm3);
+        e_.sse(Sse::pcmpeqd, x64::xmm1, pool(offsetof(Constants, sign)));
+        e_.psrad(x64::xmm0, 31);
+        e_.sse(Sse::pandn, x64::xmm0, x64::xmm1); // Overflowed, and positive
+        e_.sse(Sse::pxor, x64::xmm3, x64::xmm0);
+        write_lanes(ft, dest);
+    }
+
+    // ITOF: converted, rounding toward zero as the PS2 mode does, then scaled down.
+    void integer_to_float(u32 ft, u32 fs, u32 dest, u32 fraction) {
+        load(x64::xmm0, vf_offset(fs));
+        e_.sse(Sse::cvtdq2ps, x64::xmm3, x64::xmm0);
+        if (fraction != 0) {
+            e_.sse(Sse::mulps, x64::xmm3,
+                   pool(offsetof(Constants, scale_down) + fraction * sizeof(VuVector)));
+        }
+        write_lanes(ft, dest);
+    }
+
+    // `dst` = keys that order `src` as ps2_float::less() does: every zero the same, and a
+    // negative one's magnitude negated. XMM7 is scratch.
+    void comparison_key(Xmm dst, Xmm src) {
+        e_.sse(Sse::movaps, dst, src);
+        e_.sse(Sse::pand, dst, pool(offsetof(Constants, magnitude)));
+        e_.sse(Sse::pxor, x64::xmm7, x64::xmm7);
+        e_.sse(Sse::psubd, x64::xmm7, dst); // The magnitude negated
+        e_.sse(Sse::movaps, x64::xmm6, src);
+        e_.psrad(x64::xmm6, 31);
+        e_.sse(Sse::pand, x64::xmm7, x64::xmm6);
+        e_.sse(Sse::pandn, x64::xmm6, dst);
+        e_.sse(Sse::por, x64::xmm7, x64::xmm6);
+        e_.sse(Sse::movaps, dst, src);
+        e_.sse(Sse::pand, dst, pool(offsetof(Constants, exponent)));
+        e_.sse(Sse::pcmpeqd, dst, pool(offsetof(Constants, zero)));
+        e_.sse(Sse::pandn, dst, x64::xmm7);
+    }
+
+    // CLIP: X, Y and Z against W of VF[ft], made positive, six new flags on the old ones.
+    void clip(u32 ft, u32 fs) {
+        load(x64::xmm0, vf_offset(fs));
+        splat(x64::xmm1, vf_offset(ft) + 12);
+        e_.sse(Sse::pand, x64::xmm1, pool(offsetof(Constants, magnitude)));
+        comparison_key(x64::xmm2, x64::xmm0);
+        comparison_key(x64::xmm3, x64::xmm1);
+        e_.sse(Sse::pxor, x64::xmm4, x64::xmm4);
+        e_.sse(Sse::psubd, x64::xmm4, x64::xmm3); // The negative limit's key
+        e_.sse(Sse::movaps, x64::xmm5, x64::xmm2);
+        e_.sse(Sse::pcmpgtd, x64::xmm5, x64::xmm3); // Above the limit
+        e_.sse(Sse::pcmpgtd, x64::xmm4, x64::xmm2); // Below its negative
+        e_.movmskps(x64::rax, x64::xmm5);
+        e_.alu(false, x64::Alu::and_, x64::rax, 7);
+        e_.movmskps(x64::rcx, x64::xmm4);
+        e_.alu(false, x64::Alu::and_, x64::rcx, 7);
+        e_.shift(false, x64::Shift::shl, x64::rcx, 3);
+        e_.alu(false, x64::Alu::or_, x64::rax, x64::rcx);
+        e_.load(x64::Load::u8, x64::rax,
+                {x64::r12, static_cast<s32>(offsetof(Constants, clip_flags)), x64::rax});
+        e_.load32(x64::rcx, clipping_offset);
+        e_.shift(false, x64::Shift::shl, x64::rcx, 6);
+        e_.alu(false, x64::Alu::or_, x64::rcx, x64::rax);
+        e_.alu(false, x64::Alu::and_, x64::rcx, 0xFFFFFF);
+        e_.store32(clipping_offset, x64::rcx);
+    }
 
     void load(Xmm dst, s32 offset) { e_.sse(Sse::movdqu_load, dst, x64::Mem{x64::rbx, offset}); }
 
@@ -346,6 +527,8 @@ public:
         switch (bits(raw, 31, 25)) {
         case 0x00: return data_size_ != 0 && load_quadword(ft, fs, imm11, dest, false);
         case 0x01: return data_size_ != 0 && store_quadword(fs, ft, imm11, dest, false);
+        case 0x04: return data_size_ != 0 && load_integer(ft, fs, imm11, dest);
+        case 0x05: return data_size_ != 0 && store_integer(ft, fs, imm11, dest);
         case 0x08: integer_immediate(ft, fs, imm15); return true;
         case 0x09: integer_immediate(ft, fs, 0u - imm15); return true;
         case lower_group: break;
@@ -363,6 +546,34 @@ public:
         switch (raw & 0x7FF) {
         case 0x37C: return data_size_ != 0 && load_quadword(ft, fs, 0, dest, true);
         case 0x37D: return data_size_ != 0 && store_quadword(fs, ft, 0, dest, true);
+        case 0x33C: // MOVE
+            e_.sse(x64::Sse::movdqu_load, x64::xmm0, x64::Mem{x64::rbx, vf_offset(fs)});
+            defer(ft, dest);
+            return true;
+        case 0x33D: // MR32
+            e_.sse(x64::Sse::movdqu_load, x64::xmm0, x64::Mem{x64::rbx, vf_offset(fs)});
+            e_.pshufd(x64::xmm0, x64::xmm0, 0x39);
+            defer(ft, dest);
+            return true;
+        case 0x3FC: // MTIR
+            if (ft != 0) {
+                e_.load(x64::Load::u16, x64::rax,
+                        {x64::rbx, vf_offset(fs) + static_cast<s32>(bits(raw, 22, 21) * 4)});
+                e_.store(x64::Width::b16, {x64::rbx, vi_offset(ft)}, x64::rax);
+            }
+            return true;
+        case 0x3FD: // MFIR
+            e_.load(x64::Load::s16, x64::rax, {x64::rbx, vi_offset(fs)});
+            e_.movd(x64::xmm0, x64::rax);
+            e_.pshufd(x64::xmm0, x64::xmm0, 0);
+            defer(ft, dest);
+            return true;
+        case 0x67C: // MFP
+            e_.load32(x64::rax, p_offset);
+            e_.movd(x64::xmm0, x64::rax);
+            e_.pshufd(x64::xmm0, x64::xmm0, 0);
+            defer(ft, dest);
+            return true;
         default: return false;
         }
     }
@@ -423,6 +634,39 @@ private:
         deferred_dest_ = dest;
         if (increment) {
             step_after(base);
+        }
+        return true;
+    }
+
+    // XMM0 lands in VF[reg]'s lanes in DEST after the upper instruction, as a load's does.
+    void defer(u32 reg, u32 dest) {
+        e_.movdqu({x64::rsp, 0}, x64::xmm0);
+        deferred_ = true;
+        deferred_register_ = reg;
+        deferred_dest_ = dest;
+    }
+
+    // ILW: the lanes in DEST are read in turn, so the last of them, the lowest bit, wins.
+    bool load_integer(u32 it, u32 base, u32 offset, u32 dest) {
+        if (it == 0 || dest == 0) {
+            return true;
+        }
+        const u32 lane = 3 - static_cast<u32>(std::countr_zero(dest));
+        address(base, offset);
+        e_.load(x64::Load::u16, x64::rcx, {x64::r15, static_cast<s32>(lane * 4), x64::rax});
+        e_.store(x64::Width::b16, {x64::rbx, vi_offset(it)}, x64::rcx);
+        return true;
+    }
+
+    // ISW: VI[it], zero-extended, into each lane in DEST.
+    bool store_integer(u32 it, u32 base, u32 offset, u32 dest) {
+        address(base, offset);
+        e_.load(x64::Load::u16, x64::rcx, {x64::rbx, vi_offset(it)});
+        for (u32 lane = 0; lane < 4; ++lane) {
+            if (((dest >> (3 - lane)) & 1) != 0) {
+                e_.store(x64::Width::b32, {x64::r15, static_cast<s32>(lane * 4), x64::rax},
+                         x64::rcx);
+            }
         }
         return true;
     }
@@ -663,6 +907,7 @@ std::unique_ptr<VuJit::Block> VuJit::compile(u32 pc, std::span<const u8> code) {
             exact_vu_floats() ? std::nullopt : vu_arithmetic_of(upper);
         if (arithmetic) {
             ArithmeticCompiler{e}.compile(*arithmetic);
+        } else if (!exact_vu_floats() && ArithmeticCompiler{e}.compile_other(upper)) {
         } else if ((upper & 0x7FF) != upper_nop) {
             const VuUpperOp& op = upper_ops_.emplace_back(decode_vu_upper(upper));
             e.mov(true, x64::rdi, x64::rbp);

@@ -405,7 +405,7 @@ TEST_CASE("a mipmapped texture reads only its levels") {
     GsPrimitive primitive{};
     primitive.textured = true;
     primitive.tex0 = u64{0} | (u64{4} << 14) | (u64{8} << 26) | (u64{8} << 30);
-    primitive.tex1 = u64{1} << 2;
+    primitive.tex1 = (u64{1} << 2) | (u64{2} << 6); // MXL 1, MMIN nearest-mipmap
     primitive.miptbp1 = u64{100 * 32} | (u64{2} << 14);
     const VramPages pages = texture_pages(primitive);
     CHECK(pages.pages.count() == 32 + 8);

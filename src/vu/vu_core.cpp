@@ -262,12 +262,13 @@ void VuCore::run() {
     u32 cycles = 0;
     bool stalled = false; // On an XGKICK, waiting for the last to finish
     while (running_ && cycles < burst_instructions) {
-        // A block runs whole, so it must fit what's left of the burst, and it can't start
-        // while a branch or the end is pending, since it has neither.
+        // A block runs whole, and may carry the burst past its end, which only moves where the
+        // next one starts. It can't start while a branch or the end is pending, since it has
+        // neither.
         if (jit_ && !branch_pending_ && !stop_after_next_) {
             const VuJit::Block* block =
                 jit_->block_at(pc_ & (code_bytes() - 1), unit_.code().bytes());
-            if (block != nullptr && block->pairs <= burst_instructions - cycles) {
+            if (block != nullptr && block->pairs != 0) {
                 const u64 ran =
                     block->code(this, &unit_.registers(), pc_, burst_instructions - cycles);
                 pc_ = static_cast<u32>(ran);

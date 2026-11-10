@@ -34,9 +34,12 @@ struct Generator {
         const u32 dest_fields = field(dest(), 21) | field(reg(), 16) | field(reg(), 11);
         static constexpr u32 to_register[] = {0x28, 0x2C, 0x2A, 0x29, 0x2D, 0x00, 0x01, 0x02,
                                               0x03, 0x18, 0x1B, 0x08, 0x0B, 0x1E, 0x1C, 0x22,
-                                              0x20, 0x2B, 0x2F, 0x2E, 0x24, 0x25, 0x26, 0x27};
+                                              0x20, 0x2B, 0x2F, 0x2E, 0x24, 0x25, 0x26, 0x27,
+                                              0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17,
+                                              0x1D, 0x1F};
         static constexpr u32 special[] = {0x2BC, 0x2BE, 0x0BC, 0x0BF, 0x1BC, 0x1BE, 0x1FD,
-                                          0x17C, 0x13C, 0x1FF, 0x2FE, 0x2FD, 0x23C, 0x27E};
+                                          0x17C, 0x13C, 0x1FF, 0x2FE, 0x2FD, 0x23C, 0x27E,
+                                          0x13D, 0x13E, 0x13F, 0x17D, 0x17E, 0x17F, 0x1FF};
         switch (pick(5)) {
         case 0: return upper_nop;
         case 1:
@@ -50,7 +53,9 @@ struct Generator {
         const u32 group = 0x40u << 25;
         switch (pick(21)) {
         case 16: return group | (pick(2) == 0 ? 0x3BFu : 0x7BFu); // WAITQ or WAITP
-        case 17: return group | field(pick(4), 21) | field(reg(), 11) | 0x7BD; // ERSQRT
+        case 17: // ERSQRT or MFP
+            return pick(2) == 0 ? group | field(pick(4), 21) | field(reg(), 11) | 0x7BD
+                                : group | field(dest(), 21) | field(reg(), 16) | 0x67C;
         case 18: // FMAND, FMEQ or FMOR
             return (std::array{0x1Au, 0x18u, 0x1Bu}[pick(3)] << 25) | field(ireg(), 16) |
                    field(ireg(), 11);
@@ -87,7 +92,9 @@ struct Generator {
     }
 
     u32 value() {
-        const u32 exponent = 110 + pick(40);
+        // Now and then zero's exponent or the largest, which FTOI, CLIP and MAX treat apart.
+        const u32 kind = pick(16);
+        const u32 exponent = kind == 0 ? 0 : kind == 1 ? 255 : 110 + pick(40);
         return (random() & 0x80000000) | (exponent << 23) | (random() & 0x7FFFFF);
     }
 };

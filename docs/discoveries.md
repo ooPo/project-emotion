@@ -1877,6 +1877,31 @@ each, with a check at each pair for Q or P landing, took Katamari from 175% to 1
 campfire as it was. It's the traffic: VIF1, the GIF and the GS pass about 16 million messages a
 second there, one a quadword, which is what coarse scheduling would batch.
 
+### Where the graphics domain's time really went
+
+*Observed.* Counting rather than guessing: at FFX's campfire, each guest second, VU1 runs 103
+million pairs, VIF1 takes 39 million words, and the GIF moves 15.5 million quadwords as 18 million
+GS writes. Timing each scheduler event showed VU1, VIF1 and the GIF together took only about 60%
+of the graphics thread. A third went to the clock taking in arrivals: `take_arrivals()` erased
+the delivered messages from the front of the pending queue on every step, and with VIF1's inbox
+full, thousands of DMA quadwords waited there, all moved each time. Compacting only once the
+delivered half the queue took the campfire from 24% to 35% of real speed, and helped the GS and
+the EE, which had the same queue.
+
+Guesses from profiles kept pointing elsewhere: several costs that looked large (interpreted VU
+pairs, a delivery segment per DMA quadword, the VIF's byte buffer) each turned out to be worth a
+few percent. Events timed with the cycle counter, and counts of what each part does, found it.
+
+Smaller pieces, each a few percent: VU1's JIT now compiles MAX, MINI, FTOI, ITOF, CLIP, MOVE,
+MR32, MTIR, MFIR, MFP, ILW and ISW, and lets a block carry a burst past its end; VIF1 unpacks a
+quadword at a time, with a loop of its own for plain unpacks; and a stream item waiting for room
+goes in when the reader takes something, in a domain without processes, rather than trying every
+8 cycles, which had split the graphics domain's runs 15 million times a second.
+
+And FFX's mipmapped textures with MXL 1 but a NEAREST minifying filter, whose MIPTBP1 is zero,
+looked as if level 1 lay on the frame. The GS reads past level 0 only with a mipmapping filter,
+MMIN 2 to 5, so those aren't counted: 91,000 fewer VRAM snapshots a second, 35% to 40%.
+
 ## Still unexplained
 
 - What the block at `0x1A000000` is.
