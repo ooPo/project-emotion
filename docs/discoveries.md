@@ -2170,6 +2170,13 @@ slanted ramps moved 8 pixels a pair. Those shapes' anchors are still off by a co
 triangle that depends on the shape, which random triangles inherit: 85% of them now, and the
 next measurement is of that offset against the left edge's slope and the middle vertex's place.
 
+*Then.* Varying the gradient and the slope showed the offset was the distance from the top vertex
+to the leftmost one times the gradient's 1/1024 shortfall, so the anchor comes from the leftmost
+vertex; and the bent triangles' extra half step meant the GS works across a triangle from its
+long edge. A triangle whose middle vertex is on the left comes out as its mirror image would,
+pixel x as 1 - x. That took random triangles from 85% to 95%, and every ramp shape to 99.6% or
+more.
+
 ## Still unexplained
 
 - What the block at `0x1A000000` is.

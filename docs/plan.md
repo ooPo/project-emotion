@@ -419,9 +419,10 @@ fault becomes a small test, run on the PS2, fixed, and documented.
 - [ ] The GS's Gouraud, fog and Z interpolation, still a step off in places. Shallow ramps
       measured the rule for triangles that vary one way: blocks of 8 by 2, gradients through an
       8-bit reciprocal of the area, stepped at 10 bits between blocks and 4 inside them, from an
-      anchor 2 pixels in (`scripts/gs-interpolation`; docs/gs-hardware.md), on one grid per
-      triangle set by its top vertex. Left: an anchor offset that depends on the triangle's
-      shape (a left edge sloping left, a bent left side), then Z and fog, then the renderers
+      anchor 2 pixels in from the leftmost vertex (`scripts/gs-interpolation`;
+      docs/gs-hardware.md), on one grid per triangle set by its top vertex, and mirrored when the
+      middle vertex is on the left: 95% of random triangles. Left: the scattered misses in
+      steep ones, then Z and fog, then the renderers
 - [ ] Games further on, each fault reduced to a test: Final Fantasy X's first battle, Gran
       Turismo 4's menus
 - [x] Tooling for iterating: `scripts/play`, with recipes and checkpoints for each game in

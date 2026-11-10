@@ -606,13 +606,15 @@ def diagonal_ramps(down):
     return commands
 
 
-def left_slanted_ramps(shape):
+def left_slanted_ramps(shape, scale=1, reach=64):
     """Colour ramps that change only along a row, 1/32 a step a pixel, in bands of 16 rows, in
     shapes the other ramps don't have, each band starting 9/16 of a pixel further right:
     "slanted", with the left edge sloping down to the left 64 pixels over the band and the right
     vertex at the top; "bent", with the left side two edges meeting at a vertex halfway down; and
     "low-right", with the left edge sloping down to the left and the right vertex halfway down.
-    Every vertex's value is its x less the band's left, over 32, so only x matters."""
+    Every vertex's value is its x less the band's left, over 32, times `scale`, so only x
+    matters. `reach` is how far right of the band's left the top vertex is, which sets how far
+    the left edge slopes."""
     commands = Commands()
     setup(commands)
     clear(commands)
@@ -623,12 +625,12 @@ def left_slanted_ramps(shape):
         x0 = 8 * 16 + band * 9
         top = y * 16 + (band * 5) % 16
         corners = {
-            "slanted": ((64, 0), (416, 0), (0, 16)),
-            "bent": ((64, 0), (0, 8), (416, 16)),
-            "low-right": ((64, 0), (416, 8), (0, 16)),
+            "slanted": ((reach, 0), (416, 0), (0, 16)),
+            "bent": ((reach, 0), (0, 8), (416, 16)),
+            "low-right": ((reach, 0), (416, 8), (0, 16)),
         }[shape]
         for dx, dy in corners:
-            value = dx // 32
+            value = dx // 32 * scale
             color(commands, value, 255 - value, 0x40, 0x80)
             vertex(commands, x0 + dx * 16, top + dy * 16)
     commands.read(FRAME_PAGE, PSMCT32)
@@ -696,6 +698,10 @@ SUITES = {
     "left-slanted-ramps": lambda: left_slanted_ramps("slanted"),
     "bent-left-ramps": lambda: left_slanted_ramps("bent"),
     "low-right-ramps": lambda: left_slanted_ramps("low-right"),
+    "left-slanted-ramps-3": lambda: left_slanted_ramps("slanted", 3),
+    "bent-left-ramps-3": lambda: left_slanted_ramps("bent", 3),
+    "left-slanted-ramps-far": lambda: left_slanted_ramps("slanted", 1, 128),
+    "bent-left-ramps-far": lambda: left_slanted_ramps("bent", 1, 128),
 }
 
 

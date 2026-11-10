@@ -136,11 +136,10 @@ measure it far more finely than steep ones. Suites of them (`shallow-ramps`, `ve
 ramp suite but a handful in ten thousand (`scripts/gs-interpolation` scores it):
 
 - **Blocks of 8 by 2.** Rows go in pairs, from an even row. Along every pair, blocks start at
-  the same place, set by the top vertex's x: up to a whole pixel and then down to an even one
-  when the middle vertex is right of the long edge from top to bottom, or straight up to an even
-  pixel when it's left of it. Not at multiples of 8 on screen, which only looked so because the
-  first ramps all started near x = 16; and not at each pair's own first pixel, which ramps with a
-  left edge sloping down to the right can't tell apart, since their rows move 8 pixels a pair.
+  the same place, set by the top vertex's x: up to a whole pixel and then down to an even one.
+  Not at multiples of 8 on screen, which only looked so because the first ramps all started near
+  x = 16; and not at each pair's own first pixel, which ramps with a left edge sloping down to
+  the right can't tell apart, since their rows move 8 pixels a pair.
 - **Gradients through an 8-bit reciprocal.** The change per pixel is the exact one times a
   reciprocal of the doubled area, `(x1 - x0)(y2 - y0) - (x2 - x0)(y1 - y0)` in sixteenths, with
   8 significant bits, truncated: so it falls short by up to 1/128 of itself. This fits every one
@@ -150,18 +149,25 @@ ramp suite but a handful in ten thousand (`scripts/gs-interpolation` scores it):
   bits: so a gradient of 1/32 a pixel doesn't change inside a block at all, and one of 1 a pixel
   falls 1/16 short each pixel.
 - **An anchor 2 pixels in.** Each block's value is anchored at its third pixel along its top row,
-  worked out from the top vertex with the 10-bit gradients; the pixels before and after it step
-  back and on from there.
+  worked out from the leftmost vertex with the 10-bit gradients; the pixels before and after it
+  step back and on from there.
+- **Mirrored when the middle vertex is on the left.** All of the above is for a triangle whose
+  middle vertex, by height, is right of the long edge from its top vertex to its bottom one. One
+  whose middle vertex is on the left comes out as its mirror image would: as if pixel x were
+  1 - x, the blocks laid out, rounded and anchored from the right. So the GS seems to work
+  across such a triangle from its long edge, whichever side that's on.
 
-**Not yet for every shape.** Gentle gradients both ways (`diagonal-ramps`) match too, so it isn't
-that. It's the triangle's shape. Ramps whose values change only along a row, whose left edge
-slopes down to the left (`left-slanted-ramps`, `low-right-ramps`) or bends at a middle vertex
-(`bent-left-ramps`), have their blocks where the rule puts them, but their anchors are off from
-the exact value by a constant for the whole triangle: about -0.07 for the first two shapes and
-+0.43 for the bent one, where the ramps above have about 0. Taking the anchor from the leftmost
-vertex instead of the top one fixes the first two exactly, and breaks nothing else among the
-ramps, but not the bent one, or random triangles. So something about how the GS sets a triangle
-up, perhaps along its left edge, moves the anchor; random triangles get 85% (the exact plane 81%).
+How these were found: ramps whose values change only along a row, in shapes with the left edge
+sloping down to the left (`left-slanted-ramps`, `low-right-ramps`) or bending at a middle vertex
+(`bent-left-ramps`), each in variants with three times the gradient or twice the slope, showed
+an anchor off from the exact value by a constant per triangle. The constant was the distance
+from the top vertex to the leftmost one times the gradient's shortfall, 1/1024 a pixel at both
+gradients, which looked independent of the gradient; and for the bent shapes, half a step more
+in the gradient's direction, which is what working from the other side gives.
+
+**Not yet everything.** Random triangles match 95% of values (the exact plane 81%). The misses are
+no longer whole triangles off by one, but scattered ones in some triangles, both up and down,
+mostly where the gradients are steep.
 
 ### Depth
 

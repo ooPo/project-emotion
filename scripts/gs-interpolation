@@ -21,7 +21,8 @@ RESULTS = ROOT / "tests/hardware/results"
 WIDTH = 512
 SUITES = ["unit-ramps", "ramps", "shallow-ramps", "shallow-ramps-3", "vertical-ramps",
           "slanted-ramps", "slanted-vertical-ramps", "diagonal-ramps", "diagonal-ramps-steep",
-          "left-slanted-ramps", "low-right-ramps", "bent-left-ramps", "gouraud-triangles",
+          "left-slanted-ramps", "left-slanted-ramps-3", "left-slanted-ramps-far", "low-right-ramps",
+          "bent-left-ramps", "bent-left-ramps-3", "bent-left-ramps-far", "gouraud-triangles",
           "invariance"]
 
 
@@ -127,40 +128,46 @@ def exact_model(v, rows, channel):
     return value
 
 
-def grid_origin(v):
-    """Where a triangle's blocks start along a row, the same for every pair of rows: from the top
-    vertex's x, up to a whole pixel and then down to an even one when the middle vertex is to
-    the right of the long edge from top to bottom, or straight up to an even pixel when it's to
-    the left."""
+def middle_on_left(v):
+    """Whether the middle vertex, by height, is left of the long edge from top to bottom."""
     top, middle, bottom = sorted(v, key=lambda p: (p[1], p[0]))
-    cross = ((bottom[0] - top[0]) * (middle[1] - top[1]) -
-             (bottom[1] - top[1]) * (middle[0] - top[0]))
-    if cross > 0:  # The middle vertex is on the left
-        return 2 * -(-top[0] // 32)
-    return -(-top[0] // 16) // 2 * 2
+    return ((bottom[0] - top[0]) * (middle[1] - top[1]) -
+            (bottom[1] - top[1]) * (middle[0] - top[0])) > 0
 
 
-def block_model(v, rows, channel):
-    """The rule measured so far. Pixels go in blocks 8 wide and 2 tall: rows in pairs from an
-    even row, and along every pair from the same origin (grid_origin). Each block's value is
-    anchored 2 pixels in on its top row, worked out from the top vertex with the gradients cut
-    to 10 bits below the point; blocks along a pair step by 8 of those. Inside a block, pixels
-    step from the anchor by the gradients cut to 4 bits. Exact for triangles whose top vertex
-    starts a single left edge; the anchor of others is off by an amount that depends on their
-    shape, not yet worked out."""
+def block_rule(v, channel):
+    """The rule for a triangle whose middle vertex is right of its long edge, as value(x, y).
+    Pixels go in blocks 8 wide and 2 tall: rows in pairs from an even row, and along every pair
+    from the same place, the top vertex's x up to a whole pixel and then down to an even one.
+    Each block's value is anchored 2 pixels in on its top row, worked out from the leftmost
+    vertex with the gradients cut to 10 bits below the point; blocks along a pair step by 8 of
+    those. Inside a block, pixels step from the anchor by the gradients cut to 4 bits."""
     gx, gy = measured_gradients(v, channel)
     gx_block, gy_block = toward_zero(gx, 10), toward_zero(gy, 10)
     gx_pixel, gy_pixel = toward_zero(gx, 4), toward_zero(gy, 4)
     top = min(v, key=lambda p: (p[1], p[0]))
-    start = grid_origin(v)
+    left = min(v, key=lambda p: (p[0], p[1]))
+    start = -(-top[0] // 16) // 2 * 2
     def value(x, y):
         pair = y // 2 * 2
         block, inside = divmod(x - start, 8)
-        anchor = (top[2][channel] + gx_block * (start + 2 - Fraction(top[0], 16)) +
-                  gy_block * (pair - Fraction(top[1], 16)))
-        return floor(anchor + 8 * block * gx_block + (inside - 2) * gx_pixel +
-                     (y - pair) * gy_pixel)
+        anchor = (left[2][channel] + gx_block * (start + 2 - Fraction(left[0], 16)) +
+                  gy_block * (pair - Fraction(left[1], 16)))
+        return (anchor + 8 * block * gx_block + (inside - 2) * gx_pixel +
+                (y - pair) * gy_pixel)
     return value
+
+
+def block_model(v, rows, channel):
+    """The rule measured so far. A triangle whose middle vertex is left of its long edge is
+    worked out as its mirror image, pixel x becoming 1 - x, so that the GS seems to work across
+    those from the right. Exact for ramps of every shape tried; 95% of random triangles."""
+    if middle_on_left(v):
+        mirrored = [(16 - p[0], p[1], p[2]) for p in v]
+        rule = block_rule(mirrored, channel)
+        return lambda x, y: floor(rule(1 - x, y))
+    rule = block_rule(v, channel)
+    return lambda x, y: floor(rule(x, y))
 
 
 def score(name, model):
