@@ -414,6 +414,11 @@ fault becomes a small test, run on the PS2, fixed, and documented.
 - [x] Tekken Tag Tournament's noisy PS2 logo and grey portraits: the GS is right on the console
       for both. The logo is a European disc's read at an American BIOS's width, as a US console
       would; the portraits come once a player presses Cross
+- [x] `gs-probe`'s large worst differences, dithering's 225 and depth ramps' 255: a step of one
+      counted a byte at a time. Measured in each suite's own format, the worst is two
+- [ ] The GS's Gouraud, fog and Z interpolation, still a step off in places: models of its
+      8-pixel blocks fitted offline don't explain it; needs suites built to measure the
+      stepper's fraction, such as Z ramps shifted by sixteenths of a pixel
 - [ ] Games further on, each fault reduced to a test: Final Fantasy X's first battle, Gran
       Turismo 4's menus
 - [x] Tooling for iterating: `scripts/play`, with recipes and checkpoints for each game in

@@ -601,6 +601,24 @@ def write_png(path, words):
                      chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b""))
 
 
+# Suites whose frame is 16-bit, two pixels to each word read back, or a Z buffer, whose words
+# are single values.
+SIXTEEN_BIT = {"dithering", "flat-dithering"}
+DEPTH = {"depth", "depth-ramps"}
+
+
+def difference(name, a, b):
+    """How far apart two words read back are, in the steps of the suite's own format: a 16-bit
+    frame's 5-bit channels, a Z buffer's whole value, or else a 32-bit frame's 8-bit channels. A
+    byte-wise difference would make a step in a low bit look as large as a carry across a byte."""
+    if name in DEPTH:
+        return abs(a - b)
+    if name in SIXTEEN_BIT:
+        return max(abs(((a >> shift) & 31) - ((b >> shift) & 31))
+                   for half in (0, 16) for shift in (half, half + 5, half + 10))
+    return max(abs(((a >> shift) & 0xFF) - ((b >> shift) & 0xFF)) for shift in (0, 8, 16, 24))
+
+
 def compare(name, hardware, emulator):
     """Compares every word read back; cells are counted as if each read were a frame."""
     count = len(hardware) // 4
@@ -624,11 +642,7 @@ def compare(name, hardware, emulator):
             covered_wrong += 1
         else:
             value_wrong += 1
-            if name == "depth":
-                worst = max(worst, abs(a - b))
-            else:
-                worst = max(worst, *(abs(((a >> s) & 0xFF) - ((b >> s) & 0xFF))
-                                     for s in (0, 8, 16, 24)))
+            worst = max(worst, difference(name, a, b))
     drawn = sum(1 for value in ps2 if value != 0)
     verdict = "same" if not cells_wrong else "DIFFERENT"
     print(f"{name:20} {verdict:9} {drawn:6} pixels drawn, {covered_wrong:5} covered differently, "

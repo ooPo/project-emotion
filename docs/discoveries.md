@@ -2119,6 +2119,28 @@ nothing. So the grey panel is the screen waiting for a player, not a fault. `scr
 now presses Cross there. Whether the console shows the same before a press can't be checked
 here: the console is American and won't boot the disc.
 
+### Dithering's and depth ramps' large differences were a way of counting
+
+*Observed.* `gs-probe` gave dithering a worst difference of 225 and depth ramps one of 255,
+which looked like rules wrong, not rounding. Both came from comparing the words read back a
+byte at a time. A 16-bit frame packs two pixels to a word in 5-bit channels, and a Z buffer's
+word is one number, so a step of one in a low bit shows as a large difference in a byte when it
+borrows across. Decoded in their own formats, every one of dithering's 609 differing pixels is
+off by one in a single 5-bit channel, and every one of depth ramps' 3,776 differing words by
+one. Flat dithering matches the console exactly, so the dither is right: these are Gouraud
+colour's rounding, dithered, and Z's own. `gs-probe` now measures each suite in its format,
+and the worst anywhere is two, in Gouraud colour and fog.
+
+*Tried.* Fitting the 8-pixel blocks offline against the console's answers: a gradient through a
+truncated reciprocal of the area, with K bits, stepped from block to block at F bits and within
+a block at fewer, from the exact value or from a vertex, with any small bias, gets at best 75%
+of the ramps' first rows, where the exact plane gets 87% of the ramps. Letting each unit ramp's
+band have its own start offset, block step and step within a block, constant along the row,
+fits only a few of the 32 bands. So the stepping isn't that simple: perhaps the step changes
+along a row, or a block's start comes from the row above. The suites so far can't separate the
+possibilities; a suite built for it, such as Z ramps shifted by sixteenths of a pixel, whose 32
+bits show the stepper's fraction, would.
+
 ## Still unexplained
 
 - What the block at `0x1A000000` is.
