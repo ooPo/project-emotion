@@ -3,6 +3,19 @@
 Each milestone ends with something that can be run and checked. Design
 reasoning is in [architecture.md](architecture.md).
 
+## The goal
+
+A faithful reproduction of the PS2's hardware, held to a real console, and a record of what it
+does where the manuals stop. Since November 2026 that comes first: the earlier aim of a PS2 that
+runs several times faster than the real one is behind us, and M7 to M9 stand as they ended.
+
+- **Accuracy**, measured on a PS2 through ps2link wherever a behaviour can be measured, and
+  written up for homebrew and emulator authors, in [gs-hardware.md](gs-hardware.md),
+  [vu-hardware.md](vu-hardware.md) and [discoveries.md](discoveries.md).
+- **Speed and tooling** as far as they make testing iterate faster, without loosening guest
+  timing.
+- **Playable games** in the end, reached by getting the hardware right.
+
 ## Project structure
 
 Directories are created when their milestone starts.
@@ -368,6 +381,28 @@ any number of threads, and the exact paths still pass their differential tests.
 on any number of threads; 239%, 209% and 328% now. What's left is spread out or structural: coarser scheduling, about a
 tenth of the work and a change to guest timing, and the display on the GPU, which mostly saves
 CPU time, since the window runs at real speed. The display comes back as a feature of its own.
+
+### M10: Held to the hardware
+
+Every unit whose behaviour can be measured on a console has a probe that measures it, and the
+emulator matches, or the difference is written down. Games point to what to measure next: a
+fault becomes a small test, run on the PS2, fixed, and documented.
+
+- [x] The GS: coverage, colour, depth, texturing and the pipeline's tests, through
+      `scripts/gs-probe` and `scripts/gs-frame`
+- [x] VU1's timing: `scripts/vu-probe` runs microprograms on the console, and measures Q's and
+      P's latencies, the flags' delay, WAITQ and WAITP, data hazards and the random numbers, in
+      [vu-hardware.md](vu-hardware.md). WAITP let go a cycle late, now fixed
+- [ ] VU data hazards: arithmetic and loaded results readable four cycles on, stalling whatever
+      reads them sooner, with the rules for fields, VI, ACC and the lower unit measured first
+- [ ] The EFU's results to the last bit: ELENG, ESIN, EEXP and the EATANs differ by a bit or two
+- [ ] What's still unexplained in [discoveries.md](discoveries.md), each measured on the console
+      where it can be: the unknown registers, PRId and FCR0, INT0 and INT1, DMACINTEN's reset
+      value, the IOP's timer gates
+- [ ] Games further on, each fault reduced to a test: Jak's deadlock after the IOP reboots,
+      Final Fantasy X's first battle, Gran Turismo 4's menus
+- [ ] Tooling for iterating: scripted play with saved states as checkpoints along each game,
+      inputs kept in files, and contact sheets, in `scripts/`
 
 ## Testing
 

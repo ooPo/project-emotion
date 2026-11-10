@@ -267,6 +267,20 @@ TEST_CASE("VU: P changes only when the EFU finishes, so MFP before then sees the
     CHECK(rig.registers().vf[3][0] == two);
 }
 
+TEST_CASE("VU: WAITP lets go a cycle before the EFU's latency, as a PS2 does") {
+    Rig rig;
+    rig.registers().vf[1] = {one, one, 0, 0};
+    const u64 before = rig.registers().cycle;
+
+    // ESADD takes 11 cycles. On a PS2, ESADD and WAITP take exactly 11, so the pair after WAITP
+    // is the twelfth, and MFP there sees the new P: 13 cycles in all with the end's two pairs.
+    rig.run({{esadd(1), upper_nop}, {waitp(), upper_nop}, {mfp(2), upper_nop | flag_end},
+             {lower_nop, upper_nop}});
+
+    CHECK(rig.registers().vf[2][0] == two);
+    CHECK(rig.registers().cycle - before == 13);
+}
+
 TEST_CASE("VU: Q changes seven cycles after DIV, so software can pipeline its divisions") {
     Rig rig;
     rig.registers().q = one;

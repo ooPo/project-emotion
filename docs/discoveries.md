@@ -1927,10 +1927,28 @@ the queued lines. SotC went from 17% to 20.5%, and the scenes, which waited less
 219%, 203% and 296% to 239%, 209% and 328% on the GPU; on the CPU's drawing threads, from 146%,
 88% and 255% to 203%, 168% and 281%.
 
+### VU1's timing, held to a console
+
+*Observed.* `scripts/vu-probe` runs small microprograms on the PS2 and in the emulator and
+compares what they store: see [vu-hardware.md](vu-hardware.md). The latencies of Q and P, the
+flags' delay of four cycles, WAITQ, and the random number generator's taps all match what the
+emulator already did. Two things don't. WAITP lets go a cycle before P can be read: an EFU
+instruction and WAITP take exactly its latency, not one more as the division unit's do, and a new
+EFU instruction waits likewise. And data hazards stall: an arithmetic result or a loaded
+quadword can be read four cycles after it's made, and whatever reads it sooner waits, which the
+emulator doesn't model yet. ELENG, ESIN, EEXP and the EATANs also differ in the last bit or two.
+
+*Decision.* WAITP and the EFU now let go a cycle sooner. Data hazards come next, with their rules
+measured first.
+
+*A trap in measuring.* VPU_STAT doesn't show VU1 busy at once after CMSAR1 starts it, so a poll
+that waits for VU1 to stop can find it stopped before it has begun, and read data memory while
+it runs. The first results said EATAN and EEXP finished at 34 cycles, and the random numbers
+went wrong after 22: those were reads of memory the program hadn't written yet.
+
 ## Still unexplained
 
 - What the block at `0x1A000000` is.
-- The tap positions of the VU's random number generator, which come from memory.
 - What `0x1000F100`–`0x1000F150`, `0x1000F410`–`0x1000F490` and `0x1000F500` do.
   The BIOS tolerates them reading as zero so far.
 - `PRId`'s revision and `FCR0`'s value, which are placeholders.

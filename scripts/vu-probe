@@ -1,0 +1,473 @@
+#!/usr/bin/env python3
+"""Holds the emulator's VU1 to a real PS2's, one small microprogram at a time.
+
+usage: vu-probe [--only <suite>] [--host <address>] [--offline] [--jit] [--fast-floats]
+
+Each suite is a set of microprograms that store what they see to data memory: when a division's
+Q or the EFU's P becomes visible, when the flag tests see new flags, what the random number
+generator gives. tests/hardware/vu_probe.c runs them on a PS2 through scripts/ps2link, timing
+each with the EE's COUNT, and vu-replay runs them in the emulator, counting its VU cycles. This
+compares the two. The PS2's answers are kept in tests/hardware/results, so --offline compares with
+those instead of asking the console again.
+"""
+
+import argparse
+import gzip
+import pathlib
+import struct
+import subprocess
+import sys
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+WORK = ROOT / "build/vuprobe"
+RESULTS = ROOT / "tests/hardware/results"
+REPLAY = ROOT / "build/release/src/vu-replay"
+PS2DEV = ROOT / "scripts/ps2dev"
+MEMORY = 16384
+
+# --- Encoding -----------------------------------------------------------------------------------
+
+UPPER_NOP = 0x000002FF
+LOWER_NOP = 0x8000033C
+E_BIT = 1 << 30
+X, Y, Z, W = 8, 4, 2, 1
+XYZW = 15
+GROUP = 0x40 << 25
+
+
+def f(value):
+    return struct.unpack("<I", struct.pack("<f", value))[0]
+
+
+def upper(op, dest=0, ft=0, fs=0, fd=0):
+    return (dest << 21) | (ft << 16) | (fs << 11) | (fd << 6) | op
+
+
+def add(fd, fs, ft, dest=XYZW): return upper(0x28, dest, ft, fs, fd)
+def sub(fd, fs, ft, dest=XYZW): return upper(0x2C, dest, ft, fs, fd)
+def mul(fd, fs, ft, dest=XYZW): return upper(0x2A, dest, ft, fs, fd)
+def addq(fd, fs, dest=XYZW): return upper(0x20, dest, 0, fs, fd)
+def clip(fs, ft): return upper(0x1FF, XYZ_ONLY, ft, fs)
+
+
+XYZ_ONLY = X | Y | Z
+
+
+def lq(ft, base, offset, dest=XYZW):
+    return (dest << 21) | (ft << 16) | (base << 11) | (offset & 0x7FF)
+
+
+def sq(fs, base, offset, dest=XYZW):
+    return (0x01 << 25) | (dest << 21) | (base << 16) | (fs << 11) | (offset & 0x7FF)
+
+
+def iaddiu(it, is_, value):
+    return (0x08 << 25) | (((value >> 11) & 0xF) << 21) | (it << 16) | (is_ << 11) | (value & 0x7FF)
+
+
+def isw(it, base, offset, dest=X):
+    return (0x05 << 25) | (dest << 21) | (it << 16) | (base << 11) | (offset & 0x7FF)
+
+
+def division(op, fs, fsf, ft, ftf):
+    return GROUP | (ftf << 23) | (fsf << 21) | (ft << 16) | (fs << 11) | op
+
+
+def div(fs, fsf, ft, ftf): return division(0x3BC, fs, fsf, ft, ftf)
+def sqrt(ft, ftf): return division(0x3BD, 0, 0, ft, ftf)
+def rsqrt(fs, fsf, ft, ftf): return division(0x3BE, fs, fsf, ft, ftf)
+
+
+WAITQ = GROUP | 0x3BF
+WAITP = GROUP | 0x7BF
+
+
+def efu(op, fs, fsf=0):
+    return GROUP | (fsf << 21) | (fs << 11) | op
+
+
+def mfp(ft, dest=XYZW): return GROUP | (dest << 21) | (ft << 16) | 0x67C
+def fmand(it, is_): return (0x1A << 25) | (it << 16) | (is_ << 11)
+def fsand(it, mask): return (0x16 << 25) | (((mask >> 11) & 1) << 21) | (it << 16) | (mask & 0x7FF)
+def fcset(value): return (0x11 << 25) | (value & 0xFFFFFF)
+def fcget(it): return (0x1C << 25) | (it << 16)
+def rinit(fs, fsf): return GROUP | (fsf << 21) | (fs << 11) | 0x43E
+def rnext(ft, dest=XYZW): return GROUP | (dest << 21) | (ft << 16) | 0x43C
+
+
+class Program:
+    """Pairs of lower and upper instructions, ending with the E bit and its delay slot."""
+
+    def __init__(self):
+        self.pairs = []
+        self.data = bytearray(MEMORY)
+
+    def pair(self, lower=LOWER_NOP, upper_=UPPER_NOP):
+        self.pairs.append((lower, upper_))
+
+    def nops(self, count):
+        for _ in range(count):
+            self.pair()
+
+    def quadword(self, index, values):
+        self.data[index * 16:index * 16 + 16] = struct.pack("<4I", *values)
+
+    def code(self):
+        pairs = self.pairs + [(LOWER_NOP, UPPER_NOP | E_BIT), (LOWER_NOP, UPPER_NOP)]
+        return b"".join(struct.pack("<II", lower, upper_) for lower, upper_ in pairs)
+
+
+OUT = 64  # Results go in quadwords from here
+
+
+def commands(programs):
+    words = [b"VUPROBE1", struct.pack("<II", len(programs), 0)]
+    for program in programs:
+        code = program.code()
+        data = bytes(program.data)
+        words.append(struct.pack("<4I", 0, len(code), len(data), 0))
+        words.append(code + b"\0" * (-len(code) % 16))
+        words.append(data)
+    return b"".join(words)
+
+
+def parse(output, count):
+    cases = []
+    size = 16 + MEMORY
+    for n in range(count):
+        chunk = output[n * size:(n + 1) * size]
+        cycles = struct.unpack_from("<Q", chunk)[0]
+        cases.append((cycles, chunk[16:]))
+    return cases
+
+
+def word(memory, quadword, lane=0):
+    return struct.unpack_from("<I", memory, quadword * 16 + lane * 4)[0]
+
+
+# --- Suites ---------------------------------------------------------------------------------------
+# Each returns programs, and a function of one case's memory that says what it saw.
+
+GAPS = 16
+
+
+def q_latency(kind):
+    """A division, then `gap` empty pairs, then ADDq.x, which adds Q: old or new?"""
+    programs = []
+    for gap in range(GAPS):
+        p = Program()
+        p.quadword(0, [f(2.0), f(3.0), f(4.0), f(16.0)])
+        p.pair(lq(1, 0, 0))
+        p.nops(4)
+        p.pair(div(1, 0, 1, 0))  # Q = 1, the old value
+        p.pair(WAITQ)
+        if kind == "div":
+            p.pair(div(1, 2, 1, 0))  # 4 / 2 = 2
+        elif kind == "sqrt":
+            p.pair(sqrt(1, 3))  # sqrt(16) = 4
+        else:
+            p.pair(rsqrt(1, 3, 1, 3))  # 16 / sqrt(16) = 4
+        p.nops(gap)
+        p.pair(LOWER_NOP, addq(2, 0, X))
+        p.nops(4)
+        p.pair(sq(2, 0, OUT))
+        programs.append(p)
+    see = lambda memory: struct.unpack("<f", struct.pack("<I", word(memory, OUT)))[0]
+    return programs, see
+
+
+EFU_OPS = {
+    "esadd": (0x73C, False), "ersadd": (0x73D, False), "eleng": (0x73E, False),
+    "erleng": (0x73F, False), "esum": (0x77E, False), "esqrt": (0x7BC, True),
+    "ersqrt": (0x7BD, True), "ercpr": (0x7BE, True), "esin": (0x7FC, True), "eatan": (0x7FD, True),
+    "eexp": (0x7FE, True), "eatanxy": (0x77C, False), "eatanxz": (0x77D, False),
+}
+P_GAPS = 64
+
+
+def p_latency(name):
+    """An EFU instruction, then `gap` empty pairs, then MFP: has P changed?"""
+    op, lane = EFU_OPS[name]
+    programs = []
+    for gap in range(0, P_GAPS, 1):
+        p = Program()
+        p.quadword(0, [f(0.25), f(0.5), f(0.75), f(0.5)])
+        p.pair(lq(1, 0, 0))
+        p.nops(4)
+        p.pair(efu(0x7BE, 1, 0))  # ERCPR: P = 4, the old value
+        p.pair(WAITP)
+        p.pair(efu(op, 1, 3 if lane else 0))
+        p.nops(gap)
+        p.pair(mfp(2))
+        p.nops(4)
+        p.pair(sq(2, 0, OUT))
+        programs.append(p)
+    see = lambda memory: word(memory, OUT)
+    return programs, see
+
+
+def flag_delay(which):
+    """New flags, then `gap` empty pairs, then a test: which flags does it see?"""
+    programs = []
+    for gap in range(GAPS):
+        p = Program()
+        p.quadword(0, [f(1.0), f(1.0), f(1.0), f(1.0)])
+        p.quadword(1, [f(2.0), f(-2.0), f(0.5), f(1.0)])
+        p.pair(lq(1, 0, 0))
+        p.pair(lq(3, 0, 1))
+        p.pair(iaddiu(2, 0, 0xFFFF))
+        p.pair(fcset(0))
+        p.pair(LOWER_NOP, add(4, 1, 1))  # Non-zero, positive: no MAC flags
+        p.nops(8)
+        if which == "clipping":
+            p.pair(LOWER_NOP, clip(3, 1))  # Against W = 1: X above, Y below
+        else:
+            p.pair(LOWER_NOP, sub(4, 1, 1))  # Zero in every lane
+        p.nops(gap)
+        if which == "mac":
+            p.pair(fmand(5, 2))
+        elif which == "status":
+            p.pair(fsand(5, 0xFFF))
+        else:
+            p.pair(fcget(5))
+        p.pair(isw(5, 0, OUT))
+        programs.append(p)
+    see = lambda memory: word(memory, OUT) & 0xFFFF
+    return programs, see
+
+
+CHAIN = 32
+
+
+def addbc(fd, fs, ft, bc, dest=XYZW): return upper(0x00 + bc, dest, ft, fs, fd)
+def adda(fs, ft, dest=XYZW): return upper(0x2BC, dest, ft, fs)
+def madda(fs, ft, dest=XYZW): return upper(0x2BD, dest, ft, fs)
+def madd(fd, fs, ft, dest=XYZW): return upper(0x29, dest, ft, fs, fd)
+def move(ft, fs, dest=XYZW): return GROUP | (dest << 21) | (ft << 16) | (fs << 11) | 0x33C
+def mfir(ft, is_, dest=XYZW): return GROUP | (dest << 21) | (ft << 16) | (is_ << 11) | 0x3FD
+def mtir(it, fs, fsf): return GROUP | (fsf << 21) | (it << 16) | (fs << 11) | 0x3FC
+def iadd(id_, is_, it): return GROUP | (it << 16) | (is_ << 11) | (id_ << 6) | 0x30
+def ilw(it, base, offset, dest=X):
+    return (0x04 << 25) | (dest << 21) | (it << 16) | (base << 11) | (offset & 0x7FF)
+
+
+TIMED_MORE = {
+    "empty": lambda p: None,
+    "two-independent": lambda p: (p.pair(LOWER_NOP, add(4, 1, 1)), p.pair(LOWER_NOP, add(5, 1, 1))),
+    "x-then-y": lambda p: (p.pair(LOWER_NOP, add(4, 1, 1, X)), p.pair(LOWER_NOP, add(5, 4, 4, Y))),
+    "x-then-x": lambda p: (p.pair(LOWER_NOP, add(4, 1, 1, X)), p.pair(LOWER_NOP, add(5, 4, 4, X))),
+    "x-then-xyzw": lambda p: (p.pair(LOWER_NOP, add(4, 1, 1, X)),
+                              p.pair(LOWER_NOP, add(5, 4, 4))),
+    "x-then-bc-y": lambda p: (p.pair(LOWER_NOP, add(4, 1, 1, X)),
+                              p.pair(LOWER_NOP, addbc(5, 1, 4, 1))),
+    "x-then-bc-x": lambda p: (p.pair(LOWER_NOP, add(4, 1, 1, X)),
+                              p.pair(LOWER_NOP, addbc(5, 1, 4, 0))),
+    "write-twice": lambda p: (p.pair(LOWER_NOP, add(4, 1, 1)), p.pair(LOWER_NOP, add(4, 1, 1))),
+    "adda-madda": lambda p: (p.pair(LOWER_NOP, adda(1, 1)), p.pair(LOWER_NOP, madda(1, 1))),
+    "madda-chain": lambda p: p.pair(LOWER_NOP, madda(1, 1)),
+    "adda-madd": lambda p: (p.pair(LOWER_NOP, adda(1, 1)), p.pair(LOWER_NOP, madd(4, 1, 1))),
+    "move-use": lambda p: (p.pair(move(4, 1)), p.pair(LOWER_NOP, add(5, 4, 4))),
+    "add-move": lambda p: (p.pair(LOWER_NOP, add(4, 1, 1)), p.pair(move(5, 4))),
+    "mfir-use": lambda p: (p.pair(mfir(4, 1)), p.pair(LOWER_NOP, add(5, 4, 4))),
+    "add-mtir": lambda p: (p.pair(LOWER_NOP, add(4, 1, 1)), p.pair(mtir(2, 4, 0))),
+    "iadd-iadd": lambda p: (p.pair(iadd(2, 1, 1)), p.pair(iadd(3, 2, 2))),
+    "ilw-iadd": lambda p: (p.pair(ilw(2, 0, 0)), p.pair(iadd(3, 2, 2))),
+    "mtir-iadd": lambda p: (p.pair(mtir(2, 1, 0)), p.pair(iadd(3, 2, 2))),
+    "lq-sq": lambda p: (p.pair(lq(4, 0, 0)), p.pair(sq(4, 0, OUT))),
+    "add-same-pair-lower": lambda p: p.pair(move(4, 2), add(2, 1, 1)),
+}
+
+
+def hazards_more():
+    """Which reads wait for which writes: fields, broadcasts, ACC, VI and the lower unit."""
+    programs, names = [], []
+    for name, make in TIMED_MORE.items():
+        p = Program()
+        p.quadword(0, [f(1.0), f(1.0), f(1.0), f(0.5)])
+        p.nops(64)
+        p.pair(lq(1, 0, 0))
+        p.pair(iaddiu(1, 0, 3))
+        p.nops(8)
+        for _ in range(CHAIN):
+            make(p)
+        p.nops(8)
+        programs.append(p)
+        names.append(name)
+    return programs, names
+
+
+TIMED = {
+    # Each case is one round, repeated CHAIN times, after a common start.
+    "empty": lambda p: None,
+    "independent": lambda p: p.pair(LOWER_NOP, add(2, 1, 1)),
+    "dependent": lambda p: p.pair(LOWER_NOP, add(1, 1, 1)),
+    "dependent-gap1": lambda p: (p.pair(LOWER_NOP, add(1, 1, 1)), p.pair()),
+    "dependent-gap2": lambda p: (p.pair(LOWER_NOP, add(1, 1, 1)), p.nops(2)),
+    "dependent-gap3": lambda p: (p.pair(LOWER_NOP, add(1, 1, 1)), p.nops(3)),
+    "load-use": lambda p: (p.pair(lq(3, 0, 0)), p.pair(LOWER_NOP, add(2, 3, 3))),
+    "store-after": lambda p: (p.pair(LOWER_NOP, add(3, 1, 1)), p.pair(sq(3, 0, OUT))),
+    "div-waitq": lambda p: (p.pair(div(1, 0, 1, 1)), p.pair(WAITQ)),
+    "rsqrt-waitq": lambda p: (p.pair(rsqrt(1, 0, 1, 1)), p.pair(WAITQ)),
+    "div": lambda p: (p.pair(div(1, 0, 1, 1)), p.pair()),
+    "div-addq": lambda p: (p.pair(div(1, 0, 1, 1)), p.pair(LOWER_NOP, addq(2, 0))),
+    "ercpr-waitp": lambda p: (p.pair(efu(0x7BE, 1, 0)), p.pair(WAITP)),
+    "esadd-waitp": lambda p: (p.pair(efu(0x73C, 1)), p.pair(WAITP)),
+    "esin-waitp": lambda p: (p.pair(efu(0x7FC, 1, 0)), p.pair(WAITP)),
+    "eatan-waitp": lambda p: (p.pair(efu(0x7FD, 1, 0)), p.pair(WAITP)),
+    "ercpr": lambda p: (p.pair(efu(0x7BE, 1, 0)), p.pair()),
+    "ercpr-mfp": lambda p: (p.pair(efu(0x7BE, 1, 0)), p.pair(mfp(2))),
+}
+
+
+def hazards():
+    """Rounds of instructions, timed: what each costs beyond its pairs."""
+    programs, names = [], []
+    for name, make in TIMED.items():
+        p = Program()
+        p.quadword(0, [f(1.0), f(1.0), f(1.0), f(0.5)])
+        p.nops(64)  # Long enough that the EE sees VU1 running before it can stop
+        p.pair(lq(1, 0, 0))
+        p.nops(8)
+        for _ in range(CHAIN):
+            make(p)
+        p.nops(8)
+        programs.append(p)
+        names.append(name)
+    return programs, names
+
+
+def random_numbers():
+    """RINIT, then RNEXT after RNEXT, each stored."""
+    seeds = [0x3F800001, 0x3FABCDEF, 0x00400000, 0x7FFFFF]
+    programs = []
+    for seed in seeds:
+        p = Program()
+        p.quadword(0, [seed, 0, 0, 0])
+        p.pair(lq(1, 0, 0))
+        p.nops(4)
+        p.pair(rinit(1, 0))
+        for i in range(32):
+            p.pair(rnext(2))
+            p.pair(sq(2, 0, OUT + i))
+        programs.append(p)
+    see = lambda memory: [word(memory, OUT + i) & 0x7FFFFF for i in range(32)]
+    return programs, see
+
+
+# --- Running --------------------------------------------------------------------------------------
+
+def build_probe():
+    WORK.mkdir(parents=True, exist_ok=True)
+    elf = WORK / "vu_probe.elf"
+    source = ROOT / "tests/hardware/vu_probe.c"
+    if elf.exists() and elf.stat().st_mtime >= source.stat().st_mtime:
+        return
+    script = ("mips64r5900el-ps2-elf-gcc -O2 -G0 -Wall -D_EE -I$PS2SDK/ee/include "
+              "-I$PS2SDK/common/include -T$PS2SDK/ee/startup/linkfile -L$PS2SDK/ee/lib "
+              "-Wl,-zmax-page-size=128 tests/hardware/vu_probe.c -o build/vuprobe/vu_probe.elf "
+              "-lkernel")
+    subprocess.run([PS2DEV, "sh", "-c", script], cwd=ROOT, check=True)
+
+
+def run_on_ps2(name, data, host, offline):
+    saved_cmd = RESULTS / f"vu-{name}.cmd.gz"
+    saved_out = RESULTS / f"vu-{name}.out.gz"
+    if offline:
+        if not saved_out.exists() or gzip.decompress(saved_cmd.read_bytes()) != data:
+            sys.exit(f"{name}: no saved answer from the PS2 for these programs")
+        return gzip.decompress(saved_out.read_bytes())
+    build_probe()
+    (WORK / "probe.cmd").write_bytes(data)
+    (WORK / "probe.out").unlink(missing_ok=True)
+    result = subprocess.run([ROOT / "scripts/ps2link", "--reset", "--host", host, "--root", WORK,
+                             "--marker", "vu_probe finished", "--timeout", "60", "vu_probe.elf"],
+                            capture_output=True, text=True, check=False)
+    if result.returncode != 0 or not (WORK / "probe.out").exists():
+        sys.exit(f"{name}: the PS2 didn't finish:\n{result.stdout}{result.stderr}")
+    output = (WORK / "probe.out").read_bytes()
+    RESULTS.mkdir(parents=True, exist_ok=True)
+    saved_cmd.write_bytes(gzip.compress(data, mtime=0))
+    saved_out.write_bytes(gzip.compress(output, mtime=0))
+    return output
+
+
+def run_in_emulator(data, flags):
+    (WORK / "replay.cmd").write_bytes(data)
+    subprocess.run([REPLAY, *flags, WORK / "replay.cmd", WORK / "replay.out"], check=True)
+    return (WORK / "replay.out").read_bytes()
+
+
+def first_change(values):
+    """The first gap at which a case saw something other than the first case did."""
+    for gap, value in enumerate(values):
+        if value != values[0]:
+            return gap
+    return None
+
+
+SUITES = {}
+for kind in ["div", "sqrt", "rsqrt"]:
+    SUITES[f"q-{kind}"] = ("gaps", lambda kind=kind: q_latency(kind))
+for name in EFU_OPS:
+    SUITES[f"p-{name}"] = ("gaps", lambda name=name: p_latency(name))
+for which in ["mac", "status", "clipping"]:
+    SUITES[f"flags-{which}"] = ("gaps", lambda which=which: flag_delay(which))
+SUITES["hazards"] = ("timing", hazards)
+SUITES["hazards-more"] = ("timing", hazards_more)
+SUITES["random"] = ("values", random_numbers)
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--only", default="")
+    parser.add_argument("--host", default="192.168.1.251")
+    parser.add_argument("--offline", action="store_true")
+    parser.add_argument("--jit", action="store_true")
+    parser.add_argument("--fast-floats", action="store_true")
+    args = parser.parse_args()
+    WORK.mkdir(parents=True, exist_ok=True)
+    flags = (["--jit"] if args.jit else []) + (["--fast-floats"] if args.fast_floats else [])
+
+    failures = 0
+    for name, (kind, make) in SUITES.items():
+        if args.only and args.only not in name:
+            continue
+        programs, see = make()
+        data = commands(programs)
+        ps2 = parse(run_on_ps2(name, data, args.host, args.offline), len(programs))
+        emulated = parse(run_in_emulator(data, flags), len(programs))
+        if kind == "gaps":
+            ps2_seen = [see(memory) for _, memory in ps2]
+            emu_seen = [see(memory) for _, memory in emulated]
+            ps2_at, emu_at = first_change(ps2_seen), first_change(emu_seen)
+            same = ps2_seen == emu_seen
+            print(f"{'ok  ' if same else 'DIFF'} {name:16} new after {ps2_at} empty pairs on the "
+                  f"PS2, {emu_at} here; saw {ps2_seen[0]!r} then {ps2_seen[-1]!r}")
+            for gap, (a, b) in enumerate(zip(ps2_seen, emu_seen)):
+                if a != b:
+                    print(f"       after {gap} empty pairs: PS2 {a!r}, here {b!r}")
+        elif kind == "timing":
+            base_ps2, base_emu = ps2[0][0], emulated[0][0]
+            for (ps2_cycles, _), (emu_cycles, _), case in zip(ps2, emulated, see):
+                a, b = ps2_cycles - base_ps2, emu_cycles - base_emu
+                # The PS2's count has a few cycles of the EE's polling in it.
+                print(f"{'    ' if abs(a - b) <= 8 else 'DIFF'} {name}/{case:14} {a / CHAIN:6.2f} cycles a "
+                      f"round on the PS2, {b / CHAIN:6.2f} here")
+            same = True
+        else:
+            same = True
+            for n, ((_, a), (_, b)) in enumerate(zip(ps2, emulated)):
+                if see(a) != see(b):
+                    same = False
+                    at = next(i for i, (x, y) in enumerate(zip(see(a), see(b))) if x != y)
+                    print(f"DIFF {name}/{n} from step {at}: PS2 "
+                          f"{[hex(v) for v in see(a)[at:at + 6]]}, here "
+                          f"{[hex(v) for v in see(b)[at:at + 6]]}")
+            if same:
+                print(f"ok   {name}")
+        failures += 0 if same else 1
+    sys.exit(1 if failures else 0)
+
+
+if __name__ == "__main__":
+    main()

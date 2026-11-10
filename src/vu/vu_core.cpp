@@ -101,7 +101,7 @@ void VuJitCalls::wait_q(VuCore* core) {
 void VuJitCalls::wait_p(VuCore* core) {
     if (core->p_pending_) {
         VuRegisters& registers = core->unit_.registers();
-        registers.cycle = std::max(registers.cycle, core->p_ready_at_);
+        registers.cycle = std::max(registers.cycle, core->p_ready_at_ - 1); // See run_lower()
         core->land_p();
     }
 }
@@ -524,7 +524,10 @@ void VuCore::run_lower(u32 lower) {
         land_q();
     }
     if ((efu || op == op_waitp) && p_pending_) {
-        unit_.registers().cycle = std::max(unit_.registers().cycle, p_ready_at_);
+        // The EFU takes a new instruction, and lets WAITP go, a cycle before MFP can see its
+        // result, unlike the division unit, as a PS2 shows: EFU and WAITP rounds take exactly
+        // the latency.
+        unit_.registers().cycle = std::max(unit_.registers().cycle, p_ready_at_ - 1);
         land_p();
     }
 
