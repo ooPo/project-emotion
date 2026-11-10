@@ -14,17 +14,26 @@ number of threads, so frames can be compared hash for hash, saved states resume 
 picture and sound, the JITs are tested against the interpreter result for result, and the GPU's
 drawing against the CPU's pixel for pixel.
 
-<p>
-  <img src="docs/images/vu1-sample.png" width="32%" alt="PS2SDK's VU1 sample: rows of textured cubes">
-  <img src="docs/images/ipu-stream.png" width="32%" alt="A test MPEG stream decoded on the IPU: colour bars over gradients">
-</p>
-<p>
-  <img src="docs/images/gs-probe.png" width="65%" alt="Flat triangles drawn by a PS2 and by the emulator, side by side and identical">
-</p>
+<table>
+  <tr>
+    <td width="50%" align="center" valign="top">
+      <img src="docs/images/vu1-sample.png" alt="PS2SDK's VU1 sample: rows of textured cubes"><br>
+      <sub>PS2SDK's VU1 sample, which leaves VRAM as a PS2 does, to the byte</sub>
+    </td>
+    <td width="50%" align="center" valign="top">
+      <img src="docs/images/ipu-stream.png" alt="A test MPEG stream decoded on the IPU: colour bars over gradients"><br>
+      <sub>A test stream, decoded on the IPU through <code>libmpeg</code></sub>
+    </td>
+  </tr>
+  <tr>
+    <td colspan="2" align="center">
+      <img src="docs/images/gs-probe.png" alt="Flat triangles drawn by a PS2 and by the emulator, side by side and identical"><br>
+      <sub>Flat triangles from <code>scripts/gs-probe</code>: a PS2's on the left, the emulator's on the right</sub>
+    </td>
+  </tr>
+</table>
 
-PS2SDK's VU1 sample, which leaves VRAM as a PS2 does to the byte; a test stream decoded on the
-IPU through `libmpeg`; and flat triangles from `scripts/gs-probe`, drawn by a PS2 (left) and the
-emulator (right). Games' pictures aren't ours to publish, so these are all homebrew or made here;
+Games' pictures aren't ours to publish, so these are all homebrew or made here, and
 `scripts/readme-images` makes them again.
 
 ## What runs
@@ -117,8 +126,17 @@ TFGH push the left and right sticks.
 - `scripts/play <game>` plays a game to a moment from a recipe in `scripts/games.toml`, from boot
   or a saved checkpoint, and makes a contact sheet of what it showed.
 - `scripts/gs-probe`, `scripts/vu-probe`, `scripts/ee-probe`, `scripts/gif-probe`,
-  `scripts/vif-probe` and `scripts/gs-frame` run measurements on a real PS2 over ps2link and compare the emulator with
-  it.
+  `scripts/vif-probe` and `scripts/gs-frame` run measurements on a real PS2 over ps2link and
+  compare the emulator with it.
+
+<table>
+  <tr>
+    <td align="center">
+      <img src="docs/images/ps2-hardware-testing.jpg" width="640" alt="A PS2 standing beside a monitor showing a frame it drew from a recording, with a DualShock 2 and a video scaler on the desk"><br>
+      <sub>The PS2 that holds the emulator to account, running a probe over ps2link</sub>
+    </td>
+  </tr>
+</table>
 
 [Testing and tooling](docs/testing.md) explains each of these, how to look into a game that
 stops or draws wrongly, and the traps found so far.

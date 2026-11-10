@@ -2094,6 +2094,31 @@ and its channel looked again every 16 bus cycles, 7 million times in the scene, 
 runs short. A channel whose peer is full now sleeps until room there wakes it, as one waiting on
 an empty input already did, and the scenes are back within a few percent.
 
+### Tekken Tag Tournament's noisy logo and grey portraits are what it was given
+
+*Measured.* The demo's PS2 logo is horizontal streaks, and its character select shows grey
+panels where the portraits go. Four frames of each, recorded and played on a PS2 with
+`scripts/gs-frame`, leave the console's VRAM as the emulator's: the logo to the word, the
+select screen but for the edges and filtered textures where `gs-probe` already finds the GS a
+step or two off. So both are in what the GS is given.
+
+*Observed: the logo.* The BIOS draws the PS2 logo from the disc's first 12 sectors, each byte
+XORed with the first. Decoded that way and laid out in rows, Tekken 5's American logo makes the
+picture at 384 bytes a row, and Tekken Tag Tournament's European one at 344. Laid out at 384,
+the European logo gives exactly the streaks on the screen. The BIOS here is American, so it
+reads every logo 384 wide, and a US console booting this disc, which only a modchip lets it do,
+would show the same. That matches what's said of imported discs on such consoles. Rotating each
+byte by three bits after the XOR, as some descriptions of the logo say, changes nothing visible
+for either: the logos are nearly all 0x00 and 0xFF.
+
+*Observed: the portraits.* The select screen's top panel is a single 8-bit texture, 640 wide,
+drawn as two sprites, and no portrait is drawn over it. Left alone, it stays that way for 30
+seconds, alternating INSERT COIN and CREDIT 0. A press of Cross at 58 s brings the portraits two
+seconds later, and the selection works; one at 52 s, while the screen is still coming in, does
+nothing. So the grey panel is the screen waiting for a player, not a fault. `scripts/games.toml`
+now presses Cross there. Whether the console shows the same before a press can't be checked
+here: the console is American and won't boot the disc.
+
 ## Still unexplained
 
 - What the block at `0x1A000000` is.

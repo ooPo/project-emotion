@@ -48,6 +48,8 @@ checkpoints = [40, 46]
 
 [ttt]
 disc = "Tekken Tag Tournament (Europe) (Demo).cue"
-presses = ["start@40", "cross@45"]
-# 50: the character select.
-checkpoints = [50]
+# Through the title to ARCADE, then joining at the character select, which waits for a press.
+presses = ["start@40", "cross@45", "cross@58"]
+# 26: the PS2 logo, scrambled as a US console shows a European disc's. 50: the character select
+# with its portraits grey, waiting for a player. 62: the character select, with its portraits.
+checkpoints = [26, 50, 62]

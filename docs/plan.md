@@ -405,15 +405,17 @@ fault becomes a small test, run on the PS2, fixed, and documented.
 - [x] INT1 measured the same way: 3 to 5 cycles from unmasking to the exception, and polls of
       D_STAT that see a transfer's end before the handler does; INT1 now rises 5 cycles late
 - [x] Tekken Tag Tournament's demo, stuck on its logo, now reaches its title, menu and character
-      select with the same fix, though the select screen's portraits are grey
+      select with the same fix (its portraits, grey at first, wait for a press)
 - [x] The GIF's arbitration when PATH3 stops mid-IMAGE, measured (`scripts/gif-probe`): PATH3
       holds it, as the emulator does, whatever IMT says
 - [x] What a VIF takes of a DMA tag (`scripts/vif-probe`): only the upper half, even in the
       middle of an UNPACK; the emulator gave it the whole tag. With streams between domains
       holding their writers back, Tekken 5's demo plays its opening film
+- [x] Tekken Tag Tournament's noisy PS2 logo and grey portraits: the GS is right on the console
+      for both. The logo is a European disc's read at an American BIOS's width, as a US console
+      would; the portraits come once a player presses Cross
 - [ ] Games further on, each fault reduced to a test: Final Fantasy X's first battle, Gran
-      Turismo 4's menus, Tekken Tag Tournament's attract screen, whose portraits are grey, and
-      its PS2 logo, drawn as noise
+      Turismo 4's menus
 - [x] Tooling for iterating: `scripts/play`, with recipes and checkpoints for each game in
       `scripts/games.toml`, and contact sheets labelled with guest time; screenshots are named
       by guest time
