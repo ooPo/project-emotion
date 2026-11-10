@@ -416,50 +416,13 @@ fault becomes a small test, run on the PS2, fixed, and documented.
 
 ## Testing
 
-- **Unit tests:** Catch2, mirroring `src/`.
-- **Differential tests:** compare engines from the same starting state.
-- **Regression tests:** compare frame hashes and traces for homebrew programs.
-- **System checks:** `scripts/check-system`, with the BIOS, run by hand.
-- **Benchmarks:** `scripts/benchmark` times scenes from real games, reached from a formatted card
-  by fixed recipes, and reports where host time went, from the emulator's own `--stats`. It
-  also checks what the game did in guest time: the pictures it showed per second, and its last
-  frame, saved as `frame.png` and held to `tests/system/scenes.txt` on any number of threads.
-  `--lookahead` probes for software that depends on how promptly domains hear from each other.
-- **Counters:** `--stats` reports why the EE's domain waited and for whom, the reads it made of
-  other domains, the messages each domain sent, why the EE's JIT fell back to the interpreter,
-  and each console line with the guest cycle it came at.
-- **Timelines:** `PS2EMU_CLOCK_TRACE=<file>` writes every domain's steps and waits as a Chrome
-  trace, for Perfetto, with what bounded each step and whom each wait was for.
-- **Profiling:** the `profile` preset builds release code without link-time optimization, since
-  with it `perf` credits inlined code to whatever it landed in, such as the clock's wait loop.
-  `scripts/profile-scenes` runs the benchmark scenes under `perf` and sorts a thread's time by
-  part of the machine: the EE's compiled code, JIT and interpreter, VU1, the GS, the scheduler
-  and so on. Host threads are named, so `perf report --sort comm` splits time by domain.
-- **Hardware:** `scripts/gs-probe` draws suites of primitives on a real PS2 running ps2link,
-  through `scripts/ps2link`, and in the emulator through `gs-replay`, and compares what each
-  reads back. The console's answers are kept in `tests/hardware/results`, so `--offline`
-  compares with those without a console. [gs-hardware.md](gs-hardware.md) records the findings.
-- **GPU:** the emulator draws on the GPU wherever there's a Vulkan device, and `--software-gs`
-  draws on the CPU instead; `scripts/check-system` and `scripts/benchmark` take the same flag,
-  and both renderers must give the same pictures. Tests tagged `[vulkan]` hold the GPU GS to the CPU's, on lavapipe, which needs no
-  GPU, and on the host's GPU when it has one; they skip a device that isn't there.
-  `PS2EMU_VULKAN_DEVICE` picks a device by name and `PS2EMU_VULKAN_VALIDATION=1` turns on the
-  validation layers.
-- **Sanitizers:** the `asan` preset runs throughout. TSan joins at M6.
+[testing.md](testing.md) describes the harness and the tools: the unit and differential tests,
+`scripts/check-system`, the benchmark scenes, the probes that hold the emulator to a real PS2,
+and how to look into a game that stops or draws wrongly.
 
-BIOS dumps and disc images are never committed. The test suite must run without
-them, so its programs need to be homebrew built with PS2SDK.
-
-`scripts/check-system` covers what needs the BIOS: the sound, booting CD and DVD images,
-frame hashes for gsKit samples, `libmpeg` playing a test stream, and resuming a saved
-state to the same picture and sound as an unbroken run. A disc boot also records the guest
-cycle its program loaded at, so a change in guest-visible timing shows up there. Checks ending
-in `-t` repeat the menu,
-a DVD boot and the snapshot with `--threaded`, which must match the same hashes. `--jit` runs
-every check with the EE JIT, which must match the interpreter's hashes exactly. It takes about
-five minutes once the console settings exist. Frame hashes live in
-`tests/system/hashes.txt`, and `--update` records new ones after a change that's meant
-to alter them, such as timing work. Check those frames by eye first.
+BIOS dumps and disc images are never committed, and nor is anything copyrighted, such as a game's
+VRAM in a recording. The test suite must run without them, so its programs are homebrew built
+with PS2SDK.
 
 ## Setup
 

@@ -1,0 +1,133 @@
+# Testing and tooling
+
+How the emulator is held to its references, and the tools for finding out why it isn't. Every
+run is exactly repeatable, so each check below compares exact results, not tolerances, and a
+difference always means something.
+
+## What holds what
+
+| Reference | Held against it | By |
+|---|---|---|
+| The interpreter | The EE's and the VUs' JITs | Unit tests of random programs; `check-system --jit` |
+| The CPU's drawing | The GPU's drawing | `[vulkan]` unit tests; `check-system --software-gs`; `benchmark --software-gs` |
+| One thread | Any number of threads | `-t` checks in `check-system`; `benchmark --layout both` |
+| An unbroken run | A run resumed from a saved state | `check-system`'s snapshot checks |
+| Recorded frame hashes | Every change | `tests/system/hashes.txt`, `tests/system/scenes.txt` |
+| A real PS2 | The GS, VU1, the EE's interrupts and registers, the GIF | `scripts/*-probe`, `scripts/gs-frame` |
+
+The console is the reference that matters most: the others only keep the emulator consistent
+with itself.
+
+## Everyday checks
+
+**Unit tests:** `ctest --preset release`, about 800 Catch2 tests mirroring `src/`, in about half
+a minute. They need no BIOS, discs or console. Guest programs they run are homebrew, committed as
+ELFs in `tests/ee/programs` and rebuilt by `scripts/build-test-programs`; the EE decoder's test
+vectors come from `scripts/gen-decoder-vectors`. Differential tests run random programs through
+the interpreter and the JIT and compare everything, the VU's down to its cycle count; when one
+passes too easily, a deliberate mistake in the code it covers should make it fail, and if it
+doesn't, the generator needs widening.
+
+**System checks:** `scripts/check-system`, about five minutes, needing the BIOS in `bios/`. It
+boots the BIOS to its menu and checks its sound, boots CD and DVD images it makes on the fly
+(`scripts/make_test_disc.py`), runs gsKit samples and a `libmpeg` stream it makes
+(`scripts/make_test_mpeg.py`), and resumes a saved state to check it gives the same picture and
+sound as an unbroken run. Frames are compared with `tests/system/hashes.txt`, and a disc boot also
+records the guest cycle its program loaded at, so a change to guest timing shows there.
+
+| Flag | Does |
+|---|---|
+| `--only <text>` | Runs the checks with that text in their names |
+| `--jit` | Runs everything with the JITs, which must match the interpreter's hashes |
+| `--software-gs` | Draws on the CPU, which must match the GPU |
+| `--update` | Records the current results, after a change meant to alter them |
+| `--lookahead <cycles>` | Runs with another lookahead, to see whether anything notices |
+
+Don't rebuild while it runs: it starts the emulator again for each check.
+
+**Benchmark scenes:** `scripts/benchmark --jit`, a few minutes. Each scene is a moment in a game
+from `roms/discs`, reached from a formatted memory card by a fixed recipe of presses and saved as
+a state in `build/bench`, then run for a fixed span. It reports the speed and where each thread's
+host time went, and holds each scene's last frame to `tests/system/scenes.txt`. A change to the
+saved-state format makes the states unloadable: move them aside and the script makes new ones.
+`--update` records new frames, after looking at them. Results go to `build/bench/results.csv`,
+with the commit they came from.
+
+## The console
+
+A networked PS2 running ps2link, at 192.168.1.251 unless a script is told otherwise, runs probe
+programs built with the pinned ps2dev Docker image (`scripts/ps2dev`). `scripts/ps2link` speaks
+ps2link's protocol directly: it starts a program, serves its `host:` files from a folder, prints
+its console output, and stops at a marker line.
+
+| Tool | Program | Measures |
+|---|---|---|
+| `scripts/gs-probe` | `tests/hardware/gs_probe.c` | The GS: coverage, colour, depth, texturing, blending, fog, the tests; suites of primitives, one to a cell, read back |
+| `scripts/gs-frame <name>` | the same | Whole frames that `ps2emu --record-gs` recorded, played on both and compared across all of VRAM |
+| `scripts/vu-probe` | `tests/hardware/vu_probe.c` | VU1: when Q, P and flags become visible, WAITQ and WAITP, data hazards, the random numbers |
+| `scripts/ee-probe` | `tests/hardware/ee_probe.c` | PRId, FCR0, INT0's and INT1's delays, polls of I_STAT and D_STAT, the registers no manual names |
+| `scripts/gif-probe` | `tests/hardware/gif_probe.c` | The GIF's arbitration when PATH3 stops in the middle of an IMAGE packet |
+
+`gs-probe` and `vu-probe` compare against the emulator themselves, through `gs-replay` and
+`vu-replay`, which run the same commands on the emulator's GS or VU1 alone, and keep the
+console's answers in `tests/hardware/results`, so `--offline` compares without the console.
+`ee-probe` and `gif-probe` print what the console says; the same programs run in the emulator
+with `ps2emu --bios <bios> --host build/eeprobe --elf build/eeprobe/ee_probe.elf <cycles>`.
+`scripts/ps2sdk-samples` builds PS2SDK's 3D samples for `gs-frame` to compare.
+
+Only what's free to share goes in `tests/hardware/results`: never a game's VRAM, which a
+recording from a game holds. `gs-frame` keeps its answers in `build/gsframe` unless told `--save`.
+
+The findings are written up in [gs-hardware.md](gs-hardware.md), [vu-hardware.md](vu-hardware.md)
+and [discoveries.md](discoveries.md), with how each was measured.
+
+## Looking into a fault
+
+A game that stops, or draws wrongly, is reduced to the hardware behaviour it relies on, measured
+on the console, fixed, and written up. These are the tools for each step.
+
+**Getting there and back:** `--save-state path@cycle` and `--load-state path` skip the minutes a
+game takes to reach a scene; `--press button@cycle` and `--stick left:x,y@cycle+cycles` script the
+controller; `--screenshots name@cycles` saves pictures to `screenshots/` for a contact sheet;
+`--dump-frame` writes the last frame.
+
+**Seeing where it is:** the end of every run prints the EE's registers and PC and the IOP's PC.
+`--dump-ram <path>` writes EE RAM to `<path>.ee` and IOP RAM to `<path>.iop`, and the IOP's
+registers, to disassemble with the ps2dev image's tools, as
+`scripts/ps2dev mips64r5900el-ps2-elf-objdump -D -b binary -m mips:5900 -EL --adjust-vma=<address>`
+(or `mipsel-none-elf-objdump` for the IOP, `dvp-objdump -m dvp:vu` for VU code).
+
+**Seeing what it did:** `--trace-io` logs every device access and `--trace` every instruction,
+both far too slow for more than a few seconds of guest time; past that, a temporary print in the
+device concerned is quicker. `--record-gs path@frames` records the GS's register writes as a probe
+recording, starting with what VRAM already holds. `--stats` reports the speed, each thread's time,
+why the EE waited and for whom, the messages between domains, and why the JIT fell back to the
+interpreter.
+
+**Seeing why it's slow:** `PS2EMU_CLOCK_TRACE=<file>` records every domain's steps and waits as a
+Chrome trace for Perfetto. The `profile` preset builds release code without link-time optimization
+and with frame pointers, so `perf record --call-graph=fp` attributes time properly, and
+`scripts/profile-scenes` sorts a benchmark scene's time by part of the machine. Host threads are
+named, so `perf report --sort comm` splits by domain. Counting what each part does, and timing
+each scheduler event with the cycle counter, has found more than reading profiles: see
+[graphics-domain.md](graphics-domain.md).
+
+| Variable | Does |
+|---|---|
+| `PS2EMU_CLOCK_TRACE=<file>` | Writes the threads' timeline |
+| `PS2EMU_GS_THREADS=<n>` | Sets the CPU's drawing threads |
+| `PS2EMU_VULKAN_DEVICE=<name>` | Picks a Vulkan device |
+| `PS2EMU_VULKAN_VALIDATION=1` | Turns on Vulkan's validation layers |
+
+## Traps
+
+- The emulator's logs carry the consoles' output, which can make them look binary to tools that
+  skip binary files, as some setups' `grep` does: a search that finds nothing may not have
+  looked. `grep -a` reads them as text.
+- A wait that loops on `pgrep -f <pattern>` matches its own command line, and never ends.
+- On the console, VPU_STAT shows VU1 busy a moment after CMSAR1 starts it, so a poll for it to
+  stop must first see it start, or it reads results before they're written.
+- Disabling interrupts for long on the console stops ps2link's networking: keep such stretches
+  short, and print afterwards.
+- A change to the saved-state format, such as a new registered event or a new register, makes
+  every saved state unloadable, the benchmark's included.

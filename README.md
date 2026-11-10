@@ -2,12 +2,17 @@
 
 An educational PlayStation 2 emulator in C++23, named after the PS2's Emotion Engine.
 
+It aims to reproduce the hardware faithfully, held to a real console, and to record what the
+hardware does where the manuals stop. Where they fall short, the GS's rules, VU1's timing, and the
+EE's interrupts and registers were measured on a real PS2 over ps2link, and are written up in
+[GS hardware](docs/gs-hardware.md), [VU1 hardware](docs/vu-hardware.md) and
+[Discoveries](docs/discoveries.md).
+
 It's written to be read. Each chip is modelled on its own, knows only the ports it talks
 through, and is shaped like the hardware it stands for. Every run is exactly repeatable, on any
 number of threads, so frames can be compared hash for hash, saved states resume to the same
-picture and sound, the JIT is tested against the interpreter result for result, and the GPU's
-drawing against the CPU's pixel for pixel. Where the manuals fall short, the GS's rules were
-measured on a real PS2, and are written up in [GS hardware](docs/gs-hardware.md).
+picture and sound, the JITs are tested against the interpreter result for result, and the GPU's
+drawing against the CPU's pixel for pixel.
 
 ## What runs
 
@@ -15,10 +20,17 @@ measured on a real PS2, and are written up in [GS hardware](docs/gs-hardware.md)
 - Sega Genesis Collection, its menus and movies, and Sonic the Hedgehog in Green Hill Zone.
 - Disgaea: Hour of Darkness, its title, opening and battles.
 - Katamari Damacy, through its tutorial, with analog sticks.
-- Homebrew built with PS2SDK, including gsKit samples and `libmpeg`.
+- Final Fantasy X, from a new game through its opening to Tidus walking in Zanarkand.
+- Gran Turismo 4's and Ōkami's openings, and Shadow of the Colossus's, slowly.
+- Jak and Daxter: The Lost Frontier to its first screen, and Tekken Tag Tournament's demo to its
+  character select.
+- Homebrew built with PS2SDK, including gsKit samples, `libmpeg` and the draw samples.
+
+Tekken 5's demo goes black after the PS2 logo. [The plan](docs/plan.md) keeps what's open.
 
 With `--jit --threaded` on a 16-thread desktop with an RTX 4060 Ti, the benchmark scenes run at
-about 205% of real speed for Katamari Damacy, 210% for Disgaea and 280% for Sonic.
+about 255% of real speed for Katamari Damacy, 210% for Disgaea and 320% for Sonic, and Final
+Fantasy X's heaviest scenes at 40% to 55%.
 
 ## You supply the BIOS and the discs
 
@@ -76,6 +88,8 @@ The last number is how many EE cycles to run; the EE runs at 294,912,000 a secon
 | `--save-state path@cycle`, `--load-state path` | Saves the machine partway, and resumes from it |
 | `--screenshots name@cycles` | Saves a picture to `screenshots/` every so many cycles |
 | `--press button@cycle`, `--stick ...` | Scripts the controller, for runs without a window |
+| `--dump-frame path`, `--dump-ram path` | Writes the last frame, or EE and IOP RAM, at the end |
+| `--record-gs path@frames` | Records GS register writes, to play on a PS2 with `scripts/gs-frame` |
 
 In a window, the arrows are the D-pad, X, Z, A and S are Cross, Circle, Square and Triangle,
 Return and Backspace are Start and Select, Q, W, 1 and 2 are L1, R1, L2 and R2, and IJKL and
@@ -83,17 +97,16 @@ TFGH push the left and right sticks.
 
 ## Testing
 
-- `ctest --preset release` runs the unit tests, which need no BIOS or discs.
+- `ctest --preset release` runs about 800 unit tests, which need no BIOS, discs or console.
 - `scripts/check-system` boots the BIOS, discs made on the fly, gsKit samples and an MPEG stream,
-  and compares frame hashes with `tests/system/hashes.txt`. With `--jit`, it checks the JIT gives
-  exactly the interpreter's frames.
-- `scripts/benchmark --jit` times fixed scenes from real games, checks their frames against
-  `tests/system/scenes.txt`, and reports where host time went.
-- `build/release/tests/ps2_tests "[benchmark]"` times VU1 on its own.
-- `scripts/gs-probe` runs measurements on a real PS2 over ps2link, through `scripts/ps2link`,
-  and `scripts/gs-frame` compares whole frames that `--record-gs` recorded, such as PS2SDK's
-  draw samples from `scripts/ps2sdk-samples`, with the PS2's.
-- `PS2EMU_CLOCK_TRACE=<file>` records a timeline of the threads that Perfetto opens.
+  and compares frames with `tests/system/hashes.txt`.
+- `scripts/benchmark --jit` times scenes from real games and checks their last frames.
+- `scripts/gs-probe`, `scripts/vu-probe`, `scripts/ee-probe`, `scripts/gif-probe` and
+  `scripts/gs-frame` run measurements on a real PS2 over ps2link and compare the emulator with
+  it.
+
+[Testing and tooling](docs/testing.md) explains each of these, how to look into a game that
+stops or draws wrongly, and the traps found so far.
 
 ## Documents
 
@@ -103,10 +116,14 @@ TFGH push the left and right sticks.
   we'd build again knowing what we know now.
 - [Discoveries](docs/discoveries.md): everything that turned out differently from expected,
   kept as the work goes.
-- [GS hardware](docs/gs-hardware.md): the GS's rules as measured on a real PS2, for anyone
-  writing for it or emulating it.
+- [Testing and tooling](docs/testing.md): what holds the emulator to its references, the tools
+  for the console, and how to look into a fault.
+- [GS hardware](docs/gs-hardware.md) and [VU1 hardware](docs/vu-hardware.md): what was measured
+  on a real PS2, for anyone writing for it or emulating it.
 - [Decoupling](docs/decoupling.md): how the threads were taken out of lockstep, and what held
   them back.
+- [The graphics domain](docs/graphics-domain.md): where VIF1's, VU1's and the GIF's time goes,
+  and what each change to it was worth.
 
 ## Licence
 

@@ -299,10 +299,13 @@ special.
 
 ### Back to the CPU
 
-- **The display** composes each line from VRAM at its own moment in guest time. On the GPU,
-  composing a line is a small job queued among the draws at the point the beam reached it, so
-  it sees exactly what the CPU version does without waiting for anything. The window shows the
-  result through a swapchain; headless runs read it back to hash and save it.
+- **The display** composes each line from VRAM at its own moment in guest time. When the line
+  shows pages with draws still queued, composing it is a task queued among the draws, on the
+  GPU's thread or the CPU's drawing threads, which brings those pages back first; until the GS
+  next finishes drawing, every line goes that way, so only one side writes the picture. The GS
+  never waits for drawing to show a line, and the picture is the same. Reading the picture
+  between runs waits for the queued lines. Showing it through a swapchain, without bringing it
+  back to the CPU, is still to do.
 - **Readbacks.** When the guest reads VRAM back to the host, or a snapshot or frame dump needs
   it, the CPU waits for the GPU and copies the buffer. These come at fixed points in guest time,
   so runs stay deterministic. Software that reads back often pays for each wait.
@@ -377,9 +380,15 @@ device, or with `--software-gs`, it draws with the software renderer as before.
 - **Vector units:** one concrete core with non-virtual hot paths, configured by
   memory sizes, EFU presence and an XGKICK sink. VU0 and VU1 are thin wrappers.
   Macro mode runs on the EE's fiber and calls the shared core directly.
-- **Exposed VU pipeline:** upper/lower pairs, Q and P latency, and flags that
-  the tests read four cycles late, since software pipelines around all three.
-  Each pair counts as a cycle; other stalls aren't modelled.
+- **Exposed VU pipeline:** upper/lower pairs, Q and P latency, flags that the
+  tests read four cycles late, and data hazards: each field of a float register,
+  and a VI loaded from memory, is ready four cycles after it's written, and a pair
+  that reads it sooner stalls. Stalls are guest time. All of it was measured on a
+  PS2 ([vu-hardware.md](vu-hardware.md)), and the JIT checks hazards only where a
+  stall can happen.
+- **Interrupt lines:** INT0, from INTC, reaches the EE's core 12 cycles after it's
+  raised, and INT1, from the DMAC, 5, so a loop polling I_STAT or D_STAT sees a
+  request before the exception, as on a PS2; both drop at once.
 - **Floating point:** PS2 floats aren't IEEE 754. One module serves the VUs and
   the EE FPU.
 - **MIPS cores:** the EE and IOP are separate, sharing only small helpers.
