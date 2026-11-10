@@ -51,6 +51,23 @@ std::expected<std::vector<u8>, std::string> read_file(const std::filesystem::pat
     return std::vector<u8>{std::istreambuf_iterator<char>{file}, {}};
 }
 
+// EE RAM and IOP RAM, as they stand at the end of a run, for disassembling where a program
+// stopped, and the IOP's registers, which the end of a run doesn't otherwise print.
+void write_ram(Ps2& ps2, std::string_view path) {
+    const auto ram = ps2.ram.bytes();
+    std::ofstream{std::string{path} + ".ee", std::ios::binary}.write(
+        reinterpret_cast<const char*>(ram.data()), static_cast<std::streamsize>(ram.size()));
+    std::vector<u32> iop(ps2_iop_ram_size / 4);
+    for (u32 i = 0; i < iop.size(); ++i) {
+        iop[i] = ps2.iop_bus.read<u32>(i * 4);
+    }
+    std::ofstream{std::string{path} + ".iop", std::ios::binary}.write(
+        reinterpret_cast<const char*>(iop.data()), static_cast<std::streamsize>(iop.size() * 4));
+    for (u32 reg = 0; reg < 32; ++reg) {
+        std::println("iop r{} {:#010x}", reg, ps2.iop.state().gpr[reg]);
+    }
+}
+
 // Writes a frame as a binary PPM, which needs no libraries to produce or read.
 void write_ppm(const GsFrame& frame, std::string_view path) {
     std::ofstream file{std::filesystem::path{path}, std::ios::binary};
@@ -251,6 +268,7 @@ struct Options {
     std::vector<ScriptedPress> presses;
     std::vector<ScriptedStick> sticks;
     std::string_view dump_path;
+    std::string_view ram_dump_path;
     std::string_view audio_dump_path;
     std::string_view save_state_path;
     u64 save_state_cycle = 0;
@@ -792,6 +810,9 @@ int run(Ps2& ps2, u64 cycles, const Options& options) {
     if (!options.dump_path.empty()) {
         write_ppm(frame, options.dump_path);
     }
+    if (!options.ram_dump_path.empty()) {
+        write_ram(ps2, options.ram_dump_path);
+    }
     logging::set_sink({}); // It refers to the machine, which goes with the caller
     return status;
 }
@@ -819,6 +840,8 @@ int usage() {
     std::println(stderr, "  --disc <path>  put a disc image in the drive: .iso, .bin or .cue");
     std::println(stderr, "  --press <button>@<cycle>  press a controller button, and repeat");
     std::println(stderr, "  --dump-frame <path>  write the final frame as a PPM");
+    std::println(stderr, "  --dump-ram <path>  write EE RAM to <path>.ee and IOP RAM to <path>.iop,");
+    std::println(stderr, "                     with the IOP's registers, for looking into a stop");
     std::println(stderr, "  --dump-audio <path>  write everything played as a WAV file");
     std::println(stderr,
                  "  --stick <left|right>:<x>,<y>@<cycle>+<cycles>  hold a stick, each axis");
@@ -1058,6 +1081,15 @@ int main(int argc, char** argv) {
             return usage();
         }
         options.audio_dump_path = *(found + 1);
+        args.erase(found, found + 2);
+    }
+
+    if (const auto found = std::ranges::find(args, std::string_view{"--dump-ram"});
+        found != args.end()) {
+        if (found + 1 == args.end()) {
+            return usage();
+        }
+        options.ram_dump_path = *(found + 1);
         args.erase(found, found + 2);
     }
 

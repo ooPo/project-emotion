@@ -1,0 +1,13 @@
+#!/bin/sh
+# Builds tests/hardware/gif_probe.c, runs it on a PS2 through ps2link, and prints what it finds:
+# how the GIF arbitrates when PATH3 stops in the middle of an IMAGE packet.
+# usage: gif-probe [host]
+set -eu
+root=$(cd "$(dirname "$0")/.." && pwd)
+mkdir -p "$root/build/gifprobe"
+cd "$root"
+scripts/ps2dev sh -c "mips64r5900el-ps2-elf-gcc -O2 -G0 -Wall -D_EE -I\$PS2SDK/ee/include \
+    -I\$PS2SDK/common/include -T\$PS2SDK/ee/startup/linkfile -L\$PS2SDK/ee/lib \
+    -Wl,-zmax-page-size=128 tests/hardware/gif_probe.c -o build/gifprobe/gif_probe.elf -lkernel"
+scripts/ps2link --reset --host "${1:-192.168.1.251}" --root build/gifprobe \
+    --marker "gif_probe finished" --timeout 30 gif_probe.elf | grep -a "gif_probe"

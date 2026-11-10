@@ -72,6 +72,48 @@ static int count_vblank(int cause_number) {
     return 0;
 }
 
+#define D_STAT ((volatile u32*)0x1000E010)
+#define D9_CHCR ((volatile u32*)0x1000D400)
+#define D9_MADR ((volatile u32*)0x1000D410)
+#define D9_QWC ((volatile u32*)0x1000D420)
+#define D9_SADR ((volatile u32*)0x1000D480)
+
+static volatile u32 dma_handled = 0;
+static volatile u32 dma_count_at = 0;
+static volatile u32 dma_last_count = 0;
+
+static int count_dma(int channel) {
+    (void)channel;
+    u32 now;
+    asm volatile("mfc0 %0, $9" : "=r"(now));
+    dma_last_count = last_count;
+    dma_count_at = now;
+    ++dma_handled;
+    ExitHandler();
+    return 0;
+}
+
+// Starts one quadword to the scratchpad, normal mode.
+static void begin_to_spr(const void* source) {
+    FlushCache(0);
+    *D9_MADR = (u32)source & 0x0FFFFFFF;
+    *D9_SADR = 0;
+    *D9_QWC = 1;
+    *D9_CHCR = 0x100;
+    asm volatile("sync.l");
+}
+
+// The same, waited for, with its status left set and its interrupt masked.
+static void start_to_spr(const void* source) {
+    if ((*D_STAT & (1u << (16 + 9))) != 0) {
+        *D_STAT = 1u << (16 + 9);
+    }
+    *D_STAT = 1u << 9;
+    begin_to_spr(source);
+    while ((*D9_CHCR & 0x100) != 0) {
+    }
+}
+
 int main(void) {
     printf("ee_probe: starting\n");
     printf("ee_probe: PRId = %08x\n", (unsigned)prid());
@@ -289,6 +331,73 @@ int main(void) {
         printf("ee_probe: from unmasking a pending VBLANK start to the exception: %d to %d cycles, "
                "then %d or more to the handler, in %u fields\n", (int)delay_least, (int)delay_most,
                (int)kernel_least, (unsigned)measured);
+    }
+
+    // INT1, the DMAC's, the same two ways, with the scratchpad's channel 9 moving one quadword.
+    {
+        static u128 source __attribute__((aligned(64)));
+        const int dma_handler = AddDmacHandler(DMAC_TO_SPR, count_dma, 0);
+        handled_count = &dma_handled;
+
+        // The delay: a finished transfer's status pending but masked, then unmasked by a write
+        // to D_STAT, which toggles a mask bit with a 1.
+        s32 delay_least = 0x7FFFFFFF, delay_most = -0x7FFFFFFF, kernel_least = 0x7FFFFFFF;
+        u32 measured = 0;
+        for (int round = 0; round < 16; ++round) {
+            DisableDmac(DMAC_TO_SPR);
+            start_to_spr(&source);
+            dma_count_at = 0;
+            u32 written, now;
+            asm volatile("mfc0 %0, $9" : "=r"(written));
+            *D_STAT = 1u << (16 + 9);
+            for (;;) {
+                asm volatile("mfc0 %0, $9" : "=r"(now));
+                last_count = now;
+                if (dma_count_at != 0 || now - written > 294912) {
+                    break;
+                }
+            }
+            if (dma_count_at != 0) {
+                const s32 delay = (s32)(dma_last_count - written);
+                const s32 kernel = (s32)(dma_count_at - dma_last_count);
+                delay_least = delay < delay_least ? delay : delay_least;
+                delay_most = delay > delay_most ? delay : delay_most;
+                kernel_least = kernel < kernel_least ? kernel : kernel_least;
+                ++measured;
+            }
+        }
+        printf("ee_probe: from unmasking a finished DMA's interrupt to the exception: %d to %d "
+               "cycles, then %d or more to the handler, in %u rounds\n", (int)delay_least,
+               (int)delay_most, (int)kernel_least, (unsigned)measured);
+
+        // The poll: the handler on, a transfer started, and D_STAT polled for its status.
+        EnableDmac(DMAC_TO_SPR);
+        u32 seen = 0;
+        dma_handled = 0;
+        for (int round = 0; round < 64; ++round) {
+            *D_STAT = 1u << 9; // Clears the status: a 1 clears it
+            begin_to_spr(&source);
+            u32 begun, now;
+            asm volatile("mfc0 %0, $9" : "=r"(begun));
+            for (;;) {
+                asm volatile("mfc0 %0, $9" : "=r"(now));
+                if ((*D_STAT & (1u << 9)) != 0) {
+                    ++seen;
+                    break;
+                }
+                if (now - begun > 294912) {
+                    break;
+                }
+            }
+            asm volatile("mfc0 %0, $9" : "=r"(begun));
+            do {
+                asm volatile("mfc0 %0, $9" : "=r"(now));
+            } while (now - begun < 29491);
+        }
+        DisableDmac(DMAC_TO_SPR);
+        RemoveDmacHandler(DMAC_TO_SPR, dma_handler);
+        printf("ee_probe: polling D_STAT for a DMA's end with its handler on: seen in %u of 64, "
+               "the handler ran %u times\n", (unsigned)seen, (unsigned)dma_handled);
     }
 
     printf("ee_probe finished: ok\n");

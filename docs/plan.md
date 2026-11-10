@@ -402,10 +402,15 @@ fault becomes a small test, run on the PS2, fixed, and documented.
 - [x] Jak and Daxter's stop after the PS2 logo: a poll for VBLANK start that relies on INT0
       reaching the core later than the request reaches I_STAT, measured on the console (12 cycles
       or more) and now modelled
+- [x] INT1 measured the same way: 3 to 5 cycles from unmasking to the exception, and polls of
+      D_STAT that see a transfer's end before the handler does; INT1 now rises 5 cycles late
 - [x] Tekken Tag Tournament's demo, stuck on its logo, now reaches its title, menu and character
       select with the same fix, though the select screen's portraits are grey
+- [x] The GIF's arbitration when PATH3 stops mid-IMAGE, measured (`scripts/gif-probe`): PATH3
+      holds it, as the emulator does, whatever IMT says
 - [ ] Games further on, each fault reduced to a test: Final Fantasy X's first battle, Gran
-      Turismo 4's menus, Tekken 5's film, Tekken Tag Tournament's portraits
+      Turismo 4's menus, Tekken 5's film (its images are made, but don't show), Tekken Tag
+      Tournament's portraits
 - [ ] Tooling for iterating: scripted play with saved states as checkpoints along each game,
       inputs kept in files, and contact sheets, in `scripts/`
 

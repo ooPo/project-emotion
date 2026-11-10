@@ -2007,13 +2007,35 @@ before the interrupt it raises arrives, and a loop polling for it sees it.
 *Decision.* INT0 now reaches the EE's core 12 cycles after INTC raises it, the shortest measured,
 and drops at once when the request is cleared or masked (`src/ee/ee_interrupt_delay.h`). The
 probe then sees the request in 64 of 64 fields in the emulator too, Jak reaches its first
-screen, and Tekken Tag Tournament's demo, which had stopped on its logo, its character select. The scenes keep their frames. INT1, from the DMAC, isn't measured, and still arrives at
-once.
+screen, and Tekken Tag Tournament's demo, which had stopped on its logo, its character select.
+The scenes keep their frames.
+
+*Then INT1.* The same two tests with the DMAC, on the scratchpad's channel 9 moving a quadword:
+from unmasking a finished transfer's status in D_STAT to the exception is 3 to 5 cycles on the
+console, then 795 or more to the handler, and a loop polling D_STAT for the transfer's end sees it
+in 64 of 64 rounds, though the kernel's handler runs each time. The emulator took INT1 at once and
+saw it in none. With INT1 rising 5 cycles after the DMAC raises it, the probe measures 4 cycles,
+and sees it in 64 of 64. That INT1's way is so much shorter than INT0's while the polls behave
+alike suggests the console's slow uncached loads, which the emulator doesn't time, play a part;
+the delays are what make the emulator's polls come out as the console's do.
 
 *A trap in looking.* The shell's `grep` here skips files it decides are binary, and the
 emulator's logs, which carry the consoles' output, can look binary to it: searches of them came
 back empty, which looked like the emulator never touching the SIF's registers. `grep -a` reads
 them as text.
+
+### PATH3 stopped in the middle of an IMAGE packet holds the GIF
+
+*Measured* with `scripts/gif-probe`: PATH3 gets an IMAGE tag for four quadwords and only two of
+them, then VIF1's DIRECT gets a packet writing SIGNAL. VIF1's DMA ends, but SIGNAL doesn't reach
+the GS, and GIF_STAT shows PATH3 still active (`0xE00`), until PATH3's other two quadwords come;
+then SIGNAL does. GIF_MODE's IMT bit makes no difference to that, with fewer quadwords waiting than
+one of its eight-quadword slices. The emulator's GIF already holds PATH3 this way.
+
+*Observed.* Tekken 5's demo, still black after the PS2 logo, isn't stuck in the loop it was
+sampled in: the flags that loop waits for read zero, so it's a wait each frame. Its PATH3 does
+carry 320-quadword images, so the film's frames are being made; why they don't show is the next
+question.
 
 ## Still unexplained
 

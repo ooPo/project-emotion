@@ -25,7 +25,10 @@ Ps2 make_ps2(std::span<const u8> bios, Tick lookahead) {
     auto& vector_units = m.add<VectorUnits>();
     auto& ee = m.add<Ee>(std::make_unique<EeInterpreter>(bus, &vector_units));
     auto& intc = m.add<EeIntc>();
-    auto& int0_delay = m.add<EeInterruptDelay>(std::string{"ee.int0"});
+    auto& int0_delay =
+        m.add<EeInterruptDelay>(std::string{"ee.int0"}, EeInterruptDelay::int0_delay);
+    auto& int1_delay =
+        m.add<EeInterruptDelay>(std::string{"ee.int1"}, EeInterruptDelay::int1_delay);
     auto& timers = m.add<EeTimers>();
     auto& boot_status = m.add<EeBootStatusRegisters>();
     auto& dmac = m.add<EeDmac>(bus, std::span<u8>{ee.state().scratchpad});
@@ -204,10 +207,12 @@ Ps2 make_ps2(std::span<const u8> bios, Tick lookahead) {
     vif1.on_interrupt = m.link(&vif1, &intc, [&intc] { intc.raise(EeIntc::vif1); });
     vif1.on_path3_mask = [&gif](bool masked) { gif.set_vif_path3_mask(masked); };
     timers.on_interrupt = [&intc](u32 timer) { intc.raise(EeIntc::timer0 + timer); };
-    // INT0 reaches the core a little after INTC raises it, as on a PS2; see EeInterruptDelay.
+    // INT0 and INT1 reach the core a little after they're raised, as on a PS2; see
+    // EeInterruptDelay.
     int0_delay.on_line = [&ee](bool asserted) { ee.set_interrupt_line(cop0::cause_ip2, asserted); };
     intc.on_int0 = [&int0_delay](bool asserted) { int0_delay.set(asserted); };
-    dmac.on_int1 = [&ee](bool asserted) { ee.set_interrupt_line(cop0::cause_ip3, asserted); };
+    int1_delay.on_line = [&ee](bool asserted) { ee.set_interrupt_line(cop0::cause_ip3, asserted); };
+    dmac.on_int1 = [&int1_delay](bool asserted) { int1_delay.set(asserted); };
     dmac.on_condition = [&ee](bool condition) { ee.set_cp0_condition(condition); };
     // The GIF's writes reach the GS as messages from another domain, each an address and a
     // doubleword in halves. The GS never speaks to the GIF, so they can arrive almost at once,
