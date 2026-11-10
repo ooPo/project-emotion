@@ -156,11 +156,15 @@ sign-extended from 16 bits.
 *Manual.* An `S`-bit entry has a `MASK` of zero, which normally means a 4 KB
 pair of pages, yet it covers 16 KB. Its match has to ignore the usual mask.
 
-### `INT0` and `INT1` may be swapped in the manual
+### `INT0` and `INT1` are swapped in the manual
 
 *Manual vs ps2tek.* The EE Core User's Manual's `Cause` table puts `Int[0]` on
 `IP[3]` and `Int[1]` on `IP[2]`. ps2tek's `Status` table has INT0 (INTC) on bit
-10 and INT1 (DMAC) on bit 11. We follow ps2tek, and it isn't settled.
+10 and INT1 (DMAC) on bit 11. We follow ps2tek.
+
+*Measured.* On a PS2, with interrupts off and an INTC request pending, Cause's
+IP2, bit 10, rises: INT0 is IP2, as ps2tek says (`scripts/ee-probe`). A VBLANK
+handler can't show it, since the kernel clears the request before calling one.
 
 ### Small slips in the manuals
 
@@ -1956,13 +1960,38 @@ that waits for VU1 to stop can find it stopped before it has begun, and read dat
 it runs. The first results said EATAN and EEXP finished at 34 cycles, and the random numbers
 went wrong after 22: those were reads of memory the program hadn't written yet.
 
+### PRId, FCR0 and the registers no manual names, read on a PS2
+
+*Measured* with `scripts/ee-probe`, after the BIOS and ps2link have run. PRId reads `0x2E20`,
+which the emulator already used, and FCR0 the same, `0x2E20`, where the emulator had a
+placeholder of `0x2E30`; it reads `0x2E20` now. The registers the BIOS writes that no manual
+names read as:
+
+| Address | Value |
+|---|---|
+| `0x1000F100` | `0x00000020` |
+| `0x1000F110`, `0x1000F120`, `0x1000F140` | `0` |
+| `0x1000F130` | `0x00000002` |
+| `0x1000F150` | `0x0000001E` |
+| `0x1000F400` | `0x00000004` |
+| `0x1000F410` | `0x0207F090` |
+| `0x1000F420` | `0x00001454` |
+| `0x1000F430` | `0x00400000` |
+| `0x1000F440`, `0x1000F450`, `0x1000F470` | `0` |
+| `0x1000F460` | `0x00000007` |
+| `0x1000F480` | `0x00001280` |
+| `0x1000F490` | `0x00882222` |
+| `0x1000F500` | `0x00000001` |
+
+D_ENABLER reads `0x210C` and `0x1000F590` `0x70`. These are what the BIOS left, not what they
+reset to, and what they do is still unknown; the emulator reads them as zero, which the BIOS
+tolerates.
+
 ## Still unexplained
 
 - What the block at `0x1A000000` is.
 - What `0x1000F100`–`0x1000F150`, `0x1000F410`–`0x1000F490` and `0x1000F500` do.
   The BIOS tolerates them reading as zero so far.
-- `PRId`'s revision and `FCR0`'s value, which are placeholders.
-- Which way around `INT0` and `INT1` really are.
 - How the GS's `AA1` coverage works in detail.
 - `DMACINTEN`'s reset value, and whether SIF needs its SBUS interrupts.
 - How the IOP's timer gates behave, which aren't modelled.

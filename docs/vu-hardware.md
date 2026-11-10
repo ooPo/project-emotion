@@ -113,6 +113,9 @@ wrote unless said otherwise:
 | ILW to VI2, then IADD reading it | 5 | Yes |
 | MTIR to VI2, then IADD reading it | 2 | No |
 | MOVE from VF2 beside ADD to VF2, repeated | 4 | Yes, round to round |
+| MFP, RGET or RNEXT to VF4, then ADD reading it | 5 | Yes |
+| ILW to VI2, IADDIU over VI2, then IADD reading it, a round of three | 5 | Yes: the load still |
+| ILW to VI2, then IADDIU or LQ reading it | 5 | Yes |
 
 So the stall is per field of a float register, for every unit that writes or reads one: the
 FMACs, LQ, MOVE, MFIR, SQ, MOVE's source and MTIR's. The accumulator doesn't wait, and nor do the
@@ -134,7 +137,7 @@ had come from memory of another emulator; they're confirmed.
   compiled. Every timed case above matches the console to within its measurement.
 - VU1's stalls are guest time: a burst lasts as many EE cycles as the unit's own count, stalls
   included, rather than one a pair.
-- Not yet measured, and assumed like the rest: MFP's, RGET's and RNEXT's results ready four
-  cycles on, and an integer write after an ILW to the same VI still waiting for the load.
+- MFP's, RGET's and RNEXT's results are ready four cycles on, and a VI an ILW loads waits for
+  the load even when an integer instruction writes it meanwhile, as measured.
 - ELENG, ESIN, EEXP and the three EATANs give results a bit or two off in the last place. The
   EFU's series aren't known exactly yet.

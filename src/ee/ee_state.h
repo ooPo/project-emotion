@@ -51,8 +51,8 @@ inline constexpr u32 cause_bd = 1u << 31;
 // Status.IM and Cause.IP share these positions.
 inline constexpr u32 interrupt_mask = cause_ip2 | cause_ip3 | cause_ip7;
 
-// The manual fixes the implementation number. It doesn't give a revision, so this one is a
-// placeholder until it can be checked against hardware.
+// The manual fixes the implementation number, and a PS2 reads the revision as 0x20
+// (tests/hardware/ee_probe.c).
 inline constexpr u32 prid_implementation = 0x2E;
 inline constexpr u32 prid_revision = 0x20;
 

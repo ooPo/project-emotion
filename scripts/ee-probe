@@ -1,0 +1,13 @@
+#!/bin/sh
+# Builds tests/hardware/ee_probe.c, runs it on a PS2 through ps2link, and prints what it reads:
+# PRId, FCR0, which IP bit INT0 raises, and the registers the BIOS writes that no manual names.
+# usage: ee-probe [host]
+set -eu
+root=$(cd "$(dirname "$0")/.." && pwd)
+mkdir -p "$root/build/eeprobe"
+cd "$root"
+scripts/ps2dev sh -c "mips64r5900el-ps2-elf-gcc -O2 -G0 -Wall -D_EE -I\$PS2SDK/ee/include \
+    -I\$PS2SDK/common/include -T\$PS2SDK/ee/startup/linkfile -L\$PS2SDK/ee/lib \
+    -Wl,-zmax-page-size=128 tests/hardware/ee_probe.c -o build/eeprobe/ee_probe.elf -lkernel"
+scripts/ps2link --reset --host "${1:-192.168.1.251}" --root build/eeprobe \
+    --marker "ee_probe finished" --timeout 30 ee_probe.elf | grep "ee_probe"

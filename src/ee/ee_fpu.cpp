@@ -8,7 +8,7 @@ namespace {
 
 constexpr int overflow_exponent = 0xFF;
 
-constexpr u32 implementation_revision = 0x00002E30; // Unconfirmed, like PRId's revision
+constexpr u32 implementation_revision = 0x00002E20; // FCR0, as a PS2 reads it (ee_probe.c)
 constexpr u32 fcr31_writable = 0x0083C078;
 
 constexpr u64 sign_extend_word(u32 value) {

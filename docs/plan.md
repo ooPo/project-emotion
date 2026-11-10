@@ -399,8 +399,9 @@ fault becomes a small test, run on the PS2, fixed, and documented.
       stalls are guest time now. The scenes keep their frames
 - [ ] The EFU's results to the last bit: ELENG, ESIN, EEXP and the EATANs differ by a bit or two
 - [ ] What's still unexplained in [discoveries.md](discoveries.md), each measured on the console
-      where it can be: the unknown registers, PRId and FCR0, INT0 and INT1, DMACINTEN's reset
-      value, the IOP's timer gates
+      where it can be. Done: PRId and FCR0 (FCR0 was wrong), INT0 on IP2, and what the unnamed
+      registers read after the BIOS. Left: what those registers do, DMACINTEN's reset value, the
+      IOP's timer gates
 - [ ] Games further on, each fault reduced to a test: Jak's deadlock after the IOP reboots,
       Final Fantasy X's first battle, Gran Turismo 4's menus
 - [ ] Tooling for iterating: scripted play with saved states as checkpoints along each game,

@@ -275,6 +275,14 @@ TIMED_MORE = {
     "mtir-iadd": lambda p: (p.pair(mtir(2, 1, 0)), p.pair(iadd(3, 2, 2))),
     "lq-sq": lambda p: (p.pair(lq(4, 0, 0)), p.pair(sq(4, 0, OUT))),
     "add-same-pair-lower": lambda p: p.pair(move(4, 2), add(2, 1, 1)),
+    "mfp-use": lambda p: (p.pair(mfp(4)), p.pair(LOWER_NOP, add(5, 4, 4))),
+    "rget-use": lambda p: (p.pair(GROUP | (XYZW << 21) | (4 << 16) | 0x43D),
+                           p.pair(LOWER_NOP, add(5, 4, 4))),
+    "rnext-use": lambda p: (p.pair(rnext(4)), p.pair(LOWER_NOP, add(5, 4, 4))),
+    "ilw-overwrite-iadd": lambda p: (p.pair(ilw(2, 0, 0)), p.pair(iaddiu(2, 0, 1)),
+                                     p.pair(iadd(3, 2, 2))),
+    "ilw-iaddiu-use": lambda p: (p.pair(ilw(2, 0, 0)), p.pair(iaddiu(3, 2, 1))),
+    "ilw-lq-base": lambda p: (p.pair(ilw(2, 0, 0)), p.pair(lq(4, 2, 0))),
 }
 
 
