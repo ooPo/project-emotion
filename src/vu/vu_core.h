@@ -19,8 +19,11 @@ class VuJit;
 
 // What compiled microprograms call: each does one part of a pair as VuCore::step() would.
 struct VuJitCalls {
-    // A lower instruction, with `next_pc` where step() would have moved PC to.
+    // A lower instruction, with `next_pc` where step() would have moved PC to, with the
+    // division unit's and the EFU's latency and the flags' delay, as step() runs it.
     static void lower(VuCore* core, u32 raw, u32 next_pc);
+    // The start of a pair whose cycle has reached `settle_at`: Q or P lands.
+    static void settle(VuCore* core);
     static void upper(VuCore* core, const VuUpperOp* op);
     // The end of a pair: a lower instruction's float result lands, unless the upper one wrote
     // `upper_destination` and it's the same register.
@@ -40,6 +43,7 @@ public:
                 kick_quadwords_left_, event_, q_pending_, q_pending_value_, q_ready_at_,
                 p_pending_, p_pending_value_, p_ready_at_, flags_at_start_);
         if (archive.loading()) {
+            update_settle_at();
             watch_for_room(); // It may be waiting for some
         }
     }
@@ -99,6 +103,7 @@ private:
     void record_flags();
     void land_q();
     void land_p();
+    void update_settle_at();
     void run_lower(u32 lower);
     void jump(u32 target);
 
@@ -137,6 +142,8 @@ private:
     bool p_pending_ = false;
     u32 p_pending_value_ = 0;
     u64 p_ready_at_ = 0;
+    // The earlier of the two, or never, which compiled code compares the cycle count with.
+    u64 settle_at_ = ~u64{0};
 
     // The flags as a program found them, for tests in its first four cycles.
     Flags flags_at_start_{};

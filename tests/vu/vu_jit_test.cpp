@@ -48,7 +48,16 @@ struct Generator {
     u32 lower() {
         const u32 imm11 = pick(0x800);
         const u32 group = 0x40u << 25;
-        switch (pick(16)) {
+        switch (pick(21)) {
+        case 16: return group | (pick(2) == 0 ? 0x3BFu : 0x7BFu); // WAITQ or WAITP
+        case 17: return group | field(pick(4), 21) | field(reg(), 11) | 0x7BD; // ERSQRT
+        case 18: // FMAND, FMEQ or FMOR
+            return (std::array{0x1Au, 0x18u, 0x1Bu}[pick(3)] << 25) | field(ireg(), 16) |
+                   field(ireg(), 11);
+        case 19: // FSAND or FCGET
+            return pick(2) == 0 ? (0x16u << 25) | field(ireg(), 16) | pick(0x1000)
+                                : (0x1Cu << 25) | field(ireg(), 16);
+        case 20: return (0x11u << 25) | pick(0x1000000); // FCSET
         case 0: return lower_nop;
         case 1: return field(dest(), 21) | field(reg(), 16) | field(ireg(), 11) | imm11; // LQ
         case 2:                                                                          // SQ

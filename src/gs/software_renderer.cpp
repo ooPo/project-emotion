@@ -778,7 +778,7 @@ private:
 // A primitive that samples its own targets reads them as they were before it began.
 void SoftwareRenderer::draw(const GsPrimitive& primitive, Vram& vram, const GsClut& clut) {
     if (texture_source_ == nullptr && samples_own_targets(primitive)) {
-        copy_pages(snapshot_, vram, texture_pages(primitive.tex0, primitive.tex1, primitive.clamp));
+        copy_pages(snapshot_, vram, texture_pages(primitive));
         Draw{primitive, vram, snapshot_, clut}.run();
         return;
     }

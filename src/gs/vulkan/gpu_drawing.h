@@ -93,7 +93,7 @@ private:
     // The last primitive's buffers and texture, and their pages, which the next usually shares.
     u64 targets_key_[3] = {~0ull, ~0ull, ~0ull};
     VramPages targets_;
-    u64 reads_key_[3] = {~0ull, ~0ull, ~0ull};
+    u64 reads_key_[5] = {~0ull, ~0ull, ~0ull, ~0ull, ~0ull};
     VramPages reads_;
 
     // The queue, between the GS's thread and this one.

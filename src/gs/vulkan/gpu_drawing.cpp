@@ -125,10 +125,11 @@ const VramPages& GpuDrawing::reads_of(const GsPrimitive& primitive) {
     if (!primitive.textured) {
         return none;
     }
-    const u64 key[3] = {primitive.tex0, primitive.tex1, primitive.clamp};
-    if (!std::equal(key, key + 3, reads_key_)) {
-        std::copy(key, key + 3, reads_key_);
-        reads_ = texture_pages(primitive.tex0, primitive.tex1, primitive.clamp);
+    const u64 key[5] = {primitive.tex0, primitive.tex1, primitive.clamp, primitive.miptbp1,
+                        primitive.miptbp2};
+    if (!std::equal(key, key + 5, reads_key_)) {
+        std::copy(key, key + 5, reads_key_);
+        reads_ = texture_pages(primitive);
     }
     return reads_;
 }
@@ -194,7 +195,7 @@ void GpuDrawing::draw(const GsPrimitive& primitive, const std::shared_ptr<const 
 
     // One that samples its own targets reads them as they were before it began, from a copy
     // made after everything before it, in a batch of its own.
-    if (reads.overlaps(targets)) {
+    if (reads.overlaps(targets) && samples_own_targets(primitive)) {
         flush();
         gpu_.snapshot(reads);
         GpuPrimitive alone = *gpu_primitive_of(primitive, 0);

@@ -106,18 +106,8 @@ bool ends_block(u32 lower, u32 upper) {
     if (opcode >= 0x20 && opcode <= 0x2F) {
         return true; // Branches and jumps
     }
-    // The flag tests and FCGET read the flags as they were, which the interpreter looks up.
-    if (opcode == 0x10 || (opcode >= 0x12 && opcode <= 0x14) || opcode == 0x16 || opcode == 0x17 ||
-        opcode == 0x18 || opcode == 0x1A || opcode == 0x1B || opcode == 0x1C) {
-        return true;
-    }
-    if (opcode != lower_group) {
-        return false;
-    }
-    // XGKICK may wait, and the division unit's and the EFU's results land later, which the
-    // interpreter keeps track of: DIV, SQRT, RSQRT, WAITQ, the EFU's and WAITP.
-    const u32 op = lower & 0x7FF;
-    return op == 0x6FC || (op >= 0x3BC && op <= 0x3BF) || op >= 0x73C;
+    // XGKICK may wait for PATH1.
+    return opcode == lower_group && (lower & 0x7FF) == 0x6FC;
 }
 
 // The fast arithmetic, as vu_arithmetic.cpp's arithmetic_fast does it, instruction for
@@ -467,7 +457,7 @@ private:
     u32 deferred_dest_ = 0;
 };
 
-VuJit::VuJit(std::span<u8> data) : data_{data} {
+VuJit::VuJit(std::span<u8> data, const u64* settle_at) : data_{data}, settle_at_{settle_at} {
     void* memory = mmap(nullptr, code_size, PROT_READ | PROT_WRITE | PROT_EXEC,
                         MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     if (memory == MAP_FAILED) {
@@ -634,6 +624,7 @@ std::unique_ptr<VuJit::Block> VuJit::compile(u32 pc, std::span<const u8> code) {
     e.mov(true, x64::rbx, x64::rsi);
     e.mov64(x64::r12, reinterpret_cast<u64>(&constants));
     e.mov64(x64::r15, reinterpret_cast<u64>(data_.data()));
+    e.mov64(x64::r14, reinterpret_cast<u64>(settle_at_));
     e.store(x64::Width::b32, {x64::rsp, start_slot}, x64::rdx);
     e.store(x64::Width::b32, {x64::rsp, budget_slot}, x64::rcx);
     e.mov32(x64::rax, 0);
@@ -648,6 +639,14 @@ std::unique_ptr<VuJit::Block> VuJit::compile(u32 pc, std::span<const u8> code) {
         const bool load_i = (upper & upper_flag_load_i) != 0;
         const bool branch = branches && index == pairs - 2;
         bool has_lower = !load_i && lower != lower_nop && !branch;
+        // Q or P whose time has come lands first, as VuCore::step() settles it.
+        e.load64(x64::rax, cycle_offset);
+        e.load(x64::Load::u64, x64::rdx, {x64::r14, 0});
+        e.alu(true, x64::Alu::cmp, x64::rax, x64::rdx);
+        const x64::Label not_yet = e.jump(x64::below);
+        e.mov(true, x64::rdi, x64::rbp);
+        e.call(reinterpret_cast<const void*>(&VuJitCalls::settle));
+        e.bind(not_yet);
         if (branch) {
             compile_branch(e, lower, index * pair_size);
         }
@@ -655,14 +654,10 @@ std::unique_ptr<VuJit::Block> VuJit::compile(u32 pc, std::span<const u8> code) {
         has_lower = has_lower && !native_lower;
 
         if (has_lower) {
-            e.load32(x64::r13, q_offset);
             e.mov(true, x64::rdi, x64::rbp);
             e.mov32(x64::rsi, lower);
             e.mov32(x64::rdx, at + pair_size);
             e.call(reinterpret_cast<const void*>(&VuJitCalls::lower));
-            // Division takes several cycles, so the upper instruction still sees the old Q.
-            e.load32(x64::r14, q_offset);
-            e.store32(q_offset, x64::r13);
         }
         const std::optional<VuArithmetic> arithmetic =
             exact_vu_floats() ? std::nullopt : vu_arithmetic_of(upper);
@@ -675,7 +670,6 @@ std::unique_ptr<VuJit::Block> VuJit::compile(u32 pc, std::span<const u8> code) {
             e.call(reinterpret_cast<const void*>(&VuJitCalls::upper));
         }
         if (has_lower) {
-            e.store32(q_offset, x64::r14);
             e.mov(true, x64::rdi, x64::rbp);
             e.mov32(x64::rsi, VuJitCalls::upper_destination(upper));
             e.call(reinterpret_cast<const void*>(&VuJitCalls::finish));

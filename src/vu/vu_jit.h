@@ -24,7 +24,8 @@ class VuJit {
 public:
     // `data` is the unit's data memory, for loads and stores to go straight to, or empty to
     // leave them to the interpreter, as VU0's must be.
-    explicit VuJit(std::span<u8> data);
+    // `settle_at` is the cycle at which Q or P next lands, which each pair checks first.
+    VuJit(std::span<u8> data, const u64* settle_at);
     ~VuJit();
 
     VuJit(const VuJit&) = delete;
@@ -50,6 +51,7 @@ private:
     void forget();
 
     std::span<u8> data_;
+    const u64* settle_at_;
     std::span<u8> buffer_;
     std::size_t used_ = 0;
     std::unordered_map<u32, std::unique_ptr<Block>> blocks_;

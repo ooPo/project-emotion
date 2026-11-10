@@ -240,7 +240,7 @@ void GsDrawThread::draw_batch(std::span<const Job> batch) {
         if (samples_own_targets(primitive)) {
             flush(i);
             copy_pages(snapshot_, vram_,
-                       texture_pages(primitive.tex0, primitive.tex1, primitive.clamp));
+                       texture_pages(primitive));
             renderer_->read_textures_from(&snapshot_);
             draw_segment(batch.subspan(i, 1));
             renderer_->read_textures_from(nullptr);
@@ -253,7 +253,7 @@ void GsDrawThread::draw_batch(std::span<const Job> batch) {
 
         const bool reads_drawn =
             primitive.textured &&
-            texture_pages(primitive.tex0, primitive.tex1, primitive.clamp).overlaps(drawn_pages);
+            texture_pages(primitive).overlaps(drawn_pages);
         const bool moves_target = i > start && !same_targets(batch[start].primitive, primitive) &&
                                   targets.overlaps(drawn_pages);
 
@@ -262,7 +262,7 @@ void GsDrawThread::draw_batch(std::span<const Job> batch) {
         }
         drawn_pages.add(targets);
         if (primitive.textured) {
-            read_pages.add(texture_pages(primitive.tex0, primitive.tex1, primitive.clamp));
+            read_pages.add(texture_pages(primitive));
         }
     }
     flush(batch.size());

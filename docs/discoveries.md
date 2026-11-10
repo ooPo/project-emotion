@@ -1855,6 +1855,28 @@ Katamari's tutorial changed too: the rings on the floor, which had ragged edges,
 had been reading Q or the flags early as well. It also slowed from 208% to 178% of real speed,
 since VU1's JIT now leaves FDIV, the EFU and the flag readers to the interpreter.
 
+### Final Fantasy X's campfire, and textures that seemed to read everything
+
+*Observed.* Past the opening, FFX's campfire ran at 4% of real speed, on the GPU and the CPU
+alike, with the GS waiting on drawing 21 s of every 24. A recording of a second of it, replayed
+alone, took 23 s. Nearly all of that was copying VRAM: 226,000 primitives a second each took a
+snapshot of all 4 MB and a batch of their own, as primitives that sample their own targets.
+
+*Why.* The test of what a texture could read gave up on mipmaps and answered all of VRAM, which
+always overlaps the frame being drawn. FFX mipmaps its scenery. Worked out level by level, from
+TEX0 and MIPTBP1 and 2, the replay takes 5 s with the same VRAM, and the campfire runs at 21%.
+
+Most of the self-samplers left are 8H, 4HL and 4HH textures, which read only the top byte of each
+word, kept in the top byte of a CT24 frame or a Z24 buffer, which drawing never writes: FFX keeps
+small textures there. Those aren't counted as sampling their targets any more, though they still
+end the batch before them, as reading pages drawn in it.
+
+What holds the campfire now is the graphics domain. Not VU1's interpreter: letting compiled
+blocks run through DIV, the EFU and the flag tests, calling the interpreter's timed version of
+each, with a check at each pair for Q or P landing, took Katamari from 175% to 183% but left the
+campfire as it was. It's the traffic: VIF1, the GIF and the GS pass about 16 million messages a
+second there, one a quadword, which is what coarse scheduling would batch.
+
 ## Still unexplained
 
 - What the block at `0x1A000000` is.

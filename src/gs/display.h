@@ -57,9 +57,10 @@ VramPages image_pages(u32 first_block, u32 width_units, u32 lines, Psm psm);
 
 inline constexpr VramPages all_of_vram = VramPages::range(0, VramPages::count);
 
-// What a texture could read. Mipmaps can live anywhere, and a region clamp or repeat can reach
-// past the texture's size, so those could read anything.
-VramPages texture_pages(u64 tex0, u64 tex1, u64 clamp);
+// What a primitive's texture could read: every level up to MXL, each where TEX0 or MIPTBP1 or 2
+// puts it. A region clamp or repeat can reach past the texture's size, so that could read
+// anything.
+VramPages texture_pages(const GsPrimitive& primitive);
 
 // What a primitive's frame and Z buffer could cover, as far down as the scissor reaches.
 VramPages primitive_frame_pages(const GsPrimitive& primitive);

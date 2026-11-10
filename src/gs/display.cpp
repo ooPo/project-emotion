@@ -3,6 +3,7 @@
 #include <cstring>
 
 #include "common/bits.h"
+#include "gs/texture.h"
 
 #include <algorithm>
 #include <limits>
@@ -418,12 +419,10 @@ VramPages displayed_pages(const GsPrivilegedRegisters& registers) {
     return pages;
 }
 
-VramPages texture_pages(u64 tex0, u64 tex1, u64 clamp) {
-    if (bits(tex1, 4, 2) != 0) {
-        return all_of_vram;
-    }
-    const u64 width = u64{1} << std::min<u64>(bits(tex0, 29, 26), 10);
-    const u64 height = u64{1} << std::min<u64>(bits(tex0, 33, 30), 10);
+VramPages texture_pages(const GsPrimitive& primitive) {
+    const u64 clamp = primitive.clamp;
+    const u64 width = u64{1} << std::min<u64>(bits(primitive.tex0, 29, 26), 10);
+    const u64 height = u64{1} << std::min<u64>(bits(primitive.tex0, 33, 30), 10);
     // The furthest a region mode reaches, as REGION_CLAMP's maximum or REGION_REPEAT's
     // (coordinate & MIN) | MAX can.
     const auto reach = [&](u64 mode, u64 minimum, u64 maximum) {
@@ -433,9 +432,15 @@ VramPages texture_pages(u64 tex0, u64 tex1, u64 clamp) {
         reach(bits(clamp, 3, 2), bits(clamp, 33, 24), bits(clamp, 43, 34)) > height) {
         return all_of_vram;
     }
-    return image_pages(static_cast<u32>(bits(tex0, 13, 0)), static_cast<u32>(bits(tex0, 19, 14)),
-                       1u << std::min<u32>(static_cast<u32>(bits(tex0, 33, 30)), 10),
-                       static_cast<Psm>(bits(tex0, 25, 20)));
+    // Each level the texture can use, from TEX0 and MIPTBP1 and 2, at its own size.
+    const GsTextureLevels levels = texture_levels(primitive);
+    const auto psm = static_cast<Psm>(bits(primitive.tex0, 25, 20));
+    VramPages pages;
+    for (u32 level = 0; level <= levels.last; ++level) {
+        const GsMipLevel& mip = levels.levels[level];
+        pages.add(image_pages(mip.base, mip.buffer_width, static_cast<u32>(mip.height), psm));
+    }
+    return pages;
 }
 
 VramPages primitive_frame_pages(const GsPrimitive& primitive) {
@@ -471,9 +476,24 @@ bool samples_own_targets(const GsPrimitive& primitive) {
     if (!primitive.textured) {
         return false;
     }
-    VramPages targets = primitive_frame_pages(primitive);
-    targets.add(primitive_z_pages(primitive));
-    return texture_pages(primitive.tex0, primitive.tex1, primitive.clamp).overlaps(targets);
+    // A texture of 8H, 4HL or 4HH reads only the top byte of each word, which drawing to CT24 or
+    // Z24, or to CT32 with that byte masked, never writes: games keep such textures there.
+    const auto texture_psm = static_cast<Psm>(bits(primitive.tex0, 25, 20));
+    const bool top_byte_only =
+        texture_psm == Psm::T8h || texture_psm == Psm::T4hl || texture_psm == Psm::T4hh;
+    const auto frame_psm = static_cast<Psm>(bits(primitive.frame, 29, 24));
+    const bool frame_keeps_top = frame_psm == Psm::Ct24 ||
+                                 (frame_psm == Psm::Ct32 && bits(primitive.frame, 63, 56) == 0xFF);
+    const bool z_keeps_top = (bits(primitive.zbuf, 27, 24) | 0x30) == static_cast<u8>(Psm::Z24);
+
+    VramPages targets;
+    if (!(top_byte_only && frame_keeps_top)) {
+        targets.add(primitive_frame_pages(primitive));
+    }
+    if (!(top_byte_only && z_keeps_top)) {
+        targets.add(primitive_z_pages(primitive));
+    }
+    return texture_pages(primitive).overlaps(targets);
 }
 
 void copy_pages(Vram& to, const Vram& from, const VramPages& pages) {

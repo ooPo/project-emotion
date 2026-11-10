@@ -399,3 +399,20 @@ TEST_CASE("a range of pages is every page from its first to before its end, wrap
         }
     }
 }
+
+TEST_CASE("a mipmapped texture reads only its levels") {
+    // A 256x256 32-bit texture at page 0, 256 pixels across, with level 1, 128x128, at page 100.
+    GsPrimitive primitive{};
+    primitive.textured = true;
+    primitive.tex0 = u64{0} | (u64{4} << 14) | (u64{8} << 26) | (u64{8} << 30);
+    primitive.tex1 = u64{1} << 2;
+    primitive.miptbp1 = u64{100 * 32} | (u64{2} << 14);
+    const VramPages pages = texture_pages(primitive);
+    CHECK(pages.pages.count() == 32 + 8);
+    CHECK(pages.pages.test(0));
+    CHECK(pages.pages.test(31));
+    CHECK(!pages.pages.test(32));
+    CHECK(pages.pages.test(100));
+    CHECK(pages.pages.test(107));
+    CHECK(!pages.pages.test(108));
+}

@@ -74,7 +74,8 @@ VuCore::~VuCore() = default;
 void VuCore::use_jit(bool use) {
     if (use && !jit_) {
         // VU0's data has VU1's registers in it, so its accesses go to the interpreter.
-        jit_ = std::make_unique<VuJit>(index_ == 1 ? unit_.data().bytes() : std::span<u8>{});
+        jit_ = std::make_unique<VuJit>(index_ == 1 ? unit_.data().bytes() : std::span<u8>{},
+                                       &settle_at_);
     } else if (!use) {
         jit_.reset();
     }
@@ -82,7 +83,11 @@ void VuCore::use_jit(bool use) {
 
 void VuJitCalls::lower(VuCore* core, u32 raw, u32 next_pc) {
     core->pc_ = next_pc;
-    core->execute_lower(raw);
+    core->run_lower(raw);
+}
+
+void VuJitCalls::settle(VuCore* core) {
+    core->settle_results();
 }
 
 void VuJitCalls::upper(VuCore* core, const VuUpperOp* op) {
@@ -259,8 +264,7 @@ void VuCore::run() {
     while (running_ && cycles < burst_instructions) {
         // A block runs whole, so it must fit what's left of the burst, and it can't start
         // while a branch or the end is pending, since it has neither.
-        // Compiled code knows nothing of Q and P on their way, so it waits until they've landed.
-        if (jit_ && !branch_pending_ && !stop_after_next_ && !q_pending_ && !p_pending_) {
+        if (jit_ && !branch_pending_ && !stop_after_next_) {
             const VuJit::Block* block =
                 jit_->block_at(pc_ & (code_bytes() - 1), unit_.code().bytes());
             if (block != nullptr && block->pairs <= burst_instructions - cycles) {
@@ -458,6 +462,7 @@ void VuCore::land_q() {
     if (q_pending_) {
         unit_.registers().q = q_pending_value_;
         q_pending_ = false;
+        update_settle_at();
     }
 }
 
@@ -465,7 +470,12 @@ void VuCore::land_p() {
     if (p_pending_) {
         unit_.registers().p = p_pending_value_;
         p_pending_ = false;
+        update_settle_at();
     }
+}
+
+void VuCore::update_settle_at() {
+    settle_at_ = std::min(q_pending_ ? q_ready_at_ : ~u64{0}, p_pending_ ? p_ready_at_ : ~u64{0});
 }
 
 // A lower instruction, with the division unit's and the EFU's latency: a new one, or WAITQ or
@@ -530,6 +540,7 @@ void VuCore::run_lower(u32 lower) {
         p_ready_at_ = unit_.registers().cycle + *efu;
         p_pending_ = true;
     }
+    update_settle_at();
 }
 
 void VuCore::execute_lower(u32 raw) {
