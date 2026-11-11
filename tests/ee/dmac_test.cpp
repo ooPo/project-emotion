@@ -256,6 +256,26 @@ TEST_CASE("chain call and ret nest through the address stack") {
     CHECK((rig.chcr() & chcr_start) == 0);
 }
 
+TEST_CASE("a third nested call stops the chain at its tag, as a PS2 does") {
+    Rig rig;
+
+    rig.put(data, q(0, dma_tag(0, tag_call, data + 0x100)));
+    rig.put(data + 0x100, q(0, dma_tag(0, tag_call, data + 0x200)));
+    rig.put(data + 0x200, q(0, dma_tag(2, tag_call, data + 0x300)));
+    rig.put_packet(data + 0x210, 7);
+    rig.put(data + 0x300, q(0, dma_tag(2, tag_ret)));
+    rig.put_packet(data + 0x310, 8);
+
+    rig.start_chain(data);
+    rig.run();
+
+    CHECK((rig.chcr() & chcr_start) == 0);
+    CHECK(rig.gs_value() != 7); // Its data never went
+    CHECK(rig.gs_value() != 8);
+    CHECK(rig.ps2.bus.read<u32>(d2_tadr) == data + 0x200); // At the tag
+    CHECK(rig.ps2.bus.read<u32>(d2_madr) == data + 0x210); // At its data
+}
+
 TEST_CASE("a final ret ends the chain") {
     Rig rig;
 

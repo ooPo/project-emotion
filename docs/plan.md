@@ -447,8 +447,10 @@ fault becomes a small test, run on the PS2, fixed, and documented.
 - [x] VIF1's UNPACK, measured ([vif-hardware.md](vif-hardware.md)): formats, skipping, masks,
       modes and TOPS match; V2's and V3's extra fields were wrong, now fixed
 - [ ] VIF filling's look-ahead data, V4-5 with modes, and mode 3, measured but not modelled
-- [ ] Probes for what the census says games use unchecked: DMA's tags and chains, the pad and
-      CDVD
+- [x] DMA chains to VIF1, measured: every tag, CALL and RET, IRQ with TIE match; a third CALL
+      stops the channel, now modelled
+- [ ] Probes for what the census says games use unchecked: the pad and CDVD, the scratchpad
+      channels and the MFIFO, the display registers
 - [ ] Games further on, each fault reduced to a test: Final Fantasy X's first battle, after its
       blitzball film, which decodes into noise and blocks of black
 - [x] Tooling for iterating: `scripts/play`, with recipes and checkpoints for each game in

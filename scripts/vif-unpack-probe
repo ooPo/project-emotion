@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""Holds the emulator's VIF1 UNPACK to a real PS2's, packet by packet.
+"""Holds the emulator's VIF1 UNPACK and DMA chains to a real PS2's, packet by packet.
 
 usage: vif-unpack-probe [--only <suite>] [--host <address>] [--offline] [--show <n>]
 
 Each suite is a list of VIF packets made here: the codes that set up an UNPACK (STCYCL, STMOD,
 STMASK, STROW, STCOL, BASE, OFFSET), then the UNPACK and its data, at random over every format,
-signedness, cycle, mode and mask, and with and without TOPS. tests/hardware/vif_unpack_probe.c
+signedness, cycle, mode and mask, and with and without TOPS; or DMA chains of every kind of tag,
+whose blocks of data each unpack a marker, with the channel's registers read back too. tests/hardware/vif_unpack_probe.c
 sends each to VIF1 through DMA channel 1 on a PS2, through scripts/ps2link, and sends back VU1's
 data memory and VIF1's registers; the emulator runs the same program after its BIOS, with --host
 serving the same files. This compares the two. The PS2's answers are kept in
@@ -46,6 +47,8 @@ class Test:
     def __init__(self, label):
         self.label = label
         self.words = []
+        self.chain_start = None  # Where a chain starts, in quadwords, or None for normal mode
+        self.relocations = []    # Words that hold addresses within the packet
 
     def put(self, *words):
         self.words += [w & 0xFFFFFFFF for w in words]
@@ -148,28 +151,149 @@ def fill_suite():
     return tests
 
 
-SUITES = {"formats": formats_suite, "cycles": cycles_suite, "modes": modes_suite,
+class Chain:
+    """A DMA chain for channel 1, laid out in order: tags, VIF packets as their data, and labels
+    for tags to point at. Each block of data is a VIF packet that unpacks four words, the block's
+    number among them, to a quadword of its own, so VU1's memory shows which blocks went."""
+
+    TAGS = {"REFE": 0, "CNT": 1, "NEXT": 2, "REF": 3, "REFS": 4, "CALL": 5, "RET": 6, "END": 7}
+
+    def __init__(self):
+        self.items = []  # ("label", name), ("tag", kind, qwc, target, irq), ("block", number)
+
+    def label(self, name):
+        self.items.append(("label", name))
+
+    def tag(self, kind, qwc=0, target=None, irq=False):
+        self.items.append(("tag", kind, qwc, target, irq))
+
+    def block(self, number):
+        self.items.append(("block", number))
+
+    def test(self, label):
+        test = Test(label)
+        place = {}
+        at = 0
+        for item in self.items:
+            if item[0] == "label":
+                place[item[1]] = at
+            else:
+                at += 1 if item[0] == "tag" else 2
+        test.chain_start = 0
+        for item in self.items:
+            if item[0] == "tag":
+                _, kind, qwc, target, irq = item
+                if target is not None:
+                    test.relocations.append(len(test.words) + 1)
+                address = place[target] * 16 if target is not None else 0
+                test.put(qwc | (self.TAGS[kind] << 28) | (int(irq) << 31), address, 0, 0)
+            elif item[0] == "block":
+                n = item[1]
+                test.put(code(0x6C, 1, n), 0xB10C0000 | n, n, 0x5A5A0000 | n, 0, 0, 0, 0, 0)
+                test.words = test.words[:-1]  # Two quadwords: the code, four words, three NOPs
+        return test
+
+
+def chains_suite():
+    """Every kind of tag, and CALL and RET to two deep, IRQ with TIE, and data from elsewhere."""
+    tests = []
+
+    c = Chain()
+    c.tag("CNT", 2); c.block(1); c.tag("CNT", 2); c.block(2); c.tag("END", 0)
+    tests.append(c.test("CNT, CNT, END"))
+
+    c = Chain()
+    c.tag("CNT", 2); c.block(1); c.tag("END", 2); c.block(2); c.block(3)
+    tests.append(c.test("END with data"))
+
+    c = Chain()
+    c.tag("NEXT", 2, "far"); c.block(1); c.block(9); c.label("far")
+    c.tag("CNT", 2); c.block(2); c.tag("END", 0)
+    tests.append(c.test("NEXT over a block"))
+
+    c = Chain()
+    c.tag("REF", 2, "data"); c.tag("REFS", 2, "more"); c.tag("REFE", 2, "last"); c.tag("CNT", 2)
+    c.block(9); c.label("data"); c.block(1); c.label("more"); c.block(2); c.label("last"); c.block(3)
+    tests.append(c.test("REF, REFS, REFE"))
+
+    c = Chain()
+    c.tag("CALL", 2, "sub"); c.block(1); c.tag("CNT", 2); c.block(3); c.tag("END", 0)
+    c.label("sub"); c.tag("CNT", 2); c.block(2); c.tag("RET", 0)
+    tests.append(c.test("CALL and RET"))
+
+    c = Chain()
+    c.tag("CALL", 2, "one"); c.block(1); c.tag("END", 2); c.block(5)
+    c.label("one"); c.tag("CALL", 2, "two"); c.block(2); c.tag("RET", 2); c.block(4)
+    c.label("two"); c.tag("RET", 2); c.block(3)
+    tests.append(c.test("CALL two deep"))
+
+    c = Chain()
+    c.tag("CNT", 2); c.block(1); c.tag("RET", 2); c.block(2); c.tag("CNT", 2); c.block(3)
+    tests.append(c.test("RET with nothing to return to"))
+
+    c = Chain()
+    c.tag("CNT", 2, irq=True); c.block(1); c.tag("CNT", 2); c.block(2); c.tag("END", 0)
+    tests.append(c.test("IRQ on a CNT, with TIE"))
+
+    c = Chain()
+    c.tag("CNT", 0); c.tag("CNT", 2); c.block(1); c.tag("NEXT", 0, "on"); c.block(9)
+    c.label("on"); c.tag("END", 2); c.block(2)
+    tests.append(c.test("tags with no data"))
+
+    c = Chain()
+    c.tag("CALL", 2, "one"); c.block(1); c.tag("END", 0)
+    c.label("one"); c.tag("CALL", 2, "two"); c.block(2); c.tag("RET", 0)
+    c.label("two"); c.tag("CALL", 2, "three"); c.block(3); c.tag("RET", 0)
+    c.label("three"); c.tag("CNT", 2); c.block(4); c.tag("RET", 0)
+    tests.append(c.test("CALL three deep"))
+
+    rng = random.Random("chains")
+    for n in range(6):
+        c = Chain()
+        blocks = list(range(1, 8))
+        rng.shuffle(blocks)
+        for i, b in enumerate(blocks):
+            kind = rng.choice(["CNT", "CNT", "REF", "REFS", "NEXT"])
+            if kind == "CNT":
+                c.tag("CNT", 2, irq=rng.random() < 0.1); c.block(b)
+            elif kind == "NEXT":
+                c.tag("NEXT", 2, f"after{i}"); c.block(b); c.block(20 + i); c.label(f"after{i}")
+            else:
+                c.tag(kind, 2, f"data{i}")
+        c.tag("END", 0)
+        for i, b in enumerate(blocks):
+            c.label(f"data{i}"); c.block(b)
+        tests.append(c.test(f"random chain {n}"))
+    return tests
+
+
+SUITES = {"chains": chains_suite, "formats": formats_suite, "cycles": cycles_suite, "modes": modes_suite,
           "fill": fill_suite}
 
 
 def data_of(tests):
-    out = bytearray(b"VIFPROB1")
+    out = bytearray(b"VIFPROB2")
     for test in tests:
         packet = test.packet()
-        out += struct.pack("<II", len(packet) // 16, DUMP_QWC)
+        start = 0xFFFFFFFF if test.chain_start is None else test.chain_start
+        out += struct.pack("<IIII", len(packet) // 16, DUMP_QWC, start, len(test.relocations))
+        out += struct.pack(f"<{len(test.relocations)}I", *test.relocations)
         out += bytes(-len(out) % 16)
         out += packet
-    return bytes(out) + struct.pack("<II", 0, 0)
+    return bytes(out) + struct.pack("<IIII", 0, 0, 0, 0)
+
+
+CHANNEL = ["D1_CHCR", "D1_MADR", "D1_QWC", "D1_TADR", "D1_ASR0", "D1_ASR1", "spare1", "spare2"]
 
 
 def parse(output, count):
-    size = 24 * 4 + DUMP_QWC * 16
+    size = 32 * 4 + DUMP_QWC * 16
     results = []
     for n in range(count):
         chunk = output[n * size:(n + 1) * size]
-        registers = struct.unpack("<24I", chunk[:96])
-        memory = struct.unpack(f"<{DUMP_QWC * 4}I", chunk[96:])
-        results.append((dict(zip(REGISTERS, registers)), memory))
+        registers = struct.unpack("<32I", chunk[:128])
+        memory = struct.unpack(f"<{DUMP_QWC * 4}I", chunk[128:])
+        results.append((dict(zip(REGISTERS + CHANNEL, registers)), memory))
     return results
 
 
@@ -226,7 +350,7 @@ def compare(name, tests, ps2, emulated, show):
     differing = 0
     for test, (a_regs, a_mem), (b_regs, b_mem) in zip(tests, ps2, emulated):
         notes = [f"{r} {a_regs[r]:#x} on the PS2, {b_regs[r]:#x} here"
-                 for r in REGISTERS if a_regs[r] != b_regs[r] and r not in UNSET]
+                 for r in REGISTERS + CHANNEL if a_regs[r] != b_regs[r] and r not in UNSET]
         wrong = [i for i, (x, y) in enumerate(zip(a_mem, b_mem)) if x != y]
         if wrong:
             notes.append(f"{len(wrong)} words of VU1 memory differ")

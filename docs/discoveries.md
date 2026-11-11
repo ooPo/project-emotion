@@ -2267,6 +2267,13 @@ element before, so it comes and goes from vector to vector. The VIF seems to hol
 at a time. Filling, where WL is more than CL, writes the next vector's data decoded as a V2, not
 the row; no game measured relies on that, so it's written down and not yet modelled.
 
+### DMA chains, and a third CALL
+
+*Measured.* The VIF probe can send DMA chains too, so `chains` sends every kind of tag to VIF1,
+with CALL and RET nested, IRQ under TIE, and tags with no data, and reads back what arrived and
+the channel's registers. All match but one: a CALL with the address stack full stops the channel
+at the tag, its data unsent, where the emulator pushed a third address and carried on.
+
 ## Still unexplained
 
 - What the block at `0x1A000000` is.

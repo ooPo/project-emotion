@@ -19,7 +19,12 @@ normal mode, and sends back the memory and every VIF1 register. The emulator run
 after its BIOS. ITOP and TOP aren't compared: only MSCAL sets them, so on a PS2 they keep what an
 earlier program left, and a reset doesn't clear them.
 
-The suites: `formats`, every format both ways, the cycle 4 of 4; `cycles`, CL and WL of every
+A test can also be a DMA chain, which the probe starts on channel 1 in chain mode with TIE set,
+relocating the tags' addresses to where the packet landed, and it sends back the channel's
+registers afterwards too.
+
+The suites: `chains`, every kind of tag, CALL and RET to three deep, IRQ with TIE, tags with no
+data, and random chains of them; `formats`, every format both ways, the cycle 4 of 4; `cycles`, CL and WL of every
 relation for a few formats, some masked; `modes`, every mode with masks and TOPS; `fill`, filling
 behind every format.
 
@@ -32,6 +37,14 @@ Every format's elements, signed and unsigned, skipping, masks choosing data, row
 protection field by field, offset and difference modes, and TOPS, for every format but V4-5.
 
 ## What isn't
+
+### A third CALL
+
+Every tag does as the manual says, and so do the channel's registers afterwards, except a CALL
+with both addresses already on the stack (ASP of 2). A PS2 stops the channel there without sending
+the tag's data: CHCR keeps the CALL and an ASP of 2, TADR the tag's address, MADR its data's, and
+QWC its count. The emulator had pushed a third address. Whether the stop flags the channel's
+interrupt isn't measured.
 
 ### The fields a vector hasn't got
 

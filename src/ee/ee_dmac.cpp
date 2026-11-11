@@ -325,6 +325,16 @@ bool EeDmac::read_tag(u32 index) {
         channel.tadr = next_data;
         break;
     case tag_call: {
+        // With both addresses already pushed, a PS2 stops at the tag, with its data still to
+        // go (scripts/vif-unpack-probe's "CALL three deep"). Whether it flags the channel's
+        // interrupt isn't measured; this ends it as a transfer's end does.
+        if (stack == 2) {
+            channel.madr = next_data;
+            channel.chcr &= ~chcr_start;
+            stat_ |= 1u << index;
+            publish_signals();
+            return true;
+        }
         channel.madr = next_data;
         const u32 after = next_data + channel.qwc * quadword_size;
         if (stack == 0) {
@@ -567,6 +577,9 @@ void EeDmac::run(u32 index) {
             }
             if (!read_tag(index)) {
                 break;
+            }
+            if ((channel.chcr & chcr_start) == 0) {
+                return; // The tag stopped the channel
             }
             if (draining) {
                 // Data that follows its tag is in the ring too; data a REF tag points at needn't be.
