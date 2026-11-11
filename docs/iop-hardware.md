@@ -1,14 +1,14 @@
 # The IOP's hardware, measured
 
 What a real PlayStation 2's IOP-side hardware does, measured by an IOP module that runs tests and
-writes what it finds back to `host:`: so far the pad and the memory card, through SIO2. It's written for
-anyone emulating these parts, or driving them directly, who needs more than the documentation
-says.
+writes what it finds back to `host:`: so far the pad and the memory card, through SIO2. It's
+written for anyone emulating these parts, or driving them directly, who needs more than the
+documentation says.
 
 Everything here was measured on one console, a networked PS2 running ps2link, with an official
-DualShock 2 in the first port, untouched, and a formatted 8 MB memory card in the first slot. The data is in `tests/hardware/results`, as
-`iop-*.in.gz` and `iop-*.out.gz`, and `scripts/iop-probe` repeats every measurement; `--offline`
-compares the emulator with the saved answers.
+DualShock 2 in the first port, untouched, and a formatted 8 MB memory card in the first slot. The
+data is in `tests/hardware/results`, as `iop-*.in.gz` and `iop-*.out.gz`, and `scripts/iop-probe`
+repeats every measurement; `--offline` compares the emulator with the saved answers.
 
 ## How it's measured
 
