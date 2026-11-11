@@ -12,10 +12,15 @@
 //   3 command count params...
 //                            one CDVD S command: `count` parameter bytes, padded to a word, then
 //                            the command, then its results read until there are none
+//   4 sector count spindle pattern
+//                            a read of `count` sectors from `sector` through CDVDMAN's sceCdRead,
+//                            at the spindle speed and sector size given
 // probe.out holds, for each test of kind 1, a word of 1, RECV1, RECV2, RECV3 and a word of 0,
 // then the bytes that came back, padded to a word. For each of kind 3: whether the command
 // finished, the S status before it was sent and after it finished, how many result bytes came,
-// and 32 bytes of results, padded with 0xEE.
+// and 32 bytes of results, padded with 0xEE. For each of kind 4: what sceCdRead returned, the
+// error after, the drive status before and after, the disc type, the time it took in the IOP's
+// clock (two words), and an FNV-1a hash of the sectors read; never the sectors themselves.
 //
 // SIO2 is driven through the BIOS's SIO2MAN, which the loader loads first. The port settings are
 // the tests': the BIOS's PADMAN and MCMAN each use their own, read back from SIO2 after they ran.
@@ -86,6 +91,41 @@ static void s_command(u32 command, u32 count, const u8* params, u32* record, u8*
     CpuResumeIntr(state);
 }
 
+#define MOST_SECTORS 16
+static u8 sectors[MOST_SECTORS * 2048];
+
+static u32 fnv1a(const u8* bytes, u32 size) {
+    u32 hash = 2166136261u;
+    for (u32 i = 0; i < size; ++i) {
+        hash = (hash ^ bytes[i]) * 16777619u;
+    }
+    return hash;
+}
+
+// One read through CDVDMAN, as a game's loader makes it, timed.
+static void disc_read(const u32* test, u32* record) {
+    const u32 count = test[1] < MOST_SECTORS ? test[1] : MOST_SECTORS;
+    sceCdRMode mode;
+    mode.trycount = 0;
+    mode.spindlctrl = (u8)test[2];
+    mode.datapattern = (u8)test[3];
+    memset(sectors, 0xEE, sizeof(sectors));
+    record[3] = (u32)sceCdStatus();
+    iop_sys_clock_t start;
+    iop_sys_clock_t end;
+    GetSystemTime(&start);
+    record[0] = (u32)sceCdRead(test[0], count, sectors, &mode);
+    sceCdSync(0);
+    GetSystemTime(&end);
+    record[1] = (u32)sceCdGetError();
+    record[2] = (u32)sceCdStatus();
+    record[4] = (u32)sceCdGetDiskType();
+    const u64 elapsed = ((u64)end.hi << 32 | end.lo) - ((u64)start.hi << 32 | start.lo);
+    record[5] = (u32)elapsed;
+    record[6] = (u32)(elapsed >> 32);
+    record[7] = fnv1a(sectors, count * 2048);
+}
+
 int _start(int argc, char* argv[]) {
     (void)argc;
     (void)argv;
@@ -130,6 +170,12 @@ int _start(int argc, char* argv[]) {
             write(out, record, sizeof(record));
             write(out, results, sizeof(results));
             word += 2 + (word[1] + 3) / 4;
+            ++ran;
+        } else if (kind == 4) {
+            u32 record[8];
+            disc_read(word, record);
+            write(out, record, sizeof(record));
+            word += 4;
             ++ran;
         } else if (kind == 2) {
             // SIO2's registers as whatever ran last left them: SEND3 0-15, SEND1 and SEND2 for

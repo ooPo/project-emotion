@@ -115,6 +115,9 @@ output has, for each, a word of 1, RECV1, RECV2, RECV3 and a word of 0, then the
 back, padded to a word. Kind 2 writes SIO2's registers as they stand, for finding out how a
 driver set them. Kind 3, `command count params...`, is one CDVD S command; its output is whether
 it finished, the S status before and after, the number of result bytes, and 32 bytes of results.
+Kind 4, `sector count spindle pattern`, is a read through CDVDMAN's `sceCdRead`; its output is
+what it returned, the error, the drive status after and before, the disc type, the time it took
+in the IOP's clock as two words, and an FNV-1a hash of the sectors, never the sectors.
 
 To look inside a result:
 
