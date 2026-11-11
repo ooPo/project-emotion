@@ -87,7 +87,9 @@ system checks' MPEG stream and `gs-probe`'s pictures, never from a game.
 Only what's free to share goes in `tests/hardware/results`: never a game's VRAM, which a
 recording from a game holds. `gs-frame` keeps its answers in `build/gsframe` unless told `--save`.
 
-The findings are written up in [gs-hardware.md](gs-hardware.md), [vu-hardware.md](vu-hardware.md),
+[tests/hardware/README.md](../tests/hardware/README.md) explains how the probes work, their files'
+formats, and a table of what each has found. The findings are written up in
+[gs-hardware.md](gs-hardware.md), [vu-hardware.md](vu-hardware.md),
 [ipu-hardware.md](ipu-hardware.md), [vif-hardware.md](vif-hardware.md) and
 [discoveries.md](discoveries.md), with how each was measured.
 
