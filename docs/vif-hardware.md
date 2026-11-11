@@ -24,9 +24,9 @@ relocating the tags' addresses to where the packet landed, and it sends back the
 registers afterwards too.
 
 The suites: `chains`, every kind of tag, CALL and RET to three deep, IRQ with TIE, tags with no
-data, and random chains of them; `formats`, every format both ways, the cycle 4 of 4; `cycles`, CL and WL of every
-relation for a few formats, some masked; `modes`, every mode with masks and TOPS; `fill`, filling
-behind every format.
+data, and random chains of them; `formats`, every format both ways, the cycle 4 of 4; `cycles`,
+CL and WL of every relation for a few formats, some masked; `modes`, every mode with masks and
+TOPS; `fill`, filling behind every format.
 
 Another probe, `scripts/vif-probe`, measured what VIF1 takes of a DMA tag; see
 [discoveries.md](discoveries.md).
