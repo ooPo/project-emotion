@@ -23,7 +23,9 @@ A test can also be a DMA chain, which the probe starts on channel 1 in chain mod
 relocating the tags' addresses to where the packet landed, and it sends back the channel's
 registers afterwards too.
 
-The suites: `chains`, every kind of tag, CALL and RET to three deep, IRQ with TIE, tags with no
+The suites: `programs`, an MPG of small microprograms that log TOP and ITOP (with XTOP and XITOP)
+to data memory each time they run, started by MSCAL, MSCNT and MSCALF among BASE, OFFSET, ITOP,
+flushes and UNPACKs to TOPS; `chains`, every kind of tag, CALL and RET to three deep, IRQ with TIE, tags with no
 data, and random chains of them; `formats`, every format both ways, the cycle 4 of 4; `cycles`,
 CL and WL of every relation for a few formats, some masked; `modes`, every mode with masks and
 TOPS; `fill`, filling behind every format.
@@ -35,6 +37,8 @@ Another probe, `scripts/vif-probe`, measured what VIF1 takes of a DMA tag; see
 
 Every format's elements, signed and unsigned, skipping, masks choosing data, row, column or
 protection field by field, offset and difference modes, and TOPS, for every format but V4-5.
+Starting VU1: the double buffer's TOPS flipping between BASE and BASE + OFFSET at each start, TOP
+and ITOP as a program sees them, through MSCAL, MSCNT and MSCALF, and MPG.
 
 ## What isn't
 

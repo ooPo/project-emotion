@@ -447,6 +447,8 @@ fault becomes a small test, run on the PS2, fixed, and documented.
 - [x] VIF1's UNPACK, measured ([vif-hardware.md](vif-hardware.md)): formats, skipping, masks,
       modes and TOPS match; V2's and V3's extra fields were wrong, now fixed
 - [ ] VIF filling's look-ahead data, V4-5 with modes, and mode 3, measured but not modelled
+- [x] VIF1 starting VU1, measured: MPG, MSCAL, MSCNT, MSCALF, ITOP and the double buffer all
+      match
 - [x] DMA chains to VIF1, measured: every tag, CALL and RET, IRQ with TIE match; a third CALL
       stops the channel, now modelled
 - [ ] Probes for what the census says games use unchecked: the pad and CDVD, the scratchpad

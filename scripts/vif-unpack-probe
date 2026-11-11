@@ -49,6 +49,7 @@ class Test:
         self.words = []
         self.chain_start = None  # Where a chain starts, in quadwords, or None for normal mode
         self.relocations = []    # Words that hold addresses within the packet
+        self.runs_programs = False  # Whether VU1 runs, which sets TOP and ITOP
 
     def put(self, *words):
         self.words += [w & 0xFFFFFFFF for w in words]
@@ -267,7 +268,81 @@ def chains_suite():
     return tests
 
 
-SUITES = {"chains": chains_suite, "formats": formats_suite, "cycles": cycles_suite, "modes": modes_suite,
+# VU1 instructions, for the microprograms below.
+UPPER_NOP, LOWER_NOP, E_BIT = 0x000002FF, 0x8000033C, 1 << 30
+GROUP = 0x40 << 25
+LOG = 80  # Where the programs log, in quadwords of data memory
+
+
+def iaddiu(it, is_, value):
+    return (0x08 << 25) | (((value >> 11) & 0xF) << 21) | (it << 16) | (is_ << 11) | (value & 0x7FF)
+
+
+def isw(it, base, offset, dest):
+    return (0x05 << 25) | (dest << 21) | (it << 16) | (base << 11) | (offset & 0x7FF)
+
+
+def xtop(it): return GROUP | (it << 16) | 0x6BC
+def xitop(it): return GROUP | (it << 16) | 0x6BD
+
+
+def microprogram(lowers):
+    """Pairs with upper NOPs, ending with the E bit and its delay slot, as words for MPG."""
+    pairs = [(lower, UPPER_NOP) for lower in lowers]
+    pairs += [(LOWER_NOP, UPPER_NOP | E_BIT), (LOWER_NOP, UPPER_NOP)]
+    return [w for lower, upper in pairs for w in (lower, upper)]
+
+
+# At pair 0, a program that points VI3 at the log; at pair 8 and every 8 pairs after it, one that
+# logs TOP in x and ITOP in y, then moves VI3 on, so MSCNT has the next copy to run.
+SETUP_PROGRAM = microprogram([iaddiu(3, 0, LOG)] + [LOWER_NOP] * 5)
+LOG_PROGRAM = microprogram([xtop(1), xitop(2), LOWER_NOP, LOWER_NOP, isw(1, 3, 0, 8),
+                            isw(2, 3, 0, 4)] )
+LOG_PROGRAM[-4] = iaddiu(3, 3, 1)  # In the E bit's pair, so each copy is 8 pairs
+
+
+def programs_test(rng, label, steps):
+    """MPG the programs, start the setup one, then each step: a code, with its words."""
+    test = Test(label)
+    test.runs_programs = True
+    code_words = SETUP_PROGRAM + [0, 0] * (8 - len(SETUP_PROGRAM) // 2)
+    for _ in range(4):
+        code_words += LOG_PROGRAM + [0, 0] * (8 - len(LOG_PROGRAM) // 2)
+    test.put(0)  # A NOP, so MPG's data starts on 64 bits
+    test.put(code(0x4A, len(code_words) // 2, 0), *code_words)  # MPG at 0
+    test.put(code(0x14, 0, 0))                                 # MSCAL the setup
+    for step in steps:
+        test.put(*step)
+    test.put(code(0x11), 0, 0, 0)  # FLUSH, so the last program has ended
+    return test
+
+
+def programs_suite():
+    """Starting VU1 from VIF1: MSCAL, MSCNT and MSCALF, the double buffer's TOPS and TOP as BASE
+    and OFFSET give them, ITOP, and UNPACKs that add TOPS, with flushes between."""
+    rng = random.Random("programs")
+    tests = []
+    for n in range(10):
+        steps = [(code(0x03, 0, rng.randrange(4, 24)),), (code(0x02, 0, rng.randrange(1, 24)),)]
+        for i in range(rng.randrange(3, 8)):
+            choice = rng.random()
+            if choice < 0.15:
+                steps.append((code(0x03, 0, rng.randrange(4, 24)),))
+            elif choice < 0.3:
+                steps.append((code(0x02, 0, rng.randrange(1, 24)),))
+            elif choice < 0.4:
+                steps.append((code(0x04, 0, rng.randrange(1024)),))  # ITOP
+            elif choice < 0.5:
+                steps.append((code(0x60, 1, 0x8000 | rng.randrange(8)), 0xC0DE0000 | i))
+            elif choice < 0.6:
+                steps.append((code(rng.choice([0x10, 0x11, 0x13])),))
+            start = rng.choice([0x14, 0x14, 0x17, 0x15])
+            steps.append((code(start, 0, 8 if start != 0x17 else 0),))
+        tests.append(programs_test(rng, f"programs {n}", steps))
+    return tests
+
+
+SUITES = {"programs": programs_suite, "chains": chains_suite, "formats": formats_suite, "cycles": cycles_suite, "modes": modes_suite,
           "fill": fill_suite}
 
 
@@ -350,7 +425,8 @@ def compare(name, tests, ps2, emulated, show):
     differing = 0
     for test, (a_regs, a_mem), (b_regs, b_mem) in zip(tests, ps2, emulated):
         notes = [f"{r} {a_regs[r]:#x} on the PS2, {b_regs[r]:#x} here"
-                 for r in REGISTERS + CHANNEL if a_regs[r] != b_regs[r] and r not in UNSET]
+                 for r in REGISTERS + CHANNEL
+                 if a_regs[r] != b_regs[r] and (test.runs_programs or r not in UNSET)]
         wrong = [i for i, (x, y) in enumerate(zip(a_mem, b_mem)) if x != y]
         if wrong:
             notes.append(f"{len(wrong)} words of VU1 memory differ")
