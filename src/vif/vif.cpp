@@ -176,7 +176,7 @@ void Vif::pump() {
         // A whole quadword of an unpack goes at once, when the burst has room for all of it.
         if (next_word_ == 0 && receiving_ == Receiving::Unpack && words_left_ >= 4 &&
             moved + 4 <= burst_words) {
-            unpack_bytes(reinterpret_cast<const u8*>(words_.data()), sizeof(words_));
+            unpack_bytes(reinterpret_cast<const u8*>(words_.data()), sizeof(words_), 0);
             word_index_ += 4;
             words_left_ -= 4;
             next_word_ = 4;
@@ -460,12 +460,29 @@ void Vif::fill_cycles() {
 }
 
 void Vif::unpack_word(u32 word) {
-    unpack_bytes(reinterpret_cast<const u8*>(&word), sizeof(word));
+    unpack_bytes(reinterpret_cast<const u8*>(&word), sizeof(word), next_word_ * 4);
 }
 
 // New bytes after any left over from before, which a vector is at most 16 of: as many vectors as
 // they make, and what's left kept for the next.
-void Vif::unpack_bytes(const u8* data, std::size_t count) {
+// Where a V3's fourth element is, for a vector at `offset` in unpack_bytes()'s buffer, whose new
+// data, after `kept` bytes left from before, starts `position` bytes into the current quadword:
+// the element after its third, if that's in the same 64 bits of the transfer as the third, as the
+// VIF holds data 64 bits at a time; or null. The third element arrived with the new data, so it's
+// in the current quadword, and so is anything in its 64 bits.
+const u8* Vif::fourth_element(std::size_t offset, std::size_t kept, u32 position) const {
+    if (unpack_components_ != 3) {
+        return nullptr;
+    }
+    const u32 element = unpack_element_bits_ / 8;
+    const s64 third = s64{position} + static_cast<s64>(offset + 2 * element) - static_cast<s64>(kept);
+    if (third < 0 || third / 8 != (third + element) / 8) {
+        return nullptr;
+    }
+    return reinterpret_cast<const u8*>(words_.data()) + third + element;
+}
+
+void Vif::unpack_bytes(const u8* data, std::size_t count, u32 position) {
     std::array<u8, 32> buffer;
     const std::size_t kept = unpack_bytes_.size();
     std::memcpy(buffer.data(), unpack_bytes_.data(), kept);
@@ -478,10 +495,10 @@ void Vif::unpack_bytes(const u8* data, std::size_t count) {
     // Most unpacks write every field as it comes, with no mask, no row added, and no filling.
     if (!unpack_masked_ && mode_ == 0 && unpack_element_bits_ != 5 &&
         write_length_ <= cycle_length_) {
-        used = unpack_plain(buffer.data(), (total / size)) * size;
+        used = unpack_plain(buffer.data(), (total / size), kept, position) * size;
     }
     while (unpack_writes_left_ > 0 && total - used >= size) {
-        unpack_vector(buffer.data() + used);
+        unpack_vector(buffer.data() + used, fourth_element(used, kept, position));
         used += size;
         fill_cycles();
     }
@@ -491,31 +508,43 @@ void Vif::unpack_bytes(const u8* data, std::size_t count) {
 
 namespace {
 
-// One vector's fields, as unpack_vector() makes them, for one element size and count.
-template <u32 bytes, u32 components, bool is_unsigned>
-void decode_vector(const u8* source, std::array<u32, 4>& fields) {
-    for (u32 i = 0; i < components; ++i) {
-        if constexpr (bytes == 4) {
-            std::memcpy(&fields[i], source + i * 4, 4);
-        } else if constexpr (bytes == 2) {
-            u16 raw;
-            std::memcpy(&raw, source + i * 2, 2);
-            fields[i] = is_unsigned ? u32{raw} : static_cast<u32>(static_cast<s32>(static_cast<s16>(raw)));
-        } else {
-            const u8 raw = source[i];
-            fields[i] = is_unsigned ? u32{raw} : static_cast<u32>(static_cast<s32>(static_cast<s8>(raw)));
-        }
-    }
-    if constexpr (components == 1) {
-        fields = {fields[0], fields[0], fields[0], fields[0]};
+// One element, extended as the UNPACK asks.
+template <u32 bytes, bool is_unsigned> u32 element_at(const u8* source) {
+    if constexpr (bytes == 4) {
+        u32 raw;
+        std::memcpy(&raw, source, 4);
+        return raw;
+    } else if constexpr (bytes == 2) {
+        u16 raw;
+        std::memcpy(&raw, source, 2);
+        return is_unsigned ? u32{raw} : static_cast<u32>(static_cast<s32>(static_cast<s16>(raw)));
     } else {
-        for (u32 i = components; i < 4; ++i) {
-            fields[i] = 0;
-        }
+        return is_unsigned ? u32{source[0]}
+                           : static_cast<u32>(static_cast<s32>(static_cast<s8>(source[0])));
     }
 }
 
-using Decoder = void (*)(const u8*, std::array<u32, 4>&);
+// One vector's fields, as unpack_vector() makes them, for one element size and count. What a
+// PS2 writes to the fields a vector hasn't got was measured with scripts/vif-unpack-probe: a V2's
+// z is its x, and its w its y unless the elements are 32 bits, when it's 0. A V3's w is the next
+// element of the data when that's in the same 64 bits of the transfer as its third, and 0
+// otherwise; `fourth` is where that element is, or null.
+template <u32 bytes, u32 components, bool is_unsigned>
+void decode_vector(const u8* source, std::array<u32, 4>& fields, const u8* fourth) {
+    for (u32 i = 0; i < components; ++i) {
+        fields[i] = element_at<bytes, is_unsigned>(source + i * bytes);
+    }
+    if constexpr (components == 1) {
+        fields = {fields[0], fields[0], fields[0], fields[0]};
+    } else if constexpr (components == 2) {
+        fields[2] = fields[0];
+        fields[3] = bytes == 4 ? 0 : fields[1];
+    } else if constexpr (components == 3) {
+        fields[3] = fourth != nullptr ? element_at<bytes, is_unsigned>(fourth) : 0;
+    }
+}
+
+using Decoder = void (*)(const u8*, std::array<u32, 4>&, const u8*);
 
 template <u32 bytes, bool is_unsigned> constexpr std::array<Decoder, 4> decoders_of() {
     return {&decode_vector<bytes, 1, is_unsigned>, &decode_vector<bytes, 2, is_unsigned>,
@@ -533,7 +562,8 @@ constexpr std::array<std::array<std::array<Decoder, 4>, 2>, 3> decoders = {{
 
 // Up to `vectors` whole vectors, written as they are, as unpack_vector() and write_vector()
 // would without a mask, a mode or filling. Returns how many.
-std::size_t Vif::unpack_plain(const u8* data, std::size_t vectors) {
+std::size_t Vif::unpack_plain(const u8* data, std::size_t vectors, std::size_t kept,
+                              u32 position) {
     const u32 size_index = unpack_element_bits_ == 32 ? 0 : unpack_element_bits_ == 16 ? 1 : 2;
     const Decoder decode =
         decoders[size_index][unpack_unsigned_ ? 1 : 0][unpack_components_ - 1];
@@ -545,7 +575,7 @@ std::size_t Vif::unpack_plain(const u8* data, std::size_t vectors) {
     const std::size_t count = std::min<std::size_t>(vectors, unpack_writes_left_);
     std::array<u32, 4> fields;
     for (std::size_t i = 0; i < count; ++i) {
-        decode(data + i * size, fields);
+        decode(data + i * size, fields, fourth_element(i * size, kept, position));
         std::memcpy(memory.data() + (unpack_address_ * quadword_size & wrap), fields.data(), 16);
         ++unpack_cycle_;
         if (unpack_cycle_ == write_length_) {
@@ -558,7 +588,7 @@ std::size_t Vif::unpack_plain(const u8* data, std::size_t vectors) {
     return count;
 }
 
-void Vif::unpack_vector(const u8* source) {
+void Vif::unpack_vector(const u8* source, const u8* fourth) {
     std::array<u32, 4> fields{};
 
     if (unpack_element_bits_ == 5) {
@@ -567,22 +597,9 @@ void Vif::unpack_vector(const u8* source) {
         fields = {bits(u32{pixel}, 4, 0) << 3, bits(u32{pixel}, 9, 5) << 3,
                   bits(u32{pixel}, 14, 10) << 3, bits(u32{pixel}, 15, 15) << 7};
     } else {
-        const u32 element_size = unpack_element_bits_ / 8;
-
-        for (u32 i = 0; i < unpack_components_; ++i) {
-            u32 raw = 0;
-            std::memcpy(&raw, source + i * element_size, element_size);
-
-            if (!unpack_unsigned_ && element_size == 2) {
-                raw = static_cast<u32>(sign_extend<16>(raw));
-            } else if (!unpack_unsigned_ && element_size == 1) {
-                raw = static_cast<u32>(sign_extend<8>(raw));
-            }
-            fields[i] = raw;
-        }
-        if (unpack_components_ == 1) {
-            fields = {fields[0], fields[0], fields[0], fields[0]};
-        }
+        const u32 size_index = unpack_element_bits_ == 32 ? 0 : unpack_element_bits_ == 16 ? 1 : 2;
+        decoders[size_index][unpack_unsigned_ ? 1 : 0][unpack_components_ - 1](source, fields,
+                                                                               fourth);
     }
 
     write_vector(fields, true);

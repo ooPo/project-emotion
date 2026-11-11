@@ -107,13 +107,42 @@ TEST_CASE("VIF: 16-bit data extends by sign, unless told otherwise") {
     CHECK(rig.data(1, 0) == 0xFFFE);
 }
 
-TEST_CASE("VIF: V2-16 fills X and Y") {
+TEST_CASE("VIF: V2-16 fills X and Y, and repeats them in Z and W") {
     Rig rig;
 
     rig.send({code(unpack_v2_16, 1, 0), 0x00200010});
 
     CHECK(rig.data(0, 0) == 0x10);
     CHECK(rig.data(0, 1) == 0x20);
+    CHECK(rig.data(0, 2) == 0x10); // As a PS2 does (scripts/vif-unpack-probe)
+    CHECK(rig.data(0, 3) == 0x20);
+}
+
+TEST_CASE("VIF: V2-32 repeats X in Z, and W is 0 when Y is in the next 64 bits") {
+    Rig rig;
+
+    // The data starts in the second word of the quadword, so each vector's Y is in the next
+    // 64 bits of the transfer.
+    rig.send({code(0x64, 2, 0), 11, 22, 33, 44});
+
+    CHECK(rig.data(0, 2) == 11);
+    CHECK(rig.data(0, 3) == 0);
+    CHECK(rig.data(1, 2) == 33);
+    CHECK(rig.data(1, 3) == 0);
+}
+
+TEST_CASE("VIF: a V3's W is the next element, when it's in the same 64 bits as its Z") {
+    Rig rig;
+
+    // V3-16 from the second word on: the first vector's Z, halfword 2, shares 64 bits with
+    // halfword 3; the second's, halfword 5, is the last of its 64 bits, so its W is 0.
+    rig.send({code(0x69, 2, 0), 0x00020001, 0x00040003, 0x00060005, 0x00080007});
+
+    CHECK(rig.data(0, 2) == 3);
+    CHECK(rig.data(0, 3) == 4);
+    CHECK(rig.data(1, 0) == 4);
+    CHECK(rig.data(1, 2) == 6);
+    CHECK(rig.data(1, 3) == 0);
 }
 
 TEST_CASE("VIF: V4-8 uses one byte for each field") {

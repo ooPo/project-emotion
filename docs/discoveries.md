@@ -2256,6 +2256,17 @@ surroundings marked. Both renderers now draw lines and mipmaps as measured, and 
 of detail's logarithm exactly, which matches a PS2's levels for 85% of pixels where 4 bits of
 mantissa matched 75%.
 
+### What VIF1 writes to the fields a vector hasn't got
+
+*Measured.* A new probe (`scripts/vif-unpack-probe`, [vif-hardware.md](vif-hardware.md)) sends
+VIF1 packets coded to order and reads VU1's memory back. Every format's elements, skipping, masks,
+modes and TOPS were right. The fields a V2 or V3 vector hasn't got, which the manual leaves
+undefined and the emulator wrote as 0, aren't: a V2's Z is its X and its W its Y, and a V3's W is
+the next element of the data, but only when that's in the same 64 bits of the transfer as the
+element before, so it comes and goes from vector to vector. The VIF seems to hold its data 64 bits
+at a time. Filling, where WL is more than CL, writes the next vector's data decoded as a V2, not
+the row; no game measured relies on that, so it's written down and not yet modelled.
+
 ## Still unexplained
 
 - What the block at `0x1A000000` is.

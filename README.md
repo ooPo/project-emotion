@@ -4,9 +4,10 @@ An educational PlayStation 2 emulator in C++23, named after the PS2's Emotion En
 
 It aims to reproduce the hardware faithfully, held to a real console, and to record what the
 hardware does where the manuals stop. Where they fall short, the GS's rules, VU1's timing, the
-IPU's decoding, and the EE's interrupts and registers were measured on a real PS2 over ps2link,
-and are written up in [GS hardware](docs/gs-hardware.md), [VU1 hardware](docs/vu-hardware.md),
-[IPU hardware](docs/ipu-hardware.md) and [Discoveries](docs/discoveries.md).
+IPU's decoding, VIF1's unpacking, and the EE's interrupts and registers were measured on a real
+PS2 over ps2link, and are written up in [GS hardware](docs/gs-hardware.md),
+[VU1 hardware](docs/vu-hardware.md), [IPU hardware](docs/ipu-hardware.md),
+[VIF hardware](docs/vif-hardware.md) and [Discoveries](docs/discoveries.md).
 
 It's written to be read. Each chip is modelled on its own, knows only the ports it talks
 through, and is shaped like the hardware it stands for. Every run is exactly repeatable, on any
@@ -151,9 +152,9 @@ stops or draws wrongly, and the traps found so far.
   kept as the work goes.
 - [Testing and tooling](docs/testing.md): what holds the emulator to its references, the tools
   for the console, and how to look into a fault.
-- [GS hardware](docs/gs-hardware.md), [VU1 hardware](docs/vu-hardware.md) and
-  [IPU hardware](docs/ipu-hardware.md): what was measured on a real PS2, for anyone writing for
-  it or emulating it.
+- [GS hardware](docs/gs-hardware.md), [VU1 hardware](docs/vu-hardware.md),
+  [IPU hardware](docs/ipu-hardware.md) and [VIF hardware](docs/vif-hardware.md): what was
+  measured on a real PS2, for anyone writing for it or emulating it.
 - [Decoupling](docs/decoupling.md): how the threads were taken out of lockstep, and what held
   them back.
 - [The graphics domain](docs/graphics-domain.md): where VIF1's, VU1's and the GIF's time goes,

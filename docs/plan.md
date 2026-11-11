@@ -443,8 +443,12 @@ fault becomes a small test, run on the PS2, fixed, and documented.
       region clamping and repeating match; lines (coverage and shading) and bilinear filtering
       past mip level 0 were wrong, now measured and fixed ([gs-hardware.md](gs-hardware.md))
 - [ ] The level of detail from Q: 85% of pixels choose a PS2's level; how Q is interpolated
-- [ ] Probes for what the census says games use unchecked: VIF UNPACK's formats, masks and
-      modes, DMA's tags and chains, the pad and CDVD
+- [x] Texture formats, palettes, alpha expansion and texture functions, measured: all match
+- [x] VIF1's UNPACK, measured ([vif-hardware.md](vif-hardware.md)): formats, skipping, masks,
+      modes and TOPS match; V2's and V3's extra fields were wrong, now fixed
+- [ ] VIF filling's look-ahead data, V4-5 with modes, and mode 3, measured but not modelled
+- [ ] Probes for what the census says games use unchecked: DMA's tags and chains, the pad and
+      CDVD
 - [ ] Games further on, each fault reduced to a test: Final Fantasy X's first battle, after its
       blitzball film, which decodes into noise and blocks of black
 - [x] Tooling for iterating: `scripts/play`, with recipes and checkpoints for each game in

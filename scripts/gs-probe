@@ -950,6 +950,126 @@ def marked_mipmaps(seed, filters):
     return commands
 
 
+TEXA = 0x3B
+PSMCT16S, PSMT8, PSMT4, PSMT8H, PSMT4HL, PSMT4HH = 0x0A, 0x13, 0x14, 0x1B, 0x24, 0x2C
+BITS_PER_PIXEL = {PSMCT32: 32, PSMCT24: 24, PSMCT16: 16, PSMCT16S: 16, PSMT8: 8, PSMT4: 4,
+                  PSMT8H: 8, PSMT4HL: 4, PSMT4HH: 4}
+
+
+def upload_packed(commands, block, width_units, psm, width, height, values):
+    """Writes pixels of any format into VRAM through HWREG, packed as a transfer packs them:
+    little-endian, each pixel its format's bits (24 for PSMCT24)."""
+    bits = BITS_PER_PIXEL[psm]
+    stream = 0
+    for i, value in enumerate(values):
+        stream |= (value & ((1 << bits) - 1)) << (i * bits)
+    total = width * height * bits
+    total += -total % 128
+    commands.reg(BITBLTBUF, (block << 32) | (width_units << 48) | (psm << 56))
+    commands.reg(TRXPOS, 0)
+    commands.reg(TRXREG, width | (height << 32))
+    commands.reg(TRXDIR, 0)
+    for at in range(0, total, 64):
+        commands.reg(HWREG, (stream >> at) & (2**64 - 1))
+    commands.reg(TEXFLUSH, 0)
+
+
+def texture_formats(seed):
+    """Sprites over random textures of every format, paletted ones through random palettes of
+    32 and 16 bits, with TEXA's alpha expansion varied, drawn with DECAL and the texture's alpha,
+    so each pixel is a texel as the GS reads it. Texels are magnified, so each shows whole."""
+    random_ = random.Random(seed)
+    commands = Commands()
+    setup(commands)
+    clear(commands)
+    # Each format's 64x64 texture in a buffer 128 wide, eight pages apart.
+    formats = [PSMCT32, PSMCT24, PSMCT16, PSMCT16S, PSMT8, PSMT4, PSMT8H, PSMT4HL, PSMT4HH]
+    base = {}
+    for n, psm in enumerate(formats):
+        block = (TEXTURE_PAGE + 8 * n) * 32
+        base[psm] = block
+        if psm in (PSMT8H, PSMT4HL, PSMT4HH):
+            # These live in the upper bits of 32-bit pixels, which hold something else too.
+            upload_packed(commands, block, 2, PSMCT32, 64, 64,
+                          [random_.getrandbits(32) for _ in range(64 * 64)])
+        values = [random_.getrandbits(BITS_PER_PIXEL[psm]) for _ in range(64 * 64)]
+        if psm in (PSMCT16, PSMCT16S):
+            # Plenty of black, which TEXA's AEM makes clear.
+            values = [v if random_.random() < 0.8 else v & 0x8000 for v in values]
+        upload_packed(commands, block, 2, psm, 64, 64, values)
+    # Palettes: 256 entries as 16x16, in 32 and 16 bits.
+    palette_32 = (TEXTURE_PAGE + 8 * len(formats)) * 32
+    palette_16 = palette_32 + 32
+    upload_packed(commands, palette_32, 1, PSMCT32, 16, 16,
+                  [random_.getrandbits(32) for _ in range(256)])
+    upload_packed(commands, palette_16, 1, PSMCT16, 16, 16,
+                  [random_.getrandbits(16) if random_.random() < 0.8 else 0 for _ in range(256)])
+    commands.reg(CLAMP_1, 0)
+    commands.reg(TEX1_1, 0)
+    for index, (x, y) in enumerate(cells()):
+        scissor(commands, x, y, x + CELL - 1, y + CELL - 1)
+        psm = formats[index % len(formats)]
+        paletted = psm in (PSMT8, PSMT4, PSMT8H, PSMT4HL, PSMT4HH)
+        clut_16 = paletted and (index // len(formats)) % 2 == 1
+        four_bit = psm in (PSMT4, PSMT4HL, PSMT4HH)
+        offset = random_.randrange(16) if four_bit and not clut_16 else random_.randrange(32) if four_bit else 0
+        commands.reg(TEXA, random_.randrange(256) | (random_.randrange(2) << 15) |
+                     (random_.randrange(256) << 32))
+        # Loading the palette with CLD 1 each time, so each cell's choice takes.
+        commands.reg(TEX0_1, base[psm] | (2 << 14) | (psm << 20) | (6 << 26) | (6 << 30) |
+                     (1 << 34) | (1 << 35) |
+                     ((palette_16 if clut_16 else palette_32) << 37) |
+                     ((PSMCT16 if clut_16 else PSMCT32) << 51) | (offset << 56) |
+                     ((1 if paletted else 0) << 61))
+        commands.reg(PRIM, SPRITE | TEXTURED | USE_UV)
+        color(commands, 0x80, 0x80, 0x80)
+        u0, v0 = random_.randrange(48), random_.randrange(48)
+        commands.reg(UV, (u0 * 16) | ((v0 * 16) << 16))
+        vertex(commands, x * 16, y * 16)
+        commands.reg(UV, ((u0 + 16) * 16) | ((v0 + 16) * 16 << 16))
+        vertex(commands, (x + CELL) * 16, (y + CELL) * 16)
+    commands.read(FRAME_PAGE, PSMCT32)
+    return commands
+
+
+def texture_functions(seed):
+    """Gouraud triangles and flat sprites over a random 32-bit texture, with every texture
+    function and with the texture's alpha or the vertex's, over a random background, half of
+    them blended."""
+    random_ = random.Random(seed)
+    commands = Commands()
+    setup(commands)
+    clear(commands)
+    random_background(commands, random_, FRAME_PAGE)
+    upload(commands, TEXTURE_PAGE * 32, 1, PSMCT32, 64, 64,
+           [random_.getrandbits(32) for _ in range(64 * 64)])
+    commands.reg(CLAMP_1, 0)
+    commands.reg(TEX1_1, 0)
+    commands.reg(ALPHA_1, 0 | (1 << 2) | (0 << 4) | (1 << 6))
+    for index, (x, y) in enumerate(cells()):
+        scissor(commands, x, y, x + CELL - 1, y + CELL - 1)
+        function, alpha = index % 4, (index // 4) % 2
+        commands.reg(TEX0_1, (TEXTURE_PAGE * 32) | (1 << 14) | (PSMCT32 << 20) | (6 << 26) |
+                     (6 << 30) | (alpha << 34) | (function << 35))
+        blended = BLENDED if (index // 8) % 2 else 0
+        if (index // 16) % 2:
+            commands.reg(PRIM, SPRITE | TEXTURED | USE_UV | blended)
+            color(commands, random_.randrange(256), random_.randrange(256),
+                  random_.randrange(256), random_.randrange(256))
+            for _ in range(2):
+                commands.reg(UV, random_.randrange(64 * 16) | (random_.randrange(64 * 16) << 16))
+                vertex(commands, *point_in(random_, x, y, index % 3))
+        else:
+            commands.reg(PRIM, TRIANGLE | GOURAUD | TEXTURED | USE_UV | blended)
+            for _ in range(3):
+                color(commands, random_.randrange(256), random_.randrange(256),
+                      random_.randrange(256), random_.randrange(256))
+                commands.reg(UV, random_.randrange(64 * 16) | (random_.randrange(64 * 16) << 16))
+                vertex(commands, *point_in(random_, x, y, index % 3))
+    commands.read(FRAME_PAGE, PSMCT32)
+    return commands
+
+
 SUITES = {
     "flat-triangles": lambda: triangles(False, 1),
     "gouraud-triangles": lambda: triangles(True, 2),
@@ -1010,6 +1130,8 @@ SUITES = {
     "steep-gouraud-lines": lambda: steep_gouraud_lines(31),
     "marked-mipmaps": lambda: marked_mipmaps(32, [0, 1, 2, 3, 4, 5]),
     "marked-bilinear-mipmaps": lambda: marked_mipmaps(33, [1, 4, 5]),
+    "texture-formats": lambda: texture_formats(34),
+    "texture-functions": lambda: texture_functions(35),
 }
 # Each colour suite again, measuring depth: the same triangles, red as Z, named z-<suite>.
 for _name in ["unit-ramps", "ramps", "shallow-ramps", "shallow-ramps-3", "vertical-ramps",

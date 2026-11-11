@@ -384,6 +384,16 @@ differ by a level either way, most likely from how Q is interpolated across the 
 isn't measured yet. The emulator had used Q's exponent and 4 bits of its mantissa, which got 75%,
 and now works the logarithm out to 10 bits.
 
+### Texture formats and functions
+
+Measured with `texture-formats`, sprites over random textures of every format (PSMCT32, 24, 16
+and 16S, PSMT8, PSMT4, and PSMT8H, PSMT4HL and PSMT4HH in the upper bits of 32-bit pixels), the
+paletted ones through random 32- and 16-bit palettes in CSM1's layout, with TEXA's alpha expansion
+varied; and `texture-functions`, every texture function with the texture's alpha and without,
+over Gouraud triangles and flat sprites, half of them blended. The formats, palettes and alpha
+expansion match a PS2's in every pixel, and MODULATE, DECAL, HIGHLIGHT and HIGHLIGHT2 in every
+pixel of the sprites; triangles differ only by Gouraud colour's steps.
+
 ### Other modes
 
 These match a PS2's apart from what's already described above:

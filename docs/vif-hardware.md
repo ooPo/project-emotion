@@ -1,0 +1,60 @@
+# VIF1, measured on hardware
+
+What a real PlayStation 2's VIF1 writes to VU1's data memory for UNPACK, measured by sending it
+packets made to order and reading the memory and VIF1's registers back. It's written for anyone
+writing VIF packets or emulating the VIF, who needs more than the EE User's Manual says.
+
+Everything here was measured on one console, a networked PS2 running ps2link. The data is in
+`tests/hardware/results`, as `vif-*.in.gz` and `vif-*.out.gz`, and `scripts/vif-unpack-probe`
+repeats every measurement; `--offline` compares the emulator with the saved answers.
+
+## How it's measured
+
+`scripts/vif-unpack-probe` makes packets: the codes that set up an UNPACK (STCYCL, STMOD, STMASK,
+STROW, STCOL, BASE and OFFSET), then the UNPACK and random data, at random over every format,
+signedness, cycle, mode and mask, with and without TOPS. In every packet the UNPACK's code is the
+first word of a quadword, so its data starts in the second. `tests/hardware/vif_unpack_probe.c`
+resets VIF1, fills VU1's data memory with a pattern, sends a packet through DMA channel 1 in
+normal mode, and sends back the memory and every VIF1 register. The emulator runs the same program
+after its BIOS. ITOP and TOP aren't compared: only MSCAL sets them, so on a PS2 they keep what an
+earlier program left, and a reset doesn't clear them.
+
+The suites: `formats`, every format both ways, the cycle 4 of 4; `cycles`, CL and WL of every
+relation for a few formats, some masked; `modes`, every mode with masks and TOPS; `fill`, filling
+behind every format.
+
+Another probe, `scripts/vif-probe`, measured what VIF1 takes of a DMA tag; see
+[discoveries.md](discoveries.md).
+
+## What's the same as the manual says
+
+Every format's elements, signed and unsigned, skipping, masks choosing data, row, column or
+protection field by field, offset and difference modes, and TOPS, for every format but V4-5.
+
+## What isn't
+
+### The fields a vector hasn't got
+
+The manual leaves them undefined. A PS2 writes:
+
+- **V2:** Z is X. W is Y, if Y is in the same 64 bits of the transfer as X; otherwise 0, which
+  happens only for V2-32 starting in a word's second half of 64 bits.
+- **V3:** W is the next element of the data, if that's in the same 64 bits of the transfer as the
+  vector's Z; otherwise 0. So whether a V3's W is data depends on where in the transfer the vector
+  falls: V3-32 vectors alternate, V3-16 vectors go yes, no, yes, yes, from the second word of a
+  quadword.
+
+Both fit the VIF holding its data 64 bits at a time, and reading what's left in the 64 bits it
+has. Every one of 52 tests of every format now matches; the emulator had written 0 to all of
+these.
+
+## Measured, not yet modelled
+
+- **Filling.** When WL is more than CL, the vectors written without data aren't the row: they're
+  the data at the next vector's start, decoded as a V2 of the same element size (the next element,
+  then the one after it if that's in the same 64 bits, else 0, then those again), or broadcast for
+  S formats. The VIF looks ahead without taking the data. Only Gran Turismo 4 fills, among the
+  games measured, with masks that choose the row for every filled field, which hides this.
+- **V4-5 with modes.** Offset and difference modes don't add the row to V4-5's fields, and its W
+  is sometimes 0 where the alpha bit is set, under masks. No game measured uses V4-5.
+- **Mode 3** changes the row registers, unlike the emulator. No game measured uses it.

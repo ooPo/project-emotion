@@ -66,9 +66,10 @@ private:
     void begin_unpack(u32 command, u32 number, u32 immediate);
     void note_unpack(u32 command, u32 immediate) const;
     void unpack_word(u32 word);
-    void unpack_bytes(const u8* data, std::size_t count);
-    std::size_t unpack_plain(const u8* data, std::size_t vectors);
-    void unpack_vector(const u8* source);
+    void unpack_bytes(const u8* data, std::size_t count, u32 position);
+    std::size_t unpack_plain(const u8* data, std::size_t vectors, std::size_t kept, u32 position);
+    void unpack_vector(const u8* source, const u8* fourth);
+    const u8* fourth_element(std::size_t offset, std::size_t kept, u32 position) const;
     void write_vector(const std::array<u32, 4>& source, bool has_data);
     void fill_cycles();
     bool in_fill_cycle() const;

@@ -14,9 +14,9 @@ in, SIO2 and CDVD commands. This makes those censuses and compares them.
   build/usage/games/<game>/<from>-<to>.tsv. Missing checkpoints are made first, as scripts/play
   makes them. With no games named, it does every game in the file.
 - probes: the census of the programs whose results have been compared with a PS2's: every GS suite
-  and frame recording in tests/hardware/results, through gs-replay; every IPU suite there, through
-  the IPU probe; and the other probe programs in build/*probe, through the emulator after the
-  BIOS, each counted from when it starts. Into build/usage/probes.
+  and frame recording in tests/hardware/results, through gs-replay; every IPU and VIF suite there,
+  through its probe program; and the other probe programs in build/*probe, through the emulator
+  after the BIOS, each counted from when it starts. Into build/usage/probes.
 - report: everything the games' censuses hold that the probes' don't, by family, with the games
   that use each and the stretch where each first does, so a probe can be written for it and a
   checkpoint chosen to reproduce it: first the parts of features (a texture format, a blending
@@ -52,8 +52,11 @@ TAIL = 30  # Seconds run past a game's last checkpoint
 PROGRAMS = {"vif-probe": "build/vifprobe/vif_probe.elf", "gif-probe": "build/gifprobe/gif_probe.elf",
             "ee-probe": "build/eeprobe/ee_probe.elf"}
 PROGRAM_SECONDS = 12
-IPU_PROBE = ROOT / "build/ipuprobe/ipu_probe.elf"
-IPU_SECONDS = 30
+# Probe programs that run saved inputs from tests/hardware/results: the results' prefix, the
+# program, and the script that builds it.
+INPUT_PROBES = [("ipu-", ROOT / "build/ipuprobe/ipu_probe.elf", "ipu-probe"),
+                ("vif-", ROOT / "build/vifunpackprobe/vif_unpack_probe.elf", "vif-unpack-probe")]
+INPUT_SECONDS = 30
 
 
 def load_play():
@@ -135,18 +138,20 @@ def probes_command():
             subprocess.run([REPLAY, "--usage", out / f"{suite}.tsv", commands,
                             pathlib.Path(scratch, "output")], check=True,
                            stdout=subprocess.DEVNULL)
-        # The IPU probe's suites, each run by the probe program from its saved commands.
-        ipu_suites = sorted(RESULTS.glob("ipu-*.in.gz"))
-        if ipu_suites and not IPU_PROBE.exists():
-            print(f"ipu-probe: {IPU_PROBE.relative_to(ROOT)} is missing; run scripts/ipu-probe")
-        for saved in ipu_suites if IPU_PROBE.exists() else []:
-            folder = pathlib.Path(scratch, saved.name)
-            folder.mkdir()
-            (folder / "probe.in").write_bytes(gzip.decompress(saved.read_bytes()))
-            subprocess.run([EMULATOR, "--usage", out / f"{saved.name[:-len('.in.gz')]}.tsv",
-                            "--bios", BIOS, "--host", folder, "--elf", IPU_PROBE,
-                            str(IPU_SECONDS * CYCLES_PER_SECOND)], cwd=folder, check=False,
-                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        # Suites of the probes that read their input, each run by its program from what's saved.
+        for prefix, program, script in INPUT_PROBES:
+            saved_inputs = sorted(RESULTS.glob(f"{prefix}*.in.gz"))
+            if saved_inputs and not program.exists():
+                print(f"{script}: {program.relative_to(ROOT)} is missing; run scripts/{script}")
+                continue
+            for saved in saved_inputs:
+                folder = pathlib.Path(scratch, saved.name)
+                folder.mkdir()
+                (folder / "probe.in").write_bytes(gzip.decompress(saved.read_bytes()))
+                subprocess.run([EMULATOR, "--usage", out / f"{saved.name[:-len('.in.gz')]}.tsv",
+                                "--bios", BIOS, "--host", folder, "--elf", program,
+                                str(INPUT_SECONDS * CYCLES_PER_SECOND)], cwd=folder, check=False,
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         for name, program in PROGRAMS.items():
             if not (ROOT / program).exists():
                 print(f"{name}: {program} is missing; run scripts/{name} to build it")

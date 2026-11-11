@@ -1,0 +1,267 @@
+#!/usr/bin/env python3
+"""Holds the emulator's VIF1 UNPACK to a real PS2's, packet by packet.
+
+usage: vif-unpack-probe [--only <suite>] [--host <address>] [--offline] [--show <n>]
+
+Each suite is a list of VIF packets made here: the codes that set up an UNPACK (STCYCL, STMOD,
+STMASK, STROW, STCOL, BASE, OFFSET), then the UNPACK and its data, at random over every format,
+signedness, cycle, mode and mask, and with and without TOPS. tests/hardware/vif_unpack_probe.c
+sends each to VIF1 through DMA channel 1 on a PS2, through scripts/ps2link, and sends back VU1's
+data memory and VIF1's registers; the emulator runs the same program after its BIOS, with --host
+serving the same files. This compares the two. The PS2's answers are kept in
+tests/hardware/results, so --offline compares with those instead of asking the console again.
+--show prints that many differing words of each test that differs.
+"""
+
+import argparse
+import gzip
+import pathlib
+import random
+import struct
+import subprocess
+import sys
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+WORK = ROOT / "build/vifunpackprobe"
+RESULTS = ROOT / "tests/hardware/results"
+EMULATOR = ROOT / "build/release/src/ps2emu"
+BIOS = ROOT / "bios/SCPH-39001_BIOS_V7_USA_160.BIN"
+PS2DEV = ROOT / "scripts/ps2dev"
+EMULATED_CYCLES = 294_912_000 * 30
+DUMP_QWC = 96
+REGISTERS = ["went", "STAT", "ERR", "MARK", "CYCLE", "MODE", "NUM", "MASK", "CODE", "ITOPS",
+             "BASE", "OFST", "TOPS", "ITOP", "TOP", "ROW0", "ROW1", "ROW2", "ROW3", "COL0",
+             "COL1", "COL2", "COL3", "spare"]
+# Registers no test sets, which on a PS2 keep what an earlier program left: only MSCAL sets them.
+UNSET = {"ITOP", "TOP"}
+FORMATS = {(vn, vl): f"{['S', 'V2', 'V3', 'V4'][vn]}-{[32, 16, 8, 5][vl]}"
+           for vn in range(4) for vl in range(4) if vl != 3 or vn == 3}
+
+
+def code(command, number=0, immediate=0, interrupt=False):
+    return (command << 24) | (number << 16) | immediate | (1 << 31 if interrupt else 0)
+
+
+class Test:
+    def __init__(self, label):
+        self.label = label
+        self.words = []
+
+    def put(self, *words):
+        self.words += [w & 0xFFFFFFFF for w in words]
+
+    def packet(self):
+        words = self.words + [0] * (-len(self.words) % 4)
+        return struct.pack(f"<{len(words)}I", *words)
+
+
+def unpack_words(vn, vl, reads):
+    bits = 16 if (vn, vl) == (3, 3) else (vn + 1) * [32, 16, 8, 5][vl]
+    return (reads * bits + 31) // 32
+
+
+def reads_of(number, cl, wl):
+    """How many vectors an UNPACK of `number` writes reads from its data: all of them, except
+    when filling, where only the first CL of each WL do."""
+    if wl > cl:
+        return number // wl * cl + min(number % wl, cl)
+    return number
+
+
+def random_unpack(rng, label, vn, vl, unsigned, cl, wl, mode, mask, tops):
+    test = Test(label)
+    number = rng.randint(1, 20)
+    address = rng.randrange(32)
+    test.put(code(0x01, 0, cl | (wl << 8)))       # STCYCL
+    test.put(code(0x05, 0, mode))                  # STMOD
+    test.put(code(0x20), mask if mask is not None else rng.getrandbits(32))  # STMASK
+    test.put(code(0x30), *[rng.getrandbits(32) for _ in range(4)])  # STROW
+    test.put(code(0x31), *[rng.getrandbits(32) for _ in range(4)])  # STCOL
+    base = rng.randrange(16)
+    test.put(code(0x03, 0, base))                  # BASE
+    test.put(code(0x02, 0, rng.randrange(16)))     # OFFSET, which makes TOPS BASE
+    masked = 1 if mask is not None else 0
+    command = 0x60 | (masked << 4) | (vn << 2) | vl
+    test.put(code(command, number & 0xFF, address | (int(unsigned) << 14) | (int(tops) << 15)))
+    words = unpack_words(vn, vl, reads_of(number, cl, wl))
+    test.put(*[rng.getrandbits(32) for _ in range(words)])
+    # The data ends on a word: what follows is read as codes, so NOPs.
+    test.put(0, 0, 0, 0)
+    return test
+
+
+def formats_suite():
+    """Every format, signed and unsigned, with the cycle 4 of 4, mode 0, no mask."""
+    rng = random.Random("formats")
+    tests = []
+    for (vn, vl), name in FORMATS.items():
+        for unsigned in [False, True]:
+            for _ in range(2):
+                tests.append(random_unpack(rng, f"{name} {'unsigned' if unsigned else 'signed'}",
+                                           vn, vl, unsigned, 4, 4, 0, None, False))
+    return tests
+
+
+def cycles_suite():
+    """Skipping and filling: CL and WL of every relation, for a few formats, with masks that ask
+    for the row, the column and protection in the filled vectors."""
+    rng = random.Random("cycles")
+    tests = []
+    shapes = [(1, 1), (4, 4), (4, 2), (2, 4), (3, 1), (1, 3), (4, 1), (2, 3), (8, 4), (1, 8)]
+    for cl, wl in shapes:
+        for vn, vl in [(3, 0), (2, 1), (0, 2), (3, 3)]:
+            mask = rng.getrandbits(32) if rng.random() < 0.5 else None
+            tests.append(random_unpack(rng, f"CL {cl} WL {wl} {FORMATS[(vn, vl)]}"
+                                       f"{' masked' if mask is not None else ''}",
+                                       vn, vl, rng.random() < 0.5, cl, wl, 0, mask, False))
+    return tests
+
+
+def modes_suite():
+    """Offset and difference modes, and mode 3, with masks of every kind, and TOPS."""
+    rng = random.Random("modes")
+    tests = []
+    for mode in range(4):
+        for vn, vl in [(3, 0), (3, 1), (3, 2), (2, 0), (1, 1), (0, 0), (3, 3)]:
+            for masked in [False, True]:
+                mask = rng.getrandbits(32) if masked else None
+                tops = rng.random() < 0.3
+                tests.append(random_unpack(rng, f"mode {mode} {FORMATS[(vn, vl)]}"
+                                           f"{' masked' if masked else ''}{' +TOPS' if tops else ''}",
+                                           vn, vl, rng.random() < 0.5,
+                                           rng.choice([4, 2, 1]), rng.choice([4, 2, 1]), mode, mask,
+                                           tops))
+    return tests
+
+
+def fill_suite():
+    """Filling behind every format, CL 1 of WL 2 and 2 of 3, unmasked, so the filled vectors
+    show what the VIF makes of data it doesn't take."""
+    rng = random.Random("fill")
+    tests = []
+    for (vn, vl), name in FORMATS.items():
+        for unsigned in [False, True]:
+            for cl, wl in [(1, 2), (2, 3)]:
+                tests.append(random_unpack(rng, f"CL {cl} WL {wl} {name} "
+                                           f"{'unsigned' if unsigned else 'signed'}",
+                                           vn, vl, unsigned, cl, wl, 0, None, False))
+    return tests
+
+
+SUITES = {"formats": formats_suite, "cycles": cycles_suite, "modes": modes_suite,
+          "fill": fill_suite}
+
+
+def data_of(tests):
+    out = bytearray(b"VIFPROB1")
+    for test in tests:
+        packet = test.packet()
+        out += struct.pack("<II", len(packet) // 16, DUMP_QWC)
+        out += bytes(-len(out) % 16)
+        out += packet
+    return bytes(out) + struct.pack("<II", 0, 0)
+
+
+def parse(output, count):
+    size = 24 * 4 + DUMP_QWC * 16
+    results = []
+    for n in range(count):
+        chunk = output[n * size:(n + 1) * size]
+        registers = struct.unpack("<24I", chunk[:96])
+        memory = struct.unpack(f"<{DUMP_QWC * 4}I", chunk[96:])
+        results.append((dict(zip(REGISTERS, registers)), memory))
+    return results
+
+
+def build_probe():
+    WORK.mkdir(parents=True, exist_ok=True)
+    elf = WORK / "vif_unpack_probe.elf"
+    source = ROOT / "tests/hardware/vif_unpack_probe.c"
+    if elf.exists() and elf.stat().st_mtime >= source.stat().st_mtime:
+        return
+    script = ("mips64r5900el-ps2-elf-gcc -O2 -G0 -Wall -D_EE -I$PS2SDK/ee/include "
+              "-I$PS2SDK/common/include -T$PS2SDK/ee/startup/linkfile -L$PS2SDK/ee/lib "
+              "-Wl,-zmax-page-size=128 tests/hardware/vif_unpack_probe.c "
+              "-o build/vifunpackprobe/vif_unpack_probe.elf -lkernel")
+    subprocess.run([PS2DEV, "sh", "-c", script], cwd=ROOT, check=True)
+
+
+def run_on_ps2(name, data, host, offline):
+    saved_in = RESULTS / f"vif-{name}.in.gz"
+    saved_out = RESULTS / f"vif-{name}.out.gz"
+    if offline:
+        if not saved_out.exists() or gzip.decompress(saved_in.read_bytes()) != data:
+            sys.exit(f"{name}: no saved answer from the PS2 for these packets")
+        return gzip.decompress(saved_out.read_bytes())
+    build_probe()
+    (WORK / "probe.in").write_bytes(data)
+    (WORK / "probe.out").unlink(missing_ok=True)
+    result = subprocess.run([ROOT / "scripts/ps2link", "--reset", "--host", host, "--root", WORK,
+                             "--marker", "vif_unpack_probe finished", "--timeout", "60",
+                             "vif_unpack_probe.elf"], capture_output=True, text=True, check=False)
+    if result.returncode != 0 or not (WORK / "probe.out").exists():
+        sys.exit(f"{name}: the PS2 didn't finish:\n{result.stdout}{result.stderr}")
+    output = (WORK / "probe.out").read_bytes()
+    saved_in.write_bytes(gzip.compress(data, mtime=0))
+    saved_out.write_bytes(gzip.compress(output, mtime=0))
+    return output
+
+
+def run_in_emulator(data):
+    build_probe()
+    folder = WORK / "emulator"
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "probe.in").write_bytes(data)
+    (folder / "probe.out").unlink(missing_ok=True)
+    with open(folder / "log.txt", "wb") as log:
+        subprocess.run([EMULATOR, "--bios", BIOS, "--host", folder, "--elf",
+                        WORK / "vif_unpack_probe.elf", str(EMULATED_CYCLES)], cwd=folder,
+                       stdout=log, stderr=subprocess.STDOUT, check=False)
+    if not (folder / "probe.out").exists():
+        sys.exit(f"the emulator wrote no answers; see {folder / 'log.txt'}")
+    return (folder / "probe.out").read_bytes()
+
+
+def compare(name, tests, ps2, emulated, show):
+    differing = 0
+    for test, (a_regs, a_mem), (b_regs, b_mem) in zip(tests, ps2, emulated):
+        notes = [f"{r} {a_regs[r]:#x} on the PS2, {b_regs[r]:#x} here"
+                 for r in REGISTERS if a_regs[r] != b_regs[r] and r not in UNSET]
+        wrong = [i for i, (x, y) in enumerate(zip(a_mem, b_mem)) if x != y]
+        if wrong:
+            notes.append(f"{len(wrong)} words of VU1 memory differ")
+            notes += [f"  [{i // 4}.{'xyzw'[i % 4]}] {a_mem[i]:#010x} on the PS2, {b_mem[i]:#010x} here"
+                      for i in wrong[:show]]
+        if notes:
+            differing += 1
+            if differing <= 12:
+                print(f"DIFF {name}: {test.label}")
+                for note in notes:
+                    print(f"       {note}")
+    print(f"{'ok  ' if differing == 0 else 'DIFF'} {name}: {len(tests) - differing} of "
+          f"{len(tests)} tests the same")
+    return differing == 0
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--only", default="")
+    parser.add_argument("--host", default="192.168.1.251")
+    parser.add_argument("--offline", action="store_true")
+    parser.add_argument("--show", type=int, default=4)
+    args = parser.parse_args()
+    WORK.mkdir(parents=True, exist_ok=True)
+    failures = 0
+    for name, make in SUITES.items():
+        if args.only and args.only not in name:
+            continue
+        tests = make()
+        data = data_of(tests)
+        ps2 = parse(run_on_ps2(name, data, args.host, args.offline), len(tests))
+        emulated = parse(run_in_emulator(data), len(tests))
+        failures += not compare(name, tests, ps2, emulated, args.show)
+    sys.exit(1 if failures else 0)
+
+
+if __name__ == "__main__":
+    main()
