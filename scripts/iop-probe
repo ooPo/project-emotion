@@ -1,0 +1,230 @@
+#!/usr/bin/env python3
+"""Holds the emulator's IOP hardware to a real PS2's, starting with the pad.
+
+usage: iop-probe [--only <suite>] [--host <address>] [--offline]
+
+Each suite is a list of tests of hardware the IOP owns. tests/hardware/iop/iop_probe.c runs them
+on a PS2, as an IOP module that tests/hardware/iop/iop_probe_loader.c loads from host: through
+scripts/ps2link, and writes what it finds to host:probe.out; the emulator runs the same pair after
+its BIOS, with --host serving the same files. This compares the two. The PS2's answers are kept
+in tests/hardware/results, so --offline compares with those instead of asking the console again.
+
+The pad suite drives SIO2 through the BIOS's SIO2MAN, sending a DualShock 2 in the first port the commands games
+send, in every mode, with nobody touching it, and records each reply byte for byte.
+"""
+
+import argparse
+import gzip
+import pathlib
+import struct
+import subprocess
+import sys
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+WORK = ROOT / "build/iopprobe"
+SOURCE = ROOT / "tests/hardware/iop"
+RESULTS = ROOT / "tests/hardware/results"
+EMULATOR = ROOT / "build/release/src/ps2emu"
+BIOS = ROOT / "bios/SCPH-39001_BIOS_V7_USA_160.BIN"
+PS2DEV = ROOT / "scripts/ps2dev"
+EMULATED_CYCLES = 294_912_000 * 20
+
+PAD_BYTES = 21  # The longest a DualShock 2 replies, with pressures
+
+
+class Tests:
+    def __init__(self):
+        self.words = bytearray(b"IOPPROB1")
+        self.tests = []  # (label, reply length)
+
+    def transfer(self, label, port, data, length=PAD_BYTES):
+        data = bytes(data) + bytes(length - len(data))
+        self.words += struct.pack("<III", 1, port, length) + data + bytes(-length % 4)
+        self.tests.append((label, length))
+
+    def data(self):
+        return bytes(self.words) + struct.pack("<I", 0)
+
+
+def pad_suite():
+    t = Tests()
+
+    def pad(label, command, *arguments, port=0):
+        t.transfer(label, port, [0x01, command, 0x00, *arguments])
+
+    enter = lambda label: pad(label, 0x43, 0x01)
+    leave = lambda label: pad(label, 0x43, 0x00, 0x5A, 0x5A, 0x5A, 0x5A, 0x5A)
+
+    pad("read, as found", 0x42)
+    pad("read, as found, again", 0x42)
+    enter("enter config")
+    pad("digital, locked", 0x44, 0x00, 0x03)
+    leave("leave config")
+    pad("read digital", 0x42)
+    pad("read digital again", 0x42)
+
+    enter("enter config from digital")
+    pad("query model", 0x45)
+    pad("query act 0", 0x46, 0x00)
+    pad("query act 1", 0x46, 0x01)
+    pad("query comb", 0x47, 0x00)
+    pad("query mode 0", 0x4C, 0x00)
+    pad("query mode 1", 0x4C, 0x01)
+    pad("query mask", 0x41)
+    pad("analog, locked", 0x44, 0x01, 0x03)
+    pad("query model in analog", 0x45)
+    pad("map motors", 0x4D, 0x00, 0x01, 0xFF, 0xFF, 0xFF, 0xFF)
+    pad("set pressures", 0x4F, 0xFF, 0xFF, 0x03, 0x00, 0x00, 0x00)
+    for button in range(12):
+        pad(f"VREF {button}", 0x40, button, 0x02, 0x00, 0x00, 0x00, 0x00)
+    pad("query mask after pressures", 0x41)
+    leave("leave config")
+    pad("read with pressures", 0x42)
+    pad("read with pressures again", 0x42)
+    pad("read with motors", 0x42, 0x00, 0x00)
+
+    enter("enter config from pressures")
+    for command in [0x48, 0x49, 0x4A, 0x4B, 0x4E]:
+        pad(f"unknown command {command:#04x}", command)
+    pad("config in config", 0x43, 0x01)
+    leave("leave config")
+
+    pad("query model outside config", 0x45)
+    pad("set mode outside config", 0x44, 0x00, 0x03)
+    pad("read after both", 0x42)
+    pad("read on port 2, with no pad", 0x42, port=1)
+
+    enter("enter config to restore")
+    pad("digital, unlocked", 0x44, 0x00, 0x02)
+    leave("leave config")
+    pad("read, restored", 0x42)
+    return t
+
+
+SUITES = {"pad": pad_suite}
+
+
+def parse(output, tests):
+    results, at = [], 0
+    for _, length in tests.tests:
+        finished, recv1, recv2, recv3, istat = struct.unpack_from("<5I", output, at)
+        at += 20
+        results.append({"finished": finished, "RECV1": recv1, "RECV2": recv2, "RECV3": recv3,
+                         "ISTAT": istat, "reply": output[at:at + length]})
+        at += length + (-length % 4)
+    return results
+
+
+def build():
+    WORK.mkdir(parents=True, exist_ok=True)
+    sources = list(SOURCE.iterdir())
+    products = [WORK / "iop_probe.irx", WORK / "iop_probe_loader.elf"]
+    if all(p.exists() for p in products) and min(p.stat().st_mtime for p in products) >= max(
+            s.stat().st_mtime for s in sources):
+        return
+    script = r'''
+set -e
+cd /work
+out=build/iopprobe
+src=tests/hardware/iop
+flags="-D_IOP -fno-builtin -G0 -Os -Wall -msoft-float -mno-explicit-relocs -I$PS2SDK/iop/include -I$PS2SDK/common/include -I$src"
+mipsel-none-elf-gcc $flags -c $src/iop_probe.c -o $out/iop_probe.o
+{ echo "#include \"irx_imports.h\""; cat $src/imports.lst; } > $out/build-imports.c
+mipsel-none-elf-gcc $flags -fno-toplevel-reorder -c $out/build-imports.c -o $out/imports.o
+mipsel-none-elf-gcc -T$PS2SDK/iop/startup/linkfile -Os -o $out/iop_probe.elf $out/iop_probe.o $out/imports.o -nostdlib -dc -r
+mipsel-none-elf-strip --strip-unneeded --remove-section=.pdr --remove-section=.comment -o $out/iop_probe.stripped.elf $out/iop_probe.elf
+iopfixup -o $out/iop_probe.irx $out/iop_probe.stripped.elf
+mips64r5900el-ps2-elf-gcc -O2 -G0 -Wall -D_EE -I$PS2SDK/ee/include -I$PS2SDK/common/include -T$PS2SDK/ee/startup/linkfile -L$PS2SDK/ee/lib -Wl,-zmax-page-size=128 $src/iop_probe_loader.c -o $out/iop_probe_loader.elf -lkernel
+'''
+    subprocess.run([PS2DEV, "sh", "-c", script], cwd=ROOT, check=True)
+
+
+def run_on_ps2(name, data, host, offline):
+    saved_in = RESULTS / f"iop-{name}.in.gz"
+    saved_out = RESULTS / f"iop-{name}.out.gz"
+    if offline:
+        if not saved_out.exists() or gzip.decompress(saved_in.read_bytes()) != data:
+            sys.exit(f"{name}: no saved answer from the PS2 for these tests")
+        return gzip.decompress(saved_out.read_bytes())
+    build()
+    (WORK / "probe.in").write_bytes(data)
+    (WORK / "probe.out").unlink(missing_ok=True)
+    result = subprocess.run([ROOT / "scripts/ps2link", "--reset", "--host", host, "--root", WORK,
+                             "--marker", "iop_probe finished", "--timeout", "60",
+                             "iop_probe_loader.elf"], capture_output=True, text=True, check=False)
+    if result.returncode != 0 or not (WORK / "probe.out").exists():
+        sys.exit(f"{name}: the PS2 didn't finish:\n{result.stdout}{result.stderr}")
+    output = (WORK / "probe.out").read_bytes()
+    saved_in.write_bytes(gzip.compress(data, mtime=0))
+    saved_out.write_bytes(gzip.compress(output, mtime=0))
+    return output
+
+
+def run_in_emulator(data):
+    build()
+    folder = WORK / "emulator"
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "iop_probe.irx").write_bytes((WORK / "iop_probe.irx").read_bytes())
+    (folder / "probe.in").write_bytes(data)
+    (folder / "probe.out").unlink(missing_ok=True)
+    with open(folder / "log.txt", "wb") as log:
+        subprocess.run([EMULATOR, "--bios", BIOS, "--host", folder, "--elf",
+                        WORK / "iop_probe_loader.elf", str(EMULATED_CYCLES)], cwd=folder,
+                       stdout=log, stderr=subprocess.STDOUT, check=False)
+    if not (folder / "probe.out").exists():
+        sys.exit(f"the emulator wrote no answers; see {folder / 'log.txt'}")
+    return (folder / "probe.out").read_bytes()
+
+
+# What isn't compared: RECV3, which reads 0x150000 after these transfers and 0x30000 after
+# PADMAN's, by no rule found yet; and an analog pad's stick bytes, which are where the real pad's
+# sticks rest, a little off centre.
+COMPARED = ["finished", "RECV1", "RECV2"]
+ANALOG_MODES = (0x73, 0x79)
+
+
+def sticks_hidden(reply):
+    if len(reply) >= 9 and reply[1] in ANALOG_MODES:
+        return reply[:5] + bytes(4) + reply[9:]
+    return reply
+
+
+def compare(name, tests, ps2, emulated):
+    differing = 0
+    for (label, _), a, b in zip(tests.tests, ps2, emulated):
+        notes = [f"{f} {a[f]:#x} on the PS2, {b[f]:#x} here" for f in COMPARED if a[f] != b[f]]
+        if sticks_hidden(a["reply"]) != sticks_hidden(b["reply"]):
+            notes.append(f"reply {a['reply'].hex(' ')} on the PS2")
+            notes.append(f"      {b['reply'].hex(' ')} here")
+        if notes:
+            differing += 1
+            print(f"DIFF {name}: {label}")
+            for note in notes:
+                print(f"       {note}")
+    total = len(tests.tests)
+    print(f"{'ok  ' if differing == 0 else 'DIFF'} {name}: {total - differing} of {total} tests "
+          f"the same")
+    return differing == 0
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--only", default="")
+    parser.add_argument("--host", default="192.168.1.251")
+    parser.add_argument("--offline", action="store_true")
+    args = parser.parse_args()
+    WORK.mkdir(parents=True, exist_ok=True)
+    failures = 0
+    for name, make in SUITES.items():
+        if args.only and args.only not in name:
+            continue
+        tests = make()
+        data = tests.data()
+        ps2 = parse(run_on_ps2(name, data, args.host, args.offline), tests)
+        emulated = parse(run_in_emulator(data), tests)
+        failures += not compare(name, tests, ps2, emulated)
+    sys.exit(1 if failures else 0)
+
+
+if __name__ == "__main__":
+    main()

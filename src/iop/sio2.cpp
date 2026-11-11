@@ -127,7 +127,10 @@ void Sio2::run_commands() {
         }
 
         if (length > 0 && sent[0] == peripheral_pad && bits(command, 1, 0) == 0) {
-            pad_.exchange(sent, reply);
+            // A device that stops answering before the transfer ends counts as missing.
+            if (pad_.exchange(sent, reply) < length) {
+                missing |= 1u << index;
+            }
         } else if (length > 0 && sent[0] == peripheral_memory_card &&
                    bits(command, 1, 0) == port_memory_card && memory_card_.inserted()) {
             memory_card_.exchange(sent, reply);

@@ -37,8 +37,11 @@ public:
 
     void set_stick(Stick stick, u8 x, u8 y);
 
-    // `reply` is as long as `command`, whose first byte is the peripheral byte.
-    void exchange(std::span<const u8> command, std::span<u8> reply);
+    // `reply` is as long as `command`, whose first byte is the peripheral byte. Returns how many
+    // bytes the pad answered, as a PS2 measures them (scripts/iop-probe): a read's in its mode,
+    // 9 in config mode, and 2 for a config command outside it, which the pad ignores. Past those,
+    // the line rests at 0xFF.
+    u32 exchange(std::span<const u8> command, std::span<u8> reply);
 
 private:
     u8 mode_byte() const;

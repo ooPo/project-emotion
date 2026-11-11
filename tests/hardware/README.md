@@ -7,7 +7,8 @@ be compared with them at any time, without the console.
 This is an overview: what a probe is, the files it reads and writes, and what has been found. The
 findings are written up in full in `docs/`: [gs-hardware.md](../../docs/gs-hardware.md),
 [vu-hardware.md](../../docs/vu-hardware.md), [ipu-hardware.md](../../docs/ipu-hardware.md),
-[vif-hardware.md](../../docs/vif-hardware.md) and [discoveries.md](../../docs/discoveries.md).
+[vif-hardware.md](../../docs/vif-hardware.md), [iop-hardware.md](../../docs/iop-hardware.md)
+and [discoveries.md](../../docs/discoveries.md).
 [testing.md](../../docs/testing.md) says how probes fit with the other tests, and how
 `scripts/usage` chooses what to probe next.
 
@@ -63,6 +64,7 @@ in the data cache, so each suite's first test read whatever memory held before.
 | `scripts/vu-probe` | `vu_probe.c` | VU1: Q's and P's latencies, flags, waits, hazards, random numbers | `probe.cmd`, `VUPROBE1` | `vu-replay` | `vu-<suite>.*` |
 | `scripts/ipu-probe` | `ipu_probe.c` | The IPU: every command's registers and output, for bitstreams coded to order | `probe.in`, `IPUPROB1` | whole emulator | `ipu-<suite>.in.gz`, `.out.gz` |
 | `scripts/vif-unpack-probe` | `vif_unpack_probe.c` | VIF1's UNPACK, starting VU1, DMA chains, the MFIFO; VU1 memory and registers read back | `probe.in`, `VIFPROB2` | whole emulator | `vif-<suite>.in.gz`, `.out.gz` |
+| `scripts/iop-probe` | `iop/iop_probe.c`, `iop/iop_probe_loader.c` | The IOP's hardware: the pad through SIO2, reply by reply | `probe.in`, `IOPPROB1` | whole emulator | `iop-<suite>.in.gz`, `.out.gz` |
 | `scripts/ee-probe` | `ee_probe.c` | PRId, FCR0, INT0's and INT1's delays, unnamed registers | none | by hand | printed |
 | `scripts/gif-probe` | `gif_probe.c` | The GIF's arbitration when PATH3 stops mid-IMAGE | none | by hand | printed |
 | `scripts/vif-probe` | `vif_probe.c` | What VIF1 takes of a DMA tag with TTE, mid-UNPACK | none | by hand | printed |
@@ -105,6 +107,13 @@ nothing wrote is obvious. The output has, for each test, 24 words (whether it we
 registers), 8 words of DMA registers (channel 1's CHCR, MADR, QWC, TADR, ASR0 and ASR1, and
 channel 8's MADR and QWC), then the data memory.
 
+**IOP, `IOPPROB1`** (`iop/iop_probe.c`). An IOP module, which `iop/iop_probe_loader.c` loads on
+the EE, after the BIOS's SIO2MAN. 32-bit words: the magic, then tests ending with 0. Kind 1,
+`port length bytes...`, is one SIO2 transfer through SIO2MAN, its bytes padded to a word. The
+output has, for each, a word of 1, RECV1, RECV2, RECV3 and a word of 0, then the bytes that came
+back, padded to a word. Kind 2 writes SIO2's registers as they stand, for finding out how a
+driver set them.
+
 To look inside a result:
 
 ```
@@ -126,6 +135,8 @@ with `importlib` as the analyses in this project's history do, rebuild a suite w
   emulator, compare, and support `--offline`.
 - Add it to the table above, to [testing.md](../../docs/testing.md), and to `INPUT_PROBES` in
   `scripts/usage` if it reads saved input, so the census counts what it covers.
+- A test of the IOP's hardware is a new kind in `iop/iop_probe.c`, and a new suite in
+  `scripts/iop-probe`, rather than a new program.
 - Never save a game's data here: a recording from a game holds its VRAM. Only what the scripts
   generate, or free samples.
 
@@ -184,6 +195,16 @@ yet.
 | DMA third CALL | A CALL with the address stack full stops the channel at the tag | Fixed; whether it interrupts is open |
 | DMA MFIFO | Channel 8 into the ring from the scratchpad, VIF1 draining across its end | Matches |
 
+### The IOP, in [iop-hardware.md](../../docs/iop-hardware.md)
+
+| Area | Finding | Status |
+|---|---|---|
+| Pad replies | Every config-mode reply, VREF (0x40) and motor mapping (0x4D) included, and reads in every mode | Matches |
+| Pad reply length | The pad answers only its reply's bytes; past them the line reads 0xFF, and RECV1 flags the transfer as short | Fixed |
+| Pad outside config | A config command gets only the mode byte back | Fixed |
+| Pad unknown commands | 0x48 and 0x4E answer in config mode | Fixed |
+| SIO2 RECV3 | 0x150000 after 21-byte transfers, 0x30000 after PADMAN's | Open |
+
 ### Elsewhere, in [discoveries.md](../../docs/discoveries.md)
 
 | Area | Finding | Status |
@@ -192,5 +213,5 @@ yet.
 | GIF arbitration | PATH3 stopped mid-IMAGE holds the GIF, whatever IMT says | Matches |
 | EE registers | PRId, FCR0, which IP bit INT0 raises; INT0 and INT1 reach the core 12 and 5 cycles late | Fixed |
 
-Still unprobed, from the census: the pad and the CDVD (which need a program on the IOP), and the
-display registers, whose output can't be read back over ps2link.
+Still unprobed, from the census: the CDVD and the memory card, which the IOP probe can now reach,
+and the display registers, whose output can't be read back over ps2link.

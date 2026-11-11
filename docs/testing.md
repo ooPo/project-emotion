@@ -69,12 +69,14 @@ its console output, and stops at a marker line.
 | `scripts/gif-probe` | `tests/hardware/gif_probe.c` | The GIF's arbitration when PATH3 stops in the middle of an IMAGE packet |
 | `scripts/vif-probe` | `tests/hardware/vif_probe.c` | What VIF1 takes of a DMA tag its channel transfers, in the middle of an UNPACK |
 | `scripts/ipu-probe` | `tests/hardware/ipu_probe.c` | The IPU: every command's registers and output, for bitstreams coded to order |
+| `scripts/iop-probe` | `tests/hardware/iop/` | The IOP's hardware, from an IOP module the EE loads: the pad through SIO2 |
 | `scripts/vif-unpack-probe` | `tests/hardware/vif_unpack_probe.c` | VIF1's UNPACK: VU1's memory and VIF1's registers after packets of every format, cycle, mode and mask |
 
 `gs-probe` and `vu-probe` compare against the emulator themselves, through `gs-replay` and
 `vu-replay`, which run the same commands on the emulator's GS or VU1 alone, and keep the
 console's answers in `tests/hardware/results`, so `--offline` compares without the console.
-`ipu-probe` and `vif-unpack-probe` do the same by running their programs in the whole emulator, whose `--host` serves the
+`ipu-probe`, `vif-unpack-probe` and `iop-probe` do the same by running their programs in the
+whole emulator, whose `--host` serves the
 same `host:` files, reading and writing, as ps2link does.
 `ee-probe`, `gif-probe` and `vif-probe` print what the console says; the same programs run in the emulator
 with `ps2emu --bios <bios> --host build/eeprobe --elf build/eeprobe/ee_probe.elf <cycles>`.
@@ -90,8 +92,9 @@ recording from a game holds. `gs-frame` keeps its answers in `build/gsframe` unl
 [tests/hardware/README.md](../tests/hardware/README.md) explains how the probes work, their files'
 formats, and a table of what each has found. The findings are written up in
 [gs-hardware.md](gs-hardware.md), [vu-hardware.md](vu-hardware.md),
-[ipu-hardware.md](ipu-hardware.md), [vif-hardware.md](vif-hardware.md) and
-[discoveries.md](discoveries.md), with how each was measured.
+[ipu-hardware.md](ipu-hardware.md), [vif-hardware.md](vif-hardware.md),
+[iop-hardware.md](iop-hardware.md) and [discoveries.md](discoveries.md), with how each was
+measured.
 
 ## What games use that nothing has checked
 

@@ -871,8 +871,11 @@ TEST_CASE("IOP: a pad only answers config commands in config mode") {
     Pad pad;
     std::array<u8, 9> reply{};
 
-    pad.exchange(std::array<u8, 9>{0x01, 0x45, 0, 0x5A}, reply);
-    CHECK(reply[3] == 0);
+    // Outside config mode, it answers with its mode and nothing more, as a PS2's does.
+    CHECK(pad.exchange(std::array<u8, 9>{0x01, 0x45, 0, 0x5A}, reply) == 2);
+    CHECK(reply[1] == 0x41);
+    CHECK(reply[2] == 0xFF);
+    CHECK(reply[3] == 0xFF);
 
     pad.exchange(std::array<u8, 9>{0x01, 0x43, 0, 1}, reply);
     pad.exchange(std::array<u8, 9>{0x01, 0x45, 0, 0x5A}, reply);
@@ -1029,6 +1032,29 @@ TEST_CASE("IOP: RECV1 flags each command whose peripheral didn't answer") {
     ps2.machine.run_until(10'000 * ticks_per_ee_cycle);
 
     CHECK(ps2.iop_bus.read<u32>(sio2_recv1) == 0x2D100);
+}
+
+TEST_CASE("IOP: a pad that stops answering before the transfer ends is flagged in RECV1") {
+    Ps2 ps2 = make_ps2();
+
+    // A digital pad answers a read with 5 bytes; a transfer of 9 runs past them, as a PS2 shows
+    // (scripts/iop-probe), and the rest read 0xFF.
+    ps2.iop_bus.write<u32>(sio2_send3, (9u << 18) | (9u << 8));
+    for (const int byte : {0x01, 0x42, 0, 0, 0, 0, 0, 0, 0}) {
+        ps2.iop_bus.write<u8>(0x1F808260, static_cast<u8>(byte));
+    }
+    ps2.iop_bus.write<u32>(sio2_ctrl, 1);
+    ps2.machine.run_until(10'000 * ticks_per_ee_cycle);
+
+    CHECK(ps2.iop_bus.read<u32>(sio2_recv1) == 0x1D100);
+    std::vector<u8> reply;
+    for (int i = 0; i < 9; ++i) {
+        reply.push_back(static_cast<u8>(ps2.iop_bus.read<u32>(0x1F808264)));
+    }
+    CHECK(reply[1] == 0x41);
+    CHECK(reply[2] == 0x5A);
+    CHECK(reply[5] == 0xFF);
+    CHECK(reply[8] == 0xFF);
 }
 
 TEST_CASE("IOP: CDVD config blocks read back in order") {

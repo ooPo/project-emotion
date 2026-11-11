@@ -2286,6 +2286,18 @@ mixed in garbage: a macroblock starting with 8 zeros makes the one before it loo
 and skip to the next byte, after which both machines decode nonsense differently. Real streams
 put a header between macroblocks, so the generator now avoids it.
 
+### A probe on the IOP, and the pad measured
+
+*Measured.* The probes so far ran on the EE. The IOP probe is an IOP module, which a small EE
+program loads from `host:` after the BIOS's SIO2MAN, and which writes its answers back to `host:`;
+the emulator runs the pair too, its BIOS loading the module from the emulator's `host:` service.
+Its first suite talks to the pad through SIO2MAN. With port settings recalled from memory the pad
+answered nothing; starting the BIOS's PADMAN and reading SIO2's registers back gave the right ones
+(SEND2 is 0x00020014). Every config reply the emulator gives matched, including the VREF and motor
+replies added for Gran Turismo 4 from documentation. What didn't: a pad answers only as many bytes
+as its reply has, the line reading 0xFF after, and SIO2 flags a transfer that runs past them as it
+does a missing device; and a config command outside config mode gets only the mode byte back.
+
 ## Still unexplained
 
 - What the block at `0x1A000000` is.

@@ -429,7 +429,9 @@ fault becomes a small test, run on the PS2, fixed, and documented.
 - [x] Gran Turismo 4: ignored the pad (PADMAN's 0x40 and 0x4D weren't answered), then drew its
       races without the road (the EE JIT's macro arithmetic didn't wait for VU0's microprogram).
       Plays through its menus to a race now
-- [ ] The pad's replies to 0x40 and 0x4D, measured on a PS2 (needs a program on the IOP)
+- [x] The pad's replies to 0x40 and 0x4D, measured on a PS2 with an IOP probe
+      (`scripts/iop-probe`, [iop-hardware.md](iop-hardware.md)): they match; reply lengths, 0xFF
+      past them, RECV1's short-transfer bit and commands outside config mode fixed
 - [x] A census of what programs ask of the hardware (`--usage`), and `scripts/usage`, which runs
       every recipe and says what the games use that no probe has: the way to choose what to
       measure next, instead of playing for faults
@@ -454,8 +456,8 @@ fault becomes a small test, run on the PS2, fixed, and documented.
       match
 - [x] DMA chains to VIF1, measured: every tag, CALL and RET, IRQ with TIE match; a third CALL
       stops the channel, now modelled
-- [ ] Probes for what the census says games use unchecked: the pad and CDVD (need a program
-      on the IOP); the display registers, whose output can't be read back over ps2link
+- [ ] Probes for what the census says games use unchecked: CDVD and the memory card, through
+      the IOP probe; the display registers, whose output can't be read back over ps2link
 - [ ] Games further on, each fault reduced to a test: Final Fantasy X's first battle, after its
       blitzball film, which decodes into noise and blocks of black
 - [x] Tooling for iterating: `scripts/play`, with recipes and checkpoints for each game in

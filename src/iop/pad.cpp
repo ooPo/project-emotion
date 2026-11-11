@@ -33,6 +33,16 @@ constexpr u8 cmd_set_pressures = 0x4F;
 // retried the whole setup and then ignored every button.
 constexpr u8 cmd_set_vref = 0x40;
 constexpr u8 cmd_map_motors = 0x4D;
+// Commands no driver is known to send, with what a DualShock 2 answers to them in config mode.
+constexpr u8 cmd_unknown_48 = 0x48;
+constexpr u8 cmd_unknown_4e = 0x4E; // As 0x41
+
+// How many bytes a pad answers: a read's in each mode, and anything in config mode.
+constexpr u32 answer_digital = 5;
+constexpr u32 answer_analog = 9;
+constexpr u32 answer_pressure = 21;
+constexpr u32 answer_config = 9;
+constexpr u32 answer_ignored = 2;
 
 // Copies a fixed reply after the header, as far as the command is long.
 void write_body(std::span<u8> reply, std::initializer_list<u8> body) {
@@ -100,24 +110,33 @@ void Pad::write_buttons(std::span<u8> reply) const {
     }
 }
 
-void Pad::exchange(std::span<const u8> command, std::span<u8> reply) {
-    std::ranges::fill(reply, u8{0});
+u32 Pad::exchange(std::span<const u8> command, std::span<u8> reply) {
+    std::ranges::fill(reply, reply_hi_z);
 
+    // A transfer too short for a whole header still gets each of its bytes answered.
     if (command.size() < header_size) {
-        return;
+        if (reply.size() > 1) {
+            reply[1] = mode_byte();
+        }
+        return static_cast<u32>(command.size());
     }
 
     const u8 op = command[1];
     const u8 argument = command.size() > header_size ? command[header_size] : u8{0};
     const bool config_only = op != cmd_read_data && op != cmd_config;
 
-    reply[0] = reply_hi_z;
-    reply[1] = op == cmd_read_data || op == cmd_config ? mode_byte() : mode_config;
-    reply[2] = reply_ready;
-
+    // A config command outside config mode gets only the mode byte back.
+    reply[1] = mode_byte();
     if (config_only && !config_) {
-        return;
+        return answer_ignored;
     }
+
+    const u32 answered = config_      ? answer_config
+                         : !analog_   ? answer_digital
+                         : pressures_ ? answer_pressure
+                                      : answer_analog;
+    std::fill(reply.begin() + 2, reply.begin() + std::min<std::size_t>(answered, reply.size()), 0);
+    reply[2] = reply_ready;
 
     switch (op) {
     case cmd_read_data: write_buttons(reply); break;
@@ -128,10 +147,12 @@ void Pad::exchange(std::span<const u8> command, std::span<u8> reply) {
         config_ = argument == 1;
         break;
     case cmd_query_mask:
+    case cmd_unknown_4e:
         if (analog_) {
             write_body(reply, {0xFF, 0xFF, 0x03, 0x00, 0x00, reply_ready});
         }
         break;
+    case cmd_unknown_48: write_body(reply, {0x00, 0x00, 0x00, 0x00, 0x01, 0x00}); break;
     case cmd_set_mode:
         analog_ = argument == 1;
         pressures_ = pressures_ && analog_;
@@ -160,4 +181,5 @@ void Pad::exchange(std::span<const u8> command, std::span<u8> reply) {
         break;
     default: break;
     }
+    return answered;
 }
