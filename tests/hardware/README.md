@@ -131,43 +131,66 @@ with `importlib` as the analyses in this project's history do, rebuild a suite w
 
 ## Findings
 
-What each probe has found. *Matches* means the emulator already did as the console does;
-*fixed* that it didn't and now does; *measured* that the console's behaviour is known and written
-down, but not modelled; *open* that it isn't understood yet.
+What each probe has found, by the document that writes it up. *Matches* means the emulator
+already did as the console does; *fixed* that it didn't and now does; *measured* that the
+console's behaviour is known and written down, but not modelled; *open* that it isn't understood
+yet.
 
-| Area | Finding | Status | Written up |
-|---|---|---|---|
-| GS coverage | Triangles and sprites cover pixels by their centres, top-left rule | Matches | gs-hardware.md |
-| GS Gouraud colour and fog | Blocks of 8x2 pixels, gradients through an 8-bit reciprocal, 10 and 4-bit steps, mirrored for left-hand middle vertices | Fixed; 95% of random triangles, ramps exact | gs-hardware.md |
-| GS depth | Pairs of pixels, a precise reciprocal | Measured; 97.8% against the plane's 96.7%, not adopted | gs-hardware.md |
-| GS lines | The pixel nearest the line at each step of the longer axis; ends decided by half-pixel diamonds | Fixed; 255 of 256 lines | gs-hardware.md |
-| GS line colour | The triangles' rule along the line, mirrored for leftward lines | Fixed; 99.7–99.9% of values | gs-hardware.md |
-| GS mipmaps | With REPEAT, bilinear filtering past level 0 wraps its second texel at level 0's size, reading past small levels | Fixed | gs-hardware.md |
-| GS level of detail | K − log2\|Q\| · 2^L; log2 worked out to 10 bits | Fixed to 85% of pixels; Q's interpolation open | gs-hardware.md |
-| GS textures | Every format, palette layout, alpha expansion and texture function | Matches | gs-hardware.md |
-| GS other modes | Strips, fans, points, 24-bit buffers, context 2, region clamping, blending, the tests, dithering | Matches | gs-hardware.md |
-| GS bilinear and texture coordinates | Off by one in a few pixels | Open | gs-hardware.md |
-| VU1 timing | Q's and P's latencies, flags' delay, WAITQ and WAITP, data hazards stalling four cycles | Fixed (WAITP was a cycle late; hazards added) | vu-hardware.md |
-| VU1 EFU | ELENG, ESIN, EEXP and the EATANs differ by a bit or two | Open | vu-hardware.md |
-| IPU VDEC, FDEC, DC decoding | As the manual's tables say | Matches | ipu-hardware.md |
-| IPU CSC | Luma below 16 isn't clamped; products cut toward zero | Fixed; every pixel | ipu-hardware.md |
-| IPU skips | A skip passing the 64 bits from the stream's word takes 32 fewer | Fixed | ipu-hardware.md |
-| IPU after a macroblock | 8 zero bits start a search for a start code; anything else there is ECD; zeros forever keep it busy | Fixed | ipu-hardware.md |
-| IPU errors | Planes decoded before an error are still sent; MPEG-1 DC sizes past 8 and escape level 0 are errors | Fixed | ipu-hardware.md |
-| IPU alternate scan | Coefficients weighted by their place in the block, as the standard says | Fixed; `libmpeg` decodes it exactly | ipu-hardware.md |
-| IPU samples | The inverse DCT is exact, then wraps at 10 bits before saturating | Fixed; 98–99.9% of random samples | ipu-hardware.md |
-| IPU last samples | Rounding at halves, overflow inside the transform | Open | ipu-hardware.md |
-| VIF UNPACK | Elements of every format, skipping, masks, modes, TOPS | Matches | vif-hardware.md |
-| VIF missing fields | V2's Z is X and W is Y; V3's W is the next element when in the same 64 bits | Fixed; all 52 format tests | vif-hardware.md |
-| VIF filling | Filled vectors hold the next vector's data as a V2, not the row | Measured | vif-hardware.md |
-| VIF V4-5 with modes, mode 3 | Modes don't apply to V4-5; mode 3 changes the row | Measured | vif-hardware.md |
-| VIF starting VU1 | MPG, MSCAL, MSCNT, MSCALF, ITOP, the double buffer | Matches | vif-hardware.md |
-| VIF and DMA tags | VIF1 takes only a tag's upper half with TTE, even mid-UNPACK | Fixed | discoveries.md |
-| DMA chains | Every tag, CALL and RET, IRQ with TIE | Matches | vif-hardware.md |
-| DMA third CALL | A CALL with the address stack full stops the channel at the tag | Fixed; whether it interrupts is open | vif-hardware.md |
-| DMA MFIFO | Channel 8 into the ring from the scratchpad, VIF1 draining across its end | Matches | vif-hardware.md |
-| GIF arbitration | PATH3 stopped mid-IMAGE holds the GIF, whatever IMT says | Matches | discoveries.md |
-| EE registers | PRId, FCR0, which IP bit INT0 raises; INT0 and INT1 reach the core 12 and 5 cycles late | Fixed | discoveries.md |
+### The GS, in [gs-hardware.md](../../docs/gs-hardware.md)
+
+| Area | Finding | Status |
+|---|---|---|
+| Coverage | Triangles and sprites cover pixels by their centres, top-left rule | Matches |
+| Gouraud colour and fog | Blocks of 8x2 pixels, gradients through an 8-bit reciprocal, 10 and 4-bit steps, mirrored for left-hand middle vertices | Fixed; 95% of random triangles, ramps exact |
+| Depth | Pairs of pixels, a precise reciprocal | Measured; 97.8% against the plane's 96.7%, not adopted |
+| Lines | The pixel nearest the line at each step of the longer axis; ends decided by half-pixel diamonds | Fixed; 255 of 256 lines |
+| Line colour | The triangles' rule along the line, mirrored for leftward lines | Fixed; 99.7–99.9% of values |
+| Mipmaps | With REPEAT, bilinear filtering past level 0 wraps its second texel at level 0's size, reading past small levels | Fixed |
+| Level of detail | K − log2\|Q\| · 2^L; log2 worked out to 10 bits | Fixed to 85% of pixels; Q's interpolation open |
+| Textures | Every format, palette layout, alpha expansion and texture function | Matches |
+| Other modes | Strips, fans, points, 24-bit buffers, context 2, region clamping, blending, the tests, dithering | Matches |
+| Bilinear and texture coordinates | Off by one in a few pixels | Open |
+
+### VU1, in [vu-hardware.md](../../docs/vu-hardware.md)
+
+| Area | Finding | Status |
+|---|---|---|
+| Timing | Q's and P's latencies, flags' delay, WAITQ and WAITP, data hazards stalling four cycles | Fixed (WAITP was a cycle late; hazards added) |
+| EFU | ELENG, ESIN, EEXP and the EATANs differ by a bit or two | Open |
+
+### The IPU, in [ipu-hardware.md](../../docs/ipu-hardware.md)
+
+| Area | Finding | Status |
+|---|---|---|
+| VDEC, FDEC and DC decoding | As the manual's tables say | Matches |
+| CSC | Luma below 16 isn't clamped; products cut toward zero | Fixed; every pixel |
+| Skips | A skip passing the 64 bits from the stream's word takes 32 fewer | Fixed |
+| After a macroblock | 8 zero bits start a search for a start code; anything else there is ECD; zeros forever keep it busy | Fixed |
+| Errors | Planes decoded before an error are still sent; MPEG-1 DC sizes past 8 and escape level 0 are errors | Fixed |
+| Alternate scan | Coefficients weighted by their place in the block, as the standard says | Fixed; `libmpeg` decodes it exactly |
+| Samples | The inverse DCT is exact, then wraps at 10 bits before saturating | Fixed; 98–99.9% of random samples |
+| Last samples | Rounding at halves, overflow inside the transform | Open |
+
+### VIF1 and DMA, in [vif-hardware.md](../../docs/vif-hardware.md)
+
+| Area | Finding | Status |
+|---|---|---|
+| VIF UNPACK | Elements of every format, skipping, masks, modes, TOPS | Matches |
+| VIF missing fields | V2's Z is X and W is Y; V3's W is the next element when in the same 64 bits | Fixed; all 52 format tests |
+| VIF filling | Filled vectors hold the next vector's data as a V2, not the row | Measured |
+| VIF V4-5 with modes, mode 3 | Modes don't apply to V4-5; mode 3 changes the row | Measured |
+| VIF starting VU1 | MPG, MSCAL, MSCNT, MSCALF, ITOP, the double buffer | Matches |
+| DMA chains | Every tag, CALL and RET, IRQ with TIE | Matches |
+| DMA third CALL | A CALL with the address stack full stops the channel at the tag | Fixed; whether it interrupts is open |
+| DMA MFIFO | Channel 8 into the ring from the scratchpad, VIF1 draining across its end | Matches |
+
+### Elsewhere, in [discoveries.md](../../docs/discoveries.md)
+
+| Area | Finding | Status |
+|---|---|---|
+| VIF and DMA tags | VIF1 takes only a tag's upper half with TTE, even mid-UNPACK | Fixed |
+| GIF arbitration | PATH3 stopped mid-IMAGE holds the GIF, whatever IMT says | Matches |
+| EE registers | PRId, FCR0, which IP bit INT0 raises; INT0 and INT1 reach the core 12 and 5 cycles late | Fixed |
 
 Still unprobed, from the census: the pad and the CDVD (which need a program on the IOP), and the
 display registers, whose output can't be read back over ps2link.
