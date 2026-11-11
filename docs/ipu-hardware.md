@@ -15,7 +15,8 @@ every measurement; `--offline` compares the emulator with the saved answers.
    IPU_CTRL, feed a bitstream, and run a command, saying how many quadwords it should send. The
    bitstreams are coded exactly as the IPU reads them, with the tables in
    `src/ipu/ipu_tables.cpp`, so a wrong code there shows up as the console decoding something
-   else: random macroblocks for BDEC under every setting that changes decoding, single
+   else: random macroblocks for BDEC under every setting that changes decoding (never one that
+   starts with 8 zeros, which would make the one before it look for a start code), single
    macroblocks at the edges of the format, random codes from every VDEC table, random bytes for
    FDEC, and random macroblocks of bytes for CSC.
 2. **The console.** `tests/hardware/ipu_probe.c` runs the list. It feeds each bitstream through
@@ -85,14 +86,27 @@ scaled by the precision, and then saturates as a coefficient does. A difference 
 reset predictor gives −128 everywhere at 11-bit precision and −256 at 10-bit precision. A
 well-formed stream never gets there.
 
+### The alternate scan weighs coefficients by their place in the block
+
+A coefficient's weight is the matrix's entry for its place in the block, the matrix being loaded
+in zigzag order, as the standard has it, whatever scan the coefficients come in. With the zigzag
+scan that's the same as the entry for its place in the scan, which the emulator had used for
+both; with the alternate scan it isn't, and the emulator's alternate-scan blocks were wrong
+wherever the weights weren't flat. Now picture 3 of `scripts/make_test_mpeg.py`'s stream, which
+uses the alternate scan, decodes through PS2SDK's `libmpeg` exactly as the encoder made it.
+
+### The inverse DCT, and samples out of range
+
+The inverse DCT gives every one of 192 single coefficients, at every position and three sizes,
+exactly as the exact transform does, rounded to nearest. Its result then wraps at 10 bits, signed,
+before it's held to −256..255, so a sample far past 255 can come out as −256, or anywhere: 1191
+gives 167. Random macroblocks now match a PS2's in 98% to 99.9% of samples.
+
 ## Still unexplained
 
-- **The inverse DCT.** Random macroblocks with large coefficients give samples of −256 where the
-  emulator, saturating, gives 255, and small differences of up to 3 elsewhere. A single
-  coefficient that pushes part of a block past 255 does it too, so the inverse DCT's own
-  arithmetic overflows somewhere inside. `bdec-range` has the impulse response of every position
-  at three sizes, which should pin down its precision.
-- **MPEG-1's reconstruction** differs by 1 here and there, in intra and non-intra blocks.
+- **The last few samples.** The rest differ by 1 at halves, which a PS2's fixed-point transform
+  rounds differently, or where large coefficients overflow inside the transform: the `-big`
+  suites, whose levels and weights no real stream has, match 94% to 98%.
 - **Busy after an error in blocks 2 and 3.** After an error in the third or fourth luma block,
   IPU_CTRL shows the IPU busy, unlike an error in any other block.
 - **IPU_CMD after an error** reads 0x00010000.

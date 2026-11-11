@@ -213,11 +213,18 @@ def bdec_test(probe, rng, label, control, intra, count, field=False, big=False):
     table = 1 if (control & IVF) != 0 and intra else 0
     dc_bits = 8 if mpeg1 else 8 + ((control >> DCP_SHIFT) & 3)
     stream = mpeg.Bits()
-    for _ in range(count):
-        if intra:
-            put_intra_macroblock(stream, rng, table, dc_bits, mpeg1, big)
-        else:
-            put_non_intra_macroblock(stream, rng, mpeg1, big)
+    for n in range(count):
+        # A macroblock that starts with 8 zeros would make the one before it look for a start
+        # code, which real streams never do: they put a header between, which VDEC reads.
+        while True:
+            macroblock = mpeg.Bits()
+            if intra:
+                put_intra_macroblock(macroblock, rng, table, dc_bits, mpeg1, big)
+            else:
+                put_non_intra_macroblock(macroblock, rng, mpeg1, big)
+            if n == 0 or "1" in "".join(macroblock.text)[:8]:
+                break
+        stream.code("".join(macroblock.text))
     run_bdecs(probe, rng, label, control, intra, stream, count, field)
 
 

@@ -437,8 +437,9 @@ fault becomes a small test, run on the PS2, fixed, and documented.
       FDEC, CSC and DC decoding match exactly. CSC's luma below 16 and its rounding, FDEC's
       short skips, what BDEC does after a macroblock and on an error, and MPEG-1's limits were
       wrong, now fixed
-- [ ] The IPU's inverse DCT, to the bit: it overflows inside where large coefficients push a
-      block past 255, and differs by up to 3 elsewhere; MPEG-1's reconstruction differs by 1
+- [x] The IPU's alternate scan weighs by place in the block, and samples wrap at 10 bits: random
+      blocks match 98-99.9%
+- [ ] The IPU's last samples: rounding at halves, and overflow inside the transform
 - [x] The GS's modes the census found unprobed: strips, fans, points, 24-bit buffers, context 2,
       region clamping and repeating match; lines (coverage and shading) and bilinear filtering
       past mip level 0 were wrong, now measured and fixed ([gs-hardware.md](gs-hardware.md))

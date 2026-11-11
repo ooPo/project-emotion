@@ -51,7 +51,7 @@ QUIET_SOUND = 1000
 WAV_HEADER_BYTES = 44
 
 # A stream of N pictures leaves picture N-2 on screen, so these show pictures 0 to 2.
-MPEG_PICTURES = [2, 3, 4]
+MPEG_PICTURES = [2, 3, 4, 5]
 PLAYER_WIDTH_SCALE = 2
 PLAYER_HEIGHT = 512
 

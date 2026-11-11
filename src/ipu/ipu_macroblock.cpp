@@ -30,6 +30,16 @@ constexpr std::array<u8, coefficients> alternate_scan{
     4,  12, 19, 27, 34, 42, 50, 58, 35, 43, 51, 59, 20, 28, 5,  13, 6,  14, 21, 29, 36, 44,
     52, 60, 37, 45, 53, 61, 22, 30, 7,  15, 23, 31, 38, 46, 54, 62, 39, 47, 55, 63};
 
+// Where each coefficient, in raster order, comes in the zigzag scan: the order the matrices are
+// loaded in, whatever scan the coefficients come in.
+constexpr std::array<u8, coefficients> zigzag_position = [] {
+    std::array<u8, coefficients> position{};
+    for (u32 i = 0; i < coefficients; ++i) {
+        position[zigzag_scan[i]] = static_cast<u8>(i);
+    }
+    return position;
+}();
+
 constexpr std::array<u8, 32> nonlinear_scales{0,  1,  2,  3,  4,  5,  6,  7,  8,   10, 12,
                                               14, 16, 18, 20, 22, 24, 28, 32, 36,  40, 44,
                                               48, 52, 56, 64, 72, 80, 88, 96, 104, 112};
@@ -293,8 +303,11 @@ private:
         return level == -128 ? static_cast<s32>(reader_.bits(8)) - 256 : level;
     }
 
+    // A coefficient's weight is the matrix's for its place in the block, as the standard has it:
+    // the matrix is loaded in zigzag order, so with the alternate scan a coefficient's weight isn't
+    // the one at its place in the scan (scripts/ipu-probe's alternate-scan tests).
     s32 quantise(s32 level, u32 index) const {
-        const s32 weight = matrix_[index];
+        const s32 weight = matrix_[zigzag_position[scan_[index]]];
         const s32 sign = level < 0 ? -1 : level > 0 ? 1 : 0;
         const s32 doubled = settings_.intra ? 2 * level : 2 * level + sign;
         const s32 value = doubled * weight * quantiser_ / 32;
@@ -321,6 +334,13 @@ private:
     s32 sum_ = 0;
 };
 
+// A sample as a PS2 gives it: the inverse DCT's result wraps at 10 bits, signed, before it's
+// held to -256..255, so far out of range it can come out at the other end (scripts/ipu-probe).
+s16 sample_of(s32 value) {
+    const s32 wrapped = ((value + 512) & 1023) - 512;
+    return static_cast<s16>(std::clamp(wrapped, -256, 255));
+}
+
 void place_luma(IpuMacroblock& samples, std::span<const s32, coefficients> pixels, u32 index,
                 bool field_dct) {
     const u32 left = (index & 1) * block_size;
@@ -329,8 +349,7 @@ void place_luma(IpuMacroblock& samples, std::span<const s32, coefficients> pixel
 
     for (u32 y = 0; y < block_size; ++y) {
         for (u32 x = 0; x < block_size; ++x) {
-            samples[(top + y * stride) * luma_size + left + x] =
-                static_cast<s16>(std::clamp(pixels[y * block_size + x], -256, 255));
+            samples[(top + y * stride) * luma_size + left + x] = sample_of(pixels[y * block_size + x]);
         }
     }
 }
@@ -339,7 +358,7 @@ void place_chroma(IpuMacroblock& samples, std::span<const s32, coefficients> pix
     const u32 base = luma_size * luma_size + plane * coefficients;
 
     for (u32 i = 0; i < coefficients; ++i) {
-        samples[base + i] = static_cast<s16>(std::clamp(pixels[i], -256, 255));
+        samples[base + i] = sample_of(pixels[i]);
     }
 }
 

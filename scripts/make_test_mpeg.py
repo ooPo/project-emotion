@@ -6,8 +6,8 @@ usage: make_test_mpeg.py <output.m2v> [expected.ppm] [pictures]
 Each picture is a colour test pattern. The first is intra coded with DCT table B-14, the second with
 B-15, the third predicts from the second, the fourth uses the alternate scan, and the fifth is plain
 intra. libmpeg shows a picture when the next one arrives, so a stream of N pictures shows picture
-N-2 last, and the optional PPM is the encoder's own reconstruction of that picture. It's only
-meaningful for picture 0, 1 or 2: the IPU weights the alternate scan differently from the standard.
+N-2 last, and the optional PPM is the encoder's own reconstruction of that picture, for picture 0,
+1, 2 or 3.
 The code tables come from src/ipu/ipu_tables.cpp.
 """
 

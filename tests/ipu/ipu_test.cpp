@@ -841,3 +841,25 @@ TEST_CASE("MPEG-1 has no DC sizes past 8, and stops at the code") {
     CHECK(m.quadwords_left() == 48);
     CHECK(m.ps2.bus.read<u32>(reg_bit_pointer) % 128 == 0);
 }
+
+TEST_CASE("with the alternate scan, a coefficient's weight is its place's in the zigzag order") {
+    // After DC, run 0 level 1 is the alternate scan's second coefficient, one step down: third in
+    // the zigzag order the matrix is loaded in. So the matrix's third entry weighs it, not its
+    // second, as a PS2 does (scripts/ipu-probe).
+    const auto decode = [](u8 second, u8 third) {
+        BlockRig rig;
+        rig.settings.intra = true;
+        rig.settings.alternate_scan = true;
+        rig.settings.quantiser_code = 8;
+        rig.intra[1] = second;
+        rig.intra[2] = third;
+        const auto stream = stream_of("100 110 10 " + std::string{flat_rest});
+        const auto decoded = ipu_decode_macroblock(stream, rig.settings, dc_reset);
+        REQUIRE(decoded);
+        return decoded->samples[0] - 128;
+    };
+
+    CHECK(decode(16, 16) == decode(64, 16));
+    CHECK(decode(16, 64) > decode(16, 16));
+    CHECK(decode(16, 16) > 0);
+}

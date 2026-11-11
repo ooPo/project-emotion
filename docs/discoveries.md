@@ -2274,6 +2274,18 @@ with CALL and RET nested, IRQ under TIE, and tags with no data, and reads back w
 the channel's registers. All match but one: a CALL with the address stack full stops the channel
 at the tag, its data unsent, where the emulator pushed a third address and carried on.
 
+### The IPU's alternate scan, and samples past 10 bits
+
+*Measured.* Rebuilding the IPU probe's random blocks coefficient by coefficient found two rules.
+A coefficient's weight is the matrix's for its place in the block, as the standard says, not for
+its place in the scan, which only differs with the alternate scan: a test stream's alternate-scan
+picture had been left unchecked on the belief that the IPU differed from the standard there, and
+now decodes through `libmpeg` exactly. And the inverse DCT, exact for every single coefficient,
+wraps its result at 10 bits before holding it to −256..255. The first random suites had also
+mixed in garbage: a macroblock starting with 8 zeros makes the one before it look for a start code
+and skip to the next byte, after which both machines decode nonsense differently. Real streams
+put a header between macroblocks, so the generator now avoids it.
+
 ## Still unexplained
 
 - What the block at `0x1A000000` is.
