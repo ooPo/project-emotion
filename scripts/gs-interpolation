@@ -22,8 +22,11 @@ WIDTH = 512
 SUITES = ["unit-ramps", "ramps", "shallow-ramps", "shallow-ramps-3", "vertical-ramps",
           "slanted-ramps", "slanted-vertical-ramps", "diagonal-ramps", "diagonal-ramps-steep",
           "left-slanted-ramps", "left-slanted-ramps-3", "left-slanted-ramps-far", "low-right-ramps",
-          "bent-left-ramps", "bent-left-ramps-3", "bent-left-ramps-far", "gouraud-triangles",
-          "invariance"]
+          "bent-left-ramps", "bent-left-ramps-3", "bent-left-ramps-far", "slanted-ramps-down",
+          "slanted-ramps-down-2", "slanted-ramps-down-4", "slanted-ramps-down-8",
+          "slanted-ramps-up-1", "slanted-ramps-up-4", "bent-left-ramps-down",
+          "low-right-ramps-down", "edge-slope-ramps", "edge-slope-ramps-down",
+          "edge-slope-ramps-up", "gouraud-triangles", "invariance"]
 
 
 def load(name):
@@ -139,9 +142,10 @@ def block_rule(v, channel):
     """The rule for a triangle whose middle vertex is right of its long edge, as value(x, y).
     Pixels go in blocks 8 wide and 2 tall: rows in pairs from an even row, and along every pair
     from the same place, the top vertex's x up to a whole pixel and then down to an even one.
-    Each block's value is anchored 2 pixels in on its top row, worked out from the leftmost
-    vertex with the gradients cut to 10 bits below the point; blocks along a pair step by 8 of
-    those. Inside a block, pixels step from the anchor by the gradients cut to 4 bits."""
+    Each block's value is anchored 2 pixels in, worked out from the leftmost vertex with the
+    gradients cut to 10 bits below the point, on the pair's top row when that vertex is the top
+    one and on its bottom row otherwise; blocks along a pair step by 8 of those. Inside a block,
+    pixels step from the anchor by the gradients cut to 4 bits."""
     gx, gy = measured_gradients(v, channel)
     gx_block, gy_block = toward_zero(gx, 10), toward_zero(gy, 10)
     gx_pixel, gy_pixel = toward_zero(gx, 4), toward_zero(gy, 4)
@@ -149,12 +153,12 @@ def block_rule(v, channel):
     left = min(v, key=lambda p: (p[0], p[1]))
     start = -(-top[0] // 16) // 2 * 2
     def value(x, y):
-        pair = y // 2 * 2
+        row = y // 2 * 2 + (0 if left is top else 1)
         block, inside = divmod(x - start, 8)
         anchor = (left[2][channel] + gx_block * (start + 2 - Fraction(left[0], 16)) +
-                  gy_block * (pair - Fraction(left[1], 16)))
+                  gy_block * (row - Fraction(left[1], 16)))
         return (anchor + 8 * block * gx_block + (inside - 2) * gx_pixel +
-                (y - pair) * gy_pixel)
+                (y - row) * gy_pixel)
     return value
 
 

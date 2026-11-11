@@ -421,8 +421,9 @@ fault becomes a small test, run on the PS2, fixed, and documented.
       8-bit reciprocal of the area, stepped at 10 bits between blocks and 4 inside them, from an
       anchor 2 pixels in from the leftmost vertex (`scripts/gs-interpolation`;
       docs/gs-hardware.md), on one grid per triangle set by its top vertex, and mirrored when the
-      middle vertex is on the left: 95% of random triangles. Left: the scattered misses in
-      steep ones, then Z and fog, then the renderers
+      middle vertex is on the left, anchored on a pair's bottom row unless the leftmost vertex
+      is the top one: 95-96% of random triangles, every ramp suite 99.6% or more. Left: random
+      triangles whose leftmost vertex is the bottom one, then Z and fog, then the renderers
 - [ ] Games further on, each fault reduced to a test: Final Fantasy X's first battle, Gran
       Turismo 4's menus
 - [x] Tooling for iterating: `scripts/play`, with recipes and checkpoints for each game in

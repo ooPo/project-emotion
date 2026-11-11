@@ -639,6 +639,31 @@ def left_slanted_ramps(shape, scale=1, reach=64, down=0):
     return commands
 
 
+def edge_slope_ramps(rise):
+    """Ramps of 1/16 a step a pixel along a row, in bands of 16 rows, whose left edge slopes down
+    to the left by a different amount in each band: the top vertex 16 pixels right of the
+    bottom left one in the first band, 32 in the next, and so on to 128, twice over, the second
+    time 9/16 of a pixel further right. Values also change by `rise` steps down the band, so the
+    anchor's place can be seen against the edge's slope and the vertical gradient's sign."""
+    commands = Commands()
+    setup(commands)
+    clear(commands)
+    for band in range(HEIGHT // 16):
+        y = band * 16
+        scissor(commands, 0, y, WIDTH - 1, y + 15)
+        commands.reg(PRIM, TRIANGLE | GOURAUD)
+        reach = 16 * (band % 8 + 1)
+        x0 = 8 * 16 + (band // 8) * 9
+        top = y * 16
+        base = 8 if rise < 0 else 0
+        for dx, dy, extra in ((reach, 0, 0), (400, 0, 0), (0, 16, rise)):
+            value = base + dx // 16 + extra
+            color(commands, value, 255 - value, 0x40, 0x80)
+            vertex(commands, x0 + dx * 16, top + dy * 16)
+    commands.read(FRAME_PAGE, PSMCT32)
+    return commands
+
+
 INVARIANCE_ORDERS = [(0, 1, 2), (0, 2, 1), (1, 0, 2), (1, 2, 0), (2, 0, 1), (2, 1, 0)]
 
 
@@ -712,6 +737,9 @@ SUITES = {
     "slanted-ramps-down-8": lambda: left_slanted_ramps("slanted", 1, 64, 2),
     "slanted-ramps-up-1": lambda: left_slanted_ramps("slanted", 1, 64, -16),
     "slanted-ramps-up-4": lambda: left_slanted_ramps("slanted", 1, 64, -4),
+    "edge-slope-ramps": lambda: edge_slope_ramps(0),
+    "edge-slope-ramps-down": lambda: edge_slope_ramps(2),
+    "edge-slope-ramps-up": lambda: edge_slope_ramps(-2),
 }
 
 

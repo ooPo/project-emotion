@@ -148,9 +148,10 @@ ramp suite but a handful in ten thousand (`scripts/gs-interpolation` scores it):
   below the point, 8 of it along a pair and 2 down. Inside a block, pixels step by it cut to 4
   bits: so a gradient of 1/32 a pixel doesn't change inside a block at all, and one of 1 a pixel
   falls 1/16 short each pixel.
-- **An anchor 2 pixels in.** Each block's value is anchored at its third pixel along its top row,
-  worked out from the leftmost vertex with the 10-bit gradients; the pixels before and after it
-  step back and on from there.
+- **An anchor 2 pixels in.** Each block's value is anchored at its third pixel, worked out from
+  the leftmost vertex with the 10-bit gradients; the pixels before and after it step back and on
+  from there. The anchor is on the pair's top row when the leftmost vertex is the top one, and
+  on its bottom row otherwise, the top row then stepping back up from it by the 4-bit gradient.
 - **Mirrored when the middle vertex is on the left.** All of the above is for a triangle whose
   middle vertex, by height, is right of the long edge from its top vertex to its bottom one. One
   whose middle vertex is on the left comes out as its mirror image would: as if pixel x were
@@ -182,14 +183,16 @@ values rising 1/16 a row as well, it's within about 0.01 of the exact value inst
 the anchor's reference depends on the gradients, not only the shape.
 
 Varying the vertical gradient in that shape (`slanted-ramps-down-2`, `-4`, `-8`, `slanted-ramps-up-1`,
-`-4`) shows it depends on its sign, not its size. Anchors sit about 0 from the exact value when
-values rise down the screen (by 1/16 to 1/2 a row alike), -1/16 when they don't change, and
-about -2/16 when they fall, as they do with no vertical change and the top vertex twice as far
-right of the leftmost (`left-slanted-ramps-far`). Every offset is close to a multiple of 1/16,
-which in these suites is what working the anchor out a whole number of 2-pixel steps along the
-block, at the exact value, then stepping to the third pixel at the 4-bit gradient, would give:
-from the third pixel itself, the first, or 2 pixels before the block. Which, and why it follows
-the vertical gradient's sign and how far the triangle reaches left, is still to find.
+`-4`), and the left edge's slope from 1 to 8 pixels a row with values rising, flat or falling
+down the screen (`edge-slope-ramps`, `-down`, `-up`), separated two things. With no vertical
+change, the anchor is exactly where the leftmost vertex puts it, at every slope. With one, it's
+the gap between the vertical gradient and its 4-bit cut higher or lower, whatever the gradient's
+size: which is where anchoring on the pair's bottom row puts it. Every one of those suites
+matches 99.6% or more that way.
+
+Random triangles still match only 95–96%: those whose leftmost vertex is the top one 99–100%,
+those whose leftmost vertex is the bottom one 92–98%, so some shape of those the suites don't
+have yet still differs. Taking the anchor row from the vertex's row parity doesn't help.
 
 ### Depth
 
