@@ -179,8 +179,17 @@ the rule gets 95% of them. Their shape is the same as `left-slanted-ramps`, wher
 where the leftmost vertex puts it, 0.064 below the exact value, in every pair of rows; with
 values rising 1/16 a row as well, it's within about 0.01 of the exact value instead, falling by
 0.002 a pair. No vertex, nor any mix of one vertex's x and another's y, accounts for both, so
-the anchor's reference depends on the gradients, not only the shape: the next thing to work
-out, perhaps by the same suites with the vertical gradient varied in steps.
+the anchor's reference depends on the gradients, not only the shape.
+
+Varying the vertical gradient in that shape (`slanted-ramps-down-2`, `-4`, `-8`, `slanted-ramps-up-1`,
+`-4`) shows it depends on its sign, not its size. Anchors sit about 0 from the exact value when
+values rise down the screen (by 1/16 to 1/2 a row alike), -1/16 when they don't change, and
+about -2/16 when they fall, as they do with no vertical change and the top vertex twice as far
+right of the leftmost (`left-slanted-ramps-far`). Every offset is close to a multiple of 1/16,
+which in these suites is what working the anchor out a whole number of 2-pixel steps along the
+block, at the exact value, then stepping to the third pixel at the 4-bit gradient, would give:
+from the third pixel itself, the first, or 2 pixels before the block. Which, and why it follows
+the vertical gradient's sign and how far the triangle reaches left, is still to find.
 
 ### Depth
 
