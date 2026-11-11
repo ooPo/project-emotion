@@ -166,8 +166,21 @@ gradients, which looked independent of the gradient; and for the bent shapes, ha
 in the gradient's direction, which is what working from the other side gives.
 
 **Not yet everything.** Random triangles match 95% of values (the exact plane 81%). The misses are
-no longer whole triangles off by one, but scattered ones in some triangles, both up and down,
-mostly where the gradients are steep.
+no longer whole triangles off by one, but scattered ones in some triangles, both up and down.
+What's known of them: they don't come from the steps inside a block, since cutting those to 5,
+6, 8 or 10 bits instead of 4 does worse everywhere, nor from clamping. They're three times as
+common in blocks left of the grid's start, in rows that reach out past the top vertex, as in the
+blocks right of it. In a triangle, the shift each pair of rows needs is the same for both of its
+rows but changes from pair to pair, falling a little each pair and jumping up by about 1/16 now
+and then: as if each pair's start were stepped down the left edge with rounding of its own, not
+worked out afresh from a vertex. Ramps with slanting edges and values that change down the
+screen too (`slanted-ramps-down`, `bent-left-ramps-down`, `low-right-ramps-down`) reproduce it:
+the rule gets 95% of them. Their shape is the same as `left-slanted-ramps`, where the anchor is
+where the leftmost vertex puts it, 0.064 below the exact value, in every pair of rows; with
+values rising 1/16 a row as well, it's within about 0.01 of the exact value instead, falling by
+0.002 a pair. No vertex, nor any mix of one vertex's x and another's y, accounts for both, so
+the anchor's reference depends on the gradients, not only the shape: the next thing to work
+out, perhaps by the same suites with the vertical gradient varied in steps.
 
 ### Depth
 

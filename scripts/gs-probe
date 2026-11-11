@@ -606,7 +606,7 @@ def diagonal_ramps(down):
     return commands
 
 
-def left_slanted_ramps(shape, scale=1, reach=64):
+def left_slanted_ramps(shape, scale=1, reach=64, down=0):
     """Colour ramps that change only along a row, 1/32 a step a pixel, in bands of 16 rows, in
     shapes the other ramps don't have, each band starting 9/16 of a pixel further right:
     "slanted", with the left edge sloping down to the left 64 pixels over the band and the right
@@ -614,7 +614,8 @@ def left_slanted_ramps(shape, scale=1, reach=64):
     "low-right", with the left edge sloping down to the left and the right vertex halfway down.
     Every vertex's value is its x less the band's left, over 32, times `scale`, so only x
     matters. `reach` is how far right of the band's left the top vertex is, which sets how far
-    the left edge slopes."""
+    the left edge slopes. With `down`, values also rise one step every `down` rows, so they
+    change both ways along edges that slope."""
     commands = Commands()
     setup(commands)
     clear(commands)
@@ -630,7 +631,7 @@ def left_slanted_ramps(shape, scale=1, reach=64):
             "low-right": ((reach, 0), (416, 8), (0, 16)),
         }[shape]
         for dx, dy in corners:
-            value = dx // 32 * scale
+            value = dx // 32 * scale + (dy // down if down else 0)
             color(commands, value, 255 - value, 0x40, 0x80)
             vertex(commands, x0 + dx * 16, top + dy * 16)
     commands.read(FRAME_PAGE, PSMCT32)
@@ -702,6 +703,9 @@ SUITES = {
     "bent-left-ramps-3": lambda: left_slanted_ramps("bent", 3),
     "left-slanted-ramps-far": lambda: left_slanted_ramps("slanted", 1, 128),
     "bent-left-ramps-far": lambda: left_slanted_ramps("bent", 1, 128),
+    "slanted-ramps-down": lambda: left_slanted_ramps("slanted", 1, 64, 16),
+    "bent-left-ramps-down": lambda: left_slanted_ramps("bent", 1, 64, 8),
+    "low-right-ramps-down": lambda: left_slanted_ramps("low-right", 1, 64, 8),
 }
 
 
