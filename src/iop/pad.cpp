@@ -28,6 +28,11 @@ constexpr u8 cmd_query_act = 0x46;
 constexpr u8 cmd_query_comb = 0x47;
 constexpr u8 cmd_query_mode = 0x4C;
 constexpr u8 cmd_set_pressures = 0x4F;
+// Sent in configuration mode by PADMAN's setup: 0x40 once for each pressure button after 0x4F,
+// and 0x4D to map the motors. A pad that answers neither looks broken to it, and Gran Turismo 4
+// retried the whole setup and then ignored every button.
+constexpr u8 cmd_set_vref = 0x40;
+constexpr u8 cmd_map_motors = 0x4D;
 
 // Copies a fixed reply after the header, as far as the command is long.
 void write_body(std::span<u8> reply, std::initializer_list<u8> body) {
@@ -146,6 +151,8 @@ void Pad::exchange(std::span<const u8> command, std::span<u8> reply) {
     case cmd_query_mode:
         write_body(reply, {0x00, 0x00, 0x00, static_cast<u8>(argument == 0 ? 4 : 7), 0x00, 0x00});
         break;
+    case cmd_set_vref: write_body(reply, {0x00, 0x00, 0x02, 0x00, 0x00, reply_ready}); break;
+    case cmd_map_motors: write_body(reply, {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF}); break;
     case cmd_set_pressures:
         pressures_ = true;
         analog_ = true;

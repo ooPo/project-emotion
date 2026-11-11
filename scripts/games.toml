@@ -13,15 +13,26 @@ presses = ["start@40", "start@43", "up@49", "cross@52", "cross@60", "cross@65", 
            "cross@119", "cross@125", "cross@131", "cross@137", "cross@143", "cross@149",
            "cross@155", "cross@161", "cross@167", "cross@173", "cross@179", "cross@185",
            "cross@191", "cross@197", "cross@203", "cross@209", "cross@215", "cross@221",
-           "cross@227", "cross@233", "cross@239", "cross@245", "cross@251", "cross@257"]
+           "cross@227", "cross@233", "cross@239", "cross@245", "cross@251", "cross@257",
+           # Down the dock to the fans, through them, and the name screen: Confirm, then Yes.
+           "cross@272", "cross@275", "cross@281", "up@283", "cross@285"]
+sticks = ["left:128,255@262+12"]
 # 90: the campfire, the heaviest scene so far. 260: Tidus under the player's control in Zanarkand.
-checkpoints = [90, 260]
+# 300: named, among the fans on the dock, under control again.
+checkpoints = [90, 260, 300]
 
 [gt4]
 disc = "Gran Turismo 4 (USA) (v2.00).iso"
-presses = []
-# 60: the opening film.
-checkpoints = [60]
+# Making game data: OK, a one-letter name ("S"), then OK through the introduction to Arcade Mode,
+# Single Race, the Nurburgring and a Ford.
+presses = ["cross@66", "left@70", "cross@72", "right@74", "cross@76", "cross@80", "cross@84",
+           "cross@88", "cross@92", "cross@96", "cross@100", "cross@104", "cross@108", "cross@112",
+           "cross@116", "cross@120", "cross@124", "cross@128", "cross@132", "cross@136",
+           "cross@140", "cross@144", "cross@148", "cross@152", "cross@156", "cross@160",
+           "cross@164", "cross@168", "cross@172", "cross@176", "cross@180", "cross@184"]
+# 60: the opening film, then the memory card's question. 140: the mode selection. 155: the car
+# selection. 215: the race, the Ford on the grid, its road and cars missing.
+checkpoints = [60, 140, 155, 215]
 
 [okami]
 disc = "Ookami (USA).iso"

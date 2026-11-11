@@ -897,6 +897,22 @@ TEST_CASE("IOP: config mode can turn on analog and pressures") {
     CHECK(reply[9 + 7] == 0);
 }
 
+TEST_CASE("IOP: in config mode a pad answers PADMAN's 0x40 and 0x4D, which GT4 needs") {
+    Pad pad;
+    std::array<u8, 9> reply{};
+    pad.exchange(std::array<u8, 9>{0x01, 0x43, 0, 1}, reply);
+
+    pad.exchange(std::array<u8, 9>{0x01, 0x40, 0, 0x02}, reply);
+    CHECK(reply[1] == 0xF3);
+    CHECK(reply[2] == 0x5A);
+    CHECK(reply[5] == 0x02);
+    CHECK(reply[8] == 0x5A);
+
+    pad.exchange(std::array<u8, 9>{0x01, 0x4D, 0, 0x00, 0x01, 0xFF, 0xFF, 0xFF, 0xFF}, reply);
+    CHECK(reply[3] == 0xFF);
+    CHECK(reply[8] == 0xFF);
+}
+
 TEST_CASE("IOP: SIO2 carries a poll to the pad and back through its FIFOs") {
     Ps2 ps2 = make_ps2();
     ps2.sio2.pad().set_button(Pad::Button::Start, true);
