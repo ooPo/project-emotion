@@ -64,6 +64,40 @@ class Commands:
         return b"".join(self.words) + struct.pack("<Q", 0)
 
 
+class DepthCommands(Commands):
+    """A colour suite's commands with each vertex's red as its Z instead, written to the Z buffer
+    and read back from there, so depth can be measured with the same shapes as colour."""
+
+    def __init__(self):
+        super().__init__()
+        self.red = 0
+
+    def reg(self, register, value):
+        if register == RGBAQ:
+            self.red = value & 0xFF
+        elif register == XYZ2:
+            value = (value & 0xFFFFFFFF) | (self.red << 32)
+        elif register == ZBUF_1:
+            value &= ~(1 << 32)  # Z writes on
+        super().reg(register, value)
+
+    def read(self, page, psm, height=HEIGHT):
+        super().read(Z_PAGE, PSMZ32, height)
+
+
+def as_depth(suite):
+    """A colour suite measuring depth instead."""
+    def build():
+        global Commands
+        made = Commands
+        Commands = DepthCommands
+        try:
+            return suite()
+        finally:
+            Commands = made
+    return build
+
+
 def setup(commands, z_writes=False):
     """Puts every register a draw depends on in a known state, as nothing else has."""
     commands.reg(PRMODECONT, 1)
@@ -740,7 +774,14 @@ SUITES = {
     "edge-slope-ramps": lambda: edge_slope_ramps(0),
     "edge-slope-ramps-down": lambda: edge_slope_ramps(2),
     "edge-slope-ramps-up": lambda: edge_slope_ramps(-2),
+    "half-ramps": lambda: shallow_ramps(208, 416),
 }
+# Each colour suite again, measuring depth: the same triangles, red as Z, named z-<suite>.
+for _name in ["unit-ramps", "ramps", "shallow-ramps", "shallow-ramps-3", "vertical-ramps",
+              "slanted-ramps", "left-slanted-ramps", "bent-left-ramps", "slanted-ramps-down",
+              "edge-slope-ramps-down", "edge-slope-ramps-up", "gouraud-triangles", "invariance",
+              "half-ramps"]:
+    SUITES["z-" + _name] = as_depth(SUITES[_name])
 
 
 def build_probe():
@@ -803,7 +844,7 @@ def difference(name, a, b):
     """How far apart two words read back are, in the steps of the suite's own format: a 16-bit
     frame's 5-bit channels, a Z buffer's whole value, or else a 32-bit frame's 8-bit channels. A
     byte-wise difference would make a step in a low bit look as large as a carry across a byte."""
-    if name in DEPTH:
+    if name in DEPTH or name.startswith("z-"):
         return abs(a - b)
     if name in SIXTEEN_BIT:
         return max(abs(((a >> shift) & 31) - ((b >> shift) & 31))

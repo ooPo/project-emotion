@@ -217,6 +217,31 @@ in 90% of pixels, and otherwise one more or one less, never further.
 - **It isn't a fixed-point gradient** stepped from a vertex, with 8 to 24 fractional bits,
   rounded down or toward zero.
 
+**Measured like colour.** Each colour suite also runs as a depth suite (`z-unit-ramps` and the
+others in `scripts/gs-probe`): the same triangles, each vertex's red as its Z, written to a
+Z buffer and read back, so depth's stepping can be read at the same small values colour's was.
+What they show so far:
+
+- **Not colour's reciprocal.** Depth stays within a fraction of a step of the exact value along
+  a 255-pixel ramp, where colour's 8-bit reciprocal would drift by more than a whole step, so
+  depth's gradients come through a far more precise one: 15 significant bits or more fit as well
+  as the exact quotient.
+- **Pairs of pixels, not colour's blocks.** On the shallow ramp, depth changes only at even
+  pixels, and every crossing fits a value worked out at each even pixel, stepped from pair to
+  pair by the gradient cut to 10 bits: the same 31/1024 a pixel colour steps blocks by, since a
+  gradient just under 1/32 cuts to that whatever its precision. The odd pixel of a pair steps
+  from the even one by the gradient cut to 4 or 5 bits; rows go in pairs as for colour.
+- **How close.** That fits the shallow ramps to 99.9%, the steep ones to 96.5%, random
+  triangles to 97.8% and the invariance suite to 98.6%, where the exact plane gets 82%, 84%,
+  96.7% and 97.0%. What's left repeats every 4 pixels on ramps of half a step a pixel, as if
+  pairs were themselves grouped. Ramps of exactly half a step a pixel, each band starting 9/16 of
+  a pixel further on (`half-ramps` and `z-half-ramps`), show it: the colour rule matches the
+  colour version in every one of 128 bands, but depth misses only where the exact value is
+  nearly whole, and there in the second pair of every 4 pixels from the block start, before
+  spreading to every pair further along. Groups of 4 or 8 with their own steps for the second
+  pair and the odd pixel, at 4 to 8 bits, reach 98.4% of those at best and hardly change the
+  rest. The renderers keep the exact plane for depth until it's closer.
+
 ### Texture coordinates on sprites
 
 Partly solved. For sprites up to 32 pixels across, this rule gave the same texel as the hardware
