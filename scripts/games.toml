@@ -15,11 +15,26 @@ presses = ["start@40", "start@43", "up@49", "cross@52", "cross@60", "cross@65", 
            "cross@191", "cross@197", "cross@203", "cross@209", "cross@215", "cross@221",
            "cross@227", "cross@233", "cross@239", "cross@245", "cross@251", "cross@257",
            # Down the dock to the fans, through them, and the name screen: Confirm, then Yes.
-           "cross@272", "cross@275", "cross@281", "up@283", "cross@285"]
-sticks = ["left:128,255@262+12"]
+           "cross@272", "cross@275", "cross@281", "up@283", "cross@285",
+           # Right to the two women, speaking to them, then down to the kids: "Well, gotta go!"
+           "cross@303.5", "cross@305", "cross@306.5", "cross@308", "cross@309.5", "cross@318",
+           "cross@321", "cross@324", "cross@327", "cross@330", "cross@333", "cross@345",
+           "cross@348", "cross@351", "cross@354", "cross@357", "cross@360", "cross@363",
+           "cross@366", "cross@369", "cross@372", "cross@375", "cross@378",
+           # Through the walk to the highway and the man's story about Jecht.
+           "cross@381", "cross@384", "cross@387", "cross@390", "cross@393", "cross@396",
+           "cross@399", "cross@402", "cross@405", "cross@408", "cross@411", "cross@414",
+           "cross@417", "cross@420", "cross@423", "cross@426", "cross@429", "cross@432",
+           "cross@435", "cross@438", "cross@441", "cross@444", "cross@447", "cross@450",
+           "cross@453", "cross@456", "cross@459", "cross@462", "cross@465", "cross@468",
+           "cross@471", "cross@474", "cross@477", "cross@480"]
+# Up the highway, into the distance, to the stadium.
+sticks = ["left:128,255@262+12", "left:255,128@301+1.5", "left:128,255@337+6", "left:128,0@485+25"]
 # 90: the campfire, the heaviest scene so far. 260: Tidus under the player's control in Zanarkand.
-# 300: named, among the fans on the dock, under control again.
-checkpoints = [90, 260, 300]
+# 300: named, among the fans on the dock, under control again. 384: over the city, on the way to
+# the stadium. 484: on the highway, the story told, under control. 538: at the stadium, before
+# the blitzball film, which decodes into noise and blocks.
+checkpoints = [90, 260, 300, 384, 484, 538]
 
 [gt4]
 disc = "Gran Turismo 4 (USA) (v2.00).iso"
