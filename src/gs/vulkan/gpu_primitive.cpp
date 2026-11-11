@@ -240,5 +240,8 @@ std::optional<GpuPrimitive> gpu_primitive_of(const GsPrimitive& p, u32 clut_inde
     g.planes[8] = plane([](const GsVertex& v) { return s64{v.u}; });
     g.planes[9] = plane([](const GsVertex& v) { return s64{v.v}; });
     g.planes[10] = plane([](const GsVertex& v) { return s64{v.fog}; });
+    if (p.gouraud) {
+        g.shading = shading_of(p);
+    }
     return g;
 }

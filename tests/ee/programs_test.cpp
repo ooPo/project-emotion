@@ -122,7 +122,7 @@ TEST_CASE("the draw program paints the expected scene") {
 TEST_CASE("frames match their stored hashes") {
     // These were recorded after checking each frame by eye. A change here means pixels changed.
     const auto [name, expected] = GENERATE(table<std::string, u64>({
-        {"draw", 0x227DE42D4D1E4251},
+        {"draw", 0xF1B7AC261A7197E3},
         {"scene", 0xA6C4D53DCE61B169},
     }));
     INFO(name);

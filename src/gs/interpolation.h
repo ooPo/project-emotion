@@ -19,8 +19,9 @@
 // than 1/32, and the area keeps each step below 2^40, so nothing overflows.
 //
 // Either way, a value is kept within the range of the vertices' values, which rounding could
-// otherwise step just past. The GS itself works this out differently, in blocks of 8 pixels, in a
-// way not yet known; see docs/gs-hardware.md. This agrees with it as closely as the exact plane.
+// otherwise step just past. The GS itself works values out differently, in blocks of 8 by 2
+// pixels: for Gouraud colour, GsShading below does as it does; Z, fog and texture coordinates
+// still use these planes until they're measured too.
 struct GsPlane {
     static constexpr unsigned fraction_bits = 16;
     static constexpr s64 largest_exact_area = s64{1} << 29;
@@ -123,6 +124,58 @@ struct GsPlane {
 // The plane through the primitive's three vertices, taking `a`, `b` and `c` as their values in the
 // order they were sent, with its origin at pixel (x, y).
 GsPlane plane_of(const GsPrimitive& primitive, s64 a, s64 b, s64 c, s32 x, s32 y);
+
+// How a Gouraud triangle's colour varies across it, as a PS2 does it, measured with the suites in
+// scripts/gs-probe and written up in docs/gs-hardware.md ("Gouraud colour"): exact for ramps of
+// every shape measured, and 95% of random triangles, where the exact plane gets 81%.
+//
+// The GS works across a triangle from its long edge, the one from its top vertex to its bottom
+// one. When the middle vertex is left of that edge, everything below is worked out on the
+// triangle's mirror image, pixel x as 1 - x. Pixels go in blocks 8 wide and 2 tall: rows in
+// pairs from an even row, and along every pair from `start`, the top vertex's x up to a whole
+// pixel and then down to an even one. Gradients come through a reciprocal of the doubled area
+// with 8 significant bits, truncated, so they fall a little short of the exact ones. Each
+// block's value is anchored at its third pixel, worked out from the leftmost vertex with the
+// gradients cut to 10 bits below the point, on the pair's top row when that vertex is the top
+// one and on its bottom row otherwise; blocks along a pair step by 8 of those. Inside a block,
+// pixels step from the anchor by the gradients cut to 4 bits. A value is rounded down and kept
+// within the vertices' range.
+//
+// Everything is an integer with `fraction_bits` below the point, so every renderer gives the
+// same values: the GPU's shader evaluates these same numbers.
+struct GsShading {
+    static constexpr unsigned fraction_bits = 14;
+
+    struct Channel {
+        s64 base;    // The anchor of the pair at row 0, before the row's part
+        s64 block_x; // Per pixel between blocks: the gradient cut to 10 bits
+        s64 block_y; // Per row between anchors
+        s64 pixel_x; // Per pixel inside a block: the gradient cut to 4 bits
+        s64 pixel_y; // Per row inside a block
+        s64 lowest;  // The vertices' smallest value and largest
+        s64 highest;
+    };
+
+    s32 start;      // Where blocks start along a pair, in the possibly mirrored pixels
+    s32 mirrored;   // The middle vertex is left of the long edge
+    s32 bottom_row; // Anchors are on a pair's bottom row
+    s32 padding;
+    Channel channels[4]; // Red, green, blue and alpha
+
+    s64 at(u32 channel, s32 x, s32 y) const {
+        const Channel& c = channels[channel];
+        const s32 column = mirrored != 0 ? 1 - x : x;
+        const s32 row = (y & ~1) + bottom_row;
+        const s32 from_start = column - start;
+        const s64 block = from_start >> 3; // Rounding down, for pixels left of `start` too
+        const s64 inside = from_start & 7;
+        const s64 value = c.base + c.block_y * row + 8 * block * c.block_x +
+                          (inside - 2) * c.pixel_x + s64{y - row} * c.pixel_y;
+        return std::clamp<s64>(value >> fraction_bits, c.lowest, c.highest);
+    }
+};
+
+GsShading shading_of(const GsPrimitive& primitive);
 
 // S, T and Q are floats, of any size, so each primitive gives each of them one exponent, the
 // largest among its vertices, and holds each vertex's value as an integer of up to 31 bits at

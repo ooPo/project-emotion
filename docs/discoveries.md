@@ -2177,6 +2177,13 @@ long edge. A triangle whose middle vertex is on the left comes out as its mirror
 pixel x as 1 - x. That took random triangles from 85% to 95%, and every ramp shape to 99.6% or
 more.
 
+*Decision.* The rule is now how both renderers shade Gouraud colour (`GsShading`), though 4% of
+random triangles' values still differ, since that's far closer than the exact plane was: in
+`gs-probe`, random Gouraud triangles differ from the console in 1,299 values, not 4,775, and
+dithering in 113, not 604. The GPU and the CPU agree in every pixel, as before. The BIOS menu's,
+the disc boots', the `basic` sample's and Disgaea's frames changed by a step here and there, and
+were recorded again; the other scenes and samples draw no Gouraud colour that the rule changes.
+
 ## Still unexplained
 
 - What the block at `0x1A000000` is.

@@ -1,6 +1,8 @@
 #include "gs/interpolation.h"
 
 #include <algorithm>
+#include <array>
+#include <utility>
 
 namespace {
 
@@ -74,6 +76,114 @@ GsPlane plane_of(const GsPrimitive& primitive, s64 a, s64 b, s64 c, s32 x, s32 y
     plane.step_x = held_to(floor_divide(nx * 16 * one, det), s128{1} << 46);
     plane.step_y = held_to(floor_divide(ny * 16 * one, det), s128{1} << 46);
     return plane;
+}
+
+
+namespace {
+
+// Rounds a quotient toward zero, which C++ division of integers already does; named for clarity.
+s128 toward_zero(s128 dividend, s128 divisor) {
+    return dividend / divisor;
+}
+
+s32 floor_div(s32 value, s32 divisor) {
+    return value >= 0 ? value / divisor : -((-value + divisor - 1) / divisor);
+}
+
+} // namespace
+
+GsShading shading_of(const GsPrimitive& primitive) {
+    GsShading shading{};
+    struct Corner {
+        s32 x;
+        s32 y;
+        s64 values[4];
+    };
+    std::array<Corner, 3> corners{};
+    for (u32 i = 0; i < 3; ++i) {
+        const GsVertex& v = primitive.vertices[i];
+        corners[i] = {v.x, v.y, {v.r, v.g, v.b, v.a}};
+    }
+
+    // Which side of the long edge the middle vertex is on, by height, then x.
+    std::array<u32, 3> order{0, 1, 2};
+    std::ranges::sort(order, [&](u32 a, u32 b) {
+        return std::pair{corners[a].y, corners[a].x} < std::pair{corners[b].y, corners[b].x};
+    });
+    const Corner& top = corners[order[0]];
+    const Corner& middle = corners[order[1]];
+    const Corner& bottom = corners[order[2]];
+    const s64 side = (s64{bottom.x} - top.x) * (s64{middle.y} - top.y) -
+                     (s64{bottom.y} - top.y) * (s64{middle.x} - top.x);
+    shading.mirrored = side > 0 ? 1 : 0;
+    if (shading.mirrored != 0) {
+        for (Corner& corner : corners) {
+            corner.x = 16 - corner.x; // Pixel x becomes 1 - x
+        }
+    }
+
+    // The top and leftmost vertices of the possibly mirrored triangle.
+    u32 top_index = 0;
+    u32 left_index = 0;
+    for (u32 i = 1; i < 3; ++i) {
+        if (std::pair{corners[i].y, corners[i].x} <
+            std::pair{corners[top_index].y, corners[top_index].x}) {
+            top_index = i;
+        }
+        if (std::pair{corners[i].x, corners[i].y} <
+            std::pair{corners[left_index].x, corners[left_index].y}) {
+            left_index = i;
+        }
+    }
+    const s32 top_column = -floor_div(-corners[top_index].x, 16); // Up to a whole pixel
+    shading.start = floor_div(top_column, 2) * 2;                  // Then down to an even one
+    shading.bottom_row = left_index == top_index ? 0 : 1;
+
+    const Corner& v0 = corners[0];
+    const Corner& v1 = corners[1];
+    const Corner& v2 = corners[2];
+    const s128 det =
+        s128{s64{v1.x} - v0.x} * (s64{v2.y} - v0.y) - s128{s64{v2.x} - v0.x} * (s64{v1.y} - v0.y);
+    const Corner& left = corners[left_index];
+    for (u32 channel = 0; channel < 4; ++channel) {
+        GsShading::Channel& c = shading.channels[channel];
+        const s64 a = v0.values[channel];
+        const s64 b = v1.values[channel];
+        const s64 d = v2.values[channel];
+        c.lowest = std::min({a, b, d});
+        c.highest = std::max({a, b, d});
+        if (det == 0) {
+            c.base = left.values[channel] << GsShading::fraction_bits;
+            continue;
+        }
+        // The gradients, per pixel, are 16 nx / det and 16 ny / det. The GS divides through a
+        // reciprocal of |det| with 8 significant bits, truncated.
+        const s128 area = det < 0 ? -det : det;
+        u32 bits = 0;
+        while ((s128{1} << bits) <= area) {
+            ++bits;
+        }
+        const u32 shift = 7 + bits;
+        const s128 reciprocal = (s128{1} << shift) / area;
+        const s128 sign = det < 0 ? -1 : 1;
+        const s128 nx = 16 * (s128{b - a} * (s64{v2.y} - v0.y) - s128{d - a} * (s64{v1.y} - v0.y));
+        const s128 ny = 16 * (s128{d - a} * (s64{v1.x} - v0.x) - s128{b - a} * (s64{v2.x} - v0.x));
+        const s128 gx_scaled = nx * reciprocal * sign; // The gradient times 2^shift
+        const s128 gy_scaled = ny * reciprocal * sign;
+        const s128 gx_block = toward_zero(gx_scaled * 1024, s128{1} << shift); // In 1/1024ths
+        const s128 gy_block = toward_zero(gy_scaled * 1024, s128{1} << shift);
+        const s128 gx_pixel = toward_zero(gx_scaled * 16, s128{1} << shift); // In 1/16ths
+        const s128 gy_pixel = toward_zero(gy_scaled * 16, s128{1} << shift);
+        // In 2^-14: a 1/1024th is 16 of them, and a sixteenth of a pixel times a 1/1024th one.
+        c.block_x = static_cast<s64>(gx_block * 16);
+        c.block_y = static_cast<s64>(gy_block * 16);
+        c.pixel_x = static_cast<s64>(gx_pixel * 1024);
+        c.pixel_y = static_cast<s64>(gy_pixel * 1024);
+        c.base = static_cast<s64>((s128{left.values[channel]} << GsShading::fraction_bits) +
+                                  gx_block * (s128{shading.start + 2} * 16 - left.x) -
+                                  gy_block * left.y);
+    }
+    return shading;
 }
 
 namespace {

@@ -166,6 +166,12 @@ from the top vertex to the leftmost one times the gradient's shortfall, 1/1024 a
 gradients, which looked independent of the gradient; and for the bent shapes, half a step more
 in the gradient's direction, which is what working from the other side gives.
 
+**In the renderers.** `GsShading` in `src/gs/interpolation.h` does all of this in integers, and
+both the software renderer and the GPU's shader shade Gouraud colour with it: `gs-probe`'s
+random Gouraud triangles went from 4,775 values differing from the console to 1,299, dithering
+from 604 to 113, and every ramp suite to none or a few. Z, fog and texture coordinates still vary
+by the exact plane.
+
 **Not yet everything.** Random triangles match 95% of values (the exact plane 81%). The misses are
 no longer whole triangles off by one, but scattered ones in some triangles, both up and down.
 What's known of them: they don't come from the steps inside a block, since cutting those to 5,

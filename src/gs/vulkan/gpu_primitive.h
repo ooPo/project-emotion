@@ -2,6 +2,7 @@
 
 #include "common/types.h"
 #include "gs/gs_renderer.h"
+#include "gs/interpolation.h"
 
 #include <optional>
 
@@ -131,6 +132,7 @@ struct GpuPrimitive {
         s32 v_minimum;
         s32 v_maximum;
     } mips[8];
+    GsShading shading; // A Gouraud triangle's colour, as gs/interpolation.h works it out
 };
 static_assert(sizeof(GpuPrimitive) % 8 == 0);
 

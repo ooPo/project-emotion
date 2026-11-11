@@ -27,6 +27,7 @@ add_executable(ps2_tests
     gs/display_test.cpp
     gs/gif_test.cpp
     gs/gs_test.cpp
+    gs/interpolation_test.cpp
     gs/rasterizer_test.cpp
     gs/vram_test.cpp
     iop/disc_boot_test.cpp

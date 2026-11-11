@@ -323,10 +323,8 @@ private:
         const GsPlane fog = plane([](const GsVertex& vertex) { return s64{vertex.fog}; });
         const GsPlane u = plane([](const GsVertex& vertex) { return s64{vertex.u}; });
         const GsPlane v = plane([](const GsVertex& vertex) { return s64{vertex.v}; });
-        const GsPlane red = plane([](const GsVertex& vertex) { return s64{vertex.r}; });
-        const GsPlane green = plane([](const GsVertex& vertex) { return s64{vertex.g}; });
-        const GsPlane blue = plane([](const GsVertex& vertex) { return s64{vertex.b}; });
-        const GsPlane alpha = plane([](const GsVertex& vertex) { return s64{vertex.a}; });
+        // Colour varies as the GS's own shading does, not by a plane.
+        const GsShading shading = shading_of(p_);
 
         const s32 exponent_s = common_exponent(v0.s, v1.s, v2.s);
         const s32 exponent_t = common_exponent(v0.t, v1.t, v2.t);
@@ -359,7 +357,6 @@ private:
             GsPlane::Row z_row(z, x0, y);
             std::optional<GsPlane::Row> fog_row;
             std::optional<GsPlane::Row> s_row, t_row, q_row, u_row, v_row;
-            std::optional<GsPlane::Row> red_row, green_row, blue_row, alpha_row;
             if (fogged) {
                 fog_row.emplace(fog, x0, y);
             }
@@ -369,12 +366,6 @@ private:
                 q_row.emplace(q, x0, y);
                 u_row.emplace(u, x0, y);
                 v_row.emplace(v, x0, y);
-            }
-            if (gouraud) {
-                red_row.emplace(red, x0, y);
-                green_row.emplace(green, x0, y);
-                blue_row.emplace(blue, x0, y);
-                alpha_row.emplace(alpha, x0, y);
             }
             for (s32 x = span.first; x <= span.last; ++x) {
                 f.x = x;
@@ -392,12 +383,10 @@ private:
                     }
                 }
                 if (gouraud) {
-                    f.color = Rgba{
-                        static_cast<s32>(red_row->value()), static_cast<s32>(green_row->value()),
-                        static_cast<s32>(blue_row->value()), static_cast<s32>(alpha_row->value())};
-                    for (GsPlane::Row* row : {&*red_row, &*green_row, &*blue_row, &*alpha_row}) {
-                        row->step();
-                    }
+                    f.color = Rgba{static_cast<s32>(shading.at(0, x, y)),
+                                   static_cast<s32>(shading.at(1, x, y)),
+                                   static_cast<s32>(shading.at(2, x, y)),
+                                   static_cast<s32>(shading.at(3, x, y))};
                 }
                 shade(f);
             }
