@@ -172,6 +172,11 @@ random Gouraud triangles went from 4,775 values differing from the console to 1,
 from 604 to 113, and every ramp suite to none or a few. Z, fog and texture coordinates still vary
 by the exact plane.
 
+**Fog steps the same way.** Interpolating fog by the same rule, with the fog blend measured
+before, gets 94.1% of the fog suite's values, against 91.6% with fog by the exact plane (and
+colour by the rule either way), so both renderers shade fog with `GsShading` too: the suite went
+from 1,699 values differing from the console to 1,237, much of the rest colour's own.
+
 **Not yet everything.** Random triangles match 95% of values (the exact plane 81%). The misses are
 no longer whole triangles off by one, but scattered ones in some triangles, both up and down.
 What's known of them: they don't come from the steps inside a block, since cutting those to 5,

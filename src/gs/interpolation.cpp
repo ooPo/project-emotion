@@ -97,12 +97,12 @@ GsShading shading_of(const GsPrimitive& primitive) {
     struct Corner {
         s32 x;
         s32 y;
-        s64 values[4];
+        s64 values[5];
     };
     std::array<Corner, 3> corners{};
     for (u32 i = 0; i < 3; ++i) {
         const GsVertex& v = primitive.vertices[i];
-        corners[i] = {v.x, v.y, {v.r, v.g, v.b, v.a}};
+        corners[i] = {v.x, v.y, {v.r, v.g, v.b, v.a, v.fog}};
     }
 
     // Which side of the long edge the middle vertex is on, by height, then x.
@@ -145,7 +145,7 @@ GsShading shading_of(const GsPrimitive& primitive) {
     const s128 det =
         s128{s64{v1.x} - v0.x} * (s64{v2.y} - v0.y) - s128{s64{v2.x} - v0.x} * (s64{v1.y} - v0.y);
     const Corner& left = corners[left_index];
-    for (u32 channel = 0; channel < 4; ++channel) {
+    for (u32 channel = 0; channel < 5; ++channel) {
         GsShading::Channel& c = shading.channels[channel];
         const s64 a = v0.values[channel];
         const s64 b = v1.values[channel];

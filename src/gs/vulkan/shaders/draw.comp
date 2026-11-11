@@ -43,7 +43,7 @@ struct Shading {
     int mirrored;
     int bottom_row;
     int padding;
-    ShadeChannel channels[4];
+    ShadeChannel channels[5];
 };
 
 struct Primitive {
@@ -511,7 +511,7 @@ Fragment fragment_of(Primitive p, int x, int y, int step) {
     f.texel = ivec3(0);
     if (p.kind == TRIANGLE) {
         f.z = uint(plane_at(p.planes[0], p, x, y));
-        f.fog = int(plane_at(p.planes[10], p, x, y));
+        f.fog = shade_at(p, 4, x, y);
         if ((p.flags & GOURAUD) != 0) {
             f.color = ivec4(shade_at(p, 0, x, y), shade_at(p, 1, x, y), shade_at(p, 2, x, y),
                             shade_at(p, 3, x, y));

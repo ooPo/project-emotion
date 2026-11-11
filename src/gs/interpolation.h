@@ -125,9 +125,10 @@ struct GsPlane {
 // order they were sent, with its origin at pixel (x, y).
 GsPlane plane_of(const GsPrimitive& primitive, s64 a, s64 b, s64 c, s32 x, s32 y);
 
-// How a Gouraud triangle's colour varies across it, as a PS2 does it, measured with the suites in
-// scripts/gs-probe and written up in docs/gs-hardware.md ("Gouraud colour"): exact for ramps of
-// every shape measured, and 95% of random triangles, where the exact plane gets 81%.
+// How a Gouraud triangle's colour and fog vary across it, as a PS2 does it, measured with the
+// suites in scripts/gs-probe and written up in docs/gs-hardware.md ("Gouraud colour"): exact for
+// colour ramps of every shape measured, 95% of random triangles' colour where the exact plane
+// gets 81%, and fog likewise (94% of the fog suite's values, against 92%).
 //
 // The GS works across a triangle from its long edge, the one from its top vertex to its bottom
 // one. When the middle vertex is left of that edge, everything below is worked out on the
@@ -160,7 +161,7 @@ struct GsShading {
     s32 mirrored;   // The middle vertex is left of the long edge
     s32 bottom_row; // Anchors are on a pair's bottom row
     s32 padding;
-    Channel channels[4]; // Red, green, blue and alpha
+    Channel channels[5]; // Red, green, blue, alpha and fog
 
     s64 at(u32 channel, s32 x, s32 y) const {
         const Channel& c = channels[channel];

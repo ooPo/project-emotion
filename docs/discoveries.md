@@ -2184,6 +2184,11 @@ dithering in 113, not 604. The GPU and the CPU agree in every pixel, as before. 
 the disc boots', the `basic` sample's and Disgaea's frames changed by a step here and there, and
 were recorded again; the other scenes and samples draw no Gouraud colour that the rule changes.
 
+*Then.* Fog steps by the same rule: the fog suite matches 94.1% of values that way against 91.6%
+by the exact plane, so fog is shaded by `GsShading` too. Depth isn't: it uses a far more precise
+reciprocal and pairs of pixels, and the best rule so far, 97.8% of random triangles against the
+exact plane's 96.7%, isn't close enough to change the renderers for.
+
 ## Still unexplained
 
 - What the block at `0x1A000000` is.
