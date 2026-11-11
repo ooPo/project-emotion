@@ -55,3 +55,40 @@ TEST_CASE("a triangle whose middle vertex is on the left is shaded as its mirror
     CHECK(slanted.mirrored == 0);
     CHECK(slanted.bottom_row == 1); // Its leftmost vertex isn't its top one
 }
+
+// Gouraud lines a PS2 drew, from gs-probe's `gouraud-lines` and `steep-gouraud-lines` suites.
+TEST_CASE("a Gouraud line steps its colour where a PS2's does") {
+    const auto line = [](s32 x0, s32 y0, u32 c0, s32 x1, s32 y1, u32 c1) {
+        GsPrimitive p{};
+        p.type = GsPrimitiveType::Line;
+        p.gouraud = true;
+        const auto set = [](GsVertex& v, s32 x, s32 y, u32 c) {
+            v.x = x, v.y = y;
+            v.r = static_cast<u8>(c), v.g = static_cast<u8>(c >> 8);
+            v.b = static_cast<u8>(c >> 16), v.a = static_cast<u8>(c >> 24);
+        };
+        set(p.vertices[0], x0, y0, c0);
+        set(p.vertices[1], x1, y1, c1);
+        return line_shading_of(p);
+    };
+    const auto colour = [](const GsShading& s, s32 x, s32 y) {
+        return static_cast<u32>(s.at(0, x, y) | s.at(1, x, y) << 8 | s.at(2, x, y) << 16 |
+                                s.at(3, x, y) << 24);
+    };
+
+    // Leftward, along a row: worked out as its mirror image.
+    const GsShading left = line(835, 168, 0xcd22b2cd, 496, 146, 0xdb8f7f0c);
+    const u32 row[] = {0xcd22b1cb, 0xcd28afc2, 0xce2dacb9, 0xcf32aab0, 0xcf37a8a7, 0xd03ca59d,
+                       0xd041a394, 0xd146a08b, 0xd24c9e82, 0xd3519b79, 0xd3569970, 0xd45b9767};
+    for (s32 i = 0; i < 12; ++i) {
+        CHECK(colour(left, 52 - i, 10) == row[i]);
+    }
+
+    // Upward, down a column: pairs of rows anchored at the bottom one.
+    const GsShading up = line(485, 939, 0x3c2f68d3, 374, 124, 0x65aece0a);
+    const u32 column[] = {0x3c3069d0, 0x3d336bcc, 0x3e356dc8, 0x3e386fc4,
+                          0x3f3a71c0, 0x403d73bc, 0x413f75b8, 0x424277b4};
+    for (s32 i = 0; i < 8; ++i) {
+        CHECK(colour(up, i < 6 ? 30 : 29, 58 - i) == column[i]);
+    }
+}

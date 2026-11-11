@@ -45,6 +45,13 @@ PSMCT16 = 0x02
 TEXTURE_PAGE = 128  # After the frame and the Z buffer
 
 PSMCT32, PSMZ32 = 0x00, 0x30
+PSMCT24, PSMZ24 = 0x01, 0x31
+POINT, LINE, LINE_STRIP, TRIANGLE_STRIP, TRIANGLE_FAN = 0, 1, 2, 4, 5
+CONTEXT_2 = 1 << 9
+# Context 2's registers, each one past context 1's.
+TEX0_2, CLAMP_2, TEX1_2, XYOFFSET_2, SCISSOR_2, ALPHA_2, TEST_2 = 0x07, 0x09, 0x15, 0x19, 0x41, 0x43, 0x48
+FBA_2, FRAME_2, ZBUF_2 = 0x4B, 0x4D, 0x4F
+MIPTBP1_1, MIPTBP2_1 = 0x34, 0x36
 
 
 class Commands:
@@ -726,6 +733,223 @@ def invariance(seed):
     return commands
 
 
+def primitive_kinds(seed):
+    """Every kind of primitive but the triangle and the sprite: strips and fans of five vertices,
+    lines, line strips and points, each cell in a colour of its own, Gouraud in every other row."""
+    random_ = random.Random(seed)
+    commands = Commands()
+    setup(commands)
+    clear(commands)
+    kinds = [(TRIANGLE_STRIP, 5), (TRIANGLE_FAN, 5), (LINE, 2), (LINE_STRIP, 5), (POINT, 1)]
+    for index, (x, y) in enumerate(cells()):
+        scissor(commands, x, y, x + CELL - 1, y + CELL - 1)
+        kind, count = kinds[index % len(kinds)]
+        gouraud = (index // COLUMNS) % 2 == 1
+        commands.reg(PRIM, kind | (GOURAUD if gouraud else 0))
+        repeats = 6 if kind == POINT else 1
+        for _ in range(repeats * count):
+            if gouraud:
+                color(commands, random_.randrange(256), random_.randrange(256),
+                      random_.randrange(256), random_.randrange(256))
+            else:
+                color(commands, 1 + index % 255, 1 + index // 255, 0x40)
+            vertex(commands, *point_in(random_, x, y, index % 3))
+    commands.read(FRAME_PAGE, PSMCT32)
+    return commands
+
+
+def context_two(seed):
+    """Gouraud triangles drawn through context 2, whose registers say otherwise from context 1's:
+    another offset, scissor, depth test and blend, so that a draw through the wrong one shows."""
+    random_ = random.Random(seed)
+    commands = Commands()
+    setup(commands, z_writes=True)
+    clear(commands)
+    random_background(commands, random_, FRAME_PAGE)
+    commands.reg(FRAME_2, FRAME_PAGE | ((WIDTH // 64) << 16) | (PSMCT32 << 24))
+    commands.reg(ZBUF_2, Z_PAGE | (PSMZ32 << 24))
+    commands.reg(XYOFFSET_2, (100 * 16) | ((50 * 16) << 32))
+    commands.reg(TEST_2, (1 << 16) | (2 << 17))  # Depth test, greater or equal
+    commands.reg(ALPHA_2, 0 | (1 << 2) | (0 << 4) | (1 << 6))  # (Cs - Cd) * As + Cd
+    commands.reg(FBA_2, 0)
+    # Context 1 would draw nothing: its scissor is a single pixel, far away.
+    scissor(commands, WIDTH - 1, HEIGHT - 1, WIDTH - 1, HEIGHT - 1)
+    for index, (x, y) in enumerate(cells()):
+        commands.reg(SCISSOR_2, x | ((x + CELL - 1) << 16) | (y << 32) | ((y + CELL - 1) << 48))
+        commands.reg(PRIM, TRIANGLE | GOURAUD | (BLENDED if index % 2 else 0) | CONTEXT_2)
+        for _ in range(3):
+            color(commands, random_.randrange(256), random_.randrange(256),
+                  random_.randrange(256), random_.randrange(256))
+            px, py = point_in(random_, x, y, index % 3)
+            vertex(commands, px + 100 * 16, py + 50 * 16, random_.randrange(2**24))
+    commands.read(FRAME_PAGE, PSMCT32)
+    return commands
+
+
+def frame_24(seed):
+    """Gouraud triangles, some blended, into a 24-bit frame over random pixels, with a 24-bit Z
+    buffer under a depth test, read back as 32-bit words, so the alpha bytes a 24-bit frame
+    leaves alone show too; then the Z buffer."""
+    random_ = random.Random(seed)
+    commands = Commands()
+    setup(commands)
+    clear(commands)
+    random_background(commands, random_, FRAME_PAGE)
+    random_background(commands, random_, Z_PAGE)
+    commands.reg(FRAME_1, FRAME_PAGE | ((WIDTH // 64) << 16) | (PSMCT24 << 24))
+    commands.reg(ZBUF_1, Z_PAGE | ((PSMZ24 & 0xF) << 24))
+    commands.reg(TEST_1, (1 << 16) | (2 << 17))  # Greater or equal
+    commands.reg(ALPHA_1, 0 | (1 << 2) | (0 << 4) | (1 << 6))
+    for index, (x, y) in enumerate(cells()):
+        scissor(commands, x, y, x + CELL - 1, y + CELL - 1)
+        commands.reg(PRIM, TRIANGLE | GOURAUD | (BLENDED if index % 2 else 0))
+        for _ in range(3):
+            color(commands, random_.randrange(256), random_.randrange(256),
+                  random_.randrange(256), random_.randrange(256))
+            vertex(commands, *point_in(random_, x, y, index % 3), random_.randrange(2**25))
+    commands.read(FRAME_PAGE, PSMCT32)
+    commands.read(Z_PAGE, PSMCT32)
+    return commands
+
+
+def region_clamp(seed, mode):
+    """Textured sprites and triangles reaching well outside the texture, wrapped by a random
+    REGION_CLAMP (mode 2) or REGION_REPEAT (mode 3) for each cell, sometimes only one way."""
+    random_ = random.Random(seed)
+    commands = Commands()
+    setup(commands)
+    clear(commands)
+    textured(commands, coordinate_texture(), False)
+    for index, (x, y) in enumerate(cells()):
+        scissor(commands, x, y, x + CELL - 1, y + CELL - 1)
+        wms = mode if index % 3 != 1 else random_.choice([0, 1])
+        wmt = mode if index % 3 != 2 else random_.choice([0, 1])
+        fields = []
+        for _ in range(2):
+            if mode == 2:
+                low = random_.randrange(64)
+                fields.append((low, random_.randrange(low, 64)))
+            else:
+                # A mask of low bits, and the bits to put above them.
+                fields.append(((1 << random_.randrange(7)) - 1, random_.randrange(64)))
+        (minu, maxu), (minv, maxv) = fields
+        commands.reg(CLAMP_1, wms | (wmt << 2) | (minu << 4) | (maxu << 14) | (minv << 24) |
+                     (maxv << 34))
+        sprite = index % 2 == 0
+        commands.reg(PRIM, (SPRITE if sprite else TRIANGLE) | TEXTURED | USE_UV)
+        color(commands, 0x80, 0x80, 0x80)
+        for _ in range(2 if sprite else 3):
+            commands.reg(UV, random_.randrange(-64 * 16, 192 * 16) & 0x3FFF |
+                         (random_.randrange(-64 * 16, 192 * 16) & 0x3FFF) << 16)
+            vertex(commands, *point_in(random_, x, y, index % 3))
+    commands.read(FRAME_PAGE, PSMCT32)
+    return commands
+
+
+def lines(seed):
+    """One flat line in each cell, in every direction and at every slope, from anywhere in a
+    pixel to anywhere, a third of them from whole pixels and a third from halves."""
+    random_ = random.Random(seed)
+    commands = Commands()
+    setup(commands)
+    clear(commands)
+    for index, (x, y) in enumerate(cells()):
+        scissor(commands, x, y, x + CELL - 1, y + CELL - 1)
+        commands.reg(PRIM, LINE)
+        color(commands, 1 + index % 255, 1 + index // 255, 0x40)
+        for _ in range(2):
+            vertex(commands, *point_in(random_, x, y, index % 3))
+    commands.read(FRAME_PAGE, PSMCT32)
+    return commands
+
+
+def gouraud_lines(seed):
+    """Long Gouraud lines, one in each band of 8 rows, mostly along the rows and some steep, with
+    random colours at each end, so that each pixel's colour shows how a line steps it."""
+    random_ = random.Random(seed)
+    commands = Commands()
+    setup(commands)
+    clear(commands)
+    for band in range(HEIGHT // 8):
+        y = band * 8
+        scissor(commands, 0, y, WIDTH - 1, y + 7)
+        commands.reg(PRIM, LINE | GOURAUD)
+        x0 = random_.randrange(0, 64 * 16)
+        x1 = random_.randrange(x0 + 8 * 16, WIDTH * 16)
+        ends = [(x0, y * 16 + random_.randrange(8 * 16)), (x1, y * 16 + random_.randrange(8 * 16))]
+        if band % 2:
+            ends.reverse()
+        for vx, vy in ends:
+            color(commands, random_.randrange(256), random_.randrange(256), random_.randrange(256),
+                  random_.randrange(256))
+            vertex(commands, vx, vy)
+    commands.read(FRAME_PAGE, PSMCT32)
+    return commands
+
+
+def steep_gouraud_lines(seed):
+    """Gouraud lines down the frame, one in each band of 16 columns, up or down, with random
+    colours at each end."""
+    random_ = random.Random(seed)
+    commands = Commands()
+    setup(commands)
+    clear(commands)
+    for band in range(WIDTH // 16):
+        x = band * 16
+        scissor(commands, x, 0, x + 15, HEIGHT - 1)
+        commands.reg(PRIM, LINE | GOURAUD)
+        y0 = random_.randrange(0, 64 * 16)
+        y1 = random_.randrange(y0 + 16 * 16, HEIGHT * 16)
+        ends = [(x * 16 + random_.randrange(16 * 16), y0), (x * 16 + random_.randrange(16 * 16), y1)]
+        if band % 2:
+            ends.reverse()
+        for vx, vy in ends:
+            color(commands, random_.randrange(256), random_.randrange(256), random_.randrange(256),
+                  random_.randrange(256))
+            vertex(commands, vx, vy)
+    commands.read(FRAME_PAGE, PSMCT32)
+    return commands
+
+
+def marked_mipmaps(seed, filters):
+    """As `mipmaps`, but each level has a 64x64 area of its own, two pages, and the texels around
+    the level hold red and green of 255, so a sample that reads outside a level shows it.
+    `filters` are the minifying filters to use, in turn."""
+    random_ = random.Random(seed)
+    commands = Commands()
+    setup(commands)
+    clear(commands)
+    bases = [TEXTURE_PAGE * 32 + n * 64 for n in range(7)]
+    for level in range(7):
+        size = 64 >> level
+        texels = [(u | (v << 8) if u < size and v < size else 0xFFFF) | ((level * 36) << 16) |
+                  (0x80 << 24) for v in range(64) for u in range(64)]
+        upload(commands, bases[level], 1, PSMCT32, 64, 64, texels)
+    commands.reg(TEX0_1, bases[0] | (1 << 14) | (PSMCT32 << 20) | (6 << 26) | (6 << 30) |
+                 (1 << 34) | (1 << 35))
+    commands.reg(MIPTBP1_1, bases[1] | (1 << 14) | (bases[2] << 20) | (1 << 34) |
+                 (bases[3] << 40) | (1 << 54))
+    commands.reg(MIPTBP2_1, bases[4] | (1 << 14) | (bases[5] << 20) | (1 << 34) |
+                 (bases[6] << 40) | (1 << 54))
+    for index, (x, y) in enumerate(cells()):
+        scissor(commands, x, y, x + CELL - 1, y + CELL - 1)
+        commands.reg(CLAMP_1, random_.choice([0, 0, 5]))  # Repeat, or clamp both ways
+        mmin = filters[index % len(filters)]
+        lcm = (index // len(filters)) % 2
+        k = random_.randrange(-16, 112) & 0xFFF
+        commands.reg(TEX1_1, lcm | (6 << 2) | (random_.randrange(2) << 5) | (mmin << 6) |
+                     (random_.randrange(4) << 19) | (k << 32))
+        commands.reg(PRIM, TRIANGLE | TEXTURED)
+        for _ in range(3):
+            q = random_.uniform(0.05, 3.0)
+            s_, t_ = random_.uniform(0, 4), random_.uniform(0, 4)
+            commands.reg(ST, as_float_bits(s_ * q) | (as_float_bits(t_ * q) << 32))
+            commands.reg(RGBAQ, 0x80808080 | (as_float_bits(q) << 32))
+            vertex(commands, *point_in(random_, x, y, index % 3))
+    commands.read(FRAME_PAGE, PSMCT32)
+    return commands
+
+
 SUITES = {
     "flat-triangles": lambda: triangles(False, 1),
     "gouraud-triangles": lambda: triangles(True, 2),
@@ -775,6 +999,17 @@ SUITES = {
     "edge-slope-ramps-down": lambda: edge_slope_ramps(2),
     "edge-slope-ramps-up": lambda: edge_slope_ramps(-2),
     "half-ramps": lambda: shallow_ramps(208, 416),
+    "primitive-kinds": lambda: primitive_kinds(22),
+    "context-2": lambda: context_two(23),
+    "frame-24": lambda: frame_24(24),
+    "region-clamp": lambda: region_clamp(25, 2),
+    "region-repeat": lambda: region_clamp(26, 3),
+    "lines": lambda: lines(28),
+    "lines-2": lambda: lines(29),
+    "gouraud-lines": lambda: gouraud_lines(30),
+    "steep-gouraud-lines": lambda: steep_gouraud_lines(31),
+    "marked-mipmaps": lambda: marked_mipmaps(32, [0, 1, 2, 3, 4, 5]),
+    "marked-bilinear-mipmaps": lambda: marked_mipmaps(33, [1, 4, 5]),
 }
 # Each colour suite again, measuring depth: the same triangles, red as Z, named z-<suite>.
 for _name in ["unit-ramps", "ramps", "shallow-ramps", "shallow-ramps-3", "vertical-ramps",

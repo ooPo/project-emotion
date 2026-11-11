@@ -178,6 +178,13 @@ struct GsShading {
 
 GsShading shading_of(const GsPrimitive& primitive);
 
+// The same for a line, measured with gs-probe's Gouraud line suites: the triangles' rule along
+// the line's longer axis, from its first vertex, with the gradient through a reciprocal of its
+// length. Along a row, blocks of 8 pixels anchored at their third, from the first vertex's x up
+// to a whole pixel and down to an even one; a line drawn leftward is worked out as its mirror
+// image. Down a column, pairs of rows anchored at the first in the line's direction.
+GsShading line_shading_of(const GsPrimitive& primitive);
+
 // S, T and Q are floats, of any size, so each primitive gives each of them one exponent, the
 // largest among its vertices, and holds each vertex's value as an integer of up to 31 bits at
 // that scale, `value * 2^(exponent - 30)`. Those integers then vary by planes like any other
@@ -191,9 +198,11 @@ s64 scaled(u32 float_bits, s32 exponent);
 // held to 2^24 sixteenths either way.
 s32 texel_coordinate(s64 s, s32 s_exponent, s64 q, s32 q_exponent, u32 size_log2);
 
-// The level of detail, in sixteenths of a level, as TEX1 gives it: K - log2|Q| * 2^L, with log2
-// taking Q's exponent and the top 4 bits of its mantissa as the fraction below it. K is TEX1's
-// 12-bit field, sixteenths already. With LCM set, it's K alone.
+// The level of detail, in sixteenths of a level, as TEX1 gives it: K - log2|Q| * 2^L, rounded
+// down, with log2 worked out to 10 bits below the point. K is TEX1's 12-bit field, sixteenths
+// already. With LCM set, it's K alone. A PS2 picks the same levels for 85% of pixels measured
+// (gs-probe's marked-mipmaps), where Q's exponent and 4 bits of its mantissa got 75%; the rest
+// most likely differ in how Q is interpolated.
 s32 level_of_detail(s64 q, s32 q_exponent, u32 l, s32 k, bool fixed);
 
 // The value at `position` along a line from `from` at `start` to `to` at `end`, rounded down,

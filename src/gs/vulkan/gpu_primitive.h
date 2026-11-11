@@ -79,12 +79,13 @@ struct GpuPrimitive {
     s32 fog_color[3];
     u32 dimx_low;
     u32 dimx_high;
-    // A line's ends, in pixels, and how many pixels it covers; a point's pixel is its start.
+    // A line's ends, in sixteenths, and whether x is its longer axis, as GsLine has them; a
+    // point's pixel is its start.
     s32 line_x0;
     s32 line_y0;
     s32 line_x1;
     s32 line_y1;
-    s32 line_steps;
+    s32 line_x_major;
 
     // Texturing, as the software renderer decodes it.
     s32 textured;

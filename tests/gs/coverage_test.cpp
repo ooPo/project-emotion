@@ -81,3 +81,36 @@ TEST_CASE("triangles sharing an edge cover each pixel once") {
     second.vertices = {at(110, 10), at(110, 90), at(10, 90)};
     CHECK(covered_pixels(first) + covered_pixels(second) == 100 * 80);
 }
+
+// Lines a PS2 drew, from gs-probe's `lines` and `primitive-kinds` suites: the pixels it covered.
+TEST_CASE("a line covers the pixels a PS2's does") {
+    const auto pixels_of = [](s32 x0, s32 y0, s32 x1, s32 y1) {
+        GsVertex a{};
+        GsVertex b{};
+        a.x = x0, a.y = y0, b.x = x1, b.y = y1;
+        const GsLine line = GsLine::of(a, b);
+        std::vector<std::array<s32, 2>> covered;
+        for (s32 c = line.first; c <= line.last; ++c) {
+            if (const auto pixel = line.pixel(c)) {
+                covered.push_back(*pixel);
+            }
+        }
+        std::ranges::sort(covered);
+        return covered;
+    };
+    using Pixels = std::vector<std::array<s32, 2>>;
+
+    // Down and right, from and to halves: x is the nearest to the line on each row.
+    CHECK(pixels_of(1352, 104, 1512, 296) ==
+          Pixels{{85, 7}, {86, 8}, {87, 9}, {87, 10}, {88, 11}, {89, 12}, {90, 13}, {91, 14},
+                 {92, 15}, {92, 16}, {93, 17}, {94, 18}});
+    // Up: the same, from the other end, which isn't drawn.
+    CHECK(pixels_of(7832, 1464, 7736, 1176) ==
+          Pixels{{484, 74}, {484, 75}, {484, 76}, {485, 77}, {485, 78}, {485, 79}, {486, 80},
+                 {486, 81}, {486, 82}, {487, 83}, {487, 84}, {487, 85}, {488, 86}, {488, 87},
+                 {488, 88}, {489, 89}, {489, 90}, {489, 91}});
+    // A start inside a pixel's diamond draws it, though the line moves away from its column.
+    CHECK(pixels_of(7732, 1614, 8144, 1761).front() == std::array<s32, 2>{483, 101});
+    // A start just outside one doesn't.
+    CHECK(pixels_of(6771, 1127, 7084, 1306).front() == std::array<s32, 2>{424, 71});
+}

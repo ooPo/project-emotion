@@ -186,6 +186,55 @@ GsShading shading_of(const GsPrimitive& primitive) {
     return shading;
 }
 
+GsShading line_shading_of(const GsPrimitive& primitive) {
+    GsShading shading{};
+    const GsVertex& a = primitive.vertices[0];
+    const GsVertex& b = primitive.vertices[1];
+    const s64 dx = s64{b.x} - a.x;
+    const s64 dy = s64{b.y} - a.y;
+    const bool x_major = (dx < 0 ? -dx : dx) > (dy < 0 ? -dy : dy);
+    const s64 along_major = x_major ? dx : dy;
+    const s64 length = along_major < 0 ? -along_major : along_major;
+    const s64 from[5] = {a.r, a.g, a.b, a.a, a.fog};
+    const s64 to[5] = {b.r, b.g, b.b, b.a, b.fog};
+
+    // Along a row, a line drawn leftward is worked out as its mirror image.
+    shading.mirrored = x_major && along_major < 0 ? 1 : 0;
+    const s32 start_x = shading.mirrored != 0 ? 16 - a.x : a.x;
+    shading.start = floor_div(-floor_div(-start_x, 16), 2) * 2;
+    // Down a column, pairs of rows are anchored at their first in the line's direction.
+    shading.bottom_row = !x_major && along_major < 0 ? 1 : 0;
+
+    u32 bits = 0;
+    while (length != 0 && (s64{1} << bits) <= length) {
+        ++bits;
+    }
+    const u32 shift = 7 + bits;
+    const s128 reciprocal = length != 0 ? (s128{1} << shift) / length : 0;
+    for (u32 channel = 0; channel < 5; ++channel) {
+        GsShading::Channel& c = shading.channels[channel];
+        c.lowest = std::min(from[channel], to[channel]);
+        c.highest = std::max(from[channel], to[channel]);
+        // Per pixel in the direction of travel, times 2^shift.
+        const s128 scaled = 16 * s128{to[channel] - from[channel]} * reciprocal;
+        const s128 block = toward_zero(scaled * 1024, s128{1} << shift); // In 1/1024ths
+        const s128 pixel = toward_zero(scaled * 16, s128{1} << shift);   // In 1/16ths
+        const s128 value = s128{from[channel]} << GsShading::fraction_bits;
+        if (x_major) {
+            c.block_x = static_cast<s64>(block * 16);
+            c.pixel_x = static_cast<s64>(pixel * 1024);
+            c.base = static_cast<s64>(value + block * (s128{shading.start + 2} * 16 - start_x));
+        } else {
+            // Per row downward: the direction of travel's, negated for a line drawn upward.
+            const s128 sign = along_major < 0 ? -1 : 1;
+            c.block_y = static_cast<s64>(sign * block * 16);
+            c.pixel_y = static_cast<s64>(sign * pixel * 1024);
+            c.base = static_cast<s64>(value - sign * block * a.y);
+        }
+    }
+    return shading;
+}
+
 namespace {
 
 s64 floor_divide_64(s64 dividend, s64 divisor) {
@@ -275,10 +324,22 @@ s32 level_of_detail(s64 q, s32 q_exponent, u32 l, s32 k, bool fixed) {
     if (magnitude == 0) {
         return 1 << 20; // As small as Q gets: the smallest level there is
     }
+    // log2|Q| to 10 bits below the point, bit by bit: squaring the mantissa, held in [1, 2) with
+    // 30 fraction bits, doubles its logarithm, and a square of 2 or more gives the next bit.
     const s32 top = highest_bit(magnitude);
-    const u64 fraction = top >= 4 ? (magnitude >> (top - 4)) & 15 : (magnitude << (4 - top)) & 15;
-    const s64 log2_q = s64{top + q_exponent - 30} * 16 + static_cast<s64>(fraction);
-    return static_cast<s32>(std::clamp<s64>(k - (log2_q << l), -(1 << 20), 1 << 20));
+    u64 mantissa = top >= 30 ? magnitude >> (top - 30) : magnitude << (30 - top);
+    s64 log2_q = s64{top + q_exponent - 30} << 10;
+    for (s32 bit = 9; bit >= 0; --bit) {
+        mantissa = (mantissa * mantissa) >> 30;
+        if (mantissa >= (u64{2} << 30)) {
+            mantissa >>= 1;
+            log2_q |= s64{1} << bit;
+        }
+    }
+    // K - log2|Q| * 2^L, in sixteenths of a level, rounded down.
+    const s64 scaled = log2_q << l;
+    const s64 lod = s64{k} - (scaled >= 0 ? (scaled + 63) / 64 : -((-scaled) / 64));
+    return static_cast<s32>(std::clamp<s64>(lod, -(1 << 20), 1 << 20));
 }
 
 s64 along(s64 from, s64 to, s64 start, s64 end, s64 position) {

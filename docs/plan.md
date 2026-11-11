@@ -439,8 +439,12 @@ fault becomes a small test, run on the PS2, fixed, and documented.
       wrong, now fixed
 - [ ] The IPU's inverse DCT, to the bit: it overflows inside where large coefficients push a
       block past 255, and differs by up to 3 elsewhere; MPEG-1's reconstruction differs by 1
+- [x] The GS's modes the census found unprobed: strips, fans, points, 24-bit buffers, context 2,
+      region clamping and repeating match; lines (coverage and shading) and bilinear filtering
+      past mip level 0 were wrong, now measured and fixed ([gs-hardware.md](gs-hardware.md))
+- [ ] The level of detail from Q: 85% of pixels choose a PS2's level; how Q is interpolated
 - [ ] Probes for what the census says games use unchecked: VIF UNPACK's formats, masks and
-      modes, DMA's tags and chains, the GS's primitive and texture modes, the pad and CDVD
+      modes, DMA's tags and chains, the pad and CDVD
 - [ ] Games further on, each fault reduced to a test: Final Fantasy X's first battle, after its
       blitzball film, which decodes into noise and blocks of black
 - [x] Tooling for iterating: `scripts/play`, with recipes and checkpoints for each game in

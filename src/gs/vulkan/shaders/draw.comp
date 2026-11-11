@@ -90,7 +90,7 @@ struct Primitive {
     int line_y0;
     int line_x1;
     int line_y1;
-    int line_steps;
+    int line_x_major;
 
     int textured;
     int use_uv;
@@ -309,10 +309,20 @@ int level_of_detail(int64_t q, int q_exponent, uint l, int k, bool fixed_level) 
     if (magnitude == 0) {
         return 1 << 20;
     }
+    // As gs/interpolation.cpp works it out: log2|Q| to 10 bits, bit by bit.
     const int top = highest_bit(magnitude);
-    const uint64_t fraction = top >= 4 ? (magnitude >> (top - 4)) & 15 : (magnitude << (4 - top)) & 15;
-    const int64_t log2_q = int64_t(top + q_exponent - 30) * 16 + int64_t(fraction);
-    return int(clamp(int64_t(k) - (log2_q << l), int64_t(-(1 << 20)), int64_t(1 << 20)));
+    uint64_t mantissa = top >= 30 ? magnitude >> (top - 30) : magnitude << (30 - top);
+    int64_t log2_q = int64_t(top + q_exponent - 30) << 10;
+    for (int bit = 9; bit >= 0; --bit) {
+        mantissa = (mantissa * mantissa) >> 30;
+        if (mantissa >= (uint64_t(2) << 30)) {
+            mantissa >>= 1;
+            log2_q |= int64_t(1) << bit;
+        }
+    }
+    const int64_t scaled = log2_q << l;
+    const int64_t lod = int64_t(k) - (scaled >= 0 ? (scaled + 63) / 64 : -((-scaled) / 64));
+    return int(clamp(lod, int64_t(-(1 << 20)), int64_t(1 << 20)));
 }
 
 int wrap(int coordinate, int size, uint mode, int minimum, int maximum) {
@@ -373,10 +383,24 @@ uint read_texel(uint psm, uint base, uint width, uint x, uint y, bool from_snaps
     }
 }
 
+ivec4 texel_at(Primitive p, uint level, int x, int y);
+
 ivec4 texel(Primitive p, uint level, int u, int v) {
     const Mip mip = p.mips[level];
-    const int x = wrap(u, mip.width, p.clamp_u, mip.u_minimum, mip.u_maximum);
-    const int y = wrap(v, mip.height, p.clamp_v, mip.v_minimum, mip.v_maximum);
+    return texel_at(p, level, wrap(u, mip.width, p.clamp_u, mip.u_minimum, mip.u_maximum),
+                    wrap(v, mip.height, p.clamp_v, mip.v_minimum, mip.v_maximum));
+}
+
+// A texel's first coordinate of a bilinear pair, wrapped, and its second: with REPEAT, a PS2
+// wraps the second at level 0's size, not the level's, as the software renderer does.
+ivec2 texel_pair(int i, int size, int first_size, uint mode, int minimum, int maximum) {
+    const int first = wrap(i, size, mode, minimum, maximum);
+    return ivec2(first, mode == 0u ? (first + 1) & (first_size - 1)
+                                   : wrap(i + 1, size, mode, minimum, maximum));
+}
+
+ivec4 texel_at(Primitive p, uint level, int x, int y) {
+    const Mip mip = p.mips[level];
     const uint raw = read_texel(p.tex_psm, mip.base, mip.buffer_width, uint(x), uint(y),
                                 (p.flags & TEXTURES_FROM_SNAPSHOT) != 0);
     switch (p.tex_psm) {
@@ -407,10 +431,15 @@ ivec4 sample_level(Primitive p, uint level, int u, int v, bool linear) {
     const int iv = fv >> 4;
     const int wu = fu & 15;
     const int wv = fv & 15;
-    const ivec4 c00 = texel(p, level, iu, iv);
-    const ivec4 c10 = texel(p, level, iu + 1, iv);
-    const ivec4 c01 = texel(p, level, iu, iv + 1);
-    const ivec4 c11 = texel(p, level, iu + 1, iv + 1);
+    const Mip mip = p.mips[level];
+    const ivec2 xs = texel_pair(iu, mip.width, p.mips[0].width, p.clamp_u, mip.u_minimum,
+                                mip.u_maximum);
+    const ivec2 ys = texel_pair(iv, mip.height, p.mips[0].height, p.clamp_v, mip.v_minimum,
+                                mip.v_maximum);
+    const ivec4 c00 = texel_at(p, level, xs.x, ys.x);
+    const ivec4 c10 = texel_at(p, level, xs.y, ys.x);
+    const ivec4 c01 = texel_at(p, level, xs.x, ys.y);
+    const ivec4 c11 = texel_at(p, level, xs.y, ys.y);
     const ivec4 top = c00 * (16 - wu) + c10 * wu;
     const ivec4 bottom = c01 * (16 - wu) + c11 * wu;
     return (top * (16 - wv) + bottom * wv) >> 8;
@@ -470,29 +499,39 @@ ivec3 place(Primitive p, int64_t s, int64_t t, int64_t q, int64_t u, int64_t v) 
     return result;
 }
 
-// A line's step at pixel (x, y), or -1 if the line doesn't cover it: the inverse of the
-// software renderer's walk, whose major axis moves one pixel a step.
-int line_offset(int distance, int step, int steps) {
-    const int64_t product = int64_t(distance) * step;
-    const int64_t magnitude = (2 * abs(product) + steps) / (2 * int64_t(steps));
-    return int(product < 0 ? -magnitude : magnitude);
+// Whether a vertex, in sixteenths, is inside pixel (px, py)'s diamond, as GsLine has it.
+bool in_diamond(int x, int y, int px, int py) {
+    const int ax = x - px * 16;
+    const int ay = y - py * 16;
+    const int distance = abs(ax) + abs(ay);
+    return distance < 8 || (distance == 8 && ax <= 0);
 }
 
-int line_step(Primitive p, int x, int y) {
-    const int dx = p.line_x1 - p.line_x0;
-    const int dy = p.line_y1 - p.line_y0;
-    int step;
-    if (abs(dx) >= abs(dy)) {
-        step = dx == 0 ? -1 : (x - p.line_x0) * sign(dx);
-    } else {
-        step = (y - p.line_y0) * sign(dy);
+// Whether a line draws pixel (x, y), as GsLine does.
+bool line_draws(Primitive p, int x, int y) {
+    const bool x_major = p.line_x_major != 0;
+    const int c = x_major ? x : y;
+    const int64_t m0 = x_major ? p.line_x0 : p.line_y0;
+    const int64_t n0 = x_major ? p.line_y0 : p.line_x0;
+    const int64_t m1 = x_major ? p.line_x1 : p.line_y1;
+    const int64_t n1 = x_major ? p.line_y1 : p.line_x1;
+    if (m0 == m1) {
+        return false;
     }
-    if (step < 0 || step >= p.line_steps) {
-        return -1;
+    int64_t numerator = n0 * (m1 - m0) + (int64_t(c) * 16 - m0) * (n1 - n0) + 8 * (m1 - m0);
+    int64_t denominator = 16 * (m1 - m0);
+    if (denominator < 0) {
+        numerator = -numerator;
+        denominator = -denominator;
     }
-    const bool on = x == p.line_x0 + line_offset(dx, step, p.line_steps) &&
-                    y == p.line_y0 + line_offset(dy, step, p.line_steps);
-    return on ? step : -1;
+    const int64_t q = floor_divide(numerator, denominator);
+    if (q != int64_t(x_major ? y : x)) {
+        return false;
+    }
+    const int64_t at = int64_t(c) * 16;
+    const bool reaches = min(m0, m1) <= at && at <= max(m0, m1);
+    return (reaches || in_diamond(p.line_x0, p.line_y0, x, y)) &&
+           !in_diamond(p.line_x1, p.line_y1, x, y);
 }
 
 // The values a primitive gives pixel (x, y), before the pipeline.
@@ -531,23 +570,27 @@ Fragment fragment_of(Primitive p, int x, int y, int step) {
                             along(p.sprite_v[0], p.sprite_v[1], p.sprite_y0, p.sprite_y1, py));
         }
     } else {
-        // Lines run from their first vertex's values to their second's; a point has its own.
-        const int64_t n = p.line_steps;
-        const int64_t i = p.kind == POINT ? 0 : step;
-        f.z = uint(along(p.planes[0].origin, p.planes[0].step_x, 0, n, i));
-        f.fog = int(along(p.planes[10].origin, p.planes[10].step_x, 0, n, i));
-        if ((p.flags & GOURAUD) != 0 && p.kind == LINE) {
-            f.color = ivec4(along(p.planes[1].origin, p.planes[1].step_x, 0, n, i),
-                            along(p.planes[2].origin, p.planes[2].step_x, 0, n, i),
-                            along(p.planes[3].origin, p.planes[3].step_x, 0, n, i),
-                            along(p.planes[4].origin, p.planes[4].step_x, 0, n, i));
+        // A line's colour and fog vary as the GS's shading does, and its other values run from
+        // its first vertex's to its second's along its longer axis; a point has its own.
+        const bool line = p.kind == LINE;
+        const bool x_major = p.line_x_major != 0;
+        const int64_t n = line ? (x_major ? p.line_x1 : p.line_y1) : 1;
+        const int64_t i = line ? int64_t(x_major ? x : y) * 16 : 0;
+        const int64_t s0 = line ? (x_major ? p.line_x0 : p.line_y0) : 0;
+        f.z = uint(along(p.planes[0].origin, p.planes[0].step_x, s0, n, i));
+        f.fog = line && (p.flags & (GOURAUD | FOGGED)) != 0
+                    ? shade_at(p, 4, x, y)
+                    : int(along(p.planes[10].origin, p.planes[10].step_x, s0, n, i));
+        if ((p.flags & GOURAUD) != 0 && line) {
+            f.color = ivec4(shade_at(p, 0, x, y), shade_at(p, 1, x, y), shade_at(p, 2, x, y),
+                            shade_at(p, 3, x, y));
         }
         if (p.textured != 0) {
-            f.texel = place(p, along(p.planes[5].origin, p.planes[5].step_x, 0, n, i),
-                            along(p.planes[6].origin, p.planes[6].step_x, 0, n, i),
-                            along(p.planes[7].origin, p.planes[7].step_x, 0, n, i),
-                            along(p.planes[8].origin, p.planes[8].step_x, 0, n, i),
-                            along(p.planes[9].origin, p.planes[9].step_x, 0, n, i));
+            f.texel = place(p, along(p.planes[5].origin, p.planes[5].step_x, s0, n, i),
+                            along(p.planes[6].origin, p.planes[6].step_x, s0, n, i),
+                            along(p.planes[7].origin, p.planes[7].step_x, s0, n, i),
+                            along(p.planes[8].origin, p.planes[8].step_x, s0, n, i),
+                            along(p.planes[9].origin, p.planes[9].step_x, s0, n, i));
         }
     }
     return f;
@@ -680,8 +723,7 @@ void main() {
                 continue;
             }
         } else if (p.kind == LINE) {
-            step = line_step(p, x, y);
-            if (step < 0) {
+            if (!line_draws(p, x, y)) {
                 continue;
             }
         } else if (p.kind == POINT && (x != p.line_x0 || y != p.line_y0)) {

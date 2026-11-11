@@ -73,13 +73,69 @@ struct GsRectangle {
 };
 GsRectangle sprite_rectangle(const GsPrimitive& primitive);
 
-// How far along a line's minor axis step `step` of `steps` is, for a line `distance` pixels long
-// on that axis: distance * step / steps, rounded to nearest with halves away from zero.
-inline s32 line_offset(s32 distance, s32 step, s32 steps) {
-    const s64 product = s64{distance} * step;
-    const s64 magnitude = (2 * (product < 0 ? -product : product) + steps) / (2 * s64{steps});
-    return static_cast<s32>(product < 0 ? -magnitude : magnitude);
-}
+// The pixels a line covers, as a PS2 draws them, measured with gs-probe's `lines` suites and
+// written up in docs/gs-hardware.md ("Lines"). It draws one pixel at each whole position along its
+// longer axis (y when the two are equal), the one nearest the line there, rounding halves up. That
+// pixel is drawn if the line reaches that position, or starts inside the pixel's diamond, the
+// points within half a pixel of its sample point by |dx| + |dy|; but not if the line ends inside
+// it. The diamond's right-hand edges are outside it. One line in 256 measured differs, on an edge.
+struct GsLine {
+    bool x_major;
+    s32 x0, y0, x1, y1;   // The ends, in sixteenths
+    s32 first, last;      // The positions along the longer axis worth trying, in pixels
+
+    static GsLine of(const GsVertex& a, const GsVertex& b) {
+        GsLine line{};
+        line.x0 = a.x, line.y0 = a.y, line.x1 = b.x, line.y1 = b.y;
+        const s32 dx = b.x - a.x;
+        const s32 dy = b.y - a.y;
+        line.x_major = (dx < 0 ? -dx : dx) > (dy < 0 ? -dy : dy);
+        const s32 m0 = line.x_major ? a.x : a.y;
+        const s32 m1 = line.x_major ? b.x : b.y;
+        line.first = (m0 < m1 ? m0 : m1) / 16 - 1;
+        line.last = (m0 < m1 ? m1 : m0) / 16 + 1;
+        if (m0 == m1) {
+            line.last = line.first - 1;
+        }
+        return line;
+    }
+
+    // Whether a vertex, in sixteenths, is inside the diamond of pixel (px, py).
+    static bool in_diamond(s32 x, s32 y, s32 px, s32 py) {
+        const s32 ax = x - px * 16;
+        const s32 ay = y - py * 16;
+        const s32 distance = (ax < 0 ? -ax : ax) + (ay < 0 ? -ay : ay);
+        return distance < 8 || (distance == 8 && ax <= 0);
+    }
+
+    // The pixel the line draws at position `c` along its longer axis, if it draws one there.
+    std::optional<std::array<s32, 2>> pixel(s32 c) const {
+        const s64 m0 = x_major ? x0 : y0;
+        const s64 n0 = x_major ? y0 : x0;
+        const s64 m1 = x_major ? x1 : y1;
+        const s64 n1 = x_major ? y1 : x1;
+        s64 numerator = n0 * (m1 - m0) + (s64{c} * 16 - m0) * (n1 - n0) + 8 * (m1 - m0);
+        s64 denominator = 16 * (m1 - m0);
+        if (denominator < 0) {
+            numerator = -numerator;
+            denominator = -denominator;
+        }
+        const s64 q = numerator >= 0 ? numerator / denominator
+                                     : -((-numerator + denominator - 1) / denominator);
+        const s32 px = x_major ? c : static_cast<s32>(q);
+        const s32 py = x_major ? static_cast<s32>(q) : c;
+        const s64 at = s64{c} * 16;
+        const bool reaches = (m0 < m1 ? m0 : m1) <= at && at <= (m0 < m1 ? m1 : m0);
+        if ((reaches || in_diamond(x0, y0, px, py)) && !in_diamond(x1, y1, px, py)) {
+            return std::array<s32, 2>{px, py};
+        }
+        return std::nullopt;
+    }
+
+    // Sixteenths along the longer axis, for values that run from one end to the other.
+    s32 major_start() const { return x_major ? x0 : y0; }
+    s32 major_end() const { return x_major ? x1 : y1; }
+};
 
 // How many pixels a primitive covers.
 u64 covered_pixels(const GsPrimitive& primitive);

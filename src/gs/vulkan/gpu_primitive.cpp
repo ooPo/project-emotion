@@ -114,16 +114,29 @@ std::optional<GpuPrimitive> gpu_primitive_of(const GsPrimitive& p, u32 clut_inde
         const GsVertex& a = p.vertices[0];
         const GsVertex& b = point ? a : p.vertices[1];
         g.kind = point ? GpuPrimitive::point : GpuPrimitive::line;
-        g.line_x0 = (a.x + 8) >> 4;
-        g.line_y0 = (a.y + 8) >> 4;
-        g.line_x1 = (b.x + 8) >> 4;
-        g.line_y1 = (b.y + 8) >> 4;
-        g.line_steps =
-            point ? 1 : std::max(std::abs(g.line_x1 - g.line_x0), std::abs(g.line_y1 - g.line_y0));
-        g.first_x = std::max(std::min(g.line_x0, g.line_x1), scissor_x0);
-        g.last_x = std::min(std::max(g.line_x0, g.line_x1), scissor_x1);
-        g.first_y = std::max(std::min(g.line_y0, g.line_y1), scissor_y0);
-        g.last_y = std::min(std::max(g.line_y0, g.line_y1), scissor_y1);
+        if (point) {
+            g.line_x0 = (a.x + 8) >> 4;
+            g.line_y0 = (a.y + 8) >> 4;
+            g.first_x = std::max(g.line_x0, scissor_x0);
+            g.last_x = std::min(g.line_x0, scissor_x1);
+            g.first_y = std::max(g.line_y0, scissor_y0);
+            g.last_y = std::min(g.line_y0, scissor_y1);
+        } else {
+            const GsLine line = GsLine::of(a, b);
+            g.line_x0 = a.x;
+            g.line_y0 = a.y;
+            g.line_x1 = b.x;
+            g.line_y1 = b.y;
+            g.line_x_major = line.x_major ? 1 : 0;
+            // Every pixel it can draw is within a pixel of its ends.
+            g.first_x = std::max(std::min(a.x, b.x) / 16 - 1, scissor_x0);
+            g.last_x = std::min(std::max(a.x, b.x) / 16 + 1, scissor_x1);
+            g.first_y = std::max(std::min(a.y, b.y) / 16 - 1, scissor_y0);
+            g.last_y = std::min(std::max(a.y, b.y) / 16 + 1, scissor_y1);
+            if (p.gouraud || p.fogged) {
+                g.shading = line_shading_of(p);
+            }
+        }
         g.color = color_of(b);
         g.z = b.z;
         g.exponent_s = common_exponent(a.s, b.s, b.s);

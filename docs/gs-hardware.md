@@ -337,6 +337,65 @@ product on its own. It matched all 12,288 channels of rows of flat fogged sprite
 varies across the triangle, the remaining differences come from interpolating F, as with
 colour.
 
+### Lines
+
+Measured with `lines` and `lines-2`, a flat line in each of 256 cells from anywhere in a pixel to
+anywhere, and `gouraud-lines` and `steep-gouraud-lines`, long Gouraud lines along the rows and
+down the columns, either way.
+
+**Coverage.** A line draws one pixel at each whole position along its longer axis (y when the
+two are equal): the pixel nearest the line there, halves rounding up. That pixel is drawn if the
+line reaches that position, or starts inside the pixel's diamond, the points within half a pixel
+of its sample point by |dx| + |dy|; but not if the line ends inside it, so strips join without
+drawing a pixel twice. A point exactly on the diamond's right-hand edges is outside it. This gives
+255 of the 256 lines exactly; the other differs by one pixel, also on a diamond's edge. Rounding
+the ends to whole pixels and stepping between them, which the emulator did before, got the end
+pixels wrong in two lines of three.
+
+**Colour.** A Gouraud line is shaded by the triangles' rule ("Gouraud colour") along its longer
+axis, from its first vertex: the gradient through a reciprocal of its length with 8 significant
+bits, cut to 10 bits between blocks and 4 inside them. Along a row, blocks are 8 pixels anchored
+at their third, from the first vertex's x up to a whole pixel and down to an even one, and a line
+drawn leftward is worked out as its mirror image, as a triangle with its middle vertex on the
+left is. Down a column, blocks are pairs of rows anchored at their first in the line's direction:
+the top row going down, the bottom one going up. That gives 99.7% of rightward lines' colour
+values and 99.9% of leftward and steep lines', against 82% for the exact line, rounded down.
+`GsShading` holds it, so both renderers draw by it.
+
+Points cover the pixel their vertex rounds to, as the emulator had it. Triangle strips and fans
+cover what their triangles would.
+
+### Mipmaps
+
+Measured with `marked-mipmaps` and `marked-bilinear-mipmaps`: textured triangles over seven
+levels, each in a 64x64 area of its own whose texels outside the level are marked (red and green
+of 255), with every minifying filter, the level fixed by K or worked out from Q.
+
+**Bilinear filtering past level 0 reads past the level's edge.** With REPEAT, the second texel of
+each bilinear pair is the first, wrapped at the level's size, plus one, wrapped at level 0's size.
+At level 0 that's an ordinary wrap; at a smaller level, the texel after the last one is the one
+just outside the level in memory, not its first, so a texture's small levels blend with whatever
+lies beside them in VRAM. CLAMP doesn't do this. With the level fixed, every pixel that reads
+outside a level does so on the emulator too.
+
+**The level of detail** is K − log2|Q| · 2^L, as the manual says, 2^L measured for L of 1, 2 and
+3. Worked out exactly, the levels it chooses match a PS2's for 85% of pixels; the remaining ones
+differ by a level either way, most likely from how Q is interpolated across the triangle, which
+isn't measured yet. The emulator had used Q's exponent and 4 bits of its mantissa, which got 75%,
+and now works the logarithm out to 10 bits.
+
+### Other modes
+
+These match a PS2's apart from what's already described above:
+
+- **24-bit frames and Z buffers** (`frame-24`): drawing leaves the alpha bytes of a PSMCT24 frame
+  and the top byte of a PSMZ24 buffer as they were. Colour and Z differ only by the Gouraud and
+  depth steps above.
+- **Context 2** (`context-2`): every register of the second context, chosen by PRIM's CTXT, with
+  context 1 set to draw nothing.
+- **REGION_CLAMP and REGION_REPEAT** (`region-clamp`, `region-repeat`): off by one in a few
+  pixels, from texture coordinates' interpolation.
+
 ### Whole frames
 
 `ps2emu --record-gs <file>@<frames>` records every GS register write a program makes, up to so
@@ -362,7 +421,7 @@ PS2SDK's draw samples (`scripts/ps2sdk-samples`):
 - The exact arithmetic of colour, Z and texture coordinates across triangles, within and
   between blocks of 8 pixels.
 - What large sprites do beyond the truncated reciprocal.
-- S and T on sprites, and levels of detail and mipmaps.
-- Lines and points, and drawing into the 16 and 24 bit formats.
+- S and T on sprites, and how Q is interpolated, which decides a level of detail.
+- Z, fog and texture coordinates along lines.
 - Antialiasing with AA1: how coverage is worked out, and what it does to Z and blending.
 - Why a read back stops working after sprites drawn past the window's right edge.

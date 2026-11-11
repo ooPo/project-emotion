@@ -141,18 +141,12 @@ u64 covered_pixels(const GsPrimitive& primitive) {
     case GsPrimitiveType::Line:
     case GsPrimitiveType::LineStrip: {
         // Lines are rare and short, so this walks them as the renderer does.
-        const GsVertex& a = primitive.vertices[0];
-        const GsVertex& b = primitive.vertices[1];
-        const s32 x0 = (a.x + subpixels / 2) >> 4;
-        const s32 y0 = (a.y + subpixels / 2) >> 4;
-        const s32 x1 = (b.x + subpixels / 2) >> 4;
-        const s32 y1 = (b.y + subpixels / 2) >> 4;
-        const s32 steps = std::max(std::abs(x1 - x0), std::abs(y1 - y0));
+        const GsLine line = GsLine::of(primitive.vertices[0], primitive.vertices[1]);
         u64 count = 0;
-        for (s32 step = 0; step < steps; ++step) {
-            const s32 x = x0 + line_offset(x1 - x0, step, steps);
-            const s32 y = y0 + line_offset(y1 - y0, step, steps);
-            count += inside_scissor(scissor, x, y) ? 1 : 0;
+        for (s32 c = line.first; c <= line.last; ++c) {
+            if (const auto pixel = line.pixel(c)) {
+                count += inside_scissor(scissor, (*pixel)[0], (*pixel)[1]) ? 1 : 0;
+            }
         }
         return count;
     }

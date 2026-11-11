@@ -228,33 +228,38 @@ private:
         shade(fragment_from(v, (v.x + subpixels / 2) >> 4, (v.y + subpixels / 2) >> 4));
     }
 
-    // A line covers the pixels it passes through, without its end point, so strips join cleanly.
-    // Its values run from the first vertex to the second, rounded down.
+    // A line covers the pixels GsLine says, and its colour and fog vary as the GS's own shading
+    // does. Its other values run from the first vertex to the second along its longer axis,
+    // rounded down.
     void draw_line() {
         const GsVertex& a = p_.vertices[0];
         const GsVertex& b = p_.vertices[1];
+        const GsLine line = GsLine::of(a, b);
+        const GsShading shading = line_shading_of(p_);
+        const s32 start = line.major_start();
+        const s32 end = line.major_end();
 
-        const s32 x0 = (a.x + subpixels / 2) >> 4;
-        const s32 y0 = (a.y + subpixels / 2) >> 4;
-        const s32 x1 = (b.x + subpixels / 2) >> 4;
-        const s32 y1 = (b.y + subpixels / 2) >> 4;
-
-        const s32 steps = std::max(std::abs(x1 - x0), std::abs(y1 - y0));
         const s32 exponent_s = common_exponent(a.s, b.s, b.s);
         const s32 exponent_t = common_exponent(a.t, b.t, b.t);
         const s32 exponent_q = common_exponent(a.q, b.q, b.q);
 
-        for (s32 step = 0; step < steps; ++step) {
-            const auto mix = [&](s64 from, s64 to) { return along(from, to, 0, steps, step); };
-            const s32 x = x0 + line_offset(x1 - x0, step, steps);
-            const s32 y = y0 + line_offset(y1 - y0, step, steps);
+        for (s32 c = line.first; c <= line.last; ++c) {
+            const auto pixel = line.pixel(c);
+            if (!pixel) {
+                continue;
+            }
+            const s32 x = (*pixel)[0];
+            const s32 y = (*pixel)[1];
+            const auto mix = [&](s64 from, s64 to) { return along(from, to, start, end, s64{c} * 16); };
 
             Fragment f = fragment_from(b, x, y);
             f.z = static_cast<u32>(mix(a.z, b.z));
-            f.fog = static_cast<s32>(mix(a.fog, b.fog));
+            f.fog = static_cast<s32>(shading.at(4, x, y));
             if (p_.gouraud) {
-                f.color = Rgba{static_cast<s32>(mix(a.r, b.r)), static_cast<s32>(mix(a.g, b.g)),
-                               static_cast<s32>(mix(a.b, b.b)), static_cast<s32>(mix(a.a, b.a))};
+                f.color = Rgba{static_cast<s32>(shading.at(0, x, y)),
+                               static_cast<s32>(shading.at(1, x, y)),
+                               static_cast<s32>(shading.at(2, x, y)),
+                               static_cast<s32>(shading.at(3, x, y))};
             }
             if (p_.textured) {
                 place(f, mix(scaled(a.s, exponent_s), scaled(b.s, exponent_s)), exponent_s,
@@ -411,6 +416,10 @@ private:
     Rgba texel(const Mip& mip, s32 u, s32 v) const {
         const s32 x = wrap(u, mip.width, clamp_mode_u_, mip.u_minimum, mip.u_maximum);
         const s32 y = wrap(v, mip.height, clamp_mode_v_, mip.v_minimum, mip.v_maximum);
+        return texel_at(mip, x, y);
+    }
+
+    Rgba texel_at(const Mip& mip, s32 x, s32 y) const {
         const u32 raw = mip.view.read(static_cast<u32>(x), static_cast<u32>(y));
 
         switch (tex_psm_) {
@@ -448,10 +457,21 @@ private:
         const s32 wu = fu & 15;
         const s32 wv = fv & 15;
 
-        const Rgba c00 = texel(mip, iu, iv);
-        const Rgba c10 = texel(mip, iu + 1, iv);
-        const Rgba c01 = texel(mip, iu, iv + 1);
-        const Rgba c11 = texel(mip, iu + 1, iv + 1);
+        // With REPEAT, a PS2 wraps the second texel at level 0's size, not the level's, so at a
+        // smaller level it can read just past the level's edge (docs/gs-hardware.md).
+        const auto pair = [](s32 i, s32 size, s32 first_size, u32 mode, s32 minimum, s32 maximum) {
+            const s32 first = wrap(i, size, mode, minimum, maximum);
+            return std::array<s32, 2>{first, mode == 0 ? (first + 1) & (first_size - 1)
+                                                       : wrap(i + 1, size, mode, minimum, maximum)};
+        };
+        const auto xs = pair(iu, mip.width, mips_[0].width, clamp_mode_u_, mip.u_minimum,
+                             mip.u_maximum);
+        const auto ys = pair(iv, mip.height, mips_[0].height, clamp_mode_v_, mip.v_minimum,
+                             mip.v_maximum);
+        const Rgba c00 = texel_at(mip, xs[0], ys[0]);
+        const Rgba c10 = texel_at(mip, xs[1], ys[0]);
+        const Rgba c01 = texel_at(mip, xs[0], ys[1]);
+        const Rgba c11 = texel_at(mip, xs[1], ys[1]);
 
         const auto filter = [&](s32 a, s32 b, s32 c, s32 d) {
             const s32 top = a * (16 - wu) + b * wu;

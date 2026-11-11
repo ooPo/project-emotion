@@ -2239,6 +2239,23 @@ SIB byte encodes "none", so the assertion fired on every operand without one. Th
 was right; the assertion now checks only a real index. Release builds, which have no assertions,
 never noticed.
 
+### Lines, and bilinear filtering past level 0
+
+*Measured.* The census said every game draws through parts of the GS no probe had used. New
+suites for them found most right: strips, fans and points, 24-bit frames and Z buffers, which
+keep their top bytes, context 2, and REGION_CLAMP and REGION_REPEAT. Two weren't. Lines had been
+guessed: ends rounded to whole pixels and stepped between. A PS2 takes the pixel nearest the line
+at each position along its longer axis and decides the ends by diamonds, as Direct3D's rule does,
+and shades lines by the same blocks and reciprocals as triangles, mirrored for lines drawn
+leftward. And with REPEAT, bilinear filtering at a mip level past 0 wraps its second texel at
+level 0's size, so the texel after a level's last is whatever lies beside it in VRAM: a texture's
+small levels show their neighbours. Finding that took a second suite: the first placed levels a
+page apart where level 0 needed two, and left the space around small levels unwritten, which a
+console fills with leftovers from earlier suites. Each level now has an area of its own, its
+surroundings marked. Both renderers now draw lines and mipmaps as measured, and work out the level
+of detail's logarithm exactly, which matches a PS2's levels for 85% of pixels where 4 bits of
+mantissa matched 75%.
+
 ## Still unexplained
 
 - What the block at `0x1A000000` is.
