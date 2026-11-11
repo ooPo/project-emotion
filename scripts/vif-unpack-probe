@@ -342,7 +342,37 @@ def programs_suite():
     return tests
 
 
-SUITES = {"programs": programs_suite, "chains": chains_suite, "formats": formats_suite, "cycles": cycles_suite, "modes": modes_suite,
+RING_QWC = 64
+
+
+def mfifo_suite():
+    """Chains of CNT tags and their data, and REF tags pointing outside the ring, sent from the
+    scratchpad into the MFIFO's ring on channel 8 and drained by VIF1 on channel 1, from places
+    in the ring that make them wrap around its end."""
+    rng = random.Random("mfifo")
+    tests = []
+    for n in range(12):
+        c = Chain()
+        blocks = list(range(1, rng.randrange(3, 9)))
+        refs = []
+        for b in blocks:
+            if rng.random() < 0.25:
+                c.tag("REF", 2, f"data{b}")
+                refs.append(b)
+            else:
+                c.tag("CNT", 2, irq=False); c.block(b)
+        c.tag("END", 0)
+        for b in refs:
+            c.label(f"data{b}"); c.block(b)
+        test = c.test(f"MFIFO {n}")
+        size = len(test.packet()) // 16
+        place = rng.choice([0, RING_QWC - size // 2, RING_QWC - 3, RING_QWC - 1, 5])
+        test.chain_start = 0x80000000 | (place % RING_QWC)
+        tests.append(test)
+    return tests
+
+
+SUITES = {"mfifo": mfifo_suite, "programs": programs_suite, "chains": chains_suite, "formats": formats_suite, "cycles": cycles_suite, "modes": modes_suite,
           "fill": fill_suite}
 
 
@@ -358,7 +388,7 @@ def data_of(tests):
     return bytes(out) + struct.pack("<IIII", 0, 0, 0, 0)
 
 
-CHANNEL = ["D1_CHCR", "D1_MADR", "D1_QWC", "D1_TADR", "D1_ASR0", "D1_ASR1", "spare1", "spare2"]
+CHANNEL = ["D1_CHCR", "D1_MADR", "D1_QWC", "D1_TADR", "D1_ASR0", "D1_ASR1", "D8_MADR", "D8_QWC"]
 
 
 def parse(output, count):

@@ -23,7 +23,12 @@ A test can also be a DMA chain, which the probe starts on channel 1 in chain mod
 relocating the tags' addresses to where the packet landed, and it sends back the channel's
 registers afterwards too.
 
-The suites: `programs`, an MPG of small microprograms that log TOP and ITOP (with XTOP and XITOP)
+A test can also go through the MFIFO: the probe copies the packet to the scratchpad, points
+D_RBOR and D_RBSR at a ring of 64 quadwords, sends the packet into the ring from a given place on
+channel 8, and has channel 1 drain the chain from there, with D_CTRL's MFD set for VIF1.
+
+The suites: `mfifo`, chains of CNT and REF tags through the MFIFO, from places that make them wrap
+round the ring's end; `programs`, an MPG of small microprograms that log TOP and ITOP (with XTOP and XITOP)
 to data memory each time they run, started by MSCAL, MSCNT and MSCALF among BASE, OFFSET, ITOP,
 flushes and UNPACKs to TOPS; `chains`, every kind of tag, CALL and RET to three deep, IRQ with TIE, tags with no
 data, and random chains of them; `formats`, every format both ways, the cycle 4 of 4; `cycles`,
@@ -37,7 +42,8 @@ Another probe, `scripts/vif-probe`, measured what VIF1 takes of a DMA tag; see
 
 Every format's elements, signed and unsigned, skipping, masks choosing data, row, column or
 protection field by field, offset and difference modes, and TOPS, for every format but V4-5.
-Starting VU1: the double buffer's TOPS flipping between BASE and BASE + OFFSET at each start, TOP
+The MFIFO: channel 8 filling the ring from the scratchpad, and channel 1 draining chains from it
+across the ring's end, with REF tags reaching outside it. Starting VU1: the double buffer's TOPS flipping between BASE and BASE + OFFSET at each start, TOP
 and ITOP as a program sees them, through MSCAL, MSCNT and MSCALF, and MPG.
 
 ## What isn't

@@ -5,7 +5,8 @@
 //
 // probe.in is the magic "VIFPROB2", then tests, each four little-endian words: the packet's
 // quadwords, how many quadwords of VU1 data memory to send back, where a DMA chain starts in the
-// packet, in quadwords, or 0xFFFFFFFF to send the packet in normal mode, and how many words of the
+// packet, in quadwords, or 0xFFFFFFFF to send the packet in normal mode, or 0x80000000 plus a
+// place in a 64-quadword ring to send it through the MFIFO from there, and how many words of the
 // packet hold addresses within it; then those words' indexes; then the packet, from the next
 // quadword of the file. Each of those words gets the packet's address added, so a chain's tags
 // can point within it. A packet of 0 quadwords ends the list.
@@ -32,6 +33,18 @@
 #define D1_ASR0 ((volatile u32*)0x10009040)
 #define D1_ASR1 ((volatile u32*)0x10009050)
 #define VU1_DATA ((volatile u32*)0x1100C000)
+#define D8_CHCR ((volatile u32*)0x1000D000)
+#define D8_MADR ((volatile u32*)0x1000D010)
+#define D8_QWC ((volatile u32*)0x1000D020)
+#define D8_SADR ((volatile u32*)0x1000D080)
+#define D_CTRL ((volatile u32*)0x1000E000)
+#define D_RBSR ((volatile u32*)0x1000E040)
+#define D_RBOR ((volatile u32*)0x1000E050)
+#define SCRATCHPAD ((volatile u32*)0x70000000)
+#define RING_QWC 64
+
+// The MFIFO's ring, aligned to its size.
+static u8 ring[RING_QWC * 16] __attribute__((aligned(RING_QWC * 16)));
 #define VU1_DATA_WORDS 4096
 #define SPINS 4000000
 
@@ -47,7 +60,30 @@ static int run_test(const u8* packet, u32 qwc, u32 dump_qwc, u32 chain_start, FI
     }
     FlushCache(0);
     const u32 base = (u32)packet & 0x0FFFFFFF;
-    if (chain_start == 0xFFFFFFFF) {
+    u32 reported_base = base;
+    if ((chain_start & 0xFFFF0000) == 0x80000000) {
+        // Through the MFIFO: the packet goes from the scratchpad into the ring on channel 8,
+        // from `place`, and channel 1 drains the chain from the ring.
+        const u32 place = chain_start & 0xFFFF;
+        const u32 ring_base = (u32)ring & 0x0FFFFFFF;
+        for (u32 i = 0; i < qwc * 4; ++i) {
+            SCRATCHPAD[i] = ((const u32*)packet)[i];
+        }
+        memset(ring, 0, sizeof(ring));
+        FlushCache(0);
+        *D_RBOR = ring_base;
+        *D_RBSR = RING_QWC * 16 - 16;
+        *D_CTRL = (*D_CTRL & ~0xCu) | (2u << 2); // MFIFO, drained by VIF1
+        *D8_SADR = 0;
+        *D8_MADR = ring_base + place * 16;
+        *D8_QWC = qwc;
+        *D1_QWC = 0;
+        *D1_TADR = ring_base + place * 16;
+        asm volatile("sync.l");
+        *D8_CHCR = 0x100;       // Normal mode, to memory, start
+        *D1_CHCR = 0x185;       // Chain mode, from memory, TIE, start
+        reported_base = ring_base;
+    } else if (chain_start == 0xFFFFFFFF) {
         *D1_MADR = base;
         *D1_QWC = qwc;
         asm volatile("sync.l");
@@ -71,6 +107,8 @@ static int run_test(const u8* packet, u32 qwc, u32 dump_qwc, u32 chain_start, FI
     if (!went) {
         *D1_CHCR = 0;
     }
+    *D8_CHCR = 0;
+    *D_CTRL &= ~0xCu; // No MFIFO
     u32 record[24];
     record[0] = (u32)went;
     for (u32 i = 0; i < sizeof(registers) / sizeof(registers[0]); ++i) {
@@ -78,8 +116,8 @@ static int run_test(const u8* packet, u32 qwc, u32 dump_qwc, u32 chain_start, FI
     }
     record[23] = 0;
     fwrite(record, 4, 24, out);
-    const u32 channel[8] = {*D1_CHCR, *D1_MADR - base, *D1_QWC, *D1_TADR - base, *D1_ASR0 - base,
-                            *D1_ASR1 - base, 0, 0};
+    const u32 channel[8] = {*D1_CHCR, *D1_MADR - reported_base, *D1_QWC, *D1_TADR - reported_base,
+                            *D1_ASR0 - base, *D1_ASR1 - base, *D8_MADR - reported_base, *D8_QWC};
     fwrite(channel, 4, 8, out);
     static u32 dump[VU1_DATA_WORDS];
     for (u32 i = 0; i < dump_qwc * 4 && i < VU1_DATA_WORDS; ++i) {
