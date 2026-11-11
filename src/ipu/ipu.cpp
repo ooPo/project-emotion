@@ -1,13 +1,16 @@
 #include "ipu/ipu.h"
 
 #include "common/bits.h"
+#include "common/usage.h"
 #include "ipu/ipu_tables.h"
 
 #include <algorithm>
 #include <bit>
 #include <cstring>
+#include <format>
 #include <limits>
 #include <optional>
+#include <string>
 
 namespace {
 
@@ -49,6 +52,11 @@ constexpr u32 control_nonlinear_scale = 22;
 constexpr u32 control_mpeg1 = 23;
 constexpr u32 control_picture_type_low = 24;
 constexpr u32 control_picture_type_high = 26;
+
+// How far a BDEC has got, in progress_.
+constexpr u32 bdec_decoded = 1;
+constexpr u32 bdec_looking = 2; // For a start code, after the macroblock
+constexpr u32 bdec_failed = 3;  // At an error in the macroblock
 
 // Fields of the BDEC command.
 constexpr u32 bdec_intra = 27;
@@ -100,6 +108,96 @@ u32 skip_bits_of(u32 command) {
     return bits(command, 5, 0);
 }
 
+// For the census: a command, with the options of it and of IPU_CTRL that change what it does.
+void note_command(u32 command, u32 control) {
+    constexpr std::array<const char*, 16> names = {
+        "BCLR", "IDEC", "BDEC", "VDEC", "FDEC", "SETIQ", "SETVQ", "CSC",
+        "PACK", "SETTH", "0xA",  "0xB",  "0xC",  "0xD",  "0xE",   "0xF",
+    };
+    constexpr u32 decoding_control = 0x00F30000; // MP1, QST, IVF, AS and DCP
+    const u32 code = command >> 28;
+    u32 options = 0;
+    u32 settings = 0;
+
+    switch (code) {
+    case 1: // IDEC: OFM, DTE, SGN and DTD
+        options = command & 0x0F000000;
+        settings = control & decoding_control;
+        break;
+    case 2: // BDEC: MBI, DCR and DT
+        options = command & 0x0E000000;
+        settings = control & decoding_control;
+        break;
+    case 3: // VDEC: the table, and the picture type for macroblock types
+        options = command & 0x0C000000;
+        settings = control & (bits(command, 27, 26) == 1 ? 0x07800000 : 0x00800000);
+        break;
+    case 5: // SETIQ: which matrix
+        options = command & 0x08000000;
+        break;
+    case 7: // CSC and PACK: OFM and DTE
+    case 8: options = command & 0x0C000000; break;
+    default: break;
+    }
+
+    usage::note("ipu.command", u64{(command & 0xF0000000) | options} << 32 | settings, [&] {
+        std::string name = names[code];
+        const auto flag = [&](bool set, const char* text) {
+            if (set) {
+                name += ' ';
+                name += text;
+            }
+        };
+        switch (code) {
+        case 1:
+            name += bit(command, 27) ? " RGB16" : " RGB32";
+            flag(bit(command, 26), "dither");
+            flag(bit(command, 25), "signed");
+            flag(bit(command, 24), "DCT-type");
+            break;
+        case 2:
+            name += bit(command, 27) ? " intra" : " non-intra";
+            flag(bit(command, 26), "DC-reset");
+            name += bit(command, 25) ? " field-DCT" : " frame-DCT";
+            break;
+        case 3:
+            name += std::format(" table-{}", bits(command, 27, 26));
+            if (bits(command, 27, 26) == 1) {
+                name += std::format(" picture-type-{}", bits(control, 26, 24));
+            }
+            break;
+        case 5: name += bit(command, 27) ? " non-intra" : " intra"; break;
+        case 7:
+        case 8:
+            name += bit(command, 27) ? " RGB16" : (code == 7 ? " RGB32" : " indexed");
+            flag(bit(command, 26), "dither");
+            break;
+        default: break;
+        }
+        if (code == 1 || code == 2 || (code == 3 && bit(control, 23))) {
+            flag(bit(control, 23), "MPEG-1");
+        }
+        if (code == 1 || code == 2) {
+            flag(bit(control, 22), "nonlinear-q");
+            flag(bit(control, 21), "intra-VLC-table-1");
+            flag(bit(control, 20), "alternate-scan");
+            name += std::format(" DC-precision-{}", bits(control, 17, 16));
+        }
+        return name;
+    });
+}
+
+// For the census: how a decode command ended.
+void note_outcome(u32 code, bool error, bool start_code) {
+    if (!error && !start_code) {
+        return;
+    }
+    usage::note("ipu.outcome", u64{code} << 2 | u64{error} | u64{start_code} << 1, [&] {
+        return std::format("{} {}", code == 1 ? "IDEC" : code == 2 ? "BDEC" : "VDEC",
+                           error ? "error" : "start-code");
+    });
+}
+
 } // namespace
 
 Ipu::Ipu(Scheduler& scheduler)
@@ -126,6 +224,7 @@ void Ipu::reset() {
     skipped_forward_ = false;
     start_code_ = false;
     error_code_ = false;
+    coded_blocks_ = 0;
 
     if (was_busy && on_interrupt) {
         on_interrupt();
@@ -171,6 +270,7 @@ bool Ipu::flush_output() {
 }
 
 void Ipu::start(u32 command) {
+    note_command(command, control_);
     command_ = command;
     command_sent_ = true;
     start_code_ = false;
@@ -217,7 +317,10 @@ std::array<u32, 256> Ipu::convert_to_rgb32(std::span<const u8, 384> macroblock, 
     const u8* blue = luma + luma_bytes;
     const u8* red = blue + chroma_size * chroma_size;
 
-    const auto truncated = [](s32 value) { return value & ~csc_fraction_mask; };
+    // Each product keeps only its top fraction bit, cut toward zero, as a PS2 does.
+    const auto truncated = [](s32 value) {
+        return value >= 0 ? value & ~csc_fraction_mask : -(-value & ~csc_fraction_mask);
+    };
     const auto to_byte = [](s32 value) { return clamped_byte((value + csc_half) >> csc_shift); };
 
     std::array<u32, luma_bytes> pixels;
@@ -227,7 +330,7 @@ std::array<u32, 256> Ipu::convert_to_rgb32(std::span<const u8, 384> macroblock, 
             const u32 chroma = (y / 2) * chroma_size + x / 2;
             const s32 cb = blue[chroma] - 128;
             const s32 cr = red[chroma] - 128;
-            const s32 light = truncated(csc_luma * std::max(luma[y * macroblock_size + x] - 16, 0));
+            const s32 light = truncated(csc_luma * (luma[y * macroblock_size + x] - 16));
 
             u32 r = to_byte(light + truncated(csc_cr_to_r * cr));
             u32 g = to_byte(light - truncated(csc_cb_to_g * cb) - truncated(csc_cr_to_g * cr));
@@ -339,9 +442,12 @@ bool Ipu::run_pack() {
     return flush_output();
 }
 
+// A PS2 skips within the 64 bits from the 32-bit word the stream is in, so a skip that would
+// pass their end takes 32 bits fewer.
 void Ipu::skip_forward() {
     if (!skipped_forward_) {
-        stream_.skip(skip_bits_of(command_));
+        const u32 skip = skip_bits_of(command_);
+        stream_.skip(stream_.quadword_position() % 32 + skip >= 64 ? skip - 32 : skip);
         skipped_forward_ = true;
     }
 }
@@ -402,6 +508,7 @@ bool Ipu::run_idec() {
         error_code_ = decoded->error;
         start_code_ = decoded->start_code;
         slice_ended_ = decoded->error || decoded->start_code;
+        note_outcome(1, decoded->error, decoded->start_code);
         ++progress_;
 
         if (start_code_) {
@@ -446,11 +553,13 @@ bool Ipu::run_vdec() {
 
     result_ = 0;
     error_code_ = true;
+    note_outcome(3, true, false);
     return true;
 }
 
 // The macroblock's length isn't known in advance, so each try reads ahead, and only consumes its
-// bits once the whole macroblock has decoded.
+// bits once the whole macroblock has decoded. Then what follows it decides whether a start code
+// or an error is flagged, which may need more data still.
 bool Ipu::run_bdec() {
     if (!skipped_forward_) {
         skip_forward();
@@ -458,33 +567,80 @@ bool Ipu::run_bdec() {
             reset_dc();
         }
     }
-    if (!pending_output_.empty()) {
-        return flush_output();
+
+    if (progress_ == 0) {
+        std::optional<IpuDecoded> decoded;
+        while (!(decoded = ipu_decode_macroblock(stream_, block_settings(), dc_predictors_))) {
+            if (!need_bits(stream_.available() + IpuBitstream::quadword_bits)) {
+                return false;
+            }
+        }
+        stream_.skip(decoded->bits);
+        dc_predictors_ = decoded->predictors;
+        coded_blocks_ = decoded->coded_blocks;
+        error_code_ = decoded->error;
+        note_outcome(2, decoded->error, decoded->start_code);
+        usage::note("ipu.macroblock",
+                    u64{bit(command_, bdec_intra)} | u64{decoded->coded_blocks == 0} << 1 |
+                        u64{decoded->coded_blocks == 0x3F} << 2,
+                    [&] {
+                        return std::format("BDEC {} {}",
+                                           bit(command_, bdec_intra) ? "intra" : "non-intra",
+                                           decoded->coded_blocks == 0      ? "no-blocks-coded"
+                                           : decoded->coded_blocks == 0x3F ? "all-blocks-coded"
+                                                                           : "some-blocks-coded");
+                    });
+
+        const std::span samples{decoded->samples};
+        if (!decoded->error) {
+            emit(std::as_bytes(samples));
+        } else {
+            emit(std::as_bytes(samples.first(decoded->samples_before_error)));
+        }
+        progress_ = decoded->error ? bdec_failed : decoded->start_code ? bdec_looking : bdec_decoded;
     }
 
-    const IpuBlockSettings settings = block_settings();
-
-    while (true) {
-        if (const auto decoded = ipu_decode_macroblock(stream_, settings, dc_predictors_)) {
-            stream_.skip(decoded->bits);
-            dc_predictors_ = decoded->predictors;
-            coded_blocks_ = decoded->coded_blocks;
-            error_code_ = decoded->error;
-            start_code_ = decoded->start_code;
-
-            // A start code begins on a byte, after the zeros that pad the last macroblock.
-            if (start_code_) {
-                stream_.skip((8 - stream_.quadword_position() % 8) % 8);
-            }
-            if (!decoded->error) {
-                emit(std::as_bytes(std::span{decoded->samples}));
-            }
-            return flush_output();
-        }
-        if (!need_bits(stream_.available() + IpuBitstream::quadword_bits)) {
+    const bool flushed = flush_output();
+    if (progress_ == bdec_looking) {
+        if (!find_start_code()) {
             return false;
         }
+        progress_ = bdec_decoded;
     }
+    // Afterwards, IPU_CMD shows the stream where the macroblock left it.
+    if (flushed && progress_ == bdec_decoded && stream_.available() >= top_bits) {
+        result_ = stream_.peek(top_bits);
+    }
+    return flushed;
+}
+
+// After a macroblock with at least 8 zero bits after it, a PS2 moves to the next byte and past any
+// zero bytes ahead of a start code. It flags the start code if one is there, and an error if
+// anything else is, staying where that is. Zeros with no end keep it looking.
+bool Ipu::find_start_code() {
+    const u32 to_byte = (8 - stream_.quadword_position() % 8) % 8;
+    if (to_byte != 0) {
+        if (!need_bits(to_byte)) {
+            return false;
+        }
+        stream_.skip(to_byte);
+    }
+    while (true) {
+        if (!need_bits(top_bits)) {
+            return false;
+        }
+        const u32 next = stream_.peek(top_bits);
+        if ((next >> 8) == 1) {
+            start_code_ = true;
+            break;
+        }
+        if ((next >> 8) != 0) {
+            error_code_ = true;
+            break;
+        }
+        stream_.skip(8);
+    }
+    return true;
 }
 
 bool Ipu::run_command() {

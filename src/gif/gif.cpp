@@ -1,6 +1,11 @@
 #include "gif/gif.h"
 
 #include "common/bits.h"
+#include "common/usage.h"
+
+#include <array>
+#include <format>
+#include <string>
 
 namespace {
 
@@ -38,6 +43,52 @@ constexpr u8 reg_fog = 0x0A;
 constexpr u8 reg_xyzf3 = 0x0C;
 constexpr u8 reg_xyz3 = 0x0D;
 constexpr u8 reg_hwreg = 0x54;
+
+constexpr std::array<const char*, 16> descriptor_names = {
+    "PRIM", "RGBAQ", "ST",   "UV",    "XYZF2", "XYZ2", "TEX0_1", "TEX0_2",
+    "CLAMP_1", "CLAMP_2", "FOG", "0xB", "XYZF3", "XYZ3", "A+D", "NOP",
+};
+
+// For the census: a GIFtag, on its path, and the registers it gives.
+void note_tag(std::optional<u32> path, u64 low, u64 descriptors, u32 count) {
+    const u32 format = static_cast<u32>(bits(low, 59, 58));
+    const bool loops = bits(low, 14, 0) != 0;
+    const u32 which = path ? *path + 1 : 0;
+    usage::note("gif.tag",
+                u64{which} << 8 | format | u64{bit(low, 46)} << 2 | u64{bit(low, 15)} << 3 |
+                    u64{loops} << 4 | u64{count == 16} << 5,
+                [&] {
+                    constexpr std::array<const char*, 4> formats = {"PACKED", "REGLIST", "IMAGE",
+                                                                    "IMAGE-3"};
+                    std::string text = which == 0 ? std::string{"no-path"}
+                                                  : std::format("PATH{}", which);
+                    text += ' ';
+                    text += formats[format];
+                    if (bit(low, 46) && format < 2) {
+                        text += " PRE";
+                    }
+                    if (bit(low, 15)) {
+                        text += " EOP";
+                    }
+                    if (!loops) {
+                        text += " NLOOP-0";
+                    }
+                    if (count == 16 && format < 2) {
+                        text += " NREG-16";
+                    }
+                    return text;
+                });
+    if (format >= 2 || !loops) {
+        return;
+    }
+    for (u32 i = 0; i < count; ++i) {
+        const auto descriptor = static_cast<u32>((descriptors >> (i * 4)) & 0xF);
+        usage::note("gif.register", u64{format} << 8 | descriptor, [&] {
+            return std::format("{} {}", format == 0 ? "PACKED" : "REGLIST",
+                               descriptor_names[descriptor]);
+        });
+    }
+}
 
 } // namespace
 
@@ -152,6 +203,7 @@ void Gif::read_tag(const u128& quadword) {
     const auto registers = static_cast<u32>(bits(low, 63, 60));
 
     register_count_ = registers == 0 ? 16 : registers;
+    note_tag(active_path_, low, descriptors_, register_count_);
 
     switch (bits(low, 59, 58)) {
     case 0:
@@ -285,6 +337,10 @@ void Gif::write(u32 address, unsigned, u128 value) {
         }
         break;
     case gif_mode:
+        usage::note("gif.mode", value.words[0] & 5, [&] {
+            return std::format("GIF_MODE{}{}", bit(value.words[0], 0) ? " M3R" : "",
+                               bit(value.words[0], 2) ? " IMT" : "");
+        });
         path3_masked_ = bit(value.words[0], 0);
         schedule_pump();
         break;

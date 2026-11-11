@@ -64,6 +64,7 @@ private:
     void reset();
 
     void begin_unpack(u32 command, u32 number, u32 immediate);
+    void note_unpack(u32 command, u32 immediate) const;
     void unpack_word(u32 word);
     void unpack_bytes(const u8* data, std::size_t count);
     std::size_t unpack_plain(const u8* data, std::size_t vectors);

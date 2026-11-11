@@ -8,6 +8,7 @@ add_executable(ps2_tests
     common/ps2_float_test.cpp
     common/ps2_float_vector_test.cpp
     common/types_test.cpp
+    common/usage_test.cpp
     common/state_archive_test.cpp
     ee/decoder_test.cpp
     ee/dmac_test.cpp

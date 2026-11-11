@@ -1,0 +1,606 @@
+#!/usr/bin/env python3
+"""Holds the emulator's IPU to a real PS2's, command by command.
+
+usage: ipu-probe [--only <suite>] [--host <address>] [--offline] [--show <n>]
+
+Each suite is a list of IPU commands over bitstreams made here: macroblocks of random
+coefficients for BDEC, coded exactly as the IPU reads them, under every setting of IPU_CTRL and
+the command that changes how it decodes; random codes for VDEC; random macroblocks for CSC.
+tests/hardware/ipu_probe.c runs them on a PS2 through scripts/ps2link, feeding each bitstream
+through DMA channel 4 and taking what each command gives through channel 3, and the emulator runs
+the same program after its BIOS, with --host serving the same files. This compares the two: each
+command's IPU_CMD, IPU_CTRL and IPU_BP afterwards, and its output, value by value. The PS2's
+answers are kept in tests/hardware/results, so --offline compares with those instead of asking the
+console again. --show prints that many differing values of each command that differs, and
+--strict compares how full the FIFOs are too, and IPU_CMD after every command.
+
+The bitstreams are coded with src/ipu/ipu_tables.cpp's tables, so a wrong code there shows up as
+the PS2 decoding something else.
+"""
+
+import argparse
+import gzip
+import importlib.util
+import pathlib
+import random
+import struct
+import subprocess
+import sys
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+WORK = ROOT / "build/ipuprobe"
+RESULTS = ROOT / "tests/hardware/results"
+EMULATOR = ROOT / "build/release/src/ps2emu"
+BIOS = ROOT / "bios/SCPH-39001_BIOS_V7_USA_160.BIN"
+PS2DEV = ROOT / "scripts/ps2dev"
+EMULATED_CYCLES = 294_912_000 * 30
+
+spec = importlib.util.spec_from_file_location("mpeg", ROOT / "scripts/make_test_mpeg.py")
+mpeg = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mpeg)
+TABLES = mpeg.load_tables()
+
+BCLR, IDEC, BDEC, VDEC, FDEC, SETIQ, SETVQ, CSC, PACK, SETTH = range(10)
+
+# IPU_CTRL's fields.
+DCP_SHIFT, AS, IVF, QST, MP1, PCT_SHIFT = 16, 1 << 20, 1 << 21, 1 << 22, 1 << 23, 24
+
+MACROBLOCK_OUT_QWC = 48  # BDEC's 384 halfwords
+RAW8_QWC = 24            # CSC's input, a macroblock of bytes
+
+
+# --- The probe's commands ------------------------------------------------------------------------
+
+class Probe:
+    """The words of probe.in, and what each command gives back."""
+
+    def __init__(self):
+        self.words = bytearray(b"IPUPROB1")
+        self.commands = []  # (label, command word, output quadwords, kind of output)
+
+    def put(self, *values):
+        self.words += struct.pack(f"<{len(values)}I", *values)
+
+    def reset(self):
+        self.put(1)
+
+    def control(self, value):
+        self.put(2, value)
+
+    def feed(self, data):
+        data = bytes(data) + bytes(-len(data) % 16)
+        self.put(3, len(data) // 16)
+        self.words += bytes(-len(self.words) % 16)
+        self.words += data
+
+    def command(self, label, word, out_qwc=0, output="none"):
+        self.put(4, word, out_qwc)
+        self.commands.append((label, word, out_qwc, output))
+
+    def data(self):
+        return bytes(self.words) + struct.pack("<I", 0)
+
+
+def position(fed, ctrl, bp):
+    """Where the IPU is in its stream, in bits, as a program works it out: the quadwords DMA has
+    fed, less those still in the FIFO (IPU_CTRL's IFC) and held for decoding (IPU_BP's FP), and
+    the bits taken from the first of those (IPU_BP's BP). Neither how full the FIFO happens to be
+    nor how far DMA has got should change it."""
+    return (fed - (ctrl & 0xF) - (bp >> 16 & 3)) * 128 + (bp & 0x7F)
+
+
+def parse(output, commands):
+    results = []
+    at = 0
+    for _, _, out_qwc, _ in commands:
+        finished, low, high, ctrl, bp, fed = struct.unpack_from("<6I", output, at)
+        at += 24
+        results.append({"finished": finished, "cmd": low | high << 32, "ctrl": ctrl, "bp": bp,
+                        "fed": fed, "position": position(fed, ctrl, bp),
+                        "out": output[at:at + out_qwc * 16]})
+        at += out_qwc * 16
+    return results
+
+
+# --- Coding macroblocks --------------------------------------------------------------------------
+
+def put_escape(out, run, level, mpeg1):
+    out.code(TABLES.coefficients[0]["escape"])
+    out.put(run, 6)
+    if not mpeg1:
+        out.put(level, 12)
+    elif -127 <= level <= 127:
+        out.put(level, 8)
+    else:
+        out.put(0x00 if level > 0 else 0x80, 8)
+        out.put(level, 8)
+
+
+def put_coefficients(out, pairs, table, first_special, mpeg1):
+    """Run and level pairs, then the end of the block. The first coefficient of a non-intra block
+    has a short code of its own for a run of 0 and a level of 1."""
+    codes = TABLES.coefficients[table]
+    for n, (run, level) in enumerate(pairs):
+        if n == 0 and first_special and run == 0 and abs(level) == 1:
+            out.code("1")
+            out.put(1 if level < 0 else 0, 1)
+        elif (run, abs(level)) in codes:
+            out.code(codes[(run, abs(level))])
+            out.put(1 if level < 0 else 0, 1)
+        else:
+            put_escape(out, run, level, mpeg1)
+    out.code(codes["end"])
+
+
+def random_pairs(rng, positions, big=False, mpeg1=False):
+    """Run and level pairs covering at most `positions` coefficients."""
+    pairs = []
+    left = positions
+    count = rng.choice([0, 1, 2, 3, 5, 8, 12, 20, 40])
+    while len(pairs) < count and left > 0:
+        run = min(rng.choice([0, 0, 0, 1, 1, 2, 3, 5, 9, 17, 30]), left - 1)
+        limit = 255 if mpeg1 else 2047
+        if big and rng.random() < 0.3:
+            level = rng.randint(200, limit)
+        else:
+            level = rng.choice([1, 1, 1, 2, 2, 3, 4, 6, 9, 15, 30, 60, 120])
+        pairs.append((run, level if rng.random() < 0.5 else -level))
+        left -= run + 1
+    return pairs
+
+
+def put_dc(out, plane, difference):
+    size = 0 if difference == 0 else abs(difference).bit_length()
+    out.code(TABLES.sizes[1 if plane else 0][size])
+    if size:
+        out.put(difference if difference > 0 else difference + (1 << size) - 1, size)
+
+
+def put_intra_macroblock(out, rng, table, dc_bits, mpeg1, big):
+    for block in range(6):
+        size = min(rng.choice([0, 0, 1, 2, 3, 4, 5, 6, 7, dc_bits]), dc_bits)
+        difference = 0 if size == 0 else rng.randint(1 << (size - 1), (1 << size) - 1)
+        put_dc(out, 0 if block < 4 else 1, difference if rng.random() < 0.5 else -difference)
+        put_coefficients(out, random_pairs(rng, 63, big, mpeg1), table, False, mpeg1)
+
+
+def put_non_intra_macroblock(out, rng, mpeg1, big):
+    pattern = rng.choice([rng.randint(1, 63), 63, 32, 1, 0x30, 0x0F])
+    out.code(TABLES.patterns[pattern])
+    for block in range(6):
+        if (pattern >> (5 - block)) & 1:
+            pairs = random_pairs(rng, 64, big, mpeg1)
+            put_coefficients(out, pairs or [(0, 1)], 0, True, mpeg1)
+
+
+def random_matrix(rng):
+    return bytes(rng.choice([1, 8, 16, 16, 16, 24, 32, 64, 100, 255]) if i else
+                 rng.choice([8, 16]) for i in range(64))
+
+
+SEQUENCE_END = 0xB7
+
+
+def run_bdecs(probe, rng, label, control, intra, stream, count, field=False, ending=None):
+    """Loads random matrices, then decodes `count` macroblocks from `stream`, a Bits, which
+    `ending` follows: by default a start code, which a PS2's BDEC needs to see to end the last
+    macroblock: after one it reads on through zeros, looking for one."""
+    out = mpeg.Bits()
+    for _ in range(2):
+        for byte in random_matrix(rng):
+            out.put(byte, 8)
+    out.code("".join(stream.text))
+    if ending is None:
+        out.start_code(SEQUENCE_END)
+    else:
+        out.code(ending)
+    out.align()
+    probe.reset()
+    probe.control(control)
+    probe.feed(out.to_bytes() + bytes(64))
+    probe.command(f"{label} SETIQ intra", SETIQ << 28)
+    probe.command(f"{label} SETIQ non-intra", SETIQ << 28 | 1 << 27)
+    for n in range(count):
+        quantiser = rng.choice([1, 2, 3, 5, 8, 13, 20, 31])
+        word = (BDEC << 28 | (1 << 27 if intra else 0) | (1 << 26 if n == 0 else 0) |
+                (1 << 25 if field else 0) | quantiser << 16)
+        probe.command(f"{label} macroblock {n} q {quantiser}", word, MACROBLOCK_OUT_QWC, "raw16")
+
+
+def bdec_test(probe, rng, label, control, intra, count, field=False, big=False):
+    """A test of `count` random macroblocks decoded with these settings."""
+    mpeg1 = (control & MP1) != 0
+    table = 1 if (control & IVF) != 0 and intra else 0
+    dc_bits = 8 if mpeg1 else 8 + ((control >> DCP_SHIFT) & 3)
+    stream = mpeg.Bits()
+    for _ in range(count):
+        if intra:
+            put_intra_macroblock(stream, rng, table, dc_bits, mpeg1, big)
+        else:
+            put_non_intra_macroblock(stream, rng, mpeg1, big)
+    run_bdecs(probe, rng, label, control, intra, stream, count, field)
+
+
+def bdec_suite(intra, mpeg1=False, big=False):
+    def make():
+        rng = random.Random(f"bdec {intra} {mpeg1} {big}")
+        probe = Probe()
+        for dcp in range(4) if intra and not mpeg1 else [0]:
+            for flags in [0] if mpeg1 else [0, IVF, AS, QST, IVF | AS | QST]:
+                control = dcp << DCP_SHIFT | flags | (MP1 if mpeg1 else 0)
+                for field in [False, True]:
+                    label = f"DCP {dcp} {'IVF ' if flags & IVF else ''}{'AS ' if flags & AS else ''}" \
+                            f"{'QST ' if flags & QST else ''}{'field' if field else 'frame'}"
+                    bdec_test(probe, rng, label, control, intra, 6, field, big)
+        return probe
+    return make
+
+
+def flat_intra_block(out, plane, difference=0):
+    put_dc(out, plane, difference)
+    out.code(TABLES.coefficients[0]["end"])
+
+
+def bdec_edges():
+    """Single macroblocks at the edges of what BDEC reads, each a test of its own, so that one
+    that goes wrong takes nothing else with it."""
+    rng = random.Random("bdec edges")
+    probe = Probe()
+
+    def intra_with(label, control, first_block, ending=None):
+        stream = mpeg.Bits()
+        first_block(stream)
+        for block in range(1, 6):
+            flat_intra_block(stream, 0 if block < 4 else 1)
+        run_bdecs(probe, rng, label, control, True, stream, 1, ending=ending)
+
+    # DC differences of every size, at every precision, and in MPEG-1.
+    for control, name in [(0, "DCP 0"), (1 << DCP_SHIFT, "DCP 1"), (2 << DCP_SHIFT, "DCP 2"),
+                          (3 << DCP_SHIFT, "DCP 3"), (MP1, "MPEG-1")]:
+        for size in range(12):
+            for sign in [1, -1] if size else [1]:
+                difference = sign * ((1 << size) - 1)
+                intra_with(f"{name} DC size {size} difference {difference}", control,
+                           lambda out, d=difference: flat_intra_block(out, 0, d))
+
+    # Escapes, in both formats, of levels that fit short forms and long ones.
+    for control, name in [(0, "MPEG-2"), (MP1, "MPEG-1")]:
+        for level in [1, -1, 5, -5, 127, -127, 128, -128, 255, -255, 256, -256, 2047, -2047]:
+            if control == MP1 and abs(level) > 255:
+                continue
+            def block(out, level=level, mpeg1=control == MP1):
+                put_dc(out, 0, 0)
+                put_escape(out, 3, level, mpeg1)
+                out.code(TABLES.coefficients[0]["end"])
+            intra_with(f"{name} escape run 3 level {level}", control, block)
+
+    # What follows the last macroblock: a start code at once, or after zero bytes, or zeros only,
+    # or bits that aren't zeros.
+    for ending, name in [(None, "a start code"), ("0" * 24 + "000000000000000000000001" + "10110111",
+                                                    "zero bytes, then a start code"),
+                         ("", "nothing but zeros"), ("1" * 64, "ones")]:
+        intra_with(f"ending with {name}", 0, lambda out: flat_intra_block(out, 0, 5), ending)
+
+    # A code no table has, in the middle of a block, and an escape with a forbidden level.
+    def bad_code(out):
+        put_dc(out, 0, 0)
+        out.code("0000 0000 0000 0001".replace(" ", ""))
+    intra_with("a code that isn't one", 0, bad_code)
+
+    def forbidden_escape(out):
+        put_dc(out, 0, 0)
+        out.code(TABLES.coefficients[0]["escape"])
+        out.put(0, 6)
+        out.put(0, 12)
+        out.code(TABLES.coefficients[0]["end"])
+    intra_with("an escape with level 0", 0, forbidden_escape)
+
+    # Saturation: the largest levels, with the largest quantiser and weights.
+    def saturating(out):
+        put_dc(out, 0, 0)
+        for run in range(6):
+            put_escape(out, 0, 2047 if run % 2 else -2047, False)
+        out.code(TABLES.coefficients[0]["end"])
+    intra_with("saturating levels", 0, saturating)
+    return probe
+
+
+def run_fixed_bdecs(probe, label, control, intra, stream, quantisers, intra_matrix, non_intra_matrix,
+                    ending=None):
+    """Like run_bdecs, with given matrices and a given quantiser for each macroblock."""
+    out = mpeg.Bits()
+    for matrix in (intra_matrix, non_intra_matrix):
+        for byte in matrix:
+            out.put(byte, 8)
+    out.code("".join(stream.text))
+    if ending is None:
+        out.start_code(SEQUENCE_END)
+    else:
+        out.code(ending)
+    out.align()
+    probe.reset()
+    probe.control(control)
+    probe.feed(out.to_bytes() + bytes(64))
+    probe.command(f"{label} SETIQ intra", SETIQ << 28)
+    probe.command(f"{label} SETIQ non-intra", SETIQ << 28 | 1 << 27)
+    for n, quantiser in enumerate(quantisers):
+        word = (BDEC << 28 | (1 << 27 if intra else 0) | (1 << 26 if n == 0 else 0) |
+                quantiser << 16)
+        probe.command(f"{label} {n} q {quantiser}", word, MACROBLOCK_OUT_QWC, "raw16")
+
+
+def bdec_range():
+    """Where samples and coefficients run out of range. Non-intra macroblocks with one coded
+    block holding one DC coefficient, which with weights of 16 and a quantiser code of 1 is
+    2 * level + 1, so the block is that over 8 everywhere, give the edges of the samples' range,
+    and levels past 1023 the coefficients'. Then one coefficient at each position, which the
+    inverse DCT spreads over the block, at a size that stays in range."""
+    probe = Probe()
+    flat = bytes([16] * 64)
+    groups = [("around +255", range(1000, 1040)), ("around -256", range(-1040, -1000)),
+              ("past the coefficients' range", [1023, 1024, 1025, 1100, 1500, 2000, 2047,
+                                                -1024, -1025, -1100, -1500, -2047])]
+    for name, levels in groups:
+        stream = mpeg.Bits()
+        for level in levels:
+            stream.code(TABLES.patterns[32])
+            put_coefficients(stream, [(0, level)], 0, True, False)
+        run_fixed_bdecs(probe, f"DC {name}", 0, False, stream, [1] * len(levels), flat, flat)
+    for amplitude in [40, -40, 200]:
+        stream = mpeg.Bits()
+        for position in range(64):
+            stream.code(TABLES.patterns[32])
+            put_coefficients(stream, [(position, amplitude)], 0, True, False)
+        run_fixed_bdecs(probe, f"one coefficient of {amplitude} at each position", 0, False, stream,
+                        [1] * 64, flat, flat)
+    return probe
+
+
+def bdec_errors():
+    """An error in each block of a macroblock, to see what a PS2 sends before it, and what can
+    follow a macroblock."""
+    rng = random.Random("bdec errors")
+    probe = Probe()
+    flat = bytes([16] * 64)
+    for bad in range(6):
+        stream = mpeg.Bits()
+        for block in range(6):
+            put_dc(stream, 0 if block < 4 else 1, 5)
+            if block == bad:
+                stream.code("0000000000000001")
+                break
+            put_coefficients(stream, [(1, 3)], 0, False, False)
+        run_fixed_bdecs(probe, f"an error in block {bad}", 0, True, stream, [1], flat, flat)
+    endings = [("a byte-aligned start code", None),
+               ("one zero bit, then a 1", "01"),
+               ("seven zero bits, then a 1", "00000001"),
+               ("eight zero bits, then a 1", "000000001"),
+               ("16 zero bits, then a 1", "0" * 16 + "1"),
+               ("22 zero bits, then a 1", "0" * 22 + "1"),
+               ("23 zero bits, then a 1", "0" * 23 + "1"),
+               ("a zero byte, then a byte-aligned start code", "zero byte"),
+               ("ones", "1" * 64)]
+    for name, ending in endings:
+        stream = mpeg.Bits()
+        for block in range(6):
+            put_dc(stream, 0 if block < 4 else 1, 5)
+            put_coefficients(stream, [(1, 3)], 0, False, False)
+        if ending == "zero byte":
+            stream.align()
+            stream.put(0, 8)
+            ending = None
+        elif ending is not None:
+            ending = ending + "1" * 64
+        run_fixed_bdecs(probe, f"ending with {name}", 0, True, stream, [1, 1], flat, flat, ending)
+    return probe
+
+
+def vdec_suite():
+    """Random codes from each VDEC table, decoded one by one, then a code that isn't one."""
+    rng = random.Random("vdec")
+    tables = {0: "vdec_address", 2: "vdec_motion", 3: "vdec_dmv",
+              (1, 1): "vdec_type_i", (1, 2): "vdec_type_p", (1, 3): "vdec_type_b",
+              (1, 4): "vdec_type_d"}
+    text = (ROOT / "src/ipu/ipu_tables.cpp").read_text()
+    import re
+    probe = Probe()
+    for key, name in tables.items():
+        start = text.index(f"> {name}{{{{")
+        codes = re.findall(r'\{"([01 ]+)", 0x([0-9a-f]+), (true|false)\}',
+                           text[start:text.index("}};", start)])
+        table, picture_type = (key, 1) if isinstance(key, int) else key
+        for mpeg1 in [False, True]:
+            out = mpeg.Bits()
+            picked = [rng.choice(codes) for _ in range(24)]
+            for bits, _, _ in picked:
+                out.code(bits.replace(" ", ""))
+            out.align()
+            probe.reset()
+            probe.control(picture_type << PCT_SHIFT | (MP1 if mpeg1 else 0))
+            probe.feed(out.to_bytes() + bytes(64))
+            for n, (bits, _, _) in enumerate(picked):
+                probe.command(f"{name} {'MPEG-1 ' if mpeg1 else ''}{n} {bits}",
+                              VDEC << 28 | table << 26)
+            probe.command(f"{name} past the end", VDEC << 28 | table << 26)
+    return probe
+
+
+def fdec_suite():
+    """FDEC after skipping each number of bits, which shows the next 32 without taking them."""
+    rng = random.Random("fdec")
+    probe = Probe()
+    probe.reset()
+    probe.feed(bytes(rng.randrange(256) for _ in range(1024)))
+    for skip in range(64):
+        probe.command(f"FDEC skipping {skip}", FDEC << 28 | skip)
+    return probe
+
+
+def csc_suite():
+    """Random macroblocks of bytes into pixels, in both formats, dithered or not, with thresholds."""
+    rng = random.Random("csc")
+    probe = Probe()
+    for thresholds in [(0, 0), (0x10, 0x50), (0x100, 0x100), (0x60, 0x20)]:
+        for rgb16 in [False, True]:
+            for dither in [False, True] if rgb16 else [False]:
+                count = 3
+                data = bytearray()
+                for _ in range(count):
+                    data += bytes(rng.choice([0, 16, 235, 255, rng.randrange(256)])
+                                  for _ in range(384))
+                probe.reset()
+                probe.command(f"SETTH {thresholds}", SETTH << 28 | thresholds[1] << 16 | thresholds[0])
+                probe.feed(data)
+                word = CSC << 28 | (1 << 27 if rgb16 else 0) | (1 << 26 if dither else 0) | count
+                kind = "rgb16" if rgb16 else "rgb32"
+                probe.command(f"CSC {kind}{' dither' if dither else ''} threshold {thresholds}",
+                              word, count * (32 if rgb16 else 64), kind)
+    return probe
+
+
+SUITES = {
+    "bdec-intra": bdec_suite(True),
+    "bdec-intra-big": bdec_suite(True, big=True),
+    "bdec-non-intra": bdec_suite(False),
+    "bdec-non-intra-big": bdec_suite(False, big=True),
+    "bdec-mpeg1": bdec_suite(True, mpeg1=True),
+    "bdec-mpeg1-non-intra": bdec_suite(False, mpeg1=True),
+    "bdec-edges": bdec_edges,
+    "bdec-range": bdec_range,
+    "bdec-errors": bdec_errors,
+    "vdec": vdec_suite,
+    "fdec": fdec_suite,
+    "csc": csc_suite,
+}
+
+
+# --- Running -------------------------------------------------------------------------------------
+
+def build_probe():
+    WORK.mkdir(parents=True, exist_ok=True)
+    elf = WORK / "ipu_probe.elf"
+    source = ROOT / "tests/hardware/ipu_probe.c"
+    if elf.exists() and elf.stat().st_mtime >= source.stat().st_mtime:
+        return
+    script = ("mips64r5900el-ps2-elf-gcc -O2 -G0 -Wall -D_EE -I$PS2SDK/ee/include "
+              "-I$PS2SDK/common/include -T$PS2SDK/ee/startup/linkfile -L$PS2SDK/ee/lib "
+              "-Wl,-zmax-page-size=128 tests/hardware/ipu_probe.c -o build/ipuprobe/ipu_probe.elf "
+              "-lkernel")
+    subprocess.run([PS2DEV, "sh", "-c", script], cwd=ROOT, check=True)
+
+
+def run_on_ps2(name, data, host, offline):
+    saved_in = RESULTS / f"ipu-{name}.in.gz"
+    saved_out = RESULTS / f"ipu-{name}.out.gz"
+    if offline:
+        if not saved_out.exists() or gzip.decompress(saved_in.read_bytes()) != data:
+            sys.exit(f"{name}: no saved answer from the PS2 for these commands")
+        return gzip.decompress(saved_out.read_bytes())
+    build_probe()
+    (WORK / "probe.in").write_bytes(data)
+    (WORK / "probe.out").unlink(missing_ok=True)
+    result = subprocess.run([ROOT / "scripts/ps2link", "--reset", "--host", host, "--root", WORK,
+                             "--marker", "ipu_probe finished", "--timeout", "60", "ipu_probe.elf"],
+                            capture_output=True, text=True, check=False)
+    if result.returncode != 0 or not (WORK / "probe.out").exists():
+        sys.exit(f"{name}: the PS2 didn't finish:\n{result.stdout}{result.stderr}")
+    output = (WORK / "probe.out").read_bytes()
+    RESULTS.mkdir(parents=True, exist_ok=True)
+    saved_in.write_bytes(gzip.compress(data, mtime=0))
+    saved_out.write_bytes(gzip.compress(output, mtime=0))
+    return output
+
+
+def run_in_emulator(data, usage=None):
+    build_probe()
+    folder = WORK / "emulator"
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "probe.in").write_bytes(data)
+    (folder / "probe.out").unlink(missing_ok=True)
+    extra = ["--usage", usage] if usage else []
+    with open(folder / "log.txt", "wb") as log:
+        subprocess.run([EMULATOR, *extra, "--bios", BIOS, "--host", folder, "--elf",
+                        WORK / "ipu_probe.elf", str(EMULATED_CYCLES)], cwd=folder, stdout=log,
+                       stderr=subprocess.STDOUT, check=False)
+    if not (folder / "probe.out").exists():
+        sys.exit(f"the emulator wrote no answers; see {folder / 'log.txt'}")
+    return (folder / "probe.out").read_bytes()
+
+
+def values(kind, data):
+    if kind == "raw16":
+        return list(struct.unpack(f"<{len(data) // 2}h", data))
+    if kind == "rgb16":
+        return list(struct.unpack(f"<{len(data) // 2}H", data))
+    return list(struct.unpack(f"<{len(data) // 4}I", data))
+
+
+# What a comparison holds to the PS2: IPU_CTRL and IPU_BP without how full the FIFOs happen to
+# be, which depends on how fast DMA keeps up, but the stream position worked out from them, which
+# doesn't; and IPU_CMD only after the commands that give a result there. After the others, a PS2 shows the next 32 bits of the stream, which nothing is
+# known to rely on; --strict compares everything.
+CTRL_FIFOS = 0xFF
+BP_FIFOS = 0x30F00
+
+
+def compared_fields(word, strict):
+    fields = ["finished", "ctrl", "bp", "position"]
+    if strict or (word >> 28) in (VDEC, FDEC):
+        fields.append("cmd")
+    return fields
+
+
+def masked(field, value, strict):
+    if strict:
+        return value
+    return value & ~CTRL_FIFOS if field == "ctrl" else value & ~BP_FIFOS if field == "bp" else value
+
+
+def compare(name, commands, ps2, emulated, show, strict=False):
+    differing = 0
+    for (label, word, _, kind), a, b in zip(commands, ps2, emulated):
+        notes = []
+        for field in compared_fields(word, strict):
+            x, y = masked(field, a[field], strict), masked(field, b[field], strict)
+            if x != y:
+                notes.append(f"{field} {a[field]:#x} on the PS2, {b[field]:#x} here")
+        if a["out"] != b["out"]:
+            mine, theirs = values(kind, b["out"]), values(kind, a["out"])
+            wrong = [i for i, (x, y) in enumerate(zip(theirs, mine)) if x != y]
+            notes.append(f"{len(wrong)} of {len(theirs)} values differ")
+            for i in wrong[:show]:
+                notes.append(f"  [{i}] {theirs[i]:#x} on the PS2, {mine[i]:#x} here")
+        if notes:
+            differing += 1
+            if differing <= 12:
+                print(f"DIFF {name}: {label} ({word:#010x})")
+                for note in notes:
+                    print(f"       {note}")
+    verdict = "ok  " if differing == 0 else "DIFF"
+    print(f"{verdict} {name}: {len(commands) - differing} of {len(commands)} commands the same")
+    return differing == 0
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--only", default="")
+    parser.add_argument("--host", default="192.168.1.251")
+    parser.add_argument("--offline", action="store_true")
+    parser.add_argument("--show", type=int, default=4)
+    parser.add_argument("--strict", action="store_true")
+    args = parser.parse_args()
+    WORK.mkdir(parents=True, exist_ok=True)
+    failures = 0
+    for name, make in SUITES.items():
+        if args.only and args.only not in name:
+            continue
+        probe = make()
+        data = probe.data()
+        ps2 = parse(run_on_ps2(name, data, args.host, args.offline), probe.commands)
+        emulated = parse(run_in_emulator(data), probe.commands)
+        failures += not compare(name, probe.commands, ps2, emulated, args.show, args.strict)
+    sys.exit(1 if failures else 0)
+
+
+if __name__ == "__main__":
+    main()

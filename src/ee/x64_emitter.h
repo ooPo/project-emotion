@@ -386,8 +386,9 @@ private:
     // encoding for every base, RSP and R12 included.
     void address(bool wide, std::initializer_list<u8> opcode, Reg reg, Mem at) {
         constexpr u8 no_index = 4;
+        // RSP can't be an index: its number in the SIB byte means there's none.
+        assert(!at.index || *at.index != x64::rsp);
         const u8 index = at.index ? static_cast<u8>(*at.index) : no_index;
-        assert(index != x64::rsp);
         rex(wide, reg, at.index ? index : 0, at.base);
         for (const u8 part : opcode) {
             byte(part);

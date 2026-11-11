@@ -1,8 +1,11 @@
 #include "iop/sio2.h"
 
 #include "common/bits.h"
+#include "common/usage.h"
 
 #include <algorithm>
+#include <format>
+#include <string>
 #include <vector>
 
 namespace {
@@ -105,6 +108,19 @@ void Sio2::run_commands() {
             input_.pop_front();
         }
 
+        if (length > 1) {
+            const u32 port = bits(command, 1, 0);
+            usage::note("sio2.command", u64{port} << 32 | u64{sent[0]} << 8 | sent[1], [&] {
+                const char* device = sent[0] == 0x01   ? "pad"
+                                     : sent[0] == 0x81 ? "memory-card"
+                                     : sent[0] == 0x21 ? "multitap"
+                                     : sent[0] == 0x61 ? "remote"
+                                                       : nullptr;
+                return std::format("port-{} {}-{:#04x}", port,
+                                   device != nullptr ? device : std::format("{:#04x}", sent[0]),
+                                   sent[1]);
+            });
+        }
         if (length > 1 && warned_(bits(command, 1, 0) << 16 | u32{sent[0]} << 8 | sent[1])) {
             logging::info("sio2", "port {} peripheral {:#04x} command {:#04x}, {} bytes",
                           bits(command, 1, 0), sent[0], sent[1], length);

@@ -12,6 +12,7 @@
 #include <filesystem>
 #include <fstream>
 #include <initializer_list>
+#include <iterator>
 #include <string>
 #include <string_view>
 
@@ -1108,7 +1109,7 @@ TEST_CASE("IOP: an import hook can pass a call through") {
     CHECK(cpu.state.gpr[9] == 1);
 }
 
-TEST_CASE("IOP: host files serve reads from a folder, and stay inside it") {
+TEST_CASE("IOP: host files serve reads and writes from a folder, and stay inside it") {
     const auto folder = std::filesystem::temp_directory_path() / "ps2emu_host_test";
     std::filesystem::create_directories(folder);
     std::ofstream{folder / "hello.txt"} << "abcdef";
@@ -1140,7 +1141,7 @@ TEST_CASE("IOP: host files serve reads from a folder, and stay inside it") {
     CHECK(call(5, static_cast<u32>(with_slash)) == 0);
 
     put_name("host:hello.txt");
-    const s32 file = call(4, data_base);
+    const s32 file = call(4, data_base, 1); // O_RDONLY
     REQUIRE(file >= 0);
 
     CHECK(call(8, static_cast<u32>(file), 0, 2) == 6);
@@ -1148,6 +1149,17 @@ TEST_CASE("IOP: host files serve reads from a folder, and stay inside it") {
     CHECK(call(6, static_cast<u32>(file), data_base + 0x100, 100) == 4);
     CHECK(cpu.bus.read<u8>(data_base + 0x100) == 'c');
     CHECK(call(5, static_cast<u32>(file)) == 0);
+
+    // Writing makes the file, or empties one that's there.
+    put_name("host:answer.bin");
+    const s32 answer = call(4, data_base, 0x602); // O_WRONLY | O_CREAT | O_TRUNC
+    REQUIRE(answer >= 0);
+    cpu.bus.write<u8>(data_base + 0x200, 'x');
+    cpu.bus.write<u8>(data_base + 0x201, 'y');
+    CHECK(call(7, static_cast<u32>(answer), data_base + 0x200, 2) == 2);
+    CHECK(call(5, static_cast<u32>(answer)) == 0);
+    std::ifstream written{folder / "answer.bin"};
+    CHECK(std::string{std::istreambuf_iterator<char>{written}, {}} == "xy");
 
     put_name("rom0:OSDSYS");
     cpu.state.gpr[4] = data_base;

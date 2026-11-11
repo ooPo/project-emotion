@@ -13,7 +13,7 @@ difference always means something.
 | One thread | Any number of threads | `-t` checks in `check-system`; `benchmark --layout both` |
 | An unbroken run | A run resumed from a saved state | `check-system`'s snapshot checks |
 | Recorded frame hashes | Every change | `tests/system/hashes.txt`, `tests/system/scenes.txt` |
-| A real PS2 | The GS, VU1, the EE's interrupts and registers, the GIF | `scripts/*-probe`, `scripts/gs-frame` |
+| A real PS2 | The GS, VU1, the IPU, the EE's interrupts and registers, the GIF | `scripts/*-probe`, `scripts/gs-frame` |
 
 The console is the reference that matters most: the others only keep the emulator consistent
 with itself.
@@ -68,10 +68,13 @@ its console output, and stops at a marker line.
 | `scripts/ee-probe` | `tests/hardware/ee_probe.c` | PRId, FCR0, INT0's and INT1's delays, polls of I_STAT and D_STAT, the registers no manual names |
 | `scripts/gif-probe` | `tests/hardware/gif_probe.c` | The GIF's arbitration when PATH3 stops in the middle of an IMAGE packet |
 | `scripts/vif-probe` | `tests/hardware/vif_probe.c` | What VIF1 takes of a DMA tag its channel transfers, in the middle of an UNPACK |
+| `scripts/ipu-probe` | `tests/hardware/ipu_probe.c` | The IPU: every command's registers and output, for bitstreams coded to order |
 
 `gs-probe` and `vu-probe` compare against the emulator themselves, through `gs-replay` and
 `vu-replay`, which run the same commands on the emulator's GS or VU1 alone, and keep the
 console's answers in `tests/hardware/results`, so `--offline` compares without the console.
+`ipu-probe` does the same by running its program in the whole emulator, whose `--host` serves the
+same `host:` files, reading and writing, as ps2link does.
 `ee-probe`, `gif-probe` and `vif-probe` print what the console says; the same programs run in the emulator
 with `ps2emu --bios <bios> --host build/eeprobe --elf build/eeprobe/ee_probe.elf <cycles>`.
 `scripts/ps2sdk-samples` builds PS2SDK's 3D samples for `gs-frame` to compare.
@@ -83,8 +86,37 @@ system checks' MPEG stream and `gs-probe`'s pictures, never from a game.
 Only what's free to share goes in `tests/hardware/results`: never a game's VRAM, which a
 recording from a game holds. `gs-frame` keeps its answers in `build/gsframe` unless told `--save`.
 
-The findings are written up in [gs-hardware.md](gs-hardware.md), [vu-hardware.md](vu-hardware.md)
-and [discoveries.md](discoveries.md), with how each was measured.
+The findings are written up in [gs-hardware.md](gs-hardware.md), [vu-hardware.md](vu-hardware.md),
+[ipu-hardware.md](ipu-hardware.md) and [discoveries.md](discoveries.md), with how each was
+measured.
+
+## What games use that nothing has checked
+
+Playing games to find faults is slow, and most of the time goes into getting somewhere. Every
+fault games have turned up so far was a hardware behaviour that a probe of it would have found
+without the game, so the faster way is to ask what games rely on and probe that.
+
+`ps2emu --usage <path>` writes a census of what a program asks of the hardware, one feature to a
+line with how often: IPU commands with their options and how they ended, VIF codes and UNPACK
+formats with the cycle, mode and mask they run under, DMA channel starts and tags with D_CTRL's
+settings, GIF tags and register descriptors, the modes each GS primitive draws in (primitive
+flags, texture formats and functions, filtering, wrapping, blending, the tests, the buffers'
+formats), GS transfers and privileged registers, and SIO2 and CDVD commands. With `--elf`, it
+counts from when the program starts, so the BIOS's boot isn't counted with it. `gs-replay
+--usage` does the same for a GS probe's commands. Counting costs nothing while it's off.
+
+`scripts/usage` compares those:
+
+| Command | Does |
+|---|---|
+| `scripts/usage games [<game> ...]` | Runs each recipe in `scripts/games.toml` from checkpoint to checkpoint, four stretches at once, with the census on, into `build/usage/games` |
+| `scripts/usage probes` | The census of everything held to the console: `tests/hardware/results` through `gs-replay`, and the probe programs through the emulator |
+| `scripts/usage report` | What the games use that no probe has, by family, with the games that use each feature and the stretch where each first does, in `build/usage/report.txt` |
+
+A feature in the report has never been compared with a PS2, however well it seems to work, so
+the report says which probe to write next, and its stretch says which checkpoint reproduces it.
+The census doesn't cover the CPUs' instructions, which the decoder and the differential tests
+cover instead, nor the SPU2.
 
 ## Looking into a fault
 
@@ -143,5 +175,8 @@ each scheduler event with the cycle counter, has found more than reading profile
   stop must first see it start, or it reads results before they're written.
 - Disabling interrupts for long on the console stops ps2link's networking: keep such stretches
   short, and print afterwards.
+- On the console, data a probe reads from a `host:` file sits in the data cache: `FlushCache(0)`
+  before DMA reads it, or DMA reads whatever memory held before, which can be the last run's
+  data, and the console looks as if it answers differently each time.
 - A change to the saved-state format, such as a new registered event or a new register, makes
   every saved state unloadable, the benchmark's included.

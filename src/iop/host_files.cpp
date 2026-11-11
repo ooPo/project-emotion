@@ -11,7 +11,10 @@ constexpr std::string_view prefix = "host:";
 constexpr u32 ioman_open = 4;
 constexpr u32 ioman_close = 5;
 constexpr u32 ioman_read = 6;
+constexpr u32 ioman_write = 7;
 constexpr u32 ioman_lseek = 8;
+
+constexpr u32 open_for_writing = 0x0002; // O_WRONLY, which O_RDWR includes
 
 constexpr u32 reg_v0 = 2;
 constexpr u32 reg_a0 = 4;
@@ -35,7 +38,7 @@ std::string HostFiles::read_guest_string(u32 address) {
     return text;
 }
 
-s32 HostFiles::open(const std::string& name) {
+s32 HostFiles::open(const std::string& name, u32 flags) {
     // Guests may write host:/name as well as host:name, and both mean the served folder.
     const std::filesystem::path relative =
         std::filesystem::path{name}.relative_path().lexically_normal();
@@ -45,7 +48,9 @@ s32 HostFiles::open(const std::string& name) {
         return error_not_found;
     }
 
-    std::ifstream file{root_ / relative, std::ios::binary};
+    const bool writes = (flags & open_for_writing) != 0;
+    std::fstream file{root_ / relative, writes ? std::ios::binary | std::ios::out | std::ios::trunc
+                                               : std::ios::binary | std::ios::in};
     if (!file) {
         return error_not_found;
     }
@@ -57,7 +62,7 @@ s32 HostFiles::open(const std::string& name) {
 
 s32 HostFiles::read(s32 descriptor, u32 address, u32 size) {
     std::vector<char> data(size);
-    std::ifstream& file = files_.at(descriptor);
+    std::fstream& file = files_.at(descriptor);
 
     file.read(data.data(), size);
     const auto count = static_cast<u32>(file.gcount());
@@ -69,11 +74,22 @@ s32 HostFiles::read(s32 descriptor, u32 address, u32 size) {
     return static_cast<s32>(count);
 }
 
+s32 HostFiles::write(s32 descriptor, u32 address, u32 size) {
+    std::vector<char> data(size);
+    for (u32 i = 0; i < size; ++i) {
+        data[i] = static_cast<char>(bus_.read<u8>(address + i));
+    }
+    std::fstream& file = files_.at(descriptor);
+    file.write(data.data(), size);
+    return file ? static_cast<s32>(size) : -1;
+}
+
 s32 HostFiles::seek(s32 descriptor, s32 offset, s32 origin) {
     constexpr std::ios::seekdir origins[] = {std::ios::beg, std::ios::cur, std::ios::end};
 
-    std::ifstream& file = files_.at(descriptor);
+    std::fstream& file = files_.at(descriptor);
     file.seekg(offset, origins[std::clamp(origin, 0, 2)]);
+    file.seekp(file.tellg());
     return static_cast<s32>(file.tellg());
 }
 
@@ -91,7 +107,7 @@ bool HostFiles::handle(IopState& state, std::string_view module, u32 index) {
         if (!name.starts_with(prefix)) {
             return false;
         }
-        result = open(name.substr(prefix.size()));
+        result = open(name.substr(prefix.size()), state.gpr[reg_a1]);
         break;
     }
     case ioman_close:
@@ -105,6 +121,12 @@ bool HostFiles::handle(IopState& state, std::string_view module, u32 index) {
             return false;
         }
         result = read(descriptor, state.gpr[reg_a1], state.gpr[reg_a2]);
+        break;
+    case ioman_write:
+        if (!is_ours(descriptor)) {
+            return false;
+        }
+        result = write(descriptor, state.gpr[reg_a1], state.gpr[reg_a2]);
         break;
     case ioman_lseek:
         if (!is_ours(descriptor)) {

@@ -1,8 +1,11 @@
 #include "ee/ee_dmac.h"
 
 #include "common/bits.h"
+#include "common/usage.h"
 
 #include <cstring>
+#include <format>
+#include <string>
 #include <utility>
 
 namespace {
@@ -65,6 +68,61 @@ constexpr u32 scratchpad_mask = 0x3FFF;
 
 constexpr u32 burst_quadwords = 16;
 constexpr u32 quadword_size = 16;
+
+constexpr std::array<const char*, EeDmac::channel_count> channel_names = {
+    "VIF0", "VIF1", "GIF", "IPU-from", "IPU-to", "SIF0", "SIF1", "SIF2", "SPR-from", "SPR-to",
+};
+
+constexpr std::array<const char*, 8> tag_names = {"REFE", "CNT", "NEXT", "REF",
+                                                  "REFS", "CALL", "RET", "END"};
+
+// For the census: a channel starting, in its mode, and whether D_CTRL ties it to the MFIFO or a
+// stall.
+void note_start(u32 index, u32 chcr, u32 ctrl, bool resuming) {
+    const u32 mode = bits(chcr, chcr_mode_high, chcr_mode_low);
+    const u32 mfifo = bits(ctrl, 3, 2);
+    const u32 stall_source = bits(ctrl, 5, 4);
+    const u32 stall_drain = bits(ctrl, 7, 6);
+    // Which of the MFIFO, as its source (SPR-from) or drain, and a stall, as source or drain.
+    const bool mfifo_source = mfifo >= 2 && index == 8;
+    const bool mfifo_drain = (mfifo == 2 && index == 1) || (mfifo == 3 && index == 2);
+    const bool stalls_source = (stall_source == 1 && index == 5) ||
+                               (stall_source == 2 && index == 8) ||
+                               (stall_source == 3 && index == 3);
+    const bool stalls_drain = (stall_drain == 1 && index == 1) || (stall_drain == 2 && index == 2) ||
+                              (stall_drain == 3 && index == 6);
+    const u64 detail = u64{index} << 32 | mode | (chcr & 1) << 2 | (chcr & chcr_tte) |
+                       (chcr & chcr_tie) | u64{resuming} << 8 | u64{mfifo_source} << 9 |
+                       u64{mfifo_drain} << 10 | u64{stalls_source} << 11 | u64{stalls_drain} << 12;
+
+    usage::note("dma.start", detail, [&] {
+        constexpr std::array<const char*, 4> modes = {"normal", "chain", "interleave", "mode-3"};
+        std::string text = std::format("{} {} {}", channel_names[index], modes[mode],
+                                       (chcr & 1) != 0 ? "from-memory" : "to-memory");
+        if ((chcr & chcr_tte) != 0) {
+            text += " TTE";
+        }
+        if ((chcr & chcr_tie) != 0) {
+            text += " TIE";
+        }
+        if (resuming) {
+            text += " resuming";
+        }
+        if (mfifo_source) {
+            text += " MFIFO-source";
+        }
+        if (mfifo_drain) {
+            text += " MFIFO-drain";
+        }
+        if (stalls_source) {
+            text += " stall-source";
+        }
+        if (stalls_drain) {
+            text += " stall-drain";
+        }
+        return text;
+    });
+}
 
 } // namespace
 
@@ -213,6 +271,9 @@ void EeDmac::start(u32 index) {
         channel.tag_end = (!destination && id == tag_refe) || id == tag_end || irq;
     }
 
+    note_start(index, channel.chcr, ctrl_,
+               bits(channel.chcr, chcr_mode_high, chcr_mode_low) == mode_chain && channel.qwc > 0);
+
     if (!has_peer(index)) {
         if (warned_(index)) {
             logging::warn("dmac", "channel {} started, but has no peer", index);
@@ -298,6 +359,29 @@ bool EeDmac::read_tag(u32 index) {
     if (bit(header, 31) && (channel.chcr & chcr_tie) != 0) {
         channel.tag_end = true;
     }
+
+    const bool interrupts = bit(header, 31) && (channel.chcr & chcr_tie) != 0;
+    const bool data_in_scratchpad = (address & memory_scratchpad) != 0 && id != tag_cnt &&
+                                    id != tag_next && id != tag_call && id != tag_end;
+    usage::note("dma.tag",
+                u64{index} << 32 | id | u64{interrupts} << 3 | u64{stack} << 4 |
+                    u64{data_in_scratchpad} << 6 | u64{channel.qwc == 0} << 7,
+                [&] {
+                    std::string text = std::format("{} {}", channel_names[index], tag_names[id]);
+                    if (interrupts) {
+                        text += " interrupt";
+                    }
+                    if (stack != 0) {
+                        text += std::format(" in-call-{}", stack);
+                    }
+                    if (data_in_scratchpad) {
+                        text += " from-scratchpad";
+                    }
+                    if (channel.qwc == 0) {
+                        text += " empty";
+                    }
+                    return text;
+                });
 
     // A VIF takes only a tag's upper half, which can carry VIF codes or the data of one, and
     // knows the tag for what it is even in the middle of a command; a mark tells it.
@@ -610,6 +694,19 @@ void EeDmac::write(u32 address, unsigned, u128 value) {
 
     switch (address) {
     case d_ctrl:
+        usage::note("dma.control", written & 0x7FF, [&] {
+            constexpr std::array<const char*, 4> mfifo = {"", " MFD-1", " MFIFO-VIF1",
+                                                          " MFIFO-GIF"};
+            constexpr std::array<const char*, 4> sources = {"", " stall-from-SIF0",
+                                                            " stall-from-SPR", " stall-from-IPU"};
+            constexpr std::array<const char*, 4> drains = {"", " stall-to-VIF1", " stall-to-GIF",
+                                                           " stall-to-SIF1"};
+            return std::format("D_CTRL{}{}{}{}{}", bit(written, 0) ? " enabled" : " disabled",
+                               bit(written, 1) ? std::format(" cycle-stealing-{}", bits(written, 10, 8))
+                                               : std::string{},
+                               mfifo[bits(written, 3, 2)], sources[bits(written, 5, 4)],
+                               drains[bits(written, 7, 6)]);
+        });
         ctrl_ = written;
         for (u32 i = 0; i < channel_count; ++i) {
             if ((channels_[i].chcr & chcr_start) != 0 && !channels_[i].event && has_peer(i)) {
@@ -622,10 +719,17 @@ void EeDmac::write(u32 address, unsigned, u128 value) {
         publish_signals();
         break;
     case d_pcr:
+        usage::note("dma.control", u64{1} << 32 | (written != 0), [&] {
+            return std::string{written != 0 ? "D_PCR-set" : "D_PCR-clear"};
+        });
         pcr_ = written;
         publish_signals();
         break;
-    case d_sqwc: sqwc_ = written; break;
+    case d_sqwc:
+        usage::note("dma.control", u64{2} << 32 | (written != 0),
+                    [&] { return std::string{written != 0 ? "D_SQWC-set" : "D_SQWC-clear"}; });
+        sqwc_ = written;
+        break;
     case d_rbsr: rbsr_ = written; break;
     case d_rbor: rbor_ = written; break;
     default:

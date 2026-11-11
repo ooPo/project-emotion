@@ -1,6 +1,7 @@
 #include "gs/gs.h"
 
 #include "gs/coverage.h"
+#include "gs/gs_usage.h"
 
 #include "common/bits.h"
 #include "gs/software_renderer.h"
@@ -288,6 +289,7 @@ void Gs::draw_primitive() {
     primitive.dimx = registers_[reg_dimx];
     primitive.scanmsk = registers_[reg_scanmsk];
 
+    gs_usage::note_primitive(primitive, attributes, registers_[reg_prmodecont] != 0);
     submit_upload();
     drawing_->submit(primitive, clut_);
 
@@ -418,6 +420,7 @@ void Gs::start_transfer(u32 direction) {
                     static_cast<u32>(bits(position, 58, 48) + bits(size, 43, 32)),
                     static_cast<Psm>(bits(buffer, 61, 56)));
 
+    gs_usage::note_transfer(direction, buffer);
     switch (direction) {
     case transfer_host_to_local: transfer_active_ = true; break;
     case transfer_local_to_host: transfer_active_ = true; break;
@@ -727,6 +730,7 @@ void Gs::write(u32 address, unsigned, u128 value) {
     default: {
         const u32 index = (address - base_address) / privileged_stride;
         if (index < privileged_.size()) {
+            gs_usage::note_privileged(index, written);
             privileged_[index] = written;
         } else if (warned_(address)) {
             logging::warn("gs", "unknown register write at {:#010x}", address);

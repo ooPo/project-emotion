@@ -430,8 +430,19 @@ fault becomes a small test, run on the PS2, fixed, and documented.
       races without the road (the EE JIT's macro arithmetic didn't wait for VU0's microprogram).
       Plays through its menus to a race now
 - [ ] The pad's replies to 0x40 and 0x4D, measured on a PS2 (needs a program on the IOP)
-- [ ] Games further on, each fault reduced to a test: Final Fantasy X's first battle (stuck
-      leaving the dock in Zanarkand at 300 s: the route, or a fault, is unknown)
+- [x] A census of what programs ask of the hardware (`--usage`), and `scripts/usage`, which runs
+      every recipe and says what the games use that no probe has: the way to choose what to
+      measure next, instead of playing for faults
+- [x] The IPU, held to a console (`scripts/ipu-probe`, [ipu-hardware.md](ipu-hardware.md)): VDEC,
+      FDEC, CSC and DC decoding match exactly. CSC's luma below 16 and its rounding, FDEC's
+      short skips, what BDEC does after a macroblock and on an error, and MPEG-1's limits were
+      wrong, now fixed
+- [ ] The IPU's inverse DCT, to the bit: it overflows inside where large coefficients push a
+      block past 255, and differs by up to 3 elsewhere; MPEG-1's reconstruction differs by 1
+- [ ] Probes for what the census says games use unchecked: VIF UNPACK's formats, masks and
+      modes, DMA's tags and chains, the GS's primitive and texture modes, the pad and CDVD
+- [ ] Games further on, each fault reduced to a test: Final Fantasy X's first battle, after its
+      blitzball film, which decodes into noise and blocks of black
 - [x] Tooling for iterating: `scripts/play`, with recipes and checkpoints for each game in
       `scripts/games.toml`, and contact sheets labelled with guest time; screenshots are named
       by guest time

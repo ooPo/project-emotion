@@ -1,7 +1,11 @@
 #include "iop/cdvd.h"
 
+#include "common/usage.h"
+
 #include <algorithm>
 #include <array>
+#include <format>
+#include <string>
 #include <ranges>
 
 namespace {
@@ -122,6 +126,17 @@ void Cdvd::insert_disc(DiscType type, DiscSectorReader reader, DiscLayout layout
 }
 
 void Cdvd::start_n_command(u8 command) {
+    // A read's sector size and speed matter as much as the command.
+    const bool reads = command == n_read_cd || command == n_read_dvd;
+    const u32 speed = reads && n_params_.size() > read_spindle_param ? n_params_[read_spindle_param] : 0;
+    const u32 size = reads && n_params_.size() > 10 ? n_params_[10] : 0;
+    usage::note("cdvd.n-command", u64{command} | u64{speed} << 8 | u64{size} << 16, [&] {
+        std::string text = std::format("N-{:#04x}", command);
+        if (reads) {
+            text += std::format(" speed-{:#04x} sector-size-{}", speed, size);
+        }
+        return text;
+    });
     n_command_ = command;
     n_busy_ = true;
 
@@ -357,6 +372,11 @@ void Cdvd::write_config() {
 }
 
 void Cdvd::run_s_command(u8 command) {
+    const u32 subcommand = command == s_subcommand && !s_params_.empty() ? s_params_[0] : 0;
+    usage::note("cdvd.s-command", u64{command} | u64{subcommand} << 8, [&] {
+        return command == s_subcommand ? std::format("S-{:#04x}-{:#04x}", command, subcommand)
+                                       : std::format("S-{:#04x}", command);
+    });
     s_command_ = command;
     s_results_.clear();
 

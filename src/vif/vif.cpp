@@ -1,6 +1,7 @@
 #include "vif/vif.h"
 
 #include "common/bits.h"
+#include "common/usage.h"
 
 #include <algorithm>
 #include <cstring>
@@ -78,6 +79,58 @@ constexpr Tick retry_delay = 16 * ticks_per_bus_cycle;
 constexpr u32 quadword_size = 16;
 
 constexpr u32 elements_5551 = 3;
+
+const char* code_name(u32 command) {
+    switch (command) {
+    case cmd_nop: return "NOP";
+    case cmd_stcycl: return "STCYCL";
+    case cmd_offset: return "OFFSET";
+    case cmd_base: return "BASE";
+    case cmd_itop: return "ITOP";
+    case cmd_stmod: return "STMOD";
+    case cmd_mskpath3: return "MSKPATH3";
+    case cmd_mark: return "MARK";
+    case cmd_flushe: return "FLUSHE";
+    case cmd_flush: return "FLUSH";
+    case cmd_flusha: return "FLUSHA";
+    case cmd_mscal: return "MSCAL";
+    case cmd_mscalf: return "MSCALF";
+    case cmd_mscnt: return "MSCNT";
+    case cmd_stmask: return "STMASK";
+    case cmd_strow: return "STROW";
+    case cmd_stcol: return "STCOL";
+    case cmd_mpg: return "MPG";
+    case cmd_direct: return "DIRECT";
+    case cmd_directhl: return "DIRECTHL";
+    default: return nullptr;
+    }
+}
+
+// For the census: a VIFcode other than UNPACK, with what changes what it does.
+void note_code(u32 index, u32 word) {
+    const u32 command = bits(word, 30, 24);
+    u32 option = 0;
+    if (command == cmd_stmod) {
+        option = bits(word, 1, 0);
+    } else if (command == cmd_mskpath3) {
+        option = bit(word, 15);
+    }
+    usage::note("vif.code", u64{index} << 40 | u64{bit(word, 31)} << 32 | command << 8 | option,
+                [&] {
+                    const char* name = code_name(command);
+                    std::string text = std::format("VIF{} ", index);
+                    text += name != nullptr ? name : std::format("unknown-{:#04x}", command);
+                    if (command == cmd_stmod) {
+                        text += std::format("-{}", option);
+                    } else if (command == cmd_mskpath3) {
+                        text += option != 0 ? " mask" : " unmask";
+                    }
+                    if (bit(word, 31)) {
+                        text += " interrupt";
+                    }
+                    return text;
+                });
+}
 
 } // namespace
 
@@ -192,6 +245,9 @@ bool Vif::execute(u32 word) {
         return false; // The core wakes this when it's idle.
     }
 
+    if (command < cmd_unpack) {
+        note_code(index_, word);
+    }
     code_ = word;
     interrupt_after_ = bit(word, 31);
     words_left_ = 0;
@@ -334,6 +390,7 @@ void Vif::begin_unpack(u32 command, u32 number, u32 immediate) {
     if (write_length_ == 0) {
         write_length_ = 1;
     }
+    note_unpack(command, immediate);
 
     // When filling, only the first CL writes of each WL take data from the stream.
     u32 reads = writes;
@@ -350,6 +407,50 @@ void Vif::begin_unpack(u32 command, u32 number, u32 immediate) {
     if (words_left_ == 0) {
         unpack_writes_left_ = 0;
     }
+}
+
+// For the census: an UNPACK's format and options, with the cycle, mode and mask it runs under.
+void Vif::note_unpack(u32 command, u32 immediate) const {
+    const bool masked = bit(command, 4);
+    u32 mask_kinds = 0; // Which of data, row, column and protect the mask asks for
+    if (masked) {
+        for (u32 i = 0; i < 16; ++i) {
+            mask_kinds |= 1u << ((mask_ >> (2 * i)) & 3);
+        }
+    }
+    const u32 cycle = cycle_length_ == write_length_ ? 0 : cycle_length_ > write_length_ ? 1 : 2;
+    const u64 detail = u64{index_} << 40 | u64{bits(command, 4, 0)} | u64{bit(immediate, 14)} << 5 |
+                       u64{bit(immediate, 15)} << 6 | u64{mode_} << 7 | u64{cycle} << 9 |
+                       u64{mask_kinds} << 11;
+
+    usage::note("vif.unpack", detail, [&] {
+        constexpr std::array<const char*, 16> formats = {
+            "S-32", "S-16", "S-8", "S-?",  "V2-32", "V2-16", "V2-8", "V2-?",
+            "V3-32", "V3-16", "V3-8", "V3-?", "V4-32", "V4-16", "V4-8", "V4-5",
+        };
+        constexpr std::array<const char*, 3> cycles = {"CL=WL", "CL>WL-skipping", "CL<WL-filling"};
+        constexpr std::array<const char*, 4> modes = {"", " offset-mode", " difference-mode", " mode-3"};
+        std::string text = std::format("VIF{} UNPACK {}", index_, formats[bits(command, 3, 0)]);
+        const u32 elements = bits(command, 1, 0);
+        if (elements != 0 && elements != elements_5551) {
+            text += bit(immediate, 14) ? " unsigned" : " signed";
+        }
+        if (bit(immediate, 15)) {
+            text += " +TOPS";
+        }
+        text += std::format(" {}{}", cycles[cycle], modes[mode_]);
+        if (masked) {
+            text += " masked";
+            constexpr std::array<const char*, 4> kinds = {" mask-data", " mask-row", " mask-column",
+                                                          " mask-protect"};
+            for (u32 i = 0; i < 4; ++i) {
+                if ((mask_kinds >> i & 1) != 0) {
+                    text += kinds[i];
+                }
+            }
+        }
+        return text;
+    });
 }
 
 void Vif::fill_cycles() {

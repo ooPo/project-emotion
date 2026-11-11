@@ -33,8 +33,10 @@ struct IpuDecoded {
     IpuDcPredictors predictors{};
     u32 coded_blocks = 0;
     u32 bits = 0;
-    // The stream has an invalid code here, and `bits` stops at it.
+    // The stream has an invalid code here, and `bits` stops at it. The samples decoded before it
+    // that a PS2 sends anyway come first in `samples`.
     bool error = false;
+    u32 samples_before_error = 0;
     // At least 8 zero bits follow, which is how a start code begins.
     bool start_code = false;
     // What the macroblock's header chose, for the next one in a slice.

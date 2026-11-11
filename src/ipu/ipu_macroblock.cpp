@@ -195,7 +195,10 @@ public:
         bool first = !settings_.intra;
 
         if (settings_.intra) {
-            predictor += read_dc_difference(chroma);
+            // A PS2 keeps the DC value in 12 bits, which an out-of-range difference wraps.
+            predictor = sign_extend_level(static_cast<u32>(predictor + read_dc_difference(chroma)) &
+                                              0xFFF,
+                                          12);
             store(block, 0, predictor << (3 - settings_.dc_precision));
         }
 
@@ -252,9 +255,14 @@ private:
             reader_.mark_error();
             return 0;
         }
-        reader_.skip(entry.length);
-
         const u32 size = entry.level;
+
+        // MPEG-1's DC sizes stop at 8, and a PS2 calls the longer codes errors, stopping at them.
+        if (settings_.mpeg1 && size > 8) {
+            reader_.mark_error();
+            return 0;
+        }
+        reader_.skip(entry.length);
 
         if (size == 0) {
             return 0;
@@ -269,7 +277,12 @@ private:
 
     s32 read_escape_level() {
         if (!settings_.mpeg1) {
-            return sign_extend_level(reader_.bits(12), 12);
+            // A level of 0 is forbidden, and a PS2 calls it an error.
+            const s32 level = sign_extend_level(reader_.bits(12), 12);
+            if (level == 0) {
+                reader_.mark_error();
+            }
+            return level;
         }
 
         const s32 level = sign_extend_level(reader_.bits(8), 8);
@@ -351,7 +364,10 @@ bool decode_blocks(Reader& reader, const IpuBlockSettings& settings, IpuDecoded&
             return false;
         }
         if (reader.error()) {
+            // A PS2 sends the luma once its four blocks are done, and the chroma after both of
+            // its blocks, so an error in chroma still sends the luma.
             decoded.error = true;
+            decoded.samples_before_error = chroma ? luma_size * luma_size : 0;
             decoded.bits = reader.position();
             return true;
         }

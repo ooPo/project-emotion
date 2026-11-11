@@ -691,3 +691,153 @@ TEST_CASE("PACK to INDX4 picks the nearest colour, low nibble first") {
     CHECK(m.ps2.bus.read<u8>(destination) == 0x10);
     CHECK(m.ps2.bus.read<u8>(destination + 1) == 0x02);
 }
+
+// What a PS2 does, from scripts/ipu-probe: tests/hardware/results/ipu-*.
+namespace {
+
+constexpr u32 op_bdec_intra = (2u << 28) | (1u << 27) | (1u << 26);
+constexpr u32 ctrl_error = 1u << 14;
+constexpr u32 ctrl_start_code = 1u << 15;
+
+// Bits as text, packed most significant first, then zeros to a whole number of quadwords.
+std::vector<u8> packed_bits(std::string_view text) {
+    std::vector<u8> bytes;
+    u32 at = 0;
+    for (const char c : text) {
+        if (c != '0' && c != '1') {
+            continue;
+        }
+        if (at % 8 == 0) {
+            bytes.push_back(0);
+        }
+        if (c == '1') {
+            bytes.back() |= static_cast<u8>(0x80 >> (at % 8));
+        }
+        ++at;
+    }
+    bytes.resize((bytes.size() + 15) / 16 * 16 + 32);
+    return bytes;
+}
+
+// Four flat luma blocks and two flat chroma blocks: a DC size of 0 and the end of each block.
+constexpr std::string_view flat_macroblock = "100 10 100 10 100 10 100 10 00 10 00 10";
+
+struct BdecRig : Rig {
+    static constexpr u32 destination = 0x200000;
+
+    BdecRig() {
+        ps2.bus.write<u32>(d_ctrl, 1);
+        std::array<u8, 64> matrix{};
+        matrix.fill(16);
+        command(op_setiq);
+        feed(matrix);
+        run(100);
+        ps2.bus.write<u32>(channel_from + 0x10, destination);
+        ps2.bus.write<u32>(channel_from + 0x20, 48);
+        ps2.bus.write<u32>(channel_from, chcr_to_memory);
+    }
+
+    u32 control() { return ps2.bus.read<u32>(reg_control); }
+    u32 quadwords_left() { return ps2.bus.read<u32>(channel_from + 0x20); }
+};
+
+} // namespace
+
+TEST_CASE("CSC lets luma below 16 darken, cutting each product toward zero") {
+    Rig m;
+    constexpr u32 destination = 0x200000;
+    std::array<u8, 384> block{};
+    std::fill(block.begin(), block.begin() + 256, u8{0});
+    std::fill(block.begin() + 256, block.begin() + 320, u8{116}); // Cb
+    std::fill(block.begin() + 320, block.end(), u8{218});         // Cr
+
+    m.ps2.bus.write<u32>(d_ctrl, 1);
+    m.ps2.bus.write<u32>(channel_from + 0x10, destination);
+    m.ps2.bus.write<u32>(channel_from + 0x20, 64);
+    m.ps2.bus.write<u32>(channel_from, chcr_to_memory);
+    m.command(op_csc | 1);
+    m.feed(block);
+    m.run(20000);
+
+    // A PS2 gives red 125: clamping luma at 16 would give 143.
+    CHECK((m.ps2.bus.read<u32>(destination) & 0xFFFFFF) == 125);
+}
+
+TEST_CASE("a skip past the 64 bits from the stream's 32-bit word takes 32 bits fewer") {
+    Rig m;
+    std::array<u8, 64> bytes{};
+    for (u32 i = 0; i < bytes.size(); ++i) {
+        bytes[i] = static_cast<u8>(i * 37 + 11);
+    }
+    m.feed(bytes);
+
+    m.command(op_fdec | 31);
+    m.run(100);
+    m.command(op_fdec | 33); // 31 bits into its word, so only 1 more
+    m.run(100);
+
+    const u32 at_32 = static_cast<u32>(bytes[4]) << 24 | static_cast<u32>(bytes[5]) << 16 |
+                      static_cast<u32>(bytes[6]) << 8 | bytes[7];
+    CHECK(static_cast<u32>(m.result()) == at_32);
+}
+
+TEST_CASE("after a macroblock, a start code is flagged only where one is, past zero bytes") {
+    BdecRig m;
+    // The macroblock ends at bit 28, then zeros to the byte, a zero byte and a start code.
+    m.feed(packed_bits(std::string{flat_macroblock} + "0000 00000000 00000000 00000000 00000001 10110111"));
+    m.command(op_bdec_intra);
+    m.run(20000);
+
+    CHECK((m.control() & ctrl_start_code) != 0);
+    CHECK((m.control() & ctrl_error) == 0);
+    CHECK(static_cast<u32>(m.result()) == 0x000001B7);
+    CHECK(m.quadwords_left() == 0);
+}
+
+TEST_CASE("after a macroblock, zeros that don't lead to a start code are an error") {
+    BdecRig m;
+    // Eight zeros after the macroblock make BDEC look for a start code, which isn't there.
+    m.feed(packed_bits(std::string{flat_macroblock} + "00000000" + std::string(64, '1')));
+    m.command(op_bdec_intra);
+    m.run(20000);
+
+    CHECK((m.control() & ctrl_error) != 0);
+    CHECK((m.control() & ctrl_start_code) == 0);
+    CHECK(static_cast<u32>(m.result()) == 0x0FFFFFFF); // It stops at the byte after
+    CHECK(m.quadwords_left() == 0);                    // Having sent the macroblock
+}
+
+TEST_CASE("an error in a chroma block still sends the luma, and one in luma sends nothing") {
+    SECTION("chroma") {
+        BdecRig m;
+        m.feed(packed_bits("100 10 100 10 100 10 100 10 00 0000000000000001"));
+        m.command(op_bdec_intra);
+        m.run(20000);
+
+        CHECK((m.control() & ctrl_error) != 0);
+        CHECK(m.quadwords_left() == 16); // 256 halfwords of luma went
+        CHECK(m.ps2.bus.read<u16>(BdecRig::destination) == 128);
+    }
+    SECTION("luma") {
+        BdecRig m;
+        m.feed(packed_bits("100 10 100 0000000000000001"));
+        m.command(op_bdec_intra);
+        m.run(20000);
+
+        CHECK((m.control() & ctrl_error) != 0);
+        CHECK(m.quadwords_left() == 48);
+    }
+}
+
+TEST_CASE("MPEG-1 has no DC sizes past 8, and stops at the code") {
+    BdecRig m;
+    constexpr u32 ctrl_mpeg1 = 1u << 23;
+    m.ps2.bus.write<u32>(reg_control, ctrl_mpeg1);
+    m.feed(packed_bits("1111 1110 0 101010101" + std::string(64, '1'))); // Size 9
+    m.command(op_bdec_intra);
+    m.run(20000);
+
+    CHECK((m.control() & ctrl_error) != 0);
+    CHECK(m.quadwords_left() == 48);
+    CHECK(m.ps2.bus.read<u32>(reg_bit_pointer) % 128 == 0);
+}

@@ -148,17 +148,22 @@ def to_ycbcr(rgb):
 
 
 def to_rgb(y, cb, cr):
-    """The IPU's colour conversion, from the EE User's Manual."""
+    """The IPU's colour conversion, with the EE User's Manual's weights, as a PS2 does it (see
+    docs/ipu-hardware.md): luma below 16 isn't clamped, and each product's dropped bits are cut
+    toward zero."""
     cb -= 128
     cr -= 128
-    light = (0x95 * max(y - 16, 0)) & ~0x3F
+
+    def cut(value):
+        return value & ~0x3F if value >= 0 else -(-value & ~0x3F)
 
     def byte(value):
         return max(0, min(255, (value + 64) >> 7))
 
-    return (byte(light + ((0xCC * cr) & ~0x3F)),
-            byte(light - ((0x32 * cb) & ~0x3F) - ((0x68 * cr) & ~0x3F)),
-            byte(light + ((0x102 * cb) & ~0x3F)))
+    light = cut(0x95 * (y - 16))
+    return (byte(light + cut(0xCC * cr)),
+            byte(light - cut(0x32 * cb) - cut(0x68 * cr)),
+            byte(light + cut(0x102 * cb)))
 
 
 def forward_dct(block):

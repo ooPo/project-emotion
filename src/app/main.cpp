@@ -1,6 +1,7 @@
 #include <cstdlib>
 #include "common/log.h"
 #include "common/types.h"
+#include "common/usage.h"
 #include "ee/ee_decoder.h"
 #include "ee/ee_interpreter.h"
 #include "ee/ee_jit.h"
@@ -275,6 +276,7 @@ struct Options {
     std::vector<ScriptedStick> sticks;
     std::string_view dump_path;
     std::string_view ram_dump_path;
+    std::string_view usage_path;
     std::string_view audio_dump_path;
     std::string_view save_state_path;
     u64 save_state_cycle = 0;
@@ -844,11 +846,14 @@ int run(Ps2& ps2, u64 cycles, const Options& options) {
     if (!options.ram_dump_path.empty()) {
         write_ram(ps2, options.ram_dump_path);
     }
+    if (!options.usage_path.empty() && !usage::save(options.usage_path)) {
+        std::println(stderr, "can't write {}", options.usage_path);
+    }
     logging::set_sink({}); // It refers to the machine, which goes with the caller
     return status;
 }
 
-int usage() {
+int print_usage() {
     std::println(stderr, "usage: ps2emu [options] <program.elf> [cycles]");
     std::println(stderr, "       ps2emu [options] --bios <bios.bin> [cycles]");
     std::println(stderr, "options:");
@@ -875,6 +880,8 @@ int usage() {
     std::println(stderr, "                     with the IOP's and the GS's display registers, for");
     std::println(stderr, "                     looking into a stop");
     std::println(stderr, "  --dump-audio <path>  write everything played as a WAV file");
+    std::println(stderr, "  --usage <path>  write which hardware features the program used, for");
+    std::println(stderr, "                  scripts/usage; with --elf, from when the program starts");
     std::println(stderr,
                  "  --stick <left|right>:<x>,<y>@<cycle>+<cycles>  hold a stick, each axis");
     std::println(stderr, "                                 from 0 to 255, with 128 at rest");
@@ -950,7 +957,7 @@ int main(int argc, char** argv) {
     for (auto found = std::ranges::find(args, std::string_view{"--press"}); found != args.end();
          found = std::ranges::find(args, std::string_view{"--press"})) {
         if (found + 1 == args.end()) {
-            return usage();
+            return print_usage();
         }
 
         const std::string_view text = *(found + 1);
@@ -961,7 +968,7 @@ int main(int argc, char** argv) {
         if (at == std::string_view::npos || !button ||
             std::from_chars(text.data() + at + 1, text.data() + text.size(), cycle).ec !=
                 std::errc{}) {
-            return usage();
+            return print_usage();
         }
         options.presses.push_back({*button, cycle});
         args.erase(found, found + 2);
@@ -970,12 +977,12 @@ int main(int argc, char** argv) {
     for (auto found = std::ranges::find(args, std::string_view{"--stick"}); found != args.end();
          found = std::ranges::find(args, std::string_view{"--stick"})) {
         if (found + 1 == args.end()) {
-            return usage();
+            return print_usage();
         }
 
         const auto stick = parse_stick(*(found + 1));
         if (!stick) {
-            return usage();
+            return print_usage();
         }
         options.sticks.push_back(*stick);
         args.erase(found, found + 2);
@@ -984,7 +991,7 @@ int main(int argc, char** argv) {
     if (const auto found = std::ranges::find(args, std::string_view{"--host"});
         found != args.end()) {
         if (found + 1 == args.end()) {
-            return usage();
+            return print_usage();
         }
         options.host_path = *(found + 1);
         args.erase(found, found + 2);
@@ -993,7 +1000,7 @@ int main(int argc, char** argv) {
     if (const auto found = std::ranges::find(args, std::string_view{"--elf"});
         found != args.end()) {
         if (found + 1 == args.end()) {
-            return usage();
+            return print_usage();
         }
         options.elf_path = *(found + 1);
         args.erase(found, found + 2);
@@ -1002,7 +1009,7 @@ int main(int argc, char** argv) {
     if (const auto found = std::ranges::find(args, std::string_view{"--disc"});
         found != args.end()) {
         if (found + 1 == args.end()) {
-            return usage();
+            return print_usage();
         }
         options.disc_path = *(found + 1);
         args.erase(found, found + 2);
@@ -1011,13 +1018,13 @@ int main(int argc, char** argv) {
     if (const auto found = std::ranges::find(args, std::string_view{"--lookahead"});
         found != args.end()) {
         if (found + 1 == args.end()) {
-            return usage();
+            return print_usage();
         }
         const std::string_view text = *(found + 1);
         const auto [end, error] =
             std::from_chars(text.data(), text.data() + text.size(), options.lookahead);
         if (error != std::errc{} || end != text.data() + text.size() || options.lookahead == 0) {
-            return usage();
+            return print_usage();
         }
         args.erase(found, found + 2);
     }
@@ -1025,7 +1032,7 @@ int main(int argc, char** argv) {
     if (const auto found = std::ranges::find(args, std::string_view{"--memcard"});
         found != args.end()) {
         if (found + 1 == args.end()) {
-            return usage();
+            return print_usage();
         }
         options.memory_card_path = *(found + 1);
         args.erase(found, found + 2);
@@ -1034,7 +1041,7 @@ int main(int argc, char** argv) {
     if (const auto found = std::ranges::find(args, std::string_view{"--config"});
         found != args.end()) {
         if (found + 1 == args.end()) {
-            return usage();
+            return print_usage();
         }
         options.config_path = *(found + 1);
         args.erase(found, found + 2);
@@ -1043,19 +1050,19 @@ int main(int argc, char** argv) {
     if (const auto found = std::ranges::find(args, std::string_view{"--screenshots"});
         found != args.end()) {
         if (found + 1 == args.end()) {
-            return usage();
+            return print_usage();
         }
 
         const std::string_view text = *(found + 1);
         const std::size_t at = text.rfind('@');
         if (at == std::string_view::npos) {
-            return usage();
+            return print_usage();
         }
 
         const char* end = text.data() + text.size();
         if (std::from_chars(text.data() + at + 1, end, options.screenshot_interval).ptr != end ||
             options.screenshot_interval == 0) {
-            return usage();
+            return print_usage();
         }
         options.screenshot_subject = text.substr(0, at);
         args.erase(found, found + 2);
@@ -1064,7 +1071,7 @@ int main(int argc, char** argv) {
     if (const auto found = std::ranges::find(args, std::string_view{"--record-gs"});
         found != args.end()) {
         if (found + 1 == args.end()) {
-            return usage();
+            return print_usage();
         }
         const std::string_view text = *(found + 1);
         const std::size_t at = text.rfind('@');
@@ -1072,7 +1079,7 @@ int main(int argc, char** argv) {
         if (at == std::string_view::npos ||
             std::from_chars(text.data() + at + 1, end, options.record_gs_frames).ptr != end ||
             options.record_gs_frames == 0) {
-            return usage();
+            return print_usage();
         }
         options.record_gs_path = text.substr(0, at);
         args.erase(found, found + 2);
@@ -1081,18 +1088,18 @@ int main(int argc, char** argv) {
     if (const auto found = std::ranges::find(args, std::string_view{"--save-state"});
         found != args.end()) {
         if (found + 1 == args.end()) {
-            return usage();
+            return print_usage();
         }
 
         const std::string_view text = *(found + 1);
         const std::size_t at = text.rfind('@');
         if (at == std::string_view::npos) {
-            return usage();
+            return print_usage();
         }
 
         const char* end = text.data() + text.size();
         if (std::from_chars(text.data() + at + 1, end, options.save_state_cycle).ptr != end) {
-            return usage();
+            return print_usage();
         }
         options.save_state_path = text.substr(0, at);
         args.erase(found, found + 2);
@@ -1101,7 +1108,7 @@ int main(int argc, char** argv) {
     if (const auto found = std::ranges::find(args, std::string_view{"--load-state"});
         found != args.end()) {
         if (found + 1 == args.end()) {
-            return usage();
+            return print_usage();
         }
         options.load_state_path = *(found + 1);
         args.erase(found, found + 2);
@@ -1110,7 +1117,7 @@ int main(int argc, char** argv) {
     if (const auto found = std::ranges::find(args, std::string_view{"--dump-audio"});
         found != args.end()) {
         if (found + 1 == args.end()) {
-            return usage();
+            return print_usage();
         }
         options.audio_dump_path = *(found + 1);
         args.erase(found, found + 2);
@@ -1119,7 +1126,7 @@ int main(int argc, char** argv) {
     if (const auto found = std::ranges::find(args, std::string_view{"--dump-ram"});
         found != args.end()) {
         if (found + 1 == args.end()) {
-            return usage();
+            return print_usage();
         }
         options.ram_dump_path = *(found + 1);
         args.erase(found, found + 2);
@@ -1128,9 +1135,18 @@ int main(int argc, char** argv) {
     if (const auto found = std::ranges::find(args, std::string_view{"--dump-frame"});
         found != args.end()) {
         if (found + 1 == args.end()) {
-            return usage();
+            return print_usage();
         }
         options.dump_path = *(found + 1);
+        args.erase(found, found + 2);
+    }
+
+    if (const auto found = std::ranges::find(args, std::string_view{"--usage"});
+        found != args.end()) {
+        if (found + 1 == args.end()) {
+            return print_usage();
+        }
+        options.usage_path = *(found + 1);
         args.erase(found, found + 2);
     }
 
@@ -1149,10 +1165,15 @@ int main(int argc, char** argv) {
         return ps2;
     };
     const bool boot_bios = !args.empty() && args[0] == "--bios";
+
+    // A program run after the BIOS counts from when it starts, so the boot isn't counted with it.
+    if (!options.usage_path.empty() && !(boot_bios && !options.elf_path.empty())) {
+        usage::enable();
+    }
     const std::size_t path_index = boot_bios ? 1 : 0;
 
     if (args.size() <= path_index || args.size() > path_index + 2) {
-        return usage();
+        return print_usage();
     }
 
     u64 cycles = default_cycles;
@@ -1160,7 +1181,7 @@ int main(int argc, char** argv) {
         const std::string_view text = args[path_index + 1];
         const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), cycles);
         if (error != std::errc{} || end != text.data() + text.size()) {
-            return usage();
+            return print_usage();
         }
     }
 
@@ -1234,7 +1255,10 @@ int main(int argc, char** argv) {
             trace_instructions(ps2);
         }
         if (!program.empty()) {
-            ps2.ee.set_breakpoint(osdsys_entry, [&ps2, &program](EeState& state) {
+            ps2.ee.set_breakpoint(osdsys_entry, [&ps2, &program, &options](EeState& state) {
+                if (!options.usage_path.empty()) {
+                    usage::enable();
+                }
                 const auto image = load_elf(program, ps2.bus);
                 if (!image) {
                     throw std::runtime_error{image.error()};

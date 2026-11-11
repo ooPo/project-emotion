@@ -1,0 +1,258 @@
+#!/usr/bin/env python3
+"""Says which hardware features games use that nothing held to a PS2 has used.
+
+usage: usage games [<game> ...] [--jobs <n>]
+       usage probes
+       usage report [<game> ...]
+
+The emulator's --usage writes a census of what a program asks of the hardware: IPU commands with
+their options, VIF codes and UNPACK formats, DMA modes and tags, GIF tags, the modes the GS draws
+in, SIO2 and CDVD commands. This makes those censuses and compares them.
+
+- games: runs each game's recipe from scripts/games.toml, from one checkpoint to the next and on
+  for 30 seconds past the last, with the census on, several at once. Each stretch's census goes in
+  build/usage/games/<game>/<from>-<to>.tsv. Missing checkpoints are made first, as scripts/play
+  makes them. With no games named, it does every game in the file.
+- probes: the census of the programs whose results have been compared with a PS2's: every GS suite
+  and frame recording in tests/hardware/results, through gs-replay; every IPU suite there, through
+  the IPU probe; and the other probe programs in build/*probe, through the emulator after the
+  BIOS, each counted from when it starts. Into build/usage/probes.
+- report: everything the games' censuses hold that the probes' don't, by family, with the games
+  that use each and the stretch where each first does, so a probe can be written for it and a
+  checkpoint chosen to reproduce it: first the parts of features (a texture format, a blending
+  formula, a DMA tag) that no probe has used in any combination, then the combinations. It goes
+  in build/usage/report.txt, and a summary is printed.
+
+A feature the probes have used has been compared with a PS2 at least once, in some setting. One
+they haven't is a guess from documentation, however well it seems to work.
+"""
+
+import argparse
+import collections
+import concurrent.futures
+import gzip
+import importlib.machinery
+import importlib.util
+import pathlib
+import shutil
+import subprocess
+import sys
+import tempfile
+import tomllib
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+WORK = ROOT / "build/usage"
+RESULTS = ROOT / "tests/hardware/results"
+REPLAY = ROOT / "build/release/src/gs-replay"
+EMULATOR = ROOT / "build/release/src/ps2emu"
+BIOS = ROOT / "bios/SCPH-39001_BIOS_V7_USA_160.BIN"
+CYCLES_PER_SECOND = 294_912_000
+TAIL = 30  # Seconds run past a game's last checkpoint
+# The probe programs, built by their scripts, and how long each runs after the kernel is up.
+PROGRAMS = {"vif-probe": "build/vifprobe/vif_probe.elf", "gif-probe": "build/gifprobe/gif_probe.elf",
+            "ee-probe": "build/eeprobe/ee_probe.elf"}
+PROGRAM_SECONDS = 12
+IPU_PROBE = ROOT / "build/ipuprobe/ipu_probe.elf"
+IPU_SECONDS = 30
+
+
+def load_play():
+    loader = importlib.machinery.SourceFileLoader("play", str(ROOT / "scripts/play"))
+    spec = importlib.util.spec_from_loader("play", loader)
+    module = importlib.util.module_from_spec(spec)
+    loader.exec_module(module)
+    return module
+
+
+def read_census(path):
+    """(family, name) to count."""
+    census = {}
+    for line in path.read_text().splitlines():
+        family, name, count = line.split("\t")
+        census[(family, name)] = census.get((family, name), 0) + int(count)
+    return census
+
+
+# --- Games --------------------------------------------------------------------------------------
+
+def stretches(game):
+    points = game.get("checkpoints", [])
+    starts = [0.0] + list(points)
+    ends = list(points) + [(points[-1] if points else 0.0) + TAIL]
+    return list(zip(starts, ends))
+
+
+def census_stretch(play, name, game, start, end, flags):
+    folder = WORK / "games" / name / f"{start:g}-{end:g}"
+    shutil.rmtree(folder, ignore_errors=True)
+    begin = WORK.parent / "play" / name / f"{start:g}" if start else None
+    census = folder / "usage.tsv"
+    log = play.run(folder, game, begin, end, game.get("presses", []), game.get("sticks", []),
+                   flags + ["--usage", census])
+    if play.stale(log):
+        return f"{name} {start:g}-{end:g}: the checkpoint no longer loads; run scripts/play {name}"
+    if not census.exists():
+        return f"{name} {start:g}-{end:g}: no census; see {folder / 'log.txt'}"
+    shutil.copy(census, folder.with_suffix(".tsv"))
+    shutil.rmtree(folder)
+    return f"{name} {start:g}-{end:g}: {len(read_census(folder.with_suffix('.tsv')))} features"
+
+
+def games_command(names, jobs):
+    play = load_play()
+    games = tomllib.loads(play.GAMES.read_text())
+    unknown = [n for n in names if n not in games]
+    if unknown:
+        sys.exit(f"no game {unknown[0]!r} in {play.GAMES}")
+    names = names or list(games)
+    flags = ["--threaded", "--jit"]  # As scripts/play makes checkpoints with
+    play.prerequisites()
+    for name in names:
+        for point in games[name].get("checkpoints", []):
+            play.checkpoint(name, games[name], point, flags)
+        shutil.rmtree(WORK / "games" / name, ignore_errors=True)
+    work = [(name, start, end) for name in names for start, end in stretches(games[name])]
+    with concurrent.futures.ThreadPoolExecutor(jobs) as pool:
+        for line in pool.map(lambda w: census_stretch(play, w[0], games[w[0]], w[1], w[2], flags),
+                             work):
+            print(line, flush=True)
+
+
+# --- Probes -------------------------------------------------------------------------------------
+
+def probes_command():
+    out = WORK / "probes"
+    shutil.rmtree(out, ignore_errors=True)
+    out.mkdir(parents=True)
+    suites = sorted(p.name[:-len(".cmd.gz")] for p in RESULTS.glob("*.cmd.gz")
+                    if (RESULTS / p.name.replace(".cmd.gz", ".out.gz")).exists())
+    with tempfile.TemporaryDirectory() as scratch:
+        for suite in suites:
+            commands = pathlib.Path(scratch, "commands")
+            commands.write_bytes(gzip.decompress((RESULTS / f"{suite}.cmd.gz").read_bytes()))
+            if not commands.read_bytes().startswith(b"GSPROBE1"):
+                continue  # A VU suite, which uses nothing the census counts
+            subprocess.run([REPLAY, "--usage", out / f"{suite}.tsv", commands,
+                            pathlib.Path(scratch, "output")], check=True,
+                           stdout=subprocess.DEVNULL)
+        # The IPU probe's suites, each run by the probe program from its saved commands.
+        ipu_suites = sorted(RESULTS.glob("ipu-*.in.gz"))
+        if ipu_suites and not IPU_PROBE.exists():
+            print(f"ipu-probe: {IPU_PROBE.relative_to(ROOT)} is missing; run scripts/ipu-probe")
+        for saved in ipu_suites if IPU_PROBE.exists() else []:
+            folder = pathlib.Path(scratch, saved.name)
+            folder.mkdir()
+            (folder / "probe.in").write_bytes(gzip.decompress(saved.read_bytes()))
+            subprocess.run([EMULATOR, "--usage", out / f"{saved.name[:-len('.in.gz')]}.tsv",
+                            "--bios", BIOS, "--host", folder, "--elf", IPU_PROBE,
+                            str(IPU_SECONDS * CYCLES_PER_SECOND)], cwd=folder, check=False,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        for name, program in PROGRAMS.items():
+            if not (ROOT / program).exists():
+                print(f"{name}: {program} is missing; run scripts/{name} to build it")
+                continue
+            subprocess.run([EMULATOR, "--usage", out / f"{name}.tsv", "--bios", BIOS, "--elf",
+                            ROOT / program, str(PROGRAM_SECONDS * CYCLES_PER_SECOND)],
+                           cwd=scratch, check=False, stdout=subprocess.DEVNULL,
+                           stderr=subprocess.DEVNULL)
+    made = sorted(out.glob("*.tsv"))
+    features = set().union(*(read_census(p) for p in made)) if made else set()
+    print(f"{len(made)} probes use {len(features)} features, in {out}")
+
+
+# --- The report ---------------------------------------------------------------------------------
+
+def report_command(names):
+    probed = set()
+    for path in (WORK / "probes").glob("*.tsv"):
+        probed |= set(read_census(path))
+    if not probed:
+        print("no probe censuses yet: run scripts/usage probes first")
+
+    # (family, name) to each game's count and the stretch it first appears in.
+    used = collections.defaultdict(dict)
+    games_dir = WORK / "games"
+    names = names or sorted(p.name for p in games_dir.iterdir() if p.is_dir()) \
+        if games_dir.exists() else names
+    for name in names:
+        paths = sorted((games_dir / name).glob("*.tsv"), key=lambda p: float(p.stem.split("-")[0]))
+        if not paths:
+            print(f"no census for {name}: run scripts/usage games {name}")
+        for path in paths:
+            for feature, count in read_census(path).items():
+                first, total = used[feature].get(name, (path.stem, 0))
+                used[feature][name] = (first, total + count)
+
+    families = sorted({family for family, _ in used} | {family for family, _ in probed})
+
+    # Each feature is a combination, and its name lists its parts. A part that no probe has used
+    # in any combination is a sharper gap than a combination of probed parts.
+    def parts(features):
+        found = collections.defaultdict(dict)
+        for feature in features:
+            for part in feature[1].split(" "):
+                for game, (first, total) in used.get(feature, {}).items():
+                    earliest, count = found[(feature[0], part)].get(game, (first, 0))
+                    found[(feature[0], part)][game] = (earliest, count + total)
+                found.setdefault((feature[0], part), {})
+        return found
+
+    used_parts = parts(used)
+    probed_parts = set(parts(probed))
+
+    def games_of(uses):
+        return ", ".join(f"{g} {total}x from {first}" for g, (first, total) in sorted(uses.items()))
+
+    def weight(uses):
+        return -sum(total for _, total in uses.values())
+
+    lines = ["Parts of features the games use that no probe has used in any combination, by family,",
+             "with the games that use each, how often, and the stretch (from-to seconds) where each",
+             "first does.", ""]
+    for family in families:
+        missing = sorted((p for p in used_parts if p[0] == family and p not in probed_parts),
+                         key=lambda p: weight(used_parts[p]))
+        if missing:
+            lines.append(f"{family}:")
+            lines += [f"    {part[1]}  [{games_of(used_parts[part])}]" for part in missing]
+    lines += ["", "Combinations the games use that no probe has, by family.", ""]
+    summary = []
+    for family in families:
+        features = sorted(f for f in used if f[0] == family)
+        missing = [f for f in features if f not in probed]
+        family_parts = [p for p in used_parts if p[0] == family]
+        summary.append((family, len(features), len(features) - len(missing), len(family_parts),
+                        sum(p in probed_parts for p in family_parts)))
+        if not missing:
+            continue
+        lines.append(f"{family}: {len(missing)} of {len(features)} unprobed")
+        for feature in sorted(missing, key=lambda f: weight(used[f])):
+            lines.append(f"    {feature[1]}  [{games_of(used[feature])}]")
+        lines.append("")
+
+    WORK.mkdir(parents=True, exist_ok=True)
+    (WORK / "report.txt").write_text("\n".join(lines) + "\n")
+    print(f"{'':18} {'combinations':>19} {'parts':>15}")
+    print(f"{'family':18} {'used':>8} {'probed':>10} {'used':>6} {'probed':>8}")
+    for family, total, covered, part_total, part_covered in summary:
+        if total:
+            print(f"{family:18} {total:8} {covered:10} {part_total:6} {part_covered:8}")
+    print(f"the unprobed parts and combinations are listed in {WORK / 'report.txt'}")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("command", choices=["games", "probes", "report"])
+    parser.add_argument("games", nargs="*")
+    parser.add_argument("--jobs", type=int, default=4)
+    args = parser.parse_args()
+    if args.command == "games":
+        games_command(args.games, args.jobs)
+    elif args.command == "probes":
+        probes_command()
+    else:
+        report_command(args.games)
+
+
+if __name__ == "__main__":
+    main()

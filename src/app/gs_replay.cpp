@@ -1,12 +1,15 @@
 // Runs a GS probe's commands through the emulator's GS, writing what it reads back in the same
 // form tests/hardware/gs_probe.c does on a real PS2, so the two can be compared byte for byte.
 //
-// usage: gs-replay <commands> <output>
+// usage: gs-replay [--usage <path>] <commands> <output>
+//
+// --usage writes which of the GS's features the commands used, as ps2emu's does.
 //
 // The commands are the probe's: little-endian 64-bit words, the magic "GSPROBE1", then
 // `1 register value` to write a register and `2 bitbltbuf trxpos trxreg qwc` to read VRAM back,
 // ending with 0.
 
+#include "common/usage.h"
 #include "gs/gs.h"
 #include "sim/scheduler.h"
 
@@ -15,6 +18,7 @@
 #include <fstream>
 #include <iterator>
 #include <print>
+#include <string_view>
 #include <vector>
 
 namespace {
@@ -33,8 +37,15 @@ std::vector<u64> read_words(const char* path) {
 } // namespace
 
 int main(int argc, char** argv) {
+    const char* usage_path = nullptr;
+    if (argc == 5 && std::string_view{argv[1]} == "--usage") {
+        usage_path = argv[2];
+        usage::enable();
+        argv += 2;
+        argc -= 2;
+    }
     if (argc != 3) {
-        std::println(stderr, "usage: gs-replay <commands> <output>");
+        std::println(stderr, "usage: gs-replay [--usage <path>] <commands> <output>");
         return 64;
     }
     const std::vector<u64> words = read_words(argv[1]);
@@ -70,5 +81,9 @@ int main(int argc, char** argv) {
         }
     }
     std::println("gs-replay: {} reads", reads);
+    if (usage_path != nullptr && !usage::save(usage_path)) {
+        std::println(stderr, "gs-replay: can't write {}", usage_path);
+        return 1;
+    }
     return 0;
 }

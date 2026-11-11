@@ -2207,6 +2207,38 @@ written them. A compiled macro instruction now takes the interpreter's path whil
 the race draws whole. A test runs a macro instruction while a stand-in microprogram is pending
 through both engines.
 
+### Asking what games use, instead of playing them for faults
+
+*Observed.* Every fault games turned up recently was a hardware behaviour that a probe of it
+would have shown without the game, and most of the time went into getting somewhere in a game.
+So the emulator now keeps a census of what a program asks of the hardware (`--usage`), and
+`scripts/usage` compares the games' censuses with the probes': what games use that has never
+been held to a PS2. Run over seven games' recipes, the IPU stood out: every game decodes films
+through it, and nothing had compared it with a console.
+
+### The IPU, held to a console
+
+*Measured.* A new probe (`scripts/ipu-probe`, [ipu-hardware.md](ipu-hardware.md)) feeds the IPU
+bitstreams coded to order and compares everything each command gives. VDEC matched at once, every
+code of every table. CSC didn't: a PS2 lets luma below 16 darken the colour rather than clamping
+it, and cuts each product's dropped bits toward zero, which together moved about a third of
+random pixels' channels by up to 19. FDEC's skips can fall 32 bits short, when they'd pass the 64
+bits from the stream's 32-bit word. And BDEC's handling of what follows a macroblock was a guess:
+a PS2 looks for a start code only after 8 zero bits, past zero bytes, and calls anything else
+there an error, where the emulator called any 8 zeros a start code; on an error it still sends
+the planes decoded before it; and an MPEG-1 DC size past 8 or an escape level of 0 is an error.
+The stream has to end with a start code, or the last BDEC waits for one forever, which the first
+version of the probe found by hanging. The emulator now does all of this. Its inverse DCT still
+differs where large coefficients overflow inside it.
+
+### The EE JIT's emitter asserted on every plain memory operand
+
+*Observed.* In a debug build, the EE JIT's random-program test aborted on an assertion that a
+memory operand's index register isn't RSP. With no index, the operand carries RSP's number, as the
+SIB byte encodes "none", so the assertion fired on every operand without one. The code it emitted
+was right; the assertion now checks only a real index. Release builds, which have no assertions,
+never noticed.
+
 ## Still unexplained
 
 - What the block at `0x1A000000` is.

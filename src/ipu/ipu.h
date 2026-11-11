@@ -74,6 +74,7 @@ private:
     bool run_csc();
     bool run_pack();
     bool run_bdec();
+    bool find_start_code();
     bool run_idec();
     bool run_vdec();
     void skip_forward();
