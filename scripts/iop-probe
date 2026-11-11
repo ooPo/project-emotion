@@ -9,7 +9,9 @@ scripts/ps2link, and writes what it finds to host:probe.out; the emulator runs t
 its BIOS, with --host serving the same files. This compares the two. The PS2's answers are kept
 in tests/hardware/results, so --offline compares with those instead of asking the console again.
 
-The pad suite drives SIO2 through the BIOS's SIO2MAN, sending a DualShock 2 in the first port the commands games
+The card suite reads the memory card in the first slot, with commands that only read, and keeps
+none of its data: each read's data is blanked before anything is saved or compared, and its
+checksum replaced with whether it was right. The pad suite drives SIO2 through the BIOS's SIO2MAN, sending a DualShock 2 in the first port the commands games
 send, in every mode, with nobody touching it, and records each reply byte for byte.
 """
 
@@ -30,17 +32,22 @@ PS2DEV = ROOT / "scripts/ps2dev"
 EMULATED_CYCLES = 294_912_000 * 20
 
 PAD_BYTES = 21  # The longest a DualShock 2 replies, with pressures
+# SIO2's port settings, as the BIOS's PADMAN and MCMAN leave them in SEND1 and SEND2.
+PAD_PORTS = (0xFFC00505, 0x00020014)
+CARD_PORTS = (0xFFC00505, 0x000201F4)
 
 
 class Tests:
     def __init__(self):
         self.words = bytearray(b"IOPPROB1")
         self.tests = []  # (label, reply length)
+        self.sent = []   # The bytes of each
 
-    def transfer(self, label, port, data, length=PAD_BYTES):
+    def transfer(self, label, port, data, length=PAD_BYTES, settings=PAD_PORTS):
         data = bytes(data) + bytes(length - len(data))
-        self.words += struct.pack("<III", 1, port, length) + data + bytes(-length % 4)
+        self.words += struct.pack("<IIIII", 1, port, length, *settings) + data + bytes(-length % 4)
         self.tests.append((label, length))
+        self.sent.append(data)
 
     def data(self):
         return bytes(self.words) + struct.pack("<I", 0)
@@ -101,7 +108,57 @@ def pad_suite():
     return t
 
 
-SUITES = {"pad": pad_suite}
+def card_suite():
+    """The memory card in the first slot, by the commands that only read: a probe, its specs, its
+    terminator, set and put back, and a read of page 0 and its ECC. Nothing that writes or erases, and no MagicGate. A transfer shorter than its command's reply
+    leaves a card waiting in the middle of it, deaf to everything after until it's reinserted, so
+    each length here is the reply's exactly."""
+    t = Tests()
+
+    def card(label, length, command, *arguments, port=2):
+        t.transfer(label, port, [0x81, command, *arguments], length, CARD_PORTS)
+
+    card("probe", 4, 0x11)
+    card("specs", 13, 0x26)
+    card("terminator", 5, 0x28)
+    # MCMAN leaves the terminator at 0x5A; this changes it and puts it back.
+    card("set the terminator to 0x55", 5, 0x27, 0x55)
+    card("terminator after", 5, 0x28)
+    card("probe with the new terminator", 4, 0x11)
+    card("set the terminator back to 0x5A", 5, 0x27, 0x5A)
+    card("read address, page 0", 9, 0x23, 0, 0, 0, 0, 0)
+    # A read's command is 3 bytes, then the card's acknowledge, the data, its checksum and the
+    # terminator.
+    for n in range(4):
+        card(f"read 128 bytes, piece {n}", 0x80 + 6, 0x43, 0x80)
+    card("read the 16 bytes of ECC", 0x10 + 6, 0x43, 0x10)
+    card("read end", 4, 0x81)
+    return t
+
+
+# What a suite's answers keep: a memory card's data is blanked, and its checksum replaced with
+# whether it was right, so no save, of the console's card or the emulator's, is kept or compared.
+def blank_card_data(tests, output):
+    out, at = bytearray(output), 0
+    for (label, length), data in zip(tests.tests, tests.sent):
+        at += 20
+        if data[1] == 0x43 and length > 5:
+            reply = out[at:at + length]
+            size = data[2]
+            start = length - 2 - size
+            ok = 1
+            check = 0
+            for byte in reply[start:start + size]:
+                check ^= byte
+            ok = int(check == reply[length - 2])
+            out[at + start:at + start + size] = bytes(size)
+            out[at + length - 2] = ok
+        at += length + (-length % 4)
+    return bytes(out)
+
+
+SUITES = {"pad": pad_suite, "card": card_suite}
+SANITIZE = {"card": blank_card_data}
 
 
 def parse(output, tests):
@@ -134,12 +191,12 @@ mipsel-none-elf-gcc $flags -fno-toplevel-reorder -c $out/build-imports.c -o $out
 mipsel-none-elf-gcc -T$PS2SDK/iop/startup/linkfile -Os -o $out/iop_probe.elf $out/iop_probe.o $out/imports.o -nostdlib -dc -r
 mipsel-none-elf-strip --strip-unneeded --remove-section=.pdr --remove-section=.comment -o $out/iop_probe.stripped.elf $out/iop_probe.elf
 iopfixup -o $out/iop_probe.irx $out/iop_probe.stripped.elf
-mips64r5900el-ps2-elf-gcc -O2 -G0 -Wall -D_EE -I$PS2SDK/ee/include -I$PS2SDK/common/include -T$PS2SDK/ee/startup/linkfile -L$PS2SDK/ee/lib -Wl,-zmax-page-size=128 $src/iop_probe_loader.c -o $out/iop_probe_loader.elf -lkernel
+mips64r5900el-ps2-elf-gcc -O2 -G0 -Wall -D_EE -I$PS2SDK/ee/include -I$PS2SDK/common/include -T$PS2SDK/ee/startup/linkfile -L$PS2SDK/ee/lib -Wl,-zmax-page-size=128 $src/iop_probe_loader.c -o $out/iop_probe_loader.elf -lmc -lkernel
 '''
     subprocess.run([PS2DEV, "sh", "-c", script], cwd=ROOT, check=True)
 
 
-def run_on_ps2(name, data, host, offline):
+def run_on_ps2(name, data, host, offline, sanitize=lambda output: output):
     saved_in = RESULTS / f"iop-{name}.in.gz"
     saved_out = RESULTS / f"iop-{name}.out.gz"
     if offline:
@@ -154,10 +211,14 @@ def run_on_ps2(name, data, host, offline):
                              "iop_probe_loader.elf"], capture_output=True, text=True, check=False)
     if result.returncode != 0 or not (WORK / "probe.out").exists():
         sys.exit(f"{name}: the PS2 didn't finish:\n{result.stdout}{result.stderr}")
-    output = (WORK / "probe.out").read_bytes()
+    output = sanitize((WORK / "probe.out").read_bytes())
+    (WORK / "probe.out").unlink()
     saved_in.write_bytes(gzip.compress(data, mtime=0))
     saved_out.write_bytes(gzip.compress(output, mtime=0))
     return output
+
+
+CARD = ROOT / "build/bench/formatted.ps2"  # A formatted card, from scripts/benchmark
 
 
 def run_in_emulator(data):
@@ -168,7 +229,10 @@ def run_in_emulator(data):
     (folder / "probe.in").write_bytes(data)
     (folder / "probe.out").unlink(missing_ok=True)
     with open(folder / "log.txt", "wb") as log:
-        subprocess.run([EMULATOR, "--bios", BIOS, "--host", folder, "--elf",
+        card = ["--memcard", folder / "card.ps2"] if CARD.exists() else []
+        if card:
+            (folder / "card.ps2").write_bytes(CARD.read_bytes())
+        subprocess.run([EMULATOR, *card, "--bios", BIOS, "--host", folder, "--elf",
                         WORK / "iop_probe_loader.elf", str(EMULATED_CYCLES)], cwd=folder,
                        stdout=log, stderr=subprocess.STDOUT, check=False)
     if not (folder / "probe.out").exists():
@@ -220,8 +284,9 @@ def main():
             continue
         tests = make()
         data = tests.data()
-        ps2 = parse(run_on_ps2(name, data, args.host, args.offline), tests)
-        emulated = parse(run_in_emulator(data), tests)
+        sanitize = lambda output, tests=tests: SANITIZE.get(name, lambda t, o: o)(tests, output)
+        ps2 = parse(run_on_ps2(name, data, args.host, args.offline, sanitize), tests)
+        emulated = parse(sanitize(run_in_emulator(data)), tests)
         failures += not compare(name, tests, ps2, emulated)
     sys.exit(1 if failures else 0)
 

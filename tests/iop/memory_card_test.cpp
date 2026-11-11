@@ -92,10 +92,12 @@ TEST_CASE("the terminator can be changed and asked for") {
     MemoryCard memory_card;
     memory_card.insert_blank();
 
-    exchange(memory_card, {card, 0x27, 0x5A, 0, 0});
-    const auto reply = exchange(memory_card, {card, 0x28, 0, 0, 0});
-
-    CHECK(reply[3] == 0x5A);
+    // As a PS2's card answers them (scripts/iop-probe): setting it already ends with the new
+    // one, and asking puts the acknowledge right after the command. Bytes before are 0xFF.
+    CHECK(exchange(memory_card, {card, 0x27, 0x5A, 0, 0}) ==
+          std::vector<u8>{0xFF, 0xFF, 0xFF, ack, 0x5A});
+    CHECK(exchange(memory_card, {card, 0x28, 0, 0, 0}) ==
+          std::vector<u8>{0xFF, 0xFF, ack, 0x5A, 0x5A});
 }
 
 TEST_CASE("written data reads back with its checksum") {

@@ -1,12 +1,12 @@
 # The IOP's hardware, measured
 
 What a real PlayStation 2's IOP-side hardware does, measured by an IOP module that runs tests and
-writes what it finds back to `host:`. It starts with the pad, through SIO2. It's written for
+writes what it finds back to `host:`: so far the pad and the memory card, through SIO2. It's written for
 anyone emulating these parts, or driving them directly, who needs more than the documentation
 says.
 
 Everything here was measured on one console, a networked PS2 running ps2link, with an official
-DualShock 2 in the first port, untouched. The data is in `tests/hardware/results`, as
+DualShock 2 in the first port, untouched, and a formatted 8 MB memory card in the first slot. The data is in `tests/hardware/results`, as
 `iop-*.in.gz` and `iop-*.out.gz`, and `scripts/iop-probe` repeats every measurement; `--offline`
 compares the emulator with the saved answers.
 
@@ -59,6 +59,34 @@ The emulator had answered with config mode's byte, 0xF3, and 0x5A.
 
 In config mode, 0x48 answers `00 00 00 00 01 00`, and 0x4E answers as 0x41 does, with the
 pressure mask. 0x49, 0x4A and 0x4B answer zeros.
+
+## The memory card
+
+The card suite uses only commands that read: a probe (0x11), the card's specs (0x26), its
+terminator, asked for (0x28) and set (0x27), changed and put back, the read address (0x23), page
+0 read in four pieces of 128 bytes and its 16 bytes of ECC (0x43), and the end of a read (0x81).
+Nothing writes, erases or authenticates. The data a read returns is blanked before it's saved or
+compared, and its checksum replaced with whether it was right, so no save is kept, of the
+console's card or of the formatted card the emulator gets.
+
+Three things about real cards decide how a probe must treat them:
+
+- **A card answers nothing until it's authenticated.** After it's inserted, a card ignores every
+  command but MagicGate's, until the BIOS's MCMAN has authenticated it. So the loader has MCMAN
+  look at both slots first, through libmc. MCMAN uses SEND1 0xFFC00505 and SEND2 0x000201F4.
+- **A transfer must be exactly as long as the reply.** One that stops short leaves the card in the
+  middle of the command, and it answers nothing after that until it's reinserted. The replies are
+  the command's bytes, then the acknowledge (0x2B), then any data and its checksum, then the
+  terminator: a probe is 4 bytes, the specs 13, a read address 9, a read 6 more than its data.
+- **MCMAN sets the terminator to 0x5A.** A card starts at 0x55; the suite leaves it at 0x5A.
+
+The specs are 512-byte pages, 16 to a block, 16384 pages, as the emulator had them. What it had
+wrong:
+
+- **While the command's bytes go out,** the card answers 0xFF; the emulator gave 0.
+- **Asking for the terminator** answers `FF FF 2B term term`, the acknowledge straight after the
+  command; the emulator lost the acknowledge under the terminator.
+- **Setting the terminator** ends its reply with the new one; the emulator used the old one.
 
 ## Not compared
 

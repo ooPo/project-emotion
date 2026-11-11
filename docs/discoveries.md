@@ -2298,6 +2298,16 @@ replies added for Gran Turismo 4 from documentation. What didn't: a pad answers 
 as its reply has, the line reading 0xFF after, and SIO2 flags a transfer that runs past them as it
 does a missing device; and a config command outside config mode gets only the mode byte back.
 
+### Reading a memory card without disturbing it
+
+*Measured.* The IOP probe reads the console's memory card with commands that only read, keeping
+none of its data. Twice the card stopped answering altogether: a transfer a byte shorter than the
+reply leaves a card in the middle of a command, deaf until it's reinserted. And after reinsertion
+it answered nothing at all, because a card answers only MagicGate's commands until MCMAN has
+authenticated it, which the first runs had inherited from a diagnostic that started MCMAN. With
+both understood, every reply matches but three the emulator had wrong: 0xFF while the command
+goes out, where it gave 0, and the two terminator commands' layouts.
+
 ## Still unexplained
 
 - What the block at `0x1A000000` is.

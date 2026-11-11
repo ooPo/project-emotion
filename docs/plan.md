@@ -456,8 +456,10 @@ fault becomes a small test, run on the PS2, fixed, and documented.
       match
 - [x] DMA chains to VIF1, measured: every tag, CALL and RET, IRQ with TIE match; a third CALL
       stops the channel, now modelled
-- [ ] Probes for what the census says games use unchecked: CDVD and the memory card, through
-      the IOP probe; the display registers, whose output can't be read back over ps2link
+- [x] The memory card's reads, measured without changing the card: specs, probe and reads match;
+      the line's 0xFF and the terminator commands fixed
+- [ ] Probes for what the census says games use unchecked: CDVD, through the IOP probe; the
+      display registers, whose output can't be read back over ps2link
 - [ ] Games further on, each fault reduced to a test: Final Fantasy X's first battle, after its
       blitzball film, which decodes into noise and blocks of black
 - [x] Tooling for iterating: `scripts/play`, with recipes and checkpoints for each game in

@@ -53,7 +53,9 @@ void MemoryCard::exchange(std::span<const u8> command, std::span<u8> reply) {
         return;
     }
 
-    std::ranges::fill(reply, u8{0});
+    // While the command's bytes go out, the line rests at 0xFF, as a PS2 shows
+    // (scripts/iop-probe).
+    std::ranges::fill(reply, u8{0xFF});
     reply[reply.size() - 2] = acknowledge;
     reply.back() = terminator_;
 
@@ -73,8 +75,18 @@ void MemoryCard::exchange(std::span<const u8> command, std::span<u8> reply) {
         address_ = (page_ % pages) * (page_size + ecc_size);
         break;
     case cmd_get_specs: write_specs(reply); break;
-    case cmd_set_terminator: terminator_ = command[2]; break;
-    case cmd_get_terminator: reply[3] = terminator_; break;
+    case cmd_set_terminator:
+        // The reply already ends with the new terminator.
+        terminator_ = command[2];
+        reply.back() = terminator_;
+        break;
+    case cmd_get_terminator:
+        // The acknowledge comes right after the command, then the terminator twice.
+        if (reply.size() >= 5) {
+            reply[2] = acknowledge;
+            reply[3] = terminator_;
+        }
+        break;
     case cmd_write_data: write_data(command); break;
     case cmd_read_data: read_data(command, reply); break;
     case cmd_erase_block: erase_block(); break;

@@ -5,31 +5,33 @@
 //
 // probe.in is little-endian 32-bit words: the magic "IOPPROB1", then tests, each a kind and its
 // operands, ending with kind 0:
-//   1 port length bytes...   one SIO2 transfer: `length` bytes out to the device on `port`, and
-//                            as many back; the bytes follow, padded to a word
+//   1 port length ctrl1 ctrl2 bytes...
+//                            one SIO2 transfer: `length` bytes out to the device on `port`, with
+//                            SEND1 and SEND2 set to ctrl1 and ctrl2, and as many back; the bytes
+//                            follow, padded to a word
 // probe.out holds, for each test of kind 1, a word of 1, RECV1, RECV2, RECV3 and a word of 0,
 // then the bytes that came back, padded to a word.
 //
-// SIO2 is driven through the BIOS's SIO2MAN, which the loader loads first, with the port settings
-// PS2SDK's pad driver uses. The status words are SIO2MAN's copies of RECV1, RECV2 and RECV3.
+// SIO2 is driven through the BIOS's SIO2MAN, which the loader loads first. The port settings are
+// the tests': the BIOS's PADMAN and MCMAN each use their own, read back from SIO2 after they ran.
+// The status words are SIO2MAN's copies of RECV1, RECV2 and RECV3.
 
 #include "irx_imports.h"
 
 IRX_ID("iop_probe", 1, 1);
 
-#define PAD_PORT_CTRL1 0xFFC00505
-#define PAD_PORT_CTRL2 0x00020014 // As the BIOS's PADMAN sets them, read from SIO2 after it ran
 #define MOST_BYTES 256
 
 static u8 input[64 * 1024];
 
 // One transfer through the BIOS's SIO2MAN, as its pad driver makes them.
-static int sio2_transfer_bytes(u32 port, u32 length, const u8* out, u8* in, u32* status) {
+static int sio2_transfer_bytes(u32 port, u32 length, u32 ctrl1, u32 ctrl2, const u8* out, u8* in,
+                               u32* status) {
     static sio2_transfer_data_t td;
     memset(&td, 0, sizeof(td));
     for (u32 p = 0; p < 4; ++p) {
-        td.port_ctrl1[p] = PAD_PORT_CTRL1;
-        td.port_ctrl2[p] = PAD_PORT_CTRL2;
+        td.port_ctrl1[p] = ctrl1;
+        td.port_ctrl2[p] = ctrl2;
     }
     td.regdata[0] = port | 0x40 | (length << 8) | (length << 18);
     td.regdata[1] = 0;
@@ -74,13 +76,14 @@ int _start(int argc, char* argv[]) {
         if (kind == 1) {
             const u32 port = word[0];
             const u32 length = word[1] < MOST_BYTES ? word[1] : MOST_BYTES;
-            const u8* bytes = (const u8*)(word + 2);
+            const u8* bytes = (const u8*)(word + 4);
             u8 reply[MOST_BYTES];
             u32 record[5];
-            record[0] = (u32)sio2_transfer_bytes(port, length, bytes, reply, record + 1);
+            record[0] = (u32)sio2_transfer_bytes(port, length, word[2], word[3], bytes, reply,
+                                                 record + 1);
             write(out, record, sizeof(record));
             write(out, reply, (length + 3) & ~3u);
-            word += 2 + (word[1] + 3) / 4;
+            word += 4 + (word[1] + 3) / 4;
             ++ran;
         } else if (kind == 2) {
             // SIO2's registers as whatever ran last left them: SEND3 0-15, SEND1 and SEND2 for
