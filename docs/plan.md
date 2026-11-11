@@ -458,8 +458,9 @@ fault becomes a small test, run on the PS2, fixed, and documented.
       stops the channel, now modelled
 - [x] The memory card's reads, measured without changing the card: specs, probe and reads match;
       the line's 0xFF and the terminator commands fixed
-- [ ] Probes for what the census says games use unchecked: CDVD, through the IOP probe; the
-      display registers, whose output can't be read back over ps2link
+- [x] The CDVD's read-only S commands, measured: the protocol matches; values are the console's
+- [ ] Probes for what the census says games use unchecked: the CDVD's N commands, which need a
+      disc; the display registers, whose output can't be read back over ps2link
 - [ ] Games further on, each fault reduced to a test: Final Fantasy X's first battle, after its
       blitzball film, which decodes into noise and blocks of black
 - [x] Tooling for iterating: `scripts/play`, with recipes and checkpoints for each game in

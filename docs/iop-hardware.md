@@ -1,7 +1,8 @@
 # The IOP's hardware, measured
 
 What a real PlayStation 2's IOP-side hardware does, measured by an IOP module that runs tests and
-writes what it finds back to `host:`: so far the pad and the memory card, through SIO2. It's
+writes what it finds back to `host:`: so far the pad and the memory card, through SIO2, and the
+CDVD's drive controller. It's
 written for anyone emulating these parts, or driving them directly, who needs more than the
 documentation says.
 
@@ -87,6 +88,19 @@ wrong:
 - **Asking for the terminator** answers `FF FF 2B term term`, the acknowledge straight after the
   command; the emulator lost the acknowledge under the terminator.
 - **Setting the terminator** ends its reply with the new one; the emulator used the old one.
+
+## The drive controller
+
+The drive suite sends the CDVD's S commands that only read, through its registers as CDVDMAN does,
+with interrupts off: the drive controller's version (0x03 with 0x00), the clock (0x08), the model
+(0x17), the question about DVDs CDVDMAN asks at boot (0x15), and the console's settings, opened
+for reading, a block read and closed (0x40, 0x41, 0x43). Every command finishes, with the status
+register's bits before and after and the number of result bytes as the emulator gives them.
+
+The values are the console's own, and this one is another model than the emulator's BIOS, so they
+aren't compared: its controller is version 1.2.4 (`01 02 04 00`), against the emulator's
+`03 06 02 00`; its model is `SCPH-300`, where the emulator answers zeros; and it answers 0 to
+0x15, the emulator 5. The clock and the settings differ by their nature.
 
 ## Not compared
 

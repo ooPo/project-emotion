@@ -18,3 +18,8 @@ sio2man_IMPORTS_start
 I_sio2_pad_transfer_init
 I_sio2_transfer
 sio2man_IMPORTS_end
+
+intrman_IMPORTS_start
+I_CpuSuspendIntr
+I_CpuResumeIntr
+intrman_IMPORTS_end

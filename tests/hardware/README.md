@@ -64,7 +64,7 @@ in the data cache, so each suite's first test read whatever memory held before.
 | `scripts/vu-probe` | `vu_probe.c` | VU1: Q's and P's latencies, flags, waits, hazards, random numbers | `probe.cmd`, `VUPROBE1` | `vu-replay` | `vu-<suite>.*` |
 | `scripts/ipu-probe` | `ipu_probe.c` | The IPU: every command's registers and output, for bitstreams coded to order | `probe.in`, `IPUPROB1` | whole emulator | `ipu-<suite>.in.gz`, `.out.gz` |
 | `scripts/vif-unpack-probe` | `vif_unpack_probe.c` | VIF1's UNPACK, starting VU1, DMA chains, the MFIFO; VU1 memory and registers read back | `probe.in`, `VIFPROB2` | whole emulator | `vif-<suite>.in.gz`, `.out.gz` |
-| `scripts/iop-probe` | `iop/iop_probe.c`, `iop/iop_probe_loader.c` | The IOP's hardware: the pad and the memory card through SIO2, reply by reply | `probe.in`, `IOPPROB1` | whole emulator | `iop-<suite>.in.gz`, `.out.gz` |
+| `scripts/iop-probe` | `iop/iop_probe.c`, `iop/iop_probe_loader.c` | The IOP's hardware: the pad and the memory card through SIO2, reply by reply, and the CDVD's S commands | `probe.in`, `IOPPROB1` | whole emulator | `iop-<suite>.in.gz`, `.out.gz` |
 | `scripts/ee-probe` | `ee_probe.c` | PRId, FCR0, INT0's and INT1's delays, unnamed registers | none | by hand | printed |
 | `scripts/gif-probe` | `gif_probe.c` | The GIF's arbitration when PATH3 stops mid-IMAGE | none | by hand | printed |
 | `scripts/vif-probe` | `vif_probe.c` | What VIF1 takes of a DMA tag with TTE, mid-UNPACK | none | by hand | printed |
@@ -113,7 +113,8 @@ the EE, after the BIOS's SIO2MAN. 32-bit words: the magic, then tests ending wit
 for each port set to ctrl1 and ctrl2, its bytes padded to a word. The
 output has, for each, a word of 1, RECV1, RECV2, RECV3 and a word of 0, then the bytes that came
 back, padded to a word. Kind 2 writes SIO2's registers as they stand, for finding out how a
-driver set them.
+driver set them. Kind 3, `command count params...`, is one CDVD S command; its output is whether
+it finished, the S status before and after, the number of result bytes, and 32 bytes of results.
 
 To look inside a result:
 
@@ -209,6 +210,7 @@ yet.
 | SIO2 RECV3 | 0x150000 after 21-byte transfers, 0x30000 after PADMAN's | Open |
 | Memory card | Specs, probe, reads and their checksums, the end of a read | Matches |
 | Memory card replies | 0xFF while the command goes out; the terminator's replies | Fixed |
+| CDVD S commands | Version, clock, model, settings: status bits and result lengths | Matches; values differ by console |
 
 ### Elsewhere, in [discoveries.md](../../docs/discoveries.md)
 
@@ -218,6 +220,6 @@ yet.
 | GIF arbitration | PATH3 stopped mid-IMAGE holds the GIF, whatever IMT says | Matches |
 | EE registers | PRId, FCR0, which IP bit INT0 raises; INT0 and INT1 reach the core 12 and 5 cycles late | Fixed |
 
-Still unprobed, from the census: the CDVD, which the IOP probe can now reach; the memory card's
+Still unprobed, from the census: the CDVD's N commands, which need a disc in the drive; the memory card's
 writes, erases and MagicGate, which would change a card; and the display registers, whose output
 can't be read back over ps2link.

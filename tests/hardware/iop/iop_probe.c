@@ -9,8 +9,13 @@
 //                            one SIO2 transfer: `length` bytes out to the device on `port`, with
 //                            SEND1 and SEND2 set to ctrl1 and ctrl2, and as many back; the bytes
 //                            follow, padded to a word
+//   3 command count params...
+//                            one CDVD S command: `count` parameter bytes, padded to a word, then
+//                            the command, then its results read until there are none
 // probe.out holds, for each test of kind 1, a word of 1, RECV1, RECV2, RECV3 and a word of 0,
-// then the bytes that came back, padded to a word.
+// then the bytes that came back, padded to a word. For each of kind 3: whether the command
+// finished, the S status before it was sent and after it finished, how many result bytes came,
+// and 32 bytes of results, padded with 0xEE.
 //
 // SIO2 is driven through the BIOS's SIO2MAN, which the loader loads first. The port settings are
 // the tests': the BIOS's PADMAN and MCMAN each use their own, read back from SIO2 after they ran.
@@ -46,6 +51,39 @@ static int sio2_transfer_bytes(u32 port, u32 length, u32 ctrl1, u32 ctrl2, const
     status[2] = td.stat74;
     status[3] = 0;
     return 1;
+}
+
+#define CDVD_S_COMMAND (*(volatile u8*)0xBF402016)
+#define CDVD_S_STATUS (*(volatile u8*)0xBF402017) // Writing it queues a parameter
+#define CDVD_S_RESULT (*(volatile u8*)0xBF402018)
+#define S_BUSY 0x80
+#define S_NO_RESULTS 0x40
+#define MOST_RESULTS 32
+
+// One S command, as CDVDMAN sends them, with interrupts off so that it doesn't send one between.
+static void s_command(u32 command, u32 count, const u8* params, u32* record, u8* results) {
+    int state;
+    CpuSuspendIntr(&state);
+    record[1] = CDVD_S_STATUS;
+    for (u32 i = 0; i < count; ++i) {
+        CDVD_S_STATUS = params[i];
+    }
+    CDVD_S_COMMAND = (u8)command;
+    u32 spins = 0;
+    while ((CDVD_S_STATUS & S_BUSY) != 0 && spins < 1000000) {
+        ++spins;
+    }
+    record[0] = spins < 1000000;
+    u32 got = 0;
+    while ((CDVD_S_STATUS & S_NO_RESULTS) == 0 && got < MOST_RESULTS) {
+        results[got++] = CDVD_S_RESULT;
+    }
+    record[2] = CDVD_S_STATUS;
+    record[3] = got;
+    for (u32 i = got; i < MOST_RESULTS; ++i) {
+        results[i] = 0xEE;
+    }
+    CpuResumeIntr(state);
 }
 
 int _start(int argc, char* argv[]) {
@@ -84,6 +122,14 @@ int _start(int argc, char* argv[]) {
             write(out, record, sizeof(record));
             write(out, reply, (length + 3) & ~3u);
             word += 4 + (word[1] + 3) / 4;
+            ++ran;
+        } else if (kind == 3) {
+            u32 record[4];
+            u8 results[MOST_RESULTS];
+            s_command(word[0], word[1], (const u8*)(word + 2), record, results);
+            write(out, record, sizeof(record));
+            write(out, results, sizeof(results));
+            word += 2 + (word[1] + 3) / 4;
             ++ran;
         } else if (kind == 2) {
             // SIO2's registers as whatever ran last left them: SEND3 0-15, SEND1 and SEND2 for

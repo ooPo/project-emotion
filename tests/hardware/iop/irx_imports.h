@@ -2,6 +2,7 @@
 #ifndef IOP_PROBE_IMPORTS_H
 #define IOP_PROBE_IMPORTS_H
 
+#include <intrman.h>
 #include <ioman.h>
 #include <irx.h>
 #include <loadcore.h>
