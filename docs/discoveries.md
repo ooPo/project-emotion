@@ -2189,6 +2189,24 @@ by the exact plane, so fog is shaded by `GsShading` too. Depth isn't: it uses a 
 reciprocal and pairs of pixels, and the best rule so far, 97.8% of random triangles against the
 exact plane's 96.7%, isn't close enough to change the renderers for.
 
+### Gran Turismo 4's pad, and its road behind a compiled macro instruction
+
+*Observed.* Gran Turismo 4 ignored every button at its first memory card question. Its pad
+library, in configuration mode, sends 0x40 once for each pressure button after 0x4F, and 0x4D to
+map the motors, and the pad answered neither; the game retried its whole setup three times and
+then left the pad alone. With the replies a DualShock 2 is documented to give (not yet measured
+here: that needs a program on the IOP), it makes its game data and plays through its menus.
+
+*Observed.* Its races then drew their scenery but no road, cars or mirror. A race frame's GS
+writes, played on a PS2, drew the same, so the fault was before the GS; the interpreters drew the
+road, and so did every JIT but the EE's (`PS2EMU_JIT`, new for this). Handing one kind of
+instruction at a time back to the interpreter found it: the EE JIT ran COP2 macro arithmetic by
+calling VU0's operation directly, skipping the wait for a microprogram that VCALLMS had started,
+which the interpreter's path does first. So it read VU0's registers before the microprogram had
+written them. A compiled macro instruction now takes the interpreter's path while VU0 is busy, and
+the race draws whole. A test runs a macro instruction while a stand-in microprogram is pending
+through both engines.
+
 ## Still unexplained
 
 - What the block at `0x1A000000` is.

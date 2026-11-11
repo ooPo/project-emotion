@@ -2,6 +2,7 @@
 #include "ee/ee_exceptions.h"
 #include "ee/ee_interpreter.h"
 #include "ee/ee_jit.h"
+#include "vu/vector_unit.h"
 
 #include <catch2/catch_test_macros.hpp>
 #include <cstring>
@@ -36,12 +37,12 @@ constexpr u32 jump(u32 opcode, u32 address) {
 
 // One machine, running one engine.
 struct Rig {
-    explicit Rig(bool jit) {
+    explicit Rig(bool jit, VectorUnits* vector_units = nullptr) {
         bus.map_memory(0, ram, Bus::Access::ReadWrite);
         if (jit) {
-            engine = std::make_unique<EeJit>(bus);
+            engine = std::make_unique<EeJit>(bus, vector_units);
         } else {
-            engine = std::make_unique<EeInterpreter>(bus);
+            engine = std::make_unique<EeInterpreter>(bus, vector_units);
         }
         state.jump_to(code_base);
     }
@@ -274,4 +275,37 @@ TEST_CASE("the JIT keeps the timer interrupt on the same instruction") {
     interpreted.run({50, 50, 50});
     compiled.run({50, 50, 50});
     check_same(interpreted, compiled);
+}
+
+TEST_CASE("a compiled macro instruction waits for VU0's microprogram, as the interpreter does") {
+    // VADD.xyzw vf3, vf1, vf2, while a microprogram started earlier is still to write vf1: the
+    // instruction must wait for it to end and add what it wrote. Gran Turismo 4's road went
+    // missing when the JIT added the old value instead.
+    constexpr u32 vadd = (0x12u << 26) | (1u << 25) | (0xFu << 21) | (2u << 16) | (1u << 11) |
+                         (3u << 6) | 0x28;
+    constexpr u32 one = 0x3F800000;
+    constexpr u32 two = 0x40000000;
+    constexpr u32 three = 0x40400000;
+    const std::vector<u32> program = {vadd, jump(0x02, code_base + 4), 0};
+
+    for (const bool jit : {false, true}) {
+        INFO((jit ? "compiled" : "interpreted"));
+        VectorUnits units;
+        bool running = true;
+        units.busy = [&](u32 unit) { return unit == 0 && running; };
+        units.finish_vu0 = [&] {
+            units.vu0().write_float(1, VuVector{two, two, two, two}); // What the microprogram writes
+            running = false;
+        };
+        units.vu0().write_float(1, VuVector{one, one, one, one});
+        units.vu0().write_float(2, VuVector{one, one, one, one});
+
+        Rig rig{jit, &units};
+        rig.load(program);
+        rig.state.cop0[cop0::status] |= cop0::status_cu2;
+        rig.run({200});
+
+        CHECK_FALSE(running);
+        CHECK(units.vu0().registers().vf[3] == VuVector{three, three, three, three});
+    }
 }

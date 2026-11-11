@@ -31,7 +31,7 @@ presses = ["cross@66", "left@70", "cross@72", "right@74", "cross@76", "cross@80"
            "cross@140", "cross@144", "cross@148", "cross@152", "cross@156", "cross@160",
            "cross@164", "cross@168", "cross@172", "cross@176", "cross@180", "cross@184"]
 # 60: the opening film, then the memory card's question. 140: the mode selection. 155: the car
-# selection. 215: the race, the Ford on the grid, its road and cars missing.
+# selection. 215: the race, the Ford on the grid.
 checkpoints = [60, 140, 155, 215]
 
 [okami]

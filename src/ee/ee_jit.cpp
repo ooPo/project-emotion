@@ -232,6 +232,11 @@ u64 call_memory(EeJit* jit, EeState* state, u64 raw_and_op, u32 address, u32 pen
     return jit->run_memory_access(*state, raw_and_op, address, pending, left_and_delay) ? 1 : 0;
 }
 
+// Whether VU0 is running a microprogram, which a macro instruction must wait for.
+u64 vu0_running(const VectorUnits* units) {
+    return units->vu0_busy() ? 1 : 0;
+}
+
 constexpr u32 delay_flag = 1u << 8;
 
 // Emits one block's instructions.
@@ -505,12 +510,20 @@ private:
         e_.load32(x64::rcx, status_offset);
         e_.alu(false, Alu::and_, x64::rcx, static_cast<s32>(cop0::status_cu2));
         const Label unusable = e_.jump(Cond::equal);
+        // While VU0 runs a microprogram, the instruction waits for it to end, as the interpreter
+        // has it do, with the cycles before it spent first; calling the arithmetic straight away
+        // read VU0's registers before the microprogram had written them.
+        e_.mov64(x64::rdi, reinterpret_cast<u64>(vector_units_));
+        e_.call(reinterpret_cast<const void*>(&vu0_running));
+        e_.test(true, x64::rax, x64::rax);
+        const Label running = e_.jump(Cond::not_equal);
         e_.mov64(x64::rdi, reinterpret_cast<u64>(&vector_units_->vu0()));
         e_.mov64(x64::rsi, reinterpret_cast<u64>(&fields));
         e_.call(reinterpret_cast<const void*>(op.run));
         const Label done = e_.jump();
 
         e_.bind(unusable);
+        e_.bind(running);
         interpreted(item, address, left, running_pc, in_delay_slot, call_slow);
         e_.bind(done);
     }

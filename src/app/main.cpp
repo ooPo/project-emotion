@@ -1,3 +1,4 @@
+#include <cstdlib>
 #include "common/log.h"
 #include "common/types.h"
 #include "ee/ee_decoder.h"
@@ -500,11 +501,37 @@ std::optional<ScriptedStick> parse_stick(std::string_view text) {
     return result;
 }
 
+// With --jit, PS2EMU_JIT can name the parts to compile, as a list of ee, vu0 and vu1, and the
+// rest are interpreted: for narrowing down which JIT a fault is in.
+bool jit_part(std::string_view part) {
+    const char* parts = std::getenv("PS2EMU_JIT");
+    if (parts == nullptr) {
+        return true;
+    }
+    const std::string_view list{parts};
+    std::size_t at = 0;
+    while (at <= list.size()) {
+        const std::size_t comma = list.find(',', at);
+        const std::string_view item =
+            list.substr(at, comma == std::string_view::npos ? std::string_view::npos : comma - at);
+        if (item == part) {
+            return true;
+        }
+        if (comma == std::string_view::npos) {
+            break;
+        }
+        at = comma + 1;
+    }
+    return false;
+}
+
 void use_engine(Ps2& ps2, const Options& options) {
     if (options.jit) {
-        ps2.ee.set_engine(std::make_unique<EeJit>(ps2.bus, &ps2.vector_units));
-        ps2.vu0_core.use_jit(true);
-        ps2.vu1_core.use_jit(true);
+        if (jit_part("ee")) {
+            ps2.ee.set_engine(std::make_unique<EeJit>(ps2.bus, &ps2.vector_units));
+        }
+        ps2.vu0_core.use_jit(jit_part("vu0"));
+        ps2.vu1_core.use_jit(jit_part("vu1"));
     }
     if (options.gpu_gs) {
 #if PS2_HAS_VULKAN

@@ -426,8 +426,12 @@ fault becomes a small test, run on the PS2, fixed, and documented.
       triangles whose leftmost vertex is the bottom one, then Z. Both renderers shade Gouraud
       colour and fog by it now (`GsShading`); Z is measured (`z-` suites) but not yet closely
       enough to replace the exact plane
-- [ ] Games further on, each fault reduced to a test: Final Fantasy X's first battle, Gran
-      Turismo 4's menus
+- [x] Gran Turismo 4: ignored the pad (PADMAN's 0x40 and 0x4D weren't answered), then drew its
+      races without the road (the EE JIT's macro arithmetic didn't wait for VU0's microprogram).
+      Plays through its menus to a race now
+- [ ] The pad's replies to 0x40 and 0x4D, measured on a PS2 (needs a program on the IOP)
+- [ ] Games further on, each fault reduced to a test: Final Fantasy X's first battle (stuck
+      leaving the dock in Zanarkand at 300 s: the route, or a fault, is unknown)
 - [x] Tooling for iterating: `scripts/play`, with recipes and checkpoints for each game in
       `scripts/games.toml`, and contact sheets labelled with guest time; screenshots are named
       by guest time

@@ -128,6 +128,7 @@ each scheduler event with the cycle counter, has found more than reading profile
 | Variable | Does |
 |---|---|
 | `PS2EMU_CLOCK_TRACE=<file>` | Writes the threads' timeline |
+| `PS2EMU_JIT=<parts>` | With `--jit`, compiles only the parts listed, of `ee`, `vu0` and `vu1`, to find which JIT a fault is in |
 | `PS2EMU_GS_THREADS=<n>` | Sets the CPU's drawing threads |
 | `PS2EMU_VULKAN_DEVICE=<name>` | Picks a Vulkan device |
 | `PS2EMU_VULKAN_VALIDATION=1` | Turns on Vulkan's validation layers |
