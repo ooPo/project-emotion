@@ -64,7 +64,7 @@ in the data cache, so each suite's first test read whatever memory held before.
 | `scripts/vu-probe` | `vu_probe.c` | VU1: Q's and P's latencies, flags, waits, hazards, random numbers | `probe.cmd`, `VUPROBE1` | `vu-replay` | `vu-<suite>.*` |
 | `scripts/ipu-probe` | `ipu_probe.c` | The IPU: every command's registers and output, for bitstreams coded to order | `probe.in`, `IPUPROB1` | whole emulator | `ipu-<suite>.in.gz`, `.out.gz` |
 | `scripts/vif-unpack-probe` | `vif_unpack_probe.c` | VIF1's UNPACK, starting VU1, DMA chains, the MFIFO; VU1 memory and registers read back | `probe.in`, `VIFPROB2` | whole emulator | `vif-<suite>.in.gz`, `.out.gz` |
-| `scripts/iop-probe` | `iop/iop_probe.c`, `iop/iop_probe_loader.c` | The IOP's hardware: the pad and the memory card through SIO2, reply by reply, and the CDVD's S commands | `probe.in`, `IOPPROB1` | whole emulator | `iop-<suite>.in.gz`, `.out.gz` |
+| `scripts/iop-probe` | `iop/iop_probe.c`, `iop/iop_probe_loader.c` | The IOP's hardware: the pad and the memory card through SIO2, reply by reply, the CDVD's S commands, and disc reads, timed | `probe.in`, `IOPPROB1` | whole emulator | `iop-<suite>.in.gz`, `.out.gz` |
 | `scripts/ee-probe` | `ee_probe.c` | PRId, FCR0, INT0's and INT1's delays, unnamed registers | none | by hand | printed |
 | `scripts/gif-probe` | `gif_probe.c` | The GIF's arbitration when PATH3 stops mid-IMAGE | none | by hand | printed |
 | `scripts/vif-probe` | `vif_probe.c` | What VIF1 takes of a DMA tag with TTE, mid-UNPACK | none | by hand | printed |
@@ -117,7 +117,13 @@ driver set them. Kind 3, `command count params...`, is one CDVD S command; its o
 it finished, the S status before and after, the number of result bytes, and 32 bytes of results.
 Kind 4, `sector count spindle pattern`, is a read through CDVDMAN's `sceCdRead`; its output is
 what it returned, the error, the drive status after and before, the disc type, the time it took
-in the IOP's clock as two words, and an FNV-1a hash of the sectors, never the sectors.
+in the IOP's clock as two words, and an FNV-1a hash of the sectors, never the sectors. Kind 5 is
+the disc's size, kind 4's output with the size from the primary volume descriptor as its last
+word. Kind 6, `media`, spins the drive up and waits for it: standby's result, the milliseconds
+it took, the readiness, the drive status, the disc type and how long it waited for readiness, in
+tenths of a second. Kind 10 is boot certification from `rom0:ROMVER`, with kind 3's output. Kinds
+7, 8 and 9 are diagnostics: the CDVD's registers, a break, and an N command written straight to
+the drive.
 
 To look inside a result:
 
@@ -214,6 +220,9 @@ yet.
 | Memory card | Specs, probe, reads and their checksums, the end of a read | Matches |
 | Memory card replies | 0xFF while the command goes out; the terminator's replies | Fixed |
 | CDVD S commands | Version, clock, model, settings: status bits and result lengths | Matches; values differ by console |
+| CDVD boot certification | Without S command 0x1A, the drive never says it's ready, and every read fails | Measured; not required here |
+| CDVD reads | Every read's data, by hash | Matches |
+| CDVD read timing | 1.1 ms at least; streaming 8 to 13 MB/s on ECC blocks, 2.4 off them; seeks of 7 to 201 ms by distance | Measured, not modelled |
 
 ### Elsewhere, in [discoveries.md](../../docs/discoveries.md)
 
@@ -223,6 +232,6 @@ yet.
 | GIF arbitration | PATH3 stopped mid-IMAGE holds the GIF, whatever IMT says | Matches |
 | EE registers | PRId, FCR0, which IP bit INT0 raises; INT0 and INT1 reach the core 12 and 5 cycles late | Fixed |
 
-Still unprobed, from the census: the CDVD's N commands, which need a disc in the drive; the memory card's
+Still unprobed, from the census: the CDVD's N commands other than reads; the memory card's
 writes, erases and MagicGate, which would change a card; and the display registers, whose output
 can't be read back over ps2link.

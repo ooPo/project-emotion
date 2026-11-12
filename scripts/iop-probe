@@ -58,6 +58,21 @@ class Tests:
         self.tests.append((label, "S"))
         self.sent.append(bytes([0, command]) + params)
 
+    def boot_certify(self, label):
+        self.words += struct.pack("<I", 10)
+        self.tests.append((label, "S"))
+        self.sent.append(bytes([0, 0x1A]))
+
+    def disc_ready(self, label, media):
+        self.words += struct.pack("<II", 6, media)
+        self.tests.append((label, "ready"))
+        self.sent.append(bytes(2))
+
+    def disc_size(self, label):
+        self.words += struct.pack("<I", 5)
+        self.tests.append((label, "read"))
+        self.sent.append(bytes(2))
+
     def disc_read(self, label, sector, count, spindle=0, pattern=0):
         self.words += struct.pack("<IIIII", 4, sector, count, spindle, pattern)
         self.tests.append((label, "read"))
@@ -190,28 +205,52 @@ def drive_suite():
 # What differs from one console to another, or with the time, compared only by how many bytes they
 # are: the drive controller's version and the model (this console is an SCPH-30000 with controller
 # 1.2.4, the emulator's BIOS an SCPH-39001's), the answer to 0x15, the clock and the settings.
-S_VALUES_DIFFER = {0x03, 0x08, 0x15, 0x17, 0x41}
+S_VALUES_DIFFER = {0x03, 0x08, 0x15, 0x17, 0x1A, 0x41}
 
 # The disc in the console's drive, which roms/discs must hold an image of for the emulator.
 DISC = None
 
 
 def disc_suite():
-    """Reads through CDVDMAN of the disc in the drive, as a game's loader makes them: the primary
-    volume descriptor, a run of sectors in order, a seek to the far end and back, and the same
-    sectors at each spindle speed. Each records its time and a hash of what it read, never the
-    sectors themselves, which are the disc's."""
+    """Reads through CDVDMAN of the disc in the drive, as a game's loader makes them, each timed
+    and hashed, never kept: the disc is someone's. After boot certification and spinning up: the
+    primary volume descriptor; runs of 16-sector reads in order, for the streaming rate, starting on
+    an ECC block's first sector and one past it; single
+    sectors, each preceded by a read at one place, at distances from it of 16 sectors to most of
+    the disc, for the seek curve; one sector read again and again; reads of 1 to 16 sectors, each
+    just past a single sector that seeks there; and each spindle speed."""
     t = Tests()
     sectors = DISC.stat().st_size // 2048 if DISC else 1 << 16
+    # Booted through ps2link rather than the browser, a console's drive isn't certified, and
+    # never says it's ready: every read fails.
+    t.boot_certify("boot certification")
+    t.disc_ready("spin up", 2)
+    t.disc_size("volume size")
     t.disc_read("primary volume descriptor", 16, 1)
+    # A DVD's sectors are in ECC blocks of 16: reads that cross a block's end stream at a
+    # quarter of the speed.
+    stream = sectors // 3 & ~15
+    for n in range(32):
+        t.disc_read(f"in order, {n}", stream + 16 * n, 16)
+    for n in range(32):
+        t.disc_read(f"in order, 1 past a block, {n}", stream + 1025 + 16 * n, 16)
+    base = sectors // 6
+    distance = 16
+    while base + distance < sectors - 64:
+        t.disc_read(f"seek from {base}", base, 1)
+        t.disc_read(f"seek {distance} sectors", base + distance, 1)
+        distance *= 4
+    t.disc_read(f"seek from {base}", base, 1)
+    t.disc_read(f"seek {sectors - 64 - base} sectors", sectors - 64, 1)
     for n in range(4):
-        t.disc_read(f"in order, {n}", 17 + n * 16, 16)
-    t.disc_read("far end", sectors - 64, 16)
-    t.disc_read("back to the start", 16, 1)
-    t.disc_read("middle", sectors // 2, 16)
+        t.disc_read(f"again, {n}", sectors // 2, 1)
+    for n in [1, 2, 4, 8, 16]:
+        at = 2 * sectors // 3 + n * 1000
+        t.disc_read(f"seek to {at}", at, 1)
+        t.disc_read(f"{n} sectors after it", at + 1, n)
     for spindle, name in [(1, "nominal"), (2, "x1"), (3, "x2"), (4, "x4"), (0, "maximum")]:
-        t.disc_read(f"spindle {name}", 1000, 8, spindle)
-    t.disc_read("the same, again", 1000, 8)
+        t.disc_read(f"spindle {name}, seek", 1000, 1, spindle)
+        t.disc_read(f"spindle {name}", 1001, 16, spindle)
     return t
 
 
@@ -225,6 +264,12 @@ S_RESULTS = 32
 def parse(output, tests):
     results, at = [], 0
     for _, length in tests.tests:
+        if length == "ready":
+            standby, spin, ready, status, kind, waited = struct.unpack_from("<6I", output, at)
+            at += 32
+            results.append({"standby": standby, "spin": spin, "ready": ready, "status": status,
+                            "type": kind, "waited": waited})
+            continue
         if length == "read":
             returned, error, after, before, kind, low, high, digest = struct.unpack_from(
                 "<8I", output, at)
@@ -333,6 +378,21 @@ def sticks_hidden(reply):
 def compare(name, tests, ps2, emulated):
     differing = 0
     for (label, length), sent, a, b in zip(tests.tests, tests.sent, ps2, emulated):
+        if length == "ready":
+            # Standby and the status after it depend on whether the console's drive had stopped
+            # since it was last used, so they're reported, not compared.
+            notes = [f"{f} {a[f]:#x} on the PS2, {b[f]:#x} here"
+                     for f in ["ready", "type"] if a[f] != b[f]]
+            print(f"     {name}: {label:28} standby {a['standby']} and status {a['status']:#x} "
+                  f"after {a['spin']} ms on the PS2, {b['standby']} and {b['status']:#x} after "
+                  f"{b['spin']} ms here; ready after {a['waited'] / 10:.1f} s more on the PS2, "
+                  f"{b['waited'] / 10:.1f} s here")
+            if notes:
+                differing += 1
+                print(f"DIFF {name}: {label}")
+                for note in notes:
+                    print(f"       {note}")
+            continue
         if length == "read":
             notes = [f"{f} {a[f]:#x} on the PS2, {b[f]:#x} here"
                      for f in ["returned", "error", "type", "hash"] if a[f] != b[f]]

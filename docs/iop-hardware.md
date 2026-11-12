@@ -2,12 +2,13 @@
 
 What a real PlayStation 2's IOP-side hardware does, measured by an IOP module that runs tests and
 writes what it finds back to `host:`: so far the pad and the memory card, through SIO2, and the
-CDVD's drive controller. It's
-written for anyone emulating these parts, or driving them directly, who needs more than the
-documentation says.
+CDVD's drive controller and its reads. It's written for anyone emulating these parts, or driving
+them directly, who needs more than the documentation says.
 
 Everything here was measured on one console, a networked PS2 running ps2link, with an official
-DualShock 2 in the first port, untouched, and a formatted 8 MB memory card in the first slot. The
+DualShock 2 in the first port, untouched, a formatted 8 MB memory card in the first slot, and a
+single-layer PS2 DVD in the drive, a demo of Final Fantasy XII of 604,880 sectors. Its BIOS is
+v1.10 for America (`rom0:ROMVER` reads `0110AC20000727`). The
 data is in `tests/hardware/results`, as `iop-*.in.gz` and `iop-*.out.gz`, and `scripts/iop-probe`
 repeats every measurement; `--offline` compares the emulator with the saved answers.
 
@@ -101,6 +102,61 @@ The values are the console's own, and this one is another model than the emulato
 aren't compared: its controller is version 1.2.4 (`01 02 04 00`), against the emulator's
 `03 06 02 00`; its model is `SCPH-300`, where the emulator answers zeros; and it answers 0 to
 0x15, the emulator 5. The clock and the settings differ by their nature.
+
+## Boot certification
+
+Started through ps2link, the console's drive never said it was ready, so every read failed:
+`sceCdRead` returned 0, `sceCdDiskReady(1)` said not ready (6) however long it was given, and
+`sceCdInit`, which waits for the drive without limit, hung the console. The drive itself was well:
+spinning, paused (0x0A), and knowing the disc for a PS2 DVD (0x14). Its N status register read
+0x0A and never set 0x40, the ready bit every N command waits for. A break didn't change it, nor
+did opening and closing the tray, and a standby written straight to it was busy for a millisecond
+and then refused (CDVDMAN's error 0x13, not ready).
+
+What it was waiting for is boot certification: S command 0x1A, with four bytes from
+`rom0:ROMVER`, the version's two numbers and the region and type letters (1, 10, `A`, `C` here).
+The browser sends it at power-on; booting into ps2link skipped it. After it the N status reads
+0x4A, ready, and stays so until the console is turned off. The command answers 0 on this console,
+though it worked; the emulator answers 1. The disc suite certifies first, so it works however the
+console was started.
+
+## Reading the disc
+
+The disc suite reads through CDVDMAN's `sceCdRead`, at most 16 sectors at a time, and times each
+read from the call until `sceCdSync` says it's done, polling without sleeping, in the IOP's clock.
+It keeps an FNV-1a hash of each read, never the sectors, and every hash matches the ISO the
+emulator reads. The times are reported, not compared. They repeat from run to run within a few
+percent, except where a seek's start differs.
+
+The emulator answers every read 0.56 ms after it's asked, whatever its size or where it is. A
+PS2 answers like this, at the maximum spindle speed:
+
+- **Any read takes at least 1.1 ms.** A sector read again, or the next one after the last read,
+  takes 1.05 to 1.2 ms; 4 sectors take 1.4, 8 take 1.7. Past what the drive has already read,
+  16 sectors straight after a seek take 5.7 ms.
+- **In order, the drive reads ahead, at a rate that grows towards the disc's outside,** as a
+  disc turning at a constant speed would. In runs of 16-sector reads each starting on a 16-sector
+  ECC block, a read takes about 2 ms while the drive keeps ahead, with a pause of 12 to 17 ms
+  every 8 to 20 reads. Over 4 MB that's 8.4 MB/s near the inside (sector 20,000), 10.6 at the
+  middle (300,000) and 13.3 near the outside (580,000).
+- **Off a block's start, streaming is a quarter as fast.** The same runs starting even one
+  sector into an ECC block pause for 36 ms every third read, wherever the start is: 2.4 MB/s at
+  the middle.
+- **A seek takes longer the farther it goes:** 7 ms for 16 sectors; 47 for 64; about 74 from
+  256 to 1,024; 88 for 4,096; 110 for 16,384; 133 for 65,536; 169 for 262,144; and 201 for
+  504,003, most of the disc. Going back costs about the same as going out.
+- **The first read after the drive stops** takes 1.5 to 1.6 s, the spin up. Between runs the
+  drive stops, and `sceCdStandby` then answers 0, as if refused, and the drive stays stopped
+  until the read.
+- **Changing the spindle speed** costs a seek of 100 to 450 ms. At x1 (spindle setting 2),
+  16 sectors took 17 to 146 ms; at the others, 9 to 10 ms.
+
+## Measured, not yet modelled
+
+The emulator's reads don't take these times yet: a model would need the drive's position, its
+read-ahead, the ECC blocks and the seek curve, and it would change how every game's loading
+behaves. Nor does it require boot certification before reads; the BIOS's browser certifies at
+boot anyway.
 
 ## Not compared
 

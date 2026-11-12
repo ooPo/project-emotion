@@ -12,6 +12,7 @@ ioman_IMPORTS_end
 sysclib_IMPORTS_start
 I_memcmp
 I_memset
+I_memcpy
 sysclib_IMPORTS_end
 
 sio2man_IMPORTS_start
@@ -25,6 +26,8 @@ I_CpuResumeIntr
 intrman_IMPORTS_end
 
 cdvdman_IMPORTS_start
+I_sceCdStandby
+I_sceCdDiskReady
 I_sceCdRead
 I_sceCdGetError
 I_sceCdSync
@@ -34,4 +37,5 @@ cdvdman_IMPORTS_end
 
 thbase_IMPORTS_start
 I_GetSystemTime
+I_DelayThread
 thbase_IMPORTS_end

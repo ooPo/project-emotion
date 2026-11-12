@@ -15,6 +15,15 @@
 //   4 sector count spindle pattern
 //                            a read of `count` sectors from `sector` through CDVDMAN's sceCdRead,
 //                            at the spindle speed and sector size given
+//   5                        the disc's size in sectors, from its primary volume descriptor
+//   6 media                  readies the drive: sceCdStandby to spin it up, then polls until the
+//                            command ends and the disc is ready, 5 seconds at most for each.
+//                            `media` is unused
+//   7                        the CDVD's registers, and what CDVDMAN makes of them
+//   8                        a break, and how long the drive takes to say it's ready after
+//   9 command                an N command with no parameters, written straight to the drive, and
+//                            how long it takes to say it's ready after
+//   10                       boot certification, from rom0:ROMVER, as the BIOS's browser makes it
 // probe.out holds, for each test of kind 1, a word of 1, RECV1, RECV2, RECV3 and a word of 0,
 // then the bytes that came back, padded to a word. For each of kind 3: whether the command
 // finished, the S status before it was sent and after it finished, how many result bytes came,
@@ -102,6 +111,23 @@ static u32 fnv1a(const u8* bytes, u32 size) {
     return hash;
 }
 
+static u64 now(void) {
+    iop_sys_clock_t clock;
+    GetSystemTime(&clock);
+    return (u64)clock.hi << 32 | clock.lo;
+}
+
+// Waits for CDVDMAN's command to end, for at most `limit` milliseconds, and returns how many it
+// took. It polls without sleeping, so that the time is exact: CDVDMAN ends the command in its
+// interrupt handler, which still runs, but no other thread does meanwhile.
+static u32 wait_for_drive(u32 limit) {
+    const u64 start = now();
+    const u32 most = limit * 36864; // Under 2^32 for up to 116 seconds
+    while (sceCdSync(1) != 0 && (u32)(now() - start) < most) {
+    }
+    return (u32)(now() - start) / 36864;
+}
+
 // One read through CDVDMAN, as a game's loader makes it, timed.
 static void disc_read(const u32* test, u32* record) {
     const u32 count = test[1] < MOST_SECTORS ? test[1] : MOST_SECTORS;
@@ -111,16 +137,13 @@ static void disc_read(const u32* test, u32* record) {
     mode.datapattern = (u8)test[3];
     memset(sectors, 0xEE, sizeof(sectors));
     record[3] = (u32)sceCdStatus();
-    iop_sys_clock_t start;
-    iop_sys_clock_t end;
-    GetSystemTime(&start);
+    const u64 start = now();
     record[0] = (u32)sceCdRead(test[0], count, sectors, &mode);
-    sceCdSync(0);
-    GetSystemTime(&end);
+    wait_for_drive(10000);
+    const u64 elapsed = now() - start;
     record[1] = (u32)sceCdGetError();
     record[2] = (u32)sceCdStatus();
     record[4] = (u32)sceCdGetDiskType();
-    const u64 elapsed = ((u64)end.hi << 32 | end.lo) - ((u64)start.hi << 32 | start.lo);
     record[5] = (u32)elapsed;
     record[6] = (u32)(elapsed >> 32);
     record[7] = fnv1a(sectors, count * 2048);
@@ -176,6 +199,103 @@ int _start(int argc, char* argv[]) {
             disc_read(word, record);
             write(out, record, sizeof(record));
             word += 4;
+            ++ran;
+        } else if (kind == 6) {
+            // Standby's result, tenths of a second it took, the last readiness, tenths waiting for
+            // it, the drive status and the disc type.
+            u32 record[8] = {0};
+            record[0] = (u32)sceCdStandby();
+            record[1] = wait_for_drive(5000);
+            u32 waited = 0;
+            while ((record[2] = (u32)sceCdDiskReady(1)) != SCECdComplete && waited < 50) {
+                DelayThread(100000);
+                ++waited;
+            }
+            record[5] = waited;
+            record[3] = (u32)sceCdStatus();
+            record[4] = (u32)sceCdGetDiskType();
+            write(out, record, sizeof(record));
+            word += 1;
+            ++ran;
+        } else if (kind == 5) {
+            // The volume's size, a field of the primary volume descriptor at sector 16.
+            u32 record[8];
+            const u32 test[4] = {16, 1, 0, 0};
+            disc_read(test, record);
+            record[7] = (u32)sectors[80] | (u32)sectors[81] << 8 | (u32)sectors[82] << 16 |
+                        (u32)sectors[83] << 24;
+            write(out, record, sizeof(record));
+            ++ran;
+        } else if (kind == 7) {
+            // The CDVD's registers that read without side effects: 0x04 to 0x0F, then 0x16 and
+            // 0x17, a byte each, then the same again after CDVDMAN's view of them.
+            u8 registers[32];
+            for (u32 i = 0; i < 12; ++i) {
+                registers[i] = *(volatile u8*)(0xBF402004 + i);
+            }
+            registers[12] = *(volatile u8*)0xBF402016;
+            registers[13] = *(volatile u8*)0xBF402017;
+            registers[14] = 0;
+            registers[15] = 0;
+            u32* words = (u32*)(registers + 16);
+            words[0] = (u32)sceCdDiskReady(1);
+            words[1] = (u32)sceCdStatus();
+            words[2] = (u32)sceCdGetError();
+            words[3] = (u32)sceCdSync(1);
+            write(out, registers, sizeof(registers));
+            ++ran;
+        } else if (kind == 8 || kind == 9) {
+            // A break, written to the drive as sceCdBreak does (8), or an N command with no
+            // parameters written straight to the drive (9), then the N status register polled
+            // each millisecond until it says ready, for 2 seconds at most: the status before and
+            // after, the milliseconds it took, and the status each time it changed, up to 5.
+            u32 record[8] = {0};
+            record[0] = *(volatile u8*)0xBF402005;
+            if (kind == 8) {
+                *(volatile u8*)0xBF402007 = 1;
+            } else {
+                *(volatile u8*)0xBF402004 = (u8)*word++;
+            }
+            u32 last = record[0];
+            u32 changes = 0;
+            u32 waited = 0;
+            while (waited < 2000) {
+                const u32 now = *(volatile u8*)0xBF402005;
+                if (now != last && changes < 5) {
+                    record[3 + changes++] = now | waited << 8;
+                    last = now;
+                }
+                if ((now & 0xC0) == 0x40) {
+                    break;
+                }
+                DelayThread(1000);
+                ++waited;
+            }
+            record[1] = *(volatile u8*)0xBF402005;
+            record[2] = waited;
+            write(out, record, sizeof(record));
+            ++ran;
+        } else if (kind == 10) {
+            // Boot certification, as the BIOS's browser makes it at power-on: S command 0x1A with
+            // the version and region from rom0:ROMVER. Recorded as an S command is. Until it's
+            // made, a drive answers S commands but never says it's ready for N commands.
+            char romver[16];
+            memset(romver, 0, sizeof(romver));
+            const int file = open("rom0:ROMVER", O_RDONLY);
+            if (file >= 0) {
+                read(file, romver, sizeof(romver));
+                close(file);
+            }
+            u8 name[4];
+            name[0] = (u8)((romver[0] - '0') * 10 + (romver[1] - '0'));
+            name[1] = (u8)((romver[2] - '0') * 10 + (romver[3] - '0'));
+            name[2] = (u8)romver[4];
+            name[3] = (u8)romver[5];
+            u32 record[4];
+            u8 results[MOST_RESULTS];
+            s_command(0x1A, 4, name, record, results);
+            write(out, record, sizeof(record));
+            write(out, results, sizeof(results));
             ++ran;
         } else if (kind == 2) {
             // SIO2's registers as whatever ran last left them: SEND3 0-15, SEND1 and SEND2 for

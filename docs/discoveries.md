@@ -2308,6 +2308,20 @@ authenticated it, which the first runs had inherited from a diagnostic that star
 both understood, every reply matches but three the emulator had wrong: 0xFF while the command
 goes out, where it gave 0, and the two terminator commands' layouts.
 
+### A drive that wouldn't read, and how fast a real one does
+
+*Measured.* With a disc in the console's drive, the IOP probe's reads all failed: the drive was
+spinning and knew the disc, but its N status never set the ready bit, and `sceCdInit` waits for
+that bit without limit, which hung the console. Neither a break nor the tray helped. It was boot
+certification, S command 0x1A with the BIOS's version and region, which the browser sends at
+power-on and ps2link's boot skips; after it the drive is ready until it's turned off. Then the
+reads all matched the ISO by hash, and their times showed how far the emulator's flat 0.56 ms is
+from a drive: at least 1.1 ms a read, seeks from 7 to 201 ms by distance, a spin up of 1.5 s, and
+streaming at 8.4 to 13.3 MB/s from the inside out, but only if each read starts on a 16-sector
+ECC block. One sector off, every third read waits 36 ms, and streaming falls to 2.4 MB/s, a
+quarter. The first runs had started their streams at a third of the disc, ten sectors into a
+block, and looked slow for no reason, until one started on a block's start.
+
 ## Still unexplained
 
 - What the block at `0x1A000000` is.
