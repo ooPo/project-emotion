@@ -39,6 +39,7 @@ constexpr u8 default_cd_speed = 5;
 constexpr u8 dvd_speed_base = 0xF;
 
 constexpr u8 n_nop = 0x00;
+constexpr u8 n_seek = 0x05;
 constexpr u8 n_read_cd = 0x06;
 constexpr u8 n_read_dvd = 0x08;
 constexpr u8 n_read_toc = 0x09;
@@ -213,10 +214,19 @@ void Cdvd::start_n_command(u8 command) {
         if (command == n_read_key) {
             read_key();
         }
-        if (command != n_nop && warned_(0x100u | command)) {
+        if (command != n_nop && command != n_seek && warned_(0x100u | command)) {
             logging::info("cdvd", "N command {:#04x}", command);
         }
-        scheduler_.schedule(scheduler_.now() + n_command_time, finish_command_event_);
+        Tick done = scheduler_.now() + n_command_time;
+        // A seek moves the drive, so that a read there next costs only the shortest seek.
+        if (command == n_seek && disc_type_ == DiscType::Ps2Dvd && !instant_reads_ &&
+            n_params_.size() >= 4) {
+            const u32 sector = u32{n_params_[0]} | u32{n_params_[1]} << 8 |
+                               u32{n_params_[2]} << 16 | u32{n_params_[3]} << 24;
+            const u64 now = scheduler_.now() / ticks_per_iop_cycle;
+            done = std::max(done, dvd_timing_.seek(now, sector) * ticks_per_iop_cycle);
+        }
+        scheduler_.schedule(done, finish_command_event_);
     }
     // A read's parameters stay until its seek ends, which needs the sector size from them.
     if (command != n_read_cd && command != n_read_dvd) {
@@ -348,6 +358,13 @@ void Cdvd::build_toc() {
         const u32 last = (dual ? *layout_.layer1_start : layout_.sectors) + dvd_sector_id_base - 1;
         for (u32 i = 0; i < 4; ++i) {
             read_data_[20 + i] = static_cast<u8>(last >> (24 - 8 * i));
+        }
+        // It ends with an EDC over the rest, as a sector does.
+        std::array<u8, dvd_toc_size - 4> body{};
+        std::copy_n(read_data_.begin(), body.size(), body.begin());
+        const u32 edc = dvd_edc(body);
+        for (std::size_t b = 0; b < 4; ++b) {
+            read_data_[body.size() + b] = static_cast<u8>(edc >> (24 - 8 * b));
         }
         return;
     }

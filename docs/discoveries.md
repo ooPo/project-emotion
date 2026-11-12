@@ -2431,6 +2431,13 @@ these reads, so `scripts/iop-probe --only dvd` drives the command itself, with t
 interrupt masked so that CDVDMAN never sees it. The same reads show streaming pausing every 64
 sectors by amounts that depend on the speed byte, measured but not yet modelled.
 
+### A DVD's table of contents ends with an EDC
+
+*Measured.* N command 0x09's 2064 bytes for a DVD are PCSX2's layout for the first 2060, and an
+ECMA-267 EDC over them in the last four, which PCSX2 and the emulator left at 0. The same suite
+found a seek command takes 45 ms less than a read's seek and leaves nothing read, and a stop
+leaves the drive status at 0 and costs a 1.5 s spin up after (`scripts/iop-probe --only toc`).
+
 ## Still unexplained
 
 - What the block at `0x1A000000` is.

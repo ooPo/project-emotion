@@ -210,6 +210,26 @@ and the first and last sectors' 12-byte headers and 4-byte EDCs, which hold none
 - **Changing speed costs a seek:** 100 ms to 0x02 and 205 ms to 0x83 here. Seeks themselves
   take about what they did with 0x06.
 
+## The table of contents, and the drive's other commands
+
+The `toc` suite reads the table of contents through CDVDMAN's `sceCdGetToc`, N command 0x09,
+three times, and times seeks (0x05), pauses (0x04), stops (0x03) and standbys through CDVDMAN,
+with the drive's status before and after.
+
+- **A DVD's table of contents is PCSX2's layout, with an EDC.** Of its 2064 bytes, the first
+  2060 match PCSX2's, the physical format information with the first layer's last sector, and
+  the last four are an EDC over them, as a sector's is. The emulator had 0 there. It takes 1.5 to
+  1.7 s when the drive has to spin up first, and 144 ms when it doesn't.
+- **A seek on its own takes 45 ms less than a read's,** and 8.5 ms at least: 8.5 ms for 15
+  sectors, 23 for 983, 126 for 300,000. The drive is left there with nothing read, so the read
+  that follows still takes 50 to 70 ms, the shortest seek. The emulator had seeks done at once,
+  and the drive not moved.
+- **A pause takes 2 to 3 ms when the drive is already paused.** Status 0x0A after.
+- **A stop takes 890 ms and leaves the drive status at 0.** What comes next spins the drive up:
+  a pause 1.5 s, a table of contents 1.5 s. A read of the last sector read before the stop,
+  though, comes back in 1.3 ms. A standby from paused takes 300 ms. The emulator keeps the status
+  at 0x0A and doesn't stop; no game measured sends a stop or a standby, so it's left so.
+
 ## How the emulator times a DVD's reads
 
 `src/iop/dvd_timing.cpp` models the window: after a seek it holds the 64 sectors from the read's
@@ -217,7 +237,8 @@ block; a read that starts in it waits for its sectors as the drive reads on at t
 radius, and moves it forward 32 sectors at a time; anything else seeks, by the measured curve,
 taking at least 55 ms; and each read costs the command's 1 ms and 0.06 ms a sector. The rate
 stays between the measured radii's, as nothing outside them is measured, and a dual-layer disc's
-second layer runs back from the outside. It applies to DVDs, whichever read command CDVDMAN uses
+second layer runs back from the outside. A seek command moves the drive by the same curve, 45 ms
+quicker, leaving nothing read. It applies to DVDs, whichever read command CDVDMAN uses
 (the emulated BIOS reads this disc with 0x06, a CD read); CDs keep a fixed 0.54 ms.
 
 The disc suite scores each read's time: 84 of its 108 are within a quarter of the console's, or

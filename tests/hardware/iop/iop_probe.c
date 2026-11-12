@@ -43,6 +43,9 @@
 //                            channel 3, while the CDVD's and the channel's interrupts are masked,
 //                            so that the BIOS's CDVDMAN, which doesn't know the command, never
 //                            sees it
+//   19                       the disc's table of contents through CDVDMAN's sceCdGetToc
+//   20 which sector          a seek to `sector` (1), a pause (2), a stop (3) or a standby (4),
+//                            through CDVDMAN, timed until it's done
 // probe.out holds, for each test of kind 1, a word of 1, RECV1, RECV2, RECV3 and a word of 0,
 // then the bytes that came back, padded to a word. For each of kind 3: whether the command
 // finished, the S status before it was sent and after it finished, how many result bytes came,
@@ -52,6 +55,9 @@
 // For each of kind 18: whether the transfer finished, the CDVD's error register, its N status
 // before and after, its disc type register, the time, the hash over each sector's 2048 bytes of
 // data, then the first and last sectors' 12-byte headers and 4-byte EDCs, which hold no data.
+// For each of kind 19: what sceCdGetToc returned, the error, the time, and the 2064 bytes. For
+// each of kind 20: what the call returned, the error, the drive status before and after, the
+// time, and the CDVD's drive status and sticky status registers after.
 //
 // SIO2 is driven through the BIOS's SIO2MAN, which the loader loads first. The port settings are
 // the tests': the BIOS's PADMAN and MCMAN each use their own, read back from SIO2 after they ran.
@@ -438,6 +444,40 @@ int _start(int argc, char* argv[]) {
             dvd_read(word, record);
             write(out, record, sizeof(record));
             word += 3;
+            ++ran;
+        } else if (kind == 19) {
+            static u8 toc[2064];
+            u32 record[4];
+            memset(toc, 0xEE, sizeof(toc));
+            wait_for_drive(10000);
+            const u64 start = now();
+            record[0] = (u32)sceCdGetToc(toc);
+            wait_for_drive(10000);
+            record[2] = (u32)(now() - start);
+            record[1] = (u32)sceCdGetError();
+            record[3] = 0;
+            write(out, record, sizeof(record));
+            write(out, toc, sizeof(toc));
+            ++ran;
+        } else if (kind == 20) {
+            u32 record[8] = {0};
+            wait_for_drive(10000);
+            record[2] = (u32)sceCdStatus();
+            const u64 start = now();
+            switch (word[0]) {
+            case 1: record[0] = (u32)sceCdSeek(word[1]); break;
+            case 2: record[0] = (u32)sceCdPause(); break;
+            case 3: record[0] = (u32)sceCdStop(); break;
+            case 4: record[0] = (u32)sceCdStandby(); break;
+            }
+            wait_for_drive(10000);
+            record[4] = (u32)(now() - start);
+            record[1] = (u32)sceCdGetError();
+            record[3] = (u32)sceCdStatus();
+            record[5] = CDVD_REG(0xA);
+            record[6] = CDVD_REG(0xB);
+            write(out, record, sizeof(record));
+            word += 2;
             ++ran;
         } else if (kind == 6) {
             // Standby's result, tenths of a second it took, the last readiness, tenths waiting for

@@ -29,6 +29,10 @@ cdvdman_IMPORTS_start
 I_sceCdStandby
 I_sceCdDiskReady
 I_sceCdRead
+I_sceCdGetToc
+I_sceCdSeek
+I_sceCdPause
+I_sceCdStop
 I_sceCdGetError
 I_sceCdSync
 I_sceCdGetDiskType

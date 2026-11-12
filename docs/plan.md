@@ -177,7 +177,8 @@ frame hash is stable across runs.
 - [x] Analog sticks, scripted with `--stick` and on IJKL and TFGH in `--window`
 - [x] GetToc's contents: a CD's tracks and lead-out, and a DVD's layers, laid out as PCSX2 lays
       them out
-- [ ] GetToc's layout checked against a pressed CD and DVD on the PS2
+- [ ] GetToc's layout checked against a pressed CD on the PS2 (a pressed DVD's matches, with an
+      EDC added)
 - [x] CD images with raw sectors: `.bin` alone, or `.cue` sheets over one or more files, with
       pregaps, audio tracks, and reads of 2328 and 2340 bytes a sector
 - [x] Dual-layer DVD images, whose second layer's sectors the drive numbers again
@@ -437,6 +438,8 @@ fault becomes a small test, run on the PS2, fixed, and documented.
       the seek curve and the radius's rate, modelled; game recipes keep `--instant-disc`
 - [x] DVD reads as games make them, N 0x08 at speeds 0x02 and 0x83, measured (`scripts/iop-probe
       --only dvd`): every 2064-byte sector's ID, IED and EDC now as a PS2 gives them
+- [x] The drive's seek, pause and stop, measured (`scripts/iop-probe --only toc`): seeks
+      modelled; a stop's status and spin up measured, unused by games
 - [ ] N 0x08's timing: pauses every 64 sectors that depend on the speed byte, and slower
       64-sector reads, measured but not modelled
 - [x] The SPU2's voices, measured on a PS2 (`scripts/iop-probe --only spu`,
@@ -492,7 +495,7 @@ fault becomes a small test, run on the PS2, fixed, and documented.
       the line's 0xFF and the terminator commands fixed
 - [x] The CDVD's read-only S commands, measured: the protocol matches; values are the console's
 - [ ] Probes for what the census says games use unchecked: the CDVD's N commands other than
-      reads (0x05, 0x09, 0x0C, and 0x06 at the speeds games use); the display registers, whose output can't be read back over ps2link
+      reads, 0x0C (the DNAS key, left alone), and 0x06 at the speeds games use on CDs; the display registers, whose output can't be read back over ps2link
 - [ ] Games further on, each fault reduced to a test: Final Fantasy X's first battle, after its
       blitzball film, which decodes into noise and blocks of black
 - [x] Tooling for iterating: `scripts/play`, with recipes and checkpoints for each game in

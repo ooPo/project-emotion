@@ -135,7 +135,10 @@ apart; its output is the count, then each reading's time and its halfwords. Kind
 written straight to the drive, 2064-byte sectors through DMA channel 3, with the CDVD's and the
 channel's interrupts masked; its output is whether it finished, the error and N status
 registers, the disc type register, the time, a hash of the data, and the first and last
-sectors' headers and EDCs. Kind 16, `address count`,
+sectors' headers and EDCs. Kind 19 is the table of contents through `sceCdGetToc`: what it returned, the
+error, the time, and the 2064 bytes. Kind 20, `which sector`, is a seek (1), pause (2), stop (3)
+or standby (4) through CDVDMAN: what it returned, the error, the drive status before and after,
+the time, and the drive and sticky status registers. Kind 16, `address count`,
 reads sound RAM back through core 0's DMA channel; its output is whether it finished, then the
 halfwords. Kind 17, `address count value`, fills sound RAM with one halfword.
 
@@ -243,6 +246,8 @@ yet.
 | CDVD boot certification | Without S command 0x1A, the drive never says it's ready, and every read fails | Measured; not required here |
 | CDVD reads | Every read's data, by hash | Matches |
 | CDVD DVD sectors | N 0x08's 2064-byte sectors: ECMA-267's ID, IED and EDC | Fixed |
+| CDVD table of contents | A DVD's: PCSX2's layout, then an EDC | Fixed |
+| CDVD seek, pause, stop | A seek is the read's curve less 45 ms; a stop leaves status 0 and costs a spin up | Seek modelled; stop measured |
 | CDVD N 0x08 timing | Pauses every 64 sectors, by speed byte 0x02 or 0x83; slower 64-sector reads | Measured |
 | CDVD read-ahead | A window of four ECC blocks from where a read began, moving on 32 sectors at a time | Modelled |
 | CDVD read timing | 1.1 ms at least; streaming 8 to 13 MB/s on ECC blocks, 2.4 off them and for long reads; seeks of 47 to 201 ms by distance | Modelled; 84 of 108 within a quarter; spin up, speed changes and unaligned streaming open |

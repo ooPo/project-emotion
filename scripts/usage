@@ -63,7 +63,8 @@ INPUT_PROBES = [("ipu-", ROOT / "build/ipuprobe/ipu_probe.elf", "ipu-probe", [])
 INPUT_SECONDS = 30
 # The suites that read a disc, and the image of the disc in the console's drive when they ran.
 INPUT_DISCS = {"iop-disc": "Final Fantasy XII (USA) (Demo).iso",
-               "iop-dvd": "Final Fantasy XII (USA) (Demo).iso"}
+               "iop-dvd": "Final Fantasy XII (USA) (Demo).iso",
+               "iop-toc": "Final Fantasy XII (USA) (Demo).iso"}
 GS_PROBE = ROOT / "build/probe/gs_probe.elf"  # Built by scripts/gs-probe
 
 

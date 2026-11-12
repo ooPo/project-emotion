@@ -25,6 +25,10 @@ public:
     // in IOP cycles. `layer_start` is the first sector of a dual-layer disc's second layer, or 0.
     u64 read(u64 now, u32 start, u32 count, u32 layer_start);
 
+    // When a seek to `sector`, asked for at `now`, is done. The drive then waits there with
+    // nothing read, so a read that follows still costs the shortest seek.
+    u64 seek(u64 now, u32 sector);
+
     static constexpr u64 cycles_per_millisecond = 36'864;
 
 private:

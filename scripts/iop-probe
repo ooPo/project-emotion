@@ -84,6 +84,16 @@ class Tests:
         self.tests.append((label, "dvd"))
         self.sent.append(bytes(2))
 
+    def toc(self, label):
+        self.words += struct.pack("<I", 19)
+        self.tests.append((label, "toc"))
+        self.sent.append(bytes(2))
+
+    def drive(self, label, which, sector=0):
+        self.words += struct.pack("<III", 20, which, sector)
+        self.tests.append((label, "drive"))
+        self.sent.append(bytes(2))
+
     def spu_write(self, offset, value):
         self.words += struct.pack("<III", 12, offset, value)
 
@@ -323,6 +333,34 @@ def dvd_suite():
                 t.dvd_read(f"{name}: seek from {base}", base, 1, speed)
                 t.dvd_read(f"{name}: seek {distance} sectors", base + distance, 1, speed)
     t.dvd_read("last sector", sectors - 1, 1, 0x83)
+    return t
+
+
+def toc_suite():
+    """The disc's table of contents, and the N commands games send besides reads, through
+    CDVDMAN: seek, pause, stop and standby, each timed, with the drive's status after."""
+    t = Tests()
+    sectors = DISC.stat().st_size // 2048 if DISC else 1 << 16
+    t.boot_certify("boot certification")
+    t.disc_ready("spin up", 2)
+    t.toc("table of contents")
+    t.toc("table of contents again")
+    t.disc_read("a read", 1000, 1)
+    t.drive("pause", 2)
+    t.drive("pause again", 2)
+    t.disc_read("a read after the pause", 1001, 1)
+    for target in (1016, 2000, sectors // 2, sectors - 100):
+        t.drive(f"seek to {target}", 1, target)
+        t.disc_read(f"a read at {target}", target, 1)
+    t.drive("seek, then pause", 1, 50000)
+    t.drive("pause after the seek", 2)
+    t.drive("stop", 3)
+    t.drive("pause while stopped", 2)
+    t.drive("standby", 4)
+    t.disc_read("a read after the standby", 3000, 1)
+    t.drive("stop again", 3)
+    t.disc_read("a read while stopped", 3000, 1)
+    t.toc("table of contents after")
     return t
 
 
@@ -746,7 +784,7 @@ def played_run(ring):
 
 
 SUITES = {"pad": pad_suite, "card": card_suite, "drive": drive_suite, "disc": disc_suite,
-          "dvd": dvd_suite, "spu": spu_suite}
+          "dvd": dvd_suite, "toc": toc_suite, "spu": spu_suite}
 SANITIZE = {"card": blank_card_data}
 
 
@@ -769,6 +807,19 @@ def parse(output, tests):
             results.append({"returned": returned, "error": error, "before": before,
                             "after": after, "type": kind, "time": low | high << 32,
                             "hash": digest})
+            continue
+        if length == "toc":
+            returned, error, time, _ = struct.unpack_from("<4I", output, at)
+            results.append({"returned": returned, "error": error, "time": time,
+                            "toc": output[at + 16:at + 16 + 2064]})
+            at += 16 + 2064
+            continue
+        if length == "drive":
+            returned, error, before, after, time, drive, sticky, _ = struct.unpack_from(
+                "<8I", output, at)
+            results.append({"returned": returned, "error": error, "before": before,
+                            "after": after, "time": time, "drive": drive, "sticky": sticky})
+            at += 32
             continue
         if length == "dvd":
             returned, error, after, before, kind, low, high, digest = struct.unpack_from(
@@ -961,6 +1012,34 @@ def compare(name, tests, ps2, emulated):
                 for note in notes:
                     print(f"       {note}")
             continue
+        if length == "toc":
+            notes = [f"{f} {a[f]:#x} on the PS2, {b[f]:#x} here"
+                     for f in ["returned", "error"] if a[f] != b[f]]
+            differ = [i for i in range(2064) if a["toc"][i] != b["toc"][i]]
+            if differ:
+                notes.append(f"{len(differ)} bytes differ, from {differ[0]}:")
+                for i in differ[:24]:
+                    notes.append(f"  [{i}] {a['toc'][i]:#04x} on the PS2, {b['toc'][i]:#04x} here")
+            print(f"     {name}: {label:28} {a['time'] / 36864:9.2f} ms on the PS2, "
+                  f"{b['time'] / 36864:9.2f} ms here")
+            if notes:
+                differing += 1
+                print(f"DIFF {name}: {label}")
+                for note in notes:
+                    print(f"       {note}")
+            continue
+        if length == "drive":
+            notes = [f"{f} {a[f]:#x} on the PS2, {b[f]:#x} here"
+                     for f in ["returned", "error", "after", "drive"] if a[f] != b[f]]
+            print(f"     {name}: {label:28} {a['time'] / 36864:9.2f} ms on the PS2, "
+                  f"{b['time'] / 36864:9.2f} ms here; status {a['before']:#x} to {a['after']:#x}, "
+                  f"sticky {a['sticky']:#x} on the PS2")
+            if notes:
+                differing += 1
+                print(f"DIFF {name}: {label}")
+                for note in notes:
+                    print(f"       {note}")
+            continue
         if length in ("read", "dvd"):
             notes = [f"{f} {a[f]:#x} on the PS2, {b[f]:#x} here"
                      for f in ["returned", "error", "type", "hash"]
@@ -1097,7 +1176,7 @@ def main():
     for name, make in SUITES.items():
         if args.only and args.only not in name:
             continue
-        if name in ("disc", "dvd") and DISC is None:
+        if name in ("disc", "dvd", "toc") and DISC is None:
             print("disc: skipped; --disc names the image of the disc in the drive")
             continue
         tests = make()

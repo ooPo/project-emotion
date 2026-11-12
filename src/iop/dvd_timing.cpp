@@ -38,18 +38,29 @@ constexpr double megabytes_per_second_per_mm = 0.353;
 constexpr double least_measured_mm = 24.5;
 constexpr double most_measured_mm = 35.8;
 
-double seek_ms(u32 distance) {
+// The seek curve, without the floor a read's miss has.
+double curve_ms(u32 distance) {
     const double d = std::max<double>(distance, seeks.front().first);
     for (std::size_t i = 1; i < seeks.size(); ++i) {
         if (d <= seeks[i].first) {
             const auto [d0, t0] = seeks[i - 1];
             const auto [d1, t1] = seeks[i];
             const double f = (std::log2(d) - std::log2(d0)) / (std::log2(d1) - std::log2(d0));
-            return std::max(nearest_seek_ms, t0 + f * (t1 - t0));
+            return t0 + f * (t1 - t0);
         }
     }
     return seeks.back().second;
 }
+
+double seek_ms(u32 distance) {
+    return std::max(nearest_seek_ms, curve_ms(distance));
+}
+
+// A seek on its own, N command 0x05, takes 45 ms less than a read's, the rotation and the
+// window's filling a read waits for, and 8.5 ms at least: 8.5 ms for 15 sectors, 23 for 983, 126
+// for 300,000.
+constexpr double seek_saving_ms = 45.0;
+constexpr double shortest_seek_command_ms = 8.5;
 
 // A dual-layer disc's second layer runs back from the outside, so its sectors' radii are those
 // of the first layer's, in the other order.
@@ -70,6 +81,19 @@ u64 cycles(double ms) {
 }
 
 } // namespace
+
+u64 DvdTiming::seek(u64 now, u32 sector) {
+    const u32 from = valid_ ? position_ : 0;
+    const u32 distance = sector > from ? sector - from : from - sector;
+    const u64 done =
+        now + cycles(std::max(shortest_seek_command_ms, curve_ms(distance) - seek_saving_ms));
+    valid_ = true;
+    anchor_ = end_ = position_ = sector;
+    position_time_ = done;
+    last_start_ = sector;
+    last_count_ = 0;
+    return done;
+}
 
 u64 DvdTiming::read(u64 now, u32 start, u32 count, u32 layer_start) {
     const u64 per_sector = cycles(sector_ms(position_, layer_start));
