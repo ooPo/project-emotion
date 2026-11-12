@@ -7,7 +7,8 @@ usage: usage games [<game> ...] [--jobs <n>]
 
 The emulator's --usage writes a census of what a program asks of the hardware: IPU commands with
 their options, VIF codes and UNPACK formats, DMA modes and tags, GIF tags, the modes the GS draws
-in, SIO2 and CDVD commands. This makes those censuses and compares them.
+in, SIO2 and CDVD commands, and what the SPU2's voices and cores are set to and which of their
+registers are polled. This makes those censuses and compares them.
 
 - games: runs each game's recipe from scripts/games.toml, from one checkpoint to the next and on
   for 30 seconds past the last, with the census on, several at once. Each stretch's census goes in

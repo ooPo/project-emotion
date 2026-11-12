@@ -4,8 +4,9 @@ An educational PlayStation 2 emulator in C++23, named after the PS2's Emotion En
 
 It aims to reproduce the hardware faithfully, held to a real console, and to record what the
 hardware does where the manuals stop. Where they fall short, the GS's rules, VU1's timing, the
-IPU's decoding, VIF1's unpacking, and the EE's interrupts and registers were measured on a real
-PS2 over ps2link, and are written up in [GS hardware](docs/gs-hardware.md),
+IPU's decoding, VIF1's unpacking, the EE's interrupts and registers, the pad, the memory card, the
+DVD drive's timing, and the SPU2's voices, mixing and reverb were measured on a real PS2 over
+ps2link, and are written up in [GS hardware](docs/gs-hardware.md),
 [VU1 hardware](docs/vu-hardware.md), [IPU hardware](docs/ipu-hardware.md),
 [VIF hardware](docs/vif-hardware.md), [IOP hardware](docs/iop-hardware.md),
 [SPU2 hardware](docs/spu2-hardware.md) and [Discoveries](docs/discoveries.md).
@@ -53,8 +54,9 @@ Games' pictures aren't ours to publish, so these are all homebrew or made here, 
 [The plan](docs/plan.md) keeps what's open.
 
 With `--jit --threaded` on a 16-thread desktop with an RTX 4060 Ti, the benchmark scenes run at
-about 250% of real speed for Katamari Damacy, 205% for Disgaea and 320% for Sonic, and Final
-Fantasy X's heaviest scenes at 40% to 55%.
+about 230% of real speed for Katamari Damacy, 180% for Disgaea and 285% for Sonic. Final Fantasy
+X's heaviest scenes ran at 40% to 55% before the SPU2 was held to a console, which cost the
+benchmark scenes 7% to 8%.
 
 ## You supply the BIOS and the discs
 

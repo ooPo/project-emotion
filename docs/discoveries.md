@@ -2376,6 +2376,16 @@ and late on the other until the cursor moved on between the two sides' steps. No
 matches within one. Along the way, reading sound RAM back twice cut the console off the network,
 until the probe masked the DMA channel's interrupt it never handled.
 
+### What playing the SPU2 as a console does costs
+
+*Observed.* With the SPU2's voices never stopping, all 48 decode every sample, and each core's
+reverb runs its 39-tap filters every sample whether it's on or not. The benchmark scenes' last
+frames didn't change, but they run 7% to 8% slower (Katamari Damacy 258% to 230% of real speed,
+Disgaea 196% to 180%, Sonic 309% to 287%), and the IOP thread's share of the time rose from 13%
+to 20%, and to 30% in Sonic. The IOP thread isn't the bottleneck yet; if it becomes one, a voice
+whose envelope is at 0 could skip the decoding and interpolation it doesn't need, but not the
+fetching, which the end flags and IRQs follow.
+
 ## Still unexplained
 
 - What the block at `0x1A000000` is.
@@ -2385,3 +2395,7 @@ until the probe masked the DMA channel's interrupt it never handled.
 - `DMACINTEN`'s reset value, and whether SIF needs its SBUS interrupts.
 - How the IOP's timer gates behave, which aren't modelled.
 - What the writes to CDVD registers `0x1F402006` and `0x1F40203A` do.
+- What the SPU2's attribute bit 0 does, which every game sets on core 1, and whether bit 15
+  silences a core's input.
+- Why the SPU2's reverb sometimes leaves -2 where the emulator leaves -1 around a burst.
+- Why the CDVD's reads stream four times slower from partway into an ECC block.

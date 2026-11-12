@@ -1,10 +1,11 @@
-# The SPU2's voices, measured
+# The SPU2, measured
 
-What a real PlayStation 2's SPU2 does with a voice, measured through its registers and through
-the signals it writes back to sound RAM: the envelope (ENVX), where the voice reads sound RAM
-(NAX) and its end flag (ENDX), around key on and key off and through blocks, loops and ends; the
-samples it decodes; and how a core mixes its voices and input. It's written for anyone emulating the SPU2, or driving it
-directly, who needs more than the PlayStation's documentation, which the emulator had followed.
+What a real PlayStation 2's SPU2 does, measured through its registers and through the signals it
+writes back to sound RAM: a voice's envelope (ENVX), where it reads sound RAM (NAX) and its end
+flag (ENDX), around key on and key off and through blocks, loops and ends; the samples it
+decodes; how a core mixes its voices and input; and its reverb. It's written for anyone
+emulating the SPU2, or driving it directly, who needs more than the PlayStation's documentation,
+which the emulator had followed.
 
 Everything here was measured on one console, a networked PS2 running ps2link, by the IOP probe
 (see [iop-hardware.md](iop-hardware.md)). The data is in `tests/hardware/results`, as
@@ -14,9 +15,10 @@ measurement; `--offline` compares the emulator with the saved answers.
 ## How it's measured
 
 The probe module writes the SPU2's registers directly, from the IOP. It sets the SPU2 up as the
-SDK's libsd does, writes silent ADPCM to sound RAM through core 0's data port, 32 halfwords at a
-time with the attributes' IO mode, and keys voice 0 on and off. Every voice's volume, and the
-master volumes, stay at 0, so the console makes no sound.
+SDK's libsd does, writes ADPCM to sound RAM through core 0's data port, 32 halfwords at a time
+with the attributes' IO mode, keys voices on and off, and reads sound RAM back through core 0's
+DMA channel. Core 1's master volume stays at 0, so the console makes no sound, whatever core 0
+does.
 
 A watch writes one register, key on or key off, and then reads up to four registers at fixed
 intervals of the IOP's clock, every sample (768 IOP cycles, at 48 kHz) or every quarter of one,
@@ -24,15 +26,18 @@ with interrupts off. Each reading has its time. The console's readings drift a l
 interval, as the loop can't always keep up; the emulator's IOP runs in slices and sometimes
 reads two samples apart. So the comparison lines the two runs up in time, and lets a reading
 match the other side's within a sample and a half, or for a changing register fall between
-them. Against the emulator as it was before the first of these measurements, 20 of the 37
-tests the suite had then differed. Now it has 71, and all of them match.
+them. Sound RAM read back is compared as the sections below say. Against the emulator as it was
+before the first of these measurements, 20 of the 37 tests the suite had then differed. Now it
+has 71, and all of them match.
 
 ## Setting the SPU2 up
 
 Under ps2link, the SPU2's voices don't run at all: keyed on, a voice's NAX stays still, its
 envelope at 0, and its end flag never sets. libsd's reset of the S/PDIF output register (0x7C0:
 0, a pause, then 0x8000) starts them. The suite does that, with the SSBUS settings libsd writes,
-before anything else.
+before anything else. It also sets every core's volumes to 0 and AutoDMA off, as libsd's reset
+does: left as a reset leaves them, they read back as anything, the effect volume lets in what
+the reverb's work area holds, and AutoDMA may be what twice cut the console off the network.
 
 ## What's the same as the emulator had it
 
@@ -177,7 +182,7 @@ explains.
 Twice the console fell off the network partway through runs that read sound RAM back. Reading
 through IOP DMA channel 4 raises that channel's interrupt, which nothing in the probe handles, as
 libsd would; the read now masks it and clears its flag, and AutoDMA is turned off first, as
-libsd's reset does. Since then dozens of runs in a row have gone through.
+libsd's reset does. Every run since, a dozen and more, has gone through.
 
 ## Not measured yet
 

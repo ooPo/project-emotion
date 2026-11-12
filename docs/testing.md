@@ -69,7 +69,7 @@ its console output, and stops at a marker line.
 | `scripts/gif-probe` | `tests/hardware/gif_probe.c` | The GIF's arbitration when PATH3 stops in the middle of an IMAGE packet |
 | `scripts/vif-probe` | `tests/hardware/vif_probe.c` | What VIF1 takes of a DMA tag its channel transfers, in the middle of an UNPACK |
 | `scripts/ipu-probe` | `tests/hardware/ipu_probe.c` | The IPU: every command's registers and output, for bitstreams coded to order |
-| `scripts/iop-probe` | `tests/hardware/iop/` | The IOP's hardware, from an IOP module the EE loads: the pad through SIO2 |
+| `scripts/iop-probe` | `tests/hardware/iop/` | The IOP's hardware, from an IOP module the EE loads: the pad and the memory card through SIO2, the CDVD's S commands and timed disc reads (`--disc`), and the SPU2's voices, mixing and reverb, with sound RAM read back |
 | `scripts/vif-unpack-probe` | `tests/hardware/vif_unpack_probe.c` | VIF1's UNPACK: VU1's memory and VIF1's registers after packets of every format, cycle, mode and mask |
 
 `gs-probe` and `vu-probe` compare against the emulator themselves, through `gs-replay` and
@@ -107,7 +107,10 @@ line with how often: IPU commands with their options and how they ended, VIF cod
 formats with the cycle, mode and mask they run under, DMA channel starts and tags with D_CTRL's
 settings, GIF tags and register descriptors, the modes each GS primitive draws in (primitive
 flags, texture formats and functions, filtering, wrapping, blending, the tests, the buffers'
-formats), GS transfers and privileged registers, and SIO2 and CDVD commands. With `--elf`, it
+formats), GS transfers and privileged registers, SIO2 and CDVD commands, and the SPU2: each
+voice's settings as it's keyed on (envelope modes, pitch, noise, modulation, reverb), the
+attributes cores are given, AutoDMA, volume sweeps, the registers polled, voices' loops and ends,
+and IRQs. With `--elf`, it
 counts from when the program starts, so the BIOS's boot isn't counted with it. `gs-replay
 --usage` does the same for a GS probe's commands. Counting costs nothing while it's off.
 
@@ -122,7 +125,7 @@ counts from when the program starts, so the BIOS's boot isn't counted with it. `
 A feature in the report has never been compared with a PS2, however well it seems to work, so
 the report says which probe to write next, and its stretch says which checkpoint reproduces it.
 The census doesn't cover the CPUs' instructions, which the decoder and the differential tests
-cover instead, nor the SPU2.
+cover instead.
 
 ## Looking into a fault
 

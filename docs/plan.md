@@ -438,6 +438,19 @@ fault becomes a small test, run on the PS2, fixed, and documented.
 - [x] The SPU2's voices, measured on a PS2 (`scripts/iop-probe --only spu`,
       [spu2-hardware.md](spu2-hardware.md)): envelope rounding and phase timing, key on's
       latency, NAX as the fetch pointer, flags at fetch, and voices that never stop, fixed
+- [x] The SPU2's sound RAM read back on a PS2: the rings each core writes there each sample, and
+      through them its decoding (what's heard runs ahead of the fetching; prediction and
+      interpolation sum before rounding) and its mixing (the output mix's bit order, bit 14,
+      input without AutoDMA, volumes rounding down), fixed; 5 of 971 samples one apart
+- [x] The SPU2's reverb, held to a PS2: sides on alternate samples, 39-tap filters, always
+      heard, a plain effect volume, the cursor between the sides; within one by path
+- [x] The SPU2 in the census: the games send nearly every voice to the reverb, poll NAX and
+      ENVX, use IRQs and AutoDMA, and never noise or sweeps
+- [ ] The SPU2's IRQ address, from voices' fetches and from the reverb, against a PS2
+- [ ] AutoDMA against a PS2: the emulator clears what it plays, which nothing has measured
+- [ ] The Gaussian table's entries one by one; attribute bit 15; core 1's attribute bit 0
+- [ ] The game recipes timed again for the drive's real read times, so they can drop
+      `--instant-disc`
 - [x] A census of what programs ask of the hardware (`--usage`), and `scripts/usage`, which runs
       every recipe and says what the games use that no probe has: the way to choose what to
       measure next, instead of playing for faults
