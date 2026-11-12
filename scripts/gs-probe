@@ -1070,6 +1070,137 @@ def texture_functions(seed):
     return commands
 
 
+# What the census found games use that no suite had: depth tests off and NEVER, frame masks
+# whole and partial, scanline masks, (Cs - Cd) * FIX + Cd, AA1, and frames and depth buffers in
+# the Z formats and PSMCT16S.
+PSMZ16S = 0x3A
+AA1 = 1 << 7
+
+
+def depth_tests(seed):
+    """Sprites over a random frame and Z buffer, with every depth test, the test switched off
+    (ZTE 0) or on, and Z writes masked or not; the frame and the Z buffer are both read back.
+    Sprites have one Z, so this is the tests alone: Z across triangles is still open."""
+    random_ = random.Random(seed)
+    commands = Commands()
+    setup(commands)
+    random_background(commands, random_, FRAME_PAGE)
+    random_background(commands, random_, Z_PAGE, PSMZ32)
+    for index, (x, y) in enumerate(cells()):
+        scissor(commands, x, y, x + CELL - 1, y + CELL - 1)
+        zte = index % 4 != 0
+        commands.reg(TEST_1, (int(zte) << 16) | (random_.randrange(4) << 17))
+        commands.reg(ZBUF_1, Z_PAGE | (random_.randrange(2) << 32))
+        commands.reg(PRIM, SPRITE)
+        color(commands, random_.randrange(256), random_.randrange(256), random_.randrange(256))
+        z = random_.getrandbits(32)
+        commands.reg(XYZ2, x * 16 + 8 | (y * 16 + 8) << 16 | z << 32)
+        commands.reg(XYZ2, (x + CELL) * 16 - 8 | ((y + CELL) * 16 - 8) << 16 | z << 32)
+    commands.read(FRAME_PAGE, PSMCT32)
+    commands.read(Z_PAGE, PSMZ32)
+    return commands
+
+
+def frame_masks(seed):
+    """Sprites over a random frame through FBMSK, random, all ones or none, and each SCANMSK."""
+    random_ = random.Random(seed)
+    commands = Commands()
+    setup(commands)
+    random_background(commands, random_, FRAME_PAGE)
+    for index, (x, y) in enumerate(cells()):
+        scissor(commands, x, y, x + CELL - 1, y + CELL - 1)
+        mask = [random_.getrandbits(32), 0xFFFFFFFF, 0, 0xFF00FF00][index % 4]
+        commands.reg(FRAME_1, FRAME_PAGE | ((WIDTH // 64) << 16) | mask << 32)
+        commands.reg(SCANMSK, [0, 2, 3, 1][(index // 4) % 4])
+        commands.reg(PRIM, SPRITE)
+        color(commands, random_.randrange(256), random_.randrange(256), random_.randrange(256),
+              random_.randrange(256))
+        vertex(commands, x * 16 + 8, y * 16 + 8)
+        vertex(commands, (x + CELL) * 16 - 8, (y + CELL) * 16 - 8)
+    commands.reg(SCANMSK, 0)
+    commands.read(FRAME_PAGE, PSMCT32)
+    return commands
+
+
+def blend_fix(seed):
+    """(Cs - Cd) * FIX + Cd with random FIX, over a random frame."""
+    random_ = random.Random(seed)
+    commands = Commands()
+    setup(commands)
+    random_background(commands, random_, FRAME_PAGE)
+    for x, y in cells():
+        scissor(commands, x, y, x + CELL - 1, y + CELL - 1)
+        # A = Cs, B = Cd, C = FIX, D = Cd.
+        commands.reg(ALPHA_1, 0 | 1 << 2 | 2 << 4 | 1 << 6 | random_.randrange(256) << 32)
+        commands.reg(PRIM, SPRITE | BLENDED)
+        color(commands, random_.randrange(256), random_.randrange(256), random_.randrange(256),
+              random_.randrange(256))
+        vertex(commands, x * 16, y * 16)
+        vertex(commands, (x + CELL) * 16, (y + CELL) * 16)
+    commands.read(FRAME_PAGE, PSMCT32)
+    return commands
+
+
+def antialiased(seed):
+    """AA1 on flat lines and triangles, blended and not, over a random frame: how the GS covers
+    an edge's pixels with AA1 is still open, so this keeps what a PS2 does for when it's taken
+    up."""
+    random_ = random.Random(seed)
+    commands = Commands()
+    setup(commands)
+    random_background(commands, random_, FRAME_PAGE)
+    for index, (x, y) in enumerate(cells()):
+        scissor(commands, x, y, x + CELL - 1, y + CELL - 1)
+        commands.reg(ALPHA_1, 0 | 1 << 2 | 0 << 4 | 1 << 6)  # A = Cs, B = Cd, C = As, D = Cd
+        kind = LINE if index % 2 else TRIANGLE
+        commands.reg(PRIM, kind | AA1 | (BLENDED if index % 4 < 2 else 0))
+        color(commands, random_.randrange(256), random_.randrange(256), random_.randrange(256),
+              random_.randrange(256))
+        for _ in range(2 if kind == LINE else 3):
+            px, py = point_in(random_, x, y, 0)
+            vertex(commands, px, py)
+    commands.read(FRAME_PAGE, PSMCT32)
+    return commands
+
+
+def z_formats(seed):
+    """Sprites drawn into frames in PSMZ24 and PSMCT16S, and with a depth buffer in PSMZ16S,
+    each read back raw. Sprites, with one Z, keep this to the formats."""
+    random_ = random.Random(seed)
+    commands = Commands()
+    setup(commands, z_writes=True)
+    # Every region filled with random bits, written raw: the formats read them as they will.
+    for part in range(4):
+        random_background(commands, random_, FRAME_PAGE + part * 16, PSMCT32, 64)
+        random_background(commands, random_, Z_PAGE + part * 16, PSMCT32, 64)
+    for part, (frame_psm, z_psm, z_test) in enumerate([(PSMZ24, PSMZ32, False),
+                                                       (PSMCT16S, PSMZ32, False),
+                                                       (PSMCT32, PSMZ16S, True),
+                                                       (PSMZ24, PSMZ16S, True)]):
+        page = FRAME_PAGE + part * 16
+        z_page = Z_PAGE + part * 16
+        commands.reg(FRAME_1, page | ((WIDTH // 64) << 16) | (frame_psm << 24))
+        commands.reg(ZBUF_1, z_page | ((z_psm & 0xF) << 24))
+        commands.reg(TEST_1, (1 << 16) | ((2 if z_test else 1) << 17))
+        for column in range(COLUMNS):
+            x, y = column * CELL, part * 64
+            scissor(commands, x, y, x + CELL - 1, y + 63)
+            commands.reg(XYOFFSET_1, 0)
+            commands.reg(PRIM, SPRITE)
+            color(commands, random_.randrange(256), random_.randrange(256),
+                  random_.randrange(256), random_.randrange(256))
+            z = random_.getrandbits(32)
+            for _ in range(2):
+                px, py = point_in(random_, x, y, 0)
+                commands.reg(XYZ2, px | (py + random_.randrange(32) * 16) << 16 | z << 32)
+    # Read back raw, as 32-bit words: a 16-bit region's 64 rows are a 32-bit one's 32.
+    for part, (frame_psm, z_psm) in enumerate([(PSMZ24, PSMZ32), (PSMCT16S, PSMZ32),
+                                               (PSMCT32, PSMZ16S), (PSMZ24, PSMZ16S)]):
+        commands.read(FRAME_PAGE + part * 16, PSMCT32, 32 if frame_psm == PSMCT16S else 64)
+        commands.read(Z_PAGE + part * 16, PSMCT32, 32 if z_psm == PSMZ16S else 64)
+    return commands
+
+
 SUITES = {
     "flat-triangles": lambda: triangles(False, 1),
     "gouraud-triangles": lambda: triangles(True, 2),
@@ -1131,6 +1262,11 @@ SUITES = {
     "marked-mipmaps": lambda: marked_mipmaps(32, [0, 1, 2, 3, 4, 5]),
     "marked-bilinear-mipmaps": lambda: marked_mipmaps(33, [1, 4, 5]),
     "texture-formats": lambda: texture_formats(34),
+    "depth-tests": lambda: depth_tests(40),
+    "frame-masks": lambda: frame_masks(41),
+    "blend-fix": lambda: blend_fix(42),
+    "antialiased": lambda: antialiased(44),
+    "z-formats": lambda: z_formats(43),
     "texture-functions": lambda: texture_functions(35),
 }
 # Each colour suite again, measuring depth: the same triangles, red as Z, named z-<suite>.

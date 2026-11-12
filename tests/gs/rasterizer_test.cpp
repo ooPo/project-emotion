@@ -97,6 +97,9 @@ public:
 
 } // namespace
 
+// The depth test on, always passing: with it off (ZTE 0), a PS2 writes no Z.
+constexpr u64 depth_always = (1u << 16) | (1u << 17);
+
 TEST_CASE("a point draws one pixel") {
     Rig rig;
     rig.set(Gs::reg_prim, prim_point);
@@ -185,6 +188,7 @@ TEST_CASE("sprite colour and depth come from the last vertex") {
     Rig rig;
     rig.set(Gs::reg_prim, prim_sprite);
     rig.set(Gs::reg_zbuf_1, u64{z_page});
+    rig.set(Gs::reg_test_1, depth_always);
 
     rig.color(red);
     rig.vertex(0, 0, 100);
@@ -480,6 +484,7 @@ TEST_CASE("ZMSK stops depth writes") {
 TEST_CASE("Z interpolates across a triangle") {
     Rig rig;
     rig.set(Gs::reg_zbuf_1, u64{z_page});
+    rig.set(Gs::reg_test_1, depth_always);
     rig.set(Gs::reg_prim, prim_triangle);
     rig.color(red);
 
@@ -493,6 +498,7 @@ TEST_CASE("Z interpolates across a triangle") {
 TEST_CASE("16-bit depth clamps to its range") {
     Rig rig;
     rig.set(Gs::reg_zbuf_1, u64{z_page} | (u64{0x2} << 24));
+    rig.set(Gs::reg_test_1, depth_always);
 
     rig.draw_sprite(0, 0, 1, 1, red, 0x123456);
 
@@ -518,7 +524,7 @@ TEST_CASE("alpha test failure follows AFAIL") {
         CHECK(rig.stored_z(0, 0) == 0);
     }
     SECTION("ZB_ONLY writes depth") {
-        rig.set(Gs::reg_test_1, alpha_never | (2u << 12));
+        rig.set(Gs::reg_test_1, alpha_never | (2u << 12) | depth_always);
         rig.draw_sprite(0, 0, 1, 1, red, 5);
         CHECK(rig.pixel(0, 0) == clear);
         CHECK(rig.stored_z(0, 0) == 5);
@@ -1181,4 +1187,15 @@ TEST_CASE("MTBA lays levels 1 to 3 out after the texture") {
     CHECK(((mips >> 14) & 0x3F) == 1);
     CHECK(((mips >> 20) & 0x3FFF) == texture_base + 16 + 4);
     CHECK(((mips >> 40) & 0x3FFF) == texture_base + 16 + 4 + 1);
+}
+
+TEST_CASE("with the depth test off, every pixel passes and none writes Z") {
+    Rig rig;
+    rig.set(Gs::reg_zbuf_1, u64{z_page});
+    rig.set(Gs::reg_test_1, 0); // ZTE 0, ZTST NEVER
+
+    rig.draw_sprite(0, 0, 1, 1, red, 5);
+
+    CHECK(rig.pixel(0, 0) == red);
+    CHECK(rig.stored_z(0, 0) == 0);
 }

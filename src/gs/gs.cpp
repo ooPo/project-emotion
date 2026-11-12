@@ -307,7 +307,7 @@ void Gs::draw_primitive() {
                                  static_cast<Psm>(bits(primitive.frame, 29, 24))));
     if (!bit(primitive.zbuf, 32)) {
         drawn_pages_.add(image_pages(static_cast<u32>(bits(primitive.zbuf, 8, 0)) * 32, width,
-                                     lines, static_cast<Psm>(bits(primitive.zbuf, 27, 24) | 0x30)));
+                                     lines, z_buffer_layout(primitive)));
     }
 }
 

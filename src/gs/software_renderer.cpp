@@ -101,7 +101,7 @@ public:
               vram.surface(static_cast<Psm>(bits(p_.frame, 29, 24)),
                            static_cast<u32>(bits(p_.frame, 8, 0)) * blocks_per_frame_unit,
                            static_cast<u32>(bits(p_.frame, 21, 16)))},
-          z_surface_{vram.surface(static_cast<Psm>(bits(p_.zbuf, 27, 24) | 0x30),
+          z_surface_{vram.surface(z_buffer_layout(p_),
                                   static_cast<u32>(bits(p_.zbuf, 8, 0)) * blocks_per_frame_unit,
                                   static_cast<u32>(bits(p_.frame, 21, 16)))} {
         frame_psm_ = static_cast<Psm>(bits(p_.frame, 29, 24));
@@ -109,8 +109,9 @@ public:
         frame_16_bit_ = is_16_bit(frame_psm_);
         frame_no_alpha_ = has_no_alpha(frame_psm_);
 
-        z_psm_ = static_cast<Psm>(bits(p_.zbuf, 27, 24) | 0x30);
-        z_write_ = !bit(p_.zbuf, 32);
+        z_psm_ = z_buffer_psm(p_);
+        // With the depth test off (ZTE 0), every pixel passes and none writes Z, as measured.
+        z_write_ = !bit(p_.zbuf, 32) && bit(p_.test, 16);
         z_limit_ = z_psm_ == Psm::Z32 ? 0xFFFFFFFF : z_psm_ == Psm::Z24 ? 0xFFFFFF : 0xFFFF;
 
         scissor_x0_ = static_cast<s32>(bits(p_.scissor, 10, 0));

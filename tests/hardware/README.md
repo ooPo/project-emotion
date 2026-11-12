@@ -184,6 +184,10 @@ yet.
 | Textures | Every format, palette layout, alpha expansion and texture function | Matches |
 | Other modes | Strips, fans, points, 24-bit buffers, context 2, region clamping, blending, the tests, dithering | Matches |
 | Bilinear and texture coordinates | Off by one in a few pixels | Open |
+| Depth test off | ZTE 0 passes every pixel and writes no Z | Fixed |
+| Z buffer layout | With the frame in a Z format, the Z buffer is laid out as a colour buffer | Fixed |
+| Masks, FIX blending, Z formats | FBMSK, SCANMSK, (Cs - Cd) * FIX + Cd, PSMZ24 and PSMCT16S frames, PSMZ16S depth | Matches |
+| AA1 | Edges of antialiased lines and triangles | Open; measured |
 
 ### VU1, in [vu-hardware.md](../../docs/vu-hardware.md)
 

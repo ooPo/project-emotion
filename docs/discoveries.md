@@ -2389,6 +2389,18 @@ REGLIST, where the emulator had sent it. Two things the suites ran into belong t
 are already open there: sprites' texture coordinates landing on a texel's edge, and fog across
 Gouraud triangles; the suites keep clear of them.
 
+### The depth test switched off, and a Z buffer behind a Z-format frame
+
+*Measured, and fixed.* Next in the census came modes of the GS's that no suite drew with, among
+them two that Final Fantasy X and Gran Turismo 4 use by the million: the depth test switched off
+(ZTE 0), and frames in Z formats. With ZTE 0 a PS2 draws every pixel, whatever the test, but
+writes no Z; the emulator wrote it. And with the frame in PSMZ24, a Z buffer in PSMZ32 isn't laid
+out as PSMZ32 at all, but as PSMCT32: its Z for pixel (0, 0) lands where a colour buffer's would.
+Transfers between the formats keep the usual renumbering of blocks, so it's the drawing that
+lays the Z buffer out the other way from the frame. The first runs blamed both on Z's known
+interpolation, until sprites, which have one Z, took that out. Gran Turismo 4's race now draws a
+little differently. AA1, also in the census, differs along every edge, and stays open.
+
 ### What playing the SPU2 as a console does costs
 
 *Observed.* With the SPU2's voices never stopping, all 48 decode every sample, and each core's

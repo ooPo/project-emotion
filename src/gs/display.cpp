@@ -459,7 +459,7 @@ VramPages primitive_z_pages(const GsPrimitive& primitive) {
     const u32 lines = static_cast<u32>(bits(primitive.scissor, 58, 48)) + 1;
     return image_pages(static_cast<u32>(bits(primitive.zbuf, 8, 0)) * 32,
                        static_cast<u32>(bits(primitive.frame, 21, 16)), lines,
-                       static_cast<Psm>(bits(primitive.zbuf, 27, 24) | 0x30));
+                       z_buffer_layout(primitive));
 }
 
 // Bands keep to their own rows only while every primitive draws to the same place. A different

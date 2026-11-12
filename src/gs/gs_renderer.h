@@ -67,6 +67,20 @@ struct GsPrimitive {
     u64 scanmsk;
 };
 
+// The Z buffer's format, from ZBUF.
+inline Psm z_buffer_psm(const GsPrimitive& p) {
+    return static_cast<Psm>((p.zbuf >> 24 & 0xF) | 0x30);
+}
+
+// How the Z buffer is laid out in VRAM. A Z format's blocks are its CT twin's, renumbered; but
+// with the frame in a Z format too, a PS2 lays the Z buffer out as the twin, as measured. So the
+// Z buffer is always laid out the other way from the frame.
+inline Psm z_buffer_layout(const GsPrimitive& p) {
+    const Psm psm = z_buffer_psm(p);
+    const bool frame_is_z = (p.frame >> 24 & 0x30) == 0x30;
+    return frame_is_z ? static_cast<Psm>(static_cast<u8>(psm) & 0x0F) : psm;
+}
+
 // Which rows one of several drawing threads owns: stripes of 8, dealt out in turn. Each pixel of a
 // frame or Z buffer has bytes of its own, so threads on different rows never share any.
 struct GsBand {

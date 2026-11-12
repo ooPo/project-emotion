@@ -62,7 +62,8 @@ std::optional<GpuPrimitive> gpu_primitive_of(const GsPrimitive& p, u32 clut_inde
     GpuPrimitive g{};
     g.flags = (p.gouraud ? GpuPrimitive::gouraud : 0) |
               (bit(p.test, 16) ? GpuPrimitive::depth_test : 0) |
-              (!bit(p.zbuf, 32) ? GpuPrimitive::depth_write : 0) |
+              // With ZTE 0 nothing writes Z, as measured.
+              (!bit(p.zbuf, 32) && bit(p.test, 16) ? GpuPrimitive::depth_write : 0) |
               (bit(p.fba, 0) ? GpuPrimitive::force_alpha : 0) |
               (p.fogged ? GpuPrimitive::fogged : 0) | (p.blended ? GpuPrimitive::blended : 0) |
               (bit(p.pabe, 0) ? GpuPrimitive::per_pixel_blend : 0) |
@@ -77,9 +78,10 @@ std::optional<GpuPrimitive> gpu_primitive_of(const GsPrimitive& p, u32 clut_inde
     g.frame_psm = frame_psm;
     g.frame_mask = static_cast<u32>(p.frame >> 32);
     g.z_base = static_cast<u32>(bits(p.zbuf, 8, 0)) * blocks_per_frame_unit;
-    g.z_psm = static_cast<u32>(bits(p.zbuf, 27, 24)) | 0x30;
+    g.z_psm = static_cast<u32>(z_buffer_psm(p));
     g.z_method = static_cast<u32>(bits(p.test, 18, 17));
     g.z_limit = g.z_psm == 0x30 ? 0xFFFFFFFF : g.z_psm == 0x31 ? 0xFFFFFF : 0xFFFF;
+    g.z_psm = static_cast<u32>(z_buffer_layout(p)); // Its layout, which addresses it
     g.alpha_method = static_cast<u32>(bits(p.test, 3, 1));
     g.alpha_reference = static_cast<s32>(bits(p.test, 11, 4));
     g.alpha_fail = static_cast<u32>(bits(p.test, 13, 12));

@@ -247,6 +247,19 @@ What they show so far:
   pair and the odd pixel, at 4 to 8 bits, reach 98.4% of those at best and hardly change the
   rest. The renderers keep the exact plane for depth until it's closer.
 
+**With the depth test off, nothing writes Z** (`depth-tests`). TEST's ZTE of 0 passes every
+pixel, whatever ZTST says, NEVER included, but no pixel writes the Z buffer, even with ZBUF's
+mask clear. Every depth test, on and off, with Z writes masked and not, over a random Z buffer,
+matched in every pixel once the emulator stopped writing Z with ZTE off. Final Fantasy X draws
+millions of primitives so.
+
+**With the frame in a Z format, the Z buffer is laid out as a colour buffer** (`z-formats`). A
+Z format's blocks are its colour twin's, renumbered (block XOR 24), and moving pixels between
+them through transfers bears that out. But with FRAME's own format a Z one, PSMZ24 say, the GS
+writes Z to the Z buffer through the colour layout, not the Z one: the Z for pixel (0, 0) lands
+where PSMCT32's pixel (0, 0) is. So the Z buffer is always laid out the other way from the frame.
+Gran Turismo 4 draws into PSMZ24 frames.
+
 ### Texture coordinates on sprites
 
 Partly solved. For sprites up to 32 pixels across, this rule gave the same texel as the hardware
@@ -405,6 +418,14 @@ These match a PS2's apart from what's already described above:
   context 1 set to draw nothing.
 - **REGION_CLAMP and REGION_REPEAT** (`region-clamp`, `region-repeat`): off by one in a few
   pixels, from texture coordinates' interpolation.
+- **Frame masks and scanline masks** (`frame-masks`): FBMSK random, all ones and none, with
+  every SCANMSK, over a random frame.
+- **(Cs - Cd) * FIX + Cd** (`blend-fix`), with random FIX over a random frame.
+- **Frames in PSMZ24 and PSMCT16S, and a PSMZ16S Z buffer** (`z-formats`), once the Z buffer's
+  layout above was right.
+- **AA1** (`antialiased`) doesn't match: lines and triangles with it differ in most pixels along
+  their edges. The emulator's AA1 is a guess; the suite keeps what a PS2 does for when it's
+  worked out.
 
 ### Whole frames
 
