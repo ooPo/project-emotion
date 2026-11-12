@@ -10,6 +10,18 @@
 //   3 path qwc quadwords...        send GIF packets as they are, through PATH1 (VU1's XGKICK, from
 //                                  its data memory), PATH2 (VIF1's DIRECT) or PATH3 (the GIF's
 //                                  DMA channel), and wait for them; two words a quadword
+//                                  Path 4 is PATH3 as a DMA chain: the first quadword holds
+//                                  CHCR's TTE and TIE bits, the number of tags whose address
+//                                  is an offset into the chain, and the number of quadwords at
+//                                  the end that go to the scratchpad instead; then those tags'
+//                                  indices, four to a quadword; then the chain, from its first
+//                                  tag. A tag's address with bit 31 set is in the scratchpad
+//                                  Path 5 is the same chain on the scratchpad's channel in
+//                                  (SPR-to) instead, to the scratchpad's start, cleared first;
+//                                  then the header's count of the scratchpad's quadwords sent
+//                                  to the GIF as an IMAGE packet, for a transfer set up before. Path 6 puts the packet in the
+//                                  scratchpad, moves it to memory with the scratchpad's channel
+//                                  out (SPR-from) in normal mode, and sends it from there
 // probe.out is every read's data, one after another. scripts/gif-packet-probe sends packets.
 
 #include <dma.h>
@@ -31,6 +43,22 @@
 #define D1_CHCR ((volatile u32*)0x10009000)
 #define D1_MADR ((volatile u32*)0x10009010)
 #define D1_QWC ((volatile u32*)0x10009020)
+#define D2_CHCR ((volatile u32*)0x1000A000)
+#define D2_QWC ((volatile u32*)0x1000A020)
+#define D2_TADR ((volatile u32*)0x1000A030)
+#define D2_ASR0 ((volatile u32*)0x1000A040)
+#define D2_ASR1 ((volatile u32*)0x1000A050)
+#define SCRATCHPAD ((volatile u64*)0x70000000)
+#define D2_MADR ((volatile u32*)0x1000A010)
+#define D8_CHCR ((volatile u32*)0x1000D000)
+#define D8_MADR ((volatile u32*)0x1000D010)
+#define D8_QWC ((volatile u32*)0x1000D020)
+#define D8_SADR ((volatile u32*)0x1000D080)
+#define D9_CHCR ((volatile u32*)0x1000D400)
+#define D9_MADR ((volatile u32*)0x1000D410)
+#define D9_QWC ((volatile u32*)0x1000D420)
+#define D9_TADR ((volatile u32*)0x1000D430)
+#define D9_SADR ((volatile u32*)0x1000D480)
 #define GIF_STAT ((volatile u32*)0x10003020)
 #define VU1_CODE ((volatile u32*)0x11008000)
 #define VU1_DATA ((volatile u32*)0x1100C000)
@@ -148,6 +176,84 @@ static int send_path(u32 path, const u64* quadwords, u32 qwc) {
         FlushCache(0);
         dma_channel_send_normal(DMA_CHANNEL_GIF, path_buffer, qwc, 0, 0);
         dma_channel_wait(DMA_CHANNEL_GIF, 0);
+    } else if (path == 6) {
+        // Into the scratchpad by hand, out through SPR-from to memory, then to the GIF.
+        for (u32 i = 0; i < qwc * 2; ++i) {
+            SCRATCHPAD[i] = quadwords[i];
+        }
+        memset(path_buffer, 0, qwc * 16);
+        FlushCache(0);
+        *D8_SADR = 0;
+        *D8_MADR = (u32)path_buffer & 0x0FFFFFFF;
+        *D8_QWC = qwc;
+        *D8_CHCR = 0x100; // To memory, normal mode, start
+        asm volatile("sync.l");
+        ok = wait_channel(D8_CHCR);
+        FlushCache(0);
+        if (ok) {
+            dma_channel_send_normal(DMA_CHANNEL_GIF, path_buffer, qwc, 0, 0);
+            dma_channel_wait(DMA_CHANNEL_GIF, 0);
+        }
+    } else if (path == 4 || path == 5) {
+        const u32 bits = (u32)quadwords[0];
+        const u32 relocated = (u32)(quadwords[0] >> 32);
+        const u32 in_scratchpad = (u32)quadwords[1];
+        const u32 index_qwc = (relocated + 3) / 4;
+        const u32* indices = (const u32*)(quadwords + 2);
+        const u64* chain = quadwords + 2 + index_qwc * 2;
+        const u32 chain_qwc = qwc - 1 - index_qwc - in_scratchpad;
+        memcpy(path_buffer, chain, chain_qwc * 16);
+        for (u32 i = 0; i < in_scratchpad * 2; ++i) {
+            SCRATCHPAD[i] = chain[chain_qwc * 2 + i];
+        }
+        const u32 base = (u32)path_buffer & 0x0FFFFFFF;
+        for (u32 i = 0; i < relocated; ++i) {
+            u32* tag = (u32*)(path_buffer + indices[i] * 2);
+            tag[1] += base;
+        }
+        FlushCache(0);
+        if (path == 5) {
+            // SPR-to fills the scratchpad from its start; what it carried then goes on to the
+            // GIF from there.
+            for (u32 i = 0; i < 1024; ++i) {
+                SCRATCHPAD[i] = 0;
+            }
+            *D9_QWC = 0;
+            *D9_TADR = base;
+            *D9_SADR = 0;
+            *D9_CHCR = 0x105 | (bits & 0xC0);
+            asm volatile("sync.l");
+            ok = wait_channel(D9_CHCR);
+            const u32 carried = (u32)(quadwords[1] >> 32);
+            if (ok && carried != 0) {
+                // An IMAGE tag, then the scratchpad as its data.
+                static u64 image_tag[2] __attribute__((aligned(16)));
+                image_tag[0] = carried | 1ull << 15 | 2ull << 58;
+                image_tag[1] = 0;
+                FlushCache(0);
+                dma_channel_send_normal(DMA_CHANNEL_GIF, image_tag, 1, 0, 0);
+                dma_channel_wait(DMA_CHANNEL_GIF, 0);
+                *D2_MADR = 0x80000000;
+                *D2_QWC = carried;
+                *D2_CHCR = 0x101;
+                asm volatile("sync.l");
+                ok = wait_channel(D2_CHCR);
+            }
+            *(volatile u32*)0x1000E010 = 1u << 9;
+        } else {
+            *D2_QWC = 0;
+            *D2_TADR = base;
+            *D2_ASR0 = 0;
+            *D2_ASR1 = 0;
+            *D2_CHCR = 0x105 | (bits & 0xC0); // From memory, chain mode, start, with TTE and TIE
+            asm volatile("sync.l");
+            ok = wait_channel(D2_CHCR);
+        }
+        if (!ok) {
+            *D2_CHCR = 0;
+            *D9_CHCR = 0;
+        }
+        *(volatile u32*)0x1000E010 = 1u << 2; // The channel's flag in D_STAT, which TIE raises
     } else if (path == 2) {
         u32* codes = (u32*)path_buffer;
         codes[0] = 0;              // NOP

@@ -72,6 +72,25 @@ the tag's data: CHCR keeps the CALL and an ASP of 2, TADR the tag's address, MAD
 QWC its count. The emulator had pushed a third address. Whether the stop flags the channel's
 interrupt isn't measured.
 
+### The GIF's channel and the scratchpad's
+
+`scripts/gif-packet-probe` holds the other channels games chain on to the console, through what
+arrives. Its `gif-chains` suite sends GIF packets on the GIF's channel in chain mode, three
+strips to a cell. Every kind of tag carries its data in order and skips what it should: CNT,
+NEXT over a decoy, REF and REFE elsewhere, CALL to two deep with data on the CALL and the RET,
+empty tags of every kind, a packet split across a CNT and a REF, and REF from the scratchpad.
+With TIE, a tag's IRQ bit stops the chain once that tag's data has gone, an empty NEXT's straight
+away; without TIE it runs on. With TTE the GIF draws the same: the upper half of a tag it's
+given reads as a GIF tag with NLOOP 0.
+
+Its `gif-scratchpad` suite chains into the scratchpad (SPR-to), then sends the scratchpad to
+VRAM as an IMAGE and reads it back exactly. REF, REFE, CNT, NEXT, END and empty tags fill it as
+they should, and the IRQ bit with TIE stops after its tag. **With TTE, SPR-to writes each tag's
+whole quadword into the scratchpad ahead of its data,** the DMA tag in the lower half and what
+was in the upper; the emulator had written only the data, and Tekken Tag Tournament's character
+select screen drew empty grey panels for want of them. A normal transfer out of the
+scratchpad (SPR-from) to memory, drawn from there, matches.
+
 ### The fields a vector hasn't got
 
 The manual leaves them undefined. A PS2 writes:

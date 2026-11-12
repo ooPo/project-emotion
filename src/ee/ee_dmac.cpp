@@ -395,6 +395,12 @@ bool EeDmac::read_tag(u32 index) {
 
     // A VIF takes only a tag's upper half, which can carry VIF codes or the data of one, and
     // knows the tag for what it is even in the middle of a command; a mark tells it.
+    // Into the scratchpad, TTE writes the whole tag ahead of its data, as measured on a PS2
+    // (scripts/gif-packet-probe's gif-scratchpad).
+    if (index == channel_to_scratchpad && (channel.chcr & chcr_tte) != 0) {
+        write_memory(memory_scratchpad | channel.sadr, tag);
+        channel.sadr = (channel.sadr + quadword_size) & scratchpad_mask;
+    }
     if (transfers_tag) {
         u128 transferred{};
         transferred.dwords[1] = tag.dwords[1];

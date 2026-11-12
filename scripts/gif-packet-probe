@@ -466,7 +466,265 @@ def more():
     return commands
 
 
-SUITES = {"gif-packed": packed, "gif-tags": tags, "gif-paths": paths, "gif-more": more}
+CNT, NEXT, REF, REFS, REFE, CALL, RET, END = 1, 2, 3, 4, 0, 5, 6, 7
+
+
+class Chain:
+    """A DMA chain for the GIF's channel, built quadword by quadword. Tags with an address name a
+    place in the chain by its quadword index, which the probe relocates; or, with `scratchpad`,
+    a quadword of the scratchpad, where `spr` quadwords are put."""
+
+    def __init__(self):
+        self.quadwords = []
+        self.relocated = []
+        self.spr = []
+
+    def here(self):
+        return len(self.quadwords)
+
+    def tag(self, id, qwc, at=None, irq=False, upper=0, scratchpad=False):
+        address = 0
+        if at is not None:
+            address = at * 16 | (1 << 31 if scratchpad else 0)
+            if not scratchpad:
+                self.relocated.append(len(self.quadwords))
+        self.quadwords.append(qwc | id << 28 | int(irq) << 31 | address << 32 | upper << 64)
+        return len(self.quadwords) - 1
+
+    def patch(self, index, at):
+        """Points an earlier tag at a place in the chain decided later."""
+        self.quadwords[index] = (self.quadwords[index] & ~(0xFFFFFFFF << 32)) | at * 16 << 32
+        if index not in self.relocated:
+            self.relocated.append(index)
+
+    def data(self, quadwords):
+        self.quadwords += quadwords
+
+    def image(self, tte=False, tie=False, carried=0):
+        """`carried` is, for SPR-to, how many quadwords it should leave in the scratchpad, which
+        then go to the GIF."""
+        header = (int(tte) << 6 | int(tie) << 7 | len(self.relocated) << 32 | len(self.spr) << 64 |
+                  carried << 96)
+        indices = self.relocated + [0] * (-len(self.relocated) % 4)
+        index_quadwords = [sum(indices[i + j] << (32 * j) for j in range(4))
+                           for i in range(0, len(indices), 4)]
+        return [header] + index_quadwords + self.quadwords + self.spr
+
+
+def chains():
+    """GIF packets through the GIF's DMA channel in chain mode, a cell each: every kind of tag,
+    CALL and RET to two deep, empty tags, a packet split across tags, REF from the scratchpad, a
+    tag's IRQ bit with TIE, which stops the chain after that tag, and without, and TTE."""
+    commands = start()
+    index = 0
+
+    def sprite(x0, y0, x1, y1, colour):
+        return [tag(1, [D_AD, D_RGBAQ, D_XYZ2, D_XYZ2]), ad(gs.PRIM, gs.SPRITE),
+                packed_rgbaq(*colour), packed_xyz2(x0, y0), packed_xyz2(x1, y1)]
+
+    def cell():
+        nonlocal index
+        corners = in_cell(commands, index)
+        index += 1
+        x0, y0, x1, y1 = corners
+        third = (x1 - x0) // 3 // 16 * 16
+        # Three strips across the cell, so that which parts were drawn shows.
+        return [sprite(x0 + i * third, y0, x0 + (i + 1) * third, y1, colour)
+                for i, colour in enumerate([(0xE0, 0x30, 0x30), (0x30, 0xE0, 0x30),
+                                            (0x30, 0x30, 0xE0)])]
+
+    white = lambda: sprite(*in_cell(commands, index - 1), (0xFF, 0xFF, 0xFF))
+
+    def send(chain, **flags):
+        commands.packet(4, chain.image(**flags))
+
+    # CNT, then END with data.
+    a, b, c = cell()
+    ch = Chain()
+    ch.tag(CNT, 5); ch.data(a)
+    ch.tag(CNT, 5); ch.data(b)
+    ch.tag(END, 5); ch.data(c)
+    send(ch)
+    # NEXT over a packet that mustn't be drawn, REF and REFE to data elsewhere.
+    a, b, c = cell()
+    ch = Chain()
+    jump = ch.tag(NEXT, 5); ch.data(a)
+    ch.data(white())
+    ch.patch(jump, ch.here())
+    ref_b = ch.tag(REF, 5)
+    ref_c = ch.tag(REFE, 5)
+    ch.data(white())
+    ch.patch(ref_b, ch.here()); ch.data(b)
+    ch.patch(ref_c, ch.here()); ch.data(c)
+    send(ch)
+    # CALL one deep: the CALL's own data, the subroutine's, then on after the CALL.
+    a, b, c = cell()
+    ch = Chain()
+    call = ch.tag(CALL, 5); ch.data(a)
+    ch.tag(END, 5); ch.data(c)
+    ch.patch(call, ch.here())
+    ch.tag(CNT, 5); ch.data(b)
+    ch.tag(RET, 0)
+    send(ch)
+    # CALL two deep, with RET carrying data.
+    a, b, c = cell()
+    ch = Chain()
+    outer = ch.tag(CALL, 0)
+    ch.tag(END, 5); ch.data(c)
+    ch.patch(outer, ch.here())
+    inner = ch.tag(CALL, 5); ch.data(a)
+    ch.tag(RET, 0)
+    ch.patch(inner, ch.here())
+    ch.tag(RET, 5); ch.data(b)
+    send(ch)
+    # Empty tags of every kind between the packets.
+    a, b, c = cell()
+    ch = Chain()
+    ch.tag(CNT, 0)
+    ch.tag(CNT, 5); ch.data(a)
+    jump = ch.tag(NEXT, 0)
+    ch.patch(jump, ch.here())
+    ch.tag(REF, 0, at=0)
+    call = ch.tag(CALL, 0)
+    ch.tag(CNT, 5); ch.data(c)
+    ch.tag(END, 0)
+    ch.patch(call, ch.here())
+    ch.tag(CNT, 5); ch.data(b)
+    ch.tag(RET, 0)
+    send(ch)
+    # One packet split across tags: its tag and PRIM, then the rest through REF.
+    a, b, c = cell()
+    ch = Chain()
+    ch.tag(CNT, 2); ch.data(a[:2])
+    ref = ch.tag(REF, 3)
+    ch.tag(CNT, 5); ch.data(b)
+    ch.tag(END, 5); ch.data(c)
+    ch.patch(ref, ch.here()); ch.data(a[2:])
+    send(ch)
+    # REF from the scratchpad, and REFE from it to end.
+    a, b, c = cell()
+    ch = Chain()
+    ch.tag(CNT, 5); ch.data(a)
+    ch.tag(REF, 5, at=0, scratchpad=True)
+    ch.tag(REFE, 5, at=5, scratchpad=True)
+    ch.spr = b + c
+    send(ch)
+    # A tag's IRQ bit with TIE: the chain stops after that tag's data.
+    a, b, c = cell()
+    ch = Chain()
+    ch.tag(CNT, 5); ch.data(a)
+    ch.tag(CNT, 5, irq=True); ch.data(b)
+    ch.tag(END, 5); ch.data(c)
+    send(ch, tie=True)
+    # The IRQ bit without TIE: it goes on.
+    a, b, c = cell()
+    ch = Chain()
+    ch.tag(CNT, 5, irq=True); ch.data(a)
+    ch.tag(CNT, 5); ch.data(b)
+    ch.tag(END, 5); ch.data(c)
+    send(ch)
+    # TIE on an empty NEXT with the IRQ bit, as Gran Turismo 4 sends.
+    a, b, c = cell()
+    ch = Chain()
+    ch.tag(CNT, 5); ch.data(a)
+    jump = ch.tag(NEXT, 0, irq=True)
+    ch.patch(jump, ch.here())
+    ch.tag(CNT, 5); ch.data(b)
+    ch.tag(END, 5); ch.data(c)
+    send(ch, tie=True)
+    # TTE: the tags' upper halves go to the GIF too, here all 0, and here not.
+    for upper in (0, 0x0000000E_0000000E):
+        a, b, c = cell()
+        ch = Chain()
+        ch.tag(CNT, 5, upper=upper); ch.data(a)
+        ch.tag(CNT, 5, upper=upper); ch.data(b)
+        ch.tag(END, 5, upper=upper); ch.data(c)
+        send(ch, tte=True)
+    commands.read(gs.FRAME_PAGE, gs.PSMCT32)
+    return commands
+
+
+DUMP_PAGE = 128  # Past the frame and the Z buffer: where the scratchpad is copied to
+
+
+def scratchpad():
+    """The scratchpad's channels. Chains into it (SPR-to) of REF, REFE, CNT, NEXT and END, with
+    TTE and without, and a tag's IRQ bit with TIE, each into a cleared scratchpad, which then
+    goes to VRAM as an IMAGE, a row each, and is read back exactly. And a transfer out of it
+    (SPR-from) in normal mode, of a packet that then draws."""
+    commands = start()
+    row = 0
+    dumped = 24
+    # The rows the dumps go in, cleared: VRAM there holds what was left in it.
+    gs.upload(commands, DUMP_PAGE * 32, gs.WIDTH // 64, gs.PSMCT32, gs.WIDTH, 8,
+              [0] * (gs.WIDTH * 8))
+
+    def data(n, mark):
+        return [mark << 120 | i << 64 | 0x1234_0000 + i for i in range(n)]
+
+    def dump(chain, **flags):
+        nonlocal row
+        commands.reg(gs.BITBLTBUF, (DUMP_PAGE * 32) << 32 | (gs.WIDTH // 64) << 48 |
+                     gs.PSMCT32 << 56)
+        commands.reg(gs.TRXPOS, row << 48)
+        commands.reg(gs.TRXREG, dumped * 4 | 1 << 32)
+        commands.reg(gs.TRXDIR, 0)
+        commands.packet(5, chain.image(carried=dumped, **flags))
+        row += 1
+
+    def three():
+        ch = Chain()
+        ch.tag(CNT, 3, upper=0xAAAA_0001); ch.data(data(3, 1))
+        ch.tag(CNT, 3, upper=0xAAAA_0002); ch.data(data(3, 2))
+        ch.tag(END, 3, upper=0xAAAA_0003); ch.data(data(3, 3))
+        return ch
+
+    # REF and REFE, as Okami and Tekken 5 send, and REF from far apart.
+    ch = Chain()
+    r1 = ch.tag(REF, 4)
+    r2 = ch.tag(REF, 2)
+    r3 = ch.tag(REFE, 3)
+    ch.data(data(5, 9))
+    ch.patch(r2, ch.here()); ch.data(data(2, 2))
+    ch.patch(r1, ch.here()); ch.data(data(4, 1))
+    ch.patch(r3, ch.here()); ch.data(data(3, 3))
+    dump(ch)
+    # CNT, NEXT and END, and empty tags.
+    ch = Chain()
+    ch.tag(CNT, 3); ch.data(data(3, 1))
+    ch.tag(CNT, 0)
+    jump = ch.tag(NEXT, 2); ch.data(data(2, 2))
+    ch.data(data(4, 9))
+    ch.patch(jump, ch.here())
+    ch.tag(END, 3); ch.data(data(3, 3))
+    dump(ch)
+    # TTE, as Tekken Tag sends: whether, and how much of, each tag goes into the scratchpad.
+    dump(three(), tte=True)
+    dump(three())
+    # The IRQ bit with TIE stops it after that tag.
+    ch = Chain()
+    ch.tag(CNT, 3); ch.data(data(3, 1))
+    ch.tag(CNT, 3, irq=True); ch.data(data(3, 2))
+    ch.tag(END, 3); ch.data(data(3, 3))
+    dump(ch, tie=True)
+    commands.reg(gs.TEXFLUSH, 0)
+    commands.read(DUMP_PAGE, gs.PSMCT32, height=8)
+
+    # SPR-from, normal mode: a packet drawing three strips, through the scratchpad.
+    x0, y0, x1, y1 = in_cell(commands, 0)
+    third = (x1 - x0) // 3 // 16 * 16
+    packet = []
+    for i, colour in enumerate([(0xE0, 0x30, 0x30), (0x30, 0xE0, 0x30), (0x30, 0x30, 0xE0)]):
+        packet += [tag(1, [D_AD, D_RGBAQ, D_XYZ2, D_XYZ2]), ad(gs.PRIM, gs.SPRITE),
+                   packed_rgbaq(*colour), packed_xyz2(x0 + i * third, y0),
+                   packed_xyz2(x0 + (i + 1) * third, y1)]
+    commands.packet(6, packet)
+    commands.read(gs.FRAME_PAGE, gs.PSMCT32)
+    return commands
+
+
+SUITES = {"gif-packed": packed, "gif-tags": tags, "gif-paths": paths, "gif-more": more,
+          "gif-chains": chains, "gif-scratchpad": scratchpad}
 
 
 def run_in_emulator(commands):

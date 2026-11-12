@@ -414,6 +414,22 @@ TEST_CASE("DMA moves data between memory and the scratchpad, through SADR") {
         CHECK((ps2.bus.read<u32>(to_scratchpad) & start) == 0);
     }
 
+    SECTION("a chain in with TTE writes each whole tag ahead of its data") {
+        ps2.bus.write<u32>(0x2000, 0x55667788);
+        ps2.bus.write<u32>(0x1000, tag_refe | 1);
+        ps2.bus.write<u32>(0x1004, 0x2000);
+        ps2.bus.write<u32>(0x1008, 0xAABBCCDD);
+        ps2.bus.write<u32>(to_scratchpad + qwc, 0);
+        ps2.bus.write<u32>(to_scratchpad + tadr, 0x1000);
+        ps2.bus.write<u32>(to_scratchpad + sadr, 0x80);
+        ps2.bus.write<u32>(to_scratchpad, start | chain_mode | 1u << 6);
+        ps2.machine.run_until(1000 * ticks_per_ee_cycle);
+
+        CHECK(ps2.ee.state().scratchpad[0x80] == 0x01); // The tag
+        CHECK(ps2.ee.state().scratchpad[0x88] == 0xDD); // Its upper half too
+        CHECK(ps2.ee.state().scratchpad[0x90] == 0x88); // Then the data
+    }
+
     SECTION("a normal transfer out") {
         ps2.ee.state().scratchpad[0x10] = 0xAB;
         ps2.bus.write<u32>(from_scratchpad + madr, 0x3000);

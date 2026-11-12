@@ -61,7 +61,7 @@ in the data cache, so each suite's first test read whatever memory held before.
 |---|---|---|---|---|---|
 | `scripts/gs-probe` | `gs_probe.c` | The GS: coverage, colour, depth, texturing, blending, fog, the tests, lines, mipmaps, texture formats; primitives one to a 32x32 cell, VRAM read back | `probe.cmd`, `GSPROBE1` | `gs-replay` | `<suite>.cmd.gz`, `<suite>.out.gz` |
 | `scripts/gs-frame` | `gs_probe.c` | Whole frames that `ps2emu --record-gs` recorded, all of VRAM read back | `<name>.rec`, `GSPROBE1` | `gs-replay` | `frame-<name>.*` (free samples only) |
-| `scripts/gif-packet-probe` | `gs_probe.c` | The GIF: packed formats, REGLIST, IMAGE, tags' NLOOP, NREG and PRE, through PATH1, PATH2 and PATH3; packets drawing one to a cell, VRAM read back | `probe.cmd`, `GSPROBE1` | whole emulator | `gif-<suite>.cmd.gz`, `.out.gz` |
+| `scripts/gif-packet-probe` | `gs_probe.c` | The GIF: packed formats, REGLIST, IMAGE, tags' NLOOP, NREG and PRE, through PATH1, PATH2 and PATH3; the GIF's channel in chain mode; the scratchpad's channels; packets drawing one to a cell, VRAM read back | `probe.cmd`, `GSPROBE1` | whole emulator | `gif-<suite>.cmd.gz`, `.out.gz` |
 | `scripts/vu-probe` | `vu_probe.c` | VU1: Q's and P's latencies, flags, waits, hazards, random numbers | `probe.cmd`, `VUPROBE1` | `vu-replay` | `vu-<suite>.*` |
 | `scripts/ipu-probe` | `ipu_probe.c` | The IPU: every command's registers and output, for bitstreams coded to order | `probe.in`, `IPUPROB1` | whole emulator | `ipu-<suite>.in.gz`, `.out.gz` |
 | `scripts/vif-unpack-probe` | `vif_unpack_probe.c` | VIF1's UNPACK, starting VU1, DMA chains, the MFIFO; VU1 memory and registers read back | `probe.in`, `VIFPROB2` | whole emulator | `vif-<suite>.in.gz`, `.out.gz` |
@@ -85,7 +85,11 @@ this is a summary.
 kind and its operands, ending with 0. Kind 1, `register value`, writes a GS register, through
 PATH3 as A+D. Kind 2, `bitbltbuf trxpos trxreg qwc`, reads `qwc` quadwords of VRAM back. Kind 3,
 `path qwc quadwords...`, sends GIF packets as they are through PATH1 (copied to VU1's data
-memory and kicked by a microprogram), PATH2 (behind VIF1's DIRECT) or PATH3. The
+memory and kicked by a microprogram), PATH2 (behind VIF1's DIRECT) or PATH3. Path 4 is PATH3
+as a DMA chain: a header quadword with CHCR's TTE and TIE, the number of tags to relocate and of
+quadwords for the scratchpad, then those tags' indices, then the chain. Path 5 runs the same
+chain into the scratchpad (SPR-to) and sends the scratchpad on to the GIF as an IMAGE, so it can
+be read back; path 6 moves a packet out of the scratchpad (SPR-from) and sends it from memory. The
 output is every read's data, one after another; most suites read the 512x256 frame once, as
 32-bit words, so the output is a picture. `gs-frame`'s recordings use the same format and begin
 by writing what VRAM held.
@@ -232,6 +236,9 @@ yet.
 | DMA chains | Every tag, CALL and RET, IRQ with TIE | Matches |
 | DMA third CALL | A CALL with the address stack full stops the channel at the tag | Fixed; whether it interrupts is open |
 | DMA MFIFO | Channel 8 into the ring from the scratchpad, VIF1 draining across its end | Matches |
+| DMA GIF chains | Every tag, CALL and RET, empty tags, REF from the scratchpad, TIE, TTE | Matches |
+| DMA scratchpad | SPR-to chains of every tag, TIE; SPR-from normal | Matches |
+| DMA SPR-to TTE | Each tag's whole quadword written into the scratchpad ahead of its data | Fixed |
 
 ### The IOP, in [iop-hardware.md](../../docs/iop-hardware.md)
 

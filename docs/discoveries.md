@@ -2119,6 +2119,12 @@ nothing. So the grey panel is the screen waiting for a player, not a fault. `scr
 now presses Cross there. Whether the console shows the same before a press can't be checked
 here: the console is American and won't boot the disc.
 
+*Corrected, 2026-11-12.* The grey panel was a fault after all, upstream of the GS, where the
+recorded frames couldn't show it. The game chains data into the scratchpad with TTE, and a PS2
+writes each tag there ahead of its data, which the emulator didn't. With that measured and fixed
+(see "SPR-to with TTE writes the whole tag into the scratchpad"), the screen at 50 s shows the
+portraits, a character and the timer without any press.
+
 ### Dithering's and depth ramps' large differences were a way of counting
 
 *Observed.* `gs-probe` gave dithering a worst difference of 225 and depth ramps one of 255,
@@ -2453,6 +2459,16 @@ the network: the probes now mask it.
 half just played, and none up front; it plays from the same free-running position as without
 AutoDMA, and doesn't clear what it played. The emulator had taken two blocks at once, reset the
 position, and zeroed each sample played (`scripts/iop-probe --only autodma`).
+
+### SPR-to with TTE writes the whole tag into the scratchpad
+
+*Measured.* Chained into the scratchpad with TTE, each tag's whole quadword lands there ahead of
+its data, where a VIF is given only the tag's upper half and the GIF draws as if given nothing.
+Tekken Tag Tournament chains into the scratchpad with TTE, and with the tags there its character
+select screen draws its portraits, characters and timer, where it had drawn empty grey panels.
+The same suites found every tag of the
+GIF's channel, and of SPR-to, carrying its data as the manual says, and TIE stopping after a tag
+with its IRQ bit (`scripts/gif-packet-probe --only gif-chains` and `gif-scratchpad`).
 
 ## Still unexplained
 

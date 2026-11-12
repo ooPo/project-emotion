@@ -414,7 +414,7 @@ fault becomes a small test, run on the PS2, fixed, and documented.
       holding their writers back, Tekken 5's demo plays its opening film
 - [x] Tekken Tag Tournament's noisy PS2 logo and grey portraits: the GS is right on the console
       for both. The logo is a European disc's read at an American BIOS's width, as a US console
-      would; the portraits come once a player presses Cross
+      would. The grey portraits were SPR-to's TTE, found and fixed later: they now show at once
 - [x] `gs-probe`'s large worst differences, dithering's 225 and depth ramps' 255: a step of one
       counted a byte at a time. Measured in each suite's own format, the worst is two
 - [ ] The GS's Gouraud, fog and Z interpolation, still a step off in places. Shallow ramps
@@ -490,6 +490,8 @@ fault becomes a small test, run on the PS2, fixed, and documented.
       match
 - [x] DMA chains to VIF1, measured: every tag, CALL and RET, IRQ with TIE match; a third CALL
       stops the channel, now modelled
+- [x] DMA chains to the GIF and into the scratchpad, and out of it, measured
+      (`scripts/gif-packet-probe`): all match but SPR-to's TTE, which writes whole tags, fixed
 - [x] VIFcodes the census found unprobed: MARK, MSKPATH3, DIRECT, DIRECTHL and the flushes
       match; a MARK's interrupt bit doesn't stall, and STAT's VPS and FIFO count while stalled,
       now fixed
