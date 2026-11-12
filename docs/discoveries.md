@@ -2420,6 +2420,17 @@ being decoded. `scripts/vif-unpack-probe --only codes`; the emulator had stalled
 and read VPS 0 and a fuller FIFO. MSKPATH3, DIRECT, DIRECTHL and the flushes after MSCAL already
 matched.
 
+### A DVD sector's header holds a real IED and EDC
+
+*Measured.* Read as a game's CDVDMAN reads a DVD, with N command 0x08, each 2064-byte sector
+starts with ECMA-267's ID (a flags byte of 0 on a single-layer disc, then the sector number plus
+0x30000), its two-byte Reed-Solomon IED, and six zero bytes of copyright management, and ends
+with ECMA-267's 32-bit EDC over all of that and the data. PCSX2's layout, which the emulator had,
+puts 0x20 in the flags byte and zeros in the IED and EDC. The BIOS's own CDVDMAN can't make
+these reads, so `scripts/iop-probe --only dvd` drives the command itself, with the CDVD's
+interrupt masked so that CDVDMAN never sees it. The same reads show streaming pausing every 64
+sectors by amounts that depend on the speed byte, measured but not yet modelled.
+
 ## Still unexplained
 
 - What the block at `0x1A000000` is.
@@ -2433,3 +2444,5 @@ matched.
   silences a core's input.
 - Why the SPU2's reverb sometimes leaves -2 where the emulator leaves -1 around a burst.
 - Why the CDVD's reads stream four times slower from partway into an ECC block.
+- Why the CDVD's reads with N 0x08 pause every 64 sectors, and why at speed 0x02 they stream
+  slower towards the outside of the disc.

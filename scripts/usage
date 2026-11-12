@@ -61,6 +61,9 @@ INPUT_PROBES = [("ipu-", ROOT / "build/ipuprobe/ipu_probe.elf", "ipu-probe", [])
                 ("iop-", ROOT / "build/iopprobe/iop_probe_loader.elf", "iop-probe",
                  [ROOT / "build/iopprobe/iop_probe.irx"])]
 INPUT_SECONDS = 30
+# The suites that read a disc, and the image of the disc in the console's drive when they ran.
+INPUT_DISCS = {"iop-disc": "Final Fantasy XII (USA) (Demo).iso",
+               "iop-dvd": "Final Fantasy XII (USA) (Demo).iso"}
 GS_PROBE = ROOT / "build/probe/gs_probe.elf"  # Built by scripts/gs-probe
 
 
@@ -166,7 +169,13 @@ def probes_command():
                 (folder / "probe.in").write_bytes(gzip.decompress(saved.read_bytes()))
                 for extra in extras:
                     (folder / extra.name).write_bytes(extra.read_bytes())
-                subprocess.run([EMULATOR, "--usage", out / f"{saved.name[:-len('.in.gz')]}.tsv",
+                suite = saved.name[:-len(".in.gz")]
+                disc = ROOT / "roms/discs" / INPUT_DISCS[suite] if suite in INPUT_DISCS else None
+                if disc and not disc.exists():
+                    print(f"{suite}: {disc.relative_to(ROOT)} is missing; its reads fail")
+                    disc = None
+                subprocess.run([EMULATOR, "--usage", out / f"{suite}.tsv",
+                                *(["--disc", disc] if disc else []),
                                 "--bios", BIOS, "--host", folder, "--elf", program,
                                 str(INPUT_SECONDS * CYCLES_PER_SECOND)], cwd=folder, check=False,
                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)

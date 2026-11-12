@@ -131,7 +131,11 @@ SPU2 register, and kind 15, `address value`, a word at 0xBF80xxxx, for the SSBUS
 neither has output. Kind 13, `address count halfwords...`, writes sound RAM through core 0's data
 port; its output is whether it finished. Kind 14, `offset value count interval registers r0 r1
 r2 r3`, writes one SPU2 register, then reads up to four `count` times, `interval` IOP cycles
-apart; its output is the count, then each reading's time and its halfwords. Kind 16, `address count`,
+apart; its output is the count, then each reading's time and its halfwords. Kind 18, `sector count speed`, is a DVD read as a game's CDVDMAN makes it: N command 0x08
+written straight to the drive, 2064-byte sectors through DMA channel 3, with the CDVD's and the
+channel's interrupts masked; its output is whether it finished, the error and N status
+registers, the disc type register, the time, a hash of the data, and the first and last
+sectors' headers and EDCs. Kind 16, `address count`,
 reads sound RAM back through core 0's DMA channel; its output is whether it finished, then the
 halfwords. Kind 17, `address count value`, fills sound RAM with one halfword.
 
@@ -238,6 +242,8 @@ yet.
 | CDVD S commands | Version, clock, model, settings: status bits and result lengths | Matches; values differ by console |
 | CDVD boot certification | Without S command 0x1A, the drive never says it's ready, and every read fails | Measured; not required here |
 | CDVD reads | Every read's data, by hash | Matches |
+| CDVD DVD sectors | N 0x08's 2064-byte sectors: ECMA-267's ID, IED and EDC | Fixed |
+| CDVD N 0x08 timing | Pauses every 64 sectors, by speed byte 0x02 or 0x83; slower 64-sector reads | Measured |
 | CDVD read-ahead | A window of four ECC blocks from where a read began, moving on 32 sectors at a time | Modelled |
 | CDVD read timing | 1.1 ms at least; streaming 8 to 13 MB/s on ECC blocks, 2.4 off them and for long reads; seeks of 47 to 201 ms by distance | Modelled; 84 of 108 within a quarter; spin up, speed changes and unaligned streaming open |
 

@@ -79,6 +79,11 @@ class Tests:
         self.tests.append((label, "read"))
         self.sent.append(bytes(2))
 
+    def dvd_read(self, label, sector, count, speed):
+        self.words += struct.pack("<IIII", 18, sector, count, speed)
+        self.tests.append((label, "dvd"))
+        self.sent.append(bytes(2))
+
     def spu_write(self, offset, value):
         self.words += struct.pack("<III", 12, offset, value)
 
@@ -288,6 +293,36 @@ def disc_suite():
     for spindle, name in [(1, "nominal"), (2, "x1"), (3, "x2"), (4, "x4"), (0, "maximum")]:
         t.disc_read(f"spindle {name}, seek", 1000, 1, spindle)
         t.disc_read(f"spindle {name}", 1001, 16, spindle)
+    return t
+
+
+def dvd_suite():
+    """Reads as a game's CDVDMAN makes them of a DVD: N command 0x08, whole 2064-byte sectors,
+    at the two speed bytes games send, 0x02 and 0x83, written straight to the drive. Each is
+    timed and hashed, and the first and last sectors' headers and EDCs, which hold no data,
+    kept."""
+    t = Tests()
+    sectors = DISC.stat().st_size // 2048 if DISC else 1 << 16
+    t.boot_certify("boot certification")
+    t.disc_ready("spin up", 2)
+    t.dvd_read("primary volume descriptor", 16, 1, 0x02)
+    for speed in (0x02, 0x83):
+        name = f"{speed:#04x}"
+        t.dvd_read(f"{name}: change speed", 1000, 1, speed)
+        t.dvd_read(f"{name}: settle", 5000, 1, speed)
+        for where, at in [("inside", 20000), ("middle", sectors // 2 & ~15),
+                          ("outside", sectors - 4096 & ~15)]:
+            t.dvd_read(f"{name}: seek to the {where}", at, 1, speed)
+            for n in range(12):
+                t.dvd_read(f"{name}: {where}, in order, {n}", at + 16 + 16 * n, 16, speed)
+            t.dvd_read(f"{name}: {where}, 64 sectors", at - 2048, 64, speed)
+            t.dvd_read(f"{name}: {where}, 64 more", at - 1984, 64, speed)
+        base = sectors // 6
+        for distance in (64, 1024, 16384, 262144):
+            if base + distance < sectors:
+                t.dvd_read(f"{name}: seek from {base}", base, 1, speed)
+                t.dvd_read(f"{name}: seek {distance} sectors", base + distance, 1, speed)
+    t.dvd_read("last sector", sectors - 1, 1, 0x83)
     return t
 
 
@@ -711,7 +746,7 @@ def played_run(ring):
 
 
 SUITES = {"pad": pad_suite, "card": card_suite, "drive": drive_suite, "disc": disc_suite,
-          "spu": spu_suite}
+          "dvd": dvd_suite, "spu": spu_suite}
 SANITIZE = {"card": blank_card_data}
 
 
@@ -734,6 +769,15 @@ def parse(output, tests):
             results.append({"returned": returned, "error": error, "before": before,
                             "after": after, "type": kind, "time": low | high << 32,
                             "hash": digest})
+            continue
+        if length == "dvd":
+            returned, error, after, before, kind, low, high, digest = struct.unpack_from(
+                "<8I", output, at)
+            results.append({"returned": returned, "error": error, "before": before,
+                            "after": after, "type": kind, "time": low | high << 32,
+                            "hash": digest, "first": output[at + 32:at + 48],
+                            "last": output[at + 48:at + 64]})
+            at += 64
             continue
         if length == "ram":
             results.append({"finished": struct.unpack_from("<I", output, at)[0]})
@@ -917,9 +961,14 @@ def compare(name, tests, ps2, emulated):
                 for note in notes:
                     print(f"       {note}")
             continue
-        if length == "read":
+        if length in ("read", "dvd"):
             notes = [f"{f} {a[f]:#x} on the PS2, {b[f]:#x} here"
-                     for f in ["returned", "error", "type", "hash"] if a[f] != b[f]]
+                     for f in ["returned", "error", "type", "hash"]
+                     if a[f] != b[f] and not (length == "dvd" and f == "after")]
+            # A DVD sector's header and EDC: no data, so shown whole.
+            notes += [f"{f} sector's header {a[f][:12].hex(' ')} EDC {a[f][12:].hex()} on the "
+                      f"PS2, {b[f][:12].hex(' ')} EDC {b[f][12:].hex()} here"
+                      for f in ["first", "last"] if length == "dvd" and a[f] != b[f]]
             # Times are scored, not compared: the drive's model leaves some things out, such as
             # spinning up and changing speed, so some will always be far off.
             ps2_ms, here_ms = a["time"] / 36864, b["time"] / 36864
@@ -1048,7 +1097,7 @@ def main():
     for name, make in SUITES.items():
         if args.only and args.only not in name:
             continue
-        if name == "disc" and DISC is None:
+        if name in ("disc", "dvd") and DISC is None:
             print("disc: skipped; --disc names the image of the disc in the drive")
             continue
         tests = make()

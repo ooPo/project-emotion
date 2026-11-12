@@ -37,12 +37,21 @@
 //   17 address count value   sound RAM filled with `value`; output is whether it finished
 //   16 address count         sound RAM read through core 0's DMA channel, at most 8192
 //                            halfwords; output is whether it finished, then the halfwords
+//   18 sector count speed    a read of `count` sectors, at most 64, as a game's CDVDMAN reads a
+//                            DVD: N command 0x08, 2064 bytes a sector, with `speed` as the
+//                            command's speed byte, written straight to the drive, with DMA
+//                            channel 3, while the CDVD's and the channel's interrupts are masked,
+//                            so that the BIOS's CDVDMAN, which doesn't know the command, never
+//                            sees it
 // probe.out holds, for each test of kind 1, a word of 1, RECV1, RECV2, RECV3 and a word of 0,
 // then the bytes that came back, padded to a word. For each of kind 3: whether the command
 // finished, the S status before it was sent and after it finished, how many result bytes came,
 // and 32 bytes of results, padded with 0xEE. For each of kind 4: what sceCdRead returned, the
 // error after, the drive status before and after, the disc type, the time it took in the IOP's
 // clock (two words), and an FNV-1a hash of the sectors read; never the sectors themselves.
+// For each of kind 18: whether the transfer finished, the CDVD's error register, its N status
+// before and after, its disc type register, the time, the hash over each sector's 2048 bytes of
+// data, then the first and last sectors' 12-byte headers and 4-byte EDCs, which hold no data.
 //
 // SIO2 is driven through the BIOS's SIO2MAN, which the loader loads first. The port settings are
 // the tests': the BIOS's PADMAN and MCMAN each use their own, read back from SIO2 after they ran.
@@ -114,7 +123,14 @@ static void s_command(u32 command, u32 count, const u8* params, u32* record, u8*
 }
 
 #define MOST_SECTORS 256
-static u8 sectors[MOST_SECTORS * 2048];
+static u8 sectors[MOST_SECTORS * 2048] __attribute__((aligned(64)));
+
+static u32 fnv1a_from(u32 hash, const u8* bytes, u32 size) {
+    for (u32 i = 0; i < size; ++i) {
+        hash = (hash ^ bytes[i]) * 16777619u;
+    }
+    return hash;
+}
 
 static u32 fnv1a(const u8* bytes, u32 size) {
     u32 hash = 2166136261u;
@@ -281,6 +297,91 @@ static void disc_read(const u32* test, u32* record) {
     record[7] = fnv1a(sectors, count * 2048);
 }
 
+#define CDVD_REG(offset) (*(volatile u8*)(0xBF402000 + (offset)))
+#define N_READY(status) (((status) & 0xC0) == 0x40)
+
+// A DVD read as a game's CDVDMAN makes it: N command 0x08 written straight to the drive, whole
+// 2064-byte sectors through DMA channel 3, timed from the command to the transfer's end.
+static void dvd_read(const u32* test, u32* record) {
+    const u32 count = test[1] < 64 ? test[1] : 64;
+    volatile u32* i_stat = (volatile u32*)0xBF801070;
+    volatile u32* i_mask = (volatile u32*)0xBF801074;
+    volatile u32* dpcr = (volatile u32*)0xBF8010F0;
+    volatile u32* dicr = (volatile u32*)0xBF8010F4;
+    volatile u32* madr = (volatile u32*)0xBF8010B0;
+    volatile u32* bcr = (volatile u32*)0xBF8010B4;
+    volatile u32* chcr = (volatile u32*)0xBF8010B8;
+    memset(record, 0, 16 * 4);
+    memset(sectors, 0xEE, count * 2064);
+    wait_for_drive(10000);
+    record[3] = CDVD_REG(5);
+
+    int state;
+    CpuSuspendIntr(&state);
+    const u32 old_mask = *i_mask;
+    *i_mask = old_mask & ~(1u << 2);
+    const u32 old_dicr = *dicr;
+    *dicr = old_dicr & ~((1u << 19) | 0x7F000000u);
+    CpuResumeIntr(state);
+
+    u8 params[11];
+    memcpy(params, &test[0], 4);
+    memcpy(params + 4, &count, 4);
+    params[8] = 0;             // tries
+    params[9] = (u8)test[2];   // speed
+    params[10] = 0;            // sector size
+    u32 spins = 0;
+    while (!N_READY(CDVD_REG(5)) && spins < 5000000) {
+        ++spins;
+    }
+    for (u32 i = 0; i < sizeof(params); ++i) {
+        CDVD_REG(5) = params[i];
+    }
+    CDVD_REG(6) = 0x8C;
+    *dpcr |= 0x8000;
+    *madr = (u32)sectors & 0x1FFFFF;
+    *bcr = (43 * count) << 16 | 12;
+    *chcr = 0x41000200;
+    const u64 start = now();
+    CDVD_REG(4) = 0x08;
+    const u32 most = 10000 * 36864;
+    while ((*chcr & 0x01000000) != 0 && (u32)(now() - start) < most) {
+    }
+    const u32 finished = (*chcr & 0x01000000) == 0;
+    while (!N_READY(CDVD_REG(5)) && (u32)(now() - start) < most) {
+    }
+    const u64 elapsed = now() - start;
+    if (!finished) {
+        *chcr = 0;
+        CDVD_REG(7) = 1; // A break
+    }
+    record[0] = finished;
+    record[1] = CDVD_REG(6);
+    record[2] = CDVD_REG(5);
+    record[4] = CDVD_REG(0xF);
+
+    // The interrupts the read raised, cleared before CDVDMAN can see them.
+    CpuSuspendIntr(&state);
+    CDVD_REG(8) = CDVD_REG(8);
+    *i_stat = ~(1u << 2);
+    *dicr = (old_dicr & ~0x7F000000u) | (1u << 27);
+    *i_mask = old_mask;
+    CpuResumeIntr(state);
+
+    record[5] = (u32)elapsed;
+    record[6] = (u32)(elapsed >> 32);
+    u32 hash = 2166136261u;
+    for (u32 i = 0; i < count; ++i) {
+        hash = fnv1a_from(hash, sectors + i * 2064 + 12, 2048);
+    }
+    record[7] = hash;
+    const u8* last = sectors + (count ? count - 1 : 0) * 2064;
+    memcpy(record + 8, sectors, 12);
+    memcpy(record + 11, sectors + 2060, 4);
+    memcpy(record + 12, last, 12);
+    memcpy(record + 15, last + 2060, 4);
+}
+
 int _start(int argc, char* argv[]) {
     (void)argc;
     (void)argv;
@@ -331,6 +432,12 @@ int _start(int argc, char* argv[]) {
             disc_read(word, record);
             write(out, record, sizeof(record));
             word += 4;
+            ++ran;
+        } else if (kind == 18) {
+            u32 record[16];
+            dvd_read(word, record);
+            write(out, record, sizeof(record));
+            word += 3;
             ++ran;
         } else if (kind == 6) {
             // Standby's result, tenths of a second it took, the last readiness, tenths waiting for

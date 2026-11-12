@@ -435,6 +435,10 @@ fault becomes a small test, run on the PS2, fixed, and documented.
 - [x] The DVD drive's read timing, measured on a PS2 (`scripts/iop-probe --only disc`,
       [iop-hardware.md](iop-hardware.md)): boot certification, a window of four ECC blocks,
       the seek curve and the radius's rate, modelled; game recipes keep `--instant-disc`
+- [x] DVD reads as games make them, N 0x08 at speeds 0x02 and 0x83, measured (`scripts/iop-probe
+      --only dvd`): every 2064-byte sector's ID, IED and EDC now as a PS2 gives them
+- [ ] N 0x08's timing: pauses every 64 sectors that depend on the speed byte, and slower
+      64-sector reads, measured but not modelled
 - [x] The SPU2's voices, measured on a PS2 (`scripts/iop-probe --only spu`,
       [spu2-hardware.md](spu2-hardware.md)): envelope rounding and phase timing, key on's
       latency, NAX as the fetch pointer, flags at fetch, and voices that never stop, fixed
@@ -487,8 +491,8 @@ fault becomes a small test, run on the PS2, fixed, and documented.
 - [x] The memory card's reads, measured without changing the card: specs, probe and reads match;
       the line's 0xFF and the terminator commands fixed
 - [x] The CDVD's read-only S commands, measured: the protocol matches; values are the console's
-- [ ] Probes for what the census says games use unchecked: the CDVD's N commands, which need a
-      disc; the display registers, whose output can't be read back over ps2link
+- [ ] Probes for what the census says games use unchecked: the CDVD's N commands other than
+      reads (0x05, 0x09, 0x0C, and 0x06 at the speeds games use); the display registers, whose output can't be read back over ps2link
 - [ ] Games further on, each fault reduced to a test: Final Fantasy X's first battle, after its
       blitzball film, which decodes into noise and blocks of black
 - [x] Tooling for iterating: `scripts/play`, with recipes and checkpoints for each game in

@@ -7,6 +7,7 @@
 #include <format>
 #include <string>
 #include <ranges>
+#include <span>
 
 namespace {
 
@@ -49,9 +50,10 @@ constexpr u8 drive_paused = 0x0A;
 
 constexpr std::size_t sector_size = 2048;
 constexpr std::size_t dvd_header_size = 12;
-constexpr std::size_t dvd_trailer_size = 4;
 constexpr u32 dvd_sector_id_base = 0x30000;
-constexpr u8 dvd_layer_zero = 0x20;
+// The ID's first byte, as ECMA-267 lays it out: bit 0 the layer, bit 5 a reflectivity of 40% or
+// less, which a dual-layer disc has. A PS2 gives 0 for a single-layer disc's sectors.
+constexpr u8 dvd_low_reflectivity = 0x20;
 // A table of contents is delivered over DMA like a sector.
 constexpr std::size_t cd_toc_size = 1024;
 constexpr std::size_t dvd_toc_size = 2064;
@@ -97,6 +99,68 @@ constexpr std::size_t config_blocks = 32;
 constexpr std::size_t config_areas = 3;
 constexpr std::size_t model_result_size = 9;
 constexpr Tick n_command_time = 1024 * ticks_per_iop_cycle;
+
+// ECMA-267's error detection on a DVD sector's ID (IED): a Reed-Solomon code of two bytes over
+// GF(2^8), with the field's polynomial x^8 + x^4 + x^3 + x^2 + 1 and the code's (x + 1)(x + a).
+constexpr std::array<u8, 512> gf_exp = [] {
+    std::array<u8, 512> exp{};
+    u32 x = 1;
+    for (std::size_t i = 0; i < 255; ++i) {
+        exp[i] = static_cast<u8>(x);
+        x <<= 1;
+        if ((x & 0x100) != 0) {
+            x ^= 0x11D;
+        }
+    }
+    for (std::size_t i = 255; i < exp.size(); ++i) {
+        exp[i] = exp[i - 255];
+    }
+    return exp;
+}();
+constexpr std::array<u8, 256> gf_log = [] {
+    std::array<u8, 256> log{};
+    for (std::size_t i = 0; i < 255; ++i) {
+        log[gf_exp[i]] = static_cast<u8>(i);
+    }
+    return log;
+}();
+
+constexpr u8 gf_multiply(u8 a, u8 b) {
+    return a == 0 || b == 0 ? u8{0} : gf_exp[gf_log[a] + gf_log[b]];
+}
+
+constexpr std::array<u8, 2> dvd_ied(std::span<const u8, 4> id) {
+    constexpr u8 g1 = 1 ^ 2; // (x + 1)(x + a) = x^2 + (1 + a)x + a, with a = 2
+    constexpr u8 g0 = 2;
+    std::array<u8, 2> r{};
+    for (const u8 byte : id) {
+        const u8 f = byte ^ r[0];
+        r = {static_cast<u8>(r[1] ^ gf_multiply(f, g1)), gf_multiply(f, g0)};
+    }
+    return r;
+}
+
+// ECMA-267's error detection code (EDC) on a whole sector but itself: a CRC with the polynomial
+// x^32 + x^31 + x^4 + 1, from 0, most significant bit first.
+constexpr std::array<u32, 256> edc_table = [] {
+    std::array<u32, 256> table{};
+    for (u32 i = 0; i < 256; ++i) {
+        u32 crc = i << 24;
+        for (int bit = 0; bit < 8; ++bit) {
+            crc = (crc & 0x80000000u) != 0 ? crc << 1 ^ 0x80000011u : crc << 1;
+        }
+        table[i] = crc;
+    }
+    return table;
+}();
+
+u32 dvd_edc(std::span<const u8> bytes) {
+    u32 crc = 0;
+    for (const u8 byte : bytes) {
+        crc = crc << 8 ^ edc_table[(crc >> 24 ^ byte) & 0xFF];
+    }
+    return crc;
+}
 
 } // namespace
 
@@ -240,16 +304,25 @@ void Cdvd::load_sectors() {
             // The second layer of a dual-layer disc numbers its sectors again from the start.
             const bool second = layout_.layer1_start && number >= *layout_.layer1_start;
             const u32 id = (second ? number - *layout_.layer1_start : number) + dvd_sector_id_base;
-            read_data_.push_back(static_cast<u8>(dvd_layer_zero | (second ? 1 : 0)));
-            read_data_.push_back(static_cast<u8>(id >> 16));
-            read_data_.push_back(static_cast<u8>(id >> 8));
-            read_data_.push_back(static_cast<u8>(id));
-            read_data_.insert(read_data_.end(), dvd_header_size - 4, 0);
+            std::array<u8, dvd_toc_size> whole{};
+            whole[0] = static_cast<u8>((layout_.layer1_start ? dvd_low_reflectivity : 0) |
+                                       (second ? 1 : 0));
+            whole[1] = static_cast<u8>(id >> 16);
+            whole[2] = static_cast<u8>(id >> 8);
+            whole[3] = static_cast<u8>(id);
+            const std::array<u8, 2> ied = dvd_ied(std::span<const u8, 4>(whole.data(), 4));
+            whole[4] = ied[0];
+            whole[5] = ied[1];
+            // Then six bytes of copyright management, all 0, the data, and the EDC.
+            std::ranges::copy(sector, whole.begin() + dvd_header_size);
+            const u32 edc = dvd_edc(std::span(whole).first(dvd_header_size + sector_size));
+            for (std::size_t b = 0; b < 4; ++b) {
+                whole[dvd_header_size + sector_size + b] = static_cast<u8>(edc >> (24 - 8 * b));
+            }
+            read_data_.insert(read_data_.end(), whole.begin(), whole.end());
+            continue;
         }
         read_data_.insert(read_data_.end(), sector.begin(), sector.end());
-        if (reading_dvd_) {
-            read_data_.insert(read_data_.end(), dvd_trailer_size, 0);
-        }
     }
 }
 

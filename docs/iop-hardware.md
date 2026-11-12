@@ -167,6 +167,49 @@ A PS2 answers like this, at the maximum spindle speed:
 - **Changing the spindle speed** costs a seek of 100 to 450 ms. At x1 (spindle setting 2),
   16 sectors took 17 to 146 ms; at the others, 9 to 10 ms.
 
+## Reading as a game does
+
+The BIOS's CDVDMAN, which the probe runs under, reads a DVD with N command 0x06, as if it were a
+CD. A game brings a newer CDVDMAN, which reads with 0x08 instead: whole 2064-byte sectors, at
+most 64 at a time and never across a 16-sector block's end past the first, with a speed byte
+that the census finds games set to 0x02 (spindle control 0, maximum or streaming) or 0x83
+(nominal). The ps2sdk's CDVDMAN, a reimplementation of Sony's, has the mapping. The BIOS's
+CDVDMAN's export 63, which is `sceCdRV` in later ones, isn't here: in the emulator it returned
+a running count and read nothing, so it never ran on the console.
+
+So the `dvd` suite writes the command straight to the drive: the parameters, 0x8C to register
+0x06 for 2064-byte sectors, DMA channel 3 in blocks of 12 words, and 0x08. The CDVD's interrupt
+and the channel's are masked meanwhile and cleared after, so that the BIOS's CDVDMAN never sees
+a command it didn't send. The console kept going through two runs. Each read's data is hashed,
+and the first and last sectors' 12-byte headers and 4-byte EDCs, which hold none of it, kept.
+
+- **A sector's header is ECMA-267's.** Its ID is a byte of flags, 0 for this single-layer disc,
+  then the sector number plus 0x30000 in three bytes. Then the IED, the ID's two-byte
+  Reed-Solomon check over GF(2^8) (field polynomial x^8 + x^4 + x^3 + x^2 + 1, code (x + 1)(x +
+  a)), then six bytes of copyright management, all 0. After the 2048 bytes of data comes the
+  EDC, a CRC over everything before it, with the polynomial x^32 + x^31 + x^4 + 1, from 0, most
+  significant bit first. Every header and EDC read matches these. The emulator had PCSX2's
+  flags byte of 0x20, and zeros for the IED and the EDC. 0x20 is the flag for a reflectivity of
+  40% or less, which a dual-layer disc has, so the emulator keeps it for those, unmeasured.
+- **Streaming pauses every 64 sectors, by the speed byte.** Runs of 16-sector reads in order
+  after a one-sector seek take about 1.7 ms each, except the first, 5 to 10 ms, as the window
+  fills, and every fourth from the third: the read of sectors 48 to 63 past the seek, then 112
+  to 127, then 176 to 191. Those wait, very nearly the same in both runs:
+
+  | Speed | Inside (20,000) | Middle (302,432) | Outside (600,784) |
+  |---|---|---|---|
+  | 0x02 | 39 to 65 ms, then 13 to 18 | 42 to 44, then 24 to 26 | 57 to 58, then 38 |
+  | 0x83 | 38, then 14 to 17 | 31, then 5.5 | 30, then none |
+
+  At 0x83 that's 7 MB/s near the inside and 12 in the middle, and streaming outruns the reads
+  further out. At 0x02 it's slower farther out: 6.5, 4.2 and 3 MB/s. The emulator streams these
+  at 2 ms a read.
+- **64-sector reads are slower than at the BIOS's speed:** after a seek of 2,048 sectors back,
+  117 to 120 ms at the inside and 127 to 130 in the middle, at both speeds, and the next 64 in
+  69 to 75 ms, where 0x06 took 57. The emulator gives 86 and 59.
+- **Changing speed costs a seek:** 100 ms to 0x02 and 205 ms to 0x83 here. Seeks themselves
+  take about what they did with 0x06.
+
 ## How the emulator times a DVD's reads
 
 `src/iop/dvd_timing.cpp` models the window: after a seek it holds the 64 sectors from the read's
