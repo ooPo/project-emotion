@@ -71,6 +71,10 @@ public:
     Stereo step(std::span<u16> ram, const Settings& settings, Stereo input, u64 sample,
                 bool writes);
 
+    // Where the last step wrote the work area, which the IRQ address watches; its reads don't
+    // raise it.
+    std::span<const u32> written() const { return std::span(written_).first(written_count_); }
+
 private:
     static constexpr u32 taps = 39;
     static constexpr u32 history = 64;
@@ -82,4 +86,6 @@ private:
     std::array<std::array<s16, history>, 2> down_{};
     std::array<std::array<s16, history>, 2> up_{};
     u32 position_ = 0;
+    std::array<u32, 4> written_{};
+    u32 written_count_ = 0;
 };

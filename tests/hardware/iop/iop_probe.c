@@ -46,6 +46,14 @@
 //   19                       the disc's table of contents through CDVDMAN's sceCdGetToc
 //   20 which sector          a seek to `sector` (1), a pause (2), a stop (3) or a standby (4),
 //                            through CDVDMAN, timed until it's done
+//   21 address mask          bits cleared in an IOP register at 0xBF80xxxx, with interrupts
+//                            off; output is the word it held before
+//   22 blocks core           an AutoDMA transfer to `core` of `blocks` blocks, at most 16, each
+//                            256 left samples then 256 right, from IOP memory filled with a
+//                            pattern: sample i of block b is b << 12 | i on the left, and that
+//                            with 0x800 set on the right. Output: whether it finished, the time
+//                            it took (two words), and the time at which the channel had taken
+//                            each block, 16 words
 // probe.out holds, for each test of kind 1, a word of 1, RECV1, RECV2, RECV3 and a word of 0,
 // then the bytes that came back, padded to a word. For each of kind 3: whether the command
 // finished, the S status before it was sent and after it finished, how many result bytes came,
@@ -220,6 +228,76 @@ static u32 spu2_read_ram(u32 address, u16* data, u32 count) {
 }
 
 static u64 now(void);
+
+// An AutoDMA transfer to core 0, as libsd's sceSdBlockTrans starts one: AutoDMA set in the
+// core's register, then IOP DMA channel 4 from memory in blocks of 16 words. The channel's
+// interrupt is masked, and its flag cleared after, as for reads.
+static u16 autodma_data[16 * 512] __attribute__((aligned(64)));
+
+static void spu2_auto_dma(u32 blocks, u32 core, u32* record) {
+    // Core 0 is IOP DMA channel 4, core 1 channel 7, whose enable and interrupt are in the
+    // second DPCR and DICR.
+    core &= 1;
+    volatile u32* dpcr = (volatile u32*)(core ? 0xBF801570 : 0xBF8010F0);
+    volatile u32* madr = (volatile u32*)(core ? 0xBF801500 : 0xBF8010C0);
+    volatile u32* bcr = (volatile u32*)(core ? 0xBF801504 : 0xBF8010C4);
+    volatile u32* chcr = (volatile u32*)(core ? 0xBF801508 : 0xBF8010C8);
+    volatile u32* dicr = (volatile u32*)(core ? 0xBF801574 : 0xBF8010F4);
+    const u32 enable = core ? 1u << 16 : 1u << 20;
+    const u32 flag = core ? 1u << 24 : 1u << 28;
+    const u32 c = core * 0x400;
+    if (blocks > 16) {
+        blocks = 16;
+    }
+    for (u32 b = 0; b < blocks; ++b) {
+        for (u32 i = 0; i < 256; ++i) {
+            autodma_data[b * 512 + i] = (u16)(b << 12 | i);
+            autodma_data[b * 512 + 256 + i] = (u16)(b << 12 | 0x800 | i);
+        }
+    }
+    int state;
+    CpuSuspendIntr(&state);
+    const u32 old_dicr = *dicr;
+    *dicr = old_dicr & ~(enable | 0x7F000000u);
+    CpuResumeIntr(state);
+    *dpcr |= core ? 0x8u : 0x80000u;
+    volatile u32* timing = (volatile u32*)(core ? 0xBF801414 : 0xBF801014);
+    const u32 old_timing = *timing;
+    *timing = (old_timing & 0xF0FFFFFF) | 0x20000000;
+    // As libsd's BlockTransWrite: the transfer mode cleared, the transfer address 0, then
+    // AutoDMA.
+    SPU2_REG(c + SPU2_ATTR) &= ~SPU2_TRANSFER_MODE;
+    SPU2_REG(c + SPU2_TSA) = 0;
+    SPU2_REG(c + SPU2_TSA + 2) = 0;
+    SPU2_REG(c + 0x1B0) = (u16)(1u << core);
+    const u32 base = (u32)autodma_data & 0x1FFFFF;
+    *madr = base;
+    *bcr = (blocks * 16) << 16 | 16; // A block is 256 words, in 16-word pieces as libsd sends
+    const u64 start = now();
+    *chcr = 0x01000201;
+    u32 taken = 0;
+    const u32 most = (blocks + 4) * 6 * 36864; // A block plays in 5.3 ms
+    while ((*chcr & 0x01000000) != 0 && (u32)(now() - start) < most) {
+        const u32 done = (*madr - base) / 1024;
+        while (taken < done && taken < 16) {
+            record[3 + taken++] = (u32)(now() - start);
+        }
+    }
+    const u64 elapsed = now() - start;
+    record[0] = (*chcr & 0x01000000) == 0;
+    if (!record[0]) {
+        *chcr = 0;
+    }
+    while (taken < blocks && taken < 16) {
+        record[3 + taken++] = (u32)elapsed;
+    }
+    record[1] = (u32)elapsed;
+    record[2] = (u32)(elapsed >> 32);
+    *timing = old_timing;
+    CpuSuspendIntr(&state);
+    *dicr = (old_dicr & ~0x7F000000u) | flag;
+    CpuResumeIntr(state);
+}
 
 // A watch: `write_offset write_value count interval registers r0 r1 r2 r3`. Writes the register
 // first, unless the offset is 0xFFFF, then reads up to four SPU2 registers `count` times,
@@ -584,6 +662,24 @@ int _start(int argc, char* argv[]) {
             // An SPU2 register, written. No output.
             SPU2_REG(word[0]) = (u16)word[1];
             word += 2;
+        } else if (kind == 22) {
+            u32 record[19] = {0};
+            spu2_auto_dma(word[0], word[1], record);
+            write(out, record, sizeof(record));
+            word += 2;
+            ++ran;
+        } else if (kind == 21) {
+            u32 before = 0;
+            if ((word[0] & 0xFFFF0000) == 0xBF800000) {
+                int state;
+                CpuSuspendIntr(&state);
+                before = *(volatile u32*)word[0];
+                *(volatile u32*)word[0] = before & ~word[1];
+                CpuResumeIntr(state);
+            }
+            write(out, &before, sizeof(before));
+            word += 2;
+            ++ran;
         } else if (kind == 15) {
             // A word written to an IOP register, for the SSBUS's settings for the SPU2. No output.
             if ((word[0] & 0xFFFF0000) == 0xBF800000) {

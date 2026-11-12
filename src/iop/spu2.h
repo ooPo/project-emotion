@@ -68,8 +68,9 @@ private:
         u32 pending_key_on = 0;
         u32 pending_key_off = 0;
         u32 status = 0;
-        // AutoDMA: where the core is playing from, and where the next block lands.
-        u32 play_position = 0;
+        // AutoDMA: the half of the buffer the next block lands in, the one just played; how
+        // much of the block has come; and whether a block may come.
+        u32 fill_half = 0;
         u32 fill_halfwords = 0;
         u32 free_blocks = 0;
     };

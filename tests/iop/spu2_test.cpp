@@ -233,7 +233,18 @@ TEST_CASE("an IRQ address fires when a voice reads it, until the driver acknowle
     CHECK(m.read(0x7C2) == 0);
 }
 
-TEST_CASE("AutoDMA plays one block per half of its buffer, and asks for the next") {
+TEST_CASE("a write raises the IRQ at the address after it too, as a PS2 does") {
+    Machine m;
+    m.write(reg_irq_low, 0x5010);
+    m.write(reg_attributes, enable | irq_enable);
+
+    m.upload(0x5000, std::vector<u16>(15, 0x1111)); // Ends two before
+    CHECK((m.read(0x7C2) & 4) == 0);
+    m.upload(0x500F, {0x2222}); // Just before
+    CHECK((m.read(0x7C2) & 4) != 0);
+}
+
+TEST_CASE("AutoDMA takes a block into each half as it's played, and leaves it there") {
     Machine m;
     int requests = 0;
     m.spu2.on_dma_request = [&](u32 core) {
@@ -245,22 +256,26 @@ TEST_CASE("AutoDMA plays one block per half of its buffer, and asks for the next
     m.write(core1_input_volume + 2, 0x7FFF);
     m.write(core1 + reg_auto_dma, 2);
 
+    // Nothing is taken until the half being played ends.
     REQUIRE(m.spu2.auto_dma(1));
+    CHECK(!m.spu2.dma_ready(1));
+    m.run_samples(300);
+    CHECK(requests == 1);
     REQUIRE(m.spu2.dma_ready(1));
 
+    // The block lands in the half just played, the first, and is heard when the position comes
+    // round to it.
     for (u32 i = 0; i < Spu2::auto_dma_block_halfwords; ++i) {
         m.spu2.dma_write(1, i < 256 ? 1000 : 2000);
     }
-    m.run_samples(100);
-
-    CHECK(requests == 0);
+    CHECK(!m.spu2.dma_ready(1));
+    m.run_samples(300);
     CHECK(std::abs(m.left.back() - 999) <= 2);
     CHECK(std::abs(m.right.back() - 1999) <= 2);
 
-    m.run_samples(200);
-
-    CHECK(requests == 1);
-    CHECK(m.left.back() == 0); // Nothing was queued for the second half, so it's silent.
+    // Played, it stays: with no block for the other half, the buffer comes round to it again.
+    m.run_samples(512);
+    CHECK(std::abs(m.left.back() - 999) <= 2);
 }
 
 TEST_CASE("the second core's mix includes the first core's output") {

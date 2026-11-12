@@ -69,11 +69,14 @@ s32 SpuReverb::run(std::span<u16> ram, const Settings& settings, s32 input, bool
     const s32 apf2 = out - scaled(c.apf2, read(apf2_src));
     out = read(apf2_src) + scaled(c.apf2, apf2);
 
+    written_count_ = 0;
     if (writes) {
         ram[same_dst] = static_cast<u16>(clamped(same));
         ram[diff_dst] = static_cast<u16>(clamped(diff));
         ram[apf1_dst] = static_cast<u16>(clamped(apf1));
         ram[apf2_dst] = static_cast<u16>(clamped(apf2));
+        written_ = {same_dst, diff_dst, apf1_dst, apf2_dst};
+        written_count_ = 4;
     }
     return clamped(out);
 }

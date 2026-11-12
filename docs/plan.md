@@ -459,8 +459,10 @@ fault becomes a small test, run on the PS2, fixed, and documented.
 - [x] The GS's modes the census found unprobed: ZTE 0 writes no Z, and a Z buffer behind a
       Z-format frame is laid out as colour, fixed; frame and scanline masks, FIX blending and
       the Z formats match; AA1 measured, still open
-- [ ] The SPU2's IRQ address, from voices' fetches and from the reverb, against a PS2
-- [ ] AutoDMA against a PS2: the emulator clears what it plays, which nothing has measured
+- [x] The SPU2's IRQ address, from voices' fetches, transfers and the reverb, measured
+      (`scripts/iop-probe --only irq`): when a voice reads, and what raises it, fixed
+- [x] AutoDMA measured (`--only autodma`): a block per half played, the position free-running,
+      nothing cleared, fixed
 - [ ] The Gaussian table's entries one by one; attribute bit 15; core 1's attribute bit 0
 - [ ] The game recipes timed again for the drive's real read times, so they can drop
       `--instant-disc`

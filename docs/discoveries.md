@@ -2438,6 +2438,22 @@ ECMA-267 EDC over them in the last four, which PCSX2 and the emulator left at 0.
 found a seek command takes 45 ms less than a read's seek and leaves nothing read, and a stop
 leaves the drive status at 0 and costs a 1.5 s spin up after (`scripts/iop-probe --only toc`).
 
+### The SPU2 reads a halfword a sample after NAX points at it
+
+*Measured.* The IRQ address shows when a voice really reads sound RAM: a sample after NAX moves
+to a halfword, with a block's header read along with its first halfword. A data port write
+raises the IRQ at the address after it too, a DMA read only where it reads, and the reverb only
+as it writes, never as it reads (`scripts/iop-probe --only irq`). Under ps2link the IOP has the
+SPU2's interrupt enabled with nothing to answer it, which may be what twice cut the console off
+the network: the probes now mask it.
+
+### AutoDMA takes a block per half played, and leaves what it played
+
+*Measured.* With AutoDMA, a core takes a block each time it finishes half its buffer, into the
+half just played, and none up front; it plays from the same free-running position as without
+AutoDMA, and doesn't clear what it played. The emulator had taken two blocks at once, reset the
+position, and zeroed each sample played (`scripts/iop-probe --only autodma`).
+
 ## Still unexplained
 
 - What the block at `0x1A000000` is.
@@ -2450,6 +2466,7 @@ leaves the drive status at 0 and costs a 1.5 s spin up after (`scripts/iop-probe
 - What the SPU2's attribute bit 0 does, which every game sets on core 1, and whether bit 15
   silences a core's input.
 - Why the SPU2's reverb sometimes leaves -2 where the emulator leaves -1 around a burst.
+- What bit 4 of the SPU2's IRQ flags (0x7C2) is, which comes and goes with no IRQ.
 - Why the CDVD's reads stream four times slower from partway into an ECC block.
 - Why the CDVD's reads with N 0x08 pause every 64 sectors, and why at speed 0x02 they stream
   slower towards the outside of the disc.

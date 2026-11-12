@@ -101,6 +101,7 @@ constexpr u32 capture_halfwords = 0x200;
 constexpr u32 irq_from_voice = 0;
 constexpr u32 irq_from_transfer_write = 1;
 constexpr u32 irq_from_transfer_read = 2;
+constexpr u32 irq_from_reverb = 3;
 
 // Registers polled, for the census.
 constexpr u32 read_envx = 0;
@@ -191,14 +192,13 @@ void Spu2::dma_write(u32 core, u16 value) {
         return;
     }
 
-    // A block is 256 left samples, then 256 right, and it fills whichever half has finished.
+    // A block is 256 left samples, then 256 right, and it fills the half just played.
     Core& state = cores_[core];
     const u32 base = auto_dma_base + core * auto_dma_core_stride;
-    const u32 half = (state.play_position / auto_dma_half + state.free_blocks) % 2;
     const u32 sample = state.fill_halfwords % auto_dma_half;
     const u32 side = state.fill_halfwords < auto_dma_half ? 0 : auto_dma_right;
 
-    ram_[base + side + half * auto_dma_half + sample] = value;
+    ram_[base + side + state.fill_half * auto_dma_half + sample] = value;
 
     if (++state.fill_halfwords == auto_dma_block_halfwords) {
         state.fill_halfwords = 0;
@@ -217,7 +217,9 @@ void Spu2::dma_finished(u32 core) {
 void Spu2::transfer_write(u32 core, u16 value) {
     const u32 address = core_address(core, reg_transfer_address);
 
-    check_irq(address, 1, irq_from_transfer_write);
+    // A write raises it at the address after it too, where the transfer goes next; a read
+    // only where it reads.
+    check_irq(address, 2, irq_from_transfer_write);
     ram_[address] = value;
     set_core_address(core, reg_transfer_address, (address + 1) & ram_mask);
 }
@@ -246,7 +248,7 @@ void Spu2::check_irq(u32 address, u32 halfwords, u32 source) {
             irq_info_ |= static_cast<u16>(flag);
             usage::note("spu2.irq", u64{core} << 8 | source, [&] {
                 static constexpr const char* sources[] = {"voice", "transfer-write",
-                                                          "transfer-read"};
+                                                          "transfer-read", "reverb-write"};
                 return std::format("core-{} {}", core, sources[source]);
             });
             if (on_interrupt) {
@@ -259,9 +261,10 @@ void Spu2::check_irq(u32 address, u32 halfwords, u32 source) {
 void Spu2::reset_auto_dma(u32 core) {
     Core& state = cores_[core];
 
-    state.play_position = 0;
+    // A PS2 takes no block until the half it's playing ends.
+    state.fill_half = 0;
     state.fill_halfwords = 0;
-    state.free_blocks = auto_dma(core) ? 2 : 0;
+    state.free_blocks = 0;
 }
 
 void Spu2::key_on(u32 core, u32 voices) {
@@ -562,27 +565,19 @@ Spu2::Sends Spu2::mix_voices(u32 core) {
     return mixed;
 }
 
+// A core plays its input buffer, at the position its outputs are written to, whether AutoDMA is
+// on or not, and leaves what it played there, as measured on a PS2. With AutoDMA, each half it
+// finishes takes the next block.
 Spu2::Stereo Spu2::play_auto_dma(u32 core) {
-    if (!auto_dma(core)) {
-        // Without AutoDMA a core still plays its input buffer, at the position its outputs are
-        // written to, as measured on a PS2.
-        const u32 base = auto_dma_base + core * auto_dma_core_stride + samples_ % auto_dma_size;
-        return {static_cast<s16>(ram_[base]), static_cast<s16>(ram_[base + auto_dma_right])};
-    }
+    const u32 position = samples_ % auto_dma_size;
+    const u32 base = auto_dma_base + core * auto_dma_core_stride + position;
+    const Stereo sample{static_cast<s16>(ram_[base]), static_cast<s16>(ram_[base + auto_dma_right])};
 
-    Core& state = cores_[core];
-    const u32 base = auto_dma_base + core * auto_dma_core_stride;
-    u16& left = ram_[base + state.play_position];
-    u16& right = ram_[base + auto_dma_right + state.play_position];
-    const Stereo sample{static_cast<s16>(left), static_cast<s16>(right)};
-
-    // Zeroing what's played means an underrun is silent, rather than a repeat of the last block.
-    left = 0;
-    right = 0;
-    state.play_position = (state.play_position + 1) % auto_dma_size;
-
-    if (state.play_position % auto_dma_half == 0) {
-        state.free_blocks = std::min(state.free_blocks + 1, 2u);
+    if (auto_dma(core) && (position + 1) % auto_dma_half == 0) {
+        Core& state = cores_[core];
+        state.fill_half = position / auto_dma_half;
+        state.fill_halfwords = 0;
+        state.free_blocks = 1;
         if (on_dma_request) {
             on_dma_request(core);
         }
@@ -651,6 +646,9 @@ Spu2::Stereo Spu2::mix_core(u32 core, Stereo external) {
     // on or not: attribute bit 7 lets it write its work area.
     const Stereo wet = cores_[core].reverb.step(ram_, reverb_settings(core), sends.wet, samples_,
                                                 (attributes & attribute_reverb) != 0);
+    for (const u32 address : cores_[core].reverb.written()) {
+        check_irq(address, 1, irq_from_reverb);
+    }
     output.left += apply_volume(wet.left, static_cast<s16>(reg(volumes + volume_effect)));
     output.right += apply_volume(wet.right, static_cast<s16>(reg(volumes + volume_effect + 2)));
 

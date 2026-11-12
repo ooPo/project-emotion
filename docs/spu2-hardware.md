@@ -168,6 +168,53 @@ does:
 The burst's echoes are compared up to the earlier of the two sides' reads of the rings, which
 show the read as the first long silence after the response.
 
+## The IRQ
+
+The `irq` suite sets an IRQ address, turns attribute bit 6 on, and watches the IRQ flags at
+0x7C2 with NAX, every half sample, through a voice's reading, transfers and the reverb. Under
+ps2link the IOP's interrupt for the SPU2 is enabled (bit 9 of 0xBF801074) with nothing to answer
+it, so the suite masks it first.
+
+- **A voice reads a halfword a sample after NAX moves to it,** and the IRQ address is raised
+  then: NAX moves on every 4 samples at pitch 0x1000, and the flag sets a sample after it
+  reaches the address. Moving into a block, NAX skips the header, and the header is read with
+  the block's first halfword. Keyed on, a voice reads the header and the first halfword at
+  once. The emulator had raised it as each halfword was taken into the decoder, three samples
+  later, and the header with the previous block's last halfword.
+- **Any voice raises it,** released or muted, as voices never stop, and either core's IRQ
+  address watches both cores' voices: core 1's flag is bit 3, core 0's bit 2.
+- **A data port write raises it at the address written and the one after,** where the
+  transfer goes next: a single halfword written just before the address raises it, and a write
+  ending two before doesn't. A DMA read raises it only where it reads.
+- **The reverb raises it as it writes its work area, never as it reads.** With attribute bit 7
+  off, the reverb still reads, and never raises it.
+- **The flag stays until bit 6 is cleared,** whatever else is written; hits while bit 6 is off
+  aren't remembered.
+- **Bit 4 of 0x7C2 comes and goes** on the console, set and clear in turn with no IRQ involved,
+  by no rule found yet. The suite compares only the cores' bits.
+
+## AutoDMA
+
+The `autodma` suite starts transfers of 2, 3 and 6 blocks to core 0, and 3 and 6 to core 1
+through IOP DMA channel 7, as libsd's
+`sceSdBlockTrans` does: the attributes' transfer mode cleared, the transfer address 0, AutoDMA
+on, and IOP DMA channel 4 from memory in pieces of 16 words. Each block is 256 left samples then
+256 right, marked so that where each lands shows, and the probe notes when the channel had taken
+each. Core 0's input is heard through its output, but core 1's master volume stays 0. Both cores
+behave the same.
+
+- **A block goes in each time the core finishes playing half its buffer,** every 256 samples
+  (5.33 ms), into the half just played: left samples at 0x2000 or 0x2100, right at 0x2200 or
+  0x2300. None is taken up front: the first waits for the next half's end, 0.7 to 4.2 ms after
+  the start. The emulator took two at once.
+- **The core plays from the same position as without AutoDMA**, the rings' position, which runs
+  on whatever AutoDMA does; the emulator reset it when AutoDMA was written.
+- **What's played stays in the buffer.** The emulator zeroed each sample as it played it, so
+  that an underrun would be silent; on a PS2 the old block plays again.
+- **With the transfer address left at 0x2400**, before the probe set it as libsd does, each
+  block landed 32 halfwords early, its first 32 left samples at the end of the other half's right
+  side. Measured once, not modelled: libsd always sets it to 0.
+
 ## What games use
 
 The census, over the seven games' recipes, says which of these matter: nearly every voice keyed
@@ -182,10 +229,12 @@ explains.
 Twice the console fell off the network partway through runs that read sound RAM back. Reading
 through IOP DMA channel 4 raises that channel's interrupt, which nothing in the probe handles, as
 libsd would; the read now masks it and clears its flag, and AutoDMA is turned off first, as
-libsd's reset does. Every run since, a dozen and more, has gone through.
+libsd's reset does. Every run since, a dozen and more, has gone through. The IRQ suite then found
+the IOP's interrupt for the SPU2 itself enabled under ps2link, with no handler of libsd's to
+clear the SPU2's flag: a sound RAM read or write across an IRQ address left there could have
+raised it over and over. The `irq` suite masks it first; the others haven't needed to.
 
 ## Not measured yet
 
-The IRQ address, from voices and from reverb; AutoDMA; pitch modulation; noise and sweeps, which
-no game measured uses; the Gaussian table's entries one by one; and whether attribute bit 15
+Pitch modulation; noise and sweeps, which no game measured uses; the Gaussian table's entries one by one; and whether attribute bit 15
 silences a core's input.

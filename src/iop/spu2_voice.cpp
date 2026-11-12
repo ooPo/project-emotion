@@ -217,6 +217,7 @@ void SpuVoice::key_on(u32 start_address) {
     warming_ = 1;
     block_address_ = start_address & sound_ram_mask;
     queue_count_ = 0;
+    later_count_ = 0;
     nibble_ = 0;
     consumed_ = 0;
     phase_ = 0;
@@ -236,23 +237,24 @@ void SpuVoice::read_header(std::span<const u16> ram, u32& loop_address, Step& st
         loop_address = block_address_;
         step.loop_start = true;
     }
-    if (step.read_count < step.reads.size()) {
-        step.reads[step.read_count++] = block_address_;
-    }
     fetch_address_ = (block_address_ + 1) & sound_ram_mask;
 }
 
+void SpuVoice::read_later(u32 address) {
+    if (later_count_ < later_.size()) {
+        later_[later_count_++] = address;
+    }
+}
+
 // Fetches the next halfword. Past a block's last, it handles the block's flags at once, and
-// reads the next block's header.
+// reads the next block's header. What NAX moves to is read a sample later.
 void SpuVoice::fetch(std::span<const u16> ram, u32& loop_address, Step& step) {
     if (queue_count_ < queue_.size()) {
         queue_[queue_count_++] = {ram[fetch_address_], block_shift_, block_filter_};
     }
-    if (step.read_count < step.reads.size()) {
-        step.reads[step.read_count++] = fetch_address_;
-    }
     fetch_address_ = (fetch_address_ + 1) & sound_ram_mask;
     if (fetch_address_ != ((block_address_ + block_halfwords) & sound_ram_mask)) {
+        read_later(fetch_address_);
         return;
     }
     if ((block_flags_ & flag_end) != 0) {
@@ -264,6 +266,8 @@ void SpuVoice::fetch(std::span<const u16> ram, u32& loop_address, Step& step) {
         block_address_ = (block_address_ + block_halfwords) & sound_ram_mask;
     }
     read_header(ram, loop_address, step);
+    read_later(block_address_);
+    read_later(fetch_address_);
 }
 
 SpuVoice::Step SpuVoice::step(std::span<const u16> ram, u32 pitch, u16 adsr1, u16 adsr2,
@@ -272,6 +276,10 @@ SpuVoice::Step SpuVoice::step(std::span<const u16> ram, u32 pitch, u16 adsr1, u1
     if (!running_) {
         return result;
     }
+    for (u32 i = 0; i < later_count_; ++i) {
+        result.reads[result.read_count++] = later_[i];
+    }
+    later_count_ = 0;
 
     // Keyed on, the voice reads the block's header and a halfword on the first sample, one more
     // on each of the third to fifth, starts its envelope on the sixth, and decodes from the
@@ -279,7 +287,10 @@ SpuVoice::Step SpuVoice::step(std::span<const u16> ram, u32 pitch, u16 adsr1, u1
     if (warming_ != 0) {
         const u32 stage = warming_++;
         if (stage == 1) {
+            // Keyed on, the header and the first halfword are read at once.
             read_header(ram, loop_address, result);
+            result.reads[result.read_count++] = block_address_;
+            result.reads[result.read_count++] = fetch_address_;
         }
         if (stage == 1 || stage == 3 || stage == 4 || stage == 5) {
             fetch(ram, loop_address, result);

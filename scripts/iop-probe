@@ -94,6 +94,16 @@ class Tests:
         self.tests.append((label, "drive"))
         self.sent.append(bytes(2))
 
+    def iop_clear(self, label, address, mask):
+        self.words += struct.pack("<III", 21, address, mask)
+        self.tests.append((label, "word"))
+        self.sent.append(bytes(2))
+
+    def auto_dma(self, label, blocks, core=0):
+        self.words += struct.pack("<III", 22, blocks, core)
+        self.tests.append((label, "autodma"))
+        self.sent.append(bytes(2))
+
     def spu_write(self, offset, value):
         self.words += struct.pack("<III", 12, offset, value)
 
@@ -333,6 +343,179 @@ def dvd_suite():
                 t.dvd_read(f"{name}: seek from {base}", base, 1, speed)
                 t.dvd_read(f"{name}: seek {distance} sectors", base + distance, 1, speed)
     t.dvd_read("last sector", sectors - 1, 1, 0x83)
+    return t
+
+
+SPU_IRQA_HI, SPU_IRQA_LO, SPU_IRQINFO = 0x19C, 0x19E, 0x7C2
+
+
+def irq_suite():
+    """The SPU2's IRQ: where in a voice's reading of sound RAM the IRQ address raises it, watched
+    through the IRQ flags (0x7C2) and NAX; a voice released long ago, and the other core's;
+    transfers through the data port and DMA; the reverb's work area, reading and writing; and
+    how the flag clears. The IOP's interrupt for the SPU2 is masked first, as nothing under
+    ps2link handles it."""
+    t = Tests()
+    t.iop_clear("the IOP's interrupt mask", 0xBF801074, 1 << 9)
+    spu_init(t)
+    looping = 0x9100
+    t.spu_ram("three blocks looping", looping, adpcm_blocks(4, 0, 3))
+    watched = [SPU_IRQINFO, SPU_NAX_HI, SPU_NAX_LO]
+    flags = [SPU_IRQINFO]  # For a voice running free, whose NAX the runs don't share
+
+    def irq(core, address, on=True):
+        c = core * 0x400
+        t.spu_write(c + SPU_ATTR, 0x8000)
+        t.spu_write(c + SPU_IRQA_HI, address >> 16)
+        t.spu_write(c + SPU_IRQA_LO, address & 0xFFFF)
+        if on:
+            t.spu_write(c + SPU_ATTR, 0x8040)
+
+    def voice(address, pitch=0x1000):
+        t.spu_write(spu_address_register(0, 0), address >> 16)
+        t.spu_write(spu_address_register(0, 2), address & 0xFFFF)
+        t.spu_write(spu_voice_register(0, 4), pitch)
+        t.spu_write(spu_voice_register(0, 6), 0x000F)
+        t.spu_write(spu_voice_register(0, 8), 0x7F << 6)
+
+    def off():
+        # IRQs off, and voice 0 moved to the silent block, so that it's nowhere near the next
+        # test's IRQ address before that test keys it on.
+        for core in (0, 1):
+            t.spu_write(core * 0x400 + SPU_ATTR, 0x8000)
+        t.spu_write(spu_address_register(0, 0), SPU_SILENCE >> 16)
+        t.spu_write(spu_address_register(0, 2), SPU_SILENCE & 0xFFFF)
+        t.spu_write(SPU_KON, 1)
+        t.pause(3)
+        t.spu_write(SPU_KOFF, 1)
+        t.pause(3)
+
+    # Where a voice's reading raises it: each place in the loop's blocks, from key on.
+    for name, at in [("the first block's header", looping), ("the first block's middle", looping + 4),
+                     ("the second block's header", looping + 8),
+                     ("the second block's first halfword", looping + 9),
+                     ("the second block's last halfword", looping + 15),
+                     ("the third block's last halfword", looping + 23),
+                     ("just past the loop", looping + 24)]:
+        voice(looping)
+        irq(0, at)
+        t.spu_watch(f"key on, IRQ at {name}", 240, SPU_SAMPLE // 2, watched, (SPU_KON, 1),
+                    settle=3)
+        off()
+    # At a higher pitch, the reads come faster.
+    voice(looping, 0x3000)
+    irq(0, looping + 20)
+    t.spu_watch("key on at pitch 0x3000, IRQ in the third block", 80, SPU_SAMPLE // 2, watched,
+                (SPU_KON, 1), settle=3)
+    off()
+    # A voice keyed off long ago still reads, and still raises it.
+    voice(looping)
+    t.spu_write(SPU_KON, 1)
+    t.pause(3)
+    t.spu_write(SPU_KOFF, 1)
+    t.pause(20)
+    irq(0, looping + 12, on=False)
+    t.spu_watch("a released voice, IRQ on", 240, SPU_SAMPLE // 2, watched,
+                (SPU_ATTR, 0x8040))
+    # The flag stays set, until bit 6 is cleared.
+    t.spu_watch("the flag, with bit 6 written again", 8, SPU_SAMPLE, flags, (SPU_ATTR, 0x8040))
+    t.spu_watch("the flag, with bit 6 cleared", 8, SPU_SAMPLE, flags, (SPU_ATTR, 0x8000))
+    # Core 1 watching core 0's voice.
+    voice(looping)
+    irq(1, looping + 12)
+    t.spu_watch("core 1's IRQ, core 0's voice", 240, SPU_SAMPLE // 2, watched, (SPU_KON, 1),
+                settle=3)
+    off()
+    # Hit with bit 6 off: does turning it on later find it? The voice comes round to the
+    # address every 84 samples, and the watch lasts 4.
+    voice(looping)
+    irq(0, looping + 12, on=False)
+    t.spu_write(SPU_KON, 1)
+    t.pause(5)
+    t.spu_watch("bit 6 turned on after the hits", 8, SPU_SAMPLE // 2, flags,
+                (SPU_ATTR, 0x8040))
+    off()
+
+    # Moved off the loop, so that only transfers touch the IRQ address.
+    t.spu_write(spu_address_register(0, 0), SPU_SILENCE >> 16)
+    t.spu_write(spu_address_register(0, 2), SPU_SILENCE & 0xFFFF)
+    t.spu_write(SPU_KON, 1)
+    t.pause(5)
+    t.spu_write(SPU_KOFF, 1)
+    t.pause(5)
+    for name, start, count, at in [("a write over it", 0xB000, 16, 0xB008),
+                                   ("a write ending just before it", 0xB000, 16, 0xB010),
+                                   ("a write starting at it", 0xB000, 16, 0xB000),
+                                   ("a write ending two before it", 0xB000, 16, 0xB011),
+                                   ("a write of one halfword just before it", 0xB00F, 1,
+                                    0xB010)]:
+        irq(0, at)
+        t.spu_ram(f"{name}: the write", start, [0x1111] * count)
+        t.spu_watch(f"{name}: the flag", 4, SPU_SAMPLE, flags)
+        off()
+    for name, start, count, at in [("a DMA read over it", 0xB000, 64, 0xB020),
+                                   ("a DMA read past it", 0xB040, 64, 0xB020),
+                                   ("a DMA read ending just before it", 0xB000, 64, 0xB040)]:
+        irq(0, at)
+        t.spu_read(f"{name}: the read", start, count)
+        t.spu_watch(f"{name}: the flag", 4, SPU_SAMPLE, flags)
+        off()
+    irq(1, 0xB008)
+    t.spu_ram("core 1 watching core 0's write: the write", 0xB000, [0x2222] * 16)
+    t.spu_watch("core 1 watching core 0's write: the flag", 4, SPU_SAMPLE, flags)
+    off()
+
+    # The reverb's work area: it always reads, and writes with bit 7. Its cursor takes 8192
+    # samples to go round this one.
+    reverb_settings(t, "delays")
+    for name, attributes in [("reading", 0xC000), ("writing", 0xC080)]:
+        for where in (0x100, REVERB_SIZE // 2):
+            t.spu_write(SPU_ATTR, attributes)
+            t.spu_write(SPU_IRQA_HI, (REVERB_START + where) >> 16)
+            t.spu_write(SPU_IRQA_LO, (REVERB_START + where) & 0xFFFF)
+            t.spu_watch(f"the reverb {name}, IRQ {where:#x} into its work area", 1100,
+                        8 * SPU_SAMPLE, flags, (SPU_ATTR, attributes | 0x40))
+            t.spu_write(SPU_ATTR, 0x8000)
+            t.pause(2)
+    t.spu_write(SPU_ATTR, 0x8000)
+    return t
+
+
+def autodma_suite():
+    """AutoDMA to core 0: a transfer of known blocks, timed block by block, then the input buffer
+    at 0x2000 read back, to see what's left there, and core 0's output, its input at full
+    volume through the dry mix, read from its ring. Core 1's master volume stays 0: the console
+    makes no sound."""
+    t = Tests()
+    spu_init(t)
+    t.spu_write(0x198, 0x0C0)      # The input, dry
+    t.spu_write(0x76C, 0x7FFF)     # Input volume
+    t.spu_write(0x76E, 0x7FFF)
+    t.spu_write(0x760, 0x3FFF)     # Master volume, into core 1's external input only
+    t.spu_write(0x762, 0x3FFF)
+    for blocks in (2, 3, 6):
+        t.spu_fill(f"{blocks} blocks: the input buffer cleared", 0x2000, 0x400, 0x0101)
+        t.auto_dma(f"{blocks} blocks", blocks)
+        # AutoDMA off, and the transfer mode back to IO, before reading through the same
+        # channel: what's in sound RAM stays.
+        t.spu_write(0x1B0, 0)
+        t.spu_write(SPU_ATTR, 0x8000)
+        t.spu_read(f"{blocks} blocks: the input buffer after", 0x2000, 0x400)
+        t.spu_read(f"{blocks} blocks: core 0's output", 0x800, 0x400)
+        t.pause(5)
+    # Core 1, as games use it: its buffer at 0x2400. Its output isn't read: its master volume
+    # stays 0, so that the console stays silent.
+    for blocks in (3, 6):
+        t.spu_fill(f"core 1, {blocks} blocks: the input buffer cleared", 0x2400, 0x400, 0x0101)
+        t.auto_dma(f"core 1, {blocks} blocks", blocks, 1)
+        t.spu_write(0x400 + 0x1B0, 0)
+        t.spu_write(0x400 + SPU_ATTR, 0x8000)
+        t.spu_read(f"core 1, {blocks} blocks: the input buffer after", 0x2400, 0x400)
+        t.pause(5)
+    t.spu_write(0x760, 0)
+    t.spu_write(0x762, 0)
+    t.spu_write(0x76C, 0)
+    t.spu_write(0x76E, 0)
     return t
 
 
@@ -784,7 +967,8 @@ def played_run(ring):
 
 
 SUITES = {"pad": pad_suite, "card": card_suite, "drive": drive_suite, "disc": disc_suite,
-          "dvd": dvd_suite, "toc": toc_suite, "spu": spu_suite}
+          "dvd": dvd_suite, "toc": toc_suite, "spu": spu_suite,
+          "irq": irq_suite, "autodma": autodma_suite}
 SANITIZE = {"card": blank_card_data}
 
 
@@ -807,6 +991,16 @@ def parse(output, tests):
             results.append({"returned": returned, "error": error, "before": before,
                             "after": after, "type": kind, "time": low | high << 32,
                             "hash": digest})
+            continue
+        if length == "autodma":
+            values = struct.unpack_from("<19I", output, at)
+            results.append({"finished": values[0], "time": values[1] | values[2] << 32,
+                            "taken": list(values[3:])})
+            at += 76
+            continue
+        if length == "word":
+            results.append({"value": struct.unpack_from("<I", output, at)[0]})
+            at += 4
             continue
         if length == "toc":
             returned, error, time, _ = struct.unpack_from("<4I", output, at)
@@ -951,6 +1145,37 @@ def sticks_hidden(reply):
     return reply
 
 
+def describe_autodma(halfwords):
+    """Sound RAM read back after AutoDMA, as runs of the pattern's blocks: block b's sample i is
+    b << 12 | i on the left, with 0x800 set on the right."""
+    runs, last = [], None
+    for x in halfwords:
+        kind = ("block", x >> 12, bool(x & 0x800)) if x not in (0, 0x0101) else ("fill", x)
+        if runs and kind == last:
+            runs[-1][1] += 1
+        else:
+            runs.append([kind, 1, x])
+            last = kind
+    return runs
+
+
+def compare_autodma(label, ps2, here):
+    a, b = describe_autodma(ps2), describe_autodma(here)
+    shown = lambda runs: " ".join(
+        (f"b{k[1]}{'R' if k[2] else 'L'}@{first & 0x7FF:#x}x{n}" if k[0] == "block"
+         else f"{k[1]:#x}x{n}") for k, n, first in runs[:12])
+    print(f"     autodma: {label}\n       PS2  {shown(a)}\n       here {shown(b)}")
+    if "output" in label:
+        return []  # What the ring holds depends on when it was read; shown, not compared
+    # Which half took the first block depends on where the core was playing when the transfer
+    # began, which differs from run to run: the halves, each its left and right, in either order.
+    halves = lambda x: sorted((tuple(x[h * 256:h * 256 + 256]), tuple(x[0x200 + h * 256:
+                                                                          0x200 + h * 256 + 256]))
+                              for h in (0, 1))
+    return [] if halves(ps2) == halves(here) else [
+        f"{sum(x != y for x, y in zip(ps2, here))} halfwords differ"]
+
+
 def compare_watch(ps2, here):
     """A watch's readings, compared once lined up in time: key on takes effect on the next even
     sample on both, so the two may be a sample or two apart, and a reading taken as a sample
@@ -965,20 +1190,24 @@ def compare_watch(ps2, here):
     times = [time for time, _ in here]
 
     def mismatches(shift):
-        bad = []
+        bad, alone = [], 0
         for i, (time, values) in enumerate(ps2):
             low = bisect.bisect_left(times, time + shift - SPU_SAMPLE * 3 // 2)
             high = bisect.bisect_right(times, time + shift + SPU_SAMPLE * 3 // 2)
             near = [here[j][1] for j in range(low, high)]
-            if near and values not in near and not all(
+            if not near:
+                alone += 1
+            elif values not in near and not all(
                     min(n[r] for n in near) <= v <= max(n[r] for n in near)
                     for r, v in enumerate(values)):
                 bad.append(i)
-        return bad
+        return bad, alone
 
+    # A shift that leaves readings without one near them counts those against it, as it would
+    # otherwise win by comparing nothing.
     shifts = range(-12 * SPU_SAMPLE, 12 * SPU_SAMPLE + 1, SPU_SAMPLE // 8)
-    shift, bad = min(((shift, mismatches(shift)) for shift in shifts),
-                     key=lambda found: (len(found[1]), abs(found[0])))
+    shift, (bad, _) = min(((shift, mismatches(shift)) for shift in shifts),
+                          key=lambda found: (len(found[1][0]) + found[1][1], abs(found[0])))
     if len(bad) <= max(2, len(ps2) // 20):
         return []
     time, values = ps2[bad[0]]
@@ -1011,6 +1240,25 @@ def compare(name, tests, ps2, emulated):
                 print(f"DIFF {name}: {label}")
                 for note in notes:
                     print(f"       {note}")
+            continue
+        if length == "autodma":
+            ms = lambda c: c / 36864
+            print(f"     {name}: {label:28} {ms(a['time']):7.2f} ms on the PS2, "
+                  f"{ms(b['time']):7.2f} here; blocks taken at")
+            print("       PS2  " + " ".join(f"{ms(x):5.1f}" for x in a["taken"] if x))
+            print("       here " + " ".join(f"{ms(x):5.1f}" for x in b["taken"] if x))
+            # When the first block goes depends on where the core was playing; after it, one
+            # each 256 samples.
+            gaps = lambda r: [y - x for x, y in zip(r["taken"], r["taken"][1:]) if x and y]
+            far = [i for i, (x, y) in enumerate(zip(gaps(a), gaps(b)))
+                   if abs(x - y) > SPU_SAMPLE * 8]
+            if a["finished"] != b["finished"] or far or len(gaps(a)) != len(gaps(b)):
+                differing += 1
+                print(f"DIFF {name}: {label}\n       finished {a['finished']} on the PS2, "
+                      f"{b['finished']} here; gaps between blocks differ at {far}")
+            continue
+        if length == "word":
+            print(f"     {name}: {label:28} {a['value']:#010x} on the PS2, {b['value']:#010x} here")
             continue
         if length == "toc":
             notes = [f"{f} {a[f]:#x} on the PS2, {b[f]:#x} here"
@@ -1064,14 +1312,42 @@ def compare(name, tests, ps2, emulated):
             continue
         if isinstance(length, str) and length.startswith("watch"):
             settle = int(length.split(":")[1]) * SPU_SAMPLE
-            notes = compare_watch([r for r in a["readings"] if r[0] >= settle],
-                                  [r for r in b["readings"] if r[0] >= settle])
+            ra = [r for r in a["readings"] if r[0] >= settle]
+            rb = [r for r in b["readings"] if r[0] >= settle]
+            if name == "irq" and label.startswith("the reverb"):
+                # The reverb's cursor runs on its own, so when it reaches the IRQ address
+                # differs from run to run: only whether it raises it in the time is compared.
+                raised = [any(v[0] & 0xC for _, v in r) for r in (ra, rb)]
+                notes = [] if raised[0] == raised[1] else [
+                    f"raised {'on the PS2' if raised[0] else 'here'} only"]
+                if notes:
+                    differing += 1
+                    print(f"DIFF {name}: {label}")
+                    for note in notes:
+                        print(f"       {note}")
+                continue
+            if name == "irq":
+                # Of the IRQ flags, only the cores': bit 4 comes and goes on a PS2 by no rule
+                # found yet.
+                ra = [(time, (v[0] & 0xC,) + v[1:]) for time, v in ra]
+                rb = [(time, (v[0] & 0xC,) + v[1:]) for time, v in rb]
+            notes = compare_watch(ra, rb)
             if notes:
                 differing += 1
                 print(f"DIFF {name}: {label}")
                 for note in notes:
                     print(f"       {note}")
             continue
+        if isinstance(length, str) and length.startswith("read") and name == "autodma":
+            notes = compare_autodma(label, a["halfwords"], b["halfwords"])
+            if notes:
+                differing += 1
+                print(f"DIFF {name}: {label}")
+                for note in notes:
+                    print(f"       {note}")
+            continue
+        if isinstance(length, str) and length.startswith("read") and name == "irq":
+            continue  # Reads that only touch the IRQ address; what they read isn't the test
         if isinstance(length, str) and length.startswith("read") and label.startswith("reverb"):
             if "writes off" in label:
                 # Heard from the work area: the output carries on.

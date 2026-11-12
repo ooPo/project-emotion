@@ -65,7 +65,7 @@ in the data cache, so each suite's first test read whatever memory held before.
 | `scripts/vu-probe` | `vu_probe.c` | VU1: Q's and P's latencies, flags, waits, hazards, random numbers | `probe.cmd`, `VUPROBE1` | `vu-replay` | `vu-<suite>.*` |
 | `scripts/ipu-probe` | `ipu_probe.c` | The IPU: every command's registers and output, for bitstreams coded to order | `probe.in`, `IPUPROB1` | whole emulator | `ipu-<suite>.in.gz`, `.out.gz` |
 | `scripts/vif-unpack-probe` | `vif_unpack_probe.c` | VIF1's UNPACK, starting VU1, DMA chains, the MFIFO; VU1 memory and registers read back | `probe.in`, `VIFPROB2` | whole emulator | `vif-<suite>.in.gz`, `.out.gz` |
-| `scripts/iop-probe` | `iop/iop_probe.c`, `iop/iop_probe_loader.c` | The IOP's hardware: the pad and the memory card through SIO2, reply by reply, the CDVD's S commands, disc reads, timed, and the SPU2's voices, mixing and reverb, through its registers and sound RAM read back | `probe.in`, `IOPPROB1` | whole emulator | `iop-<suite>.in.gz`, `.out.gz` |
+| `scripts/iop-probe` | `iop/iop_probe.c`, `iop/iop_probe_loader.c` | The IOP's hardware: the pad and the memory card through SIO2, reply by reply, the CDVD's S commands, disc reads, timed, and the SPU2's voices, mixing, reverb, IRQ and AutoDMA, through its registers and sound RAM read back | `probe.in`, `IOPPROB1` | whole emulator | `iop-<suite>.in.gz`, `.out.gz` |
 | `scripts/ee-probe` | `ee_probe.c` | PRId, FCR0, INT0's and INT1's delays, unnamed registers | none | by hand | printed |
 | `scripts/gif-probe` | `gif_probe.c` | The GIF's arbitration when PATH3 stops mid-IMAGE | none | by hand | printed |
 | `scripts/vif-probe` | `vif_probe.c` | What VIF1 takes of a DMA tag with TTE, mid-UNPACK | none | by hand | printed |
@@ -138,7 +138,9 @@ registers, the disc type register, the time, a hash of the data, and the first a
 sectors' headers and EDCs. Kind 19 is the table of contents through `sceCdGetToc`: what it returned, the
 error, the time, and the 2064 bytes. Kind 20, `which sector`, is a seek (1), pause (2), stop (3)
 or standby (4) through CDVDMAN: what it returned, the error, the drive status before and after,
-the time, and the drive and sticky status registers. Kind 16, `address count`,
+the time, and the drive and sticky status registers. Kind 21, `address mask`, clears bits in an IOP register with interrupts off, and
+outputs what it held. Kind 22, `blocks`, is an AutoDMA transfer to core 0 as libsd starts one,
+of marked blocks; its output is whether it finished, the time, and when each block was taken. Kind 16, `address count`,
 reads sound RAM back through core 0's DMA channel; its output is whether it finished, then the
 halfwords. Kind 17, `address count value`, fills sound RAM with one halfword.
 
@@ -272,7 +274,9 @@ yet.
 | Input | A core plays its input buffer without AutoDMA | Fixed |
 | Volumes | Multiply and shift right by 15, rounding down | Fixed |
 | Reverb | Sides on alternate samples, right first; 39-tap filters including the current sample; always heard, bit 7 gating writes; a plain 16-bit effect volume | Fixed; within 1 by path, 3 together |
-| IRQ, AutoDMA, pitch modulation | Not measured | Open |
+| IRQ | A voice reads a sample after NAX moves; a write raises it one past; the reverb's writes raise it, not its reads | Fixed |
+| AutoDMA | A block per half played, into the half just played; the position runs on; nothing cleared | Fixed |
+| Pitch modulation, IRQ info bit 4 | Not measured; bit 4 comes and goes by no rule found | Open |
 
 ### Elsewhere, in [discoveries.md](../../docs/discoveries.md)
 

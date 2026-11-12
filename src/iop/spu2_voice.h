@@ -66,7 +66,7 @@ private:
 //
 // As measured on a PS2 (docs/spu2-hardware.md), a voice fetches sound RAM a halfword at a time,
 // ahead of what it plays: the halfword it's decoding and three more are fetched, and its next
-// address (NAX) is the one after them. It handles a block's flags as it fetches past the block's
+// address (NAX) is the one after them, which it reads a sample later. It handles a block's flags as it fetches past the block's
 // end, so the end flag and the jump to the loop address come before the block has been heard.
 // Keyed on, it takes six samples to fetch before it plays. It never stops once keyed on: at an
 // end without repeat it's muted and goes on from the loop address.
@@ -118,6 +118,7 @@ private:
 
     void fetch(std::span<const u16> ram, u32& loop_address, Step& step);
     void read_header(std::span<const u16> ram, u32& loop_address, Step& step);
+    void read_later(u32 address);
     void decode_sample();
 
     SpuEnvelope envelope_;
@@ -140,4 +141,8 @@ private:
     std::array<s32, 2> history_{};
     std::array<s32, 4> recent_{}; // The last four samples decoded, oldest first
     bool mute_ = false; // An end without repeat was fetched: silence the envelope next
+    // Sound RAM is read a sample after NAX moves to it, with the block's header as it moves
+    // into a block: what's read next sample, which the IRQ address watches.
+    std::array<u32, 2> later_{};
+    u32 later_count_ = 0;
 };
