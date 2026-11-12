@@ -34,6 +34,7 @@
 //                            `interval` IOP cycles apart; output is the count, then each reading's
 //                            time since the write and its halfwords, padded to a word
 //   15 address value         a word written to an IOP register at 0xBF80xxxx, with no output
+//   17 address count value   sound RAM filled with `value`; output is whether it finished
 //   16 address count         sound RAM read through core 0's DMA channel, at most 8192
 //                            halfwords; output is whether it finished, then the halfwords
 // probe.out holds, for each test of kind 1, a word of 1, RECV1, RECV2, RECV3 and a word of 0,
@@ -163,6 +164,14 @@ static u32 spu2_read_ram(u32 address, u16* data, u32 count) {
     volatile u32* madr = (volatile u32*)0xBF8010C0;
     volatile u32* bcr = (volatile u32*)0xBF8010C4;
     volatile u32* chcr = (volatile u32*)0xBF8010C8;
+    volatile u32* dicr = (volatile u32*)0xBF8010F4;
+    // Channel 4's interrupt is masked while the probe reads, and its flag cleared after: nothing
+    // here handles it, as libsd would.
+    int state;
+    CpuSuspendIntr(&state);
+    const u32 old_dicr = *dicr;
+    *dicr = old_dicr & ~((1u << 20) | 0x7F000000u);
+    CpuResumeIntr(state);
     *dpcr |= 0x80000;
     const u32 old_timing = *timing;
     *timing = (old_timing & 0xF0FFFFFF) | 0x22000000;
@@ -182,6 +191,9 @@ static u32 spu2_read_ram(u32 address, u16* data, u32 count) {
     }
     SPU2_REG(SPU2_ATTR) &= ~SPU2_TRANSFER_MODE;
     *timing = old_timing;
+    CpuSuspendIntr(&state);
+    *dicr = (old_dicr & ~0x7F000000u) | (1u << 28);
+    CpuResumeIntr(state);
     return finished;
 }
 
@@ -438,6 +450,20 @@ int _start(int argc, char* argv[]) {
             u32 finished = spu2_write_ram(word[0], (const u16*)(word + 2), count);
             write(out, &finished, sizeof(finished));
             word += 2 + (count + 1) / 2;
+            ++ran;
+        } else if (kind == 17) {
+            // Sound RAM filled with one halfword, 32 at a time. Output: whether it finished.
+            static u16 fill[32];
+            for (u32 i = 0; i < 32; ++i) {
+                fill[i] = (u16)word[2];
+            }
+            u32 finished = 1;
+            for (u32 at = 0; at < word[1]; at += 32) {
+                const u32 piece = word[1] - at < 32 ? word[1] - at : 32;
+                finished &= spu2_write_ram(word[0] + at, fill, piece);
+            }
+            write(out, &finished, sizeof(finished));
+            word += 3;
             ++ran;
         } else if (kind == 16) {
             // Sound RAM read back: whether it finished, then the halfwords, padded to a word.

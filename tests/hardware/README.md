@@ -130,7 +130,7 @@ port; its output is whether it finished. Kind 14, `offset value count interval r
 r2 r3`, writes one SPU2 register, then reads up to four `count` times, `interval` IOP cycles
 apart; its output is the count, then each reading's time and its halfwords. Kind 16, `address count`,
 reads sound RAM back through core 0's DMA channel; its output is whether it finished, then the
-halfwords.
+halfwords. Kind 17, `address count value`, fills sound RAM with one halfword.
 
 To look inside a result:
 
@@ -251,7 +251,8 @@ yet.
 | Attribute bits | Bit 14 lets the voices into the output; bit 15 doesn't silence a running core | Fixed; bit 15 partly open |
 | Input | A core plays its input buffer without AutoDMA | Fixed |
 | Volumes | Multiply and shift right by 15, rounding down | Fixed |
-| Reverb, IRQ, AutoDMA, pitch modulation | Not measured; reverb is what games use most | Open |
+| Reverb | Sides on alternate samples, right first; 39-tap filters including the current sample; always heard, bit 7 gating writes; a plain 16-bit effect volume | Fixed; within 1 by path, 3 together |
+| IRQ, AutoDMA, pitch modulation | Not measured | Open |
 
 ### Elsewhere, in [discoveries.md](../../docs/discoveries.md)
 

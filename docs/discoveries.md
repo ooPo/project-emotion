@@ -2364,6 +2364,18 @@ shifts. With those, 966 of 971 samples match. The mixer had the output mix's voi
 input swapped, muted a whole core where bit 14 only gates its voices, ignored a core's input
 without AutoDMA, and rounded volumes toward zero.
 
+### Reverb, held to a console
+
+*Measured, and fixed.* The emulator's reverb came from the PlayStation's, and was nearly silent:
+it shifted the effect volume as it does a voice's, so 0x7FFF was -2. Fed a burst through a
+reverb set up path by path, a PS2 showed PCSX2's model to be close: each side at half rate on
+alternate samples, through 39-tap filters, always running, with bit 7 gating only its writes.
+But two samples late, until the filters took the current sample too and the right side went
+first; and the crossed lines, which carry from one side to the other, came out early on one side
+and late on the other until the cursor moved on between the two sides' steps. Now every path
+matches within one. Along the way, reading sound RAM back twice cut the console off the network,
+until the probe masked the DMA channel's interrupt it never handled.
+
 ## Still unexplained
 
 - What the block at `0x1A000000` is.

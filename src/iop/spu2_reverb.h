@@ -2,10 +2,13 @@
 
 #include "common/types.h"
 
+#include <array>
 #include <span>
 
-// A core's reverb, which runs at half the output rate and keeps its delay lines in a region of
-// sound RAM. The registers come straight from the PS1's SPU, so these fields use its names: "same"
+// A core's reverb, which keeps its delay lines in a region of sound RAM and runs each side at
+// half the output rate, right on even samples and left on odd ones, through 39-tap filters that
+// halve the rate on the way in and double it on the way out. This is PCSX2's model, from the
+// PlayStation's, held to a PS2 where docs/spu2-hardware.md says. The registers come straight from the PS1's SPU, so these fields use its names: "same"
 // and "diff" are reflections off the same or the opposite side, "comb" taps those delay lines, and
 // "apf" is a pair of all-pass filters. Offsets are in halfwords from a cursor moving around the
 // region.
@@ -61,15 +64,22 @@ public:
         s32 right = 0;
     };
 
-    // Takes one output sample's worth of input, and returns one sample of reverb.
-    Stereo step(std::span<u16> ram, const Settings& settings, Stereo input);
+    // Takes one output sample's worth of input, and returns one sample of reverb. `sample` is the
+    // SPU2's count of output samples, which places the delay lines: their cursor moves on every
+    // other sample. With `writes` off the reverb still runs and is heard, but leaves the work
+    // area alone.
+    Stereo step(std::span<u16> ram, const Settings& settings, Stereo input, u64 sample,
+                bool writes);
 
 private:
-    Stereo run(std::span<u16> ram, const Settings& settings, Stereo input);
+    static constexpr u32 taps = 39;
+    static constexpr u32 history = 64;
 
-    u32 cursor_ = 0;
-    bool odd_sample_ = false;
-    Stereo held_input_;
-    Stereo previous_output_;
-    Stereo output_;
+    s32 run(std::span<u16> ram, const Settings& settings, s32 input, bool right, u64 sample,
+            bool writes);
+
+    // The last inputs, for halving the rate, and the last outputs, for doubling it again.
+    std::array<std::array<s16, history>, 2> down_{};
+    std::array<std::array<s16, history>, 2> up_{};
+    u32 position_ = 0;
 };

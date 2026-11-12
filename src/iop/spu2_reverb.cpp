@@ -12,95 +12,91 @@ s32 scaled(s32 sample, s32 coefficient) {
     return (sample * coefficient) >> 15;
 }
 
-// The delay lines, addressed relative to the cursor, wrapping within the work area.
-class WorkArea {
-public:
-    WorkArea(std::span<u16> ram, const SpuReverb::Settings& settings, u32 cursor)
-        : ram_{ram}, start_{settings.start}, size_{settings.end - settings.start + 1},
-          cursor_{cursor} {}
+// The filter that halves the rate; the one that doubles it again is twice it.
+constexpr std::array<s32, 39> half_band = {
+    -1,   0, 2,     0,     -10,   0, 35, 0,     -103, 0, 266, 0,    -616, 0,
+    1332, 0, -2960, 0,     10246, 16384, 10246, 0,    -2960, 0, 1332, 0, -616,
+    0,    266, 0,   -103,  0,     35,    0,     -10,  0,    2,   0,    -1};
 
-    s32 read(u32 offset, u32 back = 0) const {
-        return static_cast<s16>(ram_[address(offset, back)]);
+// The last 39 samples, up to and including `position`'s, through the filter.
+s32 filtered(const std::array<s16, 64>& samples, u32 position, s32 scale) {
+    s32 total = 0;
+    for (u32 i = 0; i < half_band.size(); ++i) {
+        total += samples[(position + 64 + 1 - half_band.size() + i) % 64] * half_band[i] * scale;
     }
-
-    void write(u32 offset, s32 value) {
-        ram_[address(offset, 0)] = static_cast<u16>(clamped(value));
-    }
-
-private:
-    std::size_t address(u32 offset, u32 back) const {
-        return start_ + (cursor_ + offset + size_ - back % size_) % size_;
-    }
-
-    std::span<u16> ram_;
-    u32 start_;
-    u32 size_;
-    u32 cursor_;
-};
-
-// One side's reflection: mixes in the input and what came back, smoothing against the last value.
-void reflect(WorkArea& area, u32 destination, u32 source, s32 input, s32 wall, s32 reflection) {
-    const s32 last = area.read(destination, 1);
-    const s32 fed_back = input + scaled(area.read(source), wall) - last;
-
-    area.write(destination, scaled(clamped(fed_back), reflection) + last);
-}
-
-s32 all_pass(WorkArea& area, u32 address, u32 size, s32 coefficient, s32 input) {
-    const s32 delayed = area.read(address, size);
-    const s32 mixed = clamped(input - scaled(delayed, coefficient));
-
-    area.write(address, mixed);
-    return clamped(scaled(mixed, coefficient) + delayed);
+    return clamped(total >> 15);
 }
 
 } // namespace
 
-SpuReverb::Stereo SpuReverb::run(std::span<u16> ram, const Settings& settings, Stereo input) {
+s32 SpuReverb::run(std::span<u16> ram, const Settings& settings, s32 input, bool right, u64 sample,
+                   bool writes) {
     const Offsets& o = settings.offsets;
     const Coefficients& c = settings.coefficients;
-    WorkArea area{ram, settings, cursor_};
+    const u32 size = settings.end - settings.start + 1;
+    const u64 cursor = (sample + 1) >> 1;
 
-    const s32 left_in = scaled(input.left, c.input_left);
-    const s32 right_in = scaled(input.right, c.input_right);
+    const auto at = [&](u32 offset, s32 back = 0) -> u32 {
+        const s64 place = static_cast<s64>((cursor + offset) % size) - back;
+        return (settings.start + static_cast<u32>((place % size + size) % size)) & 0xFFFFF;
+    };
+    const auto read = [&](u32 address) { return s32{static_cast<s16>(ram[address])}; };
 
-    reflect(area, o.left_same, o.left_same_source, left_in, c.wall, c.reflection);
-    reflect(area, o.right_same, o.right_same_source, right_in, c.wall, c.reflection);
-    reflect(area, o.left_diff, o.right_diff_source, left_in, c.wall, c.reflection);
-    reflect(area, o.right_diff, o.left_diff_source, right_in, c.wall, c.reflection);
+    const u32 same_src = at(right ? o.right_same_source : o.left_same_source);
+    const u32 same_dst = at(right ? o.right_same : o.left_same);
+    const u32 same_prv = at(right ? o.right_same : o.left_same, 1);
+    const u32 diff_src = at(right ? o.left_diff_source : o.right_diff_source);
+    const u32 diff_dst = at(right ? o.right_diff : o.left_diff);
+    const u32 diff_prv = at(right ? o.right_diff : o.left_diff, 1);
+    const u32 comb1 = at(right ? o.right_comb1 : o.left_comb1);
+    const u32 comb2 = at(right ? o.right_comb2 : o.left_comb2);
+    const u32 comb3 = at(right ? o.right_comb3 : o.left_comb3);
+    const u32 comb4 = at(right ? o.right_comb4 : o.left_comb4);
+    const u32 apf1_dst = at(right ? o.right_apf1 : o.left_apf1);
+    const u32 apf1_src = at(right ? o.right_apf1 : o.left_apf1, static_cast<s32>(o.apf1_size));
+    const u32 apf2_dst = at(right ? o.right_apf2 : o.left_apf2);
+    const u32 apf2_src = at(right ? o.right_apf2 : o.left_apf2, static_cast<s32>(o.apf2_size));
 
-    const s32 left_comb =
-        scaled(area.read(o.left_comb1), c.comb1) + scaled(area.read(o.left_comb2), c.comb2) +
-        scaled(area.read(o.left_comb3), c.comb3) + scaled(area.read(o.left_comb4), c.comb4);
-    const s32 right_comb =
-        scaled(area.read(o.right_comb1), c.comb1) + scaled(area.read(o.right_comb2), c.comb2) +
-        scaled(area.read(o.right_comb3), c.comb3) + scaled(area.read(o.right_comb4), c.comb4);
+    const s32 in = scaled(right ? c.input_right : c.input_left, input);
+    const s32 same =
+        scaled(c.reflection, in + scaled(c.wall, read(same_src)) - read(same_prv)) + read(same_prv);
+    const s32 diff =
+        scaled(c.reflection, in + scaled(c.wall, read(diff_src)) - read(diff_prv)) + read(diff_prv);
+    s32 out = scaled(c.comb1, read(comb1)) + scaled(c.comb2, read(comb2)) +
+              scaled(c.comb3, read(comb3)) + scaled(c.comb4, read(comb4));
+    const s32 apf1 = out - scaled(c.apf1, read(apf1_src));
+    out = read(apf1_src) + scaled(c.apf1, apf1);
+    const s32 apf2 = out - scaled(c.apf2, read(apf2_src));
+    out = read(apf2_src) + scaled(c.apf2, apf2);
 
-    const s32 left_apf1 = all_pass(area, o.left_apf1, o.apf1_size, c.apf1, clamped(left_comb));
-    const s32 right_apf1 = all_pass(area, o.right_apf1, o.apf1_size, c.apf1, clamped(right_comb));
-
-    Stereo output{all_pass(area, o.left_apf2, o.apf2_size, c.apf2, left_apf1),
-                  all_pass(area, o.right_apf2, o.apf2_size, c.apf2, right_apf1)};
-
-    cursor_ = (cursor_ + 1) % (settings.end - settings.start + 1);
-    return output;
+    if (writes) {
+        ram[same_dst] = static_cast<u16>(clamped(same));
+        ram[diff_dst] = static_cast<u16>(clamped(diff));
+        ram[apf1_dst] = static_cast<u16>(clamped(apf1));
+        ram[apf2_dst] = static_cast<u16>(clamped(apf2));
+    }
+    return clamped(out);
 }
 
-// Half-rate input is averaged, and half-rate output is smoothed by averaging on the way back up.
-SpuReverb::Stereo SpuReverb::step(std::span<u16> ram, const Settings& settings, Stereo input) {
+SpuReverb::Stereo SpuReverb::step(std::span<u16> ram, const Settings& settings, Stereo input,
+                                  u64 sample, bool writes) {
     if (settings.end <= settings.start) {
         return {};
     }
 
-    odd_sample_ = !odd_sample_;
-    if (odd_sample_) {
-        held_input_ = input;
-        return {(previous_output_.left + output_.left) / 2,
-                (previous_output_.right + output_.right) / 2};
-    }
+    // Each filter takes the last 39 samples, this one among them, and the right side runs on
+    // even samples: PCSX2 leaves this one out and runs the left side on even samples, which a
+    // PS2's output says is two samples late and the other way round.
+    down_[0][position_] = static_cast<s16>(clamped(input.left));
+    down_[1][position_] = static_cast<s16>(clamped(input.right));
 
-    previous_output_ = output_;
-    output_ = run(ram, settings,
-                  {(held_input_.left + input.left) / 2, (held_input_.right + input.right) / 2});
-    return output_;
+    const bool right = (sample & 1) == 0;
+    const s32 halved = filtered(down_[right], position_, 1);
+    const s32 out = run(ram, settings, halved, right, sample, writes);
+
+    up_[right][position_] = static_cast<s16>(out);
+    up_[!right][position_] = 0;
+    const Stereo result{filtered(up_[0], position_, 2), filtered(up_[1], position_, 2)};
+    position_ = (position_ + 1) % history;
+    return result;
 }

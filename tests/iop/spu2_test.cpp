@@ -651,3 +651,24 @@ TEST_CASE("a voice's output and its core's mixes are written to rings in sound R
     }
     CHECK(matched > 50);
 }
+
+TEST_CASE("the reverb is heard with its writes off, through a plain 16-bit effect volume") {
+    // A work area holding a value, reverb writes off, and the reverb's taps on it: the output
+    // carries it, at an effect volume of 0x7FFF meaning nearly one.
+    Machine m;
+    constexpr u32 work_area = 0x10000;
+    m.route_everything_out();
+    m.write(reg_output_mix, 0); // Nothing but the reverb
+    m.write(reg_attributes, enable); // Reverb's writes off
+    m.write(0x2E0, static_cast<u16>(work_area >> 16));
+    m.write(0x2E2, 0);
+    m.write(0x33C, 1);
+    m.write(0x776, 0x7FFF); // comb 1's volume; every tap reads offset 0
+    m.write(0x764, 0x7FFF); // effect volume, left and right
+    m.write(0x766, 0x7FFF);
+    m.upload(work_area, std::vector<u16>(0x20000 - work_area, 0x1000));
+    m.run_samples(200);
+
+    CHECK(std::ranges::any_of(m.left, [](s16 sample) { return sample > 0x400; }));
+    CHECK(m.spu2.ram()[work_area] == 0x1000); // Nothing written
+}

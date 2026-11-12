@@ -102,6 +102,11 @@ class Tests:
         self.tests.append((label, f"watch{used}:{settle}"))
         self.sent.append(bytes(2))
 
+    def spu_fill(self, label, address, count, value=0):
+        self.words += struct.pack("<IIII", 17, address, count, value)
+        self.tests.append((label, "ram"))
+        self.sent.append(bytes(2))
+
     def spu_read(self, label, address, count):
         self.words += struct.pack("<III", 16, address, count)
         self.tests.append((label, f"read{count}"))
@@ -320,6 +325,9 @@ def spu_init(t):
     t.pause(5)
     for core in (0, 1):
         c = core * 0x400
+        # AutoDMA off, as libsd's reset leaves it: after a reset it reads back as anything, and a
+        # DMA read of sound RAM with it on may be what twice cut the console off the network.
+        t.spu_write(c + 0x1B0, 0)
         t.spu_write(c + SPU_ATTR, 0)
         t.pause(2)
         t.spu_write(c + SPU_ATTR, 0x8000)
@@ -496,7 +504,164 @@ def spu_suite():
     t.spu_write(0x762, 0)
     t.spu_write(0x198, 0xFF0)
     silence()
+
+    # Core 0's reverb: a short burst from voice 1 into the wet mix alone, through each path of
+    # the reverb in turn, then all at once, read back from the wet mix's ring and core 0's
+    # output's. Then the reverb's writes switched off: it's still heard, from its work area.
+    # The square wave from the mixing tests is still playing on voice 1: release it first.
+    t.spu_write(spu_voice_register(1, 8), 0x7F << 6)
+    t.spu_write(SPU_KOFF, 0b10)
+    t.pause(5)
+    t.spu_ram("a burst", 0xA200, [0x0104, 0, 0, 0x7777, 0, 0, 0, 0])
+    t.spu_write(spu_address_register(1, 0), 0)
+    t.spu_write(spu_address_register(1, 2), 0xA200)
+    t.spu_write(spu_voice_register(1, 0), 0x3FFF)
+    t.spu_write(spu_voice_register(1, 2), 0x3FFF)
+    t.spu_write(spu_voice_register(1, 4), 0x1000)
+    t.spu_write(0x188, 0)
+    t.spu_write(0x190, 0)
+    t.spu_write(0x18C, 0b10)
+    t.spu_write(0x194, 0b10)
+    t.spu_write(0x198, 0x300)
+    for name in REVERBS:
+        reverb_settings(t, name)
+        t.spu_write(0x764, 0x7FFF)
+        t.spu_write(0x766, 0x7FFF)
+        t.spu_write(0x760, 0x3FFF)
+        t.spu_write(0x762, 0x3FFF)
+        t.spu_write(SPU_ATTR, 0xC080)
+        t.pause(20)
+        t.spu_write(SPU_KON, 0b10)
+        t.pause(4)
+        t.spu_read(f"reverb, {name}", 0x800, 0x1000)
+    t.spu_write(SPU_ATTR, 0xC000)
+    t.pause(10)
+    t.spu_read("reverb, feedback, writes off", 0x800, 0x400)
+    t.spu_write(SPU_ATTR, 0x8000)
+    for offset in range(0, 0x10, 2):
+        t.spu_write(0x760 + offset, 0)
+    t.spu_write(0x198, 0xFF0)
+    t.spu_write(0x18C, 0)
+    t.spu_write(0x194, 0)
+    silence()
     return t
+
+
+REVERB_START, REVERB_SIZE = 0xEF000, 0x1000
+REVERB_OFFSETS = ["apf1_size", "apf2_size", "same_l_dst", "same_r_dst", "comb1_l", "comb1_r",
+                  "comb2_l", "comb2_r", "same_l_src", "same_r_src", "diff_l_dst", "diff_r_dst",
+                  "comb3_l", "comb3_r", "comb4_l", "comb4_r", "diff_l_src", "diff_r_src",
+                  "apf1_l_dst", "apf1_r_dst", "apf2_l_dst", "apf2_r_dst"]
+REVERB_COEFFICIENTS = ["iir", "comb1", "comb2", "comb3", "comb4", "wall", "apf1", "apf2", "in_l",
+                       "in_r"]
+REVERBS = ["delays", "first all-pass", "second all-pass", "wall", "reflection", "cross", "combs",
+           "everything"]
+
+
+def reverb_config(name):
+    """Offsets and coefficients for each reverb test: delays alone, each path added alone, and
+    all of them, in a small work area. Unused delay lines read a place nothing writes."""
+    unused = 0xA00
+    o = {k: unused for k in REVERB_OFFSETS}
+    c = {k: 0 for k in REVERB_COEFFICIENTS}
+    o.update(same_l_dst=0x200, same_r_dst=0x300, comb1_l=0x200 - 20, comb1_r=0x300 - 30,
+             apf1_size=10, apf2_size=12, apf1_l_dst=0x400, apf1_r_dst=0x500, apf2_l_dst=0x600,
+             apf2_r_dst=0x700, diff_l_dst=0x800, diff_r_dst=0x900)
+    c.update(iir=0x7FFF, comb1=0x7FFF, in_l=0x7FFF, in_r=0x4000)
+    if name == "first all-pass":
+        c.update(apf1=0x4000)
+    elif name == "second all-pass":
+        c.update(apf2=-0x3000)
+    elif name == "wall":
+        o.update(same_l_src=0x200 - 15, same_r_src=0x300 - 17)
+        c.update(wall=0x3000)
+    elif name == "reflection":
+        c.update(iir=0x6000)
+    elif name == "cross":
+        o.update(diff_l_src=0x200 - 13, diff_r_src=0x300 - 19, comb2_l=0x800 - 24,
+                 comb2_r=0x900 - 26)
+        c.update(wall=0x3000, comb2=0x4000)
+    elif name == "combs":
+        o.update(comb2_l=0x200 - 24, comb2_r=0x300 - 26, comb3_l=0x200 - 31, comb3_r=0x300 - 33)
+        c.update(comb2=-0x3000, comb3=0x2000)
+    elif name == "everything":
+        o.update(same_l_src=0x200 - 15, same_r_src=0x300 - 17, diff_l_dst=0x400, diff_r_dst=0x500,
+                 diff_l_src=0x400 - 13, diff_r_src=0x500 - 19, comb2_l=0x400 - 24,
+                 comb2_r=0x500 - 26, comb3_l=0x200 - 31, comb3_r=0x300 - 33, comb4_l=0x400 - 35,
+                 comb4_r=0x500 - 37, apf1_size=9, apf2_size=7, apf1_l_dst=0x600,
+                 apf1_r_dst=0x700, apf2_l_dst=0x800, apf2_r_dst=0x900, comb1_l=0x200 - 20,
+                 comb1_r=0x300 - 22)
+        c.update(iir=0x6000, wall=0x3000, comb1=0x4000, comb2=-0x3000, comb3=0x2000,
+                 comb4=-0x1800, apf1=0x4000, apf2=-0x3000, in_l=0x7000, in_r=0x5000)
+    return o, c
+
+
+def reverb_settings(t, name):
+    """Clears the work area and sets core 0's reverb registers for the test `name`."""
+    o, c = reverb_config(name)
+    t.spu_write(SPU_ATTR, 0xC000)
+    t.spu_fill(f"clear the reverb's work area, {name}", REVERB_START, REVERB_SIZE)
+    t.spu_write(0x2E0, REVERB_START >> 16)
+    t.spu_write(0x2E2, REVERB_START & 0xFFFF)
+    for i, k in enumerate(REVERB_OFFSETS):
+        t.spu_write(0x2E4 + 4 * i, o[k] >> 16)
+        t.spu_write(0x2E6 + 4 * i, o[k] & 0xFFFF)
+    t.spu_write(0x33C, (REVERB_START + REVERB_SIZE - 1) >> 16)
+    for i, k in enumerate(REVERB_COEFFICIENTS):
+        t.spu_write(0x774 + 2 * i, c[k] & 0xFFFF)
+
+
+def compare_reverb(ps2, here):
+    """A reverb test's output, lined up on the burst in each side's wet mix: each side's rings
+    were read some time after it, so they compare up to the earlier read, which shows as the
+    first long silence after the response. Samples may differ by 3, rounding that the feedback
+    gathers up."""
+    s16 = lambda x: x - 0x10000 if x & 0x8000 else x
+
+    def lined_up(halfwords):
+        wet = [s16(x) for x in halfwords[0xC00:0xE00]]
+        start = played_run_start(wet)
+        rings = {k: [s16(halfwords[base + (start + i) % 0x200]) for i in range(0x200)]
+                 for k, base in (("left", 0x000), ("right", 0x200))}
+        response = next((i for i in range(0x200) if abs(rings["left"][i]) > 50 or
+                         abs(rings["right"][i]) > 50), None)
+        if response is None:
+            return rings, 0
+        quiet = 0
+        for i in range(response, 0x200):
+            quiet = quiet + 1 if rings["left"][i] == 0 and rings["right"][i] == 0 else 0
+            if quiet == 30:
+                return rings, i - 29
+        return rings, 0x200
+
+    (a, end_a), (b, end_b) = lined_up(ps2), lined_up(here)
+    if end_a == 0:
+        return ["no response on the PS2"]
+    end = min(end_a, end_b)
+    notes = []
+    for side in ("left", "right"):
+        worst = max((abs(x - y) for x, y in zip(a[side][:end], b[side][:end])), default=0)
+        if worst > 3:
+            first = next(i for i in range(end) if abs(a[side][i] - b[side][i]) > 3)
+            notes.append(f"{side}: off by up to {worst} in {end} samples; the first at {first}: "
+                         f"{a[side][first:first + 5]} on the PS2, {b[side][first:first + 5]} here")
+    return notes
+
+
+def played_run_start(ring):
+    """Where a burst starts in a ring: the first sample after its longest silence."""
+    n = len(ring)
+    best, first, start, length = 0, 0, None, 0
+    for i in range(2 * n):
+        if ring[i % n] == 0:
+            if start is None:
+                start, length = i, 0
+            length += 1
+            if length > best:
+                best, first = length, (start + length) % n
+        else:
+            start = None
+    return first
 
 
 SPU_CAPTURE_VOICE1 = 0x400  # Core 0 writes voice 1's output here, 512 halfwords round
@@ -773,6 +938,20 @@ def compare(name, tests, ps2, emulated):
             settle = int(length.split(":")[1]) * SPU_SAMPLE
             notes = compare_watch([r for r in a["readings"] if r[0] >= settle],
                                   [r for r in b["readings"] if r[0] >= settle])
+            if notes:
+                differing += 1
+                print(f"DIFF {name}: {label}")
+                for note in notes:
+                    print(f"       {note}")
+            continue
+        if isinstance(length, str) and length.startswith("read") and label.startswith("reverb"):
+            if "writes off" in label:
+                # Heard from the work area: the output carries on.
+                heard = [sum(1 for x in r["halfwords"][:0x200] if x) for r in (a, b)]
+                notes = [] if min(heard) > 100 else [f"{heard[0]} samples heard on the PS2, "
+                                                     f"{heard[1]} here"]
+            else:
+                notes = compare_reverb(a["halfwords"], b["halfwords"])
             if notes:
                 differing += 1
                 print(f"DIFF {name}: {label}")

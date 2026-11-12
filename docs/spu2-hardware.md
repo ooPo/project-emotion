@@ -25,7 +25,7 @@ interval, as the loop can't always keep up; the emulator's IOP runs in slices an
 reads two samples apart. So the comparison lines the two runs up in time, and lets a reading
 match the other side's within a sample and a half, or for a changing register fall between
 them. Against the emulator as it was before the first of these measurements, 20 of the 37
-tests the suite had then differed. Now it has 53, and all of them match.
+tests the suite had then differed. Now it has 71, and all of them match.
 
 ## Setting the SPU2 up
 
@@ -134,6 +134,35 @@ back while the whole of it is still in the ring.
   and the master volumes are their register shifted left by one, the input volume as it is. The
   emulator had divided, rounding toward zero.
 
+## Reverb
+
+The suite feeds a short burst from voice 1 into core 0's wet mix alone, through a reverb set up
+in a small work area, first as plain delays, then with each path added alone (each all-pass
+filter, the wall's feedback, a reflection below unity, the crossed "diff" lines, all four comb
+taps), then everything together, and compares core 0's output, lined up on the burst in the wet
+mix's ring. The emulator's reverb had come from the PlayStation's, with plain averaging for the
+change of rate and the effect volume shifted as a voice's is; PCSX2's is far closer. What a PS2
+does:
+
+- **Each side runs at half rate, on alternate samples: the right on even ones, the left on odd
+  ones.** The delay lines' cursor moves on at each odd sample, between the right side's step and
+  the left's; a line one side writes and the other reads, as the crossed "diff" lines do, shows
+  which, by an echo two samples early on one side and two late on the other.
+- **The rate is halved and doubled again through 39-tap filters**, PCSX2's, taking the last 39
+  samples including the current one. PCSX2 leaves the current one out and puts the left side on
+  even samples, which comes out two samples late, and wrong where the sides cross.
+- **The reverb always runs, and is always heard.** Attribute bit 7 only lets it write its work
+  area: with it off, what the work area holds still comes out.
+- **The effect volume is a plain 16-bit volume**, 0x7FFF nearly one, not shifted as a voice's or
+  the master volume is.
+- **The formulas are PCSX2's**, each product shifted right by 15. Through every path, the output
+  matches within one, and with everything together within three, the rounding the feedback
+  gathers up. The faint -1s the filters leave in the work area around a burst are sometimes -2
+  on the PS2, which nothing tried reproduces.
+
+The burst's echoes are compared up to the earlier of the two sides' reads of the rings, which
+show the read as the first long silence after the response.
+
 ## What games use
 
 The census, over the seven games' recipes, says which of these matter: nearly every voice keyed
@@ -143,10 +172,15 @@ reads on core 1; AutoDMA is used on both cores. No game uses noise or volume swe
 modulation was seen four times. Core 1's attributes always have bit 0 set, which nothing here
 explains.
 
+## The probe and the network
+
+Twice the console fell off the network partway through runs that read sound RAM back. Reading
+through IOP DMA channel 4 raises that channel's interrupt, which nothing in the probe handles, as
+libsd would; the read now masks it and clears its flag, and AutoDMA is turned off first, as
+libsd's reset does. Since then dozens of runs in a row have gone through.
+
 ## Not measured yet
 
-Left alone after a reset, core 0's effect volume let something into its output even with reverb
-off, much as the PlayStation's reverb is read and mixed in while only its writes are switched
-off; the suite now sets every volume to 0, as libsd does. Reverb, which the games all use, and which the wet rings and its work area in sound RAM should
-let the probe measure; the IRQ address; AutoDMA; pitch modulation; noise and sweeps, which no
-game measured uses; and the Gaussian table's entries one by one.
+The IRQ address, from voices and from reverb; AutoDMA; pitch modulation; noise and sweeps, which
+no game measured uses; the Gaussian table's entries one by one; and whether attribute bit 15
+silences a core's input.

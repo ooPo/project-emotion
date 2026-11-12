@@ -111,11 +111,6 @@ constexpr u32 read_endx = 4;
 constexpr u32 read_irq_info = 5;
 constexpr u32 read_data_port = 6;
 
-// Volumes are 15 bits, signed from bit 14. Voice and master volumes can sweep instead.
-s32 fixed_volume(u16 value) {
-    return static_cast<s16>(static_cast<u16>(value << 1));
-}
-
 // Rounding down, as a PS2 does.
 s32 apply_volume(s32 sample, s32 volume) {
     return (sample * volume) >> 15;
@@ -652,12 +647,12 @@ Spu2::Stereo Spu2::mix_core(u32 core, Stereo external) {
 
     Stereo output = sends.dry;
 
-    if ((attributes & attribute_reverb) != 0) {
-        const Stereo wet = cores_[core].reverb.step(ram_, reverb_settings(core), sends.wet);
-
-        output.left += apply_volume(wet.left, fixed_volume(reg(volumes + volume_effect)));
-        output.right += apply_volume(wet.right, fixed_volume(reg(volumes + volume_effect + 2)));
-    }
+    // The reverb runs, and is heard through the effect volume, a plain 16-bit one, whether it's
+    // on or not: attribute bit 7 lets it write its work area.
+    const Stereo wet = cores_[core].reverb.step(ram_, reverb_settings(core), sends.wet, samples_,
+                                                (attributes & attribute_reverb) != 0);
+    output.left += apply_volume(wet.left, static_cast<s16>(reg(volumes + volume_effect)));
+    output.right += apply_volume(wet.right, static_cast<s16>(reg(volumes + volume_effect + 2)));
 
     const s32 master_left = cores_[core].master[0].step(reg(volumes + volume_master));
     const s32 master_right = cores_[core].master[1].step(reg(volumes + volume_master + 2));
