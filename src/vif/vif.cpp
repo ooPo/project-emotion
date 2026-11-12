@@ -28,6 +28,7 @@ constexpr u32 reg_row = 0x100;
 constexpr u32 reg_column = 0x140;
 
 constexpr u32 stat_waiting_for_data = 1;
+constexpr u32 stat_decoding = 2;
 constexpr u32 stat_vu_running = 1u << 2;
 constexpr u32 stat_mark = 1u << 6;
 constexpr u32 stat_double_buffer = 1u << 7;
@@ -325,7 +326,9 @@ void Vif::finish_command() {
     if (interrupt_after_) {
         interrupt_after_ = false;
         interrupt_flag_ = true;
-        interrupt_stall_ = (error_mask_ & err_mask_interrupt) == 0;
+        // A PS2 stalls after any code with the interrupt bit but a MARK, which only raises the
+        // interrupt and carries on.
+        interrupt_stall_ = (error_mask_ & err_mask_interrupt) == 0 && (code_ >> 24 & 0x7F) != cmd_mark;
         if (on_interrupt) {
             on_interrupt();
         }
@@ -681,13 +684,18 @@ u128 Vif::read(u32 address, unsigned) {
 
     switch (offset) {
     case reg_stat: {
+        // A PS2's VIF holds two quadwords ahead of the one it's decoding, outside the FIFO's
+        // count. Stalled after an interrupt, it reads as decoding the next code.
         const u32 queued = input.connected() ? static_cast<u32>(input.size()) : 0;
-        value.words[0] = (receiving_ != Receiving::Command ? stat_waiting_for_data : 0) |
+        const u32 vps = interrupt_stall_                  ? stat_decoding
+                        : receiving_ != Receiving::Command ? stat_waiting_for_data
+                                                           : 0;
+        value.words[0] = vps |
                          (core_.running() ? stat_vu_running : 0) | (mark_flag_ ? stat_mark : 0) |
                          (double_buffer_ ? stat_double_buffer : 0) |
                          (force_break_ ? stat_force_break : 0) |
                          (interrupt_stall_ ? stat_interrupt_stall : 0) |
-                         (interrupt_flag_ ? stat_interrupt : 0) | (queued << stat_fifo_count_shift);
+                         (interrupt_flag_ ? stat_interrupt : 0) | ((queued - std::min<u32>(queued, 2)) << stat_fifo_count_shift);
         break;
     }
     case reg_err: value.words[0] = error_mask_; break;

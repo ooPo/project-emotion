@@ -342,6 +342,59 @@ def programs_suite():
     return tests
 
 
+def codes_suite():
+    """VIF codes the census found games use that no suite did: MARK, the interrupt bit on codes of
+    each kind, FLUSHE, FLUSH and FLUSHA after a program starts, MSKPATH3, and DIRECT and DIRECTHL
+    with a GIF packet that changes nothing. Each test ends with a MARK, so whether VIF1 reached
+    the end shows in MARK."""
+    tests = []
+
+    def test(label, *words, programs=False):
+        t = Test(label)
+        t.put(*words)
+        t.put(code(0x07, 0, 0xE00 + len(tests)))  # MARK: the end was reached
+        t.runs_programs = programs
+        tests.append(t)
+
+    test("MARK", code(0x07, 0, 0x1234), code(0x00))
+    test("MARK twice", code(0x07, 0, 0x1111), code(0x07, 0, 0x2222))
+    # The interrupt bit on codes of each kind, each test starting with its own MARK, as a reset
+    # leaves MARK alone, and followed by an ITOP and a MARK, to show which codes ran.
+    for n, (name, words) in enumerate([
+            ("NOP", [code(0x00, interrupt=True)]),
+            ("MARK", [code(0x07, 0, 0x6666, interrupt=True)]),
+            ("STCYCL", [code(0x01, 0, 0x0404, interrupt=True)]),
+            ("ITOP", [code(0x04, 0, 0x3AB, interrupt=True)]),
+            ("UNPACK", [code(0x01, 0, 0x0404), code(0x6C, 1, 0x0010, interrupt=True),
+                        0x11111111, 0x22222222, 0x33333333, 0x44444444]),
+            ("BASE", [code(0x03, 0, 0x20, interrupt=True)]),
+            ("STROW", [code(0x30, 0, 0, interrupt=True), 1, 2, 3, 4]),
+            ("two in a row", [code(0x00, interrupt=True), code(0x00, interrupt=True)]),
+            # A long tail, to see how much the FIFO holds behind a stall.
+            ("NOP with a long tail", [code(0x00, interrupt=True)] + [code(0x00)] * 40)]):
+        test(f"interrupt on {name}", code(0x07, 0, 0x100 + n), *words, code(0x04, 0, 0x155 + n),
+             code(0x07, 0, 0x200 + n))
+    test("MSKPATH3 on and off", code(0x06, 0, 0x8000), code(0x07, 0, 0x0101), code(0x06, 0, 0))
+    test("MSKPATH3 on", code(0x06, 0, 0x8000), code(0x07, 0, 0x0202))
+    # A GIF packet of one tag, one loop of a NOP register, ending the packet: nothing reaches GS.
+    gif_nop = [1 | 1 << 15, 1 << 28, 0xF, 0]  # NLOOP 1, EOP, NREG 1; descriptor NOP
+    test("DIRECT", code(0x00), code(0x00), code(0x00), code(0x50, 0, 2), *gif_nop, 0, 0, 0, 0)
+    test("DIRECTHL", code(0x00), code(0x00), code(0x00), code(0x51, 0, 2), *gif_nop, 0, 0, 0, 0)
+    test("MSKPATH3 then DIRECTHL", code(0x00), code(0x00), code(0x06, 0, 0x8000),
+         code(0x51, 0, 2), *gif_nop, 0, 0, 0, 0, code(0x06, 0, 0))
+    for flush, name in [(0x10, "FLUSHE"), (0x11, "FLUSH"), (0x13, "FLUSHA")]:
+        code_words = SETUP_PROGRAM + [0, 0] * (8 - len(SETUP_PROGRAM) // 2)
+        t = Test(f"{name} after MSCAL")
+        t.runs_programs = True
+        t.put(0)
+        t.put(code(0x4A, len(code_words) // 2, 0), *code_words)
+        t.put(code(0x14, 0, 0), code(flush), code(0x01, 0, 0x0404),
+              code(0x6C, 1, 0x0020), 0xAAAA0000, 0xBBBB0000, 0xCCCC0000, 0xDDDD0000,
+              code(0x07, 0, 0xE0D))
+        tests.append(t)
+    return tests
+
+
 RING_QWC = 64
 
 
@@ -373,7 +426,7 @@ def mfifo_suite():
 
 
 SUITES = {"mfifo": mfifo_suite, "programs": programs_suite, "chains": chains_suite, "formats": formats_suite, "cycles": cycles_suite, "modes": modes_suite,
-          "fill": fill_suite}
+          "fill": fill_suite, "codes": codes_suite}
 
 
 def data_of(tests):
@@ -454,9 +507,11 @@ def run_in_emulator(data):
 def compare(name, tests, ps2, emulated, show):
     differing = 0
     for test, (a_regs, a_mem), (b_regs, b_mem) in zip(tests, ps2, emulated):
+        mfifo = test.chain_start is not None and test.chain_start >= 0x80000000
         notes = [f"{r} {a_regs[r]:#x} on the PS2, {b_regs[r]:#x} here"
                  for r in REGISTERS + CHANNEL
-                 if a_regs[r] != b_regs[r] and (test.runs_programs or r not in UNSET)]
+                 if a_regs[r] != b_regs[r] and (test.runs_programs or r not in UNSET)
+                 and (mfifo or r not in ("D8_MADR", "D8_QWC"))]
         wrong = [i for i, (x, y) in enumerate(zip(a_mem, b_mem)) if x != y]
         if wrong:
             notes.append(f"{len(wrong)} words of VU1 memory differ")

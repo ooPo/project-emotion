@@ -33,7 +33,8 @@ to data memory each time they run, started by MSCAL, MSCNT and MSCALF among BASE
 flushes and UNPACKs to TOPS; `chains`, every kind of tag, CALL and RET to three deep, IRQ with TIE, tags with no
 data, and random chains of them; `formats`, every format both ways, the cycle 4 of 4; `cycles`,
 CL and WL of every relation for a few formats, some masked; `modes`, every mode with masks and
-TOPS; `fill`, filling behind every format.
+TOPS; `fill`, filling behind every format; `codes`, the interrupt bit on codes of each kind,
+MARK, MSKPATH3, DIRECT and DIRECTHL, and the flushes after MSCAL.
 
 Another probe, `scripts/vif-probe`, measured what VIF1 takes of a DMA tag; see
 [discoveries.md](discoveries.md).
@@ -47,6 +48,21 @@ across the ring's end, with REF tags reaching outside it. Starting VU1: the doub
 and ITOP as a program sees them, through MSCAL, MSCNT and MSCALF, and MPG.
 
 ## What isn't
+
+### The interrupt bit
+
+Any code with bit 31 set stalls VIF1 once the code is done, as the manual says, with STAT's VIS
+and INT set and CODE holding the code, whether it's a NOP, STCYCL, ITOP, BASE, STROW or UNPACK,
+except a MARK:
+
+- **A MARK's interrupt bit raises the interrupt without stalling.** STAT shows INT, not VIS, and
+  the codes after it run. The emulator had stalled.
+- **Stalled, STAT's VPS reads 2,** decoding a code, not 0 as the emulator had it.
+- **The FIFO's count leaves out two quadwords** besides the one being decoded: with 1 quadword
+  behind the stall it reads 0, and with 11 it reads 9. That's only measured stalled at an
+  interrupt.
+
+A reset of VIF1 leaves MARK as it was, so each test sets its own first.
 
 ### A third CALL
 

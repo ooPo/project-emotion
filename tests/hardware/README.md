@@ -218,6 +218,8 @@ yet.
 | VIF filling | Filled vectors hold the next vector's data as a V2, not the row | Measured |
 | VIF V4-5 with modes, mode 3 | Modes don't apply to V4-5; mode 3 changes the row | Measured |
 | VIF starting VU1 | MPG, MSCAL, MSCNT, MSCALF, ITOP, the double buffer | Matches |
+| VIF codes | MARK, MSKPATH3, DIRECT, DIRECTHL, flushes after MSCAL | Matches |
+| VIF interrupt bit | A MARK's doesn't stall; stalled, VPS reads 2 and FQC leaves out two quadwords | Fixed |
 | DMA chains | Every tag, CALL and RET, IRQ with TIE | Matches |
 | DMA third CALL | A CALL with the address stack full stops the channel at the tag | Fixed; whether it interrupts is open |
 | DMA MFIFO | Channel 8 into the ring from the scratchpad, VIF1 draining across its end | Matches |

@@ -2411,6 +2411,15 @@ to 20%, and to 30% in Sonic. The IOP thread isn't the bottleneck yet; if it beco
 whose envelope is at 0 could skip the decoding and interpolation it doesn't need, but not the
 fetching, which the end flags and IRQs follow.
 
+### A MARK with the interrupt bit doesn't stall VIF1
+
+*Measured.* Every VIFcode with its interrupt bit set stalls VIF1 once it's done, except a MARK,
+which only raises the interrupt (STAT's INT without VIS) and carries on, so the codes after it
+run. Stalled, STAT reads VPS 2, and the FIFO's count leaves out two quadwords more than the one
+being decoded. `scripts/vif-unpack-probe --only codes`; the emulator had stalled on a MARK too,
+and read VPS 0 and a fuller FIFO. MSKPATH3, DIRECT, DIRECTHL and the flushes after MSCAL already
+matched.
+
 ## Still unexplained
 
 - What the block at `0x1A000000` is.

@@ -327,6 +327,20 @@ TEST_CASE("VIF: the interrupt bit stalls until cancelled") {
     CHECK(rig.ps2.vif1.read(vif1_mark, 4).words[0] == 5);
 }
 
+TEST_CASE("VIF: a MARK's interrupt bit raises the interrupt without stalling") {
+    Rig rig;
+    int interrupts = 0;
+    rig.ps2.vif1.on_interrupt = [&] { ++interrupts; };
+
+    rig.send({code(0x80 | mark, 0, 4), code(mark, 0, 5)});
+
+    CHECK(interrupts == 1);
+    CHECK(rig.ps2.vif1.read(vif1_mark, 4).words[0] == 5);
+    const u32 stat = rig.ps2.vif1.read(vif1_stat, 4).words[0];
+    CHECK((stat & (1u << 11)) != 0); // INT
+    CHECK((stat & (1u << 10)) == 0); // not VIS
+}
+
 TEST_CASE("VIF: ERR can mask the interrupt stall") {
     Rig rig;
     u128 mask{};

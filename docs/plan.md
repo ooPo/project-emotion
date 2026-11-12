@@ -481,6 +481,9 @@ fault becomes a small test, run on the PS2, fixed, and documented.
       match
 - [x] DMA chains to VIF1, measured: every tag, CALL and RET, IRQ with TIE match; a third CALL
       stops the channel, now modelled
+- [x] VIFcodes the census found unprobed: MARK, MSKPATH3, DIRECT, DIRECTHL and the flushes
+      match; a MARK's interrupt bit doesn't stall, and STAT's VPS and FIFO count while stalled,
+      now fixed
 - [x] The memory card's reads, measured without changing the card: specs, probe and reads match;
       the line's 0xFF and the terminator commands fixed
 - [x] The CDVD's read-only S commands, measured: the protocol matches; values are the console's
