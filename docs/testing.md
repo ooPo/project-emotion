@@ -136,6 +136,10 @@ sheet of pictures labelled with their guest times, in `build/play/<game>/run`. C
 saved states kept in `build/play/<game>`, each with the memory card and settings as they were
 then, made when missing and made again when they stop loading. `scripts/play --list` shows the
 games. A new place in a game is worth a recipe and a checkpoint once it's been reached twice.
+The recipes, the census's runs and the benchmark's scenes were timed when every disc read took
+0.54 ms, so they run with `--instant-disc`; with a console's read times, a game loads later, and
+the presses land on other screens. Moving a recipe to real read times means timing its presses
+again.
 
 Underneath, `--save-state path@cycle` and `--load-state path` skip the minutes a game takes to
 reach a scene; `--press button@cycle` and `--stick left:x,y@cycle+cycles` script the controller;

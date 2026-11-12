@@ -269,6 +269,7 @@ struct Options {
     bool progress = false;
     bool threaded = false;
     bool jit = false;
+    bool instant_disc = false;
     bool gpu_gs = true; // Where there's a Vulkan device
     bool stats = false;
     u64 lookahead = 0; // In EE cycles, or none for the default
@@ -864,6 +865,8 @@ int print_usage() {
     std::println(stderr,
                  "  --threaded    run the IOP, graphics and GS on threads, which is faster");
     std::println(stderr, "  --jit         compile EE and VU code instead of interpreting it");
+    std::println(stderr, "  --instant-disc  read a DVD in 0.54 ms a read, as before its timing was");
+    std::println(stderr, "                measured, for recipes timed against that");
     std::println(stderr, "  --stats       report the speed, and where host time went");
     std::println(stderr, "  --exact-floats  round VU floats exactly as the PS2 does, more slowly");
     std::println(stderr, "  --software-gs  draw on the CPU instead of the GPU");
@@ -949,6 +952,7 @@ int main(int argc, char** argv) {
     options.progress = take_flag("--progress");
     options.threaded = take_flag("--threaded");
     options.jit = take_flag("--jit");
+    options.instant_disc = take_flag("--instant-disc");
     options.gpu_gs = !take_flag("--software-gs");
     options.stats = take_flag("--stats");
     // The vector units' floats are done with the host's SIMD unless asked to be bit-exact.
@@ -1212,6 +1216,7 @@ int main(int argc, char** argv) {
                 ps2.sio2.memory_card().insert_blank();
             }
         }
+        ps2.cdvd.set_instant_reads(options.instant_disc);
         if (!options.disc_path.empty() && !insert_disc(ps2, options.disc_path)) {
             std::println(stderr, "can't open {}", options.disc_path);
             return 1;

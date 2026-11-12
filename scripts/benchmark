@@ -114,8 +114,10 @@ BENCHMARKS = [
 
 def emulate(arguments, log):
     """Runs the emulator, and returns its output."""
+    # The scenes' presses were timed when every disc read took 0.54 ms.
     with open(log, "wb") as file:
-        subprocess.run([EMULATOR, *map(str, arguments)], stdout=file, stderr=subprocess.STDOUT,
+        subprocess.run([EMULATOR, "--instant-disc", *map(str, arguments)], stdout=file,
+                       stderr=subprocess.STDOUT,
                        check=False)
     text = pathlib.Path(log).read_text(errors="replace")
     if "stopped:" in text:

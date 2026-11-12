@@ -6,6 +6,7 @@
 #include "common/types.h"
 #include "iop/disc_boot.h"
 #include "iop/disc_image.h"
+#include "iop/dvd_timing.h"
 #include "sim/scheduler.h"
 
 #include <array>
@@ -24,6 +25,7 @@ public:
         archive(config_, config_area_, config_block_, disc_type_, boot_name_, n_params_, read_data_,
                 read_sector_number_, read_count_, reading_dvd_, sticky_status_, spindle_, key_,
                 s_params_, s_results_, n_command_, s_command_, interrupt_status_, n_busy_);
+        dvd_timing_.serialize(archive);
         if (archive.loading() && disc_type_ != DiscType::None && !read_sector_) {
             throw StateError{"this state had a disc in the drive, so it needs --disc"};
         }
@@ -48,6 +50,10 @@ public:
     using RawSectorReader = std::function<void(u32 sector, std::span<u8> out)>;
     void insert_disc(DiscType type, DiscSectorReader reader, DiscLayout layout = {},
                      RawSectorReader read_raw = {});
+
+    // Reads a DVD in a fixed time, as before the drive's timing was modelled, for game recipes
+    // whose presses were timed against that.
+    void set_instant_reads(bool instant) { instant_reads_ = instant; }
 
     // The DMA channel's side of a read.
     bool data_ready() const { return !read_data_.empty(); }
@@ -92,6 +98,8 @@ private:
     bool reading_dvd_ = false;
     u8 spindle_ = 0;
     u8 sticky_status_ = 0;
+    DvdTiming dvd_timing_;
+    bool instant_reads_ = false;
     std::array<u8, 16> key_{};
     std::vector<u8> s_params_;
     std::deque<u8> s_results_;

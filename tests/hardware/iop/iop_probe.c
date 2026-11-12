@@ -24,6 +24,7 @@
 //   9 command                an N command with no parameters, written straight to the drive, and
 //                            how long it takes to say it's ready after
 //   10                       boot certification, from rom0:ROMVER, as the BIOS's browser makes it
+//   11 milliseconds          a pause, with no output
 // probe.out holds, for each test of kind 1, a word of 1, RECV1, RECV2, RECV3 and a word of 0,
 // then the bytes that came back, padded to a word. For each of kind 3: whether the command
 // finished, the S status before it was sent and after it finished, how many result bytes came,
@@ -100,7 +101,7 @@ static void s_command(u32 command, u32 count, const u8* params, u32* record, u8*
     CpuResumeIntr(state);
 }
 
-#define MOST_SECTORS 16
+#define MOST_SECTORS 256
 static u8 sectors[MOST_SECTORS * 2048];
 
 static u32 fnv1a(const u8* bytes, u32 size) {
@@ -297,6 +298,10 @@ int _start(int argc, char* argv[]) {
             write(out, record, sizeof(record));
             write(out, results, sizeof(results));
             ++ran;
+        } else if (kind == 11) {
+            // A pause of `milliseconds`, for what the drive does while it's left alone. No output.
+            DelayThread(word[0] * 1000);
+            word += 1;
         } else if (kind == 2) {
             // SIO2's registers as whatever ran last left them: SEND3 0-15, SEND1 and SEND2 for
             // each port, CTRL, RECV1, RECV2, RECV3.

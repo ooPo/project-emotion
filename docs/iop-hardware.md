@@ -122,41 +122,78 @@ console was started.
 
 ## Reading the disc
 
-The disc suite reads through CDVDMAN's `sceCdRead`, at most 16 sectors at a time, and times each
-read from the call until `sceCdSync` says it's done, polling without sleeping, in the IOP's clock.
-It keeps an FNV-1a hash of each read, never the sectors, and every hash matches the ISO the
-emulator reads. The times are reported, not compared. They repeat from run to run within a few
-percent, except where a seek's start differs.
+The disc suite reads through CDVDMAN's `sceCdRead` and times each read from the call until
+`sceCdSync` says it's done, polling without sleeping, in the IOP's clock. It keeps an FNV-1a hash
+of each read, never the sectors, and every hash matches the ISO the emulator reads. CDVDMAN sends
+a read of up to 64 sectors to the drive as one N command, so up to there these are the drive's
+own times. They repeat from run to run within a few percent, except where a seek's start differs.
+More experiments, not in the suite, read with pauses between, at other sizes and alignments.
 
-The emulator answers every read 0.56 ms after it's asked, whatever its size or where it is. A
-PS2 answers like this, at the maximum spindle speed:
+A PS2 answers like this, at the maximum spindle speed:
 
 - **Any read takes at least 1.1 ms.** A sector read again, or the next one after the last read,
-  takes 1.05 to 1.2 ms; 4 sectors take 1.4, 8 take 1.7. Past what the drive has already read,
-  16 sectors straight after a seek take 5.7 ms.
-- **In order, the drive reads ahead, at a rate that grows towards the disc's outside,** as a
-  disc turning at a constant speed would. In runs of 16-sector reads each starting on a 16-sector
-  ECC block, a read takes about 2 ms while the drive keeps ahead, with a pause of 12 to 17 ms
-  every 8 to 20 reads. Over 4 MB that's 8.4 MB/s near the inside (sector 20,000), 10.6 at the
-  middle (300,000) and 13.3 near the outside (580,000).
+  takes 1.05 to 1.2 ms; 4 sectors take 1.3, 8 take 1.5, 16 from the drive's buffer 2.0, 32 3.3,
+  48 4.4: about 1 ms for the command and 0.06 ms a sector for the transfer.
+- **The drive holds a window of 64 sectors,** four 16-sector ECC blocks, from the block where a
+  read began after a seek. Right after a 16-sector read, the window's other three blocks read in
+  2 ms, paused or not; the block after them misses, as a seek does. Reading back into a block
+  already read misses too, though the same read again doesn't.
+- **The window moves forward 32 sectors at a time.** A read starting in the window's second half
+  moves it on by 32 sectors: after reading the second block's start, the fifth still misses;
+  after reading the third's, the fifth and sixth are there.
+- **In order, the drive reads on through the window at a rate that grows towards the disc's
+  outside,** as a disc turning at a constant speed would. In runs of 16-sector reads each
+  starting on a block, a read takes about 2 ms while the drive keeps ahead, with a pause of 12 to
+  17 ms every 8 to 20 reads. Over 4 MB that's 8.4 MB/s near the inside (sector 20,000), 10.6 at
+  the middle (300,000) and 13.3 near the outside (580,000). This disc fills only the inside of a
+  DVD, so those are radii of about 24.5, 30.7 and 35.8 mm, and the rate is close to 0.35 MB/s for
+  each millimetre.
 - **Off a block's start, streaming is a quarter as fast.** The same runs starting even one
-  sector into an ECC block pause for 36 ms every third read, wherever the start is: 2.4 MB/s at
-  the middle.
-- **A seek takes longer the farther it goes:** 7 ms for 16 sectors; 47 for 64; about 74 from
-  256 to 1,024; 88 for 4,096; 110 for 16,384; 133 for 65,536; 169 for 262,144; and 201 for
-  504,003, most of the disc. Going back costs about the same as going out.
+  sector into a block pause for 31 to 37 ms every third read or so, wherever the start is: 2.4
+  MB/s at the middle. Runs of 8 sectors don't, at any start; runs of 32 starting a sector in
+  pause every third read for 20 ms.
+- **A read as long as the window misses each time.** Runs of 64-sector reads take 57 ms each,
+  starting on a block or not, so a long `sceCdRead`, which CDVDMAN breaks into reads of 64 sectors
+  starting on blocks, goes at 2.4 MB/s: 256 sectors take 195 ms near the outside, 206 in the
+  middle and 240 near the inside. Reads of 128, 96 and 80 sectors take 115, 79 and 61 ms.
+- **A seek takes longer the farther it goes:** 47 ms for 64 sectors; about 74 from 256 to 1,024;
+  88 for 4,096; 110 for 16,384; 133 for 65,536; 169 for 262,144; and 201 for 504,003, most of
+  the disc. Going back costs about the same as going out. A miss just past the window costs 50
+  to 80 ms.
 - **The first read after the drive stops** takes 1.5 to 1.6 s, the spin up. Between runs the
   drive stops, and `sceCdStandby` then answers 0, as if refused, and the drive stays stopped
   until the read.
 - **Changing the spindle speed** costs a seek of 100 to 450 ms. At x1 (spindle setting 2),
   16 sectors took 17 to 146 ms; at the others, 9 to 10 ms.
 
-## Measured, not yet modelled
+## How the emulator times a DVD's reads
 
-The emulator's reads don't take these times yet: a model would need the drive's position, its
-read-ahead, the ECC blocks and the seek curve, and it would change how every game's loading
-behaves. Nor does it require boot certification before reads; the BIOS's browser certifies at
+`src/iop/dvd_timing.cpp` models the window: after a seek it holds the 64 sectors from the read's
+block; a read that starts in it waits for its sectors as the drive reads on at the rate for its
+radius, and moves it forward 32 sectors at a time; anything else seeks, by the measured curve,
+taking at least 55 ms; and each read costs the command's 1 ms and 0.06 ms a sector. The rate
+stays between the measured radii's, as nothing outside them is measured, and a dual-layer disc's
+second layer runs back from the outside. It applies to DVDs, whichever read command CDVDMAN uses
+(the emulated BIOS reads this disc with 0x06, a CD read); CDs keep a fixed 0.54 ms.
+
+The disc suite scores each read's time: 84 of its 108 are within a quarter of the console's, or
+2 ms. The rest are what the model leaves out:
+
+- the spin up, and the drive stopping when it's left alone, after a time not yet measured;
+- changing the spindle speed;
+- streaming from partway into a block, whose pauses fit no rule found yet;
+- the window filling after a seek: a read just past a single sector that seeked takes 5 to 9 ms
+  more, where the model has the window there at once;
+- the occasional pauses while streaming on blocks, which the model spreads out as a steady rate.
+
+Nor does the emulator require boot certification before reads; the BIOS's browser certifies at
 boot anyway.
+
+With these times a game loads as late as on a console: the system check's DVD loads its program
+0.35 s later than before, and Final Fantasy X's recipe, whose presses were timed against reads
+of 0.54 ms, lands on other screens and stalls at a memory card prompt. So the game recipes, the
+census and the benchmark run with `--instant-disc`, which brings back the fixed time, until
+their presses are timed again.
 
 ## Not compared
 

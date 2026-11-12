@@ -3,7 +3,7 @@ bigtex 0xcbfeae3d5ebd064f
 coverflow 0xd9a110cca296d485
 disc-cd 0xd448d67881174f89
 disc-cd-loaded 8982495426
-disc-dvd 0xd448d67881174f89
-disc-dvd-loaded 8984078842
+disc-dvd 0x28b639a0de723609
+disc-dvd-loaded 9087262784
 menu 0x03dcd3358042c329
 menu-exact 0x03dcd3358042c329

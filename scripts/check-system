@@ -344,9 +344,8 @@ def main():
     with concurrent.futures.ThreadPoolExecutor(options.jobs) as pool:
         results = list(pool.map(lambda item: run_check(*item), chosen.items()))
 
-    if "disc-cd" in actual and actual.get("disc-cd") != actual.get("disc-dvd"):
-        print("FAIL the CD and DVD images gave different frames")
-        results.append("FAIL")
+    # A DVD's reads are timed as a console's drive takes them, and a CD's aren't yet, so the two
+    # images load the program at different times and needn't give the same frame.
 
     if options.update:
         write_hashes({**expected, **actual})

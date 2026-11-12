@@ -1204,6 +1204,9 @@ void fill_sector_with_number(u32 sector, std::span<u8> out) {
     std::ranges::fill(out, static_cast<u8>(sector));
 }
 
+// Long enough for a DVD read across the whole disc: a seek takes up to about 200 ms.
+constexpr Tick dvd_read_wait = 300 * 294'912 * ticks_per_ee_cycle;
+
 void send_read(Ps2& ps2, u8 command, u32 sector, u32 count) {
     for (u32 i = 0; i < 4; ++i) {
         ps2.iop_bus.write<u8>(cdvd_n_params, static_cast<u8>(sector >> (i * 8)));
@@ -1286,7 +1289,7 @@ TEST_CASE("IOP: a DVD read puts each sector between its header and trailer") {
     ps2.cdvd.insert_disc(Cdvd::DiscType::Ps2Dvd, fill_sector_with_number);
 
     send_read(ps2, 0x08, 5, 1);
-    ps2.machine.run_until(1'000'000 * ticks_per_ee_cycle);
+    ps2.machine.run_until(dvd_read_wait);
 
     REQUIRE(ps2.cdvd.data_ready());
     std::vector<u8> bytes;
@@ -1305,7 +1308,7 @@ namespace {
 
 // Everything a command leaves for the DMA channel.
 std::vector<u8> drain(Ps2& ps2) {
-    ps2.machine.run_until(ps2.machine.latest_time() + 1'000'000 * ticks_per_ee_cycle);
+    ps2.machine.run_until(ps2.machine.latest_time() + dvd_read_wait);
     std::vector<u8> bytes;
     while (ps2.cdvd.data_ready()) {
         bytes.push_back(ps2.cdvd.read_data());

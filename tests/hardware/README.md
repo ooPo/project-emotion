@@ -123,7 +123,7 @@ word. Kind 6, `media`, spins the drive up and waits for it: standby's result, th
 it took, the readiness, the drive status, the disc type and how long it waited for readiness, in
 tenths of a second. Kind 10 is boot certification from `rom0:ROMVER`, with kind 3's output. Kinds
 7, 8 and 9 are diagnostics: the CDVD's registers, a break, and an N command written straight to
-the drive.
+the drive. Kind 11, `milliseconds`, pauses, with no output.
 
 To look inside a result:
 
@@ -222,7 +222,8 @@ yet.
 | CDVD S commands | Version, clock, model, settings: status bits and result lengths | Matches; values differ by console |
 | CDVD boot certification | Without S command 0x1A, the drive never says it's ready, and every read fails | Measured; not required here |
 | CDVD reads | Every read's data, by hash | Matches |
-| CDVD read timing | 1.1 ms at least; streaming 8 to 13 MB/s on ECC blocks, 2.4 off them; seeks of 7 to 201 ms by distance | Measured, not modelled |
+| CDVD read-ahead | A window of four ECC blocks from where a read began, moving on 32 sectors at a time | Modelled |
+| CDVD read timing | 1.1 ms at least; streaming 8 to 13 MB/s on ECC blocks, 2.4 off them and for long reads; seeks of 47 to 201 ms by distance | Modelled; 84 of 108 within a quarter; spin up, speed changes and unaligned streaming open |
 
 ### Elsewhere, in [discoveries.md](../../docs/discoveries.md)
 

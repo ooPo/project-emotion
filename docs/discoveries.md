@@ -2322,6 +2322,20 @@ ECC block. One sector off, every third read waits 36 ms, and streaming falls to 
 quarter. The first runs had started their streams at a third of the disc, ten sectors into a
 block, and looked slow for no reason, until one started on a block's start.
 
+### A drive's window, and the emulator's first disc timing
+
+*Measured, and modelled.* Pausing between reads showed what the drive keeps: four ECC blocks
+from where a read began, which a read in the window's second half moves on by two. Past it, or
+back into a block already read, is a seek of 50 ms or more, even one block away. That explains
+the speed of long reads: CDVDMAN breaks them into reads of 64 sectors, each as long as the
+window, so each one misses, and a game's large `sceCdRead` goes at 2.4 MB/s, not the 8 to 13
+of 16-sector reads in order. The emulator now times a DVD's reads by this window, the seek curve
+and the radius's rate, instead of 0.54 ms each; 84 of the disc suite's 108 reads come within a
+quarter of the console's. The emulated BIOS reads this DVD with the CD read command, so the
+timing follows the disc, not the command. The game recipes, timed against reads of 0.54 ms,
+don't survive it: Final Fantasy X's presses land on other screens. They run with
+`--instant-disc` until they're timed again.
+
 ## Still unexplained
 
 - What the block at `0x1A000000` is.

@@ -248,7 +248,8 @@ def main():
     if args.game not in games:
         sys.exit(f"no game {args.game!r} in {GAMES}; --list shows them")
     game = games[args.game]
-    flags = ["--threaded"] + ([] if args.interpreter else ["--jit"])
+    # The recipes' presses were timed when every disc read took 0.54 ms.
+    flags = ["--threaded", "--instant-disc"] + ([] if args.interpreter else ["--jit"])
     flags += ["--software-gs"] if args.software_gs else []
 
     points = game.get("checkpoints", [])

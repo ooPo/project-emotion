@@ -108,6 +108,7 @@ The last number is how many EE cycles to run; the EE runs at 294,912,000 a secon
 | `--threaded` | Runs the IOP, the graphics side and the GS on threads of their own |
 | `--software-gs` | Draws on CPU threads instead of the GPU |
 | `--exact-floats` | Rounds VU floats exactly as the PS2 does, more slowly |
+| `--instant-disc` | Reads a DVD in a fixed 0.54 ms a read, not the time a console's drive takes, for game recipes timed against that |
 | `--stats` | Reports the speed, and where each thread's time went |
 | `--save-state path@cycle`, `--load-state path` | Saves the machine partway, and resumes from it |
 | `--screenshots name@cycles` | Saves a picture to `screenshots/` every so many cycles |

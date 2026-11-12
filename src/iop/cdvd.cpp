@@ -174,7 +174,16 @@ void Cdvd::start_read(bool dvd) {
     read_count_ = word(4);
     reading_dvd_ = dvd;
     spindle_ = n_params_.size() > read_spindle_param ? n_params_[read_spindle_param] : u8{0};
-    scheduler_.schedule(scheduler_.now() + seek_time, finish_seek_event_);
+    // CDVDMAN reads a DVD with either command, so the disc decides how long it takes.
+    if (disc_type_ != DiscType::Ps2Dvd || instant_reads_) {
+        // A CD's timing isn't measured yet.
+        scheduler_.schedule(scheduler_.now() + seek_time, finish_seek_event_);
+        return;
+    }
+    const u64 now = scheduler_.now() / ticks_per_iop_cycle;
+    const u64 ready = dvd_timing_.read(now, read_sector_number_, read_count_,
+                                       layout_.layer1_start.value_or(0));
+    scheduler_.schedule(std::max(scheduler_.now(), ready * ticks_per_iop_cycle), finish_seek_event_);
 }
 
 void Cdvd::finish_seek() {

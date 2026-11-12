@@ -78,6 +78,9 @@ class Tests:
         self.tests.append((label, "read"))
         self.sent.append(bytes(2))
 
+    def pause(self, milliseconds):
+        self.words += struct.pack("<II", 11, milliseconds)
+
     def data(self):
         return bytes(self.words) + struct.pack("<I", 0)
 
@@ -375,8 +378,13 @@ def sticks_hidden(reply):
     return reply
 
 
+# A read's time is close if it's within a quarter of the PS2's, or 2 ms.
+TIME_CLOSE, TIME_CLOSE_MS = 0.25, 2.0
+
+
 def compare(name, tests, ps2, emulated):
     differing = 0
+    timed = timed_close = 0
     for (label, length), sent, a, b in zip(tests.tests, tests.sent, ps2, emulated):
         if length == "ready":
             # Standby and the status after it depend on whether the console's drive had stopped
@@ -396,9 +404,14 @@ def compare(name, tests, ps2, emulated):
         if length == "read":
             notes = [f"{f} {a[f]:#x} on the PS2, {b[f]:#x} here"
                      for f in ["returned", "error", "type", "hash"] if a[f] != b[f]]
-            # Times are reported, not compared: they're what this suite is for finding out.
-            print(f"     {name}: {label:28} {a['time'] / 36864:9.2f} ms on the PS2, "
-                  f"{b['time'] / 36864:9.2f} ms here")
+            # Times are scored, not compared: the drive's model leaves some things out, such as
+            # spinning up and changing speed, so some will always be far off.
+            ps2_ms, here_ms = a["time"] / 36864, b["time"] / 36864
+            close = abs(here_ms - ps2_ms) <= max(TIME_CLOSE_MS, TIME_CLOSE * ps2_ms)
+            timed += 1
+            timed_close += close
+            print(f"     {name}: {label:28} {ps2_ms:9.2f} ms on the PS2, {here_ms:9.2f} ms here"
+                  f"{'' if close else '   (far)'}")
             if notes:
                 differing += 1
                 print(f"DIFF {name}: {label}")
@@ -429,6 +442,8 @@ def compare(name, tests, ps2, emulated):
     total = len(tests.tests)
     print(f"{'ok  ' if differing == 0 else 'DIFF'} {name}: {total - differing} of {total} tests "
           f"the same")
+    if timed:
+        print(f"     {name}: {timed_close} of {timed} reads' times close to the PS2's")
     return differing == 0
 
 
