@@ -34,6 +34,8 @@
 //                            `interval` IOP cycles apart; output is the count, then each reading's
 //                            time since the write and its halfwords, padded to a word
 //   15 address value         a word written to an IOP register at 0xBF80xxxx, with no output
+//   16 address count         sound RAM read through core 0's DMA channel, at most 8192
+//                            halfwords; output is whether it finished, then the halfwords
 // probe.out holds, for each test of kind 1, a word of 1, RECV1, RECV2, RECV3 and a word of 0,
 // then the bytes that came back, padded to a word. For each of kind 3: whether the command
 // finished, the S status before it was sent and after it finished, how many result bytes came,
@@ -149,6 +151,37 @@ static u32 spu2_write_ram(u32 address, const u16* data, u32 count) {
         finished &= spins < 1000000;
     }
     SPU2_REG(SPU2_ATTR) &= ~SPU2_TRANSFER_MODE;
+    return finished;
+}
+
+// Reads `count` halfwords of sound RAM from halfword `address` through core 0's DMA channel, as
+// libsd's sceSdVoiceTrans does: the attributes' DMA-read mode, the SSBUS's read timing, and IOP
+// DMA channel 4 in blocks of 16 words. Returns 1 if the transfer finished.
+static u32 spu2_read_ram(u32 address, u16* data, u32 count) {
+    volatile u32* dpcr = (volatile u32*)0xBF8010F0;
+    volatile u32* timing = (volatile u32*)0xBF801014;
+    volatile u32* madr = (volatile u32*)0xBF8010C0;
+    volatile u32* bcr = (volatile u32*)0xBF8010C4;
+    volatile u32* chcr = (volatile u32*)0xBF8010C8;
+    *dpcr |= 0x80000;
+    const u32 old_timing = *timing;
+    *timing = (old_timing & 0xF0FFFFFF) | 0x22000000;
+    SPU2_REG(SPU2_TSA) = (u16)(address >> 16);
+    SPU2_REG(SPU2_TSA + 2) = (u16)address;
+    SPU2_REG(SPU2_ATTR) = (SPU2_REG(SPU2_ATTR) & ~SPU2_TRANSFER_MODE) | SPU2_TRANSFER_MODE;
+    *madr = (u32)data & 0x1FFFFF;
+    *bcr = ((count * 2 + 63) / 64) << 16 | 0x10;
+    *chcr = 0x01000200;
+    u32 spins = 0;
+    while ((*chcr & 0x01000000) != 0 && spins < 2000000) {
+        ++spins;
+    }
+    const u32 finished = spins < 2000000;
+    if (!finished) {
+        *chcr = 0;
+    }
+    SPU2_REG(SPU2_ATTR) &= ~SPU2_TRANSFER_MODE;
+    *timing = old_timing;
     return finished;
 }
 
@@ -405,6 +438,15 @@ int _start(int argc, char* argv[]) {
             u32 finished = spu2_write_ram(word[0], (const u16*)(word + 2), count);
             write(out, &finished, sizeof(finished));
             word += 2 + (count + 1) / 2;
+            ++ran;
+        } else if (kind == 16) {
+            // Sound RAM read back: whether it finished, then the halfwords, padded to a word.
+            static u16 halfwords[8192] __attribute__((aligned(64)));
+            const u32 count = word[1] < 8192 ? word[1] : 8192;
+            u32 finished = spu2_read_ram(word[0], halfwords, count);
+            write(out, &finished, sizeof(finished));
+            write(out, halfwords, (count * 2 + 3) & ~3u);
+            word += 2;
             ++ran;
         } else if (kind == 14) {
             u32 used = spu2_watch(word, out);

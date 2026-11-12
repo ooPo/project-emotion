@@ -2350,6 +2350,20 @@ mutes it and sends it on from the loop. The voices were rebuilt around a fetch p
 queue of four halfwords, and the suite's 37 tests now match. With these, a voice that games had
 released keeps running silently, as on a console.
 
+### What the SPU2 writes back, and the mixer it showed
+
+*Measured, and fixed.* A census of the SPU2 over the games came first: they send nearly every
+voice to the reverb, poll NAX and ENVX constantly, and never use noise or sweeps. Then the probe
+learned to read sound RAM back through DMA, and found the SPU2 writing its signals there every
+sample, as PCSX2 has it: voices 1 and 3, each core's mixes, and core 0's output. Through voice
+1's ring the decoding could be compared sample for sample, and through the others the mixing.
+The first decoding tests passed, but only because they read the ring after the sample had gone
+from it, and both were empty; read in time, every sample differed. What's heard runs three
+samples and a step ahead of the fetching that NAX shows, and the interpolation sums before it
+shifts. With those, 966 of 971 samples match. The mixer had the output mix's voices and external
+input swapped, muted a whole core where bit 14 only gates its voices, ignored a core's input
+without AutoDMA, and rounded volumes toward zero.
+
 ## Still unexplained
 
 - What the block at `0x1A000000` is.

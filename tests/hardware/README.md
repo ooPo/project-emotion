@@ -128,7 +128,9 @@ SPU2 register, and kind 15, `address value`, a word at 0xBF80xxxx, for the SSBUS
 neither has output. Kind 13, `address count halfwords...`, writes sound RAM through core 0's data
 port; its output is whether it finished. Kind 14, `offset value count interval registers r0 r1
 r2 r3`, writes one SPU2 register, then reads up to four `count` times, `interval` IOP cycles
-apart; its output is the count, then each reading's time and its halfwords.
+apart; its output is the count, then each reading's time and its halfwords. Kind 16, `address count`,
+reads sound RAM back through core 0's DMA channel; its output is whether it finished, then the
+halfwords.
 
 To look inside a result:
 
@@ -243,7 +245,13 @@ yet.
 | NAX | The next halfword fetched, four ahead of the one decoded, never a header | Fixed |
 | Flags | Taken as the voice fetches past a block; an end without repeat mutes and jumps to the loop | Fixed |
 | Voices | Never stop once keyed on, even released or muted | Fixed |
-| Samples, pitch modulation, sweeps, IRQ, reverb | Not measured: they need the output or sound RAM read back | Open |
+| Sound RAM rings | Voices 1 and 3, each core's dry and wet mixes, and core 0's output, written each sample | Fixed |
+| Decoding | Prediction and interpolation round down after summing; what's heard runs ahead of the fetching | Fixed; 5 of 971 samples one apart |
+| Output mix | Voices in bits 8 to 11, input in 4 to 7, external in 0 to 3 | Fixed |
+| Attribute bits | Bit 14 lets the voices into the output; bit 15 doesn't silence a running core | Fixed; bit 15 partly open |
+| Input | A core plays its input buffer without AutoDMA | Fixed |
+| Volumes | Multiply and shift right by 15, rounding down | Fixed |
+| Reverb, IRQ, AutoDMA, pitch modulation | Not measured; reverb is what games use most | Open |
 
 ### Elsewhere, in [discoveries.md](../../docs/discoveries.md)
 

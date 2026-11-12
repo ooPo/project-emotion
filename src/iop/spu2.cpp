@@ -1,9 +1,11 @@
 #include "iop/spu2.h"
 
 #include "common/bits.h"
+#include "common/usage.h"
 
 #include <algorithm>
 #include <bit>
+#include <format>
 #include <optional>
 #include <utility>
 
@@ -64,10 +66,11 @@ constexpr u16 attribute_irq_enable = 1u << 6;
 
 constexpr u16 status_dma_request = 1u << 7;
 
-// In the output mix, each source has wet bits for right and left, then dry ones.
-constexpr u32 source_voices = 0;
+// In the output mix, each source has wet bits for right and left, then dry ones: the external
+// input in bits 0-3, the core's input in 4-7, and the voices in 8-11, as measured on a PS2.
+constexpr u32 source_external = 0;
 constexpr u32 source_input = 4;
-constexpr u32 source_external = 8;
+constexpr u32 source_voices = 8;
 constexpr u32 mix_wet_right = 0;
 constexpr u32 mix_wet_left = 1;
 constexpr u32 mix_dry_right = 2;
@@ -81,13 +84,41 @@ constexpr u32 auto_dma_size = 2 * auto_dma_half;
 
 constexpr u32 ram_mask = Spu2::ram_halfwords - 1;
 
+// Where each core writes voices 1 and 3's output.
+constexpr u32 capture_core_stride = 0x800;
+constexpr u32 capture_voice1 = 0x400;
+constexpr u32 capture_voice3 = 0x600;
+constexpr u32 capture_output_left = 0x800; // Core 0's only
+constexpr u32 capture_output_right = 0xA00;
+constexpr u32 capture_dry_left = 0x1000;
+constexpr u32 capture_dry_right = 0x1200;
+constexpr u32 capture_wet_left = 0x1400;
+constexpr u32 capture_wet_right = 0x1600;
+constexpr u32 capture_mix_core_stride = 0x800;
+constexpr u32 capture_halfwords = 0x200;
+
+// What read sound RAM at the IRQ address, for the census.
+constexpr u32 irq_from_voice = 0;
+constexpr u32 irq_from_transfer_write = 1;
+constexpr u32 irq_from_transfer_read = 2;
+
+// Registers polled, for the census.
+constexpr u32 read_envx = 0;
+constexpr u32 read_volx = 1;
+constexpr u32 read_nax = 2;
+constexpr u32 read_statx = 3;
+constexpr u32 read_endx = 4;
+constexpr u32 read_irq_info = 5;
+constexpr u32 read_data_port = 6;
+
 // Volumes are 15 bits, signed from bit 14. Voice and master volumes can sweep instead.
 s32 fixed_volume(u16 value) {
     return static_cast<s16>(static_cast<u16>(value << 1));
 }
 
+// Rounding down, as a PS2 does.
 s32 apply_volume(s32 sample, s32 volume) {
-    return sample * volume / 0x8000;
+    return (sample * volume) >> 15;
 }
 
 s16 saturated(s32 sample) {
@@ -191,7 +222,7 @@ void Spu2::dma_finished(u32 core) {
 void Spu2::transfer_write(u32 core, u16 value) {
     const u32 address = core_address(core, reg_transfer_address);
 
-    check_irq(address, 1);
+    check_irq(address, 1, irq_from_transfer_write);
     ram_[address] = value;
     set_core_address(core, reg_transfer_address, (address + 1) & ram_mask);
 }
@@ -199,13 +230,13 @@ void Spu2::transfer_write(u32 core, u16 value) {
 u16 Spu2::transfer_read(u32 core) {
     const u32 address = core_address(core, reg_transfer_address);
 
-    check_irq(address, 1);
+    check_irq(address, 1, irq_from_transfer_read);
     set_core_address(core, reg_transfer_address, (address + 1) & ram_mask);
     return ram_[address];
 }
 
 // Either core can watch any address, whichever core touched it.
-void Spu2::check_irq(u32 address, u32 halfwords) {
+void Spu2::check_irq(u32 address, u32 halfwords, u32 source) {
     for (u32 core = 0; core < core_count; ++core) {
         const u32 flag = 4u << core;
 
@@ -218,6 +249,11 @@ void Spu2::check_irq(u32 address, u32 halfwords) {
 
         if (watched >= address && watched < address + halfwords) {
             irq_info_ |= static_cast<u16>(flag);
+            usage::note("spu2.irq", u64{core} << 8 | source, [&] {
+                static constexpr const char* sources[] = {"voice", "transfer-write",
+                                                          "transfer-read"};
+                return std::format("core-{} {}", core, sources[source]);
+            });
             if (on_interrupt) {
                 on_interrupt();
             }
@@ -236,6 +272,7 @@ void Spu2::reset_auto_dma(u32 core) {
 void Spu2::key_on(u32 core, u32 voices) {
     for (u32 voice = 0; voice < voice_count; ++voice) {
         if (bit(voices, voice)) {
+            note_key_on(core, voice);
             const u32 offset = voice_addresses + voice * voice_address_stride + voice_start;
 
             cores_[core].voices[voice].key_on(core_address(core, offset));
@@ -254,6 +291,20 @@ void Spu2::key_off(u32 core, u32 voices) {
 
 void Spu2::write_attributes(u32 core, u16 value) {
     const u16 old = core_reg(core, reg_attributes);
+    usage::note("spu2.attributes", u64{core} << 16 | (value & 0xC0FFu), [&] {
+        static constexpr const char* transfers[] = {"no-transfer", "transfer-io",
+                                                    "transfer-dma-write", "transfer-dma-read"};
+        std::string text = std::format("core-{} {} {} {}", core,
+                                       bit(value, 15) ? "enabled" : "disabled",
+                                       bit(value, 14) ? "unmuted" : "muted",
+                                       transfers[bits<u32>(value, 5, 4)]);
+        text += bit(value, 7) ? " reverb" : "";
+        text += bit(value, 6) ? " irq" : "";
+        if ((value & 0xF) != 0) {
+            text += std::format(" low-bits-{:#x}", value & 0xF);
+        }
+        return text;
+    });
     Core& state = cores_[core];
 
     // A driver waits for a freshly enabled core to report no status at all.
@@ -284,6 +335,9 @@ void Spu2::write_core_register(u32 core, u32 offset, u16 value) {
     case reg_key_off + 2: cores_[core].pending_key_off |= u32{value} << 16; return;
     case reg_end_flags: cores_[core].end_flags = 0; return;
     case reg_auto_dma:
+        usage::note("spu2.auto-dma", u64{core} << 16 | value, [&] {
+            return std::format("core-{} value-{:#x}", core, value);
+        });
         registers_[base / 2] = value;
         reset_auto_dma(core);
         return;
@@ -294,6 +348,20 @@ void Spu2::write_core_register(u32 core, u32 offset, u16 value) {
 }
 
 void Spu2::write_halfword(u32 offset, u16 value) {
+    // A volume that sweeps: a voice's, below the voice registers' end, or a master volume.
+    const bool voice_volume = offset < core_volumes && offset % core_stride < voice_registers_end &&
+                              offset % voice_stride <= voice_volume_right;
+    const bool master_volume = offset >= core_volumes &&
+                               offset < core_volumes + core_count * core_volumes_stride &&
+                               (offset - core_volumes) % core_volumes_stride <= volume_master + 2;
+    if ((voice_volume || master_volume) && bit(value, 15)) {
+        usage::note("spu2.sweep", u64{voice_volume} << 8 | bits<u32>(value, 14, 12), [&] {
+            return std::format("{} {} {}{}", voice_volume ? "voice" : "master",
+                               bit(value, 14) ? "exponential" : "linear",
+                               bit(value, 13) ? "decrease" : "increase",
+                               bit(value, 12) ? " negative" : "");
+        });
+    }
     if (offset < core_volumes) {
         const u32 core = offset / core_stride;
 
@@ -303,9 +371,69 @@ void Spu2::write_halfword(u32 offset, u16 value) {
     }
 }
 
+// Each core writes voices 1 and 3's output, after the envelope and before the volume, to rings of
+// 512 halfwords in sound RAM, one sample each, as measured on a PS2.
+// A voice's output lands a position behind the mixes it goes into, as measured.
+void Spu2::capture_voice(u32 core, u32 voice, s32 sample) {
+    if (voice == 1 || voice == 3) {
+        const u32 base = core * capture_core_stride + (voice == 1 ? capture_voice1 : capture_voice3);
+        ram_[base + (samples_ + capture_halfwords - 1) % capture_halfwords] =
+            static_cast<u16>(saturated(sample));
+    }
+}
+
+// Each core writes several of its signals to rings of 512 halfwords in sound RAM, one sample each,
+// all at the same position, as measured on a PS2: voices 1 and 3, its voices' dry and wet mixes,
+// and core 0 its output, which is core 1's external input.
+void Spu2::capture(u32 core, u32 ring, s32 sample) {
+    const bool mixes = ring >= capture_dry_left;
+    const u32 base = ring + core * (mixes ? capture_mix_core_stride : capture_core_stride);
+    ram_[base + samples_ % capture_halfwords] = static_cast<u16>(saturated(sample));
+}
+
+// Which registers a program polls, for the census.
+void Spu2::note_read(u32 core, u32 kind) {
+    usage::note("spu2.read", u64{core} << 8 | kind, [&] {
+        static constexpr const char* names[] = {"envx", "volx", "nax", "statx", "endx",
+                                                "irq-info", "data-port"};
+        return std::format("core-{} {}", core, names[kind]);
+    });
+}
+
+void Spu2::note_key_on(u32 core, u32 voice) {
+    const u32 registers = voice * voice_stride;
+    const u16 adsr1 = core_reg(core, registers + voice_adsr1);
+    const u16 adsr2 = core_reg(core, registers + voice_adsr2);
+    const u16 pitch = core_reg(core, registers + voice_pitch);
+    const bool noise = bit(voice_mask(core, reg_noise), voice);
+    const bool modulated = voice > 0 && bit(voice_mask(core, reg_pitch_modulation), voice);
+    const bool wet = bit(voice_mask(core, reg_mix_wet_left) | voice_mask(core, reg_mix_wet_right),
+                         voice);
+    const u32 pitch_class = pitch < 0x1000 ? 0 : pitch == 0x1000 ? 1 : 2;
+    const u64 detail = u64{core} | u64{bit(adsr1, 15)} << 1 | u64{bit(adsr2, 15)} << 2 |
+                       u64{bit(adsr2, 14)} << 3 | u64{bit(adsr2, 5)} << 4 | u64{noise} << 5 |
+                       u64{modulated} << 6 | u64{wet} << 7 | u64{pitch_class} << 8;
+    usage::note("spu2.key-on", detail, [&] {
+        static constexpr const char* pitches[] = {"pitch-below-1", "pitch-1", "pitch-above-1"};
+        std::string text = std::format(
+            "core-{} attack-{} sustain-{}-{} release-{} {}", core,
+            bit(adsr1, 15) ? "exponential" : "linear", bit(adsr2, 15) ? "exponential" : "linear",
+            bit(adsr2, 14) ? "decrease" : "increase", bit(adsr2, 5) ? "exponential" : "linear",
+            pitches[pitch_class]);
+        text += noise ? " noise" : "";
+        text += modulated ? " modulated" : "";
+        text += wet ? " reverb" : "";
+        return text;
+    });
+}
+
 u16 Spu2::read_halfword(u32 offset) {
     if (offset >= core_volumes) {
-        return offset == reg_irq_info ? irq_info_ : reg(offset);
+        if (offset == reg_irq_info) {
+            note_read(0, read_irq_info);
+            return irq_info_;
+        }
+        return reg(offset);
     }
 
     const u32 core = offset / core_stride;
@@ -316,15 +444,24 @@ u16 Spu2::read_halfword(u32 offset) {
         const u32 voice = local / voice_stride;
 
         switch (local % voice_stride) {
-        case voice_envelope: return static_cast<u16>(state.voices[voice].envelope_level());
-        case voice_current_left: return static_cast<u16>(state.volumes[voice][0].volume());
-        case voice_current_right: return static_cast<u16>(state.volumes[voice][1].volume());
+        case voice_envelope:
+            note_read(core, read_envx);
+            return static_cast<u16>(state.voices[voice].envelope_level());
+        case voice_current_left:
+            note_read(core, read_volx);
+            return static_cast<u16>(state.volumes[voice][0].volume());
+        case voice_current_right:
+            note_read(core, read_volx);
+            return static_cast<u16>(state.volumes[voice][1].volume());
         default: break;
         }
     } else if (local >= voice_addresses && local < voice_addresses_end) {
         const u32 voice = (local - voice_addresses) / voice_address_stride;
         const u32 field = (local - voice_addresses) % voice_address_stride;
 
+        if (field == voice_next || field == voice_next + 2) {
+            note_read(core, read_nax);
+        }
         if (field == voice_next) {
             return static_cast<u16>(state.voices[voice].next_address() >> 16);
         }
@@ -334,10 +471,12 @@ u16 Spu2::read_halfword(u32 offset) {
     }
 
     switch (local) {
-    case reg_status: return static_cast<u16>(state.status);
-    case reg_end_flags: return static_cast<u16>(state.end_flags);
-    case reg_end_flags + 2: return static_cast<u16>(state.end_flags >> 16);
-    case reg_transfer_data: return transfer_read(core);
+    case reg_status: note_read(core, read_statx); return static_cast<u16>(state.status);
+    case reg_end_flags: note_read(core, read_endx); return static_cast<u16>(state.end_flags);
+    case reg_end_flags + 2:
+        note_read(core, read_endx);
+        return static_cast<u16>(state.end_flags >> 16);
+    case reg_transfer_data: note_read(core, read_data_port); return transfer_read(core);
     default: return reg(offset);
     }
 }
@@ -386,6 +525,7 @@ Spu2::Sends Spu2::mix_voices(u32 core) {
 
         if (!channel.running()) {
             previous_output = 0;
+            capture_voice(core, voice, 0);
             continue;
         }
 
@@ -399,10 +539,18 @@ Spu2::Sends Spu2::mix_voices(u32 core) {
                          core_reg(core, registers + voice_adsr2), loop_address,
                          bit(noisy, voice) ? std::optional{noise} : std::nullopt);
         previous_output = step.sample;
+        capture_voice(core, voice, step.sample);
 
         set_core_address(core, addresses + voice_loop, loop_address);
         for (u32 i = 0; i < step.read_count; ++i) {
-            check_irq(step.reads[i], 1);
+            check_irq(step.reads[i], 1, irq_from_voice);
+        }
+        if (step.reached_end || step.loop_start) {
+            const u32 event = step.muted ? 2 : step.reached_end ? 1 : 0;
+            usage::note("spu2.voice-event", u64{core} << 8 | event, [&] {
+                static constexpr const char* names[] = {"loop-start", "end-repeat", "end-mute"};
+                return std::format("core-{} {}", core, names[event]);
+            });
         }
         if (step.reached_end) {
             state.end_flags |= 1u << voice;
@@ -421,7 +569,10 @@ Spu2::Sends Spu2::mix_voices(u32 core) {
 
 Spu2::Stereo Spu2::play_auto_dma(u32 core) {
     if (!auto_dma(core)) {
-        return {};
+        // Without AutoDMA a core still plays its input buffer, at the position its outputs are
+        // written to, as measured on a PS2.
+        const u32 base = auto_dma_base + core * auto_dma_core_stride + samples_ % auto_dma_size;
+        return {static_cast<s16>(ram_[base]), static_cast<s16>(ram_[base + auto_dma_right])};
     }
 
     Core& state = cores_[core];
@@ -481,7 +632,17 @@ Spu2::Stereo Spu2::mix_core(u32 core, Stereo external) {
         sends.wet.right += bit(mix, source + mix_wet_right) ? wet.right : 0;
     };
 
-    const Sends voices = mix_voices(core);
+    Sends voices = mix_voices(core);
+    voices.dry = {saturated(voices.dry.left), saturated(voices.dry.right)};
+    voices.wet = {saturated(voices.wet.left), saturated(voices.wet.right)};
+    capture(core, capture_dry_left, voices.dry.left);
+    capture(core, capture_dry_right, voices.dry.right);
+    capture(core, capture_wet_left, voices.wet.left);
+    capture(core, capture_wet_right, voices.wet.right);
+    // Attribute bit 14 lets the voices into the core's output; without it the input still plays.
+    if ((attributes & attribute_unmute) == 0) {
+        voices = {};
+    }
     const Stereo input = scaled_by(play_auto_dma(core), volumes + volume_input);
     const Stereo outside = scaled_by(external, volumes + volume_external);
 
@@ -500,11 +661,13 @@ Spu2::Stereo Spu2::mix_core(u32 core, Stereo external) {
 
     const s32 master_left = cores_[core].master[0].step(reg(volumes + volume_master));
     const s32 master_right = cores_[core].master[1].step(reg(volumes + volume_master + 2));
-    if ((attributes & attribute_enable) == 0 || (attributes & attribute_unmute) == 0) {
-        return {};
+    const Stereo result{apply_volume(saturated(output.left), master_left),
+                        apply_volume(saturated(output.right), master_right)};
+    if (core == 0) {
+        capture(0, capture_output_left, result.left);
+        capture(0, capture_output_right, result.right);
     }
-
-    return Stereo{apply_volume(output.left, master_left), apply_volume(output.right, master_right)};
+    return result;
 }
 
 void Spu2::run_sample() {

@@ -85,11 +85,11 @@ constexpr std::array<s16, 0x200> gauss = {{
 }};
 
 // The four samples weighted by where the voice is between them: `position` is the fraction past
-// the newest but one, in 256ths.
+// the newest but one, in 256ths. The products are summed before the shift, as measured.
 s32 gaussian(const std::array<s32, 4>& recent, u32 position) {
-    return ((gauss[0x0FF - position] * recent[0]) >> 15) +
-           ((gauss[0x1FF - position] * recent[1]) >> 15) +
-           ((gauss[0x100 + position] * recent[2]) >> 15) + ((gauss[position] * recent[3]) >> 15);
+    return (gauss[0x0FF - position] * recent[0] + gauss[0x1FF - position] * recent[1] +
+            gauss[0x100 + position] * recent[2] + gauss[position] * recent[3]) >>
+           15;
 }
 
 } // namespace
@@ -218,8 +218,11 @@ void SpuVoice::key_on(u32 start_address) {
     block_address_ = start_address & sound_ram_mask;
     queue_count_ = 0;
     nibble_ = 0;
-    history_ = {};
+    consumed_ = 0;
     phase_ = 0;
+    position_ = 0;
+    decoded_ = 0;
+    history_ = {};
     recent_ = {};
     mute_ = false;
 }
@@ -231,6 +234,7 @@ void SpuVoice::read_header(std::span<const u16> ram, u32& loop_address, Step& st
     block_filter_ = static_cast<u8>(std::min<u32>(bits<u32>(header, 6, 4), filters.size() - 1));
     if ((block_flags_ & flag_loop_start) != 0) {
         loop_address = block_address_;
+        step.loop_start = true;
     }
     if (step.read_count < step.reads.size()) {
         step.reads[step.read_count++] = block_address_;
@@ -254,6 +258,7 @@ void SpuVoice::fetch(std::span<const u16> ram, u32& loop_address, Step& step) {
     if ((block_flags_ & flag_end) != 0) {
         step.reached_end = true;
         mute_ = (block_flags_ & flag_repeat) == 0;
+        step.muted = mute_;
         block_address_ = loop_address & sound_ram_mask;
     } else {
         block_address_ = (block_address_ + block_halfwords) & sound_ram_mask;
@@ -279,48 +284,61 @@ SpuVoice::Step SpuVoice::step(std::span<const u16> ram, u32 pitch, u16 adsr1, u1
         if (stage == 1 || stage == 3 || stage == 4 || stage == 5) {
             fetch(ram, loop_address, result);
         }
-        if (stage == 6) {
-            warming_ = 0;
-            envelope_.key_on();
-            envelope_.step(adsr1, adsr2);
+        if (stage < 6) {
+            return result;
         }
-        return result;
-    }
-
-    if (mute_) {
-        mute_ = false;
-        envelope_.silence();
-    }
-
-    phase_ += pitch;
-    while (phase_ >= pitch_one) {
-        phase_ -= pitch_one;
-        if (queue_count_ == 0) {
-            fetch(ram, loop_address, result);
+        warming_ = 0;
+        envelope_.key_on();
+        position_ = 3 * pitch_one;
+    } else {
+        if (mute_) {
+            mute_ = false;
+            envelope_.silence();
         }
-        const Fetched& front = queue_[0];
-        const u16 nibble = (front.data >> (nibble_ * 4)) & 0xF;
-        const auto& filter = filters[front.filter];
-        const s32 raw = static_cast<s16>(static_cast<u16>(nibble << 12)) >> front.shift;
-        const s32 predicted = (history_[0] * filter[0] + history_[1] * filter[1]) / 64;
-        const s32 sample = std::clamp(raw + predicted, -0x8000, 0x7FFF);
-        history_[1] = history_[0];
-        history_[0] = sample;
-        recent_ = {recent_[1], recent_[2], recent_[3], sample};
 
-        if (++nibble_ == 4) {
-            nibble_ = 0;
-            for (u32 i = 1; i < queue_count_; ++i) {
-                queue_[i - 1] = queue_[i];
+        // The fetching passes a halfword each four samples, and fetches the next.
+        phase_ += pitch;
+        while (phase_ >= pitch_one) {
+            phase_ -= pitch_one;
+            ++consumed_;
+            if (++nibble_ == 4) {
+                nibble_ = 0;
+                for (u32 i = 1; i < queue_count_; ++i) {
+                    queue_[i - 1] = queue_[i];
+                }
+                queue_count_ = queue_count_ > 0 ? queue_count_ - 1 : 0;
+                fetch(ram, loop_address, result);
             }
-            --queue_count_;
-            fetch(ram, loop_address, result);
         }
+    }
+
+    // What's heard: the samples up to the position decoded, and the four latest interpolated.
+    position_ += pitch;
+    while (decoded_ <= (position_ >> 12)) {
+        decode_sample();
     }
 
     envelope_.step(adsr1, adsr2);
 
-    const s32 sample = noise ? *noise : gaussian(recent_, phase_ >> 4);
+    const s32 sample = noise ? *noise : gaussian(recent_, (position_ >> 4) & 0xFF);
     result.sample = (sample * envelope_.level()) >> 15;
     return result;
+}
+
+// The next sample, from the fetched halfwords, which run ahead of it.
+void SpuVoice::decode_sample() {
+    const u32 ahead = decoded_ - (consumed_ - nibble_);
+    s32 sample = 0;
+    if (ahead / 4 < queue_count_) {
+        const Fetched& word = queue_[ahead / 4];
+        const u16 nibble = (word.data >> (ahead % 4 * 4)) & 0xF;
+        const auto& filter = filters[word.filter];
+        const s32 raw = static_cast<s16>(static_cast<u16>(nibble << 12)) >> word.shift;
+        const s32 predicted = (history_[0] * filter[0] + history_[1] * filter[1]) >> 6;
+        sample = std::clamp(raw + predicted, -0x8000, 0x7FFF);
+    }
+    history_[1] = history_[0];
+    history_[0] = sample;
+    recent_ = {recent_[1], recent_[2], recent_[3], sample};
+    ++decoded_;
 }

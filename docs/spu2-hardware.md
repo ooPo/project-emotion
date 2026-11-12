@@ -1,8 +1,9 @@
 # The SPU2's voices, measured
 
-What a real PlayStation 2's SPU2 does with a voice, measured through its registers: the envelope
-(ENVX), where the voice reads sound RAM (NAX) and its end flag (ENDX), around key on and key off
-and through blocks, loops and ends. It's written for anyone emulating the SPU2, or driving it
+What a real PlayStation 2's SPU2 does with a voice, measured through its registers and through
+the signals it writes back to sound RAM: the envelope (ENVX), where the voice reads sound RAM
+(NAX) and its end flag (ENDX), around key on and key off and through blocks, loops and ends; the
+samples it decodes; and how a core mixes its voices and input. It's written for anyone emulating the SPU2, or driving it
 directly, who needs more than the PlayStation's documentation, which the emulator had followed.
 
 Everything here was measured on one console, a networked PS2 running ps2link, by the IOP probe
@@ -23,8 +24,8 @@ with interrupts off. Each reading has its time. The console's readings drift a l
 interval, as the loop can't always keep up; the emulator's IOP runs in slices and sometimes
 reads two samples apart. So the comparison lines the two runs up in time, and lets a reading
 match the other side's within a sample and a half, or for a changing register fall between
-them. Against the emulator as it was before these measurements, 20 of the suite's 37 tests
-differ; now none do.
+them. Against the emulator as it was before the first of these measurements, 20 of the 37
+tests the suite had then differed. Now it has 53, and all of them match.
 
 ## Setting the SPU2 up
 
@@ -84,8 +85,68 @@ reads a halfword of four samples every 4 samples, at 0x2000 every 2, at 0x800 ev
   an IRQ. Even voices no one has keyed on since a reset run. The emulator had stopped a voice
   whose envelope reached 0.
 
+## What the SPU2 writes to sound RAM
+
+The probe reads sound RAM back through core 0's DMA channel, as libsd does. Each sample, both
+cores write several signals into rings of 512 halfwords at the bottom of sound RAM, all at the
+same position, which advances one each sample:
+
+| Halfwords | What |
+|---|---|
+| 0x400, 0x600 | core 0's voices 1 and 3, after the envelope and before the volume |
+| 0x800, 0xA00 | core 0's output, left and right, after the master volume: core 1's external input |
+| 0xC00, 0xE00 | core 1's voices 1 and 3 |
+| 0x1000, 0x1200, 0x1400, 0x1600 | core 0's voices mixed, dry left and right, wet left and right |
+| 0x1800 to 0x1E00 | core 1's, the same |
+
+A voice's sample lands a position behind the mixes it goes into. The mixes are written whatever
+the output mix and the attributes say, and the wet ones whether reverb is on or not. These are
+where PCSX2 puts them; the emulator had written none of them.
+
+## Decoding
+
+With voice 1's ring, the suite compares a voice's samples exactly: a one-shot sample of five
+blocks, one through each of the five filters, at shifts from 2 to 10, at seven pitches, read
+back while the whole of it is still in the ring.
+
+- **Prediction rounds down:** the two filter products are summed and shifted right by 6.
+- **The interpolation sums its four products before shifting by 15,** with psx-spx's Gaussian
+  table: a constant 0x4000 at position 0 comes out as 16320, where shifting each product first
+  gives 16318.
+- **What's heard runs ahead of the fetching.** At the envelope's first sample, the newest of the
+  four samples interpolated is the fourth of the data, with one pitch step added: the position is
+  3 samples and a step in, in 4096ths. The fetching, which NAX shows, keeps its own, later pace.
+- **A handful of samples come out one higher on the PS2** than the emulator gives: five of 971,
+  three of them the same four samples at position 0. An entry or two of the Gaussian table may
+  differ by one from psx-spx's.
+
+## Mixing
+
+- **The output mix (MMIX) takes the external input from bits 0 to 3, the core's input from 4 to
+  7, and the voices from 8 to 11,** each as wet right, wet left, dry right, dry left. The emulator
+  had the voices and the external input the other way round.
+- **Attribute bit 14 lets a core's voices into its output.** Without it the voices drop out, but
+  the core's input still plays. Bit 15 doesn't silence a core that's running; once, with it
+  clear, the input dropped out too, and that isn't settled.
+- **A core plays its input buffer even without AutoDMA,** at 0x2000 for core 0, left then right
+  0x200 halfwords on, at the rings' position, without clearing what it played.
+- **Volumes round down:** a sample is multiplied by the volume and shifted right by 15. A voice's
+  and the master volumes are their register shifted left by one, the input volume as it is. The
+  emulator had divided, rounding toward zero.
+
+## What games use
+
+The census, over the seven games' recipes, says which of these matter: nearly every voice keyed
+on is sent to the reverb, with reverb on in both cores; NAX is read hundreds of thousands of
+times on core 1, as a game follows a stream, and ENVX more than a million; IRQs come from voices'
+reads on core 1; AutoDMA is used on both cores. No game uses noise or volume sweeps, and pitch
+modulation was seen four times. Core 1's attributes always have bit 0 set, which nothing here
+explains.
+
 ## Not measured yet
 
-The decoded samples themselves, and so the interpolation, the filters and noise; pitch
-modulation; volume sweeps; the IRQ address; reverb; AutoDMA and the cores' output. These would
-need the SPU2's output, or sound RAM read back, which the probe doesn't do yet.
+Left alone after a reset, core 0's effect volume let something into its output even with reverb
+off, much as the PlayStation's reverb is read and mixed in while only its writes are switched
+off; the suite now sets every volume to 0, as libsd does. Reverb, which the games all use, and which the wet rings and its work area in sound RAM should
+let the probe measure; the IRQ address; AutoDMA; pitch modulation; noise and sweeps, which no
+game measured uses; and the Gaussian table's entries one by one.

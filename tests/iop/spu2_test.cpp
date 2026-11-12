@@ -294,7 +294,7 @@ TEST_CASE("a voice sent to the reverb comes back through the effect volume") {
     constexpr u32 effect_volume = 0x764;
 
     m.route_everything_out();
-    m.write(reg_output_mix, 0x0002); // Only the voices' wet left.
+    m.write(reg_output_mix, 0x0200); // Only the voices' wet left.
     m.write(reg_attributes, enable | 0x80);
     m.write(reg_mix_wet_left, 1);
     m.write(reg_reverb_start_low, static_cast<u16>(0));
@@ -345,7 +345,8 @@ TEST_CASE("reverb leaves sound RAM alone unless the core enables it") {
 
 TEST_CASE("a voice interpolates through the Gaussian table") {
     // A constant 0x4000 at a pitch of exactly one sample per output stays at position 0, where
-    // entries 0x0FF, 0x1FF, 0x100 and 0x000 weigh the last four samples: 16318, not quite 0x4000.
+    // entries 0x0FF, 0x1FF, 0x100 and 0x000 weigh the last four samples, summed before the shift
+    // as measured: 16320, not quite 0x4000.
     SpuVoice voice;
     std::vector<u16> ram(0x100);
     ram[0] = static_cast<u16>((flag_loop_start | flag_end | flag_repeat) << 8);
@@ -360,7 +361,7 @@ TEST_CASE("a voice interpolates through the Gaussian table") {
         sample = voice.step(ram, 0x1000, sustain_at_top, 0, loop).sample;
     }
     REQUIRE(voice.envelope_level() == SpuEnvelope::maximum);
-    CHECK(sample == (16318 * SpuEnvelope::maximum) >> 15);
+    CHECK(sample == (16320 * SpuEnvelope::maximum) >> 15);
 }
 
 TEST_CASE("a pitch step is capped, and pitch modulation scales it by the voice before") {
@@ -567,4 +568,86 @@ TEST_CASE("an envelope phase waits a whole period before its first step") {
     CHECK(envelope.level() == 0);
     envelope.step(0x3000, 0);
     CHECK(envelope.level() == 7);
+}
+
+TEST_CASE("the output mix takes the voices from bits 8 to 11, and the input from 4 to 7") {
+    const auto output_with = [](u16 mix) {
+        Machine m;
+        m.route_everything_out();
+        m.write(reg_output_mix, mix);
+        m.upload(sample_start, flat_block(4, flag_loop_start | flag_end | flag_repeat));
+        m.set_up_voice();
+        m.write(reg_key_on, 1);
+        m.run_samples(100);
+        // Core 0's output, which it writes to a ring in sound RAM.
+        const auto ring = m.spu2.ram().subspan(0x800, 0x200);
+        return std::ranges::any_of(ring, [](u16 value) { return value != 0; });
+    };
+    CHECK(output_with(0xC00));
+    CHECK_FALSE(output_with(0x00C));
+    CHECK_FALSE(output_with(0x300)); // Wet only, with the reverb off
+}
+
+TEST_CASE("a core plays its input buffer even without AutoDMA") {
+    Machine m;
+    m.route_everything_out();
+    m.write(reg_output_mix, 0x0C0);
+    m.write(0x76C, 0x3FFF); // Core 0's input volume, left and right
+    m.write(0x76E, 0x3FFF);
+    std::vector<u16> ramp(0x400);
+    for (u32 i = 0; i < ramp.size(); ++i) {
+        ramp[i] = static_cast<u16>(((i * 37) & 0xFF) * 0x40);
+    }
+    m.upload(0x2000, ramp);
+    m.run_samples(600);
+    // Each sample of the output ring is the input buffer's at the same position, at half volume
+    // and then the master volume's 0x7FFE.
+    const s32 input = static_cast<s16>(m.spu2.ram()[0x2001]);
+    CHECK(static_cast<s16>(m.spu2.ram()[0x801]) == (((input * 0x3FFF) >> 15) * 0x7FFE) >> 15);
+}
+
+TEST_CASE("attribute bit 14 lets the voices into a core's output, but not its input") {
+    Machine m;
+    m.route_everything_out();
+    m.write(reg_output_mix, 0xC00);
+    m.write(reg_attributes, 0x8000);
+    m.upload(sample_start, flat_block(4, flag_loop_start | flag_end | flag_repeat));
+    m.set_up_voice();
+    m.write(reg_key_on, 1);
+    m.run_samples(100);
+    const auto any = [&](u32 ring) {
+        return std::ranges::any_of(m.spu2.ram().subspan(ring, 0x200), [](u16 v) { return v != 0; });
+    };
+    CHECK_FALSE(any(0x800));
+    CHECK(any(0x1000)); // The dry mix is written whatever bit 14 says
+}
+
+TEST_CASE("a voice's output and its core's mixes are written to rings in sound RAM") {
+    Machine m;
+    m.route_everything_out();
+    std::vector<u16> blocks(8 * 4);
+    for (u32 b = 0; b < 4; ++b) {
+        const auto block = flat_block(static_cast<u8>(2 + b), b == 3 ? flag_end : 0);
+        std::copy(block.begin(), block.end(), blocks.begin() + b * 8);
+    }
+    m.upload(sample_start, blocks);
+    m.write(0x10 + 0x0, full_volume); // Voice 1, at a volume of 0x7FFE, to the dry left mix
+    m.write(0x10 + 0x2, 0);
+    m.write(0x10 + 0x4, 0x1000);
+    m.write(0x10 + 0x6, static_cast<u16>(fastest_attack | sustain_at_top));
+    m.write(0x1CC, static_cast<u16>(sample_start >> 16));
+    m.write(0x1CE, static_cast<u16>(sample_start));
+    m.write(reg_mix_left, 0b10);
+    m.write(reg_key_on, 0b10);
+    m.run_samples(120);
+
+    // The voice's ring is a position behind the mix's.
+    const auto ram = m.spu2.ram();
+    u32 matched = 0;
+    for (u32 i = 1; i < 512; ++i) {
+        const s32 voice = static_cast<s16>(ram[0x400 + i - 1]);
+        const s32 mix = static_cast<s16>(ram[0x1000 + i]);
+        matched += voice != 0 && mix == (voice * 0x7FFE) >> 15;
+    }
+    CHECK(matched > 50);
 }

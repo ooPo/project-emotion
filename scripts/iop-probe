@@ -102,6 +102,11 @@ class Tests:
         self.tests.append((label, f"watch{used}:{settle}"))
         self.sent.append(bytes(2))
 
+    def spu_read(self, label, address, count):
+        self.words += struct.pack("<III", 16, address, count)
+        self.tests.append((label, f"read{count}"))
+        self.sent.append(bytes(2))
+
     def pause(self, milliseconds):
         self.words += struct.pack("<II", 11, milliseconds)
 
@@ -318,8 +323,11 @@ def spu_init(t):
         t.spu_write(c + SPU_ATTR, 0)
         t.pause(2)
         t.spu_write(c + SPU_ATTR, 0x8000)
-        t.spu_write(0x760 + core * 40, 0)
-        t.spu_write(0x762 + core * 40, 0)
+        # The master, effect, external and input volumes, all 0, as libsd leaves them but for
+        # core 1's external volume. Left alone, the effect volume lets in what the reverb's work
+        # area holds, even with reverb off.
+        for offset in range(0, 0x10, 2):
+            t.spu_write(0x760 + core * 40 + offset, 0)
         t.spu_write(c + SPU_KOFF, 0xFFFF)
         t.spu_write(c + SPU_KOFF + 2, 0xFF)
         for voice in range(24):
@@ -431,7 +439,110 @@ def spu_suite():
     for pitch, count in [(0x1000, 200), (0x2000, 100), (0x0800, 200)]:
         voice(looping, 0x000F, 0x1F, pitch)
         key_on_watch(f"a loop, at pitch {pitch:#x}", count, playing)
+
+    # Voice 1's output, which the core writes to a ring in sound RAM: a one-shot sample through
+    # every filter and several shifts, at several pitches, read back once it has played and
+    # been muted at its end.
+    decoded = 0xA000
+    t.spu_ram("blocks for decoding", decoded, decoding_blocks())
+    for pitch in (0x1000, 0x0800, 0x1555, 0x0FFF, 0x2345, 0x3FFF, 0x0700):
+        t.spu_write(spu_address_register(1, 0), decoded >> 16)
+        t.spu_write(spu_address_register(1, 2), decoded & 0xFFFF)
+        t.spu_write(spu_voice_register(1, 4), pitch)
+        t.spu_write(spu_voice_register(1, 6), 0x000F)
+        t.spu_write(spu_voice_register(1, 8), 0x7F << 6)
+        t.spu_write(SPU_KON, 0b10)
+        # Read while the ring, 512 samples round, still holds the whole sample: about 400
+        # samples after key on.
+        t.pause(8)
+        t.spu_read(f"voice 1's output, at pitch {pitch:#x}", SPU_CAPTURE_VOICE1, 512)
+        t.pause(20)
+
+    # Voice 1 again, at known volumes into core 0's dry mix, read back from the mixes' rings.
+    t.spu_write(spu_voice_register(1, 0), 0x3FFF)
+    t.spu_write(spu_voice_register(1, 2), 0x1234)
+    t.spu_write(spu_voice_register(1, 4), 0x1000)
+    t.spu_write(0x188, 0b10)
+    t.spu_write(0x190, 0b10)
+    t.spu_write(SPU_KON, 0b10)
+    t.pause(8)
+    # Both rings at once: by a second read, the ring would have come round over the sample.
+    t.spu_read("the dry mix, left and right", 0x1000, 1024)
+    t.pause(20)
+
+    # Core 0's output, written at 0x800 and 0xA00, from its input buffer, which it plays without
+    # AutoDMA, and from a voice playing a square wave, by the output mix and attribute bit 14.
+    t.spu_ram("an input buffer", 0x2000, [((i * 37) & 0xFF) * 0x40 for i in range(0x400)])
+    t.spu_ram("a square wave", 0xA100, [0x0700] + [0x8787] * 7)
+    t.spu_write(spu_address_register(1, 0), 0)
+    t.spu_write(spu_address_register(1, 2), 0xA100)
+    t.spu_write(spu_voice_register(1, 6), 0x000F)
+    t.spu_write(spu_voice_register(1, 8), 0x7F << 6)
+    t.spu_write(SPU_KON, 0b10)
+    t.spu_write(0x760, 0x3FFF)
+    t.spu_write(0x762, 0x3FFF)
+    for mix, attributes, input_volume in [(0x0C0, 0x8000, 0x3FFF), (0xCC0, 0x8000, 0x3FFF),
+                                          (0xC00, 0xC000, 0), (0x00C, 0xC000, 0),
+                                          (0x300, 0xC000, 0)]:
+        t.spu_write(0x198, mix)
+        t.spu_write(SPU_ATTR, attributes)
+        t.spu_write(0x76C, input_volume)
+        t.spu_write(0x76E, input_volume)
+        t.pause(15)
+        t.spu_read(f"core 0's output, mix {mix:#05x}, attributes {attributes:#06x}, input "
+                   f"volume {input_volume:#x}", 0x800, 1024)
+    t.spu_write(SPU_ATTR, 0x8000)
+    t.spu_write(0x760, 0)
+    t.spu_write(0x762, 0)
+    t.spu_write(0x198, 0xFF0)
+    silence()
     return t
+
+
+SPU_CAPTURE_VOICE1 = 0x400  # Core 0 writes voice 1's output here, 512 halfwords round
+
+
+def decoding_blocks():
+    """Five blocks of made-up ADPCM, one through each filter, at shifts from 2 to 10, the last
+    marked as the end without repeat, so the voice is muted after it."""
+    halfwords = []
+    seed = 0x1234
+    for block, (shift, filter_) in enumerate([(4, 0), (6, 1), (8, 2), (2, 3), (10, 4)]):
+        flags = 1 if block == 4 else 0
+        halfwords.append(flags << 8 | filter_ << 4 | shift)
+        for _ in range(7):
+            seed = (seed * 1103515245 + 12345) & 0x7FFFFFFF
+            halfwords.append(seed >> 8 & 0xFFFF)
+    return halfwords
+
+
+def runs_match(ps2, here):
+    """Two runs of a voice's samples are the same, but that a few may differ by one: some come
+    out one apart, perhaps an entry of the Gaussian table; up to one in fifty may."""
+    return (len(ps2) == len(here) and
+            sum(1 for x, y in zip(ps2, here) if x != y) <= max(1, len(ps2) // 50) and
+            all(abs((x ^ 0x8000) - (y ^ 0x8000)) <= 1 for x, y in zip(ps2, here)))
+
+
+def played_run(ring):
+    """The voice's output out of a capture ring: the samples between the longest run of zeros
+    and the next, taken round the ring, as a one-shot sample is silent before and after."""
+    n = len(ring)
+    best_start, best_length, start, length = 0, 0, None, 0
+    for i in range(2 * n):
+        if ring[i % n] == 0:
+            if start is None:
+                start, length = i, 0
+            length += 1
+            if length > best_length:
+                best_start, best_length = start, length
+        else:
+            start = None
+    first = (best_start + best_length) % n
+    run = [ring[(first + i) % n] for i in range(n - best_length)]
+    while run and run[-1] == 0:
+        run.pop()
+    return run
 
 
 SUITES = {"pad": pad_suite, "card": card_suite, "drive": drive_suite, "disc": disc_suite,
@@ -462,6 +573,13 @@ def parse(output, tests):
         if length == "ram":
             results.append({"finished": struct.unpack_from("<I", output, at)[0]})
             at += 4
+            continue
+        if isinstance(length, str) and length.startswith("read"):
+            count = int(length[4:])
+            finished = struct.unpack_from("<I", output, at)[0]
+            results.append({"finished": finished,
+                            "halfwords": list(struct.unpack_from(f"<{count}H", output, at + 4))})
+            at += 4 + (count * 2 + 3) // 4 * 4
             continue
         if isinstance(length, str) and length.startswith("watch"):
             registers = int(length[5:].split(":")[0])
@@ -660,6 +778,48 @@ def compare(name, tests, ps2, emulated):
                 print(f"DIFF {name}: {label}")
                 for note in notes:
                     print(f"       {note}")
+            continue
+        if isinstance(length, str) and length.startswith("read") and label.startswith("core 0's"):
+            # A steady signal, read where both write it in step: the rings compare as they are,
+            # but for the square wave, whose phase depends on when key on took effect.
+            square = "mix 0xc00" in label
+            same = a["halfwords"] == b["halfwords"] or square and (
+                sorted(set(a["halfwords"])) == sorted(set(b["halfwords"])))
+            if not same:
+                differing += 1
+                first = next(i for i, (x, y) in enumerate(zip(a["halfwords"], b["halfwords"]))
+                             if x != y)
+                print(f"DIFF {name}: {label}")
+                print(f"       first different at {first}: "
+                      f"{' '.join(f'{v:04x}' for v in a['halfwords'][first:first + 6])} on the "
+                      f"PS2, {' '.join(f'{v:04x}' for v in b['halfwords'][first:first + 6])} here")
+            continue
+        if isinstance(length, str) and length.startswith("read") and "left and right" in label:
+            halves = [(a["halfwords"][:512], b["halfwords"][:512]),
+                      (a["halfwords"][512:], b["halfwords"][512:])]
+            if any(not played_run(x) or not runs_match(played_run(x), played_run(y))
+                   for x, y in halves):
+                differing += 1
+                print(f"DIFF {name}: {label}")
+            continue
+        if isinstance(length, str) and length.startswith("read"):
+            ps2_run, here_run = played_run(a["halfwords"]), played_run(b["halfwords"])
+            if not ps2_run:
+                differing += 1
+                print(f"DIFF {name}: {label}: nothing was played on the PS2")
+                continue
+            if runs_match(ps2_run, here_run):
+                continue
+            if not a["finished"] or not b["finished"] or ps2_run != here_run:
+                differing += 1
+                print(f"DIFF {name}: {label}")
+                if ps2_run != here_run:
+                    first = next((i for i, (x, y) in enumerate(zip(ps2_run, here_run)) if x != y),
+                                 min(len(ps2_run), len(here_run)))
+                    print(f"       {len(ps2_run)} samples played on the PS2, {len(here_run)} here; "
+                          f"first different at {first}: "
+                          f"{' '.join(f'{v:04x}' for v in ps2_run[first:first + 6])} on the PS2, "
+                          f"{' '.join(f'{v:04x}' for v in here_run[first:first + 6])} here")
             continue
         if length == "ram":
             if not a["finished"] or not b["finished"]:

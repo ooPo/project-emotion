@@ -95,11 +95,15 @@ private:
     void write_attributes(u32 core, u16 value);
     void key_on(u32 core, u32 voices);
     void key_off(u32 core, u32 voices);
+    void note_key_on(u32 core, u32 voice);
+    void capture_voice(u32 core, u32 voice, s32 sample);
+    void capture(u32 core, u32 ring, s32 sample);
+    void note_read(u32 core, u32 kind);
     void reset_auto_dma(u32 core);
 
     void transfer_write(u32 core, u16 value);
     u16 transfer_read(u32 core);
-    void check_irq(u32 address, u32 halfwords);
+    void check_irq(u32 address, u32 halfwords, u32 source);
 
     void run_sample();
     Sends mix_voices(u32 core);

@@ -92,6 +92,8 @@ public:
         std::array<u32, 4> reads{};
         u32 read_count = 0;
         bool reached_end = false;
+        bool muted = false;      // At an end without repeat
+        bool loop_start = false; // A block marked as the loop's start set the loop address
     };
 
     // Advances one output sample, by `pitch` in 4096ths of a sample, as the core works it out with
@@ -116,6 +118,7 @@ private:
 
     void fetch(std::span<const u16> ram, u32& loop_address, Step& step);
     void read_header(std::span<const u16> ram, u32& loop_address, Step& step);
+    void decode_sample();
 
     SpuEnvelope envelope_;
     bool running_ = false;
@@ -127,9 +130,14 @@ private:
     u8 block_filter_ = 0;
     std::array<Fetched, queued_halfwords> queue_{};
     u32 queue_count_ = 0;
-    u32 nibble_ = 0; // Within the halfword at the front of the queue
-    std::array<s32, 2> history_{};
+    u32 nibble_ = 0;   // Within the halfword at the front of the queue
+    u32 consumed_ = 0; // Samples passed by the fetching, which paces the queue
     u32 phase_ = 0;
-    std::array<s32, 4> recent_{}; // The last four samples, oldest first, for interpolation
+    // What's heard runs on its own position, ahead of the fetching: at the envelope's first
+    // sample it's three samples and a step into the data, as measured.
+    u64 position_ = 0; // In 4096ths of a sample
+    u32 decoded_ = 0;  // Samples decoded
+    std::array<s32, 2> history_{};
+    std::array<s32, 4> recent_{}; // The last four samples decoded, oldest first
     bool mute_ = false; // An end without repeat was fetched: silence the envelope next
 };
