@@ -432,6 +432,12 @@ fault becomes a small test, run on the PS2, fixed, and documented.
 - [x] The pad's replies to 0x40 and 0x4D, measured on a PS2 with an IOP probe
       (`scripts/iop-probe`, [iop-hardware.md](iop-hardware.md)): they match; reply lengths, 0xFF
       past them, RECV1's short-transfer bit and commands outside config mode fixed
+- [x] The DVD drive's read timing, measured on a PS2 (`scripts/iop-probe --only disc`,
+      [iop-hardware.md](iop-hardware.md)): boot certification, a window of four ECC blocks,
+      the seek curve and the radius's rate, modelled; game recipes keep `--instant-disc`
+- [x] The SPU2's voices, measured on a PS2 (`scripts/iop-probe --only spu`,
+      [spu2-hardware.md](spu2-hardware.md)): envelope rounding and phase timing, key on's
+      latency, NAX as the fetch pointer, flags at fetch, and voices that never stop, fixed
 - [x] A census of what programs ask of the hardware (`--usage`), and `scripts/usage`, which runs
       every recipe and says what the games use that no probe has: the way to choose what to
       measure next, instead of playing for faults

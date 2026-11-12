@@ -2336,6 +2336,20 @@ timing follows the disc, not the command. The game recipes, timed against reads 
 don't survive it: Final Fantasy X's presses land on other screens. They run with
 `--instant-disc` until they're timed again.
 
+### The SPU2's voices, held to a console
+
+*Measured, and fixed.* The IOP probe now drives the SPU2 from the IOP and watches a voice's
+registers every sample. Under ps2link nothing ran until libsd's reset of the S/PDIF output
+register. Then the envelope's rates all matched what the voices had taken from the PlayStation,
+but much around them didn't: an exponential decrease rounds down; each phase waits a whole
+period before stepping, so slow rates sit still; a release can dip below 0 for a sample; key on
+and off wait for an even sample, and a voice fetches for six samples before it plays. And NAX,
+which games poll to follow a stream, is where the voice fetches next, four halfwords ahead of
+what it plays, with a block's flags taken then; a voice never stops, and an end without repeat
+mutes it and sends it on from the loop. The voices were rebuilt around a fetch pointer and a
+queue of four halfwords, and the suite's 37 tests now match. With these, a voice that games had
+released keeps running silently, as on a console.
+
 ## Still unexplained
 
 - What the block at `0x1A000000` is.

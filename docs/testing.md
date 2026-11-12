@@ -93,8 +93,8 @@ recording from a game holds. `gs-frame` keeps its answers in `build/gsframe` unl
 formats, and a table of what each has found. The findings are written up in
 [gs-hardware.md](gs-hardware.md), [vu-hardware.md](vu-hardware.md),
 [ipu-hardware.md](ipu-hardware.md), [vif-hardware.md](vif-hardware.md),
-[iop-hardware.md](iop-hardware.md) and [discoveries.md](discoveries.md), with how each was
-measured.
+[iop-hardware.md](iop-hardware.md), [spu2-hardware.md](spu2-hardware.md) and
+[discoveries.md](discoveries.md), with how each was measured.
 
 ## What games use that nothing has checked
 

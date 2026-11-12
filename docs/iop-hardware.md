@@ -2,7 +2,8 @@
 
 What a real PlayStation 2's IOP-side hardware does, measured by an IOP module that runs tests and
 writes what it finds back to `host:`: so far the pad and the memory card, through SIO2, and the
-CDVD's drive controller and its reads. It's written for anyone emulating these parts, or driving
+CDVD's drive controller and its reads. The same probe measured the SPU2's voices, written up in
+[spu2-hardware.md](spu2-hardware.md). It's written for anyone emulating these parts, or driving
 them directly, who needs more than the documentation says.
 
 Everything here was measured on one console, a networked PS2 running ps2link, with an official

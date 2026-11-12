@@ -7,8 +7,8 @@ be compared with them at any time, without the console.
 This is an overview: what a probe is, the files it reads and writes, and what has been found. The
 findings are written up in full in `docs/`: [gs-hardware.md](../../docs/gs-hardware.md),
 [vu-hardware.md](../../docs/vu-hardware.md), [ipu-hardware.md](../../docs/ipu-hardware.md),
-[vif-hardware.md](../../docs/vif-hardware.md), [iop-hardware.md](../../docs/iop-hardware.md)
-and [discoveries.md](../../docs/discoveries.md).
+[vif-hardware.md](../../docs/vif-hardware.md), [iop-hardware.md](../../docs/iop-hardware.md),
+[spu2-hardware.md](../../docs/spu2-hardware.md) and [discoveries.md](../../docs/discoveries.md).
 [testing.md](../../docs/testing.md) says how probes fit with the other tests, and how
 `scripts/usage` chooses what to probe next.
 
@@ -64,7 +64,7 @@ in the data cache, so each suite's first test read whatever memory held before.
 | `scripts/vu-probe` | `vu_probe.c` | VU1: Q's and P's latencies, flags, waits, hazards, random numbers | `probe.cmd`, `VUPROBE1` | `vu-replay` | `vu-<suite>.*` |
 | `scripts/ipu-probe` | `ipu_probe.c` | The IPU: every command's registers and output, for bitstreams coded to order | `probe.in`, `IPUPROB1` | whole emulator | `ipu-<suite>.in.gz`, `.out.gz` |
 | `scripts/vif-unpack-probe` | `vif_unpack_probe.c` | VIF1's UNPACK, starting VU1, DMA chains, the MFIFO; VU1 memory and registers read back | `probe.in`, `VIFPROB2` | whole emulator | `vif-<suite>.in.gz`, `.out.gz` |
-| `scripts/iop-probe` | `iop/iop_probe.c`, `iop/iop_probe_loader.c` | The IOP's hardware: the pad and the memory card through SIO2, reply by reply, the CDVD's S commands, and disc reads, timed | `probe.in`, `IOPPROB1` | whole emulator | `iop-<suite>.in.gz`, `.out.gz` |
+| `scripts/iop-probe` | `iop/iop_probe.c`, `iop/iop_probe_loader.c` | The IOP's hardware: the pad and the memory card through SIO2, reply by reply, the CDVD's S commands, disc reads, timed, and the SPU2's voices through their registers | `probe.in`, `IOPPROB1` | whole emulator | `iop-<suite>.in.gz`, `.out.gz` |
 | `scripts/ee-probe` | `ee_probe.c` | PRId, FCR0, INT0's and INT1's delays, unnamed registers | none | by hand | printed |
 | `scripts/gif-probe` | `gif_probe.c` | The GIF's arbitration when PATH3 stops mid-IMAGE | none | by hand | printed |
 | `scripts/vif-probe` | `vif_probe.c` | What VIF1 takes of a DMA tag with TTE, mid-UNPACK | none | by hand | printed |
@@ -123,7 +123,12 @@ word. Kind 6, `media`, spins the drive up and waits for it: standby's result, th
 it took, the readiness, the drive status, the disc type and how long it waited for readiness, in
 tenths of a second. Kind 10 is boot certification from `rom0:ROMVER`, with kind 3's output. Kinds
 7, 8 and 9 are diagnostics: the CDVD's registers, a break, and an N command written straight to
-the drive. Kind 11, `milliseconds`, pauses, with no output.
+the drive. Kind 11, `milliseconds`, pauses, with no output. Kind 12, `offset value`, writes an
+SPU2 register, and kind 15, `address value`, a word at 0xBF80xxxx, for the SSBUS's settings;
+neither has output. Kind 13, `address count halfwords...`, writes sound RAM through core 0's data
+port; its output is whether it finished. Kind 14, `offset value count interval registers r0 r1
+r2 r3`, writes one SPU2 register, then reads up to four `count` times, `interval` IOP cycles
+apart; its output is the count, then each reading's time and its halfwords.
 
 To look inside a result:
 
@@ -224,6 +229,21 @@ yet.
 | CDVD reads | Every read's data, by hash | Matches |
 | CDVD read-ahead | A window of four ECC blocks from where a read began, moving on 32 sectors at a time | Modelled |
 | CDVD read timing | 1.1 ms at least; streaming 8 to 13 MB/s on ECC blocks, 2.4 off them and for long reads; seeks of 47 to 201 ms by distance | Modelled; 84 of 108 within a quarter; spin up, speed changes and unaligned streaming open |
+
+### The SPU2, in [spu2-hardware.md](../../docs/spu2-hardware.md)
+
+| Area | Finding | Status |
+|---|---|---|
+| Setting up | Voices don't run until the S/PDIF output register is reset | Matches |
+| Envelope rates | Attack, decay, sustain and release, linear and exponential, at the documented rates | Matches |
+| Envelope rounding | An exponential decrease rounds its step down | Fixed |
+| Envelope phases | Each waits a whole period before its first step; an exponential attack past 0x6000 slows as two more of shift | Fixed |
+| Release | A step can overshoot 0, and reads back negative for a sample | Fixed |
+| Key on and off | On the next even sample; then six samples of fetching before the envelope starts | Fixed |
+| NAX | The next halfword fetched, four ahead of the one decoded, never a header | Fixed |
+| Flags | Taken as the voice fetches past a block; an end without repeat mutes and jumps to the loop | Fixed |
+| Voices | Never stop once keyed on, even released or muted | Fixed |
+| Samples, pitch modulation, sweeps, IRQ, reverb | Not measured: they need the output or sound RAM read back | Open |
 
 ### Elsewhere, in [discoveries.md](../../docs/discoveries.md)
 

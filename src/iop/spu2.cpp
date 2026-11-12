@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <bit>
 #include <optional>
+#include <utility>
 
 namespace {
 
@@ -277,10 +278,10 @@ void Spu2::write_core_register(u32 core, u32 offset, u16 value) {
     switch (offset) {
     case reg_attributes: write_attributes(core, value); return;
     case reg_transfer_data: transfer_write(core, value); return;
-    case reg_key_on: key_on(core, value); return;
-    case reg_key_on + 2: key_on(core, u32{value} << 16); return;
-    case reg_key_off: key_off(core, value); return;
-    case reg_key_off + 2: key_off(core, u32{value} << 16); return;
+    case reg_key_on: cores_[core].pending_key_on |= value; return;
+    case reg_key_on + 2: cores_[core].pending_key_on |= u32{value} << 16; return;
+    case reg_key_off: cores_[core].pending_key_off |= value; return;
+    case reg_key_off + 2: cores_[core].pending_key_off |= u32{value} << 16; return;
     case reg_end_flags: cores_[core].end_flags = 0; return;
     case reg_auto_dma:
         registers_[base / 2] = value;
@@ -325,10 +326,10 @@ u16 Spu2::read_halfword(u32 offset) {
         const u32 field = (local - voice_addresses) % voice_address_stride;
 
         if (field == voice_next) {
-            return static_cast<u16>(state.voices[voice].address() >> 16);
+            return static_cast<u16>(state.voices[voice].next_address() >> 16);
         }
         if (field == voice_next + 2) {
-            return static_cast<u16>(state.voices[voice].address());
+            return static_cast<u16>(state.voices[voice].next_address());
         }
     }
 
@@ -383,7 +384,7 @@ Spu2::Sends Spu2::mix_voices(u32 core) {
         const s32 volume_right =
             state.volumes[voice][1].step(core_reg(core, registers + voice_volume_right));
 
-        if (!channel.active()) {
+        if (!channel.running()) {
             previous_output = 0;
             continue;
         }
@@ -400,8 +401,8 @@ Spu2::Sends Spu2::mix_voices(u32 core) {
         previous_output = step.sample;
 
         set_core_address(core, addresses + voice_loop, loop_address);
-        if (step.fetched) {
-            check_irq(channel.address(), SpuVoice::block_halfwords);
+        for (u32 i = 0; i < step.read_count; ++i) {
+            check_irq(step.reads[i], 1);
         }
         if (step.reached_end) {
             state.end_flags |= 1u << voice;
@@ -512,6 +513,15 @@ void Spu2::run_sample() {
 
     if (on_sample) {
         on_sample(saturated(core1.left), saturated(core1.right));
+    }
+    // Key on and off written since take effect at the end of an even sample: a write waits one
+    // to two samples, as measured.
+    if (samples_++ % 2 == 0) {
+        for (u32 core = 0; core < core_count; ++core) {
+            Core& state = cores_[core];
+            key_off(core, std::exchange(state.pending_key_off, 0));
+            key_on(core, std::exchange(state.pending_key_on, 0));
+        }
     }
     scheduler_.schedule(scheduler_.now() + ticks_per_sample, sample_event_);
 }

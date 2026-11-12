@@ -25,6 +25,15 @@
 //                            how long it takes to say it's ready after
 //   10                       boot certification, from rom0:ROMVER, as the BIOS's browser makes it
 //   11 milliseconds          a pause, with no output
+//   12 offset value          an SPU2 register written, with no output
+//   13 address count halfwords...
+//                            sound RAM written through core 0's data port; output is whether it
+//                            finished
+//   14 offset value count interval registers r0 r1 r2 r3
+//                            an SPU2 register written, then up to four read `count` times,
+//                            `interval` IOP cycles apart; output is the count, then each reading's
+//                            time since the write and its halfwords, padded to a word
+//   15 address value         a word written to an IOP register at 0xBF80xxxx, with no output
 // probe.out holds, for each test of kind 1, a word of 1, RECV1, RECV2, RECV3 and a word of 0,
 // then the bytes that came back, padded to a word. For each of kind 3: whether the command
 // finished, the S status before it was sent and after it finished, how many result bytes came,
@@ -110,6 +119,83 @@ static u32 fnv1a(const u8* bytes, u32 size) {
         hash = (hash ^ bytes[i]) * 16777619u;
     }
     return hash;
+}
+
+#define SPU2_REG(offset) (*(volatile u16*)(0xBF900000 + (offset)))
+#define SPU2_ATTR 0x19A
+#define SPU2_TSA 0x1A8
+#define SPU2_STD 0x1AC
+#define SPU2_STATX 0x344
+#define SPU2_TRANSFER_MODE 0x30
+#define SPU2_TRANSFER_IO 0x10
+#define SPU2_IO_BUSY 0x400
+
+// Writes `count` halfwords of sound RAM from halfword `address`, 32 at a time, each piece pushed
+// with the attributes' IO mode and waited for. Returns 1 if every piece finished.
+static u32 spu2_write_ram(u32 address, const u16* data, u32 count) {
+    u32 finished = 1;
+    SPU2_REG(SPU2_TSA) = (u16)(address >> 16);
+    SPU2_REG(SPU2_TSA + 2) = (u16)address;
+    for (u32 at = 0; at < count; at += 32) {
+        const u32 piece = count - at < 32 ? count - at : 32;
+        for (u32 i = 0; i < piece; ++i) {
+            SPU2_REG(SPU2_STD) = data[at + i];
+        }
+        SPU2_REG(SPU2_ATTR) = (SPU2_REG(SPU2_ATTR) & ~SPU2_TRANSFER_MODE) | SPU2_TRANSFER_IO;
+        u32 spins = 0;
+        while ((SPU2_REG(SPU2_STATX) & SPU2_IO_BUSY) != 0 && spins < 1000000) {
+            ++spins;
+        }
+        finished &= spins < 1000000;
+    }
+    SPU2_REG(SPU2_ATTR) &= ~SPU2_TRANSFER_MODE;
+    return finished;
+}
+
+static u64 now(void);
+
+// A watch: `write_offset write_value count interval registers r0 r1 r2 r3`. Writes the register
+// first, unless the offset is 0xFFFF, then reads up to four SPU2 registers `count` times,
+// `interval` IOP cycles apart from the write. With intervals under a millisecond, interrupts are
+// off throughout, so that nothing comes between. Output: the count, then for each reading the
+// IOP cycles since the write and the registers' halfwords, padded to a word. Returns the words
+// of operands it took.
+static u32 spu2_watch(const u32* operands, int out) {
+    static u8 buffer[16 * 1024];
+    const u32 write_offset = operands[0];
+    const u32 count = operands[2];
+    const u32 interval = operands[3];
+    const u32 registers = operands[4] < 4 ? operands[4] : 4;
+    const u32 record = 4 + ((registers * 2 + 3) & ~3u);
+    const u32 most = sizeof(buffer) / record;
+    const u32 readings = count < most ? count : most;
+    int state = 0;
+    const int quiet = interval < 36864;
+    if (quiet) {
+        CpuSuspendIntr(&state);
+    }
+    const u64 start = now();
+    if (write_offset != 0xFFFF) {
+        SPU2_REG(write_offset) = (u16)operands[1];
+    }
+    for (u32 i = 0; i < readings; ++i) {
+        const u64 due = start + (u64)i * interval;
+        u64 t;
+        while ((t = now()) < due) {
+        }
+        u8* at = buffer + i * record;
+        *(u32*)at = (u32)(t - start);
+        for (u32 r = 0; r < registers; ++r) {
+            ((u16*)(at + 4))[r] = SPU2_REG(operands[5 + r]);
+        }
+    }
+    if (quiet) {
+        CpuResumeIntr(state);
+    }
+    u32 written = readings;
+    write(out, &written, sizeof(written));
+    write(out, buffer, readings * record);
+    return 9;
 }
 
 static u64 now(void) {
@@ -302,6 +388,28 @@ int _start(int argc, char* argv[]) {
             // A pause of `milliseconds`, for what the drive does while it's left alone. No output.
             DelayThread(word[0] * 1000);
             word += 1;
+        } else if (kind == 12) {
+            // An SPU2 register, written. No output.
+            SPU2_REG(word[0]) = (u16)word[1];
+            word += 2;
+        } else if (kind == 15) {
+            // A word written to an IOP register, for the SSBUS's settings for the SPU2. No output.
+            if ((word[0] & 0xFFFF0000) == 0xBF800000) {
+                *(volatile u32*)word[0] = word[1];
+            }
+            word += 2;
+        } else if (kind == 13) {
+            // Sound RAM written through core 0's data port, as libsd's sceSdVoiceTrans does in
+            // its IO mode. Output: whether each piece finished.
+            const u32 count = word[1];
+            u32 finished = spu2_write_ram(word[0], (const u16*)(word + 2), count);
+            write(out, &finished, sizeof(finished));
+            word += 2 + (count + 1) / 2;
+            ++ran;
+        } else if (kind == 14) {
+            u32 used = spu2_watch(word, out);
+            word += used;
+            ++ran;
         } else if (kind == 2) {
             // SIO2's registers as whatever ran last left them: SEND3 0-15, SEND1 and SEND2 for
             // each port, CTRL, RECV1, RECV2, RECV3.

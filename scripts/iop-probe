@@ -19,6 +19,7 @@ send, in every mode, with nobody touching it, and records each reply byte for by
 """
 
 import argparse
+import bisect
 import gzip
 import pathlib
 import struct
@@ -76,6 +77,29 @@ class Tests:
     def disc_read(self, label, sector, count, spindle=0, pattern=0):
         self.words += struct.pack("<IIIII", 4, sector, count, spindle, pattern)
         self.tests.append((label, "read"))
+        self.sent.append(bytes(2))
+
+    def spu_write(self, offset, value):
+        self.words += struct.pack("<III", 12, offset, value)
+
+    def iop_write(self, address, value):
+        self.words += struct.pack("<III", 15, address, value)
+
+    def spu_ram(self, label, address, halfwords):
+        halfwords = list(halfwords)
+        data = struct.pack(f"<{len(halfwords)}H", *halfwords) + bytes(len(halfwords) % 2 * 2)
+        self.words += struct.pack("<III", 13, address, len(halfwords)) + data
+        self.tests.append((label, "ram"))
+        self.sent.append(bytes(2))
+
+    def spu_watch(self, label, count, interval, registers, write=(0xFFFF, 0), settle=0):
+        """`settle` is how many samples at the start aren't compared: before a key on or off
+        has taken effect, the voice shows whatever it was doing."""
+        used = len(registers)
+        registers = list(registers) + [0] * (4 - len(registers))
+        self.words += struct.pack("<10I", 14, write[0], write[1], count, interval, used,
+                                  *registers[:4])
+        self.tests.append((label, f"watch{used}:{settle}"))
         self.sent.append(bytes(2))
 
     def pause(self, milliseconds):
@@ -257,7 +281,161 @@ def disc_suite():
     return t
 
 
-SUITES = {"pad": pad_suite, "card": card_suite, "drive": drive_suite, "disc": disc_suite}
+# The SPU2's registers, as offsets from 0xBF900000, for core 0.
+SPU_ATTR, SPU_KON, SPU_KOFF, SPU_ENDX = 0x19A, 0x1A0, 0x1A4, 0x340
+SPU_ENVX, SPU_NAX_HI, SPU_NAX_LO = 0xA, 0x1C8, 0x1CA
+SPU_SAMPLE = 768  # IOP cycles in one of the SPU2's samples, at 48 kHz
+SPU_SILENCE = 0x8000  # Where the silent block that loops on itself goes
+
+
+def spu_voice_register(voice, offset):
+    return voice * 0x10 + offset
+
+
+def spu_address_register(voice, offset):
+    return 0x1C0 + voice * 12 + offset
+
+
+def spu_init(t):
+    """The SPU2 set up as libsd's sceSdInit does: the SSBUS's settings, the S/PDIF output's reset,
+    each core reset and enabled with its master volume at 0, and the output mix. Every voice is
+    keyed on and off again on a silent block that loops on itself, as libsd does, so that every
+    voice runs the same on both: a voice never stops once keyed on, and sets its end flag each
+    time round. Every voice's volume stays 0: the console makes no sound."""
+    t.iop_write(0xBF801404, 0xBF900000)
+    t.iop_write(0xBF80140C, 0xBF900800)
+    t.iop_write(0xBF801014, 0x200B31E1)
+    t.iop_write(0xBF801414, 0x200B31E1)
+    t.spu_write(0x7C6, 0x900)
+    t.spu_write(0x7C8, 0x200)
+    t.spu_write(0x7CA, 8)
+    t.spu_write(0x7C0, 0)
+    t.pause(5)
+    t.spu_write(0x7C0, 0x8000)
+    t.pause(5)
+    for core in (0, 1):
+        c = core * 0x400
+        t.spu_write(c + SPU_ATTR, 0)
+        t.pause(2)
+        t.spu_write(c + SPU_ATTR, 0x8000)
+        t.spu_write(0x760 + core * 40, 0)
+        t.spu_write(0x762 + core * 40, 0)
+        t.spu_write(c + SPU_KOFF, 0xFFFF)
+        t.spu_write(c + SPU_KOFF + 2, 0xFF)
+        for voice in range(24):
+            for offset, value in [(0, 0), (2, 0), (4, 0x1000), (6, 0), (8, 0)]:
+                t.spu_write(c + spu_voice_register(voice, offset), value)
+            t.spu_write(c + spu_address_register(voice, 0), SPU_SILENCE >> 16)
+            t.spu_write(c + spu_address_register(voice, 2), SPU_SILENCE & 0xFFFF)
+    t.spu_ram("a block looping on itself", SPU_SILENCE, adpcm_blocks(7))
+    for core in (0, 1):
+        t.spu_write(core * 0x400 + SPU_KON, 0xFFFF)
+        t.spu_write(core * 0x400 + SPU_KON + 2, 0xFF)
+    t.pause(5)
+    for core in (0, 1):
+        t.spu_write(core * 0x400 + SPU_KOFF, 0xFFFF)
+        t.spu_write(core * 0x400 + SPU_KOFF + 2, 0xFF)
+    t.pause(20)
+    t.spu_write(SPU_ENDX, 0)
+    t.spu_write(SPU_ENDX + 2, 0)
+    t.spu_write(0x7C0, 0xC032)
+    t.spu_write(0x198, 0xFF0)
+    t.spu_write(0x400 + 0x198, 0xFFC)
+
+
+def adpcm_blocks(*flags):
+    """Silent ADPCM blocks with the given flags: 1 is the end, 2 repeat, 4 the loop's start."""
+    halfwords = []
+    for f in flags:
+        halfwords += [0x0007 | f << 8] + [0] * 7
+    return halfwords
+
+
+def spu_suite():
+    """Voice 0 of core 0, playing silent ADPCM at a volume of 0, watched through its registers:
+    the envelope (ENVX) through attack, decay, sustain and release at many rates and in both
+    modes, and around key on and key off; and where it reads (NAX) and its end flag (ENDX)
+    through blocks, loops, an end without repeat, and other pitches. Each watch writes a
+    register, key on or off, and then reads every sample or quarter of one."""
+    t = Tests()
+    spu_init(t)
+    loop, sample, looping = SPU_SILENCE, 0x9000, 0x9100
+    t.spu_ram("three blocks, the last an end", sample, adpcm_blocks(0, 0, 1))
+    t.spu_ram("three blocks looping", looping, adpcm_blocks(4, 0, 3))
+    envelope = [SPU_ENVX]
+    playing = [SPU_ENVX, SPU_NAX_HI, SPU_NAX_LO, SPU_ENDX]
+
+    def voice(address, adsr1, adsr2, pitch=0x1000):
+        t.spu_write(spu_address_register(0, 0), address >> 16)
+        t.spu_write(spu_address_register(0, 2), address & 0xFFFF)
+        t.spu_write(spu_voice_register(0, 4), pitch)
+        t.spu_write(spu_voice_register(0, 6), adsr1)
+        t.spu_write(spu_voice_register(0, 8), adsr2)
+
+    def key_on_watch(label, count, registers, every=SPU_SAMPLE):
+        t.spu_watch(label, count, every, registers, (SPU_KON, 1), settle=3)
+        silence()
+
+    def silence():
+        # The fastest release, so that the next test starts from an envelope of 0.
+        t.spu_write(spu_voice_register(0, 8), 0x7F << 6)
+        t.spu_write(SPU_KOFF, 1)
+        t.pause(5)
+
+    for rate, count in [(0x00, 40), (0x10, 80), (0x14, 120), (0x1B, 300), (0x20, 700),
+                        (0x23, 1300)]:
+        voice(loop, rate << 8 | 0xF, 0x1F)
+        key_on_watch(f"attack, linear, rate {rate:#x}", count, envelope)
+    for rate, count in [(0x10, 200), (0x18, 1300)]:
+        voice(loop, 0x8000 | rate << 8 | 0xF, 0x1F)
+        key_on_watch(f"attack, exponential, rate {rate:#x}", count, envelope)
+    for decay, level, count in [(1, 0, 500), (2, 8, 600), (3, 0, 500), (4, 4, 1300)]:
+        voice(loop, decay << 4 | level, 0x7F << 6 | 0x1F)
+        key_on_watch(f"decay {decay} to sustain level {level}", count, envelope)
+    for name, adsr2 in [("linear decrease", 0x4000 | 0x30 << 6 | 0x1F),
+                        ("exponential decrease", 0xC000 | 0x30 << 6 | 0x1F),
+                        ("linear increase", 0x30 << 6 | 0x1F),
+                        ("linear decrease, rate 0x7f", 0x4000 | 0x7F << 6 | 0x1F),
+                        ("linear increase, rate 0x7c", 0x7C << 6 | 0x1F)]:
+        voice(loop, 0x000F, adsr2)
+        key_on_watch(f"sustain, {name}", 1300 if "0x7" not in name else 200, envelope)
+    voice(loop, 0x7F0F, 0x1F)
+    key_on_watch("attack at rate 0x7f", 200, envelope)
+    for name, adsr1, adsr2, count in [("linear, rate 0xa", 0x000F, 0x7F << 6 | 0x0A, 1300),
+                                      ("exponential, rate 0xa", 0x000F, 0x7F << 6 | 0x2A, 1300),
+                                      ("linear, rate 0, from 0x3fff", 0x000F, 0x7F << 6, 40),
+                                      ("linear, rate 0, from 0x1fff", 0x0003, 0x7F << 6, 40)]:
+        voice(loop, adsr1, adsr2)
+        t.spu_write(SPU_KON, 1)
+        t.pause(5)
+        t.spu_watch(f"release, {name}", count, SPU_SAMPLE, envelope, (SPU_KOFF, 1), settle=3)
+        silence()
+    for n in range(3):
+        voice(loop, 0x000F, 0x7F << 6)
+        t.pause(3 + n)
+        key_on_watch(f"key on, idle, {n}", 200, playing, SPU_SAMPLE // 4)
+    for n in range(3):
+        voice(loop, 0x000F, 0x7F << 6)
+        t.spu_write(SPU_KON, 1)
+        t.pause(3 + n)
+        key_on_watch(f"key on, playing, {n}", 200, playing, SPU_SAMPLE // 4)
+    for n in range(2):
+        voice(loop, 0x000F, 0x7F << 6)
+        t.spu_write(SPU_KON, 1)
+        t.pause(3 + n)
+        t.spu_watch(f"key off, {n}", 120, SPU_SAMPLE // 4, envelope, (SPU_KOFF, 1), settle=3)
+        silence()
+    voice(sample, 0x000F, 0x1F)
+    t.spu_watch("an end without repeat", 150, SPU_SAMPLE, playing, (SPU_KON, 1), settle=3)
+    silence()
+    for pitch, count in [(0x1000, 200), (0x2000, 100), (0x0800, 200)]:
+        voice(looping, 0x000F, 0x1F, pitch)
+        key_on_watch(f"a loop, at pitch {pitch:#x}", count, playing)
+    return t
+
+
+SUITES = {"pad": pad_suite, "card": card_suite, "drive": drive_suite, "disc": disc_suite,
+          "spu": spu_suite}
 SANITIZE = {"card": blank_card_data}
 
 
@@ -280,6 +458,23 @@ def parse(output, tests):
             results.append({"returned": returned, "error": error, "before": before,
                             "after": after, "type": kind, "time": low | high << 32,
                             "hash": digest})
+            continue
+        if length == "ram":
+            results.append({"finished": struct.unpack_from("<I", output, at)[0]})
+            at += 4
+            continue
+        if isinstance(length, str) and length.startswith("watch"):
+            registers = int(length[5:].split(":")[0])
+            record = 4 + (registers * 2 + 3) // 4 * 4
+            count = struct.unpack_from("<I", output, at)[0]
+            at += 4
+            readings = []
+            for i in range(count):
+                time = struct.unpack_from("<I", output, at)[0]
+                values = struct.unpack_from(f"<{registers}H", output, at + 4)
+                readings.append((time, values))
+                at += record
+            results.append({"readings": readings})
             continue
         if length == "S":
             finished, before, after, count = struct.unpack_from("<4I", output, at)
@@ -378,6 +573,44 @@ def sticks_hidden(reply):
     return reply
 
 
+def compare_watch(ps2, here):
+    """A watch's readings, compared once lined up in time: key on takes effect on the next even
+    sample on both, so the two may be a sample or two apart, and a reading taken as a sample
+    ends may see either side of it. So the emulator's run is shifted to fit best, and each of
+    the PS2's readings needs a reading of the same values from the emulator within a sample and
+    a half of it, as a reading on either side can land on a sample's boundary and see either
+    side of it, or failing that, for a register that's changing, a value between the emulator's
+    there; one with no emulator reading that near isn't counted, as the emulator's IOP sometimes
+    reads two samples apart. A few readings at the edges of fast changes may differ."""
+    if not ps2 or not here:
+        return [] if len(ps2) == len(here) else ["one side has no readings"]
+    times = [time for time, _ in here]
+
+    def mismatches(shift):
+        bad = []
+        for i, (time, values) in enumerate(ps2):
+            low = bisect.bisect_left(times, time + shift - SPU_SAMPLE * 3 // 2)
+            high = bisect.bisect_right(times, time + shift + SPU_SAMPLE * 3 // 2)
+            near = [here[j][1] for j in range(low, high)]
+            if near and values not in near and not all(
+                    min(n[r] for n in near) <= v <= max(n[r] for n in near)
+                    for r, v in enumerate(values)):
+                bad.append(i)
+        return bad
+
+    shifts = range(-12 * SPU_SAMPLE, 12 * SPU_SAMPLE + 1, SPU_SAMPLE // 8)
+    shift, bad = min(((shift, mismatches(shift)) for shift in shifts),
+                     key=lambda found: (len(found[1]), abs(found[0])))
+    if len(bad) <= max(2, len(ps2) // 20):
+        return []
+    time, values = ps2[bad[0]]
+    nearest = min(here, key=lambda reading: abs(reading[0] - time - shift))
+    return [f"{len(bad)} of {len(ps2)} readings differ, lined up {shift / SPU_SAMPLE:+.2f} "
+            f"samples apart; the first at {time / SPU_SAMPLE:.1f} samples, "
+            f"{' '.join(f'{v:04x}' for v in values)} on the PS2, "
+            f"{' '.join(f'{v:04x}' for v in nearest[1])} here"]
+
+
 # A read's time is close if it's within a quarter of the PS2's, or 2 ms.
 TIME_CLOSE, TIME_CLOSE_MS = 0.25, 2.0
 
@@ -417,6 +650,21 @@ def compare(name, tests, ps2, emulated):
                 print(f"DIFF {name}: {label}")
                 for note in notes:
                     print(f"       {note}")
+            continue
+        if isinstance(length, str) and length.startswith("watch"):
+            settle = int(length.split(":")[1]) * SPU_SAMPLE
+            notes = compare_watch([r for r in a["readings"] if r[0] >= settle],
+                                  [r for r in b["readings"] if r[0] >= settle])
+            if notes:
+                differing += 1
+                print(f"DIFF {name}: {label}")
+                for note in notes:
+                    print(f"       {note}")
+            continue
+        if length == "ram":
+            if not a["finished"] or not b["finished"]:
+                differing += 1
+                print(f"DIFF {name}: {label}: the write didn't finish")
             continue
         if length == "S":
             notes = [f"{f} {a[f]:#x} on the PS2, {b[f]:#x} here"

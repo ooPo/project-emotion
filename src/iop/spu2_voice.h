@@ -8,11 +8,17 @@
 
 // One step of the arithmetic that envelopes and volume sweeps share: a higher shift waits longer
 // between changes, and a lower one makes bigger ones. `level` stays within 0 to 0x7FFF.
+// `wait` starting at spu_envelope_fresh waits a whole period before the first step. The level
+// stays at or above `least`.
+inline constexpr u32 spu_envelope_fresh = 0xFFFFFFFF;
 void spu_envelope_advance(s32& level, u32& wait, bool exponential, bool decrease, u32 shift,
-                          s32 step);
+                          s32 step, s32 least = 0);
 
 // The envelope that shapes a voice's volume: attack, decay, sustain, then release. It is stepped
-// once per output sample, and its rates come from the voice's ADSR registers.
+// once per output sample, and its rates come from the voice's ADSR registers. Measured on a PS2
+// (docs/spu2-hardware.md): each phase waits a whole period before its first step, an exponential
+// decrease rounds its step down, and a release step can take the level below 0, which reads back
+// as negative for a sample before the level settles at 0.
 class SpuEnvelope {
 public:
     static constexpr s32 maximum = 0x7FFF;
@@ -29,8 +35,9 @@ public:
 private:
     enum class Phase : u8 { Off, Attack, Decay, Sustain, Release };
 
-    void advance(bool exponential, bool decrease, u32 shift, s32 step) {
-        spu_envelope_advance(level_, wait_, exponential, decrease, shift, step);
+    void enter(Phase phase);
+    void advance(bool exponential, bool decrease, u32 shift, s32 step, s32 least = 0) {
+        spu_envelope_advance(level_, wait_, exponential, decrease, shift, step, least);
     }
 
     Phase phase_ = Phase::Off;
@@ -56,6 +63,13 @@ private:
 
 // One of a core's 24 voices: it decodes blocks of ADPCM from sound RAM and steps through them at
 // its own pitch. Registers stay with Spu2, which passes in what each step needs.
+//
+// As measured on a PS2 (docs/spu2-hardware.md), a voice fetches sound RAM a halfword at a time,
+// ahead of what it plays: the halfword it's decoding and three more are fetched, and its next
+// address (NAX) is the one after them. It handles a block's flags as it fetches past the block's
+// end, so the end flag and the jump to the loop address come before the block has been heard.
+// Keyed on, it takes six samples to fetch before it plays. It never stops once keyed on: at an
+// end without repeat it's muted and goes on from the loop address.
 class SpuVoice {
 public:
     // A compressed block: 2 header bytes and 14 bytes of 4-bit samples.
@@ -65,14 +79,18 @@ public:
     void key_on(u32 start_address);
     void key_off() { envelope_.key_off(); }
 
+    // Whether the voice has been keyed on, and so runs; and whether it's sounding.
+    bool running() const { return running_; }
     bool active() const { return !envelope_.idle(); }
-    u32 address() const { return address_; }
+    u32 next_address() const { return fetch_address_; }
     s32 envelope_level() const { return envelope_.level(); }
 
-    // What a step produced, and whether it read a block or passed the end of one marked as last.
+    // What a step produced: its sample, the sound RAM it read, and whether it fetched past the end
+    // of a block marked as last.
     struct Step {
         s32 sample = 0;
-        bool fetched = false;
+        std::array<u32, 4> reads{};
+        u32 read_count = 0;
         bool reached_end = false;
     };
 
@@ -88,16 +106,30 @@ public:
     static u32 pitch_step(u16 pitch, std::optional<s32> modulator);
 
 private:
-    void fetch_block(std::span<const u16> ram, u32& loop_address, Step& step);
+    // A fetched halfword of four samples, with its block's shift and filter.
+    struct Fetched {
+        u16 data = 0;
+        u8 shift = 0;
+        u8 filter = 0;
+    };
+    static constexpr u32 queued_halfwords = 4; // The one being decoded, and three more
+
+    void fetch(std::span<const u16> ram, u32& loop_address, Step& step);
+    void read_header(std::span<const u16> ram, u32& loop_address, Step& step);
 
     SpuEnvelope envelope_;
-    std::array<s32, samples_per_block> decoded_{};
+    bool running_ = false;
+    u32 warming_ = 0; // Samples since key on, while the voice fetches before it plays
+    u32 block_address_ = 0;
+    u32 fetch_address_ = 0;
+    u8 block_flags_ = 0;
+    u8 block_shift_ = 0;
+    u8 block_filter_ = 0;
+    std::array<Fetched, queued_halfwords> queue_{};
+    u32 queue_count_ = 0;
+    u32 nibble_ = 0; // Within the halfword at the front of the queue
     std::array<s32, 2> history_{};
-    u32 address_ = 0;
-    u32 next_sample_ = 0;
-    bool needs_first_block_ = false;
     u32 phase_ = 0;
     std::array<s32, 4> recent_{}; // The last four samples, oldest first, for interpolation
-    bool stop_after_block_ = false;
-    bool repeat_after_block_ = false;
+    bool mute_ = false; // An end without repeat was fetched: silence the envelope next
 };

@@ -18,7 +18,9 @@
 // feeds core 1, whose output is the console's. It makes one stereo sample at 48 kHz.
 class Spu2 : public IoDevice {
 public:
-    void serialize(StateArchive& archive) { archive(registers_, ram_, cores_, irq_info_); }
+    void serialize(StateArchive& archive) {
+        archive(registers_, ram_, cores_, irq_info_, samples_);
+    }
 
     static constexpr u32 base_address = 0x1F900000;
     static constexpr u32 mapped_size = 0x1000;
@@ -62,6 +64,9 @@ private:
         u32 noise_level = 0; // 16 bits of shift register
         s32 noise_timer = 0;
         u32 end_flags = 0;
+        // Key on and off wait for the next even sample, as on a PS2.
+        u32 pending_key_on = 0;
+        u32 pending_key_off = 0;
         u32 status = 0;
         // AutoDMA: where the core is playing from, and where the next block lands.
         u32 play_position = 0;
@@ -111,5 +116,6 @@ private:
     std::vector<u16> ram_;
     std::array<Core, core_count> cores_;
     u16 irq_info_ = 0;
+    u64 samples_ = 0;
     logging::FirstSeen warned_;
 };

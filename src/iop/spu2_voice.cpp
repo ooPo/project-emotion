@@ -95,24 +95,28 @@ s32 gaussian(const std::array<s32, 4>& recent, u32 position) {
 } // namespace
 
 void spu_envelope_advance(s32& level, u32& wait, bool exponential, bool decrease, u32 shift,
-                          s32 step) {
+                          s32 step, s32 least) {
+    // An exponential increase slows to a quarter past 0x6000, as two more of shift: smaller steps
+    // each sample at fast rates, measured on a PS2, rather than the same steps a quarter as often.
+    if (exponential && !decrease && level > exponential_slowdown_level) {
+        shift += 2;
+    }
+    const u32 cycles = 1u << (shift > neutral_shift ? shift - neutral_shift : 0);
+    s32 change = step << (shift < neutral_shift ? neutral_shift - shift : 0);
+
+    if (exponential && decrease) {
+        change = (change * level) >> 15; // Rounding down, as a PS2 does
+    }
+
+    if (wait == spu_envelope_fresh) {
+        wait = cycles - 1;
+    }
     if (wait > 0) {
         --wait;
         return;
     }
-
-    u32 cycles = 1u << (shift > neutral_shift ? shift - neutral_shift : 0);
-    s32 change = step << (shift < neutral_shift ? neutral_shift - shift : 0);
-
-    if (exponential && !decrease && level > exponential_slowdown_level) {
-        cycles *= 4;
-    }
-    if (exponential && decrease) {
-        change = change * level / (maximum_level + 1);
-    }
-
     wait = cycles - 1;
-    level = std::clamp(level + change, 0, maximum_level);
+    level = std::clamp(level + change, least, maximum_level);
 }
 
 s32 SpuSweep::step(u16 value) {
@@ -144,16 +148,19 @@ u32 SpuVoice::pitch_step(u16 pitch, std::optional<s32> modulator) {
     return step > maximum_pitch ? capped_pitch : step;
 }
 
+void SpuEnvelope::enter(Phase phase) {
+    phase_ = phase;
+    wait_ = spu_envelope_fresh;
+}
+
 void SpuEnvelope::key_on() {
-    phase_ = Phase::Attack;
     level_ = 0;
-    wait_ = 0;
+    enter(Phase::Attack);
 }
 
 void SpuEnvelope::key_off() {
     if (phase_ != Phase::Off) {
-        phase_ = Phase::Release;
-        wait_ = 0;
+        enter(Phase::Release);
     }
 }
 
@@ -170,8 +177,7 @@ void SpuEnvelope::step(u16 adsr1, u16 adsr2) {
 
         advance(bit(adsr1, 15), false, rate >> 2, 7 - static_cast<s32>(rate & 3));
         if (level_ >= maximum) {
-            phase_ = Phase::Decay;
-            wait_ = 0;
+            enter(Phase::Decay);
         }
         return;
     }
@@ -180,8 +186,7 @@ void SpuEnvelope::step(u16 adsr1, u16 adsr2) {
 
         advance(true, true, bits<u32>(adsr1, 7, 4), -8);
         if (level_ <= sustain_level) {
-            phase_ = Phase::Sustain;
-            wait_ = 0;
+            enter(Phase::Sustain);
         }
         return;
     }
@@ -195,79 +200,122 @@ void SpuEnvelope::step(u16 adsr1, u16 adsr2) {
         return;
     }
     case Phase::Release:
-        advance(bit(adsr2, 5), true, bits<u32>(adsr2, 4, 0), -8);
-        if (level_ == 0) {
+        // A step can overshoot below 0, and reads back so, until the next sample settles it.
+        if (level_ <= 0) {
+            level_ = 0;
             phase_ = Phase::Off;
+            return;
         }
+        advance(bit(adsr2, 5), true, bits<u32>(adsr2, 4, 0), -8, -0x8000);
         return;
     }
 }
 
 void SpuVoice::key_on(u32 start_address) {
-    envelope_.key_on();
-    address_ = start_address & sound_ram_mask;
+    running_ = true;
+    envelope_.silence();
+    warming_ = 1;
+    block_address_ = start_address & sound_ram_mask;
+    queue_count_ = 0;
+    nibble_ = 0;
     history_ = {};
-    needs_first_block_ = true;
     phase_ = 0;
     recent_ = {};
-    stop_after_block_ = false;
-    repeat_after_block_ = false;
+    mute_ = false;
 }
 
-void SpuVoice::fetch_block(std::span<const u16> ram, u32& loop_address, Step& step) {
-    const u16 header = ram[address_];
-    const u8 flags = static_cast<u8>(header >> 8);
-    const u32 shift = std::min<u32>(header & 0xF, maximum_shift);
-    const auto& filter =
-        filters[std::min<std::size_t>(bits<u32>(header, 6, 4), filters.size() - 1)];
-
-    for (u32 i = 0; i < samples_per_block; ++i) {
-        const u16 word = ram[(address_ + 1 + i / 4) & sound_ram_mask];
-        const u16 nibble = (word >> (i % 4 * 4)) & 0xF;
-        const s32 raw = static_cast<s16>(static_cast<u16>(nibble << 12)) >> shift;
-        const s32 predicted = (history_[0] * filter[0] + history_[1] * filter[1]) / 64;
-        const s32 sample = std::clamp(raw + predicted, -0x8000, 0x7FFF);
-
-        decoded_[i] = sample;
-        history_[1] = history_[0];
-        history_[0] = sample;
+void SpuVoice::read_header(std::span<const u16> ram, u32& loop_address, Step& step) {
+    const u16 header = ram[block_address_];
+    block_flags_ = static_cast<u8>(header >> 8);
+    block_shift_ = static_cast<u8>(std::min<u32>(header & 0xF, maximum_shift));
+    block_filter_ = static_cast<u8>(std::min<u32>(bits<u32>(header, 6, 4), filters.size() - 1));
+    if ((block_flags_ & flag_loop_start) != 0) {
+        loop_address = block_address_;
     }
-
-    if ((flags & flag_loop_start) != 0) {
-        loop_address = address_;
+    if (step.read_count < step.reads.size()) {
+        step.reads[step.read_count++] = block_address_;
     }
+    fetch_address_ = (block_address_ + 1) & sound_ram_mask;
+}
 
-    step.fetched = true;
-    stop_after_block_ = (flags & flag_end) != 0 && (flags & flag_repeat) == 0;
-    repeat_after_block_ = (flags & flag_end) != 0 && (flags & flag_repeat) != 0;
-    next_sample_ = 0;
+// Fetches the next halfword. Past a block's last, it handles the block's flags at once, and
+// reads the next block's header.
+void SpuVoice::fetch(std::span<const u16> ram, u32& loop_address, Step& step) {
+    if (queue_count_ < queue_.size()) {
+        queue_[queue_count_++] = {ram[fetch_address_], block_shift_, block_filter_};
+    }
+    if (step.read_count < step.reads.size()) {
+        step.reads[step.read_count++] = fetch_address_;
+    }
+    fetch_address_ = (fetch_address_ + 1) & sound_ram_mask;
+    if (fetch_address_ != ((block_address_ + block_halfwords) & sound_ram_mask)) {
+        return;
+    }
+    if ((block_flags_ & flag_end) != 0) {
+        step.reached_end = true;
+        mute_ = (block_flags_ & flag_repeat) == 0;
+        block_address_ = loop_address & sound_ram_mask;
+    } else {
+        block_address_ = (block_address_ + block_halfwords) & sound_ram_mask;
+    }
+    read_header(ram, loop_address, step);
 }
 
 SpuVoice::Step SpuVoice::step(std::span<const u16> ram, u32 pitch, u16 adsr1, u16 adsr2,
                               u32& loop_address, std::optional<s32> noise) {
     Step result;
+    if (!running_) {
+        return result;
+    }
 
-    if (needs_first_block_) {
-        needs_first_block_ = false;
-        fetch_block(ram, loop_address, result);
+    // Keyed on, the voice reads the block's header and a halfword on the first sample, one more
+    // on each of the third to fifth, starts its envelope on the sixth, and decodes from the
+    // seventh.
+    if (warming_ != 0) {
+        const u32 stage = warming_++;
+        if (stage == 1) {
+            read_header(ram, loop_address, result);
+        }
+        if (stage == 1 || stage == 3 || stage == 4 || stage == 5) {
+            fetch(ram, loop_address, result);
+        }
+        if (stage == 6) {
+            warming_ = 0;
+            envelope_.key_on();
+            envelope_.step(adsr1, adsr2);
+        }
+        return result;
+    }
+
+    if (mute_) {
+        mute_ = false;
+        envelope_.silence();
     }
 
     phase_ += pitch;
     while (phase_ >= pitch_one) {
         phase_ -= pitch_one;
-
-        if (next_sample_ == samples_per_block) {
-            result.reached_end = stop_after_block_ || repeat_after_block_;
-            if (stop_after_block_) {
-                envelope_.silence();
-                result.sample = 0;
-                return result;
-            }
-            address_ =
-                repeat_after_block_ ? loop_address : (address_ + block_halfwords) & sound_ram_mask;
-            fetch_block(ram, loop_address, result);
+        if (queue_count_ == 0) {
+            fetch(ram, loop_address, result);
         }
-        recent_ = {recent_[1], recent_[2], recent_[3], decoded_[next_sample_++]};
+        const Fetched& front = queue_[0];
+        const u16 nibble = (front.data >> (nibble_ * 4)) & 0xF;
+        const auto& filter = filters[front.filter];
+        const s32 raw = static_cast<s16>(static_cast<u16>(nibble << 12)) >> front.shift;
+        const s32 predicted = (history_[0] * filter[0] + history_[1] * filter[1]) / 64;
+        const s32 sample = std::clamp(raw + predicted, -0x8000, 0x7FFF);
+        history_[1] = history_[0];
+        history_[0] = sample;
+        recent_ = {recent_[1], recent_[2], recent_[3], sample};
+
+        if (++nibble_ == 4) {
+            nibble_ = 0;
+            for (u32 i = 1; i < queue_count_; ++i) {
+                queue_[i - 1] = queue_[i];
+            }
+            --queue_count_;
+            fetch(ram, loop_address, result);
+        }
     }
 
     envelope_.step(adsr1, adsr2);

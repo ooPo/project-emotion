@@ -203,13 +203,14 @@ TEST_CASE("the filter predicts from earlier samples") {
     u32 loop = 0;
     voice.key_on(0);
     std::vector<s32> levels;
-    for (u32 i = 0; i < 20; ++i) {
+    for (u32 i = 0; i < 30; ++i) {
         levels.push_back(voice.step(ram, 0x1000, sustain_at_top, 0, loop).sample);
     }
 
-    // After one impulse, the sample keeps ringing, decaying by 60/64 each step.
-    CHECK(levels[5] != 0);
-    CHECK(std::abs(levels[10]) < std::abs(levels[5]));
+    // After one impulse, the sample keeps ringing, decaying by 60/64 each step. The voice plays
+    // from its seventh sample.
+    CHECK(levels[12] != 0);
+    CHECK(std::abs(levels[20]) < std::abs(levels[12]));
 }
 
 TEST_CASE("an IRQ address fires when a voice reads it, until the driver acknowledges it") {
@@ -399,9 +400,9 @@ TEST_CASE("a modulated voice follows the voice before it") {
         return static_cast<u16>(m.read(0x1D4 + 2) - before);
     };
 
-    // Unmodulated, voice 1 moves through 1,000 samples' worth of blocks; modulated, not at all.
-    CHECK(nax_after(false) != 0);
-    CHECK(nax_after(true) == 0);
+    // Unmodulated, voice 1 moves through 1,000 samples, 250 halfwords; modulated, hardly at all.
+    CHECK(nax_after(false) > 200);
+    CHECK(nax_after(true) < 2);
 }
 
 TEST_CASE("a noisy voice plays the core's noise, at the attributes' rate") {
@@ -470,4 +471,100 @@ TEST_CASE("a voice's current volume reads back as its sweep reaches it") {
     CHECK(m.read(0xC) == 0x3800);
     m.run_samples(2);
     CHECK(m.read(0xC) == 0x7FFF);
+}
+
+// As measured on a PS2, in docs/spu2-hardware.md.
+
+TEST_CASE("a voice's next address leads what it plays by four halfwords, skipping headers") {
+    Machine m;
+    m.route_everything_out();
+    auto blocks = flat_block(4, flag_loop_start);
+    const auto last = flat_block(4, flag_end | flag_repeat);
+    blocks.insert(blocks.end(), last.begin(), last.end());
+    m.upload(sample_start, blocks);
+    m.set_up_voice();
+
+    m.write(reg_key_on, 1);
+    std::vector<u16> addresses;
+    for (u32 i = 0; i < 40; ++i) {
+        m.run_samples(1);
+        if (addresses.empty() || addresses.back() != m.read(0x1C8 + 2)) {
+            addresses.push_back(m.read(0x1C8 + 2));
+        }
+    }
+    // Fetched before it plays: two halfwords, then one a sample; then one each four samples,
+    // past the second block's header.
+    const std::vector<u16> expected = {0, 2, 3, 4, 5, 6, 7, 9, 10, 11};
+    REQUIRE(addresses.size() >= expected.size());
+    for (std::size_t i = 1; i < expected.size(); ++i) {
+        CHECK(addresses[i] == sample_start + expected[i]);
+    }
+}
+
+TEST_CASE("key on waits for an even sample, and the envelope for six more") {
+    Machine m;
+    m.route_everything_out();
+    m.upload(sample_start, flat_block(4, flag_loop_start | flag_end | flag_repeat));
+    m.set_up_voice();
+
+    m.write(reg_key_on, 1);
+    u32 samples = 0;
+    while (m.read(0xA) == 0 && samples < 20) {
+        m.run_samples(1);
+        ++samples;
+    }
+    CHECK(samples >= 7);
+    CHECK(samples <= 9);
+}
+
+TEST_CASE("an end without repeat mutes the voice, which goes on from the loop address") {
+    Machine m;
+    m.route_everything_out();
+    m.upload(sample_start, flat_block(4, flag_end));
+    m.upload(sample_start + 0x100, flat_block(4, flag_loop_start | flag_end | flag_repeat));
+    m.set_up_voice();
+    m.write(0x1C4, 0);
+    m.write(0x1C6, static_cast<u16>(sample_start + 0x100));
+
+    m.write(reg_key_on, 1);
+    m.run_samples(60);
+
+    CHECK(m.read(reg_end_flags) == 1);
+    CHECK(m.read(0xA) == 0);
+    CHECK(m.read(0x1C8 + 2) > sample_start + 0x100);
+    CHECK(m.read(0x1C8 + 2) < sample_start + 0x108);
+}
+
+TEST_CASE("an envelope's exponential decrease rounds down, and a release can overshoot 0") {
+    SpuEnvelope envelope;
+    envelope.key_on();
+    envelope.step(0x0000, 0); // The fastest attack: 0x3800
+    envelope.step(0x0000, 0);
+    envelope.step(0x0000, 0);
+    REQUIRE(envelope.level() == SpuEnvelope::maximum);
+    envelope.step(0x0010, 0); // Decay at shift 1, to sustain level 0
+    CHECK(envelope.level() == 0x5FFF);
+
+    SpuEnvelope release;
+    release.key_on();
+    for (u32 i = 0; i < 3; ++i) {
+        release.step(0x0003, 0x1FC0);
+    }
+    release.step(0x0003, 0x1FC0); // Decay at shift 0: 0x7FFF to 0x3FFF, then to 0x1FFF
+    release.step(0x0003, 0x1FC0);
+    REQUIRE(release.level() == 0x1FFF);
+    release.key_off();
+    release.step(0x0003, 0x1FC0); // Linear release at shift 0: 0x4000 a step
+    CHECK(release.level() == 0x1FFF - 0x4000);
+    release.step(0x0003, 0x1FC0);
+    CHECK(release.level() == 0);
+}
+
+TEST_CASE("an envelope phase waits a whole period before its first step") {
+    SpuEnvelope envelope;
+    envelope.key_on();
+    envelope.step(0x3000, 0); // Attack rate 0x30: a step of 7 every 2 samples
+    CHECK(envelope.level() == 0);
+    envelope.step(0x3000, 0);
+    CHECK(envelope.level() == 7);
 }
