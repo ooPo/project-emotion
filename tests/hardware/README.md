@@ -61,6 +61,7 @@ in the data cache, so each suite's first test read whatever memory held before.
 |---|---|---|---|---|---|
 | `scripts/gs-probe` | `gs_probe.c` | The GS: coverage, colour, depth, texturing, blending, fog, the tests, lines, mipmaps, texture formats; primitives one to a 32x32 cell, VRAM read back | `probe.cmd`, `GSPROBE1` | `gs-replay` | `<suite>.cmd.gz`, `<suite>.out.gz` |
 | `scripts/gs-frame` | `gs_probe.c` | Whole frames that `ps2emu --record-gs` recorded, all of VRAM read back | `<name>.rec`, `GSPROBE1` | `gs-replay` | `frame-<name>.*` (free samples only) |
+| `scripts/gif-packet-probe` | `gs_probe.c` | The GIF: packed formats, REGLIST, IMAGE, tags' NLOOP, NREG and PRE, through PATH1, PATH2 and PATH3; packets drawing one to a cell, VRAM read back | `probe.cmd`, `GSPROBE1` | whole emulator | `gif-<suite>.cmd.gz`, `.out.gz` |
 | `scripts/vu-probe` | `vu_probe.c` | VU1: Q's and P's latencies, flags, waits, hazards, random numbers | `probe.cmd`, `VUPROBE1` | `vu-replay` | `vu-<suite>.*` |
 | `scripts/ipu-probe` | `ipu_probe.c` | The IPU: every command's registers and output, for bitstreams coded to order | `probe.in`, `IPUPROB1` | whole emulator | `ipu-<suite>.in.gz`, `.out.gz` |
 | `scripts/vif-unpack-probe` | `vif_unpack_probe.c` | VIF1's UNPACK, starting VU1, DMA chains, the MFIFO; VU1 memory and registers read back | `probe.in`, `VIFPROB2` | whole emulator | `vif-<suite>.in.gz`, `.out.gz` |
@@ -82,7 +83,9 @@ this is a summary.
 
 **GS, `GSPROBE1`** (`gs_probe.c`, `gs-replay`). 64-bit words: the magic, then commands, each a
 kind and its operands, ending with 0. Kind 1, `register value`, writes a GS register, through
-PATH3 as A+D. Kind 2, `bitbltbuf trxpos trxreg qwc`, reads `qwc` quadwords of VRAM back. The
+PATH3 as A+D. Kind 2, `bitbltbuf trxpos trxreg qwc`, reads `qwc` quadwords of VRAM back. Kind 3,
+`path qwc quadwords...`, sends GIF packets as they are through PATH1 (copied to VU1's data
+memory and kicked by a microprogram), PATH2 (behind VIF1's DIRECT) or PATH3. The
 output is every read's data, one after another; most suites read the 512x256 frame once, as
 32-bit words, so the output is a picture. `gs-frame`'s recordings use the same format and begin
 by writing what VRAM held.
@@ -260,6 +263,8 @@ yet.
 |---|---|---|
 | VIF and DMA tags | VIF1 takes only a tag's upper half with TTE, even mid-UNPACK | Fixed |
 | GIF arbitration | PATH3 stopped mid-IMAGE holds the GIF, whatever IMT says | Matches |
+| GIF packets | Every packed format and descriptor, REGLIST, IMAGE in formats 2 and 3, NLOOP 0, NREG 16, through all three paths | Matches |
+| GIF PRE | The tag's PRIM is sent in PACKED mode only, not REGLIST | Fixed |
 | EE registers | PRId, FCR0, which IP bit INT0 raises; INT0 and INT1 reach the core 12 and 5 cycles late | Fixed |
 
 Still unprobed, from the census: the CDVD's N commands other than reads; the memory card's

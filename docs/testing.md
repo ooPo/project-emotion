@@ -67,6 +67,7 @@ its console output, and stops at a marker line.
 | `scripts/vu-probe` | `tests/hardware/vu_probe.c` | VU1: when Q, P and flags become visible, WAITQ and WAITP, data hazards, the random numbers |
 | `scripts/ee-probe` | `tests/hardware/ee_probe.c` | PRId, FCR0, INT0's and INT1's delays, polls of I_STAT and D_STAT, the registers no manual names |
 | `scripts/gif-probe` | `tests/hardware/gif_probe.c` | The GIF's arbitration when PATH3 stops in the middle of an IMAGE packet |
+| `scripts/gif-packet-probe` | `tests/hardware/gs_probe.c` | The GIF's packets: packed formats, REGLIST, IMAGE, tags, and all three paths, drawn one to a cell and read back, against the whole emulator |
 | `scripts/vif-probe` | `tests/hardware/vif_probe.c` | What VIF1 takes of a DMA tag its channel transfers, in the middle of an UNPACK |
 | `scripts/ipu-probe` | `tests/hardware/ipu_probe.c` | The IPU: every command's registers and output, for bitstreams coded to order |
 | `scripts/iop-probe` | `tests/hardware/iop/` | The IOP's hardware, from an IOP module the EE loads: the pad and the memory card through SIO2, the CDVD's S commands and timed disc reads (`--disc`), and the SPU2's voices, mixing and reverb, with sound RAM read back |

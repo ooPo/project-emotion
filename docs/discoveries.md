@@ -2376,6 +2376,19 @@ and late on the other until the cursor moved on between the two sides' steps. No
 matches within one. Along the way, reading sound RAM back twice cut the console off the network,
 until the probe masked the DMA channel's interrupt it never handled.
 
+### The GIF's packets, held to a console
+
+*Measured.* The census said the GIF's handling of packets was the largest thing games use that
+nothing had checked: every GS probe wrote its registers as A+D through PATH3, while games send
+packed vertices and colours by the hundred million, through VU1's XGKICK as often as not. The
+GS probe learned to send packets as they are, through any path, and four suites drew with every
+packed format and descriptor, junk in their unused bits, fog and the vertex flag that holds a
+kick back, REGLIST, IMAGE, NLOOP 0, sixteen registers and PRE, through PATH1, PATH2 and PATH3.
+All of it matched but one: a tag's PRE sets PRIM only in PACKED mode, and a PS2 ignores it in
+REGLIST, where the emulator had sent it. Two things the suites ran into belong to the GS and
+are already open there: sprites' texture coordinates landing on a texel's edge, and fog across
+Gouraud triangles; the suites keep clear of them.
+
 ### What playing the SPU2 as a console does costs
 
 *Observed.* With the SPU2's voices never stopping, all 48 decode every sample, and each core's

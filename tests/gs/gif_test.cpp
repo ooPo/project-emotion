@@ -229,6 +229,16 @@ TEST_CASE("REGLIST sends a register per doubleword") {
     CHECK(rig.writes == Writes{{0x04, 0xAAAA}, {0x05, 0xBBBB}});
 }
 
+TEST_CASE("PRE is ignored in REGLIST, as measured") {
+    Rig rig;
+
+    rig.send(2, q(0x4, tag(1, true, 1, 1, true, 3)));
+    rig.send(2, q(0xBBBB, 0xAAAA));
+    rig.run();
+
+    CHECK(rig.writes == Writes{{0x04, 0xAAAA}});
+}
+
 TEST_CASE("REGLIST discards the unused half of an odd count") {
     Rig rig;
 

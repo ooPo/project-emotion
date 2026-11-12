@@ -446,6 +446,9 @@ fault becomes a small test, run on the PS2, fixed, and documented.
       heard, a plain effect volume, the cursor between the sides; within one by path
 - [x] The SPU2 in the census: the games send nearly every voice to the reverb, poll NAX and
       ENVX, use IRQs and AutoDMA, and never noise or sweeps
+- [x] The GIF's packets, held to a PS2 (`scripts/gif-packet-probe`): every packed format and
+      descriptor, REGLIST, IMAGE, NLOOP 0, NREG 16 and PRE, through PATH1, PATH2 and PATH3, as
+      the census found games use them; PRE in REGLIST, which a PS2 ignores, fixed
 - [ ] The SPU2's IRQ address, from voices' fetches and from the reverb, against a PS2
 - [ ] AutoDMA against a PS2: the emulator clears what it plays, which nothing has measured
 - [ ] The Gaussian table's entries one by one; attribute bit 15; core 1's attribute bit 0

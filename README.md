@@ -4,9 +4,9 @@ An educational PlayStation 2 emulator in C++23, named after the PS2's Emotion En
 
 It aims to reproduce the hardware faithfully, held to a real console, and to record what the
 hardware does where the manuals stop. Where they fall short, the GS's rules, VU1's timing, the
-IPU's decoding, VIF1's unpacking, the EE's interrupts and registers, the pad, the memory card, the
-DVD drive's timing, and the SPU2's voices, mixing and reverb were measured on a real PS2 over
-ps2link, and are written up in [GS hardware](docs/gs-hardware.md),
+IPU's decoding, VIF1's unpacking, the GIF's packets, the EE's interrupts and registers, the pad,
+the memory card, the DVD drive's timing, and the SPU2's voices, mixing and reverb were measured
+on a real PS2 over ps2link, and are written up in [GS hardware](docs/gs-hardware.md),
 [VU1 hardware](docs/vu-hardware.md), [IPU hardware](docs/ipu-hardware.md),
 [VIF hardware](docs/vif-hardware.md), [IOP hardware](docs/iop-hardware.md),
 [SPU2 hardware](docs/spu2-hardware.md) and [Discoveries](docs/discoveries.md).

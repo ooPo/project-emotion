@@ -15,7 +15,8 @@ registers are polled. This makes those censuses and compares them.
   build/usage/games/<game>/<from>-<to>.tsv. Missing checkpoints are made first, as scripts/play
   makes them. With no games named, it does every game in the file.
 - probes: the census of the programs whose results have been compared with a PS2's: every GS suite
-  and frame recording in tests/hardware/results, through gs-replay; every IPU, VIF and IOP suite
+  and frame recording in tests/hardware/results, through gs-replay, and every GIF suite, through
+  the GS probe's program; every IPU, VIF and IOP suite
   there, through its probe program; and the other probe programs in build/*probe, through the emulator
   after the BIOS, each counted from when it starts. Into build/usage/probes.
 - report: everything the games' censuses hold that the probes' don't, by family, with the games
@@ -60,6 +61,7 @@ INPUT_PROBES = [("ipu-", ROOT / "build/ipuprobe/ipu_probe.elf", "ipu-probe", [])
                 ("iop-", ROOT / "build/iopprobe/iop_probe_loader.elf", "iop-probe",
                  [ROOT / "build/iopprobe/iop_probe.irx"])]
 INPUT_SECONDS = 30
+GS_PROBE = ROOT / "build/probe/gs_probe.elf"  # Built by scripts/gs-probe
 
 
 def load_play():
@@ -138,6 +140,17 @@ def probes_command():
             commands.write_bytes(gzip.decompress((RESULTS / f"{suite}.cmd.gz").read_bytes()))
             if not commands.read_bytes().startswith(b"GSPROBE1"):
                 continue  # A VU suite, which uses nothing the census counts
+            if suite.startswith("gif-"):
+                # Packets through every path need the whole machine, not just the GS: the GS
+                # probe's program, run after the BIOS.
+                folder = pathlib.Path(scratch, suite)
+                folder.mkdir()
+                (folder / "probe.cmd").write_bytes(commands.read_bytes())
+                subprocess.run([EMULATOR, "--usage", out / f"{suite}.tsv", "--bios", BIOS,
+                                "--host", folder, "--elf", GS_PROBE,
+                                str(INPUT_SECONDS * CYCLES_PER_SECOND)], cwd=folder, check=False,
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                continue
             subprocess.run([REPLAY, "--usage", out / f"{suite}.tsv", commands,
                             pathlib.Path(scratch, "output")], check=True,
                            stdout=subprocess.DEVNULL)

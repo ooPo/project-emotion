@@ -64,7 +64,7 @@ void note_tag(std::optional<u32> path, u64 low, u64 descriptors, u32 count) {
                                                   : std::format("PATH{}", which);
                     text += ' ';
                     text += formats[format];
-                    if (bit(low, 46) && format < 2) {
+                    if (bit(low, 46) && format == 0) {
                         text += " PRE";
                     }
                     if (bit(low, 15)) {
@@ -220,7 +220,8 @@ void Gif::read_tag(const u128& quadword) {
         break;
     }
 
-    if (bit(low, 46) && loops != 0 && format_ != Format::Image) {
+    // PRE sets PRIM from the tag in PACKED mode only: a PS2 ignores it in REGLIST, as measured.
+    if (bit(low, 46) && loops != 0 && format_ == Format::Packed) {
         write_gs(reg_prim, bits(low, 57, 47));
     }
 

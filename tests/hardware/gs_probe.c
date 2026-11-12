@@ -7,7 +7,10 @@
 // its operands, ending with kind 0:
 //   1 register value               write a GS register, through PATH3 as A+D
 //   2 bitbltbuf trxpos trxreg qwc  read qwc quadwords of VRAM back to the host
-// probe.out is every read's data, one after another.
+//   3 path qwc quadwords...        send GIF packets as they are, through PATH1 (VU1's XGKICK, from
+//                                  its data memory), PATH2 (VIF1's DIRECT) or PATH3 (the GIF's
+//                                  DMA channel), and wait for them; two words a quadword
+// probe.out is every read's data, one after another. scripts/gif-packet-probe sends packets.
 
 #include <dma.h>
 #include <kernel.h>
@@ -28,6 +31,9 @@
 #define D1_CHCR ((volatile u32*)0x10009000)
 #define D1_MADR ((volatile u32*)0x10009010)
 #define D1_QWC ((volatile u32*)0x10009020)
+#define GIF_STAT ((volatile u32*)0x10003020)
+#define VU1_CODE ((volatile u32*)0x11008000)
+#define VU1_DATA ((volatile u32*)0x1100C000)
 
 #define CSR_FINISH 2
 #define REG_BITBLTBUF 0x50
@@ -109,6 +115,89 @@ static int read_back(u64 bitbltbuf, u64 trxpos, u64 trxreg, u32 qwc, void* into)
     return spins <= 100000000;
 }
 
+static int vu1_busy(void) {
+    u32 status;
+    asm volatile("cfc2 %0, $29" : "=r"(status));
+    return (status & 0x100) != 0;
+}
+
+// Waits for a DMA channel's start bit to fall; whether it did.
+static int wait_channel(volatile u32* chcr) {
+    for (int spins = 0; spins < 100000000; ++spins) {
+        if ((*chcr & 0x100) == 0) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+#define MOST_PACKET 4096
+static u64 path_buffer[(MOST_PACKET + 1) * 2] __attribute__((aligned(64)));
+
+// GIF packets through one path, as they are. PATH1 copies them to VU1's data memory and runs a
+// microprogram that kicks from address 0 and ends; PATH2 sends them behind a DIRECT through VIF1;
+// PATH3 sends them through the GIF's own channel. Each waits for its path to finish.
+static int send_path(u32 path, const u64* quadwords, u32 qwc) {
+    send_writes();
+    if (qwc > MOST_PACKET) {
+        return 0;
+    }
+    int ok = 1;
+    if (path == 3) {
+        memcpy(path_buffer, quadwords, qwc * 16);
+        FlushCache(0);
+        dma_channel_send_normal(DMA_CHANNEL_GIF, path_buffer, qwc, 0, 0);
+        dma_channel_wait(DMA_CHANNEL_GIF, 0);
+    } else if (path == 2) {
+        u32* codes = (u32*)path_buffer;
+        codes[0] = 0;              // NOP
+        codes[1] = 0;
+        codes[2] = 0;
+        codes[3] = 0x50000000 | qwc; // DIRECT, qwc quadwords
+        memcpy(path_buffer + 2, quadwords, qwc * 16);
+        FlushCache(0);
+        *D1_MADR = (u32)path_buffer & 0x0FFFFFFF;
+        *D1_QWC = qwc + 1;
+        *D1_CHCR = 0x101; // From memory, normal mode, start
+        asm volatile("sync.l");
+        ok = wait_channel(D1_CHCR);
+    } else if (path == 1) {
+        if (qwc > 1000) {
+            return 0;
+        }
+        asm volatile("ctc2 %0, $28" ::"r"(0x200)); // FBRST: reset VU1
+        asm volatile("sync.p");
+        // XGKICK vi00, then the E bit's NOP and the one after it.
+        static const u32 code[6] = {0x800006FC, 0x000002FF, 0x8000033C, 0x400002FF,
+                                    0x8000033C, 0x000002FF};
+        for (u32 i = 0; i < 6; ++i) {
+            VU1_CODE[i] = code[i];
+        }
+        const u32* words = (const u32*)quadwords;
+        for (u32 i = 0; i < qwc * 4; ++i) {
+            VU1_DATA[i] = words[i];
+        }
+        asm volatile("sync.l");
+        asm volatile("ctc2 %0, $31" ::"r"(0)); // CMSAR1: start VU1 at 0
+        u32 spins = 0;
+        while (!vu1_busy() && ++spins < 1000) {
+        }
+        spins = 0;
+        while (vu1_busy() && ++spins < 100000000) {
+        }
+        ok = spins < 100000000;
+    } else {
+        return 0;
+    }
+    // The GIF's PATH1 to PATH3 activity bits, until it has passed everything on.
+    for (int spins = 0; spins < 100000000; ++spins) {
+        if ((*GIF_STAT & 0xC00) == 0) {
+            return ok;
+        }
+    }
+    return 0;
+}
+
 static u8* read_file(const char* name, int* size) {
     FILE* file = fopen(name, "rb");
     if (file == NULL) {
@@ -164,6 +253,14 @@ int main(void) {
         if (kind == 1) {
             write_register(word[0], word[1]);
             word += 2;
+        } else if (kind == 3) {
+            const u32 path = (u32)word[0];
+            const u32 qwc = (u32)word[1];
+            if (!send_path(path, word + 2, qwc)) {
+                printf("gs_probe: a packet through PATH%u didn't finish\n", (unsigned)path);
+                ok = 0;
+            }
+            word += 2 + qwc * 2;
         } else if (kind == 2) {
             const u32 qwc = (u32)word[3];
             void* data = memalign(64, qwc * 16);

@@ -1,0 +1,517 @@
+#!/usr/bin/env python3
+"""Holds the emulator's GIF to a real PS2's: how it unpacks packets and passes them to the GS.
+
+usage: gif-packet-probe [--only <suite>] [--host <address>] [--offline]
+
+The GS probe's own register writes all go through one path in one format, so what games send
+most, packed vertices and colours, REGLIST, tags that set PRIM, NLOOP 0, PATH1 and PATH2, had
+never been held to a console. Each suite here sends GIF packets made to order, each drawing into
+its own cell of the GS probe's grid, through tests/hardware/gs_probe.c's command for packets, and
+reads VRAM back. The emulator runs the same program after its BIOS, so its GIF, VIF1 and VU1 take
+part, not just its GS. Results go in tests/hardware/results as gif-<suite>.cmd.gz and .out.gz,
+and --offline compares with those.
+"""
+
+import argparse
+import gzip
+import importlib.machinery
+import importlib.util
+import pathlib
+import struct
+import subprocess
+import sys
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+loader = importlib.machinery.SourceFileLoader("gs_probe", str(ROOT / "scripts/gs-probe"))
+spec = importlib.util.spec_from_loader("gs_probe", loader)
+gs = importlib.util.module_from_spec(spec)
+loader.exec_module(gs)
+
+WORK = ROOT / "build/probe"
+RESULTS = ROOT / "tests/hardware/results"
+EMULATOR = ROOT / "build/release/src/ps2emu"
+BIOS = ROOT / "bios/SCPH-39001_BIOS_V7_USA_160.BIN"
+EMULATED_CYCLES = 294_912_000 * 12
+
+PACKED, REGLIST, IMAGE = 0, 1, 2
+# Register descriptors.
+D_PRIM, D_RGBAQ, D_ST, D_UV, D_XYZF2, D_XYZ2, D_TEX0_1 = 0x0, 0x1, 0x2, 0x3, 0x4, 0x5, 0x6
+D_FOG, D_XYZF3, D_XYZ3, D_AD, D_NOP = 0xA, 0xC, 0xD, 0xE, 0xF
+
+
+def tag(nloop, regs, mode=PACKED, eop=True, pre=False, prim=0):
+    """A GIF tag, as a 128-bit number: NREG is the number of descriptors, 0 for 16."""
+    descriptors = 0
+    for i, reg in enumerate(regs):
+        descriptors |= reg << (4 * i)
+    low = (nloop | int(eop) << 15 | int(pre) << 46 | (prim & 0x7FF) << 47 | mode << 58 |
+           (len(regs) & 15) << 60)
+    return low | descriptors << 64
+
+
+def packed_rgbaq(r, g, b, a=0x80):
+    return r | g << 32 | b << 64 | a << 96
+
+
+def packed_xyz2(x, y, z=0, adc=False):
+    return x | y << 32 | z << 64 | int(adc) << 111
+
+
+def packed_xyzf2(x, y, z=0, f=0, adc=False):
+    return x | y << 32 | (z & 0xFFFFFF) << 68 | f << 100 | int(adc) << 111
+
+
+def packed_uv(u, v):
+    return u | v << 32
+
+
+def ad(register, value):
+    return value | register << 64
+
+
+class Commands(gs.Commands):
+    def packet(self, path, quadwords):
+        """GIF packets, as 128-bit numbers, sent as they are through PATH1, 2 or 3."""
+        self.words.append(struct.pack("<QQQ", 3, path, len(quadwords)))
+        for quadword in quadwords:
+            self.words.append(struct.pack("<QQ", quadword & (2**64 - 1), quadword >> 64))
+
+
+def start(fog_colour=0x00FF0000):
+    commands = Commands()
+    gs.setup(commands)
+    gs.clear(commands)
+    commands.reg(gs.FOGCOL, fog_colour)
+    return commands
+
+
+def cell_corner(index):
+    column, row = index % gs.COLUMNS, index // gs.COLUMNS
+    return column * gs.CELL, row * gs.CELL
+
+
+def in_cell(commands, index):
+    x, y = cell_corner(index)
+    gs.scissor(commands, x, y, x + gs.CELL - 1, y + gs.CELL - 1)
+    return (x + 4) * 16, (y + 4) * 16, (x + gs.CELL - 4) * 16, (y + gs.CELL - 4) * 16
+
+
+def packed():
+    """Each packed register format drawing a sprite, a cell each."""
+    commands = start()
+    cases = []
+
+    def case(build):
+        cases.append(build)
+
+    # RGBAQ and XYZ2, plainly.
+    case(lambda x0, y0, x1, y1: [tag(1, [D_AD, D_RGBAQ, D_XYZ2, D_XYZ2]),
+                                 ad(gs.PRIM, gs.SPRITE), packed_rgbaq(0x20, 0x80, 0xE0),
+                                 packed_xyz2(x0, y0), packed_xyz2(x1, y1)])
+    # RGBAQ with the fields' upper bits set: only the low 8 bits of each count.
+    case(lambda x0, y0, x1, y1: [tag(1, [D_AD, D_RGBAQ, D_XYZ2, D_XYZ2]),
+                                 ad(gs.PRIM, gs.SPRITE),
+                                 packed_rgbaq(0x1A5, 0xF5A, 0x30, 0x180),
+                                 packed_xyz2(x0, y0), packed_xyz2(x1, y1)])
+    # XYZ2 with junk in its unused bits.
+    case(lambda x0, y0, x1, y1: [tag(1, [D_AD, D_RGBAQ, D_XYZ2, D_XYZ2]),
+                                 ad(gs.PRIM, gs.SPRITE), packed_rgbaq(0xF0, 0x40, 0x10),
+                                 packed_xyz2(x0, y0) | 0xFFFF << 16 | 0x7FFF << 48,
+                                 packed_xyz2(x1, y1) | 0xABCD << 16 | 0x1234 << 48])
+    # XYZ2 with ADC on the second vertex: XYZ3, which doesn't draw.
+    case(lambda x0, y0, x1, y1: [tag(1, [D_AD, D_RGBAQ, D_XYZ2, D_XYZ2]),
+                                 ad(gs.PRIM, gs.SPRITE), packed_rgbaq(0xFF, 0xFF, 0xFF),
+                                 packed_xyz2(x0, y0), packed_xyz2(x1, y1, adc=True)])
+    # XYZ2 with ADC on the first: it still counts as the first vertex.
+    case(lambda x0, y0, x1, y1: [tag(1, [D_AD, D_RGBAQ, D_XYZ2, D_XYZ2]),
+                                 ad(gs.PRIM, gs.SPRITE), packed_rgbaq(0x80, 0xFF, 0x80),
+                                 packed_xyz2(x0, y0, adc=True), packed_xyz2(x1, y1)])
+    # XYZF2 with fog: F mixes the sprite's colour with FOGCOL.
+    for f in (0x00, 0x40, 0xC0, 0xFF):
+        case(lambda x0, y0, x1, y1, f=f: [tag(1, [D_AD, D_RGBAQ, D_XYZF2, D_XYZF2]),
+                                          ad(gs.PRIM, gs.SPRITE | gs.FOGGED),
+                                          packed_rgbaq(0xFF, 0x20, 0x20),
+                                          packed_xyzf2(x0, y0, f=0x80),
+                                          packed_xyzf2(x1, y1, f=f)])
+    # XYZF2 with junk in its unused bits, and with ADC.
+    case(lambda x0, y0, x1, y1: [tag(1, [D_AD, D_RGBAQ, D_XYZF2, D_XYZF2]),
+                                 ad(gs.PRIM, gs.SPRITE | gs.FOGGED), packed_rgbaq(0x20, 0xFF, 0x20),
+                                 packed_xyzf2(x0, y0, f=0x60) | 0xF << 64 | 0xF << 96 | 0xF << 108,
+                                 packed_xyzf2(x1, y1, f=0x60) | 0xFFFF << 16 | 0xF << 64])
+    case(lambda x0, y0, x1, y1: [tag(1, [D_AD, D_RGBAQ, D_XYZF2, D_XYZF2]),
+                                 ad(gs.PRIM, gs.SPRITE), packed_rgbaq(0xFF, 0xFF, 0x00),
+                                 packed_xyzf2(x0, y0), packed_xyzf2(x1, y1, adc=True)])
+    # FOG on its own, then XYZ2: the fog value carries over to the vertex.
+    case(lambda x0, y0, x1, y1: [tag(1, [D_AD, D_RGBAQ, D_FOG, D_XYZ2, D_XYZ2]),
+                                 ad(gs.PRIM, gs.SPRITE | gs.FOGGED), packed_rgbaq(0x20, 0x20, 0xFF),
+                                 0x50 << 100, packed_xyz2(x0, y0), packed_xyz2(x1, y1)])
+    # XYZF3 and XYZ3 as descriptors: they don't draw, but the next kick does.
+    case(lambda x0, y0, x1, y1: [tag(1, [D_AD, D_RGBAQ, D_XYZ3, D_XYZ2]),
+                                 ad(gs.PRIM, gs.SPRITE), packed_rgbaq(0x60, 0x30, 0x90),
+                                 packed_xyz2(x0, y0), packed_xyz2(x1, y1)])
+    case(lambda x0, y0, x1, y1: [tag(1, [D_AD, D_RGBAQ, D_XYZF3, D_XYZF2]),
+                                 ad(gs.PRIM, gs.SPRITE), packed_rgbaq(0x30, 0x90, 0x60),
+                                 packed_xyzf2(x0, y0), packed_xyzf2(x1, y1)])
+    # NOP descriptors are skipped, quadword and all.
+    case(lambda x0, y0, x1, y1: [tag(1, [D_AD, D_NOP, D_RGBAQ, D_NOP, D_XYZ2, D_XYZ2]),
+                                 ad(gs.PRIM, gs.SPRITE), packed_rgbaq(0xFF, 0, 0),
+                                 packed_rgbaq(0x40, 0xA0, 0x40), packed_rgbaq(0xFF, 0, 0xFF),
+                                 packed_xyz2(x0, y0), packed_xyz2(x1, y1)])
+    # A register with no packed format of its own, written from the low 64 bits: FRAME's mask.
+    case(lambda x0, y0, x1, y1: [tag(1, [D_AD, D_RGBAQ], eop=False),
+                                 ad(gs.PRIM, gs.SPRITE), packed_rgbaq(0xFF, 0xFF, 0xFF),
+                                 tag(1, [D_AD], eop=False),
+                                 ad(gs.FRAME_1, gs.FRAME_PAGE | (gs.WIDTH // 64) << 16 |
+                                    0x0000FF00 << 32),
+                                 tag(1, [D_XYZ2, D_XYZ2, D_AD]), packed_xyz2(x0, y0),
+                                 packed_xyz2(x1, y1),
+                                 ad(gs.FRAME_1, gs.FRAME_PAGE | (gs.WIDTH // 64) << 16)])
+    # Q from ST carries into RGBAQ: drawn untextured, Q doesn't show, but RGBAQ's own does.
+    case(lambda x0, y0, x1, y1: [tag(1, [D_AD, D_ST, D_RGBAQ, D_XYZ2, D_XYZ2]),
+                                 ad(gs.PRIM, gs.SPRITE),
+                                 0x3F800000 | 0x3F800000 << 32 | 0x40000000 << 64,
+                                 packed_rgbaq(0x90, 0x90, 0x30),
+                                 packed_xyz2(x0, y0), packed_xyz2(x1, y1)])
+
+    for index, build in enumerate(cases):
+        x0, y0, x1, y1 = in_cell(commands, index)
+        commands.packet(3, build(x0, y0, x1, y1))
+    commands.read(gs.FRAME_PAGE, gs.PSMCT32)
+    return commands
+
+
+def tags():
+    """Tags and modes: NLOOP 0, sixteen registers, PRE, REGLIST and IMAGE."""
+    commands = start()
+    index = 0
+
+    def cell():
+        nonlocal index
+        corners = in_cell(commands, index)
+        index += 1
+        return corners
+
+    # NLOOP 0, not the packet's end: nothing, and the next tag goes on.
+    x0, y0, x1, y1 = cell()
+    commands.packet(3, [tag(0, [D_RGBAQ], eop=False), tag(1, [D_AD, D_RGBAQ, D_XYZ2, D_XYZ2]),
+                        ad(gs.PRIM, gs.SPRITE), packed_rgbaq(0x20, 0xC0, 0x20),
+                        packed_xyz2(x0, y0), packed_xyz2(x1, y1)])
+    # NLOOP 0 ending a packet, after one that drew.
+    x0, y0, x1, y1 = cell()
+    commands.packet(3, [tag(1, [D_AD, D_RGBAQ, D_XYZ2, D_XYZ2], eop=False),
+                        ad(gs.PRIM, gs.SPRITE), packed_rgbaq(0xC0, 0x20, 0x20),
+                        packed_xyz2(x0, y0), packed_xyz2(x1, y1), tag(0, [D_RGBAQ])])
+    # Sixteen registers: NREG 0, four sprites of two vertices each with their colours.
+    x0, y0, x1, y1 = cell()
+    w = (x1 - x0) // 4
+    regs, data = [], []
+    for n in range(4):
+        regs += [D_RGBAQ, D_XYZ2, D_XYZ2, D_NOP]
+        data += [packed_rgbaq(0x40 * n + 0x30, 0x80, 0xFF - 0x40 * n),
+                 packed_xyz2(x0 + n * w, y0), packed_xyz2(x0 + (n + 1) * w, y1), 0]
+    commands.packet(3, [tag(1, [D_AD]), ad(gs.PRIM, gs.SPRITE)])
+    commands.packet(3, [tag(1, regs)] + data)
+    # PRE: the tag's PRIM field sets PRIM, a triangle here, before the data.
+    x0, y0, x1, y1 = cell()
+    commands.packet(3, [tag(1, [D_AD], eop=False), ad(gs.PRIM, gs.SPRITE),
+                        tag(1, [D_RGBAQ, D_XYZ2, D_XYZ2, D_XYZ2], pre=True, prim=gs.TRIANGLE),
+                        packed_rgbaq(0xE0, 0xA0, 0x20), packed_xyz2(x0, y0),
+                        packed_xyz2(x1, y0), packed_xyz2(x0, y1)])
+    # PRE off, with a PRIM field: ignored, so the sprite stays.
+    x0, y0, x1, y1 = cell()
+    commands.packet(3, [tag(1, [D_AD], eop=False), ad(gs.PRIM, gs.SPRITE),
+                        tag(1, [D_RGBAQ, D_XYZ2, D_XYZ2], prim=gs.TRIANGLE),
+                        packed_rgbaq(0x20, 0xA0, 0xE0), packed_xyz2(x0, y0),
+                        packed_xyz2(x1, y1)])
+    # PRE with REGLIST.
+    x0, y0, x1, y1 = cell()
+    commands.packet(3, [tag(1, [D_AD]), ad(gs.PRIM, gs.SPRITE)])
+    reglist = [(0xA0 | 0x40 << 8 | 0xC0 << 16 | 0x80 << 24 | 0x3F800000 << 32),
+               x0 | y0 << 16, x1 | y0 << 16, x0 | y1 << 16]
+    commands.packet(3, [tag(1, [D_RGBAQ, D_XYZ2, D_XYZ2, D_XYZ2], mode=REGLIST, pre=True,
+                            prim=gs.TRIANGLE),
+                        reglist[0] | reglist[1] << 64, reglist[2] | reglist[3] << 64])
+    # REGLIST with an odd number of registers: the last quadword's upper half is padding.
+    x0, y0, x1, y1 = cell()
+    commands.packet(3, [tag(1, [D_AD]), ad(gs.PRIM, gs.SPRITE)])
+    colour = 0x30 | 0xE0 << 8 | 0xE0 << 16 | 0x80 << 24 | 0x3F800000 << 32
+    commands.packet(3, [tag(1, [D_RGBAQ, D_XYZ2, D_XYZ2], mode=REGLIST),
+                        colour | (x0 | y0 << 16) << 64, (x1 | y1 << 16) | 0xDEADBEEF << 64])
+    # REGLIST looping twice: two sprites, each three registers.
+    x0, y0, x1, y1 = cell()
+    mid = (x0 + x1) // 2
+    commands.packet(3, [tag(1, [D_AD]), ad(gs.PRIM, gs.SPRITE)])
+    first = 0xE0 | 0x30 << 8 | 0x30 << 16 | 0x80 << 24 | 0x3F800000 << 32
+    second = 0x30 | 0x30 << 8 | 0xE0 << 16 | 0x80 << 24 | 0x3F800000 << 32
+    commands.packet(3, [tag(2, [D_RGBAQ, D_XYZ2, D_XYZ2], mode=REGLIST),
+                        first | (x0 | y0 << 16) << 64, (mid | y1 << 16) | second << 64,
+                        (mid | y0 << 16) | (x1 | y1 << 16) << 64])
+    # REGLIST with A+D listed: skipped, as it has no meaning there.
+    x0, y0, x1, y1 = cell()
+    commands.packet(3, [tag(1, [D_AD]), ad(gs.PRIM, gs.SPRITE)])
+    colour = 0xC0 | 0xC0 << 8 | 0x30 << 16 | 0x80 << 24 | 0x3F800000 << 32
+    commands.packet(3, [tag(1, [D_RGBAQ, D_AD, D_XYZ2, D_XYZ2], mode=REGLIST),
+                        colour | 0x12345678 << 64, (x0 | y0 << 16) | (x1 | y1 << 16) << 64])
+    # IMAGE: a 4x4 texture uploaded through a packet, then drawn on a sprite. The textured
+    # sprites are 16 pixels across: at other widths, where a coordinate lands exactly on a texel's
+    # edge, a PS2 lands just short of it, which gs-hardware.md has as an open question of the GS.
+    x0, y0, x1, y1 = cell()
+    x1, y1 = x0 + 16 * 16, y0 + 16 * 16
+    texels = [(0xFF if (i + j) % 2 else 0x20) | (0x10 * i) << 8 | (0x10 * j) << 16 | 0x80 << 24
+              for j in range(4) for i in range(4)]
+    image = [texels[i] | texels[i + 1] << 32 | texels[i + 2] << 64 | texels[i + 3] << 96
+             for i in range(0, 16, 4)]
+    commands.packet(3, [tag(4, [D_AD], eop=False),
+                        ad(gs.BITBLTBUF, (gs.TEXTURE_PAGE * 32) << 32 | 1 << 48),
+                        ad(gs.TRXPOS, 0), ad(gs.TRXREG, 4 | 4 << 32), ad(gs.TRXDIR, 0),
+                        tag(4, [], mode=IMAGE)] + image)
+    commands.reg(gs.TEXFLUSH, 0)
+    # Decal, so the texels show as they are.
+    commands.reg(gs.TEX0_1, (gs.TEXTURE_PAGE * 32) | 1 << 14 | 2 << 26 | 2 << 30 | 1 << 34 |
+                 1 << 35)
+    commands.reg(gs.TEX1_1, 0)
+    commands.reg(gs.CLAMP_1, 0)
+    commands.packet(3, [tag(1, [D_AD, D_UV, D_XYZ2, D_UV, D_XYZ2]),
+                        ad(gs.PRIM, gs.SPRITE | gs.TEXTURED | gs.USE_UV),
+                        packed_uv(0, 0), packed_xyz2(x0, y0),
+                        packed_uv(4 * 16, 4 * 16) | 0x3FFF << 16 | 0xC000 << 48,
+                        packed_xyz2(x1, y1)])
+    # UV packed, with junk above its 14 bits.
+    x0, y0, x1, y1 = cell()
+    x1, y1 = x0 + 16 * 16, y0 + 16 * 16
+    commands.packet(3, [tag(1, [D_AD, D_UV, D_XYZ2, D_UV, D_XYZ2]),
+                        ad(gs.PRIM, gs.SPRITE | gs.TEXTURED | gs.USE_UV),
+                        packed_uv(0x10 | 0xC000, 0x10 | 0xC000), packed_xyz2(x0, y0),
+                        packed_uv(0x30, 0x30), packed_xyz2(x1, y1)])
+    commands.read(gs.FRAME_PAGE, gs.PSMCT32)
+    return commands
+
+
+def paths():
+    """The same packets through each path, and packets split across paths."""
+    commands = start()
+    index = 0
+    for path in (1, 2, 3):
+        for kind in range(4):
+            x0, y0, x1, y1 = in_cell(commands, index)
+            index += 1
+            colour = packed_rgbaq(0x50 * path, 0x40 * kind + 0x30, 0xFF - 0x50 * path)
+            if kind == 0:
+                packet = [tag(1, [D_AD, D_RGBAQ, D_XYZ2, D_XYZ2]), ad(gs.PRIM, gs.SPRITE),
+                          colour, packed_xyz2(x0, y0), packed_xyz2(x1, y1)]
+            elif kind == 1:
+                packet = [tag(1, [D_RGBAQ, D_XYZF2, D_XYZF2, D_XYZF2], pre=True,
+                              prim=gs.TRIANGLE | gs.FOGGED),
+                          colour, packed_xyzf2(x0, y0, f=0x70), packed_xyzf2(x1, y0, f=0x70),
+                          packed_xyzf2(x0, y1, f=0x70)]
+                # One fog value for all three: fog interpolated across a triangle is the GS's
+                # own open question, in gs-hardware.md.
+            elif kind == 2:
+                packet = [tag(1, [D_AD], eop=False), ad(gs.PRIM, gs.SPRITE),
+                          tag(1, [D_RGBAQ, D_XYZ2, D_XYZ2], mode=REGLIST),
+                          (colour & 0xFF | (colour >> 32 & 0xFF) << 8 | (colour >> 64 & 0xFF) << 16 |
+                           0x80 << 24 | 0x3F800000 << 32) | (x0 | y0 << 16) << 64,
+                          (x1 | y1 << 16)]
+            else:
+                packet = [tag(2, [D_RGBAQ, D_XYZ2, D_XYZ2], eop=False, pre=True,
+                              prim=gs.SPRITE),
+                          colour, packed_xyz2(x0, y0), packed_xyz2((x0 + x1) // 2, y1),
+                          colour | 0x60 << 32, packed_xyz2((x0 + x1) // 2, y0),
+                          packed_xyz2(x1, y1), tag(0, [D_NOP])]
+            commands.packet(path, packet)
+    commands.read(gs.FRAME_PAGE, gs.PSMCT32)
+    return commands
+
+
+def more():
+    """What the census found games use that the other suites don't: PRIM, TEX0 and CLAMP as
+    packed descriptors, descriptor 0xB, more registers in REGLIST, IMAGE in format 3 and not
+    ending a packet, REGLIST through PATH1 and PATH2, and NLOOP 0 with sixteen registers."""
+    commands = start()
+    index = 0
+
+    def cell():
+        nonlocal index
+        corners = in_cell(commands, index)
+        index += 1
+        return corners
+
+    def rgba(r, g, b):
+        return r | g << 8 | b << 16 | 0x80 << 24 | 0x3F800000 << 32
+
+    # A texture for the textured cells, uploaded as the tags suite does.
+    texels = [(0xFF if (i + j) % 2 else 0x20) | (0x10 * i) << 8 | (0x10 * j) << 16 | 0x80 << 24
+              for j in range(4) for i in range(4)]
+    image = [texels[i] | texels[i + 1] << 32 | texels[i + 2] << 64 | texels[i + 3] << 96
+             for i in range(0, 16, 4)]
+    commands.packet(3, [tag(4, [D_AD], eop=False),
+                        ad(gs.BITBLTBUF, (gs.TEXTURE_PAGE * 32) << 32 | 1 << 48),
+                        ad(gs.TRXPOS, 0), ad(gs.TRXREG, 4 | 4 << 32), ad(gs.TRXDIR, 0),
+                        tag(4, [], mode=3)] + image)  # IMAGE through format 3
+    commands.reg(gs.TEXFLUSH, 0)
+    tex0 = (gs.TEXTURE_PAGE * 32) | 1 << 14 | 2 << 26 | 2 << 30 | 1 << 34 | 1 << 35
+
+    # PRIM as a packed descriptor of its own.
+    x0, y0, x1, y1 = cell()
+    commands.packet(3, [tag(1, [D_PRIM, D_RGBAQ, D_XYZ2, D_XYZ2]), gs.SPRITE | 0xABCD << 16,
+                        packed_rgbaq(0x30, 0xD0, 0x90), packed_xyz2(x0, y0), packed_xyz2(x1, y1)])
+    # TEX0_1 and CLAMP_1 as packed descriptors, then a textured sprite.
+    x0, y0, x1, y1 = cell()
+    x1, y1 = x0 + 16 * 16, y0 + 16 * 16
+    commands.packet(3, [tag(1, [D_TEX0_1, 0x8, D_AD, D_UV, D_XYZ2, D_UV, D_XYZ2]), tex0, 0,
+                        ad(gs.PRIM, gs.SPRITE | gs.TEXTURED | gs.USE_UV),
+                        packed_uv(0, 0), packed_xyz2(x0, y0), packed_uv(64, 64),
+                        packed_xyz2(x1, y1)])
+    # TEX0_2 and CLAMP_2, drawn in context 2.
+    x0, y0, x1, y1 = cell()
+    x1, y1 = x0 + 16 * 16, y0 + 16 * 16
+    commands.reg(gs.FRAME_2, gs.FRAME_PAGE | (gs.WIDTH // 64) << 16)
+    commands.reg(gs.ZBUF_2, gs.Z_PAGE | gs.PSMZ32 << 24 | 1 << 32)
+    commands.reg(gs.TEST_2, 1 << 16 | 1 << 17)
+    commands.reg(gs.XYOFFSET_2, 0)
+    commands.reg(gs.ALPHA_2, 0)
+    commands.reg(gs.TEX1_2, 0)
+    xa, ya = cell_corner(index - 1)
+    commands.reg(gs.SCISSOR_2, xa | (xa + gs.CELL - 1) << 16 | ya << 32 | (ya + gs.CELL - 1) << 48)
+    commands.packet(3, [tag(1, [0x7, 0x9, D_AD, D_UV, D_XYZ2, D_UV, D_XYZ2]), tex0, 0,
+                        ad(gs.PRIM, gs.SPRITE | gs.TEXTURED | gs.USE_UV | gs.CONTEXT_2),
+                        packed_uv(16, 16), packed_xyz2(x0, y0), packed_uv(48, 48),
+                        packed_xyz2(x1, y1)])
+    # Descriptor 0xB, between the colour and the vertices.
+    x0, y0, x1, y1 = cell()
+    commands.packet(3, [tag(1, [D_AD, D_RGBAQ, 0xB, D_XYZ2, D_XYZ2]), ad(gs.PRIM, gs.SPRITE),
+                        packed_rgbaq(0xD0, 0x60, 0x30), 0x123456789ABCDEF0 | 0xFF << 64,
+                        packed_xyz2(x0, y0), packed_xyz2(x1, y1)])
+    # REGLIST with PRIM, XYZF2 and fog.
+    x0, y0, x1, y1 = cell()
+    commands.packet(3, [tag(1, [D_PRIM, D_RGBAQ, D_XYZF2, D_XYZF2], mode=REGLIST),
+                        (gs.SPRITE | gs.FOGGED) | rgba(0xF0, 0xF0, 0x30) << 64,
+                        (x0 | y0 << 16 | 0x60 << 56) | (x1 | y1 << 16 | 0x60 << 56) << 64])
+    # REGLIST with XYZ3 and XYZF3: no kicks, then a kick that draws from them.
+    x0, y0, x1, y1 = cell()
+    commands.packet(3, [tag(1, [D_PRIM, D_RGBAQ, D_XYZ3, D_XYZ2], mode=REGLIST),
+                        gs.SPRITE | rgba(0x90, 0x30, 0xF0) << 64,
+                        (x0 | y0 << 16) | (x1 | y1 << 16) << 64])
+    x0, y0, x1, y1 = cell()
+    commands.packet(3, [tag(1, [D_PRIM, D_RGBAQ, D_XYZF3, D_XYZF2], mode=REGLIST),
+                        gs.SPRITE | rgba(0x30, 0x90, 0xF0) << 64,
+                        (x0 | y0 << 16) | (x1 | y1 << 16) << 64])
+    # REGLIST with UV, on a textured sprite.
+    x0, y0, x1, y1 = cell()
+    x1, y1 = x0 + 16 * 16, y0 + 16 * 16
+    commands.reg(gs.TEX0_1, tex0)
+    commands.packet(3, [tag(1, [D_PRIM, D_UV, D_XYZ2, D_UV, D_XYZ2, D_NOP], mode=REGLIST),
+                        (gs.SPRITE | gs.TEXTURED | gs.USE_UV) | 32 << 64,
+                        (x0 | y0 << 16) | (64 | 32 << 16) << 64,
+                        (x1 | y1 << 16) | 0 << 64])
+    # NLOOP 0 with sixteen registers, then a packet that draws, through each path.
+    for path in (1, 2, 3):
+        x0, y0, x1, y1 = cell()
+        commands.packet(path, [tag(0, [D_NOP] * 16, eop=False),
+                               tag(1, [D_AD, D_RGBAQ, D_XYZ2, D_XYZ2]), ad(gs.PRIM, gs.SPRITE),
+                               packed_rgbaq(0x40 * path, 0xE0, 0x20), packed_xyz2(x0, y0),
+                               packed_xyz2(x1, y1)])
+    # REGLIST through PATH1 and PATH2.
+    for path in (1, 2):
+        x0, y0, x1, y1 = cell()
+        commands.packet(path, [tag(1, [D_PRIM, D_RGBAQ, D_XYZ2, D_XYZ2], mode=REGLIST),
+                               gs.SPRITE | rgba(0x60 * path, 0x40, 0xC0) << 64,
+                               (x0 | y0 << 16) | (x1 | y1 << 16) << 64])
+    # PRE with sixteen registers, through PATH2 and PATH3.
+    for path in (2, 3):
+        x0, y0, x1, y1 = cell()
+        w = (x1 - x0) // 4
+        regs, data = [], []
+        for n in range(4):
+            regs += [D_RGBAQ, D_XYZ2, D_XYZ2, D_NOP]
+            data += [packed_rgbaq(0x30 + 0x40 * n, 0x50 * path, 0xFF - 0x40 * n),
+                     packed_xyz2(x0 + n * w, y0), packed_xyz2(x0 + (n + 1) * w, y1), 0]
+        commands.packet(path, [tag(1, regs, pre=True, prim=gs.SPRITE)] + data)
+    # IMAGE not ending its packet, then a tag that draws with what it uploaded.
+    x0, y0, x1, y1 = cell()
+    x1, y1 = x0 + 16 * 16, y0 + 16 * 16
+    flipped = [image[3], image[2], image[1], image[0]]
+    commands.packet(3, [tag(4, [D_AD], eop=False),
+                        ad(gs.BITBLTBUF, (gs.TEXTURE_PAGE * 32 + 64) << 32 | 1 << 48),
+                        ad(gs.TRXPOS, 0), ad(gs.TRXREG, 4 | 4 << 32), ad(gs.TRXDIR, 0),
+                        tag(4, [], mode=IMAGE, eop=False)] + flipped +
+                       [tag(1, [D_AD, D_AD, D_AD, D_UV, D_XYZ2, D_UV, D_XYZ2]),
+                        ad(gs.TEXFLUSH, 0), ad(gs.TEX0_1, tex0 + 64),
+                        ad(gs.PRIM, gs.SPRITE | gs.TEXTURED | gs.USE_UV),
+                        packed_uv(0, 0), packed_xyz2(x0, y0), packed_uv(64, 64),
+                        packed_xyz2(x1, y1)])
+    # IMAGE through PATH2, as games upload textures, then drawn.
+    x0, y0, x1, y1 = cell()
+    x1, y1 = x0 + 16 * 16, y0 + 16 * 16
+    commands.packet(2, [tag(4, [D_AD], eop=False),
+                        ad(gs.BITBLTBUF, (gs.TEXTURE_PAGE * 32 + 128) << 32 | 1 << 48),
+                        ad(gs.TRXPOS, 0), ad(gs.TRXREG, 4 | 4 << 32), ad(gs.TRXDIR, 0),
+                        tag(4, [], mode=IMAGE)] + [image[1], image[3], image[0], image[2]])
+    commands.packet(3, [tag(1, [D_AD, D_AD, D_AD, D_UV, D_XYZ2, D_UV, D_XYZ2]),
+                        ad(gs.TEXFLUSH, 0), ad(gs.TEX0_1, tex0 + 128),
+                        ad(gs.PRIM, gs.SPRITE | gs.TEXTURED | gs.USE_UV),
+                        packed_uv(0, 0), packed_xyz2(x0, y0), packed_uv(64, 64),
+                        packed_xyz2(x1, y1)])
+    # REGLIST with TEX0_1, RGBAQ for Q, and ST, on a sprite textured by S and T.
+    x0, y0, x1, y1 = cell()
+    x1, y1 = x0 + 16 * 16, y0 + 16 * 16
+    one, quarter = 0x3F800000, 0x3E800000
+    commands.packet(3, [tag(1, [D_TEX0_1, D_PRIM, D_RGBAQ, D_ST, D_XYZ2, D_ST, D_XYZ2, D_NOP],
+                            mode=REGLIST),
+                        tex0 | (gs.SPRITE | gs.TEXTURED) << 64,
+                        rgba(0x80, 0x80, 0x80) | (quarter | quarter << 32) << 64,
+                        (x0 | y0 << 16) | (one | one << 32) << 64,
+                        (x1 | y1 << 16)])
+    commands.read(gs.FRAME_PAGE, gs.PSMCT32)
+    return commands
+
+
+SUITES = {"gif-packed": packed, "gif-tags": tags, "gif-paths": paths, "gif-more": more}
+
+
+def run_in_emulator(commands):
+    gs.build_probe()
+    folder = WORK / "gif-emulator"
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "probe.cmd").write_bytes(commands)
+    (folder / "probe.out").unlink(missing_ok=True)
+    with open(folder / "log.txt", "wb") as log:
+        subprocess.run([EMULATOR, "--bios", BIOS, "--host", folder, "--elf",
+                        WORK / "gs_probe.elf", str(EMULATED_CYCLES)], cwd=folder, stdout=log,
+                       stderr=subprocess.STDOUT, check=False)
+    if not (folder / "probe.out").exists():
+        sys.exit(f"the emulator wrote no answers; see {folder / 'log.txt'}")
+    return (folder / "probe.out").read_bytes()
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--only")
+    parser.add_argument("--host", default="192.168.1.251")
+    parser.add_argument("--offline", action="store_true")
+    options = parser.parse_args()
+
+    WORK.mkdir(parents=True, exist_ok=True)
+    all_same = True
+    for name, make in SUITES.items():
+        if options.only and options.only not in name:
+            continue
+        commands = make().bytes()
+        if options.offline:
+            saved = RESULTS / f"{name}.out.gz"
+            if not saved.exists():
+                print(f"{name:20} no saved result")
+                continue
+            if gzip.decompress((RESULTS / f"{name}.cmd.gz").read_bytes()) != commands:
+                print(f"{name:20} the suite changed since its result was saved")
+                all_same = False
+                continue
+            hardware = gzip.decompress(saved.read_bytes())
+        else:
+            hardware = gs.run_on_ps2(name, commands, options.host)
+        all_same = gs.compare(name, hardware, run_in_emulator(commands)) and all_same
+    return 0 if all_same else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
