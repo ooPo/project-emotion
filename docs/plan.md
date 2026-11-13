@@ -493,6 +493,8 @@ fault becomes a small test, run on the PS2, fixed, and documented.
 - [x] DMA chains to the GIF and into the scratchpad, and out of it, measured
       (`scripts/gif-packet-probe`): all match but SPR-to's TTE, which writes whole tags, fixed;
       the MFIFO drained by the GIF matches
+- [x] VIF0 measured (`scripts/vif-unpack-probe --only vif0`): what games send it matches; VIF1's
+      own codes stall it with ER1, fixed
 - [x] The IPU's channel in chain mode, and resuming channels, measured (`scripts/ipu-probe
       --only chains`): a resumed chain goes on as its last tag said, fixed; CALL there delivers
       nothing, measured

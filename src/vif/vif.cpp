@@ -35,6 +35,7 @@ constexpr u32 stat_double_buffer = 1u << 7;
 constexpr u32 stat_force_break = 1u << 9;
 constexpr u32 stat_interrupt_stall = 1u << 10;
 constexpr u32 stat_interrupt = 1u << 11;
+constexpr u32 stat_code_error = 1u << 13;
 constexpr unsigned stat_fifo_count_shift = 24;
 
 constexpr u32 fbrst_reset = 1u << 0;
@@ -42,6 +43,7 @@ constexpr u32 fbrst_force_break = 1u << 1;
 constexpr u32 fbrst_stall_cancel = 1u << 3;
 
 constexpr u32 err_mask_interrupt = 1u << 0;
+constexpr u32 err_mask_code_error = 1u << 2;
 
 constexpr u32 cmd_nop = 0x00;
 constexpr u32 cmd_stcycl = 0x01;
@@ -250,6 +252,18 @@ bool Vif::execute(u32 word) {
         note_code(index_, word);
     }
     code_ = word;
+
+    // VIF0 hasn't got VIF1's own codes: on a PS2 one stalls it with ER1, CODE holding it, and
+    // nothing after it runs. With ER1 masked in ERR, it's taken to pass as a NOP, unmeasured.
+    if (index_ == 0 && (command == cmd_offset || command == cmd_base || command == cmd_mskpath3 ||
+                        command == cmd_flush || command == cmd_flusha || command == cmd_direct ||
+                        command == cmd_directhl)) {
+        interrupt_after_ = false;
+        words_left_ = 0;
+        // Taken, so that cancelling the stall goes on after it.
+        code_error_ = (error_mask_ & err_mask_code_error) == 0;
+        return true;
+    }
     interrupt_after_ = bit(word, 31);
     words_left_ = 0;
     word_index_ = 0;
@@ -657,6 +671,7 @@ void Vif::reset() {
     interrupt_after_ = false;
     interrupt_stall_ = false;
     interrupt_flag_ = false;
+    code_error_ = false;
     force_break_ = false;
     mark_flag_ = false;
     double_buffer_ = false;
@@ -687,7 +702,7 @@ u128 Vif::read(u32 address, unsigned) {
         // A PS2's VIF holds two quadwords ahead of the one it's decoding, outside the FIFO's
         // count. Stalled after an interrupt, it reads as decoding the next code.
         const u32 queued = input.connected() ? static_cast<u32>(input.size()) : 0;
-        const u32 vps = interrupt_stall_                  ? stat_decoding
+        const u32 vps = interrupt_stall_ || code_error_ ? stat_decoding
                         : receiving_ != Receiving::Command ? stat_waiting_for_data
                                                            : 0;
         value.words[0] = vps |
@@ -695,7 +710,9 @@ u128 Vif::read(u32 address, unsigned) {
                          (double_buffer_ ? stat_double_buffer : 0) |
                          (force_break_ ? stat_force_break : 0) |
                          (interrupt_stall_ ? stat_interrupt_stall : 0) |
-                         (interrupt_flag_ ? stat_interrupt : 0) | ((queued - std::min<u32>(queued, 2)) << stat_fifo_count_shift);
+                         (interrupt_flag_ ? stat_interrupt : 0) |
+                         (code_error_ ? stat_code_error : 0) |
+                         ((queued - std::min<u32>(queued, 2)) << stat_fifo_count_shift);
         break;
     }
     case reg_err: value.words[0] = error_mask_; break;
@@ -738,6 +755,7 @@ void Vif::write(u32 address, unsigned, u128 value) {
             force_break_ = false;
             interrupt_stall_ = false;
             interrupt_flag_ = false;
+            code_error_ = false;
             wake();
         }
         break;

@@ -379,3 +379,33 @@ TEST_CASE("VIF: the registers share a page with the GIF's") {
 
     CHECK(rig.ps2.bus.read<u32>(vif1_mark) == 0x12);
 }
+
+TEST_CASE("VIF: VIF0 stops with ER1 at a code only VIF1 has") {
+    Rig rig;
+    constexpr u32 vif0_fifo = 0x10004000;
+    constexpr u32 vif0_stat = 0x10003800;
+    constexpr u32 vif0_fbrst = 0x10003810;
+    constexpr u32 vif0_mark = 0x10003830;
+    constexpr u32 vif0_code = 0x10003880;
+    constexpr u32 vif0_base = 0x100038A0;
+
+    u128 quadword{};
+    quadword.words[0] = code(base, 0, 0x20);
+    quadword.words[1] = code(mark, 0, 5);
+    rig.ps2.vif0.write(vif0_fifo, 16, quadword);
+    rig.run();
+
+    const u32 stat = rig.ps2.vif0.read(vif0_stat, 4).words[0];
+    CHECK((stat & (1u << 13)) != 0); // ER1
+    CHECK((stat & 3) == 2);
+    CHECK(rig.ps2.vif0.read(vif0_mark, 4).words[0] == 0);
+    CHECK(rig.ps2.vif0.read(vif0_code, 4).words[0] == code(base, 0, 0x20));
+    CHECK(rig.ps2.vif0.read(vif0_base, 4).words[0] == 0);
+
+    // Cancelled, it goes on after the code.
+    u128 cancel{};
+    cancel.words[0] = 1u << 3;
+    rig.ps2.vif0.write(vif0_fbrst, 4, cancel);
+    rig.run();
+    CHECK(rig.ps2.vif0.read(vif0_mark, 4).words[0] == 5);
+}

@@ -72,6 +72,25 @@ the tag's data: CHCR keeps the CALL and an ASP of 2, TADR the tag's address, MAD
 QWC its count. The emulator had pushed a third address. Whether the stop flags the channel's
 interrupt isn't measured.
 
+### VIF0
+
+The `vif0` suite runs packets through VIF0, its DMA channel 0 and VU0, as games use it: Tekken
+Tag Tournament sends thousands of chains a second there, started with TTE, of CNTs carrying
+codes in their tags and an empty END, and their data MPGs, STCYCL, STMASK and STMOD. The
+probe sends VU0's code memory back for MPG, and its data memory otherwise.
+
+- STCYCL, STMASK, STMOD, ITOP, MARK, MPG and FLUSHE do as on VIF1, and so do the chains with
+  TTE: CNT's tag gives VIF0 its two codes, and the empty END its own. UNPACK, which no game
+  measured sends to VIF0, writes VU0's data memory as on VIF1. MPG past the end of VU0's 4 KB
+  of code memory wraps to its start.
+- **VIF1's own codes stop VIF0 with ER1.** OFFSET, BASE, MSKPATH3, FLUSH, FLUSHA, DIRECT and
+  DIRECTHL each leave STAT at 0x2002, ER1 and decoding, CODE holding the code, and nothing after
+  it runs; no interrupt is raised. The emulator had run them, and kept a BASE, OFFSET and TOPS
+  for VIF0 that it hasn't got, which a PS2 reads as 0. Now they stall it; cancelling goes on
+  after the code. What ERR's ME1 does to this isn't measured: the emulator lets the code pass.
+- **A reset leaves CYCLE, MODE, MASK, ROW and COL as they were**, on VIF0 as on VIF1; the
+  console's VIF0 holds leftover ROW and COL from before. Each test after the first sets them.
+
 ### The GIF's channel and the scratchpad's
 
 `scripts/gif-packet-probe` holds the other channels games chain on to the console, through what

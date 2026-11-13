@@ -2488,6 +2488,13 @@ ever got. The GPU path now lays a transfer 0 wide one pixel to a row, as the sof
 does, and the GS warns of any transfer with an empty area; what a PS2 does with one isn't
 measured.
 
+### VIF0 stops at VIF1's codes
+
+*Measured.* VIF0 has no OFFSET, BASE, MSKPATH3, FLUSH, FLUSHA, DIRECT or DIRECTHL: any of them
+stalls it with ER1 in STAT, CODE holding it, and nothing after it runs. The emulator had run
+them (`scripts/vif-unpack-probe --only vif0`). Everything games send VIF0, chains with TTE, MPG
+and the cycle and mask codes, matches.
+
 ## Still unexplained
 
 - What the block at `0x1A000000` is.

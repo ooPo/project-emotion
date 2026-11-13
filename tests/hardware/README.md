@@ -114,7 +114,9 @@ channel 1 (its tags relocated to where it landed), or through the MFIFO from the
 Before each, VIF1 is reset and VU1's data memory filled with `0xA5000000 | address`, so a word
 nothing wrote is obvious. The output has, for each test, 24 words (whether it went, then VIF1's
 registers), 8 words of DMA registers (channel 1's CHCR, MADR, QWC, TADR, ASR0 and ASR1, and
-channel 8's MADR and QWC), then the data memory.
+channel 8's MADR and QWC), then the data memory. The second word's top bits choose VIF0, channel 0 and VU0 instead (bit
+31), VU's code memory sent back instead of its data memory (bit 30), and TTE for a chain (bit
+29). ASR0 and ASR1 are offsets from the packet unless they're 0.
 
 **IOP, `IOPPROB1`** (`iop/iop_probe.c`). An IOP module, which `iop/iop_probe_loader.c` loads on
 the EE, after the BIOS's SIO2MAN. 32-bit words: the magic, then tests ending with 0. Kind 1,
@@ -243,6 +245,8 @@ yet.
 | DMA GIF chains | Every tag, CALL and RET, empty tags, REF from the scratchpad, TIE, TTE | Matches |
 | DMA scratchpad | SPR-to chains of every tag, TIE; SPR-from normal | Matches |
 | DMA MFIFO to the GIF | The GIF's channel draining chains round the ring, wrapping | Matches |
+| VIF0 | STCYCL, STMASK, STMOD, ITOP, MPG, FLUSHE, UNPACK, chains with TTE, REF | Matches |
+| VIF0 and VIF1's codes | OFFSET, BASE, MSKPATH3, FLUSH, FLUSHA, DIRECT, DIRECTHL stall VIF0 with ER1 | Fixed |
 | DMA VIF1 in CALLs | REF, CNT, NEXT, empty CALLs, one and two deep; an empty END with IRQ and TIE | Matches |
 | DMA SPR-to TTE | Each tag's whole quadword written into the scratchpad ahead of its data | Fixed |
 

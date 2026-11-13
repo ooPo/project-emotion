@@ -50,6 +50,9 @@ class Test:
         self.chain_start = None  # Where a chain starts, in quadwords, or None for normal mode
         self.relocations = []    # Words that hold addresses within the packet
         self.runs_programs = False  # Whether VU1 runs, which sets TOP and ITOP
+        self.vif0 = False        # On VIF0, channel 0 and VU0, instead of VIF1
+        self.dump_code = False   # The VU's code memory sent back, instead of its data memory
+        self.tte = False         # A chain started with TTE
 
     def put(self, *words):
         self.words += [w & 0xFFFFFFFF for w in words]
@@ -165,8 +168,9 @@ class Chain:
     def label(self, name):
         self.items.append(("label", name))
 
-    def tag(self, kind, qwc=0, target=None, irq=False):
-        self.items.append(("tag", kind, qwc, target, irq))
+    def tag(self, kind, qwc=0, target=None, irq=False, codes=(0, 0)):
+        """`codes` are the tag's upper half, which with TTE the VIF takes as two codes."""
+        self.items.append(("tag", kind, qwc, target, irq, codes))
 
     def block(self, number):
         self.items.append(("block", number))
@@ -183,11 +187,11 @@ class Chain:
         test.chain_start = 0
         for item in self.items:
             if item[0] == "tag":
-                _, kind, qwc, target, irq = item
+                _, kind, qwc, target, irq, codes = item
                 if target is not None:
                     test.relocations.append(len(test.words) + 1)
                 address = place[target] * 16 if target is not None else 0
-                test.put(qwc | (self.TAGS[kind] << 28) | (int(irq) << 31), address, 0, 0)
+                test.put(qwc | (self.TAGS[kind] << 28) | (int(irq) << 31), address, *codes)
             elif item[0] == "block":
                 n = item[1]
                 test.put(code(0x6C, 1, n), 0xB10C0000 | n, n, 0x5A5A0000 | n, 0, 0, 0, 0, 0)
@@ -357,6 +361,65 @@ def programs_suite():
     return tests
 
 
+def vif0_suite():
+    """VIF0, which feeds VU0, as games use it: STCYCL, STMASK, STMOD, ITOP and MARK, MPG into VU0's
+    code memory, FLUSHE, and chains started with TTE, CNT carrying codes in its tag and an empty
+    END, as Tekken Tag Tournament sends thousands of; and REF. Also UNPACK into VU0's data
+    memory, which no game measured uses but which shows its size, and each of VIF1's own codes,
+    to see what VIF0 makes of them. The same TTE chain on VIF1, as most games start theirs.
+    A reset leaves CYCLE, MODE, MASK, ROW and COL as they were, so every test after the first
+    sets them first; each normal-mode test ends with a MARK, so whether VIF0 reached the end
+    shows."""
+    tests = []
+    settled = [code(0x01, 0, 0x0404), code(0x05, 0, 0), code(0x20), 0, code(0x30), 0, 0, 0, 0,
+               code(0x31), 0, 0, 0, 0]
+
+    def test(label, *words, dump_code=False, settle=True):
+        t = Test(label)
+        t.vif0 = True
+        t.dump_code = dump_code
+        t.put(*(settled if settle else []), *words)
+        t.put(code(0x07, 0, 0xE00 + len(tests)))
+        tests.append(t)
+
+    test("STCYCL, STMASK, STMOD, ITOP", code(0x01, 0, 0x0302), code(0x20), 0xE4E4E4E4,
+         code(0x05, 0, 1), code(0x04, 0, 0x123))
+    program = [0x8000033C, 0x000002FF] * 4 + [0x11112222, 0x33334444, 0x55556666, 0x77778888]
+    # MPG's data starts on a doubleword: settled ends on an even word, so a NOP goes first.
+    test("MPG of 6 instructions at 0", code(0x00), code(0x4A, 6, 0), *program, dump_code=True)
+    test("MPG at 40", code(0x00), code(0x4A, 6, 40), *program, dump_code=True)
+    test("MPG past the end of VU0's code memory", code(0x00), code(0x4A, 6, 0x1FC), *program,
+         dump_code=True)
+    test("UNPACK V4-32 at 0x10", code(0x6C, 2, 0x10), *range(0x100, 0x108))
+    test("UNPACK V4-32 past the end of VU0's data memory", code(0x6C, 4, 0xFE),
+         *range(0x200, 0x210))
+    test("FLUSHE", code(0x10), code(0x07, 0, 0x55))
+    for name, words in [("BASE", [code(0x03, 0, 0x20)]), ("OFFSET", [code(0x02, 0, 0x40)]),
+                        ("MSKPATH3", [code(0x06, 0, 0x8000)]), ("FLUSH", [code(0x11)]),
+                        ("FLUSHA", [code(0x13)]),
+                        ("DIRECT", [code(0x00), code(0x50, 0, 1),  # Its data on a quadword
+                                    0x00008000, 0x10000000, 0x0000000F, 0]),
+                        ("DIRECTHL", [code(0x00), code(0x51, 0, 1),
+                                      0x00008000, 0x10000000, 0x0000000F, 0])]:
+        test(f"{name}, which is VIF1's", *words)
+
+    for vif0 in (True, False):
+        unit = "VIF0" if vif0 else "VIF1"
+        c = Chain()
+        c.tag("CNT", 2, codes=(code(0x01, 0, 0x0101), code(0x07, 0, 0x777))); c.block(1)
+        c.tag("CNT", 2); c.block(2)
+        c.tag("END", 0, codes=(code(0x07, 0, 0x888), 0))
+        t = c.test(f"{unit}: CNT, CNT, an empty END, with TTE")
+        t.vif0, t.tte = vif0, True
+        tests.append(t)
+    c = Chain()
+    c.tag("REF", 2, "data"); c.tag("END", 2); c.block(2); c.label("data"); c.block(1)
+    t = c.test("VIF0: REF and END")
+    t.vif0 = True
+    tests.append(t)
+    return tests
+
+
 def codes_suite():
     """VIF codes the census found games use that no suite did: MARK, the interrupt bit on codes of
     each kind, FLUSHE, FLUSH and FLUSHA after a program starts, MSKPATH3, and DIRECT and DIRECTHL
@@ -441,7 +504,7 @@ def mfifo_suite():
 
 
 SUITES = {"mfifo": mfifo_suite, "programs": programs_suite, "chains": chains_suite, "formats": formats_suite, "cycles": cycles_suite, "modes": modes_suite,
-          "fill": fill_suite, "codes": codes_suite}
+          "fill": fill_suite, "codes": codes_suite, "vif0": vif0_suite}
 
 
 def data_of(tests):
@@ -449,7 +512,9 @@ def data_of(tests):
     for test in tests:
         packet = test.packet()
         start = 0xFFFFFFFF if test.chain_start is None else test.chain_start
-        out += struct.pack("<IIII", len(packet) // 16, DUMP_QWC, start, len(test.relocations))
+        dump = (DUMP_QWC | int(test.vif0) << 31 | int(test.dump_code) << 30 |
+                int(test.tte) << 29)
+        out += struct.pack("<IIII", len(packet) // 16, dump, start, len(test.relocations))
         out += struct.pack(f"<{len(test.relocations)}I", *test.relocations)
         out += bytes(-len(out) % 16)
         out += packet
@@ -529,7 +594,7 @@ def compare(name, tests, ps2, emulated, show):
                  and (mfifo or r not in ("D8_MADR", "D8_QWC"))]
         wrong = [i for i, (x, y) in enumerate(zip(a_mem, b_mem)) if x != y]
         if wrong:
-            notes.append(f"{len(wrong)} words of VU1 memory differ")
+            notes.append(f"{len(wrong)} words of VU memory differ")
             notes += [f"  [{i // 4}.{'xyzw'[i % 4]}] {a_mem[i]:#010x} on the PS2, {b_mem[i]:#010x} here"
                       for i in wrong[:show]]
         if notes:

@@ -9,14 +9,16 @@
 // place in a 64-quadword ring to send it through the MFIFO from there, and how many words of the
 // packet hold addresses within it; then those words' indexes; then the packet, from the next
 // quadword of the file. Each of those words gets the packet's address added, so a chain's tags
-// can point within it. A packet of 0 quadwords ends the list.
+// can point within it. A packet of 0 quadwords ends the list. The second word's top bits choose
+// more: bit 31 runs the test on VIF0, channel 0 and VU0 instead; bit 30 sends back the VU's code
+// memory instead of its data memory; and bit 29 starts a chain with TTE.
 //
 // Before each test VIF1 is reset and VU1's data memory filled with a pattern, each word its own
 // address with 0xA5 above it. probe.out holds, for each test, 24 words: whether the packet went
 // (1) or timed out (0), then VIF1's STAT, ERR, MARK, CYCLE, MODE, NUM, MASK, CODE, ITOPS, BASE,
 // OFST, TOPS, ITOP, TOP, its four ROW and four COL registers, and a spare word; then channel 1's
 // CHCR, MADR, QWC, TADR, ASR0 and ASR1, as offsets from the packet's address where they're
-// addresses, and two spare words; then the data memory.
+// addresses (ASR0 and ASR1 only when not 0), and two spare words; then the data memory.
 
 #include <kernel.h>
 #include <malloc.h>
@@ -33,6 +35,20 @@
 #define D1_ASR0 ((volatile u32*)0x10009040)
 #define D1_ASR1 ((volatile u32*)0x10009050)
 #define VU1_DATA ((volatile u32*)0x1100C000)
+#define VU1_CODE ((volatile u32*)0x11008000)
+#define VIF0_REG(offset) ((volatile u32*)(0x10003800 + (offset)))
+#define D0_CHCR ((volatile u32*)0x10008000)
+#define D0_MADR ((volatile u32*)0x10008010)
+#define D0_QWC ((volatile u32*)0x10008020)
+#define D0_TADR ((volatile u32*)0x10008030)
+#define D0_ASR0 ((volatile u32*)0x10008040)
+#define D0_ASR1 ((volatile u32*)0x10008050)
+#define VU0_DATA ((volatile u32*)0x11004000)
+#define VU0_CODE ((volatile u32*)0x11000000)
+#define VU0_WORDS 1024
+#define ON_VIF0 0x80000000u
+#define DUMP_CODE 0x40000000u
+#define WITH_TTE 0x20000000u
 #define D8_CHCR ((volatile u32*)0x1000D000)
 #define D8_MADR ((volatile u32*)0x1000D010)
 #define D8_QWC ((volatile u32*)0x1000D020)
@@ -52,11 +68,28 @@ static const u32 registers[] = {0x00, 0x20, 0x30, 0x40, 0x50, 0x60, 0x70, 0x80, 
                                 0xC0, 0xD0, 0xE0, 0x100, 0x110, 0x120, 0x130, 0x140, 0x150, 0x160,
                                 0x170};
 
-static int run_test(const u8* packet, u32 qwc, u32 dump_qwc, u32 chain_start, FILE* out) {
-    *D1_CHCR = 0;
-    *VIF1_FBRST = 1; // Reset
-    for (u32 i = 0; i < VU1_DATA_WORDS; ++i) {
-        VU1_DATA[i] = 0xA5000000 | i;
+static int run_test(const u8* packet, u32 qwc, u32 dump_word, u32 chain_start, FILE* out) {
+    const int vif0 = (dump_word & ON_VIF0) != 0;
+    const u32 tte = (dump_word & WITH_TTE) != 0 ? 0x40 : 0;
+    const u32 dump_qwc = dump_word & 0xFFFF;
+    volatile u32* const chcr = vif0 ? D0_CHCR : D1_CHCR;
+    volatile u32* const madr = vif0 ? D0_MADR : D1_MADR;
+    volatile u32* const qwc_reg = vif0 ? D0_QWC : D1_QWC;
+    volatile u32* const tadr = vif0 ? D0_TADR : D1_TADR;
+    volatile u32* const asr0 = vif0 ? D0_ASR0 : D1_ASR0;
+    volatile u32* const asr1 = vif0 ? D0_ASR1 : D1_ASR1;
+    volatile u32* const data = vif0 ? VU0_DATA : VU1_DATA;
+    volatile u32* const code = vif0 ? VU0_CODE : VU1_CODE;
+    const u32 data_words = vif0 ? VU0_WORDS : VU1_DATA_WORDS;
+    *chcr = 0;
+    *(vif0 ? VIF0_REG(0x10) : VIF1_FBRST) = 1; // Reset
+    for (u32 i = 0; i < data_words; ++i) {
+        data[i] = 0xA5000000 | i;
+    }
+    if ((dump_word & DUMP_CODE) != 0) {
+        for (u32 i = 0; i < data_words; ++i) {
+            code[i] = 0x5A000000 | i;
+        }
     }
     FlushCache(0);
     const u32 base = (u32)packet & 0x0FFFFFFF;
@@ -84,20 +117,20 @@ static int run_test(const u8* packet, u32 qwc, u32 dump_qwc, u32 chain_start, FI
         *D1_CHCR = 0x185;       // Chain mode, from memory, TIE, start
         reported_base = ring_base;
     } else if (chain_start == 0xFFFFFFFF) {
-        *D1_MADR = base;
-        *D1_QWC = qwc;
+        *madr = base;
+        *qwc_reg = qwc;
         asm volatile("sync.l");
-        *D1_CHCR = 0x101; // Normal mode, from memory, start
+        *chcr = 0x101; // Normal mode, from memory, start
     } else {
-        *D1_QWC = 0;
-        *D1_TADR = base + chain_start * 16;
-        *D1_ASR0 = 0;
-        *D1_ASR1 = 0;
+        *qwc_reg = 0;
+        *tadr = base + chain_start * 16;
+        *asr0 = 0;
+        *asr1 = 0;
         asm volatile("sync.l");
-        *D1_CHCR = 0x185; // Chain mode, from memory, TIE, start
+        *chcr = 0x185 | tte; // Chain mode, from memory, TIE, start
     }
     u32 spins = 0;
-    while ((*D1_CHCR & 0x100) != 0 && spins < SPINS) {
+    while ((*chcr & 0x100) != 0 && spins < SPINS) {
         ++spins;
     }
     for (u32 i = 0; i < 20000; ++i) {
@@ -105,26 +138,30 @@ static int run_test(const u8* packet, u32 qwc, u32 dump_qwc, u32 chain_start, FI
     }
     const int went = spins < SPINS;
     if (!went) {
-        *D1_CHCR = 0;
+        *chcr = 0;
     }
     *D8_CHCR = 0;
     *D_CTRL &= ~0xCu; // No MFIFO
     u32 record[24];
     record[0] = (u32)went;
     for (u32 i = 0; i < sizeof(registers) / sizeof(registers[0]); ++i) {
-        record[1 + i] = *VIF1_REG(registers[i]);
+        record[1 + i] = vif0 ? *VIF0_REG(registers[i]) : *VIF1_REG(registers[i]);
     }
     record[23] = 0;
     fwrite(record, 4, 24, out);
-    const u32 channel[8] = {*D1_CHCR, *D1_MADR - reported_base, *D1_QWC, *D1_TADR - reported_base,
-                            *D1_ASR0 - base, *D1_ASR1 - base, *D8_MADR - reported_base, *D8_QWC};
+    // The address stack as offsets too, unless it holds nothing.
+    const u32 stack0 = *asr0, stack1 = *asr1;
+    const u32 channel[8] = {*chcr, *madr - reported_base, *qwc_reg, *tadr - reported_base,
+                            stack0 ? stack0 - base : 0, stack1 ? stack1 - base : 0,
+                            *D8_MADR - reported_base, *D8_QWC};
     fwrite(channel, 4, 8, out);
     static u32 dump[VU1_DATA_WORDS];
-    for (u32 i = 0; i < dump_qwc * 4 && i < VU1_DATA_WORDS; ++i) {
-        dump[i] = VU1_DATA[i];
+    volatile u32* const dumped = (dump_word & DUMP_CODE) != 0 ? code : data;
+    for (u32 i = 0; i < dump_qwc * 4 && i < data_words; ++i) {
+        dump[i] = dumped[i];
     }
     fwrite(dump, 16, dump_qwc, out);
-    *VIF1_FBRST = 1;
+    *(vif0 ? VIF0_REG(0x10) : VIF1_FBRST) = 1;
     return went;
 }
 

@@ -20,7 +20,8 @@ class Vif : public IoDevice {
 public:
     void serialize(StateArchive& archive) {
         archive(event_, words_, next_word_, receiving_, words_left_, word_index_, program_address_,
-                interrupt_after_, interrupt_stall_, interrupt_flag_, force_break_, direct_quadword_,
+                interrupt_after_, interrupt_stall_, interrupt_flag_, force_break_, code_error_,
+                direct_quadword_,
                 code_, mark_, mark_flag_, error_mask_, cycle_length_, write_length_, mode_, mask_,
                 itop_, itops_, top_, tops_, base_, offset_, double_buffer_, row_, column_,
                 unpack_components_, unpack_element_bits_, unpack_masked_, unpack_unsigned_,
@@ -73,7 +74,7 @@ private:
     void write_vector(const std::array<u32, 4>& source, bool has_data);
     void fill_cycles();
     bool in_fill_cycle() const;
-    bool stalled() const { return interrupt_stall_ || force_break_; }
+    bool stalled() const { return interrupt_stall_ || force_break_ || code_error_; }
     void start_core(std::optional<u32> address);
 
     Scheduler& scheduler_;
@@ -94,6 +95,7 @@ private:
     bool interrupt_stall_ = false;
     bool interrupt_flag_ = false;
     bool force_break_ = false;
+    bool code_error_ = false; // ER1: a code this VIF hasn't got, which stalls it
     u128 direct_quadword_{};
 
     // Registers
