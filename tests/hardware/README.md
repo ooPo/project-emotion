@@ -240,7 +240,8 @@ yet.
 | VIF UNPACK | Elements of every format, skipping, masks, modes, TOPS | Matches |
 | VIF missing fields | V2's Z is X and W is Y; V3's W is the next element when in the same 64 bits | Fixed; all 52 format tests |
 | VIF filling | Filled vectors hold the next vector's data as a V2, broadcast, or the next pixel, not the row | Fixed; 209 of 211 vectors |
-| VIF V4-5 with modes, mode 3 | Modes don't apply to V4-5; mode 3 changes the row | Measured |
+| VIF mode 3 | Data as it is, kept in the row, even where protected | Fixed |
+| VIF V4-5 with masks and modes | Row in x clears y, in z clears w; offset adds nothing; difference acts as mode 3 | Fixed |
 | VIF starting VU1 | MPG, MSCAL, MSCNT, MSCALF, ITOP, the double buffer | Matches |
 | VIF codes | MARK, MSKPATH3, DIRECT, DIRECTHL, flushes after MSCAL | Matches |
 | VIF interrupt bit | A MARK's doesn't stall; stalled, VPS reads 2 and FQC leaves out two quadwords | Fixed |

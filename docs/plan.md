@@ -484,7 +484,8 @@ fault becomes a small test, run on the PS2, fixed, and documented.
 - [x] VIF1's UNPACK, measured ([vif-hardware.md](vif-hardware.md)): formats, skipping, masks,
       modes and TOPS match; V2's and V3's extra fields were wrong, now fixed
 - [x] VIF filling's look-ahead data, modelled: 209 of 211 filled vectors
-- [ ] V4-5 with modes and masks, and mode 3, measured but not modelled
+- [x] V4-5 with modes and masks, and mode 3, modelled: every VIF test matches but two filled
+      V3-32 vectors
 - [x] The MFIFO, measured: channel 8 into the ring from the scratchpad, VIF1 draining chains
       across its end: all match
 - [x] VIF1 starting VU1, measured: MPG, MSCAL, MSCNT, MSCALF, ITOP and the double buffer all

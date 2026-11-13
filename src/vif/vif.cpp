@@ -71,6 +71,7 @@ constexpr u32 ten_bits = 0x3FF;
 
 constexpr u32 mode_offset = 1;
 constexpr u32 mode_accumulate = 2;
+constexpr u32 mode_keep = 3;
 
 constexpr u32 mask_row = 1;
 constexpr u32 mask_column = 2;
@@ -705,7 +706,7 @@ void Vif::unpack_vector(const u8* source, const u8* fourth) {
     write_vector(fields, true);
 }
 
-void Vif::write_vector(const std::array<u32, 4>& source, bool has_data) {
+void Vif::write_vector(const std::array<u32, 4>& given, bool has_data) {
     const auto memory = unit_.data().bytes();
     const u32 offset = unpack_address_ * quadword_size & static_cast<u32>(memory.size() - 1);
     const u32 mask_row_index = std::min(unpack_cycle_, u32{3});
@@ -713,22 +714,52 @@ void Vif::write_vector(const std::array<u32, 4>& source, bool has_data) {
     std::array<u32, 4> value;
     std::memcpy(value.data(), memory.data() + offset, sizeof(value));
 
+    std::array<u32, 4> choices{};
     for (u32 field = 0; field < 4; ++field) {
-        const u32 choice =
+        choices[field] =
             unpack_masked_ ? (mask_ >> ((mask_row_index * 4 + field) * 2)) & 3 : u32{0};
+    }
+
+    // V4-5 goes in two halves, x with y and z with w: a mask that puts the row in x leaves y 0,
+    // and the same for z and w; data or protection there leaves it be, and the column isn't
+    // measured. Offset mode adds nothing to it, and difference mode keeps it in the row, as
+    // mode 3 does (scripts/vif-unpack-probe's cycles and modes suites).
+    std::array<u32, 4> source = given;
+    u32 mode = mode_;
+    if (unpack_element_bits_ == 5) {
+        if (choices[0] == mask_row) {
+            source[1] = 0;
+        }
+        if (choices[2] == mask_row) {
+            source[3] = 0;
+        }
+        mode = mode_ == mode_offset ? 0 : mode_ == mode_accumulate ? mode_keep : mode_;
+    }
+
+    for (u32 field = 0; field < 4; ++field) {
+        const u32 choice = choices[field];
 
         if (choice == mask_protect) {
+            // Mode 3 keeps the data in the row even where memory is protected.
+            if (mode == mode_keep && has_data) {
+                row_[field] = source[field];
+            }
             continue;
         }
         if (choice == mask_row || !has_data) {
             value[field] = row_[field];
         } else if (choice == mask_column) {
             value[field] = column_[mask_row_index];
-        } else if (mode_ == mode_offset) {
+        } else if (mode == mode_offset) {
             value[field] = source[field] + row_[field];
-        } else if (mode_ == mode_accumulate) {
+        } else if (mode == mode_accumulate) {
             row_[field] += source[field];
             value[field] = row_[field];
+        } else if (mode == mode_keep) {
+            // Mode 3 writes the data as it is, and keeps it in the row; a mask's row or column
+            // leaves the row alone (scripts/vif-unpack-probe's modes suite).
+            row_[field] = source[field];
+            value[field] = source[field];
         } else {
             value[field] = source[field];
         }

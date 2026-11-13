@@ -2511,6 +2511,13 @@ pixel: 209 of 211 filled vectors, all V4-5's. Modelled, the fill suite went from
 matching to 50, cycles from 24 of 40 to 37, modes from 25 of 56 to 39. Two V3-32 vectors take
 the element before, by no rule found.
 
+### VIF mode 3 keeps data in the row, and V4-5 goes in halves
+
+*Measured earlier, now modelled.* Mode 3 writes data as it is and keeps it in the row, even
+where a mask protects memory. V4-5 is two halves to a mask: the row in x clears y, the row in z
+clears w; offset mode leaves it alone and difference mode acts as mode 3. With filling, every
+VIF test now matches but two filled vectors.
+
 ## Still unexplained
 
 - What the block at `0x1A000000` is.

@@ -148,8 +148,18 @@ and modes 39 of 56, the rest V4-5 under masks and modes and mode 3, below.
 Only Gran Turismo 4 fills, among the games measured, with masks that choose the row for every
 filled field, which hides this: no checkpoint picture changed.
 
-## Measured, not yet modelled
+### Mode 3
 
-- **V4-5 with modes.** Offset and difference modes don't add the row to V4-5's fields, and its W
-  is sometimes 0 where the alpha bit is set, under masks. No game measured uses V4-5.
-- **Mode 3** changes the row registers, unlike the emulator. No game measured uses it.
+Mode 3 writes the data as it is, and keeps it in the row: each field the mask takes from the
+data sets that field of the row, and so does a field the mask protects, though memory there is
+left alone; a field the mask gives the row or the column leaves the row as it was. The emulator
+had treated mode 3 as mode 0. No game measured uses it.
+
+### V4-5 with masks and modes
+
+V4-5's fields go in two halves, x with y and z with w: where the mask puts the row in x, y comes
+out 0 whatever the data says, and the same for z and w; data or protection in x leaves y be.
+(The column there isn't measured.) Offset mode adds nothing to V4-5, and difference mode keeps it
+in the row as mode 3 does. No game measured uses V4-5.
+
+With these, every test of every VIF suite matches but the two filled V3-32 vectors above.
