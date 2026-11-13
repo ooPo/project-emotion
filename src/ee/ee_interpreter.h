@@ -75,6 +75,9 @@ public:
     // same way again. Returns whether it did.
     bool skip_known_poll(EeState& state);
     // Whether a breakpoint is waiting from `start` up to `end`.
+    bool has_breakpoint() const { return breakpoint_ != nullptr; }
+    // Where run() keeps the cycles it has left, which a JIT's compiled code checks.
+    const u64* remaining_cycles_address() const { return &remaining_cycles_; }
     bool breakpoint_between(u32 start, u32 end) const {
         return breakpoint_ && breakpoint_address_ >= start && breakpoint_address_ < end;
     }

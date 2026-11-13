@@ -255,9 +255,14 @@ public:
         Kind kind;
     };
 
+    // Where a block linked from another goes in: past where it starts its count of reported
+    // cycles, so that the cycles the last one left unreported carry over.
+    std::size_t linked_entry() const { return linked_entry_; }
+
     void compile(u32 start, std::span<const Item> items) {
         const auto count = static_cast<u32>(items.size());
         e_.mov32(x64::r14, 0); // Nothing reported yet
+        linked_entry_ = e_.size();
 
         for (u32 i = 0; i < count; ++i) {
             const Item& item = items[i];
@@ -898,6 +903,7 @@ private:
     std::deque<VuFields>& macro_fields_;
     std::deque<EeJit::ChainLink>& chain_links_;
     u32 counted_ = 0; // Instructions so far in the block
+    std::size_t linked_entry_ = 0;
     std::vector<Label> stops_;
 };
 
@@ -1087,6 +1093,15 @@ u32 EeJit::translation_context(const EeState& state) {
     return (state.cop0[cop0::status] & mode_mask) << 8 | (state.cop0[cop0::entry_hi] & asid_mask);
 }
 
+void EeJit::check_link_epoch(const EeState& state) {
+    const LinkKey key{translation_context(state), state.tlb_generation, forgotten_,
+                      interpreter_.tracing() || interpreter_.has_breakpoint()};
+    if (key != link_key_) {
+        link_key_ = key;
+        ++link_epoch_;
+    }
+}
+
 bool EeJit::compare_due(const EeState& state, u32 length) const {
     // Count reaching Compare before the block's last instruction would interrupt it partway.
     const u32 ahead = state.cop0[cop0::compare] - state.cop0[cop0::count];
@@ -1171,11 +1186,15 @@ std::unique_ptr<EeJit::Block> EeJit::build(u32 virtual_start, u32 physical_start
         return BlockCompiler::Item{in, op, classify(op, in, virtual_start + index * 4)};
     };
 
+    End end = End::Longest;
+    u16 end_op = 0;
     for (u32 i = 0; i < most && i < words_left; ++i) {
         const BlockCompiler::Item item = fetch(i);
         if (item.kind == Kind::Branch) {
             // The delay slot must be on the same page, within the length, and something a block
             // can run there.
+            end = End::BranchAlone;
+            end_op = static_cast<u16>(item.op);
             if (i + 1 < words_left && i + 1 < most) {
                 const BlockCompiler::Item delay = fetch(i + 1);
                 if (delay.kind == Kind::Native || delay.kind == Kind::Memory ||
@@ -1183,25 +1202,37 @@ std::unique_ptr<EeJit::Block> EeJit::build(u32 virtual_start, u32 physical_start
                     delay.kind == Kind::Fpu || delay.kind == Kind::Interpreted) {
                     items.push_back(item);
                     items.push_back(delay);
+                    end = End::Branch;
                 }
             }
             break;
         }
         items.push_back(item);
         if (item.kind == Kind::Last) {
+            end = End::Last;
+            end_op = static_cast<u16>(item.op);
             break;
         }
+        if (i + 1 == words_left) {
+            end = End::Page;
+        }
+    }
+    if (items.empty()) {
+        end = End::Empty;
     }
 
     auto block = std::make_unique<Block>(
         Block{virtual_start, physical_start, static_cast<u32>(items.size()), nullptr});
+    block->end = static_cast<u8>(end);
+    block->end_op = end_op;
 
     if (!items.empty()) {
         Emitter emitter{code_.subspan(code_used_, largest_block_code)};
-        BlockCompiler{emitter, exit_, vector_units_, macro_fields_, chain_links_}.compile(
-            virtual_start, items);
+        BlockCompiler compiler{emitter, exit_, vector_units_, macro_fields_, chain_links_};
+        compiler.compile(virtual_start, items);
         if (!emitter.overflowed()) {
             block->code = code_.data() + code_used_;
+            block->linked = block->code + compiler.linked_entry();
             code_used_ = (code_used_ + emitter.size() + 15) & ~std::size_t{15};
         }
     }
@@ -1375,7 +1406,14 @@ EeJit::ChainTarget EeJit::chain(EeState& state, u32 unreported, ChainLink& link)
     ++blocks_run_;
     ++blocks_chained_;
     instructions_in_blocks_ += block->length;
+    count_end(*block);
     choose_fast_pages(state);
+    check_link_epoch(state);
+    if (!link_key_.unlinked && block == link.block && block->linked != nullptr) {
+        link.entry = block->linked;
+        link.epoch = link_epoch_;
+        link.length = block->length;
+    }
     return {block->code, fast_pages_};
 }
 
@@ -1407,8 +1445,9 @@ EeJit::Fallback EeJit::fallback_reason(const EeState& state, const Block* block,
 
 EeEngine::Counts EeJit::counts() const {
     Counts counts = {
-        {"blocks run", blocks_run_},
+        {"blocks run", blocks_run_ + blocks_linked_},
         {"of them chained from the last", blocks_chained_},
+        {"of them linked straight on", blocks_linked_},
         {"instructions in blocks", instructions_in_blocks_},
         {"interpreted in a delay slot", fallbacks_[0]},
         {"interpreted for an interrupt", fallbacks_[1]},
@@ -1431,6 +1470,20 @@ EeEngine::Counts EeJit::counts() const {
         if (slow_memory_[op] != 0) {
             counts.emplace_back(count_names_.emplace_back(std::format("slow memory access: {}", name)),
                                 slow_memory_[op]);
+        }
+    }
+    constexpr std::array<std::string_view, 6> end_names = {
+        "blocks ended by a branch",       "blocks ended before a delay slot",
+        "blocks ended by an instruction", "blocks ended by a page",
+        "blocks ended by their length",   "blocks with nothing to run"};
+    for (std::size_t i = 0; i < ends_.size(); ++i) {
+        counts.emplace_back(end_names[i], ends_[i]);
+    }
+    for (std::size_t op = 0; op < op_count; ++op) {
+        if (ended_by_[op] != 0) {
+            counts.emplace_back(count_names_.emplace_back(std::format(
+                                    "blocks ended at {}", ee_op_name(static_cast<EeOp>(op)))),
+                                ended_by_[op]);
         }
     }
     return counts;
@@ -1467,7 +1520,9 @@ u64 EeJit::run(EeState& state, u64 max_cycles) {
 
         ++blocks_run_;
         instructions_in_blocks_ += block->length;
+        count_end(*block);
         choose_fast_pages(state);
+        check_link_epoch(state);
         const u64 unsynced = enter_(&state, this, block->code, fast_pages_);
         interpreter_.spend(state, static_cast<u32>(unsynced));
     }

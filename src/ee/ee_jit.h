@@ -86,6 +86,13 @@ public:
         u32 tlb = 0;
         u64 forgotten = 0;
         const Block* block = nullptr;
+
+        // What the exit's code checks to go straight on, without calling chain(): the next
+        // block's way in past its start, which keeps the cycles carried, its length, and the
+        // link epoch it was found in. Null while the exit must call chain().
+        const u8* entry = nullptr;
+        u64 epoch = 0;
+        u32 length = 0;
     };
     struct ChainTarget {
         const u8* code; // Null to return to run()
@@ -102,6 +109,9 @@ public:
         u32 physical_start;
         u32 length; // Instructions, at most, including a final delay slot
         const u8* code;
+        const u8* linked = nullptr; // Where a block linked from another goes in
+        u8 end = 0;     // Why it ends: an End
+        u16 end_op = 0; // The instruction it ends with, for a branch or one that ends blocks
 
         // The same start compiled to 1, 2, 4, 8, 16 and 32 instructions at most, made when a
         // slice has too few cycles left for the whole block.
@@ -166,7 +176,23 @@ private:
     Fallback fallback_reason(const EeState& state, const Block* block, bool cut_short) const;
     u64 blocks_run_ = 0;
     u64 blocks_chained_ = 0;
+    u64 blocks_linked_ = 0; // Run by an exit going straight on, which counts no more of them
+
+    // Changes whenever something a link depends on and blocks can't change themselves has: the
+    // translation, the TLB, forgotten code, tracing or breakpoints. Blocks only ever see it
+    // change from outside, so a link made in this epoch holds until it moves on.
+    u64 link_epoch_ = 1;
+    struct LinkKey {
+        u32 context = 0;
+        u32 tlb = 0;
+        u64 forgotten = 0;
+        bool unlinked = false; // Tracing or a breakpoint, which take every step through chain()
+        bool operator==(const LinkKey&) const = default;
+    };
+    LinkKey link_key_;
+    void check_link_epoch(const EeState& state);
     u64 instructions_in_blocks_ = 0;
+
     // Instructions a block handed to the interpreter, or memory accesses it took the slow way,
     // by instruction, which shows what's worth compiling next.
 #define X(op, name) +1
@@ -175,6 +201,25 @@ private:
     std::array<u64, op_count> called_{};
     std::array<u64, op_count> slow_memory_{};
     mutable std::deque<std::string> count_names_;
+
+    // What ended each block run, which says how much longer blocks could be.
+    enum class End : u8 {
+        Branch,      // A branch, with its delay slot
+        BranchAlone, // A branch whose delay slot can't run in a block, which ends before it
+        Last,        // An instruction that may change the flow, the mode or the translation
+        Page,        // The end of the page
+        Longest,     // The longest block, or a shorter one for the slice's end
+        Empty,       // Nothing it could run
+    };
+    std::array<u64, 6> ends_{};
+    std::array<u64, op_count> ended_by_{};
+    void count_end(const Block& block) {
+        ++ends_[block.end];
+        if (block.end == static_cast<u8>(End::Branch) || block.end == static_cast<u8>(End::Last) ||
+            block.end == static_cast<u8>(End::BranchAlone)) {
+            ++ended_by_[block.end_op];
+        }
+    }
 
     // Tables hold for one state, mode, ASID and TLB. Code moves between a few modes all the time,
     // as interrupts come and go, so each recent one keeps tables of its own.
