@@ -421,6 +421,12 @@ void Gs::start_transfer(u32 direction) {
                     static_cast<Psm>(bits(buffer, 61, 56)));
 
     gs_usage::note_transfer(direction, buffer);
+    if (direction != transfer_local_to_local && (bits(size, 11, 0) == 0 || bits(size, 43, 32) == 0) &&
+        warned_(0x10000 | direction)) {
+        logging::warn("gs", "a transfer with an empty area: BITBLTBUF {:#018x} TRXPOS {:#018x} "
+                            "TRXREG {:#018x}, direction {}",
+                      buffer, position, size, direction);
+    }
     switch (direction) {
     case transfer_host_to_local: transfer_active_ = true; break;
     case transfer_local_to_host: transfer_active_ = true; break;

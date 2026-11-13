@@ -13,7 +13,10 @@ registers are polled. This makes those censuses and compares them.
 - games: runs each game's recipe from scripts/games.toml, from one checkpoint to the next and on
   for 30 seconds past the last, with the census on, several at once. Each stretch's census goes in
   build/usage/games/<game>/<from>-<to>.tsv. Missing checkpoints are made first, as scripts/play
-  makes them. With no games named, it does every game in the file.
+  makes them. With no games named, it does every game in the file. It also takes a picture
+  every 10 seconds of each game's time: in screenshots/<game>/, a contact sheet for the run,
+  named by when, beside the earlier runs' to see progress by, and the pictures themselves in
+  latest/.
 - probes: the census of the programs whose results have been compared with a PS2's: every GS suite
   and frame recording in tests/hardware/results, through gs-replay, and every GIF suite, through
   the GS probe's program; every IPU, VIF and IOP suite
@@ -32,10 +35,12 @@ they haven't is a guess from documentation, however well it seems to work.
 import argparse
 import collections
 import concurrent.futures
+import datetime
 import gzip
 import importlib.machinery
 import importlib.util
 import pathlib
+import re
 import shutil
 import subprocess
 import sys
@@ -44,6 +49,10 @@ import tomllib
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 WORK = ROOT / "build/usage"
+# Pictures of each census run, to see progress by, in a folder for each game: a contact sheet for
+# every run, named by when, and the full-size pictures of the latest run in latest/.
+PICTURES = ROOT / "screenshots"
+PICTURE_EVERY = 10.0  # Seconds of the game's time
 RESULTS = ROOT / "tests/hardware/results"
 REPLAY = ROOT / "build/release/src/gs-replay"
 EMULATOR = ROOT / "build/release/src/ps2emu"
@@ -100,7 +109,12 @@ def census_stretch(play, name, game, start, end, flags):
     begin = WORK.parent / "play" / name / f"{start:g}" if start else None
     census = folder / "usage.tsv"
     log = play.run(folder, game, begin, end, game.get("presses", []), game.get("sticks", []),
-                   flags + ["--usage", census])
+                   flags + ["--usage", census], every=PICTURE_EVERY)
+    # The stretch's pictures, kept before its folder goes.
+    kept = WORK / "games" / name / f"pictures-{start:g}-{end:g}"
+    shutil.rmtree(kept, ignore_errors=True)
+    if (folder / "screenshots").exists():
+        shutil.copytree(folder / "screenshots", kept)
     if play.stale(log):
         return f"{name} {start:g}-{end:g}: the checkpoint no longer loads; run scripts/play {name}"
     if not census.exists():
@@ -128,6 +142,31 @@ def games_command(names, jobs):
         for line in pool.map(lambda w: census_stretch(play, w[0], games[w[0]], w[1], w[2], flags),
                              work):
             print(line, flush=True)
+    keep_pictures(play, names)
+
+
+def keep_pictures(play, names):
+    """Puts this run's pictures in screenshots/<game>/: a contact sheet named by when, beside
+    every earlier run's, and the pictures themselves in latest/, by the game's time."""
+    when = datetime.datetime.now().strftime("%Y-%m-%d_%H-%M")
+    for name in names:
+        pictures = {}
+        for picture in (WORK / "games" / name).glob("pictures-*/shot_*s.png"):
+            if match := re.match(r"shot_(\d+\.\d+)s\.png", picture.name):
+                pictures.setdefault(round(float(match.group(1)), 1), picture)
+        if not pictures:
+            continue
+        latest = PICTURES / name / "latest"
+        shutil.rmtree(latest, ignore_errors=True)
+        latest.mkdir(parents=True)
+        ordered = []
+        for seconds in sorted(pictures):
+            copy = latest / f"{seconds:07.1f}s.png"
+            shutil.copy(pictures[seconds], copy)
+            ordered.append((seconds, copy))
+        sheet = PICTURES / name / f"{when}.png"
+        play.contact_sheet(ordered, sheet)
+        print(f"{name}: {len(ordered)} pictures in {latest}, and {sheet}", flush=True)
 
 
 # --- Probes -------------------------------------------------------------------------------------

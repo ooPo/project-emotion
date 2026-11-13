@@ -119,12 +119,18 @@ counts from when the program starts, so the BIOS's boot isn't counted with it. `
 
 | Command | Does |
 |---|---|
-| `scripts/usage games [<game> ...]` | Runs each recipe in `scripts/games.toml` from checkpoint to checkpoint, four stretches at once, with the census on, into `build/usage/games` |
+| `scripts/usage games [<game> ...]` | Runs each recipe in `scripts/games.toml` from checkpoint to checkpoint, four stretches at once, with the census on, into `build/usage/games`; and keeps a picture every 10 seconds of game time in `screenshots/<game>/` |
 | `scripts/usage probes` | The census of everything held to the console: `tests/hardware/results` through `gs-replay`, and the probe programs through the emulator |
 | `scripts/usage report` | What the games use that no probe has, by family, with the games that use each feature and the stretch where each first does, in `build/usage/report.txt` |
 
 A feature in the report has never been compared with a PS2, however well it seems to work, so
 the report says which probe to write next, and its stretch says which checkpoint reproduces it.
+**Seeing progress:** each census run leaves, in `screenshots/<game>/`, a contact sheet of the
+game's pictures, labelled with game time and named by when the run was, beside every earlier
+run's, and the latest run's pictures at full size in `latest/`. Sheets from different days, side
+by side, show what has changed. `screenshots/<game>/old/` holds pictures from before this, from
+runs by hand.
+
 The census doesn't cover the CPUs' instructions, which the decoder and the differential tests
 cover instead.
 
@@ -140,6 +146,12 @@ sheet of pictures labelled with their guest times, in `build/play/<game>/run`. C
 saved states kept in `build/play/<game>`, each with the memory card and settings as they were
 then, made when missing and made again when they stop loading. `scripts/play --list` shows the
 games. A new place in a game is worth a recipe and a checkpoint once it's been reached twice.
+A checkpoint is only made again by itself when it stops loading, that is when the saved state's
+format changes. A change in what the emulator does leaves the old ones loading, holding a game
+as the old emulator left it, which the new one may not agree with: after a fix that changes
+what a game sees, remove `build/play` so that they're all made again. Tekken Tag Tournament,
+resumed at 62 s from a checkpoint made before SPR-to's TTE was fixed, filled the GIF with data
+read as registers and drew garbage; made again, it plays on into a fight.
 The recipes, the census's runs and the benchmark's scenes were timed when every disc read took
 0.54 ms, so they run with `--instant-disc`; with a console's read times, a game loads later, and
 the presses land on other screens. Moving a recipe to real read times means timing its presses

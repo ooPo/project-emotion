@@ -2477,6 +2477,17 @@ written as 0, goes on to the chain's next tag on a PS2. The emulator had taken T
 written, 0 being REFE, and ended the chain. It now keeps the end from the tag it last read
 (`scripts/ipu-probe --only chains`). On the IPU's channel a CALL delivers nothing at all.
 
+### A checkpoint holds the game as the emulator left it
+
+*Observed.* After the SPR-to fix, the census's last stretch of Tekken Tag Tournament, from the
+checkpoint at 62 s, sent the GS random register values, among them an image transfer 0 pixels
+wide, which crashed the GPU path with a division by zero. The checkpoint had been made before
+the fix, so the game's own state in it came from the old behaviour. Made again with the fix, the
+same stretch plays through the character select into the first fight, further than the game had
+ever got. The GPU path now lays a transfer 0 wide one pixel to a row, as the software path
+does, and the GS warns of any transfer with an empty area; what a PS2 does with one isn't
+measured.
+
 ## Still unexplained
 
 - What the block at `0x1A000000` is.

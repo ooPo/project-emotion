@@ -62,7 +62,9 @@ benchmark scenes 7% to 8%.
 
 Nothing copyrighted is in this repository, and nothing copyrighted should ever be committed to
 it. Dump the BIOS from your own console and your discs from your own copies. `bios/`, `roms/`,
-`manuals/`, `screenshots/` and disc images are ignored by git.
+`manuals/`, `screenshots/` and disc images are ignored by git. `screenshots/` holds a folder for
+each game, where every census run (`scripts/usage games`) leaves a contact sheet, to see progress
+by.
 
 Disc images can be an `.iso` of 2048-byte sectors, a `.bin` of raw 2352-byte sectors, or a `.cue`
 sheet over one or more `.bin` files. Images too big for a CD are DVDs, dual-layer ones included.

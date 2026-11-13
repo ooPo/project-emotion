@@ -242,17 +242,20 @@ void GpuVram::upload(const GsUpload& upload) {
     if (upload.pixels.empty()) {
         return;
     }
+    // A width of 0 lays one pixel to a row, as GsUpload::apply() does (Tekken Tag Tournament
+    // sends one).
+    const u32 columns = std::max(upload.columns, 1u);
     const VramPageTable& table = vram_page_table(upload.psm);
     const u32 pages_per_row = std::max(1u, upload.width >> table.row_shift);
     const u32 page_rows = table.y_mask + 1;
-    const bool wider_than_buffer = upload.columns > std::max(upload.width, 1u) * 64;
+    const bool wider_than_buffer = columns > std::max(upload.width, 1u) * 64;
     const u32 row_bytes = pages_per_row * 8192 / page_rows;
     const u32 rows =
         wider_than_buffer
             ? 1
             : std::clamp<u32>(Vram::size / 4 / row_bytes / page_rows * page_rows, 1, 1024);
-    const std::size_t chunk = upload.columns <= 2048 ? std::size_t{rows} * upload.columns : 2048;
-    const std::size_t first = std::size_t{upload.y} * upload.columns + upload.x;
+    const std::size_t chunk = columns <= 2048 ? std::size_t{rows} * columns : 2048;
+    const std::size_t first = std::size_t{upload.y} * columns + upload.x;
 
     const std::size_t bytes = upload.pixels.size() * sizeof(u32);
     const std::size_t at = take({bytes, 0, 0, 0, 0})[pixels];
@@ -267,16 +270,16 @@ void GpuVram::upload(const GsUpload& upload) {
         const std::size_t position = first + start;
         // More than 2048 columns wrap within a row, so those go at most 2048 at a time.
         const std::size_t to_boundary =
-            upload.columns <= 2048
+            columns <= 2048
                 ? chunk - position % chunk
-                : std::min<std::size_t>(2048, upload.columns - position % upload.columns);
+                : std::min<std::size_t>(2048, columns - position % columns);
         const std::size_t count = std::min(to_boundary, upload.pixels.size() - start);
         const UploadConstants constants{.psm = static_cast<u32>(upload.psm),
                                         .base = upload.base,
                                         .pages_per_row = pages_per_row,
                                         .left = upload.left,
                                         .top = upload.top,
-                                        .columns = upload.columns,
+                                        .columns = columns,
                                         .first = static_cast<u32>(position),
                                         .count = static_cast<u32>(count),
                                         .table = table_starts[static_cast<u8>(upload.psm)],
