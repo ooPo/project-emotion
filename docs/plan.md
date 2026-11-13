@@ -522,6 +522,17 @@ change; a handler may take in arrivals, so delivery looks its message up again f
 The graphics domain did GT4's 20 s in 26 s of work rather than 31 s, and waits on the EE now; on
 one thread GT4 took 79 s rather than 84 s. Every frame is the same.
 
+**Drawing's backlog, 2026-11-13.** A run of GT4's race that the benchmark timed at 43 s took
+257 s to finish, holding 9 GB: the GS never waited for drawing, so draws, uploads and CLUT loads
+queued without limit, each holding its pixels, and were drawn when the run ended, outside the
+time. Both backends now make the GS wait while 32,768 things sent aren't done
+(`most_in_flight`), which only spends host time, so frames are the same. Measured with it, only
+GT4 was hiding a backlog, and runs at 7.7% rather than 47%, the GS waiting 217 s on drawing; the
+other seven scenes are as they were, waiting 0.2 s at most. Its cause is a frame-buffer effect
+of about 3,300 sprites a frame that sample the pages they draw to: for each, both backends copy
+the whole texture area, 171 pages, and draw it alone. Host time also goes into the clock's stats
+now only with `--stats` or a trace.
+
 - [x] Heavy scenes in the benchmark, profiled, with the JIT's counts: a baseline
 - [x] AsmJit proved on one hot piece: identical results, faster, pinned
 - [ ] An IR between decoding and code generation, and the JIT built out on it

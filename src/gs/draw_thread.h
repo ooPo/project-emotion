@@ -75,6 +75,7 @@ private:
         }
     };
 
+    void enqueue(Job job);
     void run(const std::stop_token& stop);
     void draw_batch(std::span<const Job> batch);
     void draw_segment(std::span<const Job> segment);

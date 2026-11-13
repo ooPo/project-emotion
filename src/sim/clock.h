@@ -90,6 +90,10 @@ public:
     };
     Stats stats() const;
 
+    // Keeps the host time in the stats: each step's, wait's, hold's and read's. Reading the host's
+    // clock that often costs a little, so it's off unless the stats or a trace will be reported.
+    void time_host() { timing_ = true; }
+
     // Runs every domain to `target`, and returns with all of them there.
     void run_until(Tick target);
 
@@ -142,6 +146,15 @@ private:
     u8 bound_of(const Domain& domain, Tick safe) const;
 
     bool tracing_ = false;
+    bool timing_ = false; // Host time goes into the stats; always while tracing
+
+    // The host's time, while timing, and how long since `started` was taken.
+    std::chrono::steady_clock::time_point host_now() const {
+        return timing_ ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
+    }
+    std::chrono::nanoseconds host_since(std::chrono::steady_clock::time_point started) const {
+        return timing_ ? std::chrono::steady_clock::now() - started : std::chrono::nanoseconds{};
+    }
     std::string trace_path_;
     std::chrono::steady_clock::time_point trace_epoch_;
 

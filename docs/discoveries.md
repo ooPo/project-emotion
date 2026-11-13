@@ -2546,6 +2546,15 @@ the program's address went through the TLB and every fetch missed. Running from 
 handler at the R5900's interrupt vector, 0x80000200, it fails at every such point, and now passes
 at every Compare from 1 to 180. No game's frames changed.
 
+### Drawing fell behind without anyone seeing
+
+*Observed.* The GS hands drawing to its own thread, or the GPU's, without waiting, and waited
+only when the guest read VRAM back. In GT4's race drawing was five times slower than the rest
+of the machine, so its queue grew by 200 MB a second and was drawn after the run ended, where
+neither the benchmark's time, its drawing columns ("draw wait 0.0 s") nor the frame hashes, drawn
+before the frame is taken, could show it. Only a run's whole wall-clock time, against the time
+reported, gave it away. Sending now waits while too much is in flight.
+
 ## Still unexplained
 
 - What the block at `0x1A000000` is.

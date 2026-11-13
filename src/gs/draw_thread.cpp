@@ -55,41 +55,35 @@ GsDrawThread::~GsDrawThread() {
     segment_ready_.notify_all();
 }
 
-void GsDrawThread::submit(const GsPrimitive& primitive, std::shared_ptr<const GsClut> clut) {
+// Waits first while too much is in flight, as GsDrawing says.
+void GsDrawThread::enqueue(Job job) {
     {
-        const std::lock_guard lock{mutex_};
-        queue_.push_back({primitive, std::move(clut), nullptr, nullptr});
+        std::unique_lock lock{mutex_};
+        if (submitted_ - completed_ >= most_in_flight) {
+            const auto started = std::chrono::steady_clock::now();
+            done_.wait(lock, [this] { return submitted_ - completed_ < most_in_flight; });
+            waiting_ += std::chrono::steady_clock::now() - started;
+        }
+        queue_.push_back(std::move(job));
     }
     ++submitted_;
     work_ready_.notify_one();
+}
+
+void GsDrawThread::submit(const GsPrimitive& primitive, std::shared_ptr<const GsClut> clut) {
+    enqueue({primitive, std::move(clut), nullptr, nullptr, nullptr});
 }
 
 void GsDrawThread::submit(std::shared_ptr<const GsUpload> upload) {
-    {
-        const std::lock_guard lock{mutex_};
-        queue_.push_back({{}, nullptr, std::move(upload), nullptr});
-    }
-    ++submitted_;
-    work_ready_.notify_one();
+    enqueue({{}, nullptr, std::move(upload), nullptr, nullptr});
 }
 
 void GsDrawThread::submit(std::shared_ptr<const GsClutLoad> load) {
-    {
-        const std::lock_guard lock{mutex_};
-        queue_.push_back({{}, nullptr, nullptr, std::move(load)});
-    }
-    ++submitted_;
-    work_ready_.notify_one();
+    enqueue({{}, nullptr, nullptr, std::move(load), nullptr});
 }
 
 void GsDrawThread::submit(Task task, const VramPages& pages) {
-    {
-        const std::lock_guard lock{mutex_};
-        queue_.push_back({{}, nullptr, nullptr, nullptr,
-                          std::make_shared<const Task>(std::move(task)), pages});
-    }
-    ++submitted_;
-    work_ready_.notify_one();
+    enqueue({{}, nullptr, nullptr, nullptr, std::make_shared<const Task>(std::move(task)), pages});
 }
 
 void GsClutLoad::apply(const Vram& vram) const {

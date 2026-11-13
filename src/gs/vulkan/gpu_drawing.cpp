@@ -30,9 +30,15 @@ GpuDrawing::~GpuDrawing() {
 
 // --- The GS's side ---
 
+// Waits first while too much is in flight, as GsDrawing says.
 void GpuDrawing::enqueue(Job job) {
     {
-        const std::lock_guard lock{mutex_};
+        std::unique_lock lock{mutex_};
+        if (submitted_ - completed_ >= most_in_flight) {
+            const auto started = std::chrono::steady_clock::now();
+            done_.wait(lock, [this] { return submitted_ - completed_ < most_in_flight; });
+            waiting_ += std::chrono::steady_clock::now() - started;
+        }
         queue_.push_back(std::move(job));
     }
     ++submitted_;

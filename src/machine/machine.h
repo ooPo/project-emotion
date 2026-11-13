@@ -52,6 +52,13 @@ public:
     // The furthest time any domain has reached.
     Tick latest_time() const;
 
+    // Keeps host time in the clock's stats, for reporting them.
+    void time_host() {
+        if (clock_) {
+            clock_->time_host();
+        }
+    }
+
     // Where host time and messages went, with more than one domain.
     std::optional<Clock::Stats> clock_stats() const {
         return clock_ ? std::optional{clock_->stats()} : std::nullopt;

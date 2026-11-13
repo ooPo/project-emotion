@@ -51,6 +51,7 @@ Clock::Clock(Tick lookahead) : lookahead_{lookahead} {
     // format that Perfetto opens.
     if (const char* path = std::getenv("PS2EMU_CLOCK_TRACE")) {
         tracing_ = true;
+        timing_ = true;
         trace_path_ = path;
         trace_epoch_ = std::chrono::steady_clock::now();
     }
@@ -455,7 +456,7 @@ void Clock::step(Domain& domain, Tick safe) {
     const u8 bound =
         tracing_ ? (from + lookahead_ / 4 < safe ? bounded_by_step : bound_of(domain, safe)) : 0;
     safe = std::min(safe, from + lookahead_ / 4);
-    const auto started = std::chrono::steady_clock::now();
+    const auto started = host_now();
     take_arrivals(domain);
     for (;;) {
         // Messages due exactly at `safe` wait for the next step, which delivers them before the
@@ -469,7 +470,7 @@ void Clock::step(Domain& domain, Tick safe) {
         }
         deliver(domain, reached);
     }
-    domain.running += std::chrono::steady_clock::now() - started;
+    domain.running += host_since(started);
     if (tracing_) {
         trace(domain, 's', bound, started, from, safe);
     }
@@ -552,10 +553,10 @@ void Clock::work(std::size_t thread, std::size_t count) {
                     }
                 }
             }
-            const auto started = std::chrono::steady_clock::now();
+            const auto started = host_now();
             wait_for_progress(seen);
             if (own != nullptr) {
-                own->waited_on[limiter] += std::chrono::steady_clock::now() - started;
+                own->waited_on[limiter] += host_since(started);
                 if (tracing_) {
                     const Tick at = own->time.load(std::memory_order_relaxed);
                     trace(*own, 'w', static_cast<u8>(limiter), started, at, at);
@@ -615,11 +616,11 @@ void Clock::run_until(Tick target) {
         if (furthest_behind != nullptr) {
             ++furthest_behind->held_by;
         }
-        const auto started = std::chrono::steady_clock::now();
+        const auto started = host_now();
         if (!step_followers()) {
             wait_for_progress(seen);
         }
-        held_ += std::chrono::steady_clock::now() - started;
+        held_ += host_since(started);
         if (tracing_) {
             const Tick at = leader.time.load(std::memory_order_relaxed);
             trace(leader, 'h',
@@ -665,7 +666,7 @@ void Clock::synchronize(Scheduler& from, Scheduler& to, const std::function<void
     // Most reads find the follower there already, and needn't look at the host's clock, which
     // costs more than the rest of such a read.
     if (follower.time.load(std::memory_order_acquire) < now || tracing_) {
-        const auto started = std::chrono::steady_clock::now();
+        const auto started = host_now();
         if (follower.time.load(std::memory_order_acquire) < now) {
             ++follower.read_waits;
         }
@@ -680,7 +681,7 @@ void Clock::synchronize(Scheduler& from, Scheduler& to, const std::function<void
                 wait_for_progress(seen);
             }
         }
-        reading_ += std::chrono::steady_clock::now() - started;
+        reading_ += host_since(started);
         if (tracing_) {
             trace(leader, 'r', static_cast<u8>(follower.index), started, now, now);
         }

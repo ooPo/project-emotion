@@ -44,6 +44,12 @@ void load_gs_clut(GsClut& clut, const Vram& vram, u64 tex0, u64 texclut);
 // Where the GS's draws, uploads and CLUT loads go, in order: drawing threads on the CPU, or the
 // GPU. Either way, the GS's own VRAM must hold everything sent so far once finish() returns, and
 // the GS may then read and write it directly until it next sends something.
+//
+// Sending waits while most_in_flight things sent aren't done yet, so that drawing can't fall
+// behind without limit: each holds its pixels and CLUT until it's done, and a game that draws
+// faster than the host can would otherwise fill memory, and run faster than it can be shown. The
+// wait counts as the GS waiting for drawing.
+inline constexpr std::size_t most_in_flight = 32768;
 class GsDrawing {
 public:
     virtual ~GsDrawing() = default;

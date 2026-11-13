@@ -717,6 +717,7 @@ int run(Ps2& ps2, u64 cycles, const Options& options) {
     const Tick started_at = ps2.machine.latest_time();
     const auto run_started = std::chrono::steady_clock::now();
     if (options.stats) {
+        ps2.machine.time_host();
         ps2.gs.count_pictures();
         // Each console line with the guest time it came at, such as when a disc's program
         // loaded. A line comes from the EE's domain or the IOP's, on its thread, so that

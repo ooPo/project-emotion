@@ -394,6 +394,7 @@ TEST_CASE("the clock reports host time and messages for each domain") {
     m.connect(source.output, sink.input, "pipe", 4);
 
     Machine machine = m.build();
+    machine.time_host();
     machine.run_until(5000);
 
     const auto stats = machine.clock_stats();
@@ -576,4 +577,22 @@ TEST_CASE("calls made together arrive in order, each a lookahead after the sende
         }
     }
     CHECK(listener.heard == expected);
+}
+
+TEST_CASE("the clock leaves host time out unless it's to be reported") {
+    MachineBuilder m{Scheduler::default_slice, window};
+    auto& source = m.add<Source>();
+    m.use_domain(1);
+    std::vector<Received> trace;
+    auto& sink = m.add<Sink>(trace);
+    m.connect(source.output, sink.input, "pipe", 4);
+
+    Machine machine = m.build();
+    machine.run_until(5000);
+
+    const auto stats = machine.clock_stats();
+    REQUIRE(stats.has_value());
+    CHECK(stats->running[0].count() == 0);
+    CHECK(stats->running[1].count() == 0);
+    CHECK(stats->messages[0] >= trace.size()); // Counts are kept regardless
 }
