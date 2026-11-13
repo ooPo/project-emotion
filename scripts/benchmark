@@ -11,6 +11,10 @@ minutes, so states are kept in build/bench and made again only when missing; del
 change that alters how games run up to that point. Results print as a table and are added to
 build/bench/results.csv with the commit they came from.
 
+Each run also gives its whole time, from starting the process to its end, and its peak memory,
+and warns when either is out of line with the time it reports: work that the speed doesn't show,
+as drawing that fell behind once did, unseen, until the run ended.
+
 Each run also checks what the game did in guest time: the pictures it showed per second, which
 host speed can't show, and its last frame, which must match the hash recorded for the scene in
 tests/system/scenes.txt with any number of threads. The frame is saved as frame.png beside the
@@ -35,6 +39,7 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 from dataclasses import dataclass, field
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -46,7 +51,13 @@ FORMATTED_CARD = WORK / "formatted.ps2"
 RESULTS = WORK / "results.csv"
 RESULT_COLUMNS = ["when", "commit", "benchmark", "layout", "engine", "lookahead", "seconds", "speed",
                   "pictures_per_second", "ee", "iop", "graphics", "gs", "drawing_wait", "drawing",
-                  "hash"]
+                  "hash", "whole_seconds", "peak_megabytes"]
+
+# A run whose process takes this much longer than the time it reports, or holds this much memory,
+# is doing work the speed doesn't show, as drawing that fell behind once did, unseen.
+SLACK_SECONDS = 15
+SLACK_FRACTION = 0.25
+MEMORY_MEGABYTES = 2048
 SCENE_HASHES = pathlib.Path("tests/system/scenes.txt")
 
 # Formatting a card in the BIOS browser: enter it, pick the card, and confirm.
@@ -153,13 +164,21 @@ BENCHMARKS = [
 ]
 
 
+# The last run's whole time, from starting the process to its end, and its peak memory.
+last_run = {"whole_seconds": 0.0, "peak_megabytes": 0.0}
+
+
 def emulate(arguments, log):
-    """Runs the emulator, and returns its output."""
+    """Runs the emulator, and returns its output. Its whole time and peak memory go in last_run."""
     # The scenes' presses were timed when every disc read took 0.54 ms.
     with open(log, "wb") as file:
-        subprocess.run([EMULATOR, "--instant-disc", *map(str, arguments)], stdout=file,
-                       stderr=subprocess.STDOUT,
-                       check=False)
+        started = time.monotonic()
+        process = subprocess.Popen([EMULATOR, "--instant-disc", *map(str, arguments)],
+                                   stdout=file, stderr=subprocess.STDOUT)
+        _, _, usage = os.wait4(process.pid, 0)
+        process.returncode = 0  # Reaped here, so Popen mustn't wait for it
+        last_run["whole_seconds"] = time.monotonic() - started
+        last_run["peak_megabytes"] = usage.ru_maxrss / 1024  # Linux gives kilobytes
     text = pathlib.Path(log).read_text(errors="replace")
     if "stopped:" in text:
         sys.exit(f"{log}: {re.search(r'stopped:.*', text).group()}")
@@ -257,7 +276,7 @@ def measure(benchmark, layout, jit, lookahead):
         frame.unlink()
 
     result = {"seconds": None, "speed": None, "hash": "none", "running": {}, "drawing wait": 0.0,
-              "drawing": 0.0, "pictures": 0.0}
+              "drawing": 0.0, "pictures": 0.0, **last_run}
     for line in text.splitlines():
         if found := re.match(r"stats: \d+ cycles in ([\d.]+) s, ([\d.]+)% of real speed", line):
             result["seconds"], result["speed"] = float(found[1]), float(found[2])
@@ -315,16 +334,19 @@ def main():
     if options.software_gs:
         GS_FLAGS.append("--software-gs")
     print(f"{'benchmark':20}{'layout':10}{'time':>8}{'speed':>8}{'pics/s':>8}{'EE':>6}{'IOP':>6}"
-          f"{'gfx':>6}{'GS':>6}{'draw wait':>11}{'drawing':>9}  frame")
+          f"{'gfx':>6}{'GS':>6}{'draw wait':>11}{'drawing':>9}{'whole':>8}{'memory':>9}  frame")
+    warnings = []
     when = datetime.datetime.now().isoformat(timespec="seconds")
     version = commit()
     expected = read_scene_hashes()
     recorded = dict(expected)
     changed = False
 
-    # Results from before these columns go to a file of their own.
+    # Results from before these columns go to a file of their own, named for the last column they
+    # had.
     if RESULTS.exists() and RESULTS.read_text().split("\n", 1)[0] != ",".join(RESULT_COLUMNS):
-        RESULTS.rename(RESULTS.with_name("results-before-pictures.csv"))
+        last = RESULTS.read_text().split("\n", 1)[0].rsplit(",", 1)[-1]
+        RESULTS.rename(RESULTS.with_name(f"results-up-to-{last}.csv"))
 
     new_file = not RESULTS.exists()
     with open(RESULTS, "a", newline="") as file:
@@ -347,13 +369,23 @@ def main():
                 print(f"{benchmark.name:20}{layout:10}{r['seconds']:7.1f}s{r['speed']:7.1f}%"
                       f"{r['pictures']:8.1f}{ee:5.0f}%{running.get('IOP', 0.0):5.0f}%"
                       f"{running.get('graphics', 0.0):5.0f}%{running.get('GS', 0.0):5.0f}%"
-                      f"{r['drawing wait']:10.1f}s{r['drawing']:8.0f}%  {r['hash'][2:10]} "
+                      f"{r['drawing wait']:10.1f}s{r['drawing']:8.0f}%"
+                      f"{r['whole_seconds']:7.1f}s{r['peak_megabytes']:7.0f}MB  {r['hash'][2:10]} "
                       f"{verdict}", flush=True)
+                if r["whole_seconds"] > r["seconds"] * (1 + SLACK_FRACTION) + SLACK_SECONDS:
+                    warnings.append(f"{benchmark.name}: the process took {r['whole_seconds']:.0f} s "
+                                    f"for a run of {r['seconds']:.0f} s")
+                if r["peak_megabytes"] > MEMORY_MEGABYTES:
+                    warnings.append(f"{benchmark.name}: it held {r['peak_megabytes']:.0f} MB")
                 writer.writerow([when, version, benchmark.name, layout, engine,
                                  options.lookahead or "", r["seconds"], r["speed"], r["pictures"],
                                  ee, running.get("IOP", ""), running.get("graphics", ""),
                                  running.get("GS", ""), r["drawing wait"], r["drawing"],
-                                 r["hash"]])
+                                 r["hash"], round(r["whole_seconds"], 1),
+                                 round(r["peak_megabytes"])])
+
+    for warning in warnings:
+        print(f"warning: {warning}, which the speed doesn't show")
 
     if options.update:
         write_scene_hashes(recorded)

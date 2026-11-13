@@ -26,6 +26,7 @@ add_executable(ps2_tests
     ee/timers_test.cpp
     gs/coverage_test.cpp
     gs/display_test.cpp
+    gs/draw_thread_test.cpp
     gs/gif_test.cpp
     gs/gs_test.cpp
     gs/interpolation_test.cpp

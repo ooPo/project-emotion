@@ -51,7 +51,9 @@ a state in `build/bench`, then run for a fixed span. It reports the speed and wh
 host time went, and holds each scene's last frame to `tests/system/scenes.txt`. A change to the
 saved-state format makes the states unloadable: move them aside and the script makes new ones.
 `--update` records new frames, after looking at them. Results go to `build/bench/results.csv`,
-with the commit they came from.
+with the commit they came from. Each scene also gives its process's whole time and peak memory,
+with a warning when the process takes much longer than the time it reports or holds over 2 GB:
+work the speed doesn't show, as drawing that fell behind once did, drawn after the run ended.
 
 ## The console
 
@@ -133,6 +135,11 @@ runs by hand.
 
 The census doesn't cover the CPUs' instructions, which the decoder and the differential tests
 cover instead.
+
+A whole census, games and probes, takes about half an hour to three quarters, and nothing else can
+be measured while it runs. It's run at the end of a batch of changes, not for each: the unit tests,
+the system checks, the benchmark's frames and the probe suites that a change touches cover each
+one.
 
 ## Looking into a fault
 
