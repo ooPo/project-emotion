@@ -1,14 +1,17 @@
 #!/usr/bin/env python3
 """Shows where the emulator's host time goes in each benchmark scene, by part of the machine.
 
-usage: profile-scenes [--only <text>] [--layout one|threaded] [--thread <name>]
+usage: profile-scenes [--only <text>] [--layout one|threaded] [--thread <name>]... [--software-gs]
 
 Runs each scene from scripts/benchmark under `perf record`, with the profile preset's build and
 the EE JIT, and sorts the samples of one host thread into parts: the EE's compiled code, its JIT
 and interpreter, VU1, the GS, the scheduler and so on. In one domain the main thread does all of
 the machine's work, so its parts add up to the whole; with --layout threaded, --thread picks a
-domain's thread, such as "domain 2". The states come from scripts/benchmark, which must have made
-them. Profiles stay in build/profile-scenes for `perf report`.
+domain's thread, such as "domain 2", and can be given more than once. --software-gs draws on the
+CPU, as scripts/benchmark's option does. Each run also lists the EE JIT's counts: the instructions
+blocks hand to the interpreter and the memory accesses they take the slow way, most first. The
+states come from scripts/benchmark, which must have made them. Profiles stay in
+build/profile-scenes for `perf report`.
 """
 
 import argparse
@@ -86,7 +89,7 @@ def load_benchmarks():
     return module
 
 
-def record(bench, benchmark, layout):
+def record(bench, benchmark, layout, gs_flags):
     """Profiles one scene, and returns where the profile went."""
     folder = bench.WORK / f"{benchmark.name}-{layout}"
     state = folder / "scene.state"
@@ -102,11 +105,32 @@ def record(bench, benchmark, layout):
     data = WORK / f"{benchmark.name}-{layout}.data"
     with open(WORK / f"{benchmark.name}-{layout}.log", "wb") as log:
         subprocess.run(["perf", "record", "--freq", "999", "--output", data, EMULATOR,
-                        *bench.LAYOUTS[layout], "--jit", *benchmark.during, "--config", config,
+                        *bench.LAYOUTS[layout], "--jit", *gs_flags, "--stats", *benchmark.during,
+                        "--config", config,
                         "--memcard", card, "--disc", benchmark.disc, "--load-state", state,
                         "--bios", bench.BIOS, str(benchmark.end)],
                        stdout=log, stderr=subprocess.STDOUT, check=True)
     return data
+
+
+def jit_counts(log, shown=12):
+    """The EE JIT's counts from a run's log: blocks and instructions, then calls by instruction."""
+    totals, calls = {}, []
+    for line in log.read_text(errors="replace").splitlines():
+        match = re.match(r"stats: EE engine (\d+) (.*)", line)
+        if not match:
+            continue
+        count, name = int(match.group(1)), match.group(2)
+        if name.startswith(("called from a block: ", "slow memory access: ")):
+            calls.append((count, name))
+        else:
+            totals[name] = count
+    lines = []
+    blocks, instructions = totals.get("blocks run", 0), totals.get("instructions in blocks", 0)
+    if blocks:
+        lines.append(f"{blocks} blocks run, {instructions / blocks:.1f} instructions each")
+    lines += [f"{count:>12}  {name}" for count, name in sorted(calls, reverse=True)[:shown]]
+    return lines
 
 
 def parts_of(data, thread):
@@ -134,7 +158,8 @@ def main():
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--only", default="")
     parser.add_argument("--layout", choices=["one", "threaded"], default="one")
-    parser.add_argument("--thread", default="ps2emu", help="the host thread to sort")
+    parser.add_argument("--thread", action="append", help="a host thread to sort (ps2emu if none)")
+    parser.add_argument("--software-gs", action="store_true")
     options = parser.parse_args()
 
     os.chdir(ROOT)
@@ -146,11 +171,16 @@ def main():
     for benchmark in bench.BENCHMARKS:
         if options.only not in benchmark.name or not pathlib.Path(benchmark.disc).exists():
             continue
-        data = record(bench, benchmark, options.layout)
-        print(f"{benchmark.name} ({options.layout}, thread {options.thread}):")
-        for share, part in parts_of(data, options.thread):
-            if share >= 0.5:
-                print(f"  {share:5.1f}%  {part}")
+        gs_flags = ["--software-gs"] if options.software_gs else []
+        data = record(bench, benchmark, options.layout, gs_flags)
+        for thread in options.thread or ["ps2emu"]:
+            print(f"{benchmark.name} ({options.layout}, thread {thread}):")
+            for share, part in parts_of(data, thread):
+                if share >= 0.5:
+                    print(f"  {share:5.1f}%  {part}")
+        print(f"{benchmark.name}, EE JIT:")
+        for line in jit_counts(WORK / f"{benchmark.name}-{options.layout}.log"):
+            print(f"  {line}")
 
 
 if __name__ == "__main__":

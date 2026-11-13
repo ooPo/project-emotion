@@ -14,6 +14,7 @@
 #include <cstddef>
 #include <cstring>
 #include <deque>
+#include <format>
 #include <new>
 #include <optional>
 #include <type_traits>
@@ -219,6 +220,7 @@ EeJit::ChainTarget call_chain(EeJit* jit, EeState* state, u32 unreported, EeJit:
 
 u64 call_interpreter(EeJit* jit, EeState* state, u64 raw_and_op, u32 address, u32 pending,
                      u32 left_and_delay) {
+    jit->count_call(raw_and_op);
     return jit->run_in_interpreter(*state, raw_and_op, address, pending, left_and_delay) ? 1 : 0;
 }
 
@@ -1244,6 +1246,7 @@ bool EeJit::run_memory_access(EeState& state, u64 raw_and_op, u32 address, u32 p
                               u32 left_and_delay) {
     const EeInstruction in{static_cast<u32>(raw_and_op)};
     const auto op = static_cast<EeOp>(raw_and_op >> 32);
+    ++slow_memory_[raw_and_op >> 32];
     const bool store =
         op == EeOp::Sb || op == EeOp::Sh || op == EeOp::Sw || op == EeOp::Sd || op == EeOp::Sq;
     const u32 target = state.gpr[in.rs()].words[0] + static_cast<u32>(in.signed_immediate());
@@ -1321,6 +1324,7 @@ void EeJit::clear_fast_pages() {
 
 bool EeJit::run_macro(EeState& state, u64 raw_and_op, u32 address, u32 pending,
                       u32 left_and_delay) {
+    count_call(raw_and_op);
     if ((state.cop0[cop0::status] & cop0::status_cu2) == 0 || vector_units_ == nullptr) {
         return run_in_interpreter(state, raw_and_op, address, pending, left_and_delay);
     }
@@ -1416,6 +1420,18 @@ EeEngine::Counts EeJit::counts() const {
     };
     for (const auto& count : interpreter_.counts()) {
         counts.push_back(count);
+    }
+    count_names_.clear();
+    for (std::size_t op = 0; op < op_count; ++op) {
+        const std::string_view name = ee_op_name(static_cast<EeOp>(op));
+        if (called_[op] != 0) {
+            counts.emplace_back(count_names_.emplace_back(std::format("called from a block: {}", name)),
+                                called_[op]);
+        }
+        if (slow_memory_[op] != 0) {
+            counts.emplace_back(count_names_.emplace_back(std::format("slow memory access: {}", name)),
+                                slow_memory_[op]);
+        }
     }
     return counts;
 }

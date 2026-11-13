@@ -5,7 +5,8 @@ usage: benchmark [--only <text>] [--layout one|threaded|both] [--jit] [--softwar
                  [--lookahead <cycles>] [--update]
 
 Each benchmark is a scene in a game from roms/discs/, reached from a freshly formatted memory card
-by a fixed recipe of presses and saved as a state, then run for a fixed span. Reaching a scene takes
+by a fixed recipe of presses and saved as a state, then run for a fixed span. The heavy scenes,
+deep in games, start instead from scripts/play's checkpoints, with their recipes' presses. Reaching a scene takes
 minutes, so states are kept in build/bench and made again only when missing; delete them after a
 change that alters how games run up to that point. Results print as a table and are added to
 build/bench/results.csv with the commit they came from.
@@ -78,6 +79,40 @@ class Benchmark:
     end: int  # And is measured until here
     boot: list = field(default_factory=list)  # Arguments that reach the scene
     during: list = field(default_factory=list)  # Arguments while it's measured
+    # A game of scripts/games.toml and one of its checkpoints, in seconds, which the scene
+    # starts from instead of being reached from boot here: the heavy scenes, which the recipes
+    # reach. Its presses and sticks while measured come from the recipe.
+    checkpoint: tuple = None
+
+
+CYCLES_PER_SECOND = 294_912_000
+
+
+def load_play():
+    import importlib.machinery
+    import importlib.util
+    loader = importlib.machinery.SourceFileLoader("play", str(ROOT / "scripts/play"))
+    spec = importlib.util.spec_from_loader("play", loader)
+    module = importlib.util.module_from_spec(spec)
+    loader.exec_module(module)
+    return module
+
+
+def from_checkpoint(name, game, start, seconds):
+    """A heavy scene, measured for `seconds` from one of `game`'s checkpoints."""
+    import tomllib
+    recipe = tomllib.loads((ROOT / "scripts/games.toml").read_text())[game]
+    play = load_play()
+    end = start + seconds
+    return Benchmark(
+        name=name,
+        disc=f"roms/discs/{recipe['disc']}",
+        save_at=start * CYCLES_PER_SECOND,
+        end=end * CYCLES_PER_SECOND,
+        during=play.control_arguments(recipe.get("presses", []), recipe.get("sticks", []),
+                                      float(start), float(end)),
+        checkpoint=(game, start),
+    )
 
 
 BENCHMARKS = [
@@ -109,6 +144,12 @@ BENCHMARKS = [
                      *[("right", c * 1_000_000_000) for c in range(35, 36)]),
         during=presses(*[("right", c * 100_000_000) for c in range(361, 430, 4)]),
     ),
+    # The heavy scenes, from the play checkpoints.
+    from_checkpoint("ffx-film", "ffx", 538, 20),
+    from_checkpoint("ffx-ruins", "ffx", 720, 20),
+    from_checkpoint("gt4-race", "gt4", 215, 20),
+    from_checkpoint("sotc-opening", "sotc", 50, 20),
+    from_checkpoint("ttt-fight", "ttt", 62, 30),
 ]
 
 
@@ -148,6 +189,18 @@ def make_state(benchmark, layout):
     if state.exists():
         return
     folder.mkdir(parents=True, exist_ok=True)
+    if benchmark.checkpoint:
+        # The play checkpoint, made first if it's missing, as scripts/play makes it.
+        game, start = benchmark.checkpoint
+        play = load_play()
+        import tomllib
+        recipe = tomllib.loads((ROOT / "scripts/games.toml").read_text())[game]
+        source = play.checkpoint(game, recipe, start, ["--threaded", "--instant-disc", "--jit"])
+        shutil.copy(source / "state", state)
+        shutil.copy(source / "card.ps2", card)
+        shutil.copy(source / "console.cfg", config)
+        print(f"took {state} from {source}", flush=True)
+        return
     shutil.copy(FORMATTED_CARD, card)
     shutil.copy(SETTINGS, config)
     emulate([*LAYOUTS[layout], *benchmark.boot, "--config", config, "--memcard", card,

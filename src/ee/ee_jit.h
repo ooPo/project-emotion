@@ -11,6 +11,7 @@
 #include <deque>
 #include <memory>
 #include <span>
+#include <string>
 #include <unordered_map>
 #include <vector>
 
@@ -44,6 +45,9 @@ public:
     u64 skipped_cycles() const override { return interpreter_.skipped_cycles(); }
     void serialize(StateArchive& archive) override { interpreter_.serialize(archive); }
     Counts counts() const override;
+
+    // Counts an instruction a block calls out for, by instruction.
+    void count_call(u64 raw_and_op) { ++called_[raw_and_op >> 32]; }
 
     // Runs one instruction through the interpreter, for a block. Returns whether the block may
     // carry on.
@@ -163,6 +167,14 @@ private:
     u64 blocks_run_ = 0;
     u64 blocks_chained_ = 0;
     u64 instructions_in_blocks_ = 0;
+    // Instructions a block handed to the interpreter, or memory accesses it took the slow way,
+    // by instruction, which shows what's worth compiling next.
+#define X(op, name) +1
+    static constexpr std::size_t op_count = 0 EE_OPS(X);
+#undef X
+    std::array<u64, op_count> called_{};
+    std::array<u64, op_count> slow_memory_{};
+    mutable std::deque<std::string> count_names_;
 
     // Tables hold for one state, mode, ASID and TLB. Code moves between a few modes all the time,
     // as interrupts come and go, so each recent one keeps tables of its own.

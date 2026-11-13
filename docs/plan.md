@@ -406,7 +406,51 @@ command; the VUs as shaders, sequential and tied to the EE by round trips; Unico
 neither the R5900's extensions nor our timing; and LLVM, too slow to compile for a first tier,
 though perhaps one day an optimising tier for the hottest code, cached on disk.
 
-- [ ] Heavy scenes in the benchmark, profiled, with the JIT's counts: a baseline
+**Measured, 2026-11-13,** with the JIT and the software GS, threaded. The host's NVIDIA driver
+was mid-upgrade, so the GPU GS fell back to llvmpipe; GPU numbers come after a reboot, but the
+EE's side doesn't depend on them. Speed is guest time over host time; EE, gfx and GS are how busy
+each domain's thread was:
+
+| scene | speed | EE | IOP | gfx | GS | blocks run | instructions per block |
+|---|---|---|---|---|---|---|---|
+| ffx-film | 89% | 84% | 12% | 20% | 16% | 220 million | 8.9 |
+| ffx-ruins | 60% | 64% | 10% | 58% | 16% | 330 million | 7.2 |
+| gt4-race | 43% | 67% | 7% | 71% | 35% | 262 million | 6.6 |
+| sotc-opening | 20% | 70% | 3% | 61% | 17% | 1064 million | 5.5 |
+| ttt-fight | 53% | 98% | 6% | 7% | 10% | 1934 million | 4.4 |
+
+The light scenes run at 148% to 251%. What the profiles show, against the guesses:
+
+- **The EE's thread is the critical path everywhere**, but in the ruins, GT4 and SotC it spends
+  30% to 36% of its time held behind the other domains (`--stats`), millions of times per scene:
+  behind the IOP, which is idle 90% of the time and waiting on the EE in turn, and behind the
+  graphics domain and the GS. The graphics domain sent 549 million messages in GT4's 20 seconds,
+  a fifth of its thread's time. Keeping domains in step costs more than any one unit's
+  arithmetic, and wasn't among the guesses.
+- **Blocks are short**, 4.4 to 8.9 instructions, and the JIT's dispatch between them is 9% to 23%
+  of the EE's thread. Longer blocks and chaining matter more than compiling any one kind of
+  instruction.
+- **Busy-waits the poll-loop detection misses.** Tekken Tag spins on Timer 0 (`lw COUNT; sltiu
+  2194; bnez`, at 0x3578a8), 142 million slow reads in 30 seconds. SotC
+  calls a function that asks whether VIF1's or the GIF's DMA is running (0x1c35e8), 140 million
+  slow reads; the loop goes through a call, so it isn't the shape the detection looks for.
+  Skipping them exactly, to the cycle the timer or the DMA reaches its value, is the largest win
+  in sight for those games.
+- **MMI matters only in places**: FFX's film converts colours with PADDSH, PSUBUH, QFSRV and PPACB
+  (about 100 million calls), and the ruins use PEXTLW, PCPYLD and QMTC2. The film's largest part
+  is the IPU, 28% of the EE's thread.
+- **The kernel's stores go the slow way**: SotC's exception handler saves registers to kseg0
+  (0x800010c0 on), 12 million slow stores each, so pages reached through kseg0 aren't being kept
+  as plain memory.
+- SotC's EE also calls MFC0, MTC0, SYSCALL and ERET tens of millions of times: interrupts and
+  system calls, which the JIT leaves to the interpreter.
+
+`scripts/profile-scenes` takes `--software-gs` and several `--thread`s, and lists the JIT's counts
+of instructions handed to the interpreter and slow memory accesses by instruction, from
+`--stats`.
+
+- [x] Heavy scenes in the benchmark, profiled, with the JIT's counts: a baseline (GPU numbers
+      after a reboot)
 - [ ] AsmJit proved on one hot piece: identical results, faster, pinned
 - [ ] An IR between decoding and code generation, and the JIT built out on it
 - [ ] An AArch64 backend, if wanted

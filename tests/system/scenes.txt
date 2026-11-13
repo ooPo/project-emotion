@@ -1,3 +1,8 @@
-disgaea-battle-demo 0xc80b5c3b68d536b4
-katamari-tutorial 0xd35b5b594bee4d28
+disgaea-battle-demo 0xdc547c3e63807d99
+ffx-film 0x1fe276322f174030
+ffx-ruins 0xad56bc66b0b64bb5
+gt4-race 0x38a5147431fa5125
+katamari-tutorial 0x88979c0c0e90f869
 sonic-green-hill 0x6d2885be1d2fdd9b
+sotc-opening 0xa93f1866fc1fa772
+ttt-fight 0xf899ac80813a3ff9
