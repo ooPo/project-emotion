@@ -57,7 +57,8 @@ Games' pictures aren't ours to publish, so these are all homebrew or made here, 
 With `--jit --threaded` on a 16-thread desktop with an RTX 4060 Ti, the benchmark scenes run at
 about 230% of real speed for Katamari Damacy, 180% for Disgaea and 285% for Sonic. Final Fantasy
 X's heaviest scenes ran at 40% to 55% before the SPU2 was held to a console, which cost the
-benchmark scenes 7% to 8%.
+benchmark scenes 7% to 8%. The heavier games now in reach run at a quarter to a half of real speed;
+the plan's M9 has how that's to be made faster without changing a result.
 
 ## You supply the BIOS and the discs
 

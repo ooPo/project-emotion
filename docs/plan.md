@@ -380,6 +380,37 @@ on any number of threads; 239%, 209% and 328% now. What's left is spread out or 
 tenth of the work and a change to guest timing, and the display on the GPU, which mostly saves
 CPU time, since the window runs at real speed. The display comes back as a feature of its own.
 
+**Resumed, 2026-11-13,** with the games further on and much heavier than the benchmark's three
+scenes: Final Fantasy X's films and ruins, Gran Turismo 4's race, Shadow of the Colossus and
+Tekken Tag Tournament's fights run at about a quarter to a half of real speed, by the checkpoint
+remakes' timings. The rule is unchanged: a change that's faster gives the same results, held to
+the unit tests, the JIT against the interpreter, every probe suite offline, the system checks,
+the checkpoint pictures and the census, with the interpreter the reference. In order:
+
+1. **Measure.** Heavy scenes in `scripts/benchmark` beside the light ones, as a baseline;
+   `scripts/profile-scenes` on each; and the EE JIT's own counts, of what's interpreted, which
+   kinds of instruction, and how long blocks run, to find where the time goes.
+2. **Prove out AsmJit** (zlib), which encodes x86-64 and AArch64, on one hot piece the profiles
+   point at, likely part of MMI or the FPU, beside the existing emitter. Done when its results
+   are identical, it's measurably faster where it's used, and it builds pinned with the rest.
+3. **A small IR** between decoding and code generation, as the JIT grows: guest code to the IR
+   once, the IR to AsmJit for each host, so that an AArch64 backend is a thin layer rather than
+   a second JIT, and register allocation across blocks and hot loops has somewhere to live.
+
+Guessed, before measuring: the EE JIT compiling MMI, the FPU and COP2 (1.3 to 2 times where the
+EE limits), VU1's flag liveness and longer runs (1.2 to 1.5 times in VU1-heavy games), coarser
+scheduling done exactly (1.2 to 1.5 times, and the riskiest), batched GS uploads (films), and
+the SPU2 skipping silent voices' decoding (5% to 15%). Considered and left: decoding films with
+ffmpeg, which would mean replacing each game's player, since games drive the IPU command by
+command; the VUs as shaders, sequential and tied to the EE by round trips; Unicorn, which knows
+neither the R5900's extensions nor our timing; and LLVM, too slow to compile for a first tier,
+though perhaps one day an optimising tier for the hottest code, cached on disk.
+
+- [ ] Heavy scenes in the benchmark, profiled, with the JIT's counts: a baseline
+- [ ] AsmJit proved on one hot piece: identical results, faster, pinned
+- [ ] An IR between decoding and code generation, and the JIT built out on it
+- [ ] An AArch64 backend, if wanted
+
 ### M10: Held to the hardware
 
 Every unit whose behaviour can be measured on a console has a probe that measures it, and the
