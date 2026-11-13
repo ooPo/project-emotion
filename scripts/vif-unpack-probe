@@ -248,6 +248,21 @@ def chains_suite():
     c.label("three"); c.tag("CNT", 2); c.block(4); c.tag("RET", 0)
     tests.append(c.test("CALL three deep"))
 
+    # What Shadow of the Colossus sends most: tags inside a CALL, one and two deep, empty ones,
+    # and an empty CALL.
+    c = Chain()
+    c.tag("CALL", 0, "sub"); c.tag("END", 2); c.block(5)
+    c.label("sub"); c.tag("REF", 2, "data"); c.tag("CNT", 0); c.tag("NEXT", 0, "on")
+    c.label("on"); c.tag("NEXT", 2, "past"); c.block(2); c.block(9)
+    c.label("past"); c.tag("CALL", 0, "deeper"); c.tag("RET", 0)
+    c.label("deeper"); c.tag("CNT", 2); c.block(3); c.tag("REF", 2, "more"); c.tag("RET", 0)
+    c.label("data"); c.block(1); c.label("more"); c.block(4)
+    tests.append(c.test("tags inside CALLs"))
+
+    c = Chain()
+    c.tag("CNT", 2); c.block(1); c.tag("END", 0, irq=True)
+    tests.append(c.test("an empty END with IRQ, with TIE"))
+
     rng = random.Random("chains")
     for n in range(6):
         c = Chain()

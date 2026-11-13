@@ -2470,6 +2470,13 @@ The same suites found every tag of the
 GIF's channel, and of SPR-to, carrying its data as the manual says, and TIE stopping after a tag
 with its IRQ bit (`scripts/gif-packet-probe --only gif-chains` and `gif-scratchpad`).
 
+### A DMA channel resumed keeps what its last tag said
+
+*Measured.* Channel 4, stopped partway through a CNT's data and started again with CHCR's TAG
+written as 0, goes on to the chain's next tag on a PS2. The emulator had taken TAG from CHCR as
+written, 0 being REFE, and ended the chain. It now keeps the end from the tag it last read
+(`scripts/ipu-probe --only chains`). On the IPU's channel a CALL delivers nothing at all.
+
 ## Still unexplained
 
 - What the block at `0x1A000000` is.

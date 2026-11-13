@@ -11,6 +11,12 @@
 //                        the data starts at the next quadword of the file
 //   4 command out_qwc    write IPU_CMD, take out_qwc quadwords from the IPU through channel 3,
 //                        and wait for both to end
+//   5 qwc count indices... data...
+//                        start feeding the IPU a DMA chain through channel 4: `count` indices of
+//                        tags whose address is an offset into the chain, which the probe
+//                        relocates, then the chain, from the next quadword of the file
+//   6 chcr               stop channel 4, then start it again with CHCR as given, leaving its
+//                        other registers as they were: resuming, as games do
 // probe.out holds, for each kind 4, six words: whether it finished (1) or timed out (0), IPU_CMD
 // as two words, IPU_CTRL, IPU_BP, and how many quadwords channel 4 has fed since the last reset;
 // then what channel 3 brought, out_qwc quadwords, with any it didn't bring left as 0xCDCDCDCD.
@@ -30,6 +36,7 @@
 #define D4_CHCR ((volatile u32*)0x1000B400) // To the IPU
 #define D4_MADR ((volatile u32*)0x1000B410)
 #define D4_QWC ((volatile u32*)0x1000B420)
+#define D4_TADR ((volatile u32*)0x1000B430)
 
 #define CTRL_BUSY (1u << 31)
 #define CTRL_RESET (1u << 30)
@@ -148,6 +155,29 @@ int main(void) {
             word = (const u32*)(((u32)word + 15) & ~15u); // The file's buffer is aligned
             feed((const u8*)word, qwc);
             word += qwc * 4;
+        } else if (kind == 5) {
+            const u32 qwc = *word++;
+            const u32 count = *word++;
+            const u32* indices = word;
+            word = (const u32*)(((u32)(word + count) + 15) & ~15u);
+            u32* chain = (u32*)word;
+            const u32 base = (u32)chain & 0x0FFFFFFF;
+            for (u32 i = 0; i < count; ++i) {
+                chain[indices[i] * 4 + 1] += base;
+            }
+            FlushCache(0);
+            *D4_CHCR = 0;
+            *D4_QWC = 0;
+            *D4_TADR = base;
+            feeding = 0;
+            asm volatile("sync.l");
+            *D4_CHCR = 0x105; // Chain mode, from memory, start
+            word += qwc * 4;
+        } else if (kind == 6) {
+            *D4_CHCR = 0;
+            asm volatile("sync.l");
+            *D4_CHCR = *word++;
+            asm volatile("sync.l");
         } else if (kind == 4) {
             timed_out += !run_command(word[0], word[1], out);
             word += 2;

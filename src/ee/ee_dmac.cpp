@@ -260,15 +260,13 @@ void EeDmac::schedule_run(u32 index, Tick delay) {
 void EeDmac::start(u32 index) {
     Channel& channel = channels_[index];
 
-    channel.tag_end = false;
-
-    if (bits(channel.chcr, chcr_mode_high, chcr_mode_low) == mode_chain && channel.qwc > 0) {
-        // Resuming: the tag in CHCR is the one that started this data. In a destination chain,
-        // ID 0 is CNTS rather than REFE, and only END ends it.
-        const u32 id = bits(channel.chcr, 30, 28);
-        const bool irq = bit(channel.chcr, 31) && (channel.chcr & chcr_tie) != 0;
-        const bool destination = index == channel_from_scratchpad || index == channel_sif0;
-        channel.tag_end = (!destination && id == tag_refe) || id == tag_end || irq;
+    // Resuming a chain partway through a tag's data, the channel goes on as that tag says, from
+    // what it kept when it read it, not from CHCR's TAG as written: restarted with TAG written
+    // as 0, a PS2 still reads the CNT's next tag (scripts/ipu-probe's chains).
+    const bool resuming =
+        bits(channel.chcr, chcr_mode_high, chcr_mode_low) == mode_chain && channel.qwc > 0;
+    if (!resuming) {
+        channel.tag_end = false;
     }
 
     note_start(index, channel.chcr, ctrl_,

@@ -73,6 +73,16 @@ class Probe:
         self.words += bytes(-len(self.words) % 16)
         self.words += data
 
+    def feed_chain(self, quadwords, relocated):
+        """A DMA chain, as 128-bit numbers, whose tags at `relocated` hold an offset into it."""
+        self.put(5, len(quadwords), len(relocated), *relocated)
+        self.words += bytes(-len(self.words) % 16)
+        for q in quadwords:
+            self.words += q.to_bytes(16, "little")
+
+    def resume(self, chcr):
+        self.put(6, chcr)
+
     def command(self, label, word, out_qwc=0, output="none"):
         self.put(4, word, out_qwc)
         self.commands.append((label, word, out_qwc, output))
@@ -443,6 +453,70 @@ def fdec_suite():
     return probe
 
 
+def ipu_chain(parts):
+    """A chain from (tag, quadwords) parts: CNT, NEXT, REF, REFE, CALL, RET or END; NEXT, REF,
+    REFE and CALL name the part they point at by its index. Returns the quadwords and which are
+    tags with an address."""
+    ids = {"REFE": 0, "CNT": 1, "NEXT": 2, "REF": 3, "CALL": 5, "RET": 6, "END": 7}
+    places, at = [], 0
+    for kind, data, *_ in parts:
+        places.append(at)
+        at += (0 if kind == "DATA" else 1) + len(data)
+    quadwords, relocated = [], []
+    for kind, data, *target in parts:
+        if kind == "DATA":
+            quadwords += data
+            continue
+        count = len(data) if kind not in ("REF", "REFE") else len(parts[target[0]][1])
+        address = places[target[0]] * 16 if target else 0
+        if target:
+            relocated.append(len(quadwords))
+        quadwords.append(count | ids[kind] << 28 | address << 32)
+        if kind not in ("REF", "REFE"):
+            quadwords += data
+    return quadwords, relocated
+
+
+def chains_suite():
+    """Channel 4 feeding the IPU in chain mode, as Okami and Gran Turismo 4 do: CNT, NEXT, REF,
+    REFE, CALL and RET, an empty NEXT, and stopping and resuming the channel partway, with either
+    direction bit. FDEC shows the stream 32 bits at a time, so the order the data arrived in."""
+    probe = Probe()
+
+    def numbered(mark, n):
+        return [sum((mark << 24 | i << 8 | j) << (32 * j) for j in range(4)) for i in range(n)]
+
+    def walk(label, words):
+        for i in range(words):
+            probe.command(f"{label}, word {i}", FDEC << 28 | (32 if i else 0))
+
+    chains = [
+        ("CNT and END", [("CNT", numbered(1, 2)), ("END", numbered(2, 2))]),
+        ("NEXT over data, an empty NEXT", [("NEXT", numbered(1, 2), 2), ("DATA", numbered(9, 2)),
+                                           ("NEXT", [], 3), ("END", numbered(2, 2))]),
+        ("REF and REFE", [("REF", [], 3), ("REFE", [], 2), ("DATA", numbered(2, 2)),
+                          ("DATA", numbered(1, 2))]),
+        ("CALL and RET", [("CALL", numbered(1, 1), 2), ("END", numbered(3, 1)),
+                          ("CNT", numbered(2, 2)), ("RET", [])]),
+    ]
+    for label, parts in chains:
+        probe.reset()
+        quadwords, relocated = ipu_chain(parts)
+        probe.feed_chain(quadwords, relocated)
+        walk(label, 16)
+    # Stopped and started again partway, with the direction bit set and clear: the IPU's input
+    # holds 8 quadwords, so the channel is still waiting on the second CNT's data.
+    for chcr, name in [(0x105, "from memory"), (0x104, "to memory")]:
+        probe.reset()
+        quadwords, relocated = ipu_chain([("CNT", numbered(1, 6)), ("CNT", numbered(2, 6)),
+                                          ("END", numbered(3, 2))])
+        probe.feed_chain(quadwords, relocated)
+        walk(f"resumed {name}, before", 8)
+        probe.resume(chcr)
+        walk(f"resumed {name}, after", 48)
+    return probe
+
+
 def csc_suite():
     """Random macroblocks of bytes into pixels, in both formats, dithered or not, with thresholds."""
     rng = random.Random("csc")
@@ -478,6 +552,7 @@ SUITES = {
     "vdec": vdec_suite,
     "fdec": fdec_suite,
     "csc": csc_suite,
+    "chains": chains_suite,
 }
 
 
@@ -544,8 +619,9 @@ def values(kind, data):
 
 # What a comparison holds to the PS2: IPU_CTRL and IPU_BP without how full the FIFOs happen to
 # be, which depends on how fast DMA keeps up, but the stream position worked out from them, which
-# doesn't; and IPU_CMD only after the commands that give a result there. After the others, a PS2 shows the next 32 bits of the stream, which nothing is
-# known to rely on; --strict compares everything.
+# doesn't; and IPU_CMD only after the commands that give a result there. After the others, a PS2
+# shows the next 32 bits of the stream, which nothing is known to rely on; --strict compares
+# everything.
 CTRL_FIFOS = 0xFF
 BP_FIFOS = 0x30F00
 
@@ -568,6 +644,8 @@ def compare(name, commands, ps2, emulated, show, strict=False):
     for (label, word, _, kind), a, b in zip(commands, ps2, emulated):
         notes = []
         for field in compared_fields(word, strict):
+            if field == "position" and name == "chains" and not strict:
+                continue  # How much a chain has fed isn't known, so the position can't be told
             x, y = masked(field, a[field], strict), masked(field, b[field], strict)
             if x != y:
                 notes.append(f"{field} {a[field]:#x} on the PS2, {b[field]:#x} here")

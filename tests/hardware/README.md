@@ -101,7 +101,8 @@ from starting VU1 to seeing it stop, as 64 bits, 64 bits of zero, then all 16 KB
 **IPU, `IPUPROB1`** (`ipu_probe.c`). 32-bit words: the magic, then commands ending with 0: 1
 resets the IPU; 2 writes IPU_CTRL; 3 starts feeding a bitstream through DMA channel 4 (its
 quadwords follow, from the next quadword of the file); 4 runs an IPU command and takes a given
-number of quadwords of output through channel 3. The output has, for each kind 4, six words
+number of quadwords of output through channel 3; 5 starts feeding a DMA chain on channel 4,
+relocating the tags it lists; 6 stops channel 4 and starts it again with a given CHCR. The output has, for each kind 4, six words
 (whether it finished, IPU_CMD as two words, IPU_CTRL, IPU_BP, and how far channel 4 has fed),
 then the output quadwords, any not delivered left as `0xCDCDCDCD`.
 
@@ -221,6 +222,8 @@ yet.
 | Alternate scan | Coefficients weighted by their place in the block, as the standard says | Fixed; `libmpeg` decodes it exactly |
 | Samples | The inverse DCT is exact, then wraps at 10 bits before saturating | Fixed; 98–99.9% of random samples |
 | Last samples | Rounding at halves, overflow inside the transform | Open |
+| Channel 4 chains | CNT, NEXT, REF, REFE feed as the manual says; resumed partway, it goes on to the next tag whatever CHCR's TAG says | Fixed |
+| Channel 4 CALL | Nothing is delivered | Measured |
 
 ### VIF1 and DMA, in [vif-hardware.md](../../docs/vif-hardware.md)
 
@@ -238,6 +241,7 @@ yet.
 | DMA MFIFO | Channel 8 into the ring from the scratchpad, VIF1 draining across its end | Matches |
 | DMA GIF chains | Every tag, CALL and RET, empty tags, REF from the scratchpad, TIE, TTE | Matches |
 | DMA scratchpad | SPR-to chains of every tag, TIE; SPR-from normal | Matches |
+| DMA VIF1 in CALLs | REF, CNT, NEXT, empty CALLs, one and two deep; an empty END with IRQ and TIE | Matches |
 | DMA SPR-to TTE | Each tag's whole quadword written into the scratchpad ahead of its data | Fixed |
 
 ### The IOP, in [iop-hardware.md](../../docs/iop-hardware.md)

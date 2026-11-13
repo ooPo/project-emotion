@@ -492,6 +492,9 @@ fault becomes a small test, run on the PS2, fixed, and documented.
       stops the channel, now modelled
 - [x] DMA chains to the GIF and into the scratchpad, and out of it, measured
       (`scripts/gif-packet-probe`): all match but SPR-to's TTE, which writes whole tags, fixed
+- [x] The IPU's channel in chain mode, and resuming channels, measured (`scripts/ipu-probe
+      --only chains`): a resumed chain goes on as its last tag said, fixed; CALL there delivers
+      nothing, measured
 - [x] VIFcodes the census found unprobed: MARK, MSKPATH3, DIRECT, DIRECTHL and the flushes
       match; a MARK's interrupt bit doesn't stall, and STAT's VPS and FIFO count while stalled,
       now fixed

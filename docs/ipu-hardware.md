@@ -102,6 +102,24 @@ exactly as the exact transform does, rounded to nearest. Its result then wraps a
 before it's held to −256..255, so a sample far past 255 can come out as −256, or anywhere: 1191
 gives 167. Random macroblocks now match a PS2's in 98% to 99.9% of samples.
 
+### Channel 4 in chain mode, and resuming it
+
+The `chains` suite feeds the IPU a DMA chain on channel 4, as Okami and Gran Turismo 4 do, and
+reads the stream back with FDEC, 32 bits at a time, so the order the data came in shows. CNT,
+NEXT over data, an empty NEXT, REF and REFE all deliver as the manual says.
+
+- **Stopped and started again partway through a tag, the channel goes on to the next tag,**
+  even with CHCR written as 0x105 or 0x104, its TAG field 0, which as a tag would be REFE and
+  end it. So a PS2 keeps what the last tag said, and doesn't take it back from CHCR. The
+  emulator had read the end from CHCR, and stopped there; it now keeps it. The direction bit
+  makes no difference.
+- **A CALL delivers nothing:** with a CALL as the chain's first tag, nothing reaches the IPU,
+  and the first FDEC waits for ever. The manual has CALL and RET only on VIF0, VIF1 and the
+  GIF, which have an address stack. The emulator follows the CALL; what the channel's registers
+  hold after isn't measured, so it's left so. No game measured sends one there.
+- How much the chain has fed when a command runs isn't known to the probe, so the stream's
+  position isn't compared for these, only what FDEC shows.
+
 ## Still unexplained
 
 - **The last few samples.** The rest differ by 1 at halves, which a PS2's fixed-point transform
