@@ -297,6 +297,7 @@ yet.
 | Volumes | Multiply and shift right by 15, rounding down | Fixed |
 | Reverb | Sides on alternate samples, right first; 39-tap filters including the current sample; always heard, bit 7 gating writes; a plain 16-bit effect volume | Fixed; within 1 by path, 3 together |
 | IRQ | A voice reads a sample after NAX moves; a write raises it one past; the reverb's writes raise it, not its reads | Fixed |
+| Core 1 | A voice's ENVX, NAX and ENDX, STATX, as on core 0 | Matches |
 | AutoDMA | A block per half played, into the half just played; the position runs on; nothing cleared | Fixed |
 | Pitch modulation, IRQ info bit 4 | Not measured; bit 4 comes and goes by no rule found | Open |
 

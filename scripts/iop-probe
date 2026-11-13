@@ -492,6 +492,48 @@ def irq_suite():
     return t
 
 
+def core1_suite():
+    """Core 1, as games read it: a voice keyed on and watched through its envelope (ENVX), where
+    it reads (NAX) and its end flag (ENDX), round a loop and at an end without repeat; and both
+    cores' STATX and the IRQ flags at rest. Attribute bit 0, which every game sets on core 1,
+    isn't here: what it changes would only show in core 1's output, which nothing writes to
+    sound RAM, and hearing it would mean sound from the console."""
+    t = Tests()
+    spu_init(t)
+    c = 0x400
+    loop, sample, looping = SPU_SILENCE, 0x9000, 0x9100
+    t.spu_ram("three blocks, the last an end", sample, adpcm_blocks(0, 0, 1))
+    t.spu_ram("three blocks looping", looping, adpcm_blocks(4, 0, 3))
+    playing = [c + SPU_ENVX, c + SPU_NAX_HI, c + SPU_NAX_LO, c + SPU_ENDX]
+
+    def voice(address, adsr1, adsr2, pitch=0x1000):
+        t.spu_write(c + spu_address_register(0, 0), address >> 16)
+        t.spu_write(c + spu_address_register(0, 2), address & 0xFFFF)
+        t.spu_write(c + spu_voice_register(0, 4), pitch)
+        t.spu_write(c + spu_voice_register(0, 6), adsr1)
+        t.spu_write(c + spu_voice_register(0, 8), adsr2)
+
+    def silence():
+        t.spu_write(c + spu_voice_register(0, 8), 0x7F << 6)
+        t.spu_write(c + SPU_KOFF, 1)
+        t.pause(5)
+
+    voice(looping, 0x000F, 0x1F)
+    t.spu_watch("core 1: a loop", 200, SPU_SAMPLE, playing, (c + SPU_KON, 1), settle=3)
+    silence()
+    voice(sample, 0x000F, 0x1F)
+    t.spu_watch("core 1: an end without repeat", 150, SPU_SAMPLE, playing, (c + SPU_KON, 1),
+                settle=3)
+    silence()
+    voice(loop, 0x0F0F, 0x1F)
+    t.spu_watch("core 1: an attack", 200, SPU_SAMPLE, [c + SPU_ENVX], (c + SPU_KON, 1), settle=3)
+    silence()
+    t.spu_watch("both cores' STATX, and the IRQ flags, at rest", 8, SPU_SAMPLE,
+                [0x344, c + 0x344, SPU_IRQINFO])
+
+    return t
+
+
 def autodma_suite():
     """AutoDMA to core 0: a transfer of known blocks, timed block by block, then the input buffer
     at 0x2000 read back, to see what's left there, and core 0's output, its input at full
@@ -979,7 +1021,7 @@ def played_run(ring):
 
 SUITES = {"pad": pad_suite, "card": card_suite, "drive": drive_suite, "disc": disc_suite,
           "dvd": dvd_suite, "toc": toc_suite, "spu": spu_suite,
-          "irq": irq_suite, "autodma": autodma_suite}
+          "irq": irq_suite, "autodma": autodma_suite, "core1": core1_suite}
 SANITIZE = {"card": blank_card_data}
 
 

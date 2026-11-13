@@ -215,6 +215,16 @@ behave the same.
   block landed 32 halfwords early, its first 32 left samples at the end of the other half's right
   side. Measured once, not modelled: libsd always sets it to 0.
 
+## Core 1
+
+The `core1` suite watches a voice of core 1, which games read hundreds of thousands of times,
+through a loop, an end without repeat and an attack, and both cores' STATX and the IRQ flags at
+rest. It all matches what the suites measured on core 0.
+
+Attribute bit 0, which every game sets on core 1, isn't measured: the rings in sound RAM hold
+core 1's voices mixed, not its external input or its output, so its effect could only be
+heard, and the probes keep the console silent.
+
 ## What games use
 
 The census, over the seven games' recipes, says which of these matter: nearly every voice keyed
