@@ -445,6 +445,32 @@ The light scenes run at 148% to 251%. What the profiles show, against the guesse
 - SotC's EE also calls MFC0, MTC0, SYSCALL and ERET tens of millions of times: interrupts and
   system calls, which the JIT leaves to the interpreter.
 
+**The cheap wins, tried, 2026-11-13.** Three exact changes, each with the same frames in every
+scene and the unit tests, and none measurably faster, so each is kept as a patch in
+`build/patches` rather than in the tree:
+
+- `timer-wait-skip.patch`: a loop waiting on a timer's count works out each pass on a copy of
+  the registers, with the count a load would read then, and skips to the pass that leaves.
+  Tekken Tag skipped 141 million passes and ran no faster: working out a pass costs about what
+  the JIT spent running it.
+- `repeating-pass-skip.patch`: a pass that comes back to a status register's load with every
+  register as it was, having stored nothing, within one run and with no event in between, is
+  skipped in whole passes to the slice's end. It catches SotC's DMA wait through a function
+  call and halves the EE's blocks there (1,064 million to 528 million), with SotC no faster.
+- `batched-messages.patch`: stream items sent one after another to the same stream at the same
+  time travel as one message (93% of them in GT4), saved one per item so states don't change.
+  The graphics domain was busy 64% of the time rather than 71%, and GT4 no faster.
+
+What they show is that the time is in real work, not in what can be skipped. On one thread GT4's
+race takes 80 s for its 20 s, about 34 s of it the EE's work, 27 s the graphics domain's and 15 s
+the GS's; threaded it takes 46 s, so threads already give 1.7 times, and even overlapping
+perfectly the EE's own work holds it near 64% of real speed. SotC is the same: about 59 s of
+the EE's work and 51 s of the graphics domain's for 20 s. Scheduling better is worth 1.3 to 1.5
+times at most; real speed needs the EE's and the graphics domain's work cut by two or three
+times, which is the JIT: blocks that run longer with less dispatch for the EE, and VU1, VIF and
+the GIF for the graphics domain. On one thread, messages between domains, allocation and the
+scheduler are still 15% to 35% of the time, which the batching could matter for there.
+
 `scripts/profile-scenes` takes `--software-gs` and several `--thread`s, and lists the JIT's counts
 of instructions handed to the interpreter and slow memory accesses by instruction, from
 `--stats`.
