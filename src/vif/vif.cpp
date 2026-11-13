@@ -335,6 +335,14 @@ bool Vif::execute(u32 word) {
 }
 
 void Vif::finish_command() {
+    // Vectors left to fill after an UNPACK's last data, whose look-ahead reaches past the
+    // quadword it was in: zeros, which is what followed in every test, but not measured.
+    if (receiving_ == Receiving::Unpack) {
+        static constexpr std::array<u8, 16> zeros{};
+        while (unpack_writes_left_ > 0 && in_fill_cycle()) {
+            fill_vector(zeros.data(), 0, zeros.size(), 0);
+        }
+    }
     receiving_ = Receiving::Command;
 
     if (interrupt_after_) {
@@ -420,7 +428,10 @@ void Vif::begin_unpack(u32 command, u32 number, u32 immediate) {
         elements == elements_5551 ? 16 : unpack_components_ * unpack_element_bits_;
     words_left_ = (reads * vector_bits + 31) / 32;
 
-    fill_cycles();
+    // With a CL of 0 nothing is read, and every write fills, from the row.
+    if (cycle_length_ == 0) {
+        fill_cycles();
+    }
     if (words_left_ == 0) {
         unpack_writes_left_ = 0;
     }
@@ -476,6 +487,65 @@ void Vif::fill_cycles() {
     }
 }
 
+namespace {
+
+u32 element_value(const u8* source, u32 bytes, bool is_unsigned) {
+    u32 raw = 0;
+    std::memcpy(&raw, source, bytes);
+    if (bytes == 4 || is_unsigned) {
+        return raw;
+    }
+    const u32 sign = 1u << (bytes * 8 - 1);
+    return (raw ^ sign) - sign;
+}
+
+s64 floor_div(s64 value, s64 by) {
+    return value >= 0 ? value / by : -((-value + by - 1) / by);
+}
+
+} // namespace
+
+// A vector written without data while filling, as a PS2 writes it (scripts/vif-unpack-probe's
+// fill suite, 209 of 211 vectors): the data at the next vector's start, not taken, decoded as a V2
+// of the same element size, the element after the first only if it's in the same 64 bits of the
+// transfer, else 0, and the two again; an S format's element everywhere; V4-5's next pixel. `bytes` holds what's
+// arrived and the rest of the current quadword, `available` of them; `at` is where the next
+// vector starts, and `start` where `bytes` starts relative to the current quadword. Returns
+// false, writing nothing, when that data hasn't arrived.
+bool Vif::fill_vector(const u8* bytes, std::size_t at, std::size_t available, std::ptrdiff_t start) {
+    if (unpack_element_bits_ == 5) {
+        // V4-5's is the next pixel, decoded as it would be.
+        if (at + 2 > available) {
+            return false;
+        }
+        u16 pixel;
+        std::memcpy(&pixel, bytes + at, sizeof(pixel));
+        write_vector({bits(u32{pixel}, 4, 0) << 3, bits(u32{pixel}, 9, 5) << 3,
+                      bits(u32{pixel}, 14, 10) << 3, bits(u32{pixel}, 15, 15) << 7},
+                     true);
+        return true;
+    }
+    const u32 element = unpack_element_bits_ / 8;
+    if (at + element > available) {
+        return false;
+    }
+    const u32 x = element_value(bytes + at, element, unpack_unsigned_);
+    if (unpack_components_ == 1) {
+        write_vector({x, x, x, x}, true);
+        return true;
+    }
+    const s64 place = static_cast<s64>(start) + static_cast<s64>(at);
+    u32 y = 0;
+    if (floor_div(place, 8) == floor_div(place + element, 8)) {
+        if (at + 2 * element > available) {
+            return false;
+        }
+        y = element_value(bytes + at + element, element, unpack_unsigned_);
+    }
+    write_vector({x, y, x, y}, true);
+    return true;
+}
+
 void Vif::unpack_word(u32 word) {
     unpack_bytes(reinterpret_cast<const u8*>(&word), sizeof(word), next_word_ * 4);
 }
@@ -500,11 +570,16 @@ const u8* Vif::fourth_element(std::size_t offset, std::size_t kept, u32 position
 }
 
 void Vif::unpack_bytes(const u8* data, std::size_t count, u32 position) {
-    std::array<u8, 32> buffer;
+    std::array<u8, 48> buffer;
     const std::size_t kept = unpack_bytes_.size();
     std::memcpy(buffer.data(), unpack_bytes_.data(), kept);
     std::memcpy(buffer.data() + kept, data, count);
     const std::size_t total = kept + count;
+    // The rest of the current quadword, which a filled vector looks at without taking.
+    const std::size_t end = position + count;
+    const std::size_t ahead = end < quadword_size ? quadword_size - end : 0;
+    std::memcpy(buffer.data() + total, reinterpret_cast<const u8*>(words_.data()) + end, ahead);
+    const std::ptrdiff_t start = static_cast<std::ptrdiff_t>(position) - static_cast<std::ptrdiff_t>(kept);
 
     const u32 size = unpack_element_bits_ == 5 ? 2 : unpack_components_ * unpack_element_bits_ / 8;
     std::size_t used = 0;
@@ -514,10 +589,18 @@ void Vif::unpack_bytes(const u8* data, std::size_t count, u32 position) {
         write_length_ <= cycle_length_) {
         used = unpack_plain(buffer.data(), (total / size), kept, position) * size;
     }
-    while (unpack_writes_left_ > 0 && total - used >= size) {
+    while (unpack_writes_left_ > 0) {
+        if (in_fill_cycle()) {
+            if (!fill_vector(buffer.data(), used, total + ahead, start)) {
+                break;
+            }
+            continue;
+        }
+        if (total - used < size) {
+            break;
+        }
         unpack_vector(buffer.data() + used, fourth_element(used, kept, position));
         used += size;
-        fill_cycles();
     }
     unpack_bytes_.assign(buffer.begin() + static_cast<std::ptrdiff_t>(used),
                          buffer.begin() + static_cast<std::ptrdiff_t>(total));

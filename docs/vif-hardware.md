@@ -127,13 +127,29 @@ Both fit the VIF holding its data 64 bits at a time, and reading what's left in 
 has. Every one of 52 tests of every format now matches; the emulator had written 0 to all of
 these.
 
+### Filling
+
+When WL is more than CL, the vectors written without data aren't the row: they're the data at
+the next vector's start, not taken, decoded as a V2 of the same element size (the next element,
+then the one after it if that's in the same 64 bits of the transfer, else 0, then those again),
+broadcast for S formats, and for V4-5 the next pixel decoded. Masks and modes treat it as data.
+The VIF waits for that data, so a filled vector whose look-ahead starts the next quadword waits
+for it. This fits 209 of the 211 filled vectors of the fill suite, and every V4-5 one; the
+emulator had written the row, and now fills so: the fill suite matches 50 of 52, cycles 37 of 40
+and modes 39 of 56, the rest V4-5 under masks and modes and mode 3, below.
+
+- **Two filled vectors don't fit:** both V3-32, CL 1 of WL 2, after the fifth vector read, where
+  a PS2 writes the element before the next vector's start, and 0 for y, as if it hadn't got the
+  next quadword; at the same place in other tests it had. Why, isn't known.
+- **After an UNPACK's last data**, the look-ahead reaches what follows it. Within the quadword
+  that's the next codes, which every test had as NOPs; past it, the emulator fills with 0,
+  which isn't measured.
+
+Only Gran Turismo 4 fills, among the games measured, with masks that choose the row for every
+filled field, which hides this: no checkpoint picture changed.
+
 ## Measured, not yet modelled
 
-- **Filling.** When WL is more than CL, the vectors written without data aren't the row: they're
-  the data at the next vector's start, decoded as a V2 of the same element size (the next element,
-  then the one after it if that's in the same 64 bits, else 0, then those again), or broadcast for
-  S formats. The VIF looks ahead without taking the data. Only Gran Turismo 4 fills, among the
-  games measured, with masks that choose the row for every filled field, which hides this.
 - **V4-5 with modes.** Offset and difference modes don't add the row to V4-5's fields, and its W
   is sometimes 0 where the alpha bit is set, under masks. No game measured uses V4-5.
 - **Mode 3** changes the row registers, unlike the emulator. No game measured uses it.

@@ -73,6 +73,7 @@ private:
     const u8* fourth_element(std::size_t offset, std::size_t kept, u32 position) const;
     void write_vector(const std::array<u32, 4>& source, bool has_data);
     void fill_cycles();
+    bool fill_vector(const u8* bytes, std::size_t at, std::size_t available, std::ptrdiff_t start);
     bool in_fill_cycle() const;
     bool stalled() const { return interrupt_stall_ || force_break_ || code_error_; }
     void start_core(std::optional<u32> address);

@@ -184,14 +184,17 @@ TEST_CASE("VIF: skipping leaves gaps") {
     CHECK(rig.data(2, 0) == 8);
 }
 
-TEST_CASE("VIF: filling reads less data than it writes") {
+TEST_CASE("VIF: filling reads less data than it writes, and fills from what comes next") {
     Rig rig;
 
-    rig.send({code(strow, 0, 0), 0x70, 0x71, 0x72, 0x73, code(stcycl, 0, 0x0201),
+    rig.send({code(strow, 0, 0), 0x70, 0x71, 0x72, 0x73, nop, nop, nop, code(stcycl, 0, 0x0201),
               code(unpack_s32, 2, 0), 7, code(unpack_s32, 1, 6), 9});
 
+    // The filled vector is the next word of the stream, not taken, here the next code in the same
+    // quadword, as a PS2 fills (scripts/vif-unpack-probe's fill suite); not the row.
     CHECK(rig.data(0, 0) == 7);
-    CHECK(rig.data(1, 0) == 0x70);
+    CHECK(rig.data(1, 0) == code(unpack_s32, 1, 6));
+    CHECK(rig.data(1, 3) == code(unpack_s32, 1, 6));
     CHECK(rig.data(6, 0) == 9);
 }
 

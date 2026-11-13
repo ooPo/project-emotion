@@ -2503,6 +2503,14 @@ odd-textures`). The Z formats as textures read as their colour twins, as Gran Tu
 PSMZ24. A transfer in format 0x3F, which Ōkami sends, writes nibble pairs into a corner of the
 area by no rule found yet.
 
+### VIF filling looks ahead
+
+*Measured earlier, now modelled.* A vector the VIF fills while WL is more than CL is the data at
+the next vector's start, taken as a V2 of its element size, or broadcast, or for V4-5 the next
+pixel: 209 of 211 filled vectors, all V4-5's. Modelled, the fill suite went from 4 of 52 tests
+matching to 50, cycles from 24 of 40 to 37, modes from 25 of 56 to 39. Two V3-32 vectors take
+the element before, by no rule found.
+
 ## Still unexplained
 
 - What the block at `0x1A000000` is.
@@ -2517,6 +2525,7 @@ area by no rule found yet.
 - Why the SPU2's reverb sometimes leaves -2 where the emulator leaves -1 around a burst.
 - What bit 4 of the SPU2's IRQ flags (0x7C2) is, which comes and goes with no IRQ.
 - What a GS transfer in format 0x3F writes, and where.
+- Why two of VIF1's filled V3-32 vectors take the element before the next vector's start.
 - Why the CDVD's reads stream four times slower from partway into an ECC block.
 - Why the CDVD's reads with N 0x08 pause every 64 sectors, and why at speed 0x02 they stream
   slower towards the outside of the disc.
