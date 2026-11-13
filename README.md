@@ -45,10 +45,11 @@ Games' pictures aren't ours to publish, so these are all homebrew or made here, 
 - Sega Genesis Collection, its menus and movies, and Sonic the Hedgehog in Green Hill Zone.
 - Disgaea: Hour of Darkness, its title, opening and battles.
 - Katamari Damacy, through its tutorial, with analog sticks.
-- Final Fantasy X, from a new game through its opening to Tidus walking in Zanarkand.
-- Gran Turismo 4's and Ōkami's openings, and Shadow of the Colossus's, slowly.
-- Jak and Daxter: The Lost Frontier to its first screen, Tekken Tag Tournament's demo to its
-  character select, and Tekken 5's demo through its opening film.
+- Final Fantasy X, from a new game through its opening, Zanarkand and the blitzball film, to
+  Tidus in the ruins after it.
+- Gran Turismo 4's opening to a race, Ōkami's opening, and Shadow of the Colossus's, slowly.
+- Jak and Daxter: The Lost Frontier to its first screen, Tekken Tag Tournament's demo through
+  its character select into a fight, and Tekken 5's demo through its opening film.
 - Homebrew built with PS2SDK, including gsKit samples, `libmpeg` and the draw samples.
 
 [The plan](docs/plan.md) keeps what's open.

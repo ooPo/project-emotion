@@ -33,8 +33,8 @@ sticks = ["left:128,255@262+12", "left:255,128@301+1.5", "left:128,255@337+6", "
 # 90: the campfire, the heaviest scene so far. 260: Tidus under the player's control in Zanarkand.
 # 300: named, among the fans on the dock, under control again. 384: over the city, on the way to
 # the stadium. 484: on the highway, the story told, under control. 538: at the stadium, before
-# the blitzball film, which decodes into noise and blocks.
-checkpoints = [90, 260, 300, 384, 484, 538]
+# the blitzball film, which plays through Sin's attack. 720: after it, in the ruins.
+checkpoints = [90, 260, 300, 384, 484, 538, 720]
 
 [gt4]
 disc = "Gran Turismo 4 (USA) (v2.00).iso"
