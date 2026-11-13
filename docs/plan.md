@@ -460,7 +460,8 @@ scene and the unit tests, and none measurably faster, so each is kept as a patch
   call and halves the EE's blocks there (1,064 million to 528 million), with SotC no faster.
 - `batched-messages.patch`: stream items sent one after another to the same stream at the same
   time travel as one message (93% of them in GT4), saved one per item so states don't change.
-  The graphics domain was busy 64% of the time rather than 71%, and GT4 no faster.
+  The graphics domain was busy 64% of the time rather than 71%, and GT4 no faster. (It missed
+  most of the messages, which are calls rather than items; batched as well, below, it pays.)
 
 What they show is that the time is in real work, not in what can be skipped. On one thread GT4's
 race takes 80 s for its 20 s, about 34 s of it the EE's work, 27 s the graphics domain's and 15 s
@@ -499,6 +500,27 @@ taking the timer interrupt an instruction late (see discoveries). AsmJit comes f
 `libasmjit-dev`. Still chained through C++ are blocks entered after a mode change, at the
 slice's end, and returns to different callers through JR, which an exit's one link can't follow:
 in SotC, 27% of blocks.
+
+**The graphics domain's work, 2026-11-13.** On one thread, drawing on the GPU, VU1's dispatch is
+only 3% to 5% of GT4's, SotC's and the ruins' time, and its arithmetic 1% to 8%. Messages between
+domains are 7% to 17%, allocation 6% to 12% and the scheduler 6%, with `memmove` the largest single
+function: the cost of the domains, not of VU1. Almost every message is a call, not a stream item:
+of GT4's 500 million, 499 million are the GIF writing a GS register, two for each quadword of an
+image, and 96% follow one to the same handler at the same time. Those calls now travel together
+too, their arguments beside the messages as stream items are, saved one per call so states don't
+change; a handler may take in arrivals, so delivery looks its message up again for each.
+
+| scene | linked | batched as well |
+|---|---|---|
+| katamari-tutorial | 228% | 243% |
+| disgaea-battle-demo | 186% | 203% |
+| ffx-film | 99% | 102% |
+| ffx-ruins | 70% | 74% |
+| gt4-race | 45% | 47% |
+| sotc-opening, ttt-fight, sonic-green-hill | 26%, 80%, 348% | 26%, 80%, 349% |
+
+The graphics domain did GT4's 20 s in 26 s of work rather than 31 s, and waits on the EE now; on
+one thread GT4 took 79 s rather than 84 s. Every frame is the same.
 
 - [x] Heavy scenes in the benchmark, profiled, with the JIT's counts: a baseline
 - [x] AsmJit proved on one hot piece: identical results, faster, pinned

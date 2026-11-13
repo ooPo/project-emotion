@@ -4,6 +4,7 @@
 #include "sim/scheduler.h"
 
 #include <algorithm>
+#include <bit>
 #include <cassert>
 #include <cstdio>
 #include <cstdlib>
@@ -142,6 +143,10 @@ void Clock::add_domain(Scheduler& scheduler) {
     const std::size_t count = domains_.size();
     for (const auto& each : domains_) {
         each->outgoing.resize(count);
+        each->outgoing_items.resize(count);
+        each->arrival_items.resize(count);
+        each->taking_items.resize(count);
+        each->pending_items.resize(count);
         each->waited_on.assign(count, {});
     }
     latency_.assign(count * count, lookahead_);
@@ -233,12 +238,16 @@ void Clock::hand_over(Domain& from) {
             continue;
         }
         Domain& to = *domains_[index];
+        std::vector<u128>& items = from.outgoing_items[index];
         {
             const std::lock_guard lock{to.arrivals_lock};
             to.arrivals.insert(to.arrivals.end(), batch.begin(), batch.end());
+            std::vector<u128>& arrived = to.arrival_items[from.index];
+            arrived.insert(arrived.end(), items.begin(), items.end());
             to.has_arrivals.store(true, std::memory_order_release);
         }
         batch.clear();
+        items.clear();
     }
 }
 
@@ -274,14 +283,21 @@ void Clock::post(u32 from, u32 to, u32 handler, const Arguments& arguments) {
     const Domain& receiver = *domains_[to];
     check_route(sender, receiver.index);
     ++sender.messages;
-    arrive(sender, receiver,
-           Message{sender.scheduler->now() + latency(sender.index, receiver.index),
-                   sender.index,
-                   sender.sent++,
-                   handler,
-                   0,
-                   arguments,
-                   {}});
+    const Tick time = sender.scheduler->now() + latency(sender.index, receiver.index);
+    sender.outgoing_items[receiver.index].push_back(std::bit_cast<u128>(arguments));
+
+    // Straight after a call of the same handler at the same time, it joins that one's message.
+    std::vector<Message>& outgoing = sender.outgoing[receiver.index];
+    if (!outgoing.empty()) {
+        Message& last = outgoing.back();
+        if (last.is_stream == 0 && last.target == handler && last.time == time &&
+            last.sequence + last.count == sender.sent) {
+            ++last.count;
+            ++sender.sent;
+            return;
+        }
+    }
+    arrive(sender, receiver, Message{time, sender.index, sender.sent++, handler, 0, 1});
 }
 
 void Clock::send(u32 from, u32 stream, const u128& item) {
@@ -289,14 +305,22 @@ void Clock::send(u32 from, u32 stream, const u128& item) {
     const u32 receiver = stream_domains_[stream];
     check_route(sender, receiver);
     ++sender.messages;
+    const Tick time = sender.scheduler->now() + latency(sender.index, receiver);
+    sender.outgoing_items[receiver].push_back(item);
+
+    // Straight after an item to the same stream at the same time, it joins that one's message.
+    std::vector<Message>& outgoing = sender.outgoing[receiver];
+    if (!outgoing.empty()) {
+        Message& last = outgoing.back();
+        if (last.is_stream != 0 && last.target == stream && last.time == time &&
+            last.sequence + last.count == sender.sent) {
+            ++last.count;
+            ++sender.sent;
+            return;
+        }
+    }
     arrive(sender, *domains_[receiver],
-           Message{sender.scheduler->now() + latency(sender.index, receiver),
-                   sender.index,
-                   sender.sent++,
-                   stream,
-                   1,
-                   {},
-                   item});
+           Message{time, sender.index, sender.sent++, stream, 1, 1});
 }
 
 // The furthest a domain can run without missing anything sent to it.
@@ -322,6 +346,12 @@ void Clock::take_arrivals(Domain& domain) {
         domain.has_arrivals.store(false, std::memory_order_relaxed);
         const std::lock_guard lock{domain.arrivals_lock};
         arrived.swap(domain.arrivals);
+        domain.taking_items.swap(domain.arrival_items);
+    }
+    for (std::size_t sender = 0; sender < domain.taking_items.size(); ++sender) {
+        if (!domain.taking_items[sender].empty()) {
+            domain.pending_items[sender].append(domain.taking_items[sender]);
+        }
     }
     if (arrived.empty()) {
         return;
@@ -364,18 +394,36 @@ Tick Clock::next_delivery(const Domain& domain) const {
 // Hands over everything due by now, in order. A stream item that finds no room waits, and so does
 // everything behind it, which keeps the order.
 void Clock::deliver(Domain& domain, Tick now) {
-    while (domain.delivered < domain.pending.size() &&
-           domain.pending[domain.delivered].time <= now) {
-        const Message& message = domain.pending[domain.delivered];
-        if (message.is_stream != 0) {
-            if (!streams_[message.target](message.item)) {
+    // A handler or stream may take in arrivals, which can move pending, so each item looks its
+    // message up again.
+    const auto current = [&domain]() -> Message& { return domain.pending[domain.delivered]; };
+    while (domain.delivered < domain.pending.size() && current().time <= now) {
+        const u32 sender = current().sender;
+        const u32 target = current().target;
+        if (current().is_stream != 0) {
+            ItemQueue& items = domain.pending_items[sender];
+            const auto& accept = streams_[target];
+            while (current().count > 0 && accept(items.front())) {
+                items.pop();
+                --current().count;
+                ++current().sequence;
+            }
+            if (current().count > 0) {
                 domain.held_until =
                     domain.scheduler->has_processes() ? now + retry_delay : waiting_for_room;
                 break;
             }
             domain.held_until = 0;
         } else {
-            handlers_[message.target](message.arguments);
+            ItemQueue& items = domain.pending_items[sender];
+            const auto& handle = handlers_[target];
+            while (current().count > 0) {
+                const auto arguments = std::bit_cast<Arguments>(items.front());
+                items.pop();
+                --current().count;
+                ++current().sequence;
+                handle(arguments);
+            }
         }
         ++domain.delivered;
     }
@@ -655,6 +703,42 @@ void Clock::serialize(StateArchive& archive) {
     for (const auto& domain : domains_) {
         take_arrivals(*domain);
         compact(*domain, true);
-        archive(domain->pending, domain->sent, domain->held_until);
+
+        // Saved as one message per stream item, as they were once sent.
+        std::vector<SavedMessage> saved;
+        if (!archive.loading()) {
+            std::vector<std::size_t> taken(domains_.size(), 0);
+            for (const Message& message : domain->pending) {
+                const SavedMessage base{message.time,   message.sender,    message.sequence,
+                                        message.target, message.is_stream, {},
+                                        u128{}};
+                const ItemQueue& items = domain->pending_items[message.sender];
+                for (u32 i = 0; i < message.count; ++i) {
+                    SavedMessage single = base;
+                    single.sequence = message.sequence + i;
+                    const u128 payload = items.items[items.head + taken[message.sender]++];
+                    if (message.is_stream != 0) {
+                        single.item = payload;
+                    } else {
+                        single.arguments = std::bit_cast<Arguments>(payload);
+                    }
+                    saved.push_back(single);
+                }
+            }
+        }
+        archive(saved, domain->sent, domain->held_until);
+        if (archive.loading()) {
+            domain->pending.clear();
+            domain->delivered = 0;
+            for (ItemQueue& items : domain->pending_items) {
+                items = {};
+            }
+            for (const SavedMessage& single : saved) {
+                domain->pending.push_back(Message{single.time, single.sender, single.sequence,
+                                                  single.target, single.is_stream, 1});
+                domain->pending_items[single.sender].items.push_back(
+                    single.is_stream != 0 ? single.item : std::bit_cast<u128>(single.arguments));
+            }
+        }
     }
 }

@@ -145,14 +145,50 @@ private:
     std::string trace_path_;
     std::chrono::steady_clock::time_point trace_epoch_;
 
+    // Stream items sent one after another, to the same stream at the same time, travel as one
+    // message, which holds their count, and so do calls of the same handler; the items and the
+    // calls' arguments go in order beside the messages, by sender. Each still has a sequence
+    // number of its own, so a message saved as one per item or call, as SavedMessage, is just
+    // what sending them singly would have made.
     struct Message {
         Tick time;
         u32 sender;
+        u64 sequence; // Of its first item or call
+        u32 target;   // A handler, or a stream
+        u32 is_stream;
+        u32 count; // Items or calls, each delivered in turn
+    };
+    struct SavedMessage {
+        Tick time;
+        u32 sender;
         u64 sequence;
-        u32 target; // A handler, or a stream
+        u32 target;
         u32 is_stream;
         Arguments arguments;
         u128 item;
+    };
+
+    // Items and calls' arguments from one sender, in the order sent, taken from the front as
+    // they're delivered.
+    struct ItemQueue {
+        std::vector<u128> items;
+        std::size_t head = 0;
+
+        const u128& front() const { return items[head]; }
+        void pop() {
+            if (++head == items.size()) {
+                items.clear();
+                head = 0;
+            }
+        }
+        void append(std::vector<u128>& more) {
+            if (head > 0 && head * 2 >= items.size()) {
+                items.erase(items.begin(), items.begin() + static_cast<std::ptrdiff_t>(head));
+                head = 0;
+            }
+            items.insert(items.end(), more.begin(), more.end());
+            more.clear();
+        }
     };
 
     struct Domain {
@@ -165,12 +201,16 @@ private:
         // What it has sent each domain since it last published, which no domain can need until
         // it publishes a time past them, so they go over then, a batch at a time.
         std::vector<std::vector<Message>> outgoing;
+        std::vector<std::vector<u128>> outgoing_items; // Their items and arguments, by receiver
 
         std::mutex arrivals_lock;
         std::atomic<bool> has_arrivals{false}; // So that taking none needs no lock
         std::vector<Message> arrivals;         // Batches handed over, not yet taken in
         std::vector<Message> taking;           // Where arrivals go to be taken, keeping room
         std::vector<Message> pending;          // Taken in, waiting for their time, in order
+        std::vector<std::vector<u128>> arrival_items; // Items and arguments handed over, by sender
+        std::vector<std::vector<u128>> taking_items;
+        std::vector<ItemQueue> pending_items; // Items and arguments taken in, by sender
         std::size_t delivered = 0;             // How many at the front of pending are done
         Tick held_until = 0;                   // A stream item found no room, and tries again then
         u64 sent = 0;

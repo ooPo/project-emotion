@@ -489,3 +489,91 @@ TEST_CASE("a quiet follower's messages arrive just as they would have") {
 TEST_CASE("a quiet follower that sends the leader anything is a mistake") {
     CHECK_THROWS(gated_trace(true, true));
 }
+
+namespace {
+
+// Pushes several items at once, at one time, as a DMA burst does, which travel together.
+class BurstSource : public Process {
+public:
+    explicit BurstSource(Scheduler& scheduler) : Process{scheduler, "burst source", 1} {}
+
+    Output<u128> output;
+
+    void serialize(StateArchive& archive) { archive(next_); }
+
+private:
+    void main() override {
+        for (;;) {
+            for (int i = 0; i < 1 + next_ % 5; ++i) {
+                u128 item{};
+                item.words[0] = static_cast<u32>(next_);
+                if (!output.try_push(item)) {
+                    break;
+                }
+                ++next_;
+            }
+            wait_parked(4 + next_ % 3);
+        }
+    }
+
+    int next_ = 1;
+};
+
+} // namespace
+
+TEST_CASE("a burst sent at one time arrives in order, and saves and resumes exactly") {
+    const auto build = [](std::vector<Received>& trace) {
+        MachineBuilder m{Scheduler::default_slice, window};
+        auto& sink = m.add<Sink>(trace);
+        m.use_domain(1);
+        auto& source = m.add<BurstSource>();
+        m.connect(source.output, sink.input, "pipe", 3); // Room for less than a burst
+        return m.build();
+    };
+
+    std::vector<Received> whole;
+    Machine uninterrupted = build(whole);
+    uninterrupted.run_until(1000);
+    const std::vector<u8> state = uninterrupted.save_state();
+    const std::size_t saved_at = whole.size();
+    uninterrupted.run_until(3000);
+
+    for (std::size_t i = 0; i < whole.size(); ++i) {
+        INFO("item " << i);
+        CHECK(whole[i].value == static_cast<int>(i) + 1);
+    }
+
+    std::vector<Received> resumed_trace;
+    Machine resumed = build(resumed_trace);
+    resumed.load_state(state);
+    resumed.run_until(3000);
+
+    REQUIRE(!resumed_trace.empty());
+    CHECK(std::vector<Received>(whole.begin() + static_cast<std::ptrdiff_t>(saved_at),
+                                whole.end()) == resumed_trace);
+}
+
+TEST_CASE("calls made together arrive in order, each a lookahead after the sender's time") {
+    MachineBuilder m{Scheduler::default_slice, window};
+    auto& listener = m.add<Ticker>(Tick{1000000});
+    m.use_domain(1);
+    auto& sender = m.add<Ticker>(Tick{40});
+    const auto call = m.link(&sender, &listener, [&listener](int value) { listener.hear(value); });
+    sender.on_tick = [call](int tick) {
+        for (int i = 0; i < 3; ++i) {
+            call(tick * 10 + i); // Three calls at one time, which travel as one message
+        }
+    };
+    listener.on_tick = [](int) {};
+
+    Machine machine = m.build();
+    machine.run_until(450);
+
+    std::vector<Received> expected;
+    for (int tick = 1; tick <= 8; ++tick) {
+        for (int i = 0; i < 3; ++i) {
+            expected.push_back({tick * 10 + i, static_cast<Tick>(tick * 40 + 100)});
+        }
+    }
+    CHECK(listener.heard == expected);
+}
