@@ -493,6 +493,8 @@ fault becomes a small test, run on the PS2, fixed, and documented.
 - [x] DMA chains to the GIF and into the scratchpad, and out of it, measured
       (`scripts/gif-packet-probe`): all match but SPR-to's TTE, which writes whole tags, fixed;
       the MFIFO drained by the GIF matches
+- [x] The Z formats as textures, and formats 0x09 and 0x3F, measured (`scripts/gs-probe --only
+      odd-textures`): 0x09 samples as PSMCT24, fixed; 0x3F's transfer measured, not modelled
 - [x] BDEC's empty macroblocks measured (`--only bdec-empty`): MPEG-2's match; MPEG-1's is an
       error, fixed
 - [x] IDEC measured (`scripts/ipu-probe --only idec`): slices decode as the emulator had them;

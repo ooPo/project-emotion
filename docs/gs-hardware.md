@@ -447,6 +447,21 @@ PS2SDK's draw samples (`scripts/ps2sdk-samples`):
 - **texture**: after a screen clear whose sprites run off the right of the 2048-pixel window, a
   read back from local memory moves nothing, though FINISH arrives. Why isn't known.
 
+### Z formats as textures, and formats that aren't
+
+The `odd-textures` suite samples textures in each Z format, as Gran Turismo 4 samples its
+PSMZ24 depth buffer with MODULATE, and in format 0x09, which Final Fantasy X sends, and makes a
+transfer in format 0x3F, which Ōkami sends.
+
+- **PSMZ32, PSMZ24, PSMZ16 and PSMZ16S read as textures** as PSMCT32, PSMCT24, PSMCT16 and
+  PSMCT16S do, alpha expanded by TEXA, under DECAL and MODULATE. All match.
+- **Format 0x09 is sampled as PSMCT24,** every pixel of eight cells; the emulator had drawn
+  nothing. It now reads it so; the census still records the 0x09 written.
+- **A transfer in format 0x3F writes something,** but by no rule found: of a 64 by 16 transfer
+  of 32-bit words, 124 pixels in an 8 by 16 corner, each only its top byte, both nibbles the
+  same. No real format's layout matches. The emulator writes nothing; it's measured, not
+  modelled.
+
 ## Still to measure
 
 - The exact arithmetic of colour, Z and texture coordinates across triangles, within and

@@ -290,6 +290,12 @@ void Gs::draw_primitive() {
     primitive.scanmsk = registers_[reg_scanmsk];
 
     gs_usage::note_primitive(primitive, attributes, registers_[reg_prmodecont] != 0);
+    // Format 0x09 isn't a texture format, but a PS2 samples it as PSMCT24 (scripts/gs-probe's
+    // odd-textures), and Final Fantasy X draws with it. The census keeps what was written.
+    constexpr u64 tex0_psm = u64{0x3F} << 20;
+    if ((primitive.tex0 & tex0_psm) == u64{0x09} << 20) {
+        primitive.tex0 = (primitive.tex0 & ~tex0_psm) | u64{0x01} << 20;
+    }
     submit_upload();
     drawing_->submit(primitive, clut_);
 

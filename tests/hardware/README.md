@@ -204,6 +204,9 @@ yet.
 | Depth test off | ZTE 0 passes every pixel and writes no Z | Fixed |
 | Z buffer layout | With the frame in a Z format, the Z buffer is laid out as a colour buffer | Fixed |
 | Masks, FIX blending, Z formats | FBMSK, SCANMSK, (Cs - Cd) * FIX + Cd, PSMZ24 and PSMCT16S frames, PSMZ16S depth | Matches |
+| Z formats as textures | Read as their colour twins, alpha expanded by TEXA | Matches |
+| Texture format 0x09 | Sampled as PSMCT24 | Fixed |
+| Transfer format 0x3F | Writes nibble pairs into a corner, by no rule found | Measured |
 | AA1 | Edges of antialiased lines and triangles | Open; measured |
 
 ### VU1, in [vu-hardware.md](../../docs/vu-hardware.md)

@@ -1032,6 +1032,76 @@ def texture_formats(seed):
     return commands
 
 
+PSMZ16 = 0x32
+PSM_INVALID_TEXTURE, PSM_INVALID_TRANSFER = 0x09, 0x3F  # As Final Fantasy X and Ōkami send
+
+
+def z_textures(seed):
+    """What the census found games sample and send in formats the other suites don't: textures
+    in the Z formats, PSMZ24 as Gran Turismo 4 samples its depth buffer, with MODULATE; a texture
+    in format 0x09, which Final Fantasy X samples; and a transfer in format 0x3F, which Ōkami
+    sends. The cells draw sprites over the textures, with TEXA varied, DECAL with the texture's
+    alpha or MODULATE; the transfer lands in a page of its own, read back as 32-bit words."""
+    random_ = random.Random(seed)
+    commands = Commands()
+    setup(commands)
+    clear(commands)
+    formats = [PSMZ32, PSMZ24, PSMZ16, PSMZ16S, PSM_INVALID_TEXTURE]
+    bits = {PSMZ32: 32, PSMZ24: 24, PSMZ16: 16, PSMZ16S: 16}
+    base = {}
+    for n, psm in enumerate(formats):
+        block = (TEXTURE_PAGE + 8 * n) * 32
+        base[psm] = block
+        if psm == PSM_INVALID_TEXTURE:
+            # Its texels, whatever it makes of them, from 32-bit words.
+            upload(commands, block, 2, PSMCT32, 64, 64,
+                   [random_.getrandbits(32) for _ in range(64 * 64)])
+            continue
+        BITS_PER_PIXEL[psm] = bits[psm]
+        values = [random_.getrandbits(bits[psm]) for _ in range(64 * 64)]
+        if bits[psm] == 16:
+            values = [v if random_.random() < 0.8 else v & 0x8000 for v in values]
+        upload_packed(commands, block, 2, psm, 64, 64, values)
+    commands.reg(CLAMP_1, 0)
+    commands.reg(TEX1_1, 0)
+    for index, (x, y) in enumerate(cells()):
+        if index >= 4 * len(formats) * 2:
+            break
+        scissor(commands, x, y, x + CELL - 1, y + CELL - 1)
+        psm = formats[index % len(formats)]
+        modulate = (index // len(formats)) % 2 == 1
+        commands.reg(TEXA, random_.randrange(256) | (random_.randrange(2) << 15) |
+                     (random_.randrange(256) << 32))
+        commands.reg(TEX0_1, base[psm] | (2 << 14) | (psm << 20) | (6 << 26) | (6 << 30) |
+                     (1 << 34) | ((0 if modulate else 1) << 35))
+        commands.reg(PRIM, SPRITE | TEXTURED | USE_UV)
+        if modulate:
+            color(commands, random_.randrange(256), random_.randrange(256),
+                  random_.randrange(256), random_.randrange(256))
+        else:
+            color(commands, 0x80, 0x80, 0x80)
+        u0, v0 = random_.randrange(48), random_.randrange(48)
+        commands.reg(UV, (u0 * 16) | ((v0 * 16) << 16))
+        vertex(commands, x * 16, y * 16)
+        commands.reg(UV, ((u0 + 16) * 16) | ((v0 + 16) * 16 << 16))
+        vertex(commands, (x + CELL) * 16, (y + CELL) * 16)
+    commands.read(FRAME_PAGE, PSMCT32)
+    # The transfer in format 0x3F, 64 by 16 of 32-bit words, into a page cleared first.
+    transfer_page = TEXTURE_PAGE + 8 * len(formats)
+    upload(commands, transfer_page * 32, WIDTH // 64, PSMCT32, WIDTH, 32, [0] * (WIDTH * 32))
+    words = [random_.getrandbits(32) for _ in range(64 * 16)]
+    commands.reg(BITBLTBUF, (transfer_page * 32 << 32) | ((WIDTH // 64) << 48) |
+                 (PSM_INVALID_TRANSFER << 56))
+    commands.reg(TRXPOS, 0)
+    commands.reg(TRXREG, 64 | (16 << 32))
+    commands.reg(TRXDIR, 0)
+    for i in range(0, len(words), 2):
+        commands.reg(HWREG, words[i] | (words[i + 1] << 32))
+    commands.reg(TEXFLUSH, 0)
+    commands.read(transfer_page, PSMCT32, 32)
+    return commands
+
+
 def texture_functions(seed):
     """Gouraud triangles and flat sprites over a random 32-bit texture, with every texture
     function and with the texture's alpha or the vertex's, over a random background, half of
@@ -1262,6 +1332,7 @@ SUITES = {
     "marked-mipmaps": lambda: marked_mipmaps(32, [0, 1, 2, 3, 4, 5]),
     "marked-bilinear-mipmaps": lambda: marked_mipmaps(33, [1, 4, 5]),
     "texture-formats": lambda: texture_formats(34),
+    "odd-textures": lambda: z_textures(45),
     "depth-tests": lambda: depth_tests(40),
     "frame-masks": lambda: frame_masks(41),
     "blend-fix": lambda: blend_fix(42),

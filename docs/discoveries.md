@@ -2495,6 +2495,14 @@ stalls it with ER1 in STAT, CODE holding it, and nothing after it runs. The emul
 them (`scripts/vif-unpack-probe --only vif0`). Everything games send VIF0, chains with TTE, MPG
 and the cycle and mask codes, matches.
 
+### Texture format 0x09 is PSMCT24
+
+*Measured.* Final Fantasy X samples textures in format 0x09, which the manual doesn't list. A PS2
+samples it exactly as PSMCT24; the emulator drew nothing (`scripts/gs-probe --only
+odd-textures`). The Z formats as textures read as their colour twins, as Gran Turismo 4 uses
+PSMZ24. A transfer in format 0x3F, which Ōkami sends, writes nibble pairs into a corner of the
+area by no rule found yet.
+
 ## Still unexplained
 
 - What the block at `0x1A000000` is.
@@ -2508,6 +2516,7 @@ and the cycle and mask codes, matches.
   silences a core's input.
 - Why the SPU2's reverb sometimes leaves -2 where the emulator leaves -1 around a burst.
 - What bit 4 of the SPU2's IRQ flags (0x7C2) is, which comes and goes with no IRQ.
+- What a GS transfer in format 0x3F writes, and where.
 - Why the CDVD's reads stream four times slower from partway into an ECC block.
 - Why the CDVD's reads with N 0x08 pause every 64 sectors, and why at speed 0x02 they stream
   slower towards the outside of the disc.
