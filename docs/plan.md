@@ -406,20 +406,21 @@ command; the VUs as shaders, sequential and tied to the EE by round trips; Unico
 neither the R5900's extensions nor our timing; and LLVM, too slow to compile for a first tier,
 though perhaps one day an optimising tier for the hottest code, cached on disk.
 
-**Measured, 2026-11-13,** with the JIT and the software GS, threaded. The host's NVIDIA driver
-was mid-upgrade, so the GPU GS fell back to llvmpipe; GPU numbers come after a reboot, but the
-EE's side doesn't depend on them. Speed is guest time over host time; EE, gfx and GS are how busy
-each domain's thread was:
+**Measured, 2026-11-13,** with the JIT, threaded, drawing on the CPU and then, after a reboot
+finished a driver upgrade, on the GPU, which gave the same last frame in every scene. Speed is
+guest time over host time; EE, gfx and GS are how busy each domain's thread was, drawing on the
+CPU:
 
-| scene | speed | EE | IOP | gfx | GS | blocks run | instructions per block |
-|---|---|---|---|---|---|---|---|
-| ffx-film | 89% | 84% | 12% | 20% | 16% | 220 million | 8.9 |
-| ffx-ruins | 60% | 64% | 10% | 58% | 16% | 330 million | 7.2 |
-| gt4-race | 43% | 67% | 7% | 71% | 35% | 262 million | 6.6 |
-| sotc-opening | 20% | 70% | 3% | 61% | 17% | 1064 million | 5.5 |
-| ttt-fight | 53% | 98% | 6% | 7% | 10% | 1934 million | 4.4 |
+| scene | speed | on the GPU | EE | IOP | gfx | GS | blocks run | instructions per block |
+|---|---|---|---|---|---|---|---|---|
+| ffx-film | 89% | 98% | 84% | 12% | 20% | 16% | 220 million | 8.9 |
+| ffx-ruins | 60% | 69% | 64% | 10% | 58% | 16% | 330 million | 7.2 |
+| gt4-race | 43% | 45% | 67% | 7% | 71% | 35% | 262 million | 6.6 |
+| sotc-opening | 20% | 27% | 70% | 3% | 61% | 17% | 1064 million | 5.5 |
+| ttt-fight | 53% | 60% | 98% | 6% | 7% | 10% | 1934 million | 4.4 |
 
-The light scenes run at 148% to 251%. What the profiles show, against the guesses:
+The light scenes run at 148% to 251% drawing on the CPU, and 176% to 282% on the GPU. What the
+profiles show, against the guesses:
 
 - **The EE's thread is the critical path everywhere**, but in the ruins, GT4 and SotC it spends
   30% to 36% of its time held behind the other domains (`--stats`), millions of times per scene:
@@ -475,8 +476,7 @@ scheduler are still 15% to 35% of the time, which the batching could matter for 
 of instructions handed to the interpreter and slow memory accesses by instruction, from
 `--stats`.
 
-- [x] Heavy scenes in the benchmark, profiled, with the JIT's counts: a baseline (GPU numbers
-      after a reboot)
+- [x] Heavy scenes in the benchmark, profiled, with the JIT's counts: a baseline
 - [ ] AsmJit proved on one hot piece: identical results, faster, pinned
 - [ ] An IR between decoding and code generation, and the JIT built out on it
 - [ ] An AArch64 backend, if wanted
