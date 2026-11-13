@@ -102,6 +102,18 @@ exactly as the exact transform does, rounded to nearest. Its result then wraps a
 before it's held to −256..255, so a sample far past 255 can come out as −256, or anywhere: 1191
 gives 167. Random macroblocks now match a PS2's in 98% to 99.9% of samples.
 
+### A macroblock with no blocks coded
+
+The `bdec-empty` suite decodes non-intra macroblocks whose coded block pattern is 0, as Gran
+Turismo 4 sends, each starting a stream: in a real one VDEC reads a header before each, and a
+coded macroblock followed straight away by the pattern's eight zeros makes BDEC look for a
+start code instead. In MPEG-2, with Gran Turismo 4's settings or plainer ones, DC reset or not,
+field DCT or not, every one matches: 9 bits read, a CBP of 0, nothing coded.
+
+- **MPEG-1 has no code for a pattern of 0, and a PS2 takes it as an error:** ECD set, no bits
+  read, a CBP of 0, and BDEC not finishing. The emulator had decoded it as an empty macroblock;
+  now it gives the error.
+
 ### IDEC
 
 The `idec` suite decodes slices of intra macroblocks with IDEC, straight to pixels, as Gran

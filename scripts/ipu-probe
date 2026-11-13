@@ -517,6 +517,39 @@ def chains_suite():
     return probe
 
 
+def bdec_empty():
+    """Non-intra macroblocks with no blocks coded, as Gran Turismo 4 sends: a coded block pattern
+    of 0, each starting a stream of its own, as in a real one, where VDEC reads a header before
+    each: a coded macroblock followed straight away by the pattern's eight zeros would make
+    BDEC look for a start code instead. With Gran Turismo 4's settings and plainer ones, with DC
+    reset and field DCT in the command, and in MPEG-1, which has no code for it."""
+    rng = random.Random("bdec empty")
+    probe = Probe()
+    gt4 = 2 << DCP_SHIFT | QST | IVF
+    for control, name in [(gt4, "as Gran Turismo 4"), (0, "plain"), (MP1, "MPEG-1")]:
+        for reset in (False, True):
+            for field in (False, True):
+                stream = mpeg.Bits()
+                stream.code(TABLES.patterns[0])
+                out = mpeg.Bits()
+                for _ in range(2):
+                    for byte in random_matrix(rng):
+                        out.put(byte, 8)
+                out.code("".join(stream.text))
+                out.start_code(SEQUENCE_END)
+                out.align()
+                label = f"{name}{', DC reset' if reset else ''}{', field DCT' if field else ''}"
+                probe.reset()
+                probe.control(control)
+                probe.feed(out.to_bytes() + bytes(64))
+                probe.command(f"{label}: SETIQ intra", SETIQ << 28)
+                probe.command(f"{label}: SETIQ non-intra", SETIQ << 28 | 1 << 27)
+                word = (BDEC << 28 | int(reset) << 26 | int(field) << 25 |
+                        rng.choice([2, 8, 20]) << 16)
+                probe.command(f"{label}: BDEC", word, MACROBLOCK_OUT_QWC, "raw16")
+    return probe
+
+
 def idec_suite():
     """IDEC, which decodes a slice of intra macroblocks straight to pixels, as Gran Turismo 4 does
     (RGB32, nonlinear quantiser, intra VLC table 1, DC precision 2), and with each option of its
@@ -608,6 +641,7 @@ SUITES = {
     "csc": csc_suite,
     "chains": chains_suite,
     "idec": idec_suite,
+    "bdec-empty": bdec_empty,
 }
 
 

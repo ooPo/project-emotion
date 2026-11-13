@@ -225,6 +225,7 @@ yet.
 | Alternate scan | Coefficients weighted by their place in the block, as the standard says | Fixed; `libmpeg` decodes it exactly |
 | Samples | The inverse DCT is exact, then wraps at 10 bits before saturating | Fixed; 98–99.9% of random samples |
 | Last samples | Rounding at halves, overflow inside the transform | Open |
+| Empty macroblocks | A coded block pattern of 0 in MPEG-2 matches; in MPEG-1 it's an error that reads nothing | Fixed |
 | IDEC | Slices read as the manual says, to RGB32 and RGB16, dithered, signed; CBP 0x3F after | Fixed; pixels as BDEC's last samples |
 | Channel 4 chains | CNT, NEXT, REF, REFE feed as the manual says; resumed partway, it goes on to the next tag whatever CHCR's TAG says | Fixed |
 | Channel 4 CALL | Nothing is delivered | Measured |

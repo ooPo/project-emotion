@@ -472,6 +472,13 @@ std::optional<IpuDecoded> ipu_decode_macroblock(const IpuBitstream& stream,
             decoded.error = true;
             return decoded;
         }
+        // MPEG-1 has no code for a pattern of 0: a PS2 takes it as an error, reads nothing, and
+        // shows a CBP of 0 (scripts/ipu-probe's bdec-empty).
+        if (settings.mpeg1 && entry.level == 0) {
+            decoded.error = true;
+            decoded.coded_blocks = 0;
+            return decoded;
+        }
         reader.skip(entry.length);
         decoded.coded_blocks = entry.level;
     }
