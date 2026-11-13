@@ -476,8 +476,32 @@ scheduler are still 15% to 35% of the time, which the batching could matter for 
 of instructions handed to the interpreter and slow memory accesses by instruction, from
 `--stats`.
 
+**Linking blocks, 2026-11-13.** Counted by what ends them, 82% to 97% of the blocks the EE runs
+end at a branch, and 85% to 97% were entered from the last through `chain()`, a call into C++
+for every block. Each exit now calls a small routine, written with AsmJit, the first code that is,
+which goes straight on to the block the exit last led to when its link holds: made in the
+current link epoch, which moves on with the translation, the TLB, forgotten code, tracing and
+breakpoints; for a jump through a register, made for the same address; with Count not reaching
+Compare and the run having the cycles. The cycles a block hasn't reported carry into the next,
+which goes in past its own start. Assembled into every exit, the checks made GT4 slower, at 40%
+rather than 46%, by the code's size; shared, they cost five bytes and a call an exit.
+
+| scene | before | linked |
+|---|---|---|
+| ttt-fight | 60% | 80% |
+| sonic-green-hill | 281% | 348% |
+| ffx-film | 97% | 99% |
+| katamari-tutorial, disgaea-battle-demo | 228%, 177% | 228%, 186% |
+| ffx-ruins, gt4-race, sotc-opening | 69%, 46%, 27% | 70%, 45%, 26% |
+
+Every frame is the same, and the system checks pass with the JIT. Building it found the JIT
+taking the timer interrupt an instruction late (see discoveries). AsmJit comes from Debian's
+`libasmjit-dev`. Still chained through C++ are blocks entered after a mode change, at the
+slice's end, and returns to different callers through JR, which an exit's one link can't follow:
+in SotC, 27% of blocks.
+
 - [x] Heavy scenes in the benchmark, profiled, with the JIT's counts: a baseline
-- [ ] AsmJit proved on one hot piece: identical results, faster, pinned
+- [x] AsmJit proved on one hot piece: identical results, faster, pinned
 - [ ] An IR between decoding and code generation, and the JIT built out on it
 - [ ] An AArch64 backend, if wanted
 
@@ -641,7 +665,7 @@ with PS2SDK.
 Install the tools and libraries:
 
 ```sh
-sudo apt install cmake ninja-build gdb ccache catch2 libboost-context-dev libsdl3-dev \
+sudo apt install cmake ninja-build gdb ccache catch2 libboost-context-dev libsdl3-dev libasmjit-dev \
     libvulkan-dev glslc vulkan-validationlayers mesa-vulkan-drivers
 ```
 

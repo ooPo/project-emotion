@@ -161,6 +161,7 @@ private:
     std::size_t blocks_start_ = 0;
     u64 (*enter_)(EeState*, EeJit*, const u8*, FastPages*) = nullptr;
     const u8* exit_ = nullptr;
+    std::array<const u8*, 2> link_checks_{}; // For a fixed target, and for one in R12
     std::vector<u8> unwind_info_;
 
     std::unordered_map<u32, std::unique_ptr<Block>> blocks_;

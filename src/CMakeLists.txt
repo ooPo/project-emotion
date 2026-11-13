@@ -52,6 +52,7 @@ add_library(ps2_ee STATIC
     ee/ee_intc.cpp
     ee/ee_interpreter.cpp
     ee/ee_jit.cpp
+    ee/ee_link.cpp
     ee/ee_poll_loop.cpp
     ee/ee_mmi.cpp
     ee/ee_mmu.cpp
@@ -59,7 +60,8 @@ add_library(ps2_ee STATIC
     ee/ee_system_registers.cpp
     ee/ee_timers.cpp
 )
-target_link_libraries(ps2_ee PUBLIC ps2_bus ps2_iop ps2_sim ps2_vu PRIVATE ps2_warnings)
+find_package(asmjit CONFIG REQUIRED)
+target_link_libraries(ps2_ee PUBLIC ps2_bus ps2_iop ps2_sim ps2_vu PRIVATE ps2_warnings asmjit::asmjit)
 
 add_library(ps2_gs STATIC
     gif/gif.cpp

@@ -106,6 +106,15 @@ public:
     bool overflowed() const { return overflowed_; }
     u8* at(std::size_t offset) const { return buffer_.data() + offset; }
 
+    // Where the next byte goes, for code assembled elsewhere for that address.
+    const u8* here() const { return buffer_.data() + used_; }
+    // Appends code assembled elsewhere.
+    void append(std::span<const u8> code) {
+        for (const u8 value : code) {
+            byte(value);
+        }
+    }
+
     // Loads and stores of a field at an offset from RBX, the guest state.
     void load64(Reg dst, s32 offset) { memory(true, 0x8B, dst, offset); }
     void load32(Reg dst, s32 offset) { memory(false, 0x8B, dst, offset); }
@@ -265,6 +274,13 @@ public:
         mov64(rax, reinterpret_cast<u64>(function));
         byte(0xFF);
         modrm(3, 2, rax);
+    }
+    // Calls code in the same buffer, within 2 GB.
+    void call_near(const u8* target) {
+        byte(0xE8);
+        const auto relative =
+            static_cast<s32>(target - (buffer_.data() + used_ + 4));
+        u32_(static_cast<u32>(relative));
     }
 
     // dst = dst op src, or dst op memory.

@@ -2536,6 +2536,16 @@ whole. (The R5900's loads don't wait for their result until it's used, which hid
 The emulator now finishes a running scratchpad transfer before any access to a DMAC register,
 and the films play cleanly. How long the EE waits isn't charged to it yet.
 
+### The JIT took the timer interrupt an instruction late
+
+*Observed.* The interpreter takes the timer interrupt before the instruction on whose cycle
+Count reaches Compare. The JIT ran a block through when Count reached Compare on its last
+instruction, a delay slot more often than not, and took the interrupt after it. Its test of the
+timer interrupt had never run its program: it set Status, which clears ERL, so in kernel mode
+the program's address went through the TLB and every fetch missed. Running from kseg0, with a
+handler at the R5900's interrupt vector, 0x80000200, it fails at every such point, and now passes
+at every Compare from 1 to 180. No game's frames changed.
+
 ## Still unexplained
 
 - What the block at `0x1A000000` is.

@@ -4,6 +4,7 @@
 
 #include "ee/ee_decoder.h"
 #include "ee/ee_exceptions.h"
+#include "ee/ee_link.h"
 #include "ee/x64_emitter.h"
 
 #include <sys/mman.h>
@@ -244,10 +245,13 @@ constexpr u32 delay_flag = 1u << 8;
 // Emits one block's instructions.
 class BlockCompiler {
 public:
+    // `link_checks` are the routines an exit calls to go straight on, for a target always the
+    // same and for one in R12.
     BlockCompiler(Emitter& emitter, const u8* exit, VectorUnits* vector_units,
-                  std::deque<VuFields>& macro_fields, std::deque<EeJit::ChainLink>& chain_links)
+                  std::deque<VuFields>& macro_fields, std::deque<EeJit::ChainLink>& chain_links,
+                  std::array<const u8*, 2> link_checks)
         : e_{emitter}, exit_{exit}, vector_units_{vector_units}, macro_fields_{macro_fields},
-          chain_links_{chain_links} {}
+          chain_links_{chain_links}, link_checks_{link_checks} {}
 
     struct Item {
         EeInstruction in;
@@ -346,10 +350,18 @@ private:
             return;
         }
         store_pc(target);
+        EeJit::ChainLink& link = chain_links_.emplace_back();
+        e_.mov64(x64::rcx, reinterpret_cast<u64>(&link));
+        e_.mov32(x64::rdx, counted_);
+        e_.call_near(link_checks_[target.dynamic ? 1 : 0]);
+        e_.test(true, x64::rax, x64::rax);
+        const Label unlinked = e_.jump(Cond::equal);
+        e_.jump_to(x64::rax);
+        e_.bind(unlinked);
         e_.mov(true, x64::rdi, x64::rbp);
         e_.mov(true, x64::rsi, x64::rbx);
         unreported(x64::rdx);
-        e_.mov64(x64::rcx, reinterpret_cast<u64>(&chain_links_.emplace_back()));
+        e_.mov64(x64::rcx, reinterpret_cast<u64>(&link));
         e_.call(reinterpret_cast<const void*>(&call_chain));
         e_.test(true, x64::rax, x64::rax);
         const Label onward = e_.jump(Cond::not_equal);
@@ -902,6 +914,7 @@ private:
     VectorUnits* vector_units_;
     std::deque<VuFields>& macro_fields_;
     std::deque<EeJit::ChainLink>& chain_links_;
+    std::array<const u8*, 2> link_checks_;
     u32 counted_ = 0; // Instructions so far in the block
     std::size_t linked_entry_ = 0;
     std::vector<Label> stops_;
@@ -984,6 +997,24 @@ void EeJit::write_trampoline() {
     e.pop(x64::rbp);
     e.pop(x64::rbx);
     e.ret();
+
+    // The routines exits call to go straight on to the next block, written with AsmJit.
+    const EeLinkCheck check{
+        static_cast<s32>(offsetof(ChainLink, entry)),
+        static_cast<s32>(offsetof(ChainLink, epoch)),
+        static_cast<s32>(offsetof(ChainLink, length)),
+        static_cast<s32>(offsetof(ChainLink, pc)),
+        &link_epoch_,
+        interpreter_.remaining_cycles_address(),
+        &blocks_linked_,
+        &instructions_in_blocks_,
+        static_cast<s32>(offsetof(EeState, cop0) + cop0::count * sizeof(u32)),
+        static_cast<s32>(offsetof(EeState, cop0) + cop0::compare * sizeof(u32)),
+    };
+    for (const bool dynamic : {false, true}) {
+        link_checks_[dynamic ? 1 : 0] = e.here();
+        e.append(assemble_link_check(e.here(), check, dynamic));
+    }
 
     enter_ = reinterpret_cast<u64 (*)(EeState*, EeJit*, const u8*, FastPages*)>(code_.data());
     exit_ = code_.data() + exit;
@@ -1103,9 +1134,10 @@ void EeJit::check_link_epoch(const EeState& state) {
 }
 
 bool EeJit::compare_due(const EeState& state, u32 length) const {
-    // Count reaching Compare before the block's last instruction would interrupt it partway.
+    // Count reaching Compare on any of the block's instructions, the last included, would
+    // interrupt it before that instruction runs, as the interpreter takes it.
     const u32 ahead = state.cop0[cop0::compare] - state.cop0[cop0::count];
-    return ahead - 1 < length - 1;
+    return ahead - 1 < length;
 }
 
 const EeJit::Block* EeJit::find_block(EeState& state, bool may_compile) {
@@ -1228,7 +1260,8 @@ std::unique_ptr<EeJit::Block> EeJit::build(u32 virtual_start, u32 physical_start
 
     if (!items.empty()) {
         Emitter emitter{code_.subspan(code_used_, largest_block_code)};
-        BlockCompiler compiler{emitter, exit_, vector_units_, macro_fields_, chain_links_};
+        BlockCompiler compiler{emitter,      exit_,         vector_units_,
+                               macro_fields_, chain_links_, link_checks_};
         compiler.compile(virtual_start, items);
         if (!emitter.overflowed()) {
             block->code = code_.data() + code_used_;

@@ -94,6 +94,22 @@ void check_same(Rig& interpreted, Rig& compiled) {
     CHECK(std::memcmp(memory_a.data() + code_base, memory_b.data() + code_base, 0x1000) == 0);
 }
 
+// Starts the program in kseg0, where kernel mode needs no TLB, with the timer interrupt enabled
+// and Count reaching Compare at `compare`. The handler, in RAM at the interrupt vector, counts in
+// R7 and spins, with EXL keeping further interrupts out.
+void start_with_timer(Rig& rig, u32 compare) {
+    constexpr u32 kseg0 = 0x80000000;
+    constexpr u32 vector = 0x200; // The R5900's interrupt vector
+    rig.bus.write<u32>(vector, i_type(0x09, 7, 7, 1));          // addiu r7, r7, 1
+    rig.bus.write<u32>(vector + 4, jump(0x02, kseg0 + vector)); // j vector
+    rig.bus.write<u32>(vector + 8, 0);
+    EeState& state = rig.state;
+    state.cop0[cop0::status] = cop0::status_ie | cop0::status_eie | cop0::status_im7;
+    state.cop0[cop0::count] = 0;
+    state.cop0[cop0::compare] = compare;
+    state.jump_to(kseg0 + code_base);
+}
+
 // Random code from the instructions the JIT compiles itself, with loads and stores, multiplies
 // and the rest for the interpreter mixed in, and branches that stay inside the program.
 std::vector<u32> random_program(std::mt19937& random, u32 length) {
@@ -265,16 +281,13 @@ TEST_CASE("the JIT keeps the timer interrupt on the same instruction") {
     Rig compiled{true};
     for (Rig* rig : {&interpreted, &compiled}) {
         rig->load(program);
-        EeState& state = rig->state;
-        state.cop0[cop0::status] =
-            cop0::status_ie | cop0::status_eie | cop0::status_im7 | cop0::status_bev;
-        state.cop0[cop0::count] = 0;
-        state.cop0[cop0::compare] = 117;
+        start_with_timer(*rig, 117);
     }
 
     interpreted.run({50, 50, 50});
     compiled.run({50, 50, 50});
     check_same(interpreted, compiled);
+    CHECK(compiled.state.gpr[7].dwords[0] > 0); // The interrupt was taken
 }
 
 TEST_CASE("a compiled macro instruction waits for VU0's microprogram, as the interpreter does") {
@@ -307,5 +320,47 @@ TEST_CASE("a compiled macro instruction waits for VU0's microprogram, as the int
 
         CHECK_FALSE(running);
         CHECK(units.vu0().registers().vf[3] == VuVector{three, three, three, three});
+    }
+}
+
+TEST_CASE("blocks linked straight on keep the timer interrupt on the same instruction") {
+    // Short blocks that jump to each other, so exits go straight on, with Count reaching
+    // Compare at every point along them, in a block and between two, after a few passes have
+    // linked them.
+    const std::vector<u32> program = {
+        i_type(0x09, 3, 3, 1),       // addiu r3, r3, 1
+        jump(0x02, code_base + 12),  // j second
+        i_type(0x09, 6, 6, 1),       // addiu r6, r6, 1
+        i_type(0x09, 4, 4, 1),       // second: addiu r4, r4, 1
+        i_type(0x09, 4, 4, 1),       // addiu r4, r4, 1
+        jump(0x02, code_base + 28),  // j third
+        0,                           // nop
+        i_type(0x09, 5, 5, 1),       // third: addiu r5, r5, 1
+        jump(0x02, code_base),       // j start
+        0,                           // nop
+    };
+
+    for (u32 compare = 1; compare <= 180; ++compare) {
+        INFO("Compare " << compare);
+        Rig interpreted{false};
+        Rig compiled{true};
+        for (Rig* rig : {&interpreted, &compiled}) {
+            rig->load(program);
+            start_with_timer(*rig, compare);
+        }
+        CHECK(interpreted.run({200, 37, 500}) == compiled.run({200, 37, 500}));
+        check_same(interpreted, compiled);
+        CHECK(compiled.state.gpr[7].dwords[0] > 0); // The interrupt was taken
+
+        if (compare < 100) {
+            continue; // Too soon for links to have formed
+        }
+        u64 linked = 0;
+        for (const auto& [name, count] : compiled.engine->counts()) {
+            if (name == "of them linked straight on") {
+                linked = count;
+            }
+        }
+        CHECK(linked > 0);
     }
 }

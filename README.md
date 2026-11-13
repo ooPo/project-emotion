@@ -74,7 +74,7 @@ sheet over one or more `.bin` files. Images too big for a CD are DVDs, dual-laye
 ## Building
 
 ```sh
-sudo apt install cmake ninja-build gdb ccache catch2 libboost-context-dev libsdl3-dev \
+sudo apt install cmake ninja-build gdb ccache catch2 libboost-context-dev libsdl3-dev libasmjit-dev \
     libvulkan-dev glslc vulkan-validationlayers mesa-vulkan-drivers
 cmake --preset release
 cmake --build --preset release
