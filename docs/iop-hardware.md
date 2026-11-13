@@ -104,6 +104,12 @@ aren't compared: its controller is version 1.2.4 (`01 02 04 00`), against the em
 `03 06 02 00`; its model is `SCPH-300`, where the emulator answers zeros; and it answers 0 to
 0x15, the emulator 5. The clock and the settings differ by their nature.
 
+Two more every game sends match exactly, results included: 0x05, which clears the sticky status
+register (0x0B, 0x1E before it here, with a disc in the drive) and answers 0, and 0x1B, which
+cancels a power-off and answers 0. The commands from 0x80 to 0x88, and 0x8F, which games send too,
+are MagicGate's authentication of memory cards; they're left alone, as they'd talk to the card
+in the console and are copy protection.
+
 ## Boot certification
 
 Started through ps2link, the console's drive never said it was ready, so every read failed:

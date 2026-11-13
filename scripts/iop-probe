@@ -64,6 +64,11 @@ class Tests:
         self.tests.append((label, "S"))
         self.sent.append(bytes([0, 0x1A]))
 
+    def registers(self, label):
+        self.words += struct.pack("<I", 7)
+        self.tests.append((label, "registers"))
+        self.sent.append(bytes(2))
+
     def disc_ready(self, label, media):
         self.words += struct.pack("<II", 6, media)
         self.tests.append((label, "ready"))
@@ -261,6 +266,12 @@ def drive_suite():
     t.s_command("read a block of settings", 0x41)
     t.s_command("close settings", 0x43)
     t.s_command("clock again", 0x08)
+    # Two every game sends: resetting the tray's change flags, with the CDVD's registers before
+    # and after, and cancelling a power-off.
+    t.registers("the CDVD's registers")
+    t.s_command("tray change flags reset", 0x05)
+    t.registers("the CDVD's registers after the reset")
+    t.s_command("power-off cancelled", 0x1B)
     return t
 
 
@@ -998,6 +1009,10 @@ def parse(output, tests):
                             "taken": list(values[3:])})
             at += 76
             continue
+        if length == "registers":
+            results.append({"bytes": output[at:at + 32]})
+            at += 32
+            continue
         if length == "word":
             results.append({"value": struct.unpack_from("<I", output, at)[0]})
             at += 4
@@ -1256,6 +1271,12 @@ def compare(name, tests, ps2, emulated):
                 differing += 1
                 print(f"DIFF {name}: {label}\n       finished {a['finished']} on the PS2, "
                       f"{b['finished']} here; gaps between blocks differ at {far}")
+            continue
+        if length == "registers":
+            # Shown, not compared: they follow whether a disc is in the drive, and the emulator
+            # runs this suite without one.
+            shown = lambda r: " ".join(f"{x:02x}" for x in r["bytes"][:14])
+            print(f"     {name}: {label}\n       PS2  {shown(a)}\n       here {shown(b)}")
             continue
         if length == "word":
             print(f"     {name}: {label:28} {a['value']:#010x} on the PS2, {b['value']:#010x} here")

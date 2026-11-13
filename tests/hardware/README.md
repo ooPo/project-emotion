@@ -257,7 +257,7 @@ yet.
 | SIO2 RECV3 | 0x150000 after 21-byte transfers, 0x30000 after PADMAN's | Open |
 | Memory card | Specs, probe, reads and their checksums, the end of a read | Matches |
 | Memory card replies | 0xFF while the command goes out; the terminator's replies | Fixed |
-| CDVD S commands | Version, clock, model, settings: status bits and result lengths | Matches; values differ by console |
+| CDVD S commands | Version, clock, model, settings, the sticky flags' reset (0x05), power-off cancelled (0x1B): status bits and result lengths | Matches; values differ by console |
 | CDVD boot certification | Without S command 0x1A, the drive never says it's ready, and every read fails | Measured; not required here |
 | CDVD reads | Every read's data, by hash | Matches |
 | CDVD DVD sectors | N 0x08's 2064-byte sectors: ECMA-267's ID, IED and EDC | Fixed |
