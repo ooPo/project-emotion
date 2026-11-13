@@ -22,6 +22,10 @@
 //                                  to the GIF as an IMAGE packet, for a transfer set up before. Path 6 puts the packet in the
 //                                  scratchpad, moves it to memory with the scratchpad's channel
 //                                  out (SPR-from) in normal mode, and sends it from there
+//                                  Path 7 is PATH3 through the MFIFO: the first quadword says
+//                                  where in a 64-quadword ring the chain goes; the chain, of
+//                                  tags whose data follows them, goes from the scratchpad into
+//                                  the ring on SPR-from, and the GIF's channel drains it
 // probe.out is every read's data, one after another. scripts/gif-packet-probe sends packets.
 
 #include <dma.h>
@@ -59,6 +63,11 @@
 #define D9_QWC ((volatile u32*)0x1000D420)
 #define D9_TADR ((volatile u32*)0x1000D430)
 #define D9_SADR ((volatile u32*)0x1000D480)
+#define D_CTRL ((volatile u32*)0x1000E000)
+#define D_RBSR ((volatile u32*)0x1000E040)
+#define D_RBOR ((volatile u32*)0x1000E050)
+#define RING_QWC 64
+static u64 ring[RING_QWC * 2] __attribute__((aligned(RING_QWC * 16)));
 #define GIF_STAT ((volatile u32*)0x10003020)
 #define VU1_CODE ((volatile u32*)0x11008000)
 #define VU1_DATA ((volatile u32*)0x1100C000)
@@ -176,6 +185,35 @@ static int send_path(u32 path, const u64* quadwords, u32 qwc) {
         FlushCache(0);
         dma_channel_send_normal(DMA_CHANNEL_GIF, path_buffer, qwc, 0, 0);
         dma_channel_wait(DMA_CHANNEL_GIF, 0);
+    } else if (path == 7) {
+        const u32 place = (u32)quadwords[0];
+        const u32 chain_qwc = qwc - 1;
+        if (chain_qwc > RING_QWC - 1) {
+            return 0;
+        }
+        for (u32 i = 0; i < chain_qwc * 2; ++i) {
+            SCRATCHPAD[i] = quadwords[2 + i];
+        }
+        memset(ring, 0, sizeof(ring));
+        FlushCache(0);
+        const u32 ring_base = (u32)ring & 0x0FFFFFFF;
+        *D_RBOR = ring_base;
+        *D_RBSR = RING_QWC * 16 - 16;
+        *D_CTRL = (*D_CTRL & ~0xCu) | (3u << 2); // MFIFO, drained by the GIF
+        *D8_SADR = 0;
+        *D8_MADR = ring_base + place * 16;
+        *D8_QWC = chain_qwc;
+        *D2_QWC = 0;
+        *D2_TADR = ring_base + place * 16;
+        asm volatile("sync.l");
+        *D8_CHCR = 0x100; // SPR-from: normal mode, to memory, start
+        *D2_CHCR = 0x105; // Chain mode, from memory, start
+        ok = wait_channel(D2_CHCR);
+        if (!ok) {
+            *D2_CHCR = 0;
+        }
+        *D8_CHCR = 0;
+        *D_CTRL &= ~0xCu; // No MFIFO
     } else if (path == 6) {
         // Into the scratchpad by hand, out through SPR-from to memory, then to the GIF.
         for (u32 i = 0; i < qwc * 2; ++i) {

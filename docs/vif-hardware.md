@@ -89,7 +89,9 @@ they should, and the IRQ bit with TIE stops after its tag. **With TTE, SPR-to wr
 whole quadword into the scratchpad ahead of its data,** the DMA tag in the lower half and what
 was in the upper; the emulator had written only the data, and Tekken Tag Tournament's character
 select screen drew empty grey panels for want of them. A normal transfer out of the
-scratchpad (SPR-from) to memory, drawn from there, matches.
+scratchpad (SPR-from) to memory, drawn from there, matches. So does the GIF draining the MFIFO (`gif-mfifo`), as Tekken Tag
+Tournament has it: chains SPR-from puts in a 64-quadword ring, drawn from the ring's start and
+from places where they wrap round its end.
 
 ### The fields a vector hasn't got
 

@@ -89,7 +89,8 @@ memory and kicked by a microprogram), PATH2 (behind VIF1's DIRECT) or PATH3. Pat
 as a DMA chain: a header quadword with CHCR's TTE and TIE, the number of tags to relocate and of
 quadwords for the scratchpad, then those tags' indices, then the chain. Path 5 runs the same
 chain into the scratchpad (SPR-to) and sends the scratchpad on to the GIF as an IMAGE, so it can
-be read back; path 6 moves a packet out of the scratchpad (SPR-from) and sends it from memory. The
+be read back; path 6 moves a packet out of the scratchpad (SPR-from) and sends it from memory;
+path 7 sends a chain through the MFIFO, from a given place in its ring, for the GIF to drain. The
 output is every read's data, one after another; most suites read the 512x256 frame once, as
 32-bit words, so the output is a picture. `gs-frame`'s recordings use the same format and begin
 by writing what VRAM held.
@@ -241,6 +242,7 @@ yet.
 | DMA MFIFO | Channel 8 into the ring from the scratchpad, VIF1 draining across its end | Matches |
 | DMA GIF chains | Every tag, CALL and RET, empty tags, REF from the scratchpad, TIE, TTE | Matches |
 | DMA scratchpad | SPR-to chains of every tag, TIE; SPR-from normal | Matches |
+| DMA MFIFO to the GIF | The GIF's channel draining chains round the ring, wrapping | Matches |
 | DMA VIF1 in CALLs | REF, CNT, NEXT, empty CALLs, one and two deep; an empty END with IRQ and TIE | Matches |
 | DMA SPR-to TTE | Each tag's whole quadword written into the scratchpad ahead of its data | Fixed |
 

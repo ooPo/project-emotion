@@ -723,8 +723,27 @@ def scratchpad():
     return commands
 
 
+def mfifo():
+    """The GIF draining the MFIFO, as Tekken Tag Tournament does: SPR-from fills a 64-quadword
+    ring from the scratchpad, and the GIF's channel follows the chain round it, from its start
+    and from places where it wraps round the ring's end, a cell each."""
+    commands = start()
+    for index, place in enumerate([0, 10, 50, 60, 63]):
+        x0, y0, x1, y1 = in_cell(commands, index)
+        third = (x1 - x0) // 3 // 16 * 16
+        chain = []
+        for i, colour in enumerate([(0xE0, 0x30, 0x30), (0x30, 0xE0, 0x30), (0x30, 0x30, 0xE0)]):
+            data = [tag(1, [D_AD, D_RGBAQ, D_XYZ2, D_XYZ2]), ad(gs.PRIM, gs.SPRITE),
+                    packed_rgbaq(*colour), packed_xyz2(x0 + i * third, y0),
+                    packed_xyz2(x0 + (i + 1) * third, y1)]
+            chain += [(END if i == 2 else CNT) << 28 | len(data)] + data
+        commands.packet(7, [place] + chain)
+    commands.read(gs.FRAME_PAGE, gs.PSMCT32)
+    return commands
+
+
 SUITES = {"gif-packed": packed, "gif-tags": tags, "gif-paths": paths, "gif-more": more,
-          "gif-chains": chains, "gif-scratchpad": scratchpad}
+          "gif-chains": chains, "gif-scratchpad": scratchpad, "gif-mfifo": mfifo}
 
 
 def run_in_emulator(commands):
