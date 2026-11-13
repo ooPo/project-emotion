@@ -634,7 +634,25 @@ void EeDmac::finish(u32 index) {
     publish_signals();
 }
 
+// The scratchpad's channels hold the bus for a whole transfer, and the EE waits to reach a DMAC
+// register until they're done: on a PS2, a read of QWC just after starting a transfer of 1,000
+// quadwords returns 0, some 2,500 cycles later (tests/hardware/ee_probe.c). So the transfer
+// finishes before the access, which Final Fantasy X's films need, as they set up a second
+// transfer straight after a first. How long the EE waits isn't charged to it yet.
+void EeDmac::finish_scratchpad_transfers() {
+    for (const u32 index : {channel_from_scratchpad, channel_to_scratchpad}) {
+        Channel& channel = channels_[index];
+        for (u32 bursts = 0; bursts < 4096 && (channel.chcr & chcr_start) != 0 && channel.event;
+             ++bursts) {
+            scheduler_.cancel(*channel.event);
+            channel.event.reset();
+            run(index);
+        }
+    }
+}
+
 u128 EeDmac::read(u32 address, unsigned) {
+    finish_scratchpad_transfers();
     u128 value{};
 
     for (u32 i = 0; i < channel_count; ++i) {
@@ -671,6 +689,7 @@ u128 EeDmac::read(u32 address, unsigned) {
 }
 
 void EeDmac::write(u32 address, unsigned, u128 value) {
+    finish_scratchpad_transfers();
     const u32 written = value.words[0];
 
     for (u32 i = 0; i < channel_count; ++i) {

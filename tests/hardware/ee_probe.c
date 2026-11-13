@@ -6,6 +6,9 @@
 // - Which of Cause's IP bits INTC's interrupt, INT0, raises: with interrupts off, which rises
 //   first. A handler can't tell: the kernel clears INTC's request before calling it.
 // - What the registers the BIOS writes but no manual names read as.
+// - How the scratchpad's channels go: a second transfer set up and started straight after a
+//   first, as Final Fantasy X does, and how far a transfer of 1,000 quadwords has got when a
+//   read of QWC returns, which waits for it.
 
 #include <kernel.h>
 #include <stdio.h>
@@ -114,8 +117,107 @@ static void start_to_spr(const void* source) {
     }
 }
 
+#define SPR ((volatile u32*)0x70000000)
+static u32 spr_source[1000 * 4] __attribute__((aligned(64)));
+
+// Two transfers into the scratchpad, the second's registers written and started while the first
+// runs, as Final Fantasy X does: what lands where. A is 96 quadwords to quadword 0, B 96 to
+// quadword 128; each source quadword holds its source and index.
+static u32 spr_source_b[96 * 4] __attribute__((aligned(64)));
+
+static void spr_to_overlap(u32 gap) {
+    for (u32 i = 0; i < 96 * 4; ++i) {
+        spr_source[i] = 0xA0000000 | i / 4;
+        spr_source_b[i] = 0xB0000000 | i / 4;
+    }
+    for (u32 i = 0; i < 256 * 4; ++i) {
+        SPR[i] = 0;
+    }
+    FlushCache(0);
+    *D9_MADR = (u32)spr_source & 0x0FFFFFFF;
+    *D9_SADR = 0;
+    *D9_QWC = 96;
+    asm volatile("sync.l");
+    asm volatile("di; sync.p");
+    *D9_CHCR = 0x101;
+    for (volatile u32 i = 0; i < gap; ++i) {
+    }
+    const u32 qwc_then = *D9_QWC, madr_then = *D9_MADR;
+    *D9_MADR = (u32)spr_source_b & 0x0FFFFFFF;
+    *D9_SADR = 128 * 16;
+    *D9_QWC = 96;
+    *D9_CHCR = 0x101;
+    while ((*D9_CHCR & 0x100) != 0) {
+    }
+    asm volatile("ei");
+    // Runs of what each scratchpad quadword holds: A's, B's, or nothing.
+    printf("ee_probe: overlap after %u loops (QWC %u, MADR %+d then):", (unsigned)gap,
+           (unsigned)qwc_then, (int)(madr_then - ((u32)spr_source & 0x0FFFFFFF)));
+    u32 last = 0xFFFFFFFF, from = 0;
+    for (u32 q = 0; q <= 256; ++q) {
+        const u32 word = q < 256 ? SPR[q * 4] : 0xFFFFFFFE;
+        const u32 kind = word >> 28;
+        const u32 index = word & 0xFFFF;
+        const u32 key = word == 0 ? 0 : kind << 16 | ((index - q) & 0xFFFF);
+        if (key != last) {
+            if (q != 0) {
+                printf(" [%u-%u]%s", (unsigned)from, (unsigned)(q - 1),
+                       last == 0 ? "0" : (last >> 16) == 0xA ? "A" : (last >> 16) == 0xB ? "B" : "?");
+                if (last != 0) {
+                    printf("@%d", (int)(s16)(last & 0xFFFF));
+                }
+            }
+            last = key;
+            from = q;
+        }
+    }
+    printf("\n");
+}
+
+// How far a 1000-quadword transfer into the scratchpad has got after a delay, read from QWC once,
+// with the cycles from the start to the read, touching nothing else meanwhile.
+static void spr_to_rate(u32 gap, u32 channel_base) {
+    volatile u32* chcr = (volatile u32*)channel_base;
+    volatile u32* madr = (volatile u32*)(channel_base + 0x10);
+    volatile u32* qwc = (volatile u32*)(channel_base + 0x20);
+    volatile u32* sadr = (volatile u32*)(channel_base + 0x80);
+    FlushCache(0);
+    *madr = (u32)spr_source & 0x0FFFFFFF;
+    *sadr = 0;
+    *qwc = 1000;
+    asm volatile("sync.l");
+    u32 start, now;
+    asm volatile("di; sync.p");
+    asm volatile("mfc0 %0, $9" : "=r"(start));
+    *chcr = channel_base == 0x1000D400 ? 0x101 : 0x100;
+    for (volatile u32 i = 0; i < gap; ++i) {
+    }
+    u32 before;
+    asm volatile("mfc0 %0, $9" : "=r"(before));
+    const u32 left = *qwc;
+    // The load's result used before the clock is read, so that the read waits for it.
+    asm volatile("addu %0, %1, $0\n\tmfc0 %0, $9" : "=&r"(now) : "r"(left));
+    asm volatile("ei");
+    while ((*chcr & 0x100) != 0) {
+    }
+    printf("ee_probe: %s of 1000: %u left, read from %u cycles to %u\n",
+           channel_base == 0x1000D400 ? "SPR-to" : "SPR-from", (unsigned)left,
+           (unsigned)(before - start), (unsigned)(now - start));
+}
+
 int main(void) {
     printf("ee_probe: starting\n");
+    for (u32 gap = 0; gap <= 400; gap += 50) {
+        spr_to_rate(gap, 0x1000D400);
+    }
+    for (u32 gap = 0; gap <= 400; gap += 100) {
+        spr_to_rate(gap, 0x1000D000);
+    }
+    spr_to_overlap(0);
+    spr_to_overlap(5);
+    spr_to_overlap(20);
+    spr_to_overlap(60);
+    spr_to_overlap(200);
     printf("ee_probe: PRId = %08x\n", (unsigned)prid());
     printf("ee_probe: FCR0 = %08x\n", (unsigned)fcr0());
 

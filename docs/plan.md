@@ -516,8 +516,9 @@ fault becomes a small test, run on the PS2, fixed, and documented.
 - [x] The CDVD's read-only S commands, measured: the protocol matches; values are the console's
 - [ ] Probes for what the census says games use unchecked: the CDVD's N commands other than
       reads, 0x0C (the DNAS key, left alone), and 0x06 at the speeds games use on CDs; the display registers, whose output can't be read back over ps2link
-- [ ] Games further on, each fault reduced to a test: Final Fantasy X's first battle, after its
-      blitzball film, which decodes into noise and blocks of black
+- [x] Final Fantasy X's blitzball film, which decoded into blocks of black: the EE waits for a
+      scratchpad transfer before reaching the DMAC, measured (`scripts/ee-probe`) and modelled;
+      the EE's wait itself isn't charged yet
 - [x] Tooling for iterating: `scripts/play`, with recipes and checkpoints for each game in
       `scripts/games.toml`, and contact sheets labelled with guest time; screenshots are named
       by guest time

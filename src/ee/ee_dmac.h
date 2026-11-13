@@ -74,6 +74,7 @@ private:
 
     void start(u32 index);
     void run(u32 index);
+    void finish_scratchpad_transfers();
     void run_sif0();
     void run_ipu_from();
     void run_vif1_download();

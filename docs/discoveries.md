@@ -2518,6 +2518,24 @@ where a mask protects memory. V4-5 is two halves to a mask: the row in x clears 
 clears w; offset mode leaves it alone and difference mode acts as mode 3. With filling, every
 VIF test now matches but two filled vectors.
 
+### The EE waits for a scratchpad transfer before reaching the DMAC
+
+*Measured.* Final Fantasy X's films came out with a third of each picture's macroblocks black,
+deterministically, in every engine and renderer. Recording what reached the GS showed the black
+was in the macroblocks it was sent, so upstream of it; making DMA bursts huge cured it, and
+making only the transfer into the scratchpad deliver at once did too. A trace showed why: the
+game starts a transfer of 96 quadwords into the scratchpad, then writes D_SQWC and D_CTRL, then
+writes channel 9's MADR, SADR and QWC for a second transfer, without waiting for the first. In
+the emulator that rewrote the first while it ran.
+
+On a PS2 it can't (`scripts/ee-probe`): the scratchpad's channels hold the bus for a whole
+transfer, and the EE's access to a DMAC register waits until it's done. A read of QWC just after
+starting a transfer of 1,000 quadwords returns 0, some 2,500 cycles later, at about 2.5 cycles a
+quadword either way; and the same two transfers set up back to back, as the game does, both land
+whole. (The R5900's loads don't wait for their result until it's used, which hid this at first.)
+The emulator now finishes a running scratchpad transfer before any access to a DMAC register,
+and the films play cleanly. How long the EE waits isn't charged to it yet.
+
 ## Still unexplained
 
 - What the block at `0x1A000000` is.

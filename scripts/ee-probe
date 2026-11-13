@@ -1,6 +1,7 @@
 #!/bin/sh
 # Builds tests/hardware/ee_probe.c, runs it on a PS2 through ps2link, and prints what it reads:
-# PRId, FCR0, which IP bit INT0 raises, and the registers the BIOS writes that no manual names.
+# PRId, FCR0, which IP bit INT0 raises, the registers the BIOS writes that no manual names, and
+# how the scratchpad's transfers go when a DMAC register is reached during one.
 # usage: ee-probe [host]
 set -eu
 root=$(cd "$(dirname "$0")/.." && pwd)

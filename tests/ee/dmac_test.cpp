@@ -387,6 +387,22 @@ TEST_CASE("DMA moves data between memory and the scratchpad, through SADR") {
 
     ps2.bus.write<u32>(d_ctrl, 1);
 
+    SECTION("a DMAC register access waits for a transfer in to finish, as on a PS2") {
+        for (u32 i = 0; i < 96; ++i) {
+            ps2.bus.write<u32>(0x1000 + i * 16, 0xA000 + i);
+        }
+        ps2.bus.write<u32>(to_scratchpad + madr, 0x1000);
+        ps2.bus.write<u32>(to_scratchpad + qwc, 96);
+        ps2.bus.write<u32>(to_scratchpad + sadr, 0);
+        ps2.bus.write<u32>(to_scratchpad, start);
+
+        // No time passes: the read finds the transfer done, so a second one set up next, as
+        // Final Fantasy X does, doesn't cut it short.
+        CHECK(ps2.bus.read<u32>(to_scratchpad + qwc) == 0);
+        CHECK(ps2.ee.state().scratchpad[95 * 16] == 0x5F);
+        CHECK(ps2.ee.state().scratchpad[95 * 16 + 1] == 0xA0);
+    }
+
     SECTION("a normal transfer in") {
         ps2.bus.write<u32>(0x1000, 0x11223344);
         ps2.bus.write<u32>(to_scratchpad + madr, 0x1000);
@@ -446,19 +462,17 @@ TEST_CASE("DMA moves data between memory and the scratchpad, through SADR") {
 TEST_CASE("stopping a running chain keeps its tag, so it can restart where it left off") {
     Ps2 ps2 = make_ps2();
     constexpr u32 d_ctrl = 0x1000E000;
-    constexpr u32 channel = 0x1000D400; // Memory to scratchpad, which never stalls.
+    // VIF1's channel, whose data, all 0, VIF1 takes as NOPs. (The scratchpad's channels can't be
+    // caught partway: a register access waits for them to finish.)
+    constexpr u32 channel = 0x10009000;
     constexpr u32 tadr = 0x30;
-    constexpr u32 sadr = 0x80;
     constexpr u32 qwc = 0x20;
     constexpr u32 start = 0x100;
+    constexpr u32 from_memory = 1;
     constexpr u32 chain_mode = 1u << 2;
     constexpr u32 tag_ref = 3u << 28;
     constexpr u32 tag_refe = 0u << 28;
     constexpr u32 quadwords = 64;
-
-    ps2.bus.write<u32>(0x2000, 0xAAAAAAAA);
-    ps2.bus.write<u32>(0x2000 + (quadwords - 1) * 16, 0xBBBBBBBB);
-    ps2.bus.write<u32>(0x3000, 0xCCCCCCCC);
 
     ps2.bus.write<u32>(0x1000, tag_ref | quadwords);
     ps2.bus.write<u32>(0x1004, 0x2000);
@@ -468,8 +482,7 @@ TEST_CASE("stopping a running chain keeps its tag, so it can restart where it le
     ps2.bus.write<u32>(d_ctrl, 1);
     ps2.bus.write<u32>(channel + qwc, 0);
     ps2.bus.write<u32>(channel + tadr, 0x1000);
-    ps2.bus.write<u32>(channel + sadr, 0);
-    ps2.bus.write<u32>(channel, start | chain_mode);
+    ps2.bus.write<u32>(channel, start | chain_mode | from_memory);
 
     // Far enough to read the tag and start the data, but not to finish it.
     ps2.machine.run_until(ps2.machine.scheduler().now() + 20 * ticks_per_bus_cycle);
@@ -486,12 +499,13 @@ TEST_CASE("stopping a running chain keeps its tag, so it can restart where it le
     ps2.bus.write<u32>(channel, start | chain_mode);
     CHECK((ps2.bus.read<u32>(channel) >> 28) == 3);
 
-    ps2.machine.run_until(ps2.machine.scheduler().now() + 1000 * ticks_per_ee_cycle);
+    ps2.machine.run_until(ps2.machine.scheduler().now() + 10000 * ticks_per_ee_cycle);
 
+    // It went on through the REF's data and then the second tag, the REFE, which ends it.
     CHECK((ps2.bus.read<u32>(channel) & start) == 0);
-    CHECK(ps2.ee.state().scratchpad[0] == 0xAA);
-    CHECK(ps2.ee.state().scratchpad[(quadwords - 1) * 16] == 0xBB);
-    CHECK(ps2.ee.state().scratchpad[quadwords * 16] == 0xCC); // The second tag still ran.
+    CHECK((ps2.bus.read<u32>(channel) >> 28) == 0);
+    CHECK(ps2.bus.read<u32>(channel + qwc) == 0);
+    CHECK(ps2.bus.read<u32>(channel + tadr) == 0x1020);
 }
 
 TEST_CASE("with its direction reversed, VIF1's channel reads a picture from the GS") {
