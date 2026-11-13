@@ -517,6 +517,60 @@ def chains_suite():
     return probe
 
 
+def idec_suite():
+    """IDEC, which decodes a slice of intra macroblocks straight to pixels, as Gran Turismo 4 does
+    (RGB32, nonlinear quantiser, intra VLC table 1, DC precision 2), and with each option of its
+    own: a new quantiser in a macroblock's type, the DCT type in the stream, RGB16 output plain
+    and dithered, the signed offset, and an address increment other than 1, which is an error.
+    Each slice ends with a start code."""
+    rng = random.Random("idec")
+    probe = Probe()
+    gt4 = 2 << DCP_SHIFT | QST | IVF
+
+    def slice_test(label, control, count, quantiser_at=None, dct_types=False, rgb16=False,
+                   dither=False, signed=False, bad_increment_at=None):
+        table = 1 if control & IVF else 0
+        dc_bits = 8 + ((control >> DCP_SHIFT) & 3)
+        out = mpeg.Bits()
+        for byte in random_matrix(rng):
+            out.put(byte, 8)
+        for n in range(count):
+            if n:
+                out.code("0" if n == bad_increment_at else "1")  # The address increment
+            if n == quantiser_at:
+                out.code("01")
+                if dct_types:
+                    out.put(rng.randrange(2), 1)
+                out.put(rng.choice([2, 7, 19, 30]), 5)
+            else:
+                out.code("1")
+                if dct_types:
+                    out.put(rng.randrange(2), 1)
+            put_intra_macroblock(out, rng, table, dc_bits, False, False)
+        out.start_code(SEQUENCE_END)
+        out.align()
+        probe.reset()
+        probe.control(control)
+        probe.feed(out.to_bytes() + bytes(64))
+        probe.command(f"{label}: SETIQ intra", SETIQ << 28)
+        word = (IDEC << 28 | int(rgb16) << 27 | int(dither) << 26 | int(signed) << 25 |
+                int(dct_types) << 24 | rng.choice([3, 9, 16]) << 16)
+        out_qwc = count * (32 if rgb16 else 64)
+        probe.command(f"{label}: IDEC", word, out_qwc, "rgb16" if rgb16 else "rgb32")
+
+    slice_test("as Gran Turismo 4, 3 macroblocks", gt4, 3)
+    slice_test("as Gran Turismo 4, 6 macroblocks", gt4, 6)
+    slice_test("DC precision 0, linear quantiser, table 0", 0, 3)
+    slice_test("a new quantiser in the second", gt4, 3, quantiser_at=1)
+    slice_test("a new quantiser in the first", gt4, 3, quantiser_at=0)
+    slice_test("DCT types in the stream", gt4, 3, dct_types=True)
+    slice_test("RGB16", gt4, 3, rgb16=True)
+    slice_test("RGB16 dithered", gt4, 3, rgb16=True, dither=True)
+    slice_test("the signed offset", gt4, 3, signed=True)
+    slice_test("an address increment of 0 in the third", gt4, 4, bad_increment_at=2)
+    return probe
+
+
 def csc_suite():
     """Random macroblocks of bytes into pixels, in both formats, dithered or not, with thresholds."""
     rng = random.Random("csc")
@@ -553,6 +607,7 @@ SUITES = {
     "fdec": fdec_suite,
     "csc": csc_suite,
     "chains": chains_suite,
+    "idec": idec_suite,
 }
 
 

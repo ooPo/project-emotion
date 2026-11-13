@@ -505,6 +505,10 @@ bool Ipu::run_idec() {
         stream_.skip(decoded->bits);
         dc_predictors_ = decoded->predictors;
         slice_quantiser_ = decoded->quantiser_code;
+        // An intra macroblock codes every block, and CBP shows it, as after BDEC.
+        if (!decoded->error) {
+            coded_blocks_ = decoded->coded_blocks;
+        }
         error_code_ = decoded->error;
         start_code_ = decoded->start_code;
         slice_ended_ = decoded->error || decoded->start_code;

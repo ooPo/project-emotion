@@ -102,6 +102,24 @@ exactly as the exact transform does, rounded to nearest. Its result then wraps a
 before it's held to −256..255, so a sample far past 255 can come out as −256, or anywhere: 1191
 gives 167. Random macroblocks now match a PS2's in 98% to 99.9% of samples.
 
+### IDEC
+
+The `idec` suite decodes slices of intra macroblocks with IDEC, straight to pixels, as Gran
+Turismo 4 does (RGB32, the nonlinear quantiser, intra VLC table 1, DC precision 2), and with
+each of IDEC's own options. A PS2 reads the slice as the manual has it, and as the emulator
+did: the first macroblock without an address increment, each after with a 1, a type of 1, or
+01 with a new quantiser, the DCT type when DTD asks, and an increment of 0 an error that ends
+the slice where the emulator ends it. RGB16, dithering and the signed offset come out as CSC's.
+
+- **After IDEC, IPU_CTRL's CBP is 0x3F,** every block coded, as after an intra BDEC; the
+  emulator had left it 0.
+- **A few pixels differ,** in 10 of 10 slices: most by 1 or 2, some by more, gathered in a
+  macroblock or two of a slice. That's the inverse DCT's last samples, as in the BDEC suites,
+  which differ in about as many macroblocks; it isn't shown pixel by pixel.
+
+SETVQ, which every game sends a few times, only loads the colours PACK's 4-bit output uses, and
+no game measured uses PACK, so it's left unprobed.
+
 ### Channel 4 in chain mode, and resuming it
 
 The `chains` suite feeds the IPU a DMA chain on channel 4, as Okami and Gran Turismo 4 do, and
