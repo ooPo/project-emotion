@@ -3,9 +3,12 @@
 #include <cstring>
 
 #include "common/bits.h"
+#include "gs/coverage.h"
 #include "gs/texture.h"
 
 #include <algorithm>
+#include <bit>
+#include <cmath>
 #include <limits>
 #include <optional>
 #include <utility>
@@ -445,6 +448,177 @@ VramPages texture_pages(const GsPrimitive& primitive) {
     return pages;
 }
 
+namespace {
+
+// The texels a sprite reads on one axis, as [first, last] at level 0, from two coordinates in
+// sixteenths of a texel, wrapped as the renderers wrap them: REPEAT, CLAMP, REGION_CLAMP between
+// `minimum` and `maximum`, or REGION_REPEAT's (coordinate & minimum) | maximum, which can reach
+// past the texture's size. Nothing if it can't be bounded.
+std::optional<std::pair<s64, s64>> sprite_texels(double a, double b, u64 size, u64 mode,
+                                                 s64 minimum, s64 maximum) {
+    constexpr s64 margin = 2;
+    if (!std::isfinite(a) || !std::isfinite(b) ||
+        std::max(std::abs(a), std::abs(b)) > double{1 << 24}) {
+        return std::nullopt;
+    }
+    const auto size_texels = static_cast<s64>(size);
+    s64 first = static_cast<s64>(std::floor(std::min(a, b) / 16)) - margin;
+    s64 last = static_cast<s64>(std::floor(std::max(a, b) / 16)) + margin;
+    if (mode == 2) { // REGION_CLAMP
+        if (minimum > maximum) {
+            return std::nullopt;
+        }
+        return std::pair{std::clamp(first, minimum, maximum), std::clamp(last, minimum, maximum)};
+    }
+    if (mode == 3) { // REGION_REPEAT, each coordinate as the renderers wrap it
+        constexpr s64 longest = 4096;
+        if (last - first >= longest) {
+            return std::pair{maximum, minimum | maximum};
+        }
+        s64 lowest = std::numeric_limits<s64>::max();
+        s64 highest = std::numeric_limits<s64>::min();
+        for (s64 coordinate = first; coordinate <= last; ++coordinate) {
+            const s64 wrapped = (static_cast<s32>(coordinate) & static_cast<s32>(minimum)) |
+                                static_cast<s32>(maximum);
+            lowest = std::min(lowest, wrapped);
+            highest = std::max(highest, wrapped);
+        }
+        return std::pair{lowest, highest};
+    }
+    if (mode == 1) { // CLAMP
+        first = std::clamp<s64>(first, 0, size_texels - 1);
+        last = std::clamp<s64>(last, 0, size_texels - 1);
+        return std::pair{first, last};
+    }
+    // REPEAT: a span that wraps reads both ends, so it reads the whole axis.
+    if (last - first + 1 >= size_texels) {
+        return std::pair{s64{0}, size_texels - 1};
+    }
+    const s64 wrapped_first = ((first % size_texels) + size_texels) % size_texels;
+    const s64 wrapped_last = ((last % size_texels) + size_texels) % size_texels;
+    if (wrapped_first > wrapped_last) {
+        return std::pair{s64{0}, size_texels - 1};
+    }
+    return std::pair{wrapped_first, wrapped_last};
+}
+
+// The pages under a rectangle of an image, given where it starts in 256-byte blocks, its width in
+// 64-pixel units and its format: pages run left to right, the image's width to a row, as
+// image_pages() has them, and one more for an image that doesn't start on a page.
+VramPages rectangle_pages(u32 first_block, u32 width_units, Psm psm, s64 left, s64 right, s64 top,
+                          s64 bottom) {
+    if (left > right || top > bottom || left < 0 || top < 0) {
+        return image_pages(first_block, width_units, static_cast<u32>(std::max<s64>(bottom, 0)) + 1,
+                           psm);
+    }
+    u32 page_width = 64;
+    u32 page_height = 32;
+    switch (psm) {
+    case Psm::Ct16:
+    case Psm::Ct16s:
+    case Psm::Z16:
+    case Psm::Z16s: page_height = 64; break;
+    case Psm::T8:
+        page_width = 128;
+        page_height = 64;
+        break;
+    case Psm::T4:
+        page_width = 128;
+        page_height = 128;
+        break;
+    default: break;
+    }
+    constexpr u32 blocks_per_page = 32;
+    // As Vram counts them: half the width's units for the 128-pixel-wide pages, rounded down.
+    const u32 pages_per_row = std::max(1u, page_width == 128 ? width_units / 2 : width_units);
+    const u32 first_page = first_block / blocks_per_page;
+    const u32 straddles = first_block % blocks_per_page != 0 ? 1 : 0;
+
+    VramPages pages;
+    for (auto row = static_cast<u32>(top / page_height);
+         row <= static_cast<u32>(bottom / page_height); ++row) {
+        const u32 start = first_page + row * pages_per_row;
+        pages.add(VramPages::range(start + static_cast<u32>(left / page_width),
+                                   start + static_cast<u32>(right / page_width) + 1 + straddles));
+    }
+    return pages;
+}
+
+} // namespace
+
+VramPages texture_reads(const GsPrimitive& primitive) {
+    if (!primitive.textured) {
+        return {};
+    }
+    // Mipmapping reads other levels, which this doesn't follow.
+    if (primitive.type != GsPrimitiveType::Sprite || bits(primitive.tex1, 8, 6) >= 2) {
+        return texture_pages(primitive);
+    }
+    const u32 width_log2 = static_cast<u32>(std::min<u64>(bits(primitive.tex0, 29, 26), 10));
+    const u32 height_log2 = static_cast<u32>(std::min<u64>(bits(primitive.tex0, 33, 30), 10));
+    const GsVertex& a = primitive.vertices[0];
+    const GsVertex& b = primitive.vertices[1];
+
+    // Coordinates in sixteenths of a texel, as the renderers step them across the sprite: U and V
+    // as they are, or S and T over the second vertex's Q.
+    double u0 = a.u, u1 = b.u, v0 = a.v, v1 = b.v;
+    if (!primitive.use_uv) {
+        const double q = std::bit_cast<float>(b.q);
+        if (!(q > 0) || !std::isfinite(q)) {
+            return texture_pages(primitive);
+        }
+        const double scale_u = 16.0 * static_cast<double>(1u << width_log2) / q;
+        const double scale_v = 16.0 * static_cast<double>(1u << height_log2) / q;
+        u0 = std::bit_cast<float>(a.s) * scale_u;
+        u1 = std::bit_cast<float>(b.s) * scale_u;
+        v0 = std::bit_cast<float>(a.t) * scale_v;
+        v1 = std::bit_cast<float>(b.t) * scale_v;
+    }
+    const u64 clamp = primitive.clamp;
+    const auto columns =
+        sprite_texels(u0, u1, u64{1} << width_log2, bits(clamp, 1, 0),
+                      static_cast<s64>(bits(clamp, 13, 4)), static_cast<s64>(bits(clamp, 23, 14)));
+    const auto rows =
+        sprite_texels(v0, v1, u64{1} << height_log2, bits(clamp, 3, 2),
+                      static_cast<s64>(bits(clamp, 33, 24)), static_cast<s64>(bits(clamp, 43, 34)));
+    if (!columns || !rows) {
+        return texture_pages(primitive);
+    }
+
+    return rectangle_pages(static_cast<u32>(bits(primitive.tex0, 13, 0)),
+                           static_cast<u32>(bits(primitive.tex0, 19, 14)),
+                           static_cast<Psm>(bits(primitive.tex0, 25, 20)), columns->first,
+                           columns->second, rows->first, rows->second);
+}
+
+VramPages drawn_frame_pages(const GsPrimitive& primitive) {
+    if (primitive.type != GsPrimitiveType::Sprite) {
+        return primitive_frame_pages(primitive);
+    }
+    const GsRectangle rectangle = sprite_rectangle(primitive);
+    if (rectangle.columns.empty() || rectangle.rows.empty()) {
+        return {};
+    }
+    return rectangle_pages(static_cast<u32>(bits(primitive.frame, 8, 0)) * 32,
+                           static_cast<u32>(bits(primitive.frame, 21, 16)),
+                           static_cast<Psm>(bits(primitive.frame, 29, 24)), rectangle.columns.first,
+                           rectangle.columns.last, rectangle.rows.first, rectangle.rows.last);
+}
+
+VramPages drawn_z_pages(const GsPrimitive& primitive) {
+    if (primitive.type != GsPrimitiveType::Sprite || bit(primitive.zbuf, 32)) {
+        return primitive_z_pages(primitive);
+    }
+    const GsRectangle rectangle = sprite_rectangle(primitive);
+    if (rectangle.columns.empty() || rectangle.rows.empty()) {
+        return {};
+    }
+    return rectangle_pages(static_cast<u32>(bits(primitive.zbuf, 8, 0)) * 32,
+                           static_cast<u32>(bits(primitive.frame, 21, 16)),
+                           z_buffer_layout(primitive), rectangle.columns.first,
+                           rectangle.columns.last, rectangle.rows.first, rectangle.rows.last);
+}
+
 VramPages primitive_frame_pages(const GsPrimitive& primitive) {
     const u32 lines = static_cast<u32>(bits(primitive.scissor, 58, 48)) + 1;
     return image_pages(static_cast<u32>(bits(primitive.frame, 8, 0)) * 32,
@@ -490,12 +664,12 @@ bool samples_own_targets(const GsPrimitive& primitive) {
 
     VramPages targets;
     if (!(top_byte_only && frame_keeps_top)) {
-        targets.add(primitive_frame_pages(primitive));
+        targets.add(drawn_frame_pages(primitive));
     }
     if (!(top_byte_only && z_keeps_top)) {
-        targets.add(primitive_z_pages(primitive));
+        targets.add(drawn_z_pages(primitive));
     }
-    return texture_pages(primitive).overlaps(targets);
+    return texture_reads(primitive).overlaps(targets);
 }
 
 void copy_pages(Vram& to, const Vram& from, const VramPages& pages) {

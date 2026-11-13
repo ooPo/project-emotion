@@ -66,6 +66,11 @@ VramPages texture_pages(const GsPrimitive& primitive);
 VramPages primitive_frame_pages(const GsPrimitive& primitive);
 VramPages primitive_z_pages(const GsPrimitive& primitive);
 
+// What a primitive draws over, given its vertices: for a sprite, the pages under its rectangle in
+// the frame and the Z buffer, and otherwise primitive_frame_pages() and primitive_z_pages().
+VramPages drawn_frame_pages(const GsPrimitive& primitive);
+VramPages drawn_z_pages(const GsPrimitive& primitive);
+
 // Whether two primitives draw to the same frame and Z buffer.
 bool same_targets(const GsPrimitive& a, const GsPrimitive& b);
 
@@ -75,6 +80,12 @@ bool targets_alias(const GsPrimitive& primitive);
 
 // Copies `pages` of one VRAM into another.
 void copy_pages(Vram& to, const Vram& from, const VramPages& pages);
+
+// What a primitive's texture can read, given its vertices: for a sprite, the pages under the
+// texels between its two vertices' coordinates, with two texels' margin for rounding and the
+// filter's neighbours, wrapped or clamped as CLAMP says, region modes included. Anything it can't
+// bound so, such as mipmapping, is texture_pages().
+VramPages texture_reads(const GsPrimitive& primitive);
 
 // Whether a primitive's texture could read pages it draws to. Such a primitive reads its texture
 // as VRAM was before it began, which every renderer gives it from a copy of those pages.

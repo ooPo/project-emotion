@@ -135,6 +135,13 @@ void GpuDrawing::run(const std::stop_token& stop) {
 }
 
 const VramPages& GpuDrawing::targets_of(const GsPrimitive& primitive) {
+    // A sprite's targets follow its vertices.
+    if (primitive.type == GsPrimitiveType::Sprite) {
+        std::fill(std::begin(targets_key_), std::end(targets_key_), ~0ull);
+        targets_ = drawn_frame_pages(primitive);
+        targets_.add(drawn_z_pages(primitive));
+        return targets_;
+    }
     const u64 key[3] = {primitive.frame, primitive.zbuf, primitive.scissor};
     if (!std::equal(key, key + 3, targets_key_)) {
         std::copy(key, key + 3, targets_key_);
@@ -148,6 +155,12 @@ const VramPages& GpuDrawing::reads_of(const GsPrimitive& primitive) {
     static const VramPages none{};
     if (!primitive.textured) {
         return none;
+    }
+    // A sprite's reads follow its vertices.
+    if (primitive.type == GsPrimitiveType::Sprite) {
+        std::fill(std::begin(reads_key_), std::end(reads_key_), ~0ull);
+        reads_ = texture_reads(primitive);
+        return reads_;
     }
     const u64 key[5] = {primitive.tex0, primitive.tex1, primitive.clamp, primitive.miptbp1,
                         primitive.miptbp2};

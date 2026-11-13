@@ -244,8 +244,7 @@ void GsDrawThread::draw_batch(std::span<const Job> batch) {
         // copy, which also keeps one band from reading what another is writing.
         if (samples_own_targets(primitive)) {
             flush(i);
-            copy_pages(snapshot_, vram_,
-                       texture_pages(primitive));
+            copy_pages(snapshot_, vram_, texture_reads(primitive));
             renderer_->read_textures_from(&snapshot_);
             draw_segment(batch.subspan(i, 1));
             renderer_->read_textures_from(nullptr);
@@ -253,12 +252,12 @@ void GsDrawThread::draw_batch(std::span<const Job> batch) {
             continue;
         }
 
-        VramPages targets = primitive_frame_pages(primitive);
-        targets.add(primitive_z_pages(primitive));
+        VramPages targets = drawn_frame_pages(primitive);
+        targets.add(drawn_z_pages(primitive));
 
         const bool reads_drawn =
             primitive.textured &&
-            texture_pages(primitive).overlaps(drawn_pages);
+            texture_reads(primitive).overlaps(drawn_pages);
         const bool moves_target = i > start && !same_targets(batch[start].primitive, primitive) &&
                                   targets.overlaps(drawn_pages);
 
@@ -267,7 +266,7 @@ void GsDrawThread::draw_batch(std::span<const Job> batch) {
         }
         drawn_pages.add(targets);
         if (primitive.textured) {
-            read_pages.add(texture_pages(primitive));
+            read_pages.add(texture_reads(primitive));
         }
     }
     flush(batch.size());

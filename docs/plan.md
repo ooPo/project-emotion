@@ -533,6 +533,17 @@ of about 3,300 sprites a frame that sample the pages they draw to: for each, bot
 the whole texture area, 171 pages, and draw it alone. Host time also goes into the clock's stats
 now only with `--stats` or a trace.
 
+Those sprites draw an 8-by-16-pixel rectangle, but their targets were taken as far as the scissor
+reaches, here all of VRAM, so every textured sprite seemed to read what it drew; and those with a
+region mode seemed to read all of VRAM too. A sprite's reads and targets now come from its
+vertices: the pages under its rectangle, and under the texels between its two coordinates, with
+two texels' margin and wrapped as the renderers wrap them, region modes included; anything that
+can't be bounded so, mipmapping or another kind of primitive, is as before. Of GT4's 1.5 million
+textured sprites in 30 seconds, 7,750 still need a copy, of 31 pages. GT4 runs at 51% drawing on
+the GPU and 27% on the CPU, with the same frames, system checks and `gs-probe` answers. With
+drawing bounded, the CPU's drawing shows itself short elsewhere: SotC runs at 9% on the CPU,
+waiting 110 s on drawing, Disgaea's battle at 89% and Katamari at 147%.
+
 - [x] Heavy scenes in the benchmark, profiled, with the JIT's counts: a baseline
 - [x] AsmJit proved on one hot piece: identical results, faster, pinned
 - [ ] An IR between decoding and code generation, and the JIT built out on it
