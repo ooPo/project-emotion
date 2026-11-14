@@ -155,6 +155,74 @@ def fill_suite():
     return tests
 
 
+# Every VIF1 UNPACK the games' census found, as scripts/usage names them (2026-11-14), so that
+# each combination they use has been compared with a PS2.
+GAME_UNPACKS = [
+    "S-32 CL=WL masked mask-data",
+    "S-32 CL=WL masked mask-data mask-row",
+    "S-32 +TOPS CL=WL",
+    "S-32 +TOPS CL=WL masked mask-data mask-protect",
+    "S-8 unsigned +TOPS CL=WL",
+    "S-8 unsigned +TOPS CL=WL masked mask-data mask-protect",
+    "V2-16 signed +TOPS CL=WL",
+    "V2-16 signed +TOPS CL=WL difference-mode",
+    "V2-16 signed +TOPS CL=WL masked mask-data mask-row",
+    "V2-16 signed +TOPS CL>WL-skipping offset-mode",
+    "V2-32 +TOPS CL=WL",
+    "V2-32 +TOPS CL=WL difference-mode",
+    "V2-32 +TOPS CL=WL masked mask-data mask-protect",
+    "V2-32 +TOPS CL>WL-skipping",
+    "V2-8 signed +TOPS CL=WL",
+    "V2-8 signed +TOPS CL=WL difference-mode",
+    "V3-16 signed +TOPS CL=WL",
+    "V3-16 signed +TOPS CL=WL difference-mode",
+    "V3-32 +TOPS CL=WL",
+    "V3-32 +TOPS CL=WL difference-mode",
+    "V3-32 +TOPS CL=WL masked mask-data mask-row",
+    "V3-32 +TOPS CL>WL-skipping",
+    "V3-8 signed +TOPS CL=WL",
+    "V3-8 signed +TOPS CL=WL difference-mode",
+    "V4-16 signed +TOPS CL>WL-skipping",
+    "V4-16 signed +TOPS CL>WL-skipping offset-mode",
+    "V4-32 CL=WL",
+    "V4-32 +TOPS CL=WL",
+    "V4-32 +TOPS CL<WL-filling masked mask-row",
+    "V4-32 +TOPS CL>WL-skipping",
+    "V4-8 signed +TOPS CL>WL-skipping",
+    "V4-8 unsigned +TOPS CL=WL",
+    "V4-8 unsigned +TOPS CL>WL-skipping",
+]
+
+
+def games_suite():
+    """Each UNPACK the games use, three times at random: its format, signedness, TOPS and mode as
+    named, CL and WL in the relation named, and masks asking for only the kinds named, each of
+    them somewhere."""
+    rng = random.Random("games")
+    names = {name: key for key, name in FORMATS.items()}
+    shapes = {"CL=WL": [(4, 4), (1, 1), (2, 2)], "CL>WL-skipping": [(4, 2), (2, 1), (4, 1), (4, 3)],
+              "CL<WL-filling": [(2, 4), (1, 4), (3, 4)]}
+    modes = {"offset-mode": 1, "difference-mode": 2, "mode-3": 3}
+    kinds = {"mask-data": 0, "mask-row": 1, "mask-column": 2, "mask-protect": 3}
+    tests = []
+    for label in GAME_UNPACKS:
+        words = label.split()
+        vn, vl = names[words[0]]
+        cycle = next(w for w in words if w.startswith("CL"))
+        mode = next((modes[w] for w in words if w in modes), 0)
+        chosen = [kinds[w] for w in words if w in kinds]
+        for _ in range(3):
+            cl, wl = rng.choice(shapes[cycle])
+            mask = None
+            if "masked" in words:
+                fields = chosen + [rng.choice(chosen) for _ in range(16 - len(chosen))]
+                rng.shuffle(fields)
+                mask = sum(kind << (2 * i) for i, kind in enumerate(fields))
+            tests.append(random_unpack(rng, label, vn, vl, "unsigned" in words, cl, wl, mode,
+                                       mask, "+TOPS" in words))
+    return tests
+
+
 class Chain:
     """A DMA chain for channel 1, laid out in order: tags, VIF packets as their data, and labels
     for tags to point at. Each block of data is a VIF packet that unpacks four words, the block's
@@ -503,7 +571,7 @@ def mfifo_suite():
     return tests
 
 
-SUITES = {"mfifo": mfifo_suite, "programs": programs_suite, "chains": chains_suite, "formats": formats_suite, "cycles": cycles_suite, "modes": modes_suite,
+SUITES = {"games": games_suite, "mfifo": mfifo_suite, "programs": programs_suite, "chains": chains_suite, "formats": formats_suite, "cycles": cycles_suite, "modes": modes_suite,
           "fill": fill_suite, "codes": codes_suite, "vif0": vif0_suite}
 
 
