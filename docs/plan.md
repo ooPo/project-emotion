@@ -544,6 +544,38 @@ the GPU and 27% on the CPU, with the same frames, system checks and `gs-probe` a
 drawing bounded, the CPU's drawing shows itself short elsewhere: SotC runs at 9% on the CPU,
 waiting 110 s on drawing, Disgaea's battle at 89% and Katamari at 147%.
 
+**Where the GS lives, 2026-11-13.** The GS is a domain of its own, which the EE can't run ahead
+of, so each new piece of the machine has its timing with the GS to keep. Traced with drawing
+bounded, the EE waits on the GS 0.55 s of GT4's 6.2 s (about 9%) and 1.36 s of SotC's (about
+11%), and on the graphics domain about twice as long. Two ways to have the GS mostly listen:
+
+1. *The GS in the graphics domain*, the GIF calling it at once rather than a latency later. Tried
+   uncommitted, with states and checkpoints made again from boot, since a state of four domains
+   doesn't load into three:
+
+   | scene | GS in graphics | its own domain | frame |
+   |---|---|---|---|
+   | sonic-green-hill | 350.5% | 352% | same |
+   | katamari-tutorial | 238% | 242% | same |
+   | disgaea-battle-demo | 178.5% | 201% | same |
+   | ttt-fight | 78.9% | 80% | same |
+   | gt4-race | 48.9% | 51% | same |
+   | sotc-opening | 22.9% | 26.5% | rain and fine detail differ |
+
+   The EE no longer waits on the GS, but the graphics thread now does the GS's work too, uploads
+   into VRAM and handing jobs to drawing as well as its registers, and becomes the limit (busy 69%
+   in SotC, 79% in GT4). Hearing the GIF at once rather than later barely changes what's seen.
+2. *A GS front and back*: the registers, which the guest can see, in the graphics domain, and
+   VRAM's writes, transfers and drawing queued to a back half on its own thread, drained before a
+   download, a state or a frame. The first experiment says the loss is the back half's work, so
+   this could turn it into a gain, plausibly the 5% to 10% the waits suggest. It needs the GS
+   split, a synchronous mode to show the back half never changes what the guest sees, and every
+   state and checkpoint made again from boot.
+
+Deferred: 5% to 10% is less than the JIT's work on the graphics side can give, the graphics
+domain holding the EE twice as long as the GS. If, after that, waits on the GS are a large share
+again, the second is next.
+
 - [x] Heavy scenes in the benchmark, profiled, with the JIT's counts: a baseline
 - [x] AsmJit proved on one hot piece: identical results, faster, pinned
 - [ ] An IR between decoding and code generation, and the JIT built out on it
