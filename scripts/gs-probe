@@ -958,6 +958,28 @@ def bottom_left_ramps_down():
     return commands
 
 
+def bottom_left_ramps_vertical():
+    """bottom_left_ramps' triangles with values changing only down the screen, k/32 a row, k
+    from 1 to 8 by band, 96 along the bottom: whether the half step bottom-left-ramps-down shows
+    comes from how a pair of rows steps down from its anchor, or from x and y together."""
+    commands = Commands()
+    setup(commands)
+    clear(commands)
+    for band in range(8):
+        top = band * 32
+        k = band + 1
+        d = 32 * (2 + band * 3) % 416
+        scissor(commands, 0, top, WIDTH - 1, top + 31)
+        commands.reg(PRIM, TRIANGLE | GOURAUD)
+        x0 = 8 * 16 + band * 7
+        for vx, vy, value in ((x0 + d * 16, top * 16, 96 - k), (x0, (top + 32) * 16, 96),
+                              (x0 + 416 * 16, (top + 32) * 16, 96)):
+            color(commands, value, 255 - value, 0x40, 0x80)
+            vertex(commands, vx, vy)
+    commands.read(FRAME_PAGE, PSMCT32)
+    return commands
+
+
 def marked_levels(commands):
     """Seven levels of a 64x64 texture, each in a 64x64 area of its own, two pages, every texel
     holding its own U in red, V in green and its level times 36 in blue, and the texels around
@@ -1485,12 +1507,14 @@ SUITES = {
     "unit-sprites": lambda: unit_sprites(44),
     "bottom-left-ramps": bottom_left_ramps,
     "bottom-left-ramps-down": bottom_left_ramps_down,
+    "bottom-left-ramps-vertical": bottom_left_ramps_vertical,
 }
 # Each colour suite again, measuring depth: the same triangles, red as Z, named z-<suite>.
 for _name in ["unit-ramps", "ramps", "shallow-ramps", "shallow-ramps-3", "vertical-ramps",
               "slanted-ramps", "left-slanted-ramps", "bent-left-ramps", "slanted-ramps-down",
               "edge-slope-ramps-down", "edge-slope-ramps-up", "gouraud-triangles", "invariance",
-              "half-ramps", "bottom-left-ramps", "bottom-left-ramps-down"]:
+              "half-ramps", "bottom-left-ramps", "bottom-left-ramps-down",
+              "bottom-left-ramps-vertical"]:
     SUITES["z-" + _name] = as_depth(SUITES[_name])
 
 

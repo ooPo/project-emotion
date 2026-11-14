@@ -185,6 +185,10 @@ rule in every row, whatever the vertical gradient; in the others the shift wande
 0.3 to 0.55 of a step and no single shift fits even one row, so the blocks along the row must
 differ too. This is where random triangles' remaining misses are: those whose leftmost vertex is
 the bottom one match 92–98%, where those whose leftmost vertex is the top one match 99–100%.
+The same triangles with values changing only down the screen (`bottom-left-ramps-vertical`)
+match in every pixel, colour and depth, as do those changing only along x: each direction steps
+as the rule has it, and what's wrong comes in only with both at once, in how the GS combines them
+in a pair's anchor.
 
 **In the renderers.** `GsShading` in `src/gs/interpolation.h` does all of this in integers, and
 both the software renderer and the GPU's shader shade Gouraud colour with it: `gs-probe`'s
