@@ -18,6 +18,10 @@
 // A pixel's value is that, rounded down. Within 2048 pixels of the origin, the error is less
 // than 1/32, and the area keeps each step below 2^40, so nothing overflows.
 //
+// A small triangle's value that lands exactly on a whole number, away from its first vertex,
+// falls just short of it, as gs-probe's st-ramps show S doing on a PS2, where the gradient comes
+// through a truncated reciprocal: every pixel of them matches so.
+//
 // Either way, a value is kept within the range of the vertices' values, which rounding could
 // otherwise step just past. The GS itself works values out differently, in blocks of 8 by 2
 // pixels: for Gouraud colour, fog and Z, GsShading below does as it does; texture coordinates
@@ -51,7 +55,7 @@ struct GsPlane {
             const s64 w2 = edge_at(second_edge, x, y);
             const s64 w3 = edge_at(third_edge, x, y);
             const s64 offset = w2 * second_difference + w3 * third_difference;
-            value = first + (offset >= 0 ? offset / area : -((-offset + area - 1) / area));
+            value = first + (offset > 0 ? (offset - 1) / area : -((-offset + area - 1) / area));
         } else {
             value = (origin + step_x * (s64{x} - origin_x) + step_y * (s64{y} - origin_y)) >>
                     fraction_bits;
@@ -90,7 +94,9 @@ struct GsPlane {
 
         s64 value() const {
             const s64 value =
-                plane_->exact ? plane_->first + quotient_ : accumulator_ >> fraction_bits;
+                plane_->exact
+                    ? plane_->first + quotient_ - (remainder_ == 0 && quotient_ > 0 ? 1 : 0)
+                    : accumulator_ >> fraction_bits;
             return std::clamp<s64>(value, plane_->lowest, plane_->highest);
         }
 
@@ -174,12 +180,26 @@ struct GsShading {
         s64 highest;
     };
 
+    // U and V on a triangle, measured with gs-probe's uv-ramps: through depth's reciprocal, the
+    // gradients cut toward zero to 11 bits below the point, in sixteenths of a texel, and a plain
+    // plane from the leftmost vertex of the possibly mirrored triangle, without blocks. In 2^-15
+    // sixteenths of a texel.
+    struct Coordinate {
+        static constexpr unsigned fraction_bits = 15;
+        s64 base;   // At column 0, row 0
+        s64 step_x; // Per column of the possibly mirrored pixels
+        s64 step_y; // Per row
+        s64 lowest;
+        s64 highest;
+    };
+
     s32 start;      // Where blocks start along a pair, in the possibly mirrored pixels
     s32 mirrored;   // The middle vertex is left of the long edge
     s32 bottom_row; // Anchors are on a pair's bottom row
     s32 padding;
     Channel channels[5]; // Red, green, blue, alpha and fog
     Depth depth;
+    Coordinate coordinates[2]; // U and V
 
     s64 at(u32 channel, s32 x, s32 y) const {
         const Channel& c = channels[channel];
@@ -206,6 +226,14 @@ struct GsShading {
                           depth.steps[position] + s64{y - row} * depth.row;
         return std::clamp<s64>(value >> fraction_bits, depth.lowest, depth.highest);
     }
+
+    // U or V, in sixteenths of a texel: every pixel of uv-ramps and texture-uv.
+    s64 coordinate_at(u32 which, s32 x, s32 y) const {
+        const Coordinate& c = coordinates[which];
+        const s32 column = mirrored != 0 ? 1 - x : x;
+        const s64 value = c.base + c.step_x * column + c.step_y * y;
+        return std::clamp<s64>(value >> Coordinate::fraction_bits, c.lowest, c.highest);
+    }
 };
 
 GsShading shading_of(const GsPrimitive& primitive);
@@ -230,8 +258,8 @@ s64 scaled(u32 float_bits, s32 exponent);
 // held to 2^24 sixteenths either way.
 s32 texel_coordinate(s64 s, s32 s_exponent, s64 q, s32 q_exponent, u32 size_log2);
 
-// The level of detail, in sixteenths of a level, as TEX1 gives it: K - log2|Q| * 2^L, rounded
-// down, with log2 worked out to 10 bits below the point. K is TEX1's 12-bit field, sixteenths
+// The level of detail, in sixteenths of a level, as TEX1 gives it: K - log2|Q| * 2^L, the log
+// term rounded down, so the level rounded up, with log2 worked out to 10 bits below the point. K is TEX1's 12-bit field, sixteenths
 // already. With LCM set, it's K alone. A PS2 picks the same levels for 85% of pixels measured
 // (gs-probe's marked-mipmaps), where Q's exponent and 4 bits of its mantissa got 75%; the rest
 // most likely differ in how Q is interpolated.

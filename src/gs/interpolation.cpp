@@ -224,6 +224,43 @@ GsShading shading_of(const GsPrimitive& primitive) {
         depth.steps[3] = static_cast<s64>(down * 1024);
         depth.row = static_cast<s64>(row * 1024);
     }
+
+    // U and V, by their own rule (GsShading::Coordinate), through the same reciprocal.
+    for (u32 which = 0; which < 2; ++which) {
+        GsShading::Coordinate& coordinate = shading.coordinates[which];
+        const auto value_of = [which](const GsVertex& vertex) {
+            return s64{which == 0 ? vertex.u : vertex.v};
+        };
+        const s64 a = value_of(primitive.vertices[0]);
+        const s64 b = value_of(primitive.vertices[1]);
+        const s64 e = value_of(primitive.vertices[2]);
+        const s64 from = value_of(primitive.vertices[left_index]);
+        constexpr unsigned bits = GsShading::Coordinate::fraction_bits;
+        coordinate.lowest = std::min({a, b, e});
+        coordinate.highest = std::max({a, b, e});
+        coordinate.base = from << bits;
+        if (det == 0) {
+            continue;
+        }
+        const s128 area = det < 0 ? -det : det;
+        u32 length = 0;
+        while ((s128{1} << length) <= area) {
+            ++length;
+        }
+        const u32 shift = 39 + length; // As depth's: 40 significant bits
+        const s128 whole = s128{1} << shift;
+        const s128 reciprocal = whole / area;
+        const s128 sign = det < 0 ? -1 : 1;
+        const s128 nx = 16 * (s128{b - a} * (s64{v2.y} - v0.y) - s128{e - a} * (s64{v1.y} - v0.y));
+        const s128 ny = 16 * (s128{e - a} * (s64{v1.x} - v0.x) - s128{b - a} * (s64{v2.x} - v0.x));
+        // Per pixel, cut toward zero to 11 bits below the point, in 2^-11 sixteenths.
+        const s128 gx = toward_zero(nx * reciprocal * sign * 2048, whole);
+        const s128 gy = toward_zero(ny * reciprocal * sign * 2048, whole);
+        // In 2^-15: a 2^-11 per pixel is 16 per pixel, and the vertex is in sixteenths of one.
+        coordinate.step_x = static_cast<s64>(gx * 16);
+        coordinate.step_y = static_cast<s64>(gy * 16);
+        coordinate.base = static_cast<s64>((s128{from} << bits) - gx * left.x - gy * left.y);
+    }
     return shading;
 }
 
@@ -377,9 +414,11 @@ s32 level_of_detail(s64 q, s32 q_exponent, u32 l, s32 k, bool fixed) {
             log2_q |= s64{1} << bit;
         }
     }
-    // K - log2|Q| * 2^L, in sixteenths of a level, rounded down.
+    // K - log2|Q| * 2^L, in sixteenths of a level, with the log term rounded down, so the level
+    // rounded up: gs-probe's q-ramps cross levels later than the exact value, by up to a
+    // sixteenth, and differ in 1,576 pixels rather than 2,908.
     const s64 scaled = log2_q << l;
-    const s64 lod = s64{k} - (scaled >= 0 ? (scaled + 63) / 64 : -((-scaled) / 64));
+    const s64 lod = s64{k} - (scaled >= 0 ? scaled / 64 : -((-scaled + 63) / 64));
     return static_cast<s32>(std::clamp<s64>(lod, -(1 << 20), 1 << 20));
 }
 

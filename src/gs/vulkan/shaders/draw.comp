@@ -48,6 +48,14 @@ struct ShadeDepth {
     int64_t highest;
 };
 
+struct ShadeCoordinate {
+    int64_t base;
+    int64_t step_x;
+    int64_t step_y;
+    int64_t lowest;
+    int64_t highest;
+};
+
 struct Shading {
     int start;
     int mirrored;
@@ -55,6 +63,7 @@ struct Shading {
     int padding;
     ShadeChannel channels[5];
     ShadeDepth depth;
+    ShadeCoordinate coordinates[2];
 };
 
 struct Primitive {
@@ -246,7 +255,9 @@ int64_t plane_at(Plane plane, Primitive p, int x, int y) {
         const int64_t w3 = edge_at(p.third_edge[0], p.third_edge[1], p.third_edge[2],
                                    p.third_edge[3], x, y);
         const int64_t offset = w2 * plane.step_x + w3 * plane.step_y;
-        value = plane.origin + (offset >= 0 ? offset / p.area : -((-offset + p.area - 1) / p.area));
+        // Exactly on a whole value away from the first vertex, it falls just short, as GsPlane.
+        value = plane.origin + (offset > 0 ? (offset - 1) / p.area
+                                           : -((-offset + p.area - 1) / p.area));
     } else {
         value = (plane.origin + plane.step_x * int64_t(x - p.origin_x) +
                  plane.step_y * int64_t(y - p.origin_y)) >> 16;
@@ -278,6 +289,14 @@ uint depth_at(Primitive p, int x, int y) {
     const int64_t value = d.base + d.chain_x * anchor + d.chain_y * int64_t(row) +
                           d.steps[position] + int64_t(y - row) * d.row;
     return uint(clamp(value >> 14, d.lowest, d.highest));
+}
+
+// GsShading::coordinate_at(): a triangle's U or V, as the GS works it out.
+int64_t coordinate_at(Primitive p, int which, int x, int y) {
+    const ShadeCoordinate c = p.shading.coordinates[which];
+    const int column = p.shading.mirrored != 0 ? 1 - x : x;
+    const int64_t value = c.base + c.step_x * int64_t(column) + c.step_y * int64_t(y);
+    return clamp(value >> 15, c.lowest, c.highest);
 }
 
 // --- Texturing, as gs/interpolation.cpp and the software renderer do it ---
@@ -357,7 +376,7 @@ int level_of_detail(int64_t q, int q_exponent, uint l, int k, bool fixed_level) 
         }
     }
     const int64_t scaled = log2_q << l;
-    const int64_t lod = int64_t(k) - (scaled >= 0 ? (scaled + 63) / 64 : -((-scaled) / 64));
+    const int64_t lod = int64_t(k) - (scaled >= 0 ? scaled / 64 : -((-scaled + 63) / 64));
     return int(clamp(lod, int64_t(-(1 << 20)), int64_t(1 << 20)));
 }
 
@@ -593,8 +612,8 @@ Fragment fragment_of(Primitive p, int x, int y, int step) {
         }
         if (p.textured != 0) {
             f.texel = place(p, plane_at(p.planes[5], p, x, y), plane_at(p.planes[6], p, x, y),
-                            plane_at(p.planes[7], p, x, y), plane_at(p.planes[8], p, x, y),
-                            plane_at(p.planes[9], p, x, y));
+                            plane_at(p.planes[7], p, x, y), coordinate_at(p, 0, x, y),
+                            coordinate_at(p, 1, x, y));
         }
     } else if (p.kind == SPRITE) {
         if (p.textured != 0) {

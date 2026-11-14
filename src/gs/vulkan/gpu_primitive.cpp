@@ -251,8 +251,6 @@ std::optional<GpuPrimitive> gpu_primitive_of(const GsPrimitive& p, u32 clut_inde
     g.planes[5] = plane([&](const GsVertex& v) { return scaled(v.s, g.exponent_s); });
     g.planes[6] = plane([&](const GsVertex& v) { return scaled(v.t, g.exponent_t); });
     g.planes[7] = plane([&](const GsVertex& v) { return scaled(v.q, g.exponent_q); });
-    g.planes[8] = plane([](const GsVertex& v) { return s64{v.u}; });
-    g.planes[9] = plane([](const GsVertex& v) { return s64{v.v}; });
     g.planes[10] = plane([](const GsVertex& v) { return s64{v.fog}; });
     g.shading = shading_of(p); // Depth too, which every triangle has
     return g;

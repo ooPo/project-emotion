@@ -339,7 +339,8 @@ changes them:
         coordinates, with recorded batches to replay through it, which changes its frames once.
         Gouraud colour, fog and lines follow them; sprites' U and V do since 2026-11-14 (every
         small sprite suite exact), and Z on triangles does too (9 of 14 depth suites exact, random
-        triangles 98.3%); Q, and U, V, S and T on triangles still use the exact plane
+        triangles 98.3%), and U, V, S and T on triangles, and the level of detail's rounding,
+        measured on the console with new suites; Q itself, and S and T where Q varies, remain
   - [x] Vulkan brought up: a device, VRAM as a buffer, shaders built into the executable,
         uploads, readbacks, and the tests running on lavapipe
   - [x] Flat and Gouraud triangles and sprites, with the depth test, every frame and Z format,

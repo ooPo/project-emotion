@@ -332,6 +332,18 @@ Confirmed on every pixel of the 128 small sprites:
 
 ### Texture coordinates on triangles
 
+**Measured, 2026-11-14,** with `uv-ramps` and `st-ramps`, U or S rising and V or T falling 13
+texels across 416 pixels, in shallow-ramps' bands, over the coordinate texture:
+
+- **U and V** step as a plain plane from the leftmost vertex of the triangle, mirrored as colour's
+  is when the middle vertex is left of the long edge, with gradients through depth's 40-bit
+  truncated reciprocal, cut toward zero to 11 bits below the point in sixteenths of a texel. No
+  blocks: every pixel of `uv-ramps` and `texture-uv` matches so, where 12 bits or more, or the
+  exact plane, miss hundreds, and `bilinear-uv` goes from 80 pixels differing to 22.
+- **S and T,** with Q of 1, fall just short of a whole texel where the exact plane lands on one,
+  away from the first vertex, as a truncated reciprocal makes them: every pixel of `st-ramps`.
+  Where Q varies too (`texture-stq`, `bilinear-stq`) the misses are as before.
+
 Nearly the exact plane, rounded down. With U and V, 5 of 16,856 coordinates in 128 random
 triangles took the texel below; with S, T and Q, 24 of 18,084, where the exact value lay just
 above a whole number, by at most 0.0024 of a texel. Truncating S, T and Q's mantissas to 14 to
@@ -444,6 +456,12 @@ of detail could be set beside the level chosen:
 - **Rows go in pairs, and perhaps columns too.** In the worst triangle the console's levels are
   the same in each pair of rows; worked out once per 2x2 block, from the block's top right
   pixel, 87.4% of pixels match rather than 85.5%.
+- **The level of detail rounds up to a sixteenth** (`q-ramps`, 2026-11-14: Q doubling across
+  bands over the marked levels, with every L): the console changes level later than the exact
+  value says, by up to a sixteenth of a level whatever L is, so the log term is rounded down
+  before it's taken from K. The renderers do so now: `q-ramps` from 2,908 pixels differing to
+  1,576, and `marked-mipmaps` from 1,006 to 921. How far past the exact value each crossing
+  falls still varies, from none to about a sixteenth and a half, by no rule found yet.
 - **Some triangles are off by whole levels.** All the remaining misses are where Q decides the
   level, and a few triangles hold most of them, off by 1 to 2 levels one way, the console's level
   climbing faster across them than log2|Q| does. What does that isn't known; suites with Q varying
@@ -518,15 +536,11 @@ transfer in format 0x3F, which Ōkami sends.
 
 - The exact arithmetic of colour, Z and texture coordinates across triangles, within and
   between blocks of 8 pixels.
-- What large sprites do beyond the truncated reciprocal, and whether a sprite mapped a texel to
-  a pixel shows the texel before, as PS2SDK's `bigtex` now does in the emulator.
-- S and T on sprites; U, V, S and T on triangles, which random triangles can't tell from the
-  exact plane (5 pixels differ), so ramps of them are needed; and why some triangles' levels of
-  detail are off by whole levels, with Q ramps. `scripts/gs-probe` has the suites, waiting for
-  the console: `uv-ramps` and `st-ramps` (U or S rising and V or T falling 13 texels across 416
-  pixels, in shallow-ramps' bands, over the coordinate texture), `q-ramps` (Q doubling across
-  each band over the marked levels, every L, K spread, 386 level crossings in the emulator), and
-  `unit-sprites` (sprites a texel to a pixel at sizes that aren't powers of two, for `bigtex`).
+- What large sprites do beyond the truncated reciprocal. (A sprite mapped a texel to a pixel
+  does show the texel before, at sizes that aren't powers of two: `unit-sprites` matched the
+  console in every pixel, so PS2SDK's `bigtex` shifting a row is right.)
+- S and T on sprites, and where Q varies across triangles; what moves the level of detail past
+  the exact value by varying amounts, and why some triangles' levels are off by whole levels.
 - Z, fog and texture coordinates along lines.
 - Antialiasing with AA1: how coverage is worked out, and what it does to Z and blending.
 - Why a read back stops working after sprites drawn past the window's right edge.
