@@ -177,6 +177,15 @@ other bent ramps nearly so, and random triangles' colour misses 1,257 pixels rat
 and depth 139 rather than 152. Depth's twin, `z-bottom-left-ramps`, still misses in two of its
 eight bands, more toward their bottom rows, by no constant offset; why isn't known.
 
+**With values changing down the screen too, the same shapes go badly wrong**
+(`bottom-left-ramps-down`, 2026-11-14: rising 1/32 a pixel along x and k/32 a row, k 1 to 8 by
+band). The rule gets only 66.7% of colour, where the exact plane gets 85.8%, and depth's 60.7%
+(`z-bottom-left-ramps-down`). In half the bands the console is exactly half a step below the
+rule in every row, whatever the vertical gradient; in the others the shift wanders from about
+0.3 to 0.55 of a step and no single shift fits even one row, so the blocks along the row must
+differ too. This is where random triangles' remaining misses are: those whose leftmost vertex is
+the bottom one match 92–98%, where those whose leftmost vertex is the top one match 99–100%.
+
 **In the renderers.** `GsShading` in `src/gs/interpolation.h` does all of this in integers, and
 both the software renderer and the GPU's shader shade Gouraud colour with it: `gs-probe`'s
 random Gouraud triangles went from 4,775 values differing from the console to 1,299, dithering
