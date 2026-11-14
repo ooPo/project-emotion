@@ -769,6 +769,14 @@ bool is_branch(u32 lower, u32 upper) {
            opcode <= 0x2F;
 }
 
+// Compiled code keeps the unit's cycle in R13, and in memory only around calls, which may read
+// or move it.
+void call_out(Emitter& e, const void* function) {
+    e.store64(cycle_offset, x64::r13);
+    e.call(function);
+    e.load64(x64::r13, cycle_offset);
+}
+
 // The stack: a deferred load's result, then the next PC, the pairs run so far, the PC the block
 // started at and the most pairs it may run.
 constexpr s32 next_slot = 16;
@@ -857,7 +865,7 @@ bool VuJit::compile_timed(Emitter& e, u32 raw, u32 next_pc) {
         const u32 op = raw & 0x7FF;
         if (op == 0x3BF || op == 0x7BF) {
             e.mov(true, x64::rdi, x64::rbp);
-            e.call(reinterpret_cast<const void*>(op == 0x3BF ? &VuJitCalls::wait_q
+            call_out(e, reinterpret_cast<const void*>(op == 0x3BF ? &VuJitCalls::wait_q
                                                                : &VuJitCalls::wait_p));
             return true;
         }
@@ -866,7 +874,7 @@ bool VuJit::compile_timed(Emitter& e, u32 raw, u32 next_pc) {
             e.mov(true, x64::rdi, x64::rbp);
             e.mov64(x64::rsi, reinterpret_cast<u64>(&decoded));
             e.mov32(x64::rdx, VuJitCalls::division_latency(raw));
-            e.call(reinterpret_cast<const void*>(&VuJitCalls::divide));
+            call_out(e, reinterpret_cast<const void*>(&VuJitCalls::divide));
             return true;
         }
         return false;
@@ -888,7 +896,7 @@ bool VuJit::compile_timed(Emitter& e, u32 raw, u32 next_pc) {
     const u32 target = clipping_test ? 1 : it;
 
     // The entry stamped with this cycle less three is the one VuCore::visible_flags() picks.
-    e.load64(x64::rax, cycle_offset);
+    e.mov(true, x64::rax, x64::r13);
     e.alu(true, x64::Alu::sub, x64::rax, 3);
     const x64::Label too_early = e.jump(x64::less_equal);
     e.mov(false, x64::rcx, x64::rax);
@@ -959,7 +967,7 @@ bool VuJit::compile_timed(Emitter& e, u32 raw, u32 next_pc) {
     e.mov(true, x64::rdi, x64::rbp);
     e.mov32(x64::rsi, raw);
     e.mov32(x64::rdx, next_pc);
-    e.call(reinterpret_cast<const void*>(&VuJitCalls::lower));
+    call_out(e, reinterpret_cast<const void*>(&VuJitCalls::lower));
     e.bind(done);
     return true;
 }
@@ -1010,6 +1018,7 @@ std::unique_ptr<VuJit::Block> VuJit::compile(u32 pc, std::span<const u8> code) {
     e.mov64(x64::r12, reinterpret_cast<u64>(&constants));
     e.mov64(x64::r15, reinterpret_cast<u64>(data_.data()));
     e.mov64(x64::r14, reinterpret_cast<u64>(settle_at_));
+    e.load64(x64::r13, cycle_offset);
     e.store(x64::Width::b32, {x64::rsp, start_slot}, x64::rdx);
     e.store(x64::Width::b32, {x64::rsp, budget_slot}, x64::rcx);
     e.mov32(x64::rax, 0);
@@ -1104,13 +1113,11 @@ std::unique_ptr<VuJit::Block> VuJit::compile(u32 pc, std::span<const u8> code) {
             }
         }
         if (!waits.empty()) {
-            e.load64(x64::rax, cycle_offset);
             for (const s32 offset : waits) {
                 e.load(x64::Load::u64, x64::rdx, {x64::rbx, offset});
-                e.alu(true, x64::Alu::cmp, x64::rax, x64::rdx);
-                e.cmov(true, x64::below, x64::rax, x64::rdx);
+                e.alu(true, x64::Alu::cmp, x64::r13, x64::rdx);
+                e.cmov(true, x64::below, x64::r13, x64::rdx);
             }
-            e.store64(cycle_offset, x64::rax);
         }
         for (u32 n = 0; n < access.write_count; ++n) {
             const VuAccess::Fields& fields = access.writes[n];
@@ -1144,12 +1151,11 @@ std::unique_ptr<VuJit::Block> VuJit::compile(u32 pc, std::span<const u8> code) {
         }
 
         // Q or P whose time has come lands first, as VuCore::step() settles it.
-        e.load64(x64::rax, cycle_offset);
         e.load(x64::Load::u64, x64::rdx, {x64::r14, 0});
-        e.alu(true, x64::Alu::cmp, x64::rax, x64::rdx);
+        e.alu(true, x64::Alu::cmp, x64::r13, x64::rdx);
         const x64::Label not_yet = e.jump(x64::below);
         e.mov(true, x64::rdi, x64::rbp);
-        e.call(reinterpret_cast<const void*>(&VuJitCalls::settle));
+        call_out(e, reinterpret_cast<const void*>(&VuJitCalls::settle));
         e.bind(not_yet);
         if (branch) {
             compile_branch(e, lower, index * pair_size);
@@ -1162,7 +1168,7 @@ std::unique_ptr<VuJit::Block> VuJit::compile(u32 pc, std::span<const u8> code) {
             e.mov(true, x64::rdi, x64::rbp);
             e.mov32(x64::rsi, lower);
             e.mov32(x64::rdx, at + pair_size);
-            e.call(reinterpret_cast<const void*>(&VuJitCalls::lower));
+            call_out(e, reinterpret_cast<const void*>(&VuJitCalls::lower));
         }
         const std::optional<VuArithmetic> arithmetic =
             exact_vu_floats() ? std::nullopt : vu_arithmetic_of(upper);
@@ -1173,12 +1179,12 @@ std::unique_ptr<VuJit::Block> VuJit::compile(u32 pc, std::span<const u8> code) {
             const VuUpperOp& op = upper_ops_.emplace_back(decode_vu_upper(upper));
             e.mov(true, x64::rdi, x64::rbp);
             e.mov64(x64::rsi, reinterpret_cast<u64>(&op));
-            e.call(reinterpret_cast<const void*>(&VuJitCalls::upper));
+            call_out(e, reinterpret_cast<const void*>(&VuJitCalls::upper));
         }
         if (has_lower) {
             e.mov(true, x64::rdi, x64::rbp);
             e.mov32(x64::rsi, VuJitCalls::upper_destination(upper));
-            e.call(reinterpret_cast<const void*>(&VuJitCalls::finish));
+            call_out(e, reinterpret_cast<const void*>(&VuJitCalls::finish));
         }
         if (native_lower) {
             lowers.finish(VuJitCalls::upper_destination(upper));
@@ -1187,20 +1193,19 @@ std::unique_ptr<VuJit::Block> VuJit::compile(u32 pc, std::span<const u8> code) {
             e.store32(i_offset, lower);
         }
         if (!results.empty()) {
-            e.load64(x64::rax, cycle_offset);
+            e.mov(true, x64::rax, x64::r13);
             e.alu(true, x64::Alu::add, x64::rax, static_cast<s32>(vu_result_latency));
             for (const s32 offset : results) {
                 e.store(x64::Width::b64, {x64::rbx, offset}, x64::rax);
             }
         }
         // Flags are read four cycles late, so each pair's that may be read go into the history,
-        // inline, as VuCore::record_flags() does it.
-        e.load64(x64::rax, cycle_offset);
-        e.alu(true, x64::Alu::add, x64::rax, 1);
-        e.store64(cycle_offset, x64::rax);
+        // inline, as VuCore::record_flags() does it, stamped with the cycle the pair ends on.
+        e.alu(true, x64::Alu::add, x64::r13, 1);
         if (!flags_read[index]) {
             continue;
         }
+        e.mov(true, x64::rax, x64::r13);
         e.mov(false, x64::rcx, x64::rax);
         e.alu(false, x64::Alu::and_, x64::rcx, 7);
         e.shift(false, x64::Shift::shl, x64::rcx, 5);
@@ -1236,6 +1241,7 @@ std::unique_ptr<VuJit::Block> VuJit::compile(u32 pc, std::span<const u8> code) {
     e.shift(true, x64::Shift::shl, x64::rcx, 32);
     e.alu(true, x64::Alu::or_, x64::rax, x64::rcx);
 
+    e.store64(cycle_offset, x64::r13);
     e.alu(true, x64::Alu::add, x64::rsp, frame_size);
     e.pop(x64::r15);
     e.pop(x64::r14);

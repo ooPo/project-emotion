@@ -616,6 +616,18 @@ pairs before a test, or before the block's end. Each pair takes a cycle at least
 entry, the last stamped four cycles before it, is always one of those. SotC 31.9% to 32.6%, with
 the same frames and `vu-probe` answers.
 
+What VU1's compiled code is waiting on, 2026-11-14: in SotC's 20 seconds VU1 runs 2.79
+billion pairs, 94% of its cycles, in transform code of MULA and MADDA chains; GT4's runs 0.86
+billion. At about 7 ns of host time a pair, VU1's code alone keeps SotC near real speed. Working
+out only the flags something could see, which skipped them for 64% of SotC's arithmetic, made no
+difference, and was left out: the flags are worked out beside the chain of dependent work, not on
+it. That chain runs through memory: each instruction loads what the last stored, converts it to
+host form again, and stores its own result. Keeping VU1's cycle in a register rather than in
+memory took SotC from 32.6% to 33.2%, GT4 from 50.7% to 51.7% and the ruins from 74% to 75%, with
+the same frames. The rest is for the IR: registers kept in host registers across a block, and no
+conversion for values the fast arithmetic made itself, which rounding toward zero and flushing
+denormals leave in host form already.
+
 The phases are the games' own: SotC's EE starts a transfer and polls until VU1 is done with it,
 and VU1 has nothing to do while the EE runs the game, as on a PS2. So the run is about the EE's
 work alone plus the graphics domain's and the GS's while they hold it, and only making those

@@ -68,7 +68,9 @@ struct Generator {
             case 3: return (0x17u << 25) | field(ireg(), 16) | pick(0x1000);
             default: return (std::array{0x10u, 0x12u, 0x13u}[pick(3)] << 25) | pick(0x1000000);
             }
-        case 20: return (0x11u << 25) | pick(0x1000000); // FCSET
+        case 20: // FCSET, or FSSET, which sets the sticky flags
+            return pick(2) == 0 ? (0x11u << 25) | pick(0x1000000)
+                                : (0x15u << 25) | field(pick(2), 21) | pick(0x800);
         case 0: return lower_nop;
         case 1: return field(dest(), 21) | field(reg(), 16) | field(ireg(), 11) | imm11; // LQ
         case 2:                                                                          // SQ
