@@ -1053,6 +1053,30 @@ std::unique_ptr<VuJit::Block> VuJit::compile(u32 pc, std::span<const u8> code) {
         return false;
     };
 
+    // A test reads the flags of the last pair stamped four or more cycles before it, which, as
+    // each pair takes a cycle at least, is one of the four pairs before it. So a pair's flags go
+    // into the history only where a test follows within four pairs, or the block ends within
+    // four, after which the next block or the interpreter may test them. The others' entries
+    // could never be picked.
+    std::vector<bool> flags_read(pairs, false);
+    for (u32 index = 0; index < pairs; ++index) {
+        const u32 lower = word_at(code, pc + index * pair_size);
+        const u32 upper = word_at(code, pc + index * pair_size + 4);
+        const u32 opcode = bits(lower, 31, 25);
+        const bool test = (upper & upper_flag_load_i) == 0 && lower != lower_nop &&
+                          (opcode == 0x10 || (opcode >= 0x12 && opcode <= 0x14) || opcode == 0x16 ||
+                           opcode == 0x17 || opcode == 0x18 || opcode == 0x1A || opcode == 0x1B ||
+                           opcode == 0x1C);
+        if (test) {
+            for (u32 before = index >= 4 ? index - 4 : 0; before < index; ++before) {
+                flags_read[before] = true;
+            }
+        }
+    }
+    for (u32 index = pairs >= 4 ? pairs - 4 : 0; index < pairs; ++index) {
+        flags_read[index] = true;
+    }
+
     for (u32 index = 0; index < pairs; ++index) {
         const u32 at = pc + index * pair_size;
         const u32 lower = word_at(code, at);
@@ -1169,11 +1193,14 @@ std::unique_ptr<VuJit::Block> VuJit::compile(u32 pc, std::span<const u8> code) {
                 e.store(x64::Width::b64, {x64::rbx, offset}, x64::rax);
             }
         }
-        // Flags are read four cycles late, so each pair's go into the history, inline, as
-        // VuCore::record_flags() does it.
+        // Flags are read four cycles late, so each pair's that may be read go into the history,
+        // inline, as VuCore::record_flags() does it.
         e.load64(x64::rax, cycle_offset);
         e.alu(true, x64::Alu::add, x64::rax, 1);
         e.store64(cycle_offset, x64::rax);
+        if (!flags_read[index]) {
+            continue;
+        }
         e.mov(false, x64::rcx, x64::rax);
         e.alu(false, x64::Alu::and_, x64::rcx, 7);
         e.shift(false, x64::Shift::shl, x64::rcx, 5);

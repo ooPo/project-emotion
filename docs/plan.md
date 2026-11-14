@@ -609,6 +609,18 @@ graphics domain's VU1 code (43% to 46% of its time holding it), VIF1 (10% to 15%
 and the GS's primitive setup; while the EE runs alone, its compiled code, the JIT's dispatch
 between blocks (16% to 20%) and calls to the interpreter.
 
+VU1's bookkeeping for each pair, emitted twice to see what it costs with the same results, took
+SotC's graphics domain from 46 s to 51 s, most of it the larger code rather than the work. Of it,
+the flag history is now written only for pairs whose flags a test could pick: those within four
+pairs before a test, or before the block's end. Each pair takes a cycle at least, so a test's
+entry, the last stamped four cycles before it, is always one of those. SotC 31.9% to 32.6%, with
+the same frames and `vu-probe` answers.
+
+The phases are the games' own: SotC's EE starts a transfer and polls until VU1 is done with it,
+and VU1 has nothing to do while the EE runs the game, as on a PS2. So the run is about the EE's
+work alone plus the graphics domain's and the GS's while they hold it, and only making those
+faster, or a model in which the EE runs on while VU1 works, makes it shorter.
+
 - [x] Heavy scenes in the benchmark, profiled, with the JIT's counts: a baseline
 - [x] AsmJit proved on one hot piece: identical results, faster, pinned
 - [ ] An IR between decoding and code generation, and the JIT built out on it
