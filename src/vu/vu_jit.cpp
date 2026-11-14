@@ -139,28 +139,55 @@ bool ends_block(u32 lower, u32 upper) {
     return opcode == lower_group && (lower & 0x7FF) == 0x6FC;
 }
 
+// Which lanes of each register, and of ACC, hold what the fast arithmetic itself left there in
+// this block, as DEST: X is 8. In the PS2's host mode, which rounds toward zero and flushes
+// denormals, arithmetic never makes an exponent of 255 or a denormal, so such a lane is in host
+// form already, and needn't be converted again. VF0 always is.
+struct HostForm {
+    static constexpr u32 accumulator = 32;
+    std::array<u8, 33> lanes{};
+
+    HostForm() { forget(); }
+    void forget() {
+        lanes.fill(0);
+        lanes[0] = 0xF;
+    }
+    bool has(u32 reg, u32 dest) const { return (lanes[reg] & dest) == dest; }
+};
+
 // The fast arithmetic, as vu_arithmetic.cpp's arithmetic_fast does it, instruction for
 // instruction, so that both give the same bits.
 class ArithmeticCompiler {
 public:
     explicit ArithmeticCompiler(Emitter& emitter) : e_{emitter} {}
 
-    void compile(const VuArithmetic& op) {
+    // Records the lanes it writes in `host_form`, and converts only what isn't in host form.
+    void compile(const VuArithmetic& op, HostForm& host_form) {
         using enum VuOperation;
         const VuFields& f = op.fields;
         const u32 dest = f.dest;
 
+        // Lanes outside DEST reach neither the result nor the flags.
         load(x64::xmm0, vf_offset(f.fs));
-        to_host(x64::xmm0);
+        if (!host_form.has(f.fs, dest)) {
+            to_host_input(x64::xmm0);
+        }
+        bool second_in_host_form = false;
         switch (op.second) {
-        case VuSecond::Register: load(x64::xmm1, vf_offset(f.ft)); break;
+        case VuSecond::Register:
+            load(x64::xmm1, vf_offset(f.ft));
+            second_in_host_form = host_form.has(f.ft, dest);
+            break;
         case VuSecond::Broadcast:
             splat(x64::xmm1, vf_offset(f.ft) + static_cast<s32>(f.broadcast * 4));
+            second_in_host_form = host_form.has(f.ft, 8u >> f.broadcast);
             break;
         case VuSecond::I: splat(x64::xmm1, i_offset); break;
         case VuSecond::Q: splat(x64::xmm1, q_offset); break;
         }
-        to_host(x64::xmm1);
+        if (!second_in_host_form) {
+            to_host_input(x64::xmm1);
+        }
 
         e_.mov32(x64::r8, 0); // Sticky flags from a multiply-add's product
         switch (op.operation) {
@@ -188,7 +215,9 @@ public:
             lane_flags(x64::xmm3, dest);
             any_flags(x64::r8);
             load(x64::xmm0, acc_offset);
-            to_host(x64::xmm0);
+            if (!host_form.has(HostForm::accumulator, dest)) {
+                to_host_input(x64::xmm0);
+            }
             if (op.operation == MultiplySubtract) {
                 negate(x64::xmm1, x64::xmm3);
             } else {
@@ -199,17 +228,24 @@ public:
             break;
         }
 
-        // XMM3 holds the result, and XMM2 the lanes whose zero means an underflow.
+        // XMM3 holds the result, and XMM2 the lanes whose zero means an underflow. All four
+        // lanes go straight in; fewer are blended with what was there.
         if (op.to_accumulator || f.fd != 0) {
             const s32 target = op.to_accumulator ? acc_offset : vf_offset(f.fd);
-            load(x64::xmm4, target);
-            e_.sse(Sse::movaps, x64::xmm5,
-                   pool(offsetof(Constants, dest) + dest * sizeof(VuVector)));
-            e_.sse(Sse::movaps, x64::xmm6, x64::xmm5);
-            e_.sse(Sse::pandn, x64::xmm6, x64::xmm4);
-            e_.sse(Sse::pand, x64::xmm5, x64::xmm3);
-            e_.sse(Sse::por, x64::xmm5, x64::xmm6);
-            e_.movdqu({x64::rbx, target}, x64::xmm5);
+            if (dest == 0xF) {
+                e_.movdqu({x64::rbx, target}, x64::xmm3);
+            } else {
+                load(x64::xmm4, target);
+                e_.sse(Sse::movaps, x64::xmm5,
+                       pool(offsetof(Constants, dest) + dest * sizeof(VuVector)));
+                e_.sse(Sse::movaps, x64::xmm6, x64::xmm5);
+                e_.sse(Sse::pandn, x64::xmm6, x64::xmm4);
+                e_.sse(Sse::pand, x64::xmm5, x64::xmm3);
+                e_.sse(Sse::por, x64::xmm5, x64::xmm6);
+                e_.movdqu({x64::rbx, target}, x64::xmm5);
+            }
+            host_form.lanes[op.to_accumulator ? HostForm::accumulator : f.fd] |=
+                static_cast<u8>(dest);
         }
         lane_flags(x64::xmm3, dest);
         store_flags();
@@ -405,6 +441,22 @@ private:
         e_.sse(Sse::pandn, x64::xmm4, x64::xmm7); // Kept where not huge
         e_.sse(Sse::por, x64::xmm4, x64::xmm6);
         e_.sse(Sse::movaps, x, x64::xmm4);
+    }
+
+    // An arithmetic instruction's operand in host form, as to_host() leaves it, but for the
+    // exponent of 255 alone, as the largest value with its sign. An exponent of 0 needs nothing:
+    // the PS2's host mode treats denormal operands as zero, keeping their sign, as to_host() does.
+    // XMM4 and XMM5 are scratch.
+    void to_host_input(Xmm x) {
+        e_.sse(Sse::movaps, x64::xmm4, x);
+        e_.sse(Sse::pand, x64::xmm4, pool(offsetof(Constants, magnitude)));
+        e_.sse(Sse::pcmpgtd, x64::xmm4, pool(offsetof(Constants, largest))); // Exponent 255
+        e_.sse(Sse::movaps, x64::xmm5, x);
+        e_.sse(Sse::pand, x64::xmm5, pool(offsetof(Constants, sign)));
+        e_.sse(Sse::por, x64::xmm5, pool(offsetof(Constants, largest))); // The signed largest
+        e_.sse(Sse::pxor, x64::xmm5, x);
+        e_.sse(Sse::pand, x64::xmm5, x64::xmm4);
+        e_.sse(Sse::pxor, x, x64::xmm5);
     }
 
     // dst = 0 - src.
@@ -1024,6 +1076,8 @@ std::unique_ptr<VuJit::Block> VuJit::compile(u32 pc, std::span<const u8> code) {
     e.mov32(x64::rax, 0);
     e.store(x64::Width::b32, {x64::rsp, executed_slot}, x64::rax);
     LowerCompiler lowers{e, static_cast<u32>(data_.size())};
+    // What's in host form is known only from the block's start, where a pass goes round too.
+    HostForm host_form;
     const std::size_t top = e.size();
 
     // Data hazards, as VuCore::step() waits for them, but checked only where a stall can happen:
@@ -1165,6 +1219,7 @@ std::unique_ptr<VuJit::Block> VuJit::compile(u32 pc, std::span<const u8> code) {
         has_lower = has_lower && !native_lower && !timed;
 
         if (has_lower) {
+            host_form.forget(); // The interpreter's lower instruction may write anything
             e.mov(true, x64::rdi, x64::rbp);
             e.mov32(x64::rsi, lower);
             e.mov32(x64::rdx, at + pair_size);
@@ -1172,10 +1227,17 @@ std::unique_ptr<VuJit::Block> VuJit::compile(u32 pc, std::span<const u8> code) {
         }
         const std::optional<VuArithmetic> arithmetic =
             exact_vu_floats() ? std::nullopt : vu_arithmetic_of(upper);
+        // The pair's other writes, its lower instruction's landing after the upper one, aren't in
+        // host form, unless the upper instruction writes the same register, which then wins.
+        const u32 upper_target =
+            arithmetic && (arithmetic->to_accumulator || arithmetic->fields.fd != 0)
+                ? (arithmetic->to_accumulator ? HostForm::accumulator : arithmetic->fields.fd)
+                : HostForm::accumulator + 1;
         if (arithmetic) {
-            ArithmeticCompiler{e}.compile(*arithmetic);
+            ArithmeticCompiler{e}.compile(*arithmetic, host_form);
         } else if (!exact_vu_floats() && ArithmeticCompiler{e}.compile_other(upper)) {
         } else if ((upper & 0x7FF) != upper_nop) {
+            host_form.forget(); // The interpreter may write anything, ACC too
             const VuUpperOp& op = upper_ops_.emplace_back(decode_vu_upper(upper));
             e.mov(true, x64::rdi, x64::rbp);
             e.mov64(x64::rsi, reinterpret_cast<u64>(&op));
@@ -1189,6 +1251,12 @@ std::unique_ptr<VuJit::Block> VuJit::compile(u32 pc, std::span<const u8> code) {
         if (native_lower) {
             lowers.finish(VuJitCalls::upper_destination(upper));
         }
+        for (u32 n = 0; n < access.write_count; ++n) {
+            if (access.writes[n].reg != upper_target) {
+                host_form.lanes[access.writes[n].reg] &= static_cast<u8>(~access.writes[n].lanes);
+            }
+        }
+        host_form.lanes[0] = 0xF;
         if (load_i) {
             e.store32(i_offset, lower);
         }

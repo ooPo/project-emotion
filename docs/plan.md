@@ -624,9 +624,22 @@ difference, and was left out: the flags are worked out beside the chain of depen
 it. That chain runs through memory: each instruction loads what the last stored, converts it to
 host form again, and stores its own result. Keeping VU1's cycle in a register rather than in
 memory took SotC from 32.6% to 33.2%, GT4 from 50.7% to 51.7% and the ruins from 74% to 75%, with
-the same frames. The rest is for the IR: registers kept in host registers across a block, and no
-conversion for values the fast arithmetic made itself, which rounding toward zero and flushing
-denormals leave in host form already.
+the same frames.
+
+Then, tried before building an IR on it, with the same frames and `vu-probe` answers each time:
+
+| change | sotc-opening | gt4-race | ffx-ruins | katamari-tutorial |
+|---|---|---|---|---|
+| before | 33.2% | 51.7% | 75% | 242% |
+| no conversion for lanes the fast arithmetic wrote in the block, and a result for all four lanes stored without blending | 34.5% | 52.7% | 77% | 247% |
+| operands converted only where the exponent is 255, as the host mode reads denormals as signed zeros already | 35.0% | 51.5% | 78% | 249% |
+| ACC kept in a host register through a block | no faster | | | |
+
+Rounding toward zero and flushing denormals, the fast arithmetic never makes an exponent of 255
+or a denormal, so what it wrote needs no conversion. Keeping ACC in a register, sparing the
+round trip through memory, made no difference and was left out, so the IR's register
+allocation is worth little to VU1 by itself; what pays is doing less on each instruction's
+chain of dependent work.
 
 The phases are the games' own: SotC's EE starts a transfer and polls until VU1 is done with it,
 and VU1 has nothing to do while the EE runs the game, as on a PS2. So the run is about the EE's
