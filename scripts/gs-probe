@@ -980,6 +980,142 @@ def bottom_left_ramps_vertical():
     return commands
 
 
+# Every kind of primitive and set of attributes the games' census found drawn (2026-11-14).
+GAME_PRIMITIVES = [
+    "LINE ABE",
+    "LINE IIP",
+    "LINE IIP ABE",
+    "LINE_STRIP ABE",
+    "LINE_STRIP ABE AA1",
+    "LINE_STRIP IIP AA1",
+    "LINE_STRIP IIP ABE AA1 CTXT-2 FIX",
+    "POINT",
+    "POINT ABE AA1 FIX",
+    "POINT ABE FIX",
+    "POINT IIP AA1 FIX",
+    "POINT IIP TME ABE CTXT-2 FIX",
+    "POINT TME AA1 FST FIX",
+    "SPRITE",
+    "SPRITE ABE",
+    "SPRITE ABE CTXT-2",
+    "SPRITE CTXT-2",
+    "SPRITE CTXT-2 FIX",
+    "SPRITE IIP",
+    "SPRITE IIP ABE",
+    "SPRITE IIP TME ABE FST",
+    "SPRITE IIP TME FST",
+    "SPRITE TME ABE",
+    "SPRITE TME ABE CTXT-2",
+    "SPRITE TME ABE FST",
+    "SPRITE TME ABE FST CTXT-2",
+    "SPRITE TME FST",
+    "SPRITE TME FST CTXT-2",
+    "TRIANGLE_FAN IIP ABE CTXT-2",
+    "TRIANGLE_FAN IIP TME AA1 CTXT-2",
+    "TRIANGLE_FAN IIP TME ABE",
+    "TRIANGLE_FAN IIP TME ABE CTXT-2",
+    "TRIANGLE_FAN IIP TME CTXT-2",
+    "TRIANGLE_FAN IIP TME FGE ABE",
+    "TRIANGLE_FAN IIP TME FGE ABE CTXT-2",
+    "TRIANGLE_FAN IIP TME FST",
+    "TRIANGLE IIP ABE",
+    "TRIANGLE IIP FGE AA1 CTXT-2",
+    "TRIANGLE IIP FGE CTXT-2",
+    "TRIANGLE IIP TME AA1 CTXT-2",
+    "TRIANGLE IIP TME ABE CTXT-2",
+    "TRIANGLE IIP TME FGE AA1 CTXT-2",
+    "TRIANGLE IIP TME FGE ABE CTXT-2",
+    "TRIANGLE IIP TME FGE ABE FST CTXT-2",
+    "TRIANGLE IIP TME FGE CTXT-2",
+    "TRIANGLE_STRIP ABE",
+    "TRIANGLE_STRIP IIP",
+    "TRIANGLE_STRIP IIP ABE",
+    "TRIANGLE_STRIP IIP ABE AA1",
+    "TRIANGLE_STRIP IIP ABE CTXT-2",
+    "TRIANGLE_STRIP IIP FGE",
+    "TRIANGLE_STRIP IIP FGE ABE",
+    "TRIANGLE_STRIP IIP TME",
+    "TRIANGLE_STRIP IIP TME ABE",
+    "TRIANGLE_STRIP IIP TME ABE AA1",
+    "TRIANGLE_STRIP IIP TME ABE CTXT-2",
+    "TRIANGLE_STRIP IIP TME ABE FST",
+    "TRIANGLE_STRIP IIP TME ABE FST CTXT-2",
+    "TRIANGLE_STRIP IIP TME CTXT-2",
+    "TRIANGLE_STRIP IIP TME FGE",
+    "TRIANGLE_STRIP IIP TME FGE ABE",
+    "TRIANGLE_STRIP IIP TME FGE ABE CTXT-2",
+    "TRIANGLE_STRIP IIP TME FGE ABE FST CTXT-2",
+    "TRIANGLE_STRIP IIP TME FST",
+    "TRIANGLE_STRIP TME",
+    "TRIANGLE_STRIP TME AA1",
+    "TRIANGLE_STRIP TME ABE",
+    "TRIANGLE_STRIP TME ABE FST",
+    "TRIANGLE_STRIP TME FST CTXT-2",
+    "TRIANGLE TME ABE",
+]
+PRMODE = 0x1B
+FIX = 1 << 10
+
+
+def game_primitives(seed):
+    """Each kind of primitive and set of attributes games draw with, a cell each and the first ones
+    again to fill the grid: texturing over the coordinate texture by UV or by S, T and Q, fog
+    toward a colour of the cell's own, blending over a random frame by a random formula, AA1,
+    FIX, context 2 set up as context 1 is, and the attributes from PRMODE where it's named."""
+    random_ = random.Random(seed)
+    commands = Commands()
+    setup(commands)
+    random_background(commands, random_, FRAME_PAGE)
+    textured(commands, coordinate_texture(), False)
+    tex0 = (TEXTURE_PAGE * 32) | (1 << 14) | (PSMCT32 << 20) | (6 << 26) | (6 << 30) | (1 << 34)
+    commands.reg(TEX0_2, tex0 | (1 << 35))
+    commands.reg(TEX1_2, 1)
+    commands.reg(CLAMP_2, 0)
+    commands.reg(FRAME_2, FRAME_PAGE | ((WIDTH // 64) << 16) | (PSMCT32 << 24))
+    commands.reg(ZBUF_2, Z_PAGE | (PSMZ32 << 24) | (1 << 32))
+    commands.reg(XYOFFSET_2, 0)
+    commands.reg(TEST_2, (1 << 16) | (1 << 17))
+    commands.reg(FBA_2, 0)
+    kinds = {"POINT": (POINT, 6), "LINE": (LINE, 2), "LINE_STRIP": (LINE_STRIP, 5),
+             "TRIANGLE": (TRIANGLE, 3), "TRIANGLE_STRIP": (TRIANGLE_STRIP, 5),
+             "TRIANGLE_FAN": (TRIANGLE_FAN, 5), "SPRITE": (SPRITE, 2)}
+    flags = {"IIP": GOURAUD, "TME": TEXTURED, "FGE": FOGGED, "ABE": BLENDED, "AA1": AA1,
+              "FST": USE_UV, "CTXT-2": CONTEXT_2, "FIX": FIX}
+    for index, (x, y) in enumerate(cells()):
+        words = GAME_PRIMITIVES[index % len(GAME_PRIMITIVES)].split()
+        kind, count = kinds[words[0]]
+        attributes = sum(flags[w] for w in words[1:] if w in flags)
+        scissor(commands, x, y, x + CELL - 1, y + CELL - 1)
+        commands.reg(SCISSOR_2, x | ((x + CELL - 1) << 16) | (y << 32) | ((y + CELL - 1) << 48))
+        alpha = random_.choice([0, 1, 2]) | random_.choice([0, 1, 2]) << 2 | \
+            random_.choice([0, 1, 2]) << 4 | random_.choice([0, 1, 2]) << 6 | \
+            random_.randrange(256) << 32
+        commands.reg(ALPHA_1, alpha)
+        commands.reg(ALPHA_2, alpha)
+        commands.reg(FOGCOL, random_.getrandbits(24))
+        if "PRMODE" in words:
+            commands.reg(PRMODECONT, 0)
+            commands.reg(PRMODE, attributes)
+            commands.reg(PRIM, kind)
+        else:
+            commands.reg(PRMODECONT, 1)
+            commands.reg(PRIM, kind | attributes)
+        for _ in range(count):
+            q = random_.uniform(0.5, 2.0)
+            commands.reg(RGBAQ, random_.getrandbits(32) | (as_float_bits(q) << 32))
+            if "FST" in words:
+                commands.reg(UV, random_.randrange(64 * 16) | (random_.randrange(64 * 16) << 16))
+            elif "TME" in words:
+                commands.reg(ST, as_float_bits(random_.uniform(0, 1) * q) |
+                             (as_float_bits(random_.uniform(0, 1) * q) << 32))
+            px, py = point_in(random_, x, y, index % 3)
+            commands.reg(XYZF2, px | (py << 16) | (random_.getrandbits(24) << 32) |
+                         (random_.randrange(256) << 56))
+    commands.reg(PRMODECONT, 1)
+    commands.read(FRAME_PAGE, PSMCT32)
+    return commands
+
+
 def marked_levels(commands):
     """Seven levels of a 64x64 texture, each in a 64x64 area of its own, two pages, every texel
     holding its own U in red, V in green and its level times 36 in blue, and the texels around
@@ -1508,6 +1644,7 @@ SUITES = {
     "bottom-left-ramps": bottom_left_ramps,
     "bottom-left-ramps-down": bottom_left_ramps_down,
     "bottom-left-ramps-vertical": bottom_left_ramps_vertical,
+    "game-primitives": lambda: game_primitives(45),
 }
 # Each colour suite again, measuring depth: the same triangles, red as Z, named z-<suite>.
 for _name in ["unit-ramps", "ramps", "shallow-ramps", "shallow-ramps-3", "vertical-ramps",
