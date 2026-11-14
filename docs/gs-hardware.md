@@ -522,7 +522,11 @@ transfer in format 0x3F, which Ōkami sends.
   a pixel shows the texel before, as PS2SDK's `bigtex` now does in the emulator.
 - S and T on sprites; U, V, S and T on triangles, which random triangles can't tell from the
   exact plane (5 pixels differ), so ramps of them are needed; and why some triangles' levels of
-  detail are off by whole levels, with Q ramps.
+  detail are off by whole levels, with Q ramps. `scripts/gs-probe` has the suites, waiting for
+  the console: `uv-ramps` and `st-ramps` (U or S rising and V or T falling 13 texels across 416
+  pixels, in shallow-ramps' bands, over the coordinate texture), `q-ramps` (Q doubling across
+  each band over the marked levels, every L, K spread, 386 level crossings in the emulator), and
+  `unit-sprites` (sprites a texel to a pixel at sizes that aren't powers of two, for `bigtex`).
 - Z, fog and texture coordinates along lines.
 - Antialiasing with AA1: how coverage is worked out, and what it does to Z and blending.
 - Why a read back stops working after sprites drawn past the window's right edge.

@@ -911,14 +911,10 @@ def steep_gouraud_lines(seed):
     return commands
 
 
-def marked_mipmaps(seed, filters):
-    """As `mipmaps`, but each level has a 64x64 area of its own, two pages, and the texels around
-    the level hold red and green of 255, so a sample that reads outside a level shows it.
-    `filters` are the minifying filters to use, in turn."""
-    random_ = random.Random(seed)
-    commands = Commands()
-    setup(commands)
-    clear(commands)
+def marked_levels(commands):
+    """Seven levels of a 64x64 texture, each in a 64x64 area of its own, two pages, every texel
+    holding its own U in red, V in green and its level times 36 in blue, and the texels around
+    the level red and green of 255, so a pixel says which level and texel it read."""
     bases = [TEXTURE_PAGE * 32 + n * 64 for n in range(7)]
     for level in range(7):
         size = 64 >> level
@@ -931,6 +927,103 @@ def marked_mipmaps(seed, filters):
                  (bases[3] << 40) | (1 << 54))
     commands.reg(MIPTBP2_1, bases[4] | (1 << 14) | (bases[5] << 20) | (1 << 34) |
                  (bases[6] << 40) | (1 << 54))
+
+
+def coordinate_ramps(steps, length, kind):
+    """Texture coordinates in shallow_ramps' bands: across `length` pixels, U, or S with Q of 1,
+    rises `steps` texels and V, or T, falls as many, over the coordinate texture with nearest
+    sampling, so where a pixel's red or green moves to the next texel shows where the GS's
+    coordinate crosses a whole texel, as the colour ramps show colour's. Each band also starts a
+    different sixteenth of a texel in."""
+    commands = Commands()
+    setup(commands)
+    clear(commands)
+    textured(commands, coordinate_texture(), False)
+    for band in range(HEIGHT // 2):
+        y = band * 2
+        scissor(commands, 0, y, WIDTH - 1, y + 1)
+        commands.reg(PRIM, TRIANGLE | TEXTURED | (USE_UV if kind == "uv" else 0))
+        x0 = 4 * 16 + band * 9
+        x1 = x0 + length * 16
+        top = y * 16
+        first = 8 * 16 + band % 16  # In sixteenths of a texel
+        for vx, vy, along in ((x0, top, 0), (x1, top, steps * 16), (x0, top + 2 * 16, 0)):
+            u, v = first + along, first + 40 * 16 - along
+            if kind == "uv":
+                color(commands, 0x80, 0x80, 0x80)
+                commands.reg(UV, u | (v << 16))
+            else:
+                commands.reg(ST, as_float_bits(u / 16 / 64) | (as_float_bits(v / 16 / 64) << 32))
+                commands.reg(RGBAQ, 0x80808080 | (as_float_bits(1.0) << 32))
+            vertex(commands, vx, vy)
+    commands.read(FRAME_PAGE, PSMCT32)
+    return commands
+
+
+def q_ramps(length):
+    """Q rising from 1 to 2 across `length` pixels in shallow_ramps' bands, over the marked
+    levels, nearest within one level (MMIN 2), with L cycling 0 to 3 and K spread over the
+    levels, and S and T a fixed texel inside every level. Where a pixel's blue moves to the next
+    level shows where the GS's level of detail crosses a half, so how it follows log2 Q."""
+    commands = Commands()
+    setup(commands)
+    clear(commands)
+    marked_levels(commands)
+    commands.reg(CLAMP_1, 0)
+    for band in range(HEIGHT // 2):
+        y = band * 2
+        scissor(commands, 0, y, WIDTH - 1, y + 1)
+        # K from 2^L levels up, so that Q doubling across the band, which takes 2^L levels off,
+        # leaves the level of detail within the 7 levels, at a different sixteenth each band.
+        l = band % 4
+        k = (16 << l) + (band * 5) % max(16, 7 * 16 - (16 << l))
+        commands.reg(TEX1_1, (6 << 2) | (2 << 6) | (l << 19) | (k << 32))
+        commands.reg(PRIM, TRIANGLE | TEXTURED)
+        x0 = 4 * 16 + band * 9
+        x1 = x0 + length * 16
+        top = y * 16
+        for vx, vy, q in ((x0, top, 1.0), (x1, top, 2.0), (x0, top + 2 * 16, 1.0)):
+            texel = 0.0078125  # Half a texel of the smallest level, as S over Q
+            commands.reg(ST, as_float_bits(texel * q) | (as_float_bits(texel * q) << 32))
+            commands.reg(RGBAQ, 0x80808080 | (as_float_bits(q) << 32))
+            vertex(commands, vx, vy)
+    commands.read(FRAME_PAGE, PSMCT32)
+    return commands
+
+
+def unit_sprites(seed):
+    """Sprites mapping a texel to a pixel, over the coordinate texture, at sizes that aren't
+    powers of two and some that are, from whole texels and, in every fourth cell, half a texel
+    in: whether each pixel shows its own texel or, falling just short, the one before."""
+    random_ = random.Random(seed)
+    commands = Commands()
+    setup(commands)
+    clear(commands)
+    textured(commands, coordinate_texture(), False)
+    for index, (x, y) in enumerate(cells()):
+        scissor(commands, x, y, x + CELL - 1, y + CELL - 1)
+        width = random_.choice([8, 16, 32]) if index % 8 == 0 else random_.randrange(3, 32)
+        height = random_.choice([8, 16, 32]) if index % 8 == 1 else random_.randrange(3, 32)
+        offset = 8 if index % 4 == 3 else 0
+        u0, v0 = random_.randrange(32) * 16 + offset, random_.randrange(32) * 16 + offset
+        commands.reg(PRIM, SPRITE | TEXTURED | USE_UV)
+        color(commands, 0x80, 0x80, 0x80)
+        for dx, dy in ((0, 0), (width, height)):
+            commands.reg(UV, (u0 + dx * 16) | ((v0 + dy * 16) << 16))
+            vertex(commands, (x + dx) * 16, (y + dy) * 16)
+    commands.read(FRAME_PAGE, PSMCT32)
+    return commands
+
+
+def marked_mipmaps(seed, filters):
+    """As `mipmaps`, but each level has a 64x64 area of its own, two pages, and the texels around
+    the level hold red and green of 255, so a sample that reads outside a level shows it.
+    `filters` are the minifying filters to use, in turn."""
+    random_ = random.Random(seed)
+    commands = Commands()
+    setup(commands)
+    clear(commands)
+    marked_levels(commands)
     for index, (x, y) in enumerate(cells()):
         scissor(commands, x, y, x + CELL - 1, y + CELL - 1)
         commands.reg(CLAMP_1, random_.choice([0, 0, 5]))  # Repeat, or clamp both ways
@@ -1339,6 +1432,10 @@ SUITES = {
     "antialiased": lambda: antialiased(44),
     "z-formats": lambda: z_formats(43),
     "texture-functions": lambda: texture_functions(35),
+    "uv-ramps": lambda: coordinate_ramps(13, 416, "uv"),
+    "st-ramps": lambda: coordinate_ramps(13, 416, "st"),
+    "q-ramps": lambda: q_ramps(416),
+    "unit-sprites": lambda: unit_sprites(44),
 }
 # Each colour suite again, measuring depth: the same triangles, red as Z, named z-<suite>.
 for _name in ["unit-ramps", "ramps", "shallow-ramps", "shallow-ramps-3", "vertical-ramps",
