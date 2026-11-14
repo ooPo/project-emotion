@@ -247,6 +247,30 @@ What they show so far:
   pair and the odd pixel, at 4 to 8 bits, reach 98.4% of those at best and hardly change the
   rest. The renderers keep the exact plane for depth until it's closer.
 
+**The rule, 2026-11-14.** Held as code in `scripts/gs-depth`, so that each guess is scored
+against every depth suite, the misses on half-step ramps showed where they were: only in the
+first pair's odd pixel of every 4, always one high. Bounding each pixel's step from the answers
+found the rest:
+
+- **Gradients through a reciprocal with 40 significant bits, truncated.** Small values can't tell
+  20 bits or more apart, but ramps across all of Z32 need 40; and the truncation is what makes a
+  gradient of 1/32 a pixel step by 31/1024.
+- **Groups of 4, anchored at their third pixel.** From colour's start, every 4 pixels make a
+  group, whose third pixel is on a chain worked out from the leftmost vertex with the gradients
+  cut toward zero to 10 bits, as colour's anchors are.
+- **Steps out from the anchor, each cut to 4 bits and rounded away from it.** The fourth pixel
+  steps on by the gradient cut down; the second steps back by it cut up; the first steps back by
+  twice the gradient cut up, not by two steps.
+- **Rows and mirroring as colour's:** rows in pairs, the other row stepping by the vertical
+  gradient cut toward zero to 4 bits, and a triangle whose middle vertex is left of its long edge
+  worked out as its mirror image.
+
+It matches every pixel of 9 of the 14 depth suites and 99% or more of 4 others, 98.3% of random
+triangles where the exact plane gets 96.7%, and across the whole of Z32 halves the exact plane's
+misses (`depth` 333 to 212, `depth-ramps` 3,776 to 1,952). Both renderers use it
+(`GsShading::Depth`). What's left is the same kind of triangle colour's rule misses, mostly
+those whose leftmost vertex isn't the top one.
+
 **With the depth test off, nothing writes Z** (`depth-tests`). TEST's ZTE of 0 passes every
 pixel, whatever ZTST says, NEVER included, but no pixel writes the Z buffer, even with ZBUF's
 mask clear. Every depth test, on and off, with Z writes masked and not, over a random Z buffer,

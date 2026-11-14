@@ -183,6 +183,47 @@ GsShading shading_of(const GsPrimitive& primitive) {
                                   gx_block * (s128{shading.start + 2} * 16 - left.x) -
                                   gy_block * left.y);
     }
+
+    // Depth, by its own rule (GsShading::Depth), from the possibly mirrored vertices.
+    GsShading::Depth& depth = shading.depth;
+    const s64 z0 = primitive.vertices[0].z;
+    const s64 z1 = primitive.vertices[1].z;
+    const s64 z2 = primitive.vertices[2].z;
+    const s64 z_left = primitive.vertices[left_index].z;
+    depth.lowest = std::min({z0, z1, z2});
+    depth.highest = std::max({z0, z1, z2});
+    depth.base = z_left << GsShading::fraction_bits;
+    if (det != 0) {
+        const s128 area = det < 0 ? -det : det;
+        u32 bits = 0;
+        while ((s128{1} << bits) <= area) {
+            ++bits;
+        }
+        const u32 shift = 39 + bits; // 40 significant bits: the product stays below 2^110
+        const s128 whole = s128{1} << shift;
+        const s128 reciprocal = whole / area;
+        const s128 sign = det < 0 ? -1 : 1;
+        const s128 nx = 16 * (s128{z1 - z0} * (s64{v2.y} - v0.y) - s128{z2 - z0} * (s64{v1.y} - v0.y));
+        const s128 ny = 16 * (s128{z2 - z0} * (s64{v1.x} - v0.x) - s128{z1 - z0} * (s64{v2.x} - v0.x));
+        const s128 gx_scaled = nx * reciprocal * sign; // The gradient times 2^shift
+        const s128 gy_scaled = ny * reciprocal * sign;
+        const s128 gx_chain = toward_zero(gx_scaled * 1024, whole); // In 1/1024ths
+        const s128 gy_chain = toward_zero(gy_scaled * 1024, whole);
+        const s128 down = floor_divide(gx_scaled * 16, whole); // In 1/16ths
+        const s128 up = -floor_divide(-gx_scaled * 16, whole);
+        const s128 twice_up = -floor_divide(-gx_scaled * 32, whole);
+        const s128 row = toward_zero(gy_scaled * 16, whole);
+        depth.chain_x = static_cast<s64>(gx_chain * 16);
+        depth.chain_y = static_cast<s64>(gy_chain * 16);
+        depth.base = static_cast<s64>((s128{z_left} << GsShading::fraction_bits) +
+                                      gx_chain * (s128{shading.start} * 16 - left.x) -
+                                      gy_chain * left.y);
+        depth.steps[0] = static_cast<s64>(-twice_up * 1024);
+        depth.steps[1] = static_cast<s64>(-up * 1024);
+        depth.steps[2] = 0;
+        depth.steps[3] = static_cast<s64>(down * 1024);
+        depth.row = static_cast<s64>(row * 1024);
+    }
     return shading;
 }
 

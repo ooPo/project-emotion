@@ -241,7 +241,6 @@ std::optional<GpuPrimitive> gpu_primitive_of(const GsPrimitive& p, u32 clut_inde
         }
         return GpuPlane{made.origin, made.step_x, made.step_y, made.lowest, made.highest};
     };
-    g.planes[0] = plane([](const GsVertex& v) { return s64{v.z}; });
     g.planes[1] = plane([](const GsVertex& v) { return s64{v.r}; });
     g.planes[2] = plane([](const GsVertex& v) { return s64{v.g}; });
     g.planes[3] = plane([](const GsVertex& v) { return s64{v.b}; });
@@ -255,8 +254,6 @@ std::optional<GpuPrimitive> gpu_primitive_of(const GsPrimitive& p, u32 clut_inde
     g.planes[8] = plane([](const GsVertex& v) { return s64{v.u}; });
     g.planes[9] = plane([](const GsVertex& v) { return s64{v.v}; });
     g.planes[10] = plane([](const GsVertex& v) { return s64{v.fog}; });
-    if (p.gouraud || p.fogged) {
-        g.shading = shading_of(p);
-    }
+    g.shading = shading_of(p); // Depth too, which every triangle has
     return g;
 }

@@ -1,0 +1,175 @@
+#!/usr/bin/env python3
+"""Holds models of how the GS interpolates depth to a PS2's answers, offline.
+
+usage: gs-depth [suite ...]
+
+gs-probe's depth suites (z-<suite>) draw the colour suites' triangles with each vertex's red as
+its Z, into a PSMZ32 buffer that's read back, so depth's stepping shows at the small values
+colour's did. This reads them from tests/hardware/results, works out which pixels each triangle
+covers as scripts/gs-interpolation does, and counts how many Z values each model gives as the
+console did: the exact plane, rounded down, which the renderers use, and stepped models in the
+shape of colour's rule (docs/gs-hardware.md, "Depth"), with their parameters. With no suites
+named, it scores every depth suite there are answers for.
+"""
+
+import importlib.machinery
+import importlib.util
+import pathlib
+import sys
+from fractions import Fraction
+from math import floor
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+sys.dont_write_bytecode = True
+_loader = importlib.machinery.SourceFileLoader("gs_interpolation",
+                                               str(ROOT / "scripts/gs-interpolation"))
+_spec = importlib.util.spec_from_loader(_loader.name, _loader)
+colour = importlib.util.module_from_spec(_spec)
+_loader.exec_module(colour)
+
+SUITES = ["z-unit-ramps", "z-ramps", "z-shallow-ramps", "z-shallow-ramps-3", "z-vertical-ramps",
+          "z-slanted-ramps", "z-left-slanted-ramps", "z-bent-left-ramps", "z-slanted-ramps-down",
+          "z-edge-slope-ramps-down", "z-edge-slope-ramps-up", "z-gouraud-triangles",
+          "z-invariance", "z-half-ramps"]
+
+
+def gradients(v, significant_bits):
+    """The plane's change per pixel across and down, through a reciprocal of the doubled area
+    with so many significant bits, truncated; exact with None."""
+    gx, gy = colour.exact_gradients(v, 0)
+    if significant_bits is None:
+        return gx, gy
+    d = abs(colour.doubled_area(v))
+    shift = significant_bits - 1 + d.bit_length()
+    shortfall = Fraction(((1 << shift) // d) * d, 1 << shift)
+    return gx * shortfall, gy * shortfall
+
+
+def stepped(block=2, anchor=0, reciprocal=None, between=10, inside_bits=4, mirror=True,
+            pairs=True):
+    """A model in colour's shape: pixels in blocks `block` wide, from colour's start, each anchored
+    `anchor` pixels in, worked out from the leftmost vertex with the gradients cut toward zero to
+    `between` bits below the point, and stepping inside a block by them cut to `inside_bits`. Rows
+    go in pairs, anchored as colour's are, if `pairs`; a triangle whose middle vertex is left of
+    its long edge is worked out mirrored if `mirror`."""
+    def rule(v):
+        gx, gy = gradients(v, reciprocal)
+        gx_between, gy_between = colour.toward_zero(gx, between), colour.toward_zero(gy, between)
+        gx_inside, gy_inside = (colour.toward_zero(gx, inside_bits),
+                                colour.toward_zero(gy, inside_bits))
+        top = min(v, key=lambda p: (p[1], p[0]))
+        left = min(v, key=lambda p: (p[0], p[1]))
+        start = -(-top[0] // 16) // 2 * 2
+
+        def value(x, y):
+            row = y // 2 * 2 + (0 if left is top else 1) if pairs else y
+            number, inside = divmod(x - start, block)
+            base = (left[2][0] + gx_between * (start + anchor - Fraction(left[0], 16)) +
+                    gy_between * (row - Fraction(left[1], 16)))
+            return (base + block * number * gx_between + (inside - anchor) * gx_inside +
+                    (y - row) * gy_inside)
+        return value
+
+    def model(v):
+        if mirror and colour.middle_on_left(v):
+            mirrored = [(16 - p[0], p[1], p[2]) for p in v]
+            value = rule(mirrored)
+            return lambda x, y: floor(value(1 - x, y))
+        value = rule(v)
+        return lambda x, y: floor(value(x, y))
+    return model
+
+
+def cut(value, bits, rounding):
+    """`value` cut to `bits` below the point: toward zero, down or up."""
+    scaled = value * 2**bits
+    whole = {"zero": floor(scaled) if scaled >= 0 else -floor(-scaled), "down": floor(scaled),
+             "up": -floor(-scaled)}[rounding]
+    return Fraction(whole, 2**bits)
+
+
+def fours(reciprocal=40):
+    """The rule as measured so far, which the renderers use (GsShading::Depth). Gradients through
+    a reciprocal of 40 significant bits, truncated: these suites can't tell any 20 or more apart,
+    but gs-probe's depth suites across all of Z32 need 40. Pixels go in groups of 4 from colour's start, each anchored at its third
+    pixel on a chain worked out from the leftmost vertex with the gradients cut toward zero to 10
+    bits. From the anchor, the fourth pixel steps on by the gradient cut down to 4 bits, the
+    second steps back by it cut up, and the first steps back by twice the gradient cut up. Rows
+    go in pairs, anchored as colour's are, the other row stepping by the vertical gradient cut
+    toward zero to 4 bits; a triangle whose middle vertex is left of its long edge is worked out
+    mirrored."""
+    def rule(v):
+        gx, gy = gradients(v, reciprocal)
+        gx_chain, gy_chain = cut(gx, 10, "zero"), cut(gy, 10, "zero")
+        gy_row = cut(gy, 4, "zero")
+        on = {3: cut(gx, 4, "down"), 1: -cut(gx, 4, "up"), 0: -cut(2 * gx, 4, "up"), 2: 0}
+        top = min(v, key=lambda p: (p[1], p[0]))
+        left = min(v, key=lambda p: (p[0], p[1]))
+        start = -(-top[0] // 16) // 2 * 2
+
+        def value(x, y):
+            row = y // 2 * 2 + (0 if left is top else 1)
+            position = (x - start) % 4
+            anchor = (left[2][0] + gx_chain * (x - position + 2 - Fraction(left[0], 16)) +
+                      gy_chain * (row - Fraction(left[1], 16)))
+            return anchor + on[position] + (y - row) * gy_row
+        return value
+
+    def model(v):
+        if colour.middle_on_left(v):
+            mirrored = [(16 - p[0], p[1], p[2]) for p in v]
+            value = rule(mirrored)
+            return lambda x, y: floor(value(1 - x, y))
+        value = rule(v)
+        return lambda x, y: floor(value(x, y))
+    return model
+
+
+def exact(v):
+    value = colour.exact_model(v, None, 0)
+    return value
+
+
+MODELS = {
+    "exact plane": exact,
+    "pairs (documented)": stepped(reciprocal=40),
+    "groups of four": fours(),
+}
+
+
+def score(name, model):
+    commands, answers = colour.load(name)
+    final = {}
+    for v, scissor in colour.triangles(commands):
+        rows = colour.covered(v, scissor)
+        for y, xs in rows.items():
+            for x in xs:
+                final[(x, y)] = v
+    built = {}
+    right = 0
+    for (x, y), v in final.items():
+        if id(v) not in built:
+            built[id(v)] = model(v)
+        low = min(p[2][0] for p in v)
+        high = max(p[2][0] for p in v)
+        want = max(low, min(high, built[id(v)](x, y)))
+        right += want == answers[y * colour.WIDTH + x]
+    return right, len(final)
+
+
+def main():
+    names = sys.argv[1:] or SUITES
+    print(f"{'':24}" + "".join(f"{label:>20}" for label in MODELS))
+    for name in names:
+        if not (colour.RESULTS / f"{name}.out.gz").exists():
+            print(f"{name:24} no answers from the console")
+            continue
+        line = f"{name:24}"
+        for model in MODELS.values():
+            right, total = score(name, model)
+            line += f"{100 * right / total:19.2f}%"
+        print(line, flush=True)
+
+
+if __name__ == "__main__":
+    main()

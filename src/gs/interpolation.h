@@ -20,7 +20,7 @@
 //
 // Either way, a value is kept within the range of the vertices' values, which rounding could
 // otherwise step just past. The GS itself works values out differently, in blocks of 8 by 2
-// pixels: for Gouraud colour, GsShading below does as it does; Z, fog and texture coordinates
+// pixels: for Gouraud colour, fog and Z, GsShading below does as it does; texture coordinates
 // still use these planes until they're measured too.
 struct GsPlane {
     static constexpr unsigned fraction_bits = 16;
@@ -157,11 +157,29 @@ struct GsShading {
         s64 highest;
     };
 
+    // Depth, measured with gs-probe's depth suites (scripts/gs-depth): the same geometry, but
+    // gradients through a reciprocal with 40 significant bits, truncated (any 40 or more fit as
+    // well; 32 doesn't, across all of Z32's range), and pixels in groups of
+    // 4 from `start`, each anchored at its third on a chain stepped by the gradient cut toward
+    // zero to 10 bits. From the anchor, the fourth pixel steps on by the gradient cut down to 4
+    // bits, the second back by it cut up, and the first back by twice it cut up. The other row
+    // of a pair steps by the vertical gradient cut toward zero to 4 bits. In 2^-14 too.
+    struct Depth {
+        s64 base;     // The chain at pixel `start` of row 0
+        s64 chain_x;  // Per pixel along the chain
+        s64 chain_y;  // Per row
+        s64 steps[4]; // From the anchor, by position in the group
+        s64 row;      // To the other row of a pair
+        s64 lowest;
+        s64 highest;
+    };
+
     s32 start;      // Where blocks start along a pair, in the possibly mirrored pixels
     s32 mirrored;   // The middle vertex is left of the long edge
     s32 bottom_row; // Anchors are on a pair's bottom row
     s32 padding;
     Channel channels[5]; // Red, green, blue, alpha and fog
+    Depth depth;
 
     s64 at(u32 channel, s32 x, s32 y) const {
         const Channel& c = channels[channel];
@@ -173,6 +191,20 @@ struct GsShading {
         const s64 value = c.base + c.block_y * row + 8 * block * c.block_x +
                           (inside - 2) * c.pixel_x + s64{y - row} * c.pixel_y;
         return std::clamp<s64>(value >> fraction_bits, c.lowest, c.highest);
+    }
+
+    // Z, as at() gives colour: 98.3% of gs-probe's random triangles where the exact plane gets
+    // 96.7%, every pixel of most of its depth ramps, and half the exact plane's misses across
+    // Z32's whole range.
+    s64 depth_at(s32 x, s32 y) const {
+        const s32 column = mirrored != 0 ? 1 - x : x;
+        const s32 row = (y & ~1) + bottom_row;
+        const s32 from_start = column - start;
+        const s32 position = from_start & 3;
+        const s64 anchor = s64{from_start - position + 2};
+        const s64 value = depth.base + depth.chain_x * anchor + depth.chain_y * row +
+                          depth.steps[position] + s64{y - row} * depth.row;
+        return std::clamp<s64>(value >> fraction_bits, depth.lowest, depth.highest);
     }
 };
 

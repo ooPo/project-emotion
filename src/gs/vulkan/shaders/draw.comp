@@ -38,12 +38,23 @@ struct ShadeChannel {
     int64_t highest;
 };
 
+struct ShadeDepth {
+    int64_t base;
+    int64_t chain_x;
+    int64_t chain_y;
+    int64_t steps[4];
+    int64_t row;
+    int64_t lowest;
+    int64_t highest;
+};
+
 struct Shading {
     int start;
     int mirrored;
     int bottom_row;
     int padding;
     ShadeChannel channels[5];
+    ShadeDepth depth;
 };
 
 struct Primitive {
@@ -254,6 +265,19 @@ int shade_at(Primitive p, int channel, int x, int y) {
     const int64_t value = c.base + c.block_y * int64_t(row) + 8 * block * c.block_x +
                           (inside - 2) * c.pixel_x + int64_t(y - row) * c.pixel_y;
     return int(clamp(value >> 14, c.lowest, c.highest));
+}
+
+// GsShading::depth_at(): a triangle's Z, as the GS works it out.
+uint depth_at(Primitive p, int x, int y) {
+    const ShadeDepth d = p.shading.depth;
+    const int column = p.shading.mirrored != 0 ? 1 - x : x;
+    const int row = (y & ~1) + p.shading.bottom_row;
+    const int from_start = column - p.shading.start;
+    const int position = from_start & 3;
+    const int64_t anchor = int64_t(from_start - position + 2);
+    const int64_t value = d.base + d.chain_x * anchor + d.chain_y * int64_t(row) +
+                          d.steps[position] + int64_t(y - row) * d.row;
+    return uint(clamp(value >> 14, d.lowest, d.highest));
 }
 
 // --- Texturing, as gs/interpolation.cpp and the software renderer do it ---
@@ -561,7 +585,7 @@ Fragment fragment_of(Primitive p, int x, int y, int step) {
     f.fog = int(p.planes[10].origin);
     f.texel = ivec3(0);
     if (p.kind == TRIANGLE) {
-        f.z = uint(plane_at(p.planes[0], p, x, y));
+        f.z = depth_at(p, x, y);
         f.fog = shade_at(p, 4, x, y);
         if ((p.flags & GOURAUD) != 0) {
             f.color = ivec4(shade_at(p, 0, x, y), shade_at(p, 1, x, y), shade_at(p, 2, x, y),

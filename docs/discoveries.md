@@ -2592,6 +2592,16 @@ the exact quotient did. Both renderers now use it. Trying colour's block rule fo
 triangles first did far worse (5 pixels to 550), so texture coordinates there come through a
 precise gradient, as depth's do.
 
+### Depth, once its model was code
+
+*Observed.* Depth's model had been worked out by hand, scored, written up and left, at 97.8% of
+random triangles. Written as code (`scripts/gs-depth`), it could be asked where it missed: on
+ramps of half a step a pixel, only the first odd pixel of every 4, always one high. Bounding each
+pixel's step by what the console answered, rather than guessing at precisions, gave each step
+exactly: one on the precise chain, one cut down to 4 bits, and steps back rounded up. Groups of 4
+anchored at their third pixel then fit every pixel of 9 depth suites. Across all of Z32 it was
+far worse at first, as the reciprocal colour uses is only good to a part in a million: 40 bits.
+
 ## Still unexplained
 
 - What the block at `0x1A000000` is.

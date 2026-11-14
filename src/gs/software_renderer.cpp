@@ -324,10 +324,9 @@ private:
         const auto plane = [&](auto field) {
             return plane_of(p_, field(v0), field(v1), field(v2), origin_x, origin_y);
         };
-        const GsPlane z = plane([](const GsVertex& vertex) { return s64{vertex.z}; });
         const GsPlane u = plane([](const GsVertex& vertex) { return s64{vertex.u}; });
         const GsPlane v = plane([](const GsVertex& vertex) { return s64{vertex.v}; });
-        // Colour and fog vary as the GS's own shading does, not by a plane.
+        // Colour, fog and depth vary as the GS's own shading does, not by a plane.
         const GsShading shading = shading_of(p_);
 
         const s32 exponent_s = common_exponent(v0.s, v1.s, v2.s);
@@ -358,7 +357,6 @@ private:
             f.y = y;
             // Only the values the primitive uses step along the row.
             const s32 x0 = span.first;
-            GsPlane::Row z_row(z, x0, y);
             std::optional<GsPlane::Row> s_row, t_row, q_row, u_row, v_row;
             if (textured) {
                 s_row.emplace(s, x0, y);
@@ -369,8 +367,7 @@ private:
             }
             for (s32 x = span.first; x <= span.last; ++x) {
                 f.x = x;
-                f.z = static_cast<u32>(z_row.value());
-                z_row.step();
+                f.z = static_cast<u32>(shading.depth_at(x, y));
                 if (fogged) {
                     f.fog = static_cast<s32>(shading.at(4, x, y));
                 }
