@@ -75,6 +75,8 @@ private:
     void start(u32 index);
     void run(u32 index);
     void finish_scratchpad_transfers();
+    u32 ring_room() const;
+    void wake_mfifo_source();
     void run_sif0();
     void run_ipu_from();
     void run_vif1_download();

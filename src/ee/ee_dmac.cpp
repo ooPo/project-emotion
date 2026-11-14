@@ -245,6 +245,26 @@ u32 EeDmac::ring_quadwords_after(u32 address) const {
     return ((written - rbor_) + (top - address)) / quadword_size;
 }
 
+// How much the scratchpad channel may still write before it would reach what the drain hasn't
+// read: the drain reads from its MADR while it's in data in the ring, and from its TADR otherwise.
+// One quadword stays free, so that a full ring isn't taken for an empty one.
+u32 EeDmac::ring_room() const {
+    const std::optional<u32> drain = mfifo_drain();
+    const Channel& reader = channels_[drain.value_or(channel_vif1)];
+    const u32 reading = reader.qwc != 0 && in_ring(reader.madr) ? reader.madr : reader.tadr;
+    const u32 capacity = (rbsr_ + quadword_size) / quadword_size;
+    const u32 waiting = ring_quadwords_after(ring(reading));
+    return waiting + 1 >= capacity ? 0 : capacity - 1 - waiting;
+}
+
+// The scratchpad channel waits while the ring is full, until the drain reads some.
+void EeDmac::wake_mfifo_source() {
+    Channel& source = channels_[channel_from_scratchpad];
+    if ((source.chcr & chcr_start) != 0 && !source.event) {
+        schedule_run(channel_from_scratchpad, ticks_per_bus_cycle);
+    }
+}
+
 // The drain waits when it catches up with the scratchpad channel, until more is written.
 void EeDmac::wake_mfifo_drain() {
     const std::optional<u32> drain = mfifo_drain();
@@ -517,6 +537,10 @@ void EeDmac::run_from_scratchpad() {
             channel.sadr = (channel.sadr + quadword_size) & scratchpad_mask;
             continue;
         }
+        if (mfifo && in_ring(channel.madr) && ring_room() == 0) {
+            wake_mfifo_drain();
+            return; // Full: the drain wakes this once it has read some
+        }
         write_memory(channel.madr, read_memory(memory_scratchpad | channel.sadr));
         channel.madr += quadword_size;
         if (mfifo && in_ring(channel.madr - quadword_size)) {
@@ -618,6 +642,7 @@ void EeDmac::run(u32 index) {
         channel.madr += quadword_size;
         if (from_ring) {
             channel.madr = ring(channel.madr);
+            wake_mfifo_source();
         }
         --channel.qwc;
         ++moved;
@@ -640,17 +665,13 @@ void EeDmac::finish(u32 index) {
 // finishes before the access, which Final Fantasy X's films need, as they set up a second
 // transfer straight after a first. How long the EE waits isn't charged to it yet.
 //
-// Not the channel from the scratchpad while it feeds the MFIFO, though: there it fills a ring
-// that VIF1's or the GIF's channel drains, and finished at once it would lap the drain and write
-// over what it hasn't read, as Tekken Tag Tournament's fighters showed by vanishing. On a PS2 the
-// source waits while the ring is full, which isn't modelled, and the drain moves on meanwhile,
-// which can't happen inside an access; how long the EE then waits isn't known.
+// Feeding the MFIFO, the channel from the scratchpad is waited for too (ee_probe.c: 32 quadwords
+// into a ring with room read as done); but it stops where the ring is full, as it waits for the
+// drain to read some, which can't happen inside the access. Running on past that wrote over what
+// the drain hadn't read: Tekken Tag Tournament's fighters vanished. What a PS2's EE does while the
+// source waits for room isn't known; here it goes on.
 void EeDmac::finish_scratchpad_transfers() {
-    const bool feeding_mfifo = mfifo_drain().has_value() && rbsr_ != 0;
     for (const u32 index : {channel_from_scratchpad, channel_to_scratchpad}) {
-        if (index == channel_from_scratchpad && feeding_mfifo) {
-            continue;
-        }
         Channel& channel = channels_[index];
         for (u32 bursts = 0; bursts < 4096 && (channel.chcr & chcr_start) != 0 && channel.event;
              ++bursts) {

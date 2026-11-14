@@ -205,8 +205,53 @@ static void spr_to_rate(u32 gap, u32 channel_base) {
            (unsigned)(before - start), (unsigned)(now - start));
 }
 
+#define D_CTRL ((volatile u32*)0x1000E000)
+#define D_RBSR ((volatile u32*)0x1000E040)
+#define D_RBOR ((volatile u32*)0x1000E050)
+#define D1_TADR ((volatile u32*)0x10009030)
+static u32 mfifo_ring[256 * 4] __attribute__((aligned(4096)));
+
+// The same from the scratchpad, but feeding the MFIFO: D_CTRL set for VIF1 to drain a ring of
+// 256 quadwords, its read position at the ring's start, and VIF1's channel not started. 32
+// quadwords can't fill the ring, so the source never has to wait for room: whether reading QWC
+// waits for it as for any scratchpad transfer.
+static void spr_from_mfifo_rate(u32 gap) {
+    const u32 ctrl = *D_CTRL;
+    *D_RBOR = (u32)mfifo_ring & 0x0FFFFFFF;
+    *D_RBSR = 256 * 16 - 16;
+    *D1_TADR = (u32)mfifo_ring & 0x0FFFFFFF;
+    *D_CTRL = (ctrl & ~0xCu) | (2u << 2);
+    volatile u32* chcr = (volatile u32*)0x1000D000;
+    volatile u32* madr = (volatile u32*)0x1000D010;
+    volatile u32* qwc = (volatile u32*)0x1000D020;
+    volatile u32* sadr = (volatile u32*)0x1000D080;
+    *madr = (u32)mfifo_ring & 0x0FFFFFFF;
+    *sadr = 0;
+    *qwc = 32;
+    asm volatile("sync.l");
+    u32 start, before, now;
+    asm volatile("di; sync.p");
+    asm volatile("mfc0 %0, $9" : "=r"(start));
+    *chcr = 0x100;
+    for (volatile u32 i = 0; i < gap; ++i) {
+    }
+    asm volatile("mfc0 %0, $9" : "=r"(before));
+    const u32 left = *qwc;
+    asm volatile("addu %0, %1, $0\n\tmfc0 %0, $9" : "=&r"(now) : "r"(left));
+    asm volatile("ei");
+    while ((*chcr & 0x100) != 0) {
+    }
+    const u32 written = *madr - ((u32)mfifo_ring & 0x0FFFFFFF);
+    *D_CTRL = ctrl;
+    printf("ee_probe: SPR-from into the MFIFO, 32: %u left, read from %u cycles to %u, MADR +%u\n",
+           (unsigned)left, (unsigned)(before - start), (unsigned)(now - start), (unsigned)written);
+}
+
 int main(void) {
     printf("ee_probe: starting\n");
+    for (u32 gap = 0; gap <= 100; gap += 50) {
+        spr_from_mfifo_rate(gap);
+    }
     for (u32 gap = 0; gap <= 400; gap += 50) {
         spr_to_rate(gap, 0x1000D400);
     }

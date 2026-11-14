@@ -645,23 +645,35 @@ TEST_CASE("an MFIFO drain waits for the scratchpad channel, and wraps around the
     CHECK((rig.chcr() & chcr_start) == 0);
 }
 
-TEST_CASE("a DMAC register access leaves the scratchpad channel feeding the MFIFO to its pace") {
-    // Finished at once, it would lap the drain and write over what it hasn't read yet, as
-    // Tekken Tag Tournament's fighters showed by vanishing.
+TEST_CASE("a DMAC register access waits for the scratchpad channel feeding the MFIFO, up to a full ring") {
+    // On a PS2 the access waits for it, as for any scratchpad transfer (ee_probe.c); but finished
+    // past a full ring it would write over what the drain hasn't read, as Tekken Tag Tournament's
+    // fighters showed by vanishing, so it stops there, one quadword short, as the source waits.
     constexpr u32 ring_base = 0x200000;
     constexpr u32 ring_mask = 0x3F0; // A ring of 64 quadwords
     constexpr u32 mfifo_vif1 = 2u << 2;
-    constexpr u32 quadwords = 48;
+    constexpr u32 vif1_tadr = 0x10009030;
 
     Rig rig;
     rig.ps2.bus.write<u32>(d_ctrl, 1 | mfifo_vif1);
     rig.ps2.bus.write<u32>(d_rbsr, ring_mask);
     rig.ps2.bus.write<u32>(d_rbor, ring_base);
-    start_from_scratchpad(rig.ps2, ring_base, quadwords, 0, 0);
+    rig.ps2.bus.write<u32>(vif1_tadr, ring_base); // The drain reads from the ring's start
 
-    // No time passes, so the transfer is still under way when the EE looks.
-    CHECK(rig.ps2.bus.read<u32>(from_scratchpad + 0x20) == quadwords);
+    SECTION("a transfer that fits is done by the time the EE looks") {
+        start_from_scratchpad(rig.ps2, ring_base, 48, 0, 0);
+        CHECK(rig.ps2.bus.read<u32>(from_scratchpad + 0x20) == 0);
+    }
 
-    rig.run();
-    CHECK(rig.ps2.bus.read<u32>(from_scratchpad + 0x20) == 0);
+    SECTION("one that doesn't stops where the ring is full, and waits for the drain") {
+        for (u32 i = 0; i < 100; ++i) {
+            put_scratchpad(rig.ps2, i * 16, q(0, 0x1000 + i));
+        }
+        start_from_scratchpad(rig.ps2, ring_base, 100, 0, 0);
+        CHECK(rig.ps2.bus.read<u32>(from_scratchpad + 0x20) == 100 - 63);
+        rig.run();
+        CHECK(rig.ps2.bus.read<u32>(from_scratchpad + 0x20) == 100 - 63);
+        CHECK(rig.ps2.bus.read<u32>(ring_base) == 0x1000); // Not written over
+        CHECK(rig.ps2.bus.read<u32>(ring_base + 62 * 16) == 0x1000 + 62);
+    }
 }

@@ -2581,6 +2581,15 @@ which brings the fighters back; the channel into the scratchpad, which Final Fan
 needed, still is. What a PS2 does here, where the EE waits for a source that waits for a drain,
 is a question for the console.
 
+Asked, 2026-11-14 (`scripts/ee-probe`): with a ring of 256 quadwords and 32 to write, so that
+the source never waits for room, a read of QWC 48 cycles after the start returned 0, about 100
+cycles later. So the EE waits for the source feeding the MFIFO as for any scratchpad transfer,
+and skipping it was wrong too. The source now waits while the ring is full, until the drain reads
+some, which it never did before, and an access finishes it as far as there's room, one quadword
+short of the drain's read position. The fighters stay. What the EE does while the source waits
+for room is still unmeasured: probing it risks a source that never finishes and an EE that waits
+for it forever, a hang.
+
 ### A measured rule that never reached the renderers
 
 *Observed.* Moving the software renderer to the GS's measured rules began with
@@ -2617,8 +2626,8 @@ far worse at first, as the reciprocal colour uses is only good to a part in a mi
 - What bit 4 of the SPU2's IRQ flags (0x7C2) is, which comes and goes with no IRQ.
 - What a GS transfer in format 0x3F writes, and where.
 - Why two of VIF1's filled V3-32 vectors take the element before the next vector's start.
-- Whether the EE's DMAC access waits for the scratchpad channel while it feeds the MFIFO, and
-  how the channel waits while the ring is full, which the emulator doesn't model.
+- What the EE's DMAC access does while the scratchpad channel feeding the MFIFO waits for room,
+  and exactly when the ring counts as full; a probe of it could hang the console.
 - Why the CDVD's reads stream four times slower from partway into an ECC block.
 - Why the CDVD's reads with N 0x08 pause every 64 sectors, and why at speed 0x02 they stream
   slower towards the outside of the disc.
