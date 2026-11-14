@@ -286,6 +286,16 @@ floating, from 14 to 32 bits, does worse. With bilinear filtering, large sprites
 1,922 of 79,305 pixels at best. Something else, perhaps the 8-pixel blocks that triangles use,
 comes in as sprites grow.
 
+**In the renderers,** since 2026-11-14: `sprite_along()` in `src/gs/interpolation.cpp`, and the
+GPU's shader, step U and V on sprites by the 28-bit truncated reciprocal, which every suite
+prefers to the exact quotient they had used: `texture-sprites` and `bilinear-sprites` went from
+21 and 554 pixels differing from the console to none, `large-sprites` from 181 to 70 and
+`large-bilinear-sprites` from 4,899 to 1,922. A sprite that maps a texture one texel to a pixel,
+over a size that isn't a power of two, now lands just short of every texel and shows the one
+before: PS2SDK's `bigtex` sample moved down a row. That follows from the rule as measured, but a
+recording of it through `scripts/gs-frame` would confirm it. S and T on sprites still divide
+exactly, as they haven't been measured.
+
 ### Bilinear filtering
 
 Confirmed on every pixel of the 128 small sprites:
@@ -466,7 +476,8 @@ transfer in format 0x3F, which Ōkami sends.
 
 - The exact arithmetic of colour, Z and texture coordinates across triangles, within and
   between blocks of 8 pixels.
-- What large sprites do beyond the truncated reciprocal.
+- What large sprites do beyond the truncated reciprocal, and whether a sprite mapped a texel to
+  a pixel shows the texel before, as PS2SDK's `bigtex` now does in the emulator.
 - S and T on sprites, and how Q is interpolated, which decides a level of detail.
 - Z, fog and texture coordinates along lines.
 - Antialiasing with AA1: how coverage is worked out, and what it does to Z and blending.

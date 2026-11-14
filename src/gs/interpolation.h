@@ -209,6 +209,15 @@ s32 level_of_detail(s64 q, s32 q_exponent, u32 l, s32 k, bool fixed);
 // as sprites and lines use. `position` is between `start` and `end`.
 s64 along(s64 from, s64 to, s64 start, s64 end, s64 position);
 
+// U across a sprite and V down it, as a PS2 steps them (docs/gs-hardware.md, "Texture
+// coordinates on sprites"): from the first vertex, by the change times a reciprocal of the span,
+// in sixteenths, truncated toward zero with 28 bits below the point, then rounded down. So a
+// coordinate that would land exactly on a texel boundary falls just short of it. Every pixel of
+// gs-probe's small sprites matches, nearest and bilinear, where the exact quotient missed 575;
+// large ones miss 1,992 of 164,669, where it missed 5,080: something more comes in as they grow.
+inline constexpr u32 sprite_reciprocal_bits = 28;
+s64 sprite_along(s64 from, s64 to, s64 start, s64 end, s64 position);
+
 // along() from one pixel to the next, by a quotient and a remainder rather than a division
 // each time: the same values, rounded down, for `position` at `first` sixteenths and then 16
 // further each step.

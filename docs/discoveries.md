@@ -2581,6 +2581,17 @@ which brings the fighters back; the channel into the scratchpad, which Final Fan
 needed, still is. What a PS2 does here, where the EE waits for a source that waits for a drain,
 is a question for the console.
 
+### A measured rule that never reached the renderers
+
+*Observed.* Moving the software renderer to the GS's measured rules began with
+`scripts/gs-probe --offline`, suite by suite. Two small sprite suites still differed from the
+console, by exactly the 21 pixels the docs gave for the exact quotient, though the docs also gave
+a rule that matched every pixel. The rule had been measured, and kept out of the renderers because
+no one precision fitted large sprites too; but by its own numbers it fitted large ones better than
+the exact quotient did. Both renderers now use it. Trying colour's block rule for U and V on
+triangles first did far worse (5 pixels to 550), so texture coordinates there come through a
+precise gradient, as depth's do.
+
 ## Still unexplained
 
 - What the block at `0x1A000000` is.

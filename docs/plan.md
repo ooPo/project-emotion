@@ -336,7 +336,9 @@ changes them:
   - [x] A way to measure the GS: `scripts/gs-probe` runs suites on a PS2 through ps2link and
         through `gs-replay`, and compares them; coverage matches the hardware exactly
   - [ ] The software renderer moved to the GS's measured rules for colour, depth and texture
-        coordinates, with recorded batches to replay through it, which changes its frames once
+        coordinates, with recorded batches to replay through it, which changes its frames once.
+        Gouraud colour, fog and lines follow them; sprites' U and V do since 2026-11-14 (every
+        small sprite suite exact); Z, Q, and U, V, S and T on triangles still use the exact plane
   - [x] Vulkan brought up: a device, VRAM as a buffer, shaders built into the executable,
         uploads, readbacks, and the tests running on lavapipe
   - [x] Flat and Gouraud triangles and sprites, with the depth test, every frame and Z format,

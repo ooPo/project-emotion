@@ -272,6 +272,18 @@ int64_t along(int64_t from, int64_t to, int64_t start, int64_t end, int64_t posi
     return end == start ? from : from + floor_divide((to - from) * (position - start), end - start);
 }
 
+// U and V on a sprite, as sprite_along() in gs/interpolation.cpp: through a reciprocal of the
+// span truncated toward zero with 28 bits below the point. The product stays below 2^59.
+int64_t sprite_along(int64_t from, int64_t to, int64_t start, int64_t end, int64_t position) {
+    if (end == start) {
+        return from;
+    }
+    const int64_t span = end - start;
+    const int64_t magnitude = (int64_t(1) << 28) / (span < 0 ? -span : span);
+    const int64_t reciprocal = span < 0 ? -magnitude : magnitude;
+    return from + floor_divide((to - from) * (position - start) * reciprocal, int64_t(1) << 28);
+}
+
 const int FARTHEST = 1 << 24;
 
 int texel_coordinate(int64_t s, int s_exponent, int64_t q, int q_exponent, uint size_log2) {
@@ -566,8 +578,8 @@ Fragment fragment_of(Primitive p, int x, int y, int step) {
             f.texel = place(p, along(p.sprite_s[0], p.sprite_s[1], p.sprite_x0, p.sprite_x1, px),
                             along(p.sprite_t[0], p.sprite_t[1], p.sprite_y0, p.sprite_y1, py),
                             p.sprite_q,
-                            along(p.sprite_u[0], p.sprite_u[1], p.sprite_x0, p.sprite_x1, px),
-                            along(p.sprite_v[0], p.sprite_v[1], p.sprite_y0, p.sprite_y1, py));
+                            sprite_along(p.sprite_u[0], p.sprite_u[1], p.sprite_x0, p.sprite_x1, px),
+                            sprite_along(p.sprite_v[0], p.sprite_v[1], p.sprite_y0, p.sprite_y1, py));
         }
     } else {
         // A line's colour and fog vary as the GS's shading does, and its other values run from

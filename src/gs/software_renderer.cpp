@@ -293,16 +293,15 @@ private:
             f.y = y;
             const s64 t = along(scaled(a.t, exponent_t), scaled(b.t, exponent_t), a.y, b.y,
                                 s64{y} * subpixels);
-            const s64 v = along(a.v, b.v, a.y, b.y, s64{y} * subpixels);
+            const s64 v = sprite_along(a.v, b.v, a.y, b.y, s64{y} * subpixels);
             const s64 first = s64{rectangle.columns.first} * subpixels;
             GsStepper s(scaled(a.s, exponent_s), scaled(b.s, exponent_s), a.x, b.x, first);
-            GsStepper u(a.u, b.u, a.x, b.x, first);
             for (s32 x = rectangle.columns.first; x <= rectangle.columns.last; ++x) {
                 f.x = x;
                 if (textured) {
-                    place(f, s.value(), exponent_s, t, exponent_t, q, exponent_q, u.value(), v);
+                    place(f, s.value(), exponent_s, t, exponent_t, q, exponent_q,
+                          sprite_along(a.u, b.u, a.x, b.x, s64{x} * subpixels), v);
                     s.step();
-                    u.step();
                 }
                 shade(f);
             }

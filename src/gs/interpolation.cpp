@@ -349,6 +349,18 @@ s64 along(s64 from, s64 to, s64 start, s64 end, s64 position) {
     return from + floor_divide_64((to - from) * (position - start), end - start);
 }
 
+s64 sprite_along(s64 from, s64 to, s64 start, s64 end, s64 position) {
+    if (end == start) {
+        return from;
+    }
+    const s128 reciprocal = (s128{1} << sprite_reciprocal_bits) / (end - start); // Toward zero
+    constexpr u32 bits = sprite_reciprocal_bits;
+    const s128 product = s128{to - from} * (position - start) * reciprocal;
+    const s128 whole = s128{1} << bits;
+    const s128 down = product >= 0 ? product / whole : -((-product + whole - 1) / whole);
+    return from + static_cast<s64>(down);
+}
+
 GsStepper::GsStepper(s64 from, s64 to, s64 start, s64 end, s64 first) : from_{from} {
     if (end == start) {
         return;
