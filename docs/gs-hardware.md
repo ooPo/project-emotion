@@ -431,6 +431,24 @@ differ by a level either way, most likely from how Q is interpolated across the 
 isn't measured yet. The emulator had used Q's exponent and 4 bits of its mantissa, which got 75%,
 and now works the logarithm out to 10 bits.
 
+Looked at again, 2026-11-14, through the suite's own markings: with nearest filtering on one
+level (MMIN 2), each pixel's blue says which level the console read, so each pixel's exact level
+of detail could be set beside the level chosen:
+
+- **Rounded to the nearest level,** as the renderers do: 94% of those pixels, where rounding
+  down gets 76%. The misses fall evenly over every fraction of the level, so no threshold is off.
+- **Not the logarithm's precision:** log2|Q| cut to 3 to 8 bits, or as exponent and linear
+  mantissa, all reach 89% to 94%.
+- **Not how Q is interpolated,** as had been supposed: Q by depth's rule or by colour's, at any
+  scale, moves the suites by a handful of pixels.
+- **Rows go in pairs, and perhaps columns too.** In the worst triangle the console's levels are
+  the same in each pair of rows; worked out once per 2x2 block, from the block's top right
+  pixel, 87.4% of pixels match rather than 85.5%.
+- **Some triangles are off by whole levels.** All the remaining misses are where Q decides the
+  level, and a few triangles hold most of them, off by 1 to 2 levels one way, the console's level
+  climbing faster across them than log2|Q| does. What does that isn't known; suites with Q varying
+  one way at a time, as the colour and depth ramps vary, would show it.
+
 ### Texture formats and functions
 
 Measured with `texture-formats`, sprites over random textures of every format (PSMCT32, 24, 16
@@ -502,7 +520,9 @@ transfer in format 0x3F, which Ōkami sends.
   between blocks of 8 pixels.
 - What large sprites do beyond the truncated reciprocal, and whether a sprite mapped a texel to
   a pixel shows the texel before, as PS2SDK's `bigtex` now does in the emulator.
-- S and T on sprites, and how Q is interpolated, which decides a level of detail.
+- S and T on sprites; U, V, S and T on triangles, which random triangles can't tell from the
+  exact plane (5 pixels differ), so ramps of them are needed; and why some triangles' levels of
+  detail are off by whole levels, with Q ramps.
 - Z, fog and texture coordinates along lines.
 - Antialiasing with AA1: how coverage is worked out, and what it does to Z and blending.
 - Why a read back stops working after sprites drawn past the window's right edge.
