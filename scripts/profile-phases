@@ -1,0 +1,249 @@
+#!/usr/bin/env python3
+"""Shows what each domain's thread does while it holds the others up, which is what limits speed.
+
+usage: profile-phases [--only <text>] [--seconds <n>] [--software-gs] [--shown <n>]
+
+Runs each scene from scripts/benchmark, threaded with the EE JIT, under `perf record` and the
+clock's trace together, both on the host's monotonic clock, and sorts every sample of a domain's
+thread by what was going on at that instant:
+
+- The run's speed is the EE's progress, so another domain's work matters where it *holds the
+  EE*: the EE waiting on it, directly or through others (the EE held behind the GS while the GS
+  waits on the graphics domain is held by the graphics domain). Its work *alongside* the EE's
+  overlaps it, and made faster turns into waiting.
+- The EE's own work all counts, but where the graphics domain waits on it, it runs *alone*:
+  nothing else could be going on then. Where it runs *alongside* the graphics domain, faster
+  work may only turn into being held.
+- A thread *waiting* was waiting itself.
+
+For each thread it gives the shares, then the samples that limit the run by part of the machine, as
+scripts/profile-scenes sorts them, and by function. A scene runs for --seconds of guest time from
+its state (2 by default; the trace holds every step, so long runs make large files). The states
+come from scripts/benchmark --layout threaded --jit, which must have made them. Profiles and
+traces stay in build/profile-phases.
+"""
+
+import argparse
+import bisect
+import collections
+import importlib.machinery
+import importlib.util
+import json
+import os
+import pathlib
+import re
+import shutil
+import subprocess
+import sys
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+WORK = pathlib.Path("build/profile-phases")
+EMULATOR = "build/profile/src/ps2emu"
+NAMES = ["EE", "IOP", "graphics", "GS"]
+
+
+def load_script(name):
+    sys.dont_write_bytecode = True  # The scripts are imported, and stay out of the tree
+    loader = importlib.machinery.SourceFileLoader(name.replace("-", "_"), str(ROOT / "scripts" / name))
+    spec = importlib.util.spec_from_loader(loader.name, loader)
+    module = importlib.util.module_from_spec(spec)
+    loader.exec_module(module)
+    return module
+
+
+def record(bench, benchmark, seconds, gs_flags):
+    """Profiles and traces one scene, and returns the profile's and the trace's paths."""
+    folder = bench.WORK / f"{benchmark.name}-threaded"
+    state = folder / "scene.state"
+    if not state.exists():
+        sys.exit(f"{state} is missing; run scripts/benchmark --layout threaded --jit first")
+
+    # The run writes the card and settings back, so it gets copies.
+    card = WORK / "run.ps2"
+    config = WORK / "run.cfg"
+    shutil.copy(folder / "run.ps2", card)
+    shutil.copy(folder / "run.cfg", config)
+
+    data = WORK / f"{benchmark.name}.data"
+    trace = WORK / f"{benchmark.name}.trace.json"
+    end = min(benchmark.end, benchmark.save_at + int(seconds * bench.CYCLES_PER_SECOND))
+    environment = dict(os.environ, PS2EMU_CLOCK_TRACE=str(trace))
+    with open(WORK / f"{benchmark.name}.log", "wb") as log:
+        subprocess.run(["perf", "record", "-k", "CLOCK_MONOTONIC", "--freq", "999",
+                        "--output", data, EMULATOR, "--instant-disc", *bench.LAYOUTS["threaded"],
+                        "--jit", *gs_flags, "--stats", *benchmark.during, "--config", config,
+                        "--memcard", card, "--disc", benchmark.disc, "--load-state", state,
+                        "--bios", bench.BIOS, str(end)],
+                       stdout=log, stderr=subprocess.STDOUT, check=True, env=environment)
+    return data, trace
+
+
+class Waits:
+    """Each domain's waits from the clock's trace: when, and on which domain."""
+
+    LINE = re.compile(r'"tid":(\d+),"name":"(wait|held|read) ([^"]+)","ts":([\d.]+),"dur":([\d.]+)')
+
+    def __init__(self, trace):
+        self.by_domain = collections.defaultdict(list)  # (start, end, other), in seconds
+        epoch = 0
+        with open(trace) as file:
+            for line in file:
+                if '"otherData"' in line:
+                    epoch = json.loads("{" + line.strip().lstrip("],").rstrip("}") + "}}")[
+                        "otherData"]["steady_epoch_ns"]
+                    continue
+                match = self.LINE.search(line)
+                if not match:
+                    continue
+                domain, other = int(match.group(1)), match.group(3)
+                if other not in NAMES:
+                    continue  # The step limit or the target, which aren't another domain
+                start = float(match.group(4)) / 1e6
+                self.by_domain[domain].append(
+                    (start, start + float(match.group(5)) / 1e6, NAMES.index(other)))
+        if not epoch:
+            sys.exit(f"{trace} has no steady_epoch_ns; the emulator must be newer")
+        self.epoch = epoch / 1e9
+        self.starts = {}
+        for domain, waits in self.by_domain.items():
+            waits.sort()
+            self.starts[domain] = [start for start, _, _ in waits]
+
+    def waiting_on(self, domain, at):
+        """The domain `domain` was waiting on at host time `at`, or None if it wasn't waiting."""
+        at -= self.epoch
+        starts = self.starts.get(domain)
+        if not starts:
+            return None
+        index = bisect.bisect_right(starts, at) - 1
+        if index >= 0:
+            start, end, other = self.by_domain[domain][index]
+            if start <= at < end:
+                return other
+        return None
+
+    def held_by(self, domain, at):
+        """The domains waiting, at `at`, on `domain`, directly or through others."""
+        edges = {other: self.waiting_on(other, at) for other in range(len(NAMES))}
+        held = set()
+        changed = True
+        while changed:
+            changed = False
+            for waiter, on in edges.items():
+                if on is not None and waiter not in held and waiter != domain and (
+                        on == domain or on in held):
+                    held.add(waiter)
+                    changed = True
+        return held
+
+
+def samples(data):
+    """Each sample: its thread's name, host time, shared object and symbol."""
+    script = subprocess.Popen(["perf", "script", "--input", data, "--ns", "-F",
+                               "comm,tid,time,ip,sym,dso"],
+                              stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+    line_format = re.compile(r"^\s*(.*?)\s+\d+\s+(\d+\.\d+):\s*(.*)$")
+    for line in script.stdout:
+        match = line_format.match(line)
+        if not match:
+            continue
+        comm, at, rest = match.group(1), float(match.group(2)), match.group(3).strip()
+        symbol, _, dso = rest.rpartition(" (")
+        dso = os.path.basename(dso.rstrip(")"))
+        if dso.startswith("perf-") and dso.endswith(".map"):
+            dso = "[JIT]"  # Compiled code, which the JITs list in perf's map
+        if not symbol:
+            symbol, dso = rest, "[unknown]"
+        yield comm, at, dso, re.sub(r"^[0-9a-f]+\s+", "", symbol)
+    script.wait()
+
+
+def thread_domain(comm):
+    if comm == "ps2emu":
+        return 0  # The leader runs on the main thread
+    match = re.fullmatch(r"domain (\d+)", comm)
+    return int(match.group(1)) if match else None
+
+
+def report(benchmark, data, trace, parts, shown):
+    waits = Waits(trace)
+    phases = collections.defaultdict(collections.Counter)  # Domain: phase: samples
+    critical_parts = collections.defaultdict(collections.Counter)
+    critical_symbols = collections.defaultdict(collections.Counter)
+    for comm, at, dso, symbol in samples(data):
+        domain = thread_domain(comm)
+        if domain is None:
+            continue
+        if waits.waiting_on(domain, at) is not None:
+            phases[domain]["waiting"] += 1
+            continue
+        held = waits.held_by(domain, at)
+        if domain == 0:
+            # The EE's time is the run's: all its work counts, but where the graphics domain
+            # waits on it, it runs alone.
+            phase = "alone" if 2 in held else "alongside"
+        else:
+            phase = "holding" if 0 in held else "alongside"
+        phases[domain][phase] += 1
+        if phase in ("alone", "holding"):
+            part = next((name for name, test in parts if test(dso, symbol)), "Other")
+            if domain != 0 and part == "EE compiled code":
+                part = "Compiled code (VU1's, on this thread)"
+            critical_parts[domain][part] += 1
+            critical_symbols[domain][symbol[:90]] += 1
+
+    print(f"{benchmark.name}:")
+    for domain in sorted(phases):
+        counts = phases[domain]
+        total = sum(counts.values())
+        if total == 0:
+            continue
+        share = lambda name: 100 * counts[name] / total
+        if domain == 0:
+            print(f"  EE thread: running alone {share('alone'):.0f}% (the graphics domain "
+                  f"waiting on it), alongside {share('alongside'):.0f}%, held "
+                  f"{share('waiting'):.0f}%  ({total} samples)")
+            critical = counts["alone"]
+            heading = "while running alone"
+        else:
+            print(f"  {NAMES[domain]} thread: holding the EE {share('holding'):.0f}%, alongside "
+                  f"{share('alongside'):.0f}%, waiting {share('waiting'):.0f}%  ({total} samples)")
+            critical = counts["holding"]
+            heading = "while holding the EE"
+        if critical == 0:
+            continue
+        print(f"    {heading}, by part:")
+        for part, count in critical_parts[domain].most_common():
+            if 100 * count / critical >= 1:
+                print(f"      {100 * count / critical:5.1f}%  {part}")
+        print(f"    {heading}, by function:")
+        for symbol, count in critical_symbols[domain].most_common(shown):
+            print(f"      {100 * count / critical:5.1f}%  {symbol}")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__,
+                                     formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--only", default="")
+    parser.add_argument("--seconds", type=float, default=2.0)
+    parser.add_argument("--software-gs", action="store_true")
+    parser.add_argument("--shown", type=int, default=12, help="functions listed for each thread")
+    options = parser.parse_args()
+
+    os.chdir(ROOT)
+    if not pathlib.Path(EMULATOR).exists():
+        sys.exit("build the profile preset first")
+    WORK.mkdir(parents=True, exist_ok=True)
+
+    bench = load_script("benchmark")
+    parts = load_script("profile-scenes").PARTS
+    for benchmark in bench.BENCHMARKS:
+        if options.only not in benchmark.name or not pathlib.Path(benchmark.disc).exists():
+            continue
+        gs_flags = ["--software-gs"] if options.software_gs else []
+        data, trace = record(bench, benchmark, options.seconds, gs_flags)
+        report(benchmark, data, trace, parts, options.shown)
+
+
+if __name__ == "__main__":
+    main()

@@ -128,7 +128,13 @@ void Clock::write_trace() const {
                          static_cast<unsigned long long>(event.to / ticks_per_ee_cycle));
         }
     }
-    std::fprintf(file, "\n]}\n");
+    // Where the trace's times start on the host's steady clock, CLOCK_MONOTONIC on Linux, so
+    // that samples taken on that clock, such as perf's with -k CLOCK_MONOTONIC, can be placed in
+    // it.
+    const auto epoch = std::chrono::duration_cast<std::chrono::nanoseconds>(
+        trace_epoch_.time_since_epoch());
+    std::fprintf(file, "\n],\"otherData\":{\"steady_epoch_ns\":%lld}}\n",
+                 static_cast<long long>(epoch.count()));
     std::fclose(file);
 }
 

@@ -587,6 +587,28 @@ bursts do, each whole and within what's left, so a program that never ends stops
 would have stopped it; the VU JIT's differential test runs its programs that way too. Tekken Tag
 went from 80% to 98% of real speed, with every scene's frame the same and the rest as they were.
 
+That profile read the graphics thread's waits wrongly. In SotC and GT4 the EE and the graphics
+domain take turns: the graphics domain waits while the EE runs the game, and the EE, held behind
+it, polls a DMA's status while the graphics domain works through what it was sent. Skipping the
+polling (`repeating-pass-skip.patch`) halved the EE's blocks with SotC no faster, and clock
+steps of an eighth or a sixteenth of the lookahead rather than a quarter made it no faster
+either: the bursts last far longer than a lookahead. `scripts/profile-phases` now sorts each
+sample by what the other domains were doing at that instant. In SotC, over three seconds:
+
+| thread | holds the EE (the EE: runs alone) | alongside | waiting |
+|---|---|---|---|
+| EE | 20% | 52% | 29% |
+| graphics | 27% | 48% | 25% |
+| GS | 12% | 7% | 81% |
+
+Before, about 40% of the EE's work while it ran alone was the C++ unwinder: the interpreter
+raised every guest exception as a C++ exception, and SotC makes 600,000 system calls a guest
+second. SYSCALL and BREAK, which always raise theirs, are taken directly now: SotC from 26.5% to
+31.9%, with every frame the same and the rest as they were. What holds the EE now is the
+graphics domain's VU1 code (43% to 46% of its time holding it), VIF1 (10% to 15%) and the GIF,
+and the GS's primitive setup; while the EE runs alone, its compiled code, the JIT's dispatch
+between blocks (16% to 20%) and calls to the interpreter.
+
 - [x] Heavy scenes in the benchmark, profiled, with the JIT's counts: a baseline
 - [x] AsmJit proved on one hot piece: identical results, faster, pinned
 - [ ] An IR between decoding and code generation, and the JIT built out on it

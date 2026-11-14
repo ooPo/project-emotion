@@ -24,6 +24,16 @@ struct GuestException {
     throw GuestException{exception};
 }
 
+// SYSCALL and BREAK always raise their exceptions, and are taken without unwinding, which costs
+// far more than the rest of the instruction: games make millions of system calls a second.
+bool raises_always(EeOp op) {
+    return op == EeOp::Syscall || op == EeOp::Break;
+}
+
+EeException raised_by(EeOp op) {
+    return op == EeOp::Syscall ? EeException::Syscall : EeException::Break;
+}
+
 [[noreturn]] void address_error(EeState& state, u32 address, EeException exception) {
     state.cop0[cop0::bad_vaddr] = address;
     raise(exception);
@@ -172,6 +182,11 @@ void EeInterpreter::spend(EeState& state, u32 cycles) {
 
 void EeInterpreter::execute_fetched(EeState& state, EeOp op, EeInstruction in, u32 address,
                                     bool in_delay_slot) {
+    if (raises_always(op)) {
+        executing_ = address;
+        take_ee_exception(state, raised_by(op), address, in_delay_slot);
+        return;
+    }
     try {
         execute(state, op, in, address);
     } catch (const GuestException& guest) {
@@ -467,7 +482,13 @@ void EeInterpreter::step(EeState& state) {
         state.pc = state.next_pc;
         state.next_pc += 4;
 
-        execute(state, decode_ee(in), in, address);
+        const EeOp op = decode_ee(in);
+        if (raises_always(op)) {
+            executing_ = address;
+            take_ee_exception(state, raised_by(op), address, in_delay_slot);
+            return;
+        }
+        execute(state, op, in, address);
     } catch (const GuestException& guest) {
         take_ee_exception(state, guest.exception, address, in_delay_slot);
     }

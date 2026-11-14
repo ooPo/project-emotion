@@ -186,7 +186,11 @@ interpreter.
 Chrome trace for Perfetto. The `profile` preset builds release code without link-time optimization
 and with frame pointers, so `perf record --call-graph=fp` attributes time properly, and
 `scripts/profile-scenes` sorts a benchmark scene's time by part of the machine. Host threads are
-named, so `perf report --sort comm` splits by domain. Counting what each part does, and timing
+named, so `perf report --sort comm` splits by domain. A thread's whole profile can mislead, as
+domains take turns holding each other up: `scripts/profile-phases` profiles a scene and traces
+its clock together, on the host's monotonic clock, and sorts each sample by what the others were
+doing then, giving what each domain does while it holds the EE up (and the EE while the graphics
+domain waits on it), which is the only work that, made faster, makes a run faster. Counting what each part does, and timing
 each scheduler event with the cycle counter, has found more than reading profiles: see
 [graphics-domain.md](graphics-domain.md).
 

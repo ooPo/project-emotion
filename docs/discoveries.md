@@ -2555,6 +2555,19 @@ neither the benchmark's time, its drawing columns ("draw wait 0.0 s") nor the fr
 before the frame is taken, could show it. Only a run's whole wall-clock time, against the time
 reported, gave it away. Sending now waits while too much is in flight.
 
+### Two threads that take turns, and system calls that unwound
+
+*Observed.* In SotC's opening, with drawing bounded, the graphics thread waited on the others
+half its time, which read as the graphics domain having time to spare. But the EE and the
+graphics domain take turns: while the EE runs the game, the graphics domain has nothing to do,
+and while the graphics domain works through what it was sent, the EE polls a DMA's status, held
+behind it. Skipping the polling made no difference, and neither did finer clock steps; only
+sorting each sample by what the others were doing at that instant (`scripts/profile-phases`)
+showed which work holds the run back. About 40% of the EE's work while it ran alone was the C++
+unwinder: the interpreter raised every guest exception as a C++ exception, and SotC makes
+600,000 system calls a guest second (GetThreadId, WaitSema and SignalSema around each poll).
+SYSCALL and BREAK, which always raise theirs, are now taken directly, and SotC runs 20% faster.
+
 ## Still unexplained
 
 - What the block at `0x1A000000` is.
