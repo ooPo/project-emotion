@@ -343,6 +343,18 @@ void VuCore::finish() {
         rounding.emplace();
     }
     for (u32 pairs = 0; running_ && pairs < most_pairs; ++pairs) {
+        // Compiled blocks run here as in run(), whole and within what's left, so a program
+        // that never ends stops where stepping would have stopped it.
+        if (jit_ && !branch_pending_ && !stop_after_next_) {
+            const VuJit::Block* block =
+                jit_->block_at(pc_ & (code_bytes() - 1), unit_.code().bytes());
+            if (block != nullptr && block->pairs != 0 && block->pairs <= most_pairs - pairs) {
+                const u64 ran = block->code(this, &unit_.registers(), pc_, most_pairs - pairs);
+                pc_ = static_cast<u32>(ran);
+                pairs += static_cast<u32>(ran >> 32) - 1;
+                continue;
+            }
+        }
         if (!step()) {
             break; // Waiting for PATH1, which only VU1 has
         }

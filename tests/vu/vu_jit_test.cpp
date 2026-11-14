@@ -153,6 +153,9 @@ TEST_CASE("the VU JIT leaves everything as the interpreter does") {
     const bool exact = GENERATE(true, false);
     use_exact_vu_floats(exact);
     INFO((exact ? "exact" : "fast") << " floats");
+    // Run in bursts by the scheduler, or to the end at once, as the EE waiting for VU0 does.
+    const bool finishing = GENERATE(false, true);
+    INFO((finishing ? "finished at once" : "run in bursts"));
     for (u32 seed = 1; seed <= 600; ++seed) {
         INFO("seed " << seed);
         Generator generate{std::mt19937{seed}};
@@ -211,6 +214,9 @@ TEST_CASE("the VU JIT leaves everything as the interpreter does") {
 
         for (Machine* m : {&interpreted, &compiled}) {
             m->core.start(0);
+            if (finishing) {
+                m->core.finish();
+            }
             m->scheduler.run_until(100'000 * ticks_per_ee_cycle);
             REQUIRE_FALSE(m->core.running());
         }

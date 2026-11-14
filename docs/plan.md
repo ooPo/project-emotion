@@ -576,6 +576,17 @@ Deferred: 5% to 10% is less than the JIT's work on the graphics side can give, t
 domain holding the EE twice as long as the GS. If, after that, waits on the GS are a large share
 again, the second is next.
 
+**Where the threads wait, and VU0, 2026-11-13.** Profiled again with drawing bounded, the
+graphics thread is no longer the limit: it waits on the other domains 54% of its time in SotC and
+34% in GT4, and VU1's dispatch is 7%. The EE's thread waits 39% to 42% there, its own work spread
+over compiled code, the interpreter and the JIT's dispatch. In Tekken Tag, which the EE holds at
+96% busy, a quarter of the EE's thread was VU0 stepped one pair at a time by the interpreter:
+when the EE waits for VU0 (QMFC2.I, a macro instruction or VCALLMS while it runs),
+`VuCore::finish()` ran the program to its end without the JIT. It runs compiled blocks now, as
+bursts do, each whole and within what's left, so a program that never ends stops where stepping
+would have stopped it; the VU JIT's differential test runs its programs that way too. Tekken Tag
+went from 80% to 98% of real speed, with every scene's frame the same and the rest as they were.
+
 - [x] Heavy scenes in the benchmark, profiled, with the JIT's counts: a baseline
 - [x] AsmJit proved on one hot piece: identical results, faster, pinned
 - [ ] An IR between decoding and code generation, and the JIT built out on it
