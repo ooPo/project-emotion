@@ -1019,7 +1019,103 @@ def played_run(ring):
     return run
 
 
-SUITES = {"pad": pad_suite, "card": card_suite, "drive": drive_suite, "disc": disc_suite,
+# Every way the games' census found a voice keyed on, as scripts/usage names them (2026-11-14).
+GAME_KEY_ONS = [
+    "core-0 attack-exponential sustain-exponential-increase release-linear pitch-below-1",
+    "core-0 attack-exponential sustain-linear-decrease release-exponential pitch-below-1 reverb",
+    "core-0 attack-exponential sustain-linear-decrease release-linear pitch-below-1",
+    "core-0 attack-exponential sustain-linear-decrease release-linear pitch-below-1 reverb",
+    "core-0 attack-linear sustain-linear-decrease release-linear pitch-above-1 reverb",
+    "core-0 attack-linear sustain-linear-decrease release-linear pitch-below-1",
+    "core-0 attack-linear sustain-linear-decrease release-linear pitch-below-1 reverb",
+    "core-0 attack-linear sustain-linear-increase release-linear pitch-below-1 reverb",
+    "core-1 attack-exponential sustain-exponential-decrease release-exponential pitch-below-1",
+    "core-1 attack-exponential sustain-exponential-decrease release-exponential pitch-below-1 reverb",
+    "core-1 attack-exponential sustain-exponential-decrease release-linear pitch-below-1 reverb",
+    "core-1 attack-exponential sustain-linear-decrease release-exponential pitch-above-1 reverb",
+    "core-1 attack-exponential sustain-linear-decrease release-linear pitch-below-1",
+    "core-1 attack-exponential sustain-linear-decrease release-linear pitch-below-1 reverb",
+    "core-1 attack-linear sustain-linear-decrease release-exponential pitch-above-1 reverb",
+    "core-1 attack-linear sustain-linear-decrease release-exponential pitch-below-1 reverb",
+    "core-1 attack-linear sustain-linear-decrease release-linear pitch-1",
+    "core-1 attack-linear sustain-linear-decrease release-linear pitch-above-1",
+    "core-1 attack-linear sustain-linear-decrease release-linear pitch-above-1 reverb",
+    "core-1 attack-linear sustain-linear-decrease release-linear pitch-below-1",
+    "core-1 attack-linear sustain-linear-decrease release-linear pitch-below-1 modulated",
+    "core-1 attack-linear sustain-linear-decrease release-linear pitch-below-1 reverb",
+    "core-1 attack-linear sustain-linear-increase release-linear pitch-1",
+    "core-1 attack-linear sustain-linear-increase release-linear pitch-above-1",
+    "core-1 attack-linear sustain-linear-increase release-linear pitch-above-1 reverb",
+    "core-1 attack-linear sustain-linear-increase release-linear pitch-below-1",
+    "core-1 attack-linear sustain-linear-increase release-linear pitch-below-1 reverb",
+]
+
+
+def adpcm_tone(blocks):
+    """ADPCM blocks of a square wave, looping on themselves: something for a modulating voice to
+    play, as silence would leave a modulated voice's pitch alone."""
+    halfwords = []
+    for n in range(blocks):
+        flags = (4 if n == 0 else 0) | (3 if n == blocks - 1 else 0)
+        halfwords += [0x0000 | flags << 8] + [0x7777 if n % 2 == 0 else 0x9999] * 7
+    return halfwords
+
+
+def spu_games_suite():
+    """Voice 1 keyed on in each way the games key voices on, watched through its envelope and where
+    it reads: its core, the attack, sustain and release modes, the pitch below 1, 1 or above,
+    reverb's wet mix, and pitch modulation by voice 0, which plays a tone for it. Volumes stay 0."""
+    t = Tests()
+    spu_init(t)
+    tone = 0x9200
+    t.spu_ram("a tone looping", tone, adpcm_tone(4))
+    pitches = {"pitch-below-1": 0x0C00, "pitch-1": 0x1000, "pitch-above-1": 0x1800}
+    for label in GAME_KEY_ONS:
+        words = label.split()
+        core = int(words[0][-1])
+        c = core * 0x400
+        adsr1 = (0x8000 if "attack-exponential" in words else 0) | 0x30 << 8 | 0x4 << 4 | 0x8
+        sustain = next(w for w in words if w.startswith("sustain-"))
+        adsr2 = ((0x8000 if "exponential" in sustain else 0) |
+                 (0x4000 if "decrease" in sustain else 0) | 0x50 << 6 |
+                 (0x20 if "release-exponential" in words else 0) | 0x10)
+        pitch = next(pitches[w] for w in words if w in pitches)
+        t.spu_write(c + 0x180, 2 if "modulated" in words else 0)    # PMON, voice 1 by voice 0
+        t.spu_write(c + 0x18C, 2 if "reverb" in words else 0)       # Wet mix, left
+        if "modulated" in words:
+            t.spu_write(c + spu_address_register(0, 0), tone >> 16)
+            t.spu_write(c + spu_address_register(0, 2), tone & 0xFFFF)
+            t.spu_write(c + spu_voice_register(0, 4), 0x1000)
+            t.spu_write(c + spu_voice_register(0, 6), 0x000F)
+            t.spu_write(c + spu_voice_register(0, 8), 0x1F)
+            t.spu_write(c + SPU_KON, 1)
+        t.spu_write(c + spu_address_register(1, 0), SPU_SILENCE >> 16)
+        t.spu_write(c + spu_address_register(1, 2), SPU_SILENCE & 0xFFFF)
+        t.spu_write(c + spu_voice_register(1, 4), pitch)
+        t.spu_write(c + spu_voice_register(1, 6), adsr1)
+        t.spu_write(c + spu_voice_register(1, 8), adsr2)
+        t.spu_watch(label, 400, SPU_SAMPLE,
+                    [c + spu_voice_register(1, SPU_ENVX), c + spu_address_register(1, 8),
+                     c + spu_address_register(1, 10)], (c + SPU_KON, 2), settle=3)
+        # Released from a level that holds, as spu_suite's release tests are, since between two
+        # watches the host takes a different time on each: the fastest attack to sustain level
+        # 0xF, sustain at rate 0x7F, which never moves, and the release as named.
+        t.spu_write(c + spu_voice_register(1, 6), (adsr1 & 0x8000) | 0x000F)
+        # Release at rate 0xA, which steps every sample, as spu_suite's do: a slower one steps on
+        # a phase set by how long the voice ran, which the host's pause makes differ.
+        t.spu_write(c + spu_voice_register(1, 8), (adsr2 & 0xC020) | 0x7F << 6 | 0x0A)
+        t.spu_write(c + SPU_KON, 2)
+        t.pause(5)
+        t.spu_watch(f"{label}, released", 200, SPU_SAMPLE,
+                    [c + spu_voice_register(1, SPU_ENVX)], (c + SPU_KOFF, 2), settle=3)
+        # The fastest release, and voice 0 off, before the next.
+        t.spu_write(c + spu_voice_register(1, 8), 0x7F << 6)
+        t.spu_write(c + SPU_KOFF, 3)
+        t.pause(5)
+    return t
+
+
+SUITES = {"spu-games": spu_games_suite, "pad": pad_suite, "card": card_suite, "drive": drive_suite, "disc": disc_suite,
           "dvd": dvd_suite, "toc": toc_suite, "spu": spu_suite,
           "irq": irq_suite, "autodma": autodma_suite, "core1": core1_suite}
 SANITIZE = {"card": blank_card_data}
