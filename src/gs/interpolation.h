@@ -140,7 +140,8 @@ GsPlane plane_of(const GsPrimitive& primitive, s64 a, s64 b, s64 c, s32 x, s32 y
 // one. When the middle vertex is left of that edge, everything below is worked out on the
 // triangle's mirror image, pixel x as 1 - x. Pixels go in blocks 8 wide and 2 tall: rows in
 // pairs from an even row, and along every pair from `start`, the top vertex's x up to a whole
-// pixel and then down to an even one. Gradients come through a reciprocal of the doubled area
+// pixel (mirrored, the next whole pixel above, even from a whole one) and then down to an even
+// one. Gradients come through a reciprocal of the doubled area
 // with 8 significant bits, truncated, so they fall a little short of the exact ones. Each
 // block's value is anchored at its third pixel, worked out from the leftmost vertex with the
 // gradients cut to 10 bits below the point, on the pair's top row when that vertex is the top

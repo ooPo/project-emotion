@@ -166,6 +166,17 @@ from the top vertex to the leftmost one times the gradient's shortfall, 1/1024 a
 gradients, which looked independent of the gradient; and for the bent shapes, half a step more
 in the gradient's direction, which is what working from the other side gives.
 
+**Where blocks start, mirrored** (`bottom-left-ramps`, 2026-11-14: tall triangles whose leftmost
+vertex is the bottom one, value along x only). A mirrored triangle's blocks start at the next
+whole pixel above its mirrored top vertex even when that's already whole, before going down to
+an even one; an unmirrored one's at the whole pixel itself. In the triangle's own pixels both are
+the same rounding seen from either side. It only shows with a top vertex on a whole pixel, as
+in this suite's first band, the menus and PS2SDK's samples, whose blocks had sat 2 pixels off:
+every pixel of `bottom-left-ramps`, `bent-left-ramps` and `bent-left-ramps-far` matches now, the
+other bent ramps nearly so, and random triangles' colour misses 1,257 pixels rather than 1,299
+and depth 139 rather than 152. Depth's twin, `z-bottom-left-ramps`, still misses in two of its
+eight bands, more toward their bottom rows, by no constant offset; why isn't known.
+
 **In the renderers.** `GsShading` in `src/gs/interpolation.h` does all of this in integers, and
 both the software renderer and the GPU's shader shade Gouraud colour with it: `gs-probe`'s
 random Gouraud triangles went from 4,775 values differing from the console to 1,299, dithering

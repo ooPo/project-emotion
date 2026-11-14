@@ -135,8 +135,12 @@ GsShading shading_of(const GsPrimitive& primitive) {
             left_index = i;
         }
     }
-    const s32 top_column = -floor_div(-corners[top_index].x, 16); // Up to a whole pixel
-    shading.start = floor_div(top_column, 2) * 2;                  // Then down to an even one
+    // Up to a whole pixel, then down to an even one. Mirrored, the next whole pixel above even
+    // from a whole one: in the triangle's own pixels, down to a whole pixel, short of it if it's
+    // whole, as gs-probe's bottom-left-ramps and bent-left ramps show.
+    const s32 top_column = shading.mirrored != 0 ? floor_div(corners[top_index].x, 16) + 1
+                                                 : -floor_div(-corners[top_index].x, 16);
+    shading.start = floor_div(top_column, 2) * 2;
     shading.bottom_row = left_index == top_index ? 0 : 1;
 
     const Corner& v0 = corners[0];

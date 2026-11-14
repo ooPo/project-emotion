@@ -911,6 +911,30 @@ def steep_gouraud_lines(seed):
     return commands
 
 
+def bottom_left_ramps():
+    """Colour rising 13 steps across 416 pixels, along x only, in triangles 32 rows tall whose
+    leftmost vertex is the bottom one: the top vertex is d pixels right of it, with the value
+    the ramp has there, and the third on the bottom row 416 pixels right of it. Each of the 8
+    bands has its own d, so its own left edge's slope, and starts a different sixteenth of a
+    pixel in. Where each row's value steps up shows how the GS anchors a pair of rows that
+    reaches out left of the top vertex. Red rises, green falls by the same."""
+    commands = Commands()
+    setup(commands)
+    clear(commands)
+    for band in range(8):
+        top = band * 32
+        d = 32 * (2 + band * 3) % 416  # Pixels from the bottom-left vertex to the top one
+        scissor(commands, 0, top, WIDTH - 1, top + 31)
+        commands.reg(PRIM, TRIANGLE | GOURAUD)
+        x0 = 8 * 16 + band * 7
+        for vx, vy, value in ((x0 + d * 16, top * 16, d // 32), (x0, (top + 32) * 16, 0),
+                              (x0 + 416 * 16, (top + 32) * 16 + 8, 13)):
+            color(commands, value, 255 - value, 0x40, 0x80)
+            vertex(commands, vx, vy)
+    commands.read(FRAME_PAGE, PSMCT32)
+    return commands
+
+
 def marked_levels(commands):
     """Seven levels of a 64x64 texture, each in a 64x64 area of its own, two pages, every texel
     holding its own U in red, V in green and its level times 36 in blue, and the texels around
@@ -1436,12 +1460,13 @@ SUITES = {
     "st-ramps": lambda: coordinate_ramps(13, 416, "st"),
     "q-ramps": lambda: q_ramps(416),
     "unit-sprites": lambda: unit_sprites(44),
+    "bottom-left-ramps": bottom_left_ramps,
 }
 # Each colour suite again, measuring depth: the same triangles, red as Z, named z-<suite>.
 for _name in ["unit-ramps", "ramps", "shallow-ramps", "shallow-ramps-3", "vertical-ramps",
               "slanted-ramps", "left-slanted-ramps", "bent-left-ramps", "slanted-ramps-down",
               "edge-slope-ramps-down", "edge-slope-ramps-up", "gouraud-triangles", "invariance",
-              "half-ramps"]:
+              "half-ramps", "bottom-left-ramps"]:
     SUITES["z-" + _name] = as_depth(SUITES[_name])
 
 
