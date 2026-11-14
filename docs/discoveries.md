@@ -2568,6 +2568,19 @@ unwinder: the interpreter raised every guest exception as a C++ exception, and S
 600,000 system calls a guest second (GetThreadId, WaitSema and SignalSema around each poll).
 SYSCALL and BREAK, which always raise theirs, are now taken directly, and SotC runs 20% faster.
 
+### Finishing scratchpad transfers at once lapped the MFIFO's drain
+
+*Observed.* A census found Tekken Tag Tournament's fighters gone from its first fight, the stage
+and the crowd drawn without them. Bisected from boot, it came with "the EE waits for a
+scratchpad transfer before reaching the DMAC", above. Tekken Tag runs the channel from the
+scratchpad as the MFIFO's source, filling a ring that VIF1's and the GIF's channels drain, and
+finished at once on the EE's next DMAC access, a transfer larger than the ring's free space ran
+over what VIF1 hadn't read yet. The emulator's source doesn't wait while the ring is full; at its
+own pace it had stayed behind the drain. It's no longer finished early while it feeds the MFIFO,
+which brings the fighters back; the channel into the scratchpad, which Final Fantasy X's films
+needed, still is. What a PS2 does here, where the EE waits for a source that waits for a drain,
+is a question for the console.
+
 ## Still unexplained
 
 - What the block at `0x1A000000` is.
@@ -2583,6 +2596,8 @@ SYSCALL and BREAK, which always raise theirs, are now taken directly, and SotC r
 - What bit 4 of the SPU2's IRQ flags (0x7C2) is, which comes and goes with no IRQ.
 - What a GS transfer in format 0x3F writes, and where.
 - Why two of VIF1's filled V3-32 vectors take the element before the next vector's start.
+- Whether the EE's DMAC access waits for the scratchpad channel while it feeds the MFIFO, and
+  how the channel waits while the ring is full, which the emulator doesn't model.
 - Why the CDVD's reads stream four times slower from partway into an ECC block.
 - Why the CDVD's reads with N 0x08 pause every 64 sectors, and why at speed 0x02 they stream
   slower towards the outside of the disc.

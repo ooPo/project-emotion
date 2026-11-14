@@ -644,3 +644,24 @@ TEST_CASE("an MFIFO drain waits for the scratchpad channel, and wraps around the
     CHECK(rig.gs_value() == 2);
     CHECK((rig.chcr() & chcr_start) == 0);
 }
+
+TEST_CASE("a DMAC register access leaves the scratchpad channel feeding the MFIFO to its pace") {
+    // Finished at once, it would lap the drain and write over what it hasn't read yet, as
+    // Tekken Tag Tournament's fighters showed by vanishing.
+    constexpr u32 ring_base = 0x200000;
+    constexpr u32 ring_mask = 0x3F0; // A ring of 64 quadwords
+    constexpr u32 mfifo_vif1 = 2u << 2;
+    constexpr u32 quadwords = 48;
+
+    Rig rig;
+    rig.ps2.bus.write<u32>(d_ctrl, 1 | mfifo_vif1);
+    rig.ps2.bus.write<u32>(d_rbsr, ring_mask);
+    rig.ps2.bus.write<u32>(d_rbor, ring_base);
+    start_from_scratchpad(rig.ps2, ring_base, quadwords, 0, 0);
+
+    // No time passes, so the transfer is still under way when the EE looks.
+    CHECK(rig.ps2.bus.read<u32>(from_scratchpad + 0x20) == quadwords);
+
+    rig.run();
+    CHECK(rig.ps2.bus.read<u32>(from_scratchpad + 0x20) == 0);
+}

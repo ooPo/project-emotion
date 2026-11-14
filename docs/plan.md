@@ -641,6 +641,14 @@ round trip through memory, made no difference and was left out, so the IR's regi
 allocation is worth little to VU1 by itself; what pays is doing less on each instruction's
 chain of dependent work.
 
+**A census, 2026-11-14,** at the end of this batch, in 20 minutes: no feature new to the probes,
+and the games' pictures as before, but Tekken Tag Tournament's, whose fighters had vanished from
+its first fight before this work began. Bisected from boot to the change that finished
+scratchpad transfers before the EE reaches the DMAC, which lapped the MFIFO's drain (see
+discoveries). With the channel feeding the MFIFO left to its own pace, the fighters are back;
+Tekken Tag's scene now draws them, at 80% of real speed rather than 100%, and FFX's ruins moved
+by 240 pixels of a character's animation.
+
 The phases are the games' own: SotC's EE starts a transfer and polls until VU1 is done with it,
 and VU1 has nothing to do while the EE runs the game, as on a PS2. So the run is about the EE's
 work alone plus the graphics domain's and the GS's while they hold it, and only making those
