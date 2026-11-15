@@ -20,6 +20,7 @@
 
 #include <SDL3/SDL_timer.h>
 #include <algorithm>
+#include <atomic>
 #include <array>
 #include <charconv>
 #include <chrono>
@@ -291,6 +292,7 @@ struct Options {
     std::string_view disc_path;
     std::string_view elf_path;
     std::string_view host_path;
+    std::string_view stop_on; // Stop once a console line holds this
 };
 
 // The kernel starts OSDSYS here, with the machine fully set up, which is the moment to swap a
@@ -712,8 +714,25 @@ void print_stats(const Ps2& ps2, Tick guest, std::chrono::nanoseconds wall) {
     }
 }
 
+// Set once a console line holds --stop-on's text, from whichever thread printed it.
+std::atomic<bool> stop_seen = false;
+
+void note_console(const Options& options, std::string_view tag, std::string_view message) {
+    if (!options.stop_on.empty() && (tag == "console" || tag == "iop console") &&
+        message.find(options.stop_on) != std::string_view::npos) {
+        stop_seen = true;
+    }
+}
+
 int run(Ps2& ps2, u64 cycles, const Options& options) {
     int status = 0;
+    if (!options.stop_on.empty()) {
+        logging::set_sink([&options](logging::Level level, std::string_view tag,
+                                     std::string_view message) {
+            logging::write_to_stderr(level, tag, message);
+            note_console(options, tag, message);
+        });
+    }
     const Tick started_at = ps2.machine.latest_time();
     const auto run_started = std::chrono::steady_clock::now();
     if (options.stats) {
@@ -726,9 +745,11 @@ int run(Ps2& ps2, u64 cycles, const Options& options) {
         // from inside a run, so it needs the exact time.
         Scheduler& ee_scheduler = ps2.machine.scheduler(0);
         const Iop& iop = ps2.iop;
-        logging::set_sink([&ee_scheduler, &iop](logging::Level level, std::string_view tag,
-                                                std::string_view message) {
+        logging::set_sink([&ee_scheduler, &iop, &options](logging::Level level,
+                                                          std::string_view tag,
+                                                          std::string_view message) {
             logging::write_to_stderr(level, tag, message);
+            note_console(options, tag, message);
             if (tag == "console" || tag == "iop console") {
                 const Tick time = tag == "console" ? ee_scheduler.now() : iop.exact_time();
                 std::println("stats: {} at {} cycles: {}", tag, time / ticks_per_ee_cycle, message);
@@ -803,6 +824,19 @@ int run(Ps2& ps2, u64 cycles, const Options& options) {
                              frame.width != 0 ? hash_frame(frame) : 0);
             }
             runner.run_until(cycles * ticks_per_ee_cycle);
+        } else if (!options.stop_on.empty()) {
+            // In slices of a hundredth of a second, stopping after the one the line came in.
+            constexpr u64 slice = 2'949'120;
+            const Tick limit = cycles * ticks_per_ee_cycle;
+            Tick at = ps2.machine.latest_time();
+            while (at < limit && !stop_seen) {
+                at = std::min<Tick>(limit, (at / ticks_per_ee_cycle + slice) * ticks_per_ee_cycle);
+                runner.run_until(at);
+            }
+            if (stop_seen) {
+                std::println(stderr, "stopped on \"{}\" at cycle {}", options.stop_on,
+                             ps2.machine.latest_time() / ticks_per_ee_cycle);
+            }
         } else {
             runner.run_until(cycles * ticks_per_ee_cycle);
         }
@@ -873,6 +907,8 @@ int print_usage() {
     std::println(stderr, "  --software-gs  draw on the CPU instead of the GPU");
     std::println(stderr, "  --elf <path>  with --bios, run a program once the kernel is up");
     std::println(stderr, "  --host <folder>  serve the host: device from a folder");
+    std::println(stderr, "  --stop-on <text>  stop once a line of the EE's or IOP's console holds "
+                         "<text>, the cycles a timeout");
     std::println(stderr, "  --config <path>  keep the console's settings in a file");
     std::println(stderr, "  --memcard <path>  keep a memory card in slot 1 in a file");
     std::println(stderr, "  --lookahead <cycles>  how far domains may run apart, which only");
@@ -999,6 +1035,15 @@ int main(int argc, char** argv) {
             return print_usage();
         }
         options.host_path = *(found + 1);
+        args.erase(found, found + 2);
+    }
+
+    if (const auto found = std::ranges::find(args, std::string_view{"--stop-on"});
+        found != args.end()) {
+        if (found + 1 == args.end()) {
+            return print_usage();
+        }
+        options.stop_on = *(found + 1);
         args.erase(found, found + 2);
     }
 

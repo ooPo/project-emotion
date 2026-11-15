@@ -78,7 +78,11 @@ for the console's address (192.168.1.251 by default), and `--offline`. The ones 
 also take `--jit` (the EE and VUs through the JIT), `--vulkan` (the GS drawing on the GPU; without
 it, on the CPU) and `--report <file>`, which adds a line of JSON per suite with how many values
 matched, of how many. `scripts/accuracy-status` uses those to write
-[docs/accuracy-status.md](../../docs/accuracy-status.md).
+[docs/accuracy-status.md](../../docs/accuracy-status.md). They run the emulator's side of their
+suites at once, `--jobs` of them (every thread by default), each in a folder of its own; the
+console's side runs one suite at a time, as there's one console. The whole-emulator probes stop
+the emulator when the probe program prints that it's finished (`ps2emu --stop-on`), keeping the
+cycle count as a timeout.
 
 ## File formats
 

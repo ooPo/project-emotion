@@ -1,27 +1,28 @@
 #!/usr/bin/env python3
 """Writes docs/accuracy-status.md: every saved hardware probe, and how closely the emulator matches.
 
-usage: accuracy-status [--only <family>] [--output <file>]
+usage: accuracy-status [--fast-paths] [--only <family>] [--output <file>]
 
-Runs every probe script offline, against the PS2's answers kept in tests/hardware/results, once
-for each configuration below, and collects the result each suite reports (scripts' --report):
+Runs every probe script offline, against the PS2's answers kept in tests/hardware/results, through
+the emulator's reference implementation, the EE and VUs interpreted and the GS drawing on the CPU,
+and collects the result each suite reports (the scripts' --report). Any saved result no script
+reported, such as the disc suites, which need the image of the disc that was in the console, is
+listed as not run. Takes a minute or two, the suites of each family running at once.
 
-- software: the EE and VUs interpreted, the GS drawing on the CPU (the software renderer). The
-  reference the fast paths are held to.
-- jit+vulkan: the EE and VUs through the JIT, the GS drawing on the GPU (Vulkan), as games run.
+--fast-paths runs every suite again through the JIT and the GPU's drawing (Vulkan), as games run,
+and prints each suite whose result differs from the reference's: the fast paths must give exactly
+the reference's results, so any is a fault in one of them. It exits with an error if any differ,
+and the page says when they were checked and what was found. gs-replay has no CPU, so for the GS
+suites that's the Vulkan renderer alone; vu-replay draws nothing, so for the VU suites it's the JIT
+alone.
 
-A configuration only changes what the probe runs through: gs-replay has no CPU, so for the GS
-suites jit+vulkan means the Vulkan renderer alone; vu-replay draws nothing, so for the VU suites
-it means the JIT alone. Any saved result no script reported, such as the disc suites, which need the
-image of the disc that was in the console, is listed as not run. --only runs one family (gs, gif,
-gs-frame, vu, ipu, vif, iop) and writes nothing unless --output is given. Takes about an hour.
+--only runs one family (gs, gif, gs-frame, vu, ipu, vif, iop) and writes nothing unless --output
+is given.
 """
 
 import argparse
-import collections
 import datetime
 import json
-import os
 import pathlib
 import subprocess
 import sys
@@ -31,11 +32,8 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 RESULTS = ROOT / "tests/hardware/results"
 OUTPUT = ROOT / "docs/accuracy-status.md"
 
-CONFIGS = {
-    "software": [],
-    "jit+vulkan": ["--jit", "--vulkan"],
-}
-HEADINGS = {"software": "Software", "jit+vulkan": "JIT + Vulkan"}
+REFERENCE = []                  # Interpreted, the GS drawing on the CPU: the scripts' default
+FAST_PATHS = ["--jit", "--vulkan"]
 
 # family: (title, what it measures, runs, the prefix its saved results have)
 FAMILIES = {
@@ -66,12 +64,22 @@ BY_HAND = [
 ]
 
 
-def run(family, config, report):
-    for command in FAMILIES[family][2]:
-        script = ROOT / command[0]
-        subprocess.run([sys.executable, "-B", script, *command[1:], "--offline",
-                        *CONFIGS[config], "--report", report], cwd=ROOT,
-                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+def run(families, flags, label):
+    """Every suite's reported result, through the emulator run with `flags`."""
+    results = {}
+    with tempfile.TemporaryDirectory() as folder:
+        for family in families:
+            print(f"{family}, {label}...", flush=True)
+            report = pathlib.Path(folder) / f"{family}.jsonl"
+            for command in FAMILIES[family][2]:
+                subprocess.run([sys.executable, "-B", ROOT / command[0], *command[1:], "--offline",
+                                *flags, "--report", report], cwd=ROOT,
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+            if report.exists():
+                for line in report.read_text().splitlines():
+                    r = json.loads(line)
+                    results[(family, r["suite"])] = r
+    return results
 
 
 def saved_suites(family):
@@ -100,17 +108,10 @@ def cell(result):
     return f"{differ:,} of {total:,} {unit} differ ({100 * matching / total:.2f}% match)"
 
 
-def disagree(results, family, suite):
-    """Whether the fast paths gave a different answer from the reference for a suite both ran."""
-    a, b = (results[c].get((family, suite)) for c in CONFIGS)
-    return a is not None and b is not None and a["matching"] != b["matching"]
-
-
-def write(results, families, output):
+def write(results, families, fast_path_note, output):
     commit = subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=ROOT, capture_output=True,
                             text=True).stdout.strip()
     today = datetime.date.today().isoformat()
-    configs = list(CONFIGS)
     lines = [
         "# Accuracy status",
         "",
@@ -120,68 +121,34 @@ def write(results, families, output):
         "(../tests/hardware/README.md) describes each probe and its files.",
         "",
         "Every row is a suite whose answers from a real PS2 are kept in `tests/hardware/results`, "
-        "replayed through the emulator and compared value by value. The columns are two ways of "
-        "running the emulator:",
+        "replayed through the emulator's reference implementation (the EE and VUs interpreted, the "
+        "GS drawing on the CPU) and compared value by value. \"Differ\" counts what the emulator "
+        "gets wrong, in the suite's own unit; many are known and written up as open in the "
+        "hardware docs.",
         "",
-        "- **Software**: the EE and VUs interpreted, the GS drawing on the CPU. The reference.",
-        "- **JIT + Vulkan**: the EE and VUs through the JIT, the GS drawing on the GPU, as games "
-        "run.",
-        "",
-        "The GS suites run through `gs-replay`, which has no CPU, so for them JIT + Vulkan is the "
-        "Vulkan renderer alone; the VU suites run through `vu-replay`, which draws nothing, so for "
-        "them it's the JIT alone. "
-        "\"Differ\" counts what the emulator gets wrong in the suite's own unit; many are known "
-        "and written up as open in the hardware docs.",
+        fast_path_note,
         "",
         "## Summary",
         "",
-        "| Family | Suites kept | " + " | ".join(f"Matching fully, {HEADINGS[c]}" for c in configs)
-        + " | JIT + Vulkan differs from Software |",
-        "|---|---|" + "---|" * len(configs) + "---|",
+        "| Family | Suites kept | Matching the PS2 fully |",
+        "|---|---|---|",
     ]
-    totals = collections.Counter()
+    all_suites = all_full = 0
     for family in families:
         suites = saved_suites(family)
-        full = {c: sum(1 for s in suites if (r := results[c].get((family, s))) and
-                       r["matching"] == r["total"]) for c in configs}
-        split = sum(1 for s in suites if disagree(results, family, s))
-        totals["suites"] += len(suites)
-        totals["split"] += split
-        for c in configs:
-            totals[c] += full[c]
-        lines.append(f"| {FAMILIES[family][0]} | {len(suites)} | " +
-                     " | ".join(f"{full[c]}" for c in configs) + f" | {split} |")
-    lines.append(f"| **All** | **{totals['suites']}** | " +
-                 " | ".join(f"**{totals[c]}**" for c in configs) + f" | **{totals['split']}** |")
+        full = sum(1 for s in suites if (r := results.get((family, s))) and
+                   r["matching"] == r["total"])
+        all_suites += len(suites)
+        all_full += full
+        lines.append(f"| {FAMILIES[family][0]} | {len(suites)} | {full} |")
+    lines.append(f"| **All** | **{all_suites}** | **{all_full}** |")
     lines += ["", f"Plus {len(BY_HAND)} probes checked by hand (below).", ""]
-
-    # Where the fast paths and the reference disagree: a fault in the JIT or the GPU's drawing,
-    # whatever the console says, since both must give exactly the software's results.
-    lines += ["## Where JIT + Vulkan differs from Software", "",
-              "The JIT and the Vulkan renderer must give exactly the interpreter's and the software "
-              "renderer's results, so any suite here is a fault in a fast path, whichever is closer "
-              "to the console.", ""]
-    split_rows = [(family, suite) for family in families for suite in saved_suites(family)
-                  if disagree(results, family, suite)]
-    if split_rows:
-        lines += ["| Family | Suite | " + " | ".join(HEADINGS[c] for c in configs) + " |",
-                  "|---|---|" + "---|" * len(configs)]
-        lines += [f"| {FAMILIES[f][0]} | `{s}` | " +
-                  " | ".join(cell(results[c].get((f, s))) for c in configs) + " |"
-                  for f, s in split_rows]
-    else:
-        lines.append("None: every suite gives the same result both ways.")
-    lines.append("")
 
     for family in families:
         title, what, _, _ = FAMILIES[family]
-        lines += [f"## {title}", "", f"Measures {what}.", "",
-                  "| Suite | " + " | ".join(HEADINGS[c] for c in configs) + " |",
-                  "|---|" + "---|" * len(configs)]
-        for suite in saved_suites(family):
-            mark = " ⚠" if disagree(results, family, suite) else ""
-            lines.append(f"| `{suite}`{mark} | " +
-                         " | ".join(cell(results[c].get((family, suite))) for c in configs) + " |")
+        lines += [f"## {title}", "", f"Measures {what}.", "", "| Suite | Result |", "|---|---|"]
+        lines += [f"| `{suite}` | {cell(results.get((family, suite)))} |"
+                  for suite in saved_suites(family)]
         lines.append("")
 
     lines += ["## Checked by hand", "",
@@ -195,31 +162,43 @@ def write(results, families, output):
 def main():
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--fast-paths", action="store_true",
+                        help="also check the JIT and Vulkan give the reference's results")
     parser.add_argument("--only", choices=list(FAMILIES))
     parser.add_argument("--output")
     options = parser.parse_args()
     families = [options.only] if options.only else list(FAMILIES)
 
-    results = {c: {} for c in CONFIGS}
-    with tempfile.TemporaryDirectory() as folder:
-        for family in families:
-            for config in CONFIGS:
-                report = pathlib.Path(folder) / f"{family}-{config}.jsonl"
-                print(f"{family}, {config}...", flush=True)
-                run(family, config, report)
-                if report.exists():
-                    for line in report.read_text().splitlines():
-                        r = json.loads(line)
-                        results[config][(family, r["suite"])] = r
+    results = run(families, REFERENCE, "reference")
+
+    differing = []
+    note = ("The JIT and the Vulkan renderer weren't checked in this run; "
+            "`scripts/accuracy-status --fast-paths` checks they give these results exactly.")
+    if options.fast_paths:
+        fast = run(families, FAST_PATHS, "JIT + Vulkan")
+        differing = [key for key in sorted(results)
+                     if key in fast and fast[key]["matching"] != results[key]["matching"]]
+        today = datetime.date.today().isoformat()
+        if differing:
+            note = (f"Checked with the JIT and the Vulkan renderer on {today}: "
+                    f"{len(differing)} suites gave different results, a fault in a fast path.")
+        else:
+            note = (f"Checked with the JIT and the Vulkan renderer on {today}: identical on "
+                    "every suite.")
+        for family, suite in differing:
+            print(f"DIFFERS {family:8} {suite:28} reference: {cell(results[(family, suite)])}; "
+                  f"JIT + Vulkan: {cell(fast[(family, suite)])}")
+        if not differing:
+            print("the JIT and Vulkan give the reference's results in every suite")
 
     output = pathlib.Path(options.output) if options.output else (None if options.only else OUTPUT)
     if output is None:
-        for config in CONFIGS:
-            for (family, suite), r in sorted(results[config].items()):
-                print(f"{config:16} {family:8} {suite:28} {cell(r)}")
-        return
-    write(results, families, output)
-    print(f"wrote {output}")
+        for (family, suite), r in sorted(results.items()):
+            print(f"{family:8} {suite:28} {cell(r)}")
+    else:
+        write(results, families, note, output)
+        print(f"wrote {output}")
+    sys.exit(1 if differing else 0)
 
 
 if __name__ == "__main__":

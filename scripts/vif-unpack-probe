@@ -15,6 +15,7 @@ tests/hardware/results, so --offline compares with those instead of asking the c
 """
 
 import argparse
+import concurrent.futures
 import os
 import gzip
 import pathlib
@@ -652,14 +653,14 @@ def run_on_ps2(name, data, host, offline):
     return output
 
 
-def run_in_emulator(data):
+def run_in_emulator(data, name="emulator"):
     build_probe()
-    folder = WORK / "emulator"
+    folder = WORK / name  # Its own, so suites can run at once
     folder.mkdir(parents=True, exist_ok=True)
     (folder / "probe.in").write_bytes(data)
     (folder / "probe.out").unlink(missing_ok=True)
     with open(folder / "log.txt", "wb") as log:
-        subprocess.run([EMULATOR, *EMULATOR_FLAGS, "--bios", BIOS, "--host", folder, "--elf",
+        subprocess.run([EMULATOR, *EMULATOR_FLAGS, "--stop-on", "vif_unpack_probe finished", "--bios", BIOS, "--host", folder, "--elf",
                         WORK / "vif_unpack_probe.elf", str(EMULATED_CYCLES)], cwd=folder,
                        stdout=log, stderr=subprocess.STDOUT, check=False)
     if not (folder / "probe.out").exists():
@@ -701,6 +702,8 @@ def main():
     parser.add_argument("--vulkan", action="store_true",
                         help="draw on the GPU, as ps2emu does by default; otherwise on the CPU")
     parser.add_argument("--report", help="add each suite's result to this file, as JSON lines")
+    parser.add_argument("--jobs", type=int, default=os.cpu_count(),
+                        help="suites run in the emulator at once (the console's run one at a time)")
     parser.add_argument("--show", type=int, default=4)
     args = parser.parse_args()
     global REPORT
@@ -708,14 +711,21 @@ def main():
     EMULATOR_FLAGS[:] = (["--jit"] if args.jit else []) + ([] if args.vulkan else ["--software-gs"])
     WORK.mkdir(parents=True, exist_ok=True)
     failures = 0
+    suites = []
     for name, make in SUITES.items():
         if args.only and args.only not in name:
             continue
         tests = make()
         data = data_of(tests)
         ps2 = parse(run_on_ps2(name, data, args.host, args.offline), len(tests))
-        emulated = parse(run_in_emulator(data), len(tests))
-        failures += not compare(name, tests, ps2, emulated, args.show)
+        suites.append((name, tests, data, ps2))
+    # The console's answers first, one at a time; then the emulator's, several at once.
+    build_probe()
+    with concurrent.futures.ThreadPoolExecutor(max(1, args.jobs)) as pool:
+        runs = [pool.submit(run_in_emulator, data, name) for name, _, data, _ in suites]
+        for (name, tests, _, ps2), run in zip(suites, runs):
+            emulated = parse(run.result(), len(tests))
+            failures += not compare(name, tests, ps2, emulated, args.show)
     sys.exit(1 if failures else 0)
 
 

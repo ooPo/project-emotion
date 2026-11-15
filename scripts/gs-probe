@@ -11,6 +11,7 @@ those instead of asking the console again.
 """
 
 import argparse
+import concurrent.futures
 import os
 import gzip
 import pathlib
@@ -2178,11 +2179,15 @@ def run_on_ps2(name, commands, host):
     return data
 
 
-def run_in_emulator(commands):
-    (WORK / "replay.cmd").write_bytes(commands)
-    subprocess.run([REPLAY, *REPLAY_FLAGS, WORK / "replay.cmd", WORK / "replay.out"], check=True,
-                   capture_output=True)
-    return (WORK / "replay.out").read_bytes()
+def run_in_emulator(commands, name="replay"):
+    """gs-replay's answer to the commands, in files named for the suite, so suites can run at once."""
+    cmd, out = WORK / f"{name}.cmd", WORK / f"{name}.out"
+    cmd.write_bytes(commands)
+    subprocess.run([REPLAY, *REPLAY_FLAGS, cmd, out], check=True, capture_output=True)
+    answer = out.read_bytes()
+    cmd.unlink()
+    out.unlink()
+    return answer
 
 
 def write_png(path, words):
@@ -2260,6 +2265,8 @@ def main():
     parser.add_argument("--jit", action="store_true", help="accepted for scripts/accuracy-status; "
                         "gs-replay runs no CPU")
     parser.add_argument("--report", help="add each suite's result to this file, as JSON lines")
+    parser.add_argument("--jobs", type=int, default=os.cpu_count(),
+                        help="suites replayed at once (the console's run one at a time)")
     options = parser.parse_args()
     global REPORT
     REPORT = options.report
@@ -2267,6 +2274,9 @@ def main():
 
     WORK.mkdir(parents=True, exist_ok=True)
     all_same = True
+    # The console's answers first, one suite at a time; then the emulator's, several at once;
+    # then the comparisons, in order.
+    suites = []
     for name, make in SUITES.items():
         if options.only and options.only not in name:
             continue
@@ -2283,7 +2293,11 @@ def main():
             hardware = gzip.decompress(saved.read_bytes())
         else:
             hardware = run_on_ps2(name, commands, options.host)
-        all_same = compare(name, hardware, run_in_emulator(commands)) and all_same
+        suites.append((name, commands, hardware))
+    with concurrent.futures.ThreadPoolExecutor(max(1, options.jobs)) as pool:
+        replays = [pool.submit(run_in_emulator, commands, name) for name, commands, _ in suites]
+        for (name, _, hardware), replay in zip(suites, replays):
+            all_same = compare(name, hardware, replay.result()) and all_same
     return 0 if all_same else 1
 
 

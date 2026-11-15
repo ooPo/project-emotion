@@ -13,6 +13,7 @@ and --offline compares with those.
 """
 
 import argparse
+import concurrent.futures
 import os
 import gzip
 import importlib.machinery
@@ -843,14 +844,14 @@ SUITES = {"gif-games": games, "gif-packed": packed, "gif-tags": tags, "gif-paths
           "gif-chains": chains, "gif-scratchpad": scratchpad, "gif-mfifo": mfifo}
 
 
-def run_in_emulator(commands):
+def run_in_emulator(commands, name="emulator"):
     gs.build_probe()
-    folder = WORK / "gif-emulator"
+    folder = WORK / ("gif-" + name if name != "emulator" else "gif-emulator")
     folder.mkdir(parents=True, exist_ok=True)
     (folder / "probe.cmd").write_bytes(commands)
     (folder / "probe.out").unlink(missing_ok=True)
     with open(folder / "log.txt", "wb") as log:
-        subprocess.run([EMULATOR, *EMULATOR_FLAGS, "--bios", BIOS, "--host", folder, "--elf",
+        subprocess.run([EMULATOR, *EMULATOR_FLAGS, "--stop-on", "gs_probe finished", "--bios", BIOS, "--host", folder, "--elf",
                         WORK / "gs_probe.elf", str(EMULATED_CYCLES)], cwd=folder, stdout=log,
                        stderr=subprocess.STDOUT, check=False)
     if not (folder / "probe.out").exists():
@@ -867,6 +868,8 @@ def main():
     parser.add_argument("--vulkan", action="store_true",
                         help="draw on the GPU, as ps2emu does by default; otherwise on the CPU")
     parser.add_argument("--report", help="add each suite's result to this file, as JSON lines")
+    parser.add_argument("--jobs", type=int, default=os.cpu_count(),
+                        help="suites run in the emulator at once (the console's run one at a time)")
     options = parser.parse_args()
     global REPORT
     REPORT = options.report
@@ -875,6 +878,7 @@ def main():
 
     WORK.mkdir(parents=True, exist_ok=True)
     all_same = True
+    suites = []
     for name, make in SUITES.items():
         if options.only and options.only not in name:
             continue
@@ -891,7 +895,13 @@ def main():
             hardware = gzip.decompress(saved.read_bytes())
         else:
             hardware = gs.run_on_ps2(name, commands, options.host)
-        all_same = gs.compare(name, hardware, run_in_emulator(commands)) and all_same
+        suites.append((name, commands, hardware))
+    # The console's answers first, one at a time; then the emulator's, several at once.
+    gs.build_probe()
+    with concurrent.futures.ThreadPoolExecutor(max(1, options.jobs)) as pool:
+        runs = [pool.submit(run_in_emulator, commands, name) for name, commands, _ in suites]
+        for (name, _, hardware), run in zip(suites, runs):
+            all_same = gs.compare(name, hardware, run.result()) and all_same
     return 0 if all_same else 1
 
 

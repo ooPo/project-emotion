@@ -19,6 +19,7 @@ send, in every mode, with nobody touching it, and records each reply byte for by
 """
 
 import argparse
+import concurrent.futures
 import os
 import bisect
 import gzip
@@ -1280,9 +1281,9 @@ def run_on_ps2(name, data, host, offline, sanitize=lambda output: output):
 CARD = ROOT / "build/bench/formatted.ps2"  # A formatted card, from scripts/benchmark
 
 
-def run_in_emulator(data):
+def run_in_emulator(data, name="emulator"):
     build()
-    folder = WORK / "emulator"
+    folder = WORK / name  # Its own, so suites can run at once
     folder.mkdir(parents=True, exist_ok=True)
     (folder / "iop_probe.irx").write_bytes((WORK / "iop_probe.irx").read_bytes())
     (folder / "probe.in").write_bytes(data)
@@ -1292,7 +1293,7 @@ def run_in_emulator(data):
         card += ["--disc", DISC] if DISC else []
         if card:
             (folder / "card.ps2").write_bytes(CARD.read_bytes())
-        subprocess.run([EMULATOR, *EMULATOR_FLAGS, *card, "--bios", BIOS, "--host", folder, "--elf",
+        subprocess.run([EMULATOR, *EMULATOR_FLAGS, "--stop-on", "iop_probe finished", *card, "--bios", BIOS, "--host", folder, "--elf",
                         WORK / "iop_probe_loader.elf", str(EMULATED_CYCLES)], cwd=folder,
                        stdout=log, stderr=subprocess.STDOUT, check=False)
     if not (folder / "probe.out").exists():
@@ -1622,6 +1623,8 @@ def main():
     parser.add_argument("--vulkan", action="store_true",
                         help="draw on the GPU, as ps2emu does by default; otherwise on the CPU")
     parser.add_argument("--report", help="add each suite's result to this file, as JSON lines")
+    parser.add_argument("--jobs", type=int, default=os.cpu_count(),
+                        help="suites run in the emulator at once (the console's run one at a time)")
     parser.add_argument("--disc", help="the image in roms/discs of the disc in the console's drive")
     args = parser.parse_args()
     global REPORT
@@ -1631,6 +1634,7 @@ def main():
     DISC = ROOT / "roms/discs" / args.disc if args.disc else None
     WORK.mkdir(parents=True, exist_ok=True)
     failures = 0
+    suites = []
     for name, make in SUITES.items():
         if args.only and args.only not in name:
             continue
@@ -1641,8 +1645,14 @@ def main():
         data = tests.data()
         sanitize = lambda output, tests=tests: SANITIZE.get(name, lambda t, o: o)(tests, output)
         ps2 = parse(run_on_ps2(name, data, args.host, args.offline, sanitize), tests)
-        emulated = parse(sanitize(run_in_emulator(data)), tests)
-        failures += not compare(name, tests, ps2, emulated)
+        suites.append((name, tests, data, ps2, sanitize))
+    # The console's answers first, one at a time; then the emulator's, several at once.
+    build()
+    with concurrent.futures.ThreadPoolExecutor(max(1, args.jobs)) as pool:
+        runs = [pool.submit(run_in_emulator, data, name) for name, _, data, _, _ in suites]
+        for (name, tests, _, ps2, sanitize), run in zip(suites, runs):
+            emulated = parse(sanitize(run.result()), tests)
+            failures += not compare(name, tests, ps2, emulated)
     sys.exit(1 if failures else 0)
 
 

@@ -66,14 +66,15 @@ compares with the saved answer, value by value, with no console needed. The GS s
 suites run the probe program itself in the whole emulator, after its BIOS. This is how a change is
 measured: `antialiased` went from 6,344 pixels differing to 383 when AA1 was modelled.
 
-`scripts/accuracy-status` runs every probe offline twice, once through the reference (the
-interpreter, with the GS drawing on the CPU) and once through the fast paths games run on (the
-JIT, with the GS drawing on the GPU through Vulkan), and writes
-[accuracy-status.md](accuracy-status.md). Each script's `--report <file>` adds a line of JSON per
-suite (how many values matched, of how many, in what unit), which is what it collects. The two
-must agree exactly, since the JIT and the Vulkan renderer are held to give the interpreter's and
-the software renderer's results; the page lists any suite where they don't, as a fault in a fast
-path, whichever is closer to the console.
+`scripts/accuracy-status` runs every probe offline through the emulator's reference
+implementation (the EE and VUs interpreted, the GS drawing on the CPU) and writes
+[accuracy-status.md](accuracy-status.md), from the line of JSON each script's `--report <file>`
+adds per suite (how many values matched, of how many, in what unit). The page describes the
+reference alone: the fast paths, the JIT and the Vulkan renderer, are held to give exactly its
+results, so they'd only repeat it. `--fast-paths` checks that they do, running every suite again
+through them and listing any whose result differs, as a fault in a fast path; the page then says
+when that was checked. Day to day the unit tests and `check-system --jit` and `--software-gs`
+hold them too.
 
 ## Alongside the loop
 
