@@ -511,7 +511,16 @@ elsewhere here (Gouraud colour's remaining steps, AA1, levels of detail from Q) 
 - **A 16-bit frame over a 24-bit Z buffer** (`frame-PSMCT16 depth-PSMZ24`, as Gran Turismo 4
   draws): the console writes Z for only half of a 32 by 32 square of pixels, a solid half of
   the Z page as read back, where the emulator writes all of it. Taking the Z buffer as PSMZ16 or
-  PSMZ16S under a 16-bit frame does worse. What a PS2 does with the other half isn't known yet.
+  PSMZ16S under a 16-bit frame does worse.
+
+  Points whose Z names them (`z-under-16-bit-frames` and `-2`) show why: under a PSMCT16 frame,
+  a PSMZ24 or PSMZ32 buffer is addressed otherwise, so that rows 16 apart share words. Rows 16 to
+  31 land where rows 0 to 15 belong in the usual layout, and, drawn later, write over them; rows
+  48 to 63 land where the usual layout puts nothing, over rows 32 to 47. Every Z is written
+  whole, nothing lands outside the buffer's two pages, and it's the same wherever the frame is
+  and for PSMZ24 and PSMZ32 alike. With a PSMCT32 frame the same points land as expected. No
+  simple offset from either 16-bit Z layout explains the addresses; it wants the block layouts
+  worked through.
 
 ### Texture formats and functions
 

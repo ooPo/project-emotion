@@ -1712,6 +1712,55 @@ def game_buffers(seed):
     return commands
 
 
+def z_under_16_bit_frames():
+    """Where Z goes under a 16-bit frame: points over a 32 by 32 square, each with a Z that names
+    it (0x10000 plus row times 256 plus column), the depth test always passing, into a PSMZ24
+    buffer at page 16 cleared to 0, with a PSMCT16 frame at page 0 whose writes are all masked;
+    then the same into page 40 with a PSMCT32 frame at page 32, which lays Z out as expected.
+    Every page is read back as 32-bit words, so each point's Z shows where it landed and how."""
+    commands = Commands()
+    setup(commands, z_writes=True)
+    clear(commands)
+    upload(commands, 0, WIDTH // 64, PSMCT32, WIDTH, HEIGHT, [0] * (WIDTH * HEIGHT))
+    for frame_page, frame_psm, z_page in ((0, PSMCT16, 16), (32, PSMCT32, 40)):
+        commands.reg(FRAME_1, frame_page | (1 << 16) | (frame_psm << 24) | (0xFFFFFFFF << 32))
+        commands.reg(ZBUF_1, z_page | ((PSMZ24 & 0xF) << 24))
+        commands.reg(TEST_1, (1 << 16) | (1 << 17))  # Depth test on, always passing
+        scissor(commands, 0, 0, 63, 63)
+        commands.reg(PRIM, POINT)
+        color(commands, 0x80, 0x80, 0x80)
+        for y in range(32):
+            for x in range(32):
+                vertex(commands, x * 16, y * 16, 0x10000 | (y << 8) | x)
+    commands.read(0, PSMCT32)
+    return commands
+
+
+def z_under_16_bit_frames_2():
+    """More of where Z goes under a 16-bit frame: points over 32 columns and 64 rows, each Z
+    naming its point (0x10000 plus row times 256 plus column; plus 0x1000000 for 32-bit Z), the
+    depth test always passing, frame writes masked: PSMCT16 frame at page 0 over PSMZ24 at pages
+    16-17; PSMCT16 at page 2 over PSMZ24 at pages 40-41; PSMCT16 at page 4 over PSMZ32 at 56-57.
+    All 64 pages, cleared first, are read back as 32-bit words."""
+    commands = Commands()
+    setup(commands, z_writes=True)
+    clear(commands)
+    upload(commands, 0, WIDTH // 64, PSMCT32, WIDTH, HEIGHT, [0] * (WIDTH * HEIGHT))
+    for frame_page, z_page, z_psm in ((0, 16, PSMZ24), (2, 40, PSMZ24), (4, 56, PSMZ32)):
+        commands.reg(FRAME_1, frame_page | (1 << 16) | (PSMCT16 << 24) | (0xFFFFFFFF << 32))
+        commands.reg(ZBUF_1, z_page | ((z_psm & 0xF) << 24))
+        commands.reg(TEST_1, (1 << 16) | (1 << 17))
+        scissor(commands, 0, 0, 63, 63)
+        commands.reg(PRIM, POINT)
+        color(commands, 0x80, 0x80, 0x80)
+        tag = 0x1000000 if z_psm == PSMZ32 else 0
+        for y in range(64):
+            for x in range(32):
+                vertex(commands, x * 16, y * 16, tag | 0x10000 | (y << 8) | x)
+    commands.read(0, PSMCT32)
+    return commands
+
+
 def texture_functions(seed):
     """Gouraud triangles and flat sprites over a random 32-bit texture, with every texture
     function and with the texture's alpha or the vertex's, over a random background, half of
@@ -1961,6 +2010,8 @@ SUITES = {
     "game-filters": lambda: game_filters(47),
     "game-textures": lambda: game_textures(48),
     "game-buffers": lambda: game_buffers(49),
+    "z-under-16-bit-frames": z_under_16_bit_frames,
+    "z-under-16-bit-frames-2": z_under_16_bit_frames_2,
 }
 # Each colour suite again, measuring depth: the same triangles, red as Z, named z-<suite>.
 for _name in ["unit-ramps", "ramps", "shallow-ramps", "shallow-ramps-3", "vertical-ramps",
