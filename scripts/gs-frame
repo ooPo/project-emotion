@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Holds whole frames of real drawing to a real PS2's.
 
-usage: gs-frame <name> [--host <address>] [--offline] [--save]
+usage: gs-frame <name> [--host <address>] [--offline] [--save] [--vulkan] [--report <file>]
 
 Plays build/gsframe/<name>.rec, which `ps2emu --record-gs` makes from a program running in the
 emulator, through gs-replay and on a PS2 through tests/hardware/gs_probe.c, after clearing all of
@@ -29,6 +29,7 @@ WORK = ROOT / "build/gsframe"
 PROBE_WORK = ROOT / "build/probe"
 RESULTS = ROOT / "tests/hardware/results"
 REPLAY = ROOT / "build" / BUILD / "src/gs-replay"
+REPLAY_FLAGS = []  # ["--gpu"] with --vulkan
 PS2DEV = ROOT / "scripts/ps2dev"
 
 PRIM, RGBAQ, XYZ2, XYOFFSET_1, PRMODECONT = 0x00, 0x01, 0x05, 0x18, 0x1A
@@ -175,7 +176,7 @@ def run_on_ps2(name, commands, host, save):
 
 def run_in_emulator(commands):
     (WORK / "replay.cmd").write_bytes(commands)
-    subprocess.run([REPLAY, WORK / "replay.cmd", WORK / "replay.out"], check=True,
+    subprocess.run([REPLAY, *REPLAY_FLAGS, WORK / "replay.cmd", WORK / "replay.out"], check=True,
                    capture_output=True)
     return (WORK / "replay.out").read_bytes()
 
@@ -209,7 +210,12 @@ def main():
     parser.add_argument("--offline", action="store_true")
     parser.add_argument("--save", action="store_true",
                         help="keep the PS2's answer in tests/hardware/results")
+    parser.add_argument("--vulkan", action="store_true", help="replay on the GPU's renderer")
+    parser.add_argument("--jit", action="store_true", help="accepted for scripts/accuracy-status; "
+                        "gs-replay runs no CPU")
+    parser.add_argument("--report", help="add the result to this file, as a line of JSON")
     options = parser.parse_args()
+    REPLAY_FLAGS[:] = ["--gpu"] if options.vulkan else []
 
     WORK.mkdir(parents=True, exist_ok=True)
     recording = WORK / f"{options.name}.rec"
@@ -241,6 +247,12 @@ def main():
                     if hardware[i:i + 4] != emulator[i:i + 4])
     print(f"{options.name}: {len(writes)} writes; VRAM differs in {differing:,} of "
           f"{vram_bytes // 4:,} words")
+    if options.report:
+        import json
+        with open(options.report, "a") as file:
+            file.write(json.dumps({"family": "gs-frame", "suite": f"frame-{options.name}",
+                                   "matching": vram_bytes // 4 - differing,
+                                   "total": vram_bytes // 4, "unit": "words of VRAM"}) + "\n")
 
     at = vram_bytes
     for base, width, height, psm, bytes_per_pixel in frames:

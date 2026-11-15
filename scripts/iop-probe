@@ -33,6 +33,19 @@ WORK = ROOT / "build/iopprobe"
 SOURCE = ROOT / "tests/hardware/iop"
 RESULTS = ROOT / "tests/hardware/results"
 EMULATOR = ROOT / "build" / BUILD / "src/ps2emu"
+FAMILY = "iop"
+EMULATOR_FLAGS = ["--software-gs"]  # Set from --jit and --vulkan
+REPORT = None  # With --report, where each suite's result is added, a line of JSON each
+
+
+def report(suite, matching, total, unit, family=FAMILY):
+    """Adds a suite's result to --report's file, for scripts/accuracy-status."""
+    if REPORT is None:
+        return
+    import json
+    with open(REPORT, "a") as file:
+        file.write(json.dumps({"family": family, "suite": suite, "matching": matching,
+                               "total": total, "unit": unit}) + "\n")
 BIOS = ROOT / "bios/SCPH-39001_BIOS_V7_USA_160.BIN"
 PS2DEV = ROOT / "scripts/ps2dev"
 EMULATED_CYCLES = 294_912_000 * 20
@@ -1279,7 +1292,7 @@ def run_in_emulator(data):
         card += ["--disc", DISC] if DISC else []
         if card:
             (folder / "card.ps2").write_bytes(CARD.read_bytes())
-        subprocess.run([EMULATOR, *card, "--bios", BIOS, "--host", folder, "--elf",
+        subprocess.run([EMULATOR, *EMULATOR_FLAGS, *card, "--bios", BIOS, "--host", folder, "--elf",
                         WORK / "iop_probe_loader.elf", str(EMULATED_CYCLES)], cwd=folder,
                        stdout=log, stderr=subprocess.STDOUT, check=False)
     if not (folder / "probe.out").exists():
@@ -1594,6 +1607,7 @@ def compare(name, tests, ps2, emulated):
     total = len(tests.tests)
     print(f"{'ok  ' if differing == 0 else 'DIFF'} {name}: {total - differing} of {total} tests "
           f"the same")
+    report(name, total - differing, total, "tests")
     if timed:
         print(f"     {name}: {timed_close} of {timed} reads' times close to the PS2's")
     return differing == 0
@@ -1604,8 +1618,15 @@ def main():
     parser.add_argument("--only", default="")
     parser.add_argument("--host", default="192.168.1.251")
     parser.add_argument("--offline", action="store_true")
+    parser.add_argument("--jit", action="store_true", help="run the EE and VUs through the JIT")
+    parser.add_argument("--vulkan", action="store_true",
+                        help="draw on the GPU, as ps2emu does by default; otherwise on the CPU")
+    parser.add_argument("--report", help="add each suite's result to this file, as JSON lines")
     parser.add_argument("--disc", help="the image in roms/discs of the disc in the console's drive")
     args = parser.parse_args()
+    global REPORT
+    REPORT = args.report
+    EMULATOR_FLAGS[:] = (["--jit"] if args.jit else []) + ([] if args.vulkan else ["--software-gs"])
     global DISC
     DISC = ROOT / "roms/discs" / args.disc if args.disc else None
     WORK.mkdir(parents=True, exist_ok=True)

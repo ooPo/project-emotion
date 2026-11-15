@@ -134,5 +134,8 @@ endif()
 # Runs GS probe commands through the emulator's GS, to compare with a real PS2's.
 add_executable(gs-replay app/gs_replay.cpp)
 target_link_libraries(gs-replay PRIVATE ps2_gs ps2_warnings)
+if(TARGET ps2_gs_vulkan)
+    target_link_libraries(gs-replay PRIVATE ps2_gs_vulkan)
+endif()
 add_executable(vu-replay app/vu_replay.cpp)
 target_link_libraries(vu-replay PRIVATE ps2_vu ps2_sim ps2_warnings)

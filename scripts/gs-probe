@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Holds the emulator's GS to a real PS2's, primitive by primitive.
 
-usage: gs-probe [--only <suite>] [--host <address>] [--offline]
+usage: gs-probe [--only <suite>] [--host <address>] [--offline] [--vulkan] [--report <file>]
 
 Each suite draws primitives into a grid of 32x32 cells, one alone in each with its own scissor,
 and reads VRAM back. tests/hardware/gs_probe.c does that on a PS2 through scripts/ps2link, and
@@ -26,6 +26,21 @@ BUILD = os.environ.get("PS2EMU_BUILD", "release")  # Which preset's build to run
 WORK = ROOT / "build/probe"
 RESULTS = ROOT / "tests/hardware/results"
 REPLAY = ROOT / "build" / BUILD / "src/gs-replay"
+REPLAY_FLAGS = []  # ["--gpu"] with --vulkan
+REPORT = None  # With --report, where each suite's result is added, a line of JSON each
+
+
+FAMILY = "gs"  # The family a report names; gif-packet-probe's suites are "gif"
+
+
+def report(suite, matching, total, unit, family=None):
+    """Adds a suite's result to --report's file, for scripts/accuracy-status."""
+    if REPORT is None:
+        return
+    import json
+    with open(REPORT, "a") as file:
+        file.write(json.dumps({"family": family or FAMILY, "suite": suite, "matching": matching,
+                               "total": total, "unit": unit}) + "\n")
 PS2DEV = ROOT / "scripts/ps2dev"
 
 WIDTH, HEIGHT = 512, 256  # The frame the cells fill
@@ -2165,7 +2180,7 @@ def run_on_ps2(name, commands, host):
 
 def run_in_emulator(commands):
     (WORK / "replay.cmd").write_bytes(commands)
-    subprocess.run([REPLAY, WORK / "replay.cmd", WORK / "replay.out"], check=True,
+    subprocess.run([REPLAY, *REPLAY_FLAGS, WORK / "replay.cmd", WORK / "replay.out"], check=True,
                    capture_output=True)
     return (WORK / "replay.out").read_bytes()
 
@@ -2228,6 +2243,7 @@ def compare(name, hardware, emulator):
             value_wrong += 1
             worst = max(worst, difference(name, a, b))
     drawn = sum(1 for value in ps2 if value != 0)
+    report(name, count - covered_wrong - value_wrong, count, "pixels")
     verdict = "same" if not cells_wrong else "DIFFERENT"
     print(f"{name:20} {verdict:9} {drawn:6} pixels drawn, {covered_wrong:5} covered differently, "
           f"{value_wrong:5} valued differently (worst {worst}), "
@@ -2240,7 +2256,14 @@ def main():
     parser.add_argument("--only")
     parser.add_argument("--host", default="192.168.1.251")
     parser.add_argument("--offline", action="store_true")
+    parser.add_argument("--vulkan", action="store_true", help="replay on the GPU's renderer")
+    parser.add_argument("--jit", action="store_true", help="accepted for scripts/accuracy-status; "
+                        "gs-replay runs no CPU")
+    parser.add_argument("--report", help="add each suite's result to this file, as JSON lines")
     options = parser.parse_args()
+    global REPORT
+    REPORT = options.report
+    REPLAY_FLAGS[:] = ["--gpu"] if options.vulkan else []
 
     WORK.mkdir(parents=True, exist_ok=True)
     all_same = True

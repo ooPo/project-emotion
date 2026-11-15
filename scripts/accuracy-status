@@ -1,0 +1,226 @@
+#!/usr/bin/env python3
+"""Writes docs/accuracy-status.md: every saved hardware probe, and how closely the emulator matches.
+
+usage: accuracy-status [--only <family>] [--output <file>]
+
+Runs every probe script offline, against the PS2's answers kept in tests/hardware/results, once
+for each configuration below, and collects the result each suite reports (scripts' --report):
+
+- software: the EE and VUs interpreted, the GS drawing on the CPU (the software renderer). The
+  reference the fast paths are held to.
+- jit+vulkan: the EE and VUs through the JIT, the GS drawing on the GPU (Vulkan), as games run.
+
+A configuration only changes what the probe runs through: gs-replay has no CPU, so for the GS
+suites jit+vulkan means the Vulkan renderer alone; vu-replay draws nothing, so for the VU suites
+it means the JIT alone. Any saved result no script reported, such as the disc suites, which need the
+image of the disc that was in the console, is listed as not run. --only runs one family (gs, gif,
+gs-frame, vu, ipu, vif, iop) and writes nothing unless --output is given. Takes about an hour.
+"""
+
+import argparse
+import collections
+import datetime
+import json
+import os
+import pathlib
+import subprocess
+import sys
+import tempfile
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+RESULTS = ROOT / "tests/hardware/results"
+OUTPUT = ROOT / "docs/accuracy-status.md"
+
+CONFIGS = {
+    "software": [],
+    "jit+vulkan": ["--jit", "--vulkan"],
+}
+HEADINGS = {"software": "Software", "jit+vulkan": "JIT + Vulkan"}
+
+# family: (title, what it measures, runs, the prefix its saved results have)
+FAMILIES = {
+    "gs": ("GS drawing", "coverage, colour, depth, texturing, filtering, mipmaps, blending, fog, "
+           "the tests, lines, antialiasing, buffer formats; one primitive to a 32x32 cell",
+           [["scripts/gs-probe"]], ""),
+    "gs-frame": ("Whole GS frames", "every GS write of a free PS2SDK sample's frames, all of "
+                 "VRAM compared", [["scripts/gs-frame", name] for name in ("cube", "teapot", "vu1")],
+                 "frame-"),
+    "gif": ("GIF", "packet formats, REGLIST and IMAGE, PATH1/2/3, chains, the scratchpad, the "
+            "MFIFO", [["scripts/gif-packet-probe"]], "gif-"),
+    "vu": ("VU1", "Q and P latencies, flags' delays, hazards, random numbers",
+           [["scripts/vu-probe"]], "vu-"),
+    "ipu": ("IPU", "every command's registers and output, for bitstreams coded to order",
+            [["scripts/ipu-probe"]], "ipu-"),
+    "vif": ("VIF", "UNPACK formats and modes, VIF codes, starting VU1, DMA chains, the MFIFO",
+            [["scripts/vif-unpack-probe"]], "vif-"),
+    "iop": ("IOP", "SIO2 (pad, memory card), CDVD S commands and reads, the SPU2's voices, "
+            "mixing, reverb, IRQ and AutoDMA", [["scripts/iop-probe"]], "iop-"),
+}
+
+# Probes that print what they find and keep no answers, so nothing compares them automatically.
+BY_HAND = [
+    ("scripts/ee-probe", "PRId, FCR0, INT0's and INT1's delays, unnamed registers, scratchpad "
+     "transfers, how long a DMAC access waits"),
+    ("scripts/gif-probe", "the GIF's arbitration when PATH3 stops mid-IMAGE"),
+    ("scripts/vif-probe", "what VIF1 takes of a DMA tag with TTE, mid-UNPACK"),
+]
+
+
+def run(family, config, report):
+    for command in FAMILIES[family][2]:
+        script = ROOT / command[0]
+        subprocess.run([sys.executable, "-B", script, *command[1:], "--offline",
+                        *CONFIGS[config], "--report", report], cwd=ROOT,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+
+
+def saved_suites(family):
+    """The suites with saved answers, by the name their script reports."""
+    prefix = FAMILIES[family][3]
+    names = sorted({path.name.split(".")[0] for path in RESULTS.glob("*.out.gz")})
+    recorded = {"frame-" + command[1] for command in FAMILIES["gs-frame"][2]}
+    if family == "gs":
+        # Everything without another family's prefix; frame-24 and frame-masks are GS suites
+        others = ("gif-", "vu-", "ipu-", "vif-", "iop-")
+        return [n for n in names if not n.startswith(others) and n not in recorded]
+    if family == "gs-frame":
+        return [n for n in names if n in recorded]
+    if family == "gif":
+        return [n for n in names if n.startswith(prefix)]
+    return [n[len(prefix):] for n in names if n.startswith(prefix)]
+
+
+def cell(result):
+    if result is None:
+        return "not run"
+    matching, total, unit = result["matching"], result["total"], result["unit"]
+    if matching == total:
+        return f"✓ all {total:,} {unit}"
+    differ = total - matching
+    return f"{differ:,} of {total:,} {unit} differ ({100 * matching / total:.2f}% match)"
+
+
+def disagree(results, family, suite):
+    """Whether the fast paths gave a different answer from the reference for a suite both ran."""
+    a, b = (results[c].get((family, suite)) for c in CONFIGS)
+    return a is not None and b is not None and a["matching"] != b["matching"]
+
+
+def write(results, families, output):
+    commit = subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=ROOT, capture_output=True,
+                            text=True).stdout.strip()
+    today = datetime.date.today().isoformat()
+    configs = list(CONFIGS)
+    lines = [
+        "# Accuracy status",
+        "",
+        f"Written by `scripts/accuracy-status` on {today}, at commit `{commit}`. Don't edit it by "
+        "hand: run the script again. [accuracy-testing.md](accuracy-testing.md) says how probes "
+        "are made and what these numbers mean; [tests/hardware/README.md]"
+        "(../tests/hardware/README.md) describes each probe and its files.",
+        "",
+        "Every row is a suite whose answers from a real PS2 are kept in `tests/hardware/results`, "
+        "replayed through the emulator and compared value by value. The columns are two ways of "
+        "running the emulator:",
+        "",
+        "- **Software**: the EE and VUs interpreted, the GS drawing on the CPU. The reference.",
+        "- **JIT + Vulkan**: the EE and VUs through the JIT, the GS drawing on the GPU, as games "
+        "run.",
+        "",
+        "The GS suites run through `gs-replay`, which has no CPU, so for them JIT + Vulkan is the "
+        "Vulkan renderer alone; the VU suites run through `vu-replay`, which draws nothing, so for "
+        "them it's the JIT alone. "
+        "\"Differ\" counts what the emulator gets wrong in the suite's own unit; many are known "
+        "and written up as open in the hardware docs.",
+        "",
+        "## Summary",
+        "",
+        "| Family | Suites kept | " + " | ".join(f"Matching fully, {HEADINGS[c]}" for c in configs)
+        + " | JIT + Vulkan differs from Software |",
+        "|---|---|" + "---|" * len(configs) + "---|",
+    ]
+    totals = collections.Counter()
+    for family in families:
+        suites = saved_suites(family)
+        full = {c: sum(1 for s in suites if (r := results[c].get((family, s))) and
+                       r["matching"] == r["total"]) for c in configs}
+        split = sum(1 for s in suites if disagree(results, family, s))
+        totals["suites"] += len(suites)
+        totals["split"] += split
+        for c in configs:
+            totals[c] += full[c]
+        lines.append(f"| {FAMILIES[family][0]} | {len(suites)} | " +
+                     " | ".join(f"{full[c]}" for c in configs) + f" | {split} |")
+    lines.append(f"| **All** | **{totals['suites']}** | " +
+                 " | ".join(f"**{totals[c]}**" for c in configs) + f" | **{totals['split']}** |")
+    lines += ["", f"Plus {len(BY_HAND)} probes checked by hand (below).", ""]
+
+    # Where the fast paths and the reference disagree: a fault in the JIT or the GPU's drawing,
+    # whatever the console says, since both must give exactly the software's results.
+    lines += ["## Where JIT + Vulkan differs from Software", "",
+              "The JIT and the Vulkan renderer must give exactly the interpreter's and the software "
+              "renderer's results, so any suite here is a fault in a fast path, whichever is closer "
+              "to the console.", ""]
+    split_rows = [(family, suite) for family in families for suite in saved_suites(family)
+                  if disagree(results, family, suite)]
+    if split_rows:
+        lines += ["| Family | Suite | " + " | ".join(HEADINGS[c] for c in configs) + " |",
+                  "|---|---|" + "---|" * len(configs)]
+        lines += [f"| {FAMILIES[f][0]} | `{s}` | " +
+                  " | ".join(cell(results[c].get((f, s))) for c in configs) + " |"
+                  for f, s in split_rows]
+    else:
+        lines.append("None: every suite gives the same result both ways.")
+    lines.append("")
+
+    for family in families:
+        title, what, _, _ = FAMILIES[family]
+        lines += [f"## {title}", "", f"Measures {what}.", "",
+                  "| Suite | " + " | ".join(HEADINGS[c] for c in configs) + " |",
+                  "|---|" + "---|" * len(configs)]
+        for suite in saved_suites(family):
+            mark = " ⚠" if disagree(results, family, suite) else ""
+            lines.append(f"| `{suite}`{mark} | " +
+                         " | ".join(cell(results[c].get((family, suite))) for c in configs) + " |")
+        lines.append("")
+
+    lines += ["## Checked by hand", "",
+              "These print what they find and keep no answers, so they're compared by reading "
+              "their output beside the emulator's (`tests/hardware/README.md`).", "",
+              "| Probe | Measures |", "|---|---|"]
+    lines += [f"| `{script}` | {what} |" for script, what in BY_HAND]
+    output.write_text("\n".join(lines) + "\n")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__,
+                                     formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--only", choices=list(FAMILIES))
+    parser.add_argument("--output")
+    options = parser.parse_args()
+    families = [options.only] if options.only else list(FAMILIES)
+
+    results = {c: {} for c in CONFIGS}
+    with tempfile.TemporaryDirectory() as folder:
+        for family in families:
+            for config in CONFIGS:
+                report = pathlib.Path(folder) / f"{family}-{config}.jsonl"
+                print(f"{family}, {config}...", flush=True)
+                run(family, config, report)
+                if report.exists():
+                    for line in report.read_text().splitlines():
+                        r = json.loads(line)
+                        results[config][(family, r["suite"])] = r
+
+    output = pathlib.Path(options.output) if options.output else (None if options.only else OUTPUT)
+    if output is None:
+        for config in CONFIGS:
+            for (family, suite), r in sorted(results[config].items()):
+                print(f"{config:16} {family:8} {suite:28} {cell(r)}")
+        return
+    write(results, families, output)
+    print(f"wrote {output}")
+
+
+if __name__ == "__main__":
+    main()

@@ -16,7 +16,9 @@ difference always means something.
 | A real PS2 | The GS, VU1, the IPU, the EE's interrupts and registers, the GIF | `scripts/*-probe`, `scripts/gs-frame` |
 
 The console is the reference that matters most: the others only keep the emulator consistent
-with itself.
+with itself. [accuracy-testing.md](accuracy-testing.md) describes how the console's answers are
+chosen, taken and used, and [accuracy-status.md](accuracy-status.md) how closely the emulator
+matches each of them.
 
 ## Everyday checks
 

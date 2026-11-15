@@ -74,7 +74,11 @@ The last three print what they find to the console and have no saved answers; th
 run in the emulator with `ps2emu --bios <bios> --elf build/<name>probe/<name>_probe.elf <cycles>`.
 
 All the probes' scripts take `--only <text>` to run the suites whose names contain it, `--host`
-for the console's address (192.168.1.251 by default), and `--offline`.
+for the console's address (192.168.1.251 by default), and `--offline`. The ones with saved answers
+also take `--jit` (the EE and VUs through the JIT), `--vulkan` (the GS drawing on the GPU; without
+it, on the CPU) and `--report <file>`, which adds a line of JSON per suite with how many values
+matched, of how many. `scripts/accuracy-status` uses those to write
+[docs/accuracy-status.md](../../docs/accuracy-status.md).
 
 ## File formats
 

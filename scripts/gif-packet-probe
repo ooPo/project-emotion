@@ -32,6 +32,9 @@ loader.exec_module(gs)
 WORK = ROOT / "build/probe"
 RESULTS = ROOT / "tests/hardware/results"
 EMULATOR = ROOT / "build" / BUILD / "src/ps2emu"
+FAMILY = "gif"
+EMULATOR_FLAGS = ["--software-gs"]  # Set from --jit and --vulkan
+REPORT = None  # With --report, where each suite's result is added, through gs-probe's compare()
 BIOS = ROOT / "bios/SCPH-39001_BIOS_V7_USA_160.BIN"
 EMULATED_CYCLES = 294_912_000 * 12
 
@@ -847,7 +850,7 @@ def run_in_emulator(commands):
     (folder / "probe.cmd").write_bytes(commands)
     (folder / "probe.out").unlink(missing_ok=True)
     with open(folder / "log.txt", "wb") as log:
-        subprocess.run([EMULATOR, "--bios", BIOS, "--host", folder, "--elf",
+        subprocess.run([EMULATOR, *EMULATOR_FLAGS, "--bios", BIOS, "--host", folder, "--elf",
                         WORK / "gs_probe.elf", str(EMULATED_CYCLES)], cwd=folder, stdout=log,
                        stderr=subprocess.STDOUT, check=False)
     if not (folder / "probe.out").exists():
@@ -860,7 +863,15 @@ def main():
     parser.add_argument("--only")
     parser.add_argument("--host", default="192.168.1.251")
     parser.add_argument("--offline", action="store_true")
+    parser.add_argument("--jit", action="store_true", help="run the EE and VUs through the JIT")
+    parser.add_argument("--vulkan", action="store_true",
+                        help="draw on the GPU, as ps2emu does by default; otherwise on the CPU")
+    parser.add_argument("--report", help="add each suite's result to this file, as JSON lines")
     options = parser.parse_args()
+    global REPORT
+    REPORT = options.report
+    EMULATOR_FLAGS[:] = (["--jit"] if options.jit else []) + ([] if options.vulkan else ["--software-gs"])
+    gs.REPORT, gs.FAMILY = REPORT, FAMILY  # Its suites are compared by gs-probe's compare()
 
     WORK.mkdir(parents=True, exist_ok=True)
     all_same = True

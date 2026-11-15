@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Holds the emulator's VU1 to a real PS2's, one small microprogram at a time.
 
-usage: vu-probe [--only <suite>] [--host <address>] [--offline] [--jit] [--fast-floats]
+usage: vu-probe [--only <suite>] [--host <address>] [--offline] [--jit] [--fast-floats] [--report <file>]
 
 Each suite is a set of microprograms that store what they see to data memory: when a division's
 Q or the EFU's P becomes visible, when the flag tests see new flags, what the random number
@@ -24,6 +24,17 @@ BUILD = os.environ.get("PS2EMU_BUILD", "release")  # Which preset's build to run
 WORK = ROOT / "build/vuprobe"
 RESULTS = ROOT / "tests/hardware/results"
 REPLAY = ROOT / "build" / BUILD / "src/vu-replay"
+REPORT = None  # With --report, where each suite's result is added, a line of JSON each
+
+
+def report(suite, matching, total, unit):
+    """Adds a suite's result to --report's file, for scripts/accuracy-status."""
+    if REPORT is None:
+        return
+    import json
+    with open(REPORT, "a") as file:
+        file.write(json.dumps({"family": "vu", "suite": suite, "matching": matching,
+                               "total": total, "unit": unit}) + "\n")
 PS2DEV = ROOT / "scripts/ps2dev"
 MEMORY = 16384
 
@@ -434,7 +445,12 @@ def main():
     parser.add_argument("--offline", action="store_true")
     parser.add_argument("--jit", action="store_true")
     parser.add_argument("--fast-floats", action="store_true")
+    parser.add_argument("--vulkan", action="store_true", help="accepted for "
+                        "scripts/accuracy-status; vu-replay draws nothing")
+    parser.add_argument("--report", help="add each suite's result to this file, as JSON lines")
     args = parser.parse_args()
+    global REPORT
+    REPORT = args.report
     WORK.mkdir(parents=True, exist_ok=True)
     flags = (["--jit"] if args.jit else []) + (["--fast-floats"] if args.fast_floats else [])
 
@@ -451,6 +467,7 @@ def main():
             emu_seen = [see(memory) for _, memory in emulated]
             ps2_at, emu_at = first_change(ps2_seen), first_change(emu_seen)
             same = ps2_seen == emu_seen
+            report(name, sum(a == b for a, b in zip(ps2_seen, emu_seen)), len(ps2_seen), "gaps")
             print(f"{'ok  ' if same else 'DIFF'} {name:16} new after {ps2_at} empty pairs on the "
                   f"PS2, {emu_at} here; saw {ps2_seen[0]!r} then {ps2_seen[-1]!r}")
             for gap, (a, b) in enumerate(zip(ps2_seen, emu_seen)):
@@ -458,12 +475,15 @@ def main():
                     print(f"       after {gap} empty pairs: PS2 {a!r}, here {b!r}")
         elif kind == "timing":
             base_ps2, base_emu = ps2[0][0], emulated[0][0]
+            close = 0
             for (ps2_cycles, _), (emu_cycles, _), case in zip(ps2, emulated, see):
                 a, b = ps2_cycles - base_ps2, emu_cycles - base_emu
+                close += abs(a - b) <= 8
                 # The PS2's count has a few cycles of the EE's polling in it.
                 print(f"{'    ' if abs(a - b) <= 8 else 'DIFF'} {name}/{case:14} {a / CHAIN:6.2f} cycles a "
                       f"round on the PS2, {b / CHAIN:6.2f} here")
             same = True
+            report(name, close, len(see), "cases within 8 cycles")
         else:
             same = True
             for n, ((_, a), (_, b)) in enumerate(zip(ps2, emulated)):
@@ -473,6 +493,8 @@ def main():
                     print(f"DIFF {name}/{n} from step {at}: PS2 "
                           f"{[hex(v) for v in see(a)[at:at + 6]]}, here "
                           f"{[hex(v) for v in see(b)[at:at + 6]]}")
+            report(name, sum(see(a) == see(b) for (_, a), (_, b) in zip(ps2, emulated)),
+                   len(ps2), "cases")
             if same:
                 print(f"ok   {name}")
         failures += 0 if same else 1
