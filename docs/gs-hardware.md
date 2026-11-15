@@ -491,6 +491,15 @@ of detail could be set beside the level chosen:
   climbing faster across them than log2|Q| does. What does that isn't known; suites with Q varying
   one way at a time, as the colour and depth ramps vary, would show it.
 
+### Filters without mipmaps
+
+With MXL of 0, a PS2 filters by MMAG at any level of detail, whatever MMIN says (`game-filters`,
+2026-11-14: every texture filter setting games use, a cell each, over the marked levels). A
+texture with MMAG linear and MMIN nearest, as Katamari Damacy's floor is, is filtered linearly
+even where the level of detail says it's minified. The renderers had used MMIN there: the suite
+went from 1,091 pixels differing to 414, all of the rest in mipmapped cells whose level comes
+from Q, the level of detail's own misses.
+
 ### Texture formats and functions
 
 Measured with `texture-formats`, sprites over random textures of every format (PSMCT32, 24, 16

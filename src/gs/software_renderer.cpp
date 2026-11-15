@@ -477,10 +477,12 @@ private:
     }
 
     // With a level of detail of 0 or less, the texture is magnified; past it, minified, by
-    // TEX1's filter, from the nearest level or blending the two around it.
+    // TEX1's filter, from the nearest level or blending the two around it. Without mipmaps (MXL
+    // of 0), a PS2 filters by MMAG at any level of detail, whatever MMIN says (gs-probe's
+    // game-filters: 1,091 pixels differing to 414, the rest the level of detail's own).
     Rgba sample(const Fragment& f) const {
         const s32 lod = f.lod;
-        if (lod <= 0) {
+        if (lod <= 0 || last_level_ == 0) {
             return sample_level(0, f.u, f.v, magnify_linear_);
         }
 

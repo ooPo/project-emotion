@@ -501,7 +501,8 @@ ivec4 sample_level(Primitive p, uint level, int u, int v, bool linear) {
 }
 
 ivec4 sample_texture(Primitive p, int u, int v, int lod) {
-    if (lod <= 0) {
+    // Without mipmaps, MMAG's filter at any level of detail, as the software renderer.
+    if (lod <= 0 || p.last_level == 0u) {
         return sample_level(p, 0u, u, v, p.magnify_linear != 0u);
     }
     const uint mode = p.minify_mode;

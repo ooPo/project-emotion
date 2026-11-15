@@ -1116,6 +1116,145 @@ def game_primitives(seed):
     return commands
 
 
+# Every pixel test setting the games' census found drawn with (2026-11-14).
+GAME_TESTS = [
+    "alpha-ALWAYS fail-KEEP depth-ALWAYS",
+    "alpha-ALWAYS fail-KEEP depth-GEQUAL",
+    "alpha-ALWAYS fail-KEEP depth-NEVER ZTE-0",
+    "alpha-EQUAL fail-FB_ONLY depth-GEQUAL",
+    "alpha-EQUAL fail-KEEP depth-ALWAYS",
+    "alpha-GEQUAL fail-FB_ONLY depth-GEQUAL",
+    "alpha-GEQUAL fail-KEEP depth-ALWAYS",
+    "alpha-GEQUAL fail-KEEP depth-GEQUAL",
+    "alpha-GREATER fail-FB_ONLY depth-GEQUAL",
+    "alpha-GREATER fail-FB_ONLY depth-GREATER",
+    "alpha-GREATER fail-KEEP depth-ALWAYS",
+    "alpha-GREATER fail-KEEP depth-GEQUAL",
+    "alpha-GREATER fail-KEEP depth-GREATER",
+    "alpha-GREATER fail-RGB_ONLY depth-GEQUAL",
+    "alpha-LESS fail-RGB_ONLY depth-GEQUAL",
+    "alpha-NEVER fail-FB_ONLY depth-ALWAYS",
+    "alpha-NEVER fail-FB_ONLY depth-GEQUAL",
+    "alpha-NEVER fail-FB_ONLY destination-alpha-1 depth-GEQUAL",
+    "alpha-NEVER fail-ZB_ONLY depth-ALWAYS",
+    "alpha-NOTEQUAL fail-KEEP depth-ALWAYS",
+    "alpha-NOTEQUAL fail-KEEP depth-ALWAYS ZTE-0",
+    "alpha-NOTEQUAL fail-KEEP depth-GEQUAL",
+    "alpha-NOTEQUAL fail-KEEP depth-GREATER",
+    "alpha-NOTEQUAL fail-KEEP depth-NEVER ZTE-0",
+    "depth-ALWAYS",
+    "depth-ALWAYS ZTE-0",
+    "depth-GEQUAL",
+    "depth-GREATER",
+    "depth-NEVER ZTE-0",
+    "destination-alpha-0 depth-GEQUAL",
+    "destination-alpha-1 depth-ALWAYS",
+]
+
+
+def game_tests(seed):
+    """Each pixel test setting games draw with, a cell each and the first ones again to fill the
+    grid, as alpha_tests draws: rows of sprites of random colour, alpha and Z over a frame and Z
+    buffer of random values, the reference random; both are read back."""
+    random_ = random.Random(seed)
+    commands = Commands()
+    setup(commands, z_writes=True)
+    random_background(commands, random_, FRAME_PAGE)
+    random_background(commands, random_, Z_PAGE)
+    alpha_tests = ["NEVER", "ALWAYS", "LESS", "LEQUAL", "EQUAL", "GEQUAL", "GREATER", "NOTEQUAL"]
+    fails = ["KEEP", "FB_ONLY", "ZB_ONLY", "RGB_ONLY"]
+    depth_tests = ["NEVER", "ALWAYS", "GEQUAL", "GREATER"]
+    for index, (x, y) in enumerate(cells()):
+        words = GAME_TESTS[index % len(GAME_TESTS)].split()
+        test = 0
+        for word in words:
+            kind, _, name = word.partition("-")
+            if kind == "alpha":
+                test |= 1 | alpha_tests.index(name) << 1 | random_.randrange(256) << 4
+            elif kind == "fail":
+                test |= fails.index(name) << 12
+            elif word.startswith("destination-alpha-"):
+                test |= 1 << 14 | int(word[-1]) << 15
+            elif kind == "depth":
+                test |= depth_tests.index(name) << 17
+        if "ZTE-0" not in words:
+            test |= 1 << 16
+        commands.reg(TEST_1, test)
+        scissor(commands, x, y, x + CELL - 1, y + CELL - 1)
+        for row in range(CELL):
+            commands.reg(PRIM, SPRITE)
+            color(commands, random_.randrange(256), random_.randrange(256), random_.randrange(256),
+                  random_.randrange(256))
+            vertex(commands, x * 16, (y + row) * 16, random_.getrandbits(32))
+            vertex(commands, (x + CELL) * 16, (y + row + 1) * 16, random_.getrandbits(32))
+    commands.read(FRAME_PAGE, PSMCT32)
+    commands.read(Z_PAGE, PSMCT32)
+    return commands
+
+
+# Every texture filter setting the games' census found drawn with (2026-11-14).
+GAME_FILTERS = [
+    "STQ MMAG-LINEAR MMIN-LINEAR",
+    "STQ MMAG-LINEAR MMIN-LINEAR_MIPMAP_LINEAR L/K-set",
+    "STQ MMAG-LINEAR MMIN-LINEAR_MIPMAP_LINEAR mipmapped LOD-from-Q",
+    "STQ MMAG-LINEAR MMIN-LINEAR_MIPMAP_LINEAR mipmapped LOD-from-Q L/K-set",
+    "STQ MMAG-LINEAR MMIN-LINEAR_MIPMAP_NEAREST L/K-set",
+    "STQ MMAG-LINEAR MMIN-LINEAR_MIPMAP_NEAREST mipmapped LOD-from-Q",
+    "STQ MMAG-LINEAR MMIN-LINEAR_MIPMAP_NEAREST mipmapped LOD-from-Q L/K-set",
+    "STQ MMAG-LINEAR MMIN-NEAREST",
+    "STQ MMAG-LINEAR MMIN-NEAREST L/K-set",
+    "STQ MMAG-NEAREST MMIN-LINEAR_MIPMAP_NEAREST L/K-set",
+    "STQ MMAG-NEAREST MMIN-NEAREST",
+    "STQ MMAG-NEAREST MMIN-NEAREST L/K-set",
+    "STQ MMAG-NEAREST MMIN-NEAREST_MIPMAP_NEAREST mipmapped LOD-from-Q L/K-set",
+    "STQ MMAG-NEAREST MMIN-NEAREST mipmapped fixed-LOD",
+    "UV MMAG-LINEAR MMIN-LINEAR",
+    "UV MMAG-LINEAR MMIN-LINEAR_MIPMAP_LINEAR L/K-set",
+    "UV MMAG-LINEAR MMIN-LINEAR_MIPMAP_NEAREST L/K-set",
+    "UV MMAG-LINEAR MMIN-NEAREST",
+    "UV MMAG-LINEAR MMIN-NEAREST mipmapped fixed-LOD",
+    "UV MMAG-NEAREST MMIN-NEAREST",
+    "UV MMAG-NEAREST MMIN-NEAREST mipmapped fixed-LOD",
+]
+
+
+def game_filters(seed):
+    """Each texture filter setting games draw with, a cell each and the first ones again to fill
+    the grid: triangles over the marked levels, by UV or by S, T and Q as named, with TEX1's
+    filters, mipmapping (seven levels) and fixed level of detail as named, and L and K random
+    where they're set; each pixel says which level and texel it read."""
+    random_ = random.Random(seed)
+    commands = Commands()
+    setup(commands)
+    clear(commands)
+    marked_levels(commands)
+    minify = ["NEAREST", "LINEAR", "NEAREST_MIPMAP_NEAREST", "NEAREST_MIPMAP_LINEAR",
+              "LINEAR_MIPMAP_NEAREST", "LINEAR_MIPMAP_LINEAR"]
+    for index, (x, y) in enumerate(cells()):
+        words = GAME_FILTERS[index % len(GAME_FILTERS)].split()
+        tex1 = (1 if "fixed-LOD" in words else 0) | (6 << 2 if "mipmapped" in words else 0) | \
+            (1 << 5 if "MMAG-LINEAR" in words else 0) | \
+            minify.index(next(w for w in words if w.startswith("MMIN-"))[5:]) << 6
+        if "L/K-set" in words:
+            tex1 |= random_.randrange(4) << 19 | (random_.randrange(-16, 112) & 0xFFF) << 32
+        commands.reg(TEX1_1, tex1)
+        commands.reg(CLAMP_1, random_.choice([0, 0, 5]))
+        scissor(commands, x, y, x + CELL - 1, y + CELL - 1)
+        uv = words[0] == "UV"
+        commands.reg(PRIM, TRIANGLE | TEXTURED | (USE_UV if uv else 0))
+        for _ in range(3):
+            q = random_.uniform(0.05, 3.0)
+            s_, t_ = random_.uniform(0, 1), random_.uniform(0, 1)
+            commands.reg(RGBAQ, 0x80808080 | (as_float_bits(q) << 32))
+            if uv:
+                commands.reg(UV, int(s_ * 64 * 16) | (int(t_ * 64 * 16) << 16))
+            else:
+                commands.reg(ST, as_float_bits(s_ * q) | (as_float_bits(t_ * q) << 32))
+            vertex(commands, *point_in(random_, x, y, index % 3))
+    commands.read(FRAME_PAGE, PSMCT32)
+    return commands
+
+
 def marked_levels(commands):
     """Seven levels of a 64x64 texture, each in a 64x64 area of its own, two pages, every texel
     holding its own U in red, V in green and its level times 36 in blue, and the texels around
@@ -1645,6 +1784,8 @@ SUITES = {
     "bottom-left-ramps-down": bottom_left_ramps_down,
     "bottom-left-ramps-vertical": bottom_left_ramps_vertical,
     "game-primitives": lambda: game_primitives(45),
+    "game-tests": lambda: game_tests(46),
+    "game-filters": lambda: game_filters(47),
 }
 # Each colour suite again, measuring depth: the same triangles, red as Z, named z-<suite>.
 for _name in ["unit-ramps", "ramps", "shallow-ramps", "shallow-ramps-3", "vertical-ramps",
