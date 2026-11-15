@@ -59,11 +59,22 @@ Games' pictures aren't ours to publish, so these are all homebrew or made here, 
 
 [The plan](docs/plan.md) keeps what's open.
 
-With `--jit --threaded` on a 16-thread desktop with an RTX 4060 Ti, drawing on the GPU, the
-benchmark scenes run at about 250% of real speed for Katamari Damacy, 200% for Disgaea and 355%
-for Sonic; Final Fantasy X's blitzball film at 100% and its ruins at 78%, Tekken Tag
-Tournament's fight at 77%, Gran Turismo 4's race at 52% and Shadow of the Colossus's opening at
-35% (2026-11-15). The plan's M9 has how that's to be made faster without changing a result.
+The benchmark scenes (`scripts/benchmark`), with `--jit --threaded` on a 16-thread desktop with
+an RTX 4060 Ti, drawing on the GPU, on 2026-11-15:
+
+| Scene | Speed |
+|---|---|
+| Sonic the Hedgehog, Green Hill Zone | 355% |
+| Katamari Damacy, the tutorial | 250% |
+| Disgaea, the title's demo battle | 200% |
+| Final Fantasy X, the blitzball film | 100% |
+| Final Fantasy X, the ruins | 78% |
+| Tekken Tag Tournament, a fight | 77% |
+| Gran Turismo 4, a race | 52% |
+| Shadow of the Colossus, the opening | 35% |
+
+Speed is guest time over host time, so 100% is real speed. The plan's M9 has how that's to be
+made faster without changing a result.
 
 ## You supply the BIOS and the discs
 
