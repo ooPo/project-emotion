@@ -2664,6 +2664,11 @@ fringe stopped writing Z.
   about the 32nd bit, never for areas of 9 significant bits or fewer (`z-reciprocal-sweep`).
 - How AA1 decides the pixels at a triangle's corners and a line's ends, and whether an AA1
   line's pixels are tested against Z.
+- How the EFU divides and takes roots, whose last bit no threshold explains, and how EATAN
+  reduces its argument, being near everywhere where the manual's series is only near 1.
+- How the IPU's inverse DCT rounds near halves: two coefficients differ from the exact transform
+  by 1 only within 0.021 of a half, and no fixed-point transform tried fits.
+- Why the level of detail on steep triangles fits no one sample point in its 2x2 block.
 - `DMACINTEN`'s reset value, and whether SIF needs its SBUS interrupts.
 - How the IOP's timer gates behave, which aren't modelled.
 - What the writes to CDVD registers `0x1F402006` and `0x1F40203A` do.

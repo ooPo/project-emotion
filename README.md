@@ -9,7 +9,10 @@ the memory card, the DVD drive's timing, and the SPU2's voices, mixing and rever
 on a real PS2 over ps2link, and are written up in [GS hardware](docs/gs-hardware.md),
 [VU1 hardware](docs/vu-hardware.md), [IPU hardware](docs/ipu-hardware.md),
 [VIF hardware](docs/vif-hardware.md), [IOP hardware](docs/iop-hardware.md),
-[SPU2 hardware](docs/spu2-hardware.md) and [Discoveries](docs/discoveries.md).
+[SPU2 hardware](docs/spu2-hardware.md) and [Discoveries](docs/discoveries.md). The console's
+answers are kept, and [Accuracy status](docs/accuracy-status.md) gives how closely the emulator
+matches each of the 190 suites of them; [Accuracy testing](docs/accuracy-testing.md) says how
+they're chosen and taken.
 
 It's written to be read. Each chip is modelled on its own, knows only the ports it talks
 through, and is shaped like the hardware it stands for. Every run is exactly repeatable, on any
@@ -44,21 +47,23 @@ Games' pictures aren't ours to publish, so these are all homebrew or made here, 
 - The BIOS, from boot to its menus, with sound, settings and memory cards.
 - Sega Genesis Collection, its menus and movies, and Sonic the Hedgehog in Green Hill Zone.
 - Disgaea: Hour of Darkness, its title, opening and battles.
-- Katamari Damacy, through its tutorial, with analog sticks.
+- Katamari Damacy, through its tutorial into its first level, rolling, with analog sticks.
 - Final Fantasy X, from a new game through its opening, Zanarkand and the blitzball film, to
   Tidus in the ruins after it.
-- Gran Turismo 4's opening to a race, Ōkami's opening, and Shadow of the Colossus's, slowly.
-- Jak and Daxter: The Lost Frontier to its first screen, Tekken Tag Tournament's demo through
-  its character select into a fight, and Tekken 5's demo through its opening film.
+- Gran Turismo 4's opening to a race, Ōkami's opening and its title's demo, and Shadow of the
+  Colossus's opening, slowly.
+- Tekken Tag Tournament's demo through its character select into a fight, and Tekken 5's demo
+  through its opening film.
+- Jak and Daxter: The Lost Frontier only to its first screen, where it stalls.
 - Homebrew built with PS2SDK, including gsKit samples, `libmpeg` and the draw samples.
 
 [The plan](docs/plan.md) keeps what's open.
 
-With `--jit --threaded` on a 16-thread desktop with an RTX 4060 Ti, the benchmark scenes run at
-about 230% of real speed for Katamari Damacy, 180% for Disgaea and 285% for Sonic. Final Fantasy
-X's heaviest scenes ran at 40% to 55% before the SPU2 was held to a console, which cost the
-benchmark scenes 7% to 8%. The heavier games now in reach run at a quarter to a half of real speed;
-the plan's M9 has how that's to be made faster without changing a result.
+With `--jit --threaded` on a 16-thread desktop with an RTX 4060 Ti, drawing on the GPU, the
+benchmark scenes run at about 250% of real speed for Katamari Damacy, 200% for Disgaea and 355%
+for Sonic; Final Fantasy X's blitzball film at 100% and its ruins at 78%, Tekken Tag
+Tournament's fight at 77%, Gran Turismo 4's race at 52% and Shadow of the Colossus's opening at
+35% (2026-11-15). The plan's M9 has how that's to be made faster without changing a result.
 
 ## You supply the BIOS and the discs
 
@@ -81,13 +86,17 @@ cmake --build --preset release
 ctest --preset release
 ```
 
+A clean build takes under a minute, and every preset compiles through ccache, so a rebuild after
+a small change takes seconds.
+
 The GS draws through Vulkan compute shaders when a Vulkan device is there, and on CPU threads
 otherwise, or with `--software-gs`; both give the same pictures. Without the Vulkan packages it
 builds with the CPU's drawing only.
 
-The presets are `debug`, `release`, `asan` (address and undefined-behaviour sanitizers) and
-`profile` (release code without link-time optimization, so that `perf` attributes time to the
-right functions).
+The presets are `debug`, `release`, `dev` (release code without link-time optimization, for
+quick rebuilds while working; the scripts run it with `PS2EMU_BUILD=dev`), `asan` (address and
+undefined-behaviour sanitizers) and `profile` (release code without link-time optimization, so
+that `perf` attributes time to the right functions).
 
 ## Running
 
@@ -121,6 +130,7 @@ The last number is how many EE cycles to run; the EE runs at 294,912,000 a secon
 | `--press button@cycle`, `--stick ...` | Scripts the controller, for runs without a window |
 | `--dump-frame path`, `--dump-ram path` | Writes the last frame, or EE and IOP RAM, at the end |
 | `--record-gs path@frames` | Records GS register writes, to play on a PS2 with `scripts/gs-frame` |
+| `--stop-on text` | Stops once the EE's or IOP's console prints a line holding the text |
 
 In a window, the arrows are the D-pad, X, Z, A and S are Cross, Circle, Square and Triangle,
 Return and Backspace are Start and Select, Q, W, 1 and 2 are L1, R1, L2 and R2, and IJKL and
@@ -128,15 +138,21 @@ TFGH push the left and right sticks.
 
 ## Testing
 
-- `ctest --preset release` runs about 800 unit tests, which need no BIOS, discs or console.
+- `ctest --preset release` runs about 850 unit tests, which need no BIOS, discs or console.
 - `scripts/check-system` boots the BIOS, discs made on the fly, gsKit samples and an MPEG stream,
   and compares frames with `tests/system/hashes.txt`.
 - `scripts/benchmark --jit` times scenes from real games and checks their last frames.
 - `scripts/play <game>` plays a game to a moment from a recipe in `scripts/games.toml`, from boot
   or a saved checkpoint, and makes a contact sheet of what it showed.
-- `scripts/gs-probe`, `scripts/vu-probe`, `scripts/ee-probe`, `scripts/gif-probe`,
-  `scripts/vif-probe` and `scripts/gs-frame` run measurements on a real PS2 over ps2link and
-  compare the emulator with it.
+- `scripts/gs-probe`, `scripts/gif-packet-probe`, `scripts/vu-probe`, `scripts/ipu-probe`,
+  `scripts/vif-unpack-probe`, `scripts/iop-probe` and `scripts/gs-frame` run measurements on a
+  real PS2 over ps2link and keep its answers; with `--offline` they compare the emulator with
+  those, no console needed. `scripts/ee-probe`, `scripts/gif-probe` and `scripts/vif-probe`
+  print what they find, to compare by hand.
+- `scripts/accuracy-status` runs every kept suite offline and writes
+  [Accuracy status](docs/accuracy-status.md), in about three minutes.
+- `scripts/usage` takes a census of what the games use that no probe has, to choose what to
+  measure next.
 
 <table>
   <tr>
@@ -160,6 +176,8 @@ stops or draws wrongly, and the traps found so far.
   kept as the work goes.
 - [Testing and tooling](docs/testing.md): what holds the emulator to its references, the tools
   for the console, and how to look into a fault.
+- [Accuracy testing](docs/accuracy-testing.md): how the console's answers are chosen, taken and
+  kept, and [Accuracy status](docs/accuracy-status.md): how closely the emulator matches them.
 - [GS hardware](docs/gs-hardware.md), [VU1 hardware](docs/vu-hardware.md),
   [IPU hardware](docs/ipu-hardware.md), [VIF hardware](docs/vif-hardware.md),
   [IOP hardware](docs/iop-hardware.md) and [SPU2 hardware](docs/spu2-hardware.md): what was

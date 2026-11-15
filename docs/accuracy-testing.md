@@ -28,8 +28,8 @@ texture formats, blend settings, DMA tags, VIF codes, IPU commands, SPU2 setting
 commands, and the combinations they come in. It records features, not pixels or data.
 
 `scripts/usage probes` takes the same census of every probe already run on the console, and
-`scripts/usage report` lists what games use that no probe has: for example, "GT4 draws points
-with AA1, and nothing checked on hardware does." That is the to-do list. The census takes about 20
+`scripts/usage report` lists what games use that no probe has: for example, "Katamari Damacy
+starts VU0 with VIF0's MSCAL, and nothing checked on hardware does." That is the to-do list. The census takes about 25
 minutes, so it's run at the end of a batch of changes rather than after each one.
 
 ### 2. Probe: what does the hardware actually do?

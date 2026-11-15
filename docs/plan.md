@@ -100,7 +100,7 @@ early, so the order of M2 and M4 gets reassessed once the BIOS needs more.
 - [x] VRAM, with the swizzled pixel storage formats
 - [x] Software rasterizer: flat, Gouraud, then textured
 - [x] Rasterizer: mipmaps and draw timing
-- [ ] Rasterizer: AA1 antialiasing, which needs a hardware reference
+- [x] Rasterizer: AA1 antialiasing, measured on a PS2 (see M10)
 - [x] Display output through the CRT registers
 - [x] Host window with SDL3
 - [x] Bare-metal GS test programs, checked by frame hash
@@ -218,7 +218,7 @@ frame hash is stable across runs.
 - [ ] Gran Turismo 4's menus and a race, and Ōkami's first area
 - [x] A baseline for 3D: PS2SDK's draw samples, compared with the PS2 frame by frame
       (`scripts/gs-frame`): VU1's cubes exact, the cube off only where it antialiases
-- [ ] AA1 antialiasing, measured on the PS2
+- [x] AA1 antialiasing, measured on the PS2 and modelled (see M10)
 - [ ] Gouraud colour exactly, rather than within one step
 - [ ] Tekken Tag Tournament's PAL demo: stays on Namco's logo
 - [ ] Shadow of the Colossus: reaches its opening, at a fraction of real speed
@@ -678,7 +678,10 @@ fault becomes a small test, run on the PS2, fixed, and documented.
       reads them sooner, per field, measured first for fields, broadcasts, VI, ACC and the lower
       unit; in the interpreter and the JIT, which checks only where a stall can happen. VU1's
       stalls are guest time now. The scenes keep their frames
-- [ ] The EFU's results to the last bit: ELENG, ESIN, EEXP and the EATANs differ by a bit or two
+- [ ] The EFU's results to the last bit. Measured over 480 inputs each (`vu-probe`'s `values-`
+      suites): ESADD and ESUM exact in PS2 arithmetic, ESIN 479 of 480 by the manual's series,
+      EEXP within 17 in the last place. Left: the divisions and roots, which round by some
+      iterative method, and EATAN, which reduces its argument some other way than the series
 - [ ] What's still unexplained in [discoveries.md](discoveries.md), each measured on the console
       where it can be. Done: PRId and FCR0 (FCR0 was wrong), INT0 on IP2, and what the unnamed
       registers read after the BIOS. Left: what those registers do, DMACINTEN's reset value, the
@@ -706,10 +709,10 @@ fault becomes a small test, run on the PS2, fixed, and documented.
       anchor 2 pixels in from the leftmost vertex (`scripts/gs-interpolation`;
       docs/gs-hardware.md), on one grid per triangle set by its top vertex, and mirrored when the
       middle vertex is on the left, anchored on a pair's bottom row unless the leftmost vertex
-      is the top one: 95-96% of random triangles, every ramp suite 99.6% or more. Left: random
-      triangles whose leftmost vertex is the bottom one, then Z. Both renderers shade Gouraud
-      colour and fog by it now (`GsShading`); Z is measured (`z-` suites) but not yet closely
-      enough to replace the exact plane
+      is the top one, and never for a flat top or bottom: 96.6% of random triangles, every ramp
+      suite 99.6% or more. Both renderers shade colour, fog and Z by it (`GsShading`); depth's
+      own rule is groups of 4 through a 40-bit reciprocal. Left: Gouraud colour's remaining
+      steps, and when depth's reciprocal doesn't fall short (`z-reciprocal-sweep`)
 - [x] Gran Turismo 4: ignored the pad (PADMAN's 0x40 and 0x4D weren't answered), then drew its
       races without the road (the EE JIT's macro arithmetic didn't wait for VU0's microprogram).
       Plays through its menus to a race now
@@ -758,11 +761,15 @@ fault becomes a small test, run on the PS2, fixed, and documented.
       wrong, now fixed
 - [x] The IPU's alternate scan weighs by place in the block, and samples wrap at 10 bits: random
       blocks match 98-99.9%
-- [ ] The IPU's last samples: rounding at halves, and overflow inside the transform
+- [ ] The IPU's last samples: rounding at halves, and overflow inside the transform. Blocks of
+      two coefficients (`bdec-pairs`) wrap as modelled and differ only by 1 within 0.021 of a
+      half; no fixed-point transform tried fits
 - [x] The GS's modes the census found unprobed: strips, fans, points, 24-bit buffers, context 2,
       region clamping and repeating match; lines (coverage and shading) and bilinear filtering
       past mip level 0 were wrong, now measured and fixed ([gs-hardware.md](gs-hardware.md))
-- [ ] The level of detail from Q: 85% of pixels choose a PS2's level; how Q is interpolated
+- [ ] The level of detail from Q: chosen once per 2x2 block, from Q at its top right pixel, the
+      log term cut to 8 bits (`q-ramps` 1,576 pixels differing to 696). Left: steep random
+      triangles, which no sample point fits, and L of 3's extra lag
 - [x] Texture formats, palettes, alpha expansion and texture functions, measured: all match
 - [x] VIF1's UNPACK, measured ([vif-hardware.md](vif-hardware.md)): formats, skipping, masks,
       modes and TOPS match; V2's and V3's extra fields were wrong, now fixed
@@ -807,6 +814,28 @@ fault becomes a small test, run on the PS2, fixed, and documented.
       by guest time
 - [ ] More tools as investigations call for them: a report of where a stopped program is, and
       tracing of SIF, DMA and GIF traffic that needn't be added by hand each time
+- [x] Z under a 16-bit frame: a 32- or 24-bit Z buffer is paged as the frame is, so rows 16
+      apart share Z, as Gran Turismo 4 draws; modelled, the GPU drawing such batches in tiles
+      32 rows tall
+- [x] AA1, measured (`antialiased`, `antialiased-2`, the PS2SDK cube): coverage a distance across
+      the edge's minor axis, a fringe outside triangles' edges tested against Z but not
+      written, lines writing no Z, points and sprites ignoring it; blended or not. Left: corners
+      and line ends
+- [x] Where accuracy stands, kept: [accuracy-testing.md](accuracy-testing.md) and
+      [accuracy-status.md](accuracy-status.md), written by `scripts/accuracy-status`, which
+      replays every kept suite through the reference and checks the JIT and Vulkan give the
+      same; the probes run their suites at once and stop each when it finishes, about three
+      minutes for all of them
+- [x] Builds in seconds: the drawing shader's header had taken 44 minutes to make; ccache, and a
+      `dev` preset
+- [x] The census through Katamari Damacy's first level, Disgaea's demo battle, Sonic in Green Hill
+      and Ōkami's title demo, whose recipes found 27 features no probe has used, most of them
+      Katamari's VU0 work through VIF0
+- [ ] Jak and Daxter: The Lost Frontier stays at "Sony Computer Entertainment Presents", the EE
+      idle, whatever's pressed
+- [ ] The benchmark's scenes reached again from boot: its recipes were timed when boot took 11 to
+      17 s, now about 35, so only its kept states reach them; they could start from the play
+      checkpoints instead
 
 ## Testing
 
@@ -834,6 +863,9 @@ cmake --preset debug
 cmake --build --preset debug
 ctest --preset debug
 ```
+
+`dev` builds release code without link-time optimization, for quick rebuilds while working;
+`release` is what the benchmark times. Every preset compiles through ccache.
 
 Guest test programs are built with the pinned
 [ps2dev](https://github.com/ps2dev/ps2dev) Docker image. `scripts/ps2dev` runs

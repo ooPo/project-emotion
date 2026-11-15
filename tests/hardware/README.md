@@ -200,12 +200,14 @@ yet.
 | Area | Finding | Status |
 |---|---|---|
 | Coverage | Triangles and sprites cover pixels by their centres, top-left rule | Matches |
-| Gouraud colour and fog | Blocks of 8x2 pixels, gradients through an 8-bit reciprocal, 10 and 4-bit steps, mirrored for left-hand middle vertices | Fixed; 95% of random triangles, ramps exact |
-| Depth | Pairs of pixels, a precise reciprocal | Measured; 97.8% against the plane's 96.7%, not adopted |
+| Gouraud colour and fog | Blocks of 8x2 pixels, gradients through an 8-bit reciprocal, 10 and 4-bit steps, mirrored for left-hand middle vertices but never for a flat top or bottom | Fixed; 96.6% of random triangles, ramps exact |
+| Depth | Groups of 4 pixels anchored at their third, a 40-bit reciprocal | Fixed; 98.5% of random triangles, 9 of 14 ramp suites exact |
+| Depth's reciprocal | Falls short of a whole gradient but sometimes not, by the area's bits alone | Open; measured (`z-reciprocal-sweep`) |
+| Z under a 16-bit frame | A 32- or 24-bit Z buffer paged as the frame is, rows 16 apart sharing Z | Fixed |
 | Lines | The pixel nearest the line at each step of the longer axis; ends decided by half-pixel diamonds | Fixed; 255 of 256 lines |
 | Line colour | The triangles' rule along the line, mirrored for leftward lines | Fixed; 99.7–99.9% of values |
 | Mipmaps | With REPEAT, bilinear filtering past level 0 wraps its second texel at level 0's size, reading past small levels | Fixed |
-| Level of detail | K − log2\|Q\| · 2^L; log2 worked out to 10 bits | Fixed to 85% of pixels; Q's interpolation open |
+| Level of detail | K − log2\|Q\| · 2^L, once per 2x2 block from Q at its top right pixel, log2 cut to 8 bits | Fixed; `q-ramps` 99%; steep triangles open |
 | Textures | Every format, palette layout, alpha expansion and texture function | Matches |
 | Other modes | Strips, fans, points, 24-bit buffers, context 2, region clamping, blending, the tests, dithering | Matches |
 | Bilinear and texture coordinates | Off by one in a few pixels | Open |
@@ -215,14 +217,15 @@ yet.
 | Z formats as textures | Read as their colour twins, alpha expanded by TEXA | Matches |
 | Texture format 0x09 | Sampled as PSMCT24 | Fixed |
 | Transfer format 0x3F | Writes nibble pairs into a corner, by no rule found | Measured |
-| AA1 | Edges of antialiased lines and triangles | Open; measured |
+| AA1 | Coverage a distance across the edge's minor axis; a fringe outside triangles, tested against Z but not written; lines write no Z; points and sprites ignore it | Fixed; corners and line ends open |
 
 ### VU1, in [vu-hardware.md](../../docs/vu-hardware.md)
 
 | Area | Finding | Status |
 |---|---|---|
 | Timing | Q's and P's latencies, flags' delay, WAITQ and WAITP, data hazards stalling four cycles | Fixed (WAITP was a cycle late; hazards added) |
-| EFU | ELENG, ESIN, EEXP and the EATANs differ by a bit or two | Open |
+| EFU sums and series | ESADD, ESUM in PS2 arithmetic; ESIN and EEXP by the manual's series | Fixed; ESADD, ESUM exact, ESIN 479 of 480, EEXP within 17 in the last place |
+| EFU divisions, roots, EATAN | Rounded by some iterative method; EATAN near everywhere, unlike the manual's series | Open; nearest models used |
 
 ### The IPU, in [ipu-hardware.md](../../docs/ipu-hardware.md)
 
@@ -235,7 +238,7 @@ yet.
 | Errors | Planes decoded before an error are still sent; MPEG-1 DC sizes past 8 and escape level 0 are errors | Fixed |
 | Alternate scan | Coefficients weighted by their place in the block, as the standard says | Fixed; `libmpeg` decodes it exactly |
 | Samples | The inverse DCT is exact, then wraps at 10 bits before saturating | Fixed; 98–99.9% of random samples |
-| Last samples | Rounding at halves, overflow inside the transform | Open |
+| Last samples | Rounding at halves, overflow inside the transform; two coefficients wrap as modelled and differ by 1 only within 0.021 of a half | Open; measured (`bdec-pairs`) |
 | Empty macroblocks | A coded block pattern of 0 in MPEG-2 matches; in MPEG-1 it's an error that reads nothing | Fixed |
 | IDEC | Slices read as the manual says, to RGB32 and RGB16, dithered, signed; CBP 0x3F after | Fixed; pixels as BDEC's last samples |
 | Channel 4 chains | CNT, NEXT, REF, REFE feed as the manual says; resumed partway, it goes on to the next tag whatever CHCR's TAG says | Fixed |
@@ -323,4 +326,7 @@ yet.
 
 Still unprobed, from the census: the CDVD's N commands other than reads; the memory card's
 writes, erases and MagicGate, which would change a card; and the display registers, whose output
-can't be read back over ps2link.
+can't be read back over ps2link. The census of 2026-11-15, through Katamari Damacy, Disgaea and
+Sonic, added 27 more: VU0's work through VIF0 (MSCAL, UNPACK V3-32, its DMA), drawing modes
+Katamari uses, PATH3 tags with NLOOP 0, progressive scan, a 16-bit Z buffer with ZMSK and a
+PSMT8 read back; `build/usage/report.txt` lists them, after `scripts/usage report`.

@@ -30,8 +30,8 @@ The scripts run `build/release`'s binaries unless `PS2EMU_BUILD` names another p
 built into the executable from `glslc -mfmt=c`'s output; an earlier CMake script that converted
 the binary itself had come to take about 44 minutes for the drawing shader.
 
-**Unit tests:** `ctest --preset release`, about 800 Catch2 tests mirroring `src/`, in about half
-a minute. They need no BIOS, discs or console. Guest programs they run are homebrew, committed as
+**Unit tests:** `ctest --preset release`, about 850 Catch2 tests mirroring `src/`, in about two
+minutes. They need no BIOS, discs or console. Guest programs they run are homebrew, committed as
 ELFs in `tests/ee/programs` and rebuilt by `scripts/build-test-programs`; the EE decoder's test
 vectors come from `scripts/gen-decoder-vectors`. Differential tests run random programs through
 the interpreter and the JIT and compare everything, the VU's down to its cycle count; when one
@@ -148,8 +148,8 @@ runs by hand.
 The census doesn't cover the CPUs' instructions, which the decoder and the differential tests
 cover instead.
 
-A whole census, games and probes, takes about half an hour to three quarters, and nothing else can
-be measured while it runs. It's run at the end of a batch of changes, not for each: the unit tests,
+A whole census, games and probes, takes about 25 minutes, and nothing else can be measured
+while it runs; adding a game makes its checkpoints first, which takes a few minutes more. It's run at the end of a batch of changes, not for each: the unit tests,
 the system checks, the benchmark's frames and the probe suites that a change touches cover each
 one.
 
@@ -174,7 +174,9 @@ read as registers and drew garbage; made again, it plays on into a fight.
 The recipes, the census's runs and the benchmark's scenes were timed when every disc read took
 0.54 ms, so they run with `--instant-disc`; with a console's read times, a game loads later, and
 the presses land on other screens. Moving a recipe to real read times means timing its presses
-again.
+again. Booting has also grown slower, to about 35 s from 11 to 17: `scripts/benchmark`'s own
+recipes no longer reach its scenes from boot, and it runs only from the states it kept; the
+recipes in `scripts/games.toml` were timed again for it on 2026-11-15.
 
 Underneath, `--save-state path@cycle` and `--load-state path` skip the minutes a game takes to
 reach a scene; `--press button@cycle` and `--stick left:x,y@cycle+cycles` script the controller;

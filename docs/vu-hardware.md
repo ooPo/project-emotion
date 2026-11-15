@@ -139,8 +139,8 @@ had come from memory of another emulator; they're confirmed.
   included, rather than one a pair.
 - MFP's, RGET's and RNEXT's results are ready four cycles on, and a VI an ILW loads waits for
   the load even when an integer instruction writes it meanwhile, as measured.
-- ELENG, ESIN, EEXP and the three EATANs give results a bit or two off in the last place. The
-  EFU's series aren't known exactly yet.
+- The EFU's results were a bit or two off in the last place, computed with the host's floats;
+  measured over many inputs, they're now as below.
 
 ### The EFU's results
 
