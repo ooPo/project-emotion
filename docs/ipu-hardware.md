@@ -154,7 +154,14 @@ NEXT over data, an empty NEXT, REF and REFE all deliver as the manual says.
 
 - **The last few samples.** The rest differ by 1 at halves, which a PS2's fixed-point transform
   rounds differently, or where large coefficients overflow inside the transform: the `-big`
-  suites, whose levels and weights no real stream has, match 94% to 98%.
+  suites, whose levels and weights no real stream has, match 94% to 98%. Counted sample by
+  sample (2026-11-15), the BDEC and IDEC suites differ in 1,492 samples by exactly 1, either way
+  and at either sign, and in 5,901 by more, many by ±511, all far out of range. What doesn't
+  explain it: the MPEG reference decoder's integer transform (Chen–Wang, whose 10-bit clip table
+  looked like the PS2's wrap) or libmpeg2's, both worse than the exact transform and both
+  breaking `bdec-range`; and the exact transform's row results held in fixed point, 0 to 4
+  fraction bits and 12 to 22 bits wide, wrapped or saturated, none of which helps, and whose
+  width changes nothing, so nothing overflows between the passes.
 - **Busy after an error in blocks 2 and 3.** After an error in the third or fourth luma block,
   IPU_CTRL shows the IPU busy, unlike an error in any other block.
 - **IPU_CMD after an error** reads 0x00010000.
