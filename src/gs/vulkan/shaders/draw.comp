@@ -376,9 +376,9 @@ int level_of_detail(int64_t q, int q_exponent, uint l, int k, bool fixed_level) 
             log2_q |= int64_t(1) << bit;
         }
     }
-    const int64_t scaled = log2_q << l;
-    const int64_t lod = int64_t(k) - (scaled >= 0 ? scaled / 64 : -((-scaled + 63) / 64));
-    return int(clamp(lod, int64_t(-(1 << 20)), int64_t(1 << 20)));
+    const int64_t lod = 16 * int64_t(k) - ((log2_q >> 2) << l) + 9;
+    const int64_t sixteenths = lod >= 0 ? lod / 16 : -((-lod + 15) / 16);
+    return int(clamp(sixteenths, int64_t(-(1 << 20)), int64_t(1 << 20)));
 }
 
 int wrap(int coordinate, int size, uint mode, int minimum, int maximum) {
@@ -540,8 +540,9 @@ ivec4 apply_texture(Primitive p, ivec4 vertex, ivec4 t) {
     }
 }
 
-// The texel position and level of detail, from S, T and Q, scaled, or from U and V.
-ivec3 place(Primitive p, int64_t s, int64_t t, int64_t q, int64_t u, int64_t v) {
+// The texel position and level of detail, from S, T and Q, scaled, or from U and V; the level
+// from lod_q, as GsShading's triangles take it once per 2x2 block.
+ivec3 place(Primitive p, int64_t s, int64_t t, int64_t q, int64_t lod_q, int64_t u, int64_t v) {
     ivec3 result;
     if (p.use_uv != 0) {
         result.x = int(u);
@@ -551,7 +552,7 @@ ivec3 place(Primitive p, int64_t s, int64_t t, int64_t q, int64_t u, int64_t v) 
         result.y = texel_coordinate(t, p.exponent_t, q, p.exponent_q, p.tex_h_log2);
     }
     result.z = p.lod_matters != 0u
-                   ? level_of_detail(q, p.exponent_q, p.lod_shift, p.lod_k, p.lod_fixed != 0u)
+                   ? level_of_detail(lod_q, p.exponent_q, p.lod_shift, p.lod_k, p.lod_fixed != 0u)
                    : 0;
     return result;
 }
@@ -613,16 +614,17 @@ Fragment fragment_of(Primitive p, int x, int y, int step) {
                             shade_at(p, 3, x, y));
         }
         if (p.textured != 0) {
+            // The level of detail comes from Q at the top right pixel of the pixel's 2x2 block.
             f.texel = place(p, plane_at(p.planes[5], p, x, y), plane_at(p.planes[6], p, x, y),
-                            plane_at(p.planes[7], p, x, y), coordinate_at(p, 0, x, y),
-                            coordinate_at(p, 1, x, y));
+                            plane_at(p.planes[7], p, x, y), plane_at(p.planes[7], p, x | 1, y & ~1),
+                            coordinate_at(p, 0, x, y), coordinate_at(p, 1, x, y));
         }
     } else if (p.kind == SPRITE) {
         if (p.textured != 0) {
             const int64_t px = int64_t(x) * 16, py = int64_t(y) * 16;
             f.texel = place(p, along(p.sprite_s[0], p.sprite_s[1], p.sprite_x0, p.sprite_x1, px),
                             along(p.sprite_t[0], p.sprite_t[1], p.sprite_y0, p.sprite_y1, py),
-                            p.sprite_q,
+                            p.sprite_q, p.sprite_q,
                             sprite_along(p.sprite_u[0], p.sprite_u[1], p.sprite_x0, p.sprite_x1, px),
                             sprite_along(p.sprite_v[0], p.sprite_v[1], p.sprite_y0, p.sprite_y1, py));
         }
@@ -645,6 +647,7 @@ Fragment fragment_of(Primitive p, int x, int y, int step) {
         if (p.textured != 0) {
             f.texel = place(p, along(p.planes[5].origin, p.planes[5].step_x, s0, n, i),
                             along(p.planes[6].origin, p.planes[6].step_x, s0, n, i),
+                            along(p.planes[7].origin, p.planes[7].step_x, s0, n, i),
                             along(p.planes[7].origin, p.planes[7].step_x, s0, n, i),
                             along(p.planes[8].origin, p.planes[8].step_x, s0, n, i),
                             along(p.planes[9].origin, p.planes[9].step_x, s0, n, i));

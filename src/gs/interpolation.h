@@ -259,11 +259,11 @@ s64 scaled(u32 float_bits, s32 exponent);
 // held to 2^24 sixteenths either way.
 s32 texel_coordinate(s64 s, s32 s_exponent, s64 q, s32 q_exponent, u32 size_log2);
 
-// The level of detail, in sixteenths of a level, as TEX1 gives it: K - log2|Q| * 2^L, the log
-// term rounded down, so the level rounded up, with log2 worked out to 10 bits below the point. K is TEX1's 12-bit field, sixteenths
-// already. With LCM set, it's K alone. A PS2 picks the same levels for 85% of pixels measured
-// (gs-probe's marked-mipmaps), where Q's exponent and 4 bits of its mantissa got 75%; the rest
-// most likely differ in how Q is interpolated.
+// The level of detail, in sixteenths of a level, rounded down, as TEX1 gives it: K - log2|Q| *
+// 2^L, with log2|Q| cut down to 8 bits below the point and the level raised by 9/256, as
+// gs-probe's q-ramps cross levels. K is TEX1's 12-bit field, sixteenths already. With LCM set,
+// it's K alone. A triangle passes the Q of the top right pixel of each 2x2 block, as a PS2
+// changes level only at even columns and rows (docs/gs-hardware.md, "Mipmaps").
 s32 level_of_detail(s64 q, s32 q_exponent, u32 l, s32 k, bool fixed);
 
 // The value at `position` along a line from `from` at `start` to `to` at `end`, rounded down,

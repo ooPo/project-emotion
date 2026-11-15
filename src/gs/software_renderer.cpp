@@ -212,9 +212,13 @@ private:
     }
 
     // Sets a fragment's texel position and level of detail from S, T and Q, scaled, or from U and
-    // V, in sixteenths.
+    // V, in sixteenths; the level from lod_q, which a triangle takes once per 2x2 block.
     void place(Fragment& f, s64 s, s32 exponent_s, s64 t, s32 exponent_t, s64 q, s32 exponent_q,
                s64 u, s64 v) const {
+        place(f, s, exponent_s, t, exponent_t, q, q, exponent_q, u, v);
+    }
+    void place(Fragment& f, s64 s, s32 exponent_s, s64 t, s32 exponent_t, s64 q, s64 lod_q,
+               s32 exponent_q, s64 u, s64 v) const {
         if (p_.use_uv) {
             f.u = static_cast<s32>(u);
             f.v = static_cast<s32>(v);
@@ -222,7 +226,8 @@ private:
             f.u = texel_coordinate(s, exponent_s, q, exponent_q, tex_w_log2_);
             f.v = texel_coordinate(t, exponent_t, q, exponent_q, tex_h_log2_);
         }
-        f.lod = lod_matters_ ? level_of_detail(q, exponent_q, lod_shift_, lod_k_, lod_fixed_) : 0;
+        f.lod = lod_matters_ ? level_of_detail(lod_q, exponent_q, lod_shift_, lod_k_, lod_fixed_)
+                             : 0;
     }
 
     void draw_point() {
@@ -369,8 +374,13 @@ private:
                     f.fog = static_cast<s32>(shading.at(4, x, y));
                 }
                 if (textured) {
+                    // The level of detail comes from Q at the top right pixel of the pixel's 2x2
+                    // block: a PS2 changes level only at even columns and rows (gs-probe's
+                    // q-ramps and marked-mipmaps).
+                    const s64 lod_q = lod_matters_ ? q.at(x | 1, y & ~1) : 0;
                     place(f, s_row->value(), exponent_s, t_row->value(), exponent_t, q_row->value(),
-                          exponent_q, shading.coordinate_at(0, x, y), shading.coordinate_at(1, x, y));
+                          lod_q, exponent_q, shading.coordinate_at(0, x, y),
+                          shading.coordinate_at(1, x, y));
                     for (GsPlane::Row* row : {&*s_row, &*t_row, &*q_row}) {
                         row->step();
                     }

@@ -2634,6 +2634,16 @@ the long edge, so the model mirrored the triangle; the console treats a flat bot
 side. With one condition on mirroring, the suite went from 25,775 values off to 154, and random
 triangles' remaining misses fell by a fifth.
 
+### Levels of detail by the block
+
+*Observed.* Where a mipmapped triangle changed level, the console's crossing fell past the exact
+value by anything from none to a sixteenth and a half of a level, which looked like an imprecise
+logarithm. Two bands crossing at the same Q, 9 pixels apart, differed by 3 pixels, and the bands
+fell into two sets by whether they started on an even pixel. Every level change in four suites is
+on an even column or row: the GS picks the level once per 2x2 block. Taking Q at the block's top
+right pixel halved `q-ramps`' misses. Random triangles' remaining level misses didn't move, so
+what they hold is something else.
+
 ## Still unexplained
 
 - What the block at `0x1A000000` is.

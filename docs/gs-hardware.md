@@ -517,6 +517,20 @@ of detail could be set beside the level chosen:
   level, and a few triangles hold most of them, off by 1 to 2 levels one way, the console's level
   climbing faster across them than log2|Q| does. What does that isn't known; suites with Q varying
   one way at a time, as the colour and depth ramps vary, would show it.
+- **One level per 2x2 block** (2026-11-14). Every place a triangle's level changes, in `q-ramps`,
+  `marked-mipmaps`, `marked-bilinear-mipmaps` and `game-filters` (611 changes between
+  neighbours), is at an even column or an even row: a PS2 works the level of detail out once for
+  each 2x2 block of the screen. That is why the crossings looked to fall past the exact value by
+  no rule: a band starting on an odd pixel crossed 3 pixels away from one starting on an even
+  one, at the same Q. In level terms the lag is constant, about 0.6 of a sixteenth whatever L is,
+  where in pixels it ran from 1 to 24.
+- **Taken at the block's top right pixel, log2|Q| cut down to 8 bits, the level 9/256 higher.**
+  That fits `q-ramps` best (696 pixels differing rather than 1,576) and `marked-mipmaps` too (87
+  of 667 nearest-level pixels rather than 96), and leaves random triangles' level misses where
+  they were across the three random suites (485 of 4,889 rather than 482); the block's top left
+  pixel suits those slightly better (465) and `q-ramps` worse (860), with no single point best
+  for both. Both renderers do this now (`level_of_detail()`, the block's Q from GsPlane::at()).
+  L of 3 lags more than the rest, about a sixteenth, which nothing here explains.
 
 ### Filters without mipmaps
 

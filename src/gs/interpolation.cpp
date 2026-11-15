@@ -421,12 +421,13 @@ s32 level_of_detail(s64 q, s32 q_exponent, u32 l, s32 k, bool fixed) {
             log2_q |= s64{1} << bit;
         }
     }
-    // K - log2|Q| * 2^L, in sixteenths of a level, with the log term rounded down, so the level
-    // rounded up: gs-probe's q-ramps cross levels later than the exact value, by up to a
-    // sixteenth, and differ in 1,576 pixels rather than 2,908.
-    const s64 scaled = log2_q << l;
-    const s64 lod = s64{k} - (scaled >= 0 ? scaled / 64 : -((-scaled + 63) / 64));
-    return static_cast<s32>(std::clamp<s64>(lod, -(1 << 20), 1 << 20));
+    // K - log2|Q| * 2^L, with log2|Q| cut down to 8 bits below the point and the level raised
+    // by 9/256: gs-probe's q-ramps cross levels later than the exact value, by about 0.6 of a
+    // sixteenth, more where L is 3. In 1/256ths of a level, rounded down to sixteenths, which
+    // rounds to a level as the exact value would.
+    const s64 lod = 16 * s64{k} - ((log2_q >> 2) << l) + 9;
+    const s64 sixteenths = lod >= 0 ? lod / 16 : -((-lod + 15) / 16);
+    return static_cast<s32>(std::clamp<s64>(sixteenths, -(1 << 20), 1 << 20));
 }
 
 s64 along(s64 from, s64 to, s64 start, s64 end, s64 position) {
