@@ -2611,6 +2611,18 @@ exactly: one on the precise chain, one cut down to 4 bits, and steps back rounde
 anchored at their third pixel then fit every pixel of 9 depth suites. Across all of Z32 it was
 far worse at first, as the reciprocal colour uses is only good to a part in a million: 40 bits.
 
+### Z that folds under a 16-bit frame
+
+*Observed.* Gran Turismo 4 draws a PSMCT16 frame over a PSMZ24 buffer, and the console wrote Z for
+only half of each 32 by 32 square. Points whose Z named them showed the buffer is paged as the
+frame is, holding half its Z: a pixel's Z goes where the usual layout keeps another pixel, x
+taking bit 5 from y and y bit 4 from x, so rows 16 apart share a Z. A PSMCT16S frame doesn't
+fold. Once the renderers folded Z, a probe failed only in full runs: the draw thread's bands of
+8 rows raced on the shared words, as did the GPU's invocations. A PS2 takes the two rows in
+order, so the draw thread now draws such a primitive whole, and the GPU draws its batch in tiles
+32 rows tall, each invocation taking both rows. Drawing them on the CPU instead had cost Katamari
+Damacy a third of its speed, because its batches fold too.
+
 ## Still unexplained
 
 - What the block at `0x1A000000` is.

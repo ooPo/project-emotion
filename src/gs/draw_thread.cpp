@@ -231,7 +231,9 @@ void GsDrawThread::draw_batch(std::span<const Job> batch) {
             continue;
         }
 
-        if (targets_alias(primitive)) {
+        // Targets that alias, or Z that folds under a 16-bit frame (z_folded()), share bytes
+        // between rows that different bands draw, so one thread draws them whole, in order.
+        if (targets_alias(primitive) || (bit(primitive.test, 16) != 0 && z_folded(primitive))) {
             flush(i);
             const auto started = std::chrono::steady_clock::now();
             renderer_->draw(primitive, vram_, *batch[i].clut);

@@ -61,7 +61,7 @@ struct GpuPrimitive {
     s32 exact; // A small triangle, whose planes are exact: see GsPlane
     s32 second_edge[4];
     s32 third_edge[4];
-    s32 padding;
+    s32 z_folded; // See z_folded() in gs/gs_renderer.h
     s64 area;
     // Z, red, green, blue, alpha, S, T and Q scaled, U, V and fog. A line's hold its values at
     // its first vertex in `origin` and at its second in `step_x`; a point's, its own in `origin`.

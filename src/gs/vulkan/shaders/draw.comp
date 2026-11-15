@@ -91,7 +91,7 @@ struct Primitive {
     int exact;
     int second_edge[4];
     int third_edge[4];
-    int padding;
+    int z_folded;
     int64_t area;
     Plane planes[11];
 
@@ -178,6 +178,7 @@ layout(push_constant) uniform Batch {
     uint clut_base;
     uint tile_base;
     uint index_base;
+    uint tall; // Tiles 32 rows tall, each invocation drawing its pixel and the one 16 below
 } batch;
 
 
@@ -711,7 +712,14 @@ void shade(Primitive p, int x, int y, int step) {
     }
 
     const uint z = min(f.z, p.z_limit);
-    const uint z_address = address_of(p.z_psm, p.z_base, p.frame_width, x, y);
+    // Under a 16-bit frame a 32- or 24-bit Z buffer folds, as fold_z() in gs/gs_renderer.h.
+    uint zx = uint(x), zy = uint(y);
+    if (p.z_folded != 0) {
+        const uint x5 = zx & 32u;
+        zx = (zx & ~32u) | (zy & 32u);
+        zy = (zy & ~16u) | (x5 >> 1);
+    }
+    const uint z_address = address_of(p.z_psm, p.z_base, p.frame_width, int(zx), int(zy));
     if ((p.flags & DEPTH_TEST) != 0) {
         const uint stored = read_pixel(p.z_psm, z_address);
         const bool passes = p.z_method == 1u || (p.z_method == 2u && z >= stored) ||
@@ -760,31 +768,38 @@ void shade(Primitive p, int x, int y, int step) {
     write_pixel(p.frame_psm, frame_address, is_16_bit(p.frame_psm) ? pack_ct16(value) : value);
 }
 
+void draw_at(const Primitive p, const int x, const int y) {
+    if (x < p.first_x || x > p.last_x || y < p.first_y || y > p.last_y) {
+        return;
+    }
+    int step = 0;
+    if (p.kind == TRIANGLE) {
+        for (int edge = 0; edge < 3; ++edge) {
+            if (edge_function(p, edge, x, y) < int64_t(p.least[edge])) {
+                return;
+            }
+        }
+    } else if (p.kind == LINE) {
+        if (!line_draws(p, x, y)) {
+            return;
+        }
+    } else if (p.kind == POINT && (x != p.line_x0 || y != p.line_y0)) {
+        return;
+    }
+    shade(p, x, y, step);
+}
+
+// Under a 16-bit frame, rows 16 apart share Z (z_folded()), so a tall batch draws both in one
+// invocation, the upper first for each primitive, as the CPU and a PS2 take them.
 void main() {
     const uvec4 tile = tiles[batch.tile_base + gl_WorkGroupID.x];
     const int x = int(tile.x + gl_LocalInvocationID.x);
     const int y = int(tile.y + gl_LocalInvocationID.y);
     for (uint k = 0u; k < tile.w; ++k) {
         const Primitive p = primitives[batch.primitive_base + indices[batch.index_base + tile.z + k]];
-        if (x < p.first_x || x > p.last_x || y < p.first_y || y > p.last_y) {
-            continue;
+        draw_at(p, x, y);
+        if (batch.tall != 0u) {
+            draw_at(p, x, y + 16);
         }
-        int step = 0;
-        if (p.kind == TRIANGLE) {
-            bool inside = true;
-            for (int edge = 0; edge < 3; ++edge) {
-                inside = inside && edge_function(p, edge, x, y) >= int64_t(p.least[edge]);
-            }
-            if (!inside) {
-                continue;
-            }
-        } else if (p.kind == LINE) {
-            if (!line_draws(p, x, y)) {
-                continue;
-            }
-        } else if (p.kind == POINT && (x != p.line_x0 || y != p.line_y0)) {
-            continue;
-        }
-        shade(p, x, y, step);
     }
 }

@@ -82,6 +82,7 @@ std::optional<GpuPrimitive> gpu_primitive_of(const GsPrimitive& p, u32 clut_inde
     g.z_method = static_cast<u32>(bits(p.test, 18, 17));
     g.z_limit = g.z_psm == 0x30 ? 0xFFFFFFFF : g.z_psm == 0x31 ? 0xFFFFFF : 0xFFFF;
     g.z_psm = static_cast<u32>(z_buffer_layout(p)); // Its layout, which addresses it
+    g.z_folded = z_folded(p) ? 1 : 0;
     g.alpha_method = static_cast<u32>(bits(p.test, 3, 1));
     g.alpha_reference = static_cast<s32>(bits(p.test, 11, 4));
     g.alpha_fail = static_cast<u32>(bits(p.test, 13, 12));

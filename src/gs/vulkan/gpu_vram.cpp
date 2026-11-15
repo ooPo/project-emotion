@@ -41,6 +41,7 @@ struct DrawConstants {
     u32 clut_base;
     u32 tile_base;
     u32 index_base;
+    u32 tall;
 };
 
 // Matches the draw shader's Format.
@@ -303,7 +304,8 @@ void GpuVram::draw(std::span<const GpuPrimitive> primitive_list,
     }
 
     // Each 16x16 tile lists the primitives that could touch it, in order, so its pixels walk
-    // only those.
+    // only those. Where Z is folded under a 16-bit frame (z_folded()), rows 16 apart share Z, so
+    // tiles are 16x32 and each invocation draws both rows, in order.
     std::vector<u32>& index_list = tile_indices_;
     std::vector<std::array<u32, 4>>& tile_list = tiles_;
     index_list.clear();
@@ -312,6 +314,9 @@ void GpuVram::draw(std::span<const GpuPrimitive> primitive_list,
         tile_lists_[tile].clear();
     }
     touched_tiles_.clear();
+    const bool tall = std::ranges::any_of(primitive_list,
+                                          [](const GpuPrimitive& p) { return p.z_folded != 0; });
+    const int row_shift = tall ? 5 : 4;
     for (u32 i = 0; i < primitive_list.size(); ++i) {
         const GpuPrimitive& p = primitive_list[i];
         if (p.first_x > p.last_x || p.first_y > p.last_y) {
@@ -319,8 +324,8 @@ void GpuVram::draw(std::span<const GpuPrimitive> primitive_list,
         }
         const s32 left = std::clamp(p.first_x, 0, 2047) >> 4;
         const s32 right = std::clamp(p.last_x, 0, 2047) >> 4;
-        const s32 top = std::clamp(p.first_y, 0, 2047) >> 4;
-        const s32 bottom = std::clamp(p.last_y, 0, 2047) >> 4;
+        const s32 top = std::clamp(p.first_y, 0, 2047) >> row_shift;
+        const s32 bottom = std::clamp(p.last_y, 0, 2047) >> row_shift;
         for (s32 ty = top; ty <= bottom; ++ty) {
             for (s32 tx = left; tx <= right; ++tx) {
                 const auto tile = static_cast<u32>(ty * 128 + tx);
@@ -336,7 +341,7 @@ void GpuVram::draw(std::span<const GpuPrimitive> primitive_list,
     }
     for (const u32 tile : touched_tiles_) {
         const std::vector<u32>& list = tile_lists_[tile];
-        tile_list.push_back({(tile % 128) * 16, (tile / 128) * 16,
+        tile_list.push_back({(tile % 128) * 16, (tile / 128) << row_shift,
                              static_cast<u32>(index_list.size()), static_cast<u32>(list.size())});
         index_list.insert(index_list.end(), list.begin(), list.end());
     }
@@ -357,7 +362,8 @@ void GpuVram::draw(std::span<const GpuPrimitive> primitive_list,
                                       static_cast<u32>(at[primitives] / sizeof(GpuPrimitive)),
                                   .clut_base = static_cast<u32>(at[cluts] / sizeof(u32)),
                                   .tile_base = static_cast<u32>(at[tiles] / sizeof(tile_list[0])),
-                                  .index_base = static_cast<u32>(at[indices] / sizeof(u32))};
+                                  .index_base = static_cast<u32>(at[indices] / sizeof(u32)),
+                                  .tall = tall ? 1u : 0u};
 
     const VkCommandBuffer commands = context_.recording();
     vkCmdBindPipeline(commands, VK_PIPELINE_BIND_POINT_COMPUTE, draw_pipeline_.pipeline);

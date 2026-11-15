@@ -75,6 +75,23 @@ inline Psm z_buffer_psm(const GsPrimitive& p) {
 // How the Z buffer is laid out in VRAM. A Z format's blocks are its CT twin's, renumbered; but
 // with the frame in a Z format too, a PS2 lays the Z buffer out as the twin, as measured. So the
 // Z buffer is always laid out the other way from the frame.
+// Under a PSMCT16 frame, a 32- or 24-bit Z buffer is addressed with the frame's page geometry, a
+// 64 by 64 pixel page holding only half their Z: pixel (x, y)'s Z goes where the usual layout
+// keeps (x', y'), x with bit 5 taken from y and y with bit 4 taken from x's bit 5. So rows 16
+// apart share Z. Measured with gs-probe's z-under-16-bit-frames suites, as Gran Turismo 4 draws.
+// A PSMCT16S frame doesn't do this (game-buffers).
+inline bool z_folded(const GsPrimitive& p) {
+    const u32 frame = p.frame >> 24 & 0x3F;
+    const u32 z = (p.zbuf >> 24 & 0xF) | 0x30;
+    return frame == 0x02 && (z == 0x30 || z == 0x31);
+}
+
+inline void fold_z(u32& x, u32& y) {
+    const u32 x5 = x & 32;
+    x = (x & ~32u) | (y & 32);
+    y = (y & ~16u) | (x5 >> 1);
+}
+
 inline Psm z_buffer_layout(const GsPrimitive& p) {
     const Psm psm = z_buffer_psm(p);
     const bool frame_is_z = (p.frame >> 24 & 0x30) == 0x30;

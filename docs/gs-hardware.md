@@ -518,9 +518,18 @@ elsewhere here (Gouraud colour's remaining steps, AA1, levels of detail from Q) 
   31 land where rows 0 to 15 belong in the usual layout, and, drawn later, write over them; rows
   48 to 63 land where the usual layout puts nothing, over rows 32 to 47. Every Z is written
   whole, nothing lands outside the buffer's two pages, and it's the same wherever the frame is
-  and for PSMZ24 and PSMZ32 alike. With a PSMCT32 frame the same points land as expected. No
-  simple offset from either 16-bit Z layout explains the addresses; it wants the block layouts
-  worked through.
+  and for PSMZ24 and PSMZ32 alike. With a PSMCT32 frame the same points land as expected.
+
+  `z-under-16-bit-frames-3` pins the rule down. The Z buffer keeps its own block layout but is
+  paged as the frame is, so a 64 by 64 page of pixels holds only 8KB of Z: pixel (x, y)'s Z
+  goes where the usual layout keeps (x', y'), with x' = x with bit 5 taken from y, and y' = y
+  with bit 4 taken from x's bit 5. Rows 16 apart, in the same column, share a Z, and nothing
+  else does. A PSMCT16S frame doesn't do this (`game-buffers`). The renderers fold Z this way
+  (`z_folded()` and `fold_z()` in `gs/gs_renderer.h`), and every Z suite and `game-buffers`
+  match the console. Since the two rows' depth tests and writes depend on each other, order
+  matters: the draw thread draws such a primitive whole instead of in bands, and the GPU
+  renderer draws a batch holding one in 16 by 32 tiles, each invocation taking a pixel and the
+  one 16 rows below, upper first, primitive by primitive, as the CPU does.
 
 ### Texture formats and functions
 

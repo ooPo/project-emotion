@@ -112,6 +112,7 @@ public:
         z_psm_ = z_buffer_psm(p_);
         // With the depth test off (ZTE 0), every pixel passes and none writes Z, as measured.
         z_write_ = !bit(p_.zbuf, 32) && bit(p_.test, 16);
+        z_folded_ = z_folded(p_);
         z_limit_ = z_psm_ == Psm::Z32 ? 0xFFFFFFFF : z_psm_ == Psm::Z24 ? 0xFFFFFF : 0xFFFF;
 
         scissor_x0_ = static_cast<s32>(bits(p_.scissor, 10, 0));
@@ -575,7 +576,11 @@ private:
 
     bool depth_passes(s32 x, s32 y, u32 z) const {
         const auto stored = [&] {
-            return z_surface_.read(static_cast<u32>(x), static_cast<u32>(y));
+            u32 zx = static_cast<u32>(x), zy = static_cast<u32>(y);
+            if (z_folded_) {
+                fold_z(zx, zy);
+            }
+            return z_surface_.read(zx, zy);
         };
 
         switch (depth_method_) {
@@ -672,7 +677,11 @@ private:
         }
 
         if (write_depth) {
-            z_surface_.write(static_cast<u32>(f.x), static_cast<u32>(f.y), z);
+            u32 zx = static_cast<u32>(f.x), zy = static_cast<u32>(f.y);
+            if (z_folded_) {
+                fold_z(zx, zy);
+            }
+            z_surface_.write(zx, zy, z);
         }
 
         if (!write_color) {
@@ -705,6 +714,7 @@ private:
     GsBand band_;
     VramSurface frame_surface_;
     VramSurface z_surface_;
+    bool z_folded_ = false;
 
     Psm frame_psm_;
     u32 frame_mask_;
