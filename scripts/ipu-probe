@@ -389,6 +389,45 @@ def bdec_range():
     return probe
 
 
+
+def bdec_pairs():
+    """Two coefficients to a block, where bdec-range has one, to show where the inverse DCT loses
+    range, which one coefficient alone never shows. Non-intra macroblocks with one coded block,
+    flat weights of 16 and a quantiser code of 1, so each coefficient is 2 * level + 1: a large
+    DC and one coefficient at a chosen place in the scan, at sizes that take some of the block's
+    samples out of range and leave others in it."""
+    probe = Probe()
+    flat = bytes([16] * 64)
+    for dc in (400, 700, -700):
+        stream = mpeg.Bits()
+        count = 0
+        for position in (1, 2, 3, 5, 9, 14, 20, 35, 63):
+            for level in (100, 300, 600, -600):
+                stream.code(TABLES.patterns[32])
+                put_coefficients(stream, [(0, dc), (position - 1, level)], 0, True, False)
+                count += 1
+        run_fixed_bdecs(probe, f"DC {dc} and one more", 0, False, stream, [1] * count, flat, flat)
+    return probe
+
+
+def bdec_pairs_random():
+    """As bdec_pairs, two coefficients at random places in the scan at moderate random sizes, so
+    the samples a PS2 rounds differently from the exact transform, by 1, can be set beside the
+    exact values, in blocks simple enough to work out by hand."""
+    rng = random.Random("bdec pairs")
+    probe = Probe()
+    flat = bytes([16] * 64)
+    for group in range(4):
+        stream = mpeg.Bits()
+        for _ in range(64):
+            first, second = sorted(rng.sample(range(64), 2))
+            levels = [rng.choice([-1, 1]) * rng.randint(1, 250) for _ in range(2)]
+            stream.code(TABLES.patterns[32])
+            put_coefficients(stream, [(first, levels[0]), (second - first - 1, levels[1])], 0,
+                             True, False)
+        run_fixed_bdecs(probe, f"random pairs {group}", 0, False, stream, [1] * 64, flat, flat)
+    return probe
+
 def bdec_errors():
     """An error in each block of a macroblock, to see what a PS2 sends before it, and what can
     follow a macroblock."""
@@ -651,6 +690,8 @@ SUITES = {
     "bdec-mpeg1-non-intra": bdec_suite(False, mpeg1=True),
     "bdec-edges": bdec_edges,
     "bdec-range": bdec_range,
+    "bdec-pairs": bdec_pairs,
+    "bdec-pairs-random": bdec_pairs_random,
     "bdec-errors": bdec_errors,
     "vdec": vdec_suite,
     "fdec": fdec_suite,

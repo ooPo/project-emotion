@@ -162,6 +162,16 @@ NEXT over data, an empty NEXT, REF and REFE all deliver as the manual says.
   breaking `bdec-range`; and the exact transform's row results held in fixed point, 0 to 4
   fraction bits and 12 to 22 bits wide, wrapped or saturated, none of which helps, and whose
   width changes nothing, so nothing overflows between the passes.
+
+  Blocks of two coefficients (`bdec-pairs`, a large DC and one more coefficient at chosen
+  places; `bdec-pairs-random`, two at random places and sizes) narrow it. Out of range, two
+  coefficients wrap exactly as the emulator has it: every one of 23,296 samples matches but 195,
+  and those are off by exactly 1, each with an exact value within 0.021 of a half, either way.
+  So the large differences need more coefficients than two, and the small ones are the
+  transform's precision deciding near-halves. Separable fixed-point transforms (cosines at 10 to
+  16 bits, 0 to 8 fraction bits between the passes, rows or columns first, every rounding) do no
+  better than the exact one; summing each coefficient's contribution rounded to 7 fraction bits,
+  as distributed arithmetic would, gets 160 wrong rather than 195, closer but not it.
 - **Busy after an error in blocks 2 and 3.** After an error in the third or fourth luma block,
   IPU_CTRL shows the IPU busy, unlike an error in any other block.
 - **IPU_CMD after an error** reads 0x00010000.
