@@ -794,7 +794,7 @@ void shade(Primitive p, int x, int y, int step, int coverage, bool fringe) {
             return;
         }
     }
-    if (write_depth && !fringe) { // AA1's fringe is tested against Z but doesn't write it
+    if (write_depth && !fringe) { // AA1's edges are tested against Z but don't write it
         write_pixel(p.z_psm, z_address, z);
     }
     if (!write_color) {
@@ -858,7 +858,7 @@ void draw_at(const Primitive p, const int x, const int y) {
         if (antialiased) {
             const int coverage = line_coverage(p, x, y);
             if (coverage > 0) {
-                shade(p, x, y, step, coverage, false);
+                shade(p, x, y, step, coverage, true); // An AA1 line writes no Z
             }
             return;
         }

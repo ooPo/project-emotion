@@ -602,8 +602,9 @@ These match a PS2's apart from what's already described above:
 
 ### Antialiasing
 
-Measured with `antialiased` (flat AA1 lines and triangles, blended and not, over a random frame)
-and the PS2SDK cube frame, 2026-11-15:
+Measured with `antialiased` (flat AA1 lines and triangles, blended and not, over a random frame),
+`antialiased-2` and `z-antialiased-2` (every kind of primitive with AA1, flat, blended, Gouraud
+and fogged, the Z buffer read back too) and the PS2SDK cube frame, 2026-11-15:
 
 - **Coverage is a distance across the minor axis, not an area.** A triangle's pixels whose
   centres are inside it cover 128. It also draws the pixels whose centres are less than a pixel
@@ -622,13 +623,19 @@ and the PS2SDK cube frame, 2026-11-15:
 - **The fringe is tested against Z but doesn't write it.** The cube's faces meet along edges
   each fringes, and with the fringe writing Z the second face's fringe failed the test: 607 of
   the frame's pixels differed, and without it 61.
+- **A line with AA1 writes no Z at all**, where a triangle's own pixels do (`z-antialiased-2`:
+  the emulator had written 1,014 Z values the console didn't).
+- **Points and sprites ignore AA1.** In every variant they match the same primitives without
+  it, pixel for pixel, as Gran Turismo 4's AA1 points draw.
 
 Both renderers do this for lines and triangles (`draw_antialiased()` and the shader's
 `fringe_coverage()` and `line_coverage()`), row by row with each triangle's own pixels.
 `antialiased` went from 6,344 pixels differing to 383, all where triangles' corners and lines'
-ends are, and the cube from 665 to 61. Not measured: points and sprites with AA1, which draw as
-without it (GT4 draws points with AA1); whether a line's pixels write Z; how the corners and
-ends are decided.
+ends are, and the cube from 665 to 61; `antialiased-2` differs in 763, mostly the Gouraud
+colour rule's known steps, inside triangles and just outside them, and the corners. The GPU bins
+an AA1 line two pixels past its ends rather than one, since a column the diamond rule draws past
+an end spreads to the pixel beyond. Not known: how the corners and ends are decided, and whether
+a line's pixels are tested against Z.
 
 ### Whole frames
 

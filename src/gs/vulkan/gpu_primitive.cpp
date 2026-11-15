@@ -132,11 +132,13 @@ std::optional<GpuPrimitive> gpu_primitive_of(const GsPrimitive& p, u32 clut_inde
             g.line_x1 = b.x;
             g.line_y1 = b.y;
             g.line_x_major = line.x_major ? 1 : 0;
-            // Every pixel it can draw is within a pixel of its ends.
-            g.first_x = std::max(std::min(a.x, b.x) / 16 - 1, scissor_x0);
-            g.last_x = std::min(std::max(a.x, b.x) / 16 + 1, scissor_x1);
-            g.first_y = std::max(std::min(a.y, b.y) / 16 - 1, scissor_y0);
-            g.last_y = std::min(std::max(a.y, b.y) / 16 + 1, scissor_y1);
+            // Every pixel it can draw is within a pixel of its ends; with AA1, two, as a column
+            // the diamond rule draws past an end spreads to the pixel beyond (antialiased-2).
+            const s32 margin = antialiased(p) ? 2 : 1;
+            g.first_x = std::max(std::min(a.x, b.x) / 16 - margin, scissor_x0);
+            g.last_x = std::min(std::max(a.x, b.x) / 16 + margin, scissor_x1);
+            g.first_y = std::max(std::min(a.y, b.y) / 16 - margin, scissor_y0);
+            g.last_y = std::min(std::max(a.y, b.y) / 16 + margin, scissor_y1);
             if (p.gouraud || p.fogged) {
                 g.shading = line_shading_of(p);
             }

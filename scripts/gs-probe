@@ -2017,6 +2017,46 @@ def antialiased(seed):
     return commands
 
 
+
+def antialiased_2(seed):
+    """AA1 on every kind of primitive, a kind to a cell in turn: points (eight to a cell), sprites,
+    lines and triangles, each flat and opaque, flat and blended, Gouraud, or fogged toward a
+    random colour, as GT4 draws its points. Over a random frame, with the Z buffer cleared and
+    each vertex's Z its red, never 0, so z-antialiased-2 shows which pixels write Z: whether a
+    line's do, and a triangle's fringe."""
+    random_ = random.Random(seed)
+    commands = Commands()
+    setup(commands)
+    clear(commands)
+    random_background(commands, random_, FRAME_PAGE)
+    kinds = [POINT, SPRITE, LINE, TRIANGLE]
+    for index, (x, y) in enumerate(cells()):
+        scissor(commands, x, y, x + CELL - 1, y + CELL - 1)
+        commands.reg(ALPHA_1, 0 | 1 << 2 | 0 << 4 | 1 << 6)  # A = Cs, B = Cd, C = As, D = Cd
+        commands.reg(FOGCOL, random_.getrandbits(24))
+        kind = kinds[index % 4]
+        variant = (index // 4) % 4  # Flat, blended, Gouraud, fogged
+        attributes = AA1 | (BLENDED if variant == 1 else 0) | (GOURAUD if variant == 2 else 0) | \
+            (FOGGED if variant == 3 else 0)
+        vertices = {POINT: 1, SPRITE: 2, LINE: 2, TRIANGLE: 3}[kind]
+        for _ in range(8 if kind == POINT else 1):
+            commands.reg(PRIM, kind | attributes)
+            red = random_.randrange(1, 256)
+            rest = [random_.randrange(256) for _ in range(3)]
+            for _ in range(vertices):
+                if variant == 2:  # Gouraud: each vertex its own colour
+                    red = random_.randrange(1, 256)
+                    rest = [random_.randrange(256) for _ in range(3)]
+                color(commands, red, *rest)
+                px, py = point_in(random_, x, y, index % 3)
+                if variant == 3:
+                    commands.reg(XYZF2, px | (py << 16) | (red << 32) |
+                                 (random_.randrange(256) << 56))
+                else:
+                    vertex(commands, px, py, red)
+    commands.read(FRAME_PAGE, PSMCT32)
+    return commands
+
 def z_formats(seed):
     """Sprites drawn into frames in PSMZ24 and PSMCT16S, and with a depth buffer in PSMZ16S,
     each read back raw. Sprites, with one Z, keep this to the formats."""
@@ -2141,13 +2181,15 @@ SUITES = {
     "z-under-16-bit-frames-3": z_under_16_bit_frames_3,
     "reciprocal-sweep": lambda: reciprocal_sweep(0),
     "reciprocal-sweep-2": lambda: reciprocal_sweep(1),
+    "antialiased-2": lambda: antialiased_2(46),
 }
 # Each colour suite again, measuring depth: the same triangles, red as Z, named z-<suite>.
 for _name in ["unit-ramps", "ramps", "shallow-ramps", "shallow-ramps-3", "vertical-ramps",
               "slanted-ramps", "left-slanted-ramps", "bent-left-ramps", "slanted-ramps-down",
               "edge-slope-ramps-down", "edge-slope-ramps-up", "gouraud-triangles", "invariance",
               "half-ramps", "bottom-left-ramps", "bottom-left-ramps-down",
-              "bottom-left-ramps-vertical", "reciprocal-sweep", "reciprocal-sweep-2"]:
+              "bottom-left-ramps-vertical", "reciprocal-sweep", "reciprocal-sweep-2",
+              "antialiased-2"]:
     SUITES["z-" + _name] = as_depth(SUITES[_name])
 
 

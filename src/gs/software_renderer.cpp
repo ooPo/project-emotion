@@ -49,7 +49,8 @@ struct Fragment {
     s32 v;
     s32 lod; // Level of detail, in sixteenths of a level
     s32 coverage = 128; // With AA1, how much of the pixel the primitive covers, of 128
-    bool fringe = false; // One of the pixels AA1 adds outside a triangle's edges
+    bool fringe = false; // AA1's coverage of an edge, which doesn't write Z: a triangle's
+                         // fringe, or any of a line's pixels
 };
 
 // Division rounding down, for AA1's coverage.
@@ -326,6 +327,7 @@ private:
                 }
                 g.fog = static_cast<s32>(shading.at(4, g.x, g.y));
                 g.coverage = static_cast<s32>(coverage);
+                g.fringe = true; // An AA1 line writes no Z (z-antialiased-2)
                 shade(g);
             }
         }
@@ -843,7 +845,8 @@ private:
         }
 
         if (f.fringe) {
-            write_depth = false; // AA1's fringe is tested against Z but doesn't write it (cube)
+            write_depth = false; // AA1's edges are tested against Z but don't write it (cube,
+                                 // z-antialiased-2)
         }
         if (write_depth) {
             u32 zx = static_cast<u32>(f.x), zy = static_cast<u32>(f.y);

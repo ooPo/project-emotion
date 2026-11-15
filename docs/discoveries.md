@@ -2662,8 +2662,8 @@ fringe stopped writing Z.
   The BIOS tolerates them reading as zero so far.
 - How the GS finds depth's reciprocal: by the area's bits alone, it sometimes errs high at
   about the 32nd bit, never for areas of 9 significant bits or fewer (`z-reciprocal-sweep`).
-- How AA1 decides the pixels at a triangle's corners and a line's ends, what it does to Z on
-  lines, and what it does for points and sprites.
+- How AA1 decides the pixels at a triangle's corners and a line's ends, and whether an AA1
+  line's pixels are tested against Z.
 - `DMACINTEN`'s reset value, and whether SIF needs its SBUS interrupts.
 - How the IOP's timer gates behave, which aren't modelled.
 - What the writes to CDVD registers `0x1F402006` and `0x1F40203A` do.

@@ -1,6 +1,6 @@
 # Accuracy status
 
-Written by `scripts/accuracy-status` on 2026-11-15, at commit `e578dbf`. Don't edit it by hand: run the script again. [accuracy-testing.md](accuracy-testing.md) says how probes are made and what these numbers mean; [tests/hardware/README.md](../tests/hardware/README.md) describes each probe and its files.
+Written by `scripts/accuracy-status` on 2026-11-15, at commit `e1155fb`. Don't edit it by hand: run the script again. [accuracy-testing.md](accuracy-testing.md) says how probes are made and what these numbers mean; [tests/hardware/README.md](../tests/hardware/README.md) describes each probe and its files.
 
 Every row is a suite whose answers from a real PS2 are kept in `tests/hardware/results`, replayed through the emulator's reference implementation (the EE and VUs interpreted, the GS drawing on the CPU) and compared value by value. "Differ" counts what the emulator gets wrong, in the suite's own unit; many are known and written up as open in the hardware docs.
 
@@ -10,14 +10,14 @@ Checked with the JIT and the Vulkan renderer on 2026-11-15: identical on every s
 
 | Family | Suites kept | Matching the PS2 fully |
 |---|---|---|
-| GS drawing | 104 | 48 |
+| GS drawing | 106 | 48 |
 | Whole GS frames | 3 | 1 |
 | GIF | 8 | 8 |
 | VU1 | 22 | 16 |
 | IPU | 15 | 5 |
 | VIF | 10 | 9 |
 | IOP | 11 | 8 |
-| **All** | **173** | **95** |
+| **All** | **175** | **95** |
 
 Plus 3 probes checked by hand (below).
 
@@ -29,6 +29,7 @@ Measures coverage, colour, depth, texturing, filtering, mipmaps, blending, fog, 
 |---|---|
 | `alpha-tests` | ✓ all 262,144 pixels |
 | `antialiased` | 383 of 131,072 pixels differ (99.71% match) |
+| `antialiased-2` | 763 of 131,072 pixels differ (99.42% match) |
 | `bent-left-ramps` | ✓ all 131,072 pixels |
 | `bent-left-ramps-3` | 10 of 131,072 pixels differ (99.99% match) |
 | `bent-left-ramps-down` | 48 of 131,072 pixels differ (99.96% match) |
@@ -108,6 +109,7 @@ Measures coverage, colour, depth, texturing, filtering, mipmaps, blending, fog, 
 | `unit-sprites` | ✓ all 131,072 pixels |
 | `uv-ramps` | ✓ all 131,072 pixels |
 | `vertical-ramps` | 64 of 131,072 pixels differ (99.95% match) |
+| `z-antialiased-2` | 12 of 131,072 pixels differ (99.99% match) |
 | `z-bent-left-ramps` | ✓ all 131,072 pixels |
 | `z-bottom-left-ramps` | 2,177 of 131,072 pixels differ (98.34% match) |
 | `z-bottom-left-ramps-down` | 102 of 131,072 pixels differ (99.92% match) |
