@@ -2639,6 +2639,8 @@ triangles' remaining misses fell by a fifth.
 - What the block at `0x1A000000` is.
 - What `0x1000F100`–`0x1000F150`, `0x1000F410`–`0x1000F490` and `0x1000F500` do.
   The BIOS tolerates them reading as zero so far.
+- How the GS finds depth's reciprocal: by the area's bits alone, it sometimes errs high at
+  about the 32nd bit, never for areas of 9 significant bits or fewer (`z-reciprocal-sweep`).
 - How the GS's `AA1` coverage works in detail.
 - `DMACINTEN`'s reset value, and whether SIF needs its SBUS interrupts.
 - How the IOP's timer gates behave, which aren't modelled.

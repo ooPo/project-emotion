@@ -30,7 +30,8 @@ _loader.exec_module(colour)
 SUITES = ["z-unit-ramps", "z-ramps", "z-shallow-ramps", "z-shallow-ramps-3", "z-vertical-ramps",
           "z-slanted-ramps", "z-left-slanted-ramps", "z-bent-left-ramps", "z-slanted-ramps-down",
           "z-edge-slope-ramps-down", "z-edge-slope-ramps-up", "z-gouraud-triangles",
-          "z-invariance", "z-half-ramps"]
+          "z-invariance", "z-half-ramps", "z-bottom-left-ramps", "z-bottom-left-ramps-down",
+          "z-bottom-left-ramps-vertical", "z-reciprocal-sweep", "z-reciprocal-sweep-2"]
 
 
 def gradients(v, significant_bits):
@@ -97,15 +98,15 @@ def fours(reciprocal=40):
     second steps back by it cut up, and the first steps back by twice the gradient cut up. Rows
     go in pairs, anchored as colour's are, the other row stepping by the vertical gradient cut
     toward zero to 4 bits; a triangle whose middle vertex is left of its long edge is worked out
-    mirrored."""
-    def rule(v):
+    mirrored, its blocks starting from the next whole pixel above its top vertex, as colour's do."""
+    def rule(v, mirrored=False):
         gx, gy = gradients(v, reciprocal)
         gx_chain, gy_chain = cut(gx, 10, "zero"), cut(gy, 10, "zero")
         gy_row = cut(gy, 4, "zero")
         on = {3: cut(gx, 4, "down"), 1: -cut(gx, 4, "up"), 0: -cut(2 * gx, 4, "up"), 2: 0}
         top = min(v, key=lambda p: (p[1], p[0]))
         left = min(v, key=lambda p: (p[0], p[1]))
-        start = -(-top[0] // 16) // 2 * 2
+        start = (top[0] // 16 + 1 if mirrored else -(-top[0] // 16)) // 2 * 2
 
         def value(x, y):
             row = y // 2 * 2 + (0 if left is top else 1)
@@ -118,7 +119,7 @@ def fours(reciprocal=40):
     def model(v):
         if colour.middle_on_left(v):
             mirrored = [(16 - p[0], p[1], p[2]) for p in v]
-            value = rule(mirrored)
+            value = rule(mirrored, True)
             return lambda x, y: floor(value(1 - x, y))
         value = rule(v)
         return lambda x, y: floor(value(x, y))

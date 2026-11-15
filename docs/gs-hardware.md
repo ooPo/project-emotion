@@ -177,7 +177,7 @@ in this suite's first band, the menus and PS2SDK's samples, whose blocks had sat
 every pixel of `bottom-left-ramps`, `bent-left-ramps` and `bent-left-ramps-far` matches now, the
 other bent ramps nearly so, and random triangles' colour misses 1,257 pixels rather than 1,299
 and depth 139 rather than 152. Depth's twin, `z-bottom-left-ramps`, still misses in two of its
-eight bands, more toward their bottom rows, by no constant offset; why isn't known.
+eight bands, where the console's reciprocal doesn't fall short ("Depth", below).
 
 **Flat-bottomed triangles aren't mirrored** (`bottom-left-ramps-down`, 2026-11-14: rising 1/32
 a pixel along x and k/32 a row, k 1 to 8 by band, the two bottom vertices on one row). These
@@ -296,6 +296,31 @@ triangles where the exact plane gets 96.7%, and across the whole of Z32 halves t
 misses (`depth` 333 to 212, `depth-ramps` 3,776 to 1,952). Both renderers use it
 (`GsShading::Depth`). What's left is the same kind of triangle colour's rule misses, mostly
 those whose leftmost vertex isn't the top one.
+
+**The reciprocal doesn't always fall short** (2026-11-14). Two bands of `z-bottom-left-ramps`, a
+gradient of exactly 1/32 a pixel, step by 32/1024 where every other band and suite steps by
+31/1024; the band that looked like a third was only missing colour's mirrored block start, which
+`scripts/gs-depth` lacked and the renderers have. `z-reciprocal-sweep` and `-2` draw 128 such
+ramps, 4 rows tall, in shapes and places chosen so their areas differ finely, and every ramp fits
+one of the two steps exactly (but 6 near it); the same ramps in colour match colour's rule at
+99.9%, its 8-bit reciprocal always short. What decides depth's:
+
+- **Only the area.** Every set of triangles sharing an area, among very different shapes and
+  places, agrees, and an area eight times another agrees with it: it depends on the area's
+  significant bits.
+- **About the 32nd bit.** Truncated at 32 significant bits, the reciprocal leaves a remainder:
+  below about 0.3 of a unit the gradient falls short, above about 0.36 it doesn't, with a few on
+  each side in between. A reciprocal truncated or rounded at any precision, with or without the
+  area or numerator cut first, an offset before truncating, or one or two Newton–Raphson steps
+  from a table with truncated products, fits 89 of the 100 areas at best.
+- **Areas with 9 significant bits or fewer always fall short**, even where the remainder is 0.9;
+  only those with 10 or more (all these suites' have at most 10) can step by the full gradient.
+  As if 1/area were found with a small positive error, from products that lose bits only when
+  the area has enough of them, and then truncated to 32 bits.
+
+So depth's "40 bits, truncated" is right except where a gradient lands exactly on a cut
+boundary, which ramps do on purpose and games rarely do: one of 128 random triangles. The
+renderers still truncate.
 
 **With the depth test off, nothing writes Z** (`depth-tests`). TEST's ZTE of 0 passes every
 pixel, whatever ZTST says, NEVER included, but no pixel writes the Z buffer, even with ZBUF's

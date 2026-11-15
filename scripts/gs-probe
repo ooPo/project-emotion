@@ -982,6 +982,33 @@ def bottom_left_ramps_vertical():
     return commands
 
 
+def reciprocal_sweep(seed):
+    """Triangles 4 rows tall, 64 of them, each a ramp rising exactly 1/32 a pixel along x and
+    not at all down, shaped as bottom_left_ramps' with the top vertex k * 32 pixels right of the
+    bottom-left one and both moved by sixteenths, so that their areas differ finely. Over a row
+    of 400 pixels a gradient that falls even slightly short of 1/32 ends up a step behind, so
+    each triangle shows which way the GS's reciprocal of its area erred, as z-bottom-left-ramps'
+    bands 1 and 3 don't fall short where the others do."""
+    commands = Commands()
+    setup(commands)
+    clear(commands)
+    for strip in range(64):
+        n = seed * 64 + strip
+        top = strip * 4
+        k = 1 + n * 5 % 12
+        x0 = 8 * 16 + n * 7 % 16
+        a = n * 3 % 16  # The top vertex, sixteenths below the strip's top
+        b = 1 + n * 11 % 15  # The bottom-right vertex, sixteenths below the bottom-left one
+        scissor(commands, 0, top, WIDTH - 1, top + 3)
+        commands.reg(PRIM, TRIANGLE | GOURAUD)
+        for vx, vy, value in ((x0 + k * 32 * 16, top * 16 + a, k), (x0, (top + 4) * 16, 0),
+                              (x0 + 416 * 16, (top + 4) * 16 + b, 13)):
+            color(commands, value, 255 - value, 0x40, 0x80)
+            vertex(commands, vx, vy)
+    commands.read(FRAME_PAGE, PSMCT32)
+    return commands
+
+
 # Every kind of primitive and set of attributes the games' census found drawn (2026-11-14).
 GAME_PRIMITIVES = [
     "LINE ABE",
@@ -2094,13 +2121,15 @@ SUITES = {
     "z-under-16-bit-frames-2": z_under_16_bit_frames_2,
     "game-leftovers": lambda: game_leftovers(50),
     "z-under-16-bit-frames-3": z_under_16_bit_frames_3,
+    "reciprocal-sweep": lambda: reciprocal_sweep(0),
+    "reciprocal-sweep-2": lambda: reciprocal_sweep(1),
 }
 # Each colour suite again, measuring depth: the same triangles, red as Z, named z-<suite>.
 for _name in ["unit-ramps", "ramps", "shallow-ramps", "shallow-ramps-3", "vertical-ramps",
               "slanted-ramps", "left-slanted-ramps", "bent-left-ramps", "slanted-ramps-down",
               "edge-slope-ramps-down", "edge-slope-ramps-up", "gouraud-triangles", "invariance",
               "half-ramps", "bottom-left-ramps", "bottom-left-ramps-down",
-              "bottom-left-ramps-vertical"]:
+              "bottom-left-ramps-vertical", "reciprocal-sweep", "reciprocal-sweep-2"]:
     SUITES["z-" + _name] = as_depth(SUITES[_name])
 
 
