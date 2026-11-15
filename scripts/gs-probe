@@ -1539,6 +1539,179 @@ def z_textures(seed):
     return commands
 
 
+# Every texture format and function setting the games' census found drawn with (2026-11-14).
+GAME_TEXTURES = [
+    "PSM-0x09 MODULATE RGB",
+    "PSMCT16 DECAL RGBA",
+    "PSMCT16 MODULATE RGBA AEM",
+    "PSMCT16S DECAL RGB",
+    "PSMCT16S DECAL RGBA AEM",
+    "PSMCT24 DECAL RGB",
+    "PSMCT24 MODULATE RGB",
+    "PSMCT24 MODULATE RGBA",
+    "PSMCT24 MODULATE RGBA AEM",
+    "PSMCT24 MODULATE RGB AEM",
+    "PSMCT32 DECAL RGB",
+    "PSMCT32 DECAL RGBA",
+    "PSMCT32 MODULATE RGB",
+    "PSMCT32 MODULATE RGBA",
+    "PSMT4 DECAL RGBA CLUT-PSMCT32 CSM1",
+    "PSMT4HH MODULATE RGBA CLUT-PSMCT32 CSM1",
+    "PSMT4 HIGHLIGHT2 RGBA CLUT-PSMCT32 CSM1",
+    "PSMT4HL MODULATE RGBA CLUT-PSMCT32 CSM1",
+    "PSMT4 MODULATE RGBA CLUT-PSMCT16 CSM1",
+    "PSMT4 MODULATE RGBA CLUT-PSMCT32 CSM1",
+    "PSMT8 DECAL RGBA CLUT-PSMCT32 CSM1",
+    "PSMT8H DECAL RGBA CLUT-PSMCT32 CSM1",
+    "PSMT8H MODULATE RGBA CLUT-PSMCT32 CSM1",
+    "PSMT8 MODULATE RGBA CLUT-PSMCT32 CSM1",
+    "PSMT8 MODULATE RGB CLUT-PSMCT32 CSM1",
+    "PSMZ24 MODULATE RGBA",
+]
+
+
+def game_textures(seed):
+    """Each texture format, function, alpha source, palette and alpha expansion games draw with,
+    a cell each and the first ones again to fill the grid: sprites in a random colour over random
+    textures, as texture_formats uploads them, paletted ones through random palettes in CSM1."""
+    random_ = random.Random(seed)
+    commands = Commands()
+    setup(commands)
+    clear(commands)
+    random_background(commands, random_, FRAME_PAGE)
+    names = {"PSMCT32": PSMCT32, "PSMCT24": PSMCT24, "PSMCT16": PSMCT16, "PSMCT16S": PSMCT16S,
+              "PSMT8": PSMT8, "PSMT4": PSMT4, "PSMT8H": PSMT8H, "PSMT4HL": PSMT4HL,
+              "PSMT4HH": PSMT4HH, "PSMZ24": PSMZ24, "PSM-0x09": PSM_INVALID_TEXTURE}
+    BITS_PER_PIXEL.setdefault(PSMZ24, 24)
+    base = {}
+    for n, psm in enumerate(names.values()):
+        block = (TEXTURE_PAGE + 8 * n) * 32
+        base[psm] = block
+        if psm in (PSMT8H, PSMT4HL, PSMT4HH, PSM_INVALID_TEXTURE):
+            upload_packed(commands, block, 2, PSMCT32, 64, 64,
+                          [random_.getrandbits(32) for _ in range(64 * 64)])
+            if psm == PSM_INVALID_TEXTURE:
+                continue
+        values = [random_.getrandbits(BITS_PER_PIXEL[psm]) for _ in range(64 * 64)]
+        if psm in (PSMCT16, PSMCT16S):
+            values = [v if random_.random() < 0.8 else v & 0x8000 for v in values]
+        upload_packed(commands, block, 2, psm, 64, 64, values)
+    palette_32 = (TEXTURE_PAGE + 8 * len(names)) * 32
+    palette_16 = palette_32 + 32
+    upload_packed(commands, palette_32, 1, PSMCT32, 16, 16,
+                  [random_.getrandbits(32) for _ in range(256)])
+    upload_packed(commands, palette_16, 1, PSMCT16, 16, 16,
+                  [random_.getrandbits(16) if random_.random() < 0.8 else 0 for _ in range(256)])
+    commands.reg(CLAMP_1, 0)
+    commands.reg(TEX1_1, 0)
+    functions = ["MODULATE", "DECAL", "HIGHLIGHT", "HIGHLIGHT2"]
+    for index, (x, y) in enumerate(cells()):
+        words = GAME_TEXTURES[index % len(GAME_TEXTURES)].split()
+        psm = names[words[0]]
+        function = functions.index(words[1])
+        alpha = 1 if words[2] == "RGBA" else 0
+        clut_16 = "CLUT-PSMCT16" in words
+        paletted = any(w.startswith("CLUT-") for w in words)
+        four_bit = psm in (PSMT4, PSMT4HL, PSMT4HH)
+        offset = (random_.randrange(32) if clut_16 else random_.randrange(16)) if four_bit else 0
+        commands.reg(TEXA, random_.randrange(256) | ((1 if "AEM" in words else 0) << 15) |
+                     (random_.randrange(256) << 32))
+        commands.reg(TEX0_1, base[psm] | (2 << 14) | (psm << 20) | (6 << 26) | (6 << 30) |
+                     (alpha << 34) | (function << 35) |
+                     ((palette_16 if clut_16 else palette_32) << 37) |
+                     ((PSMCT16 if clut_16 else PSMCT32) << 51) | (offset << 56) |
+                     ((1 if paletted else 0) << 61))
+        scissor(commands, x, y, x + CELL - 1, y + CELL - 1)
+        commands.reg(PRIM, SPRITE | TEXTURED | USE_UV)
+        color(commands, random_.randrange(256), random_.randrange(256), random_.randrange(256),
+              random_.randrange(256))
+        u0, v0 = random_.randrange(48), random_.randrange(48)
+        commands.reg(UV, (u0 * 16) | ((v0 * 16) << 16))
+        vertex(commands, x * 16, y * 16)
+        commands.reg(UV, ((u0 + 16) * 16) | ((v0 + 16) * 16 << 16))
+        vertex(commands, (x + CELL) * 16, (y + CELL) * 16)
+    commands.read(FRAME_PAGE, PSMCT32)
+    return commands
+
+
+# Every frame and depth buffer setting the games' census found drawn with (2026-11-14).
+GAME_BUFFERS = [
+    "frame-PSMCT16 depth-PSMZ24",
+    "frame-PSMCT16 depth-PSMZ24 ZMSK",
+    "frame-PSMCT16 FBMSK-partial depth-PSMZ16S ZMSK",
+    "frame-PSMCT16 FBMSK-partial depth-PSMZ24 ZMSK",
+    "frame-PSMCT16S depth-PSMZ16S ZMSK",
+    "frame-PSMCT16S depth-PSMZ24",
+    "frame-PSMCT24 depth-PSMZ16S",
+    "frame-PSMCT24 depth-PSMZ24",
+    "frame-PSMCT24 depth-PSMZ24 ZMSK",
+    "frame-PSMCT24 depth-PSMZ32",
+    "frame-PSMCT24 depth-PSMZ32 ZMSK",
+    "frame-PSMCT24 FBMSK-partial depth-PSMZ24 ZMSK",
+    "frame-PSMCT24 FBMSK-partial depth-PSMZ32 ZMSK",
+    "frame-PSMCT32 depth-PSMZ16S",
+    "frame-PSMCT32 depth-PSMZ16S ZMSK",
+    "frame-PSMCT32 depth-PSMZ24",
+    "frame-PSMCT32 depth-PSMZ24 wrapping",
+    "frame-PSMCT32 depth-PSMZ24 ZMSK",
+    "frame-PSMCT32 depth-PSMZ24 ZMSK FBA",
+    "frame-PSMCT32 depth-PSMZ24 ZMSK SCANMSK-even",
+    "frame-PSMCT32 depth-PSMZ32",
+    "frame-PSMCT32 depth-PSMZ32 FBA",
+    "frame-PSMCT32 depth-PSMZ32 ZMSK",
+    "frame-PSMCT32 FBMSK-all depth-PSMZ24",
+    "frame-PSMCT32 FBMSK-all depth-PSMZ24 ZMSK",
+    "frame-PSMCT32 FBMSK-partial depth-PSMZ16S ZMSK",
+    "frame-PSMCT32 FBMSK-partial depth-PSMZ24",
+    "frame-PSMCT32 FBMSK-partial depth-PSMZ24 ZMSK",
+    "frame-PSMCT32 FBMSK-partial depth-PSMZ32 ZMSK",
+    "frame-PSMZ24 depth-PSMZ24 ZMSK",
+]
+
+
+def game_buffers(seed):
+    """Each frame and depth buffer setting games draw with: a frame a page wide (64 pixels) and
+    a Z buffer of its own, two pages apart from the next pair's, over random words, in the formats,
+    masks, FBA, wrapping, dithering and scanline mask named. Rows of flat sprites of random colour,
+    alpha and Z go through a depth test and an additive blend, so that wrapping and dithering
+    show. All 64 pages are read back as 32-bit words, whatever each holds."""
+    random_ = random.Random(seed)
+    commands = Commands()
+    setup(commands, z_writes=True)
+    random_background(commands, random_, 0)
+    names = {"PSMCT32": PSMCT32, "PSMCT24": PSMCT24, "PSMCT16": PSMCT16, "PSMCT16S": PSMCT16S,
+              "PSMZ32": PSMZ32, "PSMZ24": PSMZ24, "PSMZ16": PSMZ16, "PSMZ16S": PSMZ16S}
+    for index, label in enumerate(GAME_BUFFERS):
+        words = label.split()
+        frame_psm = names[words[0][len("frame-"):]]
+        depth_psm = names[next(w for w in words if w.startswith("depth-"))[len("depth-"):]]
+        mask = 0xFFFFFFFF if "FBMSK-all" in words else \
+            random_.getrandbits(32) if "FBMSK-partial" in words else 0
+        frame_page, z_page = 2 * index, 2 * index + 1
+        commands.reg(FRAME_1, frame_page | (1 << 16) | (frame_psm << 24) | (mask << 32))
+        commands.reg(ZBUF_1, z_page | ((depth_psm & 0xF) << 24) | ((1 if "ZMSK" in words else 0) << 32))
+        commands.reg(TEST_1, (1 << 16) | (2 << 17))  # Depth test, greater or equal
+        commands.reg(FBA_1, 1 if "FBA" in words else 0)
+        commands.reg(COLCLAMP, 0 if "wrapping" in words else 1)
+        commands.reg(DTHE, 1 if "dither" in words else 0)
+        commands.reg(DIMX, random_.getrandbits(64) & 0x7777777777777777)
+        commands.reg(SCANMSK, 2 if "SCANMSK-even" in words else 3 if "SCANMSK-odd" in words else 0)
+        commands.reg(ALPHA_1, 0 | (2 << 2) | (2 << 4) | (1 << 6) | (0x80 << 32))  # Cs + Cd
+        scissor(commands, 0, 0, CELL - 1, CELL - 1)
+        for row in range(CELL):
+            commands.reg(PRIM, SPRITE | BLENDED)
+            color(commands, random_.randrange(256), random_.randrange(256), random_.randrange(256),
+                  random_.randrange(256))
+            vertex(commands, 0, row * 16, random_.getrandbits(32))
+            vertex(commands, CELL * 16, (row + 1) * 16, random_.getrandbits(32))
+    commands.reg(FBA_1, 0)
+    commands.reg(COLCLAMP, 1)
+    commands.reg(DTHE, 0)
+    commands.reg(SCANMSK, 0)
+    commands.read(0, PSMCT32)
+    return commands
+
+
 def texture_functions(seed):
     """Gouraud triangles and flat sprites over a random 32-bit texture, with every texture
     function and with the texture's alpha or the vertex's, over a random background, half of
@@ -1786,6 +1959,8 @@ SUITES = {
     "game-primitives": lambda: game_primitives(45),
     "game-tests": lambda: game_tests(46),
     "game-filters": lambda: game_filters(47),
+    "game-textures": lambda: game_textures(48),
+    "game-buffers": lambda: game_buffers(49),
 }
 # Each colour suite again, measuring depth: the same triangles, red as Z, named z-<suite>.
 for _name in ["unit-ramps", "ramps", "shallow-ramps", "shallow-ramps-3", "vertical-ramps",

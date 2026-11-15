@@ -500,6 +500,19 @@ even where the level of detail says it's minified. The renderers had used MMIN t
 went from 1,091 pixels differing to 414, all of the rest in mipmapped cells whose level comes
 from Q, the level of detail's own misses.
 
+### Every setting games use, held to the console
+
+Suites built from the games' census, a cell or a pair of buffers for each setting games use
+(2026-11-14): `game-primitives` (70 kinds and attribute sets), `game-tests` (31 pixel tests),
+`game-filters` (21 filter settings), `game-textures` (26 formats, functions and palettes) and
+`game-buffers` (30 frame and Z buffer setups). All match the console but for what's described
+elsewhere here (Gouraud colour's remaining steps, AA1, levels of detail from Q) and one thing:
+
+- **A 16-bit frame over a 24-bit Z buffer** (`frame-PSMCT16 depth-PSMZ24`, as Gran Turismo 4
+  draws): the console writes Z for only half of a 32 by 32 square of pixels, a solid half of
+  the Z page as read back, where the emulator writes all of it. Taking the Z buffer as PSMZ16 or
+  PSMZ16S under a 16-bit frame does worse. What a PS2 does with the other half isn't known yet.
+
 ### Texture formats and functions
 
 Measured with `texture-formats`, sprites over random textures of every format (PSMCT32, 24, 16
