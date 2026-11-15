@@ -64,8 +64,10 @@ class Commands:
     def read(self, page, psm, height=HEIGHT):
         """Reads the frame back, from a buffer starting at `page`."""
         bitbltbuf = (page * 32) | ((WIDTH // 64) << 16) | (psm << 24)
+        # As many quadwords as the format sends: a read asking for more waits forever.
+        bits = {PSMCT16: 16, PSMCT24: 24, PSMT8H: 8}.get(psm, 32)
         self.words.append(struct.pack("<QQQQQ", 2, bitbltbuf, 0, WIDTH | (height << 32),
-                                      WIDTH * height * 4 // 16))
+                                      WIDTH * height * bits // 8 // 16))
 
     def bytes(self):
         return b"".join(self.words) + struct.pack("<Q", 0)
@@ -1761,6 +1763,56 @@ def z_under_16_bit_frames_2():
     return commands
 
 
+def game_leftovers(seed):
+    """The last of what the games' census found no suite drawing: (Cs - Cd) * As + Cd with PABE,
+    as Shadow of the Colossus blends, and (0 - 0) * FIX + Cs, as Jak and Daxter does, over a random
+    frame, in sprite rows of random alpha; S and T wrapped REGION_REPEAT and REGION_CLAMP each way
+    and REPEAT and CLAMP, with random regions, over the coordinate texture; then a page of random
+    words read back to the host in PSMCT16, PSMCT24 and PSMT8H, as Gran Turismo 4 and Final
+    Fantasy X read."""
+    random_ = random.Random(seed)
+    commands = Commands()
+    setup(commands)
+    random_background(commands, random_, FRAME_PAGE)
+    textured(commands, coordinate_texture(), False)
+    clamps = [(3, 2), (0, 1), (2, 3)]
+    for index, (x, y) in enumerate(cells()):
+        scissor(commands, x, y, x + CELL - 1, y + CELL - 1)
+        part = index % 5
+        if part < 2:
+            commands.reg(PABE, 1 if part == 0 else 0)
+            commands.reg(ALPHA_1, (0 | (1 << 2) | (0 << 4) | (1 << 6)) if part == 0 else
+                         (2 | (2 << 2) | (2 << 4) | (0 << 6) | (random_.randrange(256) << 32)))
+            for row in range(CELL):
+                commands.reg(PRIM, SPRITE | BLENDED)
+                color(commands, random_.randrange(256), random_.randrange(256),
+                      random_.randrange(256), random_.randrange(256))
+                vertex(commands, x * 16, (y + row) * 16)
+                vertex(commands, (x + CELL) * 16, (y + row + 1) * 16)
+            commands.reg(PABE, 0)
+        else:
+            wms, wmt = clamps[part - 2]
+            fields = []
+            for mode in (wms, wmt):
+                low, high = random_.randrange(64), random_.randrange(64)
+                fields.append((min(low, high), max(low, high)) if mode == 2 else
+                              (random_.randrange(64), random_.randrange(64)))
+            commands.reg(CLAMP_1, wms | (wmt << 2) | (fields[0][0] << 4) | (fields[0][1] << 14) |
+                         (fields[1][0] << 24) | (fields[1][1] << 34))
+            commands.reg(PRIM, SPRITE | TEXTURED | USE_UV)
+            color(commands, 0x80, 0x80, 0x80)
+            u0, v0 = random_.randrange(-40, 80), random_.randrange(-40, 80)
+            commands.reg(UV, ((u0 * 16) & 0x3FFF) | (((v0 * 16) & 0x3FFF) << 16))
+            vertex(commands, x * 16, y * 16)
+            commands.reg(UV, (((u0 + 96) * 16) & 0x3FFF) | ((((v0 + 96) * 16) & 0x3FFF) << 16))
+            vertex(commands, (x + CELL) * 16, (y + CELL) * 16)
+    commands.reg(CLAMP_1, 0)
+    commands.read(FRAME_PAGE, PSMCT32)
+    for psm in (PSMCT16, PSMCT24, PSMT8H):
+        commands.read(Z_PAGE, psm, 32)
+    return commands
+
+
 def texture_functions(seed):
     """Gouraud triangles and flat sprites over a random 32-bit texture, with every texture
     function and with the texture's alpha or the vertex's, over a random background, half of
@@ -2012,6 +2064,7 @@ SUITES = {
     "game-buffers": lambda: game_buffers(49),
     "z-under-16-bit-frames": z_under_16_bit_frames,
     "z-under-16-bit-frames-2": z_under_16_bit_frames_2,
+    "game-leftovers": lambda: game_leftovers(50),
 }
 # Each colour suite again, measuring depth: the same triangles, red as Z, named z-<suite>.
 for _name in ["unit-ramps", "ramps", "shallow-ramps", "shallow-ramps-3", "vertical-ramps",
