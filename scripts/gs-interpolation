@@ -133,8 +133,12 @@ def exact_model(v, rows, channel):
 
 
 def middle_on_left(v):
-    """Whether the middle vertex, by height, is left of the long edge from top to bottom."""
+    """Whether the middle vertex, by height, is left of the long edge from top to bottom. A
+    triangle with a flat top or bottom has none: bottom-left-ramps-down's flat-bottomed ones
+    aren't mirrored, nor are the flat-topped ramps."""
     top, middle, bottom = sorted(v, key=lambda p: (p[1], p[0]))
+    if middle[1] in (top[1], bottom[1]):
+        return False
     return ((bottom[0] - top[0]) * (middle[1] - top[1]) -
             (bottom[1] - top[1]) * (middle[0] - top[0])) > 0
 

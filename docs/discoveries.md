@@ -2623,6 +2623,17 @@ order, so the draw thread now draws such a primitive whole, and the GPU draws it
 32 rows tall, each invocation taking both rows. Drawing them on the CPU instead had cost Katamari
 Damacy a third of its speed, because its batches fold too.
 
+### A tie in sorting the vertices
+
+*Observed.* Triangles whose leftmost vertex is the bottom one seemed to go wrong only when their
+values changed both across and down the screen, half a step low in half the bands and wandering
+in the rest, and that looked like a puzzle in how the GS combines its two gradients. It was
+simpler: that suite's two bottom vertices shared a row, where its matching twins' were half a
+pixel apart. Sorted by height then x, the bottom-left one counted as the middle vertex, left of
+the long edge, so the model mirrored the triangle; the console treats a flat bottom as having no
+side. With one condition on mirroring, the suite went from 25,775 values off to 154, and random
+triangles' remaining misses fell by a fifth.
+
 ## Still unexplained
 
 - What the block at `0x1A000000` is.

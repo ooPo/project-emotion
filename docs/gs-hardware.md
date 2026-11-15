@@ -156,7 +156,9 @@ ramp suite but a handful in ten thousand (`scripts/gs-interpolation` scores it):
   middle vertex, by height, is right of the long edge from its top vertex to its bottom one. One
   whose middle vertex is on the left comes out as its mirror image would: as if pixel x were
   1 - x, the blocks laid out, rounded and anchored from the right. So the GS seems to work
-  across such a triangle from its long edge, whichever side that's on.
+  across such a triangle from its long edge, whichever side that's on. A triangle with a flat
+  top or a flat bottom isn't mirrored, though a flat bottom's left vertex sorts as the middle
+  one and sits left of the long edge (`bottom-left-ramps-down`, below).
 
 How these were found: ramps whose values change only along a row, in shapes with the left edge
 sloping down to the left (`left-slanted-ramps`, `low-right-ramps`) or bending at a middle vertex
@@ -177,18 +179,18 @@ other bent ramps nearly so, and random triangles' colour misses 1,257 pixels rat
 and depth 139 rather than 152. Depth's twin, `z-bottom-left-ramps`, still misses in two of its
 eight bands, more toward their bottom rows, by no constant offset; why isn't known.
 
-**With values changing down the screen too, the same shapes go badly wrong**
-(`bottom-left-ramps-down`, 2026-11-14: rising 1/32 a pixel along x and k/32 a row, k 1 to 8 by
-band). The rule gets only 66.7% of colour, where the exact plane gets 85.8%, and depth's 60.7%
-(`z-bottom-left-ramps-down`). In half the bands the console is exactly half a step below the
-rule in every row, whatever the vertical gradient; in the others the shift wanders from about
-0.3 to 0.55 of a step and no single shift fits even one row, so the blocks along the row must
-differ too. This is where random triangles' remaining misses are: those whose leftmost vertex is
-the bottom one match 92–98%, where those whose leftmost vertex is the top one match 99–100%.
-The same triangles with values changing only down the screen (`bottom-left-ramps-vertical`)
-match in every pixel, colour and depth, as do those changing only along x: each direction steps
-as the rule has it, and what's wrong comes in only with both at once, in how the GS combines them
-in a pair's anchor.
+**Flat-bottomed triangles aren't mirrored** (`bottom-left-ramps-down`, 2026-11-14: rising 1/32
+a pixel along x and k/32 a row, k 1 to 8 by band, the two bottom vertices on one row). These
+looked badly wrong at first: the rule got 66.7% of colour, the exact plane 85.8%, and in half the
+bands the console sat exactly half a step below the rule. But `bottom-left-ramps`, which matches,
+has its bottom-right vertex half a pixel lower, and this suite's share a row: sorting by height
+then x makes the bottom-left vertex the middle one, left of the long edge, so the rule mirrored
+them. The console doesn't. Unmirrored, every band matches 98–100%, colour and depth
+(`z-bottom-left-ramps-down`); mirroring flat-topped triangles instead, as sorting ties from the
+right would, breaks every flat-topped ramp suite. Random triangles' colour went from 95.5% to
+96.6% in `scripts/gs-interpolation`, and `gs-probe`'s from 1,257 values differing to 996, with
+fog, dithering and the 24-bit frame suites gaining too. The same shapes with values changing only
+down the screen (`bottom-left-ramps-vertical`) matched throughout, as their x gradient is zero.
 
 **In the renderers.** `GsShading` in `src/gs/interpolation.h` does all of this in integers, and
 both the software renderer and the GPU's shader shade Gouraud colour with it: `gs-probe`'s

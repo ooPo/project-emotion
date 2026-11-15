@@ -115,7 +115,10 @@ GsShading shading_of(const GsPrimitive& primitive) {
     const Corner& bottom = corners[order[2]];
     const s64 side = (s64{bottom.x} - top.x) * (s64{middle.y} - top.y) -
                      (s64{bottom.y} - top.y) * (s64{middle.x} - top.x);
-    shading.mirrored = side > 0 ? 1 : 0;
+    // A flat-bottomed triangle isn't mirrored, though its middle vertex, the left one of the
+    // bottom two, is left of the long edge (gs-probe's bottom-left-ramps-down); a flat-topped
+    // one isn't either, as the sort has it.
+    shading.mirrored = side > 0 && middle.y != bottom.y ? 1 : 0;
     if (shading.mirrored != 0) {
         for (Corner& corner : corners) {
             corner.x = 16 - corner.x; // Pixel x becomes 1 - x
