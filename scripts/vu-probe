@@ -219,6 +219,43 @@ def p_latency(name):
     return programs, see
 
 
+
+EFU_INPUTS = 120  # Inputs to a program: each takes 12 pairs, and code memory holds 2048
+EFU_RESULTS = 512  # Results go in quadwords from here
+# Where each instruction's inputs are drawn from: the lane or lanes it reads.
+EFU_RANGES = {
+    "esin": (-1.5707963, 1.5707963), "eatan": (0.0, 8.0), "eexp": (0.0, 8.0),
+    "esqrt": (0.0, 1000.0), "ersqrt": (0.001, 1000.0), "ercpr": (0.001, 1000.0),
+}
+
+
+def efu_values(name):
+    """An EFU instruction over 480 inputs, four programs of 120, each result stored: how its
+    series and roundings come out, which one input per latency suite can't show. Lanes are
+    random in the instruction's range; the vector instructions get random vectors of positive
+    and negative lanes."""
+    import random
+    op, lane = EFU_OPS[name]
+    rng = random.Random(f"efu {name}")
+    low, high = EFU_RANGES.get(name, (-4.0, 4.0))
+    if name in ("eatanxy", "eatanxz"):
+        low, high = 0.01, 4.0
+    programs = []
+    for _ in range(4):
+        p = Program()
+        for i in range(EFU_INPUTS):
+            p.quadword(i, [f(rng.uniform(low, high)) for _ in range(4)])
+            p.pair(lq(1, 0, i))
+            p.nops(4)
+            p.pair(efu(op, 1, 0))
+            p.pair(WAITP)
+            p.pair(mfp(2))
+            p.nops(4)
+            p.pair(sq(2, 0, EFU_RESULTS + i))
+        programs.append(p)
+    see = lambda memory: [word(memory, EFU_RESULTS + i) for i in range(EFU_INPUTS)]
+    return programs, see
+
 def flag_delay(which):
     """New flags, then `gap` empty pairs, then a test: which flags does it see?"""
     programs = []
@@ -436,6 +473,8 @@ for which in ["mac", "status", "clipping"]:
 SUITES["hazards"] = ("timing", hazards)
 SUITES["hazards-more"] = ("timing", hazards_more)
 SUITES["random"] = ("values", random_numbers)
+for name in EFU_OPS:
+    SUITES[f"values-{name}"] = ("values", lambda name=name: efu_values(name))
 
 
 def main():

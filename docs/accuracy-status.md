@@ -1,6 +1,6 @@
 # Accuracy status
 
-Written by `scripts/accuracy-status` on 2026-11-15, at commit `e8d6f38`. Don't edit it by hand: run the script again. [accuracy-testing.md](accuracy-testing.md) says how probes are made and what these numbers mean; [tests/hardware/README.md](../tests/hardware/README.md) describes each probe and its files.
+Written by `scripts/accuracy-status` on 2026-11-15, at commit `ab71332`. Don't edit it by hand: run the script again. [accuracy-testing.md](accuracy-testing.md) says how probes are made and what these numbers mean; [tests/hardware/README.md](../tests/hardware/README.md) describes each probe and its files.
 
 Every row is a suite whose answers from a real PS2 are kept in `tests/hardware/results`, replayed through the emulator's reference implementation (the EE and VUs interpreted, the GS drawing on the CPU) and compared value by value. "Differ" counts what the emulator gets wrong, in the suite's own unit; many are known and written up as open in the hardware docs.
 
@@ -13,11 +13,11 @@ Checked with the JIT and the Vulkan renderer on 2026-11-15: identical on every s
 | GS drawing | 106 | 48 |
 | Whole GS frames | 3 | 1 |
 | GIF | 8 | 8 |
-| VU1 | 22 | 16 |
+| VU1 | 35 | 20 |
 | IPU | 17 | 5 |
 | VIF | 10 | 9 |
 | IOP | 11 | 8 |
-| **All** | **177** | **95** |
+| **All** | **190** | **99** |
 
 Plus 3 probes checked by hand (below).
 
@@ -174,19 +174,32 @@ Measures Q and P latencies, flags' delays, hazards, random numbers.
 | `p-eatanxy` | 11 of 64 gaps differ (82.81% match) |
 | `p-eatanxz` | 11 of 64 gaps differ (82.81% match) |
 | `p-eexp` | 21 of 64 gaps differ (67.19% match) |
-| `p-eleng` | 47 of 64 gaps differ (26.56% match) |
+| `p-eleng` | ✓ all 64 gaps |
 | `p-ercpr` | ✓ all 64 gaps |
 | `p-erleng` | ✓ all 64 gaps |
 | `p-ersadd` | ✓ all 64 gaps |
 | `p-ersqrt` | ✓ all 64 gaps |
 | `p-esadd` | ✓ all 64 gaps |
-| `p-esin` | 36 of 64 gaps differ (43.75% match) |
+| `p-esin` | ✓ all 64 gaps |
 | `p-esqrt` | ✓ all 64 gaps |
 | `p-esum` | ✓ all 64 gaps |
 | `q-div` | ✓ all 16 gaps |
 | `q-rsqrt` | ✓ all 16 gaps |
 | `q-sqrt` | ✓ all 16 gaps |
 | `random` | ✓ all 4 cases |
+| `values-eatan` | 4 of 4 cases differ (0.00% match) |
+| `values-eatanxy` | 4 of 4 cases differ (0.00% match) |
+| `values-eatanxz` | 4 of 4 cases differ (0.00% match) |
+| `values-eexp` | 4 of 4 cases differ (0.00% match) |
+| `values-eleng` | 4 of 4 cases differ (0.00% match) |
+| `values-ercpr` | 4 of 4 cases differ (0.00% match) |
+| `values-erleng` | 4 of 4 cases differ (0.00% match) |
+| `values-ersadd` | 4 of 4 cases differ (0.00% match) |
+| `values-ersqrt` | 4 of 4 cases differ (0.00% match) |
+| `values-esadd` | ✓ all 4 cases |
+| `values-esin` | 1 of 4 cases differ (75.00% match) |
+| `values-esqrt` | 4 of 4 cases differ (0.00% match) |
+| `values-esum` | ✓ all 4 cases |
 
 ## IPU
 

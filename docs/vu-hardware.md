@@ -141,3 +141,28 @@ had come from memory of another emulator; they're confirmed.
   the load even when an integer instruction writes it meanwhile, as measured.
 - ELENG, ESIN, EEXP and the three EATANs give results a bit or two off in the last place. The
   EFU's series aren't known exactly yet.
+
+### The EFU's results
+
+Measured with `vu-probe`'s `values-` suites (2026-11-15): each EFU instruction over 480 inputs
+across its range, every result stored. The EFU had been modelled with the host's IEEE
+arithmetic.
+
+- **Sums are PS2 arithmetic, rounding toward zero.** ESADD, as x·x + y·y + z·z added in that
+  order, and ESUM, x + y + z + w, match in all 480 results each, where the host's were 1 to 3
+  in the last place out in most.
+- **ESIN is the manual's series,** x + S1·x³ + S2·x⁵ + S3·x⁷ + S4·x⁹ with the manual's
+  coefficients, each power by repeated multiplication and the terms added from the lowest, in
+  PS2 arithmetic: 479 of 480. Nested products (Horner's form) or the host's arithmetic get
+  fewer than half.
+- **EEXP is near the manual's series,** 1 / (1 + E1·x + … + E6·x⁶)⁴: within 17 in the last
+  place for x from 0 to 8, worst for small x, where the host's exp(−x) was thousands out past
+  x = 4. Not exact yet.
+- **Divisions and roots aren't truncated.** ERCPR, ERSQRT, ERSADD and ERLENG are nearer the host's
+  correctly rounded results (ERCPR 416 of 480) than truncated ones (250), but neither: a PS2
+  rounds up remainders from 0.15 of the last place and keeps some up to 0.75, as an iterative
+  method's error would. ESQRT and ELENG are nearer truncated (379 and 365 of 480).
+- **EATAN isn't the manual's series over its whole range.** That series, in t = (x − 1)/(x + 1),
+  is only near for x near 1, where a PS2's EATAN is within a few in the last place everywhere,
+  so it must reduce the argument some other way; the host's atan is nearer (and atan2 for the
+  EATANxy and EATANxz).

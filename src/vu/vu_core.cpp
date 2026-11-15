@@ -2,6 +2,7 @@
 
 #include "common/bits.h"
 #include "common/host_float.h"
+#include "common/ps2_float.h"
 #include "vu/vu_arithmetic.h"
 #include "vu/vu_hazards.h"
 #include "vu/vu_jit.h"
@@ -9,7 +10,9 @@
 #include <algorithm>
 #include <bit>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
+#include <string_view>
 #include <format>
 
 namespace {
@@ -50,16 +53,6 @@ constexpr u32 upper_destination(u32 raw) {
     }
     const bool converts = (low >= 0x13C && low <= 0x13F) || (low >= 0x17C && low <= 0x17F);
     return converts || low == 0x1FD ? bits(raw, 20, 16) : none;
-}
-
-// The EFU's result isn't bit-exact: the manual gives its series, but host floats are close enough
-// for a first pass.
-float as_float(u32 value) {
-    return std::bit_cast<float>(value);
-}
-
-u32 as_raw(float value) {
-    return std::bit_cast<u32>(value);
 }
 
 } // namespace
@@ -847,38 +840,82 @@ bool VuCore::execute_special(u32 raw) {
     return execute_vu_arithmetic(unit_, raw);
 }
 
+namespace {
+
+u32 bits_of(float value) { return std::bit_cast<u32>(value); }
+
+// The sum of k[i] * t^powers[i] in PS2 arithmetic, each power by repeated multiplication and the
+// terms added from the lowest: ESIN this way matches a PS2 in 479 of 480 results (vu-probe's
+// values-esin), where nesting the products or the host's arithmetic gets fewer than half.
+u32 series(u32 t, const float* k, const int* powers, int terms) {
+    using namespace ps2_float;
+    u32 sum = 0;
+    for (int i = 0; i < terms; ++i) {
+        u32 power = 0x3F800000;
+        for (int j = 0; j < powers[i]; ++j) {
+            power = multiply(power, t).value;
+        }
+        sum = add(sum, multiply(bits_of(k[i]), power).value).value;
+    }
+    return sum;
+}
+
+// The EFU's series, as the VU manual gives them.
+constexpr float sin_k[] = {1.0f, -0.166666567325592f, 0.008333025500178f, -0.000198074136279f,
+                           0.000002601886990f};
+constexpr int sin_p[] = {1, 3, 5, 7, 9};
+constexpr float exp_k[] = {1.0f, 0.249998688697815f, 0.031257584691048f, 0.002591371303424f,
+                           0.000171562001924f, 0.000005430199963f, 0.000000690600018f};
+constexpr int exp_p[] = {0, 1, 2, 3, 4, 5, 6};
+
+} // namespace
+
 void VuCore::execute_efu(u32 raw) {
     VuRegisters& registers = unit_.registers();
-
     const VuVector& source = registers.vf[bits(raw, 15, 11)];
-    const float x = as_float(source[0]);
-    const float y = as_float(source[1]);
-    const float z = as_float(source[2]);
-    const float w = as_float(source[3]);
-    const float field = as_float(source[bits(raw, 22, 21)]);
-    const float squares = x * x + y * y + z * z;
 
-    float result = 0;
+    // Sums and series in PS2 arithmetic, which rounds toward zero: ESADD and ESUM then match a
+    // PS2's in every one of 480 results (scripts/vu-probe's values- suites). Divisions and roots
+    // as the host rounds them, nearer than truncating to the EFU's own, whose last bit varies by
+    // no threshold found, but square roots truncated, which are nearer still; EATAN by the host too, as the manual's series is only near for
+    // arguments near 1, where a PS2's is near everywhere.
+    using namespace ps2_float;
+    const u32 rx = source[0], ry = source[1], rz = source[2], rw = source[3];
+    const u32 field = source[bits(raw, 22, 21)];
+    const u32 sum_of_squares =
+        add(add(multiply(rx, rx).value, multiply(ry, ry).value).value, multiply(rz, rz).value).value;
+    const float squares = std::bit_cast<float>(sum_of_squares);
+    const float value = std::bit_cast<float>(field);
 
+    u32 result = 0;
     switch (raw & 0x7FF) {
-    case 0x73C: result = squares; break;                   // ESADD
-    case 0x73D: result = 1.0f / squares; break;            // ERSADD
-    case 0x73E: result = std::sqrt(squares); break;        // ELENG
-    case 0x73F: result = 1.0f / std::sqrt(squares); break; // ERLENG
-    case 0x77C: result = std::atan2(y, x); break;          // EATANxy
-    case 0x77D: result = std::atan2(z, x); break;          // EATANxz
-    case 0x77E: result = x + y + z + w; break;             // ESUM
-    case 0x7BC: result = std::sqrt(field); break;          // ESQRT
-    case 0x7BD: result = 1.0f / std::sqrt(field); break;   // ERSQRT
-    case 0x7BE: result = 1.0f / field; break;              // ERCPR
-    case 0x7FC: result = std::sin(field); break;           // ESIN
-    case 0x7FD: result = std::atan(field); break;          // EATAN
-    case 0x7FE: result = std::exp(-field); break;          // EEXP
+    case 0x73C: result = sum_of_squares; break;                               // ESADD
+    case 0x73D: result = bits_of(1.0f / squares); break;                      // ERSADD
+    case 0x73E: result = square_root(sum_of_squares).value; break;            // ELENG
+    case 0x73F: result = bits_of(1.0f / std::sqrt(squares)); break;           // ERLENG
+    case 0x77C: result = bits_of(std::atan2(std::bit_cast<float>(ry), std::bit_cast<float>(rx)));
+        break;                                                                // EATANxy
+    case 0x77D: result = bits_of(std::atan2(std::bit_cast<float>(rz), std::bit_cast<float>(rx)));
+        break;                                                                // EATANxz
+    case 0x77E: result = add(add(add(rx, ry).value, rz).value, rw).value; break; // ESUM
+    case 0x7BC: result = square_root(field).value; break;                     // ESQRT
+    case 0x7BD: result = bits_of(1.0f / std::sqrt(value)); break;             // ERSQRT
+    case 0x7BE: result = bits_of(1.0f / value); break;                        // ERCPR
+    case 0x7FC: result = series(field, sin_k, sin_p, 5); break;               // ESIN
+    case 0x7FD: result = bits_of(std::atan(value)); break;                    // EATAN
+    case 0x7FE: {                                                             // EEXP
+        // exp(-x) as 1 / (the series for exp(x / 4))^4, within 17 in the last place of a PS2's
+        // for x from 0 to 8, where the host's exp was thousands out past 4.
+        const u32 e = series(field, exp_k, exp_p, 7);
+        const u32 e2 = multiply(e, e).value;
+        result = bits_of(1.0f / std::bit_cast<float>(multiply(e2, e2).value));
+        break;
+    }
     default:
         if (warned_(raw & 0x7FF)) {
             logging::warn("vu", "unknown EFU instruction {:#010x}", raw);
         }
         return;
     }
-    registers.p = as_raw(result);
+    registers.p = result;
 }
