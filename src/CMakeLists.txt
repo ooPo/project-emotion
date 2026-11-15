@@ -87,17 +87,24 @@ if(Vulkan_FOUND AND Vulkan_GLSLC_EXECUTABLE)
     set(shader_headers "")
     foreach(shader ${PS2_SHADERS})
         set(source ${CMAKE_CURRENT_SOURCE_DIR}/gs/vulkan/shaders/${shader}.comp)
-        set(spirv ${CMAKE_CURRENT_BINARY_DIR}/gs/vulkan/shaders/${shader}.spv)
+        set(words ${CMAKE_CURRENT_BINARY_DIR}/gs/vulkan/shaders/${shader}.inc)
         set(header ${CMAKE_CURRENT_BINARY_DIR}/gs/vulkan/shaders/${shader}.h)
+        # glslc writes the SPIR-V as a C initializer of 32-bit words, which the header includes.
+        # (Converting the binary in a CMake script had come to take most of an hour for draw's.)
         add_custom_command(
-            OUTPUT ${header}
+            OUTPUT ${words}
             COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_CURRENT_BINARY_DIR}/gs/vulkan/shaders
-            COMMAND ${Vulkan_GLSLC_EXECUTABLE} --target-env=vulkan1.2 -O -o ${spirv} ${source}
-            COMMAND ${CMAKE_COMMAND} -DINPUT=${spirv} -DOUTPUT=${header} -DNAME=${shader}_spirv
-                    -P ${PROJECT_SOURCE_DIR}/cmake/embed_spirv.cmake
-            DEPENDS ${source} ${PROJECT_SOURCE_DIR}/cmake/embed_spirv.cmake
+            COMMAND ${Vulkan_GLSLC_EXECUTABLE} --target-env=vulkan1.2 -O -mfmt=c -o ${words} ${source}
+            DEPENDS ${source}
             COMMENT "Compiling shader ${shader}")
-        list(APPEND shader_headers ${header})
+        file(CONFIGURE OUTPUT ${header} CONTENT "#pragma once
+// Built from a shader; don't edit.
+#include <cstdint>
+inline constexpr std::uint32_t ${shader}_spirv[] =
+#include \"${shader}.inc\"
+;
+")
+        list(APPEND shader_headers ${words} ${header})
     endforeach()
     add_library(ps2_gs_vulkan STATIC gs/vulkan/gpu_drawing.cpp gs/vulkan/gpu_primitive.cpp
                                      gs/vulkan/gpu_vram.cpp

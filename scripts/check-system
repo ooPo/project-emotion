@@ -29,8 +29,9 @@ import sys
 import time
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
+BUILD = os.environ.get("PS2EMU_BUILD", "release")  # Which preset's build to run
 WORK = pathlib.Path("build/checks")
-EMULATOR = "build/release/src/ps2emu"
+EMULATOR = f"build/{BUILD}/src/ps2emu"
 ENGINE = []  # Flags that choose the EE engine and the GS's drawing for every run
 BIOS = "bios/SCPH-39001_BIOS_V7_USA_160.BIN"
 HASHES = pathlib.Path("tests/system/hashes.txt")

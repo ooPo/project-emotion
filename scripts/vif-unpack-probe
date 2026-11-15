@@ -15,6 +15,7 @@ tests/hardware/results, so --offline compares with those instead of asking the c
 """
 
 import argparse
+import os
 import gzip
 import pathlib
 import random
@@ -23,9 +24,10 @@ import subprocess
 import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
+BUILD = os.environ.get("PS2EMU_BUILD", "release")  # Which preset's build to run
 WORK = ROOT / "build/vifunpackprobe"
 RESULTS = ROOT / "tests/hardware/results"
-EMULATOR = ROOT / "build/release/src/ps2emu"
+EMULATOR = ROOT / "build" / BUILD / "src/ps2emu"
 BIOS = ROOT / "bios/SCPH-39001_BIOS_V7_USA_160.BIN"
 PS2DEV = ROOT / "scripts/ps2dev"
 EMULATED_CYCLES = 294_912_000 * 30

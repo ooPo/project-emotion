@@ -13,6 +13,7 @@ and --offline compares with those.
 """
 
 import argparse
+import os
 import gzip
 import importlib.machinery
 import importlib.util
@@ -22,6 +23,7 @@ import subprocess
 import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
+BUILD = os.environ.get("PS2EMU_BUILD", "release")  # Which preset's build to run
 loader = importlib.machinery.SourceFileLoader("gs_probe", str(ROOT / "scripts/gs-probe"))
 spec = importlib.util.spec_from_loader("gs_probe", loader)
 gs = importlib.util.module_from_spec(spec)
@@ -29,7 +31,7 @@ loader.exec_module(gs)
 
 WORK = ROOT / "build/probe"
 RESULTS = ROOT / "tests/hardware/results"
-EMULATOR = ROOT / "build/release/src/ps2emu"
+EMULATOR = ROOT / "build" / BUILD / "src/ps2emu"
 BIOS = ROOT / "bios/SCPH-39001_BIOS_V7_USA_160.BIN"
 EMULATED_CYCLES = 294_912_000 * 12
 

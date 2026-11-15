@@ -21,6 +21,7 @@ scripts/check-system, which make them if they're missing.
 """
 
 import argparse
+import os
 import pathlib
 import re
 import shutil
@@ -31,9 +32,10 @@ import tomllib
 import zlib
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
+BUILD = os.environ.get("PS2EMU_BUILD", "release")  # Which preset's build to run
 GAMES = ROOT / "scripts/games.toml"
 WORK = ROOT / "build/play"
-EMULATOR = ROOT / "build/release/src/ps2emu"
+EMULATOR = ROOT / "build" / BUILD / "src/ps2emu"
 BIOS = ROOT / "bios/SCPH-39001_BIOS_V7_USA_160.BIN"
 SETTINGS = ROOT / "build/checks/console.cfg"
 FORMATTED_CARD = ROOT / "build/bench/formatted.ps2"

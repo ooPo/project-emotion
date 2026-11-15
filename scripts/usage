@@ -33,6 +33,7 @@ they haven't is a guess from documentation, however well it seems to work.
 """
 
 import argparse
+import os
 import collections
 import concurrent.futures
 import datetime
@@ -48,14 +49,15 @@ import tempfile
 import tomllib
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
+BUILD = os.environ.get("PS2EMU_BUILD", "release")  # Which preset's build to run
 WORK = ROOT / "build/usage"
 # Pictures of each census run, to see progress by, in a folder for each game: a contact sheet for
 # every run, named by when, and the full-size pictures of the latest run in latest/.
 PICTURES = ROOT / "screenshots"
 PICTURE_EVERY = 10.0  # Seconds of the game's time
 RESULTS = ROOT / "tests/hardware/results"
-REPLAY = ROOT / "build/release/src/gs-replay"
-EMULATOR = ROOT / "build/release/src/ps2emu"
+REPLAY = ROOT / "build" / BUILD / "src/gs-replay"
+EMULATOR = ROOT / "build" / BUILD / "src/ps2emu"
 BIOS = ROOT / "bios/SCPH-39001_BIOS_V7_USA_160.BIN"
 CYCLES_PER_SECOND = 294_912_000
 TAIL = 30  # Seconds run past a game's last checkpoint

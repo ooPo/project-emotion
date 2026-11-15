@@ -13,6 +13,7 @@ usage: readme-images
 Never a game's picture: those aren't ours to publish.
 """
 
+import os
 import pathlib
 import struct
 import subprocess
@@ -21,8 +22,9 @@ import tempfile
 import zlib
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
+BUILD = os.environ.get("PS2EMU_BUILD", "release")  # Which preset's build to run
 OUT = ROOT / "docs/images"
-EMULATOR = ROOT / "build/release/src/ps2emu"
+EMULATOR = ROOT / "build" / BUILD / "src/ps2emu"
 BIOS = ROOT / "bios/SCPH-39001_BIOS_V7_USA_160.BIN"
 CYCLES_PER_SECOND = 294_912_000
 

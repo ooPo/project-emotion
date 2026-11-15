@@ -20,6 +20,14 @@ with itself.
 
 ## Everyday checks
 
+**Builds.** Every preset compiles through ccache. `cmake --build --preset dev` is the release code
+without link-time optimisation, for working: a clean build takes under a minute, and a few seconds
+with ccache warm. `release` adds link-time optimisation and is what `scripts/benchmark` times.
+The scripts run `build/release`'s binaries unless `PS2EMU_BUILD` names another preset, as in
+`PS2EMU_BUILD=dev scripts/gs-probe --offline`; `benchmark` always uses `release`. Shaders are
+built into the executable from `glslc -mfmt=c`'s output; an earlier CMake script that converted
+the binary itself had come to take about 44 minutes for the drawing shader.
+
 **Unit tests:** `ctest --preset release`, about 800 Catch2 tests mirroring `src/`, in about half
 a minute. They need no BIOS, discs or console. Guest programs they run are homebrew, committed as
 ELFs in `tests/ee/programs` and rebuilt by `scripts/build-test-programs`; the EE decoder's test

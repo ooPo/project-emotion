@@ -19,6 +19,7 @@ send, in every mode, with nobody touching it, and records each reply byte for by
 """
 
 import argparse
+import os
 import bisect
 import gzip
 import pathlib
@@ -27,10 +28,11 @@ import subprocess
 import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
+BUILD = os.environ.get("PS2EMU_BUILD", "release")  # Which preset's build to run
 WORK = ROOT / "build/iopprobe"
 SOURCE = ROOT / "tests/hardware/iop"
 RESULTS = ROOT / "tests/hardware/results"
-EMULATOR = ROOT / "build/release/src/ps2emu"
+EMULATOR = ROOT / "build" / BUILD / "src/ps2emu"
 BIOS = ROOT / "bios/SCPH-39001_BIOS_V7_USA_160.BIN"
 PS2DEV = ROOT / "scripts/ps2dev"
 EMULATED_CYCLES = 294_912_000 * 20

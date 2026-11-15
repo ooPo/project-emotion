@@ -15,6 +15,7 @@ For a PS2SDK sample, for example:
     scripts/gs-frame teapot
 """
 import argparse
+import os
 import gzip
 import pathlib
 import struct
@@ -23,10 +24,11 @@ import sys
 import zlib
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
+BUILD = os.environ.get("PS2EMU_BUILD", "release")  # Which preset's build to run
 WORK = ROOT / "build/gsframe"
 PROBE_WORK = ROOT / "build/probe"
 RESULTS = ROOT / "tests/hardware/results"
-REPLAY = ROOT / "build/release/src/gs-replay"
+REPLAY = ROOT / "build" / BUILD / "src/gs-replay"
 PS2DEV = ROOT / "scripts/ps2dev"
 
 PRIM, RGBAQ, XYZ2, XYOFFSET_1, PRMODECONT = 0x00, 0x01, 0x05, 0x18, 0x1A
