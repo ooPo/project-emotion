@@ -52,7 +52,9 @@ checkpoints = [60, 140, 155, 215]
 [okami]
 disc = "Ookami (USA).iso"
 presses = []
-checkpoints = [60]
+# 60: the storybook opening, scrolling. 170: left at its title, the game plays a demo of the
+# game proper, Amaterasu in the village.
+checkpoints = [60, 170]
 
 [sotc]
 disc = "Shadow of the Colossus (USA).iso"
@@ -63,7 +65,8 @@ checkpoints = [50]
 [jak]
 disc = "Jak and Daxter - The Lost Frontier (USA) (En,Fr,Es).iso"
 presses = []
-# 45: past the PS2 logo, at the first screen.
+# 45: past the PS2 logo, at the first screen. It stays at "Sony Computer Entertainment Presents"
+# from there on, whatever's pressed, the EE idle (2026-11-15): the emulator stalls it.
 checkpoints = [45]
 
 [tekken5]
@@ -79,3 +82,72 @@ presses = ["start@40", "cross@45", "cross@58"]
 # 26: the PS2 logo, scrambled as a US console shows a European disc's. 50: the character select
 # with its portraits grey, waiting for a player. 62: the character select, with its portraits.
 checkpoints = [26, 50, 62]
+
+[katamari]
+disc = "Katamari Damacy (USA).iso"
+# Yes to starting without saved data, through the King's lessons with Cross and Start, Start to
+# skip the scene after them, and Cross through the first level's opening lines.
+presses = ["left@38", "cross@39", "cross@40", "start@41", "cross@42", "start@43", "cross@44",
+           "start@45", "cross@46", "start@47", "cross@48", "start@49", "cross@50", "start@51",
+           "cross@52", "start@53", "cross@54", "start@55", "cross@56", "start@57", "cross@58",
+           "start@59", "cross@60", "start@61", "cross@62", "start@63", "cross@64", "start@65",
+           "cross@66", "start@67", "cross@68", "start@69", "cross@70", "start@71", "cross@72",
+           "start@73", "cross@74", "start@75", "cross@76", "start@77", "cross@78", "start@79",
+           "cross@80", "start@81", "cross@82", "start@83", "cross@84", "start@85", "cross@86",
+           "start@87", "cross@88", "start@89", "cross@90", "start@91", "cross@92", "start@93",
+           "cross@94", "start@95", "cross@96", "start@97", "cross@98", "start@99", "cross@100",
+           "start@101", "cross@102", "start@103", "cross@104", "start@105", "cross@106",
+           "start@107", "cross@108", "start@109", "cross@110", "start@111", "cross@112",
+           "start@113", "cross@114", "start@115", "cross@116", "start@117", "cross@118",
+           "start@119", "cross@120", "start@121", "cross@122", "start@123", "cross@124",
+           "start@125", "cross@126", "start@127", "cross@128", "start@129", "cross@130",
+           "start@131", "cross@132", "start@133", "cross@134", "start@135", "cross@136",
+           "start@137", "cross@138", "start@139", "cross@140", "start@141", "cross@142",
+           "start@143", "cross@144", "start@145", "cross@146", "start@147", "cross@148",
+           "start@149", "cross@150", "start@151", "cross@152", "start@153", "cross@154",
+           "start@155", "cross@156", "start@157", "cross@158", "start@159", "start@161",
+           "start@163", "cross@175", "cross@176.5", "cross@178", "cross@179.5", "cross@181",
+           "cross@182.5", "cross@184", "cross@185.5", "cross@187", "cross@188.5", "cross@190",
+           "cross@191.5", "cross@193", "cross@194.5", "cross@196", "cross@197.5", "cross@199",
+           "cross@200.5", "cross@202", "cross@203.5", "cross@205", "cross@206.5", "cross@208",
+           "cross@209.5", "cross@211", "cross@212.5", "cross@214", "cross@215.5", "cross@217",
+           "cross@218.5", "cross@220", "cross@221.5", "cross@223", "cross@224.5", "cross@226",
+           "cross@227.5", "cross@229", "cross@230.5", "cross@232", "cross@233.5", "cross@235",
+           "cross@236.5", "cross@238", "cross@239.5", "cross@241", "cross@242.5", "cross@244",
+           "cross@245.5", "cross@247", "cross@248.5", "cross@250"]
+# Rolling forward through the first level.
+sticks = ["left:128,0@255+40", "right:128,0@255+40"]
+# 255: the first level, under control.
+checkpoints = [255]
+
+[disgaea]
+disc = "Disgaea - Hour of Darkness (USA).iso"
+presses = []
+# 90: left at its title, the game plays a battle as a demo.
+checkpoints = [90]
+
+[sonic]
+disc = "Sega Genesis Collection (USA).iso"
+# Past the missing settings, through the collection's menus to Sonic the Hedgehog, past its
+# controls and the unlocked extra, then running right through Green Hill.
+presses = ["cross@35", "cross@41.8", "start@43", "cross@44", "cross@48", "cross@50",
+           "start@54.5", "start@60", "cross@63", "start@66", "start@69", "right@72",
+           "right@72.4", "right@72.8", "right@73.2", "right@73.6", "right@74", "right@74.4",
+           "right@74.8", "right@75.2", "right@75.6", "right@76", "right@76.4", "right@76.8",
+           "right@77.2", "right@77.6", "right@78", "right@78.4", "right@78.8", "right@79.2",
+           "right@79.6", "right@80", "right@80.4", "right@80.8", "right@81.2", "right@81.6",
+           "right@82", "right@82.4", "right@82.8", "right@83.2", "right@83.6", "right@84",
+           "right@84.4", "right@84.8", "right@85.2", "right@85.6", "right@86", "right@86.4",
+           "right@86.8", "right@87.2", "right@87.6", "right@88", "right@88.4", "right@88.8",
+           "right@89.2", "right@89.6", "right@90", "right@90.4", "right@90.8", "right@91.2",
+           "right@91.6", "right@92", "right@92.4", "right@92.8", "right@93.2", "right@93.6",
+           "right@94", "right@94.4", "right@94.8", "right@95.2", "right@95.6", "right@96",
+           "right@96.4", "right@96.8", "right@97.2", "right@97.6", "right@98", "right@98.4",
+           "right@98.8", "right@99.2", "right@99.6", "right@100", "right@100.4", "right@100.8",
+           "right@101.2", "right@101.6", "right@102", "right@102.4", "right@102.8",
+           "right@103.2", "right@103.6", "right@104", "right@104.4", "right@104.8",
+           "right@105.2", "right@105.6", "right@106", "right@106.4", "right@106.8",
+           "right@107.2", "right@107.6", "right@108", "right@108.4", "right@108.8",
+           "right@109.2", "right@109.6"]
+# 84: Green Hill, under control.
+checkpoints = [84]
