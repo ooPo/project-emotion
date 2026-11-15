@@ -466,6 +466,98 @@ def more():
     return commands
 
 
+def games():
+    """The GIF tags the games' census found that no suite sent, each as games send it, then a
+    packet that draws, so a cell shows the GIF carried on as it should: REGLIST through PATH1 and
+    PATH2 not ending its packet; NLOOP 0 ending one, with sixteen registers or with PRE, whose
+    PRIM the next packet draws with; PACKED with sixteen registers not ending one; REGLIST and
+    PRE with NLOOP 0 not ending one; IMAGE through PATH2 not ending one; and IMAGE in format 3
+    through PATH1, ending its packet and not."""
+    commands = start()
+    index = 0
+
+    def cell():
+        nonlocal index
+        corners = in_cell(commands, index)
+        index += 1
+        return corners
+
+    def rgba(r, g, b):
+        return r | g << 8 | b << 16 | 0x80 << 24 | 0x3F800000 << 32
+
+    def sprite(path, x0, y0, x1, y1, colour, with_prim=True):
+        regs = ([D_AD] if with_prim else []) + [D_RGBAQ, D_XYZ2, D_XYZ2]
+        data = ([ad(gs.PRIM, gs.SPRITE)] if with_prim else []) + \
+            [packed_rgbaq(*colour), packed_xyz2(x0, y0), packed_xyz2(x1, y1)]
+        return [tag(1, regs)] + data
+
+    for path in (2, 1):  # REGLIST not ending its packet, then one that does
+        x0, y0, x1, y1 = cell()
+        mid = (y0 + y1) // 2 & ~15
+        commands.packet(path, [tag(1, [D_PRIM, D_RGBAQ, D_XYZ2, D_XYZ2], mode=REGLIST, eop=False),
+                               gs.SPRITE | rgba(0x50 * path, 0x90, 0x30) << 64,
+                               (x0 | y0 << 16) | (x1 | mid << 16) << 64] +
+                        sprite(path, x0, mid, x1, y1, (0x30, 0x90, 0x50 * path)))
+    # NLOOP 0 ending a packet, sixteen registers, through PATH1; then a sprite.
+    x0, y0, x1, y1 = cell()
+    commands.packet(1, [tag(0, [D_NOP] * 16)])
+    commands.packet(1, sprite(1, x0, y0, x1, y1, (0xC0, 0x40, 0x80)))
+    # PRE with NLOOP 0 ending a packet, through PATH1, setting PRIM for the next to draw with.
+    x0, y0, x1, y1 = cell()
+    commands.packet(1, [tag(0, [D_RGBAQ], pre=True, prim=gs.SPRITE)])
+    commands.packet(1, sprite(1, x0, y0, x1, y1, (0x40, 0xC0, 0x80), with_prim=False))
+    # PRE with NLOOP 0 not ending its packet, through PATH1, then a tag drawing with its PRIM.
+    x0, y0, x1, y1 = cell()
+    commands.packet(1, [tag(0, [D_RGBAQ], eop=False, pre=True, prim=gs.SPRITE)] +
+                    sprite(1, x0, y0, x1, y1, (0x80, 0x40, 0xC0), with_prim=False))
+    # PACKED with sixteen registers not ending its packet, through PATH1.
+    x0, y0, x1, y1 = cell()
+    w = (x1 - x0) // 4 & ~15
+    regs, data = [], []
+    for n in range(4):
+        regs += [D_RGBAQ, D_XYZ2, D_XYZ2, D_NOP]
+        data += [packed_rgbaq(0x30 + 0x40 * n, 0x60, 0xF0 - 0x40 * n),
+                 packed_xyz2(x0 + n * w, y0), packed_xyz2(x0 + (n + 1) * w, y1), 0]
+    commands.packet(1, [tag(1, [D_AD], eop=False), ad(gs.PRIM, gs.SPRITE),
+                        tag(1, regs, eop=False)] + data +
+                    sprite(1, x0, y1 - 4 * 16, x1, y1, (0xF0, 0xF0, 0x20)))
+    # REGLIST with NLOOP 0 not ending its packet, and PACKED likewise, through PATH1.
+    for mode in (REGLIST, PACKED):
+        x0, y0, x1, y1 = cell()
+        commands.packet(1, [tag(0, [D_RGBAQ, D_XYZ2], mode=mode, eop=False)] +
+                        sprite(1, x0, y0, x1, y1, (0x20, 0x80 + 0x40 * mode, 0xE0)))
+    # IMAGE through PATH2 not ending its packet, then the sprite that draws with it.
+    texels = [(0xFF if (i + j) % 2 else 0x20) | (0x10 * i) << 8 | (0x10 * j) << 16 | 0x80 << 24
+              for j in range(4) for i in range(4)]
+    image = [texels[i] | texels[i + 1] << 32 | texels[i + 2] << 64 | texels[i + 3] << 96
+             for i in range(0, 16, 4)]
+    tex0 = (gs.TEXTURE_PAGE * 32) | 1 << 14 | 2 << 26 | 2 << 30 | 1 << 34 | 1 << 35
+
+    def textured(x0, y0, base):
+        x1, y1 = x0 + 16 * 16, y0 + 16 * 16
+        return [tag(1, [D_AD, D_AD, D_AD, D_UV, D_XYZ2, D_UV, D_XYZ2]),
+                ad(gs.TEXFLUSH, 0), ad(gs.TEX0_1, tex0 + base),
+                ad(gs.PRIM, gs.SPRITE | gs.TEXTURED | gs.USE_UV),
+                packed_uv(0, 0), packed_xyz2(x0, y0), packed_uv(64, 64), packed_xyz2(x1, y1)]
+
+    def upload(base, mode, eop, order):
+        return [tag(4, [D_AD], eop=False),
+                ad(gs.BITBLTBUF, (gs.TEXTURE_PAGE * 32 + base) << 32 | 1 << 48),
+                ad(gs.TRXPOS, 0), ad(gs.TRXREG, 4 | 4 << 32), ad(gs.TRXDIR, 0),
+                tag(4, [], mode=mode, eop=eop)] + [image[i] for i in order]
+
+    x0, y0, x1, y1 = cell()
+    commands.packet(2, upload(192, IMAGE, False, (2, 0, 3, 1)) + textured(x0, y0, 192))
+    # IMAGE in format 3 through PATH1, ending its packet and not.
+    x0, y0, x1, y1 = cell()
+    commands.packet(1, upload(256, 3, True, (3, 1, 2, 0)))
+    commands.packet(3, textured(x0, y0, 256))
+    x0, y0, x1, y1 = cell()
+    commands.packet(1, upload(320, 3, False, (1, 2, 3, 0)) + textured(x0, y0, 320))
+    commands.read(gs.FRAME_PAGE, gs.PSMCT32)
+    return commands
+
+
 CNT, NEXT, REF, REFS, REFE, CALL, RET, END = 1, 2, 3, 4, 0, 5, 6, 7
 
 
@@ -742,7 +834,7 @@ def mfifo():
     return commands
 
 
-SUITES = {"gif-packed": packed, "gif-tags": tags, "gif-paths": paths, "gif-more": more,
+SUITES = {"gif-games": games, "gif-packed": packed, "gif-tags": tags, "gif-paths": paths, "gif-more": more,
           "gif-chains": chains, "gif-scratchpad": scratchpad, "gif-mfifo": mfifo}
 
 
