@@ -35,6 +35,7 @@ struct GpuPrimitive {
         destination_alpha_test = 1 << 10,
         destination_alpha_wanted = 1 << 11,
         textures_from_snapshot = 1 << 12, // Its texture reads the copy GpuVram::snapshot() made
+        antialiased = 1 << 13,            // AA1, as antialiased() in gs/gs_renderer.h
     };
 
     s32 kind;

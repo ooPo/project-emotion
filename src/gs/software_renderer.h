@@ -3,8 +3,8 @@
 #include "gs/gs_renderer.h"
 #include "gs/vram.h"
 
-// Draws one pixel at a time, in the order of the GS's own pipeline. The AA1 antialiasing flag is
-// ignored, because the manual doesn't describe its coverage closely enough to reproduce.
+// Draws one pixel at a time, in the order of the GS's own pipeline, AA1's coverage as measured
+// (docs/gs-hardware.md, "Antialiasing").
 class SoftwareRenderer final : public GsRenderer {
 public:
     void draw(const GsPrimitive& primitive, Vram& vram, const GsClut& clut) override;

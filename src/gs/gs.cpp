@@ -269,6 +269,7 @@ void Gs::draw_primitive() {
     primitive.textured = bit(attributes, 4);
     primitive.fogged = bit(attributes, 5);
     primitive.blended = bit(attributes, 6);
+    primitive.antialiased = bit(attributes, 7);
     primitive.use_uv = bit(attributes, 8);
     primitive.frame = registers_[reg_frame_1 + context];
     primitive.zbuf = registers_[reg_zbuf_1 + context];

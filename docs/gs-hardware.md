@@ -547,7 +547,7 @@ Suites built from the games' census, a cell or a pair of buffers for each settin
 (2026-11-14): `game-primitives` (70 kinds and attribute sets), `game-tests` (31 pixel tests),
 `game-filters` (21 filter settings), `game-textures` (26 formats, functions and palettes) and
 `game-buffers` (30 frame and Z buffer setups). All match the console but for what's described
-elsewhere here (Gouraud colour's remaining steps, AA1, levels of detail from Q) and one thing:
+elsewhere here (Gouraud colour's remaining steps, AA1's corners, levels of detail from Q) and one thing:
 
 - **A 16-bit frame over a 24-bit Z buffer** (`frame-PSMCT16 depth-PSMZ24`, as Gran Turismo 4
   draws): the console writes Z for only half of a 32 by 32 square of pixels, a solid half of
@@ -598,9 +598,37 @@ These match a PS2's apart from what's already described above:
 - **(Cs - Cd) * FIX + Cd** (`blend-fix`), with random FIX over a random frame.
 - **Frames in PSMZ24 and PSMCT16S, and a PSMZ16S Z buffer** (`z-formats`), once the Z buffer's
   layout above was right.
-- **AA1** (`antialiased`) doesn't match: lines and triangles with it differ in most pixels along
-  their edges. The emulator's AA1 is a guess; the suite keeps what a PS2 does for when it's
-  worked out.
+- **AA1** (`antialiased`): see "Antialiasing" below.
+
+### Antialiasing
+
+Measured with `antialiased` (flat AA1 lines and triangles, blended and not, over a random frame)
+and the PS2SDK cube frame, 2026-11-15:
+
+- **Coverage is a distance across the minor axis, not an area.** A triangle's pixels whose
+  centres are inside it cover 128. It also draws the pixels whose centres are less than a pixel
+  outside an edge, measured across the edge's minor axis (along x for an edge steeper than 45°,
+  along y otherwise), beside the edge's run along its major axis; each covers 128 + 128·d,
+  rounded down, d being that negative distance, from the edge it's furthest outside. 128·d
+  fits the console's coverage to within 0.3 of a step; the pixel's area doesn't fit at all.
+- **A line spreads across its minor axis.** For each column (or row) the line draws, every pixel
+  whose centre is less than a pixel from the line across its minor axis covers 128 − 128·|d|,
+  rounded down: two pixels, or one where the line passes through a centre.
+- **Without ABE, coverage is the blend.** Each pixel becomes (Cs − Cd)·coverage >> 7 + Cd,
+  exactly, and writes the coverage as its alpha: so a triangle's inside pixels keep their colour
+  and write alpha 0x80, whatever the vertex alpha.
+- **With ABE, coverage does nothing visible.** The extra pixels are drawn, and every pixel blends
+  as ALPHA says with its own alpha and writes it, as without AA1.
+- **The fringe is tested against Z but doesn't write it.** The cube's faces meet along edges
+  each fringes, and with the fringe writing Z the second face's fringe failed the test: 607 of
+  the frame's pixels differed, and without it 61.
+
+Both renderers do this for lines and triangles (`draw_antialiased()` and the shader's
+`fringe_coverage()` and `line_coverage()`), row by row with each triangle's own pixels.
+`antialiased` went from 6,344 pixels differing to 383, all where triangles' corners and lines'
+ends are, and the cube from 665 to 61. Not measured: points and sprites with AA1, which draw as
+without it (GT4 draws points with AA1); whether a line's pixels write Z; how the corners and
+ends are decided.
 
 ### Whole frames
 
@@ -613,8 +641,8 @@ its VRAM, unless `--save` keeps them in `tests/hardware/results`, as for these. 
 PS2SDK's draw samples (`scripts/ps2sdk-samples`):
 
 - **vu1**, textured cubes drawn through VU1: all 4 MB of VRAM match.
-- **cube**, flat-coloured with AA1 set: everything matches but 665 pixels along the edges, where
-  the GS antialiases. An edge pixel takes its coverage as alpha, blends the colour toward what's
+- **cube**, flat-coloured with AA1 set: everything matches but 61 pixels along the edges
+  (665 before AA1 was modelled, "Antialiasing" above), where the GS antialiases. An edge pixel takes its coverage as alpha, blends the colour toward what's
   there by it, and stores the coverage in the alpha channel; a face's pixel at 0x6F coverage of
   0x80 blue over black came out as blue 0x6F, alpha 0x6F.
 - **teapot**, Gouraud-shaded and blended: about 3% of pixels differ by one step in one channel,

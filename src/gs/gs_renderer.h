@@ -46,6 +46,7 @@ struct GsPrimitive {
     bool fogged;
     bool blended;
     bool use_uv;
+    bool antialiased; // AA1
 
     u64 frame;
     u64 zbuf;
@@ -66,6 +67,12 @@ struct GsPrimitive {
     u64 dimx;
     u64 scanmsk;
 };
+
+// Whether AA1's antialiasing applies: to lines and triangles, as gs-probe's antialiased measures;
+// points and sprites with it aren't measured, and draw as without it.
+inline bool antialiased(const GsPrimitive& p) {
+    return p.antialiased && p.type != GsPrimitiveType::Point && p.type != GsPrimitiveType::Sprite;
+}
 
 // The Z buffer's format, from ZBUF.
 inline Psm z_buffer_psm(const GsPrimitive& p) {

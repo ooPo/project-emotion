@@ -2644,6 +2644,17 @@ on an even column or row: the GS picks the level once per 2x2 block. Taking Q at
 right pixel halved `q-ramps`' misses. Random triangles' remaining level misses didn't move, so
 what they hold is something else.
 
+### Antialiasing by distance
+
+*Observed.* AA1 had been left unmodelled because the manual doesn't say how coverage is worked
+out. Against the console's frame, an edge pixel's alpha was nothing like the share of the pixel
+the triangle covers: pixels the triangle doesn't touch at all were drawn, with alphas up to 44 of
+128. It is 128 plus 128 times the distance from the pixel's centre to the edge, measured along x
+or y whichever crosses the edge more directly, to within 0.3 of a step: a fringe a pixel wide
+outside every edge. Without blending that coverage is the blend; with blending it isn't used.
+The one real frame with AA1, PS2SDK's cube, then still differed where faces meet, until the
+fringe stopped writing Z.
+
 ## Still unexplained
 
 - What the block at `0x1A000000` is.
@@ -2651,7 +2662,8 @@ what they hold is something else.
   The BIOS tolerates them reading as zero so far.
 - How the GS finds depth's reciprocal: by the area's bits alone, it sometimes errs high at
   about the 32nd bit, never for areas of 9 significant bits or fewer (`z-reciprocal-sweep`).
-- How the GS's `AA1` coverage works in detail.
+- How AA1 decides the pixels at a triangle's corners and a line's ends, what it does to Z on
+  lines, and what it does for points and sprites.
 - `DMACINTEN`'s reset value, and whether SIF needs its SBUS interrupts.
 - How the IOP's timer gates behave, which aren't modelled.
 - What the writes to CDVD registers `0x1F402006` and `0x1F40203A` do.

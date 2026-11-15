@@ -10,7 +10,6 @@
 #include <array>
 #include <bit>
 #include <cmath>
-#include <cstdlib>
 #include <limits>
 #include <optional>
 
@@ -49,7 +48,15 @@ struct Fragment {
     s32 u; // Texel coordinates in sixteenths of a texel, after any division by Q
     s32 v;
     s32 lod; // Level of detail, in sixteenths of a level
+    s32 coverage = 128; // With AA1, how much of the pixel the primitive covers, of 128
+    bool fringe = false; // One of the pixels AA1 adds outside a triangle's edges
 };
+
+// Division rounding down, for AA1's coverage.
+constexpr s64 floor_div(s64 value, s64 divisor) {
+    const s64 quotient = value / divisor;
+    return (value % divisor != 0 && (value < 0) != (divisor < 0)) ? quotient - 1 : quotient;
+}
 
 constexpr u32 pack_ct32(const Rgba& c) {
     return static_cast<u32>(c.r & 0xFF) | (static_cast<u32>(c.g & 0xFF) << 8) |
@@ -113,6 +120,7 @@ public:
         // With the depth test off (ZTE 0), every pixel passes and none writes Z, as measured.
         z_write_ = !bit(p_.zbuf, 32) && bit(p_.test, 16);
         z_folded_ = z_folded(p_);
+        antialiased_ = antialiased(p_);
         z_limit_ = z_psm_ == Psm::Z32 ? 0xFFFFFFFF : z_psm_ == Psm::Z24 ? 0xFFFFFF : 0xFFFF;
 
         scissor_x0_ = static_cast<s32>(bits(p_.scissor, 10, 0));
@@ -274,7 +282,52 @@ private:
                       mix(scaled(a.q, exponent_q), scaled(b.q, exponent_q)), exponent_q,
                       mix(a.u, b.u), mix(a.v, b.v));
             }
-            shade(f);
+            if (!antialiased(p_)) {
+                shade(f);
+                continue;
+            }
+            // With AA1, each pixel within one of the line across its minor axis, measured from
+            // its centre, covers 128 less 128 times that distance, rounded down (gs-probe's
+            // antialiased).
+            const bool x_major = line.x_major;
+            const s64 major_a = x_major ? a.x : a.y;
+            const s64 minor_a = x_major ? a.y : a.x;
+            s64 e_major = x_major ? s64{b.x} - a.x : s64{b.y} - a.y;
+            s64 e_minor = x_major ? s64{b.y} - a.y : s64{b.x} - a.x;
+            if (e_major < 0) {
+                e_major = -e_major;
+                e_minor = -e_minor;
+            }
+            if (e_major == 0) {
+                shade(f);
+                continue;
+            }
+            // The line's minor position at this column or row, times e_major, in sixteenths.
+            const s64 minor = minor_a * e_major + (s64{c} * 16 - major_a) * e_minor;
+            const s64 nearest = floor_div(minor, 16 * e_major);
+            for (s64 j = nearest - 1; j <= nearest + 2; ++j) {
+                const s64 distance = 16 * j * e_major - minor;
+                const s64 magnitude = distance < 0 ? -distance : distance;
+                if (magnitude >= 16 * e_major) {
+                    continue;
+                }
+                const s64 coverage = floor_div(128 * e_major - 8 * magnitude, e_major);
+                if (coverage <= 0) {
+                    continue;
+                }
+                Fragment g = f;
+                g.x = x_major ? c : static_cast<s32>(j);
+                g.y = x_major ? static_cast<s32>(j) : c;
+                if (p_.gouraud) {
+                    g.color = Rgba{static_cast<s32>(shading.at(0, g.x, g.y)),
+                                   static_cast<s32>(shading.at(1, g.x, g.y)),
+                                   static_cast<s32>(shading.at(2, g.x, g.y)),
+                                   static_cast<s32>(shading.at(3, g.x, g.y))};
+                }
+                g.fog = static_cast<s32>(shading.at(4, g.x, g.y));
+                g.coverage = static_cast<s32>(coverage);
+                shade(g);
+            }
         }
     }
 
@@ -350,6 +403,11 @@ private:
         // Unshaded colour, and anything not interpolated, comes from the last vertex.
         Fragment f = fragment_from(v2, 0, 0);
 
+        if (antialiased(p_)) {
+            draw_antialiased(*triangle, shading, s, t, q, exponent_s, exponent_t, exponent_q, f);
+            return;
+        }
+
         for (s32 y = triangle->first_row(); y <= triangle->last_row(); ++y) {
             if (!band_.owns(y)) {
                 continue;
@@ -391,6 +449,104 @@ private:
                                    static_cast<s32>(shading.at(2, x, y)),
                                    static_cast<s32>(shading.at(3, x, y))};
                 }
+                shade(f);
+            }
+        }
+
+    }
+
+    // With AA1, a triangle also draws the pixels whose centres are within one pixel outside an
+    // edge, measured across the edge's minor axis, beside the edge's own run along its major
+    // axis: each covers 128 plus 128 times that (negative) distance, rounded down, from the edge
+    // it's furthest outside. Measured with gs-probe's antialiased: 95% of those pixels exactly,
+    // the rest at the corners. Its own pixels and these go row by row together, as the GPU's
+    // do, which matters where rows share Z (z_folded()).
+    void draw_antialiased(const GsTriangle& triangle, const GsShading& shading, const GsPlane& s,
+                     const GsPlane& t, const GsPlane& q, s32 exponent_s, s32 exponent_t,
+                     s32 exponent_q, Fragment f) {
+        const auto& v = p_.vertices;
+        const s64 area = (s64{v[1].x} - v[0].x) * (s64{v[2].y} - v[0].y) -
+                         (s64{v[2].x} - v[0].x) * (s64{v[1].y} - v[0].y);
+        if (area == 0) {
+            return;
+        }
+        const s64 orientation = area > 0 ? 1 : -1;
+        struct Edge {
+            s64 ax, ay, ex, ey, major;
+            bool steep;
+            s64 low, high; // Its run along its major axis, in sixteenths
+        };
+        std::array<Edge, 3> edges{};
+        for (u32 i = 0; i < 3; ++i) {
+            const GsVertex& from = v[i];
+            const GsVertex& to = v[(i + 1) % 3];
+            Edge& e = edges[i];
+            e.ax = from.x;
+            e.ay = from.y;
+            e.ex = s64{to.x} - from.x;
+            e.ey = s64{to.y} - from.y;
+            const s64 mx = e.ex < 0 ? -e.ex : e.ex;
+            const s64 my = e.ey < 0 ? -e.ey : e.ey;
+            e.steep = my >= mx;
+            e.major = e.steep ? my : mx;
+            e.low = e.steep ? std::min<s64>(from.y, to.y) : std::min<s64>(from.x, to.x);
+            e.high = e.steep ? std::max<s64>(from.y, to.y) : std::max<s64>(from.x, to.x);
+        }
+        const s32 x0 = std::min({v[0].x, v[1].x, v[2].x}) / 16 - 1;
+        const s32 x1 = std::max({v[0].x, v[1].x, v[2].x}) / 16 + 1;
+        const s32 y0 = std::max(std::min({v[0].y, v[1].y, v[2].y}) / 16 - 1, scissor_y0_);
+        const s32 y1 = std::min(std::max({v[0].y, v[1].y, v[2].y}) / 16 + 1, scissor_y1_);
+        for (s32 y = y0; y <= y1; ++y) {
+            if (!band_.owns(y)) {
+                continue;
+            }
+            const GsSpan span = y >= triangle.first_row() && y <= triangle.last_row()
+                                    ? triangle.row(y)
+                                    : GsSpan{1, 0};
+            for (s32 x = std::max(x0, scissor_x0_); x <= std::min(x1, scissor_x1_); ++x) {
+                const bool own = !span.empty() && x >= span.first && x <= span.last;
+                s64 coverage = 128;
+                bool beside = own;
+                for (const Edge& e : edges) {
+                    if (own) {
+                        break;
+                    }
+                    if (e.major == 0) {
+                        continue;
+                    }
+                    const s64 inside =
+                        (e.ex * (s64{y} * 16 - e.ay) - e.ey * (s64{x} * 16 - e.ax)) * orientation;
+                    if (inside >= 0 || inside <= -16 * e.major) {
+                        continue;
+                    }
+                    const s64 along_edge = s64{e.steep ? y : x} * 16;
+                    if (along_edge < e.low || along_edge > e.high) {
+                        continue;
+                    }
+                    beside = true;
+                    coverage = std::min(coverage, floor_div(2048 * e.major + 128 * inside,
+                                                            16 * e.major));
+                }
+                if (!beside || coverage <= 0) {
+                    continue;
+                }
+                f.x = x;
+                f.y = y;
+                f.z = static_cast<u32>(shading.depth_at(x, y));
+                f.fog = static_cast<s32>(shading.at(4, x, y));
+                if (p_.gouraud) {
+                    f.color = Rgba{static_cast<s32>(shading.at(0, x, y)),
+                                   static_cast<s32>(shading.at(1, x, y)),
+                                   static_cast<s32>(shading.at(2, x, y)),
+                                   static_cast<s32>(shading.at(3, x, y))};
+                }
+                if (p_.textured) {
+                    place(f, s.at(x, y), exponent_s, t.at(x, y), exponent_t, q.at(x, y),
+                          lod_matters_ ? q.at(x | 1, y & ~1) : 0, exponent_q,
+                          shading.coordinate_at(0, x, y), shading.coordinate_at(1, x, y));
+                }
+                f.coverage = static_cast<s32>(coverage);
+                f.fringe = !own;
                 shade(f);
             }
         }
@@ -686,6 +842,9 @@ private:
             return;
         }
 
+        if (f.fringe) {
+            write_depth = false; // AA1's fringe is tested against Z but doesn't write it (cube)
+        }
         if (write_depth) {
             u32 zx = static_cast<u32>(f.x), zy = static_cast<u32>(f.y);
             if (z_folded_) {
@@ -701,6 +860,13 @@ private:
         const bool per_pixel_off = per_pixel_blend_ && color.a < static_cast<s32>(opaque_alpha);
         if (p_.blended && !per_pixel_off) {
             color = blend(color, unpack_ct32(destination));
+        } else if (antialiased_ && !p_.blended) {
+            // AA1 without ABE blends by the coverage, (Cs - Cd) * coverage / 128 + Cd, and writes
+            // the coverage as alpha; with ABE it blends as ALPHA says and leaves the coverage
+            // out (gs-probe's antialiased).
+            const Rgba d = unpack_ct32(destination);
+            const auto mix = [&](s32 s, s32 dd) { return ((s - dd) * f.coverage >> 7) + dd; };
+            color = Rgba{mix(color.r, d.r), mix(color.g, d.g), mix(color.b, d.b), f.coverage};
         }
 
         color = finish_color(color, f.x, f.y);
@@ -725,6 +891,7 @@ private:
     VramSurface frame_surface_;
     VramSurface z_surface_;
     bool z_folded_ = false;
+    bool antialiased_ = false;
 
     Psm frame_psm_;
     u32 frame_mask_;

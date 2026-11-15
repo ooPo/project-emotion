@@ -108,6 +108,7 @@ GsPrimitive random_primitive(std::mt19937& random, Psm frame_psm, Psm z_psm) {
     p.fogged = below(2) == 0;
     p.fogcol = below(0x1000000);
     p.blended = below(2) == 0;
+    p.antialiased = below(4) == 0;
     p.alpha = below(4) | (u64{below(4)} << 2) | (u64{below(4)} << 4) | (u64{below(4)} << 6) |
               (u64{below(256)} << 32);
     p.pabe = below(2);

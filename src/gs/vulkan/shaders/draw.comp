@@ -186,7 +186,7 @@ const int TRIANGLE = 0, SPRITE = 1, LINE = 2, POINT = 3;
 const int GOURAUD = 1, DEPTH_TEST = 2, DEPTH_WRITE = 4, FORCE_ALPHA = 8, FOGGED = 16,
           BLENDED = 32, PER_PIXEL_BLEND = 64, CLAMP_COLORS = 128, DITHER = 256, ALPHA_TEST = 512,
           DESTINATION_ALPHA_TEST = 1024, DESTINATION_ALPHA_WANTED = 2048,
-          TEXTURES_FROM_SNAPSHOT = 4096;
+          TEXTURES_FROM_SNAPSHOT = 4096, ANTIALIASED = 8192;
 const uint CT32 = 0x00u, CT24 = 0x01u, CT16 = 0x02u, CT16S = 0x0Au, T8 = 0x13u, T4 = 0x14u,
            T8H = 0x1Bu, T4HL = 0x24u, T4HH = 0x2Cu, Z32 = 0x30u, Z24 = 0x31u, Z16 = 0x32u,
            Z16S = 0x3Au;
@@ -592,6 +592,69 @@ bool line_draws(Primitive p, int x, int y) {
            !in_diamond(p.line_x1, p.line_y1, x, y);
 }
 
+// AA1's coverage of a pixel a line doesn't draw itself, of 128, as the software renderer has
+// it: each pixel within one of the line across its minor axis, from its centre, where the line
+// draws a pixel at that column or row.
+int line_coverage(Primitive p, int x, int y) {
+    const bool x_major = p.line_x_major != 0;
+    const int c = x_major ? x : y;
+    const int64_t m0 = x_major ? p.line_x0 : p.line_y0;
+    const int64_t n0 = x_major ? p.line_y0 : p.line_x0;
+    int64_t e_major = (x_major ? p.line_x1 : p.line_y1) - m0;
+    int64_t e_minor = (x_major ? p.line_y1 : p.line_x1) - n0;
+    if (e_major == 0) {
+        return 0;
+    }
+    if (e_major < 0) {
+        e_major = -e_major;
+        e_minor = -e_minor;
+    }
+    const int64_t minor = n0 * e_major + (int64_t(c) * 16 - m0) * e_minor;
+    const int64_t nearest = floor_divide(minor, 16 * e_major);
+    bool drawn = false;
+    for (int64_t j = nearest - 1; j <= nearest + 2; ++j) {
+        drawn = drawn || (x_major ? line_draws(p, c, int(j)) : line_draws(p, int(j), c));
+    }
+    if (!drawn) {
+        return 0;
+    }
+    const int64_t distance = 16 * int64_t(x_major ? y : x) * e_major - minor;
+    const int64_t magnitude = distance < 0 ? -distance : distance;
+    if (magnitude >= 16 * e_major) {
+        return 0;
+    }
+    return int(floor_divide(128 * e_major - 8 * magnitude, e_major));
+}
+
+// AA1's coverage of a pixel outside a triangle, of 128, as the software renderer's draw_fringe():
+// within one pixel outside an edge, across its minor axis, beside its run along its major axis.
+int fringe_coverage(Primitive p, int x, int y) {
+    int64_t coverage = 128;
+    bool beside = false;
+    for (int edge = 0; edge < 3; ++edge) {
+        const int64_t fx = p.edges[edge * 4], fy = p.edges[edge * 4 + 1];
+        const int64_t ex = p.edges[edge * 4 + 2] - fx, ey = p.edges[edge * 4 + 3] - fy;
+        const int64_t mx = ex < 0 ? -ex : ex, my = ey < 0 ? -ey : ey;
+        const bool steep = my >= mx;
+        const int64_t major = steep ? my : mx;
+        if (major == 0) {
+            continue;
+        }
+        const int64_t inside = edge_function(p, edge, x, y);
+        if (inside >= 0 || inside <= -16 * major) {
+            continue;
+        }
+        const int64_t along_edge = int64_t(steep ? y : x) * 16;
+        const int64_t from = steep ? fy : fx, to = from + (steep ? ey : ex);
+        if (along_edge < min(from, to) || along_edge > max(from, to)) {
+            continue;
+        }
+        beside = true;
+        coverage = min(coverage, floor_divide(2048 * major + 128 * inside, 16 * major));
+    }
+    return beside ? int(coverage) : 0;
+}
+
 // The values a primitive gives pixel (x, y), before the pipeline.
 struct Fragment {
     ivec4 color;
@@ -675,7 +738,7 @@ int choose(uint selector, int source, int destination) {
 }
 
 // Software renderer: shade(), step for step.
-void shade(Primitive p, int x, int y, int step) {
+void shade(Primitive p, int x, int y, int step, int coverage, bool fringe) {
     if ((p.scan_mask == 2 && (y & 1) == 0) || (p.scan_mask == 3 && (y & 1) != 0)) {
         return;
     }
@@ -731,7 +794,7 @@ void shade(Primitive p, int x, int y, int step) {
             return;
         }
     }
-    if (write_depth) {
+    if (write_depth && !fringe) { // AA1's fringe is tested against Z but doesn't write it
         write_pixel(p.z_psm, z_address, z);
     }
     if (!write_color) {
@@ -748,6 +811,10 @@ void shade(Primitive p, int x, int y, int step) {
             blended[i] = ((difference * alpha) >> 7) + choose(p.blend_d, color[i], d[i]);
         }
         color.rgb = blended;
+    } else if ((p.flags & ANTIALIASED) != 0 && (p.flags & BLENDED) == 0) {
+        // AA1 without ABE blends by the coverage and writes it as alpha.
+        const ivec4 d = unpack_ct32(destination);
+        color = ivec4(((color.rgb - d.rgb) * coverage >> 7) + d.rgb, coverage);
     }
 
     if ((p.flags & DITHER) != 0) {
@@ -776,20 +843,32 @@ void draw_at(const Primitive p, const int x, const int y) {
         return;
     }
     int step = 0;
+    const bool antialiased = (p.flags & ANTIALIASED) != 0;
     if (p.kind == TRIANGLE) {
         for (int edge = 0; edge < 3; ++edge) {
             if (edge_function(p, edge, x, y) < int64_t(p.least[edge])) {
+                const int coverage = antialiased ? fringe_coverage(p, x, y) : 0;
+                if (coverage > 0) {
+                    shade(p, x, y, step, coverage, true);
+                }
                 return;
             }
         }
     } else if (p.kind == LINE) {
+        if (antialiased) {
+            const int coverage = line_coverage(p, x, y);
+            if (coverage > 0) {
+                shade(p, x, y, step, coverage, false);
+            }
+            return;
+        }
         if (!line_draws(p, x, y)) {
             return;
         }
     } else if (p.kind == POINT && (x != p.line_x0 || y != p.line_y0)) {
         return;
     }
-    shade(p, x, y, step);
+    shade(p, x, y, step, 128, false);
 }
 
 // Under a 16-bit frame, rows 16 apart share Z (z_folded()), so a tall batch draws both in one

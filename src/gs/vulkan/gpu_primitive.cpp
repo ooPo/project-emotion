@@ -71,7 +71,8 @@ std::optional<GpuPrimitive> gpu_primitive_of(const GsPrimitive& p, u32 clut_inde
               (bit(p.dthe, 0) && is_16_bit(frame_psm) ? GpuPrimitive::dither : 0) |
               (bit(p.test, 0) ? GpuPrimitive::alpha_test : 0) |
               (bit(p.test, 14) && !no_alpha ? GpuPrimitive::destination_alpha_test : 0) |
-              (bit(p.test, 15) ? GpuPrimitive::destination_alpha_wanted : 0);
+              (bit(p.test, 15) ? GpuPrimitive::destination_alpha_wanted : 0) |
+              (antialiased(p) ? GpuPrimitive::antialiased : 0);
     g.scan_mask = static_cast<s32>(bits(p.scanmsk, 1, 0));
     g.frame_base = static_cast<u32>(bits(p.frame, 8, 0)) * blocks_per_frame_unit;
     g.frame_width = static_cast<u32>(bits(p.frame, 21, 16));
@@ -213,6 +214,14 @@ std::optional<GpuPrimitive> gpu_primitive_of(const GsPrimitive& p, u32 clut_inde
     }
     g.origin_x = g.first_x;
     g.origin_y = g.first_y;
+    if (antialiased(p)) {
+        // AA1's fringe reaches a pixel past the triangle's edges.
+        const auto& v = p.vertices;
+        g.first_x = std::max(std::min({v[0].x, v[1].x, v[2].x}) / 16 - 1, scissor_x0);
+        g.last_x = std::min(std::max({v[0].x, v[1].x, v[2].x}) / 16 + 1, scissor_x1);
+        g.first_y = std::max(std::min({v[0].y, v[1].y, v[2].y}) / 16 - 1, scissor_y0);
+        g.last_y = std::min(std::max({v[0].y, v[1].y, v[2].y}) / 16 + 1, scissor_y1);
+    }
 
     const GsVertex* corners[3] = {&triangle->a(), &triangle->b(), &triangle->c()};
     for (u32 edge = 0; edge < 3; ++edge) {

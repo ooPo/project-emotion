@@ -5,5 +5,5 @@ disc-cd 0x673c986a04ab446b
 disc-cd-loaded 8982495426
 disc-dvd 0x4cdd28157a3dbaeb
 disc-dvd-loaded 9087262784
-menu 0x5ff06ce46f3158f9
-menu-exact 0x5ff06ce46f3158f9
+menu 0xb11fbc6711986add
+menu-exact 0xb11fbc6711986add
