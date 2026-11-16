@@ -98,7 +98,8 @@ as a DMA chain: a header quadword with CHCR's TTE and TIE, the number of tags to
 quadwords for the scratchpad, then those tags' indices, then the chain. Path 5 runs the same
 chain into the scratchpad (SPR-to) and sends the scratchpad on to the GIF as an IMAGE, so it can
 be read back; path 6 moves a packet out of the scratchpad (SPR-from) and sends it from memory;
-path 7 sends a chain through the MFIFO, from a given place in its ring, for the GIF to drain. The
+path 7 sends a chain through the MFIFO, from a given place in its ring, for the GIF to drain;
+path 8 sends a packet in normal mode with CHCR's TTE set, which normal mode has no tags for. The
 output is every read's data, one after another; most suites read the 512x256 frame once, as
 32-bit words, so the output is a picture. `gs-frame`'s recordings use the same format and begin
 by writing what VRAM held.
@@ -333,4 +334,9 @@ Katamari uses, PATH3 tags with NLOOP 0, progressive scan, a 16-bit Z buffer with
 PSMT8 read back; `build/usage/report.txt` lists them, after `scripts/usage report`. Katamari's
 VIF0 and VU0 work, and its VIF1 UNPACK V2-32 with masks, have suites written and checked in the
 emulator (`vif-unpack-probe`'s `vif0-programs` and `games-2`), waiting for the console's answers:
-`--offline` skips a suite the console hasn't run.
+`--offline` skips a suite the console hasn't run. The rest of what the GS and GIF probes can
+reach waits likewise: `gs-probe`'s `game-primitives-2`, `game-tests-2`, `game-filters-2`,
+`game-buffers-2` and `game-leftovers-2` (Katamari's drawing modes and blend, Sonic's Z16 with
+ZMSK and PSMT8 read back, Gran Turismo 4's point) and `gif-packet-probe`'s `gif-games-2`
+(Disgaea's NLOOP 0 tags through PATH3, REGLIST with TEX0_2, the GIF chains' REF in a CALL and
+empty CNT and REFE, and normal mode with TTE).

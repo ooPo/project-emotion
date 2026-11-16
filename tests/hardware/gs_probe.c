@@ -26,6 +26,8 @@
 //                                  where in a 64-quadword ring the chain goes; the chain, of
 //                                  tags whose data follows them, goes from the scratchpad into
 //                                  the ring on SPR-from, and the GIF's channel drains it
+//                                  Path 8 is PATH3 in normal mode with CHCR's TTE set, which
+//                                  normal mode has no tags for, as Shadow of the Colossus sends
 // probe.out is every read's data, one after another. scripts/gif-packet-probe sends packets.
 
 #include <dma.h>
@@ -180,7 +182,18 @@ static int send_path(u32 path, const u64* quadwords, u32 qwc) {
         return 0;
     }
     int ok = 1;
-    if (path == 3) {
+    if (path == 8) {
+        memcpy(path_buffer, quadwords, qwc * 16);
+        FlushCache(0);
+        *D2_MADR = (u32)path_buffer & 0x0FFFFFFF;
+        *D2_QWC = qwc;
+        asm volatile("sync.l");
+        *D2_CHCR = 0x141; // Normal mode, from memory, TTE, start
+        ok = wait_channel(D2_CHCR);
+        if (!ok) {
+            *D2_CHCR = 0;
+        }
+    } else if (path == 3) {
         memcpy(path_buffer, quadwords, qwc * 16);
         FlushCache(0);
         dma_channel_send_normal(DMA_CHANNEL_GIF, path_buffer, qwc, 0, 0);

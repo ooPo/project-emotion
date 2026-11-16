@@ -83,7 +83,7 @@ class Commands:
         """Reads the frame back, from a buffer starting at `page`."""
         bitbltbuf = (page * 32) | ((WIDTH // 64) << 16) | (psm << 24)
         # As many quadwords as the format sends: a read asking for more waits forever.
-        bits = {PSMCT16: 16, PSMCT24: 24, PSMT8H: 8}.get(psm, 32)
+        bits = {PSMCT16: 16, PSMCT24: 24, PSMT8: 8, PSMT8H: 8}.get(psm, 32)
         self.words.append(struct.pack("<QQQQQ", 2, bitbltbuf, 0, WIDTH | (height << 32),
                                       WIDTH * height * bits // 8 // 16))
 
@@ -1104,7 +1104,7 @@ PRMODE = 0x1B
 FIX = 1 << 10
 
 
-def game_primitives(seed):
+def game_primitives(seed, labels=GAME_PRIMITIVES):
     """Each kind of primitive and set of attributes games draw with, a cell each and the first ones
     again to fill the grid: texturing over the coordinate texture by UV or by S, T and Q, fog
     toward a colour of the cell's own, blending over a random frame by a random formula, AA1,
@@ -1129,7 +1129,7 @@ def game_primitives(seed):
     flags = {"IIP": GOURAUD, "TME": TEXTURED, "FGE": FOGGED, "ABE": BLENDED, "AA1": AA1,
               "FST": USE_UV, "CTXT-2": CONTEXT_2, "FIX": FIX}
     for index, (x, y) in enumerate(cells()):
-        words = GAME_PRIMITIVES[index % len(GAME_PRIMITIVES)].split()
+        words = labels[index % len(labels)].split()
         kind, count = kinds[words[0]]
         attributes = sum(flags[w] for w in words[1:] if w in flags)
         scissor(commands, x, y, x + CELL - 1, y + CELL - 1)
@@ -1199,7 +1199,7 @@ GAME_TESTS = [
 ]
 
 
-def game_tests(seed):
+def game_tests(seed, labels=GAME_TESTS):
     """Each pixel test setting games draw with, a cell each and the first ones again to fill the
     grid, as alpha_tests draws: rows of sprites of random colour, alpha and Z over a frame and Z
     buffer of random values, the reference random; both are read back."""
@@ -1212,7 +1212,7 @@ def game_tests(seed):
     fails = ["KEEP", "FB_ONLY", "ZB_ONLY", "RGB_ONLY"]
     depth_tests = ["NEVER", "ALWAYS", "GEQUAL", "GREATER"]
     for index, (x, y) in enumerate(cells()):
-        words = GAME_TESTS[index % len(GAME_TESTS)].split()
+        words = labels[index % len(labels)].split()
         test = 0
         for word in words:
             kind, _, name = word.partition("-")
@@ -1265,7 +1265,7 @@ GAME_FILTERS = [
 ]
 
 
-def game_filters(seed):
+def game_filters(seed, labels=GAME_FILTERS):
     """Each texture filter setting games draw with, a cell each and the first ones again to fill
     the grid: triangles over the marked levels, by UV or by S, T and Q as named, with TEX1's
     filters, mipmapping (seven levels) and fixed level of detail as named, and L and K random
@@ -1278,7 +1278,7 @@ def game_filters(seed):
     minify = ["NEAREST", "LINEAR", "NEAREST_MIPMAP_NEAREST", "NEAREST_MIPMAP_LINEAR",
               "LINEAR_MIPMAP_NEAREST", "LINEAR_MIPMAP_LINEAR"]
     for index, (x, y) in enumerate(cells()):
-        words = GAME_FILTERS[index % len(GAME_FILTERS)].split()
+        words = labels[index % len(labels)].split()
         tex1 = (1 if "fixed-LOD" in words else 0) | (6 << 2 if "mipmapped" in words else 0) | \
             (1 << 5 if "MMAG-LINEAR" in words else 0) | \
             minify.index(next(w for w in words if w.startswith("MMIN-"))[5:]) << 6
@@ -1716,7 +1716,7 @@ GAME_BUFFERS = [
 ]
 
 
-def game_buffers(seed):
+def game_buffers(seed, labels=GAME_BUFFERS):
     """Each frame and depth buffer setting games draw with: a frame a page wide (64 pixels) and
     a Z buffer of its own, two pages apart from the next pair's, over random words, in the formats,
     masks, FBA, wrapping, dithering and scanline mask named. Rows of flat sprites of random colour,
@@ -1728,7 +1728,7 @@ def game_buffers(seed):
     random_background(commands, random_, 0)
     names = {"PSMCT32": PSMCT32, "PSMCT24": PSMCT24, "PSMCT16": PSMCT16, "PSMCT16S": PSMCT16S,
               "PSMZ32": PSMZ32, "PSMZ24": PSMZ24, "PSMZ16": PSMZ16, "PSMZ16S": PSMZ16S}
-    for index, label in enumerate(GAME_BUFFERS):
+    for index, label in enumerate(labels):
         words = label.split()
         frame_psm = names[words[0][len("frame-"):]]
         depth_psm = names[next(w for w in words if w.startswith("depth-"))[len("depth-"):]]
@@ -1855,6 +1855,54 @@ def game_leftovers(seed):
     commands.read(FRAME_PAGE, PSMCT32)
     for psm in (PSMCT16, PSMCT24, PSMT8H):
         commands.read(Z_PAGE, psm, 32)
+    return commands
+
+
+# What the census of 2026-11-15 found besides, through Katamari Damacy, Disgaea and Sonic, and Gran
+# Turismo 4's one point: in suites of their own, so that the first ones keep their answers.
+GAME_PRIMITIVES_2 = [
+    "TRIANGLE IIP TME FGE ABE",
+    "TRIANGLE_FAN IIP FGE ABE",
+    "SPRITE IIP TME ABE",
+    "POINT IIP FGE AA1 FIX",
+]
+GAME_TESTS_2 = [
+    "alpha-NOTEQUAL fail-KEEP destination-alpha-1 depth-ALWAYS",
+    "alpha-NEVER fail-ZB_ONLY destination-alpha-0 depth-ALWAYS",
+]
+GAME_FILTERS_2 = [
+    "STQ MMAG-NEAREST MMIN-LINEAR",
+]
+GAME_BUFFERS_2 = [
+    "frame-PSMCT32 FBMSK-partial depth-PSMZ24 FBA",
+    "frame-PSMCT32 FBMSK-partial depth-PSMZ24 ZMSK FBA",
+    "frame-PSMCT32 depth-PSMZ16 ZMSK",
+    "frame-PSMCT16 depth-PSMZ24 dither",
+]
+
+
+def game_leftovers_2(seed):
+    """The rest of what that census found: (Cd - Cs) * As + 0, as Katamari Damacy blends, in
+    sprite rows of random colour and alpha over a random frame, COLCLAMP on in half the cells and
+    off in the rest; then a page of random words read back to the host in PSMT8, as Sonic reads."""
+    random_ = random.Random(seed)
+    commands = Commands()
+    setup(commands)
+    random_background(commands, random_, FRAME_PAGE)
+    random_background(commands, random_, Z_PAGE)
+    commands.reg(ALPHA_1, 1 | (0 << 2) | (0 << 4) | (2 << 6))  # (Cd - Cs) * As + 0
+    for index, (x, y) in enumerate(cells()):
+        scissor(commands, x, y, x + CELL - 1, y + CELL - 1)
+        commands.reg(COLCLAMP, index % 2)
+        for row in range(CELL):
+            commands.reg(PRIM, SPRITE | BLENDED)
+            color(commands, random_.randrange(256), random_.randrange(256),
+                  random_.randrange(256), random_.randrange(256))
+            vertex(commands, x * 16, (y + row) * 16)
+            vertex(commands, (x + CELL) * 16, (y + row + 1) * 16)
+    commands.reg(COLCLAMP, 1)
+    commands.read(FRAME_PAGE, PSMCT32)
+    commands.read(Z_PAGE, PSMT8, 32)
     return commands
 
 
@@ -2182,6 +2230,11 @@ SUITES = {
     "reciprocal-sweep": lambda: reciprocal_sweep(0),
     "reciprocal-sweep-2": lambda: reciprocal_sweep(1),
     "antialiased-2": lambda: antialiased_2(46),
+    "game-primitives-2": lambda: game_primitives(51, GAME_PRIMITIVES_2),
+    "game-tests-2": lambda: game_tests(52, GAME_TESTS_2),
+    "game-filters-2": lambda: game_filters(53, GAME_FILTERS_2),
+    "game-buffers-2": lambda: game_buffers(54, GAME_BUFFERS_2),
+    "game-leftovers-2": lambda: game_leftovers_2(55),
 }
 # Each colour suite again, measuring depth: the same triangles, red as Z, named z-<suite>.
 for _name in ["unit-ramps", "ramps", "shallow-ramps", "shallow-ramps-3", "vertical-ramps",
