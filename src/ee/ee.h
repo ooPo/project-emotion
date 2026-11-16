@@ -46,6 +46,14 @@ public:
     void update_budget();
 
 private:
+    // Advances Count and Random over guest time the engine didn't run: idle loops and poll loops
+    // it skipped, and time spent waiting. On a PS2 they count every cycle, idle or not, and
+    // software times itself by Count: Jak and Daxter's Bink films play by it.
+    void count_unrun_cycles();
+
+    // When Count reaches Compare, which raises the timer interrupt, for an idle EE to look again.
+    Tick compare_time() const;
+
     // How long a loop polling another domain's register, such as SIF's flags or the GS's CSR,
     // stays idle before reading it again: about 3.5 µs, under a quarter of a scanline.
     static constexpr u64 remote_poll_interval = 1024;

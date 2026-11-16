@@ -77,6 +77,7 @@ void take_ee_exception(EeState& state, EeException exception, u32 address, bool 
 }
 
 void tick_ee_cycle(EeState& state) {
+    ++state.cycles;
     u32& random = state.cop0[cop0::random];
     random = random <= state.cop0[cop0::wired] ? tlb_random_upper_bound : random - 1;
 
@@ -89,6 +90,7 @@ void advance_ee_cycles(EeState& state, u32 cycles) {
     if (cycles == 0) {
         return;
     }
+    state.cycles += cycles;
 
     // Random counts down from the upper bound to Wired, then starts again.
     u32& random = state.cop0[cop0::random];

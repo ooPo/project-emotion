@@ -119,5 +119,8 @@ struct EeState {
     u32 acc;
     std::array<EeTlbEntry, tlb_entry_count> tlb;
     u32 tlb_generation = 0; // Counts writes to the TLB, so that copies of its answers can expire.
+    // The cycles Count and Random have been advanced by since power-on, which software can't
+    // change. The EE keeps it level with guest time, so that they count while it's idle too.
+    u64 cycles = 0;
     std::array<u8, scratchpad_size> scratchpad;
 };

@@ -65,9 +65,9 @@ checkpoints = [50]
 [jak]
 disc = "Jak and Daxter - The Lost Frontier (USA) (En,Fr,Es).iso"
 presses = []
-# 45: past the PS2 logo, at the first screen. It stays at "Sony Computer Entertainment Presents"
-# from there on, whatever's pressed, the EE idle (2026-11-15): the emulator stalls it.
-checkpoints = [45]
+# 45: the legal screens, a Bink film. 50: the title. 65: the opening film, in the airship. It
+# stayed at "Sony Computer Entertainment Presents" until COP0 Count counted idle time (2026-11-16).
+checkpoints = [45, 50, 65]
 
 [tekken5]
 disc = "Tekken 5 (USA) (Demo).cue"

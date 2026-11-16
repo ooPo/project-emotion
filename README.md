@@ -54,7 +54,7 @@ Games' pictures aren't ours to publish, so these are all homebrew or made here, 
   Colossus's opening, slowly.
 - Tekken Tag Tournament's demo through its character select into a fight, and Tekken 5's demo
   through its opening film.
-- Jak and Daxter: The Lost Frontier only to its first screen, where it stalls.
+- Jak and Daxter: The Lost Frontier through its legal screens and title into its opening film.
 - Homebrew built with PS2SDK, including gsKit samples, `libmpeg` and the draw samples.
 
 [The plan](docs/plan.md) keeps what's open.

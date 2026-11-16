@@ -1,8 +1,11 @@
 #include "ee/ee.h"
 
 #include "common/host_float.h"
+#include "ee/ee_exceptions.h"
 #include "vu/vu_arithmetic.h"
 
+#include <algorithm>
+#include <limits>
 #include <optional>
 
 #include <utility>
@@ -25,18 +28,35 @@ void Ee::main() {
             if (!exact_vu_floats()) {
                 rounding.emplace();
             }
+            count_unrun_cycles();
             spent = engine_->run(state_, cycles_until_limit());
         }
         if (engine_->ended_idle()) {
             // A loop polling another domain looks again a while after it read, by guest time.
-            wait_idle(spent - engine_->skipped_cycles(),
-                      engine_->idle_polls_another_domain()
-                          ? last_remote_read() + remote_poll_interval * ticks_per_ee_cycle
-                          : never_look_again);
+            const Tick look_again =
+                engine_->idle_polls_another_domain()
+                    ? last_remote_read() + remote_poll_interval * ticks_per_ee_cycle
+                    : never_look_again;
+            wait_idle(spent - engine_->skipped_cycles(), std::min(look_again, compare_time()));
         } else {
             wait_parked(spent);
         }
     }
+}
+
+void Ee::count_unrun_cycles() {
+    const u64 cycles = now() / ticks_per_ee_cycle;
+    while (state_.cycles < cycles) {
+        const u64 step = std::min<u64>(cycles - state_.cycles, std::numeric_limits<u32>::max());
+        advance_ee_cycles(state_, static_cast<u32>(step));
+    }
+}
+
+Tick Ee::compare_time() const {
+    // Count runs on from where the engine left it, all of whose cycles are counted by now.
+    const u32 ahead = state_.cop0[cop0::compare] - state_.cop0[cop0::count];
+    const u64 reached = state_.cycles + (ahead != 0 ? ahead : u64{1} << 32);
+    return reached * ticks_per_ee_cycle;
 }
 
 void Ee::set_interrupt_line(u32 line, bool asserted) {

@@ -2655,6 +2655,27 @@ outside every edge. Without blending that coverage is the blend; with blending i
 The one real frame with AA1, PS2SDK's cube, then still differed where faces meet, until the
 fringe stopped writing Z.
 
+### Count stood still while the EE was idle
+
+*Observed.* Jak and Daxter: The Lost Frontier stayed on "Sony Computer Entertainment Presents"
+for good. The EE was alive: it decoded, read the disc and fed the IOP sound, but idle two thirds of
+the time. The screen is a Bink film, `MOVIES/LEG_ENG.BIK`, 270 frames at 29.97 per second, nine
+seconds long, which the emulator took over a minute to play before its reads stopped altogether,
+580 of its 688 KB in. The SPU2's auto DMA took sound at its right rate, 93.75 blocks of 2 KB a
+second, and the game's own alarms on timer 2 fired when due. Bink's clock is neither: it reads
+COP0 Count and divides by 294,912, the EE's cycles in a millisecond.
+
+*The fault.* Count advanced only for cycles the engine ran. Idle loops and poll loops it skipped,
+and the time the EE then waited for something to happen, went by without it, so with the EE idle
+most of the time Count ran at a fraction of guest time, and so did the film. On a PS2 Count
+advances every cycle, whatever the core is doing.
+
+*Decision.* The EE keeps a count of the cycles Count and Random have advanced by, which software
+can't write, and before each run brings them level with guest time; an idle EE also looks again
+when Count reaches Compare, so the timer interrupt isn't slept through. Jak plays its legal
+screens, title and opening film. The system checks keep their frames, so the BIOS and the test
+discs never timed themselves by Count while idle.
+
 ## Still unexplained
 
 - What the block at `0x1A000000` is.

@@ -831,8 +831,9 @@ fault becomes a small test, run on the PS2, fixed, and documented.
 - [x] The census through Katamari Damacy's first level, Disgaea's demo battle, Sonic in Green Hill
       and Ōkami's title demo, whose recipes found 27 features no probe has used, most of them
       Katamari's VU0 work through VIF0
-- [ ] Jak and Daxter: The Lost Frontier stays at "Sony Computer Entertainment Presents", the EE
-      idle, whatever's pressed
+- [x] Jak and Daxter: The Lost Frontier stayed at "Sony Computer Entertainment Presents": a Bink
+      film timed by COP0 Count, which stood still while the EE was idle; Count now follows guest
+      time, and the game plays its title and opening film
 - [x] The benchmark's scenes reached again from boot: all of them start from the play
       checkpoints now, and Katamari Damacy's scene is its first level rather than the tutorial,
       at 69% where the tutorial ran at 250%

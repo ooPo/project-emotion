@@ -2,9 +2,11 @@
 #include "ee/ee_engine.h"
 #include "machine/ps2.h"
 
+#include <algorithm>
 #include <array>
 #include <catch2/catch_test_macros.hpp>
 #include <memory>
+#include <vector>
 
 namespace {
 
@@ -22,6 +24,30 @@ public:
 private:
     u64& calls_;
     u32 step_;
+};
+
+// Skips each run whole, as an idle loop is skipped, running no cycle and so ticking no Count,
+// and records what Count and Cause were when each run began.
+class IdleEngine : public EeEngine {
+public:
+    struct Run {
+        u32 count;
+        u32 cause;
+    };
+
+    explicit IdleEngine(std::vector<Run>& runs) : runs_{runs} {}
+
+    u64 run(EeState& state, u64 max_cycles) override {
+        runs_.push_back({state.cop0[cop0::count], state.cop0[cop0::cause]});
+        skipped_ = max_cycles;
+        return max_cycles;
+    }
+    bool ended_idle() const override { return true; }
+    u64 skipped_cycles() const override { return skipped_; }
+
+private:
+    std::vector<Run>& runs_;
+    u64 skipped_ = 0;
 };
 
 } // namespace
@@ -88,4 +114,35 @@ TEST_CASE("the stock machine maps RAM and the BIOS ROM") {
     CHECK_FALSE(ps2.bus.writable(ps2_rom_base));
     CHECK(ps2.bus.writable(ps2_ram_size - 1));
     CHECK_FALSE(ps2.bus.writable(ps2_ram_size));
+}
+
+TEST_CASE("Count keeps counting while the EE is idle") {
+    // On a PS2 Count advances every cycle, idle or not, and Bink films play by it.
+    std::vector<IdleEngine::Run> runs;
+    Ps2 ps2 = make_ps2();
+    ps2.ee.set_engine(std::make_unique<IdleEngine>(runs));
+    ps2.ee.state().cop0[cop0::compare] = 0xFFFFFFFF;
+
+    ps2.machine.run_until(10'000 * ticks_per_ee_cycle);
+    const auto seen = runs.size();
+    ps2.machine.run_until(1'000'000 * ticks_per_ee_cycle);
+
+    REQUIRE(runs.size() > seen);
+    CHECK(runs[seen].count >= 10'000);
+    CHECK(ps2.ee.state().cycles <= 1'000'000);
+    CHECK(ps2.ee.state().cop0[cop0::count] == static_cast<u32>(ps2.ee.state().cycles));
+}
+
+TEST_CASE("an idle EE wakes when Count reaches Compare") {
+    std::vector<IdleEngine::Run> runs;
+    Ps2 ps2 = make_ps2();
+    ps2.ee.set_engine(std::make_unique<IdleEngine>(runs));
+    ps2.ee.state().cop0[cop0::compare] = 50'000;
+
+    ps2.machine.run_until(60'000 * ticks_per_ee_cycle);
+
+    const auto woken = std::ranges::find_if(
+        runs, [](const IdleEngine::Run& run) { return (run.cause & cop0::cause_ip7) != 0; });
+    REQUIRE(woken != runs.end());
+    CHECK(woken->count == 50'000);
 }
