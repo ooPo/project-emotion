@@ -278,9 +278,18 @@ def main():
         print(f"skipping {missing.name}: {missing.disc} is missing")
 
     make_formatted_card()
+    # A game's scenes are made one after another, earliest first, so that two never make the same
+    # checkpoints at once, and later ones start from the earlier ones' checkpoints.
+    by_game = {}
+    for b in sorted(chosen, key=lambda b: b.checkpoint[1]):
+        by_game.setdefault(b.checkpoint[0], []).extend((b, layout) for layout in layouts)
+
+    def make_states(pairs):
+        for pair in pairs:
+            make_state(*pair)
+
     with concurrent.futures.ThreadPoolExecutor(options.jobs) as pool:
-        list(pool.map(lambda pair: make_state(*pair),
-                      [(b, layout) for b in chosen for layout in layouts]))
+        list(pool.map(make_states, by_game.values()))
 
     engine = ("jit" if options.jit else "interpreter") + ("+cpu-gs" if options.software_gs else "")
     if options.software_gs:
