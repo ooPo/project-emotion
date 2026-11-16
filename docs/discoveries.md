@@ -2676,6 +2676,28 @@ when Count reaches Compare, so the timer interrupt isn't slept through. Jak play
 screens, title and opening film. The system checks keep their frames, so the BIOS and the test
 discs never timed themselves by Count while idle.
 
+### VIF0's DIR, and an UNPACK racing the program its MSCAL started
+
+*Measured* with `vif-unpack-probe`'s `vif0-programs`, Katamari Damacy's VIF0 work: normal-mode
+DMA with CHCR's DIR clear, UNPACK V3-32 and MSCAL. The console reads DIR back as 1, whatever was
+written, and transfers as usual; the emulator kept the 0. It now reads 1 on channel 0, the only
+channel of one direction measured.
+
+Three rounds of UNPACK and MSCAL back to back: on the PS2 each program read its own round's
+vectors, its loads in its first three pairs ahead of the next round's UNPACK. The emulator ran
+VIF0 on through the next UNPACK first, since a VIF takes 32 words in a burst and its program
+starts a cycle later. `vif-timing` swept it: the program waits 0 to 48 pairs before its loads,
+on VIF0 and on VIF1. Whether the loads see the UNPACK behind isn't monotonic in the wait,
+because the program's length moves the UNPACK within the DMA's transfer; the emulator follows
+the same pattern at 29 of 34 waits, and misses at no wait (where the VIF must not run on) and
+where its VU's 128-cycle burst runs ahead of the VIF. VIF0 and VIF1 differ at one wait, 21
+pairs, perhaps their FIFOs' sizes. Open: the VIF's word rate and the DMA's bursts, which these
+answers constrain.
+
+*A probe setting.* The same suite's sums came out a unit in the last place apart until the
+emulator ran with exact VU floats, as `vu-probe` always has; `vif-unpack-probe` now does too,
+with `--fast-floats` for the host's.
+
 ## Still unexplained
 
 - What the block at `0x1A000000` is.

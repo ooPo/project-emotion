@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Holds the emulator's VIF1 UNPACK and DMA chains to a real PS2's, packet by packet.
 
-usage: vif-unpack-probe [--only <suite>] [--host <address>] [--offline] [--show <n>]
+usage: vif-unpack-probe [--only <suite>] [--host <address>] [--offline] [--show <n>] [--fast-floats]
 
 Each suite is a list of VIF packets made here: the codes that set up an UNPACK (STCYCL, STMOD,
 STMASK, STROW, STCOL, BASE, OFFSET), then the UNPACK and its data, at random over every format,
@@ -663,6 +663,38 @@ def vif0_programs_suite():
     return tests
 
 
+def vif_timing_suite():
+    """How soon an UNPACK sent behind an MSCAL lands, as the program it started sees it: an UNPACK
+    of three vectors (A) to 0x10, an MSCAL of a program that waits N pairs of NOPs, then loads the
+    three and stores them at 0x40, and an UNPACK of three others (B) to 0x10 behind it; for N from
+    0 to 48 in threes, on VIF0 and on VIF1. Each stored vector says whether B had landed when it
+    was loaded, which times the VIF against the VU. Normal mode, DIR set."""
+    rng = random.Random("vif-timing")
+    tests = []
+    settled = [code(0x01, 0, 0x0404), code(0x05, 0, 0), code(0x20), 0, code(0x30), 0, 0, 0, 0,
+               code(0x31), 0, 0, 0, 0]
+    for vif0 in (True, False):
+        for waits in range(0, 49, 3):
+            program = vu_program(NOPS * waits +
+                                 [(lq(1, 0, SUMS_AT), UPPER_NOP), (lq(2, 0, SUMS_AT + 1), UPPER_NOP),
+                                  (lq(5, 0, SUMS_AT + 2), UPPER_NOP)] + NOPS * 4 +
+                                 [(sq(1, 0, RESULTS_AT), UPPER_NOP),
+                                  (sq(2, 0, RESULTS_AT + 1), UPPER_NOP),
+                                  (sq(5, 0, RESULTS_AT + 2), UPPER_NOP)])
+            t = Test(f"{'VIF0' if vif0 else 'VIF1'}: B behind an MSCAL waiting {waits} pairs")
+            t.vif0, t.runs_programs = vif0, True
+            t.put(*settled, code(0x00), code(0x4A, len(program) // 2, 0), *program)
+            for n in (0, 1):
+                t.put(code(0x68, 3, SUMS_AT), *[0xA0000000 | n << 24 | rng.getrandbits(16) << 4 | i
+                                                for i in range(9)])
+                if n == 0:
+                    t.put(code(0x14, 0, 0))
+            t.put(code(0x10 if vif0 else 0x11), code(0x07, 0, 0xE00 + len(tests)))
+            t.put(*[code(0x00)] * (-len(t.words) % 4))
+            tests.append(t)
+    return tests
+
+
 RING_QWC = 64
 
 
@@ -696,7 +728,7 @@ def mfifo_suite():
 SUITES = {"games": games_suite, "games-2": lambda: games_suite(GAME_UNPACKS_2, "games-2"),
           "mfifo": mfifo_suite, "programs": programs_suite, "chains": chains_suite, "formats": formats_suite, "cycles": cycles_suite, "modes": modes_suite,
           "fill": fill_suite, "codes": codes_suite, "vif0": vif0_suite,
-          "vif0-programs": vif0_programs_suite}
+          "vif0-programs": vif0_programs_suite, "vif-timing": vif_timing_suite}
 
 
 def data_of(tests):
@@ -809,6 +841,8 @@ def main():
     parser.add_argument("--host", default="192.168.1.251")
     parser.add_argument("--offline", action="store_true")
     parser.add_argument("--jit", action="store_true", help="run the EE and VUs through the JIT")
+    parser.add_argument("--fast-floats", action="store_true",
+                        help="the VUs' arithmetic in the host's floats, as ps2emu does by default")
     parser.add_argument("--vulkan", action="store_true",
                         help="draw on the GPU, as ps2emu does by default; otherwise on the CPU")
     parser.add_argument("--report", help="add each suite's result to this file, as JSON lines")
@@ -818,7 +852,10 @@ def main():
     args = parser.parse_args()
     global REPORT
     REPORT = args.report
-    EMULATOR_FLAGS[:] = (["--jit"] if args.jit else []) + ([] if args.vulkan else ["--software-gs"])
+    # VU arithmetic as a PS2 does it, unless --fast-floats asks for the host's, which a program's
+    # sums can come out of a bit apart.
+    EMULATOR_FLAGS[:] = ((["--jit"] if args.jit else []) + ([] if args.vulkan else ["--software-gs"]) +
+                         ([] if args.fast_floats else ["--exact-floats"]))
     WORK.mkdir(parents=True, exist_ok=True)
     failures = 0
     suites = []

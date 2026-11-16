@@ -331,12 +331,12 @@ writes, erases and MagicGate, which would change a card; and the display registe
 can't be read back over ps2link. The census of 2026-11-15, through Katamari Damacy, Disgaea and
 Sonic, added 27 more: VU0's work through VIF0 (MSCAL, UNPACK V3-32, its DMA), drawing modes
 Katamari uses, PATH3 tags with NLOOP 0, progressive scan, a 16-bit Z buffer with ZMSK and a
-PSMT8 read back; `build/usage/report.txt` lists them, after `scripts/usage report`. Katamari's
-VIF0 and VU0 work, and its VIF1 UNPACK V2-32 with masks, have suites written and checked in the
-emulator (`vif-unpack-probe`'s `vif0-programs` and `games-2`), waiting for the console's answers:
-`--offline` skips a suite the console hasn't run. The rest of what the GS and GIF probes can
-reach waits likewise: `gs-probe`'s `game-primitives-2`, `game-tests-2`, `game-filters-2`,
-`game-buffers-2` and `game-leftovers-2` (Katamari's drawing modes and blend, Sonic's Z16 with
-ZMSK and PSMT8 read back, Gran Turismo 4's point) and `gif-packet-probe`'s `gif-games-2`
-(Disgaea's NLOOP 0 tags through PATH3, REGLIST with TEX0_2, the GIF chains' REF in a CALL and
-empty CNT and REFE, and normal mode with TTE).
+PSMT8 read back; `build/usage/report.txt` lists them, after `scripts/usage report`. The console answered
+suites for most of them on 2026-11-16: `vif-unpack-probe`'s `vif0-programs` and `games-2`
+(Katamari's VIF0 and VU0 work, its VIF1 UNPACK V2-32 with masks), `gs-probe`'s
+`game-primitives-2`, `game-tests-2`, `game-filters-2`, `game-buffers-2` and `game-leftovers-2`
+(Katamari's drawing modes and blend, Sonic's Z16 with ZMSK and PSMT8 read back, Gran Turismo
+4's point), and `gif-packet-probe`'s `gif-games-2` (Disgaea's NLOOP 0 tags through PATH3,
+REGLIST with TEX0_2, GIF chains' REF in a CALL and empty CNT and REFE, normal mode with TTE).
+`vif-timing` followed, timing an UNPACK sent behind an MSCAL against the program it started.
+`--offline` skips a suite the console hasn't run.

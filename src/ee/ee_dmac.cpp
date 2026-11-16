@@ -16,6 +16,7 @@ constexpr std::array<u32, EeDmac::channel_count> channel_bases = {
 };
 
 constexpr u32 channel_size = 0x400;
+constexpr u32 vif0_channel = 0;
 
 constexpr u32 reg_chcr = 0x00;
 constexpr u32 reg_madr = 0x10;
@@ -742,6 +743,12 @@ void EeDmac::write(u32 address, unsigned, u128 value) {
                     break;
                 }
                 channel.chcr = written;
+                // VIF0's channel only sends from memory, and on a PS2 its DIR reads 1 whatever
+                // is written, as Katamari Damacy starts it clear (vif0-programs). The other
+                // channels of one direction aren't measured.
+                if (i == vif0_channel) {
+                    channel.chcr |= chcr_direction_from_memory;
+                }
                 if ((written & chcr_start) != 0) {
                     start(i);
                 }
