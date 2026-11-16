@@ -174,9 +174,10 @@ read as registers and drew garbage; made again, it plays on into a fight.
 The recipes, the census's runs and the benchmark's scenes were timed when every disc read took
 0.54 ms, so they run with `--instant-disc`; with a console's read times, a game loads later, and
 the presses land on other screens. Moving a recipe to real read times means timing its presses
-again. Booting has also grown slower, to about 35 s from 11 to 17: `scripts/benchmark`'s own
-recipes no longer reach its scenes from boot, and it runs only from the states it kept; the
-recipes in `scripts/games.toml` were timed again for it on 2026-11-15.
+again. Booting has also grown slower, to about 35 s from 11 to 17, and the recipes in
+`scripts/games.toml` were timed again for it on 2026-11-15. `scripts/benchmark` starts every
+scene from one of these checkpoints, so one recipe per game reaches both; it used to keep
+recipes of its own, which the slower boot left short of their scenes.
 
 Underneath, `--save-state path@cycle` and `--load-state path` skip the minutes a game takes to
 reach a scene; `--press button@cycle` and `--stick left:x,y@cycle+cycles` script the controller;

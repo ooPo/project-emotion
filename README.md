@@ -60,16 +60,16 @@ Games' pictures aren't ours to publish, so these are all homebrew or made here, 
 [The plan](docs/plan.md) keeps what's open.
 
 The benchmark scenes (`scripts/benchmark`), with `--jit --threaded` on a 16-thread desktop with
-an RTX 4060 Ti, drawing on the GPU, on 2026-11-15:
+an RTX 4060 Ti, drawing on the GPU, on 2026-11-16:
 
 | Scene | Speed |
 |---|---|
-| Sonic the Hedgehog, Green Hill Zone | 355% |
-| Katamari Damacy, the tutorial | 250% |
-| Disgaea, the title's demo battle | 200% |
-| Final Fantasy X, the blitzball film | 100% |
-| Final Fantasy X, the ruins | 78% |
+| Sonic the Hedgehog, Green Hill Zone | 354% |
+| Disgaea, the title's demo battle | 213% |
+| Final Fantasy X, the blitzball film | 101% |
 | Tekken Tag Tournament, a fight | 77% |
+| Final Fantasy X, the ruins | 76% |
+| Katamari Damacy, the first level | 69% |
 | Gran Turismo 4, a race | 52% |
 | Shadow of the Colossus, the opening | 35% |
 

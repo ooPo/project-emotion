@@ -4,11 +4,12 @@
 usage: benchmark [--only <text>] [--layout one|threaded|both] [--jit] [--software-gs] [--jobs <n>]
                  [--lookahead <cycles>] [--update]
 
-Each benchmark is a scene in a game from roms/discs/, reached from a freshly formatted memory card
-by a fixed recipe of presses and saved as a state, then run for a fixed span. The heavy scenes,
-deep in games, start instead from scripts/play's checkpoints, with their recipes' presses. Reaching a scene takes
-minutes, so states are kept in build/bench and made again only when missing; delete them after a
-change that alters how games run up to that point. Results print as a table and are added to
+Each benchmark is a scene in a game from roms/discs/, started from one of scripts/play's
+checkpoints, which its recipe in scripts/games.toml reaches from boot with a freshly formatted
+memory card, and run for a fixed span with the recipe's presses and sticks. Reaching a scene takes
+minutes, so states are kept in build/bench (and the checkpoints in build/play) and made again only
+when missing; delete both after a change that alters how games run up to that point, or that
+changes a recipe. Results print as a table and are added to
 build/bench/results.csv with the commit they came from.
 
 Each run also gives its whole time, from starting the process to its end, and its peak memory,
@@ -40,7 +41,7 @@ import shutil
 import subprocess
 import sys
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 WORK = pathlib.Path("build/bench")
@@ -73,27 +74,14 @@ def presses(*pairs):
     return [item for button, cycle in pairs for item in ("--press", f"{button}@{cycle}")]
 
 
-def katamari_boot():
-    # Through the logos and the opening, then into the tutorial.
-    result = presses(("left", 16_500_000_000), ("cross", 17_500_000_000))
-    for hundred_millions in range(185, 801, 20):
-        result += presses(("cross", hundred_millions * 100_000_000),
-                          ("start", (hundred_millions + 10) * 100_000_000))
-    return result
-
-
 @dataclass
 class Benchmark:
     name: str
     disc: str
     save_at: int  # The scene starts here
     end: int  # And is measured until here
-    boot: list = field(default_factory=list)  # Arguments that reach the scene
-    during: list = field(default_factory=list)  # Arguments while it's measured
-    # A game of scripts/games.toml and one of its checkpoints, in seconds, which the scene
-    # starts from instead of being reached from boot here: the heavy scenes, which the recipes
-    # reach. Its presses and sticks while measured come from the recipe.
-    checkpoint: tuple = None
+    during: list  # Arguments while it's measured: the recipe's presses and sticks
+    checkpoint: tuple  # The game in scripts/games.toml and its checkpoint, in seconds
 
 
 CYCLES_PER_SECOND = 294_912_000
@@ -110,7 +98,7 @@ def load_play():
 
 
 def from_checkpoint(name, game, start, seconds):
-    """A heavy scene, measured for `seconds` from one of `game`'s checkpoints."""
+    """A scene, measured for `seconds` from one of `game`'s checkpoints."""
     import tomllib
     recipe = tomllib.loads((ROOT / "scripts/games.toml").read_text())[game]
     play = load_play()
@@ -127,35 +115,10 @@ def from_checkpoint(name, game, start, seconds):
 
 
 BENCHMARKS = [
-    Benchmark(
-        name="katamari-tutorial",
-        disc="roms/discs/Katamari Damacy (USA).iso",
-        save_at=75_000_000_000,
-        end=82_000_000_000,
-        boot=katamari_boot(),
-        during=["--stick", "left:128,0@76000000000+6000000000",
-                "--stick", "right:128,255@76000000000+6000000000"],
-    ),
-    Benchmark(
-        # Left at its title, the game plays a battle as a demo.
-        name="disgaea-battle-demo",
-        disc="roms/discs/Disgaea - Hour of Darkness (USA).iso",
-        save_at=30_000_000_000,
-        end=37_000_000_000,
-    ),
-    Benchmark(
-        name="sonic-green-hill",
-        disc="roms/discs/Sega Genesis Collection (USA).iso",
-        save_at=36_000_000_000,
-        end=43_000_000_000,
-        boot=presses(("cross", 11_000_000_000), ("cross", 17_800_000_000),
-                     ("start", 19_000_000_000), ("cross", 20_000_000_000),
-                     ("cross", 24_000_000_000), ("cross", 26_000_000_000),
-                     ("start", 30_500_000_000),
-                     *[("right", c * 1_000_000_000) for c in range(35, 36)]),
-        during=presses(*[("right", c * 100_000_000) for c in range(361, 430, 4)]),
-    ),
-    # The heavy scenes, from the play checkpoints.
+    from_checkpoint("katamari-first-level", "katamari", 255, 20),
+    # Left at its title, the game plays a battle as a demo.
+    from_checkpoint("disgaea-battle-demo", "disgaea", 90, 20),
+    from_checkpoint("sonic-green-hill", "sonic", 84, 20),
     from_checkpoint("ffx-film", "ffx", 538, 20),
     from_checkpoint("ffx-ruins", "ffx", 720, 20),
     from_checkpoint("gt4-race", "gt4", 215, 20),
@@ -208,26 +171,15 @@ def make_state(benchmark, layout):
     if state.exists():
         return
     folder.mkdir(parents=True, exist_ok=True)
-    if benchmark.checkpoint:
-        # The play checkpoint, made first if it's missing, as scripts/play makes it.
-        game, start = benchmark.checkpoint
-        play = load_play()
-        import tomllib
-        recipe = tomllib.loads((ROOT / "scripts/games.toml").read_text())[game]
-        source = play.checkpoint(game, recipe, start, ["--threaded", "--instant-disc", "--jit"])
-        shutil.copy(source / "state", state)
-        shutil.copy(source / "card.ps2", card)
-        shutil.copy(source / "console.cfg", config)
-        print(f"took {state} from {source}", flush=True)
-        return
-    shutil.copy(FORMATTED_CARD, card)
-    shutil.copy(SETTINGS, config)
-    emulate([*LAYOUTS[layout], *benchmark.boot, "--config", config, "--memcard", card,
-             "--disc", benchmark.disc, "--save-state", f"{state}@{benchmark.save_at}",
-             "--bios", BIOS, benchmark.save_at + 1], folder / "boot.log")
-    if not state.exists():
-        sys.exit(f"{folder / 'boot.log'}: no state was saved")
-    print(f"made {state}", flush=True)
+    # The play checkpoint, made first if it's missing, as scripts/play makes it.
+    game, start = benchmark.checkpoint
+    import tomllib
+    recipe = tomllib.loads((ROOT / "scripts/games.toml").read_text())[game]
+    source = load_play().checkpoint(game, recipe, start, ["--threaded", "--instant-disc", "--jit"])
+    shutil.copy(source / "state", state)
+    shutil.copy(source / "card.ps2", card)
+    shutil.copy(source / "console.cfg", config)
+    print(f"took {state} from {source}", flush=True)
 
 
 def write_png(ppm, png):
@@ -333,7 +285,7 @@ def main():
     engine = ("jit" if options.jit else "interpreter") + ("+cpu-gs" if options.software_gs else "")
     if options.software_gs:
         GS_FLAGS.append("--software-gs")
-    print(f"{'benchmark':20}{'layout':10}{'time':>8}{'speed':>8}{'pics/s':>8}{'EE':>6}{'IOP':>6}"
+    print(f"{'benchmark':22}{'layout':10}{'time':>8}{'speed':>8}{'pics/s':>8}{'EE':>6}{'IOP':>6}"
           f"{'gfx':>6}{'GS':>6}{'draw wait':>11}{'drawing':>9}{'whole':>8}{'memory':>9}  frame")
     warnings = []
     when = datetime.datetime.now().isoformat(timespec="seconds")
@@ -366,7 +318,7 @@ def main():
                     verdict = "CHANGED"
                     changed = True
                 recorded[benchmark.name] = r["hash"]
-                print(f"{benchmark.name:20}{layout:10}{r['seconds']:7.1f}s{r['speed']:7.1f}%"
+                print(f"{benchmark.name:22}{layout:10}{r['seconds']:7.1f}s{r['speed']:7.1f}%"
                       f"{r['pictures']:8.1f}{ee:5.0f}%{running.get('IOP', 0.0):5.0f}%"
                       f"{running.get('graphics', 0.0):5.0f}%{running.get('GS', 0.0):5.0f}%"
                       f"{r['drawing wait']:10.1f}s{r['drawing']:8.0f}%"

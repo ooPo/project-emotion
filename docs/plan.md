@@ -833,9 +833,9 @@ fault becomes a small test, run on the PS2, fixed, and documented.
       Katamari's VU0 work through VIF0
 - [ ] Jak and Daxter: The Lost Frontier stays at "Sony Computer Entertainment Presents", the EE
       idle, whatever's pressed
-- [ ] The benchmark's scenes reached again from boot: its recipes were timed when boot took 11 to
-      17 s, now about 35, so only its kept states reach them; they could start from the play
-      checkpoints instead
+- [x] The benchmark's scenes reached again from boot: all of them start from the play
+      checkpoints now, and Katamari Damacy's scene is its first level rather than the tutorial,
+      at 69% where the tutorial ran at 250%
 
 ## Testing
 
