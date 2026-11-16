@@ -11,7 +11,8 @@
 // quadword of the file. Each of those words gets the packet's address added, so a chain's tags
 // can point within it. A packet of 0 quadwords ends the list. The second word's top bits choose
 // more: bit 31 runs the test on VIF0, channel 0 and VU0 instead; bit 30 sends back the VU's code
-// memory instead of its data memory; and bit 29 starts a chain with TTE.
+// memory instead of its data memory; bit 29 starts a chain with TTE; and bit 28 starts the
+// channel with CHCR's DIR clear, in normal mode or chain, as Katamari Damacy starts VIF0.
 //
 // Before each test VIF1 is reset and VU1's data memory filled with a pattern, each word its own
 // address with 0xA5 above it. probe.out holds, for each test, 24 words: whether the packet went
@@ -49,6 +50,7 @@
 #define ON_VIF0 0x80000000u
 #define DUMP_CODE 0x40000000u
 #define WITH_TTE 0x20000000u
+#define DIR_CLEAR 0x10000000u
 #define D8_CHCR ((volatile u32*)0x1000D000)
 #define D8_MADR ((volatile u32*)0x1000D010)
 #define D8_QWC ((volatile u32*)0x1000D020)
@@ -71,6 +73,7 @@ static const u32 registers[] = {0x00, 0x20, 0x30, 0x40, 0x50, 0x60, 0x70, 0x80, 
 static int run_test(const u8* packet, u32 qwc, u32 dump_word, u32 chain_start, FILE* out) {
     const int vif0 = (dump_word & ON_VIF0) != 0;
     const u32 tte = (dump_word & WITH_TTE) != 0 ? 0x40 : 0;
+    const u32 dir = (dump_word & DIR_CLEAR) != 0 ? 0 : 1;
     const u32 dump_qwc = dump_word & 0xFFFF;
     volatile u32* const chcr = vif0 ? D0_CHCR : D1_CHCR;
     volatile u32* const madr = vif0 ? D0_MADR : D1_MADR;
@@ -120,14 +123,14 @@ static int run_test(const u8* packet, u32 qwc, u32 dump_word, u32 chain_start, F
         *madr = base;
         *qwc_reg = qwc;
         asm volatile("sync.l");
-        *chcr = 0x101; // Normal mode, from memory, start
+        *chcr = 0x100 | dir; // Normal mode, from memory unless DIR is clear, start
     } else {
         *qwc_reg = 0;
         *tadr = base + chain_start * 16;
         *asr0 = 0;
         *asr1 = 0;
         asm volatile("sync.l");
-        *chcr = 0x185 | tte; // Chain mode, from memory, TIE, start
+        *chcr = 0x184 | dir | tte; // Chain mode, from memory unless DIR is clear, TIE, start
     }
     u32 spins = 0;
     while ((*chcr & 0x100) != 0 && spins < SPINS) {

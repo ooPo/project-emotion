@@ -123,8 +123,9 @@ Before each, VIF1 is reset and VU1's data memory filled with `0xA5000000 | addre
 nothing wrote is obvious. The output has, for each test, 24 words (whether it went, then VIF1's
 registers), 8 words of DMA registers (channel 1's CHCR, MADR, QWC, TADR, ASR0 and ASR1, and
 channel 8's MADR and QWC), then the data memory. The second word's top bits choose VIF0, channel 0 and VU0 instead (bit
-31), VU's code memory sent back instead of its data memory (bit 30), and TTE for a chain (bit
-29). ASR0 and ASR1 are offsets from the packet unless they're 0.
+31), VU's code memory sent back instead of its data memory (bit 30), TTE for a chain (bit
+29), and CHCR's DIR clear, as Katamari Damacy starts VIF0 (bit 28). ASR0 and ASR1 are offsets
+from the packet unless they're 0.
 
 **IOP, `IOPPROB1`** (`iop/iop_probe.c`). An IOP module, which `iop/iop_probe_loader.c` loads on
 the EE, after the BIOS's SIO2MAN. 32-bit words: the magic, then tests ending with 0. Kind 1,
@@ -329,4 +330,7 @@ writes, erases and MagicGate, which would change a card; and the display registe
 can't be read back over ps2link. The census of 2026-11-15, through Katamari Damacy, Disgaea and
 Sonic, added 27 more: VU0's work through VIF0 (MSCAL, UNPACK V3-32, its DMA), drawing modes
 Katamari uses, PATH3 tags with NLOOP 0, progressive scan, a 16-bit Z buffer with ZMSK and a
-PSMT8 read back; `build/usage/report.txt` lists them, after `scripts/usage report`.
+PSMT8 read back; `build/usage/report.txt` lists them, after `scripts/usage report`. Katamari's
+VIF0 and VU0 work, and its VIF1 UNPACK V2-32 with masks, have suites written and checked in the
+emulator (`vif-unpack-probe`'s `vif0-programs` and `games-2`), waiting for the console's answers:
+`--offline` skips a suite the console hasn't run.
