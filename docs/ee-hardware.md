@@ -78,3 +78,37 @@ uncached pages, and the moves from HI and LO, through the interpreter, so it cha
 
 Not charged yet: dual issue, the caches (hits, misses and the instruction cache), stores, the
 FPU's latencies, and the BIOS ROM's.
+
+## What the rest would cost games
+
+`src/ee/ee_cost_model.h` is an instrument that the timing doesn't use. It sends the instructions
+the interpreter runs through what the tables above describe: a 16 KB instruction cache and an 8 KB
+data cache, both two-way with 64-byte lines; RDRAM's open page; and an in-order scoreboard that
+issues two instructions a cycle where they don't depend on each other, with the measured
+latencies, a bubble after a jump (two after JR and JALR), and the waits the emulator already
+charges. `scripts/ee-cost-model check` holds it to `ee_timing`: it comes within 15% of the console
+on every test but the uncached-accelerated ones, including dual issue (0.59 against 0.56),
+calls (1.30 against 1.28) and code that misses the instruction cache (3.07 against 3.06).
+Store misses are counted but not charged, as if a write buffer took them; that isn't measured.
+
+Over each benchmark scene (20 seconds of the game, run through the interpreter), against the
+EE's busy cycles as charged now (one an instruction and the measured waits, without the idle
+loops the emulator skips):
+
+| Scene | Now | Model | Ratio | Dual issue | Dependencies | Jumps | I-cache misses | D-cache misses | Store misses, if charged |
+|---|---|---|---|---|---|---|---|---|---|
+| Sonic | 2.45 G | 2.34 G | 0.96 | -36% | +5% | +8% | +7% | +7% | +1% |
+| FFX, the film | 2.04 G | 2.22 G | 1.09 | -35% | +4% | +7% | +3% | +29% | +9% |
+| TTT, a fight | 8.51 G | 10.11 G | 1.19 | -26% | +14% | +21% | +2% | +2% | +1% |
+| SotC, the opening | 5.87 G | 7.27 G | 1.24 | -23% | +8% | +12% | +7% | +13% | +4% |
+| FFX, the ruins | 2.52 G | 3.81 G | 1.51 | -29% | +13% | +10% | +6% | +53% | +12% |
+| Disgaea, a battle | 1.24 G | 2.04 G | 1.65 | -25% | +13% | +9% | +18% | +55% | +46% |
+| Katamari, the first level | 0.82 G | 1.50 G | 1.83 | -26% | +23% | +10% | +10% | +65% | +27% |
+| GT4, a race | 1.74 G | 3.30 G | 1.89 | -29% | +18% | +11% | +51% | +37% | +12% |
+
+So games' EE code mostly runs too fast here: six of the eight would take a fifth to nine tenths
+more cycles on the console. Data cache misses cost most, and GT4's code misses the instruction
+cache as much again; dual issue takes back a quarter to a third everywhere, so it has to come
+with them. Katamari, GT4, FFX and Disgaea idle for most of each frame, so on the console their EE
+would finish its work later, not drop frames; SotC and TTT spin rather than idle, so their
+figures say little about frame time.

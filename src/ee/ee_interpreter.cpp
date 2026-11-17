@@ -4,15 +4,23 @@
 #include "ee/ee_exceptions.h"
 #include "ee/ee_fpu.h"
 #include "ee/ee_mmi.h"
+#include "ee/ee_cost_model.h"
 #include "ee/ee_poll_loop.h"
 
 #include <algorithm>
+#include <cstdio>
 #include <cstring>
 #include <format>
 #include <limits>
 #include <utility>
 
 namespace {
+
+// ee_cost_model.h's summary goes out at exit; and whether the last fetch went through the cache.
+struct CostModelReport {
+    ~CostModelReport() { ee_cost_model::report(); }
+} cost_model_report;
+bool cost_model_fetch_cached = true;
 
 // Unwinds a faulting instruction to step(), before it can write any result. This stays within one
 // instruction, so it never crosses a fiber switch.
@@ -495,7 +503,14 @@ void EeInterpreter::step(EeState& state) {
             address_error(state, address, EeException::AddressErrorLoad);
         }
 
+        // The cost model, an instrument switched on by PS2EMU_EE_MODEL, sees each instruction
+        // after it runs, with what it fetched and touched, and the waits it was charged.
+        ee_cost_model::Model* const cost = ee_cost_model::model();
+        if (cost != nullptr) {
+            cost->access_count = 0;
+        }
         const EeInstruction in{load<u32>(state, address, EeAccess::Fetch)};
+        const u32 stall_before = state.stall;
 
         if (trace_hook_) {
             trace_hook_(state, address, in.raw);
@@ -511,6 +526,16 @@ void EeInterpreter::step(EeState& state) {
             return;
         }
         execute(state, op, in, address);
+        if (cost != nullptr) {
+            cost->instruction(address, in.raw, cost_model_fetch_cached, state.stall - stall_before,
+                              state.cycles);
+            if ((in.raw & 0xFFE0FFFF) == 0x40004800) { // MFC0 rt, Count
+                if (std::FILE* f = ee_cost_model::counts_file()) {
+                    std::fprintf(f, "count %08x model %llu emulator %u\n", address,
+                                 (unsigned long long)cost->cycle, state.cop0[cop0::count]);
+                }
+            }
+        }
     } catch (const GuestException& guest) {
         take_ee_exception(state, guest.exception, address, in_delay_slot);
     }
@@ -570,6 +595,21 @@ constexpr u32 line_bits = 6;
 
 } // namespace
 
+ee_cost_model::Kind EeInterpreter::cost_kind(const EeTranslation& target) const {
+    using ee_cost_model::Kind;
+    if (target.scratchpad) {
+        return Kind::Scratchpad;
+    }
+    if (target.address >= main_memory_end || bus_.host(target.address) == nullptr) {
+        return Kind::Other;
+    }
+    switch (target.cache) {
+    case EeCacheMode::Cached: return Kind::Cached;
+    case EeCacheMode::Uncached: return Kind::Uncached;
+    default: return Kind::Accelerated;
+    }
+}
+
 u32 EeInterpreter::load_wait(const EeTranslation& target, u32& accelerated_line) const {
     const u32 at = target.address;
     if (bus_.host(at) == nullptr) {
@@ -610,6 +650,15 @@ template <class T> T EeInterpreter::load(EeState& state, u32 address, EeAccess a
     }
 
     const EeTranslation target = translate(state, address, access);
+    if (ee_cost_model::Model* const cost = ee_cost_model::model()) {
+        const ee_cost_model::Kind kind = cost_kind(target);
+        if (access == EeAccess::Fetch) {
+            cost_model_fetch_cached =
+                kind == ee_cost_model::Kind::Cached || target.address >= main_memory_end;
+        } else {
+            cost->data({target.address, access == EeAccess::Store, kind});
+        }
+    }
     T value;
     if (target.scratchpad) {
         std::memcpy(&value, state.scratchpad.data() + target.address, sizeof(T));
@@ -637,6 +686,9 @@ template <class T> void EeInterpreter::store(EeState& state, u32 address, T valu
     }
 
     const EeTranslation target = translate(state, address, EeAccess::Store);
+    if (ee_cost_model::Model* const cost = ee_cost_model::model()) {
+        cost->data({target.address, true, cost_kind(target)});
+    }
     if (target.scratchpad) {
         std::memcpy(state.scratchpad.data() + target.address, &value, sizeof(T));
     } else {

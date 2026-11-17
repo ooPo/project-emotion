@@ -2781,7 +2781,20 @@ shows busy for 515 cycles after VCALLMS, 466 after an MSCAL alone and 342 after 
 an MSCAL, which isn't explained. VIF0_STAT's FIFO count, and VEW, which the console doesn't
 show while a program VIF0 started runs, still read differently.
 
+### Games' EE code runs up to twice as fast here as on the console
+
+*Modelled* with `src/ee/ee_cost_model.h`, checked against every `ee_timing` test: the caches,
+dual issue and latencies the console showed, over each benchmark scene. Six of eight scenes would
+take 1.2 to 1.9 times the EE cycles the emulator charges, mostly in data cache misses, which
+Katamari, Disgaea and FFX's ruins take one of every 70 to 90 instructions; GT4 misses the
+instruction cache once every 80. Sonic, an emulator of tight cached code, comes out slightly
+faster on the console, its pairs outweighing its misses. [ee-hardware.md](ee-hardware.md) has the
+table.
+
 ## Still unexplained
+
+- Why the interpreter and the JIT end Shadow of the Colossus's opening on different frames. Each
+  is repeatable, and the same with any number of threads; it was so before 2026-11-17's changes.
 
 - What the block at `0x1A000000` is.
 - What `0x1000F100`–`0x1000F150`, `0x1000F410`–`0x1000F490` and `0x1000F500` do.
