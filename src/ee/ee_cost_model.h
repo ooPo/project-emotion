@@ -2,7 +2,8 @@
 
 // A measuring instrument, not part of the emulator's timing: what the EE's caches, dual issue and
 // latencies would cost, as docs/ee-hardware.md measured them, for the instructions the
-// interpreter runs. Set PS2EMU_EE_MODEL to a file to have a summary written there at exit, and
+// interpreter runs. Store misses fill their line and wait as load misses do, and a miss that
+// replaces a dirty line waits longer, as ee-timing's store tests measured. Set PS2EMU_EE_MODEL to a file to have a summary written there at exit, and
 // PS2EMU_EE_MODEL_COUNTS to a file to log the model's cycles at every read of Count.
 
 #include "common/types.h"
@@ -16,6 +17,8 @@ namespace ee_cost_model {
 struct Parameters {
     u32 load_miss = 37;      // A data cache miss in RDRAM's open page
     u32 page_miss = 15;      // More when it isn't
+    u32 write_back = 18;     // More when the line it replaces is dirty
+    u32 store_miss = 22;     // A store's, before that: 40 in all, with a write-back, measured
     u32 fetch_miss = 41;     // An instruction cache line
     u32 taken_branch = 1;    // A bubble after a jump away from the next instruction
     u32 register_jump = 2;   // After JR or JALR instead
@@ -149,6 +152,24 @@ template <u32 Sets> struct Cache {
     std::array<std::array<bool, 2>, Sets> valid{}, dirty{};
     std::array<u8, Sets> older{};
 
+    // A CACHE instruction's index operation, on the way the address's bit 0 picks, or its hit
+    // operation, on the line holding the address. Returns whether a dirty line was written back.
+    bool invalidate(u32 address, bool by_index, bool write_back) {
+        const u32 line = address >> 6;
+        const u32 set = line % Sets;
+        for (u32 way = 0; way < 2; ++way) {
+            const bool chosen = by_index ? way == (address & 1)
+                                         : valid[set][way] && tags[set][way] == line / Sets;
+            if (chosen) {
+                const bool wrote = write_back && valid[set][way] && dirty[set][way];
+                valid[set][way] = false;
+                dirty[set][way] = false;
+                return wrote;
+            }
+        }
+        return false;
+    }
+
     // Returns whether it hit; on a miss fills the line, and says whether a dirty one left.
     bool access(u32 address, bool store, bool& wrote_back) {
         const u32 line = address >> 6;
@@ -201,6 +222,26 @@ struct Model {
         load_misses = 0, store_misses = 0, page_misses = 0, write_backs = 0, waits = 0,
         taken = 0, store_miss_cycles = 0, uncached_stores = 0, memory_accesses = 0, scratchpad_accesses = 0,
         cached_accesses = 0;
+
+    // A CACHE instruction: `op` is its rt field, `address` its effective address. Its write-back
+    // waits as a miss's does.
+    void cache_op(u32 op, u32 address) {
+        switch (op) {
+        case 0x07: icache.invalidate(address, true, false); break;  // IXIN
+        case 0x0B: icache.invalidate(address, false, false); break; // IHIN
+        case 0x14: case 0x16: case 0x18: case 0x1A: case 0x1C: {
+            const bool by_index = op == 0x14 || op == 0x16;
+            const bool write_back = op == 0x14 || op == 0x18 || op == 0x1C;
+            if (dcache.invalidate(address, by_index, write_back)) {
+                ++write_backs;
+                cycle += p.write_back;
+                can_pair = false;
+            }
+            break;
+        }
+        default: break;
+        }
+    }
 
     void data(const Access& a) {
         if (access_count < accesses.size()) {
@@ -293,14 +334,21 @@ struct Model {
                 ++page_misses;
                 open_page = a.address >> 12;
             }
-            write_backs += wrote_back;
+            if (a.store) {
+                penalty = penalty - p.load_miss + p.store_miss;
+            }
+            if (wrote_back) {
+                ++write_backs;
+                penalty += p.write_back;
+            }
+            // A store miss fills its line first, as a load's does (ee-timing's store-then-load).
             if (a.store) {
                 ++store_misses;
                 store_miss_cycles += penalty;
             } else {
                 ++load_misses;
-                done += penalty;
             }
+            done += penalty;
         }
         access_count = 0;
         if (d.sync_p) {

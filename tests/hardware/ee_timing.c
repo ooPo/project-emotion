@@ -75,6 +75,8 @@ TEST(t_store_run, "",
      "sw $0, 40(%[a])\nsw $0, 44(%[a])\nsw $0, 48(%[a])\nsw $0, 52(%[a])\nsw $0, 56(%[a])\n"
      "sw $0, 60(%[a])")
 TEST(t_store_quad, "", "sq $0, 0(%[a])")
+// Stores a line apart: one to each line, in order.
+TEST(t_store_lines, "", "sw $0, 0(%[a])\naddiu %[a], %[a], 64")
 // Calls to a function that returns at once.
 TEST(t_call, "", "jal leaf\nnop")
 
@@ -121,6 +123,62 @@ static void run(const char* name, Test test, int body, u32 rounds, u32 arg) {
         }
     }
     report(name, body, rounds);
+}
+
+// Stores to `lines` lines a line apart from `base`, untimed: they allocate lines in the data
+// cache, dirty, if a store miss allocates.
+static void store_lines(u32 base, u32 lines) {
+    t_store_lines(lines / 16, base);
+}
+
+// Store misses: stores to cold lines in order; then whether those stores left their lines in the
+// cache, by a chase through them; then what a load miss costs when it evicts a dirty line.
+static void run_store_misses(void) {
+    best = 0xFFFFFFFF;
+    for (int i = 0; i < REPEATS; ++i) {
+        FlushCache(0);
+        const u32 cycles = t_store_lines(256, (u32)chain);
+        best = cycles < best ? cycles : best;
+    }
+    report("store-miss-lines", 2, 256); // A store and an ADDIU each
+
+    // 64 lines (4 KB): the chain's pointers at the start of each line, the stores beside them.
+    const u32 first = link(chain, 64, 64, 0);
+    best = 0xFFFFFFFF;
+    for (int i = 0; i < REPEATS; ++i) {
+        FlushCache(0);
+        const u32 cycles = t_load_chain(4, first);
+        best = cycles < best ? cycles : best;
+    }
+    report("load-cold-64", 1, 4);
+    best = 0xFFFFFFFF;
+    for (int i = 0; i < REPEATS; ++i) {
+        FlushCache(0);
+        store_lines((u32)chain + 4, 64);
+        const u32 cycles = t_load_chain(4, first);
+        best = cycles < best ? cycles : best;
+    }
+    report("store-then-load", 1, 4);
+
+    // 128 lines (8 KB, the whole cache) dirtied, then a chase through 128 others 64 KB away,
+    // which fall in the same sets.
+    u32* const other = chain + 65536 / 4;
+    const u32 far = link(other, 128, 64, 0);
+    best = 0xFFFFFFFF;
+    for (int i = 0; i < REPEATS; ++i) {
+        FlushCache(0);
+        const u32 cycles = t_load_chain(8, far);
+        best = cycles < best ? cycles : best;
+    }
+    report("load-cold-128", 1, 8);
+    best = 0xFFFFFFFF;
+    for (int i = 0; i < REPEATS; ++i) {
+        FlushCache(0);
+        store_lines((u32)chain + 4, 128);
+        const u32 cycles = t_load_chain(8, far);
+        best = cycles < best ? cycles : best;
+    }
+    report("load-evicting-dirty", 1, 8);
 }
 
 // A chain is read cold each time: its cache is flushed between runs.
@@ -177,6 +235,8 @@ int main(void) {
     run("store-accelerated", t_store_run, 16, rounds, (u32)chain | ACCELERATED);
     run("store-scratchpad", t_store_run, 16, rounds, SCRATCHPAD);
     run("store-quad-uncached", t_store_quad, 1, rounds, (u32)chain | UNCACHED);
+
+    run_store_misses();
 
     // Reads of registers: INTC's I_STAT, timer 0's count, the DMAC's D_STAT, SIF's SMFLG,
     // GIF_STAT and the GS's CSR.

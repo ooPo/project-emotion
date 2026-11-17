@@ -529,6 +529,9 @@ void EeInterpreter::step(EeState& state) {
         if (cost != nullptr) {
             cost->instruction(address, in.raw, cost_model_fetch_cached, state.stall - stall_before,
                               state.cycles);
+            if (op == EeOp::Cache) {
+                cost->cache_op(in.rt(), low_word(state, in.rs()) + static_cast<u32>(in.signed_immediate()));
+            }
             if ((in.raw & 0xFFE0FFFF) == 0x40004800) { // MFC0 rt, Count
                 if (std::FILE* f = ee_cost_model::counts_file()) {
                     std::fprintf(f, "count %08x model %llu emulator %u\n", address,

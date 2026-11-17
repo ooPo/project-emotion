@@ -28,7 +28,7 @@ ELF = ROOT / "build/eetiming/ee_timing.elf"
 EMULATOR = ROOT / "build/release/src/ps2emu"
 BIOS = ROOT / "bios/SCPH-39001_BIOS_V7_USA_160.BIN"
 RESULTS = ROOT / "tests/hardware/results/ee-timing.out.gz"
-LOAD_MISS, PAGE_MISS, FETCH_MISS = 37, 15, 41  # As ee_cost_model.h's Parameters
+LOAD_MISS, PAGE_MISS, FETCH_MISS, WRITE_BACK = 37, 15, 41, 18  # As ee_cost_model.h's
 
 # Which function each test's two reads of Count are in, after the compiler's inlining.
 FUNCTIONS = {
@@ -39,6 +39,9 @@ FUNCTIONS = {
     "div.s-chain": "t_div_s_chain", "sqrt.s-chain": "t_sqrt_s_chain",
     "rsqrt.s-chain": "t_rsqrt_s_chain", "call": "t_call", "load-hit-chain": "t_load_chain",
     "store-quad-uncached": "t_store_quad",
+    "store-miss-lines": "t_store_lines",  # Its first 8; the rest are untimed stores
+    **{t: "main" for t in ["load-cold-64", "store-then-load", "load-cold-128",
+       "load-evicting-dirty"]},  # run_store_misses's chases, inlined
     **{t: "run_cold.constprop.0" for t in ["load-miss-lines", "load-miss-scattered",
        "load-uncached-words", "load-uncached-lines", "load-accelerated-words", "load-scratchpad"]},
     **{t: "t_load_same" for t in ["load-hit-same", "read-i-stat", "read-t0-count", "read-d-stat",
@@ -46,7 +49,8 @@ FUNCTIONS = {
     **{t: "t_store_run" for t in ["store-cached", "store-uncached", "store-accelerated",
        "store-scratchpad"]},
 }
-CODE_TESTS = {"code-2048": 1, "code-8192": 2}  # In main: a warm-up run, the short, the long
+CODE_TESTS = {"code-2048": 1, "code-8192": 2}  # In main, after the store tests: a warm-up run,
+                                               # the short, the long
 
 
 def symbols():
@@ -99,7 +103,7 @@ def check():
     print(f"{'test':24}{'PS2':>8}{'model':>8}{'now':>8}   cycles per instruction")
     for test, (count, cycles) in ps2.items():
         if test in CODE_TESTS:
-            pairs = reads["main"][CODE_TESTS[test]::3]
+            pairs = reads["main"][used["main"] + CODE_TESTS[test]::3]
         elif test in FUNCTIONS:
             function = FUNCTIONS[test]
             pairs = reads[function][used[function]:used[function] + 8]
@@ -118,7 +122,7 @@ def check():
 
 def summary(files):
     print(f"{'run':28}{'now':>8}{'model':>8}{'ratio':>7} | {'pairs':>6}{'deps':>6}{'branch':>7}"
-          f"{'I-miss':>7}{'D-miss':>7}{'store-miss':>11}   as shares of now")
+          f"{'I-miss':>7}{'D-miss':>7}   as shares of now; D-miss counts loads and stores")
     for path in files:
         d = {line.split()[0]: int(line.split()[1]) for line in open(path)}
         now, model = d["emulator_busy_cycles"], d["model_cycles"]
@@ -126,8 +130,7 @@ def summary(files):
         print(f"{pathlib.Path(path).stem:28}{now / 1e9:7.2f}G{model / 1e9:7.2f}G{model / now:7.2f} |"
               f"{share(-d['paired'])}{share(d['dependency_stalls'])}{share(d['taken'])}"
               f"{share(d['fetch_misses'] * FETCH_MISS)}"
-              f"{share(d['load_misses'] * LOAD_MISS + d['page_misses'] * PAGE_MISS)}"
-              f"{share(d['store_miss_cycles']):>11}")
+              f"{share((d['load_misses'] + d['store_misses']) * LOAD_MISS + d['page_misses'] * PAGE_MISS + d['write_backs'] * WRITE_BACK)}")
 
 
 def main():

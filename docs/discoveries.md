@@ -2785,11 +2785,13 @@ show while a program VIF0 started runs, still read differently.
 
 *Modelled* with `src/ee/ee_cost_model.h`, checked against every `ee_timing` test: the caches,
 dual issue and latencies the console showed, over each benchmark scene. Six of eight scenes would
-take 1.2 to 1.9 times the EE cycles the emulator charges, mostly in data cache misses, which
+take 1.2 to 2.3 times the EE cycles the emulator charges, mostly in data cache misses, which
 Katamari, Disgaea and FFX's ruins take one of every 70 to 90 instructions; GT4 misses the
 instruction cache once every 80. Sonic, an emulator of tight cached code, comes out slightly
-faster on the console, its pairs outweighing its misses. [ee-hardware.md](ee-hardware.md) has the
-table.
+faster on the console, its pairs outweighing its misses. A store miss isn't absorbed: it fills
+its line and waits as a load miss does, about 40 cycles with the write-back of the dirty line it
+replaces, which adds about 18 to any miss (`ee-timing`'s store tests).
+[ee-hardware.md](ee-hardware.md) has the table.
 
 ## Still unexplained
 

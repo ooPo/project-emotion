@@ -6,7 +6,8 @@ for why its timing matters to everything else.
 
 ## How long its work takes
 
-*Measured* with `scripts/ee-timing` (`tests/hardware/ee_timing.c`) on a SCPH-39001, 2026-11-17.
+*Measured* with `scripts/ee-timing` (`tests/hardware/ee_timing.c`) on a SCPH-39001, 2026-11-17;
+the store misses later that day.
 Each test is a loop of one instruction written 16 times, 4,096 in all, timed with Count, the
 fastest of 8 runs. The loop's own three instructions add about 3 cycles a round, which the PS2
 column includes (0.19 a cycle at one instruction a cycle); the cost column takes them out where
@@ -42,6 +43,9 @@ that's clear. The emulator charges every instruction one cycle, so it reads 1.19
 | Stores, cached or to the scratchpad | 1.02 | One a cycle |
 | Stores, uncached, words or quadwords | 6.20, 6.18 | About 6 cycles each, once the write buffer fills |
 | Stores, uncached-accelerated | 1.55 | |
+| Stores that miss, lines in order, each with an ADDIU | 20.13 (40 a store) | A store miss waits as a load miss does; these each also write back the dirty line they replace |
+| Loads of lines that stores just missed | 2.25 | Hits: a store miss fills its line |
+| Loads that miss and replace dirty lines | 54.55 | About 18 cycles more than replacing clean ones (36.62) |
 | Straight-line code that misses the instruction cache | 3.06 | About 49 cycles for each 64-byte line of 16 instructions |
 
 **Registers.** A read, from a loop of reads of one register:
@@ -88,27 +92,28 @@ issues two instructions a cycle where they don't depend on each other, with the 
 latencies, a bubble after a jump (two after JR and JALR), and the waits the emulator already
 charges. `scripts/ee-cost-model check` holds it to `ee_timing`: it comes within 15% of the console
 on every test but the uncached-accelerated ones, including dual issue (0.59 against 0.56),
-calls (1.30 against 1.28) and code that misses the instruction cache (3.07 against 3.06).
-Store misses are counted but not charged, as if a write buffer took them; that isn't measured.
+calls (1.30 against 1.28), code that misses the instruction cache (3.07 against 3.06), and store
+misses, which fill their line and wait as load misses do, with a dirty line's write-back on top.
+It follows CACHE instructions, so FlushCache empties it as it does the console's.
 
 Over each benchmark scene (20 seconds of the game, run through the interpreter), against the
 EE's busy cycles as charged now (one an instruction and the measured waits, without the idle
 loops the emulator skips):
 
-| Scene | Now | Model | Ratio | Dual issue | Dependencies | Jumps | I-cache misses | D-cache misses | Store misses, if charged |
-|---|---|---|---|---|---|---|---|---|---|
-| Sonic | 2.45 G | 2.34 G | 0.96 | -36% | +5% | +8% | +7% | +7% | +1% |
-| FFX, the film | 2.04 G | 2.22 G | 1.09 | -35% | +4% | +7% | +3% | +29% | +9% |
-| TTT, a fight | 8.51 G | 10.11 G | 1.19 | -26% | +14% | +21% | +2% | +2% | +1% |
-| SotC, the opening | 5.87 G | 7.27 G | 1.24 | -23% | +8% | +12% | +7% | +13% | +4% |
-| FFX, the ruins | 2.52 G | 3.81 G | 1.51 | -29% | +13% | +10% | +6% | +53% | +12% |
-| Disgaea, a battle | 1.24 G | 2.04 G | 1.65 | -25% | +13% | +9% | +18% | +55% | +46% |
-| Katamari, the first level | 0.82 G | 1.50 G | 1.83 | -26% | +23% | +10% | +10% | +65% | +27% |
-| GT4, a race | 1.74 G | 3.30 G | 1.89 | -29% | +18% | +11% | +51% | +37% | +12% |
+| Scene | Now | Model | Ratio | Dual issue | Dependencies | Jumps | I-cache misses | D-cache misses, loads and stores |
+|---|---|---|---|---|---|---|---|---|
+| Sonic | 2.45 G | 2.40 G | 0.98 | -36% | +5% | +8% | +7% | +9% |
+| TTT, a fight | 8.51 G | 10.20 G | 1.20 | -26% | +14% | +21% | +2% | +3% |
+| FFX, the film | 2.04 G | 2.51 G | 1.23 | -35% | +4% | +7% | +3% | +44% |
+| SotC, the opening | 5.87 G | 7.61 G | 1.30 | -23% | +8% | +12% | +7% | +20% |
+| FFX, the ruins | 2.52 G | 4.27 G | 1.70 | -29% | +13% | +10% | +6% | +74% |
+| GT4, a race | 1.74 G | 3.58 G | 2.06 | -29% | +18% | +11% | +51% | +56% |
+| Katamari, the first level | 0.82 G | 1.80 G | 2.19 | -25% | +23% | +10% | +10% | +108% |
+| Disgaea, a battle | 1.24 G | 2.80 G | 2.26 | -24% | +13% | +9% | +18% | +128% |
 
-So games' EE code mostly runs too fast here: six of the eight would take a fifth to nine tenths
-more cycles on the console. Data cache misses cost most, and GT4's code misses the instruction
-cache as much again; dual issue takes back a quarter to a third everywhere, so it has to come
-with them. Katamari, GT4, FFX and Disgaea idle for most of each frame, so on the console their EE
-would finish its work later, not drop frames; SotC and TTT spin rather than idle, so their
-figures say little about frame time.
+So games' EE code mostly runs too fast here: six of the eight would take a fifth to more than
+twice as many cycles on the console. Data cache misses cost most, stores' as much as loads' in
+Katamari and Disgaea, and GT4's code misses the instruction cache as much again; dual issue takes
+back a quarter to a third everywhere, so it has to come with them. Katamari, GT4, FFX and Disgaea
+idle for most of each frame, so on the console their EE would finish its work later, not drop
+frames; SotC and TTT spin rather than idle, so their figures say little about frame time.
