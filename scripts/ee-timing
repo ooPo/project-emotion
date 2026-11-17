@@ -1,0 +1,111 @@
+#!/usr/bin/env python3
+"""Times the EE's own work on a real PS2 and in the emulator: its pipeline, caches and memory.
+
+usage: ee-timing [--host <address>] [--offline] [--jit]
+
+tests/hardware/ee_timing.c times loops of one instruction with Count, each the fastest of 8 runs:
+ALU, multiply, divide and FPU chains, SYNC, calls, loads that hit the data cache, miss it, or go
+uncached, uncached-accelerated or to the scratchpad, stores, reads of registers, and straight-line
+code that fits the instruction cache or doesn't. This prints cycles per instruction on each. The
+PS2's answers are kept in tests/hardware/results/ee-timing.out.gz, so --offline compares with
+those instead of asking the console again.
+"""
+
+import argparse
+import gzip
+import os
+import pathlib
+import subprocess
+import sys
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+BUILD = os.environ.get("PS2EMU_BUILD", "release")  # Which preset's build to run
+WORK = ROOT / "build/eetiming"
+SOURCE = ROOT / "tests/hardware/ee_timing.c"
+RESULTS = ROOT / "tests/hardware/results/ee-timing.out.gz"
+EMULATOR = ROOT / "build" / BUILD / "src/ps2emu"
+BIOS = ROOT / "bios/SCPH-39001_BIOS_V7_USA_160.BIN"
+PS2DEV = ROOT / "scripts/ps2dev"
+MARKER = "ee_timing finished"
+EMULATED_CYCLES = 294_912_000 * 20
+
+
+def build():
+    WORK.mkdir(parents=True, exist_ok=True)
+    elf = WORK / "ee_timing.elf"
+    if elf.exists() and elf.stat().st_mtime >= SOURCE.stat().st_mtime:
+        return
+    subprocess.run([PS2DEV, "sh", "-c",
+                    "mips64r5900el-ps2-elf-gcc -O2 -G0 -Wall -D_EE -I$PS2SDK/ee/include "
+                    "-I$PS2SDK/common/include -T$PS2SDK/ee/startup/linkfile -L$PS2SDK/ee/lib "
+                    "-Wl,-zmax-page-size=128 tests/hardware/ee_timing.c "
+                    "-o build/eetiming/ee_timing.elf -lkernel"], cwd=ROOT, check=True)
+
+
+def parse(text):
+    """Each test's instructions and cycles, in order, and how it finished."""
+    tests = {}
+    finished = None
+    for line in text.splitlines():
+        if f"{MARKER}: " in line and finished is None:  # The probe's line, not --stop-on's
+            finished = line.split(f"{MARKER}: ", 1)[1].strip()
+            continue
+        if "ee_timing: " not in line:
+            continue
+        words = line.split("ee_timing: ", 1)[1].split()
+        if len(words) == 3 and words[1].isdigit():
+            tests[words[0]] = (int(words[1]), int(words[2]))
+    return tests, finished
+
+
+def on_ps2(host, offline):
+    if offline:
+        if not RESULTS.exists():
+            sys.exit("no saved answer from the PS2")
+        return gzip.decompress(RESULTS.read_bytes()).decode()
+    build()
+    result = subprocess.run([ROOT / "scripts/ps2link", "--reset", "--host", host, "--root", WORK,
+                             "--marker", MARKER, "--timeout", "60", "ee_timing.elf"],
+                            capture_output=True, text=True, check=False)
+    text = "\n".join(line for line in result.stdout.splitlines() if "ee_timing" in line) + "\n"
+    if parse(text)[1] is None:
+        sys.exit(f"the PS2 didn't finish:\n{result.stdout}{result.stderr}")
+    RESULTS.write_bytes(gzip.compress(text.encode(), mtime=0))
+    return text
+
+
+def in_emulator(jit):
+    build()
+    folder = WORK / ("emulator-jit" if jit else "emulator")
+    folder.mkdir(parents=True, exist_ok=True)
+    result = subprocess.run([EMULATOR, "--software-gs", *(["--jit"] if jit else []), "--stop-on",
+                             MARKER, "--bios", BIOS, "--elf", WORK / "ee_timing.elf",
+                             str(EMULATED_CYCLES)], cwd=folder, capture_output=True, text=True,
+                            check=False)
+    (folder / "log.txt").write_text(result.stdout + result.stderr)
+    return result.stdout + result.stderr
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__,
+                                     formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--host", default="192.168.1.251")
+    parser.add_argument("--offline", action="store_true")
+    parser.add_argument("--jit", action="store_true")
+    options = parser.parse_args()
+
+    ps2, ps2_finished = parse(on_ps2(options.host, options.offline))
+    here, here_finished = parse(in_emulator(options.jit))
+    for name, finished in [("PS2", ps2_finished), ("emulator", here_finished)]:
+        if finished != "ok":
+            print(f"{name}: finished {finished!r}")
+    print(f"{'test':24}{'PS2':>10}{'here':>10}   cycles per instruction")
+    for test, (count, cycles) in ps2.items():
+        theirs = cycles / count
+        ours = here[test][1] / here[test][0] if test in here else float("nan")
+        mark = "" if abs(theirs - ours) <= max(0.1, 0.1 * theirs) else "   DIFF"
+        print(f"{test:24}{theirs:10.2f}{ours:10.2f}{mark}")
+
+
+if __name__ == "__main__":
+    main()

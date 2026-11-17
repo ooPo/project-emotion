@@ -2724,6 +2724,18 @@ made up for CPUs that run faster than the console's, as the EE does at a cycle a
 Getting these right needs both the SIF's own latency and the CPUs' timing; a SIF register read
 alone costs the EE about 4 cycles more on the console than here.
 
+### The EE isn't one cycle an instruction
+
+*Measured* with `scripts/ee-timing`: loops of one instruction timed with Count on the console,
+against the emulator's one cycle for every instruction. The console issues two ALU instructions
+a cycle when they don't depend on each other, and code that fits the instruction cache runs at
+0.51 cycles an instruction. Everything that waits costs more: MULT 4 cycles, DIV about 37, the
+FPU's add and multiply 4, its divide and root 7, `rsqrt.s` 13; a load's result 2 cycles after a
+hit, a data cache miss about 37 (52 off RDRAM's open page), an uncached load about 30, an
+uncached store about 6, a register read 10 (GIF_STAT 16, the GS's CSR 84), and code that misses
+the instruction cache about 3 cycles an instruction. [ee-hardware.md](ee-hardware.md) has the
+table. Every unit measured so far has been timed against an EE that runs these at one cycle.
+
 ## Still unexplained
 
 - What the block at `0x1A000000` is.

@@ -128,6 +128,15 @@ their own speed, before round trips come out right. That makes the EE's timing t
 whichever way the clock goes, and suggests timing the IOP's side of a round trip too, to split
 the SIF's latency from the software's.
 
+## The EE on the console
+
+`scripts/ee-timing` then timed the EE's own work ([ee-hardware.md](ee-hardware.md)). It's both
+faster and slower than the emulator's one cycle an instruction: two a cycle where instructions
+pair and hit the caches, and far more where they wait: a data cache miss about 37 cycles, an
+uncached load 30, a register read 10 to 84, a divide 37. Which way a game's code leans decides
+whether it runs ahead of or behind the console here, and the round trips over the SIF above
+suggest the software around them runs ahead.
+
 ## What to do, in order
 
 1. Keep threading as it is.
