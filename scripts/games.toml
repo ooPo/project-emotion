@@ -8,146 +8,146 @@
 [ffx]
 disc = "Final Fantasy X (USA).iso"
 # Through the title to NEW GAME, which the cursor isn't on, then through the opening's dialogue.
-presses = ["start@40", "start@43", "up@49", "cross@52", "cross@60", "cross@65", "cross@70",
-           "cross@75", "cross@80", "cross@85", "cross@95", "cross@101", "cross@107", "cross@113",
-           "cross@119", "cross@125", "cross@131", "cross@137", "cross@143", "cross@149",
-           "cross@155", "cross@161", "cross@167", "cross@173", "cross@179", "cross@185",
-           "cross@191", "cross@197", "cross@203", "cross@209", "cross@215", "cross@221",
-           "cross@227", "cross@233", "cross@239", "cross@245", "cross@251", "cross@257",
+presses = ["start@20", "start@23", "up@29", "cross@32", "cross@40", "cross@45", "cross@50",
+           "cross@55", "cross@60", "cross@65", "cross@75", "cross@81", "cross@87", "cross@93",
+           "cross@99", "cross@105", "cross@111", "cross@117", "cross@123", "cross@129",
+           "cross@135", "cross@141", "cross@147", "cross@153", "cross@159", "cross@165",
+           "cross@171", "cross@177", "cross@183", "cross@189", "cross@195", "cross@201",
+           "cross@207", "cross@213", "cross@219", "cross@225", "cross@231", "cross@237",
            # Down the dock to the fans, through them, and the name screen: Confirm, then Yes.
-           "cross@272", "cross@275", "cross@281", "up@283", "cross@285",
+           "cross@252", "cross@255", "cross@261", "up@263", "cross@265",
            # Right to the two women, speaking to them, then down to the kids: "Well, gotta go!"
-           "cross@303.5", "cross@305", "cross@306.5", "cross@308", "cross@309.5", "cross@318",
-           "cross@321", "cross@324", "cross@327", "cross@330", "cross@333", "cross@345",
-           "cross@348", "cross@351", "cross@354", "cross@357", "cross@360", "cross@363",
-           "cross@366", "cross@369", "cross@372", "cross@375", "cross@378",
+           "cross@283.5", "cross@285", "cross@286.5", "cross@288", "cross@289.5", "cross@298",
+           "cross@301", "cross@304", "cross@307", "cross@310", "cross@313", "cross@325",
+           "cross@328", "cross@331", "cross@334", "cross@337", "cross@340", "cross@343",
+           "cross@346", "cross@349", "cross@352", "cross@355", "cross@358",
            # Through the walk to the highway and the man's story about Jecht.
-           "cross@381", "cross@384", "cross@387", "cross@390", "cross@393", "cross@396",
-           "cross@399", "cross@402", "cross@405", "cross@408", "cross@411", "cross@414",
-           "cross@417", "cross@420", "cross@423", "cross@426", "cross@429", "cross@432",
-           "cross@435", "cross@438", "cross@441", "cross@444", "cross@447", "cross@450",
-           "cross@453", "cross@456", "cross@459", "cross@462", "cross@465", "cross@468",
-           "cross@471", "cross@474", "cross@477", "cross@480"]
+           "cross@361", "cross@364", "cross@367", "cross@370", "cross@373", "cross@376",
+           "cross@379", "cross@382", "cross@385", "cross@388", "cross@391", "cross@394",
+           "cross@397", "cross@400", "cross@403", "cross@406", "cross@409", "cross@412",
+           "cross@415", "cross@418", "cross@421", "cross@424", "cross@427", "cross@430",
+           "cross@433", "cross@436", "cross@439", "cross@442", "cross@445", "cross@448",
+           "cross@451", "cross@454", "cross@457", "cross@460"]
 # Up the highway, into the distance, to the stadium.
-sticks = ["left:128,255@262+12", "left:255,128@301+1.5", "left:128,255@337+6", "left:128,0@485+25"]
-# 90: the campfire, the heaviest scene so far. 260: Tidus under the player's control in Zanarkand.
-# 300: named, among the fans on the dock, under control again. 384: over the city, on the way to
-# the stadium. 484: on the highway, the story told, under control. 538: at the stadium, before
-# the blitzball film, which plays through Sin's attack. 720: after it, in the ruins.
-checkpoints = [90, 260, 300, 384, 484, 538, 720]
+sticks = ["left:128,255@242+12", "left:255,128@281+1.5", "left:128,255@317+6", "left:128,0@465+25"]
+# 70: the campfire, the heaviest scene so far. 240: Tidus under the player's control in Zanarkand.
+# 280: named, among the fans on the dock, under control again. 364: over the city, on the way to
+# the stadium. 464: on the highway, the story told, under control. 518: at the stadium, before
+# the blitzball film, which plays through Sin's attack. 700: after it, in the ruins.
+checkpoints = [70, 240, 280, 364, 464, 518, 700]
 
 [gt4]
 disc = "Gran Turismo 4 (USA) (v2.00).iso"
 # Making game data: OK, a one-letter name ("S"), then OK through the introduction to Arcade Mode,
 # Single Race, the Nurburgring and a Ford.
-presses = ["cross@66", "left@70", "cross@72", "right@74", "cross@76", "cross@80", "cross@84",
-           "cross@88", "cross@92", "cross@96", "cross@100", "cross@104", "cross@108", "cross@112",
-           "cross@116", "cross@120", "cross@124", "cross@128", "cross@132", "cross@136",
-           "cross@140", "cross@144", "cross@148", "cross@152", "cross@156", "cross@160",
-           "cross@164", "cross@168", "cross@172", "cross@176", "cross@180", "cross@184"]
-# 60: the opening film, then the memory card's question. 140: the mode selection. 155: the car
-# selection. 215: the race, the Ford on the grid.
-checkpoints = [60, 140, 155, 215]
+presses = ["cross@46", "left@50", "cross@52", "right@54", "cross@56", "cross@60", "cross@64",
+           "cross@68", "cross@72", "cross@76", "cross@80", "cross@84", "cross@88", "cross@92",
+           "cross@96", "cross@100", "cross@104", "cross@108", "cross@112", "cross@116",
+           "cross@120", "cross@124", "cross@128", "cross@132", "cross@136", "cross@140",
+           "cross@144", "cross@148", "cross@152", "cross@156", "cross@160", "cross@164"]
+# 40: the opening film, then the memory card's question. 120: the mode selection. 135: the car
+# selection. 195: the race, the Ford on the grid.
+checkpoints = [40, 120, 135, 195]
 
 [okami]
 disc = "Ookami (USA).iso"
 presses = []
-# 60: the storybook opening, scrolling. 170: left at its title, the game plays a demo of the
+# 40: the storybook opening, scrolling. 150: left at its title, the game plays a demo of the
 # game proper, Amaterasu in the village.
-checkpoints = [60, 170]
+checkpoints = [40, 150]
 
 [sotc]
 disc = "Shadow of the Colossus (USA).iso"
 presses = []
-# 50: the opening, flying in.
-checkpoints = [50]
+# 30: the opening, flying in.
+checkpoints = [30]
 
 [jak]
 disc = "Jak and Daxter - The Lost Frontier (USA) (En,Fr,Es).iso"
 presses = []
-# 45: the legal screens, a Bink film. 50: the title. 65: the opening film, in the airship. It
+# 25: the legal screens, a Bink film. 30: the title. 45: the opening film, in the airship. It
 # stayed at "Sony Computer Entertainment Presents" until COP0 Count counted idle time (2026-11-16).
-checkpoints = [45, 50, 65]
+checkpoints = [25, 30, 45]
 
 [tekken5]
 disc = "Tekken 5 (USA) (Demo).cue"
 presses = []
-# 40: the attract screen. 46: its opening film.
-checkpoints = [40, 46]
+# 20: the attract screen. 26: its opening film.
+checkpoints = [20, 26]
 
 [ttt]
 disc = "Tekken Tag Tournament (Europe) (Demo).cue"
 # Through the title to ARCADE, then joining at the character select, which waits for a press.
-presses = ["start@40", "cross@45", "cross@58"]
-# 26: the PS2 logo, scrambled as a US console shows a European disc's. 50: the character select
-# with its portraits grey, waiting for a player. 62: the character select, with its portraits.
-checkpoints = [26, 50, 62]
+presses = ["start@20", "cross@25", "cross@38"]
+# 9: the PS2 logo, scrambled as a US console shows a European disc's. 30: the character select
+# with its portraits grey, waiting for a player. 42: the character select, with its portraits.
+checkpoints = [9, 30, 42]
 
 [katamari]
 disc = "Katamari Damacy (USA).iso"
 # Yes to starting without saved data, through the King's lessons with Cross and Start, Start to
 # skip the scene after them, and Cross through the first level's opening lines.
-presses = ["left@38", "cross@39", "cross@40", "start@41", "cross@42", "start@43", "cross@44",
-           "start@45", "cross@46", "start@47", "cross@48", "start@49", "cross@50", "start@51",
-           "cross@52", "start@53", "cross@54", "start@55", "cross@56", "start@57", "cross@58",
-           "start@59", "cross@60", "start@61", "cross@62", "start@63", "cross@64", "start@65",
-           "cross@66", "start@67", "cross@68", "start@69", "cross@70", "start@71", "cross@72",
-           "start@73", "cross@74", "start@75", "cross@76", "start@77", "cross@78", "start@79",
-           "cross@80", "start@81", "cross@82", "start@83", "cross@84", "start@85", "cross@86",
-           "start@87", "cross@88", "start@89", "cross@90", "start@91", "cross@92", "start@93",
-           "cross@94", "start@95", "cross@96", "start@97", "cross@98", "start@99", "cross@100",
-           "start@101", "cross@102", "start@103", "cross@104", "start@105", "cross@106",
-           "start@107", "cross@108", "start@109", "cross@110", "start@111", "cross@112",
-           "start@113", "cross@114", "start@115", "cross@116", "start@117", "cross@118",
-           "start@119", "cross@120", "start@121", "cross@122", "start@123", "cross@124",
-           "start@125", "cross@126", "start@127", "cross@128", "start@129", "cross@130",
-           "start@131", "cross@132", "start@133", "cross@134", "start@135", "cross@136",
-           "start@137", "cross@138", "start@139", "cross@140", "start@141", "cross@142",
-           "start@143", "cross@144", "start@145", "cross@146", "start@147", "cross@148",
-           "start@149", "cross@150", "start@151", "cross@152", "start@153", "cross@154",
-           "start@155", "cross@156", "start@157", "cross@158", "start@159", "start@161",
-           "start@163", "cross@175", "cross@176.5", "cross@178", "cross@179.5", "cross@181",
-           "cross@182.5", "cross@184", "cross@185.5", "cross@187", "cross@188.5", "cross@190",
-           "cross@191.5", "cross@193", "cross@194.5", "cross@196", "cross@197.5", "cross@199",
-           "cross@200.5", "cross@202", "cross@203.5", "cross@205", "cross@206.5", "cross@208",
-           "cross@209.5", "cross@211", "cross@212.5", "cross@214", "cross@215.5", "cross@217",
-           "cross@218.5", "cross@220", "cross@221.5", "cross@223", "cross@224.5", "cross@226",
-           "cross@227.5", "cross@229", "cross@230.5", "cross@232", "cross@233.5", "cross@235",
-           "cross@236.5", "cross@238", "cross@239.5", "cross@241", "cross@242.5", "cross@244",
-           "cross@245.5", "cross@247", "cross@248.5", "cross@250"]
+presses = ["left@18", "cross@19", "cross@20", "start@21", "cross@22", "start@23", "cross@24",
+           "start@25", "cross@26", "start@27", "cross@28", "start@29", "cross@30", "start@31",
+           "cross@32", "start@33", "cross@34", "start@35", "cross@36", "start@37", "cross@38",
+           "start@39", "cross@40", "start@41", "cross@42", "start@43", "cross@44", "start@45",
+           "cross@46", "start@47", "cross@48", "start@49", "cross@50", "start@51", "cross@52",
+           "start@53", "cross@54", "start@55", "cross@56", "start@57", "cross@58", "start@59",
+           "cross@60", "start@61", "cross@62", "start@63", "cross@64", "start@65", "cross@66",
+           "start@67", "cross@68", "start@69", "cross@70", "start@71", "cross@72", "start@73",
+           "cross@74", "start@75", "cross@76", "start@77", "cross@78", "start@79", "cross@80",
+           "start@81", "cross@82", "start@83", "cross@84", "start@85", "cross@86",
+           "start@87", "cross@88", "start@89", "cross@90", "start@91", "cross@92",
+           "start@93", "cross@94", "start@95", "cross@96", "start@97", "cross@98",
+           "start@99", "cross@100", "start@101", "cross@102", "start@103", "cross@104",
+           "start@105", "cross@106", "start@107", "cross@108", "start@109", "cross@110",
+           "start@111", "cross@112", "start@113", "cross@114", "start@115", "cross@116",
+           "start@117", "cross@118", "start@119", "cross@120", "start@121", "cross@122",
+           "start@123", "cross@124", "start@125", "cross@126", "start@127", "cross@128",
+           "start@129", "cross@130", "start@131", "cross@132", "start@133", "cross@134",
+           "start@135", "cross@136", "start@137", "cross@138", "start@139", "start@141",
+           "start@143", "cross@155", "cross@156.5", "cross@158", "cross@159.5", "cross@161",
+           "cross@162.5", "cross@164", "cross@165.5", "cross@167", "cross@168.5", "cross@170",
+           "cross@171.5", "cross@173", "cross@174.5", "cross@176", "cross@177.5", "cross@179",
+           "cross@180.5", "cross@182", "cross@183.5", "cross@185", "cross@186.5", "cross@188",
+           "cross@189.5", "cross@191", "cross@192.5", "cross@194", "cross@195.5", "cross@197",
+           "cross@198.5", "cross@200", "cross@201.5", "cross@203", "cross@204.5", "cross@206",
+           "cross@207.5", "cross@209", "cross@210.5", "cross@212", "cross@213.5", "cross@215",
+           "cross@216.5", "cross@218", "cross@219.5", "cross@221", "cross@222.5", "cross@224",
+           "cross@225.5", "cross@227", "cross@228.5", "cross@230"]
 # Rolling forward through the first level.
-sticks = ["left:128,0@255+40", "right:128,0@255+40"]
-# 255: the first level, under control.
-checkpoints = [255]
+sticks = ["left:128,0@235+40", "right:128,0@235+40"]
+# 235: the first level, under control.
+checkpoints = [235]
 
 [disgaea]
 disc = "Disgaea - Hour of Darkness (USA).iso"
 presses = []
-# 90: left at its title, the game plays a battle as a demo.
-checkpoints = [90]
+# 70: left at its title, the game plays a battle as a demo.
+checkpoints = [70]
 
 [sonic]
 disc = "Sega Genesis Collection (USA).iso"
 # Past the missing settings, through the collection's menus to Sonic the Hedgehog, past its
 # controls and the unlocked extra, then running right through Green Hill.
-presses = ["cross@35", "cross@41.8", "start@43", "cross@44", "cross@48", "cross@50",
-           "start@54.5", "start@60", "cross@63", "start@66", "start@69", "right@72",
-           "right@72.4", "right@72.8", "right@73.2", "right@73.6", "right@74", "right@74.4",
-           "right@74.8", "right@75.2", "right@75.6", "right@76", "right@76.4", "right@76.8",
-           "right@77.2", "right@77.6", "right@78", "right@78.4", "right@78.8", "right@79.2",
-           "right@79.6", "right@80", "right@80.4", "right@80.8", "right@81.2", "right@81.6",
-           "right@82", "right@82.4", "right@82.8", "right@83.2", "right@83.6", "right@84",
-           "right@84.4", "right@84.8", "right@85.2", "right@85.6", "right@86", "right@86.4",
-           "right@86.8", "right@87.2", "right@87.6", "right@88", "right@88.4", "right@88.8",
-           "right@89.2", "right@89.6", "right@90", "right@90.4", "right@90.8", "right@91.2",
-           "right@91.6", "right@92", "right@92.4", "right@92.8", "right@93.2", "right@93.6",
-           "right@94", "right@94.4", "right@94.8", "right@95.2", "right@95.6", "right@96",
-           "right@96.4", "right@96.8", "right@97.2", "right@97.6", "right@98", "right@98.4",
-           "right@98.8", "right@99.2", "right@99.6", "right@100", "right@100.4", "right@100.8",
-           "right@101.2", "right@101.6", "right@102", "right@102.4", "right@102.8",
-           "right@103.2", "right@103.6", "right@104", "right@104.4", "right@104.8",
-           "right@105.2", "right@105.6", "right@106", "right@106.4", "right@106.8",
-           "right@107.2", "right@107.6", "right@108", "right@108.4", "right@108.8",
-           "right@109.2", "right@109.6"]
-# 84: Green Hill, under control.
-checkpoints = [84]
+presses = ["cross@15", "cross@21.8", "start@23", "cross@24", "cross@28", "cross@30",
+           "start@34.5", "start@40", "cross@43", "start@46", "start@49", "right@52",
+           "right@52.4", "right@52.8", "right@53.2", "right@53.6", "right@54", "right@54.4",
+           "right@54.8", "right@55.2", "right@55.6", "right@56", "right@56.4", "right@56.8",
+           "right@57.2", "right@57.6", "right@58", "right@58.4", "right@58.8", "right@59.2",
+           "right@59.6", "right@60", "right@60.4", "right@60.8", "right@61.2", "right@61.6",
+           "right@62", "right@62.4", "right@62.8", "right@63.2", "right@63.6", "right@64",
+           "right@64.4", "right@64.8", "right@65.2", "right@65.6", "right@66", "right@66.4",
+           "right@66.8", "right@67.2", "right@67.6", "right@68", "right@68.4", "right@68.8",
+           "right@69.2", "right@69.6", "right@70", "right@70.4", "right@70.8", "right@71.2",
+           "right@71.6", "right@72", "right@72.4", "right@72.8", "right@73.2", "right@73.6",
+           "right@74", "right@74.4", "right@74.8", "right@75.2", "right@75.6", "right@76",
+           "right@76.4", "right@76.8", "right@77.2", "right@77.6", "right@78", "right@78.4",
+           "right@78.8", "right@79.2", "right@79.6", "right@80", "right@80.4", "right@80.8",
+           "right@81.2", "right@81.6", "right@82", "right@82.4", "right@82.8",
+           "right@83.2", "right@83.6", "right@84", "right@84.4", "right@84.8",
+           "right@85.2", "right@85.6", "right@86", "right@86.4", "right@86.8",
+           "right@87.2", "right@87.6", "right@88", "right@88.4", "right@88.8",
+           "right@89.2", "right@89.6"]
+# 64: Green Hill, under control.
+checkpoints = [64]

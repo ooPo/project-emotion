@@ -116,15 +116,15 @@ def from_checkpoint(name, game, start, seconds):
 
 
 BENCHMARKS = [
-    from_checkpoint("katamari-first-level", "katamari", 255, 20),
+    from_checkpoint("katamari-first-level", "katamari", 235, 20),
     # Left at its title, the game plays a battle as a demo.
-    from_checkpoint("disgaea-battle-demo", "disgaea", 90, 20),
-    from_checkpoint("sonic-green-hill", "sonic", 84, 20),
-    from_checkpoint("ffx-film", "ffx", 538, 20),
-    from_checkpoint("ffx-ruins", "ffx", 720, 20),
-    from_checkpoint("gt4-race", "gt4", 215, 20),
-    from_checkpoint("sotc-opening", "sotc", 50, 20),
-    from_checkpoint("ttt-fight", "ttt", 62, 30),
+    from_checkpoint("disgaea-battle-demo", "disgaea", 70, 20),
+    from_checkpoint("sonic-green-hill", "sonic", 64, 20),
+    from_checkpoint("ffx-film", "ffx", 518, 20),
+    from_checkpoint("ffx-ruins", "ffx", 700, 20),
+    from_checkpoint("gt4-race", "gt4", 195, 20),
+    from_checkpoint("sotc-opening", "sotc", 30, 20),
+    from_checkpoint("ttt-fight", "ttt", 42, 30),
 ]
 
 

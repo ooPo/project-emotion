@@ -5,6 +5,7 @@
 namespace {
 
 constexpr u32 kuseg_end = 0x80000000;
+constexpr u32 kseg0_end = 0xA0000000;
 constexpr u32 kseg1_end = 0xC0000000;
 constexpr u32 ksseg_end = 0xE0000000;
 constexpr u32 unmapped_mask = 0x1FFFFFFF;
@@ -16,6 +17,7 @@ constexpr u32 entry_lo_global = 1u << 0;
 constexpr u32 entry_lo_valid = 1u << 1;
 constexpr u32 entry_lo_dirty = 1u << 2;
 constexpr u32 entry_lo_uncached = 2u << 3;
+constexpr u32 entry_lo_accelerated = 7u << 3;
 constexpr u32 entry_lo_cache_mask = 7u << 3;
 constexpr u32 entry_lo0_scratchpad = 1u << 31;
 
@@ -62,10 +64,11 @@ std::expected<EeTranslation, EeMmuFault> translate_ee(const EeState& state, u32 
     }
 
     if (address >= kuseg_end && address < kseg1_end) {
-        return EeTranslation{address & unmapped_mask, false};
+        return EeTranslation{address & unmapped_mask, false,
+                             address < kseg0_end ? EeCacheMode::Cached : EeCacheMode::Uncached};
     }
     if (address < kuseg_end && (state.cop0[cop0::status] & cop0::status_erl) != 0) {
-        return EeTranslation{address, false};
+        return EeTranslation{address, false, EeCacheMode::Uncached};
     }
 
     const u32 asid = state.cop0[cop0::entry_hi] & 0xFF;
@@ -104,7 +107,11 @@ std::expected<EeTranslation, EeMmuFault> translate_ee(const EeState& state, u32 
     }
 
     const u32 frame = bits(entry_lo, 25, 6) << 12;
-    return EeTranslation{(frame & ~page_offset) | (address & page_offset), false};
+    const u32 cache = entry_lo & entry_lo_cache_mask;
+    return EeTranslation{(frame & ~page_offset) | (address & page_offset), false,
+                         cache == entry_lo_uncached      ? EeCacheMode::Uncached
+                         : cache == entry_lo_accelerated ? EeCacheMode::Accelerated
+                                                         : EeCacheMode::Cached};
 }
 
 void record_ee_mmu_fault(EeState& state, u32 address, EeMmuFault fault) {

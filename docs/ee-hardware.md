@@ -55,4 +55,26 @@ that's clear. The emulator charges every instruction one cycle, so it reads 1.19
 So the EE is both faster and slower than one instruction a cycle. Code that hits its caches and
 pairs its instructions goes at two a cycle. Everything that waits on a result, a miss, an
 uncached access or a register costs several times to many times more: a miss about 37 cycles, a
-register 10 to 84. The emulator charges none of this.
+register 10 to 84.
+
+## What the emulator charges
+
+The emulator still issues one instruction a cycle, and on top of that charges the waits that
+don't depend on the caches' contents, as measured above:
+
+| What | Cycles, all told |
+|---|---|
+| A load from a register: the GS's | 84 |
+| the GIF's | 16 |
+| any other | 10, as INTC's, the timers', the DMAC's and SIF's |
+| A load through kseg1, or a TLB page marked uncached | 30 |
+| A load through a page marked uncached-accelerated | 39 for the first word of a 64-byte line, 1 for each after it |
+| MFHI, MFLO, MTHI, MTLO after a MULT, MULTU, DIV or DIVU | until 4 cycles after a MULT, 37 after a DIV |
+
+`scripts/ee-timing` matches the console on each of these. A wait is spent before the next
+instruction, as the console's pipeline would, so a run never ends partway through one and
+an interrupt or the end of a slice falls where it would however the run is cut. The JIT runs
+uncached pages, and the moves from HI and LO, through the interpreter, so it charges the same.
+
+Not charged yet: dual issue, the caches (hits, misses and the instruction cache), stores, the
+FPU's latencies, and the BIOS ROM's.

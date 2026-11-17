@@ -48,7 +48,13 @@ public:
             bus.write<u32>(address, word);
             address += 4;
         }
-        interpreter.run(state, code.size());
+        // An instruction at a time, each with its wait, as an uncached load's.
+        for (std::size_t i = 0; i < code.size(); ++i) {
+            interpreter.run(state, 1);
+            if (state.stall != 0) {
+                interpreter.run(state, state.stall);
+            }
+        }
     }
 
     u64 reg(u32 index) const { return state.gpr[index].dwords[0]; }
@@ -578,4 +584,54 @@ TEST_CASE("a poll loop skipped again without its pass ends as if the pass had ru
         run_both(cycles);
     }
     CHECK(kept.state.gpr[4].dwords[0] > 0);
+}
+
+// What the EE waits, as scripts/ee-timing measured it on the console (docs/ee-hardware.md).
+namespace {
+
+constexpr u32 load_word(u32 rt, u32 base, u32 offset = 0) {
+    return i_type(0x23, base, rt, offset);
+}
+
+// The cycles a program takes, run an instruction at a time.
+u64 cycles_for(Cpu& cpu, std::initializer_list<u32> code) {
+    const u64 before = cpu.state.cycles;
+    cpu.state.jump_to(code_base);
+    cpu.run(code);
+    return cpu.state.cycles - before;
+}
+
+} // namespace
+
+TEST_CASE("a load waits by where it reads") {
+    Cpu cpu; // From reset, with ERL set: kuseg and kseg1 are uncached, kseg0 cached
+    StatusRegister intc;
+    StatusRegister gs;
+    cpu.bus.map_device(0x1000F000, Bus::page_size, intc);
+    cpu.bus.map_device(0x12001000, Bus::page_size, gs);
+
+    cpu.set(3, 0x80000000 | data_base);
+    CHECK(cycles_for(cpu, {load_word(4, 3)}) == 1); // Cached: the caches aren't modelled
+    cpu.set(3, 0xA0000000 | data_base);
+    CHECK(cycles_for(cpu, {load_word(4, 3)}) == 30); // Uncached main memory
+    cpu.set(3, 0xB000F000);
+    CHECK(cycles_for(cpu, {load_word(4, 3)}) == 10); // INTC's I_STAT
+    cpu.set(3, 0xB2001000);
+    CHECK(cycles_for(cpu, {load_word(4, 3)}) == 84); // The GS's CSR
+}
+
+TEST_CASE("MFLO waits for a DIV's or MULT's result") {
+    Cpu cpu;
+    cpu.set(5, 100);
+    cpu.set(6, 7);
+    const u32 div = r_type(0x1A, 5, 6, 0);
+    const u32 mult = r_type(0x18, 5, 6, 0);
+    const u32 mflo = r_type(0x12, 0, 0, 4);
+
+    CHECK(cycles_for(cpu, {div, mflo}) == 38);
+    CHECK(cpu.reg(4) == 14);
+    CHECK(cycles_for(cpu, {mult, mflo}) == 5);
+    CHECK(cpu.reg(4) == 700);
+    // Work in between hides the wait.
+    CHECK(cycles_for(cpu, {mult, nop, nop, nop, mflo}) == 5);
 }

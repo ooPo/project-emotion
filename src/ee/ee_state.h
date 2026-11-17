@@ -122,5 +122,14 @@ struct EeState {
     // The cycles Count and Random have been advanced by since power-on, which software can't
     // change. The EE keeps it level with guest time, so that they count while it's idle too.
     u64 cycles = 0;
+    // When HI and LO hold the last MULT's or DIV's result, in `cycles`: MFHI, MFLO and the next
+    // MULT or DIV wait until then (docs/ee-hardware.md).
+    u64 hilo_ready = 0;
+    // Cycles the last instruction still waits, which the EE spends before the next one, so that
+    // a wait never carries a run past its end.
+    u32 stall = 0;
+    // The line the uncached-accelerated buffer holds, by physical address over 64.
+    u32 accelerated_line = no_accelerated_line;
+    static constexpr u32 no_accelerated_line = 0xFFFFFFFF;
     std::array<u8, scratchpad_size> scratchpad;
 };

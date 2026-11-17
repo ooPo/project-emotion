@@ -54,7 +54,13 @@ public:
             bus.write<u32>(address, word);
             address += 4;
         }
-        interpreter.run(state, code.size());
+        // An instruction at a time, each with its wait, as an uncached load's.
+        for (std::size_t i = 0; i < code.size(); ++i) {
+            interpreter.run(state, 1);
+            if (state.stall != 0) {
+                interpreter.run(state, state.stall);
+            }
+        }
     }
 
     Memory ram{4 * 1024 * 1024};

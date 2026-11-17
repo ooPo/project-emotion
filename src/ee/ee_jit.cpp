@@ -57,8 +57,6 @@ constexpr auto status_offset = static_cast<s32>(offsetof(EeState, cop0) + cop0::
 constexpr s32 fpr_offset(u32 reg) {
     return static_cast<s32>(offsetof(EeState, fpr) + reg * sizeof(u32));
 }
-constexpr auto hi_offset = static_cast<s32>(offsetof(EeState, hi));
-constexpr auto lo_offset = static_cast<s32>(offsetof(EeState, lo));
 
 // Blocks run inside the trampoline's frame: RBX holds the guest state, RBP the JIT, and R12 and
 // R13 a branch's target across its delay slot, R14 the cycles already reported, and R15 the
@@ -105,10 +103,6 @@ Kind classify(EeOp op, EeInstruction in, u32 address) {
     case EeOp::Sync:
     case EeOp::Cache:
     case EeOp::Pref:
-    case EeOp::Mfhi:
-    case EeOp::Mthi:
-    case EeOp::Mflo:
-    case EeOp::Mtlo:
     case EeOp::Dsllv:
     case EeOp::Dsrlv:
     case EeOp::Dsrav:
@@ -806,9 +800,7 @@ private:
         switch (op) {
         case EeOp::Sync:
         case EeOp::Cache:
-        case EeOp::Pref:
-        case EeOp::Mthi:
-        case EeOp::Mtlo: return std::nullopt;
+        case EeOp::Pref: return std::nullopt;
         case EeOp::Addiu:
         case EeOp::Daddiu:
         case EeOp::Slti:
@@ -853,23 +845,6 @@ private:
 
         case EeOp::Movz: move_if(true, rd, rs, rt); break;
         case EeOp::Movn: move_if(false, rd, rs, rt); break;
-
-        case EeOp::Mfhi:
-            e_.load64(x64::rax, hi_offset);
-            store64(rd);
-            break;
-        case EeOp::Mflo:
-            e_.load64(x64::rax, lo_offset);
-            store64(rd);
-            break;
-        case EeOp::Mthi:
-            load64(x64::rax, rs);
-            e_.store64(hi_offset, x64::rax);
-            break;
-        case EeOp::Mtlo:
-            load64(x64::rax, rs);
-            e_.store64(lo_offset, x64::rax);
-            break;
 
         case EeOp::Addu: arithmetic_word(Alu::add, rd, rs, rt); break;
         case EeOp::Subu: arithmetic_word(Alu::sub, rd, rs, rt); break;
@@ -1302,6 +1277,7 @@ bool EeJit::run_in_interpreter(EeState& state, u64 raw_and_op, u32 address, u32 
 
     // The block carries on only if nothing changed under it.
     return state.pc == expected_pc && !state.in_delay_slot && forgotten == forgotten_ &&
+           state.stall == 0 &&
            interpreter_.remaining_cycles() >= (left_and_delay & 0xFF) &&
            !ee_interrupt_pending(state) && !interpreter_.poll_armed();
 }
@@ -1338,7 +1314,10 @@ void EeJit::remember_page(EeState& state, u32 address, bool store) {
     } else {
         host = store ? bus_.host_for_write(frame) : bus_.host_for_read(frame);
     }
-    if (host != nullptr) {
+    // A load from uncached memory waits, which only the interpreter's path charges. Stores aren't
+    // charged a wait yet, so they keep the fast path wherever they go.
+    if (host != nullptr && (store || translation->scratchpad ||
+                            translation->cache == EeCacheMode::Cached)) {
         const u32 page = address >> page_bits;
         auto& table = store ? fast_pages_->store : fast_pages_->load;
         table[page % fast_page_entries] = {page, 0, host};
@@ -1530,6 +1509,10 @@ u64 EeJit::run(EeState& state, u64 max_cycles) {
     }
 
     while (interpreter_.remaining_cycles() > 0) {
+        if (state.stall != 0) {
+            interpreter_.spend_stall(state);
+            continue;
+        }
         const Block* block = nullptr;
         // The interpreter finishes a poll loop it found, since only it skips them.
         if (!state.in_delay_slot && !ee_interrupt_pending(state) && !interpreter_.tracing() &&

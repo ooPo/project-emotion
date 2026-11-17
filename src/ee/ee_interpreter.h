@@ -51,6 +51,9 @@ public:
 
     // Counts cycles already spent, as step() does before each instruction.
     void spend(EeState& state, u32 cycles);
+    // Spends as much of the last instruction's wait as the run has left, as run() does before
+    // each instruction.
+    void spend_stall(EeState& state);
     // Runs an instruction that step() has already fetched and counted, with `state.pc` and
     // `state.next_pc` already moved past it. A guest exception is taken as step() takes it.
     void execute_fetched(EeState& state, EeOp op, EeInstruction in, u32 address,
@@ -110,6 +113,11 @@ private:
     void skip_poll_loop(EeState& state, u32 branch_address);
 
     template <class T> T load(EeState& state, u32 address, EeAccess access = EeAccess::Load);
+    // The cycles a load from outside the scratchpad waits beyond its own, by where it went.
+    // `accelerated_line` is the uncached-accelerated buffer's line, which it moves on.
+    u32 load_wait(const EeTranslation& target, u32& accelerated_line) const;
+    // Waits until the last MULT's or DIV's result is in HI and LO.
+    void wait_for_hilo(EeState& state);
     template <class T> void store(EeState& state, u32 address, T value);
 
     void load_left(EeState& state, EeInstruction in, u32 address, bool doubleword);
@@ -190,6 +198,7 @@ private:
         u32 tlb_generation = 0;
         u32 frame = 0;
         bool scratchpad = false;
+        EeCacheMode cache = EeCacheMode::Cached;
     };
 
     static constexpr u32 no_page = 0xFFFFFFFF;

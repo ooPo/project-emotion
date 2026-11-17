@@ -65,7 +65,13 @@ public:
             bus.write<u32>(address, word);
             address += 4;
         }
-        interpreter.run(state, code.size());
+        // An instruction at a time, each with its wait, as an uncached load's.
+        for (std::size_t i = 0; i < code.size(); ++i) {
+            interpreter.run(state, 1);
+            if (state.stall != 0) {
+                interpreter.run(state, state.stall);
+            }
+        }
     }
 
     u64 reg(u32 index) const { return state.gpr[index].dwords[0]; }
@@ -543,4 +549,22 @@ TEST_CASE("the upper Random bound follows reset") {
     CHECK(state.cop0[cop0::random] == 47);
     CHECK(state.tlb.size() == 48);
     CHECK(state.scratchpad.size() == 16 * 1024);
+}
+
+TEST_CASE("a translation says how the caches treat it") {
+    Cpu cpu;
+    CHECK(cpu.translate(0x80200000).cache == EeCacheMode::Cached);   // kseg0
+    CHECK(cpu.translate(0xA0200000).cache == EeCacheMode::Uncached); // kseg1
+    cpu.cop(cop0::status) = cop0::status_erl;
+    CHECK(cpu.translate(0x00200000).cache == EeCacheMode::Uncached); // kuseg, unmapped by ERL
+
+    cpu.cop(cop0::status) = 0;
+    constexpr u32 cached = 3u << 3;
+    constexpr u32 accelerated = 7u << 3;
+    const auto lo = [](u32 physical, u32 mode) { return ((physical >> 12) << 6) | mode | valid; };
+    cpu.map(0, 0x00100000, lo(0x00300000, cached), lo(0x00301000, accelerated));
+    cpu.map(1, 0x00200000, lo(0x00400000, uncached), lo(0x00401000, uncached));
+    CHECK(cpu.translate(0x00100000).cache == EeCacheMode::Cached);
+    CHECK(cpu.translate(0x00101000).cache == EeCacheMode::Accelerated);
+    CHECK(cpu.translate(0x00200000).cache == EeCacheMode::Uncached);
 }

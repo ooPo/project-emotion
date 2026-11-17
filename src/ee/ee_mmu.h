@@ -9,9 +9,13 @@ enum class EeAccess { Fetch, Load, Store };
 
 enum class EeMmuFault { AddressError, TlbRefill, TlbInvalid, TlbModified };
 
+// How the caches treat an access, from its segment or its TLB entry's C field.
+enum class EeCacheMode : u8 { Cached, Uncached, Accelerated };
+
 struct EeTranslation {
     u32 address; // Physical, or an offset into the scratchpad
     bool scratchpad;
+    EeCacheMode cache = EeCacheMode::Cached;
 };
 
 // Translates a virtual address through the four stages in the manual's Figure 5-8. `hint` is the

@@ -137,6 +137,12 @@ uncached load 30, a register read 10 to 84, a divide 37. Which way a game's code
 whether it runs ahead of or behind the console here, and the round trips over the SIF above
 suggest the software around them runs ahead.
 
+The emulator now charges the waits that don't depend on what's in the caches: register reads,
+uncached and uncached-accelerated loads, and HI and LO after a multiply or divide (ee-hardware.md
+lists them). Charging the register reads first showed the PS2 logo polling GIF_STAT through 51
+timeouts, a bug in how the GIF's DMA channel treated TTE (discoveries.md); fixed, disc boots
+reach the game's program 20 seconds sooner. The caches, stores, dual issue and the FPU are next.
+
 ## What to do, in order
 
 1. Keep threading as it is.
