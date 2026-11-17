@@ -7,7 +7,7 @@ comes next: the PS2 is a network, and the emulator should be one too.
 
 See [architecture.md](architecture.md) for the design as built, [plan.md](plan.md) for the
 milestone that follows from this, and [discoveries.md](discoveries.md) for the measurements
-behind it.
+behind it. [rethinking-time.md](rethinking-time.md) takes the next step back, after M8 and M9.
 
 ## Where we stood
 
