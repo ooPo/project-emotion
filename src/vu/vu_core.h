@@ -12,6 +12,7 @@
 #include <memory>
 #include <array>
 #include <optional>
+#include <utility>
 #include <vector>
 
 class VuCore;
@@ -58,14 +59,21 @@ public:
     ~VuCore();
 
     // Starts at a byte address in micro memory. Starting a running unit is ignored.
-    void start(u32 address);
-    void resume();
+    // Starts a program `delay` from now, as an MSCAL does three cycles after the VIF takes it.
+    void start(u32 address, Tick delay = ticks_per_ee_cycle);
+    void resume(Tick delay = ticks_per_ee_cycle);
 
     // Runs the microprogram to its end at once, as the EE waits for VU0 at an interlocking
     // instruction, rather than in bursts as time passes.
     void finish();
 
     bool running() const { return running_; }
+
+    // Before writing its memory at `time`, a VIF runs the program up to then.
+    void catch_up(Tick time);
+
+    // When its VIF next writes, which a burst doesn't run past, if the VIF is busy.
+    std::function<std::optional<Tick>()> next_write;
 
     // Runs microprograms compiled, where they can be, rather than a pair at a time.
     void use_jit(bool use);
@@ -90,6 +98,7 @@ private:
     void schedule(Tick delay);
     void watch_for_room();
     void run();
+    std::pair<u32, bool> run_cycles(u32 limit);
     bool step();
     void execute_lower(u32 raw);
     void execute_efu(u32 raw);

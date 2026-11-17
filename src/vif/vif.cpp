@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cstring>
 #include <format>
+#include <utility>
 
 namespace {
 
@@ -78,6 +79,14 @@ constexpr u32 mask_column = 2;
 constexpr u32 mask_protect = 3;
 
 constexpr u32 burst_words = 32;
+
+// Measured with scripts/vif-unpack-probe's vif-timing suites (2026-11-16): a VIF takes a word a
+// cycle; the DMA feeds its FIFO in bursts of 8 quadwords, asked for when the FIFO has room for 8,
+// the first arriving 32 cycles after and the rest one a bus cycle; and a program an MSCAL starts
+// runs its first instruction 3 cycles after the VIF takes the MSCAL.
+constexpr u32 feed_burst = 8;
+constexpr Tick feed_latency = 32 * ticks_per_ee_cycle;
+constexpr Tick program_start_delay = 3 * ticks_per_ee_cycle;
 constexpr Tick retry_delay = 16 * ticks_per_bus_cycle;
 
 constexpr u32 quadword_size = 16;
@@ -147,6 +156,11 @@ void Vif::attach() {
     if (input.connected()) {
         input.set_on_data([this] { wake(); });
     }
+    if (timed()) {
+        core_.next_write = [this]() -> std::optional<Tick> {
+            return event_ ? std::optional<Tick>{event_->time} : std::nullopt;
+        };
+    }
 }
 
 void Vif::schedule(Tick delay) {
@@ -159,19 +173,70 @@ void Vif::wake() {
     }
 }
 
+// Asks for a burst when the FIFO has room for one; quadwords of it arrive as they're due, while
+// the channel holds them. A burst the channel runs out for ends there, so the next transfer asks
+// afresh.
+void Vif::advance_feed(Tick at) {
+    const std::size_t present = input.size();
+    while (feed_.burst_left > 0 && feed_.next <= at) {
+        if (feed_.level >= present) {
+            feed_.burst_left = 0;
+            break;
+        }
+        ++feed_.level;
+        --feed_.burst_left;
+        feed_.next += ticks_per_bus_cycle;
+    }
+}
+
+// When, from `at`, the next quadword can be taken.
+Tick Vif::feed_ready(Tick at) {
+    advance_feed(at);
+    if (feed_.level > 0) {
+        return at;
+    }
+    if (feed_.burst_left == 0) {
+        feed_.burst_left = feed_burst;
+        feed_.next = at + feed_latency;
+    }
+    return feed_.next;
+}
+
+// Takes one; its last word leaves the FIFO three cycles later, which may make room for a burst.
+void Vif::feed_take(Tick at) {
+    --feed_.level;
+    if (feed_.burst_left == 0 && fifo_capacity(index_) - feed_.level >= feed_burst) {
+        feed_.burst_left = feed_burst;
+        feed_.next = at + 3 * ticks_per_ee_cycle + feed_latency;
+    }
+}
+
 void Vif::pump() {
     event_.reset();
+    const Tick began = scheduler_.now();
 
     for (u32 moved = 0; moved < burst_words; ++moved) {
         if (stalled()) {
             return;
         }
+        word_time_ = began + moved * ticks_per_ee_cycle;
+        if (timed()) {
+            core_.catch_up(word_time_);
+        }
 
         if (next_word_ == 4) {
-            const bool tag = input.connected() && input.front_marked();
-            const std::optional<u128> quadword = input.try_pop();
-            if (!quadword) {
+            if (!input.connected() || input.size() == 0) {
                 return; // The next quadword to arrive wakes this.
+            }
+            const Tick ready = timed() ? feed_ready(word_time_) : word_time_;
+            if (ready > word_time_) {
+                event_ = scheduler_.schedule(ready, pump_event_);
+                return;
+            }
+            const bool tag = input.front_marked();
+            const std::optional<u128> quadword = input.try_pop();
+            if (timed()) {
+                feed_take(word_time_);
             }
             words_ = quadword->words;
             next_word_ = tag ? 2 : 0; // Of a DMA tag, only the upper half is the VIF's
@@ -195,9 +260,13 @@ void Vif::pump() {
             return; // Whatever it's waiting for wakes this, or a retry does.
         }
         ++next_word_;
+        if (std::exchange(end_burst_, false)) {
+            schedule((moved + 1) * ticks_per_ee_cycle);
+            return;
+        }
     }
 
-    schedule(burst_words * ticks_per_bus_cycle / 4);
+    schedule(timed() ? burst_words * ticks_per_ee_cycle : burst_words * ticks_per_bus_cycle / 4);
 }
 
 bool Vif::process(u32 word) {
@@ -227,11 +296,14 @@ void Vif::start_core(std::optional<u32> address) {
     itop_ = itops_;
     core_.set_tops(top_, itop_);
 
+    const Tick delay =
+        timed() ? word_time_ - scheduler_.now() + program_start_delay : ticks_per_ee_cycle;
     if (address) {
-        core_.start(*address);
+        core_.start(*address, delay);
     } else {
-        core_.resume();
+        core_.resume(delay);
     }
+    end_burst_ = timed();
 }
 
 bool Vif::execute(u32 word) {
@@ -791,6 +863,7 @@ void Vif::reset() {
     double_buffer_ = false;
     while (input.connected() && input.try_pop()) {
     }
+    feed_ = {};
 }
 
 u128 Vif::read(u32 address, unsigned) {

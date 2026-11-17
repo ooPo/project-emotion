@@ -25,7 +25,7 @@ public:
                 code_, mark_, mark_flag_, error_mask_, cycle_length_, write_length_, mode_, mask_,
                 itop_, itops_, top_, tops_, base_, offset_, double_buffer_, row_, column_,
                 unpack_components_, unpack_element_bits_, unpack_masked_, unpack_unsigned_,
-                unpack_address_, unpack_writes_left_, unpack_cycle_, unpack_bytes_);
+                unpack_address_, unpack_writes_left_, unpack_cycle_, unpack_bytes_, feed_);
     }
 
     static constexpr u32 fifo_capacity(u32 index) { return index == 0 ? 8 : 16; }
@@ -76,7 +76,16 @@ private:
     bool fill_vector(const u8* bytes, std::size_t at, std::size_t available, std::ptrdiff_t start);
     bool in_fill_cycle() const;
     bool stalled() const { return interrupt_stall_ || force_break_ || code_error_; }
+
+    // Whether this VIF takes its words as measured (vif-timing): a word a cycle, its FIFO fed in
+    // bursts, its program run up to each word. Only VIF1 does yet: Katamari Damacy stops on a
+    // loading screen when VIF0 goes at the measured speed, which it does on a PS2, so something
+    // else it depends on is out; until that's found, VIF0 goes as before.
+    bool timed() const { return index_ == 1; }
     void start_core(std::optional<u32> address);
+    void advance_feed(Tick at);
+    Tick feed_ready(Tick at);
+    void feed_take(Tick at);
 
     Scheduler& scheduler_;
     EventType pump_event_;
@@ -127,6 +136,18 @@ private:
     u32 unpack_writes_left_ = 0;
     u32 unpack_cycle_ = 0;
     std::vector<u8> unpack_bytes_;
+
+    // How the DMA's quadwords reach the FIFO, as measured with scripts/vif-unpack-probe's
+    // vif-timing suites: the VIF takes them as this says they arrive, though the channel from the
+    // DMAC, which holds a lookahead's worth between domains, may have them sooner.
+    struct Feed {
+        u32 level = 0;      // Arrived and not yet taken
+        u32 burst_left = 0; // Still to arrive of the burst asked for
+        Tick next = 0;      // When the next of them arrives
+    };
+    Feed feed_;
+    Tick word_time_ = 0;      // When the word in hand is taken, within the pump's burst
+    bool end_burst_ = false;  // Set by an MSCAL, so the program it starts runs first
 
     logging::FirstSeen warned_;
 };

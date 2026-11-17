@@ -90,6 +90,8 @@ probe sends VU0's code memory back for MPG, and its data memory otherwise.
   after the code. What ERR's ME1 does to this isn't measured: the emulator lets the code pass.
 - **A reset leaves CYCLE, MODE, MASK, ROW and COL as they were**, on VIF0 as on VIF1; the
   console's VIF0 holds leftover ROW and COL from before. Each test after the first sets them.
+- **CHCR's DIR reads 1 on channel 0** whatever is written; Katamari Damacy starts VIF0 with it
+  clear, and the transfer goes as usual (`vif0-programs`).
 
 ### The GIF's channel and the scratchpad's
 
@@ -163,3 +165,39 @@ out 0 whatever the data says, and the same for z and w; data or protection in x 
 in the row as mode 3 does. No game measured uses V4-5.
 
 With these, every test of every VIF suite matches but the two filled V3-32 vectors above.
+
+### How fast the VIFs go, against the programs they start
+
+The `vif-timing` suites send an UNPACK of A, an MSCAL of a program that waits N pairs and then
+loads what A wrote, and an UNPACK of B to the same place behind it, on VIF0 and on VIF1; what
+each load returns says whether B had landed by then. `vif-timing-2` keeps the packet's layout
+fixed and moves only the MSCAL's start and K NOPs before B; `vif-timing-3` lands 24 vectors
+behind it, loaded on 24 cycles in a row, for N from 0 to 80 and K from 0 to 7. Fitted to every
+load (`build/vif-fit.py`, a cycle model of the DMA, the FIFO and the VIF):
+
+- **A VIF takes a word a cycle.** B's vectors of three words land three cycles apart, and each
+  NOP before them puts them a cycle later. The emulator had taken two a cycle.
+- **The DMA fills the FIFO in bursts of 8 quadwords**, asked for when the FIFO has room for 8,
+  the first arriving 32 cycles after, the rest one a bus cycle. VIF0's FIFO holds 8 quadwords,
+  so it drains, then waits about 30 cycles every 8; VIF1's holds 16 and waits less.
+- **A program starts 3 cycles after its MSCAL**, its first load ahead of an UNPACK sent behind
+  it, which lands while a program that waits is still waiting.
+- **VIF1's timing varies by a few cycles from run to run**, VIF0's hardly at all: the same test
+  run twice may see a vector more or less.
+
+The model gets 98.7% of VIF0's 4,398 loads and 96.7% of VIF1's. VIF1 now takes words as it
+does: it works out its FIFO's deliveries itself, since the channel from the DMAC holds a
+lookahead's worth between domains; before taking a word while its program runs, it runs VU1 up
+to that word's time; and VU1 runs no further at once than VIF1's next burst. It gets 95.2% of
+VIF1's loads, the rest within a few cycles: it takes a quadword at once where a PS2 takes it a
+word at a time.
+
+VIF0 went the same way, and got 97.8% of its loads and all of `vif0-programs`, but Katamari
+Damacy then stopped on its "Sending things to Earth" screen, the EE in the kernel polling for
+the IOP's signal and the IOP idle. A slower VIF0, its word rate or its FIFO's feed alone, is
+enough; the console runs Katamari with VIF0 at just this speed, so something else the game
+depends on is out. Until that's found, VIF0 goes as before (`Vif::timed`). Unmeasured: other
+formats than V3-32, where writing VU memory may be slower than reading the FIFO; the DMA's
+bursts in chain mode and through the MFIFO; the FIFO's writes from the EE, which the model
+times as the DMA's.
+

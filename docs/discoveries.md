@@ -2691,8 +2691,12 @@ on VIF0 and on VIF1. Whether the loads see the UNPACK behind isn't monotonic in 
 because the program's length moves the UNPACK within the DMA's transfer; the emulator follows
 the same pattern at 29 of 34 waits, and misses at no wait (where the VIF must not run on) and
 where its VU's 128-cycle burst runs ahead of the VIF. VIF0 and VIF1 differ at one wait, 21
-pairs, perhaps their FIFOs' sizes. Open: the VIF's word rate and the DMA's bursts, which these
-answers constrain.
+pairs, perhaps their FIFOs' sizes. `vif-timing-2` and `-3` then held the packet still and
+moved only time: a VIF takes a word a cycle, the DMA refills its FIFO 8 quadwords at a time 32
+cycles after there's room, and a program starts 3 cycles after its MSCAL. VIF1 now works that way,
+and catches VU1 up to each word before taking it while a program runs
+([vif-hardware.md](vif-hardware.md)). VIF0 did too, until Katamari Damacy stopped on a loading
+screen with VIF0 at the console's speed; it's left as it was, below.
 
 *A probe setting.* The same suite's sums came out a unit in the last place apart until the
 emulator ran with exact VU floats, as `vu-probe` always has; `vif-unpack-probe` now does too,
@@ -2724,5 +2728,9 @@ with `--fast-floats` for the host's.
 - What the EE's DMAC access does while the scratchpad channel feeding the MFIFO waits for room,
   and exactly when the ring counts as full; a probe of it could hang the console.
 - Why the CDVD's reads stream four times slower from partway into an ECC block.
+- Why Katamari Damacy stops on "Sending things to Earth" once VIF0 takes words at the measured
+  speed: the EE polls SBUS in the kernel (0x800123A8) for an IOP that has gone idle, the SIF and
+  disc traffic before it complete. Something the game relies on runs out of step with a slower
+  VIF0, which the console has; VIF0 keeps its old speed until it's found.
 - Why the CDVD's reads with N 0x08 pause every 64 sectors, and why at speed 0x02 they stream
   slower towards the outside of the disc.

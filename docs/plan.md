@@ -831,6 +831,10 @@ fault becomes a small test, run on the PS2, fixed, and documented.
 - [x] The census through Katamari Damacy's first level, Disgaea's demo battle, Sonic in Green Hill
       and Ōkami's title demo, whose recipes found 27 features no probe has used, most of them
       Katamari's VU0 work through VIF0
+- [x] VIF1's timing as measured (`vif-timing` suites): a word a cycle, its FIFO fed in bursts of
+      8 quadwords 32 cycles after there's room, VU1 run up to each word
+- [ ] VIF0 the same: Katamari Damacy stops on a loading screen when VIF0 goes at the console's
+      speed, waiting on an idle IOP; find what's out of step
 - [x] Jak and Daxter: The Lost Frontier stayed at "Sony Computer Entertainment Presents": a Bink
       film timed by COP0 Count, which stood still while the EE was idle; Count now follows guest
       time, and the game plays its title and opening film

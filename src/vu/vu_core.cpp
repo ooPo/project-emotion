@@ -134,7 +134,7 @@ void VuCore::schedule(Tick delay) {
     event_ = scheduler_.schedule(scheduler_.now() + delay, run_event_);
 }
 
-void VuCore::start(u32 address) {
+void VuCore::start(u32 address, Tick delay) {
     if (running_) {
         return;
     }
@@ -151,12 +151,12 @@ void VuCore::start(u32 address) {
     pc_ = address;
 
     if (!event_) {
-        schedule(ticks_per_ee_cycle);
+        schedule(delay);
     }
 }
 
-void VuCore::resume() {
-    start(unit_.registers().tpc * instruction_size);
+void VuCore::resume(Tick delay) {
+    start(unit_.registers().tpc * instruction_size, delay);
 }
 
 u32 VuCore::read_code(u32 address) const {
@@ -272,6 +272,53 @@ void VuCore::pump_kick() {
     }
 }
 
+// Runs up to `limit` cycles, and says how many it took and whether it stalled on an XGKICK.
+std::pair<u32, bool> VuCore::run_cycles(u32 limit) {
+    // The burst's time is the unit's cycles, stalls and all, as a PS2's VU takes them.
+    const u64 started = unit_.registers().cycle;
+    const auto cycles_so_far = [&] { return static_cast<u32>(unit_.registers().cycle - started); };
+    while (running_ && cycles_so_far() < limit) {
+        // A block runs whole, and may carry the burst past its end, which only moves where the
+        // next one starts. It can't start while a branch or the end is pending, since it has
+        // neither.
+        if (jit_ && !branch_pending_ && !stop_after_next_) {
+            const VuJit::Block* block =
+                jit_->block_at(pc_ & (code_bytes() - 1), unit_.code().bytes());
+            if (block != nullptr && block->pairs != 0) {
+                const u64 ran = block->code(this, &unit_.registers(), pc_, limit - cycles_so_far());
+                pc_ = static_cast<u32>(ran);
+                continue;
+            }
+        }
+        if (!step()) {
+            return {cycles_so_far(), true};
+        }
+    }
+    return {cycles_so_far(), false};
+}
+
+// A writer to its memory, about to write at `time`, runs the program up to then first, so that
+// what it loads before then doesn't see the write; its next burst then starts where this ends.
+void VuCore::catch_up(Tick time) {
+    if (!running_ || !event_ || event_->time >= time) {
+        return;
+    }
+    const Tick at = event_->time;
+    scheduler_.cancel(*event_);
+    event_.reset();
+    std::optional<host_float::Ps2Rounding> rounding;
+    if (!exact_vu_floats()) {
+        rounding.emplace();
+    }
+    pump_kick();
+    const auto [cycles, stalled] =
+        run_cycles(static_cast<u32>(std::max<Tick>((time - at) / ticks_per_ee_cycle, 1)));
+    // An end, or a stall, is taken up by the next run, which tells whoever waits for it.
+    event_ = scheduler_.schedule(std::max(at + std::max(cycles, u32{1}) * ticks_per_ee_cycle,
+                                          scheduler_.now()),
+                                 run_event_);
+}
+
 void VuCore::run() {
     // Fast float arithmetic rounds as the PS2 does only in the host mode set for it.
     std::optional<host_float::Ps2Rounding> rounding;
@@ -281,30 +328,16 @@ void VuCore::run() {
     event_.reset();
     pump_kick();
 
-    // The burst's time is the unit's cycles, stalls and all, as a PS2's VU takes them.
-    const u64 started = unit_.registers().cycle;
-    const auto cycles_so_far = [&] { return static_cast<u32>(unit_.registers().cycle - started); };
-    bool stalled = false; // On an XGKICK, waiting for the last to finish
-    while (running_ && cycles_so_far() < burst_instructions) {
-        // A block runs whole, and may carry the burst past its end, which only moves where the
-        // next one starts. It can't start while a branch or the end is pending, since it has
-        // neither.
-        if (jit_ && !branch_pending_ && !stop_after_next_) {
-            const VuJit::Block* block =
-                jit_->block_at(pc_ & (code_bytes() - 1), unit_.code().bytes());
-            if (block != nullptr && block->pairs != 0) {
-                const u64 ran = block->code(this, &unit_.registers(), pc_,
-                                            burst_instructions - cycles_so_far());
-                pc_ = static_cast<u32>(ran);
-                continue;
-            }
-        }
-        if (!step()) {
-            stalled = true;
-            break;
+    // A burst runs no further than the next write to its memory that's due, so that what it
+    // loads after then sees it.
+    u32 limit = burst_instructions;
+    if (next_write) {
+        if (const std::optional<Tick> due = next_write(); due && *due > scheduler_.now()) {
+            limit = std::clamp<u32>(
+                static_cast<u32>((*due - scheduler_.now()) / ticks_per_ee_cycle), 1, limit);
         }
     }
-    const u32 cycles = cycles_so_far();
+    const auto [cycles, stalled] = run_cycles(limit);
 
     // Stopped, or stalled on an XGKICK, with PATH1 full, it has nothing to do until the GIF
     // makes room, which schedules it again.
