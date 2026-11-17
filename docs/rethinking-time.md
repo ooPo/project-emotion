@@ -96,6 +96,21 @@ not a handover between threads, which is the cheap way to exact timing. Threads 
 for work that never feeds back into guest time, as GS drawing already is, and SPU2 mixing could
 be; the domains themselves stay threaded only if that still pays once they stop much less often.
 
+## The reference check
+
+Run the same day (7fe34c0), on one thread with a lookahead of 512 against the usual 8,192:
+
+| What | Result |
+|---|---|
+| Benchmark scenes | 6 of 8 the same frame. FFX's ruins and Shadow of the Colossus's opening show the same scene a moment apart (a figure's animation, Wander's cloak), at the same pictures per second |
+| `check-system` | 12 of 16 pass. The four disc boots (CD, DVD, raw CD, DVD threaded) load 23,824 cycles earlier, the same for CD and DVD; the BIOS, menu, MPEG, coverflow and snapshot checks are unchanged |
+
+So the lookahead's delay is guest-visible after all, in disc loading and in two games, as small
+shifts in time rather than anything broken. Which is nearer the console isn't known: that needs
+how long a round trip over the SIF really takes, timed on the console with Count, the EE writing a
+SIF register the IOP answers. The console's latency is likely far below 8,192 cycles, so the
+shorter lookahead is probably the nearer of the two, but that should be measured, not assumed.
+
 ## What to do, in order
 
 1. Keep threading as it is.
