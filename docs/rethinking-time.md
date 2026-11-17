@@ -111,6 +111,23 @@ how long a round trip over the SIF really takes, timed on the console with Count
 SIF register the IOP answers. The console's latency is likely far below 8,192 cycles, so the
 shorter lookahead is probably the nearer of the two, but that should be measured, not assumed.
 
+## The SIF on the console
+
+`scripts/sif-probe` then timed round trips from the EE to the IOP on the console (medians, EE
+cycles; [discoveries.md](discoveries.md#how-long-the-ee-waits-for-the-iop) has them all):
+
+| Round trip | PS2 | Emulator, 8,192 | Emulator, 512 |
+|---|---|---|---|
+| SIF command, answered from its handler | 5,738 | 13,236 | 4,768 |
+| RPC call that returns at once | 18,330 | 22,266 | 13,214 |
+
+Neither lookahead is the console's. The usual one makes a single answer 2.3 times too slow; the
+short one makes both quick, because the software around them runs faster here than on the
+console. So the lookahead can't be tuned to fit: messages need the SIF's own latency, and the CPUs
+their own speed, before round trips come out right. That makes the EE's timing the next step
+whichever way the clock goes, and suggests timing the IOP's side of a round trip too, to split
+the SIF's latency from the software's.
+
 ## What to do, in order
 
 1. Keep threading as it is.

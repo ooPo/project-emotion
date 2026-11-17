@@ -2702,6 +2702,28 @@ screen with VIF0 at the console's speed; it's left as it was, below.
 emulator ran with exact VU floats, as `vu-probe` always has; `vif-unpack-probe` now does too,
 with `--fast-floats` for the host's.
 
+### How long the EE waits for the IOP
+
+*Measured* with `scripts/sif-probe`: the EE times round trips to a module on the IOP with Count,
+64 of each, on the console and in the emulator, at its usual lookahead of 8,192 and at 512.
+Medians in EE cycles:
+
+| Round trip | PS2 | Emulator, 8,192 | Emulator, 512 |
+|---|---|---|---|
+| A read of SMFLG, between two reads of Count | 7 | 3 | 3 |
+| Mailbox: MSFLG set, an IOP thread polling it sets SMFLG | 284 | 268 | 268 |
+| SIF command over SIF1, answered from its handler over SIF0 | 5,738 | 13,236 | 4,768 |
+| RPC call to a server that returns at once | 18,330 | 22,266 | 13,214 |
+
+The mailbox doesn't depend on the lookahead, since the EE's reads of SIF registers wait for the
+IOP, and it comes within 6%. A SIF command does: at the usual lookahead it takes 2.3 times the
+console's time, the lookahead's delay on the answer dwarfing everything else, and at 512 it's 17%
+quick. An RPC, two crossings with more software on both sides, is 21% slow at 8,192 and 28% quick
+at 512. So neither lookahead is right: the long one was nearer for RPC only because its delay
+made up for CPUs that run faster than the console's, as the EE does at a cycle an instruction.
+Getting these right needs both the SIF's own latency and the CPUs' timing; a SIF register read
+alone costs the EE about 4 cycles more on the console than here.
+
 ## Still unexplained
 
 - What the block at `0x1A000000` is.

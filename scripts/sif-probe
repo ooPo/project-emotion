@@ -1,0 +1,139 @@
+#!/usr/bin/env python3
+"""Times round trips between the EE and the IOP on a real PS2 and in the emulator.
+
+usage: sif-probe [--host <address>] [--offline] [--lookahead <cycles>...]
+
+tests/hardware/sif/sif_probe.c, on the EE, loads sif_probe_iop.c's module from host: and times
+with Count, in EE cycles, a look at a SIF register, and 64 round trips each through the mailbox
+registers, a SIF command answered from its handler, and an RPC call to a server that returns at
+once. The PS2's answers are kept in tests/hardware/results/sif-latency.out.gz, so --offline
+compares with those instead of asking the console again. The emulator runs once for each
+--lookahead given (its usual one by default), since the lookahead is how late the IOP's messages
+reach the EE there.
+"""
+
+import argparse
+import gzip
+import os
+import pathlib
+import statistics
+import subprocess
+import sys
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+BUILD = os.environ.get("PS2EMU_BUILD", "release")  # Which preset's build to run
+WORK = ROOT / "build/sifprobe"
+SOURCE = ROOT / "tests/hardware/sif"
+RESULTS = ROOT / "tests/hardware/results/sif-latency.out.gz"
+EMULATOR = ROOT / "build" / BUILD / "src/ps2emu"
+BIOS = ROOT / "bios/SCPH-39001_BIOS_V7_USA_160.BIN"
+PS2DEV = ROOT / "scripts/ps2dev"
+MARKER = "sif_probe finished"
+EMULATED_CYCLES = 294_912_000 * 20
+KINDS = ["reads", "mailbox", "command", "rpc"]
+EE_HZ = 294_912_000
+
+
+def build():
+    WORK.mkdir(parents=True, exist_ok=True)
+    products = [WORK / "sif_probe_iop.irx", WORK / "sif_probe.elf"]
+    sources = list(SOURCE.iterdir())
+    if all(p.exists() for p in products) and min(p.stat().st_mtime for p in products) >= max(
+            s.stat().st_mtime for s in sources):
+        return
+    script = r'''
+set -e
+cd /work
+out=build/sifprobe
+src=tests/hardware/sif
+flags="-D_IOP -fno-builtin -G0 -Os -Wall -msoft-float -mno-explicit-relocs -I$PS2SDK/iop/include -I$PS2SDK/common/include -I$src"
+mipsel-none-elf-gcc $flags -c $src/sif_probe_iop.c -o $out/sif_probe_iop.o
+{ echo "#include \"irx_imports.h\""; cat $src/imports.lst; } > $out/build-imports.c
+mipsel-none-elf-gcc $flags -fno-toplevel-reorder -c $out/build-imports.c -o $out/imports.o
+mipsel-none-elf-gcc -T$PS2SDK/iop/startup/linkfile -Os -o $out/sif_probe_iop.elf $out/sif_probe_iop.o $out/imports.o -nostdlib -dc -r
+mipsel-none-elf-strip --strip-unneeded --remove-section=.pdr --remove-section=.comment -o $out/sif_probe_iop.stripped.elf $out/sif_probe_iop.elf
+iopfixup -o $out/sif_probe_iop.irx $out/sif_probe_iop.stripped.elf
+mips64r5900el-ps2-elf-gcc -O2 -G0 -Wall -D_EE -I$PS2SDK/ee/include -I$PS2SDK/common/include -T$PS2SDK/ee/startup/linkfile -L$PS2SDK/ee/lib -Wl,-zmax-page-size=128 $src/sif_probe.c -o $out/sif_probe.elf -lkernel
+'''
+    subprocess.run([PS2DEV, "sh", "-c", script], cwd=ROOT, check=True)
+
+
+def parse(text):
+    """Each kind's rounds, from the lines the probe printed, and whether it finished."""
+    rounds = {}
+    finished = None
+    for line in text.splitlines():
+        if f"{MARKER}: " in line and finished is None:  # The probe's line, not --stop-on's
+            finished = line.split(f"{MARKER}: ", 1)[1].strip()
+            continue
+        words = line.split("sif_probe: ", 1)[-1].split() if "sif_probe: " in line else []
+        if words and words[0] in KINDS:
+            rounds[words[0]] = [int(w) for w in words[1:]]
+    return rounds, finished
+
+
+def on_ps2(host, offline):
+    if offline:
+        if not RESULTS.exists():
+            sys.exit("no saved answer from the PS2")
+        return gzip.decompress(RESULTS.read_bytes()).decode()
+    build()
+    result = subprocess.run([ROOT / "scripts/ps2link", "--reset", "--host", host, "--root", WORK,
+                             "--marker", MARKER, "--timeout", "60", "sif_probe.elf"],
+                            capture_output=True, text=True, check=False)
+    lines = [line for line in result.stdout.splitlines() if "sif_probe" in line]
+    text = "\n".join(lines) + "\n"
+    rounds, finished = parse(text)
+    if finished is None:
+        sys.exit(f"the PS2 didn't finish:\n{result.stdout}{result.stderr}")
+    RESULTS.write_bytes(gzip.compress(text.encode(), mtime=0))
+    return text
+
+
+def in_emulator(lookahead):
+    build()
+    folder = WORK / f"emulator-{lookahead or 'usual'}"
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "sif_probe_iop.irx").write_bytes((WORK / "sif_probe_iop.irx").read_bytes())
+    flags = ["--lookahead", str(lookahead)] if lookahead else []
+    result = subprocess.run([EMULATOR, "--software-gs", *flags, "--stop-on", MARKER, "--bios",
+                             BIOS, "--host", folder, "--elf", WORK / "sif_probe.elf",
+                             str(EMULATED_CYCLES)], cwd=folder, capture_output=True, text=True,
+                            check=False)
+    (folder / "log.txt").write_text(result.stdout + result.stderr)
+    return result.stdout + result.stderr
+
+
+def summary(values):
+    if not values:
+        return "no rounds"
+    us = lambda c: c / EE_HZ * 1e6
+    median = statistics.median(values)
+    return (f"min {min(values):7} median {median:9.0f} max {max(values):7} cycles"
+            f"  ({us(min(values)):6.2f} / {us(median):6.2f} / {us(max(values)):6.2f} µs)")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__,
+                                     formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--host", default="192.168.1.251")
+    parser.add_argument("--offline", action="store_true")
+    parser.add_argument("--lookahead", type=int, nargs="*", default=[None])
+    options = parser.parse_args()
+
+    runs = [("PS2", on_ps2(options.host, options.offline))]
+    for lookahead in options.lookahead:
+        runs.append((f"lookahead {lookahead}" if lookahead else "emulator", in_emulator(lookahead)))
+
+    parsed = [(name, *parse(text)) for name, text in runs]
+    for name, _, finished in parsed:
+        if finished != "ok":
+            print(f"{name}: finished {finished!r}")
+    for kind in KINDS:
+        print(kind)
+        for name, rounds, _ in parsed:
+            print(f"  {name:16} {summary(rounds.get(kind, []))}")
+
+
+if __name__ == "__main__":
+    main()

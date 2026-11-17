@@ -66,6 +66,7 @@ in the data cache, so each suite's first test read whatever memory held before.
 | `scripts/ipu-probe` | `ipu_probe.c` | The IPU: every command's registers and output, for bitstreams coded to order | `probe.in`, `IPUPROB1` | whole emulator | `ipu-<suite>.in.gz`, `.out.gz` |
 | `scripts/vif-unpack-probe` | `vif_unpack_probe.c` | VIF1's UNPACK, starting VU1, DMA chains, the MFIFO; VU1 memory and registers read back | `probe.in`, `VIFPROB2` | whole emulator | `vif-<suite>.in.gz`, `.out.gz` |
 | `scripts/iop-probe` | `iop/iop_probe.c`, `iop/iop_probe_loader.c` | The IOP's hardware: the pad and the memory card through SIO2, reply by reply, the CDVD's S commands, disc reads, timed, and the SPU2's voices, mixing, reverb, IRQ and AutoDMA, through its registers and sound RAM read back | `probe.in`, `IOPPROB1` | whole emulator | `iop-<suite>.in.gz`, `.out.gz` |
+| `scripts/sif-probe` | `sif/sif_probe.c`, `sif/sif_probe_iop.c` | Round trips from the EE to the IOP, timed with Count: a SIF register read, the mailbox flags, a SIF command, an RPC call | none | whole emulator, at each `--lookahead` | `sif-latency.out.gz` (printed lines) |
 | `scripts/ee-probe` | `ee_probe.c` | PRId, FCR0, INT0's and INT1's delays, unnamed registers, scratchpad transfers back to back and how long a DMAC access waits for one | none | by hand | printed |
 | `scripts/gif-probe` | `gif_probe.c` | The GIF's arbitration when PATH3 stops mid-IMAGE | none | by hand | printed |
 | `scripts/vif-probe` | `vif_probe.c` | What VIF1 takes of a DMA tag with TTE, mid-UNPACK | none | by hand | printed |
@@ -290,6 +291,7 @@ yet.
 | CDVD N 0x08 timing | Pauses every 64 sectors, by speed byte 0x02 or 0x83; slower 64-sector reads | Measured |
 | CDVD read-ahead | A window of four ECC blocks from where a read began, moving on 32 sectors at a time | Modelled |
 | CDVD read timing | 1.1 ms at least; streaming 8 to 13 MB/s on ECC blocks, 2.4 off them and for long reads; seeks of 47 to 201 ms by distance | Modelled; 84 of 108 within a quarter; spin up, speed changes and unaligned streaming open |
+| EE to IOP round trips | Mailbox 284 cycles, SIF command 5,738, RPC 18,330 (medians) | Mailbox within 6%; command and RPC off by the lookahead and the CPUs' speed ([discoveries.md](../../docs/discoveries.md#how-long-the-ee-waits-for-the-iop)) |
 
 ### The SPU2, in [spu2-hardware.md](../../docs/spu2-hardware.md)
 
