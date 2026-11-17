@@ -117,6 +117,9 @@ public:
     std::function<bool(u32 unit)> busy;
     // Whether VIF0 is working through a transfer, for VPU_STAT.
     std::function<bool()> vif0_working;
+    // Brings the units up to the EE's time. COP2 reaches them without the bus, which does this
+    // for every other device, so whatever starts a program or reads VPU_STAT calls it first.
+    std::function<void()> catch_up;
     // Runs VU0's microprogram to its end, for an instruction that waits for it.
     std::function<void()> finish_vu0;
     void wait_for_vu0() {

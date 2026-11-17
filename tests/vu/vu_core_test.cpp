@@ -433,3 +433,58 @@ TEST_CASE("VU: an interlocking COP2 transfer waits for VU0's microprogram to end
         CHECK(ps2.vector_units.vu0().registers().vi[1] == 9);
     }
 }
+
+TEST_CASE("VU: a program reads as running until its last pair's cycle, not its last burst's start") {
+    // As vpu-stat-probe measured: 512 pairs started by VCALLMS keep VU0 busy for about 515
+    // cycles on a PS2.
+    Ps2 ps2 = make_ps2();
+    constexpr u32 pairs = 512;
+    for (u32 pair = 0; pair < pairs; ++pair) {
+        ps2.bus.write<u32>(VectorUnits::vu0_code_address + pair * 8, lower_nop);
+        ps2.bus.write<u32>(VectorUnits::vu0_code_address + pair * 8 + 4,
+                           pair == pairs - 2 ? upper_nop | flag_end : upper_nop);
+    }
+    CHECK(ps2.vector_units.execute_macro(0x4A000038)); // VCALLMS 0
+
+    u32 busy = 0;
+    while (busy < 2 * pairs && ps2.vector_units.vu0_busy()) {
+        ++busy;
+        ps2.machine.run_until(busy * ticks_per_ee_cycle);
+    }
+    CHECK(busy >= pairs);
+    CHECK(busy <= pairs + 4);
+}
+
+TEST_CASE("VU: VCALLMS starts VU0 at the EE's time, however far the EE has run ahead") {
+    // The EE runs well ahead of the other devices between accesses to them. COP2 isn't a bus
+    // access, so a program started from it would otherwise begin back where the devices were,
+    // and be over by the time the EE next looked.
+    constexpr u32 program = 0x00100000;
+    constexpr u32 lead = 2000;
+    constexpr u32 vcallms_0 = 0x4A000038;
+    constexpr u32 cfc2_vpu_stat = 0x48400000 | (3u << 16) | (29u << 11);
+    constexpr u32 spin = 0x1000FFFF;
+
+    Ps2 ps2 = make_ps2();
+    for (u32 pair = 0; pair < 100; ++pair) {
+        ps2.bus.write<u32>(VectorUnits::vu0_code_address + pair * 8, lower_nop);
+        ps2.bus.write<u32>(VectorUnits::vu0_code_address + pair * 8 + 4,
+                           pair == 98 ? upper_nop | flag_end : upper_nop);
+    }
+    for (u32 i = 0; i < lead; ++i) {
+        ps2.bus.write<u32>(program + i * 4, 0); // NOP
+    }
+    // VCALLMS, then a read of INTC's I_STAT, which brings the devices up to the EE, then VPU_STAT.
+    const std::array<u32, 6> tail = {vcallms_0, 0x3C051001 /* lui $5, 0x1001 */,
+                                     0x8CA4F000 /* lw $4, -0x1000($5) */, cfc2_vpu_stat, spin, 0};
+    for (u32 i = 0; i < tail.size(); ++i) {
+        ps2.bus.write<u32>(program + (lead + i) * 4, tail[i]);
+    }
+    EeState& state = ps2.ee.state();
+    state.cop0[cop0::status] |= cop0::status_cu2;
+    state.jump_to(program);
+
+    ps2.machine.run_until((lead + 50) * ticks_per_ee_cycle);
+
+    CHECK((state.gpr[3].words[0] & 1) != 0); // VU0 still busy, a few cycles after its start
+}

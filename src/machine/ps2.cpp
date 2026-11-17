@@ -202,6 +202,7 @@ Ps2 make_ps2(std::span<const u8> bios, Tick lookahead) {
         return (unit == 0 ? vu0_core : vu1_core).running();
     };
     vector_units.vif0_working = [&vif0] { return vif0.working(); };
+    vector_units.catch_up = [&ee] { ee.catch_up(); };
     vu0_core.on_idle = [&vif0] { vif0.wake(); };
     vu1_core.on_idle = [&vif1] { vif1.wake(); };
     vif0.on_interrupt = [&intc] { intc.raise(EeIntc::vif0); };

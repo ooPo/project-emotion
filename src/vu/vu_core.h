@@ -45,7 +45,7 @@ struct VuJitCalls {
 class VuCore {
 public:
     void serialize(StateArchive& archive) {
-        archive(running_, stop_after_next_, branch_pending_, pc_, branch_target_, top_, itop_,
+        archive(running_, ending_, stop_after_next_, branch_pending_, pc_, branch_target_, top_, itop_,
                 deferred_register_, deferred_value_, kick_active_, kick_last_packet_, kick_address_,
                 kick_quadwords_left_, event_, q_pending_, q_pending_value_, q_ready_at_,
                 p_pending_, p_pending_value_, p_ready_at_, flags_at_start_);
@@ -98,6 +98,7 @@ private:
     void schedule(Tick delay);
     void watch_for_room();
     void run();
+    void hold_end(bool ended);
     std::pair<u32, bool> run_cycles(u32 limit);
     bool step();
     void execute_lower(u32 raw);
@@ -141,6 +142,9 @@ private:
     VectorUnit& unit_;
     u32 index_;
     bool running_ = false;
+    // Its program has run its last pair, in a burst that ends later; it reads as running until
+    // the event at that end, as on a PS2 (vpu-stat-probe's vcallms).
+    bool ending_ = false;
     bool stop_after_next_ = false;
     bool branch_pending_ = false;
     u32 pc_ = 0;

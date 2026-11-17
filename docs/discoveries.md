@@ -2769,9 +2769,17 @@ game read the masks of the round before. One selected a float, which it followed
 What had looked like the EE waiting for the IOP was that debugger polling SBUS. Untimed, VIF0
 had always finished before the EE looked.
 
-The same probe shows VU0's timing differing: a 512-instruction program started with VCALLMS
-runs 515 cycles on the console and 51 here, and VIF0_STAT's FIFO count and waits read
-differently while a transfer goes.
+The same probe showed a 512-pair program started with VCALLMS busy for 515 cycles on the
+console and 51 here. Two things made it short. The EE runs ahead of the other devices between
+its accesses to them, and the bus brings them up to its time before each one; COP2 isn't the
+bus, so VCALLMS started VU0 back where the devices were, and the EE's next register read ran
+the whole program at once. Now VCALLMS, reads of VPU_STAT and writes of CMSAR1 and FBRST bring
+the devices up first. And a program that ended partway through one of the VU's bursts read as
+idle from the burst's start, up to 127 cycles early; it now reads as running until its last
+pair's cycle. The program reads as busy for 502 cycles. On the console itself the same program
+shows busy for 515 cycles after VCALLMS, 466 after an MSCAL alone and 342 after an UNPACK and
+an MSCAL, which isn't explained. VIF0_STAT's FIFO count, and VEW, which the console doesn't
+show while a program VIF0 started runs, still read differently.
 
 ## Still unexplained
 

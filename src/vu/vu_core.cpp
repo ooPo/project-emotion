@@ -272,6 +272,15 @@ void VuCore::pump_kick() {
     }
 }
 
+// A program that ended partway through a burst reads as running until the burst's end, which
+// the event scheduled for it reaches.
+void VuCore::hold_end(bool ended) {
+    if (ended && !running_) {
+        running_ = true;
+        ending_ = true;
+    }
+}
+
 // Runs up to `limit` cycles, and says how many it took and whether it stalled on an XGKICK.
 std::pair<u32, bool> VuCore::run_cycles(u32 limit) {
     // The burst's time is the unit's cycles, stalls and all, as a PS2's VU takes them.
@@ -300,7 +309,7 @@ std::pair<u32, bool> VuCore::run_cycles(u32 limit) {
 // A writer to its memory, about to write at `time`, runs the program up to then first, so that
 // what it loads before then doesn't see the write; its next burst then starts where this ends.
 void VuCore::catch_up(Tick time) {
-    if (!running_ || !event_ || event_->time >= time) {
+    if (!running_ || ending_ || !event_ || event_->time >= time) {
         return;
     }
     const Tick at = event_->time;
@@ -313,6 +322,7 @@ void VuCore::catch_up(Tick time) {
     pump_kick();
     const auto [cycles, stalled] =
         run_cycles(static_cast<u32>(std::max<Tick>((time - at) / ticks_per_ee_cycle, 1)));
+    hold_end(!running_);
     // An end, or a stall, is taken up by the next run, which tells whoever waits for it.
     event_ = scheduler_.schedule(std::max(at + std::max(cycles, u32{1}) * ticks_per_ee_cycle,
                                           scheduler_.now()),
@@ -326,6 +336,9 @@ void VuCore::run() {
         rounding.emplace();
     }
     event_.reset();
+    if (std::exchange(ending_, false)) {
+        running_ = false; // The end of the burst its program ended in
+    }
     pump_kick();
 
     // A burst runs no further than the next write to its memory that's due, so that what it
@@ -337,7 +350,9 @@ void VuCore::run() {
                 static_cast<u32>((*due - scheduler_.now()) / ticks_per_ee_cycle), 1, limit);
         }
     }
+    const bool was_running = running_;
     const auto [cycles, stalled] = run_cycles(limit);
+    hold_end(was_running && !running_ && cycles > 1);
 
     // Stopped, or stalled on an XGKICK, with PATH1 full, it has nothing to do until the GIF
     // makes room, which schedules it again.
@@ -363,6 +378,9 @@ void VuCore::finish() {
     if (event_) {
         scheduler_.cancel(*event_);
         event_.reset();
+    }
+    if (std::exchange(ending_, false)) {
+        running_ = false;
     }
     std::optional<host_float::Ps2Rounding> rounding;
     if (!exact_vu_floats()) {

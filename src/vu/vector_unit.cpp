@@ -317,6 +317,9 @@ bool VectorUnits::execute_macro(u32 raw) {
     case 0x38:   // VCALLMS
     case 0x39: { // VCALLMSR
         const u32 start = (raw & 0x3F) == 0x38 ? bits(raw, 20, 6) : cmsar0_;
+        if (catch_up) {
+            catch_up();
+        }
         if (on_start) {
             on_start(0, start * micro_instruction_size);
         }
@@ -344,6 +347,9 @@ u32 VectorUnits::read_control(u32 reg) {
     case reg_cmsar0: return cmsar0_;
     case reg_fbrst: return fbrst_;
     case reg_vpu_stat:
+        if (catch_up) {
+            catch_up();
+        }
         return (busy && busy(0) ? vpu_stat_vu0_busy : 0) |
                (vif0_working && vif0_working() ? vpu_stat_vif0_working : 0) |
                (vu1_busy() ? vpu_stat_vu1_busy : 0);
@@ -367,6 +373,9 @@ void VectorUnits::write_control(u32 reg, u32 value) {
     case reg_q: registers.q = value; break;
     case reg_cmsar0: cmsar0_ = value; break;
     case reg_cmsar1:
+        if (catch_up) {
+            catch_up();
+        }
         cmsar1_ = value;
         if (vu1_shared_) {
             vu1_changes_.start(value * micro_instruction_size);
@@ -375,6 +384,9 @@ void VectorUnits::write_control(u32 reg, u32 value) {
         }
         break;
     case reg_fbrst:
+        if (catch_up) {
+            catch_up();
+        }
         if ((value & fbrst_reset_vu0) != 0) {
             vu0_.reset();
         }
