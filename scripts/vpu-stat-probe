@@ -1,0 +1,109 @@
+#!/usr/bin/env python3
+"""Holds VPU_STAT to a real PS2's while VIF0 and VU0 work.
+
+usage: vpu-stat-probe [--host <address>] [--offline]
+
+tests/hardware/vpu_stat_probe.c sends VIF0 an UNPACK of 256 quadwords, with and without an
+MSCAL after it, an MSCAL alone, and starts VU0 from the EE, each with CHCR 0x100 as Katamari
+Damacy does, and records every change of VPU_STAT, VIF0_STAT and D0_CHCR with the cycle it was
+seen. This prints both sequences side by side. The PS2's answers are kept in
+tests/hardware/results/vpu-stat.out.gz, so --offline compares with those instead.
+"""
+
+import argparse
+import gzip
+import os
+import pathlib
+import subprocess
+import sys
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+BUILD = os.environ.get("PS2EMU_BUILD", "release")  # Which preset's build to run
+WORK = ROOT / "build/vpustat"
+SOURCE = ROOT / "tests/hardware/vpu_stat_probe.c"
+RESULTS = ROOT / "tests/hardware/results/vpu-stat.out.gz"
+EMULATOR = ROOT / "build" / BUILD / "src/ps2emu"
+BIOS = ROOT / "bios/SCPH-39001_BIOS_V7_USA_160.BIN"
+PS2DEV = ROOT / "scripts/ps2dev"
+MARKER = "vpu_stat finished"
+EMULATED_CYCLES = 294_912_000 * 20
+
+
+def build():
+    WORK.mkdir(parents=True, exist_ok=True)
+    elf = WORK / "vpu_stat_probe.elf"
+    if elf.exists() and elf.stat().st_mtime >= SOURCE.stat().st_mtime:
+        return
+    subprocess.run([PS2DEV, "sh", "-c",
+                    "mips64r5900el-ps2-elf-gcc -O2 -G0 -Wall -D_EE -I$PS2SDK/ee/include "
+                    "-I$PS2SDK/common/include -T$PS2SDK/ee/startup/linkfile -L$PS2SDK/ee/lib "
+                    "-Wl,-zmax-page-size=128 tests/hardware/vpu_stat_probe.c "
+                    "-o build/vpustat/vpu_stat_probe.elf -lkernel"], cwd=ROOT, check=True)
+
+
+def parse(text):
+    """Each test's changes, as (cycles, VPU_STAT, VIF0_STAT, D0_CHCR), and how it finished."""
+    tests = {}
+    finished = None
+    for line in text.splitlines():
+        if f"{MARKER}: " in line and finished is None:  # The probe's line, not --stop-on's
+            finished = line.split(f"{MARKER}: ", 1)[1].strip()
+            continue
+        if "vpu_stat: " not in line:
+            continue
+        words = line.split("vpu_stat: ", 1)[1].split()
+        if len(words) == 5 and words[1].isdigit():
+            tests.setdefault(words[0], []).append((int(words[1]), *words[2:]))
+    return tests, finished
+
+
+def on_ps2(host, offline):
+    if offline:
+        if not RESULTS.exists():
+            sys.exit("no saved answer from the PS2")
+        return gzip.decompress(RESULTS.read_bytes()).decode()
+    build()
+    result = subprocess.run([ROOT / "scripts/ps2link", "--reset", "--host", host, "--root", WORK,
+                             "--marker", MARKER, "--timeout", "60", "vpu_stat_probe.elf"],
+                            capture_output=True, text=True, check=False)
+    text = "\n".join(line for line in result.stdout.splitlines() if "vpu_stat" in line) + "\n"
+    if parse(text)[1] is None:
+        sys.exit(f"the PS2 didn't finish:\n{result.stdout}{result.stderr}")
+    RESULTS.write_bytes(gzip.compress(text.encode(), mtime=0))
+    return text
+
+
+def in_emulator():
+    build()
+    folder = WORK / "emulator"
+    folder.mkdir(parents=True, exist_ok=True)
+    result = subprocess.run([EMULATOR, "--software-gs", "--stop-on", MARKER, "--bios", BIOS,
+                             "--elf", WORK / "vpu_stat_probe.elf", str(EMULATED_CYCLES)],
+                            cwd=folder, capture_output=True, text=True, check=False)
+    (folder / "log.txt").write_text(result.stdout + result.stderr)
+    return result.stdout + result.stderr
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__,
+                                     formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--host", default="192.168.1.251")
+    parser.add_argument("--offline", action="store_true")
+    options = parser.parse_args()
+
+    ps2, ps2_finished = parse(on_ps2(options.host, options.offline))
+    here, here_finished = parse(in_emulator())
+    for name, finished in [("PS2", ps2_finished), ("emulator", here_finished)]:
+        if finished != "ok":
+            print(f"{name}: finished {finished!r}")
+    for test, theirs in ps2.items():
+        ours = here.get(test, [])
+        print(test)
+        print(f"  {'PS2':40}  here")
+        for i in range(max(len(theirs), len(ours))):
+            row = lambda r: f"{r[0]:7} {r[1]} {r[2]} {r[3]}" if r else ""
+            print(f"  {row(theirs[i] if i < len(theirs) else None):40}  "
+                  f"{row(ours[i] if i < len(ours) else None)}")
+
+if __name__ == "__main__":
+    main()

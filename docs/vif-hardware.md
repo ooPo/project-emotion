@@ -195,10 +195,14 @@ VIF1's loads, the rest within a few cycles: it takes a quadword at once where a 
 word at a time.
 
 VIF0 went the same way, and got 97.8% of its loads and all of `vif0-programs`, but Katamari
-Damacy then stopped on its "Sending things to Earth" screen, the EE in the kernel polling for
-the IOP's signal and the IOP idle. A slower VIF0, its word rate or its FIFO's feed alone, is
-enough; the console runs Katamari with VIF0 at just this speed, so something else the game
-depends on is out. Until that's found, VIF0 goes as before (`Vif::timed`). Unmeasured: other
+Damacy then crashed on its "Sending things to Earth" screen. The game waits for VIF0's channel
+to stop, then for VPU_STAT & 0x83 to clear, before it reads what VU0's program left in its
+integer registers. `scripts/vpu-stat-probe` shows that VPU_STAT's bit 7 is set while VIF0
+works through a transfer, and clears as VU0's busy bit sets after an MSCAL, so that wait covers
+both. The emulator didn't have the bit: with VIF0 at its measured speed, the channel stopped
+with an UNPACK and its MSCAL still in VIF0, VPU_STAT read 0, and the game read VU0's old results,
+followed a float as a pointer and took a TLB miss into the kernel's debugger. With the bit, VIF0
+goes at the measured speed too, and Katamari plays on. Unmeasured: other
 formats than V3-32, where writing VU memory may be slower than reading the FIFO; the DMA's
 bursts in chain mode and through the MFIFO; the FIFO's writes from the EE, which the model
 times as the DMA's.

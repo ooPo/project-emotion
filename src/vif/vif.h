@@ -42,6 +42,13 @@ public:
     // Tries to carry on, after whatever it was waiting for may have changed.
     void wake();
 
+    // Whether it has words still to work through: in a command's data, partway through a
+    // quadword, or with more in its FIFO. VPU_STAT's bit 7 shows this for VIF0 (vpu-stat-probe).
+    bool working() const {
+        return receiving_ != Receiving::Command || next_word_ < 4 ||
+               (input.connected() && input.size() != 0);
+    }
+
     u128 read(u32 address, unsigned bytes) override;
     void write(u32 address, unsigned bytes, u128 value) override;
 
@@ -77,11 +84,6 @@ private:
     bool in_fill_cycle() const;
     bool stalled() const { return interrupt_stall_ || force_break_ || code_error_; }
 
-    // Whether this VIF takes its words as measured (vif-timing): a word a cycle, its FIFO fed in
-    // bursts, its program run up to each word. Only VIF1 does yet: Katamari Damacy stops on a
-    // loading screen when VIF0 goes at the measured speed, which it does on a PS2, so something
-    // else it depends on is out; until that's found, VIF0 goes as before.
-    bool timed() const { return index_ == 1; }
     void start_core(std::optional<u32> address);
     void advance_feed(Tick at);
     Tick feed_ready(Tick at);

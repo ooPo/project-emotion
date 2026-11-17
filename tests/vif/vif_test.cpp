@@ -412,3 +412,52 @@ TEST_CASE("VIF: VIF0 stops with ER1 at a code only VIF1 has") {
     rig.run();
     CHECK(rig.ps2.vif0.read(vif0_mark, 4).words[0] == 5);
 }
+
+TEST_CASE("VIF: VPU_STAT's bit 7 shows VIF0 working, until VU0's busy bit takes over") {
+    // As scripts/vpu-stat-probe measured: Katamari Damacy waits on VPU_STAT & 0x83 before it
+    // reads what VU0's program left, so there must be no moment of 0 between the two.
+    Rig rig;
+    constexpr u32 vif0_fifo = 0x10004000;
+    constexpr u32 vpu_stat = 29;
+    constexpr u32 vif0_working = 1u << 7;
+    constexpr u32 vu0_busy = 1u << 0;
+    const auto stat = [&] { return rig.ps2.vector_units.read_control(vpu_stat); };
+
+    // A program that runs for a while, then ends.
+    for (u32 i = 0; i < 64; ++i) {
+        rig.ps2.bus.write<u32>(VectorUnits::vu0_code_address + i * 8, lower_nop);
+        rig.ps2.bus.write<u32>(VectorUnits::vu0_code_address + i * 8 + 4,
+                               i == 62 ? upper_nop | flag_end : upper_nop);
+    }
+    CHECK(stat() == 0);
+
+    // An UNPACK of two quadwords, its data still to come.
+    u128 header{};
+    header.words[2] = code(stcycl, 0, 0x0101);
+    header.words[3] = code(unpack_v4_32, 2, 0);
+    rig.ps2.vif0.write(vif0_fifo, 16, header);
+    rig.run();
+    CHECK((stat() & vif0_working) != 0);
+
+    // The data and an MSCAL: from here VPU_STAT never reads 0 until the program ends.
+    u128 data{};
+    rig.ps2.vif0.write(vif0_fifo, 16, data);
+    rig.ps2.vif0.write(vif0_fifo, 16, data);
+    u128 call{};
+    call.words[0] = code(mscal, 0, 0);
+    rig.ps2.vif0.write(vif0_fifo, 16, call);
+    bool gap = false;
+    bool ran = false;
+    for (u32 cycle = 0; cycle < 2'000; ++cycle) {
+        rig.now += ticks_per_ee_cycle;
+        rig.ps2.machine.run_until(rig.now);
+        const u32 value = stat();
+        ran = ran || (value & vu0_busy) != 0;
+        if (!ran && (value & (vif0_working | vu0_busy)) == 0) {
+            gap = true;
+        }
+    }
+    CHECK(ran);
+    CHECK_FALSE(gap);
+    CHECK(stat() == 0);
+}

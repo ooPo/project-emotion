@@ -22,6 +22,7 @@ constexpr u32 reg_cmsar1 = 31;
 constexpr u32 one_float = 0x3F800000;
 
 constexpr u32 vpu_stat_vu0_busy = 1u << 0;
+constexpr u32 vpu_stat_vif0_working = 1u << 7; // Measured: vpu-stat-probe
 constexpr u32 vpu_stat_vu1_busy = 1u << 8;
 constexpr u32 micro_instruction_size = 8;
 
@@ -343,7 +344,9 @@ u32 VectorUnits::read_control(u32 reg) {
     case reg_cmsar0: return cmsar0_;
     case reg_fbrst: return fbrst_;
     case reg_vpu_stat:
-        return (busy && busy(0) ? vpu_stat_vu0_busy : 0) | (vu1_busy() ? vpu_stat_vu1_busy : 0);
+        return (busy && busy(0) ? vpu_stat_vu0_busy : 0) |
+               (vif0_working && vif0_working() ? vpu_stat_vif0_working : 0) |
+               (vu1_busy() ? vpu_stat_vu1_busy : 0);
     default: return 0; // CMSAR1 is write-only, and the rest are reserved
     }
 }

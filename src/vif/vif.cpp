@@ -156,11 +156,9 @@ void Vif::attach() {
     if (input.connected()) {
         input.set_on_data([this] { wake(); });
     }
-    if (timed()) {
-        core_.next_write = [this]() -> std::optional<Tick> {
-            return event_ ? std::optional<Tick>{event_->time} : std::nullopt;
-        };
-    }
+    core_.next_write = [this]() -> std::optional<Tick> {
+        return event_ ? std::optional<Tick>{event_->time} : std::nullopt;
+    };
 }
 
 void Vif::schedule(Tick delay) {
@@ -220,24 +218,20 @@ void Vif::pump() {
             return;
         }
         word_time_ = began + moved * ticks_per_ee_cycle;
-        if (timed()) {
-            core_.catch_up(word_time_);
-        }
+        core_.catch_up(word_time_);
 
         if (next_word_ == 4) {
             if (!input.connected() || input.size() == 0) {
                 return; // The next quadword to arrive wakes this.
             }
-            const Tick ready = timed() ? feed_ready(word_time_) : word_time_;
+            const Tick ready = feed_ready(word_time_);
             if (ready > word_time_) {
                 event_ = scheduler_.schedule(ready, pump_event_);
                 return;
             }
             const bool tag = input.front_marked();
             const std::optional<u128> quadword = input.try_pop();
-            if (timed()) {
-                feed_take(word_time_);
-            }
+            feed_take(word_time_);
             words_ = quadword->words;
             next_word_ = tag ? 2 : 0; // Of a DMA tag, only the upper half is the VIF's
         }
@@ -266,7 +260,7 @@ void Vif::pump() {
         }
     }
 
-    schedule(timed() ? burst_words * ticks_per_ee_cycle : burst_words * ticks_per_bus_cycle / 4);
+    schedule(burst_words * ticks_per_ee_cycle);
 }
 
 bool Vif::process(u32 word) {
@@ -296,14 +290,13 @@ void Vif::start_core(std::optional<u32> address) {
     itop_ = itops_;
     core_.set_tops(top_, itop_);
 
-    const Tick delay =
-        timed() ? word_time_ - scheduler_.now() + program_start_delay : ticks_per_ee_cycle;
+    const Tick delay = word_time_ - scheduler_.now() + program_start_delay;
     if (address) {
         core_.start(*address, delay);
     } else {
         core_.resume(delay);
     }
-    end_burst_ = timed();
+    end_burst_ = true;
 }
 
 bool Vif::execute(u32 word) {

@@ -2753,6 +2753,26 @@ drew the same either way, since an empty tag draws nothing, which is how this hi
 state the GIF was left in told them apart. Timing the EE's register reads as the console does
 ([ee-hardware.md](ee-hardware.md)) made each timeout 3.7 times longer, which is what showed it.
 
+### VPU_STAT says when VIF0 is working, and Katamari waits on it
+
+*Measured* with `scripts/vpu-stat-probe`: transfers to VIF0 started as Katamari Damacy starts
+them, with VPU_STAT, VIF0_STAT and D0_CHCR read as fast as the EE can. VPU_STAT's bit 7 is set
+while VIF0 works through a transfer, and stays set after the channel stops until VIF0 has
+finished. After an UNPACK and an MSCAL it hands over to bit 0, VU0 busy, with no moment of 0
+between. (An MSCAL sent alone shows VIF0 decoding, but not bit 7, for about 140 cycles.)
+
+Katamari waits for VIF0's channel to stop, then for VPU_STAT & 0x83 to clear, then reads the
+bitmasks VU0 left in VI1 to VI8 and follows pointers they select. The emulator had no bit 7, so
+once VIF0 took words at its measured speed the wait ended with the MSCAL still in VIF0, and the
+game read the masks of the round before. One selected a float, which it followed as a pointer
+(0x4290E478); the TLB miss went to the kernel's DECI2 debugger, which waited forever for a host.
+What had looked like the EE waiting for the IOP was that debugger polling SBUS. Untimed, VIF0
+had always finished before the EE looked.
+
+The same probe shows VU0's timing differing: a 512-instruction program started with VCALLMS
+runs 515 cycles on the console and 51 here, and VIF0_STAT's FIFO count and waits read
+differently while a transfer goes.
+
 ## Still unexplained
 
 - What the block at `0x1A000000` is.
@@ -2779,9 +2799,5 @@ state the GIF was left in told them apart. Timing the EE's register reads as the
 - What the EE's DMAC access does while the scratchpad channel feeding the MFIFO waits for room,
   and exactly when the ring counts as full; a probe of it could hang the console.
 - Why the CDVD's reads stream four times slower from partway into an ECC block.
-- Why Katamari Damacy stops on "Sending things to Earth" once VIF0 takes words at the measured
-  speed: the EE polls SBUS in the kernel (0x800123A8) for an IOP that has gone idle, the SIF and
-  disc traffic before it complete. Something the game relies on runs out of step with a slower
-  VIF0, which the console has; VIF0 keeps its old speed until it's found.
 - Why the CDVD's reads with N 0x08 pause every 64 sectors, and why at speed 0x02 they stream
   slower towards the outside of the disc.
