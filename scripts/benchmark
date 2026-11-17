@@ -7,9 +7,10 @@ usage: benchmark [--only <text>] [--layout one|threaded|both] [--jit] [--softwar
 Each benchmark is a scene in a game from roms/discs/, started from one of scripts/play's
 checkpoints, which its recipe in scripts/games.toml reaches from boot with a freshly formatted
 memory card, and run for a fixed span with the recipe's presses and sticks. Reaching a scene takes
-minutes, so states are kept in build/bench (and the checkpoints in build/play) and made again only
-when missing; delete both after a change that alters how games run up to that point, or that
-changes a recipe. Results print as a table and are added to
+minutes, so the checkpoints are kept in build/play and made again only when missing; delete a
+game's there after a change that alters how it runs up to that point, or that changes its recipe.
+Each scene's folder in build/bench holds copies of its checkpoint, taken again whenever the
+checkpoint is newer. Results print as a table and are added to
 build/bench/results.csv with the commit they came from.
 
 Each run also gives its whole time, from starting the process to its end, and its peak memory,
@@ -166,19 +167,30 @@ def files_for(benchmark, layout):
     return folder, folder / "scene.state", folder / "card.ps2", folder / "console.cfg"
 
 
+def same_file(copy, source):
+    """Whether `copy` is still what copy2 made of `source`: the same size and modification time."""
+    if not copy.exists():
+        return False
+    a, b = copy.stat(), source.stat()
+    return a.st_size == b.st_size and a.st_mtime_ns == b.st_mtime_ns
+
+
 def make_state(benchmark, layout):
     folder, state, card, config = files_for(benchmark, layout)
-    if state.exists():
-        return
-    folder.mkdir(parents=True, exist_ok=True)
-    # The play checkpoint, made first if it's missing, as scripts/play makes it.
+    # The play checkpoint, made first if it's missing, as scripts/play makes it. A scene's files
+    # are copies of it, taken again whenever any is missing or the checkpoint has been made again
+    # since, so a folder left from an older layout or format is never used.
     game, start = benchmark.checkpoint
     import tomllib
     recipe = tomllib.loads((ROOT / "scripts/games.toml").read_text())[game]
     source = load_play().checkpoint(game, recipe, start, ["--threaded", "--instant-disc", "--jit"])
-    shutil.copy(source / "state", state)
-    shutil.copy(source / "card.ps2", card)
-    shutil.copy(source / "console.cfg", config)
+    pairs = [(source / "state", state), (source / "card.ps2", card),
+             (source / "console.cfg", config)]
+    if all(same_file(copy, original) for original, copy in pairs):
+        return
+    folder.mkdir(parents=True, exist_ok=True)
+    for original, copy in pairs:
+        shutil.copy2(original, copy)
     print(f"took {state} from {source}", flush=True)
 
 
