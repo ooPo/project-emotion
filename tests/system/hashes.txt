@@ -1,9 +1,9 @@
 basic 0xff91ff422f8c002b
 bigtex 0x2e57807280cdacd2
 coverflow 0x3a1d8f343231ae75
-disc-cd 0x673c986a04ab446b
-disc-cd-loaded 8982495426
-disc-dvd 0x4cdd28157a3dbaeb
-disc-dvd-loaded 9087262784
+disc-cd 0x8841034b1d46e9e9
+disc-cd-loaded 3028932426
+disc-dvd 0xcdfdf89c2b9a446b
+disc-dvd-loaded 3133699784
 menu 0x384cd33ab9c962cd
 menu-exact 0x384cd33ab9c962cd

@@ -306,7 +306,11 @@ void EeDmac::start(u32 index) {
 bool EeDmac::read_tag(u32 index) {
     Channel& channel = channels_[index];
     Output<u128>* output = output_of(index);
-    const bool transfers_tag = (channel.chcr & chcr_tte) != 0 && output != nullptr;
+    // The GIF's channel sends no tag with TTE set, as measured (scripts/gif-dma-probe): GIF_STAT
+    // reads idle after a chain with TTE whose tags' upper halves are zero, and the GIF holds the
+    // last packet's tag, not a tag's upper half.
+    const bool transfers_tag =
+        (channel.chcr & chcr_tte) != 0 && output != nullptr && index != channel_gif;
 
     // A tag can carry commands in its upper half, so it mustn't be taken until those fit.
     if (transfers_tag && output->full()) {

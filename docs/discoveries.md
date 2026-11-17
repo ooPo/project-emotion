@@ -2736,6 +2736,23 @@ uncached store about 6, a register read 10 (GIF_STAT 16, the GS's CSR 84), and c
 the instruction cache about 3 cycles an instruction. [ee-hardware.md](ee-hardware.md) has the
 table. Every unit measured so far has been timed against an EE that runs these at one cycle.
 
+### The GIF's channel ignores TTE, and the PS2 logo waited on it
+
+*Measured* with `scripts/gif-dma-probe`: packets of NOP registers sent to the GIF by DMA, normal
+and chained, with TTE and without, then GIF_STAT and the GIF's tag registers read. After a chain
+with TTE, GIF_STAT reads idle and GIF_TAG0 to 3 hold the last packet's tag, whatever the DMA tags'
+upper halves say: the GIF's channel sends no tag. A packet whose data simply runs out does keep
+PATH3 active (GIF_STAT 0x0E00), on the console as here.
+
+The emulator had sent each tag's upper half to the GIF, as the VIFs take it. The BIOS's PS2 logo
+chains its PATH3 packets with TTE and those halves zero, so every chain ended with a GIFtag of no
+loops that doesn't end its packet. PATH3 stayed active, and every `sceGsSyncPath` in the logo
+polled GIF_STAT through its whole timeout, 51 times. A disc's program loaded at 9.0 billion
+cycles; it now loads at 3.0 billion, 20 seconds sooner. `gif-packet-probe`'s chains with TTE
+drew the same either way, since an empty tag draws nothing, which is how this hid: only the
+state the GIF was left in told them apart. Timing the EE's register reads as the console does
+([ee-hardware.md](ee-hardware.md)) made each timeout 3.7 times longer, which is what showed it.
+
 ## Still unexplained
 
 - What the block at `0x1A000000` is.

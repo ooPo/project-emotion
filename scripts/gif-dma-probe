@@ -1,0 +1,112 @@
+#!/usr/bin/env python3
+"""Holds the emulator's GIF and DMAC to a real PS2's on DMA to PATH3: TTE, and packets left open.
+
+usage: gif-dma-probe [--host <address>] [--offline]
+
+tests/hardware/gif_dma_probe.c sends packets of NOP registers to the GIF by DMA, normal and
+chained, with TTE and without, some ending their GIF packet and some not, and after each reads
+GIF_STAT and, paused, the tag the GIF holds, GIF_CNT, GIF_P3CNT and GIF_P3TAG. This prints each
+register from both and marks those that differ. The PS2's answers are kept in
+tests/hardware/results/gif-dma.out.gz, so --offline compares with those instead.
+"""
+
+import argparse
+import gzip
+import os
+import pathlib
+import subprocess
+import sys
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+BUILD = os.environ.get("PS2EMU_BUILD", "release")  # Which preset's build to run
+WORK = ROOT / "build/gifdma"
+SOURCE = ROOT / "tests/hardware/gif_dma_probe.c"
+RESULTS = ROOT / "tests/hardware/results/gif-dma.out.gz"
+EMULATOR = ROOT / "build" / BUILD / "src/ps2emu"
+BIOS = ROOT / "bios/SCPH-39001_BIOS_V7_USA_160.BIN"
+PS2DEV = ROOT / "scripts/ps2dev"
+MARKER = "gif_dma finished"
+EMULATED_CYCLES = 294_912_000 * 20
+REGISTERS = ["stat", "tag0", "tag1", "tag2", "tag3", "cnt", "p3cnt", "p3tag"]
+
+
+def build():
+    WORK.mkdir(parents=True, exist_ok=True)
+    elf = WORK / "gif_dma_probe.elf"
+    if elf.exists() and elf.stat().st_mtime >= SOURCE.stat().st_mtime:
+        return
+    subprocess.run([PS2DEV, "sh", "-c",
+                    "mips64r5900el-ps2-elf-gcc -O2 -G0 -Wall -D_EE -I$PS2SDK/ee/include "
+                    "-I$PS2SDK/common/include -T$PS2SDK/ee/startup/linkfile -L$PS2SDK/ee/lib "
+                    "-Wl,-zmax-page-size=128 tests/hardware/gif_dma_probe.c "
+                    "-o build/gifdma/gif_dma_probe.elf -lkernel"], cwd=ROOT, check=True)
+
+
+def parse(text):
+    """Each test's registers, in order, and how it finished."""
+    tests = {}
+    finished = None
+    for line in text.splitlines():
+        if f"{MARKER}: " in line and finished is None:  # The probe's line, not --stop-on's
+            finished = line.split(f"{MARKER}: ", 1)[1].strip()
+            continue
+        if "gif_dma: " not in line:
+            continue
+        words = line.split("gif_dma: ", 1)[1].split()
+        if len(words) >= 1 + len(REGISTERS):
+            tests[words[0]] = words[1:1 + len(REGISTERS)]
+    return tests, finished
+
+
+def on_ps2(host, offline):
+    if offline:
+        if not RESULTS.exists():
+            sys.exit("no saved answer from the PS2")
+        return gzip.decompress(RESULTS.read_bytes()).decode()
+    build()
+    result = subprocess.run([ROOT / "scripts/ps2link", "--reset", "--host", host, "--root", WORK,
+                             "--marker", MARKER, "--timeout", "60", "gif_dma_probe.elf"],
+                            capture_output=True, text=True, check=False)
+    text = "\n".join(line for line in result.stdout.splitlines() if "gif_dma" in line) + "\n"
+    if parse(text)[1] is None:
+        sys.exit(f"the PS2 didn't finish:\n{result.stdout}{result.stderr}")
+    RESULTS.write_bytes(gzip.compress(text.encode(), mtime=0))
+    return text
+
+
+def in_emulator():
+    build()
+    folder = WORK / "emulator"
+    folder.mkdir(parents=True, exist_ok=True)
+    result = subprocess.run([EMULATOR, "--software-gs", "--stop-on", MARKER, "--bios", BIOS,
+                             "--elf", WORK / "gif_dma_probe.elf", str(EMULATED_CYCLES)],
+                            cwd=folder, capture_output=True, text=True, check=False)
+    (folder / "log.txt").write_text(result.stdout + result.stderr)
+    return result.stdout + result.stderr
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__,
+                                     formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--host", default="192.168.1.251")
+    parser.add_argument("--offline", action="store_true")
+    options = parser.parse_args()
+
+    ps2, ps2_finished = parse(on_ps2(options.host, options.offline))
+    here, here_finished = parse(in_emulator())
+    for name, finished in [("PS2", ps2_finished), ("emulator", here_finished)]:
+        if finished != "ok":
+            print(f"{name}: finished {finished!r}")
+    differ = 0
+    for test, theirs in ps2.items():
+        ours = here.get(test, ["-"] * len(REGISTERS))
+        print(test)
+        for register, a, b in zip(REGISTERS, theirs, ours):
+            mark = "" if a == b else "   DIFF"
+            differ += a != b
+            print(f"  {register:6} PS2 {a}  here {b}{mark}")
+    print(f"{differ} of {len(ps2) * len(REGISTERS)} differ")
+
+
+if __name__ == "__main__":
+    main()

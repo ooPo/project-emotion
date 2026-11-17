@@ -207,6 +207,23 @@ TEST_CASE("chain cnt runs on through consecutive tags") {
     CHECK((rig.chcr() & chcr_start) == 0);
 }
 
+TEST_CASE("with TTE, the GIF's channel sends no tag, as on a PS2") {
+    // A tag's upper half sent on would read as a GIFtag that leaves PATH3 in its packet
+    // (scripts/gif-dma-probe's chain-tte-zero).
+    Rig rig;
+
+    rig.put(data, q(0, dma_tag(2, tag_cnt)));
+    rig.put_packet(data + 16, 1);
+    rig.put(data + 48, q(0, dma_tag(0, tag_end)));
+
+    rig.start_chain(data, 1u << 6);
+    rig.run();
+
+    CHECK(rig.gs_value() == 1);
+    CHECK((rig.chcr() & chcr_start) == 0);
+    CHECK(rig.ps2.bus.read<u32>(0x10003020) == 0); // GIF_STAT: no path active
+}
+
 TEST_CASE("chain next jumps to the tag's address") {
     Rig rig;
 

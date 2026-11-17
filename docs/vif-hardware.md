@@ -101,8 +101,10 @@ strips to a cell. Every kind of tag carries its data in order and skips what it 
 NEXT over a decoy, REF and REFE elsewhere, CALL to two deep with data on the CALL and the RET,
 empty tags of every kind, a packet split across a CNT and a REF, and REF from the scratchpad.
 With TIE, a tag's IRQ bit stops the chain once that tag's data has gone, an empty NEXT's straight
-away; without TIE it runs on. With TTE the GIF draws the same: the upper half of a tag it's
-given reads as a GIF tag with NLOOP 0.
+away; without TIE it runs on. With TTE the GIF draws the same, because the GIF's channel sends
+no tag at all: `scripts/gif-dma-probe` reads GIF_STAT idle and the last packet's tag in GIF_TAG0
+to 3 after a chain with TTE. (This page once said a tag's upper half reached the GIF as a GIFtag
+of NLOOP 0. That draws the same, but leaves PATH3 inside a packet.)
 
 Its `gif-scratchpad` suite chains into the scratchpad (SPR-to), then sends the scratchpad to
 VRAM as an IMAGE and reads it back exactly. REF, REFE, CNT, NEXT, END and empty tags fill it as
