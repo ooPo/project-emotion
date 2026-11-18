@@ -2861,6 +2861,23 @@ domain take turns a slice at a time, so what one does reaches another up to a sl
 skipped loop wakes at an interrupt's own time, a running one when it next looks. Running the loop
 is no truer than skipping it. [layers.md](layers.md) has the measurements.
 
+### The PS2 logo lasts as long as the EE takes over it
+
+*Measured* with `check-system`'s outcome checks, 2026-11-18. The untimed interpreter reaches every
+milestone of the DVD boot within a few hundredths of a second of the reference until PS2LOGO
+loads, then falls 0.7 s behind (207 million cycles) by its next restart, and stays there. With the
+reference's EE timing (`--timed-ee`) and the four domains, it loads the disc's program 10 million
+cycles from the reference; the JIT with its block costs, 20 million. So the logo's time on screen
+is the EE's work on it, which one cycle an instruction overstates, and the domains change little.
+
+### Presses at fixed times don't survive a change in disc speed
+
+*Surprise,* holding games to the reference by outcomes (`scripts/outcomes`), 2026-11-18. Sonic's
+recipe, with real disc reads, never reached the game's program in 44 s, in the reference or the
+JIT: its presses are timed for `scripts/play`'s instant reads, and land elsewhere. With instant
+reads, games reach the same milestones in the same order 3.3 to 4.2 s sooner. Games booted
+without presses agree with the reference to a quarter of a second.
+
 ## Still unexplained
 
 

@@ -13,6 +13,7 @@ difference always means something.
 | One thread | Any number of threads | `-t` checks in `check-system`; `benchmark --layout both` |
 | An unbroken run | A run resumed from a saved state | `check-system`'s snapshot checks |
 | Recorded frame hashes | Every change | `tests/system/hashes.txt`, `tests/system/scenes.txt` |
+| The reference (`--reference`) | The playable emulator, by outcomes | `~ref` checks in `check-system`; `scripts/outcomes` |
 | A real PS2 | The GS, VU1, the IPU, the EE's interrupts and registers, the GIF | `scripts/*-probe`, `scripts/gs-frame` |
 
 The console is the reference that matters most: the others only keep the emulator consistent
@@ -45,6 +46,16 @@ boots the BIOS to its menu and checks its sound, boots CD and DVD images it make
 sound as an unbroken run. Frames are compared with `tests/system/hashes.txt`, and a disc boot also
 records the guest cycle its program loaded at, so a change to guest timing shows there.
 
+The menu and the DVD boot also run in the reference (`-ref`, with hashes of their own) and in the
+JIT charging its own costs for each block (`-jit`, which has no hashes, and `-jit-t`, which must
+match it exactly). Every other run of those two is then held to the reference's by outcomes, in
+the `~ref` checks (`scripts/outcome.py`): the same milestones, the EE's and IOP's console lines and
+the first read of each file on the disc, in the same order, each within 0.1 s of the reference's
+for the menu and 1 s for the disc, and a picture taken a while after a milestone
+(`ps2emu --milestone-frame`) that shows the same scene. A picture's unlikeness is its blurred
+difference from the reference's over the content of both, ignoring shading; 0 is the same, a
+black screen against anything scores 1, and over 0.35 fails.
+
 | Flag | Does |
 |---|---|
 | `--only <text>` | Runs the checks with that text in their names |
@@ -64,6 +75,13 @@ saved-state format makes the states unloadable: move them aside and the script m
 with the commit they came from. Each scene also gives its process's whole time and peak memory,
 with a warning when the process takes much longer than the time it reports or holds over 2 GB:
 work the speed doesn't show, as drawing that fell behind once did, drawn after the run ended.
+
+**Game outcomes:** `scripts/outcomes`, about eight minutes, holds the playable emulator to the
+reference in games: each game in `scripts/games.toml` with an outcome table boots with no presses
+in both, and they must reach the same milestones within the table's tolerance and show the same
+scene at its picture. The reference runs at 8% to 17% of real speed, so the games run side by
+side. `--keep-reference` reuses the reference's runs, to check a change to the playable emulator
+in a minute. `--instant-disc` reads the disc at once, as `scripts/play` does.
 
 ## The console
 

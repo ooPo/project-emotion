@@ -4,6 +4,11 @@
 # Each game has its disc in roms/discs, the presses that get it there, as "button@seconds", and
 # checkpoints: times to keep saved states at, so that a run can start there instead of at boot.
 # Sticks are "left:x,y@seconds+duration", each axis from 0 to 255 with 128 at rest.
+#
+# A game with an outcome table is booted by scripts/outcomes in the reference and the playable
+# emulator, with no presses, for `seconds`: both must reach the same milestones within
+# `tolerance` seconds, and show the same scene `after` seconds after the first milestone holding
+# `picture`. The BIOS's opening of SYSTEM.CNF starts each game's timeline.
 
 [ffx]
 disc = "Final Fantasy X (USA).iso"
@@ -56,11 +61,25 @@ presses = []
 # game proper, Amaterasu in the village.
 checkpoints = [40, 150]
 
+# The picture: the Clover Studio logo.
+[okami.outcome]
+seconds = 45
+picture = "SYSTEM.CNF"
+after = 38
+tolerance = 0.5
+
 [sotc]
 disc = "Shadow of the Colossus (USA).iso"
 presses = []
 # 30: the opening, flying in.
 checkpoints = [30]
+
+# The picture: the opening, in the clouds.
+[sotc.outcome]
+seconds = 30
+picture = "SYSTEM.CNF"
+after = 24
+tolerance = 0.5
 
 [jak]
 disc = "Jak and Daxter - The Lost Frontier (USA) (En,Fr,Es).iso"
@@ -69,11 +88,25 @@ presses = []
 # stayed at "Sony Computer Entertainment Presents" until COP0 Count counted idle time (2026-11-16).
 checkpoints = [25, 30, 45]
 
+# The picture: the opening film, in the clouds.
+[jak.outcome]
+seconds = 45
+picture = "SYSTEM.CNF"
+after = 38
+tolerance = 0.5
+
 [tekken5]
 disc = "Tekken 5 (USA) (Demo).cue"
 presses = []
 # 20: the attract screen. 26: its opening film.
 checkpoints = [20, 26]
+
+# The picture: the attract film, "namco presents".
+[tekken5.outcome]
+seconds = 26
+picture = "SYSTEM.CNF"
+after = 20
+tolerance = 0.5
 
 [ttt]
 disc = "Tekken Tag Tournament (Europe) (Demo).cue"
@@ -125,6 +158,13 @@ disc = "Disgaea - Hour of Darkness (USA).iso"
 presses = []
 # 70: left at its title, the game plays a battle as a demo.
 checkpoints = [70]
+
+# The picture: the title's flame.
+[disgaea.outcome]
+seconds = 40
+picture = "SYSTEM.CNF"
+after = 34
+tolerance = 0.5
 
 [sonic]
 disc = "Sega Genesis Collection (USA).iso"

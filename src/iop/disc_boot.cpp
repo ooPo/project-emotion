@@ -13,6 +13,10 @@ constexpr std::size_t record_sector_offset = 2;
 constexpr std::size_t record_size_offset = 10;
 constexpr std::size_t record_name_length_offset = 32;
 constexpr std::size_t record_name_offset = 33;
+constexpr std::size_t record_flags_offset = 25;
+constexpr u8 record_directory = 0x02;
+// Deeper than any disc goes, which stops a directory that holds itself.
+constexpr int deepest_directory = 16;
 
 constexpr std::string_view volume_magic = "CD001";
 constexpr std::string_view config_file = "SYSTEM.CNF;1";
@@ -60,6 +64,36 @@ u32 find_in_root(const DiscSectorReader& read_sector, u32 root, u32 root_size,
     return 0;
 }
 
+void list_directory(const DiscSectorReader& read_sector, u32 first, u32 size,
+                    const std::string& prefix, int depth, std::vector<DiscFile>& files) {
+    Sector sector{};
+    for (u32 done = 0; done < size; done += sector_size) {
+        read_sector(first + static_cast<u32>(done / sector_size), sector);
+        for (std::size_t at = 0; at < sector_size && sector[at] != 0; at += sector[at]) {
+            const std::size_t length = sector[at + record_name_length_offset];
+            if (at + record_name_offset + length > sector_size || length == 0) {
+                break;
+            }
+            const std::string_view name =
+                as_text(std::span{sector}.subspan(at + record_name_offset, length));
+            if (name.size() == 1 && (name[0] == '\0' || name[0] == '\1')) {
+                continue; // The directory itself and its parent
+            }
+            const u32 start = read_u32(sector, at + record_sector_offset);
+            const u32 bytes = read_u32(sector, at + record_size_offset);
+            const std::string path = prefix + std::string{name.substr(0, name.find(';'))};
+            if ((sector[at + record_flags_offset] & record_directory) != 0) {
+                if (depth < deepest_directory) {
+                    list_directory(read_sector, start, bytes, path + "/", depth + 1, files);
+                }
+            } else {
+                files.push_back({path, start,
+                                 static_cast<u32>((u64{bytes} + sector_size - 1) / sector_size)});
+            }
+        }
+    }
+}
+
 bool has_key_form(std::string_view name) {
     return name.size() == name_length && std::ranges::all_of(digit_positions, [&](std::size_t at) {
                return std::isdigit(static_cast<unsigned char>(name[at])) != 0;
@@ -99,6 +133,19 @@ std::string find_disc_boot_name(const DiscSectorReader& read_sector) {
         return {};
     }
     return std::string{text.substr(start + 1, end - start - 1)};
+}
+
+std::vector<DiscFile> list_disc_files(const DiscSectorReader& read_sector) {
+    Sector sector{};
+    read_sector(volume_descriptor_sector, sector);
+    if (as_text(std::span{sector}.subspan(1, volume_magic.size())) != volume_magic) {
+        return {};
+    }
+    const auto root = std::span{sector}.subspan(root_record_offset);
+    std::vector<DiscFile> files;
+    list_directory(read_sector, read_u32(root, record_sector_offset),
+                   read_u32(root, record_size_offset), "", 0, files);
+    return files;
 }
 
 std::array<u8, 16> disc_key_for(std::string_view boot_name, bool extended) {

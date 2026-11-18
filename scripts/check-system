@@ -17,7 +17,16 @@ benchmark's scenes cover. Drawing is on the GPU where there's a
 Vulkan device; --software-gs draws on the CPU instead, which must give exactly the same pictures.
 The checks ending in -ref run the reference (--reference, docs/layers.md): one domain,
 interpreted, with every timing measured on a PS2. They keep hashes of their own, and the flags
-below don't change them.
+below don't change them. The checks ending in -jit run the playable emulator as it plays, the JIT
+charging its own costs for each block, which aren't exact and so have no hashes.
+
+The playable emulator is held to the reference by outcomes, in the checks ending in ~ref: the
+same milestones, the console lines from the EE and IOP and the first read of each file on the
+disc, in the same order, each at about the same guest time, and a picture taken a while after a
+milestone that shows the same scene (scripts/outcome.py). "About the same" is a tolerance chosen
+for each; the picture's likeness is how much its blurred content differs from the reference's,
+where 0 is the same and 1 as different as a black screen. Threaded runs of the
+JIT must give exactly what one thread does, in the checks ending in =1.
 --lookahead runs everything with another lookahead, which changes when the IOP's and the GS's
 messages reach the EE, to see whether anything notices.
 """
@@ -32,6 +41,9 @@ import shutil
 import subprocess
 import sys
 import time
+
+sys.dont_write_bytecode = True
+import outcome  # noqa: E402, after the line above
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 BUILD = os.environ.get("PS2EMU_BUILD", "release")  # Which preset's build to run
@@ -51,6 +63,16 @@ DISC_CYCLES = 10_000_000_000
 SNAPSHOT_CYCLE = 6_000_000_000
 SAMPLE_CYCLES = 3_000_000_000
 PLAYER_CYCLES = 1_200_000_000
+
+# Each milestone is a console line, and the picture is taken that many cycles after it. The BIOS
+# menu's last line comes as it loads its files; the disc's when the program on it is loaded.
+MENU_MILESTONE = ("rom1:DVDID", 3_600_000_000)
+DISC_MILESTONE = ("Loaded, cdrom0", 6_000_000_000)
+# How far a console line may come from the reference's, in guest seconds, and how unlike its
+# picture may be. The menu's lines come as it loads; the disc's last ones after the PS2 logo,
+# which the untimed interpreter takes 0.7 s longer over than the reference.
+MENU_TOLERANCE = 0.1
+DISC_TOLERANCE = 1.0
 
 SAMPLES = ["basic", "bigtex", "coverflow"]
 QUIET_SOUND = 1000
@@ -110,16 +132,27 @@ def peak_of(path):
     return max((abs(sample) for sample in samples), default=0)
 
 
-def check_menu(layout, name, expected, actual, key=None):
+def milestone_arguments(milestone, name):
+    text, after = milestone
+    return ["--milestone-frame", text, after, WORK / f"{name}-milestone.ppm"]
+
+
+def check_menu(layout, name, expected, actual, key=None, runs=None):
+    """The BIOS menu comes up with its sound. With `runs`, the run's frame hash goes there,
+    rather than being held to a recorded one."""
     need_settings()
     sound = WORK / f"{name}.wav"
-    text, value = run_emulator(*layout, "--config", SETTINGS, "--dump-audio", sound, "--bios",
-                               BIOS, MENU_CYCLES, log=WORK / f"{name}.log")
+    text, value = run_emulator(*layout, "--stats", "--config", SETTINGS, "--dump-audio", sound,
+                               *milestone_arguments(MENU_MILESTONE, name), "--bios", BIOS,
+                               MENU_CYCLES, log=WORK / f"{name}.log")
     if "SPU:T/O" in text:
         raise Failure("a sound driver timed out")
     peak = peak_of(sound)
     if peak < QUIET_SOUND:
         raise Failure(f"the boot sound peaks at only {peak}")
+    if runs is not None:
+        runs[name] = value
+        return f"{value}, sound peaks at {peak}"
     check_hash(key or name, value, expected, actual)
     return f"sound peaks at {peak}"
 
@@ -132,8 +165,9 @@ def boot_disc(layout, flags, name):
     image = WORK / (f"{name}.cue" if "--raw" in flags else f"{name}.iso")
     subprocess.run([sys.executable, "-B", "scripts/make_test_disc.py", *flags, program, image],
                    check=True, stdout=subprocess.DEVNULL)
-    text, value = run_emulator(*layout, "--stats", "--config", SETTINGS, "--disc", image, "--bios",
-                               BIOS, DISC_CYCLES, log=WORK / f"{name}.log")
+    text, value = run_emulator(*layout, "--stats", "--config", SETTINGS, "--disc", image,
+                               *milestone_arguments(DISC_MILESTONE, name), "--bios", BIOS,
+                               DISC_CYCLES, log=WORK / f"{name}.log")
     loaded = re.search(r"^stats: iop console at (\d+) cycles: Loaded, cdrom0:\\SLUS_000.01;1",
                        text, re.MULTILINE)
     if not loaded:
@@ -141,14 +175,37 @@ def boot_disc(layout, flags, name):
     return value, int(loaded[1])
 
 
-def check_disc(layout, flags, name, expected, actual, key=None):
+def check_disc(layout, flags, name, expected, actual, key=None, runs=None):
     """A disc boots to the right picture, loading its program at the same guest time as ever:
-    a change there means guest-visible timing changed, such as a slower round trip to the IOP."""
+    a change there means guest-visible timing changed, such as a slower round trip to the IOP.
+    With `runs`, the run's frame hash goes there, rather than being held to a recorded one."""
     need_settings()
     value, loaded = boot_disc(layout, flags, name)
+    if runs is not None:
+        runs[name] = value
+        return f"{value}, loaded at cycle {loaded:,}"
     check_hash(key or name, value, expected, actual)
     check_hash(f"{key or name}-loaded", str(loaded), expected, actual, what="loaded at cycle")
     return f"{value}, loaded at cycle {loaded:,}"
+
+
+def check_outcome(name, reference, tolerance):
+    """A run of the playable emulator does what the reference's did (scripts/outcome.py)."""
+    try:
+        return outcome.compare(WORK / f"{name}.log", WORK / f"{reference}.log",
+                               WORK / f"{name}-milestone.ppm", WORK / f"{reference}-milestone.ppm",
+                               tolerance)
+    except outcome.Disagreement as disagreement:
+        raise Failure(str(disagreement)) from None
+
+
+def check_same_run(name, other, runs):
+    """Threads change only the speed, so a threaded run must match its single thread's exactly."""
+    if name not in runs or other not in runs:
+        raise Failure("a run didn't finish")
+    if runs[name] != runs[other]:
+        raise Failure(f"frame hash {runs[name]}, but {other} gave {runs[other]}")
+    return runs[name]
 
 
 def check_snapshot(layout, name, reference, expected):
@@ -277,7 +334,7 @@ def run_check(name, check):
     except (Failure, subprocess.CalledProcessError, OSError, ValueError) as failure:
         detail = str(failure)
         result = "FAIL"
-    print(f"{result:5}{name:12}{time.monotonic() - started:6.0f}s  {detail or ''}", flush=True)
+    print(f"{result:5}{name:17}{time.monotonic() - started:6.0f}s  {detail or ''}", flush=True)
     return result
 
 
@@ -330,6 +387,9 @@ def main():
     one, threaded = [], ["--threaded"]
     # The reference has every measured timing, so its runs have hashes of their own.
     reference = ["--reference"]
+    # The JIT as it plays, charging its own costs; --jit already runs everything with the JIT.
+    jit = [] if "--jit" in ENGINE else ["--jit"]
+    jit_runs = {}
     checks = {
         "menu": lambda: check_menu(one, "menu", expected, actual),
         "disc-cd": lambda: check_disc(one, [], "disc-cd", expected, actual),
@@ -346,7 +406,31 @@ def main():
         "snapshot-t": lambda: check_snapshot(threaded, "snapshot-t", "disc-dvd", expected),
         "menu-ref": lambda: check_menu(reference, "menu-ref", expected, actual),
         "disc-dvd-ref": lambda: check_disc(reference, ["--dvd"], "disc-dvd-ref", expected, actual),
+        "menu-jit": lambda: check_menu(jit, "menu-jit", expected, actual, runs=jit_runs),
+        "menu-jit-t": lambda: check_menu(jit + threaded, "menu-jit-t", expected, actual,
+                                         runs=jit_runs),
+        "disc-dvd-jit": lambda: check_disc(jit, ["--dvd"], "disc-dvd-jit", expected, actual,
+                                           runs=jit_runs),
+        "disc-dvd-jit-t": lambda: check_disc(jit + threaded, ["--dvd"], "disc-dvd-jit-t",
+                                             expected, actual, runs=jit_runs),
     }
+    if "--jit" in ENGINE:
+        for name in ["menu-jit", "menu-jit-t", "disc-dvd-jit", "disc-dvd-jit-t"]:
+            del checks[name]
+    # Once the runs are done: the playable emulator's against the reference's.
+    outcomes = {}
+    for name, reference_run, tolerance in [
+            ("menu", "menu-ref", MENU_TOLERANCE), ("menu-t", "menu-ref", MENU_TOLERANCE),
+            ("menu-exact", "menu-ref", MENU_TOLERANCE), ("menu-jit", "menu-ref", MENU_TOLERANCE),
+            ("disc-dvd", "disc-dvd-ref", DISC_TOLERANCE),
+            ("disc-dvd-t", "disc-dvd-ref", DISC_TOLERANCE),
+            ("disc-dvd-jit", "disc-dvd-ref", DISC_TOLERANCE)]:
+        outcomes[f"{name}~ref"] = ([name, reference_run], (
+            lambda name=name, reference_run=reference_run, tolerance=tolerance:
+            check_outcome(name, reference_run, tolerance)))
+    for name, one_thread in [("menu-jit-t", "menu-jit"), ("disc-dvd-jit-t", "disc-dvd-jit")]:
+        outcomes[f"{name}=1"] = ([name, one_thread], (
+            lambda name=name, one_thread=one_thread: check_same_run(name, one_thread, jit_runs)))
     for sample in SAMPLES:
         checks[sample] = lambda sample=sample: check_sample(sample, expected, actual)
     for pictures in MPEG_PICTURES:
@@ -354,9 +438,16 @@ def main():
             lambda pictures=pictures: check_mpeg(pictures, player_ready))
 
     chosen = {name: check for name, check in checks.items() if options.only in name}
+    for name in chosen:
+        (WORK / f"{name}-milestone.ppm").unlink(missing_ok=True)
 
     with concurrent.futures.ThreadPoolExecutor(options.jobs) as pool:
         results = list(pool.map(lambda item: run_check(*item), chosen.items()))
+
+    # An outcome needs both its runs, the reference's included.
+    for name, (runs_needed, check) in outcomes.items():
+        if all(run in chosen for run in runs_needed):
+            results.append(run_check(name, check))
 
     # A DVD's reads are timed as a console's drive takes them, and a CD's aren't yet, so the two
     # images load the program at different times and needn't give the same frame.

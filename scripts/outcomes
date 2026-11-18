@@ -1,0 +1,125 @@
+#!/usr/bin/env python3
+"""Holds the playable emulator to the reference by what games do (docs/layers.md).
+
+usage: outcomes [--only <text>] [--keep-reference] [--instant-disc] [--jobs <n>]
+
+Each game in scripts/games.toml with an outcome table boots with no presses, a freshly formatted
+memory card and the console settings that scripts/check-system makes, for the table's `seconds`,
+twice: in the reference (--reference) and in the playable emulator as it plays, the JIT charging
+its own costs, threaded. The two must reach the same milestones, the EE's and IOP's console lines
+and the first read of each file on the disc, in the same order, each within the table's
+`tolerance` seconds of the reference's. And a picture taken `after` seconds after the first
+milestone holding `picture` must show the same scene (scripts/outcome.py).
+
+The reference runs at about a tenth of real speed, so half a minute of a game takes some minutes;
+the games run side by side, --jobs at a time. --keep-reference uses the reference's runs from last
+time, to check a change to the playable emulator alone. --instant-disc gives the playable emulator
+instant disc reads, as scripts/play does, which loads sooner and so may well fall outside the
+tolerance; the milestones' order is still worth seeing.
+
+Everything goes in build/outcomes/<game>/reference and .../playable: the log, the picture at the
+milestone and the last frame.
+"""
+
+import argparse
+import concurrent.futures
+import os
+import pathlib
+import shutil
+import subprocess
+import sys
+import time
+import tomllib
+
+sys.dont_write_bytecode = True
+import outcome  # noqa: E402, after the line above
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+BUILD = os.environ.get("PS2EMU_BUILD", "release")  # Which preset's build to run
+EMULATOR = ROOT / "build" / BUILD / "src/ps2emu"
+BIOS = ROOT / "bios/SCPH-39001_BIOS_V7_USA_160.BIN"
+GAMES = ROOT / "scripts/games.toml"
+WORK = ROOT / "build/outcomes"
+SETTINGS = ROOT / "build/checks/console.cfg"
+FORMATTED_CARD = ROOT / "build/bench/formatted.ps2"
+
+REFERENCE = ["--reference"]
+PLAYABLE = ["--jit", "--threaded"]
+
+
+def cycles(seconds):
+    return int(round(float(seconds) * outcome.CYCLES_PER_SECOND))
+
+
+def run(game, table, folder, flags):
+    """Boots the game in `folder` with `flags`, and returns the seconds it took."""
+    shutil.rmtree(folder, ignore_errors=True)
+    folder.mkdir(parents=True)
+    shutil.copy(FORMATTED_CARD, folder / "card.ps2")
+    shutil.copy(SETTINGS, folder / "console.cfg")
+    arguments = [EMULATOR, *flags, "--stats", "--config", folder / "console.cfg", "--memcard",
+                 folder / "card.ps2", "--disc", ROOT / "roms/discs" / game["disc"],
+                 "--milestone-frame", table["picture"], cycles(table["after"]),
+                 folder / "milestone.ppm", "--dump-frame", folder / "last.ppm", "--bios", BIOS,
+                 cycles(table["seconds"])]
+    started = time.monotonic()
+    with open(folder / "log.txt", "wb") as log:
+        subprocess.run([str(a) for a in arguments], stdout=log, stderr=subprocess.STDOUT,
+                       check=False)
+    return time.monotonic() - started
+
+
+def check(name, game, options):
+    table = game["outcome"]
+    folder = WORK / name
+    reference, playable = folder / "reference", folder / "playable"
+    flags = PLAYABLE + (["--instant-disc"] if options.instant_disc else [])
+    took = {}
+    if not (options.keep_reference and (reference / "log.txt").exists()):
+        took["reference"] = run(game, table, reference, REFERENCE)
+    took["playable"] = run(game, table, playable, flags)
+    spent = ", ".join(f"{which} {seconds:.0f} s" for which, seconds in took.items())
+    try:
+        found = outcome.compare(playable / "log.txt", reference / "log.txt",
+                                playable / "milestone.ppm", reference / "milestone.ppm",
+                                table["tolerance"])
+        return f"pass {name:10} {found} ({spent})"
+    except outcome.Disagreement as disagreement:
+        return f"FAIL {name:10} {disagreement} ({spent})"
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__,
+                                     formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--only", default="")
+    parser.add_argument("--keep-reference", action="store_true")
+    parser.add_argument("--instant-disc", action="store_true")
+    parser.add_argument("--jobs", type=int, default=4)
+    options = parser.parse_args()
+
+    for needed, how in [(EMULATOR, "build the release preset"), (BIOS, "it's needed"),
+                        (SETTINGS, "run scripts/check-system"),
+                        (FORMATTED_CARD, "run scripts/benchmark")]:
+        if not needed.exists():
+            sys.exit(f"{needed} is missing: {how}")
+
+    games = tomllib.loads(GAMES.read_text())
+    chosen = {name: game for name, game in games.items()
+              if "outcome" in game and options.only in name
+              and (ROOT / "roms/discs" / game["disc"]).exists()}
+    if not chosen:
+        sys.exit("no game in scripts/games.toml has an outcome table and its disc")
+
+    with concurrent.futures.ThreadPoolExecutor(options.jobs) as pool:
+        futures = [pool.submit(check, name, game, options) for name, game in chosen.items()]
+        results = []
+        for future in concurrent.futures.as_completed(futures):
+            results.append(future.result())
+            print(results[-1], flush=True)
+    failed = sum(result.startswith("FAIL") for result in results)
+    print(f"{len(results) - failed} passed, {failed} failed")
+    sys.exit(1 if failed else 0)
+
+
+if __name__ == "__main__":
+    main()

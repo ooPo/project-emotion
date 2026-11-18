@@ -106,3 +106,56 @@ TEST_CASE("a name in another form gives an empty key") {
 
     CHECK(std::ranges::all_of(std::span{key}.first(5), [](u8 byte) { return byte == 0; }));
 }
+
+namespace {
+
+// A directory record: the directory itself and its parent are named by bytes 0 and 1.
+void put_record(std::vector<u8>& sector, std::size_t& at, const std::string& name, u32 first,
+                u32 size, bool directory) {
+    const auto length = static_cast<u8>(33 + name.size() + (name.size() % 2 == 0 ? 1 : 0));
+    sector[at] = length;
+    put_u32(sector, at + 2, first);
+    put_u32(sector, at + 10, size);
+    sector[at + 25] = directory ? 0x02 : 0x00;
+    sector[at + 32] = static_cast<u8>(name.size());
+    std::memcpy(&sector[at + 33], name.data(), name.size());
+    at += length;
+}
+
+} // namespace
+
+TEST_CASE("a disc's files are listed with their paths and sectors, through its directories") {
+    std::vector<u8> volume(sector_size);
+    std::memcpy(volume.data(), "\1CD001", 6);
+    put_u32(volume, 156 + 2, root_sector);
+    put_u32(volume, 156 + 10, sector_size);
+
+    constexpr u32 modules_sector = 30;
+    std::vector<u8> root(sector_size);
+    std::size_t at = 0;
+    put_record(root, at, std::string(1, '\0'), root_sector, sector_size, true);
+    put_record(root, at, std::string(1, '\1'), root_sector, sector_size, true);
+    put_record(root, at, "SYSTEM.CNF;1", config_sector, 60, false);
+    put_record(root, at, "MODULES", modules_sector, sector_size, true);
+
+    std::vector<u8> modules(sector_size);
+    at = 0;
+    put_record(modules, at, std::string(1, '\0'), modules_sector, sector_size, true);
+    put_record(modules, at, std::string(1, '\1'), root_sector, sector_size, true);
+    put_record(modules, at, "SIO2MAN.IRX;1", 40, 5000, false);
+
+    const auto files =
+        list_disc_files(reader_for({{16, volume}, {root_sector, root}, {modules_sector, modules}}));
+
+    REQUIRE(files.size() == 2);
+    CHECK(files[0].path == "SYSTEM.CNF");
+    CHECK(files[0].first == config_sector);
+    CHECK(files[0].sectors == 1);
+    CHECK(files[1].path == "MODULES/SIO2MAN.IRX");
+    CHECK(files[1].first == 40);
+    CHECK(files[1].sectors == 3);
+}
+
+TEST_CASE("a disc that isn't ISO9660 has no files") {
+    CHECK(list_disc_files(reader_for({})).empty());
+}

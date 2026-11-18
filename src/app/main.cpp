@@ -8,6 +8,7 @@
 #include "ee/ee_state.h"
 #include "host/audio.h"
 #include "host/window.h"
+#include "iop/disc_boot.h"
 #include "iop/disc_image.h"
 #include "iop/host_files.h"
 #include "machine/elf.h"
@@ -31,6 +32,7 @@
 #include <filesystem>
 #include <format>
 #include <fstream>
+#include <functional>
 #include <iterator>
 #include <memory>
 #include <optional>
@@ -296,6 +298,11 @@ struct Options {
     std::string_view elf_path;
     std::string_view host_path;
     std::string_view stop_on; // Stop once a console line holds this
+    // A picture taken a while after the first console line holding some text, so that runs
+    // whose timing differs can be compared at the same point in what the guest did.
+    std::string_view milestone;
+    u64 milestone_after = 0;
+    std::string_view milestone_path;
 };
 
 // The kernel starts OSDSYS here, with the machine fully set up, which is the moment to swap a
@@ -372,18 +379,121 @@ void record_gs(Ps2& ps2, const Options& options) {
     };
 }
 
+// Set once a console line holds --stop-on's text, from whichever thread printed it.
+std::atomic<bool> stop_seen = false;
+// The guest time of the first milestone holding --milestone-frame's text, once it comes.
+constexpr Tick no_milestone = ~Tick{0};
+std::atomic<Tick> milestone_seen = no_milestone;
+
+// A milestone: a console line, or the first read of a file on the disc. `time` gives its guest
+// time.
+void note_milestone(const Options& options, std::string_view text,
+                    const std::function<Tick()>& time) {
+    if (!options.milestone.empty() && milestone_seen == no_milestone &&
+        text.find(options.milestone) != std::string_view::npos) {
+        milestone_seen = time();
+    }
+}
+
+void note_console(const Options& options, std::string_view tag, std::string_view message,
+                  const std::function<Tick()>& time) {
+    if (tag != "console" && tag != "iop console") {
+        return;
+    }
+    if (!options.stop_on.empty() && message.find(options.stop_on) != std::string_view::npos) {
+        stop_seen = true;
+    }
+    note_milestone(options, message, time);
+}
+
+// Tells of the first read of each file on a disc, with its guest time: milestones a game
+// reaches, such as a film or a level loading, where it prints nothing.
+using FirstRead = std::function<void(std::string_view path, Tick time)>;
+
+class DiscReads {
+public:
+    DiscReads(std::vector<DiscFile> files, const Scheduler& scheduler, FirstRead first_read)
+        : files_{std::move(files)}, read_(files_.size()), scheduler_{scheduler},
+          first_read_{std::move(first_read)} {
+        std::ranges::sort(files_, {}, &DiscFile::first);
+    }
+
+    // From now: inserting the disc reads it, to find its program, before the guest does.
+    void start() { started_ = true; }
+
+    void read(u32 sector) {
+        if (!started_) {
+            return;
+        }
+        const auto after = std::ranges::upper_bound(files_, sector, {}, &DiscFile::first);
+        if (after == files_.begin()) {
+            return;
+        }
+        const auto file = std::prev(after);
+        const auto index = static_cast<std::size_t>(file - files_.begin());
+        if (sector - file->first < std::max<u32>(file->sectors, 1) && !read_[index]) {
+            read_[index] = true;
+            first_read_(file->path, scheduler_.now());
+        }
+    }
+
+private:
+    std::vector<DiscFile> files_;
+    std::vector<bool> read_;
+    const Scheduler& scheduler_;
+    FirstRead first_read_;
+    bool started_ = false;
+};
+
+// Reads of the disc's files, printed with --stats and watched for --milestone-frame.
+FirstRead disc_milestones(const Options& options) {
+    if (!options.stats && options.milestone.empty()) {
+        return {};
+    }
+    return [&options](std::string_view path, Tick time) {
+        if (options.stats) {
+            std::println("stats: disc at {} cycles: {}", time / ticks_per_ee_cycle, path);
+            std::fflush(stdout); // Whole, among stderr's lines in the same log
+        }
+        note_milestone(options, path, [time] { return time; });
+    };
+}
+
 // An .iso, a raw .bin or a .cue sheet. Images of plain sectors too big for a CD are DVDs.
-bool insert_disc(Ps2& ps2, const std::filesystem::path& path) {
+// `first_read`, if any, hears of the first read of each file.
+bool insert_disc(Ps2& ps2, const std::filesystem::path& path, FirstRead first_read) {
     auto opened = DiscImage::open(path);
     if (!opened) {
         std::println(stderr, "{}", opened.error());
         return false;
     }
     auto image = std::make_shared<const DiscImage>(std::move(*opened));
+    std::shared_ptr<DiscReads> reads;
+    if (first_read) {
+        // The drive is the IOP's, so its domain's time is a read's.
+        const Scheduler& scheduler = ps2.machine.scheduler(ps2.machine.domains() > 1 ? 1 : 0);
+        reads = std::make_shared<DiscReads>(
+            list_disc_files([&image](u32 sector, std::span<u8> out) { image->read(sector, out); }),
+            scheduler, std::move(first_read));
+    }
     ps2.cdvd.insert_disc(
         image->dvd() ? Cdvd::DiscType::Ps2Dvd : Cdvd::DiscType::Ps2Cd,
-        [image](u32 sector, std::span<u8> out) { image->read(sector, out); }, image->layout(),
-        [image](u32 sector, std::span<u8> out) { image->read_raw(sector, out); });
+        [image, reads](u32 sector, std::span<u8> out) {
+            if (reads) {
+                reads->read(sector);
+            }
+            image->read(sector, out);
+        },
+        image->layout(),
+        [image, reads](u32 sector, std::span<u8> out) {
+            if (reads) {
+                reads->read(sector);
+            }
+            image->read_raw(sector, out);
+        });
+    if (reads) {
+        reads->start();
+    }
     return true;
 }
 
@@ -603,7 +713,9 @@ void schedule_presses(Ps2& ps2, const Options& options) {
 class Runner {
 public:
     Runner(Ps2& ps2, const Options& options)
-        : ps2_{ps2}, save_path_{options.save_state_path},
+        : ps2_{ps2}, milestone_path_{options.milestone_path},
+          milestone_after_{options.milestone_after * ticks_per_ee_cycle},
+          save_path_{options.save_state_path},
           save_at_{options.save_state_cycle * ticks_per_ee_cycle},
           subject_{options.screenshot_subject},
           interval_{options.screenshot_interval * ticks_per_ee_cycle} {
@@ -613,6 +725,7 @@ public:
     }
 
     void run_until(Tick target) {
+        run_to_milestone(target);
         while (interval_ != 0 && next_screenshot_ <= target) {
             run_and_save(next_screenshot_);
             take_screenshot(ps2_.gs.current_frame(), subject_, next_screenshot_);
@@ -622,6 +735,10 @@ public:
     }
 
 private:
+    // Runs in hundredths of a second until the milestone's line comes, then to the picture's
+    // time, if they're before `target`.
+    void run_to_milestone(Tick target);
+
     void run_and_save(Tick target) {
         if (!save_path_.empty() && target >= save_at_) {
             ps2_.machine.run_until(save_at_);
@@ -639,6 +756,8 @@ private:
     }
 
     Ps2& ps2_;
+    std::string_view milestone_path_; // Cleared once the picture is taken
+    Tick milestone_after_;
     std::string_view save_path_;
     Tick save_at_;
     std::string_view subject_;
@@ -725,23 +844,45 @@ void print_stats(const Ps2& ps2, Tick guest, std::chrono::nanoseconds wall) {
     }
 }
 
-// Set once a console line holds --stop-on's text, from whichever thread printed it.
-std::atomic<bool> stop_seen = false;
-
-void note_console(const Options& options, std::string_view tag, std::string_view message) {
-    if (!options.stop_on.empty() && (tag == "console" || tag == "iop console") &&
-        message.find(options.stop_on) != std::string_view::npos) {
-        stop_seen = true;
+void Runner::run_to_milestone(Tick target) {
+    constexpr Tick slice = 2'949'120 * ticks_per_ee_cycle;
+    while (!milestone_path_.empty()) {
+        const Tick seen = milestone_seen;
+        if (seen != no_milestone) {
+            const Tick at = std::max(seen + milestone_after_, ps2_.machine.latest_time());
+            if (at > target) {
+                return;
+            }
+            run_and_save(at);
+            write_ppm(ps2_.gs.current_frame(), milestone_path_);
+            std::println(stderr, "milestone at cycle {}, picture at cycle {}",
+                         seen / ticks_per_ee_cycle, at / ticks_per_ee_cycle);
+            milestone_path_ = {};
+            return;
+        }
+        const Tick now = ps2_.machine.latest_time();
+        if (now >= target) {
+            return;
+        }
+        run_and_save(std::min(target, (now / slice + 1) * slice));
     }
 }
 
 int run(Ps2& ps2, u64 cycles, const Options& options) {
     int status = 0;
-    if (!options.stop_on.empty()) {
-        logging::set_sink([&options](logging::Level level, std::string_view tag,
-                                     std::string_view message) {
+    // A console line's guest time. A line comes from the EE's domain or the IOP's, on its
+    // thread, so that domain's time is the line's. The EE's console is a device, which brings
+    // its time up to date; the IOP's is caught from inside a run, so it needs the exact time.
+    Scheduler& ee_scheduler = ps2.machine.scheduler(0);
+    const Iop& iop = ps2.iop;
+    const auto line_time = [&ee_scheduler, &iop](std::string_view tag) {
+        return tag == "console" ? ee_scheduler.now() : iop.exact_time();
+    };
+    if (!options.stop_on.empty() || !options.milestone.empty()) {
+        logging::set_sink([&options, line_time](logging::Level level, std::string_view tag,
+                                                std::string_view message) {
             logging::write_to_stderr(level, tag, message);
-            note_console(options, tag, message);
+            note_console(options, tag, message, [&] { return line_time(tag); });
         });
     }
     const Tick started_at = ps2.machine.latest_time();
@@ -750,20 +891,15 @@ int run(Ps2& ps2, u64 cycles, const Options& options) {
         ps2.machine.time_host();
         ps2.gs.count_pictures();
         // Each console line with the guest time it came at, such as when a disc's program
-        // loaded. A line comes from the EE's domain or the IOP's, on its thread, so that
-        // domain's time is the line's.
-        // The EE's console is a device, which brings its time up to date; the IOP's is caught
-        // from inside a run, so it needs the exact time.
-        Scheduler& ee_scheduler = ps2.machine.scheduler(0);
-        const Iop& iop = ps2.iop;
-        logging::set_sink([&ee_scheduler, &iop, &options](logging::Level level,
-                                                          std::string_view tag,
-                                                          std::string_view message) {
+        // loaded.
+        logging::set_sink([&options, line_time](logging::Level level, std::string_view tag,
+                                                std::string_view message) {
             logging::write_to_stderr(level, tag, message);
-            note_console(options, tag, message);
+            note_console(options, tag, message, [&] { return line_time(tag); });
             if (tag == "console" || tag == "iop console") {
-                const Tick time = tag == "console" ? ee_scheduler.now() : iop.exact_time();
-                std::println("stats: {} at {} cycles: {}", tag, time / ticks_per_ee_cycle, message);
+                std::println("stats: {} at {} cycles: {}", tag,
+                             line_time(tag) / ticks_per_ee_cycle, message);
+                std::fflush(stdout); // Whole, among stderr's lines in the same log
             }
         });
     }
@@ -928,6 +1064,9 @@ int print_usage() {
     std::println(stderr, "  --host <folder>  serve the host: device from a folder");
     std::println(stderr, "  --stop-on <text>  stop once a line of the EE's or IOP's console holds "
                          "<text>, the cycles a timeout");
+    std::println(stderr, "  --milestone-frame <text> <cycles> <path>  write the frame shown <cycles> "
+                         "after the first line of the EE's or IOP's console, or the first read "
+                         "of a file on the disc, holding <text>, as a PPM");
     std::println(stderr, "  --config <path>  keep the console's settings in a file");
     std::println(stderr, "  --memcard <path>  keep a memory card in slot 1 in a file");
     std::println(stderr, "  --lookahead <cycles>  how far domains may run apart, which only");
@@ -1068,6 +1207,17 @@ int main(int argc, char** argv) {
         }
         options.stop_on = *(found + 1);
         args.erase(found, found + 2);
+    }
+
+    if (const auto found = std::ranges::find(args, std::string_view{"--milestone-frame"});
+        found != args.end()) {
+        if (args.end() - found < 4) {
+            return print_usage();
+        }
+        options.milestone = *(found + 1);
+        options.milestone_after = std::stoull(std::string{*(found + 2)});
+        options.milestone_path = *(found + 3);
+        args.erase(found, found + 4);
     }
 
     if (const auto found = std::ranges::find(args, std::string_view{"--elf"});
@@ -1304,7 +1454,7 @@ int main(int argc, char** argv) {
             }
         }
         ps2.cdvd.set_instant_reads(options.instant_disc);
-        if (!options.disc_path.empty() && !insert_disc(ps2, options.disc_path)) {
+        if (!options.disc_path.empty() && !insert_disc(ps2, options.disc_path, disc_milestones(options))) {
             std::println(stderr, "can't open {}", options.disc_path);
             return 1;
         }

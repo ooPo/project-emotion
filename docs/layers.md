@@ -249,7 +249,27 @@ the promises in [rethinking-time.md](rethinking-time.md), and it's open.
    cut"), and the scene gives the same frame threaded, three runs out of three, and on one
    thread. A test in `jit_test` cuts runs at random targets and holds them to one long run.
 5. **Tests by outcome:** milestones and scene checks across the layers, and exact hashes for the
-   reference.
+   reference. Done (2026-11-18). A run's milestones are the EE's and IOP's console lines and,
+   new, the first read of each file on the disc, with their guest times (`--stats`); its picture
+   is taken a set time after a milestone (`--milestone-frame`), so that runs whose timing differs
+   are pictured at the same point in what the guest did. `scripts/outcome.py` compares two runs:
+   the same milestones in the same order, each within a tolerance, and pictures of the same
+   scene, by their blurred difference over their content. `check-system` holds every playable
+   run of the menu and the DVD boot to the reference's, the JIT with its own costs included, and
+   `scripts/outcomes` does the same for five games booted without presses: Shadow of the
+   Colossus, Okami, Jak, Tekken 5 and Disgaea. All agree, with 250 to 280 milestones each:
+
+   | Run | Worst milestone, against the reference |
+   |---|---|
+   | Menu, interpreter / JIT | +0.05 s / -0.05 s |
+   | DVD boot, interpreter / JIT | +0.72 s / -0.07 s |
+   | Five games, JIT, threaded | -0.10 s to -0.23 s |
+   | Five games, JIT, instant disc reads | -3.3 s to -4.2 s on DVDs, in the same order |
+
+   The JIT's block costs bring it closer to the reference than the untimed interpreter in every
+   case. Recipes with presses can't be compared this way yet: their presses are timed for
+   `play`'s instant disc reads, and land elsewhere with real ones. A press timed from a milestone
+   would fix that.
 6. **States across layouts,** so the playable layer can take a run to a scene and the reference
    can carry on from there.
 
