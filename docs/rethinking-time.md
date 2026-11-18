@@ -193,8 +193,9 @@ that misses don't block (discoveries.md), so that overstates them. The plan for 
    a scene that depends on the lookahead, or speed needs it. Together they take away the
    lookahead's delay and most of its stops; the measurements above say neither is pressing yet.
    The first candidate is within the graphics domain: VIF1's writes to VU1's memory, carrying
-   their times so that VU1's loads see each as of its time. Since compiled VU1 code stops where
-   stepping does (discoveries.md), VU1 runs in bursts of a few cycles while VIF1 feeds it, which
-   cost Katamari, FFX's ruins, GT4 and SotC 16% to 41% of their speed.
+   their times so that VU1's loads see each as of its time. While compiled VU1 code stopped where
+   stepping does (discoveries.md), VU1 ran in bursts of a few cycles while VIF1 fed it, which
+   cost Katamari, FFX's ruins, GT4 and SotC 16% to 41% of their speed; since layers.md, compiled
+   blocks run whole again.
 5. Over time: fit models with the emulator's own units, replay captured game work on the console,
    and test games by what they do.

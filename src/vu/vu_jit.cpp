@@ -830,11 +830,11 @@ void call_out(Emitter& e, const void* function) {
 }
 
 // The stack: a deferred load's result, then the next PC, the pairs run so far, the PC the block
-// started at, and the cycle the burst ends on.
+// started at and the most pairs it may run.
 constexpr s32 next_slot = 16;
 constexpr s32 executed_slot = 20;
 constexpr s32 start_slot = 24;
-constexpr s32 end_slot = 32;
+constexpr s32 budget_slot = 28;
 constexpr s32 frame_size = 40; // With six pushes, this leaves the stack aligned for calls
 
 // Works out where a branch goes, into the next PC's slot, and writes a link if it has one. The
@@ -1072,9 +1072,7 @@ std::unique_ptr<VuJit::Block> VuJit::compile(u32 pc, std::span<const u8> code) {
     e.mov64(x64::r14, reinterpret_cast<u64>(settle_at_));
     e.load64(x64::r13, cycle_offset);
     e.store(x64::Width::b32, {x64::rsp, start_slot}, x64::rdx);
-    e.mov(false, x64::rcx, x64::rcx); // The budget, zero-extended
-    e.alu(true, x64::Alu::add, x64::rcx, x64::r13);
-    e.store(x64::Width::b64, {x64::rsp, end_slot}, x64::rcx);
+    e.store(x64::Width::b32, {x64::rsp, budget_slot}, x64::rcx);
     e.mov32(x64::rax, 0);
     e.store(x64::Width::b32, {x64::rsp, executed_slot}, x64::rax);
     LowerCompiler lowers{e, static_cast<u32>(data_.size())};
@@ -1118,30 +1116,6 @@ std::unique_ptr<VuJit::Block> VuJit::compile(u32 pc, std::span<const u8> code) {
         return false;
     };
 
-    // Where the burst's cycles run out, the block stops before the next pair, as
-    // VuCore::run_cycles() steps no further: a VIF may write data memory then, and when the next
-    // burst starts decides when XGKICK's packets go. The flags and ready cycles the pairs after
-    // may need are recorded before each place it may stop, as at the block's end. A branch's
-    // delay slot goes with it, so the block stops before the branch instead if the two mightn't
-    // both fit: the branch's cycle, its stall of up to three, and the slot's. Stopping early is
-    // always safe, since the pairs left are stepped; before the first pair the caller steps it.
-    std::vector<bool> exit_before(pairs, true);
-    exit_before[0] = false; // The caller only starts a block with cycles left
-    std::vector<u32> exit_slack(pairs, 0);
-    if (branches) {
-        exit_before[pairs - 1] = false;
-        exit_before[pairs - 2] = true;
-        exit_slack[pairs - 2] = vu_result_latency;
-    }
-    const auto exit_within = [&](u32 index, u32 distance) {
-        for (u32 later = index + 1; later < pairs && later <= index + distance; ++later) {
-            if (exit_before[later]) {
-                return true;
-            }
-        }
-        return false;
-    };
-
     // A test reads the flags of the last pair stamped four or more cycles before it, which, as
     // each pair takes a cycle at least, is one of the four pairs before it. So a pair's flags go
     // into the history only where a test follows within four pairs, or the block ends within
@@ -1165,10 +1139,6 @@ std::unique_ptr<VuJit::Block> VuJit::compile(u32 pc, std::span<const u8> code) {
     for (u32 index = pairs >= 4 ? pairs - 4 : 0; index < pairs; ++index) {
         flags_read[index] = true;
     }
-    for (u32 index = 0; index < pairs; ++index) {
-        flags_read[index] = flags_read[index] || exit_within(index, 4);
-    }
-    std::vector<x64::Label> exits; // To the end, from before a pair the burst has no time for
 
     for (u32 index = 0; index < pairs; ++index) {
         const u32 at = pc + index * pair_size;
@@ -1178,21 +1148,6 @@ std::unique_ptr<VuJit::Block> VuJit::compile(u32 pc, std::span<const u8> code) {
         const bool branch = branches && index == pairs - 2;
         bool has_lower = !load_i && lower != lower_nop && !branch;
         const VuAccess& access = accesses[index];
-        if (exit_before[index]) {
-            // The burst's time is up: back with this pair next, and the pairs before it run.
-            e.load(x64::Load::u64, x64::rdx, {x64::rsp, end_slot});
-            e.mov(true, x64::rax, x64::r13);
-            e.alu(true, x64::Alu::add, x64::rax, static_cast<s32>(exit_slack[index]));
-            e.alu(true, x64::Alu::cmp, x64::rax, x64::rdx);
-            const x64::Label in_time = e.jump(x64::below);
-            e.load(x64::Load::u32, x64::rax, {x64::rsp, start_slot});
-            e.alu(false, x64::Alu::add, x64::rax, static_cast<s32>(index * pair_size));
-            e.load(x64::Load::u32, x64::rcx, {x64::rsp, executed_slot});
-            e.alu(false, x64::Alu::add, x64::rcx, static_cast<s32>(index));
-            e.store(x64::Width::b32, {x64::rsp, executed_slot}, x64::rcx);
-            exits.push_back(e.jump());
-            e.bind(in_time);
-        }
         const auto could_stall = [&](s32 writer) {
             return writer < 0 ? index < 3 : static_cast<s32>(index) - writer < 4;
         };
@@ -1232,7 +1187,7 @@ std::unique_ptr<VuJit::Block> VuJit::compile(u32 pc, std::span<const u8> code) {
             }
         }
         std::vector<s32> results; // Offsets of ready cycles to record
-        const bool near_end = index + 3 >= pairs || exit_within(index, 3);
+        const bool near_end = index + 3 >= pairs;
         for (u32 n = 0; n < access.write_count; ++n) {
             const VuAccess::Fields& fields = access.writes[n];
             if (near_end || reads_soon(index, fields.reg, fields.lanes)) {
@@ -1340,18 +1295,15 @@ std::unique_ptr<VuJit::Block> VuJit::compile(u32 pc, std::span<const u8> code) {
         e.load(x64::Load::u32, x64::rax, {x64::rsp, next_slot});
         e.compare({x64::rsp, start_slot}, x64::rax);
         const x64::Label elsewhere = e.jump(x64::not_equal);
-        e.load(x64::Load::u64, x64::rdx, {x64::rsp, end_slot});
-        e.alu(true, x64::Alu::cmp, x64::r13, x64::rdx);
-        const x64::Label full = e.jump(x64::above_equal);
+        e.alu(false, x64::Alu::add, x64::rcx, static_cast<s32>(pairs));
+        e.compare({x64::rsp, budget_slot}, x64::rcx);
+        const x64::Label full = e.jump(x64::below);
         e.patch(e.jump(), top);
         e.bind(elsewhere);
         e.bind(full);
     } else {
         e.load(x64::Load::u32, x64::rax, {x64::rsp, start_slot});
         e.alu(false, x64::Alu::add, x64::rax, static_cast<s32>(pairs * pair_size));
-    }
-    for (const x64::Label exit : exits) {
-        e.bind(exit);
     }
     e.load(x64::Load::u32, x64::rcx, {x64::rsp, executed_slot});
     e.shift(true, x64::Shift::shl, x64::rcx, 32);

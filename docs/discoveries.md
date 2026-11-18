@@ -2814,6 +2814,10 @@ from 64% to 52% of real speed, FFX's ruins from 76% to 64%, GT4's race from 51% 
 opening from 34% to 20%; the rest are unchanged. Letting VU1 run long bursts again, exactly, needs
 VIF1's writes to carry their times to VU1's loads ([rethinking-time.md](rethinking-time.md)).
 
+Undone on 2026-11-18 for the JIT, which is the playable emulator's and may differ in time
+([layers.md](layers.md)): compiled blocks run whole again, and SotC's opening may end a moment
+apart compiled. The interpreter, the reference's, still stops where a burst ends.
+
 ### The EE doesn't wait for memory until it must
 
 *Measured* with `scripts/ee-timing`'s mixed pairs, 2026-11-18. A load that misses the data cache,
