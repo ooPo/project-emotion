@@ -251,6 +251,15 @@ public:
                     std::initializer_list<std::pair<u32, unsigned>> polled = {});
 
     // Messages from `from`'s domain reach `to`'s after `latency`, rather than the lookahead. See
+    // How far the leading domain may run past where it's safe to stop: see
+    // Clock::set_leader_pass(). In one domain, where nothing can depend on the host, it does
+    // nothing.
+    void let_leader_pass(Tick pass) {
+        if (machine_.clock_) {
+            machine_.clock_->set_leader_pass(pass);
+        }
+    }
+
     // Clock::set_latency(). In one domain, it does nothing.
     void set_latency(const void* from, const void* to, Tick latency) {
         if (!machine_.clock_) {

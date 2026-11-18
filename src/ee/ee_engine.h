@@ -27,6 +27,10 @@ public:
     // a run must be able to end sooner than it planned.
     virtual void set_remaining_cycles(u64) {}
 
+    // How many cycles the run may go past its budget, to stop where it would in any run: see
+    // Process::cycles_may_pass(). Set before each run, and with each new budget.
+    virtual void set_may_pass(u64) {}
+
     // Calls `action` once, when execution first reaches `address`, before that instruction runs.
     // `action` may change the state, such as to continue somewhere else.
     using Breakpoint = std::function<void(EeState&)>;

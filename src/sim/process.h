@@ -70,6 +70,15 @@ protected:
         return deadline_ > now_ ? (deadline_ - now_ + ticks_per_cycle_ - 1) / ticks_per_cycle_ : 1;
     }
 
+    // How many cycles past its limit this process may run, to finish what it's doing, without
+    // changing anything: none, unless only the run's target set the limit, which can depend on
+    // the host. Then nothing is due before the next event, the slice's end or a message, which
+    // may be up to Clock::set_leader_pass() later. A process that ends its run at a point of its
+    // own past the target, rather than at the target, then stops where it would in any run.
+    u64 cycles_may_pass() const {
+        return hard_deadline_ > deadline_ ? (hard_deadline_ - deadline_) / ticks_per_cycle_ : 0;
+    }
+
     // Lets `other` catch up to this process's time. `other` may already be ahead, so both sides
     // of any shared state must call this before touching it, for writes as well as reads.
     void sync(const Process& other);
@@ -79,7 +88,7 @@ private:
     friend class Clock;
     template <class T> friend class Channel;
 
-    void run_until(Tick deadline);
+    void run_until(Tick deadline, Tick hard_deadline);
     void stop() { fiber_.reset(); }
 
     // Suspends until wake(). `reason` must outlive the wait, and appears in deadlock reports.
@@ -92,6 +101,7 @@ private:
     Tick ticks_per_cycle_;
     Tick now_ = 0;
     Tick deadline_ = 0;
+    Tick hard_deadline_ = 0; // Where it must stop, past `deadline_` when only a target set that
     std::string_view blocked_on_;
     bool parked_ = true;
     unsigned float_mode_; // The host float mode it left off in, which its thread can't keep

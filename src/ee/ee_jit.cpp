@@ -1383,11 +1383,10 @@ bool EeJit::run_in_interpreter(EeState& state, u64 raw_and_op, u32 address, u32 
                                  EeInstruction{static_cast<u32>(raw_and_op)}, address,
                                  (left_and_delay & delay_flag) != 0);
 
-    // The block carries on only if nothing changed under it.
+    // The block carries on only if nothing changed under it, and the run has the rest of it.
     return state.pc == expected_pc && !state.in_delay_slot && forgotten == forgotten_ &&
-           state.stall == 0 &&
-           interpreter_.remaining_cycles() >= (left_and_delay & 0xFF) &&
-           !ee_interrupt_pending(state) && !interpreter_.poll_armed();
+           state.stall == 0 && has_rest(left_and_delay & 0xFF) && !ee_interrupt_pending(state) &&
+           !interpreter_.poll_armed();
 }
 
 bool EeJit::run_memory_access(EeState& state, u64 raw_and_op, u32 address, u32 pending,
@@ -1485,7 +1484,34 @@ bool EeJit::run_macro(EeState& state, u64 raw_and_op, u32 address, u32 pending,
     if (!vector_units_->execute_macro(static_cast<u32>(raw_and_op))) {
         return run_in_interpreter(state, raw_and_op, address, 0, left_and_delay); // It faults
     }
-    return interpreter_.remaining_cycles() >= (left_and_delay & 0xFF);
+    return has_rest(left_and_delay & 0xFF);
+}
+
+bool EeJit::has_rest(u32 left) {
+    // Short only by the run's target, it may pass its budget to finish the block, as run() lets a
+    // whole block; or, if something is due before then, go on to that, where any run stops.
+    if (interpreter_.remaining_cycles() < left) {
+        pass(left);
+    }
+    return interpreter_.remaining_cycles() >= left;
+}
+
+void EeJit::pass(u64 cycles) {
+    if (may_pass_ == 0) {
+        return;
+    }
+    // The run's target alone stops it short of `cycles` more, which can depend on the host, and
+    // stopping there would cut a block, changing its cost. If nothing is due before the block's
+    // end, it finishes the block and stops after it, where it would have got to in any run; if
+    // something is, it goes on to that, where any run stops.
+    const u64 over = cycles - interpreter_.remaining_cycles();
+    if (over <= may_pass_) {
+        interpreter_.set_remaining_cycles(cycles);
+        passed_ = true;
+    } else {
+        interpreter_.set_remaining_cycles(interpreter_.remaining_cycles() + may_pass_);
+    }
+    may_pass_ = 0;
 }
 
 // The checks run() makes before entering a block, in the same order, so that a chained block
@@ -1493,7 +1519,7 @@ bool EeJit::run_macro(EeState& state, u64 raw_and_op, u32 address, u32 pending,
 // memory the calling block is running from, so a block that isn't ready goes back to run().
 EeJit::ChainTarget EeJit::chain(EeState& state, u32 unreported, ChainLink& link) {
     interpreter_.spend(state, unreported);
-    if (interpreter_.remaining_cycles() == 0 || state.in_delay_slot ||
+    if (passed_ || interpreter_.remaining_cycles() == 0 || state.in_delay_slot ||
         ee_interrupt_pending(state) || interpreter_.tracing() || interpreter_.poll_armed()) {
         return {nullptr, nullptr};
     }
@@ -1512,6 +1538,9 @@ EeJit::ChainTarget EeJit::chain(EeState& state, u32 unreported, ChainLink& link)
     }
 
     if (block->cycles > interpreter_.remaining_cycles()) {
+        if (may_pass_ != 0) {
+            return {nullptr, nullptr}; // run() finishes it, past the budget (see there)
+        }
         block = shorter_block(*block, interpreter_.remaining_cycles());
         if (block == nullptr) {
             return {nullptr, nullptr};
@@ -1611,12 +1640,17 @@ EeEngine::Counts EeJit::counts() const {
 }
 
 u64 EeJit::run(EeState& state, u64 max_cycles) {
-    interpreter_.set_remaining_cycles(max_cycles);
+    // Whether a poll loop's pass is skipped depends on the run having time for it, which mustn't
+    // depend on where the host stopped the run; skipped, it spends the run, idle, either way.
+    interpreter_.set_remaining_cycles(max_cycles + may_pass_);
     if (interpreter_.start_run(state)) {
         return interpreter_.take_elapsed_cycles();
     }
+    interpreter_.set_remaining_cycles(max_cycles);
+    passed_ = false;
 
-    while (interpreter_.remaining_cycles() > 0) {
+    // Having passed the target to finish a block, the run stops after it.
+    while (interpreter_.remaining_cycles() > 0 && !passed_) {
         if (state.stall != 0) {
             interpreter_.spend_stall(state);
             continue;
@@ -1628,6 +1662,9 @@ u64 EeJit::run(EeState& state, u64 max_cycles) {
             block = find_block(state);
         }
 
+        if (block != nullptr && block->cycles > interpreter_.remaining_cycles()) {
+            pass(block->cycles);
+        }
         bool cut_short = false;
         if (block != nullptr && block->cycles > interpreter_.remaining_cycles()) {
             block = shorter_block(*block, interpreter_.remaining_cycles());

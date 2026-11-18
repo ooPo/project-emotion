@@ -27,8 +27,9 @@ void Process::sync(const Process& other) {
 
 // A process runs in the host float mode it left off in, and whatever runs it gets its own back,
 // since the mode belongs to the thread and a process can stop anywhere.
-void Process::run_until(Tick deadline) {
+void Process::run_until(Tick deadline, Tick hard_deadline) {
     deadline_ = deadline;
+    hard_deadline_ = std::max(deadline, hard_deadline);
     const unsigned outer = host_float::current();
     host_float::set(float_mode_);
     fiber_->resume();

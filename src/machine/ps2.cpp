@@ -269,6 +269,10 @@ Ps2 make_ps2(std::span<const u8> bios, Tick lookahead, Ps2Layout layout) {
     };
     dmac.publish_signals();
 
+    // A compiled block of the EE's costs what its instructions do together, so cutting one where
+    // a run happens to stop would change the cycles; the EE finishes it instead (EeJit::run()).
+    m.let_leader_pass(256 * ticks_per_ee_cycle);
+
     Machine machine = m.build();
     Scheduler& iop_scheduler = machine.scheduler(machine.domains() > 1 ? 1 : 0);
     return Ps2{

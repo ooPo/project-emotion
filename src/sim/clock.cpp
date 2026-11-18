@@ -337,7 +337,11 @@ Tick Clock::safe_time(const Domain& domain) const {
         if (other.get() == &domain) {
             continue;
         }
-        safe = std::min(safe, bound(*other, domain));
+        Tick limit = bound(*other, domain);
+        if (domain.index == 0 && limit != never) {
+            limit = limit > leader_pass_ ? limit - leader_pass_ : 0; // Room to pass a stop
+        }
+        safe = std::min(safe, limit);
     }
     return safe;
 }
@@ -468,8 +472,12 @@ void Clock::step(Domain& domain, Tick safe) {
         // Messages due exactly at `safe` wait for the next step, which delivers them before the
         // events at that time, as every delivery is.
         // A run can end early, where a reader made room for an item waiting for it.
-        const Tick due = std::min(next_delivery(domain), safe);
-        const Tick reached = domain.scheduler->run_until(due);
+        const Tick next = next_delivery(domain);
+        const Tick due = std::min(next, safe);
+        // Where it's safe to stop can depend on the host, so the leader may pass it, short of
+        // the next message.
+        const Tick pass = domain.index == 0 && due < next ? std::min(leader_pass_, next - due) : 0;
+        const Tick reached = domain.scheduler->run_until(due, pass);
         domain.scheduler->reach(reached);
         if (reached >= safe) {
             break;

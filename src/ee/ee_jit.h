@@ -38,6 +38,7 @@ public:
     u64 run(EeState& state, u64 max_cycles) override;
     u64 take_elapsed_cycles() override { return interpreter_.take_elapsed_cycles(); }
     void set_remaining_cycles(u64 cycles) override { interpreter_.set_remaining_cycles(cycles); }
+    void set_may_pass(u64 cycles) override { may_pass_ = cycles; }
     void set_breakpoint(u32 address, Breakpoint action) override {
         interpreter_.set_breakpoint(address, std::move(action));
     }
@@ -52,6 +53,11 @@ public:
     u64 skipped_cycles() const override { return interpreter_.skipped_cycles(); }
     void serialize(StateArchive& archive) override { interpreter_.serialize(archive); }
     Counts counts() const override;
+
+    // Whether the run has the `left` cycles a block still costs, after a call out.
+    bool has_rest(u32 left);
+    // Lets the run pass its target to have `cycles` more, if it may; see EeEngine::set_may_pass().
+    void pass(u64 cycles);
 
     // Counts an instruction a block calls out for, by instruction.
     void count_call(u64 raw_and_op) { ++called_[raw_and_op >> 32]; }
@@ -165,6 +171,8 @@ private:
     VectorUnits* vector_units_;
     EeInterpreter interpreter_;
     bool unit_costs_ = false;
+    u64 may_pass_ = 0;    // How far the run may go past its budget; see EeEngine::set_may_pass()
+    bool passed_ = false; // It went past to finish a block, and stops after it
 
     std::span<u8> code_;
     std::size_t code_used_ = 0;

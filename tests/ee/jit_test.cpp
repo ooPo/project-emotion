@@ -424,3 +424,38 @@ TEST_CASE("a compiled branch pairs with its delay slot, wherever it falls") {
         CHECK(passes <= expected);
     }
 }
+
+TEST_CASE("compiled blocks run the same however a run's target cuts them, given room to pass it") {
+    // With threads, where a run's target falls depends on the host. Blocks cost what their
+    // instructions do together, so one cut short would cost differently; given room to pass the
+    // target, the JIT finishes the block instead, and stops where one long run would.
+    for (u32 seed = 1; seed <= 100; ++seed) {
+        INFO("seed " << seed);
+        std::mt19937 random{seed};
+        const std::vector<u32> program = random_program(random, 64 + seed % 192);
+
+        Rig whole{true, nullptr, false};
+        Rig cut{true, nullptr, false};
+        whole.load(program);
+        cut.load(program);
+        seed_registers(random, whole.state);
+        cut.state = whole.state;
+
+        // Runs to `target` as the scheduler does, from wherever the last run ended.
+        constexpr u64 room = 256;
+        const auto run_to = [](Rig& rig, u64 target) {
+            while (rig.state.cycles < target) {
+                rig.engine->set_may_pass(room);
+                rig.engine->run(rig.state, target - rig.state.cycles);
+            }
+        };
+        constexpr u64 end = 20'000;
+        run_to(whole, end);
+        for (u64 target = 0; target < end;) {
+            target = std::min(end, target + 1 + random() % 400);
+            run_to(cut, target);
+        }
+        CHECK(whole.state.cycles == cut.state.cycles);
+        check_same(whole, cut);
+    }
+}

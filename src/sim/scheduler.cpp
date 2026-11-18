@@ -16,7 +16,7 @@ constexpr Tick never = std::numeric_limits<Tick>::max();
 
 } // namespace
 
-Tick Scheduler::run_until(Tick target) {
+Tick Scheduler::run_until(Tick target, Tick may_pass) {
     // Events and the scheduler's own code run in the standard float mode, whichever thread runs
     // them and whatever mode it was in; each process brings its own.
     const host_float::StandardRounding standard;
@@ -104,8 +104,13 @@ Tick Scheduler::run_until(Tick target) {
             next->resume_idle_ = false;
         }
 
+        // Stopped only by the target, it may pass it, as far as the next thing due.
+        Tick hard = limit;
+        if (limit == target && target < next_event && target < slice_end && may_pass != 0) {
+            hard = std::min({target + may_pass, next_event, slice_end});
+        }
         current_ = next;
-        next->run_until(limit);
+        next->run_until(limit, hard);
         current_ = nullptr;
 
         // Stopped by the target before its slice ended, it owns the rest of the slice.
@@ -198,6 +203,7 @@ void Scheduler::serialize(StateArchive& archive) {
     for (Process* process : processes_) {
         archive(process->now_, process->deadline_, process->idle_, process->resume_idle_,
                 process->idle_since_, process->idle_until_);
+        process->hard_deadline_ = process->deadline_;
     }
 }
 
@@ -228,6 +234,7 @@ Process& Scheduler::current() const {
 void Scheduler::limit_running(Tick limit) {
     if (current_ != nullptr) {
         current_->deadline_ = std::min(current_->deadline_, limit);
+        current_->hard_deadline_ = std::min(current_->hard_deadline_, limit);
     }
 }
 

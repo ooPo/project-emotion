@@ -237,7 +237,17 @@ the promises in [rethinking-time.md](rethinking-time.md), and it's open.
    (ee-hardware.md). `--unit-costs` makes it charge one cycle an instruction, as the interpreter
    does untimed, so that `jit_test`, `check-system --jit` and the probes' `--jit` hold its work
    to the interpreter's exactly.
-4. **VU1's compiled code** runs whole programs again.
+4. **VU1's compiled code** runs whole programs again. Done (2026-11-18): 9dc96e8's stops inside
+   compiled blocks are gone, and blocks run whole, past where a burst ends; the interpreter still
+   stops there. `check-system --jit` is unchanged. VU1-heavy scenes are back to their speed before
+   9dc96e8: Katamari 64%, FFX's ruins 76%, GT4 49%, SotC 34%.
+
+   Doing it showed that step 3 had broken a promise: Shadow of the Colossus's opening ended on a
+   different frame each run, threaded. Block costs depend on where a block starts, and with
+   threads, where the EE's runs stop depends on the host, cutting blocks in different places.
+   The EE now finishes a block past such a stop (architecture.md, "A compiled EE block isn't
+   cut"), and the scene gives the same frame threaded, three runs out of three, and on one
+   thread. A test in `jit_test` cuts runs at random targets and holds them to one long run.
 5. **Tests by outcome:** milestones and scene checks across the layers, and exact hashes for the
    reference.
 6. **States across layouts,** so the playable layer can take a run to a scene and the reference

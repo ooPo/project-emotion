@@ -63,6 +63,12 @@ public:
     // far behind it falls. Only the leader changes it, from its own thread, while the follower
     // can't move: through synchronize(), standing at the leader's time, or between runs.
     void set_quiet(Scheduler& follower, bool quiet);
+
+    // How far the leader may run past where it's safe to stop, to finish what it's doing, such as
+    // a compiled block of the EE's whose cost would change if it were cut. It's kept that much
+    // further from its followers, so that it still has their messages before their time. At most
+    // half the lookahead. Set it before the first run.
+    void set_leader_pass(Tick pass) { leader_pass_ = std::min(pass, lookahead_ / 2); }
     Tick lookahead() const { return lookahead_; }
 
     // Where the last run_until() left every domain.
@@ -268,6 +274,7 @@ private:
     bool step_followers();
 
     Tick lookahead_;
+    Tick leader_pass_ = 0;
     std::vector<Tick> latency_; // By sender, then receiver
     Tick time_ = 0;
     std::vector<std::unique_ptr<Domain>> domains_;

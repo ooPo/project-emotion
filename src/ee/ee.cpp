@@ -29,6 +29,7 @@ void Ee::main() {
                 rounding.emplace();
             }
             count_unrun_cycles();
+            engine_->set_may_pass(cycles_may_pass());
             spent = engine_->run(state_, cycles_until_limit());
         }
         if (engine_->ended_idle()) {
@@ -70,4 +71,5 @@ void Ee::catch_up() {
 
 void Ee::update_budget() {
     engine_->set_remaining_cycles(cycles_until_limit());
+    engine_->set_may_pass(cycles_may_pass());
 }

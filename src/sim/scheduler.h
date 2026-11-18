@@ -50,8 +50,10 @@ public:
 
     // Runs until every runnable process has reached `target`, firing events before that time, and
     // returns where it stopped: `target`, or earlier if an event asked to end the run early. An
-    // exception from a process ends the run.
-    Tick run_until(Tick target);
+    // exception from a process ends the run. Nothing is due for up to `may_pass` after `target`,
+    // so a process may run that far past it to finish what it's doing; see
+    // Process::cycles_may_pass().
+    Tick run_until(Tick target, Tick may_pass = 0);
 
     // From an event, in a domain without processes: the run ends after it, at its time, so that
     // the clock can deliver something that couldn't wait for the run's end.

@@ -197,6 +197,16 @@ likewise deliver each item at its own time, never in batches made per run. Today
 message per quadword, delivered between run segments; a stream holding items marked "not
 before" would avoid a segment per item.
 
+**A compiled EE block isn't cut where the host stopped a run.** The JIT charges each block what
+its instructions cost together (layers.md), so cutting one short, and running the rest as a
+shorter block or one instruction at a time, would cost differently. Where the leader's run stops
+depends on how far its followers have got, which the host decides; only events, slice ends and
+messages fall where guest time puts them. So when the run's target alone stops it, the scheduler
+lets the process pass the target, up to the next thing due and at most 256 cycles
+(`Process::cycles_may_pass()`), and the JIT finishes the block it's in and stops after it. If
+something is due within the block, it runs on to that, as any run would. The clock keeps the
+leader those 256 cycles further from its followers, so it still has their messages in time.
+
 **Choosing `L`.** It bounds how far the leader runs ahead, and delays the followers' messages to
 it: interrupts, SIF0's data, GS downloads. A few thousand cycles keeps those delays where they
 are today. Blanking needs no messages at all once both sides work it out from the time.
