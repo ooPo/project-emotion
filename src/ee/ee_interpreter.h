@@ -2,7 +2,7 @@
 
 #include "bus/bus.h"
 #include "ee/ee_decoder.h"
-#include "ee/ee_cost_model.h"
+#include "ee/ee_timing.h"
 #include "ee/ee_engine.h"
 #include "ee/ee_mmu.h"
 #include "ee/ee_poll_skip.h"
@@ -180,8 +180,8 @@ private:
     }
 
     template <class T> T load(EeState& state, u32 address, EeAccess access = EeAccess::Load);
-    // What kind of memory an access reaches, for ee_cost_model.h.
-    ee_cost_model::Kind cost_kind(const EeTranslation& target) const;
+    // What kind of memory an access reaches, for the timing.
+    ee_timing::Memory memory_kind(const EeTranslation& target) const;
     // Waits until the last MULT's or DIV's result is in HI and LO.
     void wait_for_hilo(EeState& state);
     template <class T> void store(EeState& state, u32 address, T value);

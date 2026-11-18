@@ -225,7 +225,7 @@ the promises in [rethinking-time.md](rethinking-time.md), and it's open.
    own, and the EE's test programs pass in both layouts.
 2. **The EE interpreter as the reference:** its timing is `ee_timing.h`, or the waits by region
    for the JIT's call-outs. The cost model comes out, and the JIT's way in shrinks to running one
-   instruction. Poll skipping has moved out (2026-11-18): it's `EePollSkip`, which the playable
+   instruction. The cost model is gone (2026-11-18). Poll skipping has moved out (2026-11-18): it's `EePollSkip`, which the playable
    emulator's interpreter and JIT turn on and the reference leaves off. Idle skipping stays in
    both, for the reason below.
 3. **The EE JIT's timing:** each block is charged a cost from `ee_timing.h`'s rules, worked out

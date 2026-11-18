@@ -4,7 +4,6 @@
 #include "ee/ee_exceptions.h"
 #include "ee/ee_fpu.h"
 #include "ee/ee_mmi.h"
-#include "ee/ee_cost_model.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -14,12 +13,6 @@
 #include <utility>
 
 namespace {
-
-// ee_cost_model.h's summary goes out at exit; and whether the last fetch went through the cache.
-struct CostModelReport {
-    ~CostModelReport() { ee_cost_model::report(); }
-} cost_model_report;
-bool cost_model_fetch_cached = true;
 
 // Unwinds a faulting instruction to step(), before it can write any result. This stays within one
 // instruction, so it never crosses a fiber switch.
@@ -346,19 +339,12 @@ void EeInterpreter::step(EeState& state) {
             address_error(state, address, EeException::AddressErrorLoad);
         }
 
-        // The cost model, an instrument switched on by PS2EMU_EE_MODEL, sees each instruction
-        // after it runs, with what it fetched and touched, and the waits it was charged.
-        ee_cost_model::Model* const cost = ee_cost_model::model();
-        if (cost != nullptr) {
-            cost->access_count = 0;
-        }
         const EeInstruction in{load<u32>(state, address, EeAccess::Fetch)};
         ee_timing::Decoded timing;
         if (timed_) {
             timing = issue(state, address, in.raw);
             issued = true;
         }
-        const u32 stall_before = state.stall;
 
         if (trace_hook_) {
             trace_hook_(state, address, in.raw);
@@ -379,19 +365,6 @@ void EeInterpreter::step(EeState& state) {
         execute(state, op, in, address);
         if (timed_) {
             retire(state, timing, address, in_delay_slot);
-        }
-        if (cost != nullptr) {
-            cost->instruction(address, in.raw, cost_model_fetch_cached, state.stall - stall_before,
-                              state.cycles);
-            if (op == EeOp::Cache) {
-                cost->cache_op(in.rt(), low_word(state, in.rs()) + static_cast<u32>(in.signed_immediate()));
-            }
-            if ((in.raw & 0xFFE0FFFF) == 0x40004800) { // MFC0 rt, Count
-                if (std::FILE* f = ee_cost_model::counts_file()) {
-                    std::fprintf(f, "count %08x model %llu emulator %u\n", address,
-                                 (unsigned long long)cost->cycle, state.cop0[cop0::count]);
-                }
-            }
         }
     } catch (const GuestException& guest) {
         if (timed_) {
@@ -488,8 +461,8 @@ EeTranslation EeInterpreter::translate(EeState& state, u32 address, EeAccess acc
 }
 
 
-ee_cost_model::Kind EeInterpreter::cost_kind(const EeTranslation& target) const {
-    using ee_cost_model::Kind;
+ee_timing::Memory EeInterpreter::memory_kind(const EeTranslation& target) const {
+    using Kind = ee_timing::Memory;
     if (target.scratchpad) {
         return Kind::Scratchpad;
     }
@@ -551,15 +524,6 @@ template <class T> T EeInterpreter::load(EeState& state, u32 address, EeAccess a
     if (timed_ && access == EeAccess::Fetch) {
         fetch_target_ = target;
     }
-    if (ee_cost_model::Model* const cost = ee_cost_model::model()) {
-        const ee_cost_model::Kind kind = cost_kind(target);
-        if (access == EeAccess::Fetch) {
-            cost_model_fetch_cached =
-                kind == ee_cost_model::Kind::Cached || target.address >= main_memory_end;
-        } else {
-            cost->data({target.address, access == EeAccess::Store, kind});
-        }
-    }
     T value;
     if (target.scratchpad) {
         std::memcpy(&value, state.scratchpad.data() + target.address, sizeof(T));
@@ -579,7 +543,7 @@ template <class T> T EeInterpreter::load(EeState& state, u32 address, EeAccess a
         const u32 wait =
             target.scratchpad || access != EeAccess::Load ? 0 : load_wait(target, accelerated_line);
         ee_timing::State& t = state.timing;
-        state.stall += t.data(cost_kind(target), target.address, false, sizeof(T), wait,
+        state.stall += t.data(memory_kind(target), target.address, false, sizeof(T), wait,
                               t.issued_at + (state.stall - t.stall_at_issue));
     }
     if constexpr (sizeof(T) <= sizeof(u64)) {
@@ -598,11 +562,8 @@ template <class T> void EeInterpreter::store(EeState& state, u32 address, T valu
     const EeTranslation target = translate(state, address, EeAccess::Store);
     if (timed_) {
         ee_timing::State& t = state.timing;
-        state.stall += t.data(cost_kind(target), target.address, true, sizeof(T), 0,
+        state.stall += t.data(memory_kind(target), target.address, true, sizeof(T), 0,
                               t.issued_at + (state.stall - t.stall_at_issue));
-    }
-    if (ee_cost_model::Model* const cost = ee_cost_model::model()) {
-        cost->data({target.address, true, cost_kind(target)});
     }
     if (target.scratchpad) {
         std::memcpy(state.scratchpad.data() + target.address, &value, sizeof(T));

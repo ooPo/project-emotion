@@ -70,7 +70,6 @@ in the data cache, so each suite's first test read whatever memory held before.
 | `scripts/ee-timing` | `ee_timing.c` | The EE's core timed with Count: issue, the multiplier, divider and FPU, loads and stores cached, missing, uncached, accelerated and to the scratchpad, register reads, the instruction cache | none | whole emulator | `ee-timing.out.gz` (printed lines) |
 | `scripts/gif-dma-probe` | `gif_dma_probe.c` | DMA to the GIF, normal and chained, with TTE and without, packets ended and left open; GIF_STAT and the GIF's tag registers read after each | none | whole emulator | `gif-dma.out.gz` (printed lines) |
 | `scripts/vpu-stat-probe` | `vpu_stat_probe.c` | VPU_STAT, VIF0_STAT and D0_CHCR read as fast as possible while VIF0 takes an UNPACK, an MSCAL or both, and while VU0 runs from VCALLMS | none | whole emulator | `vpu-stat.out.gz` (printed lines) |
-| `scripts/ee-cost-model` | `ee_timing.c` | `src/ee/ee_cost_model.h`, the caches, dual issue and latencies, held to the console's `ee_timing` answers; and summaries of game scenes run through it | none | interpreter, with `PS2EMU_EE_MODEL` | uses `ee-timing.out.gz` |
 | `scripts/ee-probe` | `ee_probe.c` | PRId, FCR0, INT0's and INT1's delays, unnamed registers, scratchpad transfers back to back and how long a DMAC access waits for one | none | by hand | printed |
 | `scripts/gif-probe` | `gif_probe.c` | The GIF's arbitration when PATH3 stops mid-IMAGE | none | by hand | printed |
 | `scripts/vif-probe` | `vif_probe.c` | What VIF1 takes of a DMA tag with TTE, mid-UNPACK | none | by hand | printed |

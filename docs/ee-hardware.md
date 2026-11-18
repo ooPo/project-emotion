@@ -143,15 +143,16 @@ throughout.
 
 ## What the rest would cost games
 
-`src/ee/ee_cost_model.h` is an instrument that the timing doesn't use, and it came before the
-mixed pairs above: it makes every wait block, so its misses cost games more than the console's do,
+This was measured with `src/ee/ee_cost_model.h`, an instrument that the timing didn't use,
+removed on 2026-11-18 once `ee_timing.h` had replaced it (it's in the history before then, with
+`scripts/ee-cost-model`). It came before the mixed pairs above: it makes every wait block, so its misses cost games more than the console's do,
 which carry on past them. The figures below overstate misses for that reason; the timed core will
 measure scenes again when the JIT has it. It sends the instructions
 the interpreter runs through what the tables above describe: a 16 KB instruction cache and an 8 KB
 data cache, both two-way with 64-byte lines; RDRAM's open page; and an in-order scoreboard that
 issues two instructions a cycle where they don't depend on each other, with the measured
 latencies, a bubble after a jump (two after JR and JALR), and the waits the emulator already
-charges. `scripts/ee-cost-model check` holds it to `ee_timing`: it comes within 15% of the console
+charges. `scripts/ee-cost-model check` held it to `ee_timing`: it comes within 15% of the console
 on every test but the uncached-accelerated ones, including dual issue (0.59 against 0.56),
 calls (1.30 against 1.28), code that misses the instruction cache (3.07 against 3.06), and store
 misses, which fill their line and wait as load misses do, with a dirty line's write-back on top.
