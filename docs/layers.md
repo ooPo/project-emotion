@@ -73,9 +73,17 @@ The rule that divides what may differ from what may not:
 - **The time may be approximate.** A fast engine may charge a cheaper estimate of how long work
   takes, such as one cost per block worked out when it's compiled, or a cost per memory region in
   place of a cache. It may also synchronise less often, or skip idle time.
-- **HLE is the one exception to the work rule,** and it's bounded. It replaces work with the same
+- **HLE is one exception to the work rule,** and it's bounded. It replaces work with the same
   effect at an interface the guest can see, such as an IOP module's RPC replies. What crosses that
   interface must be what the reference would send.
+- **Fast floats are the other.** The vector units' arithmetic may use the host's SIMD, with the
+  PS2's clamping and rounding toward zero. Their results may differ from the exact floats in the
+  last place, with the same zero and sign flags, and underflow flagged where non-zero operands
+  give zero but not for an exact cancellation (discoveries.md). The reference always uses the
+  exact floats. `vu_arithmetic_test` holds the fast floats to that bound, and tests that require
+  the same work of two engines, such as a JIT against the interpreter, also run with exact floats.
+  `--exact-floats` rules floats out when a game goes wrong. Where a game could notice, such as a
+  comparison that flips, the outcome checks below are what catch it.
 
 Timing is where games are sensitive, so "approximate" still has limits. A fast path's timing
 must stay on the same side of every race a game depends on. In practice that means:
@@ -158,9 +166,8 @@ code the JIT hands back to the interpreter. The cost model can go.
 
 **What already fits.** The GS has the software renderer as its reference and the GPU as an
 engine that's exact in its work. The VU's fast floats are a playable-layer engine in all but
-name, but they break the work rule. They're within the last place of the exact floats, not equal
-to them, so they need either a stated exception or a differential test that shows where they
-differ.
+name. They're within the last place of the exact floats, not equal to them, so they're a stated
+exception to the work rule (above).
 
 **Open questions.**
 
