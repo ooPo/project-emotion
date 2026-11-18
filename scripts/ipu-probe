@@ -829,7 +829,7 @@ def main():
     args = parser.parse_args()
     global REPORT
     REPORT = args.report
-    EMULATOR_FLAGS[:] = (["--jit"] if args.jit else []) + ([] if args.vulkan else ["--software-gs"])
+    EMULATOR_FLAGS[:] = (["--jit", "--unit-costs"] if args.jit else []) + ([] if args.vulkan else ["--software-gs"])
     WORK.mkdir(parents=True, exist_ok=True)
     failures = 0
     suites = []

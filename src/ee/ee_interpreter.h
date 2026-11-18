@@ -101,27 +101,6 @@ public:
         }
         step(state);
     }
-    bool timed() const { return timed_; }
-    // With timing, for a JIT: issues an instruction fetched from `physical`, through the
-    // instruction cache if `cached`, as step() would; then, once it has run, retires it with the
-    // way the program goes on, spends its wait as run() would, and says whether the next
-    // instruction may run without returning to run(): if there's time left and no interrupt.
-    void timed_issue(EeState& state, u32 address, u32 raw, u32 physical, bool cached);
-    // The same, decoded already.
-    void timed_issue(EeState& state, u32 address, const ee_timing::Decoded& decoded, u32 physical,
-                     bool cached) {
-        issued_ = decoded;
-        const ee_timing::Issue issue =
-            state.timing.issue(issued_, address, state.cycles, physical, cached);
-        if (issue.spent != 0) {
-            spend(state, 1);
-        }
-        state.stall += issue.wait;
-        state.timing.stall_at_issue = state.stall;
-    }
-    bool timed_retire(EeState& state, u32 address, ee_timing::Flow flow);
-    // The same, for an instruction execute_fetched() ran, with the flow as it left it.
-    bool timed_retire_fetched(EeState& state, u32 address, bool in_delay_slot);
     u64 remaining_cycles() const { return remaining_cycles_; }
     // Where an instruction would be fetched from, or nothing if fetching it would fault.
     std::optional<EeTranslation> fetch_translation(EeState& state, u32 address);
@@ -197,7 +176,6 @@ private:
     VectorUnits* vector_units_;
     bool timed_ = false;
     EeTranslation fetch_target_{}; // Where the last fetch went, for the timing
-    ee_timing::Decoded issued_{};  // The instruction issued last, for the timing
     TraceHook trace_hook_;
     Breakpoint breakpoint_;
     u32 breakpoint_address_ = 0;

@@ -134,12 +134,16 @@ round or 5%, whichever is more. The other 17 are the two effects it leaves out, 
 fetched before a loop and the even-aligned chain. With it, the interpreter boots the BIOS to the
 browser at about four-fifths of its speed.
 
-The JIT charges exactly as the interpreter does: integer instructions, branches, and loads and
-stores on its fast path are compiled, each issued and retired through the same timing, a load
-or store charged at its physical address in the data cache; CACHE and the coprocessors go to the
-interpreter. It's exact, on random programs cut into slices of every size and on games, but slow:
-Sonic's first 70 seconds run at 29% of real speed, against 126% untimed, with the EE busy
-throughout.
+The JIT, the playable emulator's (docs/layers.md), charges an estimate from the same rules:
+each block's cost is worked out once, as it's compiled, by running its instructions through
+`ee_timing.h` with every register ready and every access hitting the caches. So it has dual
+issue, fetch by doublewords, the latencies within a block and the taken-branch bubble, but no
+cache misses, and no pairing across blocks; what memory, devices and HI and LO wait, the
+interpreter's untimed path charges as it runs. Against the console's `ee_timing` answers it's
+within 1 cycle a round or 5% on 57 of 97 tests, against the timed interpreter's 86; most of the
+rest are misses. It runs as fast as the JIT did untimed. An exact timed JIT was built first
+(69c54c9, d81a800), held to the interpreter instruction for instruction, and ran at a quarter
+of the speed.
 
 ## What the rest would cost games
 

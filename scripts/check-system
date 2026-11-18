@@ -10,8 +10,10 @@ exits with an error if any check fails. Frame hashes are compared with tests/sys
 console settings again, and --only runs the checks with that text in their names. A check skips,
 rather than fails, if something it needs is missing: a ROM from roms/, or the toolchain.
 
---jit runs everything with the EE JIT, which must give exactly the interpreter's results, so it
-compares with the same hashes and can't record new ones. Drawing is on the GPU where there's a
+--jit runs everything with the EE JIT, charging one cycle an instruction as the interpreter does
+(--unit-costs), so it must give exactly the interpreter's results: it compares with the same
+hashes and can't record new ones. Its own costs for each block are an estimate, which the
+benchmark's scenes cover. Drawing is on the GPU where there's a
 Vulkan device; --software-gs draws on the CPU instead, which must give exactly the same pictures.
 The checks ending in -ref run the reference (--reference, docs/layers.md): one domain,
 interpreted, with every timing measured on a PS2. They keep hashes of their own, and the flags
@@ -293,7 +295,9 @@ def main():
     if options.jit:
         if options.update:
             sys.exit("the JIT must match the interpreter's hashes, so --jit can't record them")
-        ENGINE.append("--jit")
+        # One cycle an instruction, as the interpreter charges, so that the JIT's work is held to
+        # it exactly; its own costs are an estimate (docs/layers.md).
+        ENGINE.extend(["--jit", "--unit-costs"])
     if options.software_gs:
         if options.update:
             sys.exit("the CPU must match the GPU's pictures, so --software-gs can't record them")

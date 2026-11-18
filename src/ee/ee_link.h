@@ -9,7 +9,8 @@
 struct EeLinkCheck {
     s32 entry_offset;     // The next block's way in, or null
     s32 epoch_offset;     // The link epoch it was made in
-    s32 length_offset;    // The next block's length
+    s32 length_offset;    // The next block's length, in instructions
+    s32 cycles_offset;    // And in cycles
     s32 pc_offset;        // The address it was made for, for an exit whose target is in R12
     const u64* epoch;     // The link epoch now
     const u64* remaining; // The cycles left in the run

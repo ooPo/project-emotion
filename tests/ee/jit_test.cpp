@@ -5,7 +5,6 @@
 #include "vu/vector_unit.h"
 
 #include <catch2/catch_test_macros.hpp>
-#include <catch2/generators/catch_generators.hpp>
 #include <cstring>
 #include <initializer_list>
 #include <memory>
@@ -38,17 +37,16 @@ constexpr u32 jump(u32 opcode, u32 address) {
 
 // One machine, running one engine.
 struct Rig {
-    // With `timed`, both engines charge by ee_timing.h.
-    explicit Rig(bool jit, VectorUnits* vector_units = nullptr, bool timed = false) {
+    explicit Rig(bool jit, VectorUnits* vector_units = nullptr, bool unit_costs = true) {
         bus.map_memory(0, ram, Bus::Access::ReadWrite);
         if (jit) {
+            // One cycle an instruction, as the interpreter charges, so that both stop at the same
+            // instruction and their results can be compared exactly.
             auto compiled = std::make_unique<EeJit>(bus, vector_units);
-            compiled->use_timing(timed);
+            compiled->use_unit_costs(unit_costs);
             engine = std::move(compiled);
         } else {
-            auto interpreted = std::make_unique<EeInterpreter>(bus, vector_units);
-            interpreted->use_timing(timed);
-            engine = std::move(interpreted);
+            engine = std::make_unique<EeInterpreter>(bus, vector_units);
         }
         state.jump_to(code_base);
     }
@@ -74,7 +72,7 @@ struct Rig {
     std::unique_ptr<EeEngine> engine;
 };
 
-void check_same(Rig& interpreted, Rig& compiled, bool timed = false) {
+void check_same(Rig& interpreted, Rig& compiled) {
     const EeState& a = interpreted.state;
     const EeState& b = compiled.state;
 
@@ -92,12 +90,6 @@ void check_same(Rig& interpreted, Rig& compiled, bool timed = false) {
     for (u32 reg = 0; reg < 32; ++reg) {
         INFO("COP0 register " << reg);
         CHECK(a.cop0[reg] == b.cop0[reg]);
-    }
-
-    CHECK(a.cycles == b.cycles);
-    CHECK(a.stall == b.stall);
-    if (timed) {
-        CHECK(std::memcmp(&a.timing, &b.timing, sizeof(a.timing)) == 0);
     }
 
     const auto memory_a = interpreted.ram.bytes();
@@ -213,22 +205,16 @@ void seed_registers(std::mt19937& random, EeState& state) {
 } // namespace
 
 TEST_CASE("the JIT matches the interpreter on random programs") {
-    // With timing, half the programs run in kseg0, through the caches.
-    const bool timed = GENERATE(false, true);
-    INFO("timed " << timed);
     for (u32 seed = 1; seed <= 200; ++seed) {
         INFO("seed " << seed);
         std::mt19937 random{seed};
         const std::vector<u32> program = random_program(random, 64 + seed % 192);
 
-        Rig interpreted{false, nullptr, timed};
-        Rig compiled{true, nullptr, timed};
+        Rig interpreted{false};
+        Rig compiled{true};
         interpreted.load(program);
         compiled.load(program);
         seed_registers(random, interpreted.state);
-        if (timed && seed % 2 == 0) {
-            interpreted.state.jump_to(0x80000000 | code_base);
-        }
         compiled.state = interpreted.state;
 
         // Slices of every size, so that budgets end inside blocks.
@@ -240,7 +226,7 @@ TEST_CASE("the JIT matches the interpreter on random programs") {
         const u64 interpreted_cycles = interpreted.run(slices);
         const u64 compiled_cycles = compiled.run(slices);
         CHECK(interpreted_cycles == compiled_cycles);
-        check_same(interpreted, compiled, timed);
+        check_same(interpreted, compiled);
     }
 }
 
@@ -380,5 +366,61 @@ TEST_CASE("blocks linked straight on keep the timer interrupt on the same instru
             }
         }
         CHECK(linked > 0);
+    }
+}
+
+TEST_CASE("a compiled block is charged its costs, with independent instructions paired") {
+    // Eight additions to eight registers, which pair, or to one, which can't; then a jump back.
+    const auto program = [](bool independent) {
+        std::vector<u32> code;
+        for (u32 i = 0; i < 8; ++i) {
+            const u32 reg = independent ? 3 + i : 3;
+            code.push_back(i_type(0x09, reg, reg, 1)); // addiu reg, reg, 1
+        }
+        code.push_back(jump(0x02, code_base));
+        code.push_back(0);
+        return code;
+    };
+    const auto passes = [&](bool independent, bool unit_costs) {
+        Rig rig{true, nullptr, unit_costs};
+        rig.load(program(independent));
+        rig.run({1000, 1000, 1000});
+        return rig.state.gpr[3].dwords[0] / (independent ? 1 : 8);
+    };
+
+    // One cycle an instruction: ten a pass.
+    CHECK(passes(true, true) == 300);
+    CHECK(passes(false, true) == 300);
+    // By the costs: the independent additions issue two a cycle, and the jump with its slot, in
+    // five cycles a pass; the dependent ones one a cycle, in nine.
+    CHECK(passes(true, false) == 600);
+    CHECK(passes(false, false) == 3000 / 9);
+}
+
+TEST_CASE("a compiled branch pairs with its delay slot, wherever it falls") {
+    // Eight branches never taken, to the word after their slots, then a jump back; with a NOP
+    // first, every branch is at an odd word and its slot in the next doubleword.
+    for (const bool odd : {false, true}) {
+        INFO((odd ? "odd" : "even"));
+        std::vector<u32> code;
+        if (odd) {
+            code.push_back(0);
+        }
+        for (u32 i = 0; i < 8; ++i) {
+            code.push_back(i_type(0x05, 0, 0, 1)); // bne r0, r0, +1
+            code.push_back(i_type(0x09, 3, 3, 1)); // addiu r3, r3, 1
+        }
+        code.push_back(jump(0x02, code_base));
+        code.push_back(0);
+        Rig rig{true, nullptr, false};
+        rig.load(code);
+        rig.run({3600});
+        // A cycle for each branch with its slot, and for the
+        // jump with its slot. With the NOP, the first branch pairs with it instead, and its slot
+        // takes a cycle of its own; and the jump, now at an odd word too, loses a fetch cycle.
+        const u64 passes = rig.state.gpr[3].dwords[0] / 8;
+        const u64 expected = 3600 / (odd ? 11 : 9);
+        CHECK(passes + 1 >= expected); // The last pass may be partway
+        CHECK(passes <= expected);
     }
 }

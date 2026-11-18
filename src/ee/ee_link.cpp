@@ -31,7 +31,7 @@ std::vector<u8> assemble_link_check(const u8* at, const EeLinkCheck& check, bool
     // of them, which would interrupt the block before that instruction, and the run must have
     // them all.
     a.sub(edx, r14d);
-    a.mov(esi, dword_ptr(rcx, check.length_offset));
+    a.mov(esi, dword_ptr(rcx, check.cycles_offset));
     a.add(esi, edx);
     a.mov(edi, dword_ptr(rbx, check.compare_offset));
     a.sub(edi, dword_ptr(rbx, check.count_offset));

@@ -918,7 +918,7 @@ def main():
     REPORT = args.report
     # VU arithmetic as a PS2 does it, unless --fast-floats asks for the host's, which a program's
     # sums can come out of a bit apart.
-    EMULATOR_FLAGS[:] = ((["--jit"] if args.jit else []) + ([] if args.vulkan else ["--software-gs"]) +
+    EMULATOR_FLAGS[:] = ((["--jit", "--unit-costs"] if args.jit else []) + ([] if args.vulkan else ["--software-gs"]) +
                          ([] if args.fast_floats else ["--exact-floats"]))
     WORK.mkdir(parents=True, exist_ok=True)
     failures = 0

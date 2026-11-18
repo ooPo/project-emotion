@@ -271,6 +271,7 @@ struct Options {
     bool reference = false; // One domain, the interpreters and every measured timing
     bool threaded = false;
     bool jit = false;
+    bool unit_costs = false; // The JIT charging one cycle an instruction, to check its work
     bool timed_ee = false;
     bool instant_disc = false;
     bool gpu_gs = true; // Where there's a Vulkan device
@@ -542,7 +543,7 @@ void use_engine(Ps2& ps2, const Options& options) {
     if (options.jit) {
         if (jit_part("ee")) {
             auto engine = std::make_unique<EeJit>(ps2.bus, &ps2.vector_units);
-            engine->use_timing(options.timed_ee);
+            engine->use_unit_costs(options.unit_costs);
             ps2.ee.set_engine(std::move(engine));
         }
         ps2.vu0_core.use_jit(jit_part("vu0"));
@@ -914,8 +915,10 @@ int print_usage() {
     std::println(stderr,
                  "  --threaded    run the IOP, graphics and GS on threads, which is faster");
     std::println(stderr, "  --jit         compile EE and VU code instead of interpreting it");
-    std::println(stderr, "  --timed-ee    charge the EE's fetch, dual issue, caches and bus, as");
-    std::println(stderr, "                measured on a PS2");
+    std::println(stderr, "  --unit-costs  with --jit, charge one cycle an EE instruction, as the");
+    std::println(stderr, "                interpreter does untimed, so that the results match it");
+    std::println(stderr, "  --timed-ee    interpret, charging the EE's fetch, dual issue, caches");
+    std::println(stderr, "                and bus as measured on a PS2; not with --jit");
     std::println(stderr, "  --instant-disc  read a DVD in 0.54 ms a read, as before its timing was");
     std::println(stderr, "                measured, for recipes timed against that");
     std::println(stderr, "  --stats       report the speed, and where host time went");
@@ -1007,6 +1010,7 @@ int main(int argc, char** argv) {
     options.reference = take_flag("--reference");
     options.threaded = take_flag("--threaded");
     options.jit = take_flag("--jit");
+    options.unit_costs = take_flag("--unit-costs");
     options.timed_ee = take_flag("--timed-ee");
     options.instant_disc = take_flag("--instant-disc");
     options.gpu_gs = !take_flag("--software-gs") && !options.reference;
@@ -1227,6 +1231,11 @@ int main(int argc, char** argv) {
             return 1;
         }
         options.timed_ee = true;
+    }
+    if (options.jit && options.timed_ee) {
+        std::println(stderr, "--timed-ee is the interpreter's: the JIT charges each block a cost "
+                             "worked out when it's compiled (docs/layers.md)");
+        return 1;
     }
 
     const bool trace = take_flag("--trace");

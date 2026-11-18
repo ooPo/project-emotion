@@ -230,7 +230,13 @@ the promises in [rethinking-time.md](rethinking-time.md), and it's open.
    both, for the reason below.
 3. **The EE JIT's timing:** each block is charged a cost from `ee_timing.h`'s rules, worked out
    when it's compiled, with memory charged by region. The per-instruction timing comes out. The
-   engine tests compare registers and memory, not cycles.
+   engine tests compare registers and memory, not cycles. Done (2026-11-18): the JIT is back to
+   its untimed code with one change, the cycles each block counts, and the interpreter has lost
+   its calls for a timed JIT. It runs as fast as it did untimed (Katamari's boot 365% of real
+   speed, Sonic's 183%), and comes within tolerance of the console on 57 of 97 `ee_timing` tests
+   (ee-hardware.md). `--unit-costs` makes it charge one cycle an instruction, as the interpreter
+   does untimed, so that `jit_test`, `check-system --jit` and the probes' `--jit` hold its work
+   to the interpreter's exactly.
 4. **VU1's compiled code** runs whole programs again.
 5. **Tests by outcome:** milestones and scene checks across the layers, and exact hashes for the
    reference.

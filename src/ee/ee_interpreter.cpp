@@ -383,13 +383,15 @@ ee_timing::Decoded EeInterpreter::issue(EeState& state, u32 address, u32 raw) {
     const bool cached = from.address >= main_memory_end ||
                         (from.cache == EeCacheMode::Cached && !from.scratchpad &&
                          bus_.host(from.address) != nullptr);
-    timed_issue(state, address, raw, from.address, cached);
-    return issued_;
-}
-
-void EeInterpreter::timed_issue(EeState& state, u32 address, u32 raw, u32 physical,
-                                bool cached) {
-    timed_issue(state, address, ee_timing::decode(raw), physical, cached);
+    const ee_timing::Decoded decoded = ee_timing::decode(raw);
+    const ee_timing::Issue issue =
+        state.timing.issue(decoded, address, state.cycles, from.address, cached);
+    if (issue.spent != 0) {
+        spend(state, 1);
+    }
+    state.stall += issue.wait;
+    state.timing.stall_at_issue = state.stall;
+    return decoded;
 }
 
 namespace {
@@ -411,23 +413,6 @@ ee_timing::Flow flow_after(const EeState& state, u32 address, bool in_delay_slot
 void EeInterpreter::retire(EeState& state, const ee_timing::Decoded& d, u32 address,
                            bool in_delay_slot) {
     state.timing.retire(d, address, state.stall, flow_after(state, address, in_delay_slot));
-}
-
-bool EeInterpreter::timed_retire_fetched(EeState& state, u32 address, bool in_delay_slot) {
-    return timed_retire(state, address, flow_after(state, address, in_delay_slot));
-}
-
-bool EeInterpreter::timed_retire(EeState& state, u32 address, ee_timing::Flow flow) {
-    state.timing.retire(issued_, address, state.stall, flow);
-    // As run() would before the next instruction: spend the wait, if the run has room for it,
-    // and go on only if there's time left and no interrupt.
-    if (state.stall != 0) {
-        if (state.stall > remaining_cycles_) {
-            return false;
-        }
-        spend_stall(state);
-    }
-    return remaining_cycles_ > 0 && !ee_interrupt_pending(state);
 }
 
 EeTranslation EeInterpreter::translate(EeState& state, u32 address, EeAccess access) {

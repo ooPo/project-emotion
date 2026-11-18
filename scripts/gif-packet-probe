@@ -971,7 +971,7 @@ def main():
     options = parser.parse_args()
     global REPORT
     REPORT = options.report
-    EMULATOR_FLAGS[:] = (["--jit"] if options.jit else []) + ([] if options.vulkan else ["--software-gs"])
+    EMULATOR_FLAGS[:] = (["--jit", "--unit-costs"] if options.jit else []) + ([] if options.vulkan else ["--software-gs"])
     gs.REPORT, gs.FAMILY = REPORT, FAMILY  # Its suites are compared by gs-probe's compare()
 
     WORK.mkdir(parents=True, exist_ok=True)
