@@ -5,6 +5,10 @@ design as built limits, whether threading is worth keeping, and a better way to 
 step. It follows [starting-over.md](starting-over.md), which led to M8's clock, and
 [decoupling.md](decoupling.md), which planned the promises below. Nothing here is built yet.
 
+[layers.md](layers.md) (2026-11-18) supersedes the plan below where they differ: the JIT is no
+longer held cycle for cycle to the interpreter, and the lookahead and threads belong to the
+playable layer, not the reference.
+
 ## What the design limits
 
 The parts are sound: chips that know only their ports, channels between them, runs that repeat

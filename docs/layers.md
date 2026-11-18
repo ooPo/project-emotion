@@ -1,0 +1,131 @@
+# Three layers
+
+What the project is building, and the rules each part follows. This was written on 2026-11-18,
+after the EE's timing was built into the JIT exactly (69c54c9, d81a800). It worked, but the JIT
+ran four times slower, and the code got harder to follow with each step. That's the sign of a
+rule that no longer fits. The rule was that every engine must match the interpreter cycle for
+cycle. This document replaces it.
+
+[architecture.md](architecture.md) has the design as built, and [rethinking-time.md](rethinking-time.md)
+has the work on time that led here.
+
+## What the project is for
+
+1. **Documentation of the PS2,** verified on a real console: how each unit behaves and how long
+   it takes, measured by probes, written up in the hardware docs.
+2. **A reference implementation:** software that does what the documentation says. It doesn't
+   need to run at real speed.
+3. **A playable emulator,** built on the reference. It's fast because it takes shortcuts the
+   reference shows are safe.
+
+Each layer rests on the one before. The console is the authority for the documentation, the
+documentation for the reference, and the reference for the playable emulator.
+
+## The guiding rule: simple first
+
+A simpler solution is usually the better one: easier to read, to check and to change. The
+interpreter is the model. It's slow, but anyone can read it and see what the PS2 does.
+
+Complexity has to earn its place, and the place it earns is in the playable layer, not the
+reference. When a change makes the reference harder to read for the sake of speed, it's in the
+wrong layer.
+
+## The reference
+
+The interpreters, the devices and the measured timing, written to be read.
+
+- **It's as accurate as we know how to make it.** Every timing the console measured, such as the
+  EE's dual issue, caches and bus or VU1's pipeline, is charged here.
+- **It has one thread and one order of time.** Every unit runs in order of its local time, and a
+  message arrives when it was sent. It has no lookahead, no promises and no threads, since those
+  exist only for speed. The scheduler inside a domain already works this way, so the reference
+  may be the machine with every unit in one domain.
+- **It has no speed machinery.** It has no JIT hooks, fast-page tables, idle skipping, cached
+  status reads or anything else whose only purpose is speed.
+- **It's what the console is compared with.** Probes run on it, and its answers are the
+  emulator's answers in [accuracy-status.md](accuracy-status.md).
+- **It's deterministic.** The same inputs give the same run, cycle for cycle.
+
+Its speed matters only as far as testing needs it. A census or a probe has to finish in
+reasonable time, so the reference can be made faster by plain means, such as better data
+structures or less work done twice, but not by shortcuts that change what it computes.
+
+## The playable emulator
+
+The same devices and the same state, with faster engines and shortcuts swapped in.
+
+- **Engines:** the EE JIT, the VU JIT, the GS on the GPU, and faster paths later.
+- **Time:** the leader-and-follower clock with its lookahead, threads, and cheaper timing models.
+- **Shortcuts:** idle skipping, status reads answered from a recent read, and HLE where it pays.
+
+It's held to the reference by outcomes, not by its path. It's "accurate enough" when a game does
+the same things: it reaches the same places, shows the same pictures and gets the same answers
+from the hardware. How many cycles it took to get there, or which instructions ran in which
+order inside a block, doesn't have to match.
+
+## Exact work, approximate time
+
+The rule that divides what may differ from what may not:
+
+- **The work is exact.** Given the same inputs, a fast engine computes the same results as the
+  reference: the same registers, the same memory, the same VRAM. A JIT that gets an instruction's
+  result wrong is broken, however fast it is.
+- **The time may be approximate.** A fast engine may charge a cheaper estimate of how long work
+  takes, such as one cost per block worked out when it's compiled, or a cost per memory region in
+  place of a cache. It may also synchronise less often, or skip idle time.
+- **HLE is the one exception to the work rule,** and it's bounded. It replaces work with the same
+  effect at an interface the guest can see, such as an IOP module's RPC replies. What crosses that
+  interface must be what the reference would send.
+
+Timing is where games are sensitive, so "approximate" still has limits. A fast path's timing
+must stay on the same side of every race a game depends on. In practice that means:
+
+- Waits that games poll for, such as DMA ends, VIF and GIF status and the SIF, stay close to the
+  reference's.
+- An estimate is fitted to the reference's own timing on real code, not chosen by hand. A block's
+  cost comes from the same rules as the reference's, applied once.
+- Every shortcut can be turned off, so when a game goes wrong the shortcuts can be ruled out one by
+  one.
+
+## How the playable emulator is checked
+
+- **Engine tests.** A fast engine runs the same programs as the reference and must end with the
+  same registers and memory. Cycle counts aren't compared. The random programs in `jit_test`
+  already do this.
+- **Unit tests.** Captured streams, such as VIF1's data, GIF packets and VU programs, go through
+  both layers' units, and the memory and VRAM that result must be identical.
+- **Game milestones.** A game run in both layers must reach the same milestones in about the same
+  guest time: the BIOS menu, a disc's program loading, a film starting, a loading screen passed.
+  "About the same" is a tolerance, chosen per milestone.
+- **Pictures at milestones.** A picture should show the same scene. An exact hash is kept only
+  where the timing is exact, and a scene a moment along is a pass, not a change to check by eye.
+- **Determinism.** The playable emulator is still deterministic for a given set of settings. The
+  same run gives the same result on any number of threads, as now, so its own tests can keep exact
+  hashes against its own previous runs.
+
+## Shared state
+
+Both layers use the same state structs, `EeState` and the rest, and the same saved states. So a
+run can go fast to a scene and continue in the reference, or a game can be played to a point and
+the reference can take over to look closely. The fast layer's extra state, such as compiled
+blocks, fast-page tables and a JIT's caches, isn't saved; it's rebuilt from the guest's state.
+
+## What this changes
+
+- **The EE JIT's timing.** The per-instruction timing calls of 69c54c9 and d81a800 come out.
+  The JIT charges each block a cost worked out once from `ee_timing.h`'s rules when the block is
+  compiled, and costs memory by region. `--timed-ee` becomes the reference's timing, not an
+  option.
+- **VU1's compiled code** goes back to running whole programs, rather than stopping where the
+  interpreter's bursts end (9dc96e8). The interpreter keeps exact bursts.
+- **The clock.** The lookahead, threads and cached status reads are the playable layer's. The
+  reference runs every unit in one order of time. Whether it can simply be the present scheduler
+  with one domain is the first thing to check.
+- **The tests.** `check-system` and the benchmark's frame hashes are split: exact hashes for the
+  reference, milestones and scene checks across the layers.
+- **The census and the probes** run on the reference, from saved states the playable layer can
+  reach quickly.
+
+Before anything changes, the code needs an audit against this document: where speed machinery
+sits in shared code today, what the reference would need to run on its own, and what comes out.
+That audit, with a proposed order of work, comes next.

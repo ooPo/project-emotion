@@ -2,7 +2,9 @@
 
 This records the design decisions behind the emulator. It's an educational
 project, so clear structure comes before raw speed. See [plan.md](plan.md) for
-the build order.
+the build order. [layers.md](layers.md) sets the project's three layers (documentation, a
+reference implementation, and a playable emulator held to it by outcomes), which this design is
+being brought in line with.
 
 M8 is replacing the lockstep clock of M6 and M7 with units that synchronise only through links;
 [starting-over.md](starting-over.md) explains why. The clock below is M8's, as built so far.
