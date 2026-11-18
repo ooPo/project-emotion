@@ -13,7 +13,7 @@ constexpr Tick gif_to_gs_latency = 64 * ticks_per_ee_cycle;
 
 } // namespace
 
-Ps2 make_ps2(std::span<const u8> bios, Tick lookahead) {
+Ps2 make_ps2(std::span<const u8> bios, Tick lookahead, Ps2Layout layout) {
     assert(bios.size() <= ps2_rom_size);
 
     MachineBuilder m{Scheduler::default_slice, lookahead};
@@ -32,12 +32,15 @@ Ps2 make_ps2(std::span<const u8> bios, Tick lookahead) {
     auto& timers = m.add<EeTimers>();
     auto& boot_status = m.add<EeBootStatusRegisters>();
     auto& dmac = m.add<EeDmac>(bus, std::span<u8>{ee.state().scratchpad});
-    // The machine is four domains, whatever the threads: the EE's, which leads, the IOP's, the
-    // graphics side of VU1, VIF1 and the GIF, and the GS. How many threads run them changes only
-    // how fast it goes.
-    const auto graphics_side = [&] { m.use_domain(2); };
-    const auto gs_side = [&] { m.use_domain(3); };
-    const auto ee_side = [&] { m.use_domain(0); };
+    // With Ps2Layout::Domains, the machine is four domains, whatever the threads: the EE's, which
+    // leads, the IOP's, the graphics side of VU1, VIF1 and the GIF, and the GS. How many threads
+    // run them changes only how fast it goes. With Ps2Layout::One, everything is in the first.
+    const auto use_domain = [&](std::size_t domain) {
+        m.use_domain(layout == Ps2Layout::One ? 0 : domain);
+    };
+    const auto graphics_side = [&] { use_domain(2); };
+    const auto gs_side = [&] { use_domain(3); };
+    const auto ee_side = [&] { use_domain(0); };
 
     graphics_side();
     auto& gif = m.add<Gif>();
@@ -85,7 +88,7 @@ Ps2 make_ps2(std::span<const u8> bios, Tick lookahead) {
     });
 
     // The IOP's side.
-    m.use_domain(1);
+    use_domain(1);
     auto& iop_bus = m.add<Bus>();
     auto& iop_ram = m.add<Memory>(ps2_iop_ram_size);
     auto& iop = m.add<Iop>(iop_bus);
@@ -264,7 +267,7 @@ Ps2 make_ps2(std::span<const u8> bios, Tick lookahead) {
     dmac.publish_signals();
 
     Machine machine = m.build();
-    Scheduler& iop_scheduler = machine.scheduler(1);
+    Scheduler& iop_scheduler = machine.scheduler(machine.domains() > 1 ? 1 : 0);
     return Ps2{
         .machine = std::move(machine),
         .bus = bus,

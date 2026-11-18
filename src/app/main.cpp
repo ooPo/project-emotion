@@ -268,6 +268,7 @@ struct ScriptedStick {
 struct Options {
     bool window = false;
     bool progress = false;
+    bool reference = false; // One domain, the interpreters and every measured timing
     bool threaded = false;
     bool jit = false;
     bool timed_ee = false;
@@ -903,6 +904,10 @@ int print_usage() {
     std::println(stderr, "options:");
     std::println(stderr, "  --trace-io    log every device access");
     std::println(stderr, "  --trace       also log every instruction");
+    std::println(stderr, "  --reference   run the reference: one domain, interpreted, with every");
+    std::println(stderr, "                timing measured on a PS2, exact floats and the software");
+    std::println(stderr, "                GS (docs/layers.md); slow, and not with --threaded,");
+    std::println(stderr, "                --jit, --lookahead or --instant-disc");
     std::println(stderr, "  --window      show the display in a window");
     std::println(stderr, "  --progress    print the machine's state every billion cycles");
     std::println(stderr,
@@ -997,14 +1002,15 @@ int main(int argc, char** argv) {
     Options options;
     options.window = take_flag("--window");
     options.progress = take_flag("--progress");
+    options.reference = take_flag("--reference");
     options.threaded = take_flag("--threaded");
     options.jit = take_flag("--jit");
     options.timed_ee = take_flag("--timed-ee");
     options.instant_disc = take_flag("--instant-disc");
-    options.gpu_gs = !take_flag("--software-gs");
+    options.gpu_gs = !take_flag("--software-gs") && !options.reference;
     options.stats = take_flag("--stats");
     // The vector units' floats are done with the host's SIMD unless asked to be bit-exact.
-    use_exact_vu_floats(take_flag("--exact-floats"));
+    use_exact_vu_floats(take_flag("--exact-floats") || options.reference);
 
     for (auto found = std::ranges::find(args, std::string_view{"--press"}); found != args.end();
          found = std::ranges::find(args, std::string_view{"--press"})) {
@@ -1211,6 +1217,16 @@ int main(int argc, char** argv) {
         args.erase(found, found + 2);
     }
 
+    if (options.reference) {
+        if (options.threaded || options.jit || options.lookahead != 0 || options.instant_disc) {
+            std::println(stderr, "--reference runs on one thread, interpreted, with the measured "
+                                 "timing, so it takes no --threaded, --jit, --lookahead or "
+                                 "--instant-disc");
+            return 1;
+        }
+        options.timed_ee = true;
+    }
+
     const bool trace = take_flag("--trace");
     const bool trace_io = take_flag("--trace-io");
 
@@ -1220,6 +1236,9 @@ int main(int argc, char** argv) {
 
     // Threads change only how fast the machine runs: with none, the main thread runs everything.
     const auto make_machine = [&options](std::span<const u8> bios) {
+        if (options.reference) {
+            return make_ps2(bios, MachineBuilder::default_window, Ps2Layout::One);
+        }
         Ps2 ps2 = options.lookahead != 0 ? make_ps2(bios, options.lookahead * ticks_per_ee_cycle)
                                          : make_ps2(bios);
         ps2.machine.set_threads(options.threaded ? ps2.machine.domains() - 1 : 0);

@@ -10,7 +10,8 @@ M8 is replacing the lockstep clock of M6 and M7 with units that synchronise only
 [starting-over.md](starting-over.md) explains why. The clock below is M8's, as built so far.
 The machine is always four domains: the EE's, the IOP's, VU1 with VIF1 and the GIF, and the GS.
 `--threaded` gives the three followers threads of their own; without it, the EE's thread runs
-them all. Either way the results are the same.
+them all. Either way the results are the same. `--reference` instead puts every device in one
+domain, with no clock (`Ps2Layout::One`), as the reference of [layers.md](layers.md).
 
 ## Principles
 

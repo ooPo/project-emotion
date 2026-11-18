@@ -13,6 +13,9 @@ rather than fails, if something it needs is missing: a ROM from roms/, or the to
 --jit runs everything with the EE JIT, which must give exactly the interpreter's results, so it
 compares with the same hashes and can't record new ones. Drawing is on the GPU where there's a
 Vulkan device; --software-gs draws on the CPU instead, which must give exactly the same pictures.
+The checks ending in -ref run the reference (--reference, docs/layers.md): one domain,
+interpreted, with every timing measured on a PS2. They keep hashes of their own, and the flags
+below don't change them.
 --lookahead runs everything with another lookahead, which changes when the IOP's and the GS's
 messages reach the EE, to see whether anything notices.
 """
@@ -67,8 +70,10 @@ class Failure(Exception):
 
 def run_emulator(*arguments, log):
     """Runs the emulator, and returns its output with the frame's hash."""
+    # The reference chooses its own engines; see docs/layers.md.
+    engine = [] if "--reference" in arguments else ENGINE
     with open(log, "wb") as file:
-        subprocess.run([EMULATOR, *ENGINE, *map(str, arguments)], stdout=file,
+        subprocess.run([EMULATOR, *engine, *map(str, arguments)], stdout=file,
                        stderr=subprocess.STDOUT, check=False)
     text = pathlib.Path(log).read_text(errors="replace")
     if "stopped:" in text:
@@ -319,6 +324,8 @@ def main():
     player_ready = build_mpeg_player()
     # Threads change only the speed, so threaded runs must match the same hashes exactly.
     one, threaded = [], ["--threaded"]
+    # The reference has every measured timing, so its runs have hashes of their own.
+    reference = ["--reference"]
     checks = {
         "menu": lambda: check_menu(one, "menu", expected, actual),
         "disc-cd": lambda: check_disc(one, [], "disc-cd", expected, actual),
@@ -333,6 +340,8 @@ def main():
         "disc-dvd-t": lambda: check_disc(threaded, ["--dvd"], "disc-dvd-t", expected, actual,
                                          key="disc-dvd"),
         "snapshot-t": lambda: check_snapshot(threaded, "snapshot-t", "disc-dvd", expected),
+        "menu-ref": lambda: check_menu(reference, "menu-ref", expected, actual),
+        "disc-dvd-ref": lambda: check_disc(reference, ["--dvd"], "disc-dvd-ref", expected, actual),
     }
     for sample in SAMPLES:
         checks[sample] = lambda sample=sample: check_sample(sample, expected, actual)

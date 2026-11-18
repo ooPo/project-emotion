@@ -60,8 +60,18 @@ struct Ps2 {
     Ipu& ipu;
 };
 
+// How the machine's devices are grouped in time; see docs/layers.md.
+enum class Ps2Layout {
+    // Four domains, the EE's, the IOP's, the graphics side and the GS, kept in step by a clock
+    // with a lookahead. They run on as many threads as Machine::set_threads() gives them, each
+    // number giving the same results. The playable emulator's.
+    Domains,
+    // Every device in one domain, with no clock: each runs in order of its own time, and what
+    // one sends another arrives when it was sent. The reference's.
+    One,
+};
+
 // `bios` is copied to the start of the ROM, and may be empty. It must fit in ps2_rom_size.
-// It's four domains, which run on as many threads as Machine::set_threads() gives them, each
-// number giving the same results.
-// `lookahead` is the clock's; see MachineBuilder::default_window.
-Ps2 make_ps2(std::span<const u8> bios = {}, Tick lookahead = MachineBuilder::default_window);
+// `lookahead` is the clock's, with Ps2Layout::Domains; see MachineBuilder::default_window.
+Ps2 make_ps2(std::span<const u8> bios = {}, Tick lookahead = MachineBuilder::default_window,
+             Ps2Layout layout = Ps2Layout::Domains);

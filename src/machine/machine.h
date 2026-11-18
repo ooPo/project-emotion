@@ -251,8 +251,11 @@ public:
                     std::initializer_list<std::pair<u32, unsigned>> polled = {});
 
     // Messages from `from`'s domain reach `to`'s after `latency`, rather than the lookahead. See
-    // Clock::set_latency().
+    // Clock::set_latency(). In one domain, it does nothing.
     void set_latency(const void* from, const void* to, Tick latency) {
+        if (!machine_.clock_) {
+            return;
+        }
         machine_.clock_->set_latency(*machine_.schedulers_[domain_of(from)],
                                      *machine_.schedulers_[domain_of(to)], latency);
     }

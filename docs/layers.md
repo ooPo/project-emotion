@@ -136,7 +136,7 @@ another domain and no polled registers answering from a recent read. `make_ps2` 
 four domains. Put every device in domain 0 and it needs two one-line fixes: `set_latency` must
 do nothing without a clock, and the SIF's IOP side must find its scheduler as domain 0. With
 those, the BIOS menu gives the same picture as four domains (`0x6a2b332cfcf73add`), in 39 s
-against 31 s on one thread. That was tried and taken back out, so nothing is built yet.
+against 31 s on one thread. That's now `Ps2Layout::One`, behind `--reference` (step 1 below).
 
 **What sits in shared code that belongs to the playable layer:**
 
@@ -178,7 +178,10 @@ differ.
 
 1. **A reference machine:** `--reference` builds one domain with the interpreters, the EE's
    timing, exact floats, the software GS and real disc timing. It comes with the two fixes above,
-   and `check-system` gains a reference run.
+   and `check-system` gains a reference run. Done (2026-11-18): the BIOS menu runs at 22% of real
+   speed, and the DVD boot at 37%, loading its program at cycle 2,926,270,016, 207 million
+   cycles (0.7 s) before the four domains do. `menu-ref` and `disc-dvd-ref` keep hashes of their
+   own, and the EE's test programs pass in both layouts.
 2. **The EE interpreter as the reference:** its timing is `ee_timing.h`, or the waits by region
    for the JIT's call-outs. The cost model comes out, and the JIT's way in shrinks to running one
    instruction. Idle skipping is decided by measurement.
