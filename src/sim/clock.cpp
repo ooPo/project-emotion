@@ -238,6 +238,20 @@ void Clock::arrive(Domain& from, const Domain& to, const Message& message) {
 
 // Gives each domain what `from` has sent it, in one lock each, before `from` publishes a time
 // that would let it run as far as those messages.
+std::size_t Clock::in_flight() {
+    std::size_t count = 0;
+    for (const auto& domain : domains_) {
+        hand_over(*domain);
+    }
+    for (const auto& domain : domains_) {
+        take_arrivals(*domain);
+        for (std::size_t i = domain->delivered; i < domain->pending.size(); ++i) {
+            count += domain->pending[i].count == 0 ? 1 : domain->pending[i].count;
+        }
+    }
+    return count;
+}
+
 void Clock::hand_over(Domain& from) {
     for (std::size_t index = 0; index < from.outgoing.size(); ++index) {
         std::vector<Message>& batch = from.outgoing[index];

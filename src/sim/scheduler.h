@@ -88,8 +88,41 @@ public:
     u64 remote_reads() const { return remote_reads_; }
     Tick last_remote_read() const { return last_remote_read_; }
 
-    // Saves or restores the queue and every process's time. Only a new machine can be loaded into.
-    void serialize(StateArchive& archive);
+    // A state is in two parts, so that one saved with one layout of domains can load into
+    // another (Machine::serialize). The portable part names each event's handler and each
+    // process, which any layout has somewhere; the native part is this scheduler's own record,
+    // which only the same layout can use. Only a new machine can be loaded into.
+    struct SavedEvent {
+        std::string handler;
+        Tick time = 0;
+        u64 sequence = 0;
+        u32 argument = 0;
+        void serialize(StateArchive& archive) { archive(handler, time, sequence, argument); }
+    };
+    struct SavedProcess {
+        std::string name;
+        Tick now = 0;
+        Tick deadline = 0;
+        bool idle = false;
+        bool resume_idle = false;
+        bool idle_unchanged = false; // Nothing has happened since it went idle
+        Tick idle_until = 0;
+        void serialize(StateArchive& archive) {
+            archive(name, now, deadline, idle, resume_idle, idle_unchanged, idle_until);
+        }
+    };
+    void save_portable(std::vector<SavedEvent>& events, std::vector<SavedProcess>& processes) const;
+    // Takes the events whose handlers are its own and the processes that are, and returns how
+    // many it took. From another layout, which numbers events its own way, the events are
+    // numbered again in order of time, and the scheduler starts at `time` with nothing else
+    // carried over.
+    std::size_t load_portable(const std::vector<SavedEvent>& events,
+                              const std::vector<SavedProcess>& processes, Tick time,
+                              bool same_layout);
+    void serialize_native(StateArchive& archive);
+
+    // The time of the last event, or of the boundary the run last reached.
+    Tick event_time() const { return event_time_; }
 
     // Whether every process is at a point where it holds nothing on its stack.
     bool all_parked() const;

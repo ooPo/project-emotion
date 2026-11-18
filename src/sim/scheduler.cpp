@@ -155,29 +155,76 @@ bool Scheduler::cancel(EventId id) {
     return events_.erase(id) != 0;
 }
 
-void Scheduler::serialize(StateArchive& archive) {
+void Scheduler::save_portable(std::vector<SavedEvent>& events,
+                              std::vector<SavedProcess>& processes) const {
+    for (const auto& [id, event] : events_) {
+        if (!event.closure) {
+            events.push_back({handlers_[event.type].name, id.time, id.sequence, event.argument});
+        }
+    }
+    for (const Process* process : processes_) {
+        processes.push_back({process->name_, process->now_, process->deadline_, process->idle_,
+                             process->resume_idle_, process->idle_since_ == happenings_,
+                             process->idle_until_});
+    }
+}
+
+std::size_t Scheduler::load_portable(const std::vector<SavedEvent>& events,
+                                     const std::vector<SavedProcess>& processes, Tick time,
+                                     bool same_layout) {
+    std::size_t taken = 0;
+    events_.clear();
+    std::vector<std::pair<const SavedEvent*, EventType>> mine;
+    for (const SavedEvent& event : events) {
+        const auto handler = std::ranges::find(handlers_, event.handler, &EventHandler::name);
+        if (handler != handlers_.end()) {
+            mine.emplace_back(&event, static_cast<EventType>(handler - handlers_.begin()));
+        }
+    }
+    if (!same_layout) {
+        std::ranges::stable_sort(mine, {}, [](const auto& item) { return item.first->time; });
+    }
+    for (std::size_t i = 0; i < mine.size(); ++i) {
+        const auto& [event, type] = mine[i];
+        const u64 sequence = same_layout ? event->sequence : i;
+        events_.emplace(EventId{event->time, sequence}, Pending{{}, type, event->argument});
+    }
+    taken += mine.size();
+
+    for (const SavedProcess& saved : processes) {
+        const auto process = std::ranges::find(processes_, saved.name, &Process::name_);
+        if (process == processes_.end()) {
+            continue;
+        }
+        Process& into = **process;
+        into.now_ = saved.now;
+        into.deadline_ = saved.deadline;
+        into.hard_deadline_ = saved.deadline;
+        into.idle_ = saved.idle;
+        into.resume_idle_ = saved.resume_idle;
+        into.idle_since_ = saved.idle_unchanged ? happenings_ : happenings_ - 1;
+        into.idle_until_ = saved.idle_until;
+        ++taken;
+    }
+
+    if (!same_layout) {
+        next_sequence_ = mine.size();
+        event_time_ = time;
+        slice_owner_ = nullptr;
+        slice_end_ = 0;
+    }
+    return taken;
+}
+
+void Scheduler::serialize_native(StateArchive& archive) {
     std::vector<std::string> names;
     for (const EventHandler& handler : handlers_) {
         names.push_back(handler.name);
     }
-
     std::vector<std::string> saved_names = names;
     archive(saved_names);
     if (saved_names != names) {
         throw StateError{"this state's events don't match this build"};
-    }
-
-    struct SavedEvent {
-        EventId id;
-        EventType type;
-        u32 argument;
-    };
-
-    std::vector<SavedEvent> saved;
-    for (const auto& [id, event] : events_) {
-        if (!event.closure) {
-            saved.push_back({id, event.type, event.argument});
-        }
     }
 
     // The slice's owner, by its place among the processes, or none.
@@ -187,23 +234,13 @@ void Scheduler::serialize(StateArchive& archive) {
             owner = index;
         }
     }
-    archive(saved, next_sequence_, event_time_, happenings_, owner, slice_end_, remote_reads_,
+    archive(next_sequence_, event_time_, happenings_, owner, slice_end_, remote_reads_,
             last_remote_read_);
     if (archive.loading()) {
         slice_owner_ = owner < processes_.size() ? processes_[owner] : nullptr;
     }
-
-    if (archive.loading()) {
-        events_.clear();
-        for (const SavedEvent& event : saved) {
-            events_.emplace(event.id, Pending{{}, event.type, event.argument});
-        }
-    }
-
     for (Process* process : processes_) {
-        archive(process->now_, process->deadline_, process->idle_, process->resume_idle_,
-                process->idle_since_, process->idle_until_);
-        process->hard_deadline_ = process->deadline_;
+        archive(process->idle_since_);
     }
 }
 

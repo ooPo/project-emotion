@@ -748,8 +748,10 @@ private:
 
             file.write(reinterpret_cast<const char*>(state.data()),
                        static_cast<std::streamsize>(state.size()));
-            std::println(stderr, "saved {} bytes at cycle {}", state.size(),
-                         ps2_.machine.latest_time() / ticks_per_ee_cycle);
+            std::println(stderr, "saved {} bytes at cycle {}, {}", state.size(),
+                         ps2_.machine.latest_time() / ticks_per_ee_cycle,
+                         ps2_.machine.saved_portable() ? "for any layout"
+                                                       : "for these domains only");
             save_path_ = {};
         }
         ps2_.machine.run_until(target);

@@ -12,6 +12,7 @@ difference always means something.
 | The CPU's drawing | The GPU's drawing | `[vulkan]` unit tests; `check-system --software-gs`; `benchmark --software-gs` |
 | One thread | Any number of threads | `-t` checks in `check-system`; `benchmark --layout both` |
 | An unbroken run | A run resumed from a saved state | `check-system`'s snapshot checks |
+| A state from the playable emulator | The reference carrying on from it | `check-system`'s `snapshot>ref`; `play --reference` |
 | Recorded frame hashes | Every change | `tests/system/hashes.txt`, `tests/system/scenes.txt` |
 | The reference (`--reference`) | The playable emulator, by outcomes | `~ref` checks in `check-system`; `scripts/outcomes` |
 | A real PS2 | The GS, VU1, the IPU, the EE's interrupts and registers, the GIF | `scripts/*-probe`, `scripts/gs-frame` |
@@ -181,8 +182,9 @@ keeps each game's disc, the presses that get it somewhere, and checkpoint times,
 `--from` a checkpoint, `--to` a time, with `--press` and `--stick` for more, and makes a contact
 sheet of pictures labelled with their guest times, in `build/play/<game>/run`. Checkpoints are
 saved states kept in `build/play/<game>`, each with the memory card and settings as they were
-then, made when missing and made again when they stop loading. `scripts/play --list` shows the
-games. A new place in a game is worth a recipe and a checkpoint once it's been reached twice.
+then, made when missing and made again when they stop loading. `--reference` carries the
+checkpoint at `--from` on in the reference, at a tenth of real speed or less. `scripts/play
+--list` shows the games. A new place in a game is worth a recipe and a checkpoint once it's been reached twice.
 A checkpoint is only made again by itself when it stops loading, that is when the saved state's
 format changes. A change in what the emulator does leaves the old ones loading, holding a game
 as the old emulator left it, which the new one may not agree with: after a fix that changes

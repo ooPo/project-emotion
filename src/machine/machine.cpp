@@ -25,9 +25,12 @@ Machine::~Machine() {
 namespace {
 
 // Part of what must match for a state to load, with the fields each device lists.
-constexpr std::string_view state_format = "ps2emu state 7";
+constexpr std::string_view state_format = "ps2emu state 8";
 
 constexpr u32 settling_steps = 100000;
+// How long saving looks for a point where nothing is in flight, in quarters of a lookahead: in
+// games, one came within a hundred of 2,048 cycles (2026-11-18).
+constexpr u32 portable_steps = 4096;
 
 } // namespace
 
@@ -52,14 +55,68 @@ bool Machine::all_parked() const {
                                [](const auto& scheduler) { return scheduler->all_parked(); });
 }
 
+// A state's portable part comes first: the time, every process and event by name, and each device
+// and channel. Any layout of domains can load it. Its native part follows, as bytes that only a
+// machine of the same layout reads: each scheduler's own record, the clock's, and the parts of
+// devices and channels that only this layout has. From another layout, the machine starts at the
+// state's time with the rest as a new machine has it.
 void Machine::serialize(StateArchive& archive) {
     archive.section(state_format);
 
     u64 domains = schedulers_.size();
-    archive(domains);
-    if (domains != schedulers_.size()) {
-        throw StateError{"this state has a different number of domains"};
+    bool portable = portable_;
+    archive(domains, portable);
+    const bool same_layout = domains == schedulers_.size();
+    if (!same_layout && !portable) {
+        throw StateError{"this state was saved with messages in flight between domains, so only "
+                         "a machine with the same domains can load it"};
     }
+
+    Tick time = clock_ ? clock_->time() : schedulers_.front()->event_time();
+    std::vector<Scheduler::SavedEvent> events;
+    std::vector<Scheduler::SavedProcess> processes;
+    if (!archive.loading()) {
+        for (const auto& scheduler : schedulers_) {
+            scheduler->save_portable(events, processes);
+        }
+    }
+    archive(time, events, processes);
+    if (archive.loading()) {
+        std::size_t taken = 0;
+        for (const auto& scheduler : schedulers_) {
+            taken += scheduler->load_portable(events, processes, time, same_layout);
+        }
+        if (taken != events.size() + processes.size()) {
+            throw StateError{"this state's events or processes don't match this build"};
+        }
+    }
+    for (const Serializer& serializer : serializers_) {
+        if (serializer.portable) {
+            serializer.portable(archive);
+        }
+    }
+
+    std::vector<u8> native;
+    if (!archive.loading()) {
+        StateArchive inner = StateArchive::for_saving();
+        serialize_native(inner);
+        native = inner.take_bytes();
+    }
+    archive(native);
+    if (archive.loading()) {
+        if (same_layout) {
+            StateArchive inner = StateArchive::for_loading(native);
+            serialize_native(inner);
+            if (!inner.at_end()) {
+                throw StateError{"this state is too long for this build"};
+            }
+        } else if (clock_) {
+            clock_->set_time(time);
+        }
+    }
+}
+
+void Machine::serialize_native(StateArchive& archive) {
     if (clock_) {
         Tick time = clock_->time();
         archive(time);
@@ -69,24 +126,42 @@ void Machine::serialize(StateArchive& archive) {
         clock_->serialize(archive);
     }
     for (const auto& scheduler : schedulers_) {
-        scheduler->serialize(archive);
+        scheduler->serialize_native(archive);
     }
-    for (const auto& serializer : serializers_) {
-        serializer(archive);
+    for (const Serializer& serializer : serializers_) {
+        if (serializer.native) {
+            serializer.native(archive);
+        }
     }
 }
 
-// A state is taken with every process parked, and with a clock, every domain at one time and
-// the messages in flight saved with it.
-std::vector<u8> Machine::save_state() {
-    const Tick step = clock_ ? clock_->lookahead() : slice_;
+bool Machine::portable_now() {
+    return !clock_ || (clock_->in_flight() == 0 &&
+                       std::ranges::all_of(channels_fit_, [](const auto& fits) { return fits(); }));
+}
 
-    for (u32 settled = 0; !all_parked(); ++settled) {
-        if (settled == settling_steps) {
-            throw StateError{"the machine never reached a point where it could be saved"};
+// A state is taken with every process parked, and with a clock, every domain at one time. If
+// a point where nothing is in flight between domains comes soon, it's taken there, so that any
+// layout can load it; otherwise only this one can.
+std::vector<u8> Machine::save_state() {
+    const Tick step = clock_ ? clock_->lookahead() / 4 : slice_;
+    const auto step_on = [&] { run_until((clock_ ? clock_->time() : latest_time()) + step); };
+
+    const auto settle = [&] {
+        for (u32 settled = 0; !all_parked(); ++settled) {
+            if (settled == settling_steps) {
+                throw StateError{"the machine never reached a point where it could be saved"};
+            }
+            step_on();
         }
-        run_until((clock_ ? clock_->time() : latest_time()) + step);
+    };
+    settle();
+    portable_ = portable_now();
+    for (u32 tried = 0; tried < portable_steps && !portable_; ++tried) {
+        step_on();
+        portable_ = all_parked() && portable_now();
     }
+    settle();
 
     StateArchive archive = StateArchive::for_saving();
     serialize(archive);
@@ -213,10 +288,10 @@ IoDevice& MachineBuilder::reach(const void* from, IoDevice& device,
         reference.poll(address, bytes);
     }
     if (polled.size() != 0) {
-        machine_.serializers_.push_back([&reference](StateArchive& archive) {
-            archive.section("RemoteDevice");
-            reference.serialize(archive);
-        });
+        machine_.serializers_.push_back({{}, [&reference](StateArchive& archive) {
+                                             archive.section("RemoteDevice");
+                                             reference.serialize(archive);
+                                         }});
     }
     machine_.devices_.push_back(std::move(remote));
     return reference;

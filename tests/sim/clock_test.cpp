@@ -369,20 +369,45 @@ TEST_CASE("a machine with two domains saves and resumes exactly") {
     std::vector<Received> whole;
     Machine uninterrupted = build(whole);
     uninterrupted.run_until(1000);
+    // A stream that never stops is always in flight, so saving looks for a quiet point a while
+    // before saving with it in flight, and the run goes on from there.
     const std::vector<u8> state = uninterrupted.save_state();
     const std::size_t saved_at = whole.size();
-    uninterrupted.run_until(3000);
+    const Tick end = uninterrupted.latest_time() + 2000;
+    uninterrupted.run_until(end);
 
     std::vector<Received> resumed_trace;
     Machine resumed = build(resumed_trace);
     resumed.load_state(state);
-    resumed.run_until(3000);
+    resumed.run_until(end);
 
     REQUIRE(!resumed_trace.empty());
     INFO("resumed from " << resumed_trace.front().value << " at " << resumed_trace.front().time
                          << ", saved after " << saved_at);
     CHECK(std::vector<Received>(whole.begin() + static_cast<std::ptrdiff_t>(saved_at),
                                 whole.end()) == resumed_trace);
+}
+
+TEST_CASE("a state saved with something in flight only loads with the same domains") {
+    const auto build = [](std::vector<Received>& trace, std::size_t source_domain) {
+        MachineBuilder m{Scheduler::default_slice, window};
+        auto& sink = m.add<Sink>(trace);
+        m.use_domain(source_domain);
+        auto& source = m.add<Source>();
+        m.connect(source.output, sink.input, "pipe", 4);
+        return m.build();
+    };
+
+    std::vector<Received> trace;
+    Machine two = build(trace, 1);
+    two.run_until(1000);
+    const std::vector<u8> state = two.save_state(); // The stream never stops
+
+    std::vector<Received> other;
+    Machine one = build(other, 0);
+    CHECK_THROWS_AS(one.load_state(state), StateError);
+    Machine same = build(other, 1);
+    CHECK_NOTHROW(same.load_state(state));
 }
 
 TEST_CASE("the clock reports host time and messages for each domain") {
@@ -535,9 +560,12 @@ TEST_CASE("a burst sent at one time arrives in order, and saves and resumes exac
     std::vector<Received> whole;
     Machine uninterrupted = build(whole);
     uninterrupted.run_until(1000);
+    // A stream that never stops is always in flight, so saving looks for a quiet point a while
+    // before saving with it in flight, and the run goes on from there.
     const std::vector<u8> state = uninterrupted.save_state();
     const std::size_t saved_at = whole.size();
-    uninterrupted.run_until(3000);
+    const Tick end = uninterrupted.latest_time() + 2000;
+    uninterrupted.run_until(end);
 
     for (std::size_t i = 0; i < whole.size(); ++i) {
         INFO("item " << i);
@@ -547,7 +575,7 @@ TEST_CASE("a burst sent at one time arrives in order, and saves and resumes exac
     std::vector<Received> resumed_trace;
     Machine resumed = build(resumed_trace);
     resumed.load_state(state);
-    resumed.run_until(3000);
+    resumed.run_until(end);
 
     REQUIRE(!resumed_trace.empty());
     CHECK(std::vector<Received>(whole.begin() + static_cast<std::ptrdiff_t>(saved_at),

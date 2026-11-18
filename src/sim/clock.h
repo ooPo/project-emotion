@@ -70,6 +70,9 @@ public:
     // half the lookahead. Set it before the first run.
     void set_leader_pass(Tick pass) { leader_pass_ = std::min(pass, lookahead_ / 2); }
     Tick lookahead() const { return lookahead_; }
+    // Messages and stream items sent and not yet delivered, anywhere, taking in what was handed
+    // over as a save does. Between runs only.
+    std::size_t in_flight();
 
     // Where the last run_until() left every domain.
     Tick time() const { return time_; }

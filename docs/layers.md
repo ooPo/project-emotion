@@ -172,9 +172,8 @@ exception to the work rule (above).
 **Open questions.**
 
 - **Idle skipping in the reference.** Measured (2026-11-18): see "Skipping, measured" below.
-- **States across layouts.** A state saved with four domains holds messages in flight, which a
-  machine of one domain has nowhere to put. Either the playable layer saves where nothing is in
-  flight, or loading delivers them at once. It's not yet known which is simpler.
+- **States across layouts.** Settled (2026-11-18): the playable layer saves where nothing is in
+  flight (architecture.md, "States across layouts").
 - **The reference's speed.** One domain with the timed interpreter will run at about a tenth of
   real speed. That's enough for probes and short checks, but a disc boot to a game takes minutes.
 
@@ -271,7 +270,16 @@ the promises in [rethinking-time.md](rethinking-time.md), and it's open.
    `play`'s instant disc reads, and land elsewhere with real ones. A press timed from a milestone
    would fix that.
 6. **States across layouts,** so the playable layer can take a run to a scene and the reference
-   can carry on from there.
+   can carry on from there. Done (2026-11-18). A state's portable part names processes and events
+   and keeps each channel as its reader sees it; its native part keeps what only its own layout
+   has, so the same layout still resumes exactly (architecture.md). Four domains save where
+   nothing is in flight between them, which games reach within a fraction of a millisecond: in
+   eight heavy scenes, 69% to 99% of points 2,048 cycles apart were quiet, and the longest wait
+   was 94 of them. `play <game> --from <checkpoint> --reference` carries a playable checkpoint on
+   in the reference: Shadow of the Colossus's opening at 30 s runs on at 5.5% of real speed, to
+   the playable emulator's scene. `check-system`'s `snapshot>ref` resumes a four-domain state in
+   the reference, and `snapshot_test` resumes every test program in the other layout, to the same
+   memory.
 
 Steps 1 and 2 make the reference real. Step 3 is the one that wins the speed back, and it should
 come out simpler than what it replaces.

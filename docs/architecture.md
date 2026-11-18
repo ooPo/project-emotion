@@ -158,6 +158,16 @@ follower. A domain takes in each message as an event at that time, in a fixed or
 then sender, then the order sent. Messages are plain data (a registered handler and its
 arguments, or a stream's items), so a saved state includes those in flight.
 
+**States across layouts.** A state is in two parts. The portable part holds the time, every
+process and event by name, each device, and each channel as its reader sees it; any layout of
+domains loads it. The native part holds what only this layout has: each scheduler's own record,
+the clock's, its messages in flight, both halves of a channel between domains, and the polled
+reads' answers. A machine of the same layout loads both and resumes exactly; another layout loads
+the portable part and starts at the state's time. Saving looks for a point where nothing is in
+flight between domains, and no channel between them holds more than it could in one domain,
+which in games comes within a fraction of a millisecond. If none comes in 4,096 quarter
+lookaheads, the state is saved with its messages, for its own layout only.
+
 **Reads wait.** The leader reading a follower's state, such as GIF_STAT, CSR, `VPU_STAT`, the
 SIF registers or IOP RAM, publishes its time, waits until that follower has run to exactly it,
 and reads. The answer is exact, with no view a window old. Messages for the follower due at that

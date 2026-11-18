@@ -58,16 +58,17 @@ TEST_CASE("registered events keep their order, and closures aren't saved") {
     first.schedule(100, type, 3);
     first.schedule(75, [&fired] { fired.push_back(99); });
 
-    StateArchive writer = StateArchive::for_saving();
-    first.serialize(writer);
-    const std::vector<u8> bytes = writer.take_bytes();
+    std::vector<Scheduler::SavedEvent> events;
+    std::vector<Scheduler::SavedProcess> processes;
+    first.save_portable(events, processes);
+    CHECK(events.size() == 3);
 
+    const bool same_layout = GENERATE(true, false);
     Scheduler second;
     build(second);
     second.schedule(10, type, 77); // A new machine's own first events, which the state replaces.
 
-    StateArchive reader = StateArchive::for_loading(bytes);
-    second.serialize(reader);
+    CHECK(second.load_portable(events, processes, 0, same_layout) == 3);
     second.run_until(1000);
 
     CHECK(fired == std::vector<u32>{1, 2, 3});
@@ -76,16 +77,21 @@ TEST_CASE("registered events keep their order, and closures aren't saved") {
 TEST_CASE("a state from a different set of events is refused") {
     Scheduler first;
     first.register_event("one", [](u32) {});
+    first.schedule(100, 0, 0);
 
+    std::vector<Scheduler::SavedEvent> events;
+    std::vector<Scheduler::SavedProcess> processes;
+    first.save_portable(events, processes);
     StateArchive writer = StateArchive::for_saving();
-    first.serialize(writer);
+    first.serialize_native(writer);
     const std::vector<u8> bytes = writer.take_bytes();
 
     Scheduler second;
     second.register_event("two", [](u32) {});
 
+    CHECK(second.load_portable(events, processes, 0, true) == 0); // The machine refuses that
     StateArchive reader = StateArchive::for_loading(bytes);
-    CHECK_THROWS_AS(second.serialize(reader), StateError);
+    CHECK_THROWS_AS(second.serialize_native(reader), StateError);
 }
 
 TEST_CASE("a machine resumes from a state just as if it had never stopped") {
@@ -110,6 +116,40 @@ TEST_CASE("a machine resumes from a state just as if it had never stopped") {
     resumed.machine.run_until(stopped_at);
 
     check_same(expected, outcome_of(resumed));
+}
+
+TEST_CASE("a state saved in one layout of domains resumes in the other") {
+    const std::string name = GENERATE("alu.elf", "draw.elf", "exceptions.elf", "fpu.elf", "gs.elf",
+                                      "memory.elf", "mmi.elf", "scene.elf", "timer.elf", "tlb.elf");
+    const auto [from, to] = GENERATE(std::pair{Ps2Layout::Domains, Ps2Layout::One},
+                                     std::pair{Ps2Layout::One, Ps2Layout::Domains});
+    CAPTURE(name, from == Ps2Layout::One);
+    const std::vector<u8> elf = program(name);
+    REQUIRE_FALSE(elf.empty());
+
+    const auto start = [&elf](Ps2Layout layout) {
+        Ps2 ps2 = make_ps2({}, MachineBuilder::default_window, layout);
+        const auto entry = load_elf(elf, ps2.bus);
+        REQUIRE(entry);
+        ps2.ee.state().jump_to(entry->entry);
+        return ps2;
+    };
+
+    Ps2 saved = start(from);
+    saved.machine.run_until(saved_at);
+    const std::vector<u8> state = saved.machine.save_state();
+
+    // Each layout runs its own way, but the programs' results don't depend on how, as their own
+    // tests in both layouts show, so memory ends the same however they got there. Registers can
+    // differ, holding how long a program polled the GS, say.
+    Ps2 uninterrupted = start(to);
+    uninterrupted.machine.run_until(stopped_at);
+
+    Ps2 resumed = make_ps2({}, MachineBuilder::default_window, to);
+    resumed.machine.load_state(state);
+    resumed.machine.run_until(stopped_at);
+
+    CHECK(outcome_of(resumed).ram == outcome_of(uninterrupted).ram);
 }
 
 TEST_CASE("a damaged state is refused") {

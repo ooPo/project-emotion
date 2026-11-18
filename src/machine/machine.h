@@ -65,17 +65,35 @@ public:
     }
 
     // The whole machine as bytes. Saving first runs a little further, to a point where nothing is
-    // midway through an instruction, so that it can change the time slightly.
+    // midway through an instruction, and with domains, where nothing is in flight between them if
+    // one comes soon, so that it can change the time slightly. A state saved with something in
+    // flight only loads into a machine with the same domains.
     std::vector<u8> save_state();
 
-    // Restores a state into a machine that hasn't run yet.
+    // Whether the last state saved can load into another layout.
+    bool saved_portable() const { return portable_; }
+
+    // Restores a state into a machine that hasn't run yet. A state from a machine with the same
+    // layout of domains resumes exactly as that one would have gone on; one from another layout
+    // resumes from the same point, delivering nothing late, but each layout runs its own way.
     void load_state(std::span<const u8> bytes);
 
 private:
     friend class MachineBuilder;
 
     void serialize(StateArchive& archive);
+    void serialize_native(StateArchive& archive);
     bool all_parked() const;
+    // Whether a state saved now can load into any layout: nothing in flight between domains,
+    // and no channel between them holding more than it could in one domain.
+    bool portable_now();
+
+    // Each device's and channel's part of a state: what any layout can load, and what only
+    // this layout can, if anything.
+    struct Serializer {
+        std::function<void(StateArchive&)> portable;
+        std::function<void(StateArchive&)> native;
+    };
 
     Machine(Tick slice, Tick window) : slice_{slice}, window_{window} {
         schedulers_.push_back(std::make_unique<Scheduler>(slice));
@@ -89,7 +107,9 @@ private:
     // owns these objects, and never uses them.
     std::vector<std::unique_ptr<Scheduler>> schedulers_;
     std::vector<std::shared_ptr<void>> channels_;
-    std::vector<std::function<void(StateArchive&)>> serializers_;
+    std::vector<Serializer> serializers_;
+    std::vector<std::function<bool()>> channels_fit_; // Each channel between domains
+    bool portable_ = true; // Whether the state being saved can load into another layout
     std::vector<std::shared_ptr<void>> devices_;
     std::unique_ptr<Clock> clock_;
 };
@@ -163,10 +183,11 @@ public:
         T& reference = *device;
         places_.push_back({reinterpret_cast<const char*>(&reference), sizeof(T), current_});
         if constexpr (requires(StateArchive& archive) { reference.serialize(archive); }) {
-            machine_.serializers_.push_back([&reference](StateArchive& archive) {
-                archive.section(typeid(T).name());
-                reference.serialize(archive);
-            });
+            machine_.serializers_.push_back({[&reference](StateArchive& archive) {
+                                                 archive.section(typeid(T).name());
+                                                 reference.serialize(archive);
+                                             },
+                                             {}});
         }
         machine_.devices_.push_back(std::move(device));
         return reference;
@@ -180,6 +201,7 @@ public:
 
         const std::size_t sender = domain_of(&from);
         const std::size_t receiver = domain_of(&to);
+        const std::size_t own_capacity = capacity; // As it is in one domain
 
         // Word that the reader has taken an item reaches the writer up to a lookahead late, and
         // the reader may stand a lookahead behind, so a writer sending one item every bus cycle
@@ -191,6 +213,7 @@ public:
         auto outbox = make_channel<T>(sender, name, capacity);
         from.channel_ = outbox;
         to.channel_ = sender == receiver ? outbox : make_channel<T>(receiver, name, capacity);
+        add_channel_state(outbox, to.channel_, name, own_capacity);
 
         if (sender == receiver) {
             return;
@@ -336,10 +359,40 @@ private:
     Channel<T>* make_channel(std::size_t domain, const std::string& name, std::size_t capacity) {
         auto channel = std::make_shared<Channel<T>>(*machine_.schedulers_[domain], name, capacity);
         Channel<T>* pointer = channel.get();
-        machine_.serializers_.push_back(
-            [pointer](StateArchive& archive) { pointer->serialize(archive); });
         machine_.channels_.push_back(std::move(channel));
         return pointer;
+    }
+
+    // A connection's part of a state. Any layout keeps the items as the reader sees them: a
+    // channel between domains is two, the writer's holding what it sent until it hears that the
+    // reader took it, which in one domain is one channel. Only the same layout keeps both exactly.
+    template <class T>
+    void add_channel_state(Channel<T>* writer, Channel<T>* reader, const std::string& name,
+                           std::size_t own_capacity) {
+        Machine::Serializer serializer;
+        serializer.portable = [writer, reader, section = "channel " + name](StateArchive& archive) {
+            archive.section(section);
+            std::vector<typename Channel<T>::SavedItem> items;
+            if (!archive.loading()) {
+                items = reader->saved_items();
+            }
+            archive(items);
+            if (archive.loading()) {
+                reader->load_items(items, writer != reader);
+                if (writer != reader) {
+                    writer->load_items(items, false);
+                }
+            }
+        };
+        if (writer != reader) {
+            serializer.native = [writer, reader](StateArchive& archive) {
+                writer->serialize(archive);
+                reader->serialize(archive);
+            };
+            machine_.channels_fit_.push_back(
+                [reader, own_capacity] { return reader->size() <= own_capacity; });
+        }
+        machine_.serializers_.push_back(std::move(serializer));
     }
 
     Machine machine_;

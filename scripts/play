@@ -3,7 +3,7 @@
 
 usage: play <game> [--from <seconds>] [--to <seconds>] [--every <seconds>]
             [--press <button@seconds>]... [--stick <left|right:x,y@seconds+duration>]...
-            [--interpreter] [--timed] [--software-gs] [--dump-ram] [--list]
+            [--interpreter] [--timed] [--reference] [--software-gs] [--dump-ram] [--list]
 
 Runs the game with its recipe's presses, and any given here, from boot, or from the checkpoint at
 --from, to --to: by default the next checkpoint, or 30 seconds on. It takes a picture every
@@ -11,7 +11,9 @@ Runs the game with its recipe's presses, and any given here, from boot, or from 
 guest times. Everything goes in build/play/<game>/run: the log, the pictures, sheet.png and, with
 --dump-ram, the RAM. It prints the speed, where the EE stopped and the last frame's hash.
 --timed charges the EE's fetch, dual issue, caches and bus (--timed-ee), interpreted; it runs from
-boot, as the checkpoints are made without it.
+boot, as the checkpoints are made without it. --reference runs in the reference (docs/layers.md)
+from the checkpoint at --from, which the playable emulator made: the fast way to a scene, then the
+exact one, at a tenth of the speed or less. Its disc reads take as long as a console's.
 
 Checkpoints are saved states at the recipe's times, kept in build/play/<game>/<seconds>, each with
 the memory card and console settings as they were then. One that's missing is made from the one
@@ -97,7 +99,9 @@ def run(folder, game, start, end, presses, sticks, flags, save_at=None, every=No
 
 
 def stale(log):
-    return "can't load" in log
+    """Whether the checkpoint was from before a change to the format. One saved with messages in
+    flight between domains, which only its own layout loads, isn't stale."""
+    return "can't load" in log and "same domains" not in log
 
 
 # --- Checkpoints --------------------------------------------------------------------------------
@@ -240,6 +244,7 @@ def main():
     parser.add_argument("--interpreter", action="store_true")
     parser.add_argument("--software-gs", action="store_true")
     parser.add_argument("--timed", action="store_true")
+    parser.add_argument("--reference", action="store_true")
     parser.add_argument("--dump-ram", action="store_true")
     parser.add_argument("--list", action="store_true")
     args = parser.parse_args()
@@ -261,6 +266,8 @@ def main():
     flags += ["--timed-ee"] if args.timed else []
 
     points = game.get("checkpoints", [])
+    if args.reference and (args.timed or args.interpreter or args.software_gs):
+        sys.exit("--reference chooses its own engines")
     if args.timed and args.start != 0:
         sys.exit("--timed runs from boot: the checkpoints are made without it")
     if args.start != 0 and args.start not in points:
@@ -274,11 +281,13 @@ def main():
     presses = game.get("presses", []) + args.press
     sticks = game.get("sticks", []) + args.stick
     extra = ["--dump-ram", folder / "ram"] if args.dump_ram else []
-    log = run(folder, game, start, end, presses, sticks, flags + extra, every=every)
+    # The checkpoints are the playable emulator's either way; a state loads into either.
+    run_flags = ["--reference"] if args.reference else flags
+    log = run(folder, game, start, end, presses, sticks, run_flags + extra, every=every)
     if stale(log) and start is not None:
         print("the checkpoint no longer loads, so they're made again", flush=True)
         start = checkpoint(args.game, game, args.start, flags, remake=True)
-        log = run(folder, game, start, end, presses, sticks, flags + extra, every=every)
+        log = run(folder, game, start, end, presses, sticks, run_flags + extra, every=every)
 
     pictures = sorted((float(m.group(1)), p) for p in (folder / "screenshots").glob("shot_*s.png")
                       if (m := re.match(r"shot_(\d+\.\d+)s\.png", p.name)))

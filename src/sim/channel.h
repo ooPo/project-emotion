@@ -122,11 +122,40 @@ public:
         return accepted;
     }
 
+    // Everything, exactly, for a state that loads into the same layout of domains.
     void serialize(StateArchive& archive) {
-        if (reader_ != nullptr || writer_ != nullptr) {
-            throw StateError{"a process is blocked on channel " + name_};
-        }
+        check_unblocked();
         archive(items_, head_, size_, untold_);
+    }
+
+    // Its items, oldest first, which is what a state that may load into another layout keeps
+    // (Machine::serialize): a channel between domains is a writer's and a reader's there, and
+    // one channel in a single domain.
+    struct SavedItem {
+        T value{};
+        Tick time = 0;
+        bool marked = false;
+    };
+    std::vector<SavedItem> saved_items() const {
+        check_unblocked();
+        std::vector<SavedItem> saved;
+        for (std::size_t i = 0; i < size_; ++i) {
+            const Item& item = items_[(head_ + i) % capacity()];
+            saved.push_back({item.value, item.time, item.marked});
+        }
+        return saved;
+    }
+    // Holds `saved` in place of what it held, as if sent from another domain if `remote`.
+    void load_items(const std::vector<SavedItem>& saved, bool remote) {
+        if (saved.size() > capacity()) {
+            throw StateError{"channel " + name_ + " holds more than it can in this layout"};
+        }
+        head_ = 0;
+        size_ = saved.size();
+        untold_ = 0;
+        for (std::size_t i = 0; i < saved.size(); ++i) {
+            items_[i] = {saved[i].value, saved[i].time, remote, saved[i].marked};
+        }
     }
 
     // Called after each push, for a reader that isn't a process.
@@ -189,6 +218,12 @@ public:
     }
 
 private:
+    void check_unblocked() const {
+        if (reader_ != nullptr || writer_ != nullptr) {
+            throw StateError{"a process is blocked on channel " + name_};
+        }
+    }
+
     void note_taken(std::size_t remote) {
         untold_ += remote;
         if (untold_ >= std::max<std::size_t>(capacity() / 8, 1)) {

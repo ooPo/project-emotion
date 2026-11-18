@@ -26,7 +26,9 @@ disc, in the same order, each at about the same guest time, and a picture taken 
 milestone that shows the same scene (scripts/outcome.py). "About the same" is a tolerance chosen
 for each; the picture's likeness is how much its blurred content differs from the reference's,
 where 0 is the same and 1 as different as a black screen. Threaded runs of the
-JIT must give exactly what one thread does, in the checks ending in =1.
+JIT must give exactly what one thread does, in the checks ending in =1. And snapshot>ref resumes
+the snapshot check's state, which four domains saved, in the reference, which must carry on to
+the reference's own last picture, or a moment from it.
 --lookahead runs everything with another lookahead, which changes when the IOP's and the GS's
 messages reach the EE, to see whether anything notices.
 """
@@ -166,8 +168,9 @@ def boot_disc(layout, flags, name):
     subprocess.run([sys.executable, "-B", "scripts/make_test_disc.py", *flags, program, image],
                    check=True, stdout=subprocess.DEVNULL)
     text, value = run_emulator(*layout, "--stats", "--config", SETTINGS, "--disc", image,
-                               *milestone_arguments(DISC_MILESTONE, name), "--bios", BIOS,
-                               DISC_CYCLES, log=WORK / f"{name}.log")
+                               *milestone_arguments(DISC_MILESTONE, name), "--dump-frame",
+                               WORK / f"{name}-last.ppm", "--bios", BIOS, DISC_CYCLES,
+                               log=WORK / f"{name}.log")
     loaded = re.search(r"^stats: iop console at (\d+) cycles: Loaded, cdrom0:\\SLUS_000.01;1",
                        text, re.MULTILINE)
     if not loaded:
@@ -197,6 +200,23 @@ def check_outcome(name, reference, tolerance):
                                tolerance)
     except outcome.Disagreement as disagreement:
         raise Failure(str(disagreement)) from None
+
+
+def check_handover(name, saved_run, reference_run):
+    """The reference carries on from a state the playable emulator saved, to the picture the
+    reference's own run ends on, or one a moment from it: the runs differ in time."""
+    state, image = WORK / f"{saved_run}.state", WORK / f"{saved_run}.iso"
+    saved_log = (WORK / f"{saved_run}-saved.log").read_text(errors="replace")
+    if "for any layout" not in saved_log:
+        raise Failure("the state was saved with messages in flight, for its own layout only")
+    picture = WORK / f"{name}-last.ppm"
+    picture.unlink(missing_ok=True)
+    run_emulator("--reference", "--config", SETTINGS, "--disc", image, "--load-state", state,
+                 "--dump-frame", picture, "--bios", BIOS, DISC_CYCLES, log=WORK / f"{name}.log")
+    score = outcome.unlikeness(picture, WORK / f"{reference_run}-last.ppm")
+    if score > outcome.UNLIKENESS:
+        raise Failure(f"its last picture scores {score:.2f} against the reference's own")
+    return f"its last picture scores {score:.3f} against the reference's own"
 
 
 def check_same_run(name, other, runs):
@@ -428,6 +448,9 @@ def main():
         outcomes[f"{name}~ref"] = ([name, reference_run], (
             lambda name=name, reference_run=reference_run, tolerance=tolerance:
             check_outcome(name, reference_run, tolerance)))
+    # The reference carrying on from the four domains' state.
+    outcomes["snapshot>ref"] = (["snapshot", "disc-dvd-ref"],
+                                lambda: check_handover("snapshot-ref", "snapshot", "disc-dvd-ref"))
     for name, one_thread in [("menu-jit-t", "menu-jit"), ("disc-dvd-jit-t", "disc-dvd-jit")]:
         outcomes[f"{name}=1"] = ([name, one_thread], (
             lambda name=name, one_thread=one_thread: check_same_run(name, one_thread, jit_runs)))
