@@ -134,11 +134,12 @@ round or 5%, whichever is more. The other 17 are the two effects it leaves out, 
 fetched before a loop and the even-aligned chain. With it, the interpreter boots the BIOS to the
 browser at about four-fifths of its speed.
 
-The JIT charges exactly as the interpreter does: it compiles only plain integer instructions and
-branches, each issued and retired through the same timing, and hands memory, CACHE and the
-coprocessors to the interpreter. It's exact, on random programs cut into slices of every size and
-on games, but slow: Sonic's first 70 seconds run at 25% of real speed, against 126% untimed, with
-the EE busy throughout.
+The JIT charges exactly as the interpreter does: integer instructions, branches, and loads and
+stores on its fast path are compiled, each issued and retired through the same timing, a load
+or store charged at its physical address in the data cache; CACHE and the coprocessors go to the
+interpreter. It's exact, on random programs cut into slices of every size and on games, but slow:
+Sonic's first 70 seconds run at 29% of real speed, against 126% untimed, with the EE busy
+throughout.
 
 ## What the rest would cost games
 

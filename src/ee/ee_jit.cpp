@@ -239,6 +239,11 @@ u64 call_timed_next(EeJit* jit, EeState* state, const ee_timing::Decoded* decode
     return jit->timed_next(*state, *decoded, address, fetch) ? 1 : 0;
 }
 
+u64 call_timed_memory(EeJit* jit, EeState* state, const ee_timing::Decoded* decoded, u32 address,
+                      u32 fetch, u32 data) {
+    return jit->timed_memory(*state, *decoded, address, fetch, data) ? 1 : 0;
+}
+
 u64 call_timed_retire(EeJit* jit, EeState* state, u32 address, u32 flow, u32 taken) {
     return jit->timed_retire(*state, address, flow, taken) ? 1 : 0;
 }
@@ -588,6 +593,9 @@ private:
         e_.shift(false, Shift::shl, x64::rdx, 4);
         e_.compare(x64::Mem{x64::r15, table, x64::rdx}, x64::rcx);
         slow.push_back(e_.jump(Cond::not_equal));
+        if (timed_) {
+            e_.load(x64::Load::u32, x64::r10, x64::Mem{x64::r15, table + 4, x64::rdx});
+        }
         e_.load(x64::Load::u64, x64::rdx, x64::Mem{x64::r15, table + 8, x64::rdx});
         e_.alu(false, Alu::and_, x64::rax, static_cast<s32>(page_offset_mask));
 
@@ -609,6 +617,28 @@ private:
             e_.load(access.load, x64::rcx, at(0));
             e_.store(access.holder == Holder::fpr ? x64::Width::b32 : x64::Width::b64, held(0),
                      x64::rcx);
+        }
+        if (timed_) {
+            // Its timing, after it: plain memory has nothing that depends on when. The physical
+            // address goes in R9 with the frame's flag, and the flow in bits 29 and 30.
+            e_.mov(false, x64::r9, x64::r10);
+            e_.alu(false, Alu::or_, x64::r9, x64::rax);
+            const auto flow = in_delay_slot ? ee_timing::Flow::Slot : ee_timing::Flow::Sequential;
+            e_.alu(false, Alu::or_, x64::r9, static_cast<s32>(static_cast<u32>(flow) << 29));
+            const ee_timing::Decoded& decoded =
+                decoded_->emplace_back(ee_timing::decode(item.in.raw));
+            e_.mov(true, x64::rdi, x64::rbp);
+            e_.mov(true, x64::rsi, x64::rbx);
+            e_.mov64(x64::rdx, reinterpret_cast<u64>(&decoded));
+            e_.mov32(x64::rcx, address);
+            e_.mov32(x64::r8, fetch_word(address));
+            e_.call(reinterpret_cast<const void*>(&call_timed_memory));
+            e_.test(true, x64::rax, x64::rax);
+            const Label go_on = e_.jump(Cond::not_equal);
+            store_pc(running_pc);
+            e_.mov32(x64::rax, 0);
+            e_.jump_to(exit_);
+            e_.bind(go_on);
         }
         const Label done = e_.jump();
 
@@ -1341,10 +1371,10 @@ std::unique_ptr<EeJit::Block> EeJit::build(u32 virtual_start, u32 physical_start
         const EeInstruction in{raw};
         const EeOp op = decode_ee(in);
         Kind kind = classify(op, in, virtual_start + index * 4);
-        // With timing, memory, CACHE and the coprocessors go through the interpreter, which
-        // charges them; only plain integer instructions and branches are compiled.
-        if (timed_ && (kind == Kind::Memory || kind == Kind::Checked || kind == Kind::Macro ||
-                       kind == Kind::Fpu || op == EeOp::Cache)) {
+        // With timing, CACHE and the coprocessors go through the interpreter, which charges them;
+        // integer instructions, branches and memory on the fast path are compiled.
+        if (timed_ && (kind == Kind::Checked || kind == Kind::Macro || kind == Kind::Fpu ||
+                       op == EeOp::Cache)) {
             kind = Kind::Interpreted;
         }
         return BlockCompiler::Item{in, op, kind};
@@ -1492,12 +1522,16 @@ void EeJit::remember_page(EeState& state, u32 address, bool store) {
         host = store ? bus_.host_for_write(frame) : bus_.host_for_read(frame);
     }
     // A load from uncached memory waits, which only the interpreter's path charges. Stores aren't
-    // charged a wait yet, so they keep the fast path wherever they go.
-    if (host != nullptr && (store || translation->scratchpad ||
-                            translation->cache == EeCacheMode::Cached)) {
+    // charged a wait untimed, so they keep the fast path wherever they go; with timing they're
+    // charged too. With timing, an entry also holds its physical frame, with bit 31 set for
+    // cached main memory, whose accesses go through the data cache.
+    const bool cached = translation->cache == EeCacheMode::Cached;
+    if (host != nullptr && ((store && !timed_) || translation->scratchpad || cached)) {
         const u32 page = address >> page_bits;
+        const bool through_cache = !translation->scratchpad && cached && frame < 0x10000000;
+        const u32 timing = frame | (through_cache ? 0x80000000u : 0);
         auto& table = store ? fast_pages_->store : fast_pages_->load;
-        table[page % fast_page_entries] = {page, 0, host};
+        table[page % fast_page_entries] = {page, timed_ ? timing : 0, host};
     }
 }
 

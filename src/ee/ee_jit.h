@@ -68,6 +68,21 @@ public:
         }
         return interpreter_.timed_retire(state, address, static_cast<ee_timing::Flow>(flow));
     }
+    // A load or store the fast path made: issues it, charges the data cache for it if `data`
+    // has bit 31 set, at the physical address in its low 29 bits, and retires it with the flow
+    // in bits 29 and 30.
+    bool timed_memory(EeState& state, const ee_timing::Decoded& decoded, u32 address, u32 fetch,
+                      u32 data) {
+        timed_issue(state, decoded, address, fetch);
+        if ((data & 0x80000000) != 0) {
+            ee_timing::State& t = state.timing;
+            state.stall += t.data(ee_timing::Memory::Cached, data & 0x1FFFFFFF, !decoded.load,
+                                  0, 0, t.issued_at + (state.stall - t.stall_at_issue));
+        }
+        return interpreter_.timed_retire(state, address,
+                                         static_cast<ee_timing::Flow>((data >> 29) & 3));
+    }
+
     // Retires the instruction before `address`, which went straight on to it, and issues the
     // next if the block may go on.
     bool timed_next(EeState& state, const ee_timing::Decoded& decoded, u32 address, u32 fetch) {
