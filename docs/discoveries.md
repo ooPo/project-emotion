@@ -2793,10 +2793,29 @@ its line and waits as a load miss does, about 40 cycles with the write-back of t
 replaces, which adds about 18 to any miss (`ee-timing`'s store tests).
 [ee-hardware.md](ee-hardware.md) has the table.
 
+### Compiled VU1 code ran past where its bursts ended
+
+*Found* by Shadow of the Colossus's opening, which ended on different frames interpreted and
+compiled, each repeatably and with any number of threads. Compiling only the EE or VU0 gave the
+interpreter's frame, compiling VU1 the JIT's; hashing VU1 at the end of each of its 12.5 million
+programs in both showed them apart from the first, yet a program replayed alone ran the same
+both ways. The difference was the bursts. Before VIF1 writes VU1's memory, it runs the program
+up to the write's time, and a burst runs no further than the next write due, so that loads see
+memory as it was then. The interpreter stops at that time; a compiled block always ran its first
+pass whole, past it, loading what the write was about to change, and moving where the next burst
+started, which decides when XGKICK's packets go. Stopping only before loads and stores wasn't
+enough: SotC still went its own way.
+
+A block now stops before any pair once the burst's cycles are spent, as stepping does, before a
+branch if the branch and its delay slot mightn't both fit, and even before its first pair, which
+the core then steps. SotC's opening ends on the same frame both ways. It costs time where VIF1
+feeds VU1 as it runs, since VU1's bursts are then a few cycles long: Katamari's first level went
+from 64% to 52% of real speed, FFX's ruins from 76% to 64%, GT4's race from 51% to 40% and SotC's
+opening from 34% to 20%; the rest are unchanged. Letting VU1 run long bursts again, exactly, needs
+VIF1's writes to carry their times to VU1's loads ([rethinking-time.md](rethinking-time.md)).
+
 ## Still unexplained
 
-- Why the interpreter and the JIT end Shadow of the Colossus's opening on different frames. Each
-  is repeatable, and the same with any number of threads; it was so before 2026-11-17's changes.
 
 - What the block at `0x1A000000` is.
 - What `0x1000F100`–`0x1000F150`, `0x1000F410`–`0x1000F490` and `0x1000F500` do.

@@ -287,16 +287,19 @@ std::pair<u32, bool> VuCore::run_cycles(u32 limit) {
     const u64 started = unit_.registers().cycle;
     const auto cycles_so_far = [&] { return static_cast<u32>(unit_.registers().cycle - started); };
     while (running_ && cycles_so_far() < limit) {
-        // A block runs whole, and may carry the burst past its end, which only moves where the
-        // next one starts. It can't start while a branch or the end is pending, since it has
-        // neither.
+        // A block stops where stepping would, once the burst's cycles are spent, since a VIF may
+        // write data memory then, and when the next burst starts decides when XGKICK's packets
+        // go (Shadow of the Colossus went a different way compiled until it did). It can't start
+        // while a branch or the end is pending, since it has neither.
         if (jit_ && !branch_pending_ && !stop_after_next_) {
             const VuJit::Block* block =
                 jit_->block_at(pc_ & (code_bytes() - 1), unit_.code().bytes());
             if (block != nullptr && block->pairs != 0) {
                 const u64 ran = block->code(this, &unit_.registers(), pc_, limit - cycles_so_far());
                 pc_ = static_cast<u32>(ran);
-                continue;
+                if ((ran >> 32) != 0) {
+                    continue;
+                } // It stopped before its first pair, a branch the burst mightn't fit
             }
         }
         if (!step()) {
@@ -395,8 +398,10 @@ void VuCore::finish() {
             if (block != nullptr && block->pairs != 0 && block->pairs <= most_pairs - pairs) {
                 const u64 ran = block->code(this, &unit_.registers(), pc_, most_pairs - pairs);
                 pc_ = static_cast<u32>(ran);
-                pairs += static_cast<u32>(ran >> 32) - 1;
-                continue;
+                if ((ran >> 32) != 0) {
+                    pairs += static_cast<u32>(ran >> 32) - 1;
+                    continue;
+                }
             }
         }
         if (!step()) {

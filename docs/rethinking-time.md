@@ -143,15 +143,45 @@ lists them). Charging the register reads first showed the PS2 logo polling GIF_S
 timeouts, a bug in how the GIF's DMA channel treated TTE (discoveries.md); fixed, disc boots
 reach the game's program 20 seconds sooner. The caches, stores, dual issue and the FPU are next.
 
+## Building the EE's caches into the timing
+
+`src/ee/ee_cost_model.h` showed what the rest of the EE's timing would cost games
+([ee-hardware.md](ee-hardware.md)): up to 2.3 times the cycles charged now, mostly in data cache
+misses, with dual issue taking back a quarter to a third. The plan for building it in:
+
+- **One rule for both engines.** Each instruction issues with the one before or a cycle or more
+  later, on the cost model's scoreboard, which resets after every branch's delay slot, taken or
+  not, and at every exception. A stretch of code's issue cost then follows from its instructions
+  alone, whatever the JIT's blocks are. Only latencies across a branch are lost, mostly the FPU's
+  and the divider's, since a taken branch's bubble covers a load's.
+- **The caches' state in `EeState`**, about 2 KB, saved with states and shared by both engines. A
+  miss's cost goes into `state.stall`, spent before the next instruction, so a run still never
+  passes its budget.
+- **The interpreter** is the cost model moved in: about 11% of its host time.
+- **The JIT** works out a block's issue cost when it compiles it, so dual issue and latencies
+  cost nothing as it runs; checks the instruction cache once a block, for its few lines; and
+  inlines a tag check of the data cache into its fast memory path, calling out on a miss and
+  carrying on only if the budget still covers the block, as uncached loads already do. Its cost
+  on the host is what's unknown, so it's measured first.
+- **Order:** the timing core in the interpreter, held to `ee-timing` in the emulator itself; then
+  the JIT, held to the interpreter cycle for cycle on tests and games; then the recipes,
+  checkpoints and frames timed again, and a census. A probe of mixed pairs on the console comes
+  with the first, since games mix instructions more than `ee_timing`'s loops.
+
 ## What to do, in order
 
 1. Keep threading as it is.
 2. Use one thread with a lookahead of 512 as an occasional reference, over more scenes and over
    disc boots, which have depended on the lookahead before. It's slow, but it's the nearest we
    have to exact timing between domains.
-3. Measure the EE's timing on the console, and model it.
+3. Measure the EE's timing on the console, and model it: the waits that don't depend on the
+   caches are in (2026-11-17); the caches, dual issue and the FPU follow the plan above.
 4. Move to promises and mailboxes with history, unit by unit, once the reference in step 2 finds
    a scene that depends on the lookahead, or speed needs it. Together they take away the
    lookahead's delay and most of its stops; the measurements above say neither is pressing yet.
+   The first candidate is within the graphics domain: VIF1's writes to VU1's memory, carrying
+   their times so that VU1's loads see each as of its time. Since compiled VU1 code stops where
+   stepping does (discoveries.md), VU1 runs in bursts of a few cycles while VIF1 feeds it, which
+   cost Katamari, FFX's ruins, GT4 and SotC 16% to 41% of their speed.
 5. Over time: fit models with the emulator's own units, replay captured game work on the console,
    and test games by what they do.

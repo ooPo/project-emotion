@@ -155,9 +155,12 @@ TEST_CASE("the VU JIT leaves everything as the interpreter does") {
     const bool exact = GENERATE(true, false);
     use_exact_vu_floats(exact);
     INFO((exact ? "exact" : "fast") << " floats");
-    // Run in bursts by the scheduler, or to the end at once, as the EE waiting for VU0 does.
+    // Run in bursts by the scheduler, or to the end at once, as the EE waiting for VU0 does; and
+    // in bursts of a few cycles, as a VIF writing as it goes makes them, so that blocks stop
+    // partway, before any pair, as stepping would.
     const bool finishing = GENERATE(false, true);
-    INFO((finishing ? "finished at once" : "run in bursts"));
+    const bool short_bursts = !finishing && GENERATE(false, true);
+    INFO((finishing ? "finished at once" : short_bursts ? "run in short bursts" : "run in bursts"));
     for (u32 seed = 1; seed <= 600; ++seed) {
         INFO("seed " << seed);
         Generator generate{std::mt19937{seed}};
@@ -215,6 +218,12 @@ TEST_CASE("the VU JIT leaves everything as the interpreter does") {
         std::memcpy(compiled.units.vu1().data().bytes().data(), data.data(), data.size());
 
         for (Machine* m : {&interpreted, &compiled}) {
+            if (short_bursts) {
+                m->core.next_write = [m, seed]() -> std::optional<Tick> {
+                    const u64 cycles = 1 + (m->scheduler.now() / ticks_per_ee_cycle + seed) % 5;
+                    return m->scheduler.now() + cycles * ticks_per_ee_cycle;
+                };
+            }
             m->core.start(0);
             if (finishing) {
                 m->core.finish();
@@ -225,4 +234,52 @@ TEST_CASE("the VU JIT leaves everything as the interpreter does") {
         check_same(interpreted, compiled);
     }
     use_exact_vu_floats(true);
+}
+
+TEST_CASE("compiled VU code runs no further into a burst than the interpreter, before a VIF writes") {
+    // A loop adds up a word of data memory 64 times, while a writer, as VIF1 does, brings the
+    // program up to its time and changes that word partway through. Each loop pass is one block;
+    // run whole past the write's time, it would add the old value where the interpreter adds the
+    // new (Shadow of the Colossus's opening went a different way compiled).
+    const std::vector<std::pair<u32, u32>> program = {
+        {0x80031FF2 /* IADDI VI3, VI3, -1 */, upper_nop},
+        {0x09010000 /* ILW.x VI1, 0(VI0) */, upper_nop},
+        {0x800110B0 /* IADD VI2, VI2, VI1 */, upper_nop},
+        {0x52001FFC /* IBNE VI3, VI0, back to the start */, upper_nop},
+        {lower_nop, upper_nop},
+        {lower_nop, upper_nop | flag_end},
+        {lower_nop, upper_nop},
+    };
+    for (const u32 write_at : {37u, 101u, 150u, 203u}) {
+        INFO("write at cycle " << write_at);
+        std::array<u16, 2> totals{};
+        std::array<u64, 2> cycles{};
+        for (const bool jit : {false, true}) {
+            Machine m;
+            m.core.use_jit(jit);
+            m.load(program);
+            m.units.vu1().registers().vi[3] = 64;
+            std::memset(m.units.vu1().data().bytes().data(), 0, 16);
+            m.units.vu1().data().bytes()[0] = 1;
+            const Tick time = write_at * ticks_per_ee_cycle;
+            bool written = false;
+            m.core.next_write = [&]() -> std::optional<Tick> {
+                return written ? std::nullopt : std::optional<Tick>{time};
+            };
+            const EventType write = m.scheduler.register_event("write", [&](u32) {
+                m.core.catch_up(time);
+                m.units.vu1().data().bytes()[0] = 100;
+                written = true;
+            });
+            m.scheduler.schedule(time, write);
+            m.core.start(0);
+            m.scheduler.run_until(100'000 * ticks_per_ee_cycle);
+            REQUIRE_FALSE(m.core.running());
+            totals[jit] = m.units.vu1().registers().vi[2];
+            cycles[jit] = m.units.vu1().registers().cycle;
+        }
+        CHECK(totals[0] == totals[1]);
+        CHECK(cycles[0] == cycles[1]);
+        CHECK(totals[0] > 64); // The write landed partway through
+    }
 }

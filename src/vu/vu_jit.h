@@ -36,6 +36,9 @@ public:
 
     // Runs from `pc`, which needn't be inside the code memory, as many passes as fit `budget`
     // pairs, and returns the pairs run in the high half and the next PC in the low.
+    // Runs from `pc`, returning the next PC, with the pairs run above it. `budget` is the cycles
+    // left in the burst: a block stops before the next pair once they've run out, as stepping
+    // would, and may run none, before a branch the burst mightn't fit with its delay slot.
     using Code = u64 (*)(VuCore* core, VuRegisters* registers, u32 pc, u32 budget);
 
     struct Block {
