@@ -110,7 +110,7 @@ def from_checkpoint(name, game, start, seconds):
         save_at=start * CYCLES_PER_SECOND,
         end=end * CYCLES_PER_SECOND,
         during=play.control_arguments(recipe.get("presses", []), recipe.get("sticks", []),
-                                      float(start), float(end)),
+                                      float(start), float(end)) + play.step_arguments(recipe),
         checkpoint=(game, start),
     )
 
@@ -186,6 +186,9 @@ def make_state(benchmark, layout):
     source = load_play().checkpoint(game, recipe, start, ["--threaded", "--instant-disc", "--jit"])
     pairs = [(source / "state", state), (source / "card.ps2", card),
              (source / "console.cfg", config)]
+    # How far the recipe's steps got, if it has steps, which the emulator keeps beside a state.
+    if (source / "state.script").exists():
+        pairs.append((source / "state.script", state.with_name(state.name + ".script")))
     if all(same_file(copy, original) for original, copy in pairs):
         return
     folder.mkdir(parents=True, exist_ok=True)

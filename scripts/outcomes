@@ -3,8 +3,9 @@
 
 usage: outcomes [--only <text>] [--keep-reference] [--instant-disc] [--jobs <n>]
 
-Each game in scripts/games.toml with an outcome table boots with no presses, a freshly formatted
-memory card and the console settings that scripts/check-system makes, for the table's `seconds`,
+Each game in scripts/games.toml with an outcome table boots with its recipe's steps, if any, which
+wait for what the game does (src/app/input_script.h), a freshly formatted memory card and the
+console settings that scripts/check-system makes, for the table's `seconds`,
 twice: in the reference (--reference) and in the playable emulator as it plays, the JIT charging
 its own costs, threaded. The two must reach the same milestones, the EE's and IOP's console lines
 and the first read of each file on the disc, in the same order, each within the table's
@@ -61,6 +62,7 @@ def run(game, table, folder, flags):
                  folder / "card.ps2", "--disc", ROOT / "roms/discs" / game["disc"],
                  "--milestone-frame", table["picture"], cycles(table["after"]),
                  folder / "milestone.ppm", "--dump-frame", folder / "last.ppm", "--bios", BIOS,
+                 *[item for step in game.get("steps", []) for item in ("--step", step)],
                  cycles(table["seconds"])]
     started = time.monotonic()
     with open(folder / "log.txt", "wb") as log:
@@ -104,8 +106,10 @@ def main():
             sys.exit(f"{needed} is missing: {how}")
 
     games = tomllib.loads(GAMES.read_text())
+    # Presses at fixed times would land elsewhere in another layout, so a game with them is left
+    # out until its recipe is in steps (scripts/recipe-steps).
     chosen = {name: game for name, game in games.items()
-              if "outcome" in game and options.only in name
+              if "outcome" in game and "presses" not in game and options.only in name
               and (ROOT / "roms/discs" / game["disc"]).exists()}
     if not chosen:
         sys.exit("no game in scripts/games.toml has an outcome table and its disc")

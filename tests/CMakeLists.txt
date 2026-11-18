@@ -2,6 +2,7 @@ find_package(Catch2 3 REQUIRED)
 include(Catch)
 
 add_executable(ps2_tests
+    app/input_script_test.cpp
     bus/bus_test.cpp
     common/bits_test.cpp
     common/log_test.cpp
@@ -55,7 +56,8 @@ add_executable(ps2_tests
     vu/vu_arithmetic_test.cpp
     vu/vu_jit_test.cpp
 )
-target_link_libraries(ps2_tests PRIVATE ps2_common ps2_machine ps2_warnings Catch2::Catch2WithMain)
+target_link_libraries(ps2_tests PRIVATE ps2_app ps2_common ps2_machine ps2_warnings
+                                        Catch2::Catch2WithMain)
 target_compile_definitions(ps2_tests PRIVATE
     PS2_TEST_PROGRAM_DIR="${CMAKE_CURRENT_SOURCE_DIR}/ee/programs"
 )

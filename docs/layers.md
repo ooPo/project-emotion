@@ -266,9 +266,8 @@ the promises in [rethinking-time.md](rethinking-time.md), and it's open.
    | Five games, JIT, instant disc reads | -3.3 s to -4.2 s on DVDs, in the same order |
 
    The JIT's block costs bring it closer to the reference than the untimed interpreter in every
-   case. Recipes with presses can't be compared this way yet: their presses are timed for
-   `play`'s instant disc reads, and land elsewhere with real ones. A press timed from a milestone
-   would fix that.
+   case. Recipes with presses at fixed times can't be compared this way: their presses are timed
+   for `play`'s instant disc reads, and land elsewhere with real ones. Steps (7, below) fix that.
 6. **States across layouts,** so the playable layer can take a run to a scene and the reference
    can carry on from there. Done (2026-11-18). A state's portable part names processes and events
    and keeps each channel as its reader sees it; its native part keeps what only its own layout
@@ -280,6 +279,16 @@ the promises in [rethinking-time.md](rethinking-time.md), and it's open.
    the playable emulator's scene. `check-system`'s `snapshot>ref` resumes a four-domain state in
    the reference, and `snapshot_test` resumes every test program in the other layout, to the same
    memory.
+7. **Input that waits for the game:** a recipe in steps (`--step`, `src/app/input_script.h`), each
+   waiting from the step before for a time, a file read, a console line, a word of RAM, or the
+   picture staying still or changing, so that a run that loads faster or slower still presses at
+   the same point in what the game does. Done (2026-11-18). `scripts/recipe-steps` turns presses at
+   fixed times into steps anchored to milestones; Sonic's recipe, so turned, gives its benchmark
+   scene the same frame as before with instant reads, and reaches Green Hill with real ones,
+   which the fixed presses never did. In `scripts/outcomes` the reference and the playable layer
+   go through Sonic's 423 milestones, its steps among them, within 0.14 s, to the same picture.
+   On its missing-settings dialog, "after change" then "after still:0.5" pressed 2.5 s sooner
+   than the recipe had.
 
 Steps 1 and 2 make the reference real. Step 3 is the one that wins the speed back, and it should
 come out simpler than what it replaces.

@@ -1,12 +1,16 @@
 # How to reach places in games, for scripts/play. Times are guest seconds from boot, with a
 # freshly formatted memory card and the console settings that scripts/check-system makes.
 #
-# Each game has its disc in roms/discs, the presses that get it there, as "button@seconds", and
-# checkpoints: times to keep saved states at, so that a run can start there instead of at boot.
-# Sticks are "left:x,y@seconds+duration", each axis from 0 to 255 with 128 at rest.
+# Each game has its disc in roms/discs, the input that gets it there, and checkpoints: times to
+# keep saved states at, so that a run can start there instead of at boot. Input is either steps,
+# each waiting for what the game does, as "cross after file:SZ/SONIC.ELF +3"
+# (src/app/input_script.h, and scripts/recipe-steps to make them), or presses at fixed times as
+# "button@seconds" and sticks as "left:x,y@seconds+duration", each axis from 0 to 255 with 128 at
+# rest. Fixed times hold only while every run takes the same time to get there, as with
+# scripts/play's instant disc reads.
 #
 # A game with an outcome table is booted by scripts/outcomes in the reference and the playable
-# emulator, with no presses, for `seconds`: both must reach the same milestones within
+# emulator, with its steps if it has any, for `seconds`: both must reach the same milestones within
 # `tolerance` seconds, and show the same scene `after` seconds after the first milestone holding
 # `picture`. The BIOS's opening of SYSTEM.CNF starts each game's timeline.
 
@@ -169,25 +173,52 @@ tolerance = 0.5
 [sonic]
 disc = "Sega Genesis Collection (USA).iso"
 # Past the missing settings, through the collection's menus to Sonic the Hedgehog, past its
-# controls and the unlocked extra, then running right through Green Hill.
-presses = ["cross@15", "cross@21.8", "start@23", "cross@24", "cross@28", "cross@30",
-           "start@34.5", "start@40", "cross@43", "start@46", "start@49", "right@52",
-           "right@52.4", "right@52.8", "right@53.2", "right@53.6", "right@54", "right@54.4",
-           "right@54.8", "right@55.2", "right@55.6", "right@56", "right@56.4", "right@56.8",
-           "right@57.2", "right@57.6", "right@58", "right@58.4", "right@58.8", "right@59.2",
-           "right@59.6", "right@60", "right@60.4", "right@60.8", "right@61.2", "right@61.6",
-           "right@62", "right@62.4", "right@62.8", "right@63.2", "right@63.6", "right@64",
-           "right@64.4", "right@64.8", "right@65.2", "right@65.6", "right@66", "right@66.4",
-           "right@66.8", "right@67.2", "right@67.6", "right@68", "right@68.4", "right@68.8",
-           "right@69.2", "right@69.6", "right@70", "right@70.4", "right@70.8", "right@71.2",
-           "right@71.6", "right@72", "right@72.4", "right@72.8", "right@73.2", "right@73.6",
-           "right@74", "right@74.4", "right@74.8", "right@75.2", "right@75.6", "right@76",
-           "right@76.4", "right@76.8", "right@77.2", "right@77.6", "right@78", "right@78.4",
-           "right@78.8", "right@79.2", "right@79.6", "right@80", "right@80.4", "right@80.8",
-           "right@81.2", "right@81.6", "right@82", "right@82.4", "right@82.8",
-           "right@83.2", "right@83.6", "right@84", "right@84.4", "right@84.8",
-           "right@85.2", "right@85.6", "right@86", "right@86.4", "right@86.8",
-           "right@87.2", "right@87.6", "right@88", "right@88.4", "right@88.8",
-           "right@89.2", "right@89.6"]
+# controls and the unlocked extra, then running right through Green Hill. Each step waits for
+# what the game reads, or for its time after the step before: made by scripts/recipe-steps.
+steps = [
+    "cross after file:0B/SEGA_FFE.SR +4.14",
+    "cross after file:0VIDEOS/OTHER/DESILOGO.PSS +4.344",
+    "start after 1.2",
+    "cross after 1",
+    "cross after file:0VIDEOS/OTHER/ATTRACT.PSS +3.754",
+    "cross after 2",
+    "start after 4.5",
+    "start after file:0CLASSIC/SZ/SONIC.SR +3.891",
+    "cross after 3",
+    "start after 3",
+    "start after 3",
+    "right after 3",
+    "right after 0.4", "right after 0.4", "right after 0.4", "right after 0.4",
+    "right after 0.4", "right after 0.4", "right after 0.4", "right after 0.4",
+    "right after 0.4", "right after 0.4", "right after 0.4", "right after 0.4",
+    "right after 0.4", "right after 0.4", "right after 0.4", "right after 0.4",
+    "right after 0.4", "right after 0.4", "right after 0.4", "right after 0.4",
+    "right after 0.4", "right after 0.4", "right after 0.4", "right after 0.4",
+    "right after 0.4", "right after 0.4", "right after 0.4", "right after 0.4",
+    "right after 0.4", "right after 0.4", "right after 0.4", "right after 0.4",
+    "right after 0.4", "right after 0.4", "right after 0.4", "right after 0.4",
+    "right after 0.4", "right after 0.4", "right after 0.4", "right after 0.4",
+    "right after 0.4", "right after 0.4", "right after 0.4", "right after 0.4",
+    "right after 0.4", "right after 0.4", "right after 0.4", "right after 0.4",
+    "right after 0.4", "right after 0.4", "right after 0.4", "right after 0.4",
+    "right after 0.4", "right after 0.4", "right after 0.4", "right after 0.4",
+    "right after 0.4", "right after 0.4", "right after 0.4", "right after 0.4",
+    "right after 0.4", "right after 0.4", "right after 0.4", "right after 0.4",
+    "right after 0.4", "right after 0.4", "right after 0.4", "right after 0.4",
+    "right after 0.4", "right after 0.4", "right after 0.4", "right after 0.4",
+    "right after 0.4", "right after 0.4", "right after 0.4", "right after 0.4",
+    "right after 0.4", "right after 0.4", "right after 0.4", "right after 0.4",
+    "right after 0.4", "right after 0.4", "right after 0.4", "right after 0.4",
+    "right after 0.4", "right after 0.4", "right after 0.4", "right after 0.4",
+    "right after 0.4", "right after 0.4", "right after 0.4", "right after 0.4",
+    "right after 0.4", "right after 0.4",
+]
 # 64: Green Hill, under control.
 checkpoints = [64]
+
+# The picture: Green Hill, under control.
+[sonic.outcome]
+seconds = 70
+picture = "0CLASSIC/SZ/SONIC.SR"
+after = 27
+tolerance = 0.5

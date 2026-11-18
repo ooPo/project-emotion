@@ -2,7 +2,8 @@
 (docs/layers.md), shared by scripts/check-system and scripts/outcomes.
 
 A run's milestones are the lines the emulator prints with --stats as the guest reaches them: the
-EE's and IOP's console lines, and the first read of each file on the disc. Two runs agree when
+EE's and IOP's console lines, and the first read of each file on the disc. A recipe's steps
+(src/app/input_script.h) count too, as each goes in when the game does what it waits for. Two runs agree when
 they reach the same milestones in the same order, each at about the same guest time, and a picture
 taken a while after one of them shows the same scene.
 """
@@ -20,7 +21,8 @@ LIKENESS_BLOCK = 8
 # fading in, or a texture's grain.
 SHADING = 8
 
-MILESTONE = re.compile(r"^stats: (console|iop console|disc) at (\d+) cycles: (.*)$", re.MULTILINE)
+MILESTONE = re.compile(r"^(?:stats: )?(console|iop console|disc|step \d+) at (\d+) cycles: (.*)$",
+                       re.MULTILINE)
 
 
 class Disagreement(Exception):

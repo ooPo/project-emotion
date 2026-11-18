@@ -193,8 +193,13 @@ resumed at 62 s from a checkpoint made before SPR-to's TTE was fixed, filled the
 read as registers and drew garbage; made again, it plays on into a fight.
 The recipes, the census's runs and the benchmark's scenes were timed when every disc read took
 0.54 ms, so they run with `--instant-disc`; with a console's read times, a game loads later, and
-the presses land on other screens. Moving a recipe to real read times means timing its presses
-again. Booting has also grown slower, to about 35 s from 11 to 17, and the recipes in
+presses at fixed times land on other screens. A recipe in steps (`ps2emu --step`,
+`src/app/input_script.h`) doesn't mind: each step waits for something the game does, counted
+from the step before. A step can wait for a time, a read of a file on the disc, a console line, a
+word of RAM holding a value, the picture staying still or changing sharply, then a delay.
+`scripts/recipe-steps <game>` turns a recipe's presses into steps. It plays the old recipe and
+anchors each press to the latest milestone since the press before it. A run saves how far its
+steps got beside its state (`state.script`), so a checkpoint's run carries on from there. Booting has also grown slower, to about 35 s from 11 to 17, and the recipes in
 `scripts/games.toml` were timed again for it on 2026-11-15. `scripts/benchmark` starts every
 scene from one of these checkpoints, so one recipe per game reaches both; it used to keep
 recipes of its own, which the slower boot left short of their scenes.

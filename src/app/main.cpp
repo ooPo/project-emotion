@@ -1,4 +1,5 @@
 #include <cstdlib>
+#include "app/input_script.h"
 #include "common/log.h"
 #include "common/types.h"
 #include "common/usage.h"
@@ -281,6 +282,7 @@ struct Options {
     u64 lookahead = 0; // In EE cycles, or none for the default
     std::vector<ScriptedPress> presses;
     std::vector<ScriptedStick> sticks;
+    std::vector<ScriptStep> steps;
     std::string_view dump_path;
     std::string_view ram_dump_path;
     std::string_view usage_path;
@@ -395,10 +397,16 @@ void note_milestone(const Options& options, std::string_view text,
     }
 }
 
+// The --step script, if any, which hears what the guest does from any domain's thread.
+InputScript* input_script = nullptr;
+
 void note_console(const Options& options, std::string_view tag, std::string_view message,
                   const std::function<Tick()>& time) {
     if (tag != "console" && tag != "iop console") {
         return;
+    }
+    if (input_script != nullptr) {
+        input_script->heard_line(message, time());
     }
     if (!options.stop_on.empty() && message.find(options.stop_on) != std::string_view::npos) {
         stop_seen = true;
@@ -406,15 +414,15 @@ void note_console(const Options& options, std::string_view tag, std::string_view
     note_milestone(options, message, time);
 }
 
-// Tells of the first read of each file on a disc, with its guest time: milestones a game
-// reaches, such as a film or a level loading, where it prints nothing.
-using FirstRead = std::function<void(std::string_view path, Tick time)>;
+// Tells of each read of a file on a disc, with its guest time and whether it's the file's first:
+// milestones a game reaches, such as a film or a level loading, where it prints nothing.
+using FileRead = std::function<void(std::string_view path, Tick time, bool first)>;
 
 class DiscReads {
 public:
-    DiscReads(std::vector<DiscFile> files, const Scheduler& scheduler, FirstRead first_read)
+    DiscReads(std::vector<DiscFile> files, const Scheduler& scheduler, FileRead file_read)
         : files_{std::move(files)}, read_(files_.size()), scheduler_{scheduler},
-          first_read_{std::move(first_read)} {
+          file_read_{std::move(file_read)} {
         std::ranges::sort(files_, {}, &DiscFile::first);
     }
 
@@ -431,9 +439,9 @@ public:
         }
         const auto file = std::prev(after);
         const auto index = static_cast<std::size_t>(file - files_.begin());
-        if (sector - file->first < std::max<u32>(file->sectors, 1) && !read_[index]) {
+        if (sector - file->first < std::max<u32>(file->sectors, 1)) {
+            file_read_(file->path, scheduler_.now(), !read_[index]);
             read_[index] = true;
-            first_read_(file->path, scheduler_.now());
         }
     }
 
@@ -441,16 +449,22 @@ private:
     std::vector<DiscFile> files_;
     std::vector<bool> read_;
     const Scheduler& scheduler_;
-    FirstRead first_read_;
+    FileRead file_read_;
     bool started_ = false;
 };
 
 // Reads of the disc's files, printed with --stats and watched for --milestone-frame.
-FirstRead disc_milestones(const Options& options) {
-    if (!options.stats && options.milestone.empty()) {
+FileRead disc_milestones(const Options& options) {
+    if (!options.stats && options.milestone.empty() && input_script == nullptr) {
         return {};
     }
-    return [&options](std::string_view path, Tick time) {
+    return [&options](std::string_view path, Tick time, bool first) {
+        if (input_script != nullptr) {
+            input_script->heard_read(path, time);
+        }
+        if (!first) {
+            return;
+        }
         if (options.stats) {
             std::println("stats: disc at {} cycles: {}", time / ticks_per_ee_cycle, path);
             std::fflush(stdout); // Whole, among stderr's lines in the same log
@@ -460,8 +474,8 @@ FirstRead disc_milestones(const Options& options) {
 }
 
 // An .iso, a raw .bin or a .cue sheet. Images of plain sectors too big for a CD are DVDs.
-// `first_read`, if any, hears of the first read of each file.
-bool insert_disc(Ps2& ps2, const std::filesystem::path& path, FirstRead first_read) {
+// `first_read`, if any, hears of each read of a file.
+bool insert_disc(Ps2& ps2, const std::filesystem::path& path, FileRead first_read) {
     auto opened = DiscImage::open(path);
     if (!opened) {
         std::println(stderr, "{}", opened.error());
@@ -495,34 +509,6 @@ bool insert_disc(Ps2& ps2, const std::filesystem::path& path, FirstRead first_re
         reads->start();
     }
     return true;
-}
-
-std::optional<Pad::Button> button_named(std::string_view name) {
-    constexpr std::array<std::pair<std::string_view, Pad::Button>, 16> names = {{
-        {"select", Pad::Button::Select},
-        {"l3", Pad::Button::L3},
-        {"r3", Pad::Button::R3},
-        {"start", Pad::Button::Start},
-        {"up", Pad::Button::Up},
-        {"right", Pad::Button::Right},
-        {"down", Pad::Button::Down},
-        {"left", Pad::Button::Left},
-        {"l2", Pad::Button::L2},
-        {"r2", Pad::Button::R2},
-        {"l1", Pad::Button::L1},
-        {"r1", Pad::Button::R1},
-        {"triangle", Pad::Button::Triangle},
-        {"circle", Pad::Button::Circle},
-        {"cross", Pad::Button::Cross},
-        {"square", Pad::Button::Square},
-    }};
-
-    for (const auto& [text, button] : names) {
-        if (text == name) {
-            return button;
-        }
-    }
-    return std::nullopt;
 }
 
 // Keys for a keyboard in the shape of a controller. SDL reports upper-case key names.
@@ -739,9 +725,25 @@ private:
     // time, if they're before `target`.
     void run_to_milestone(Tick target);
 
+    // Runs field by field while the --step script waits on something, carrying out each step
+    // as its trigger comes. The fields are counted from boot, so a resumed run looks at the same
+    // times.
+    void run_scripted(Tick target) {
+        while (input_script != nullptr && !input_script->finished()) {
+            const Tick now = ps2_.machine.latest_time();
+            const Tick field_end = (now / ticks_per_field + 1) * ticks_per_field;
+            if (field_end > target) {
+                break;
+            }
+            ps2_.machine.run_until(field_end);
+            input_script->advance(ps2_, field_end);
+        }
+        ps2_.machine.run_until(target);
+    }
+
     void run_and_save(Tick target) {
         if (!save_path_.empty() && target >= save_at_) {
-            ps2_.machine.run_until(save_at_);
+            run_scripted(save_at_);
 
             const std::vector<u8> state = ps2_.machine.save_state();
             std::ofstream file{std::filesystem::path{save_path_}, std::ios::binary};
@@ -752,9 +754,12 @@ private:
                          ps2_.machine.latest_time() / ticks_per_ee_cycle,
                          ps2_.machine.saved_portable() ? "for any layout"
                                                        : "for these domains only");
+            if (input_script != nullptr) {
+                input_script->save_progress(std::string{save_path_} + ".script");
+            }
             save_path_ = {};
         }
-        ps2_.machine.run_until(target);
+        run_scripted(target);
     }
 
     Ps2& ps2_;
@@ -880,7 +885,7 @@ int run(Ps2& ps2, u64 cycles, const Options& options) {
     const auto line_time = [&ee_scheduler, &iop](std::string_view tag) {
         return tag == "console" ? ee_scheduler.now() : iop.exact_time();
     };
-    if (!options.stop_on.empty() || !options.milestone.empty()) {
+    if (!options.stop_on.empty() || !options.milestone.empty() || input_script != nullptr) {
         logging::set_sink([&options, line_time](logging::Level level, std::string_view tag,
                                                 std::string_view message) {
             logging::write_to_stderr(level, tag, message);
@@ -1035,6 +1040,7 @@ int run(Ps2& ps2, u64 cycles, const Options& options) {
         std::println(stderr, "can't write {}", options.usage_path);
     }
     logging::set_sink({}); // It refers to the machine, which goes with the caller
+    input_script = nullptr;
     return status;
 }
 
@@ -1069,6 +1075,8 @@ int print_usage() {
     std::println(stderr, "  --milestone-frame <text> <cycles> <path>  write the frame shown <cycles> "
                          "after the first line of the EE's or IOP's console, or the first read "
                          "of a file on the disc, holding <text>, as a PPM");
+    std::println(stderr, "  --step <step>  a step of input, waiting for something the game does: "
+                         "see src/app/input_script.h");
     std::println(stderr, "  --config <path>  keep the console's settings in a file");
     std::println(stderr, "  --memcard <path>  keep a memory card in slot 1 in a file");
     std::println(stderr, "  --lookahead <cycles>  how far domains may run apart, which only");
@@ -1176,6 +1184,20 @@ int main(int argc, char** argv) {
             return print_usage();
         }
         options.presses.push_back({*button, cycle});
+        args.erase(found, found + 2);
+    }
+
+    for (auto found = std::ranges::find(args, std::string_view{"--step"}); found != args.end();
+         found = std::ranges::find(args, std::string_view{"--step"})) {
+        if (found + 1 == args.end()) {
+            return print_usage();
+        }
+        auto step = parse_step(*(found + 1));
+        if (!step) {
+            std::println(stderr, "{}", step.error());
+            return 1;
+        }
+        options.steps.push_back(std::move(*step));
         args.erase(found, found + 2);
     }
 
@@ -1456,7 +1478,10 @@ int main(int argc, char** argv) {
             }
         }
         ps2.cdvd.set_instant_reads(options.instant_disc);
-        if (!options.disc_path.empty() && !insert_disc(ps2, options.disc_path, disc_milestones(options))) {
+        InputScript script{options.steps};
+        input_script = script.empty() ? nullptr : &script;
+        if (!options.disc_path.empty() &&
+            !insert_disc(ps2, options.disc_path, disc_milestones(options))) {
             std::println(stderr, "can't open {}", options.disc_path);
             return 1;
         }
@@ -1470,6 +1495,14 @@ int main(int argc, char** argv) {
                 ps2.machine.load_state(*state);
             } catch (const StateError& error) {
                 std::println(stderr, "can't load {}: {}", options.load_state_path, error.what());
+                return 1;
+            }
+            // How far the script got, saved beside the state.
+            if (input_script != nullptr &&
+                !input_script->load_progress(std::string{options.load_state_path} + ".script",
+                                             ps2)) {
+                std::println(stderr, "can't load the script's progress beside {}",
+                             options.load_state_path);
                 return 1;
             }
         }

@@ -68,6 +68,13 @@ def control_arguments(presses, sticks, after, until):
     return arguments
 
 
+def step_arguments(game):
+    """The recipe's steps, which wait for what the game does (src/app/input_script.h). A run
+    from a checkpoint is given all of them, and carries on from how far the checkpoint's run got,
+    which the emulator keeps beside its state."""
+    return [item for step in game.get("steps", []) for item in ("--step", step)]
+
+
 def run(folder, game, start, end, presses, sticks, flags, save_at=None, every=None):
     """Runs from `start` (a checkpoint folder, or None for boot) to `end` seconds in `folder`, and
     returns the log's text."""
@@ -84,7 +91,7 @@ def run(folder, game, start, end, presses, sticks, flags, save_at=None, every=No
         begun = float(start.name)
     arguments = [EMULATOR, *flags, "--stats", "--config", card.with_name("console.cfg"),
                  "--memcard", card, "--disc", ROOT / "roms/discs" / game["disc"], "--bios", BIOS,
-                 *control_arguments(presses, sticks, begun, end)]
+                 *control_arguments(presses, sticks, begun, end), *step_arguments(game)]
     if start is not None:
         arguments += ["--load-state", start / "state"]
     if save_at is not None:

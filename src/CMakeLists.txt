@@ -126,8 +126,11 @@ find_package(SDL3 CONFIG REQUIRED)
 add_library(ps2_host STATIC host/audio.cpp host/window.cpp)
 target_link_libraries(ps2_host PUBLIC ps2_gs PRIVATE SDL3::SDL3 ps2_warnings)
 
+add_library(ps2_app STATIC app/input_script.cpp)
+target_link_libraries(ps2_app PUBLIC ps2_machine PRIVATE ps2_warnings)
+
 add_executable(ps2emu app/main.cpp)
-target_link_libraries(ps2emu PRIVATE ps2_host ps2_machine ps2_warnings)
+target_link_libraries(ps2emu PRIVATE ps2_app ps2_host ps2_machine ps2_warnings)
 if(TARGET ps2_gs_vulkan)
     target_link_libraries(ps2emu PRIVATE ps2_gs_vulkan)
 endif()
