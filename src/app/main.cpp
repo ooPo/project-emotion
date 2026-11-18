@@ -283,6 +283,7 @@ struct Options {
     std::vector<ScriptedPress> presses;
     std::vector<ScriptedStick> sticks;
     std::vector<ScriptStep> steps;
+    bool watch_picture = false; // Print when the picture settles, moves and changes
     std::string_view dump_path;
     std::string_view ram_dump_path;
     std::string_view usage_path;
@@ -399,6 +400,28 @@ void note_milestone(const Options& options, std::string_view text,
 
 // The --step script, if any, which hears what the guest does from any domain's thread.
 InputScript* input_script = nullptr;
+
+// With --watch-picture, the picture as each field ends: when it settles, starts to move and
+// changes sharply, as a step waiting on it would see, for scripts/recipe-steps.
+struct PictureLog {
+    PictureWatch watch;
+    bool still = false;
+
+    void look(const GsFrame& frame, Tick now) {
+        watch.look(frame, now);
+        const bool now_still = watch.still_since() < now;
+        if (now_still != still) {
+            std::println("stats: picture at {} cycles: {}",
+                         (now_still ? watch.still_since() : now) / ticks_per_ee_cycle,
+                         now_still ? "still" : "moving");
+        }
+        if (watch.changed()) {
+            std::println("stats: picture at {} cycles: change", now / ticks_per_ee_cycle);
+        }
+        still = now_still;
+    }
+};
+std::optional<PictureLog> picture_log;
 
 void note_console(const Options& options, std::string_view tag, std::string_view message,
                   const std::function<Tick()>& time) {
@@ -729,14 +752,19 @@ private:
     // as its trigger comes. The fields are counted from boot, so a resumed run looks at the same
     // times.
     void run_scripted(Tick target) {
-        while (input_script != nullptr && !input_script->finished()) {
+        while ((input_script != nullptr && !input_script->finished()) || picture_log) {
             const Tick now = ps2_.machine.latest_time();
             const Tick field_end = (now / ticks_per_field + 1) * ticks_per_field;
             if (field_end > target) {
                 break;
             }
             ps2_.machine.run_until(field_end);
-            input_script->advance(ps2_, field_end);
+            if (input_script != nullptr) {
+                input_script->advance(ps2_, field_end);
+            }
+            if (picture_log) {
+                picture_log->look(ps2_.gs.current_frame(), field_end);
+            }
         }
         ps2_.machine.run_until(target);
     }
@@ -1003,6 +1031,12 @@ int run(Ps2& ps2, u64 cycles, const Options& options) {
         print_stats(ps2, ps2.machine.latest_time() - started_at,
                     std::chrono::steady_clock::now() - run_started);
     }
+    // A step that never came is where a recipe broke, so it's said whatever else is printed.
+    if (input_script != nullptr) {
+        if (const auto waiting = input_script->waiting()) {
+            std::println("script: step {} still waiting: {}", waiting->first, waiting->second);
+        }
+    }
 
     ps2.spu2.on_sample = {};
     if (!options.audio_dump_path.empty()) {
@@ -1077,6 +1111,7 @@ int print_usage() {
                          "of a file on the disc, holding <text>, as a PPM");
     std::println(stderr, "  --step <step>  a step of input, waiting for something the game does: "
                          "see src/app/input_script.h");
+    std::println(stderr, "  --watch-picture  print when the picture settles, moves and changes");
     std::println(stderr, "  --config <path>  keep the console's settings in a file");
     std::println(stderr, "  --memcard <path>  keep a memory card in slot 1 in a file");
     std::println(stderr, "  --lookahead <cycles>  how far domains may run apart, which only");
@@ -1164,6 +1199,7 @@ int main(int argc, char** argv) {
     options.instant_disc = take_flag("--instant-disc");
     options.gpu_gs = !take_flag("--software-gs") && !options.reference;
     options.stats = take_flag("--stats");
+    options.watch_picture = take_flag("--watch-picture");
     // The vector units' floats are done with the host's SIMD unless asked to be bit-exact.
     use_exact_vu_floats(take_flag("--exact-floats") || options.reference);
 
@@ -1480,6 +1516,9 @@ int main(int argc, char** argv) {
         ps2.cdvd.set_instant_reads(options.instant_disc);
         InputScript script{options.steps};
         input_script = script.empty() ? nullptr : &script;
+        if (options.watch_picture) {
+            picture_log.emplace();
+        }
         if (!options.disc_path.empty() &&
             !insert_disc(ps2, options.disc_path, disc_milestones(options))) {
             std::println(stderr, "can't open {}", options.disc_path);

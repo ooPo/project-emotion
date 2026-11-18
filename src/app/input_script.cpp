@@ -196,6 +196,14 @@ std::expected<ScriptStep, std::string> parse_step(std::string_view text) {
     } else if (const auto button = button_named(action)) {
         step.action = ScriptStep::Action::Press;
         step.button = *button;
+        if (words.size() > 1 && words[1] == "for") {
+            const auto held = words.size() > 2 ? parse_seconds(words[2]) : std::nullopt;
+            if (!held || *held == 0) {
+                return fail("a button's time is in seconds");
+            }
+            step.held = *held;
+            at = 3;
+        }
     } else {
         return fail("it starts with a button, a stick or \"wait\"");
     }
@@ -262,6 +270,35 @@ std::expected<ScriptStep, std::string> parse_step(std::string_view text) {
     return step;
 }
 
+void PictureWatch::look(const GsFrame& frame, Tick now) {
+    std::vector<float> blocks = frame.width != 0 ? blocks_of(frame) : std::vector<float>{};
+    const bool same_size = frame.width == width_ && frame.height == height_ && !blocks_.empty();
+    // A change is from the field before; stillness from the picture as it was when it settled,
+    // so that a slow fade or scroll, little different from field to field, isn't still.
+    const float change = same_size ? unlikeness(blocks_, blocks) : 1.0F;
+    const float drift = same_size ? unlikeness(settled_, blocks) : 1.0F;
+    if (drift > still_unlikeness) {
+        still_since_ = now;
+        settled_ = blocks;
+    }
+    changed_ = !blocks_.empty() && change > change_unlikeness;
+    blocks_ = std::move(blocks);
+    width_ = frame.width;
+    height_ = frame.height;
+}
+
+void PictureWatch::forget(Tick now) {
+    blocks_.clear();
+    settled_.clear();
+    still_since_ = now;
+    changed_ = false;
+}
+
+void PictureWatch::restart(Tick from) {
+    still_since_ = std::max(still_since_, from);
+    changed_ = false;
+}
+
 void InputScript::heard_line(std::string_view text, Tick time) {
     const std::lock_guard lock{heard_lock_};
     heard_.push_back({ScriptStep::Trigger::Line, std::string{text}, time});
@@ -313,12 +350,12 @@ std::optional<Tick> InputScript::fires_at(Ps2& ps2, const ScriptStep& step, Tick
         return word == step.value ? std::optional{now + step.delay} : std::nullopt;
     }
     case Trigger::Still:
-        if (now >= since_ && now - std::max(still_since_, since_) >= step.span) {
+        if (now >= since_ && now - std::max(picture_.still_since(), since_) >= step.span) {
             return now + step.delay;
         }
         return std::nullopt;
     case Trigger::Change:
-        if (now > since_ && changed_) {
+        if (now > since_ && picture_.changed()) {
             return now + step.delay;
         }
         return std::nullopt;
@@ -336,7 +373,8 @@ void InputScript::act(Ps2& ps2, const ScriptStep& step, Tick time, Tick now) con
         if (time >= now) {
             scheduler.schedule(time, [&pad, button] { pad.set_button(button, true); });
         }
-        scheduler.schedule(at(time + press_held), [&pad, button] { pad.set_button(button, false); });
+        const Tick held = step.held != 0 ? step.held : press_held;
+        scheduler.schedule(at(time + held), [&pad, button] { pad.set_button(button, false); });
         break;
     }
     case ScriptStep::Action::Stick: {
@@ -358,22 +396,9 @@ void InputScript::act(Ps2& ps2, const ScriptStep& step, Tick time, Tick now) con
 
 void InputScript::advance(Ps2& ps2, Tick now) {
     if (wants_picture()) {
-        const GsFrame frame = ps2.gs.current_frame();
-        std::vector<float> blocks = frame.width != 0 ? blocks_of(frame) : std::vector<float>{};
-        const bool same_size = frame.width == picture_width_ && frame.height == picture_height_ &&
-                               !picture_.empty();
-        const float score = same_size ? unlikeness(picture_, blocks) : 1.0F;
-        if (score > still_unlikeness) {
-            still_since_ = now;
-        }
-        changed_ = !picture_.empty() && score > change_unlikeness;
-        picture_ = std::move(blocks);
-        picture_width_ = frame.width;
-        picture_height_ = frame.height;
+        picture_.look(ps2.gs.current_frame(), now);
     } else {
-        picture_.clear();
-        still_since_ = now;
-        changed_ = false;
+        picture_.forget(now);
     }
 
     while (!finished()) {
@@ -389,8 +414,7 @@ void InputScript::advance(Ps2& ps2, Tick now) {
         since_ = *time;
         ++done_;
         // A step that waits on the picture looks from the next field.
-        still_since_ = std::max(still_since_, since_);
-        changed_ = false;
+        picture_.restart(since_);
     }
 
     // What came before the step now waiting can't trigger it.
@@ -419,7 +443,7 @@ bool InputScript::load_progress(const std::filesystem::path& path, Ps2& ps2) {
         }
         // An action that was still under way, or still to come, goes on as it would have.
         const ScriptStep& done = steps_[step];
-        const Tick ends = time + (done.action == ScriptStep::Action::Stick ? done.held : press_held);
+        const Tick ends = time + (done.held != 0 ? done.held : press_held);
         if (done.action != ScriptStep::Action::Wait && ends > now) {
             act(ps2, done, time, now);
         }
@@ -427,6 +451,6 @@ bool InputScript::load_progress(const std::filesystem::path& path, Ps2& ps2) {
         since_ = time;
         ++done_;
     }
-    still_since_ = now;
+    picture_.forget(now);
     return true;
 }

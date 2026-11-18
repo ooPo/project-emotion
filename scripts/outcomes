@@ -26,6 +26,7 @@ import argparse
 import concurrent.futures
 import os
 import pathlib
+import re
 import shutil
 import subprocess
 import sys
@@ -81,6 +82,12 @@ def check(name, game, options):
         took["reference"] = run(game, table, reference, REFERENCE)
     took["playable"] = run(game, table, playable, flags)
     spent = ", ".join(f"{which} {seconds:.0f} s" for which, seconds in took.items())
+    # A step whose trigger never came is where the recipe broke, in that layer.
+    for which in (reference, playable):
+        stalled = re.search(r"^script: (.*)$", (which / "log.txt").read_text(errors="replace"),
+                            re.MULTILINE)
+        if stalled:
+            return f"FAIL {name:10} in the {which.name} run, {stalled[1]} ({spent})"
     try:
         found = outcome.compare(playable / "log.txt", reference / "log.txt",
                                 playable / "milestone.ppm", reference / "milestone.ppm",

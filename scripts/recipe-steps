@@ -4,14 +4,23 @@
 usage: recipe-steps <game> [--to <seconds>] [--games <recipes.toml>]
 
 Plays the game's recipe in scripts/games.toml from boot as scripts/play makes checkpoints, to
---to or its last checkpoint, and notes its milestones: the first read of each file on the disc and
-each console line. Each press and stick then becomes a step anchored to the latest milestone that
-came since the step before, as the steps wait for one (src/app/input_script.h), with the time
-from it as a delay: "cross after file:SZ/SONIC.ELF +0.3". A press with no milestone since the one
-before waits for its time after that one: "cross after 1.5". It prints the steps for the recipe,
-to put in place of its presses and sticks, where a picture's stillness or a change may serve
-better than a time: a step's text says what it waited for. --games reads the recipe from another
-file, such as an older scripts/games.toml.
+--to or its last checkpoint, and notes its milestones, the first read of each file on the disc and
+each console line, and when the picture settled and moved (--watch-picture). Then each press and
+stick becomes a step that waits for something the game does (src/app/input_script.h):
+
+- A press made while the picture was still, on the first screen to stay still for half a second
+  since the step before, waits for that: "cross after still:0.5". It goes in as soon as the screen
+  is ready, which is sooner than a press timed by hand, and wherever the screen comes.
+- Otherwise a step is anchored to the latest milestone since the step before, with the time from
+  it as a delay: "cross after file:SZ/SONIC.ELF +0.3".
+- With neither, it waits for its time after the step before: "cross after 1.5".
+
+Taps of one button, each before the last one's hold ends, become one press held throughout:
+"right for 38". The game sees the same button down, without the moments between taps where it
+was up, so a scene may come out a little differently. It prints the steps, to put in place of
+the recipe's presses and sticks; check that the game still gets there, with instant disc reads
+and with a console's. --games reads the recipe from another file, such as an older
+scripts/games.toml.
 """
 
 import argparse
@@ -31,6 +40,11 @@ SETTINGS = ROOT / "build/checks/console.cfg"
 FORMATTED_CARD = ROOT / "build/bench/formatted.ps2"
 CYCLES_PER_SECOND = 294_912_000
 MILESTONE = re.compile(r"^stats: (console|iop console|disc) at (\d+) cycles: (.*)$", re.MULTILINE)
+PICTURE = re.compile(r"^stats: picture at (\d+) cycles: (still|moving)$", re.MULTILINE)
+# How long a press holds its button (src/app/input_script.cpp), and how long a screen must be still
+# for a press to wait for it.
+PRESS_HELD = 300_000_000 / 294_912_000
+STILL = 0.5
 
 
 def cycles(seconds):
@@ -63,10 +77,46 @@ def milestones_of(log):
     return sorted(((seconds, trigger) for trigger, seconds in first.items()), key=lambda m: m[0])
 
 
-def steps_for(actions, milestones):
+def holds_of(actions):
+    """Runs of taps of one button, each before the last one's hold ends, as one held press."""
+    merged = []
+    for at, action in actions:
+        if merged and " " not in action and merged[-1][1] == action and \
+                at < merged[-1][2] + PRESS_HELD:
+            merged[-1][2] = at
+            merged[-1][3] = True
+        else:
+            merged.append([at, action, at, False])
+    return [(first, f"{action} for {round(last - first + PRESS_HELD, 3):g}" if held else action)
+            for first, action, last, held in merged]
+
+
+def still_stretches(log):
+    """When the picture was still, as (from, to) seconds, to the end of the run if it stayed."""
+    stretches = []
+    for at, what in PICTURE.findall(log):
+        seconds = int(at) / CYCLES_PER_SECOND
+        if what == "still":
+            stretches.append([seconds, float("inf")])
+        elif stretches and stretches[-1][1] == float("inf"):
+            stretches[-1][1] = seconds
+    return stretches
+
+
+def steps_for(actions, milestones, stills):
     steps = []
     since = 0.0
     for at, action in actions:
+        # A step waiting for the picture to be still goes in on the first stretch since the step
+        # before that stays still for STILL from when it starts or the step before, whichever is
+        # later; if that's the stretch the press was made on, it goes in then, at or before it.
+        ready = next((max(start, since) + STILL for start, end in stills
+                      if end > since and max(start, since) + STILL <= end), None)
+        on_screen = next(((start, end) for start, end in stills if start <= at < end), None)
+        if ready is not None and on_screen and on_screen[0] <= ready <= at:
+            steps.append(f"{action} after still:{STILL:g}")
+            since = ready
+            continue
         anchors = [(seconds, trigger) for seconds, trigger in milestones if since <= seconds <= at]
         if anchors:
             seconds, trigger = anchors[-1]
@@ -99,7 +149,8 @@ def main():
     folder.mkdir(parents=True)
     shutil.copy(FORMATTED_CARD, folder / "card.ps2")
     shutil.copy(SETTINGS, folder / "console.cfg")
-    arguments = [EMULATOR, "--threaded", "--instant-disc", "--jit", "--stats", "--config",
+    arguments = [EMULATOR, "--threaded", "--instant-disc", "--jit", "--stats", "--watch-picture",
+                 "--config",
                  folder / "console.cfg", "--memcard", folder / "card.ps2", "--disc",
                  ROOT / "roms/discs" / game["disc"], "--bios", BIOS]
     for at, action in actions:
@@ -115,8 +166,9 @@ def main():
         subprocess.run([str(a) for a in arguments], stdout=log, stderr=subprocess.STDOUT,
                        check=False)
 
-    steps = steps_for([a for a in actions if a[0] <= end],
-                      milestones_of((folder / "log.txt").read_text(errors="replace")))
+    log = (folder / "log.txt").read_text(errors="replace")
+    steps = steps_for(holds_of([a for a in actions if a[0] <= end]), milestones_of(log),
+                      still_stretches(log))
     print("steps = [")
     for step in steps:
         print(f"    {step!r},".replace("'", '"') if '"' not in step else f"    {step!r},")

@@ -300,8 +300,8 @@ def main():
                       if (m := re.match(r"shot_(\d+\.\d+)s\.png", p.name)))
     if pictures:
         contact_sheet(pictures, folder / "sheet.png")
-    for pattern in [r"stats: \d+ cycles in .*", r"stopped: .*", r"^pc .*", r"iop pc .*",
-                    r"frame .*"]:
+    for pattern in [r"stats: \d+ cycles in .*", r"stopped: .*", r"script: .*", r"^pc .*",
+                    r"iop pc .*", r"frame .*"]:
         for match in re.finditer(pattern, log, re.MULTILINE):
             print(match.group(0))
     print(f"{len(pictures)} pictures in {folder / 'sheet.png'}; the log is {folder / 'log.txt'}")

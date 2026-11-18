@@ -52,12 +52,20 @@ TEST_CASE("a step names an action and what it waits for") {
     CHECK(stick->y == 0);
     CHECK(stick->held == 4 * second);
     CHECK(stick->span == second);
+
+    const auto held = parse_step("right for 37 after 2");
+    REQUIRE(held);
+    CHECK(held->action == ScriptStep::Action::Press);
+    CHECK(held->button == Pad::Button::Right);
+    CHECK(held->held == 37 * second);
+    CHECK(held->span == 2 * second);
 }
 
 TEST_CASE("a step that doesn't read is refused, saying why") {
     for (const char* text : {"", "jump", "cross before 2", "cross after", "cross after soon",
                              "cross after memory:0x3=1", "left:300,0 for 1", "left:128,0",
-                             "cross after 1 +x", "cross after 1 2"}) {
+                             "cross after 1 +x", "cross after 1 2", "right for",
+                             "right for 0"}) {
         INFO(text);
         CHECK_FALSE(parse_step(text));
     }

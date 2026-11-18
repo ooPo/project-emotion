@@ -1,6 +1,7 @@
 #pragma once
 
 #include "common/types.h"
+#include "gs/display.h"
 #include "iop/pad.h"
 
 #include <cstddef>
@@ -10,6 +11,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 struct Ps2;
@@ -26,6 +28,7 @@ struct Ps2;
 //     cross after change              when the picture changes sharply, as at a cut
 //     wait after file:MOVIE.PSS +3    any of them 3 s later; "wait" does nothing
 //     left:128,0 for 4 after 1        a stick held at a position for 4 s
+//     right for 37 after 2            a button held for 37 s, rather than about one
 //
 // A step with no trigger comes straight after the one before. Triggers are looked at as each
 // field ends, in guest time, so a run with the same script does the same however it's run.
@@ -39,7 +42,7 @@ struct ScriptStep {
     Pad::Stick stick{};
     u8 x = 0;
     u8 y = 0;
-    Tick held = 0; // How long a stick is held
+    Tick held = 0; // How long a stick, or a button, is held: a button's own time if none
     Trigger trigger = Trigger::After;
     std::string subject; // A file's path or a line's text
     u32 address = 0;
@@ -53,12 +56,43 @@ std::expected<ScriptStep, std::string> parse_step(std::string_view text);
 // A button by its name: "cross", "start", "left" for the D-pad, and so on.
 std::optional<Pad::Button> button_named(std::string_view name);
 
+// Watches the picture field by field: since when it has been still, and whether it has just
+// changed sharply. A blinking cursor leaves a picture still, and a cut or a new screen changes it;
+// the measure is scripts/outcome.py's unlikeness, between one field's picture and the last.
+class PictureWatch {
+public:
+    void look(const GsFrame& frame, Tick now);
+    // Stops looking, and starts again from nothing.
+    void forget(Tick now);
+    // Counts stillness from no earlier than `from`, and forgets a change before it.
+    void restart(Tick from);
+
+    Tick still_since() const { return still_since_; }
+    bool changed() const { return changed_; }
+
+private:
+    std::vector<float> blocks_;  // The picture as the last field ended, in blocks
+    std::vector<float> settled_; // The picture since when it has been still
+    u32 width_ = 0;
+    u32 height_ = 0;
+    Tick still_since_ = 0;
+    bool changed_ = false;
+};
+
 class InputScript {
 public:
     explicit InputScript(std::vector<ScriptStep> steps) : steps_{std::move(steps)} {}
 
     bool empty() const { return steps_.empty(); }
     bool finished() const { return done_ == steps_.size(); }
+    // The step waiting for its trigger, numbered from 1, if any: one that never comes is where a
+    // recipe broke.
+    std::optional<std::pair<std::size_t, std::string>> waiting() const {
+        if (finished()) {
+            return std::nullopt;
+        }
+        return std::pair{done_ + 1, steps_[done_].text};
+    }
 
     // What the guest did, from whichever domain's thread, with its guest time.
     void heard_line(std::string_view text, Tick time);
@@ -96,10 +130,5 @@ private:
     std::mutex heard_lock_;
     std::vector<Heard> heard_;
 
-    // The picture as it was last seen, in blocks, and since when it has been still.
-    std::vector<float> picture_;
-    u32 picture_width_ = 0;
-    u32 picture_height_ = 0;
-    Tick still_since_ = 0;
-    bool changed_ = false;
+    PictureWatch picture_;
 };

@@ -174,44 +174,21 @@ tolerance = 0.5
 disc = "Sega Genesis Collection (USA).iso"
 # Past the missing settings, through the collection's menus to Sonic the Hedgehog, past its
 # controls and the unlocked extra, then running right through Green Hill. Each step waits for
-# what the game reads, or for its time after the step before: made by scripts/recipe-steps.
+# the screen to settle, for what the game reads, or for its time after the step before: made by
+# scripts/recipe-steps.
 steps = [
     "cross after file:0B/SEGA_FFE.SR +4.14",
     "cross after file:0VIDEOS/OTHER/DESILOGO.PSS +4.344",
-    "start after 1.2",
-    "cross after 1",
+    "start after still:0.5",
+    "cross after 1.7",
     "cross after file:0VIDEOS/OTHER/ATTRACT.PSS +3.754",
     "cross after 2",
-    "start after 4.5",
+    "start after still:0.5",
     "start after file:0CLASSIC/SZ/SONIC.SR +3.891",
-    "cross after 3",
+    "cross after still:0.5",
+    "start after 5.235",
     "start after 3",
-    "start after 3",
-    "right after 3",
-    "right after 0.4", "right after 0.4", "right after 0.4", "right after 0.4",
-    "right after 0.4", "right after 0.4", "right after 0.4", "right after 0.4",
-    "right after 0.4", "right after 0.4", "right after 0.4", "right after 0.4",
-    "right after 0.4", "right after 0.4", "right after 0.4", "right after 0.4",
-    "right after 0.4", "right after 0.4", "right after 0.4", "right after 0.4",
-    "right after 0.4", "right after 0.4", "right after 0.4", "right after 0.4",
-    "right after 0.4", "right after 0.4", "right after 0.4", "right after 0.4",
-    "right after 0.4", "right after 0.4", "right after 0.4", "right after 0.4",
-    "right after 0.4", "right after 0.4", "right after 0.4", "right after 0.4",
-    "right after 0.4", "right after 0.4", "right after 0.4", "right after 0.4",
-    "right after 0.4", "right after 0.4", "right after 0.4", "right after 0.4",
-    "right after 0.4", "right after 0.4", "right after 0.4", "right after 0.4",
-    "right after 0.4", "right after 0.4", "right after 0.4", "right after 0.4",
-    "right after 0.4", "right after 0.4", "right after 0.4", "right after 0.4",
-    "right after 0.4", "right after 0.4", "right after 0.4", "right after 0.4",
-    "right after 0.4", "right after 0.4", "right after 0.4", "right after 0.4",
-    "right after 0.4", "right after 0.4", "right after 0.4", "right after 0.4",
-    "right after 0.4", "right after 0.4", "right after 0.4", "right after 0.4",
-    "right after 0.4", "right after 0.4", "right after 0.4", "right after 0.4",
-    "right after 0.4", "right after 0.4", "right after 0.4", "right after 0.4",
-    "right after 0.4", "right after 0.4", "right after 0.4", "right after 0.4",
-    "right after 0.4", "right after 0.4", "right after 0.4", "right after 0.4",
-    "right after 0.4", "right after 0.4", "right after 0.4", "right after 0.4",
-    "right after 0.4", "right after 0.4",
+    "right for 38.617 after 3",
 ]
 # 64: Green Hill, under control.
 checkpoints = [64]

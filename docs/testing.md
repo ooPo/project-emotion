@@ -197,9 +197,13 @@ presses at fixed times land on other screens. A recipe in steps (`ps2emu --step`
 `src/app/input_script.h`) doesn't mind: each step waits for something the game does, counted
 from the step before. A step can wait for a time, a read of a file on the disc, a console line, a
 word of RAM holding a value, the picture staying still or changing sharply, then a delay.
-`scripts/recipe-steps <game>` turns a recipe's presses into steps. It plays the old recipe and
-anchors each press to the latest milestone since the press before it. A run saves how far its
-steps got beside its state (`state.script`), so a checkpoint's run carries on from there. Booting has also grown slower, to about 35 s from 11 to 17, and the recipes in
+`scripts/recipe-steps <game>` turns a recipe's presses into steps. It plays the old recipe,
+watching the picture (`ps2emu --watch-picture`), and makes each press wait for the screen it was
+made on to settle where that's the first to since the step before, or else for the latest
+milestone since then; taps of one button become one held press (`right for 38`). A run saves how
+far its steps got beside its state (`state.script`), so a checkpoint's run carries on from there,
+and ends by naming any step still waiting (`script: step 8 still waiting: ...`), which `play` and
+`outcomes` show: that's where a recipe broke. Booting has also grown slower, to about 35 s from 11 to 17, and the recipes in
 `scripts/games.toml` were timed again for it on 2026-11-15. `scripts/benchmark` starts every
 scene from one of these checkpoints, so one recipe per game reaches both; it used to keep
 recipes of its own, which the slower boot left short of their scenes.

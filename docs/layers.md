@@ -286,9 +286,12 @@ the promises in [rethinking-time.md](rethinking-time.md), and it's open.
    fixed times into steps anchored to milestones; Sonic's recipe, so turned, gives its benchmark
    scene the same frame as before with instant reads, and reaches Green Hill with real ones,
    which the fixed presses never did. In `scripts/outcomes` the reference and the playable layer
-   go through Sonic's 423 milestones, its steps among them, within 0.14 s, to the same picture.
+   go through Sonic's milestones, its steps among them, within 0.16 s, to the same picture.
    On its missing-settings dialog, "after change" then "after still:0.5" pressed 2.5 s sooner
-   than the recipe had.
+   than the recipe had. With holds and stillness, Sonic's recipe went from 106 presses to 12 steps
+   and reaches the game 2.8 s sooner. Stillness has to be measured from the picture as it settled,
+   not from the field before: the title's slow fade into the menu changed too little from field to
+   field to count as moving, and a press during it went unheard.
 
 Steps 1 and 2 make the reference real. Step 3 is the one that wins the speed back, and it should
 come out simpler than what it replaces.
