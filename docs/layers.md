@@ -171,15 +171,49 @@ exception to the work rule (above).
 
 **Open questions.**
 
-- **Idle skipping in the reference.** In one domain, skipping an idle loop should change
-  nothing a run computes, which would make it a plain speedup the reference may keep. But it's
-  450 lines in the middle of the interpreter. The reference with and without it should be
-  measured before deciding.
+- **Idle skipping in the reference.** Measured (2026-11-18): see "Skipping, measured" below.
 - **States across layouts.** A state saved with four domains holds messages in flight, which a
   machine of one domain has nowhere to put. Either the playable layer saves where nothing is in
   flight, or loading delivers them at once. It's not yet known which is simpler.
 - **The reference's speed.** One domain with the timed interpreter will run at about a tenth of
   real speed. That's enough for probes and short checks, but a disc boot to a game takes minutes.
+
+## Skipping, measured
+
+Measured on 2026-11-18, with the reference's BIOS menu and DVD boot, and 40 seconds of Katamari
+Damacy's and Sonic's boots with the JIT. All of them showed the same pictures either way.
+
+| Run | As usual | Without poll skipping | Without any skipping |
+|---|---|---|---|
+| Reference, BIOS menu | 15.3% of real speed | 15.1% | 4.3% |
+| Reference, DVD boot | 30.8% | 24.4% | 15.1% |
+| JIT, Katamari's boot | 347% | 274% | |
+| JIT, Sonic's boot | 180% | 71% | |
+
+The reference runs were six at once, so their speeds are lower than usual; the ratios hold.
+
+- **Poll skipping** costs the reference little and the playable emulator a lot. The reference
+  gives the same results without it, so it left the interpreter for `EePollSkip`, which only the
+  playable emulator turns on.
+- **Idle skipping** costs the reference 2 to 3.6 times its speed to leave out. The DVD boot
+  loads its program 56 cycles earlier without it, which looked at first like a flaw in the skip.
+  It isn't one. Processes in a domain take turns in slices of 64 cycles, and a process ahead of
+  another sees what that one does up to a slice late. A running loop notices an interrupt at the
+  time it has reached, while a skipped one wakes at the interrupt's own time. The slice itself
+  moves the result further than the skip does:
+
+| Slice | Loaded at, with idle skipping | Without | Difference |
+|---|---|---|---|
+| 16 cycles | 2,926,269,944 | 2,926,269,952 | 8 |
+| 64 cycles (the default) | 2,926,270,016 | 2,926,269,960 | 56 |
+| 256 cycles | 2,926,270,144 | 2,926,270,152 | 8 |
+
+So idle skipping stays in the reference. Running the loop isn't the truth to hold it to; the
+slice is the reference's limit. Within one domain, what one process does reaches another up to a
+slice late, so the reference is exact to the guest only within a slice. Closing that means
+delivering what crosses between processes at its own time, rather than shortening the slice,
+which only makes the error smaller and the reference slower. It's the reference's version of
+the promises in [rethinking-time.md](rethinking-time.md), and it's open.
 
 ## Order of work
 
@@ -191,7 +225,9 @@ exception to the work rule (above).
    own, and the EE's test programs pass in both layouts.
 2. **The EE interpreter as the reference:** its timing is `ee_timing.h`, or the waits by region
    for the JIT's call-outs. The cost model comes out, and the JIT's way in shrinks to running one
-   instruction. Idle skipping is decided by measurement.
+   instruction. Poll skipping has moved out (2026-11-18): it's `EePollSkip`, which the playable
+   emulator's interpreter and JIT turn on and the reference leaves off. Idle skipping stays in
+   both, for the reason below.
 3. **The EE JIT's timing:** each block is charged a cost from `ee_timing.h`'s rules, worked out
    when it's compiled, with memory charged by region. The per-instruction timing comes out. The
    engine tests compare registers and memory, not cycles.

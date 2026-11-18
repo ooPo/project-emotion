@@ -2847,6 +2847,16 @@ more than the same loops elsewhere. With a SYNC.P put before the loop on purpose
 a loop that issues two a cycle. It's fetched with the loop's first instruction, in the same
 doubleword, and holds the pipeline though it's thrown away. The timed core leaves it out.
 
+### The reference is exact only within a slice
+
+*Surprise,* while measuring idle skipping in the reference (one domain, `--reference`): the DVD
+boot loaded its program 56 cycles earlier with idle loops run than skipped, which looked like a
+flaw in the skip. The scheduler's slice moved it further: 2,926,269,944 to 2,926,270,144 between
+slices of 16 and 256 cycles, with the skip making 8 cycles' difference at either. Processes in a
+domain take turns a slice at a time, so what one does reaches another up to a slice late; a
+skipped loop wakes at an interrupt's own time, a running one when it next looks. Running the loop
+is no truer than skipping it. [layers.md](layers.md) has the measurements.
+
 ## Still unexplained
 
 

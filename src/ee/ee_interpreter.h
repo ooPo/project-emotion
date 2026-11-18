@@ -5,7 +5,7 @@
 #include "ee/ee_cost_model.h"
 #include "ee/ee_engine.h"
 #include "ee/ee_mmu.h"
-#include "ee/ee_poll_loop.h"
+#include "ee/ee_poll_skip.h"
 #include "vu/vector_unit.h"
 
 #include <array>
@@ -38,17 +38,47 @@ public:
     // Charges by ee_timing.h. Only run() and step() do: not the calls a JIT makes.
     void use_timing(bool timed) { timed_ = timed; }
 
+    // Skips loops that poll a status register, a shortcut of the playable emulator's that the
+    // reference doesn't take (docs/layers.md). Off unless asked for.
+    void skip_poll_loops(bool skip) {
+        poll_skip_.reset();
+        if (skip) {
+            poll_skip_.emplace(bus_);
+        }
+        if (poll_skip_ && remote_reads_) {
+            poll_skip_->watch_remote_reads(remote_reads_);
+        }
+    }
+
     u64 run(EeState& state, u64 max_cycles) override;
     bool ended_idle() const override { return ended_idle_; }
-    void watch_remote_reads(ReadCount count) override { remote_reads_ = std::move(count); }
-    bool idle_polls_another_domain() const override { return polls_remote_; }
-    u64 skipped_cycles() const override { return skipped_cycles_; }
-    void clear_idle() {
-        ended_idle_ = false;
-        polls_remote_ = false;
-        skipped_cycles_ = 0;
-        no_poll_loop_at_.reset();
+    void watch_remote_reads(ReadCount count) override {
+        remote_reads_ = std::move(count);
+        if (poll_skip_) {
+            poll_skip_->watch_remote_reads(remote_reads_);
+        }
     }
+    bool idle_polls_another_domain() const override {
+        return poll_skip_ && poll_skip_->polled_remote();
+    }
+    u64 skipped_cycles() const override { return skipped_cycles_; }
+    // Starts a run whose budget is set, as run() does: nothing skipped yet. Returns whether a poll
+    // loop skipped all of it at once.
+    bool start_run(EeState& state) {
+        ended_idle_ = false;
+        skipped_cycles_ = 0;
+        return poll_skip_ && poll_skip_->start_run(*this, state, !trace_hook_ && !breakpoint_);
+    }
+    // Ends the run idle: what's left of its budget is spent at once, all but `run` of it skipped.
+    void skip_rest(u64 run) {
+        skipped_cycles_ = remaining_cycles_ - run;
+        elapsed_cycles_ += remaining_cycles_;
+        remaining_cycles_ = 0;
+        ended_idle_ = true;
+    }
+    // The cycles a load from outside the scratchpad waits beyond its own, by where it went.
+    // `accelerated_line` is the uncached-accelerated buffer's line, which it moves on.
+    u32 load_wait(const EeTranslation& target, u32& accelerated_line) const;
 
     // For a JIT, which runs most code itself and hands the rest over. These keep the same counts
     // and state that run() and step() would.
@@ -100,11 +130,7 @@ public:
     std::optional<EeTranslation> data_translation(EeState& state, u32 address, EeAccess access);
     bool tracing() const { return trace_hook_ != nullptr; }
     // Whether a poll loop is under way, which the interpreter must finish, as only it skips them.
-    bool poll_armed() const { return poll_loop_.has_value(); }
-    // Skips the rest of the slice at once if the run starts where a poll loop was just skipped,
-    // and every load it makes would read what the last pass did, so that the pass would go the
-    // same way again. Returns whether it did.
-    bool skip_known_poll(EeState& state);
+    bool poll_armed() const { return poll_skip_ && poll_skip_->armed(); }
     // Whether a breakpoint is waiting from `start` up to `end`.
     bool has_breakpoint() const { return breakpoint_ != nullptr; }
     // Where run() keeps the cycles it has left, which a JIT's compiled code checks.
@@ -113,17 +139,21 @@ public:
         return breakpoint_ && breakpoint_address_ >= start && breakpoint_address_ < end;
     }
     u64 take_elapsed_cycles() override;
+    // A state saved with poll skipping loads without it, and the other way round.
     void serialize(StateArchive& archive) override {
-        bool armed = poll_loop_.has_value();
-        ArmedLoop loop = poll_loop_.value_or(ArmedLoop{});
-        archive(armed, loop.start, loop.branch, loop.loads, poll_reads_, reads_at_arm_);
-        poll_loop_ = armed ? std::optional{loop} : std::nullopt;
+        if (poll_skip_) {
+            poll_skip_->serialize(archive);
+        } else {
+            EePollSkip::serialize_none(archive);
+        }
     }
 
     Counts counts() const override {
-        return {{"idle loops skipped", idle_skips_},
-                {"poll loops skipped", poll_skips_},
-                {"of them without a pass", known_poll_skips_}};
+        Counts counts{{"idle loops skipped", idle_skips_}};
+        if (poll_skip_) {
+            std::ranges::copy(poll_skip_->counts(), std::back_inserter(counts));
+        }
+        return counts;
     }
     void set_remaining_cycles(u64 cycles) override { remaining_cycles_ = cycles; }
     void set_breakpoint(u32 address, Breakpoint action) override {
@@ -143,13 +173,13 @@ private:
 
     EeTranslation translate(EeState& state, u32 address, EeAccess access);
     void skip_idle_loop(EeState& state, u32 branch_address);
-    void arm_poll_loop(EeState& state);
-    void skip_poll_loop(EeState& state, u32 branch_address);
+    void skip_poll_loop(EeState& state, u32 branch_address) {
+        if (poll_skip_) {
+            poll_skip_->branched(*this, state, branch_address);
+        }
+    }
 
     template <class T> T load(EeState& state, u32 address, EeAccess access = EeAccess::Load);
-    // The cycles a load from outside the scratchpad waits beyond its own, by where it went.
-    // `accelerated_line` is the uncached-accelerated buffer's line, which it moves on.
-    u32 load_wait(const EeTranslation& target, u32& accelerated_line) const;
     // What kind of memory an access reaches, for ee_cost_model.h.
     ee_cost_model::Kind cost_kind(const EeTranslation& target) const;
     // Waits until the last MULT's or DIV's result is in HI and LO.
@@ -176,55 +206,10 @@ private:
     bool ended_idle_ = false;
     u32 fetch_tlb_hint_ = 0;
 
-    // A poll loop found around the running load, which skips the rest of the slice when its
-    // branch goes round again. A pass can span runs, so it lasts until the code leaves the loop,
-    // and goes into saved states.
-    struct ArmedLoop {
-        u32 start;
-        u32 branch;
-        u64 loads;
-    };
-    std::optional<ArmedLoop> poll_loop_;
-
-    // What the armed loop's pass has read, and, once it goes round, the loop it was. A skipped
-    // pass leaves the next run in the branch's delay slot.
-    struct PollRead {
-        u32 address;
-        u32 bytes;
-        u64 value;
-    };
-    struct KnownPoll {
-        u32 start;
-        u32 branch;
-        std::vector<PollRead> reads;
-        bool remote; // It read another domain, where when it reads matters
-    };
-    std::vector<PollRead> poll_reads_;
-    std::optional<KnownPoll> known_poll_;
+    std::optional<EePollSkip> poll_skip_; // Only in the playable emulator
     ReadCount remote_reads_;
-    u64 reads_at_arm_ = 0;      // The count when the armed loop's pass began
-    bool polls_remote_ = false; // Whether the pass that ended the run read another domain
     u64 skipped_cycles_ = 0;
     u64 idle_skips_ = 0;
-    u64 poll_skips_ = 0;
-    u64 known_poll_skips_ = 0;
-    std::optional<u64> peek(EeState& state, u32 address, u32 bytes);
-
-    // What find_ee_poll_loop() said about each load, with the words it could have looked at,
-    // since a loop is looked for again each time it comes round. While those words stay the
-    // same, so does the answer, whatever the addresses map to.
-    struct PollLoopAnswer {
-        std::array<u32, 34> words;
-        std::optional<EePollLoop> loop;
-    };
-    std::unordered_map<u32, PollLoopAnswer> poll_loop_answers_;
-
-    // A load with no poll loop around it, for the rest of the run, so that a loop that counts
-    // as it polls isn't looked at on every pass. That answer comes from the code alone, so
-    // remembering it can't change what happens, wherever a run stops. A loop whose loads aren't
-    // stable just now is looked at again each time.
-    std::optional<u32> no_poll_loop_at_;
-    std::optional<EePollLoop> find_poll_loop(EeState& state);
     u32 executing_ = 0; // The address of the running instruction
     u32 data_tlb_hint_ = 0;
 

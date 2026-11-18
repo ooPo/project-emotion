@@ -23,7 +23,10 @@ Ps2 make_ps2(std::span<const u8> bios, Tick lookahead, Ps2Layout layout) {
     auto& ram = m.add<Memory>(ps2_ram_size);
     auto& rom = m.add<Memory>(ps2_rom_size);
     auto& vector_units = m.add<VectorUnits>();
-    auto& ee = m.add<Ee>(std::make_unique<EeInterpreter>(bus, &vector_units));
+    auto interpreter = std::make_unique<EeInterpreter>(bus, &vector_units);
+    // Poll loops are skipped in the playable emulator, not the reference (docs/layers.md).
+    interpreter->skip_poll_loops(layout == Ps2Layout::Domains);
+    auto& ee = m.add<Ee>(std::move(interpreter));
     auto& intc = m.add<EeIntc>();
     auto& int0_delay =
         m.add<EeInterruptDelay>(std::string{"ee.int0"}, EeInterruptDelay::int0_delay);

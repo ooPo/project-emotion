@@ -1097,6 +1097,7 @@ void pad_record(std::vector<u8>& out, std::size_t start) {
 
 EeJit::EeJit(Bus& bus, VectorUnits* vector_units)
     : bus_{bus}, vector_units_{vector_units}, interpreter_{bus, vector_units} {
+    interpreter_.skip_poll_loops(true); // The JIT is the playable emulator's
     void* memory = mmap(nullptr, code_size, PROT_READ | PROT_WRITE | PROT_EXEC,
                         MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     if (memory == MAP_FAILED) {
@@ -1714,8 +1715,7 @@ EeEngine::Counts EeJit::counts() const {
 
 u64 EeJit::run(EeState& state, u64 max_cycles) {
     interpreter_.set_remaining_cycles(max_cycles);
-    interpreter_.clear_idle();
-    if (interpreter_.skip_known_poll(state)) {
+    if (interpreter_.start_run(state)) {
         return interpreter_.take_elapsed_cycles();
     }
 

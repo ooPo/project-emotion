@@ -536,6 +536,7 @@ void use_engine(Ps2& ps2, const Options& options) {
     if (options.timed_ee) {
         auto engine = std::make_unique<EeInterpreter>(ps2.bus, &ps2.vector_units);
         engine->use_timing(true);
+        engine->skip_poll_loops(!options.reference);
         ps2.ee.set_engine(std::move(engine));
     }
     if (options.jit) {
@@ -950,8 +951,9 @@ int print_usage() {
 }
 
 // Writes instructions to the log, so that they interleave with device accesses.
-void trace_instructions(Ps2& ps2) {
+void trace_instructions(Ps2& ps2, const Options& options) {
     auto engine = std::make_unique<EeInterpreter>(ps2.bus, &ps2.vector_units);
+    engine->use_timing(options.timed_ee);
 
     engine->set_trace_hook([](const EeState&, u32 address, u32 raw) {
         logging::trace("ee", "{:08x} {:08x} {}", address, raw, ee_op_name(decode_ee({raw})));
@@ -1333,7 +1335,7 @@ int main(int argc, char** argv) {
             program = *elf;
         }
         if (trace) {
-            trace_instructions(ps2);
+            trace_instructions(ps2, options);
         }
         if (!program.empty()) {
             ps2.ee.set_breakpoint(osdsys_entry, [&ps2, &program, &options](EeState& state) {
@@ -1359,7 +1361,7 @@ int main(int argc, char** argv) {
     }
 
     if (trace) {
-        trace_instructions(ps2);
+        trace_instructions(ps2, options);
     }
     ps2.ee.state().jump_to(image->entry);
     return run(ps2, cycles, options);
