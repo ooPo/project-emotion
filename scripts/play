@@ -3,13 +3,15 @@
 
 usage: play <game> [--from <seconds>] [--to <seconds>] [--every <seconds>]
             [--press <button@seconds>]... [--stick <left|right:x,y@seconds+duration>]...
-            [--interpreter] [--software-gs] [--dump-ram] [--list]
+            [--interpreter] [--timed] [--software-gs] [--dump-ram] [--list]
 
 Runs the game with its recipe's presses, and any given here, from boot, or from the checkpoint at
 --from, to --to: by default the next checkpoint, or 30 seconds on. It takes a picture every
 --every seconds, a dozen in all by default, and puts them in a contact sheet, labelled with their
 guest times. Everything goes in build/play/<game>/run: the log, the pictures, sheet.png and, with
 --dump-ram, the RAM. It prints the speed, where the EE stopped and the last frame's hash.
+--timed charges the EE's caches, dual issue and latencies (--timed-ee), with the interpreter; it
+runs from boot, as the checkpoints are made without it.
 
 Checkpoints are saved states at the recipe's times, kept in build/play/<game>/<seconds>, each with
 the memory card and console settings as they were then. One that's missing is made from the one
@@ -237,6 +239,7 @@ def main():
     parser.add_argument("--stick", action="append", default=[])
     parser.add_argument("--interpreter", action="store_true")
     parser.add_argument("--software-gs", action="store_true")
+    parser.add_argument("--timed", action="store_true")
     parser.add_argument("--dump-ram", action="store_true")
     parser.add_argument("--list", action="store_true")
     args = parser.parse_args()
@@ -253,8 +256,11 @@ def main():
     # The recipes' presses were timed when every disc read took 0.54 ms.
     flags = ["--threaded", "--instant-disc"] + ([] if args.interpreter else ["--jit"])
     flags += ["--software-gs"] if args.software_gs else []
+    flags += ["--timed-ee"] if args.timed else []
 
     points = game.get("checkpoints", [])
+    if args.timed and args.start != 0:
+        sys.exit("--timed runs from boot: the checkpoints are made without it")
     if args.start != 0 and args.start not in points:
         sys.exit(f"--from must be 0 or a checkpoint: {', '.join(f'{c:g}' for c in points)}")
     end = args.to or min([c for c in points if c > args.start] or [args.start + 30])

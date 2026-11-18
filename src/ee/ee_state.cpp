@@ -24,6 +24,7 @@ void EeState::reset() {
     hilo_ready = 0;
     stall = 0;
     accelerated_line = no_accelerated_line;
+    timing = {};
 
     jump_to(reset_vector);
     cop0[cop0::random] = tlb_random_upper_bound;

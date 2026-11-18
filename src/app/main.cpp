@@ -270,6 +270,7 @@ struct Options {
     bool progress = false;
     bool threaded = false;
     bool jit = false;
+    bool timed_ee = false;
     bool instant_disc = false;
     bool gpu_gs = true; // Where there's a Vulkan device
     bool stats = false;
@@ -531,8 +532,13 @@ bool jit_part(std::string_view part) {
 }
 
 void use_engine(Ps2& ps2, const Options& options) {
+    if (options.timed_ee) {
+        auto engine = std::make_unique<EeInterpreter>(ps2.bus, &ps2.vector_units);
+        engine->use_timing(true);
+        ps2.ee.set_engine(std::move(engine));
+    }
     if (options.jit) {
-        if (jit_part("ee")) {
+        if (jit_part("ee") && !options.timed_ee) {
             ps2.ee.set_engine(std::make_unique<EeJit>(ps2.bus, &ps2.vector_units));
         }
         ps2.vu0_core.use_jit(jit_part("vu0"));
@@ -900,6 +906,8 @@ int print_usage() {
     std::println(stderr,
                  "  --threaded    run the IOP, graphics and GS on threads, which is faster");
     std::println(stderr, "  --jit         compile EE and VU code instead of interpreting it");
+    std::println(stderr, "  --timed-ee    charge the EE's caches, dual issue and latencies, as");
+    std::println(stderr, "                measured; with --jit, only VU code is compiled for now");
     std::println(stderr, "  --instant-disc  read a DVD in 0.54 ms a read, as before its timing was");
     std::println(stderr, "                measured, for recipes timed against that");
     std::println(stderr, "  --stats       report the speed, and where host time went");
@@ -989,6 +997,7 @@ int main(int argc, char** argv) {
     options.progress = take_flag("--progress");
     options.threaded = take_flag("--threaded");
     options.jit = take_flag("--jit");
+    options.timed_ee = take_flag("--timed-ee");
     options.instant_disc = take_flag("--instant-disc");
     options.gpu_gs = !take_flag("--software-gs");
     options.stats = take_flag("--stats");

@@ -82,6 +82,7 @@ void write_word(EeState& state, u32 reg, u32 value) {
 // `state.pc` already points at the delay slot when these run.
 void branch(EeState& state, EeInstruction in, bool taken) {
     state.in_delay_slot = true;
+    state.timing.taken = taken; // Even to the word after its slot, which addresses can't tell
     if (taken) {
         state.next_pc = state.pc + (static_cast<u32>(in.signed_immediate()) << 2);
     }
@@ -90,6 +91,7 @@ void branch(EeState& state, EeInstruction in, bool taken) {
 void jump(EeState& state, u32 target) {
     state.next_pc = target;
     state.in_delay_slot = true;
+    state.timing.taken = true;
 }
 
 void branch_likely(EeState& state, EeInstruction in, bool taken) {
@@ -182,6 +184,30 @@ template <class T> u64 subtract_checked(T a, T b) {
 
 } // namespace
 
+namespace {
+
+// What the EE waits, measured with scripts/ee-timing (docs/ee-hardware.md), beyond the cycle
+// every instruction takes. Loads that hit or miss the data cache aren't modelled yet: no cache
+// is, so cached memory and the scratchpad cost nothing more.
+constexpr u32 register_read_wait = 9;     // INTC, the timers, the DMAC and SIF: 10 in all
+constexpr u32 gif_register_read_wait = 15; // GIF_STAT: 16
+constexpr u32 gs_register_read_wait = 83;  // The GS's CSR: 84
+constexpr u32 uncached_read_wait = 29;     // Main memory, uncached: 30
+// Main memory, uncached-accelerated: a whole line comes in at once, about 57 cycles for 16 words
+// read in order, then words of that line wait nothing more.
+constexpr u32 accelerated_line_wait = 38;
+constexpr u32 multiply_cycles = 4; // MULT's result, after its issue
+constexpr u32 divide_cycles = 37;  // DIV's
+
+constexpr u32 main_memory_end = 0x10000000;
+constexpr u32 gif_registers = 0x10003000;
+constexpr u32 gif_registers_end = 0x10003800;
+constexpr u32 gs_registers = 0x12000000;
+constexpr u32 gs_registers_end = 0x12002000;
+constexpr u32 line_bits = 6;
+
+} // namespace
+
 void EeInterpreter::spend(EeState& state, u32 cycles) {
     remaining_cycles_ -= cycles;
     elapsed_cycles_ += cycles;
@@ -237,9 +263,11 @@ u64 EeInterpreter::run(EeState& state, u64 max_cycles) {
             spend_stall(state);
             continue;
         }
-        --remaining_cycles_;
-        ++elapsed_cycles_;
-        step(state);
+        if (!timed_) {
+            --remaining_cycles_;
+            ++elapsed_cycles_;
+        }
+        step(state); // With timing, it spends its own first cycle, if any
     }
     return take_elapsed_cycles();
 }
@@ -491,13 +519,20 @@ void EeInterpreter::step(EeState& state) {
         poll_loop_.reset();
     }
 
-    tick_ee_cycle(state);
+    if (!timed_) {
+        tick_ee_cycle(state);
+    }
 
     if (ee_interrupt_pending(state)) {
+        if (timed_) {
+            spend(state, 1);
+            state.timing.exception();
+        }
         take_ee_exception(state, EeException::Interrupt, address, in_delay_slot);
         return;
     }
 
+    bool issued = false;
     try {
         if (address % 4 != 0) {
             address_error(state, address, EeException::AddressErrorLoad);
@@ -510,6 +545,11 @@ void EeInterpreter::step(EeState& state) {
             cost->access_count = 0;
         }
         const EeInstruction in{load<u32>(state, address, EeAccess::Fetch)};
+        ee_timing::Decoded timing;
+        if (timed_) {
+            timing = issue(state, address, in.raw);
+            issued = true;
+        }
         const u32 stall_before = state.stall;
 
         if (trace_hook_) {
@@ -522,10 +562,16 @@ void EeInterpreter::step(EeState& state) {
         const EeOp op = decode_ee(in);
         if (raises_always(op)) {
             executing_ = address;
+            if (timed_) {
+                state.timing.exception();
+            }
             take_ee_exception(state, raised_by(op), address, in_delay_slot);
             return;
         }
         execute(state, op, in, address);
+        if (timed_) {
+            retire(state, timing, address, in_delay_slot);
+        }
         if (cost != nullptr) {
             cost->instruction(address, in.raw, cost_model_fetch_cached, state.stall - stall_before,
                               state.cycles);
@@ -540,7 +586,134 @@ void EeInterpreter::step(EeState& state) {
             }
         }
     } catch (const GuestException& guest) {
+        if (timed_) {
+            if (!issued) {
+                spend(state, 1); // A fetch that faults
+            }
+            state.timing.exception();
+        }
         take_ee_exception(state, guest.exception, address, in_delay_slot);
+    }
+}
+
+ee_timing::Decoded EeInterpreter::issue(EeState& state, u32 address, u32 raw) {
+    using namespace ee_timing;
+    State& t = state.timing;
+    const Decoded d = decode(raw);
+
+    // The last instruction issued in the cycle before this one, `now`.
+    const u64 now = state.cycles;
+
+    // When it was fetched: with the doubleword before, or a cycle after it, or after a taken
+    // branch, or as soon as it's wanted after anything else.
+    const u32 doubleword = address >> 3;
+    u64 fetched = now;
+    if (t.redirected) {
+        fetched = t.target_at - (doubleword == t.slot_doubleword ? 1 : 0);
+        t.redirected = false;
+    } else if (doubleword == t.fetched) {
+        fetched = t.fetched_at;
+    } else if (doubleword == t.fetched + 1) {
+        fetched = t.fetched_at + 1;
+    }
+
+    u64 ready = fetched; // When its operands are ready, it has been fetched, and its pipe is free
+    for (const u8 source : d.sources) {
+        ready = std::max(ready, t.ready[source]);
+    }
+    if (d.multiplier != 0) {
+        ready = std::max(ready, t.multiplier_free[d.multiplier - 1]);
+    }
+
+    const bool sequential = address == t.last_pc + 4;
+    u64 at = now;
+    u32 spent = 1;
+    if (t.can_pair && sequential && d.kind != Class::System && t.last_kind != Class::System &&
+        (d.kind != t.last_kind || d.kind == Class::Alu) && ready < now) {
+        at = now - 1;
+        spent = 0;
+        t.can_pair = false;
+    } else {
+        at = std::max(at, ready);
+        t.can_pair = true;
+    }
+
+    // A fetch looks in the instruction cache when it starts a line, or follows a jump. The BIOS's
+    // ROM is taken to be cached however it's reached, as its timing isn't measured.
+    if ((address & 63) == 0 || !sequential) {
+        const EeTranslation& from = fetch_target_;
+        const bool cached = from.address >= main_memory_end ||
+                            (from.cache == EeCacheMode::Cached && !from.scratchpad &&
+                             bus_.host(from.address) != nullptr);
+        bool wrote_back = false;
+        if (cached && !t.icache.access(from.address, false, wrote_back)) {
+            at += fetch_miss;
+            fetched = at;
+            t.can_pair = false;
+        }
+    }
+    t.fetched = doubleword;
+    t.fetched_at = fetched;
+
+    if (d.multiplier != 0) {
+        t.multiplier_free[d.multiplier - 1] = at + multiplier_busy;
+    }
+    if (spent != 0) {
+        spend(state, 1);
+    }
+    state.stall += static_cast<u32>(at - (now - 1 + spent));
+    t.issue = at;
+    t.stall_at_issue = state.stall;
+    t.loaded_at = 0;
+    t.last_pc = address;
+    t.last_kind = d.kind;
+    return d;
+}
+
+void EeInterpreter::retire(EeState& state, const ee_timing::Decoded& d, u32 address,
+                           bool in_delay_slot) {
+    using namespace ee_timing;
+    State& t = state.timing;
+    u64 done = t.issue + (state.stall - t.stall_at_issue); // After what memory held it for
+    if (d.sync_p) {
+        state.stall += sync_p;
+        done += sync_p;
+    }
+    if (done != t.issue) {
+        t.can_pair = false; // A wait holds the whole pipeline
+    }
+    if (d.destination != 0) {
+        u64 ready = done + d.latency;
+        if (d.load) {
+            ready = std::max(done + load_latency, t.loaded_at);
+        }
+        t.ready[d.destination] = ready;
+    }
+    if (d.hilo_latency != 0) {
+        t.ready[65] = done + d.hilo_latency;
+    }
+    t.ready[0] = 0;
+
+    const u32 doubleword = address >> 3;
+    if (state.in_delay_slot) {
+        t.branch_doubleword = doubleword; // A branch, with its slot next
+        t.register_jump = d.register_jump;
+    } else if (in_delay_slot) {
+        if (t.taken) {
+            // The target is fetched a cycle after the slot, or two when the slot was in the
+            // doubleword after the branch's, and one more after JR or JALR.
+            t.redirected = true;
+            t.slot_doubleword = doubleword;
+            t.target_at = t.fetched_at + 1 + (doubleword != t.branch_doubleword ? 1 : 0) +
+                          (t.register_jump ? register_jump : 0);
+        }
+    } else if (state.pc != address + 4) {
+        // A branch-likely that skipped its slot, as a wrong guess, or ERET.
+        if (d.kind == Class::Branch) {
+            state.stall += likely_skipped;
+        }
+        t.can_pair = false;
+        t.fetched = 0xFFFFFFFF;
     }
 }
 
@@ -574,29 +747,6 @@ EeTranslation EeInterpreter::translate(EeState& state, u32 address, EeAccess acc
     return *translation;
 }
 
-namespace {
-
-// What the EE waits, measured with scripts/ee-timing (docs/ee-hardware.md), beyond the cycle
-// every instruction takes. Loads that hit or miss the data cache aren't modelled yet: no cache
-// is, so cached memory and the scratchpad cost nothing more.
-constexpr u32 register_read_wait = 9;     // INTC, the timers, the DMAC and SIF: 10 in all
-constexpr u32 gif_register_read_wait = 15; // GIF_STAT: 16
-constexpr u32 gs_register_read_wait = 83;  // The GS's CSR: 84
-constexpr u32 uncached_read_wait = 29;     // Main memory, uncached: 30
-// Main memory, uncached-accelerated: a whole line comes in at once, about 57 cycles for 16 words
-// read in order, then words of that line wait nothing more.
-constexpr u32 accelerated_line_wait = 38;
-constexpr u32 multiply_cycles = 4; // MULT's result, after its issue
-constexpr u32 divide_cycles = 37;  // DIV's
-
-constexpr u32 main_memory_end = 0x10000000;
-constexpr u32 gif_registers = 0x10003000;
-constexpr u32 gif_registers_end = 0x10003800;
-constexpr u32 gs_registers = 0x12000000;
-constexpr u32 gs_registers_end = 0x12002000;
-constexpr u32 line_bits = 6;
-
-} // namespace
 
 ee_cost_model::Kind EeInterpreter::cost_kind(const EeTranslation& target) const {
     using ee_cost_model::Kind;
@@ -639,9 +789,14 @@ u32 EeInterpreter::load_wait(const EeTranslation& target, u32& accelerated_line)
 }
 
 void EeInterpreter::wait_for_hilo(EeState& state) {
+    if (timed_) {
+        return; // HI and LO are on the timing's scoreboard
+    }
     // Counted as the instruction's own wait, after it, which takes the same time.
-    if (state.hilo_ready > state.cycles) {
-        state.stall += static_cast<u32>(state.hilo_ready - state.cycles);
+    // With timing, the stall may already hold a wait to issue, which goes first.
+    const u64 now = state.cycles + state.stall;
+    if (state.hilo_ready > now) {
+        state.stall += static_cast<u32>(state.hilo_ready - now);
     }
 }
 
@@ -653,6 +808,9 @@ template <class T> T EeInterpreter::load(EeState& state, u32 address, EeAccess a
     }
 
     const EeTranslation target = translate(state, address, access);
+    if (timed_ && access == EeAccess::Fetch) {
+        fetch_target_ = target;
+    }
     if (ee_cost_model::Model* const cost = ee_cost_model::model()) {
         const ee_cost_model::Kind kind = cost_kind(target);
         if (access == EeAccess::Fetch) {
@@ -671,9 +829,18 @@ template <class T> T EeInterpreter::load(EeState& state, u32 address, EeAccess a
             arm_poll_loop(state);
         }
         value = bus_.read<T>(target.address);
-        if (access == EeAccess::Load) {
+        if (access == EeAccess::Load && !timed_) {
             state.stall += load_wait(target, state.accelerated_line);
         }
+    }
+    if (timed_ && access != EeAccess::Fetch) {
+        // A read for a store, as SWL's, is a read here: its store follows.
+        u32 accelerated_line = state.accelerated_line;
+        const u32 wait =
+            target.scratchpad || access != EeAccess::Load ? 0 : load_wait(target, accelerated_line);
+        ee_timing::State& t = state.timing;
+        state.stall += t.data(cost_kind(target), target.address, false, sizeof(T), wait,
+                              t.issue + (state.stall - t.stall_at_issue));
     }
     if constexpr (sizeof(T) <= sizeof(u64)) {
         if (poll_loop_ && access == EeAccess::Load) {
@@ -689,6 +856,11 @@ template <class T> void EeInterpreter::store(EeState& state, u32 address, T valu
     }
 
     const EeTranslation target = translate(state, address, EeAccess::Store);
+    if (timed_) {
+        ee_timing::State& t = state.timing;
+        state.stall += t.data(cost_kind(target), target.address, true, sizeof(T), 0,
+                              t.issue + (state.stall - t.stall_at_issue));
+    }
     if (ee_cost_model::Model* const cost = ee_cost_model::model()) {
         cost->data({target.address, true, cost_kind(target)});
     }
@@ -814,8 +986,15 @@ void EeInterpreter::execute(EeState& state, EeOp op, EeInstruction in, u32 addre
     case EeOp::Syscall: raise(EeException::Syscall);
     case EeOp::Break: raise(EeException::Break);
 
-    case EeOp::Sync:
     case EeOp::Cache:
+        if (timed_) {
+            // Taken as physical without translating it, which could fault: right for kseg0 and
+            // kseg1, and for the user space games map onto memory as it lies.
+            const u32 at = low_word(state, in.rs()) + static_cast<u32>(in.signed_immediate());
+            state.stall += state.timing.cache_op(in.rt(), at & 0x1FFFFFFF);
+        }
+        break;
+    case EeOp::Sync:
     case EeOp::Pref: break;
 
     case EeOp::Mfhi:

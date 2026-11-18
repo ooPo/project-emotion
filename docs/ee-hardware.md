@@ -7,11 +7,13 @@ for why its timing matters to everything else.
 ## How long its work takes
 
 *Measured* with `scripts/ee-timing` (`tests/hardware/ee_timing.c`) on a SCPH-39001, 2026-11-17;
-the store misses later that day.
+the store misses later that day, and the mixed pairs below on 2026-11-18.
 Each test is a loop of one instruction written 16 times, 4,096 in all, timed with Count, the
-fastest of 8 runs. The loop's own three instructions add about 3 cycles a round, which the PS2
-column includes (0.19 a cycle at one instruction a cycle); the cost column takes them out where
-that's clear. The emulator charges every instruction one cycle, so it reads 1.19 throughout.
+fastest of 8 runs. The loop's own three instructions add a cycle or more a round, which the PS2
+column includes. These first loops each start in the doubleword after a SYNC.P, which is fetched
+with the loop's first instruction though it never runs again, and that costs loops that issue one
+instruction a cycle 2 to 4 cycles a round more (0.13 to 0.25 an instruction): the loads, SYNC and
+MFC0 below read 1.31 where the same loops elsewhere read 1.06.
 
 **Issue and latency**
 
@@ -56,6 +58,34 @@ that's clear. The emulator charges every instruction one cycle, so it reads 1.19
 | GIF_STAT | 16 |
 | The GS's CSR | 84 |
 
+**Mixed pairs, branches, and memory that doesn't block.** Cycles a round of 16 bodies, with the
+loop's own three instructions. "Odd" loops start at 4 mod 8, "even" ones on a doubleword.
+
+| Body | PS2, a round | What it shows |
+|---|---|---|
+| `lw` and an independent `addu` | 18 | A load and an ALU instruction issue together |
+| `mfc0`, or `sync`, and an independent `addu` | 18 | So do MFC0 and SYNC, with ALU work |
+| `lw` alone, `sync` alone, `add.s` alone | 17 | One a cycle: two of a kind don't pair |
+| a register read, then three independent `addu` | 160 | The ALU work hides inside the read's 10 cycles |
+| a register read, two `addu`, then one using the read | 194 | The value comes about 12 cycles after the read issues |
+| a register read, then a store that hits | 160 | The store doesn't wait for the bus |
+| a register read, then a branch not taken | 160 | Nor does a branch |
+| a load that misses, then four `addu` | 595 | All hidden in the miss, the same as the miss alone |
+| a store that misses, an `addiu` and two `addu` | 638 (40 a store) | Stores that miss don't block ALU work either |
+| a miss, then a hit, then three `addu` each on the one before | 600 | The hit and its users go on under the miss |
+| two misses to different lines | 1,189 (74 a pair) | Misses take the bus one at a time |
+| `mult`, independent | 35 | One every 2 cycles |
+| `mult` then `mult1` | 33 | MULT1 has its own pipe |
+| `mult` then `mflo` | 65 | MFLO can issue 3 cycles after MULT, though rd takes 4 |
+| `b` to the next word, slot in the next doubleword | 34 | A taken branch costs a cycle more... |
+| `b` to the next word, slot in its own doubleword | 19 | ...but not when its slot is beside it |
+| `bne` not taken, then its slot | 18 | Branches not taken cost nothing |
+| `bnel` not taken, so its slot is skipped | 66, 67 | About 3 cycles more, odd or even |
+| 16 `nop`, an even loop and an odd one | 11, 10 | The loop's branch costs a cycle when its slot is in the next doubleword |
+| 16 `lw`, even and odd | 17, 17 | ...but not when issue is slower than fetch |
+| 16 `lw` after a SYNC.P, odd | 21 | A SYNC.P that doesn't run, fetched with the loop's start, costs 4 here |
+| 16 dependent `addu`, odd and even | 17, 19 | Unexplained: the even loop costs 2 more |
+
 So the EE is both faster and slower than one instruction a cycle. Code that hits its caches and
 pairs its instructions goes at two a cycle. Everything that waits on a result, a miss, an
 uncached access or a register costs several times to many times more: a miss about 37 cycles, a
@@ -63,8 +93,8 @@ register 10 to 84.
 
 ## What the emulator charges
 
-The emulator still issues one instruction a cycle, and on top of that charges the waits that
-don't depend on the caches' contents, as measured above:
+By default the emulator still issues one instruction a cycle, and on top of that charges the waits
+that don't depend on the caches' contents, as measured above:
 
 | What | Cycles, all told |
 |---|---|
@@ -80,12 +110,35 @@ instruction, as the console's pipeline would, so a run never ends partway throug
 an interrupt or the end of a slice falls where it would however the run is cut. The JIT runs
 uncached pages, and the moves from HI and LO, through the interpreter, so it charges the same.
 
-Not charged yet: dual issue, the caches (hits, misses and the instruction cache), stores, the
-FPU's latencies, and the BIOS ROM's.
+**With `--timed-ee`**, the interpreter charges by `src/ee/ee_timing.h` instead, which is everything
+above (the JIT doesn't yet, so the EE is interpreted):
+
+- Two instructions issue in a cycle when they're of different kinds, or both ALU, and the second's
+  operands are ready. Loads, stores, SYNC and MFC0 are one kind; so are MULT and DIV, and the FPU.
+- Fetch brings a doubleword a cycle; after a taken branch whose slot is in the next doubleword it
+  loses a cycle, and one more after JR or JALR. That only shows when issue keeps up with fetch.
+- The instruction cache, 16 KB, and the data cache, 8 KB, both two-way with 64-byte lines, hold
+  tags only; a fetch miss costs 41 cycles and holds everything.
+- Memory doesn't block. A data miss, an uncached or uncached-accelerated read and a register read
+  each hold the bus for their wait, and make their value late: a miss's 37 cycles (52 off RDRAM's
+  open page, 18 more to write back a dirty line), a register's 10 and 2 more. The next access that
+  needs the bus, or the first use of the value, waits; a hit goes ahead, unless its line is still
+  coming in. Uncached stores hold the bus 6 cycles; a store to the uncached-accelerated buffer
+  waits 9 when the buffer must go out first, for another line or bytes it already holds.
+- MULT and MULT1 each take one every 2 cycles; rd is ready 4 cycles on, LO and HI 3 (37 after a
+  DIV). The FPU's latencies are the table's.
+- A branch-likely that skips its slot costs 3 cycles more; SYNC.P 4.
+
+`scripts/ee-timing --timed` holds it to the console: of the 97 tests, 80 come within a cycle a
+round or 5%, whichever is more. The other 17 are the two effects it leaves out, the SYNC.P fetched before a loop and
+the even-aligned chain. With it, the BIOS boots to the browser at about four-fifths of the speed.
 
 ## What the rest would cost games
 
-`src/ee/ee_cost_model.h` is an instrument that the timing doesn't use. It sends the instructions
+`src/ee/ee_cost_model.h` is an instrument that the timing doesn't use, and it came before the
+mixed pairs above: it makes every wait block, so its misses cost games more than the console's do,
+which carry on past them. The figures below overstate misses for that reason; the timed core will
+measure scenes again when the JIT has it. It sends the instructions
 the interpreter runs through what the tables above describe: a 16 KB instruction cache and an 8 KB
 data cache, both two-way with 64-byte lines; RDRAM's open page; and an in-order scoreboard that
 issues two instructions a cycle where they don't depend on each other, with the measured

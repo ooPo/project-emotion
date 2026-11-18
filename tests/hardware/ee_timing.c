@@ -44,6 +44,23 @@ static void report(const char* name, int body, u32 rounds) {
         return end - start;                                                                        \
     }
 
+// The same, with the loop's start placed on a doubleword (`pad` empty) or after one (`pad` a NOP),
+// and `tail` after the 16 bodies, before the loop's own instructions.
+#define TESTX(name, pad, setup, body, tail)                                                       \
+    static u32 name(u32 rounds, u32 arg) {                                                         \
+        u32 start, end;                                                                            \
+        __asm__ volatile(".set push\n.set noreorder\n" setup                                       \
+                         "\nsync.l\nmfc0 %[s], $9\nsync.p\n.align 3\n" pad "\n"                     \
+                         "1:\n.rept 16\n" body "\n.endr\n" tail "\n"                                \
+                         "addiu %[n], %[n], -1\nbnez %[n], 1b\nnop\n"                              \
+                         "mfc0 %[e], $9\nsync.p\n.set pop\n"                                       \
+                         : [s] "=&r"(start), [e] "=&r"(end), [n] "+r"(rounds), [a] "+r"(arg)      \
+                         :                                                                         \
+                         : "$8", "$9", "$10", "$11", "$31", "$f0", "$f1", "$f2", "$f3", "hi",     \
+                           "lo", "memory");                                                        \
+        return end - start;                                                                        \
+    }
+
 // The loop alone, and the pipeline.
 TEST(t_nop, "", "nop")
 TEST(t_addu_chain, "li $8, 1\nli $9, 1", "addu $8, $8, $9")
@@ -79,6 +96,81 @@ TEST(t_store_quad, "", "sq $0, 0(%[a])")
 TEST(t_store_lines, "", "sw $0, 0(%[a])\naddiu %[a], %[a], 64")
 // Calls to a function that returns at once.
 TEST(t_call, "", "jal leaf\nnop")
+
+// Mixed pairs: which instructions issue together, and what runs while a load waits.
+#define FOUR_ONES "li $8, 1\nli $9, 1\nli $10, 1\nli $11, 1"
+TEST(t_alu_four, FOUR_ONES,
+     "addu $8, $8, $0\naddu $9, $9, $0\naddu $10, $10, $0\naddu $11, $11, $0")
+TEST(t_load_alu, FOUR_ONES, "lw $8, 0(%[a])\naddu $9, $9, $0")
+TEST(t_load_use, FOUR_ONES, "lw $8, 0(%[a])\naddu $9, $8, $0")
+TEST(t_load_two, "", "lw $8, 0(%[a])\nlw $9, 4(%[a])")
+TEST(t_load_store, "", "lw $8, 0(%[a])\nsw $0, 8(%[a])")
+TEST(t_load_alu_three, FOUR_ONES,
+     "lw $8, 0(%[a])\naddu $9, $9, $0\naddu $10, $10, $0\naddu $11, $11, $0")
+TEST(t_load_then_use, FOUR_ONES,
+     "lw $8, 0(%[a])\naddu $9, $9, $0\naddu $10, $10, $0\naddu $11, $8, $0")
+TEST(t_chain_alu_four, FOUR_ONES,
+     "lw %[a], 0(%[a])\naddu $8, $8, $0\naddu $9, $9, $0\naddu $10, $10, $0\naddu $11, $11, $0")
+TEST(t_store_line_alu, FOUR_ONES,
+     "sw $0, 0(%[a])\naddiu %[a], %[a], 64\naddu $8, $8, $0\naddu $9, $9, $0")
+TEST(t_mfc0_alu, FOUR_ONES, "mfc0 $8, $9\naddu $10, $10, $0")
+TEST(t_sync_alu, FOUR_ONES, "sync\naddu $10, $10, $0")
+TEST(t_mult_apart, FOUR_ONES, "mult $8, $9, $10")
+TEST(t_mult_alu, FOUR_ONES, "mult $8, $9, $10\naddu $11, $11, $0")
+TEST(t_add_s_apart, ONES, "add.s $f3, $f0, $f1")
+TEST(t_add_s_alu, ONES "\nli $9, 1", "add.s $f3, $f0, $f1\naddu $9, $9, $0")
+TEST(t_taken, "", "beq $0, $0, 2f\nnop\n2:")
+TEST(t_taken_slot, FOUR_ONES, "beq $0, $0, 2f\naddu $8, $8, $0\n2:")
+TEST(t_not_taken, "", "bne $0, $0, 2f\nnop\n2:")
+TEST(t_not_taken_alu, FOUR_ONES, "bne $0, $0, 2f\naddu $8, $8, $0\n2:\naddu $9, $9, $0")
+TEST(t_likely_skipped, "", "bnel $0, $0, 2f\nnop\n2:")
+
+// Second round: what a loop's end costs after different bodies, and at either alignment.
+#define LI_ONES "li $8, 1\nli $9, 1\nli $10, 1\nli $11, 1"
+#define ODD "nop"
+TESTX(x_nop_0, "", "", "nop", "")
+TESTX(x_nop_4, ODD, "", "nop", "")
+TESTX(x_lw_0, "", "", "lw $8, 0(%[a])", "")
+TESTX(x_lw_4, ODD, "", "lw $8, 0(%[a])", "")
+TESTX(x_sync_0, "", "", "sync", "")
+TESTX(x_sync_4, ODD, "", "sync", "")
+TESTX(x_add_s_0, "", ONES, "add.s $f3, $f0, $f1", "")
+TESTX(x_add_s_4, ODD, ONES, "add.s $f3, $f0, $f1", "")
+TESTX(x_chain_0, "", LI_ONES, "addu $8, $8, $9", "")
+TESTX(x_chain_4, ODD, LI_ONES, "addu $8, $8, $9", "")
+TESTX(x_lw_tail1, ODD, LI_ONES, "lw $8, 0(%[a])", "addu $9, $9, $0")
+TESTX(x_lw_tail2, ODD, LI_ONES, "lw $8, 0(%[a])", "addu $9, $9, $0\naddu $10, $10, $0")
+TESTX(x_lw_tail4, ODD, LI_ONES, "lw $8, 0(%[a])",
+      "addu $9, $9, $0\naddu $10, $10, $0\naddu $11, $11, $0\naddu $9, $9, $0")
+// Branches after loads and after ALU work.
+TESTX(x_lw_not_taken, ODD, "", "lw $8, 0(%[a])\nbne $0, $0, 2f\nnop\n2:", "")
+TESTX(x_alu_not_taken, ODD, LI_ONES, "addu $9, $9, $0\nbne $0, $0, 2f\nnop\n2:", "")
+TESTX(x_lw_taken, ODD, "", "lw $8, 0(%[a])\nb 2f\nnop\n2:", "")
+TESTX(x_alu_taken, ODD, LI_ONES, "addu $9, $9, $0\nb 2f\nnop\n2:", "")
+TESTX(x_taken_0, "", "", "b 2f\nnop\n2:", "")
+TESTX(x_likely_taken, ODD, "", "beql $0, $0, 2f\nnop\n2:", "")
+TESTX(x_likely_skipped_0, "", "", "bnel $0, $0, 2f\nnop\n2:", "")
+// The multiplier: with NOPs between, with MULT1, and with MFLO.
+TESTX(x_mult_nops, ODD, LI_ONES, "mult $8, $9, $10\nnop\nnop\nnop", "")
+TESTX(x_mult_mult1, ODD, LI_ONES, "mult $8, $9, $10\nmult1 $11, $9, $10", "")
+TESTX(x_mult_mflo, ODD, LI_ONES, "mult $8, $9, $10\nmflo $11", "")
+// A register read, then a branch, or a store to the stack.
+TESTX(x_register_not_taken, ODD, "", "lw $8, 0(%[a])\nbne $0, $0, 2f\nnop\n2:", "")
+TESTX(x_register_store, ODD, "", "lw $8, 0(%[a])\nsw $0, 0($29)", "")
+
+// Third round: what the word before a loop's start does when the loop starts after a doubleword
+// and the two are fetched together; the even-aligned chain; misses and hits together.
+TESTX(y_lw_sync_p, "sync.p", "", "lw $8, 0(%[a])", "")
+TESTX(y_nop_sync_p, "sync.p", "", "nop", "")
+TESTX(y_lw_sync, "sync", "", "lw $8, 0(%[a])", "")
+TESTX(y_lw_lw, "lw $9, 0(%[a])", "", "lw $8, 0(%[a])", "")
+TESTX(y_chain_sync_p, "sync.p", LI_ONES, "addu $8, $8, $9", "")
+TESTX(y_chain_0_nop, "", LI_ONES, "addu $8, $8, $9", "nop")
+TESTX(y_chain_0_lw, "", LI_ONES, "addu $8, $8, $9", "lw $10, 0(%[a])")
+TESTX(y_chain32_0, "", LI_ONES, "addu $8, $8, $9\naddu $8, $8, $9", "")
+TESTX(y_hit_under_miss, ODD, LI_ONES,
+      "lw %[a], 0(%[a])\nlw $8, 0($29)\naddu $9, $8, $0\naddu $10, $9, $0\naddu $11, $10, $0", "")
+TESTX(y_two_misses, ODD, "", "lw $8, 0(%[a])\nlw $9, 64(%[a])\naddiu %[a], %[a], 128", "")
 
 // Straight-line code, called whole: 2,048 instructions fit the 16 KB instruction cache, 8,192
 // don't, so each call of the long one misses all the way through.
@@ -182,16 +274,20 @@ static void run_store_misses(void) {
 }
 
 // A chain is read cold each time: its cache is flushed between runs.
-static void run_cold(const char* name, u32 rounds, u32 first) {
+static void run_cold_with(const char* name, Test test, int body, u32 rounds, u32 first) {
     best = 0xFFFFFFFF;
     for (int i = 0; i < REPEATS; ++i) {
         FlushCache(0);
-        const u32 cycles = t_load_chain(rounds, first);
+        const u32 cycles = test(rounds, first);
         if (cycles < best) {
             best = cycles;
         }
     }
-    report(name, 1, rounds);
+    report(name, body, rounds);
+}
+
+static void run_cold(const char* name, u32 rounds, u32 first) {
+    run_cold_with(name, t_load_chain, 1, rounds, first);
 }
 
 int main(void) {
@@ -259,6 +355,69 @@ int main(void) {
     }
     printf("ee_timing: code-2048 2048 %u\n", (unsigned)fastest_short);
     printf("ee_timing: code-8192 8192 %u\n", (unsigned)fastest_long);
+
+    // Mixed pairs. Loads hit near_chain, or read I_STAT, which waits 10 cycles; the chains and
+    // the stores a line apart miss every time.
+    run("alu-four", t_alu_four, 4, rounds, 0);
+    run("load-alu", t_load_alu, 2, rounds, (u32)near_chain);
+    run("load-use", t_load_use, 2, rounds, (u32)near_chain);
+    run("load-two", t_load_two, 2, rounds, (u32)near_chain);
+    run("load-store", t_load_store, 2, rounds, (u32)near_chain);
+    run("register-alu-three", t_load_alu_three, 4, rounds, 0x1000F000);
+    run("register-then-use", t_load_then_use, 4, rounds, 0x1000F000);
+    run_cold_with("miss-alu-four", t_chain_alu_four, 5, rounds, link(chain, 4096, 64, 0));
+    run_cold_with("store-miss-alu", t_store_line_alu, 4, 64, (u32)chain);
+    run("mfc0-alu", t_mfc0_alu, 2, rounds, 0);
+    run("sync-alu", t_sync_alu, 2, rounds, 0);
+    run("mult-apart", t_mult_apart, 1, rounds, 0);
+    run("mult-alu", t_mult_alu, 2, rounds, 0);
+    run("add.s-apart", t_add_s_apart, 1, rounds, 0);
+    run("add.s-alu", t_add_s_alu, 2, rounds, 0);
+    run("taken", t_taken, 2, rounds, 0);
+    run("taken-slot", t_taken_slot, 2, rounds, 0);
+    run("not-taken", t_not_taken, 2, rounds, 0);
+    run("not-taken-alu", t_not_taken_alu, 3, rounds, 0);
+    run("likely-skipped", t_likely_skipped, 2, rounds, 0);
+
+    // Second round.
+    const u32 near = (u32)near_chain;
+    run("x-nop-0", x_nop_0, 1, rounds, 0);
+    run("x-nop-4", x_nop_4, 1, rounds, 0);
+    run("x-lw-0", x_lw_0, 1, rounds, near);
+    run("x-lw-4", x_lw_4, 1, rounds, near);
+    run("x-sync-0", x_sync_0, 1, rounds, 0);
+    run("x-sync-4", x_sync_4, 1, rounds, 0);
+    run("x-add.s-0", x_add_s_0, 1, rounds, 0);
+    run("x-add.s-4", x_add_s_4, 1, rounds, 0);
+    run("x-chain-0", x_chain_0, 1, rounds, 0);
+    run("x-chain-4", x_chain_4, 1, rounds, 0);
+    run("x-lw-tail1", x_lw_tail1, 1, rounds, near);
+    run("x-lw-tail2", x_lw_tail2, 1, rounds, near);
+    run("x-lw-tail4", x_lw_tail4, 1, rounds, near);
+    run("x-lw-not-taken", x_lw_not_taken, 3, rounds, near);
+    run("x-alu-not-taken", x_alu_not_taken, 3, rounds, 0);
+    run("x-lw-taken", x_lw_taken, 3, rounds, near);
+    run("x-alu-taken", x_alu_taken, 3, rounds, 0);
+    run("x-taken-0", x_taken_0, 2, rounds, 0);
+    run("x-likely-taken", x_likely_taken, 2, rounds, 0);
+    run("x-likely-skipped-0", x_likely_skipped_0, 2, rounds, 0);
+    run("x-mult-nops", x_mult_nops, 4, rounds, 0);
+    run("x-mult-mult1", x_mult_mult1, 2, rounds, 0);
+    run("x-mult-mflo", x_mult_mflo, 2, rounds, 0);
+    run("x-register-not-taken", x_register_not_taken, 3, rounds, 0x1000F000);
+    run("x-register-store", x_register_store, 2, rounds, 0x1000F000);
+
+    // Third round.
+    run("y-lw-sync.p", y_lw_sync_p, 1, rounds, near);
+    run("y-nop-sync.p", y_nop_sync_p, 1, rounds, 0);
+    run("y-lw-sync", y_lw_sync, 1, rounds, near);
+    run("y-lw-lw", y_lw_lw, 1, rounds, near);
+    run("y-chain-sync.p", y_chain_sync_p, 1, rounds, 0);
+    run("y-chain-0-nop", y_chain_0_nop, 1, rounds, 0);
+    run("y-chain-0-lw", y_chain_0_lw, 1, rounds, near);
+    run("y-chain32-0", y_chain32_0, 2, rounds, 0);
+    run_cold_with("y-hit-under-miss", y_hit_under_miss, 5, rounds, link(chain, 4096, 64, 0));
+    run_cold_with("y-two-misses", y_two_misses, 3, 32, (u32)chain);
 
     printf("ee_timing finished: ok\n");
     SleepThread();

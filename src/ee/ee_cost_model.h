@@ -7,6 +7,7 @@
 // PS2EMU_EE_MODEL_COUNTS to a file to log the model's cycles at every read of Count.
 
 #include "common/types.h"
+#include "ee/ee_timing.h"
 
 #include <array>
 #include <cstdio>
@@ -27,173 +28,12 @@ struct Parameters {
     u32 accelerated_store_line = 9;
 };
 
-enum class Class : u8 { Alu, Memory, Branch, MulDiv, Fpu, Cop2, System };
+using ee_timing::Class;
+using ee_timing::Decoded;
+using ee_timing::decode;
+template <u32 Sets> using Cache = ee_timing::Cache<Sets>;
 
-struct Decoded {
-    Class kind = Class::Alu;
-    std::array<u8, 3> sources{}; // Register numbers: 0-31 GPRs, 32-63 FPRs, 64 ACC; 0 is none
-    u8 destination = 0;
-    u8 latency = 1;
-    u8 hilo_latency = 0; // When it writes HI and LO, how long until they're ready
-    bool load = false;
-    bool register_jump = false;
-    bool sync_p = false;
-};
-
-inline Decoded decode(u32 raw) {
-    const u32 op = raw >> 26, funct = raw & 63;
-    const auto field = [raw](u32 shift) { return static_cast<u8>((raw >> shift) & 31); };
-    const u8 rs = field(21), rt = field(16), rd = field(11), fd = field(6);
-    const auto fpr = [](u32 r) { return static_cast<u8>(32 + r); };
-    constexpr u8 acc = 64;
-    constexpr u8 hilo = 65;
-    Decoded d;
-    const auto set = [&](Class k, u8 dest, u8 lat, u8 a = 0, u8 b = 0, u8 c = 0) {
-        d.kind = k;
-        d.destination = dest;
-        d.latency = lat;
-        d.sources = {a, b, c};
-    };
-    switch (op) {
-    case 0x00:
-        switch (funct) {
-        case 0x08: set(Class::Branch, 0, 1, rs); d.register_jump = true; break;
-        case 0x09: set(Class::Branch, rd, 1, rs); d.register_jump = true; break;
-        case 0x0C: case 0x0D: set(Class::System, 0, 1); break;
-        case 0x0F: set(Class::System, 0, 1); d.sync_p = (raw & 0x400) != 0; break;
-        case 0x10: case 0x12: set(Class::MulDiv, rd, 1, hilo); break;
-        case 0x11: case 0x13: set(Class::MulDiv, hilo, 1, rs); break;
-        case 0x18: case 0x19: set(Class::MulDiv, rd, 4, rs, rt); d.hilo_latency = 4; break;
-        case 0x1A: case 0x1B: set(Class::MulDiv, 0, 1, rs, rt); d.hilo_latency = 37; break;
-        default: set(Class::Alu, rd, 1, rs, rt); break;
-        }
-        break;
-    case 0x01: set(Class::Branch, (rt & 0x10) ? 31 : 0, 1, rs); break;
-    case 0x02: set(Class::Branch, 0, 1); break;
-    case 0x03: set(Class::Branch, 31, 1); break;
-    case 0x04: case 0x05: case 0x14: case 0x15: set(Class::Branch, 0, 1, rs, rt); break;
-    case 0x06: case 0x07: case 0x16: case 0x17: set(Class::Branch, 0, 1, rs); break;
-    case 0x1C:
-        switch (funct) {
-        case 0x00: case 0x01: case 0x18: case 0x19: case 0x20: case 0x21:
-            set(Class::MulDiv, rd, 4, rs, rt, hilo);
-            d.hilo_latency = 4;
-            break;
-        case 0x1A: case 0x1B: set(Class::MulDiv, 0, 1, rs, rt); d.hilo_latency = 37; break;
-        default: set(Class::Alu, rd, 1, rs, rt); break;
-        }
-        break;
-    case 0x1A: case 0x1B: case 0x22: case 0x26: // LDL, LDR, LWL, LWR also merge rt
-        set(Class::Memory, rt, 2, rs, rt);
-        d.load = true;
-        break;
-    case 0x1E: case 0x20: case 0x21: case 0x23: case 0x24: case 0x25: case 0x27: case 0x37:
-        set(Class::Memory, rt, 2, rs);
-        d.load = true;
-        break;
-    case 0x1F: case 0x28: case 0x29: case 0x2A: case 0x2B: case 0x2C: case 0x2D: case 0x2E:
-    case 0x3F:
-        set(Class::Memory, 0, 1, rs, rt);
-        break;
-    case 0x2F: set(Class::System, 0, 1); break; // CACHE
-    case 0x31: set(Class::Memory, fpr(rt), 2, rs); d.load = true; break;
-    case 0x39: set(Class::Memory, 0, 1, rs, fpr(rt)); break;
-    case 0x36: set(Class::Memory, 0, 2, rs); d.load = true; break;
-    case 0x3E: set(Class::Memory, 0, 1, rs); break;
-    case 0x33: set(Class::Alu, 0, 1); break; // PREF
-    case 0x10: set(Class::System, 0, 1); break;
-    case 0x11:
-        if (rs == 0x00 || rs == 0x02) {
-            set(Class::Fpu, rt, 2, fpr(rd));
-        } else if (rs == 0x04 || rs == 0x06) {
-            set(Class::Fpu, rs == 0x04 ? fpr(rd) : 0, 2, rt);
-        } else if (rs == 0x08) {
-            set(Class::Branch, 0, 1);
-        } else if (rs == 0x10) {
-            switch (funct) {
-            case 0x00: case 0x01: case 0x02: set(Class::Fpu, fpr(fd), 4, fpr(rd), fpr(rt)); break;
-            case 0x03: set(Class::Fpu, fpr(fd), 7, fpr(rd), fpr(rt)); break;
-            case 0x04: set(Class::Fpu, fpr(fd), 7, fpr(rt)); break;
-            case 0x16: set(Class::Fpu, fpr(fd), 13, fpr(rd), fpr(rt)); break;
-            case 0x18: case 0x19: case 0x1A: set(Class::Fpu, acc, 4, fpr(rd), fpr(rt)); break;
-            case 0x1C: case 0x1D: set(Class::Fpu, fpr(fd), 4, fpr(rd), fpr(rt), acc); break;
-            case 0x1E: case 0x1F: set(Class::Fpu, acc, 1, fpr(rd), fpr(rt), acc); break;
-            case 0x24: set(Class::Fpu, fpr(fd), 4, fpr(rd)); break;
-            default: set(Class::Fpu, fpr(fd), 1, fpr(rd), fpr(rt)); break;
-            }
-        } else if (rs == 0x14) {
-            set(Class::Fpu, fpr(fd), 4, fpr(rd));
-        } else {
-            set(Class::Fpu, 0, 1);
-        }
-        break;
-    case 0x12:
-        if (rs == 0x01 || rs == 0x02) {
-            set(Class::Cop2, rt, 1);
-        } else if (rs == 0x05 || rs == 0x06) {
-            set(Class::Cop2, 0, 1, rt);
-        } else if (rs == 0x08) {
-            set(Class::Branch, 0, 1);
-        } else {
-            set(Class::Cop2, 0, 1);
-        }
-        break;
-    default: set(Class::Alu, rt, 1, rs); break;
-    }
-    if (d.destination == 0) {
-        d.latency = 1;
-    }
-    return d;
-}
-
-// A set-associative cache of 64-byte lines, two ways, least recently used.
-template <u32 Sets> struct Cache {
-    std::array<std::array<u32, 2>, Sets> tags{};
-    std::array<std::array<bool, 2>, Sets> valid{}, dirty{};
-    std::array<u8, Sets> older{};
-
-    // A CACHE instruction's index operation, on the way the address's bit 0 picks, or its hit
-    // operation, on the line holding the address. Returns whether a dirty line was written back.
-    bool invalidate(u32 address, bool by_index, bool write_back) {
-        const u32 line = address >> 6;
-        const u32 set = line % Sets;
-        for (u32 way = 0; way < 2; ++way) {
-            const bool chosen = by_index ? way == (address & 1)
-                                         : valid[set][way] && tags[set][way] == line / Sets;
-            if (chosen) {
-                const bool wrote = write_back && valid[set][way] && dirty[set][way];
-                valid[set][way] = false;
-                dirty[set][way] = false;
-                return wrote;
-            }
-        }
-        return false;
-    }
-
-    // Returns whether it hit; on a miss fills the line, and says whether a dirty one left.
-    bool access(u32 address, bool store, bool& wrote_back) {
-        const u32 line = address >> 6;
-        const u32 set = line % Sets;
-        const u32 tag = line / Sets;
-        wrote_back = false;
-        for (u32 way = 0; way < 2; ++way) {
-            if (valid[set][way] && tags[set][way] == tag) {
-                older[set] = static_cast<u8>(1 - way);
-                dirty[set][way] = dirty[set][way] || store;
-                return true;
-            }
-        }
-        const u32 way = older[set];
-        wrote_back = valid[set][way] && dirty[set][way];
-        tags[set][way] = tag;
-        valid[set][way] = true;
-        dirty[set][way] = store;
-        older[set] = static_cast<u8>(1 - way);
-        return false;
-    }
-};
-
-enum class Kind : u8 { Cached, Scratchpad, Uncached, Accelerated, Other };
+using Kind = ee_timing::Memory;
 
 struct Access {
     u32 address;

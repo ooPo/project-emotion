@@ -1,6 +1,7 @@
 #pragma once
 
 #include "common/types.h"
+#include "ee/ee_timing.h"
 
 #include <array>
 
@@ -132,4 +133,6 @@ struct EeState {
     u32 accelerated_line = no_accelerated_line;
     static constexpr u32 no_accelerated_line = 0xFFFFFFFF;
     std::array<u8, scratchpad_size> scratchpad;
+    // The caches and the scoreboard (ee_timing.h), for an engine that charges by them.
+    ee_timing::State timing;
 };

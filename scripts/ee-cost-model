@@ -42,7 +42,7 @@ FUNCTIONS = {
     "store-miss-lines": "t_store_lines",  # Its first 8; the rest are untimed stores
     **{t: "main" for t in ["load-cold-64", "store-then-load", "load-cold-128",
        "load-evicting-dirty"]},  # run_store_misses's chases, inlined
-    **{t: "run_cold.constprop.0" for t in ["load-miss-lines", "load-miss-scattered",
+    **{t: "t_load_chain" for t in ["load-miss-lines", "load-miss-scattered",
        "load-uncached-words", "load-uncached-lines", "load-accelerated-words", "load-scratchpad"]},
     **{t: "t_load_same" for t in ["load-hit-same", "read-i-stat", "read-t0-count", "read-d-stat",
        "read-smflg", "read-gif-stat", "read-gs-csr"]},

@@ -2814,6 +2814,39 @@ from 64% to 52% of real speed, FFX's ruins from 76% to 64%, GT4's race from 51% 
 opening from 34% to 20%; the rest are unchanged. Letting VU1 run long bursts again, exactly, needs
 VIF1's writes to carry their times to VU1's loads ([rethinking-time.md](rethinking-time.md)).
 
+### The EE doesn't wait for memory until it must
+
+*Measured* with `scripts/ee-timing`'s mixed pairs, 2026-11-18. A load that misses the data cache,
+or reads uncached memory or a register, doesn't stop the EE: four ALU instructions after each
+miss in a chain cost nothing, three after each register read cost nothing, and a store that hits,
+or a branch, goes straight past a read in flight. What waits is the next access that needs the
+bus, since two misses take it one after the other, and the first instruction to use the value: a
+register's comes about 12 cycles after the read issues, though the next read can go at 10. A hit
+goes ahead under a miss, as do instructions using it. Stores that miss don't block either. So the
+cost model, which made every wait block, overstated what misses cost games; the timed core
+(`--timed-ee`) has the bus and late values instead.
+
+### Taken branches cost a cycle by where their delay slot falls
+
+*Measured* with the same probe. A taken branch whose delay slot is in the next doubleword costs a
+cycle: `b` to the word after its slot goes at 2 cycles a branch with the slot there, and at 1 with
+the slot beside it. The bubble is in fetch, which brings a doubleword a cycle, so it only shows
+when issue keeps up: a loop of 16 NOPs takes 11 cycles a round when its branch's slot is in the
+next doubleword and 10 when it isn't, but a loop of 16 loads takes 17 either way. The first loops
+measured happened to have their slots beside them, which made a loop's branch look free. A
+branch-likely that skips its slot costs about 3 cycles more, as a wrong guess would; JR costs a
+cycle more than J. MFC0 and SYNC pair with ALU instructions; independent MULTs go one every 2
+cycles, with MULT1 in a pipe of its own; MFLO can follow MULT by 3 cycles, though rd takes 4.
+
+### A SYNC.P that never runs slows a loop
+
+*Measured* with the same probe: the first loops each started at 4 mod 8, after the SYNC.P that
+follows the read of Count, and those issuing one instruction a cycle took 2 to 4 cycles a round
+more than the same loops elsewhere. With a SYNC.P put before the loop on purpose it does it again
+(21 cycles a round against 17); a SYNC, a load or a NOP there doesn't, nor does the SYNC.P before
+a loop that issues two a cycle. It's fetched with the loop's first instruction, in the same
+doubleword, and holds the pipeline though it's thrown away. The timed core leaves it out.
+
 ## Still unexplained
 
 
@@ -2826,6 +2859,10 @@ VIF1's writes to carry their times to VU1's loads ([rethinking-time.md](rethinki
   line's pixels are tested against Z.
 - How the EFU divides and takes roots, whose last bit no threshold explains, and how EATAN
   reduces its argument, being near everywhere where the manual's series is only near 1.
+- How long the SYNC.P fetched before a loop holds it: 4 cycles a round for loads, SYNC, MFC0 and
+  `add.s`, 3 for a chain of loads, 2 for a chain of `addu`, nothing for NOPs.
+- Why a loop of 16 dependent `addu` costs 19 cycles a round when it starts on a doubleword and 17
+  when it doesn't, when loads and NOPs follow the fetch rule.
 - How the IPU's inverse DCT rounds near halves: two coefficients differ from the exact transform
   by 1 only within 0.021 of a half, and no fixed-point transform tried fits.
 - Why the level of detail on steep triangles fits no one sample point in its 2x2 block.

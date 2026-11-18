@@ -22,8 +22,8 @@ public:
     using std::runtime_error::runtime_error;
 };
 
-// Executes one instruction at a time. Every instruction costs one cycle for now, because pipeline
-// timing isn't modelled yet.
+// Executes one instruction at a time. Every instruction costs one cycle and its measured waits,
+// unless it's asked to charge by ee_timing.h's caches, dual issue and latencies as well.
 class EeInterpreter final : public EeEngine {
 public:
     // COP2 instructions need `vector_units`, and stop with a fault without them.
@@ -34,6 +34,9 @@ public:
     using TraceHook = std::function<void(const EeState&, u32 address, u32 raw)>;
 
     void set_trace_hook(TraceHook hook) { trace_hook_ = std::move(hook); }
+
+    // Charges by ee_timing.h. Only run() and step() do: not the calls a JIT makes.
+    void use_timing(bool timed) { timed_ = timed; }
 
     u64 run(EeState& state, u64 max_cycles) override;
     bool ended_idle() const override { return ended_idle_; }
@@ -107,6 +110,12 @@ public:
 private:
     void step(EeState& state);
     void execute(EeState& state, EeOp op, EeInstruction in, u32 address);
+    // With timing, issues a fetched instruction: spends its first cycle unless it pairs with the
+    // one before, and puts what it waits to issue into state.stall.
+    ee_timing::Decoded issue(EeState& state, u32 address, u32 raw);
+    // Then, once it has run, records when its result is ready.
+    void retire(EeState& state, const ee_timing::Decoded& decoded, u32 address,
+                bool in_delay_slot);
 
     EeTranslation translate(EeState& state, u32 address, EeAccess access);
     void skip_idle_loop(EeState& state, u32 branch_address);
@@ -132,6 +141,8 @@ private:
 
     Bus& bus_;
     VectorUnits* vector_units_;
+    bool timed_ = false;
+    EeTranslation fetch_target_{}; // Where the last fetch went, for the timing
     TraceHook trace_hook_;
     Breakpoint breakpoint_;
     u32 breakpoint_address_ = 0;
