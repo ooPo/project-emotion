@@ -538,8 +538,10 @@ void use_engine(Ps2& ps2, const Options& options) {
         ps2.ee.set_engine(std::move(engine));
     }
     if (options.jit) {
-        if (jit_part("ee") && !options.timed_ee) {
-            ps2.ee.set_engine(std::make_unique<EeJit>(ps2.bus, &ps2.vector_units));
+        if (jit_part("ee")) {
+            auto engine = std::make_unique<EeJit>(ps2.bus, &ps2.vector_units);
+            engine->use_timing(options.timed_ee);
+            ps2.ee.set_engine(std::move(engine));
         }
         ps2.vu0_core.use_jit(jit_part("vu0"));
         ps2.vu1_core.use_jit(jit_part("vu1"));
@@ -906,8 +908,8 @@ int print_usage() {
     std::println(stderr,
                  "  --threaded    run the IOP, graphics and GS on threads, which is faster");
     std::println(stderr, "  --jit         compile EE and VU code instead of interpreting it");
-    std::println(stderr, "  --timed-ee    charge the EE's caches, dual issue and latencies, as");
-    std::println(stderr, "                measured; with --jit, only VU code is compiled for now");
+    std::println(stderr, "  --timed-ee    charge the EE's fetch, dual issue, caches and bus, as");
+    std::println(stderr, "                measured on a PS2");
     std::println(stderr, "  --instant-disc  read a DVD in 0.54 ms a read, as before its timing was");
     std::println(stderr, "                measured, for recipes timed against that");
     std::println(stderr, "  --stats       report the speed, and where host time went");

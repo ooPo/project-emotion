@@ -214,18 +214,26 @@ void EeInterpreter::spend(EeState& state, u32 cycles) {
     advance_ee_cycles(state, cycles);
 }
 
-void EeInterpreter::execute_fetched(EeState& state, EeOp op, EeInstruction in, u32 address,
+bool EeInterpreter::execute_fetched(EeState& state, EeOp op, EeInstruction in, u32 address,
                                     bool in_delay_slot) {
     if (raises_always(op)) {
         executing_ = address;
+        if (timed_) {
+            state.timing.exception();
+        }
         take_ee_exception(state, raised_by(op), address, in_delay_slot);
-        return;
+        return false;
     }
     try {
         execute(state, op, in, address);
     } catch (const GuestException& guest) {
+        if (timed_) {
+            state.timing.exception();
+        }
         take_ee_exception(state, guest.exception, address, in_delay_slot);
+        return false;
     }
+    return true;
 }
 
 std::optional<EeTranslation> EeInterpreter::fetch_translation(EeState& state, u32 address) {
@@ -597,124 +605,56 @@ void EeInterpreter::step(EeState& state) {
 }
 
 ee_timing::Decoded EeInterpreter::issue(EeState& state, u32 address, u32 raw) {
-    using namespace ee_timing;
-    State& t = state.timing;
-    const Decoded d = decode(raw);
-
-    // The last instruction issued in the cycle before this one, `now`.
-    const u64 now = state.cycles;
-
-    // When it was fetched: with the doubleword before, or a cycle after it, or after a taken
-    // branch, or as soon as it's wanted after anything else.
-    const u32 doubleword = address >> 3;
-    u64 fetched = now;
-    if (t.redirected) {
-        fetched = t.target_at - (doubleword == t.slot_doubleword ? 1 : 0);
-        t.redirected = false;
-    } else if (doubleword == t.fetched) {
-        fetched = t.fetched_at;
-    } else if (doubleword == t.fetched + 1) {
-        fetched = t.fetched_at + 1;
-    }
-
-    u64 ready = fetched; // When its operands are ready, it has been fetched, and its pipe is free
-    for (const u8 source : d.sources) {
-        ready = std::max(ready, t.ready[source]);
-    }
-    if (d.multiplier != 0) {
-        ready = std::max(ready, t.multiplier_free[d.multiplier - 1]);
-    }
-
-    const bool sequential = address == t.last_pc + 4;
-    u64 at = now;
-    u32 spent = 1;
-    if (t.can_pair && sequential && d.kind != Class::System && t.last_kind != Class::System &&
-        (d.kind != t.last_kind || d.kind == Class::Alu) && ready < now) {
-        at = now - 1;
-        spent = 0;
-        t.can_pair = false;
-    } else {
-        at = std::max(at, ready);
-        t.can_pair = true;
-    }
-
-    // A fetch looks in the instruction cache when it starts a line, or follows a jump. The BIOS's
-    // ROM is taken to be cached however it's reached, as its timing isn't measured.
-    if ((address & 63) == 0 || !sequential) {
-        const EeTranslation& from = fetch_target_;
-        const bool cached = from.address >= main_memory_end ||
-                            (from.cache == EeCacheMode::Cached && !from.scratchpad &&
-                             bus_.host(from.address) != nullptr);
-        bool wrote_back = false;
-        if (cached && !t.icache.access(from.address, false, wrote_back)) {
-            at += fetch_miss;
-            fetched = at;
-            t.can_pair = false;
-        }
-    }
-    t.fetched = doubleword;
-    t.fetched_at = fetched;
-
-    if (d.multiplier != 0) {
-        t.multiplier_free[d.multiplier - 1] = at + multiplier_busy;
-    }
-    if (spent != 0) {
-        spend(state, 1);
-    }
-    state.stall += static_cast<u32>(at - (now - 1 + spent));
-    t.issue = at;
-    t.stall_at_issue = state.stall;
-    t.loaded_at = 0;
-    t.last_pc = address;
-    t.last_kind = d.kind;
-    return d;
+    // The BIOS's ROM is taken to be cached however it's reached, as its timing isn't measured.
+    const EeTranslation& from = fetch_target_;
+    const bool cached = from.address >= main_memory_end ||
+                        (from.cache == EeCacheMode::Cached && !from.scratchpad &&
+                         bus_.host(from.address) != nullptr);
+    timed_issue(state, address, raw, from.address, cached);
+    return issued_;
 }
+
+void EeInterpreter::timed_issue(EeState& state, u32 address, u32 raw, u32 physical,
+                                bool cached) {
+    timed_issue(state, address, ee_timing::decode(raw), physical, cached);
+}
+
+namespace {
+
+// How the program went on from the instruction at `address`, as it left the state.
+ee_timing::Flow flow_after(const EeState& state, u32 address, bool in_delay_slot) {
+    using ee_timing::Flow;
+    if (state.in_delay_slot) {
+        return Flow::Branch;
+    }
+    if (in_delay_slot) {
+        return Flow::Slot;
+    }
+    return state.pc != address + 4 ? Flow::Skipped : Flow::Sequential;
+}
+
+} // namespace
 
 void EeInterpreter::retire(EeState& state, const ee_timing::Decoded& d, u32 address,
                            bool in_delay_slot) {
-    using namespace ee_timing;
-    State& t = state.timing;
-    u64 done = t.issue + (state.stall - t.stall_at_issue); // After what memory held it for
-    if (d.sync_p) {
-        state.stall += sync_p;
-        done += sync_p;
-    }
-    if (done != t.issue) {
-        t.can_pair = false; // A wait holds the whole pipeline
-    }
-    if (d.destination != 0) {
-        u64 ready = done + d.latency;
-        if (d.load) {
-            ready = std::max(done + load_latency, t.loaded_at);
-        }
-        t.ready[d.destination] = ready;
-    }
-    if (d.hilo_latency != 0) {
-        t.ready[65] = done + d.hilo_latency;
-    }
-    t.ready[0] = 0;
+    state.timing.retire(d, address, state.stall, flow_after(state, address, in_delay_slot));
+}
 
-    const u32 doubleword = address >> 3;
-    if (state.in_delay_slot) {
-        t.branch_doubleword = doubleword; // A branch, with its slot next
-        t.register_jump = d.register_jump;
-    } else if (in_delay_slot) {
-        if (t.taken) {
-            // The target is fetched a cycle after the slot, or two when the slot was in the
-            // doubleword after the branch's, and one more after JR or JALR.
-            t.redirected = true;
-            t.slot_doubleword = doubleword;
-            t.target_at = t.fetched_at + 1 + (doubleword != t.branch_doubleword ? 1 : 0) +
-                          (t.register_jump ? register_jump : 0);
+bool EeInterpreter::timed_retire_fetched(EeState& state, u32 address, bool in_delay_slot) {
+    return timed_retire(state, address, flow_after(state, address, in_delay_slot));
+}
+
+bool EeInterpreter::timed_retire(EeState& state, u32 address, ee_timing::Flow flow) {
+    state.timing.retire(issued_, address, state.stall, flow);
+    // As run() would before the next instruction: spend the wait, if the run has room for it,
+    // and go on only if there's time left and no interrupt.
+    if (state.stall != 0) {
+        if (state.stall > remaining_cycles_) {
+            return false;
         }
-    } else if (state.pc != address + 4) {
-        // A branch-likely that skipped its slot, as a wrong guess, or ERET.
-        if (d.kind == Class::Branch) {
-            state.stall += likely_skipped;
-        }
-        t.can_pair = false;
-        t.fetched = 0xFFFFFFFF;
+        spend_stall(state);
     }
+    return remaining_cycles_ > 0 && !ee_interrupt_pending(state);
 }
 
 EeTranslation EeInterpreter::translate(EeState& state, u32 address, EeAccess access) {
@@ -840,7 +780,7 @@ template <class T> T EeInterpreter::load(EeState& state, u32 address, EeAccess a
             target.scratchpad || access != EeAccess::Load ? 0 : load_wait(target, accelerated_line);
         ee_timing::State& t = state.timing;
         state.stall += t.data(cost_kind(target), target.address, false, sizeof(T), wait,
-                              t.issue + (state.stall - t.stall_at_issue));
+                              t.issued_at + (state.stall - t.stall_at_issue));
     }
     if constexpr (sizeof(T) <= sizeof(u64)) {
         if (poll_loop_ && access == EeAccess::Load) {
@@ -859,7 +799,7 @@ template <class T> void EeInterpreter::store(EeState& state, u32 address, T valu
     if (timed_) {
         ee_timing::State& t = state.timing;
         state.stall += t.data(cost_kind(target), target.address, true, sizeof(T), 0,
-                              t.issue + (state.stall - t.stall_at_issue));
+                              t.issued_at + (state.stall - t.stall_at_issue));
     }
     if (ee_cost_model::Model* const cost = ee_cost_model::model()) {
         cost->data({target.address, true, cost_kind(target)});

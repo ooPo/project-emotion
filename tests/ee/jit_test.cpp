@@ -5,6 +5,7 @@
 #include "vu/vector_unit.h"
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <cstring>
 #include <initializer_list>
 #include <memory>
@@ -37,12 +38,17 @@ constexpr u32 jump(u32 opcode, u32 address) {
 
 // One machine, running one engine.
 struct Rig {
-    explicit Rig(bool jit, VectorUnits* vector_units = nullptr) {
+    // With `timed`, both engines charge by ee_timing.h.
+    explicit Rig(bool jit, VectorUnits* vector_units = nullptr, bool timed = false) {
         bus.map_memory(0, ram, Bus::Access::ReadWrite);
         if (jit) {
-            engine = std::make_unique<EeJit>(bus, vector_units);
+            auto compiled = std::make_unique<EeJit>(bus, vector_units);
+            compiled->use_timing(timed);
+            engine = std::move(compiled);
         } else {
-            engine = std::make_unique<EeInterpreter>(bus, vector_units);
+            auto interpreted = std::make_unique<EeInterpreter>(bus, vector_units);
+            interpreted->use_timing(timed);
+            engine = std::move(interpreted);
         }
         state.jump_to(code_base);
     }
@@ -68,7 +74,7 @@ struct Rig {
     std::unique_ptr<EeEngine> engine;
 };
 
-void check_same(Rig& interpreted, Rig& compiled) {
+void check_same(Rig& interpreted, Rig& compiled, bool timed = false) {
     const EeState& a = interpreted.state;
     const EeState& b = compiled.state;
 
@@ -86,6 +92,12 @@ void check_same(Rig& interpreted, Rig& compiled) {
     for (u32 reg = 0; reg < 32; ++reg) {
         INFO("COP0 register " << reg);
         CHECK(a.cop0[reg] == b.cop0[reg]);
+    }
+
+    CHECK(a.cycles == b.cycles);
+    CHECK(a.stall == b.stall);
+    if (timed) {
+        CHECK(std::memcmp(&a.timing, &b.timing, sizeof(a.timing)) == 0);
     }
 
     const auto memory_a = interpreted.ram.bytes();
@@ -201,16 +213,22 @@ void seed_registers(std::mt19937& random, EeState& state) {
 } // namespace
 
 TEST_CASE("the JIT matches the interpreter on random programs") {
+    // With timing, half the programs run in kseg0, through the caches.
+    const bool timed = GENERATE(false, true);
+    INFO("timed " << timed);
     for (u32 seed = 1; seed <= 200; ++seed) {
         INFO("seed " << seed);
         std::mt19937 random{seed};
         const std::vector<u32> program = random_program(random, 64 + seed % 192);
 
-        Rig interpreted{false};
-        Rig compiled{true};
+        Rig interpreted{false, nullptr, timed};
+        Rig compiled{true, nullptr, timed};
         interpreted.load(program);
         compiled.load(program);
         seed_registers(random, interpreted.state);
+        if (timed && seed % 2 == 0) {
+            interpreted.state.jump_to(0x80000000 | code_base);
+        }
         compiled.state = interpreted.state;
 
         // Slices of every size, so that budgets end inside blocks.
@@ -222,7 +240,7 @@ TEST_CASE("the JIT matches the interpreter on random programs") {
         const u64 interpreted_cycles = interpreted.run(slices);
         const u64 compiled_cycles = compiled.run(slices);
         CHECK(interpreted_cycles == compiled_cycles);
-        check_same(interpreted, compiled);
+        check_same(interpreted, compiled, timed);
     }
 }
 

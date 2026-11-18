@@ -10,8 +10,8 @@ Runs the game with its recipe's presses, and any given here, from boot, or from 
 --every seconds, a dozen in all by default, and puts them in a contact sheet, labelled with their
 guest times. Everything goes in build/play/<game>/run: the log, the pictures, sheet.png and, with
 --dump-ram, the RAM. It prints the speed, where the EE stopped and the last frame's hash.
---timed charges the EE's caches, dual issue and latencies (--timed-ee), with the interpreter; it
-runs from boot, as the checkpoints are made without it.
+--timed charges the EE's fetch, dual issue, caches and bus (--timed-ee); it runs from boot, as the
+checkpoints are made without it.
 
 Checkpoints are saved states at the recipe's times, kept in build/play/<game>/<seconds>, each with
 the memory card and console settings as they were then. One that's missing is made from the one

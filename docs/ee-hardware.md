@@ -110,8 +110,8 @@ instruction, as the console's pipeline would, so a run never ends partway throug
 an interrupt or the end of a slice falls where it would however the run is cut. The JIT runs
 uncached pages, and the moves from HI and LO, through the interpreter, so it charges the same.
 
-**With `--timed-ee`**, the interpreter charges by `src/ee/ee_timing.h` instead, which is everything
-above (the JIT doesn't yet, so the EE is interpreted):
+**With `--timed-ee`**, both engines charge by `src/ee/ee_timing.h` instead, which is everything
+above:
 
 - Two instructions issue in a cycle when they're of different kinds, or both ALU, and the second's
   operands are ready. Loads, stores, SYNC and MFC0 are one kind; so are MULT and DIV, and the FPU.
@@ -130,8 +130,15 @@ above (the JIT doesn't yet, so the EE is interpreted):
 - A branch-likely that skips its slot costs 3 cycles more; SYNC.P 4.
 
 `scripts/ee-timing --timed` holds it to the console: of the 97 tests, 80 come within a cycle a
-round or 5%, whichever is more. The other 17 are the two effects it leaves out, the SYNC.P fetched before a loop and
-the even-aligned chain. With it, the BIOS boots to the browser at about four-fifths of the speed.
+round or 5%, whichever is more. The other 17 are the two effects it leaves out, the SYNC.P
+fetched before a loop and the even-aligned chain. With it, the interpreter boots the BIOS to the
+browser at about four-fifths of its speed.
+
+The JIT charges exactly as the interpreter does: it compiles only plain integer instructions and
+branches, each issued and retired through the same timing, and hands memory, CACHE and the
+coprocessors to the interpreter. It's exact, on random programs cut into slices of every size and
+on games, but slow: Sonic's first 70 seconds run at 25% of real speed, against 126% untimed, with
+the EE busy throughout.
 
 ## What the rest would cost games
 

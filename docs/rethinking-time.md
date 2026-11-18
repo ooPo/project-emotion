@@ -163,10 +163,14 @@ that misses don't block (discoveries.md), so that overstates them. The plan for 
 - **The interpreter** charges by it with `--timed-ee`: done (2026-11-18), held to `ee-timing`
   with three rounds of mixed pairs on the console (ee-hardware.md). It costs the BIOS's boot a
   fifth of its speed.
-- **The JIT** inlines a tag check of the data cache into its fast memory path, calling out on a
-  miss, which sets the bus and the value's time; checks the instruction cache once a block, for
-  its few lines; and carries on only if the budget still covers the block, as uncached loads
-  already do. Its cost on the host is what's unknown, so it's measured first.
+- **The JIT** charges by it too: done exactly (2026-11-18), issuing and retiring each compiled
+  instruction through the same timing, with memory, CACHE and the coprocessors in the
+  interpreter. Held to the interpreter on random programs and on Sonic's and Katamari's boots,
+  saved state for saved state. That first version costs five times the host time where the EE is
+  busy (Sonic's first 70 seconds at 25% of real speed, against 126%). Winning it back: memory
+  through the fast path with a tag check of the data cache, calling out only on a miss; and the
+  issue cost of a run of integer instructions worked out when it's compiled, given the
+  scoreboard when the run starts.
 - **Order:** the timing core in the interpreter; then the JIT, held to the interpreter cycle for
   cycle on tests and games; then `--timed-ee` becomes the only timing, and the recipes,
   checkpoints and frames are timed again, with a census.

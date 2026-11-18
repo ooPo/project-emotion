@@ -46,6 +46,38 @@ public:
     void serialize(StateArchive& archive) override { interpreter_.serialize(archive); }
     Counts counts() const override;
 
+    // Charges by ee_timing.h, as the interpreter does with use_timing(). Takes effect for code
+    // compiled after it, so it's set before running.
+    void use_timing(bool timed) {
+        timed_ = timed;
+        interpreter_.use_timing(timed);
+        forget_code();
+    }
+
+    // With timing, for a compiled instruction: issues it, and retires it once it has run.
+    // `fetch` is the physical address it came from, with bit 31 set if through the instruction
+    // cache; `taken` is whether a branch was taken, or 2 to leave that as it is. Retiring says
+    // whether the block may go on.
+    void timed_issue(EeState& state, const ee_timing::Decoded& decoded, u32 address, u32 fetch) {
+        interpreter_.timed_issue(state, address, decoded, fetch & 0x7FFFFFFF,
+                                 (fetch & 0x80000000) != 0);
+    }
+    bool timed_retire(EeState& state, u32 address, u32 flow, u32 taken) {
+        if (taken < 2) {
+            state.timing.taken = taken != 0;
+        }
+        return interpreter_.timed_retire(state, address, static_cast<ee_timing::Flow>(flow));
+    }
+    // Retires the instruction before `address`, which went straight on to it, and issues the
+    // next if the block may go on.
+    bool timed_next(EeState& state, const ee_timing::Decoded& decoded, u32 address, u32 fetch) {
+        if (!interpreter_.timed_retire(state, address - 4, ee_timing::Flow::Sequential)) {
+            return false;
+        }
+        timed_issue(state, decoded, address, fetch);
+        return true;
+    }
+
     // Counts an instruction a block calls out for, by instruction.
     void count_call(u64 raw_and_op) { ++called_[raw_and_op >> 32]; }
 
@@ -110,6 +142,7 @@ public:
         u32 length; // Instructions, at most, including a final delay slot
         const u8* code;
         const u8* linked = nullptr; // Where a block linked from another goes in
+        bool cached = true;         // Whether its code is fetched through the instruction cache
         u8 end = 0;     // Why it ends: an End
         u16 end_op = 0; // The instruction it ends with, for a branch or one that ends blocks
 
@@ -138,8 +171,8 @@ private:
     static constexpr u32 longest_block = 64;
 
     const Block* find_block(EeState& state, bool may_compile = true);
-    const Block* compile(u32 virtual_start, u32 physical_start);
-    std::unique_ptr<Block> build(u32 virtual_start, u32 physical_start, u32 most);
+    const Block* compile(u32 virtual_start, u32 physical_start, bool cached);
+    std::unique_ptr<Block> build(u32 virtual_start, u32 physical_start, u32 most, bool cached);
     const Block* shorter_block(const Block& block, u64 cycles);
     void write_trampoline();
     void register_unwind_info();
@@ -155,6 +188,7 @@ private:
     Bus& bus_;
     VectorUnits* vector_units_;
     EeInterpreter interpreter_;
+    bool timed_ = false;
 
     std::span<u8> code_;
     std::size_t code_used_ = 0;
@@ -166,6 +200,7 @@ private:
 
     std::unordered_map<u32, std::unique_ptr<Block>> blocks_;
     std::deque<VuFields> macro_fields_; // Fields compiled macro instructions point at
+    std::deque<ee_timing::Decoded> timed_decoded_; // What compiled instructions issue, with timing
     std::deque<ChainLink> chain_links_; // Cells that compiled exits point at
     std::unordered_map<u32, CodePage> code_pages_;
     std::array<Recent, recent_blocks> recent_;

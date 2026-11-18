@@ -237,6 +237,21 @@ using DataCache = Cache<64>;         // 8 KB
 // Where a load or store goes, as the timing sees it.
 enum class Memory : u8 { Cached, Scratchpad, Uncached, Accelerated, Other };
 
+// What issuing an instruction costs: its first cycle, unless it pairs with the one before, and
+// what it waits beyond that.
+struct Issue {
+    u32 spent;
+    u32 wait;
+};
+
+// How the program goes on after an instruction.
+enum class Flow : u8 {
+    Sequential,
+    Branch,  // To the branch's delay slot
+    Slot,    // From a delay slot: to the target, if State::taken
+    Skipped, // Anywhere else: past a branch-likely's skipped slot, or after ERET
+};
+
 // The timing's state, which lives in EeState and goes into saved states. Times are in
 // EeState::cycles.
 struct State {
@@ -258,7 +273,7 @@ struct State {
     bool register_jump = false; // Whether it was JR or JALR
     // The running instruction: the cycle it issued in, how much of state.stall it had put there
     // by then, and when its load's value is ready, if memory said so.
-    u64 issue = 0;
+    u64 issued_at = 0;
     u32 stall_at_issue = 0;
     u64 loaded_at = 0;
     u32 last_pc = 0;
@@ -372,6 +387,116 @@ struct State {
         default: break;
         }
         return 0;
+    }
+
+    // Issues `d` from `address`, fetched from `physical` through the instruction cache if
+    // `cached`, when the instruction before it issued in the cycle before `now`.
+    Issue issue(const Decoded& d, u32 address, u64 now, u32 physical, bool cached) {
+        // When it was fetched: with the doubleword before, or a cycle after it, or after a taken
+        // branch, or as soon as it's wanted after anything else.
+        const u32 doubleword = address >> 3;
+        u64 fetch = now;
+        if (redirected) {
+            fetch = target_at - (doubleword == slot_doubleword ? 1 : 0);
+            redirected = false;
+        } else if (doubleword == fetched) {
+            fetch = fetched_at;
+        } else if (doubleword == fetched + 1) {
+            fetch = fetched_at + 1;
+        }
+
+        u64 ready_at = fetch; // When its operands are ready, it's fetched, and its pipe is free
+        for (const u8 source : d.sources) {
+            ready_at = ready[source] > ready_at ? ready[source] : ready_at;
+        }
+        if (d.multiplier != 0 && multiplier_free[d.multiplier - 1] > ready_at) {
+            ready_at = multiplier_free[d.multiplier - 1];
+        }
+
+        const bool sequential = address == last_pc + 4;
+        u64 at = now;
+        u32 spent = 1;
+        if (can_pair && sequential && d.kind != Class::System && last_kind != Class::System &&
+            (d.kind != last_kind || d.kind == Class::Alu) && ready_at < now) {
+            at = now - 1;
+            spent = 0;
+            can_pair = false;
+        } else {
+            at = ready_at > now ? ready_at : now;
+            can_pair = true;
+        }
+
+        // A fetch looks in the instruction cache when it starts a line, or follows a jump.
+        if ((address & 63) == 0 || !sequential) {
+            bool wrote_back = false;
+            if (cached && !icache.access(physical, false, wrote_back)) {
+                at += fetch_miss;
+                fetch = at;
+                can_pair = false;
+            }
+        }
+        fetched = doubleword;
+        fetched_at = fetch;
+
+        if (d.multiplier != 0) {
+            multiplier_free[d.multiplier - 1] = at + multiplier_busy;
+        }
+        issued_at = at;
+        loaded_at = 0;
+        last_pc = address;
+        last_kind = d.kind;
+        return {spent, static_cast<u32>(at - (now - 1 + spent))};
+    }
+
+    // Retires `d`, from `address`, once it has run, with `stall` holding what it has waited so
+    // far, which this adds to.
+    void retire(const Decoded& d, u32 address, u32& stall, Flow flow) {
+        u64 done = issued_at + (stall - stall_at_issue); // After what memory held it for
+        if (d.sync_p) {
+            stall += sync_p;
+            done += sync_p;
+        }
+        if (done != issued_at) {
+            can_pair = false; // A wait holds the whole pipeline
+        }
+        if (d.destination != 0) {
+            u64 at = done + d.latency;
+            if (d.load) {
+                at = done + load_latency > loaded_at ? done + load_latency : loaded_at;
+            }
+            ready[d.destination] = at;
+        }
+        if (d.hilo_latency != 0) {
+            ready[65] = done + d.hilo_latency;
+        }
+        ready[0] = 0;
+
+        const u32 doubleword = address >> 3;
+        switch (flow) {
+        case Flow::Sequential: break;
+        case Flow::Branch:
+            branch_doubleword = doubleword;
+            register_jump = d.register_jump;
+            break;
+        case Flow::Slot:
+            if (taken) {
+                // The target is fetched a cycle after the slot, or two when the slot was in the
+                // doubleword after the branch's, and one more after JR or JALR.
+                redirected = true;
+                slot_doubleword = doubleword;
+                target_at = fetched_at + 1 + (doubleword != branch_doubleword ? 1 : 0) +
+                            (register_jump ? ee_timing::register_jump : 0);
+            }
+            break;
+        case Flow::Skipped:
+            // A branch-likely that skipped its slot, as a wrong guess, or ERET.
+            if (d.kind == Class::Branch) {
+                stall += likely_skipped;
+            }
+            can_pair = false;
+            fetched = 0xFFFFFFFF;
+            break;
+        }
     }
 
     // After an exception, the handler is fetched afresh.

@@ -229,6 +229,22 @@ u64 call_memory(EeJit* jit, EeState* state, u64 raw_and_op, u32 address, u32 pen
     return jit->run_memory_access(*state, raw_and_op, address, pending, left_and_delay) ? 1 : 0;
 }
 
+void call_timed_issue(EeJit* jit, EeState* state, const ee_timing::Decoded* decoded, u32 address,
+                      u32 fetch) {
+    jit->timed_issue(*state, *decoded, address, fetch);
+}
+
+u64 call_timed_next(EeJit* jit, EeState* state, const ee_timing::Decoded* decoded, u32 address,
+                    u32 fetch) {
+    return jit->timed_next(*state, *decoded, address, fetch) ? 1 : 0;
+}
+
+u64 call_timed_retire(EeJit* jit, EeState* state, u32 address, u32 flow, u32 taken) {
+    return jit->timed_retire(*state, address, flow, taken) ? 1 : 0;
+}
+
+constexpr auto in_delay_slot_offset = static_cast<s32>(offsetof(EeState, in_delay_slot));
+
 // Whether VU0 is running a microprogram, which a macro instruction must wait for.
 u64 vu0_running(const VectorUnits* units) {
     return units->vu0_busy() ? 1 : 0;
@@ -247,6 +263,18 @@ public:
         : e_{emitter}, exit_{exit}, vector_units_{vector_units}, macro_fields_{macro_fields},
           chain_links_{chain_links}, link_checks_{link_checks} {}
 
+    // Charges by ee_timing.h: each instruction issues and retires through the interpreter's
+    // timing, which spends its cycles, so the block counts none itself. Its code comes from
+    // `physical`, through the instruction cache if `cached`.
+    void use_timing(u32 virtual_start, u32 physical, bool cached,
+                    std::deque<ee_timing::Decoded>& decoded) {
+        timed_ = true;
+        decoded_ = &decoded;
+        virtual_start_ = virtual_start;
+        physical_ = physical;
+        cached_ = cached;
+    }
+
     struct Item {
         EeInstruction in;
         EeOp op;
@@ -257,6 +285,14 @@ public:
     // cycles, so that the cycles the last one left unreported carry over.
     std::size_t linked_entry() const { return linked_entry_; }
 
+    bool timed_ = false;
+    u32 virtual_start_ = 0;
+    u32 physical_ = 0;
+    bool cached_ = true;
+    std::deque<ee_timing::Decoded>* decoded_ = nullptr;
+    // A native instruction whose retiring waits to go with the next one's issue.
+    bool retire_pending_ = false;
+
     void compile(u32 start, std::span<const Item> items) {
         const auto count = static_cast<u32>(items.size());
         e_.mov32(x64::r14, 0); // Nothing reported yet
@@ -265,10 +301,22 @@ public:
         for (u32 i = 0; i < count; ++i) {
             const Item& item = items[i];
             const u32 address = start + i * 4;
-            ++counted_;
+            if (!timed_) {
+                ++counted_;
+            }
 
             switch (item.kind) {
-            case Kind::Native: native(item.op, item.in); break;
+            case Kind::Native:
+                timed_issue(item, address);
+                native(item.op, item.in);
+                if (timed_ && i + 1 < count &&
+                    (items[i + 1].kind == Kind::Native || items[i + 1].kind == Kind::Branch)) {
+                    retire_pending_ = true; // With the next one's issue
+                } else {
+                    timed_retire(address, ee_timing::Flow::Sequential, no_taken,
+                                 Target::after(address));
+                }
+                break;
             case Kind::Memory: memory(item, address, count - i - 1, Target::after(address)); break;
             case Kind::Checked:
                 checked(item, address, count - i - 1, Target::after(address));
@@ -365,6 +413,66 @@ private:
         e_.jump_to(x64::rax);
     }
 
+    // With timing, where an instruction is fetched from, as EeJit::timed_issue() takes it.
+    u32 fetch_word(u32 address) const {
+        return (physical_ + (address - virtual_start_)) | (cached_ ? 0x80000000u : 0);
+    }
+
+    static constexpr u32 no_taken = 2; // Leaves the timing's record of the last branch alone
+
+    // With timing, issues a compiled instruction, retiring the one before first if it's
+    // waiting to, and leaving the block before this one if it mustn't run yet.
+    void timed_issue(const Item& item, u32 address) {
+        if (!timed_) {
+            return;
+        }
+        const ee_timing::Decoded& decoded = decoded_->emplace_back(ee_timing::decode(item.in.raw));
+        e_.mov(true, x64::rdi, x64::rbp);
+        e_.mov(true, x64::rsi, x64::rbx);
+        e_.mov64(x64::rdx, reinterpret_cast<u64>(&decoded));
+        e_.mov32(x64::rcx, address);
+        e_.mov32(x64::r8, fetch_word(address));
+        if (!retire_pending_) {
+            e_.call(reinterpret_cast<const void*>(&call_timed_issue));
+            return;
+        }
+        retire_pending_ = false;
+        e_.call(reinterpret_cast<const void*>(&call_timed_next));
+        e_.test(true, x64::rax, x64::rax);
+        const Label go_on = e_.jump(Cond::not_equal);
+        store_pc(Target::fixed(address));
+        e_.mov32(x64::rax, 0);
+        e_.jump_to(exit_);
+        e_.bind(go_on);
+    }
+
+    // With timing, retires a compiled instruction, and leaves the block for run() with the PC
+    // at `next` if the next instruction mustn't run yet. `taken` is in R8 when it's `in_r8`.
+    static constexpr u32 in_r8 = 3;
+    void timed_retire(u32 address, ee_timing::Flow flow, u32 taken, Target next) {
+        if (!timed_) {
+            return;
+        }
+        emit_timed_retire(address, flow, taken);
+        const Label go_on = e_.jump(Cond::not_equal);
+        store_pc(next);
+        e_.mov32(x64::rax, 0);
+        e_.jump_to(exit_);
+        e_.bind(go_on);
+    }
+    // Calls the timing, leaving the flags set by whether the block may go on.
+    void emit_timed_retire(u32 address, ee_timing::Flow flow, u32 taken) {
+        if (taken != in_r8) {
+            e_.mov32(x64::r8, taken);
+        }
+        e_.mov(true, x64::rdi, x64::rbp);
+        e_.mov(true, x64::rsi, x64::rbx);
+        e_.mov32(x64::rdx, address);
+        e_.mov32(x64::rcx, static_cast<u32>(flow));
+        e_.call(reinterpret_cast<const void*>(&call_timed_retire));
+        e_.test(true, x64::rax, x64::rax);
+    }
+
     void interpreted(const Item& item, u32 address, u32 left, Target running_pc,
                      bool in_delay_slot = false, const void* thunk = nullptr) {
         store_pc(running_pc);
@@ -372,7 +480,11 @@ private:
         e_.mov(true, x64::rsi, x64::rbx);
         e_.mov64(x64::rdx, u64{item.in.raw} | (u64{static_cast<u16>(item.op)} << 32));
         e_.mov32(x64::rcx, address);
-        unreported(x64::r8);
+        if (timed_) {
+            e_.mov32(x64::r8, fetch_word(address)); // In place of the cycles to report
+        } else {
+            unreported(x64::r8);
+        }
         e_.mov32(x64::r9, left | (in_delay_slot ? delay_flag : 0));
         e_.call(thunk != nullptr ? thunk : reinterpret_cast<const void*>(&call_interpreter));
         e_.test(true, x64::rax, x64::rax);
@@ -601,6 +713,7 @@ private:
     }
 
     void branch(const Item& item, const Item& delay, u32 address) {
+        timed_issue(item, address);
         const EeInstruction in = item.in;
         const u32 link_value = address + 8;
         const u32 relative_target = address + 4 + (static_cast<u32>(in.signed_immediate()) << 2);
@@ -658,12 +771,21 @@ private:
         // A conditional branch picks its next PC now, since the delay slot may change what it
         // tested. Moves and stores leave the flags alone.
         std::optional<std::pair<u32, u32>> ways;
+        u32 timed_taken = 1;
         if (taken && !likely) {
             ways = std::pair{relative_target, link_value};
             e_.mov32(x64::r12, link_value);
             e_.mov32(x64::r13, relative_target);
             e_.cmov(false, *taken, x64::r12, x64::r13);
             target = Target::in_r12();
+            if (timed_) {
+                // Whether it's taken, which the addresses can't tell when the target is the
+                // word after the slot.
+                e_.mov32(x64::r8, 0);
+                e_.mov32(x64::rax, 1);
+                e_.cmov(false, *taken, x64::r8, x64::rax);
+                timed_taken = in_r8;
+            }
         }
         if (link_31) {
             e_.store64(gpr_offset(31), static_cast<s32>(link_value));
@@ -675,10 +797,30 @@ private:
             not_taken = e_.jump(inverse(*taken));
         }
 
+        if (timed_) {
+            // If the slot mustn't run yet, run() picks it up as the interpreter leaves it.
+            emit_timed_retire(address, ee_timing::Flow::Branch, timed_taken);
+            const Label go_on = e_.jump(Cond::not_equal);
+            e_.store32(pc_offset, address + 4);
+            if (target.dynamic) {
+                e_.store32(next_pc_offset, x64::r12);
+            } else {
+                e_.store32(next_pc_offset, target.address);
+            }
+            e_.store8(in_delay_slot_offset, 1);
+            e_.mov32(x64::rax, 0);
+            e_.jump_to(exit_);
+            e_.bind(go_on);
+        }
+
         // The delay slot.
-        ++counted_;
+        if (!timed_) {
+            ++counted_;
+        }
         if (delay.kind == Kind::Native) {
+            timed_issue(delay, address + 4);
             native(delay.op, delay.in);
+            timed_retire(address + 4, ee_timing::Flow::Slot, no_taken, target);
         } else if (delay.kind == Kind::Memory) {
             memory(delay, address + 4, 0, target, true);
         } else if (delay.kind == Kind::Checked) {
@@ -696,6 +838,8 @@ private:
             // A likely branch that isn't taken skips its delay slot.
             e_.bind(*not_taken);
             counted_ = counted_at_branch;
+            timed_retire(address, ee_timing::Flow::Skipped, no_taken,
+                         Target::fixed(address + 8));
             leave(Target::fixed(address + 8));
         }
     }
@@ -1044,6 +1188,7 @@ void EeJit::forget_recent() {
 
 void EeJit::forget_code() {
     macro_fields_.clear();
+    timed_decoded_.clear();
     chain_links_.clear();
     clear_fast_pages();
     for (const auto& [page, record] : code_pages_) {
@@ -1129,14 +1274,18 @@ const EeJit::Block* EeJit::find_block(EeState& state, bool may_compile) {
         return nullptr;
     }
 
+    // The BIOS's ROM is taken to be cached however it's reached, as the interpreter takes it.
+    const bool cached = translation->address >= 0x10000000 ||
+                        translation->cache == EeCacheMode::Cached;
     const Block* block = nullptr;
-    if (const auto found = blocks_.find(pc);
-        found != blocks_.end() && found->second->physical_start == translation->address) {
+    if (const auto found = blocks_.find(pc); found != blocks_.end() &&
+                                             found->second->physical_start == translation->address &&
+                                             found->second->cached == cached) {
         block = found->second.get();
     } else if (!may_compile) {
         return nullptr;
     } else {
-        block = compile(pc, translation->address);
+        block = compile(pc, translation->address, cached);
         if (block == nullptr) {
             return nullptr;
         }
@@ -1146,14 +1295,14 @@ const EeJit::Block* EeJit::find_block(EeState& state, bool may_compile) {
     return block->code != nullptr ? block : nullptr;
 }
 
-const EeJit::Block* EeJit::compile(u32 virtual_start, u32 physical_start) {
+const EeJit::Block* EeJit::compile(u32 virtual_start, u32 physical_start, bool cached) {
     if (bus_.host(physical_start) == nullptr) {
         return nullptr; // Code in a device, which runs in the interpreter.
     }
     if (code_.size() - code_used_ < largest_block_code) {
         forget_code();
     }
-    std::unique_ptr<Block> block = build(virtual_start, physical_start, longest_block);
+    std::unique_ptr<Block> block = build(virtual_start, physical_start, longest_block, cached);
     const Block* result = block.get();
     blocks_[virtual_start] = std::move(block);
     return result;
@@ -1173,12 +1322,13 @@ const EeJit::Block* EeJit::shorter_block(const Block& block, u64 cycles) {
         if (code_.size() - code_used_ < largest_block_code) {
             return nullptr;
         }
-        shorter = build(block.virtual_start, block.physical_start, most);
+        shorter = build(block.virtual_start, block.physical_start, most, block.cached);
     }
     return shorter->code != nullptr ? shorter.get() : nullptr;
 }
 
-std::unique_ptr<EeJit::Block> EeJit::build(u32 virtual_start, u32 physical_start, u32 most) {
+std::unique_ptr<EeJit::Block> EeJit::build(u32 virtual_start, u32 physical_start, u32 most,
+                                           bool cached) {
     const u8* host = bus_.host(physical_start);
 
     // Gather the block: up to a branch and its delay slot, an instruction that may change the
@@ -1190,7 +1340,14 @@ std::unique_ptr<EeJit::Block> EeJit::build(u32 virtual_start, u32 physical_start
         std::memcpy(&raw, host + index * 4, sizeof(raw));
         const EeInstruction in{raw};
         const EeOp op = decode_ee(in);
-        return BlockCompiler::Item{in, op, classify(op, in, virtual_start + index * 4)};
+        Kind kind = classify(op, in, virtual_start + index * 4);
+        // With timing, memory, CACHE and the coprocessors go through the interpreter, which
+        // charges them; only plain integer instructions and branches are compiled.
+        if (timed_ && (kind == Kind::Memory || kind == Kind::Checked || kind == Kind::Macro ||
+                       kind == Kind::Fpu || op == EeOp::Cache)) {
+            kind = Kind::Interpreted;
+        }
+        return BlockCompiler::Item{in, op, kind};
     };
 
     End end = End::Longest;
@@ -1232,11 +1389,15 @@ std::unique_ptr<EeJit::Block> EeJit::build(u32 virtual_start, u32 physical_start
         Block{virtual_start, physical_start, static_cast<u32>(items.size()), nullptr});
     block->end = static_cast<u8>(end);
     block->end_op = end_op;
+    block->cached = cached;
 
     if (!items.empty()) {
         Emitter emitter{code_.subspan(code_used_, largest_block_code)};
         BlockCompiler compiler{emitter,      exit_,         vector_units_,
                                macro_fields_, chain_links_, link_checks_};
+        if (timed_) {
+            compiler.use_timing(virtual_start, physical_start, cached, timed_decoded_);
+        }
         compiler.compile(virtual_start, items);
         if (!emitter.overflowed()) {
             block->code = code_.data() + code_used_;
@@ -1267,6 +1428,22 @@ std::unique_ptr<EeJit::Block> EeJit::build(u32 virtual_start, u32 physical_start
 
 bool EeJit::run_in_interpreter(EeState& state, u64 raw_and_op, u32 address, u32 pending,
                                u32 left_and_delay) {
+    if (timed_) {
+        // `pending` is where it was fetched from; the timing spends its cycles.
+        const auto raw = static_cast<u32>(raw_and_op);
+        interpreter_.timed_issue(state, address, raw, pending & 0x7FFFFFFF,
+                                 (pending & 0x80000000) != 0);
+        const u32 expected_pc = state.pc;
+        const u64 forgotten = forgotten_;
+        const bool in_delay_slot = (left_and_delay & delay_flag) != 0;
+        if (!interpreter_.execute_fetched(state, static_cast<EeOp>(raw_and_op >> 32),
+                                          EeInstruction{raw}, address, in_delay_slot)) {
+            return false;
+        }
+        const bool go_on = interpreter_.timed_retire_fetched(state, address, in_delay_slot);
+        return go_on && state.pc == expected_pc && !state.in_delay_slot &&
+               forgotten == forgotten_ && !interpreter_.poll_armed();
+    }
     interpreter_.spend(state, pending);
 
     const u32 expected_pc = state.pc;
@@ -1421,7 +1598,7 @@ EeJit::ChainTarget EeJit::chain(EeState& state, u32 unreported, ChainLink& link)
     count_end(*block);
     choose_fast_pages(state);
     check_link_epoch(state);
-    if (!link_key_.unlinked && block == link.block && block->linked != nullptr) {
+    if (!timed_ && !link_key_.unlinked && block == link.block && block->linked != nullptr) {
         link.entry = block->linked;
         link.epoch = link_epoch_;
         link.length = block->length;
