@@ -123,9 +123,73 @@ blocks, fast-page tables and a JIT's caches, isn't saved; it's rebuilt from the 
   with one domain is the first thing to check.
 - **The tests.** `check-system` and the benchmark's frame hashes are split: exact hashes for the
   reference, milestones and scene checks across the layers.
-- **The census and the probes** run on the reference, from saved states the playable layer can
-  reach quickly.
+- **The probes** run on the reference. **The census** can run on the playable layer: it records
+  which features games use, and the work is exact there.
 
-Before anything changes, the code needs an audit against this document: where speed machinery
-sits in shared code today, what the reference would need to run on its own, and what comes out.
-That audit, with a proposed order of work, comes next.
+## The audit
+
+The code as of c7b6c01, against the rules above.
+
+**The reference is nearly there already.** `MachineBuilder` connects devices in the same domain
+directly, and with one domain there's no clock at all: no lookahead, no messages, no waits for
+another domain and no polled registers answering from a recent read. `make_ps2` always builds
+four domains. Put every device in domain 0 and it needs two one-line fixes: `set_latency` must
+do nothing without a clock, and the SIF's IOP side must find its scheduler as domain 0. With
+those, the BIOS menu gives the same picture as four domains (`0x6a2b332cfcf73add`), in 39 s
+against 31 s on one thread. That was tried and taken back out, so nothing is built yet.
+
+**What sits in shared code that belongs to the playable layer:**
+
+| Where | What | Size |
+|---|---|---|
+| `ee_interpreter.*` | The JIT's way in: `timed_issue`, `timed_retire`, `timed_retire_fetched`, `execute_fetched`, the budget the compiled code checks | About 150 lines |
+| `ee_interpreter.*`, `ee_poll_loop.*` | Skipping idle loops and poll loops, with the remote read counts and the answers it remembers | About 450 lines |
+| `iop.*` | Skipping the IOP's idle loops | About 30 lines |
+| `ee_interpreter.*`, `ee_cost_model.h` | The cost model of c53cecd, which `ee_timing.h` has replaced, and its report at exit | About 300 lines |
+| `ee_jit.*` | Timing each compiled instruction (69c54c9, d81a800) | About 250 lines |
+| `vu_core.cpp`, `vu_jit.*` | Compiled VU code stopping where the interpreter's bursts end (9dc96e8) | Small |
+| `app/main.cpp` | `--threaded`, `--lookahead`, `--jit`, `--timed-ee`, `--exact-floats`, `--instant-disc`, `--software-gs`: each picked separately, with no name for the reference | |
+
+**The EE interpreter has three kinds of timing.** One is the waits of 7364f05, charged by
+region: register reads, uncached loads, and HI and LO. The second is `ee_timing.h`, behind
+`--timed-ee`, and the third is the cost model, which only reports. The reference needs only
+`ee_timing.h`. The waits by region are exactly the cheap model the playable layer wants, for the
+code the JIT hands back to the interpreter. The cost model can go.
+
+**What already fits.** The GS has the software renderer as its reference and the GPU as an
+engine that's exact in its work. The VU's fast floats are a playable-layer engine in all but
+name, but they break the work rule. They're within the last place of the exact floats, not equal
+to them, so they need either a stated exception or a differential test that shows where they
+differ.
+
+**Open questions.**
+
+- **Idle skipping in the reference.** In one domain, skipping an idle loop should change
+  nothing a run computes, which would make it a plain speedup the reference may keep. But it's
+  450 lines in the middle of the interpreter. The reference with and without it should be
+  measured before deciding.
+- **States across layouts.** A state saved with four domains holds messages in flight, which a
+  machine of one domain has nowhere to put. Either the playable layer saves where nothing is in
+  flight, or loading delivers them at once. It's not yet known which is simpler.
+- **The reference's speed.** One domain with the timed interpreter will run at about a tenth of
+  real speed. That's enough for probes and short checks, but a disc boot to a game takes minutes.
+
+## Order of work
+
+1. **A reference machine:** `--reference` builds one domain with the interpreters, the EE's
+   timing, exact floats, the software GS and real disc timing. It comes with the two fixes above,
+   and `check-system` gains a reference run.
+2. **The EE interpreter as the reference:** its timing is `ee_timing.h`, or the waits by region
+   for the JIT's call-outs. The cost model comes out, and the JIT's way in shrinks to running one
+   instruction. Idle skipping is decided by measurement.
+3. **The EE JIT's timing:** each block is charged a cost from `ee_timing.h`'s rules, worked out
+   when it's compiled, with memory charged by region. The per-instruction timing comes out. The
+   engine tests compare registers and memory, not cycles.
+4. **VU1's compiled code** runs whole programs again.
+5. **Tests by outcome:** milestones and scene checks across the layers, and exact hashes for the
+   reference.
+6. **States across layouts,** so the playable layer can take a run to a scene and the reference
+   can carry on from there.
+
+Steps 1 and 2 make the reference real. Step 3 is the one that wins the speed back, and it should
+come out simpler than what it replaces.
