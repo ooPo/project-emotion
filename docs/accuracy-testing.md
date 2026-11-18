@@ -76,6 +76,12 @@ through them and listing any whose result differs, as a fault in a fast path; th
 when that was checked. Day to day the unit tests and `check-system --jit` and `--software-gs`
 hold them too.
 
+That reference is the interpreted machine, as the probes run by default: four domains, the EE
+untimed, the VUs' fast floats. It isn't quite `--reference` ([layers.md](layers.md)), which runs
+one domain with the EE's measured timing and exact floats: the work is the same but for the VUs'
+floats, which may differ in the last place, and the EE's time differs. The EE's timing is held to
+the console by `scripts/ee-timing --timed`. Running every probe on `--reference` is open.
+
 ## Alongside the loop
 
 **Whole-frame recordings.** `ps2emu --record-gs` records every GS register write a real program

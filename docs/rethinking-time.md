@@ -3,11 +3,13 @@
 A step back, taken on 2026-11-17 after VIF1 was given its measured timing (fc45987): what the
 design as built limits, whether threading is worth keeping, and a better way to keep the units in
 step. It follows [starting-over.md](starting-over.md), which led to M8's clock, and
-[decoupling.md](decoupling.md), which planned the promises below. Nothing here is built yet.
+[decoupling.md](decoupling.md), which planned the promises below.
 
 [layers.md](layers.md) (2026-11-18) supersedes the plan below where they differ: the JIT is no
 longer held cycle for cycle to the interpreter, and the lookahead and threads belong to the
-playable layer, not the reference.
+playable layer, not the reference, which is `--reference`, one domain, rather than one thread
+with a lookahead of 512. Its order of work is done; the promises below are still open, and
+layers.md's "What's open" has the rest.
 
 ## What the design limits
 
@@ -176,11 +178,15 @@ that misses don't block (discoveries.md), so that overstates them. The plan for 
   issuing and retiring a run of integer instructions in one call, when nothing could stop it
   partway, saved nothing. [layers.md](layers.md) then let the JIT go: it charges each block a
   cost worked out once, as it's compiled, from the same rules, and runs as fast as before.
-- **Order:** the timing core in the interpreter; then the JIT, held to the interpreter cycle for
-  cycle on tests and games; then `--timed-ee` becomes the only timing, and the recipes,
-  checkpoints and frames are timed again, with a census.
+- **Order, as planned:** the timing core in the interpreter; then the JIT, held to the
+  interpreter cycle for cycle on tests and games; then `--timed-ee` becomes the only timing, and
+  the recipes, checkpoints and frames are timed again, with a census. As done: the timing core is
+  the interpreter's and the reference's, and the JIT charges block costs from the same rules.
 
 ## What to do, in order
+
+As planned on 2026-11-17. Steps 1 and 3 are done; step 2's reference became `--reference`
+(layers.md); steps 4 and 5 are open, and step 5's testing by what games do is `scripts/outcomes`.
 
 1. Keep threading as it is.
 2. Use one thread with a lookahead of 512 as an occasional reference, over more scenes and over

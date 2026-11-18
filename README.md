@@ -5,11 +5,12 @@ An educational PlayStation 2 emulator in C++23, named after the PS2's Emotion En
 It aims to reproduce the hardware faithfully, held to a real console, and to record what the
 hardware does where the manuals stop. Where they fall short, the GS's rules, VU1's timing, the
 IPU's decoding, VIF1's unpacking, the GIF's packets, the EE's interrupts and registers, the pad,
-the memory card, the DVD drive's timing, and the SPU2's voices, mixing and reverb were measured
-on a real PS2 over ps2link, and are written up in [GS hardware](docs/gs-hardware.md),
-[VU1 hardware](docs/vu-hardware.md), [IPU hardware](docs/ipu-hardware.md),
-[VIF hardware](docs/vif-hardware.md), [IOP hardware](docs/iop-hardware.md),
-[SPU2 hardware](docs/spu2-hardware.md) and [Discoveries](docs/discoveries.md). The console's
+the memory card, the DVD drive's timing, the SPU2's voices, mixing and reverb, and the EE's
+timing were measured on a real PS2 over ps2link, and are written up in
+[GS hardware](docs/gs-hardware.md), [VU1 hardware](docs/vu-hardware.md),
+[IPU hardware](docs/ipu-hardware.md), [VIF hardware](docs/vif-hardware.md),
+[IOP hardware](docs/iop-hardware.md), [SPU2 hardware](docs/spu2-hardware.md),
+[EE hardware](docs/ee-hardware.md) and [Discoveries](docs/discoveries.md). The console's
 answers are kept, and [Accuracy status](docs/accuracy-status.md) gives how closely the emulator
 matches each of the 190 suites of them; [Accuracy testing](docs/accuracy-testing.md) says how
 they're chosen and taken.
@@ -19,6 +20,14 @@ through, and is shaped like the hardware it stands for. Every run is exactly rep
 number of threads, so frames can be compared hash for hash, saved states resume to the same
 picture and sound, the JITs are tested against the interpreter result for result, and the GPU's
 drawing against the CPU's pixel for pixel.
+
+It comes in [three layers](docs/layers.md). The documentation is what the console showed. The
+reference, `--reference`, does what the documentation says, simply, with every measured timing
+and in one order of time, at a tenth of real speed or so. The playable emulator is the same
+devices with faster engines and shortcuts: JITs, threads, the GPU. It's held to the reference by
+what games do: the same milestones at about the same times, and the same scenes. A saved state
+moves between the two, so the playable emulator can take a game to a scene and the reference
+carry on from there.
 
 <table>
   <tr>
@@ -60,18 +69,18 @@ Games' pictures aren't ours to publish, so these are all homebrew or made here, 
 [The plan](docs/plan.md) keeps what's open.
 
 The benchmark scenes (`scripts/benchmark`), with `--jit --threaded` on a 16-thread desktop with
-an RTX 4060 Ti, drawing on the GPU, on 2026-11-16:
+an RTX 4060 Ti, drawing on the GPU, on 2026-11-18:
 
 | Scene | Speed |
 |---|---|
-| Sonic the Hedgehog, Green Hill Zone | 354% |
-| Disgaea, the title's demo battle | 213% |
+| Sonic the Hedgehog, Green Hill Zone | 330% |
+| Disgaea, the title's demo battle | 208% |
 | Final Fantasy X, the blitzball film | 101% |
-| Tekken Tag Tournament, a fight | 77% |
+| Tekken Tag Tournament, a fight | 79% |
 | Final Fantasy X, the ruins | 76% |
-| Katamari Damacy, the first level | 69% |
-| Gran Turismo 4, a race | 52% |
-| Shadow of the Colossus, the opening | 35% |
+| Katamari Damacy, the first level | 64% |
+| Gran Turismo 4, a race | 50% |
+| Shadow of the Colossus, the opening | 34% |
 
 Speed is guest time over host time, so 100% is real speed. The plan's M9 has how that's to be
 made faster without changing a result.
@@ -123,6 +132,10 @@ build/release/src/ps2emu --window --jit --threaded \
 
 # A homebrew program, through the BIOS's kernel
 build/release/src/ps2emu --bios bios/SCPH-39001.BIN --elf roms/basic.elf --host roms 3000000000
+
+# The BIOS's menu in the reference: slow, with every measured timing
+build/release/src/ps2emu --reference --stats --config build/console.cfg \
+    --bios bios/SCPH-39001.BIN 4000000000
 ```
 
 The last number is how many EE cycles to run; the EE runs at 294,912,000 a second.
@@ -130,15 +143,19 @@ The last number is how many EE cycles to run; the EE runs at 294,912,000 a secon
 
 | Option | Does |
 |---|---|
-| `--jit` | Compiles EE and VU code to x86-64 instead of interpreting it |
+| `--reference` | The reference: one domain, interpreted, with the EE's measured timing, exact floats, the CPU's drawing and a console's disc timing |
+| `--jit` | Compiles EE and VU code to x86-64 instead of interpreting it, charging each EE block a cost worked out as it's compiled |
 | `--threaded` | Runs the IOP, the graphics side and the GS on threads of their own |
+| `--timed-ee` | Charges the EE's fetch, dual issue, caches and bus as measured, interpreted, as the reference does |
 | `--software-gs` | Draws on CPU threads instead of the GPU |
 | `--exact-floats` | Rounds VU floats exactly as the PS2 does, more slowly |
 | `--instant-disc` | Reads a DVD in a fixed 0.54 ms a read, not the time a console's drive takes, for game recipes timed against that |
-| `--stats` | Reports the speed, and where each thread's time went |
-| `--save-state path@cycle`, `--load-state path` | Saves the machine partway, and resumes from it |
+| `--stats` | Reports the speed, where each thread's time went, and each console line and first read of a disc file with its guest time |
+| `--save-state path@cycle`, `--load-state path` | Saves the machine partway, and resumes from it, in the same layout or the other |
 | `--screenshots name@cycles` | Saves a picture to `screenshots/` every so many cycles |
-| `--press button@cycle`, `--stick ...` | Scripts the controller, for runs without a window |
+| `--step "cross after file:SZ/SONIC.ELF +3"` | Scripts the controller in steps, each waiting for something the game does: a time, a file read, a console line, a word of RAM, the picture settling or changing |
+| `--press button@cycle`, `--stick ...` | Scripts the controller at fixed times |
+| `--milestone-frame text cycles path` | Saves the picture a set time after the first console line or file read holding the text |
 | `--dump-frame path`, `--dump-ram path` | Writes the last frame, or EE and IOP RAM, at the end |
 | `--record-gs path@frames` | Records GS register writes, to play on a PS2 with `scripts/gs-frame` |
 | `--stop-on text` | Stops once the EE's or IOP's console prints a line holding the text |
@@ -149,7 +166,7 @@ TFGH push the left and right sticks.
 
 ## Testing
 
-- `ctest --preset release` runs about 850 unit tests, which need no BIOS, discs or console.
+- `ctest --preset release` runs about 880 unit tests, which need no BIOS, discs or console.
 - `scripts/check-system` boots the BIOS, discs made on the fly, gsKit samples and an MPEG stream,
   and compares frames with `tests/system/hashes.txt`, and the playable emulator's runs with the
   reference's by what they did.
@@ -157,7 +174,9 @@ TFGH push the left and right sticks.
 - `scripts/outcomes` boots games in the reference and the playable emulator, which must reach the
   same milestones at about the same times and show the same scenes.
 - `scripts/play <game>` plays a game to a moment from a recipe in `scripts/games.toml`, from boot
-  or a saved checkpoint, and makes a contact sheet of what it showed.
+  or a saved checkpoint, and makes a contact sheet of what it showed; `--reference` carries a
+  checkpoint on in the reference. `scripts/recipe-steps` turns a recipe's fixed-time presses into
+  steps that wait for the game.
 - `scripts/gs-probe`, `scripts/gif-packet-probe`, `scripts/vu-probe`, `scripts/ipu-probe`,
   `scripts/vif-unpack-probe`, `scripts/iop-probe` and `scripts/gs-frame` run measurements on a
   real PS2 over ps2link and keep its answers; with `--offline` they compare the emulator with
@@ -182,6 +201,8 @@ stops or draws wrongly, and the traps found so far.
 
 ## Documents
 
+- [Three layers](docs/layers.md): the documentation, the reference and the playable emulator,
+  the rules each follows, and what's open.
 - [Architecture](docs/architecture.md): the design as built.
 - [Plan](docs/plan.md): the milestones, what's done and what's next, and setup in more detail.
 - [Starting over](docs/starting-over.md): the PS2 as a network of units and links, and what
@@ -194,10 +215,12 @@ stops or draws wrongly, and the traps found so far.
   kept, and [Accuracy status](docs/accuracy-status.md): how closely the emulator matches them.
 - [GS hardware](docs/gs-hardware.md), [VU1 hardware](docs/vu-hardware.md),
   [IPU hardware](docs/ipu-hardware.md), [VIF hardware](docs/vif-hardware.md),
-  [IOP hardware](docs/iop-hardware.md) and [SPU2 hardware](docs/spu2-hardware.md): what was
-  measured on a real PS2, for anyone writing for it or emulating it.
+  [IOP hardware](docs/iop-hardware.md), [SPU2 hardware](docs/spu2-hardware.md) and
+  [EE hardware](docs/ee-hardware.md): what was measured on a real PS2, for anyone writing for it
+  or emulating it.
 - [Decoupling](docs/decoupling.md): how the threads were taken out of lockstep, and what held
-  them back.
+  them back, and [Rethinking time](docs/rethinking-time.md): what the clock limits, and the
+  EE's timing, from measuring it to building it in.
 - [The graphics domain](docs/graphics-domain.md): where VIF1's, VU1's and the GIF's time goes,
   and what each change to it was worth.
 

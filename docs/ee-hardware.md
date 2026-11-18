@@ -149,9 +149,10 @@ of the speed.
 
 This was measured with `src/ee/ee_cost_model.h`, an instrument that the timing didn't use,
 removed on 2026-11-18 once `ee_timing.h` had replaced it (it's in the history before then, with
-`scripts/ee-cost-model`). It came before the mixed pairs above: it makes every wait block, so its misses cost games more than the console's do,
-which carry on past them. The figures below overstate misses for that reason; the timed core will
-measure scenes again when the JIT has it. It sends the instructions
+`scripts/ee-cost-model`). It came before the mixed pairs above: it makes every wait block, so
+its misses cost games more than the console's do, which carry on past them. The figures below
+overstate misses for that reason; measuring scenes again with the timed interpreter, as the
+reference runs, is open. It sends the instructions
 the interpreter runs through what the tables above describe: a 16 KB instruction cache and an 8 KB
 data cache, both two-way with 64-byte lines; RDRAM's open page; and an in-order scoreboard that
 issues two instructions a cycle where they don't depend on each other, with the measured

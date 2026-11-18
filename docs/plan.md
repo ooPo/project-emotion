@@ -16,6 +16,10 @@ runs several times faster than the real one is behind us, and M7 to M9 stand as 
   timing.
 - **Playable games** in the end, reached by getting the hardware right.
 
+Since 2026-11-18 that takes three layers ([layers.md](layers.md)): the documentation, verified
+on the console; a simple reference that does what it says, not at real speed; and a playable
+emulator built on it, faster by shortcuts, held to the reference by what games do. M11 built them.
+
 ## Project structure
 
 Directories are created when their milestone starts.
@@ -833,14 +837,43 @@ fault becomes a small test, run on the PS2, fixed, and documented.
       Katamari's VU0 work through VIF0
 - [x] VIF1's timing as measured (`vif-timing` suites): a word a cycle, its FIFO fed in bursts of
       8 quadwords 32 cycles after there's room, VU1 run up to each word
-- [ ] VIF0 the same: Katamari Damacy stops on a loading screen when VIF0 goes at the console's
-      speed, waiting on an idle IOP; find what's out of step
+- [x] VIF0 the same: Katamari Damacy stopped on a loading screen when VIF0 went at the console's
+      speed. It wasn't waiting on the IOP: VPU_STAT lacked VIF0's working bit, so the game read
+      VU0's results too soon and crashed into the kernel's debugger (b0e93db)
 - [x] Jak and Daxter: The Lost Frontier stayed at "Sony Computer Entertainment Presents": a Bink
       film timed by COP0 Count, which stood still while the EE was idle; Count now follows guest
       time, and the game plays its title and opening film
 - [x] The benchmark's scenes reached again from boot: all of them start from the play
       checkpoints now, and Katamari Damacy's scene is its first level rather than the tutorial,
       at 69% where the tutorial ran at 250%
+
+### M11: Three layers
+
+[layers.md](layers.md) has the reasons and the measurements; its "What's open" has the rest.
+
+- [x] The reference, `--reference`: every unit in one domain, the interpreters, the EE's measured
+      timing, exact floats, the software GS and a console's disc timing, with hashes of its own
+      in `check-system`
+- [x] The EE interpreter as the reference: the cost model gone, poll skipping moved out to
+      `EePollSkip` for the playable layer, idle skipping kept, as measured
+- [x] The EE JIT charging each block a cost worked out once from `ee_timing.h`, at its untimed
+      speed, and repeating on any number of threads by finishing a block past a stop the host set
+- [x] VU1's compiled code running whole blocks again, which gave back up to 41% in VU1-heavy
+      scenes
+- [x] Tests by outcome: milestones (console lines and the first read of each file on the disc)
+      and pictures after them, in `check-system` and `scripts/outcomes`
+- [x] Saved states that move between layouts, so the reference carries on from a playable
+      checkpoint (`play --reference`)
+- [x] Input in steps that wait for what the game does, `scripts/recipe-steps` to make them, and
+      Sonic's recipe in them
+- [ ] The other recipes in steps: FFX, GT4, Katamari Damacy and TTT
+- [ ] The reference exact beyond its 64-cycle slice: what crosses between processes delivered at
+      its own time
+- [ ] The reference faster by plain means: each instruction decoded once, fetches translated
+      once a page
+- [ ] The probes on the reference
+- [ ] The JIT's timing closer to the console: misses, uncached stores, MULTs back to back,
+      pairing across blocks
 
 ## Testing
 

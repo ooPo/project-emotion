@@ -7,7 +7,15 @@ rule that no longer fits. The rule was that every engine must match the interpre
 cycle. This document replaces it.
 
 [architecture.md](architecture.md) has the design as built, and [rethinking-time.md](rethinking-time.md)
-has the work on time that led here.
+has the work on time that led here. The order of work below was done the same day, and "What's
+open" at the end has what remains.
+
+**In short, as built:** `--reference` is the reference: every unit in one domain, the
+interpreters, the EE's measured timing (`ee_timing.h`), exact floats, the software GS and a
+console's disc timing. Everything else is the playable emulator: four domains on threads, the
+JITs, block costs, fast floats, the GPU and poll skipping. `check-system` and `scripts/outcomes`
+hold the playable emulator to the reference by what games do, saved states move between them,
+and recipes of input wait for what the game does, so that they work in either.
 
 ## What the project is for
 
@@ -38,12 +46,15 @@ The interpreters, the devices and the measured timing, written to be read.
   EE's dual issue, caches and bus or VU1's pipeline, is charged here.
 - **It has one thread and one order of time.** Every unit runs in order of its local time, and a
   message arrives when it was sent. It has no lookahead, no promises and no threads, since those
-  exist only for speed. The scheduler inside a domain already works this way, so the reference
-  may be the machine with every unit in one domain.
-- **It has no speed machinery.** It has no JIT hooks, fast-page tables, idle skipping, cached
-  status reads or anything else whose only purpose is speed.
-- **It's what the console is compared with.** Probes run on it, and its answers are the
-  emulator's answers in [accuracy-status.md](accuracy-status.md).
+  exist only for speed. It's the machine with every unit in one domain (`Ps2Layout::One`); only
+  the software GS's drawing runs on threads, which changes nothing it computes.
+- **It has no speed machinery.** It has no JIT hooks, fast-page tables, poll skipping, cached
+  status reads or anything else whose only purpose is speed. Idle skipping is the exception,
+  kept because it's no less true than running the loop ("Skipping, measured", below).
+- **It's what the console is compared with.** Its answers should be the emulator's answers in
+  [accuracy-status.md](accuracy-status.md). The probes don't run on it yet, but on the default
+  machine, interpreted in four domains, which gives the same work; only `scripts/ee-timing
+  --timed` uses its timing ("What's open").
 - **It's deterministic.** The same inputs give the same run, cycle for cycle.
 
 Its speed matters only as far as testing needs it. A census or a probe has to finish in
@@ -99,14 +110,17 @@ must stay on the same side of every race a game depends on. In practice that mea
 
 - **Engine tests.** A fast engine runs the same programs as the reference and must end with the
   same registers and memory. Cycle counts aren't compared. The random programs in `jit_test`
-  already do this.
+  do this, with the JIT charging one cycle an instruction (`--unit-costs`) so that its runs line
+  up with the interpreter's.
 - **Unit tests.** Captured streams, such as VIF1's data, GIF packets and VU programs, go through
   both layers' units, and the memory and VRAM that result must be identical.
 - **Game milestones.** A game run in both layers must reach the same milestones in about the same
-  guest time: the BIOS menu, a disc's program loading, a film starting, a loading screen passed.
-  "About the same" is a tolerance, chosen per milestone.
-- **Pictures at milestones.** A picture should show the same scene. An exact hash is kept only
-  where the timing is exact, and a scene a moment along is a pass, not a change to check by eye.
+  guest time: console lines, and the first read of each file on the disc, such as a film's or a
+  level's. "About the same" is a tolerance, chosen per game. `check-system`'s `~ref` checks and
+  `scripts/outcomes` do this (step 5).
+- **Pictures at milestones.** A picture taken a set time after a milestone should show the same
+  scene, by `scripts/outcome.py`'s blurred likeness. An exact hash is kept only where the timing
+  is exact, and a scene a moment along is a pass, not a change to check by eye.
 - **Determinism.** The playable emulator is still deterministic for a given set of settings. The
   same run gives the same result on any number of threads, as now, so its own tests can keep exact
   hashes against its own previous runs.
@@ -114,29 +128,32 @@ must stay on the same side of every race a game depends on. In practice that mea
 ## Shared state
 
 Both layers use the same state structs, `EeState` and the rest, and the same saved states. So a
-run can go fast to a scene and continue in the reference, or a game can be played to a point and
-the reference can take over to look closely. The fast layer's extra state, such as compiled
-blocks, fast-page tables and a JIT's caches, isn't saved; it's rebuilt from the guest's state.
+run can go fast to a scene and continue in the reference (`play --from <checkpoint>
+--reference`), or a game can be played to a point and the reference can take over to look
+closely. The fast layer's extra state, such as compiled blocks, fast-page tables and a JIT's
+caches, isn't saved; it's rebuilt from the guest's state (step 6).
 
-## What this changes
+## What this changed
 
-- **The EE JIT's timing.** The per-instruction timing calls of 69c54c9 and d81a800 come out.
+As planned when this was written, and done in the order of work below:
+
+- **The EE JIT's timing.** The per-instruction timing calls of 69c54c9 and d81a800 came out.
   The JIT charges each block a cost worked out once from `ee_timing.h`'s rules when the block is
-  compiled, and costs memory by region. `--timed-ee` becomes the reference's timing, not an
-  option.
-- **VU1's compiled code** goes back to running whole programs, rather than stopping where the
+  compiled. `--timed-ee` is the interpreter's, and the reference's.
+- **VU1's compiled code** went back to running whole programs, rather than stopping where the
   interpreter's bursts end (9dc96e8). The interpreter keeps exact bursts.
 - **The clock.** The lookahead, threads and cached status reads are the playable layer's. The
-  reference runs every unit in one order of time. Whether it can simply be the present scheduler
-  with one domain is the first thing to check.
-- **The tests.** `check-system` and the benchmark's frame hashes are split: exact hashes for the
-  reference, milestones and scene checks across the layers.
-- **The probes** run on the reference. **The census** can run on the playable layer: it records
-  which features games use, and the work is exact there.
+  reference is the present scheduler with one domain.
+- **The tests.** `check-system` keeps exact hashes for each layout, the reference's among them,
+  and holds the playable runs to the reference's by milestones and pictures.
+- **The census** runs on the playable layer: it records which features games use, and the work
+  is exact there.
 
 ## The audit
 
-The code as of c7b6c01, against the rules above.
+The code as of c7b6c01, against the rules above, before the order of work. It's kept as the
+record of where things stood; the table's first, fourth, fifth and sixth rows are gone, and poll
+skipping is `EePollSkip`.
 
 **The reference is nearly there already.** `MachineBuilder` connects devices in the same domain
 directly, and with one domain there's no clock at all: no lookahead, no messages, no waits for
@@ -174,8 +191,8 @@ exception to the work rule (above).
 - **Idle skipping in the reference.** Measured (2026-11-18): see "Skipping, measured" below.
 - **States across layouts.** Settled (2026-11-18): the playable layer saves where nothing is in
   flight (architecture.md, "States across layouts").
-- **The reference's speed.** One domain with the timed interpreter will run at about a tenth of
-  real speed. That's enough for probes and short checks, but a disc boot to a game takes minutes.
+- **The reference's speed.** Measured: the BIOS menu at 22% of real speed, the DVD boot at 37%,
+  games at 8% to 17% ("What's open").
 
 ## Skipping, measured
 
@@ -222,11 +239,11 @@ the promises in [rethinking-time.md](rethinking-time.md), and it's open.
    speed, and the DVD boot at 37%, loading its program at cycle 2,926,270,016, 207 million
    cycles (0.7 s) before the four domains do. `menu-ref` and `disc-dvd-ref` keep hashes of their
    own, and the EE's test programs pass in both layouts.
-2. **The EE interpreter as the reference:** its timing is `ee_timing.h`, or the waits by region
-   for the JIT's call-outs. The cost model comes out, and the JIT's way in shrinks to running one
-   instruction. The cost model is gone (2026-11-18). Poll skipping has moved out (2026-11-18): it's `EePollSkip`, which the playable
-   emulator's interpreter and JIT turn on and the reference leaves off. Idle skipping stays in
-   both, for the reason below.
+2. **The EE interpreter as the reference:** its timing is `ee_timing.h`, or the waits by region for
+   the JIT's call-outs. The cost model comes out, and the JIT's way in shrinks to running one
+   instruction. The cost model is gone (2026-11-18). Poll skipping has moved out (2026-11-18): it's
+   `EePollSkip`, which the playable emulator's interpreter and JIT turn on and the reference leaves
+   off. Idle skipping stays in both, for the reason below.
 3. **The EE JIT's timing:** each block is charged a cost from `ee_timing.h`'s rules, worked out
    when it's compiled, with memory charged by region. The per-instruction timing comes out. The
    engine tests compare registers and memory, not cycles. Done (2026-11-18): the JIT is back to
@@ -295,3 +312,26 @@ the promises in [rethinking-time.md](rethinking-time.md), and it's open.
 
 Steps 1 and 2 make the reference real. Step 3 is the one that wins the speed back, and it should
 come out simpler than what it replaces.
+
+## What's open
+
+As of 2026-11-18, after the order of work:
+
+- **The reference is exact only within a slice.** What one process does reaches another in its
+  domain up to 64 cycles late ("Skipping, measured"). Delivering what crosses between processes
+  at its own time would close it.
+- **The reference's speed.** Games run at 8% to 17% of real speed, all on one thread: in Sonic,
+  the EE interpreter with its timing takes about 85% of it, and in Shadow of the Colossus the VU
+  interpreter with exact floats about 23%. Plain means fit: decoding each instruction once, not
+  twice per step, and translating fetches once a page. Drawing, on 8 threads of its own, kept it
+  waiting under 0.4 s in runs of minutes.
+- **The probes on the reference.** They run on the default machine, which gives the same work;
+  timing probes beyond `ee-timing` should run on `--reference`.
+- **The JIT's timing** leaves out misses, uncached stores, back-to-back MULTs waiting 4 cycles,
+  and pairing across blocks, and comes within the console's tolerance on 57 of 97 `ee_timing`
+  tests (ee-hardware.md).
+- **Recipes still at fixed times:** FFX, GT4, Katamari and TTT, which `scripts/recipe-steps` can
+  turn into steps, and whose checkpoints are older than state format 8.
+- **Watching the picture on the GPU** costs 16% of the playable emulator's speed while a step
+  waits on it, mostly reading the frame back; averaging it into blocks on the GPU and reading the
+  answer a couple of fields later would save most of that.

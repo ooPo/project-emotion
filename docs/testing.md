@@ -1,14 +1,16 @@
 # Testing and tooling
 
 How the emulator is held to its references, and the tools for finding out why it isn't. Every
-run is exactly repeatable, so each check below compares exact results, not tolerances, and a
-difference always means something.
+run is exactly repeatable, so most checks below compare exact results, and a difference always
+means something. The exception is the playable emulator against the reference
+([layers.md](layers.md)): they take different paths in time, so they're held to the same
+outcomes within a tolerance.
 
 ## What holds what
 
 | Reference | Held against it | By |
 |---|---|---|
-| The interpreter | The EE's and the VUs' JITs | Unit tests of random programs; `check-system --jit` |
+| The interpreter | The EE's and the VUs' JITs, the EE's charging one cycle an instruction (`--unit-costs`) | Unit tests of random programs; `check-system --jit` |
 | The CPU's drawing | The GPU's drawing | `[vulkan]` unit tests; `check-system --software-gs`; `benchmark --software-gs` |
 | One thread | Any number of threads | `-t` checks in `check-system`; `benchmark --layout both` |
 | An unbroken run | A run resumed from a saved state | `check-system`'s snapshot checks |
@@ -32,7 +34,7 @@ The scripts run `build/release`'s binaries unless `PS2EMU_BUILD` names another p
 built into the executable from `glslc -mfmt=c`'s output; an earlier CMake script that converted
 the binary itself had come to take about 44 minutes for the drawing shader.
 
-**Unit tests:** `ctest --preset release`, about 850 Catch2 tests mirroring `src/`, in about two
+**Unit tests:** `ctest --preset release`, about 880 Catch2 tests mirroring `src/`, in about two
 minutes. They need no BIOS, discs or console. Guest programs they run are homebrew, committed as
 ELFs in `tests/ee/programs` and rebuilt by `scripts/build-test-programs`; the EE decoder's test
 vectors come from `scripts/gen-decoder-vectors`. Differential tests run random programs through
@@ -40,7 +42,7 @@ the interpreter and the JIT and compare everything, the VU's down to its cycle c
 passes too easily, a deliberate mistake in the code it covers should make it fail, and if it
 doesn't, the generator needs widening.
 
-**System checks:** `scripts/check-system`, about five minutes, needing the BIOS in `bios/`. It
+**System checks:** `scripts/check-system`, about three minutes, needing the BIOS in `bios/`. It
 boots the BIOS to its menu and checks its sound, boots CD and DVD images it makes on the fly
 (`scripts/make_test_disc.py`), runs gsKit samples and a `libmpeg` stream it makes
 (`scripts/make_test_mpeg.py`), and resumes a saved state to check it gives the same picture and
@@ -55,12 +57,13 @@ the first read of each file on the disc, in the same order, each within 0.1 s of
 for the menu and 1 s for the disc, and a picture taken a while after a milestone
 (`ps2emu --milestone-frame`) that shows the same scene. A picture's unlikeness is its blurred
 difference from the reference's over the content of both, ignoring shading; 0 is the same, a
-black screen against anything scores 1, and over 0.35 fails.
+black screen against anything scores 1, and over 0.35 fails. `snapshot>ref` resumes the
+snapshot check's state, which four domains saved, in the reference.
 
 | Flag | Does |
 |---|---|
 | `--only <text>` | Runs the checks with that text in their names |
-| `--jit` | Runs everything with the JITs, which must match the interpreter's hashes |
+| `--jit` | Runs everything with the JITs, the EE's at one cycle an instruction, which must match the interpreter's hashes |
 | `--software-gs` | Draws on the CPU, which must match the GPU |
 | `--update` | Records the current results, after a change meant to alter them |
 | `--lookahead <cycles>` | Runs with another lookahead, to see whether anything notices |
@@ -68,21 +71,24 @@ black screen against anything scores 1, and over 0.35 fails.
 Don't rebuild while it runs: it starts the emulator again for each check.
 
 **Benchmark scenes:** `scripts/benchmark --jit`, a few minutes. Each scene is a moment in a game
-from `roms/discs`, reached from a formatted memory card by a fixed recipe of presses and saved as
-a state in `build/bench`, then run for a fixed span. It reports the speed and where each thread's
-host time went, and holds each scene's last frame to `tests/system/scenes.txt`. A change to the
-saved-state format makes the states unloadable: move them aside and the script makes new ones.
-`--update` records new frames, after looking at them. Results go to `build/bench/results.csv`,
-with the commit they came from. Each scene also gives its process's whole time and peak memory,
-with a warning when the process takes much longer than the time it reports or holds over 2 GB:
-work the speed doesn't show, as drawing that fell behind once did, drawn after the run ended.
+from `roms/discs`, reached from a formatted memory card by its recipe in `scripts/games.toml` and
+saved as a state in `build/bench`, then run for a fixed span. It reports the speed and where each
+thread's host time went, and holds each scene's last frame to `tests/system/scenes.txt`. A change to
+the saved-state format makes the states unloadable, `build/play`'s checkpoints included: move them
+aside and the script makes new ones. `--update` records new frames, after looking at them. Results
+go to `build/bench/results.csv`, with the commit they came from. Each scene also gives its process's
+whole time and peak memory, with a warning when the process takes much longer than the time it
+reports or holds over 2 GB: work the speed doesn't show, as drawing that fell behind once did, drawn
+after the run ended.
 
 **Game outcomes:** `scripts/outcomes`, about eight minutes, holds the playable emulator to the
-reference in games: each game in `scripts/games.toml` with an outcome table boots with no presses
-in both, and they must reach the same milestones within the table's tolerance and show the same
-scene at its picture. The reference runs at 8% to 17% of real speed, so the games run side by
-side. `--keep-reference` reuses the reference's runs, to check a change to the playable emulator
-in a minute. `--instant-disc` reads the disc at once, as `scripts/play` does.
+reference in games: each game in `scripts/games.toml` with an outcome table boots in both, with its
+recipe's steps if it has them, and they must reach the same milestones, the steps among them, within
+the table's tolerance and show the same scene at its picture. A game whose recipe still presses at
+fixed times is left out. A step that never came fails the game, naming the step. The reference runs
+at 8% to 17% of real speed, so the games run side by side. `--keep-reference` reuses the reference's
+runs, to check a change to the playable emulator in a minute. `--instant-disc` reads the disc at
+once, as `scripts/play` does.
 
 ## The console
 
@@ -178,35 +184,37 @@ A game that stops, or draws wrongly, is reduced to the hardware behaviour it rel
 on the console, fixed, and written up. These are the tools for each step.
 
 **Getting there and back:** `scripts/play <game>` plays a game from `scripts/games.toml`, which
-keeps each game's disc, the presses that get it somewhere, and checkpoint times, from boot or
+keeps each game's disc, the input that gets it somewhere, and checkpoint times, from boot or
 `--from` a checkpoint, `--to` a time, with `--press` and `--stick` for more, and makes a contact
-sheet of pictures labelled with their guest times, in `build/play/<game>/run`. Checkpoints are
-saved states kept in `build/play/<game>`, each with the memory card and settings as they were
-then, made when missing and made again when they stop loading. `--reference` carries the
-checkpoint at `--from` on in the reference, at a tenth of real speed or less. `scripts/play
---list` shows the games. A new place in a game is worth a recipe and a checkpoint once it's been reached twice.
+sheet of pictures labelled with their guest times, in `build/play/<game>/run`. Checkpoints are saved
+states kept in `build/play/<game>`, each with the memory card and settings as they were then, made
+when missing and made again when they stop loading. `--reference` carries the checkpoint at `--from`
+on in the reference, at a tenth of real speed or less. `scripts/play --list` shows the games. A new
+place in a game is worth a recipe and a checkpoint once it's been reached twice.
+
 A checkpoint is only made again by itself when it stops loading, that is when the saved state's
-format changes. A change in what the emulator does leaves the old ones loading, holding a game
-as the old emulator left it, which the new one may not agree with: after a fix that changes
-what a game sees, remove `build/play` so that they're all made again. Tekken Tag Tournament,
-resumed at 62 s from a checkpoint made before SPR-to's TTE was fixed, filled the GIF with data
-read as registers and drew garbage; made again, it plays on into a fight.
-The recipes, the census's runs and the benchmark's scenes were timed when every disc read took
-0.54 ms, so they run with `--instant-disc`; with a console's read times, a game loads later, and
-presses at fixed times land on other screens. A recipe in steps (`ps2emu --step`,
-`src/app/input_script.h`) doesn't mind: each step waits for something the game does, counted
-from the step before. A step can wait for a time, a read of a file on the disc, a console line, a
-word of RAM holding a value, the picture staying still or changing sharply, then a delay.
-`scripts/recipe-steps <game>` turns a recipe's presses into steps. It plays the old recipe,
-watching the picture (`ps2emu --watch-picture`), and makes each press wait for the screen it was
-made on to settle where that's the first to since the step before, or else for the latest
-milestone since then; taps of one button become one held press (`right for 38`). A run saves how
-far its steps got beside its state (`state.script`), so a checkpoint's run carries on from there,
-and ends by naming any step still waiting (`script: step 8 still waiting: ...`), which `play` and
-`outcomes` show: that's where a recipe broke. Booting has also grown slower, to about 35 s from 11 to 17, and the recipes in
-`scripts/games.toml` were timed again for it on 2026-11-15. `scripts/benchmark` starts every
-scene from one of these checkpoints, so one recipe per game reaches both; it used to keep
-recipes of its own, which the slower boot left short of their scenes.
+format changes. A change in what the emulator does leaves the old ones loading, holding a game as
+the old emulator left it, which the new one may not agree with: after a fix that changes what a game
+sees, remove `build/play` so that they're all made again. Tekken Tag Tournament, resumed at 62 s
+from a checkpoint made before SPR-to's TTE was fixed, filled the GIF with data read as registers and
+drew garbage; made again, it plays on into a fight.
+
+The recipes, the census's runs and the benchmark's scenes were timed when every disc read took 0.54
+ms, so they run with `--instant-disc`; with a console's read times, a game loads later, and presses
+at fixed times land on other screens. A recipe in steps (`ps2emu --step`, `src/app/input_script.h`)
+doesn't mind: each step waits for something the game does, counted from the step before. A step can
+wait for a time, a read of a file on the disc, a console line, a word of RAM holding a value, the
+picture staying still or changing sharply, then a delay. `scripts/recipe-steps <game>` turns a
+recipe's presses into steps. It plays the old recipe, watching the picture (`ps2emu
+--watch-picture`), and makes each press wait for the screen it was made on to settle where that's
+the first to since the step before, or else for the latest milestone since then; taps of one button
+become one held press (`right for 38`). A run saves how far its steps got beside its state
+(`state.script`), so a checkpoint's run carries on from there, and ends by naming any step still
+waiting (`script: step 8 still waiting: ...`), which `play` and `outcomes` show: that's where a
+recipe broke. Booting has also grown slower, to about 35 s from 11 to 17, and the recipes in
+`scripts/games.toml` were timed again for it on 2026-11-15. `scripts/benchmark` starts every scene
+from one of these checkpoints, so one recipe per game reaches both; it used to keep recipes of its
+own, which the slower boot left short of their scenes.
 
 Underneath, `--save-state path@cycle` and `--load-state path` skip the minutes a game takes to
 reach a scene; `--press button@cycle` and `--stick left:x,y@cycle+cycles` script the controller;
