@@ -179,6 +179,8 @@ disc = "Katamari Damacy (USA).iso"
 # about the room: forward for 3 s, turning for 1, and on. Straight ahead it ran off the table into a
 # stack of biscuits and stayed there, facing the wall. In steps, made by scripts/recipe-steps
 # --no-still: the King is never still, so the presses keep the old times after what the game reads.
+# The first level's opening lines take Cross every 0.75 s (0.6 still gets through, 0.5 doesn't), so
+# that they're over before the rolling; the lessons don't take it faster than every second.
 steps = [
     "left after file:FILE_02.BIN +5.286", "cross for 2.017 after 1", "start after 2",
     "cross after 1", "start after 1", "cross after 1", "start after 1",
@@ -206,16 +208,16 @@ steps = [
     "cross after 1", "start after 1", "cross after 1", "start after 1", "cross after 1",
     "start after 1", "cross after 1", "start after 1", "cross after 1", "start after 1",
     "cross after 1", "start after 1", "start after 2", "start after 2", "cross after 12",
-    "cross after 1.5", "cross after 1.5", "cross after 1.5", "cross after 1.5", "cross after 1.5",
-    "cross after 1.5", "cross after 1.5", "cross after 1.5", "cross after 1.5", "cross after 1.5",
-    "cross after 1.5", "cross after 1.5", "cross after 1.5", "cross after 1.5", "cross after 1.5",
-    "cross after 1.5", "cross after 1.5", "cross after 1.5", "cross after 1.5", "cross after 1.5",
-    "cross after 1.5", "cross after 1.5", "cross after 1.5", "cross after 1.5", "cross after 1.5",
-    "cross after 1.5", "cross after 1.5", "cross after 1.5", "cross after 1.5", "cross after 1.5",
-    "cross after 1.5", "cross after 1.5", "cross after 1.5", "cross after 1.5", "cross after 1.5",
-    "cross after 1.5", "cross after 1.5", "cross after 1.5", "cross after 1.5", "cross after 1.5",
-    "cross after 1.5", "cross after 1.5", "cross after 1.5", "cross after 1.5", "cross after 1.5",
-    "cross after 1.5", "cross after 1.5", "cross after 1.5", "cross after 1.5", "cross after 1.5",
+    "cross after 0.75", "cross after 0.75", "cross after 0.75", "cross after 0.75", "cross after 0.75",
+    "cross after 0.75", "cross after 0.75", "cross after 0.75", "cross after 0.75", "cross after 0.75",
+    "cross after 0.75", "cross after 0.75", "cross after 0.75", "cross after 0.75", "cross after 0.75",
+    "cross after 0.75", "cross after 0.75", "cross after 0.75", "cross after 0.75", "cross after 0.75",
+    "cross after 0.75", "cross after 0.75", "cross after 0.75", "cross after 0.75", "cross after 0.75",
+    "cross after 0.75", "cross after 0.75", "cross after 0.75", "cross after 0.75", "cross after 0.75",
+    "cross after 0.75", "cross after 0.75", "cross after 0.75", "cross after 0.75", "cross after 0.75",
+    "cross after 0.75", "cross after 0.75", "cross after 0.75", "cross after 0.75", "cross after 0.75",
+    "cross after 0.75", "cross after 0.75", "cross after 0.75", "cross after 0.75", "cross after 0.75",
+    "cross after 0.75", "cross after 0.75", "cross after 0.75", "cross after 0.75", "cross after 0.75",
     "left:128,0 for 3 after 5", "right:128,0 for 3", "left:128,0 for 1 after 3",
     "right:128,255 for 1", "left:128,0 for 3 after 1", "right:128,0 for 3",
     "left:128,0 for 1 after 3", "right:128,255 for 1", "left:128,0 for 3 after 1",
@@ -236,9 +238,9 @@ checkpoints = [235]
 
 # The picture: rolling about the room.
 [katamari.outcome]
-seconds = 250
+seconds = 215
 picture = "FILE_01.BIN"
-after = 214
+after = 177
 tolerance = 0.5
 
 [disgaea]
