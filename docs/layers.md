@@ -324,6 +324,20 @@ the promises in [rethinking-time.md](rethinking-time.md), and it's open.
      later than the presses meant for it, and the picture changes too often before it to anchor
      them. A word of RAM that says the title is up would.
 
+   `scripts/outcomes` now holds TTT and Katamari Damacy to the reference too, and GT4 not yet.
+   GT4 showed where waiting for stillness still drifts: its menus settle later in the reference,
+   by about a second at each step that waits for them, so presses at fixed times after one of
+   those landed in transitions there and were lost. Its menu presses now have time to spare, and
+   the press on the grid waits with `new:0.5`, for the picture to settle on a screen unlike the
+   one when the step before happened and showing something over a fifth of it at least, which
+   skips the loading screen on the way: both fade in, and the loading screen's spinner is too
+   small to keep it from counting as still, so neither a change nor stillness alone told them
+   apart. A picture can also wait for a step now (`picture = "step 30:"`), so that a scene well
+   along is pictured at the same point in both. With that, both layers reach the grid within
+   0.03 s of each other; but from boot the reference's grid then takes no Cross, three of them
+   over six seconds and none for thirty, while the playable emulator's takes the first and the
+   reference's from the 135 s checkpoint does too. What the game waits for there is open.
+
 Steps 1 and 2 make the reference real. Step 3 is the one that wins the speed back, and it should
 come out simpler than what it replaces.
 
@@ -350,6 +364,8 @@ As of 2026-11-18, after the order of work:
   tests (ee-hardware.md).
 - **FFX with a console's disc reads:** its recipe's presses at the title need a trigger that
   knows the title is up, likely a word of RAM (step 7).
+- **GT4's grid in the reference, from boot,** takes no Cross, where the playable emulator's
+  does (step 7); until that's understood, GT4 has no outcome table.
 - **Watching the picture on the GPU** costs 16% of the playable emulator's speed while a step
   waits on it, mostly reading the frame back; averaging it into blocks on the GPU and reading the
   answer a couple of fields later would save most of that.

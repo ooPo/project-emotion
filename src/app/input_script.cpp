@@ -24,6 +24,9 @@ constexpr float shading = 8.0F;
 // cursor does, and has changed sharply past this, as at a cut; see unlikeness().
 constexpr float still_unlikeness = 0.05F;
 constexpr float change_unlikeness = 0.35F;
+// A new screen, for new:, shows something over at least this share of the picture, so that a
+// black or loading screen on the way to it doesn't count.
+constexpr float full_screen = 0.2F;
 
 std::optional<Tick> parse_seconds(std::string_view text) {
     double seconds = 0;
@@ -86,34 +89,52 @@ std::vector<float> blocks_of(const GsFrame& frame) {
 
 // scripts/outcome.py's unlikeness: the blocks' difference over how far each picture strays from
 // its background, the colour most of its blocks have, each less shading.
+// The colour most of a picture's blocks have.
+std::array<int, 3> background_of(const std::vector<float>& blocks) {
+    std::vector<std::array<int, 3>> colours;
+    for (std::size_t i = 0; i + 2 < blocks.size(); i += 3) {
+        colours.push_back({static_cast<int>(std::lround(blocks[i])),
+                           static_cast<int>(std::lround(blocks[i + 1])),
+                           static_cast<int>(std::lround(blocks[i + 2]))});
+    }
+    std::ranges::sort(colours);
+    std::array<int, 3> best{};
+    std::size_t most = 0;
+    for (std::size_t i = 0; i < colours.size();) {
+        std::size_t j = i;
+        while (j < colours.size() && colours[j] == colours[i]) {
+            ++j;
+        }
+        if (j - i > most) {
+            most = j - i;
+            best = colours[i];
+        }
+        i = j;
+    }
+    return best;
+}
+
+// How much of a picture shows something: the share of its blocks unlike its background, past
+// shading. A black or loading screen shows little.
+float fullness(const std::vector<float>& blocks) {
+    const auto back = background_of(blocks);
+    std::size_t full = 0;
+    for (std::size_t i = 0; i + 2 < blocks.size(); i += 3) {
+        for (std::size_t k = 0; k < 3; ++k) {
+            if (std::abs(blocks[i + k] - static_cast<float>(back[k])) > shading) {
+                ++full;
+                break;
+            }
+        }
+    }
+    return blocks.empty() ? 0.0F : static_cast<float>(full) / static_cast<float>(blocks.size() / 3);
+}
+
 float unlikeness(const std::vector<float>& a, const std::vector<float>& b) {
-    const auto background = [](const std::vector<float>& blocks) {
-        std::vector<std::array<int, 3>> colours;
-        for (std::size_t i = 0; i + 2 < blocks.size(); i += 3) {
-            colours.push_back({static_cast<int>(std::lround(blocks[i])),
-                               static_cast<int>(std::lround(blocks[i + 1])),
-                               static_cast<int>(std::lround(blocks[i + 2]))});
-        }
-        std::ranges::sort(colours);
-        std::array<int, 3> best{};
-        std::size_t most = 0;
-        for (std::size_t i = 0; i < colours.size();) {
-            std::size_t j = i;
-            while (j < colours.size() && colours[j] == colours[i]) {
-                ++j;
-            }
-            if (j - i > most) {
-                most = j - i;
-                best = colours[i];
-            }
-            i = j;
-        }
-        return best;
-    };
     const auto beyond = [](float amount) { return std::max(0.0F, std::abs(amount) - shading); };
 
-    const auto back_a = background(a);
-    const auto back_b = background(b);
+    const auto back_a = background_of(a);
+    const auto back_b = background_of(b);
     float difference = 0;
     float content = 0;
     for (std::size_t i = 0; i < a.size(); ++i) {
@@ -258,13 +279,20 @@ std::expected<ScriptStep, std::string> parse_step(std::string_view text) {
         }
         step.trigger = ScriptStep::Trigger::Still;
         step.span = *span;
+    } else if (trigger.starts_with("new:")) {
+        const auto span = parse_seconds(trigger.substr(4));
+        if (!span) {
+            return fail("new is new:<seconds>");
+        }
+        step.trigger = ScriptStep::Trigger::New;
+        step.span = *span;
     } else if (trigger == "change") {
         step.trigger = ScriptStep::Trigger::Change;
     } else if (const auto span = parse_seconds(trigger)) {
         step.trigger = ScriptStep::Trigger::After;
         step.span = *span;
     } else {
-        return fail("the trigger is seconds, file:, line:, memory:, still: or change");
+        return fail("the trigger is seconds, file:, line:, memory:, still:, new: or change");
     }
 
     if (next < words.size()) {
@@ -298,6 +326,7 @@ void PictureWatch::look(const GsFrame& frame, Tick now) {
 void PictureWatch::forget(Tick now) {
     blocks_.clear();
     settled_.clear();
+    start_.clear();
     still_since_ = now;
     changed_ = false;
 }
@@ -305,6 +334,15 @@ void PictureWatch::forget(Tick now) {
 void PictureWatch::restart(Tick from) {
     still_since_ = std::max(still_since_, from);
     changed_ = false;
+    start_.clear();
+}
+
+bool PictureWatch::settled_elsewhere() const {
+    if (start_.empty() || settled_.empty()) {
+        return false;
+    }
+    return fullness(settled_) >= full_screen &&
+           (start_.size() != settled_.size() || unlikeness(start_, settled_) > change_unlikeness);
 }
 
 void InputScript::heard_line(std::string_view text, Tick time) {
@@ -323,7 +361,8 @@ void InputScript::heard_read(std::string_view path, Tick time) {
 
 bool InputScript::wants_picture() const {
     return !finished() && (steps_[done_].trigger == ScriptStep::Trigger::Still ||
-                           steps_[done_].trigger == ScriptStep::Trigger::Change);
+                           steps_[done_].trigger == ScriptStep::Trigger::Change ||
+                           steps_[done_].trigger == ScriptStep::Trigger::New);
 }
 
 // When `step` happens, if its trigger has come by `now`: a time, maybe still to come.
@@ -362,6 +401,21 @@ std::optional<Tick> InputScript::fires_at(Ps2& ps2, const ScriptStep& step, Tick
         // button is held may yet move once it's let go, and a press then would land on both.
         if (now >= released_ &&
             now - std::max({picture_.still_since(), since_, released_}) >= step.span) {
+            return now + step.delay;
+        }
+        return std::nullopt;
+    case Trigger::New:
+        // The picture to be unlike is the one when the step before happened.
+        if (now < since_) {
+            return std::nullopt;
+        }
+        if (!picture_.has_start()) {
+            picture_.mark_start();
+            return std::nullopt;
+        }
+        if (now >= released_ &&
+            now - std::max({picture_.still_since(), since_, released_}) >= step.span &&
+            picture_.settled_elsewhere()) {
             return now + step.delay;
         }
         return std::nullopt;
@@ -421,6 +475,9 @@ void InputScript::advance(Ps2& ps2, Tick now) {
         act(ps2, step, *time, now);
         released_ = std::max(released_, *time + held_for(step));
         std::println("step {} at {} cycles: {}", done_ + 1, *time / ticks_per_ee_cycle, step.text);
+        if (on_step) {
+            on_step(std::format("step {}: {}", done_ + 1, step.text), *time);
+        }
         std::fflush(stdout);
         fired_.push_back({done_, *time});
         since_ = *time;

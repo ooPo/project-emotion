@@ -7,6 +7,7 @@
 #include <cstddef>
 #include <expected>
 #include <filesystem>
+#include <functional>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -27,6 +28,10 @@ struct Ps2;
 //     cross after still:0.5           when the picture hasn't changed for 0.5 s, counted from when
 //                                     the step before let go of its button
 //     cross after change              when the picture changes sharply, as at a cut
+//     cross after new:0.5             when the picture has been still for 0.5 s on something
+//                                     unlike what it showed when the step before happened, and
+//                                     not mostly blank: the next screen, past any black or loading
+//                                     screen, however it fades in and however long it takes
 //     wait after file:MOVIE.PSS +3    any of them 3 s later; "wait" does nothing
 //     left:128,0 for 4 after 1        a stick held at a position for 4 s
 //     right for 37 after 2            a button held for 37 s, rather than about one
@@ -35,7 +40,7 @@ struct Ps2;
 // field ends, in guest time, so a run with the same script does the same however it's run.
 struct ScriptStep {
     enum class Action { Press, Stick, Wait };
-    enum class Trigger { After, File, Line, Memory, Still, Change };
+    enum class Trigger { After, File, Line, Memory, Still, Change, New };
 
     std::string text; // As written
     Action action = Action::Wait;
@@ -71,7 +76,15 @@ public:
     Tick still_since() const { return still_since_; }
     bool changed() const { return changed_; }
 
+    // Keeps the picture now, to tell later whether it has settled on something else.
+    void mark_start() { start_ = blocks_; }
+    bool has_start() const { return !start_.empty(); }
+    // Whether the picture as it settled is unlike the one kept, as a cut would be, and shows
+    // something over a fifth of the screen or more.
+    bool settled_elsewhere() const;
+
 private:
+    std::vector<float> start_;   // The picture when the waiting step began
     std::vector<float> blocks_;  // The picture as the last field ended, in blocks
     std::vector<float> settled_; // The picture since when it has been still
     u32 width_ = 0;
@@ -102,6 +115,9 @@ public:
     // At the end of a field, at `now`: carries out every step whose trigger has come, each at
     // its own time, and prints each as "step <n> at <cycle> cycles: <text>".
     void advance(Ps2& ps2, Tick now);
+
+    // Hears of each step as it's carried out, as "step <n>: <text>" with its time: a milestone.
+    std::function<void(std::string_view step, Tick time)> on_step;
 
     // What has been done, beside a saved state, so that a run resumed from it carries on: a
     // step whose action was still under way, or still to come, is scheduled again.

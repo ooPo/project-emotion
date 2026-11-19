@@ -204,7 +204,7 @@ ms, so they run with `--instant-disc`; with a console's read times, a game loads
 at fixed times land on other screens. A recipe in steps (`ps2emu --step`, `src/app/input_script.h`)
 doesn't mind: each step waits for something the game does, counted from the step before. A step can
 wait for a time, a read of a file on the disc, a console line, a word of RAM holding a value, the
-picture staying still or changing sharply, then a delay. `scripts/recipe-steps <game>` turns a
+picture staying still, changing sharply or settling on a new screen, then a delay. `scripts/recipe-steps <game>` turns a
 recipe's presses into steps. It plays the old recipe, watching the picture (`ps2emu
 --watch-picture`), and makes each press wait for the screen it was made on to settle where that's
 the first to since the step before, or else for the latest milestone since then; taps of one button

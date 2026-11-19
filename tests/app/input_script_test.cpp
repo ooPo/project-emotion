@@ -43,6 +43,10 @@ TEST_CASE("a step names an action and what it waits for") {
     CHECK(still->span == second / 2);
 
     CHECK(parse_step("cross after change")->trigger == ScriptStep::Trigger::Change);
+    const auto settled = parse_step("cross after new:0.5");
+    REQUIRE(settled);
+    CHECK(settled->trigger == ScriptStep::Trigger::New);
+    CHECK(settled->span == second / 2);
     CHECK(parse_step("cross")->span == 0);
 
     const auto stick = parse_step("left:128,0 for 4 after 1");

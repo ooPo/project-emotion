@@ -1107,8 +1107,9 @@ int print_usage() {
     std::println(stderr, "  --stop-on <text>  stop once a line of the EE's or IOP's console holds "
                          "<text>, the cycles a timeout");
     std::println(stderr, "  --milestone-frame <text> <cycles> <path>  write the frame shown <cycles> "
-                         "after the first line of the EE's or IOP's console, or the first read "
-                         "of a file on the disc, holding <text>, as a PPM");
+                         "after the first line of the EE's or IOP's console, the first read "
+                         "of a file on the disc or the first --step, as \"step <n>: ...\", "
+                         "holding <text>, as a PPM");
     std::println(stderr, "  --step <step>  a step of input, waiting for something the game does: "
                          "see src/app/input_script.h");
     std::println(stderr, "  --watch-picture  print when the picture settles, moves and changes");
@@ -1516,6 +1517,9 @@ int main(int argc, char** argv) {
         ps2.cdvd.set_instant_reads(options.instant_disc);
         InputScript script{options.steps};
         input_script = script.empty() ? nullptr : &script;
+        script.on_step = [&options](std::string_view step, Tick time) {
+            note_milestone(options, step, [time] { return time; });
+        };
         if (options.watch_picture) {
             picture_log.emplace();
         }

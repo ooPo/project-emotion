@@ -12,7 +12,8 @@
 # A game with an outcome table is booted by scripts/outcomes in the reference and the playable
 # emulator, with its steps if it has any, for `seconds`: both must reach the same milestones within
 # `tolerance` seconds, and show the same scene `after` seconds after the first milestone holding
-# `picture`. The BIOS's opening of SYSTEM.CNF starts each game's timeline.
+# `picture`, which may be a step, as "step 32:". The BIOS's opening of SYSTEM.CNF starts each
+# game's timeline.
 
 [ffx]
 disc = "Final Fantasy X (USA).iso"
@@ -63,12 +64,22 @@ steps = [
     "cross after still:0.5", "cross after still:0.5", "cross after still:0.5",
     "cross after still:0.5", "cross after 21.379", "cross after 4", "cross after 4",
     "cross after still:0.5", "cross after 6.289", "cross after still:0.5", "cross after still:0.5",
-    "cross after 8.965", "cross after 4", "cross after 4", "cross after still:0.5",
-    "cross after 6.446", "cross after 4", "cross after 4",
+    # Through the car selection to the Ford Ka and its colour, with time to spare: the reference's
+    # menus come up about a second later each, and a press in a transition is lost.
+    "cross after 10.5", "cross after 5.5", "cross after 5.5", "cross after still:0.5",
+    # After the driving options, a loading screen, then the grid, where Cross starts the race. The
+    # loading takes longer in the reference, so this waits for the grid to settle: the next full
+    # screen, past the loading one, which is mostly black. Both fade in, so neither is a sharp
+    # change. Cross goes in twice more, in case the grid isn't taking presses yet; once the race
+    # is loading, it's harmless.
+    "cross after new:0.5", "cross after 3", "cross after 3",
 ]
 # 40: the opening film, then the memory card's question. 120: the title, as Arcade Mode opens on
 # the way to the mode selection. 135: the car selection. 195: the race, the Ford on the grid.
 checkpoints = [40, 120, 135, 195]
+
+# No outcome table yet: from boot, the reference's grid doesn't take Cross, where the playable
+# emulator's does and the reference's does from the 135 s checkpoint (docs/layers.md).
 
 [okami]
 disc = "Ookami (USA).iso"
@@ -135,6 +146,13 @@ steps = [
 # with its portraits grey, waiting for a player. 42: the character select, with its portraits.
 checkpoints = [9, 30, 42]
 
+# The picture: the fight.
+[ttt.outcome]
+seconds = 55
+picture = "TEKKEN.BIN"
+after = 40
+tolerance = 0.5
+
 [katamari]
 disc = "Katamari Damacy (USA).iso"
 # Yes to starting without saved data, through the King's lessons with Cross and Start, Start to
@@ -196,6 +214,13 @@ steps = [
 # Rolling forward through the first level.
 # 235: the first level, under control.
 checkpoints = [235]
+
+# The picture: rolling about the room.
+[katamari.outcome]
+seconds = 250
+picture = "FILE_01.BIN"
+after = 214
+tolerance = 0.5
 
 [disgaea]
 disc = "Disgaea - Hour of Darkness (USA).iso"
