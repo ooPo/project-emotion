@@ -62,7 +62,10 @@ steps = [
     "cross after 4", "cross after still:0.5", "cross after still:0.5", "cross after 8.965",
     "cross after still:0.5", "cross after still:0.5", "cross after still:0.5",
     "cross after still:0.5", "cross after still:0.5", "cross after still:0.5",
-    "cross after still:0.5", "cross after 21.379", "cross after 4", "cross after 4",
+    "cross after still:0.5", "cross after 21.379", "cross after 4",
+    # The title, once it has loaded, which takes longer in the reference: at a fixed time this
+    # press was lost there, and every press after it fell a screen behind.
+    "cross after new:0.5",
     "cross after still:0.5", "cross after 6.289", "cross after still:0.5", "cross after still:0.5",
     # Through the car selection to the Ford Ka and its colour, with time to spare: the reference's
     # menus come up about a second later each, and a press in a transition is lost.
@@ -78,8 +81,13 @@ steps = [
 # the way to the mode selection. 135: the car selection. 195: the race, the Ford on the grid.
 checkpoints = [40, 120, 135, 195]
 
-# No outcome table yet: from boot, the reference's grid doesn't take Cross, where the playable
-# emulator's does and the reference's does from the 135 s checkpoint (docs/layers.md).
+# The picture: the race, half a minute after the press on the grid. The reference's menus settle
+# later, by about a second at each step that waits for them to be still, so the tolerance is 3 s.
+[gt4.outcome]
+seconds = 210
+picture = "step 30:"
+after = 30
+tolerance = 3.0
 
 [okami]
 disc = "Ookami (USA).iso"

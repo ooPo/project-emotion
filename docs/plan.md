@@ -868,7 +868,8 @@ fault becomes a small test, run on the PS2, fixed, and documented.
       Sonic's recipe in them
 - [x] The other recipes in steps: GT4 and TTT with stillness, Katamari Damacy and FFX without
 - [ ] FFX's recipe with a console's disc reads: a trigger that knows its title is up
-- [ ] GT4 in `scripts/outcomes`: from boot, the reference's grid takes no Cross
+- [x] GT4 in `scripts/outcomes`: its title press waits for the title, which loads more slowly
+      in the reference
 - [ ] The reference exact beyond its 64-cycle slice: what crosses between processes delivered at
       its own time
 - [x] The reference faster by plain means: each instruction decoded once, fetches within a page
