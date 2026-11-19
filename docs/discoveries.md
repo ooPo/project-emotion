@@ -2901,6 +2901,21 @@ as long as its longest game, Katamari Damacy's reference at 25 minutes: six game
 1731 s, ten 1763 s. Kept reference runs, used again while nothing they depended on changed, bring a
 pass with nothing changed to 433 s.
 
+### Where the reference's time goes
+
+*Surprise,* profiling all eight benchmark scenes in the reference (`scripts/profile-capture`),
+2026-11-19. Its machine thread is what limits it: the software GS's eight threads do most of the
+CPU's work, but the machine waited on them for under 1% of its time, even in Shadow of the
+Colossus. On that thread the EE interpreter is the most in seven scenes of eight, 25% (Katamari
+Damacy) to 90% (Sonic), and VU1 the next where games use it: 24% to 33% of the thread goes to the
+VU's own bookkeeping (stepping pairs, waiting for operands, the lower instructions) against 9% to
+17% to its exact float arithmetic, which isn't where VU time goes. The scheduler, fibers and
+events, the switching between parts of the machine, take 3% to 10%. Inside the EE, the issue
+step is the most, a fifth of Sonic's thread, and a quarter of that is one lookup in the bus's page
+table, to see whether code is cached: the table holds an entry for each 4 KB of the 4 GB space, 32
+MB, so the lookup misses the host's caches. A third of `step()` is calling and leaving it, once
+for each instruction.
+
 ## Still unexplained
 
 - What the block at `0x1A000000` is.

@@ -1,6 +1,7 @@
 #include "vu/vu_jit.h"
 
 #include "common/bits.h"
+#include "common/perf_map.h"
 #include "ee/x64_emitter.h"
 #include "vu/vector_unit.h"
 #include "vu/vu_core.h"
@@ -1325,6 +1326,7 @@ std::unique_ptr<VuJit::Block> VuJit::compile(u32 pc, std::span<const u8> code) {
     }
     block->pairs = pairs;
     block->code = reinterpret_cast<Code>(buffer_.data() + used_);
+    note_compiled_code(buffer_.data() + used_, e.size(), data_.size() > 4096 ? "vu1" : "vu0", pc);
     used_ = (used_ + e.size() + 15) & ~std::size_t{15};
     return block;
 }

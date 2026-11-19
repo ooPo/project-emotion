@@ -1,5 +1,6 @@
 #include "ee/ee_jit.h"
 
+#include "common/perf_map.h"
 #include "ee/ee_fpu.h"
 
 #include "ee/ee_decoder.h"
@@ -1349,6 +1350,7 @@ std::unique_ptr<EeJit::Block> EeJit::build(u32 virtual_start, u32 physical_start
         if (!emitter.overflowed()) {
             block->code = code_.data() + code_used_;
             block->linked = block->code + compiler.linked_entry();
+            note_compiled_code(block->code, emitter.size(), "ee", virtual_start);
             code_used_ = (code_used_ + emitter.size() + 15) & ~std::size_t{15};
         }
     }

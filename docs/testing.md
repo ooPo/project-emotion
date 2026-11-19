@@ -251,11 +251,22 @@ domain waits on it), which is the only work that, made faster, makes a run faste
 each scheduler event with the cycle counter, has found more than reading profiles: see
 [graphics-domain.md](graphics-domain.md).
 
+**Profiles to keep:** `scripts/profile-capture` records every benchmark scene in both layers, the
+reference for 6 s of guest time and the playable emulator for the scene's span, from the scenes'
+threaded states, which load in either. Each run samples cycles, branch misses and cache misses at
+once, with call stacks, so later questions are answered from the recordings with `perf report`
+and `perf annotate` rather than by running again; all sixteen take about five minutes, four at a
+time. They stay in `build/profiles/<date>-<commit>` with the runs' `--stats` logs, the arguments, a
+copy of the emulator and the JITs' maps. With `PS2EMU_PERF_MAP` set, the JITs name their blocks
+for perf by guest address (`ee 0x0015f5b4`, `vu1 0x0120`) in `/tmp/perf-<pid>.map`, where perf
+looks for them.
+
 | Variable | Does |
 |---|---|
 | `PS2EMU_CLOCK_TRACE=<file>` | Writes the threads' timeline |
 | `PS2EMU_JIT=<parts>` | With `--jit`, compiles only the parts listed, of `ee`, `vu0` and `vu1`, to find which JIT a fault is in |
 | `PS2EMU_GS_THREADS=<n>` | Sets the CPU's drawing threads |
+| `PS2EMU_PERF_MAP=1` | Names the JITs' blocks for perf, in `/tmp/perf-<pid>.map` |
 | `PS2EMU_VULKAN_DEVICE=<name>` | Picks a Vulkan device |
 | `PS2EMU_VULKAN_VALIDATION=1` | Turns on Vulkan's validation layers |
 

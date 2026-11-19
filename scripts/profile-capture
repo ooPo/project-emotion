@@ -1,0 +1,133 @@
+#!/usr/bin/env python3
+"""Records profiles of the benchmark scenes, in the reference and the playable emulator, to keep.
+
+usage: profile-capture [--only <text>] [--layer reference|playable]... [--seconds <n>] [--jobs <n>]
+
+Each scene from scripts/benchmark starts from its threaded state, which loads in either layer,
+and runs with the recipe's input under `perf record`, built with the profile preset (frame
+pointers, no link-time optimization). Three events are sampled at once, with call stacks: cycles,
+branch misses and cache misses, so a later question about where time goes, or why, is answered
+from the recording with `perf report` or `perf annotate`, without running again.
+
+- reference: --reference, for --seconds of guest time (6 by default), as it runs at 6% to 40% of
+  real speed.
+- playable: the threaded JIT, as scripts/benchmark runs it, for the scene's whole span. The JITs
+  name their blocks for perf (PS2EMU_PERF_MAP), "ee 0x00123450", by guest address.
+
+Everything goes in build/profiles/<date>-<commit>/<scene>-<layer>: perf.data, the run's log with
+--stats, the JIT's map (perf reads it from /tmp/perf-<pid>.map, so `perf report` needs it copied
+back there if /tmp has been cleared since), and the arguments. A copy of the emulator goes beside
+them once, and perf keeps the binaries it sampled in ~/.debug by their build IDs.
+"""
+
+import argparse
+import concurrent.futures
+import datetime
+import importlib.machinery
+import importlib.util
+import json
+import os
+import pathlib
+import shutil
+import subprocess
+import sys
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+EMULATOR = ROOT / "build/profile/src/ps2emu"
+BIOS = ROOT / "bios/SCPH-39001_BIOS_V7_USA_160.BIN"
+EVENTS = "cycles,branch-misses,cache-misses"
+FREQUENCY = "1999"  # Samples a second of each event, off the timer's beat
+LAYERS = {"reference": ["--reference"],
+          "playable": ["--threaded", "--jit", "--instant-disc"]}
+
+
+def load_benchmark():
+    loader = importlib.machinery.SourceFileLoader("benchmark", str(ROOT / "scripts/benchmark"))
+    spec = importlib.util.spec_from_loader("benchmark", loader)
+    module = importlib.util.module_from_spec(spec)
+    loader.exec_module(module)
+    return module
+
+
+def capture(benchmark, scene, layer, seconds, folder):
+    source = ROOT / "build/bench" / f"{scene.name}-threaded"
+    shutil.rmtree(folder, ignore_errors=True)
+    folder.mkdir(parents=True)
+    # The state and how far the recipe's steps got go together; the card and settings are written
+    # back by the run, so it gets copies.
+    shutil.copy(source / "scene.state", folder / "scene.state")
+    if (source / "scene.state.script").exists():
+        shutil.copy(source / "scene.state.script", folder / "scene.state.script")
+    shutil.copy(source / "card.ps2", folder / "card.ps2")
+    shutil.copy(source / "console.cfg", folder / "console.cfg")
+
+    end = scene.end if layer == "playable" else scene.save_at + int(
+        seconds * benchmark.CYCLES_PER_SECOND)
+    arguments = [*LAYERS[layer], "--stats", "--dump-frame", folder / "frame.ppm", *scene.during,
+                 "--config", folder / "console.cfg", "--memcard", folder / "card.ps2",
+                 "--disc", ROOT / scene.disc, "--load-state", folder / "scene.state",
+                 "--bios", BIOS, end]
+    command = ["perf", "record", "-o", folder / "perf.data", "-e", EVENTS, "-F", FREQUENCY,
+               "--call-graph", "fp", "--", EMULATOR, *arguments]
+    (folder / "arguments.json").write_text(json.dumps([str(a) for a in command], indent=1))
+    environment = {**os.environ, "PS2EMU_PERF_MAP": "1"}
+    with open(folder / "log.txt", "wb") as log:
+        process = subprocess.Popen([str(a) for a in command], stdout=log,
+                                   stderr=subprocess.STDOUT, env=environment, cwd=ROOT)
+        process.wait()
+
+    # The emulator is perf's child; its map is named by its process ID.
+    found = subprocess.run(["perf", "script", "-i", folder / "perf.data", "-F", "pid"],
+                           capture_output=True, text=True, check=False).stdout.split()
+    for pid in sorted(set(found)):
+        jit_map = pathlib.Path(f"/tmp/perf-{pid}.map")
+        if jit_map.exists():
+            shutil.copy(jit_map, folder / jit_map.name)
+    for name in ("scene.state", "scene.state.script", "card.ps2"):
+        (folder / name).unlink(missing_ok=True)
+
+    speed = next((line for line in (folder / "log.txt").read_text(errors="replace").splitlines()
+                  if "of real speed" in line), "no stats")
+    return f"{scene.name:22} {layer:9} {speed.removeprefix('stats: ')}"
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__,
+                                     formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--only", default="")
+    parser.add_argument("--layer", action="append", choices=sorted(LAYERS))
+    parser.add_argument("--seconds", type=float, default=6.0,
+                        help="guest seconds of each reference run")
+    parser.add_argument("--jobs", type=int, default=4)
+    options = parser.parse_args()
+    os.chdir(ROOT)
+
+    if not EMULATOR.exists():
+        sys.exit(f"{EMULATOR} is missing: cmake --preset profile && cmake --build --preset profile")
+    benchmark = load_benchmark()
+    scenes = [scene for scene in benchmark.BENCHMARKS if options.only in scene.name]
+    missing = [scene.name for scene in scenes
+               if not (ROOT / "build/bench" / f"{scene.name}-threaded" / "scene.state").exists()]
+    if missing:
+        sys.exit(f"no threaded state for {', '.join(missing)}: run scripts/benchmark")
+
+    commit = subprocess.run(["git", "describe", "--always", "--dirty"], capture_output=True,
+                            text=True, check=False).stdout.strip()
+    work = ROOT / "build/profiles" / f"{datetime.date.today().isoformat()}-{commit}"
+    work.mkdir(parents=True, exist_ok=True)
+    shutil.copy(EMULATOR, work / "ps2emu")
+
+    layers = options.layer or sorted(LAYERS)
+    # The slowest first: the reference's runs take longest.
+    runs = [(scene, layer) for layer in sorted(layers, key=lambda l: l != "reference")
+            for scene in scenes]
+    with concurrent.futures.ThreadPoolExecutor(options.jobs) as pool:
+        futures = [pool.submit(capture, benchmark, scene, layer, options.seconds,
+                               work / f"{scene.name}-{layer}") for scene, layer in runs]
+        for future in concurrent.futures.as_completed(futures):
+            print(future.result(), flush=True)
+    print(f"in {work.relative_to(ROOT)}")
+
+
+if __name__ == "__main__":
+    main()
