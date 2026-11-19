@@ -20,10 +20,13 @@ disc = "Final Fantasy X (USA).iso"
 # Through the title to NEW GAME, which the cursor isn't on, then through the opening's dialogue,
 # with the moves between. In steps, made by scripts/recipe-steps --no-still, which keep the old
 # presses' times after what the game reads: waiting for the picture to settle pressed in cutscenes
-# that weren't over. With a console's disc reads the title's presses still land on the logos
-# before it; a word of RAM that says the title is up would be the trigger for them.
+# that weren't over. The title's presses wait for the screens, which with a console's disc reads
+# come later; at fixed times they landed on nothing.
 steps = [
-    "start after file:LIBSD.IRX +8.577", "start after 3", "up after 6", "cross after 3",
+    # Start skips the publisher's screen, then Squaresoft's logo, each as it comes up, and with them
+    # what follows the logos, which shows nothing here; then Up, once the title is up.
+    "wait after file:LIBSD.IRX", "start after change +0.5", "start after change +0.5",
+    "up after new:0.5", "cross after 3",
     "cross after 8", "cross after 5", "cross after 5", "cross after 5", "cross after 5",
     "cross after 5", "cross after 10", "cross after 6", "cross after 6", "cross after 6",
     "cross after 6", "cross after 6", "cross after 6", "cross after 6", "cross after 6",
@@ -51,6 +54,14 @@ steps = [
 # the stadium. 464: on the highway, the story told, under control. 518: at the stadium, before
 # the blitzball film, which plays through Sin's attack. 700: after it, in the ruins.
 checkpoints = [70, 240, 280, 364, 464, 518, 700]
+
+# The picture: the campfire, half a minute after Up on the title. The reference runs the game's
+# first 100 s; the rest of the recipe, to the ruins, is held by its checkpoints.
+[ffx.outcome]
+seconds = 100
+picture = "step 4:"
+after = 30
+tolerance = 0.5
 
 [gt4]
 disc = "Gran Turismo 4 (USA) (v2.00).iso"

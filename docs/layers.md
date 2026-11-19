@@ -320,9 +320,11 @@ the promises in [rethinking-time.md](rethinking-time.md), and it's open.
      still at all. Both are turned with `--no-still`, keeping the old presses' times after what
      the game reads.
    - TTT, GT4 and Sonic use stillness and reach their scenes with a console's disc reads too;
-     Katamari Damacy does without it. FFX doesn't yet: with a console's reads its title comes
-     later than the presses meant for it, and the picture changes too often before it to anchor
-     them. A word of RAM that says the title is up would.
+     Katamari Damacy does without it. FFX does too, since 2026-11-19: its title's presses, at
+     fixed times, landed on nothing once its logos came later with a console's reads. Start now
+     goes in as the publisher's screen and then Squaresoft's logo come up, each a sharp change
+     whichever reads, and Up once the title is up (`new:0.5`, which passes over the mostly blank
+     logos). From there the rest of its recipe, at the old times, reaches the ruins either way.
 
    `scripts/outcomes` now holds TTT, GT4 and Katamari Damacy to the reference too.
    GT4 showed where waiting for stillness still drifts: its menus settle later in the reference,
@@ -366,8 +368,8 @@ As of 2026-11-18, after the order of work:
 - **The JIT's timing** leaves out misses, uncached stores, back-to-back MULTs waiting 4 cycles,
   and pairing across blocks, and comes within the console's tolerance on 57 of 97 `ee_timing`
   tests (ee-hardware.md).
-- **FFX with a console's disc reads:** its recipe's presses at the title need a trigger that
-  knows the title is up, likely a word of RAM (step 7).
+- **What follows FFX's logos** when nothing skips them shows only black, from about 45 s and on
+  past 80, with either disc reads; its recipe skips it with Start.
 - **Watching the picture on the GPU** costs 16% of the playable emulator's speed while a step
   waits on it, mostly reading the frame back; averaging it into blocks on the GPU and reading the
   answer a couple of fields later would save most of that.
