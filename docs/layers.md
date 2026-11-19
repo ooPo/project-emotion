@@ -310,6 +310,20 @@ the promises in [rethinking-time.md](rethinking-time.md), and it's open.
    not from the field before: the title's slow fade into the menu changed too little from field to
    field to count as moving, and a press during it went unheard.
 
+   Every recipe is in steps now (2026-11-18). Turning the rest showed where stillness misleads:
+   - A press waiting for stillness half a second after the one before landed while that one was
+     still held, about a second, so the game saw both: FFX chose LOAD for NEW GAME and GT4's name
+     screen typed the same letter over and over. Stillness now counts from when the step before
+     lets go.
+   - A still picture isn't a game waiting for a press. In FFX it pressed in cutscenes that
+     weren't over, and the run went elsewhere; Katamari Damacy's King, always moving, is rarely
+     still at all. Both are turned with `--no-still`, keeping the old presses' times after what
+     the game reads.
+   - TTT, GT4 and Sonic use stillness and reach their scenes with a console's disc reads too;
+     Katamari Damacy does without it. FFX doesn't yet: with a console's reads its title comes
+     later than the presses meant for it, and the picture changes too often before it to anchor
+     them. A word of RAM that says the title is up would.
+
 Steps 1 and 2 make the reference real. Step 3 is the one that wins the speed back, and it should
 come out simpler than what it replaces.
 
@@ -330,8 +344,8 @@ As of 2026-11-18, after the order of work:
 - **The JIT's timing** leaves out misses, uncached stores, back-to-back MULTs waiting 4 cycles,
   and pairing across blocks, and comes within the console's tolerance on 57 of 97 `ee_timing`
   tests (ee-hardware.md).
-- **Recipes still at fixed times:** FFX, GT4, Katamari and TTT, which `scripts/recipe-steps` can
-  turn into steps, and whose checkpoints are older than state format 8.
+- **FFX with a console's disc reads:** its recipe's presses at the title need a trigger that
+  knows the title is up, likely a word of RAM (step 7).
 - **Watching the picture on the GPU** costs 16% of the playable emulator's speed while a step
   waits on it, mostly reading the frame back; averaging it into blocks on the GPU and reading the
   answer a couple of fields later would save most of that.

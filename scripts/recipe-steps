@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Turns a recipe's presses and sticks at fixed times into steps that wait for what the game does.
 
-usage: recipe-steps <game> [--to <seconds>] [--games <recipes.toml>]
+usage: recipe-steps <game> [--to <seconds>] [--games <recipes.toml>] [--reuse] [--no-still]
 
 Plays the game's recipe in scripts/games.toml from boot as scripts/play makes checkpoints, to
 --to or its last checkpoint, and notes its milestones, the first read of each file on the disc and
@@ -19,8 +19,11 @@ Taps of one button, each before the last one's hold ends, become one press held 
 "right for 38". The game sees the same button down, without the moments between taps where it
 was up, so a scene may come out a little differently. It prints the steps, to put in place of
 the recipe's presses and sticks; check that the game still gets there, with instant disc reads
-and with a console's. --games reads the recipe from another file, such as an older
-scripts/games.toml.
+and with a console's. Actions made at the same time, as two sticks pushed together, follow one
+another straight away. --games reads the recipe from another file, such as an older
+scripts/games.toml. --reuse makes the steps from the last run's log, in build/recipe-steps,
+without playing the recipe again. --no-still leaves the picture out, for a game whose screens are
+rarely still while it waits for a press, as Katamari Damacy's King, always moving, is.
 """
 
 import argparse
@@ -103,19 +106,34 @@ def still_stretches(log):
     return stretches
 
 
+def held_for(action):
+    """How long an action holds its button or stick, in seconds."""
+    return float(action.split(" for ")[1]) if " for " in action else PRESS_HELD
+
+
 def steps_for(actions, milestones, stills):
     steps = []
     since = 0.0
+    released = 0.0  # When the steps so far have let go of their buttons and sticks
+    last_at = None
     for at, action in actions:
-        # A step waiting for the picture to be still goes in on the first stretch since the step
-        # before that stays still for STILL from when it starts or the step before, whichever is
-        # later; if that's the stretch the press was made on, it goes in then, at or before it.
-        ready = next((max(start, since) + STILL for start, end in stills
-                      if end > since and max(start, since) + STILL <= end), None)
+        if last_at is not None and at - last_at < 0.001:
+            steps.append(action)  # Together with the one before
+            released = max(released, since + held_for(action))
+            continue
+        last_at = at
+        # A step waiting for the picture to be still goes in on the first stretch that stays
+        # still for STILL from when it starts, the step before, or the release of what that held,
+        # whichever is latest; if that's the stretch the press was made on, it goes in then, at or
+        # before it, as the emulator would (src/app/input_script.cpp).
+        begin = max(since, released)
+        ready = next((max(start, begin) + STILL for start, end in stills
+                      if end > begin and max(start, begin) + STILL <= end), None)
         on_screen = next(((start, end) for start, end in stills if start <= at < end), None)
-        if ready is not None and on_screen and on_screen[0] <= ready <= at:
+        if stills and ready is not None and on_screen and on_screen[0] <= ready <= at:
             steps.append(f"{action} after still:{STILL:g}")
             since = ready
+            released = max(released, since + held_for(action))
             continue
         anchors = [(seconds, trigger) for seconds, trigger in milestones if since <= seconds <= at]
         if anchors:
@@ -125,6 +143,7 @@ def steps_for(actions, milestones, stills):
         else:
             steps.append(f"{action} after {round(at - since, 3):g}")
         since = at
+        released = max(released, since + held_for(action))
     return steps
 
 
@@ -133,6 +152,8 @@ def main():
     parser.add_argument("game")
     parser.add_argument("--to", type=float)
     parser.add_argument("--games", type=pathlib.Path, default=GAMES)
+    parser.add_argument("--reuse", action="store_true")
+    parser.add_argument("--no-still", action="store_true")
     options = parser.parse_args()
 
     games = tomllib.loads(options.games.read_text())
@@ -145,13 +166,25 @@ def main():
     end = options.to or max(game.get("checkpoints", [0]) + [actions[-1][0] + 1])
 
     folder = WORK / options.game
+    if not (options.reuse and (folder / "log.txt").exists()):
+        play_recipe(game, actions, end, folder)
+    log = (folder / "log.txt").read_text(errors="replace")
+    stills = [] if options.no_still else still_stretches(log)
+    steps = steps_for(holds_of([a for a in actions if a[0] <= end]), milestones_of(log), stills)
+    print("steps = [")
+    for step in steps:
+        print(f"    {step!r},".replace("'", '"') if '"' not in step else f"    {step!r},")
+    print("]")
+
+
+def play_recipe(game, actions, end, folder):
+    """Plays the recipe as its presses and sticks at fixed times, into `folder`."""
     shutil.rmtree(folder, ignore_errors=True)
     folder.mkdir(parents=True)
     shutil.copy(FORMATTED_CARD, folder / "card.ps2")
     shutil.copy(SETTINGS, folder / "console.cfg")
     arguments = [EMULATOR, "--threaded", "--instant-disc", "--jit", "--stats", "--watch-picture",
-                 "--config",
-                 folder / "console.cfg", "--memcard", folder / "card.ps2", "--disc",
+                 "--config", folder / "console.cfg", "--memcard", folder / "card.ps2", "--disc",
                  ROOT / "roms/discs" / game["disc"], "--bios", BIOS]
     for at, action in actions:
         if at > end:
@@ -165,14 +198,6 @@ def main():
     with open(folder / "log.txt", "wb") as log:
         subprocess.run([str(a) for a in arguments], stdout=log, stderr=subprocess.STDOUT,
                        check=False)
-
-    log = (folder / "log.txt").read_text(errors="replace")
-    steps = steps_for(holds_of([a for a in actions if a[0] <= end]), milestones_of(log),
-                      still_stretches(log))
-    print("steps = [")
-    for step in steps:
-        print(f"    {step!r},".replace("'", '"') if '"' not in step else f"    {step!r},")
-    print("]")
 
 
 if __name__ == "__main__":

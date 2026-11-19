@@ -16,29 +16,35 @@
 
 [ffx]
 disc = "Final Fantasy X (USA).iso"
-# Through the title to NEW GAME, which the cursor isn't on, then through the opening's dialogue.
-presses = ["start@20", "start@23", "up@29", "cross@32", "cross@40", "cross@45", "cross@50",
-           "cross@55", "cross@60", "cross@65", "cross@75", "cross@81", "cross@87", "cross@93",
-           "cross@99", "cross@105", "cross@111", "cross@117", "cross@123", "cross@129",
-           "cross@135", "cross@141", "cross@147", "cross@153", "cross@159", "cross@165",
-           "cross@171", "cross@177", "cross@183", "cross@189", "cross@195", "cross@201",
-           "cross@207", "cross@213", "cross@219", "cross@225", "cross@231", "cross@237",
-           # Down the dock to the fans, through them, and the name screen: Confirm, then Yes.
-           "cross@252", "cross@255", "cross@261", "up@263", "cross@265",
-           # Right to the two women, speaking to them, then down to the kids: "Well, gotta go!"
-           "cross@283.5", "cross@285", "cross@286.5", "cross@288", "cross@289.5", "cross@298",
-           "cross@301", "cross@304", "cross@307", "cross@310", "cross@313", "cross@325",
-           "cross@328", "cross@331", "cross@334", "cross@337", "cross@340", "cross@343",
-           "cross@346", "cross@349", "cross@352", "cross@355", "cross@358",
-           # Through the walk to the highway and the man's story about Jecht.
-           "cross@361", "cross@364", "cross@367", "cross@370", "cross@373", "cross@376",
-           "cross@379", "cross@382", "cross@385", "cross@388", "cross@391", "cross@394",
-           "cross@397", "cross@400", "cross@403", "cross@406", "cross@409", "cross@412",
-           "cross@415", "cross@418", "cross@421", "cross@424", "cross@427", "cross@430",
-           "cross@433", "cross@436", "cross@439", "cross@442", "cross@445", "cross@448",
-           "cross@451", "cross@454", "cross@457", "cross@460"]
-# Up the highway, into the distance, to the stadium.
-sticks = ["left:128,255@242+12", "left:255,128@281+1.5", "left:128,255@317+6", "left:128,0@465+25"]
+# Through the title to NEW GAME, which the cursor isn't on, then through the opening's dialogue,
+# with the moves between. In steps, made by scripts/recipe-steps --no-still, which keep the old
+# presses' times after what the game reads: waiting for the picture to settle pressed in cutscenes
+# that weren't over. With a console's disc reads the title's presses still land on the logos
+# before it; a word of RAM that says the title is up would be the trigger for them.
+steps = [
+    "start after file:LIBSD.IRX +8.577", "start after 3", "up after 6", "cross after 3",
+    "cross after 8", "cross after 5", "cross after 5", "cross after 5", "cross after 5",
+    "cross after 5", "cross after 10", "cross after 6", "cross after 6", "cross after 6",
+    "cross after 6", "cross after 6", "cross after 6", "cross after 6", "cross after 6",
+    "cross after 6", "cross after 6", "cross after 6", "cross after 6", "cross after 6",
+    "cross after 6", "cross after 6", "cross after 6", "cross after 6", "cross after 6",
+    "cross after 6", "cross after 6", "cross after 6", "cross after 6", "cross after 6",
+    "cross after 6", "cross after 6", "cross after 6", "cross after 6",
+    "left:128,255 for 12 after 5", "cross after 10", "cross after 3", "cross after 6", "up after 2",
+    "cross after 2", "left:255,128 for 1.5 after 16", "cross after 2.5", "cross after 1.5",
+    "cross after 1.5", "cross after 1.5", "cross after 1.5", "cross after 8.5", "cross after 3",
+    "cross after 3", "cross after 3", "cross after 3", "cross after 3",
+    "left:128,255 for 6 after 4", "cross after 8", "cross after 3", "cross after 3",
+    "cross after 3", "cross after 3", "cross after 3", "cross after 3", "cross after 3",
+    "cross after 3", "cross after 3", "cross after 3", "cross after 3", "cross after 3",
+    "cross after 3", "cross after 3", "cross after 3", "cross after 3", "cross after 3",
+    "cross after 3", "cross after 3", "cross after 3", "cross after 3", "cross after 3",
+    "cross after 3", "cross after 3", "cross after 3", "cross after 3", "cross after 3",
+    "cross after 3", "cross after 3", "cross after 3", "cross after 3", "cross after 3",
+    "cross after 3", "cross after 3", "cross after 3", "cross after 3", "cross after 3",
+    "cross after 3", "cross after 3", "cross after 3", "cross after 3", "cross after 3",
+    "cross after 3", "cross after 3", "cross after 3", "left:128,0 for 25 after 5",
+]
 # 70: the campfire, the heaviest scene so far. 240: Tidus under the player's control in Zanarkand.
 # 280: named, among the fans on the dock, under control again. 364: over the city, on the way to
 # the stadium. 464: on the highway, the story told, under control. 518: at the stadium, before
@@ -48,14 +54,20 @@ checkpoints = [70, 240, 280, 364, 464, 518, 700]
 [gt4]
 disc = "Gran Turismo 4 (USA) (v2.00).iso"
 # Making game data: OK, a one-letter name ("S"), then OK through the introduction to Arcade Mode,
-# Single Race, the Nurburgring and a Ford.
-presses = ["cross@46", "left@50", "cross@52", "right@54", "cross@56", "cross@60", "cross@64",
-           "cross@68", "cross@72", "cross@76", "cross@80", "cross@84", "cross@88", "cross@92",
-           "cross@96", "cross@100", "cross@104", "cross@108", "cross@112", "cross@116",
-           "cross@120", "cross@124", "cross@128", "cross@132", "cross@136", "cross@140",
-           "cross@144", "cross@148", "cross@152", "cross@156", "cross@160", "cross@164"]
-# 40: the opening film, then the memory card's question. 120: the mode selection. 135: the car
-# selection. 195: the race, the Ford on the grid.
+# Single Race, the Nurburgring and a Ford. In steps, made by scripts/recipe-steps.
+steps = [
+    "cross after file:GT4.VOL +30.166", "left after still:0.5", "cross after still:0.5",
+    "right after still:0.5", "cross after still:0.5", "cross after 7.839", "cross after 4",
+    "cross after 4", "cross after still:0.5", "cross after still:0.5", "cross after 8.965",
+    "cross after still:0.5", "cross after still:0.5", "cross after still:0.5",
+    "cross after still:0.5", "cross after still:0.5", "cross after still:0.5",
+    "cross after still:0.5", "cross after 21.379", "cross after 4", "cross after 4",
+    "cross after still:0.5", "cross after 6.289", "cross after still:0.5", "cross after still:0.5",
+    "cross after 8.965", "cross after 4", "cross after 4", "cross after still:0.5",
+    "cross after 6.446", "cross after 4", "cross after 4",
+]
+# 40: the opening film, then the memory card's question. 120: the title, as Arcade Mode opens on
+# the way to the mode selection. 135: the car selection. 195: the race, the Ford on the grid.
 checkpoints = [40, 120, 135, 195]
 
 [okami]
@@ -115,7 +127,10 @@ tolerance = 0.5
 [ttt]
 disc = "Tekken Tag Tournament (Europe) (Demo).cue"
 # Through the title to ARCADE, then joining at the character select, which waits for a press.
-presses = ["start@20", "cross@25", "cross@38"]
+# In steps, made by scripts/recipe-steps.
+steps = [
+    "start after file:TEKKEN.BIN +8.988", "cross after still:0.5", "cross after 16.483",
+]
 # 9: the PS2 logo, scrambled as a US console shows a European disc's. 30: the character select
 # with its portraits grey, waiting for a player. 42: the character select, with its portraits.
 checkpoints = [9, 30, 42]
@@ -123,37 +138,49 @@ checkpoints = [9, 30, 42]
 [katamari]
 disc = "Katamari Damacy (USA).iso"
 # Yes to starting without saved data, through the King's lessons with Cross and Start, Start to
-# skip the scene after them, and Cross through the first level's opening lines.
-presses = ["left@18", "cross@19", "cross@20", "start@21", "cross@22", "start@23", "cross@24",
-           "start@25", "cross@26", "start@27", "cross@28", "start@29", "cross@30", "start@31",
-           "cross@32", "start@33", "cross@34", "start@35", "cross@36", "start@37", "cross@38",
-           "start@39", "cross@40", "start@41", "cross@42", "start@43", "cross@44", "start@45",
-           "cross@46", "start@47", "cross@48", "start@49", "cross@50", "start@51", "cross@52",
-           "start@53", "cross@54", "start@55", "cross@56", "start@57", "cross@58", "start@59",
-           "cross@60", "start@61", "cross@62", "start@63", "cross@64", "start@65", "cross@66",
-           "start@67", "cross@68", "start@69", "cross@70", "start@71", "cross@72", "start@73",
-           "cross@74", "start@75", "cross@76", "start@77", "cross@78", "start@79", "cross@80",
-           "start@81", "cross@82", "start@83", "cross@84", "start@85", "cross@86",
-           "start@87", "cross@88", "start@89", "cross@90", "start@91", "cross@92",
-           "start@93", "cross@94", "start@95", "cross@96", "start@97", "cross@98",
-           "start@99", "cross@100", "start@101", "cross@102", "start@103", "cross@104",
-           "start@105", "cross@106", "start@107", "cross@108", "start@109", "cross@110",
-           "start@111", "cross@112", "start@113", "cross@114", "start@115", "cross@116",
-           "start@117", "cross@118", "start@119", "cross@120", "start@121", "cross@122",
-           "start@123", "cross@124", "start@125", "cross@126", "start@127", "cross@128",
-           "start@129", "cross@130", "start@131", "cross@132", "start@133", "cross@134",
-           "start@135", "cross@136", "start@137", "cross@138", "start@139", "start@141",
-           "start@143", "cross@155", "cross@156.5", "cross@158", "cross@159.5", "cross@161",
-           "cross@162.5", "cross@164", "cross@165.5", "cross@167", "cross@168.5", "cross@170",
-           "cross@171.5", "cross@173", "cross@174.5", "cross@176", "cross@177.5", "cross@179",
-           "cross@180.5", "cross@182", "cross@183.5", "cross@185", "cross@186.5", "cross@188",
-           "cross@189.5", "cross@191", "cross@192.5", "cross@194", "cross@195.5", "cross@197",
-           "cross@198.5", "cross@200", "cross@201.5", "cross@203", "cross@204.5", "cross@206",
-           "cross@207.5", "cross@209", "cross@210.5", "cross@212", "cross@213.5", "cross@215",
-           "cross@216.5", "cross@218", "cross@219.5", "cross@221", "cross@222.5", "cross@224",
-           "cross@225.5", "cross@227", "cross@228.5", "cross@230"]
+# skip the scene after them, and Cross through the first level's opening lines. In steps, made by
+# scripts/recipe-steps --no-still: the King is never still, so the presses keep the old times
+# after what the game reads.
+steps = [
+    "left after file:FILE_02.BIN +5.286", "cross for 2.017 after 1", "start after 2",
+    "cross after 1", "start after 1", "cross after 1", "start after 1",
+    "cross after file:FILE_00.BIN +0.789", "start after 1", "cross after 1",
+    "start after file:FILE_01.BIN +0.52", "cross after 1", "start after 1", "cross after 1",
+    "start after 1", "cross after 1", "start after 1", "cross after 1", "start after 1",
+    "cross after 1", "start after 1", "cross after 1", "start after 1", "cross after 1",
+    "start after 1", "cross after 1", "start after 1", "cross after 1", "start after 1",
+    "cross after 1", "start after 1", "cross after 1", "start after 1", "cross after 1",
+    "start after 1", "cross after 1", "start after 1", "cross after 1", "start after 1",
+    "cross after 1", "start after 1", "cross after 1", "start after 1", "cross after 1",
+    "start after 1", "cross after 1", "start after 1", "cross after 1", "start after 1",
+    "cross after 1", "start after 1", "cross after 1", "start after 1", "cross after 1",
+    "start after 1", "cross after 1", "start after 1", "cross after 1", "start after 1",
+    "cross after 1", "start after 1", "cross after 1", "start after 1", "cross after 1",
+    "start after 1", "cross after 1", "start after 1", "cross after 1", "start after 1",
+    "cross after 1", "start after 1", "cross after 1", "start after 1", "cross after 1",
+    "start after 1", "cross after 1", "start after 1", "cross after 1", "start after 1",
+    "cross after 1", "start after 1", "cross after 1", "start after 1", "cross after 1",
+    "start after 1", "cross after 1", "start after 1", "cross after 1", "start after 1",
+    "cross after 1", "start after 1", "cross after 1", "start after 1", "cross after 1",
+    "start after 1", "cross after 1", "start after 1", "cross after 1", "start after 1",
+    "cross after 1", "start after 1", "cross after 1", "start after 1", "cross after 1",
+    "start after 1", "cross after 1", "start after 1", "cross after 1", "start after 1",
+    "cross after 1", "start after 1", "cross after 1", "start after 1", "cross after 1",
+    "start after 1", "cross after 1", "start after 1", "cross after 1", "start after 1",
+    "cross after 1", "start after 1", "start after 2", "start after 2", "cross after 12",
+    "cross after 1.5", "cross after 1.5", "cross after 1.5", "cross after 1.5", "cross after 1.5",
+    "cross after 1.5", "cross after 1.5", "cross after 1.5", "cross after 1.5", "cross after 1.5",
+    "cross after 1.5", "cross after 1.5", "cross after 1.5", "cross after 1.5", "cross after 1.5",
+    "cross after 1.5", "cross after 1.5", "cross after 1.5", "cross after 1.5", "cross after 1.5",
+    "cross after 1.5", "cross after 1.5", "cross after 1.5", "cross after 1.5", "cross after 1.5",
+    "cross after 1.5", "cross after 1.5", "cross after 1.5", "cross after 1.5", "cross after 1.5",
+    "cross after 1.5", "cross after 1.5", "cross after 1.5", "cross after 1.5", "cross after 1.5",
+    "cross after 1.5", "cross after 1.5", "cross after 1.5", "cross after 1.5", "cross after 1.5",
+    "cross after 1.5", "cross after 1.5", "cross after 1.5", "cross after 1.5", "cross after 1.5",
+    "cross after 1.5", "cross after 1.5", "cross after 1.5", "cross after 1.5", "cross after 1.5",
+    "left:128,0 for 40 after 5", "right:128,0 for 40",
+]
 # Rolling forward through the first level.
-sticks = ["left:128,0@235+40", "right:128,0@235+40"]
 # 235: the first level, under control.
 checkpoints = [235]
 

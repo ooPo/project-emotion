@@ -85,10 +85,10 @@ after the run ended.
 reference in games: each game in `scripts/games.toml` with an outcome table boots in both, with its
 recipe's steps if it has them, and they must reach the same milestones, the steps among them, within
 the table's tolerance and show the same scene at its picture. A game whose recipe still presses at
-fixed times is left out. A step that never came fails the game, naming the step. The reference runs
-at 8% to 17% of real speed, so the games run side by side. `--keep-reference` reuses the reference's
-runs, to check a change to the playable emulator in a minute. `--instant-disc` reads the disc at
-once, as `scripts/play` does.
+fixed times is left out. When the runs disagree, a step still waiting at the end is named with the
+failure: that's where the recipe broke. The reference runs at 8% to 17% of real speed, so the games
+run side by side. `--keep-reference` reuses the reference's runs, to check a change to the playable
+emulator in a minute. `--instant-disc` reads the disc at once, as `scripts/play` does.
 
 ## The console
 

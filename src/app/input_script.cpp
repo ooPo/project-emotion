@@ -124,6 +124,14 @@ float unlikeness(const std::vector<float>& a, const std::vector<float>& b) {
     return difference / std::max(content, 1.0F);
 }
 
+// How long a step's action holds its button or stick, if it has one.
+Tick held_for(const ScriptStep& step) {
+    if (step.action == ScriptStep::Action::Wait) {
+        return 0;
+    }
+    return step.held != 0 ? step.held : press_held;
+}
+
 } // namespace
 
 std::optional<Pad::Button> button_named(std::string_view name) {
@@ -350,7 +358,10 @@ std::optional<Tick> InputScript::fires_at(Ps2& ps2, const ScriptStep& step, Tick
         return word == step.value ? std::optional{now + step.delay} : std::nullopt;
     }
     case Trigger::Still:
-        if (now >= since_ && now - std::max(picture_.still_since(), since_) >= step.span) {
+        // Counted from when the step before has let go too: a screen that's still while a
+        // button is held may yet move once it's let go, and a press then would land on both.
+        if (now >= released_ &&
+            now - std::max({picture_.still_since(), since_, released_}) >= step.span) {
             return now + step.delay;
         }
         return std::nullopt;
@@ -408,6 +419,7 @@ void InputScript::advance(Ps2& ps2, Tick now) {
             break;
         }
         act(ps2, step, *time, now);
+        released_ = std::max(released_, *time + held_for(step));
         std::println("step {} at {} cycles: {}", done_ + 1, *time / ticks_per_ee_cycle, step.text);
         std::fflush(stdout);
         fired_.push_back({done_, *time});
@@ -443,8 +455,9 @@ bool InputScript::load_progress(const std::filesystem::path& path, Ps2& ps2) {
         }
         // An action that was still under way, or still to come, goes on as it would have.
         const ScriptStep& done = steps_[step];
-        const Tick ends = time + (done.held != 0 ? done.held : press_held);
-        if (done.action != ScriptStep::Action::Wait && ends > now) {
+        const Tick ends = time + held_for(done);
+        released_ = std::max(released_, ends);
+        if (held_for(done) != 0 && ends > now) {
             act(ps2, done, time, now);
         }
         fired_.push_back({step, time});

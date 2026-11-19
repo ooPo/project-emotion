@@ -866,7 +866,8 @@ fault becomes a small test, run on the PS2, fixed, and documented.
       checkpoint (`play --reference`)
 - [x] Input in steps that wait for what the game does, `scripts/recipe-steps` to make them, and
       Sonic's recipe in them
-- [ ] The other recipes in steps: FFX, GT4, Katamari Damacy and TTT
+- [x] The other recipes in steps: GT4 and TTT with stillness, Katamari Damacy and FFX without
+- [ ] FFX's recipe with a console's disc reads: a trigger that knows its title is up
 - [ ] The reference exact beyond its 64-cycle slice: what crosses between processes delivered at
       its own time
 - [ ] The reference faster by plain means: each instruction decoded once, fetches translated

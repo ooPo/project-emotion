@@ -24,7 +24,8 @@ struct Ps2;
 //     start after file:SZ/SONIC.ELF   when the game reads a file on the disc
 //     cross after line:Loaded         when a line of the EE's or IOP's console holds the text
 //     cross after memory:0x3A1F20=5   when a word of RAM holds a value
-//     cross after still:0.5           when the picture hasn't changed for 0.5 s
+//     cross after still:0.5           when the picture hasn't changed for 0.5 s, counted from when
+//                                     the step before let go of its button
 //     cross after change              when the picture changes sharply, as at a cut
 //     wait after file:MOVIE.PSS +3    any of them 3 s later; "wait" does nothing
 //     left:128,0 for 4 after 1        a stick held at a position for 4 s
@@ -124,7 +125,8 @@ private:
 
     std::vector<ScriptStep> steps_;
     std::size_t done_ = 0;
-    Tick since_ = 0; // When the last step happened
+    Tick since_ = 0;    // When the last step happened
+    Tick released_ = 0; // When the buttons and sticks steps hold are let go
     std::vector<Fired> fired_;
 
     std::mutex heard_lock_;
