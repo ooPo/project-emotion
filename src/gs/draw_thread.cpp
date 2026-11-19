@@ -262,8 +262,11 @@ void GsDrawThread::draw_batch(std::span<const Job> batch) {
             texture_reads(primitive).overlaps(drawn_pages);
         const bool moves_target = i > start && !same_targets(batch[start].primitive, primitive) &&
                                   targets.overlaps(drawn_pages);
+        // Each band reads a texture anywhere, but writes only its own rows, so one band could
+        // draw this over what another hasn't yet read for a primitive before it.
+        const bool overwrites_read = targets.overlaps(read_pages);
 
-        if (reads_drawn || moves_target) {
+        if (reads_drawn || moves_target || overwrites_read) {
             flush(i);
         }
         drawn_pages.add(targets);

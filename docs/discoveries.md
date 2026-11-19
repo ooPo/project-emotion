@@ -2870,6 +2870,18 @@ reference's EE timing (`--timed-ee`) and the four domains, it loads the disc's p
 cycles from the reference; the JIT with its block costs, 20 million. So the logo's time on screen
 is the EE's work on it, which one cycle an instruction overstates, and the domains change little.
 
+### The CPU's drawing bands raced over textures
+
+*Surprise,* timing the reference on Shadow of the Colossus, 2026-11-18: three runs from the same
+checkpoint ended on three different frames, with the EE at the same PC, while one drawing band
+(`PS2EMU_GS_THREADS=1`) gave the same frame each time. Each band draws every primitive's rows in
+its part of the screen, so bands run ahead of one another within a segment. A segment ended when a
+primitive read a texture drawn earlier in it, but not when one drew over a texture an earlier one
+read: one band could draw the later primitive before another had sampled the texture for the
+earlier one. Such a primitive now starts a new segment, and the runs agree, with each other and
+with one band. `check-system --software-gs` hadn't seen it: its scenes don't draw over textures
+in one batch.
+
 ### Presses at fixed times don't survive a change in disc speed
 
 *Surprise,* holding games to the reference by outcomes (`scripts/outcomes`), 2026-11-18. Sonic's
