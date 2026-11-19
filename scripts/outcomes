@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Holds the playable emulator to the reference by what games do (docs/layers.md).
 
-usage: outcomes [--only <text>] [--keep-reference] [--instant-disc] [--jobs <n>]
+usage: outcomes [--only <text>] [--keep-reference] [--fresh] [--instant-disc] [--jobs <n>]
 
 Each game in scripts/games.toml with an outcome table boots with its recipe's steps, if any, which
 wait for what the game does (src/app/input_script.h), a freshly formatted memory card and the
@@ -13,8 +13,14 @@ and the first read of each file on the disc, in the same order, each within the 
 milestone holding `picture` must show the same scene (scripts/outcome.py).
 
 The reference runs at about a tenth of real speed, so half a minute of a game takes some minutes;
-the games run side by side, --jobs at a time. --keep-reference uses the reference's runs from last
-time, to check a change to the playable emulator alone. --instant-disc gives the playable emulator
+the games run side by side, --jobs at a time (6 unless told; 10 was no faster), the longest first,
+so that the pass takes about as long as its longest game, Katamari Damacy's half hour. A reference run is kept with
+what it depended on: the emulator's build, the BIOS, the console settings and memory card it
+started from, the disc, and the game's steps and outcome table. While none of those changes, it's
+used again, so a pass after a change to one game's recipe, or one repeated, runs only what it
+must; --fresh runs them all again. A rebuild changes the build, so every reference runs again:
+--keep-reference uses the reference's runs from last time regardless, to check a change to the
+playable emulator alone. --instant-disc gives the playable emulator
 instant disc reads, as scripts/play does, which loads sooner and so may well fall outside the
 tolerance; the milestones' order is still worth seeing.
 
@@ -24,6 +30,8 @@ milestone and the last frame.
 
 import argparse
 import concurrent.futures
+import hashlib
+import json
 import os
 import pathlib
 import re
@@ -72,16 +80,45 @@ def run(game, table, folder, flags):
     return time.monotonic() - started
 
 
-def check(name, game, options):
+def file_hash(path):
+    return hashlib.sha256(pathlib.Path(path).read_bytes()).hexdigest()
+
+
+def reference_key(game):
+    """What a reference run depends on. The disc stands for itself by its name and size."""
+    disc = ROOT / "roms/discs" / game["disc"]
+    return {"emulator": file_hash(EMULATOR), "bios": file_hash(BIOS),
+            "settings": file_hash(SETTINGS), "card": file_hash(FORMATTED_CARD),
+            "disc": [game["disc"], disc.stat().st_size], "steps": game.get("steps", []),
+            "outcome": game["outcome"]}
+
+
+def kept_reference(folder):
+    """The record kept beside a reference run: its key and how long it took."""
+    try:
+        return json.loads((folder / "key.json").read_text())
+    except (OSError, ValueError):
+        return {}
+
+
+def check(name, game, options, key):
     table = game["outcome"]
     folder = WORK / name
     reference, playable = folder / "reference", folder / "playable"
     flags = PLAYABLE + (["--instant-disc"] if options.instant_disc else [])
     took = {}
-    if not (options.keep_reference and (reference / "log.txt").exists()):
+    complete = (reference / "log.txt").exists() and (reference / "milestone.ppm").exists()
+    if options.keep_reference and complete:
+        took["reference kept"] = 0
+    elif not options.fresh and complete and kept_reference(reference).get("key") == key:
+        took["reference unchanged"] = 0
+    else:
         took["reference"] = run(game, table, reference, REFERENCE)
+        (reference / "key.json").write_text(json.dumps({"key": key,
+                                                         "seconds": took["reference"]}))
     took["playable"] = run(game, table, playable, flags)
-    spent = ", ".join(f"{which} {seconds:.0f} s" for which, seconds in took.items())
+    spent = ", ".join(f"{which} {seconds:.0f} s" if seconds else which
+                      for which, seconds in took.items())
     # A step still waiting when a run ended is where the recipe broke, if the runs disagree; a
     # recipe longer than the runs leaves one waiting in both, which is no fault.
     stalled = []
@@ -104,8 +141,9 @@ def main():
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--only", default="")
     parser.add_argument("--keep-reference", action="store_true")
+    parser.add_argument("--fresh", action="store_true")
     parser.add_argument("--instant-disc", action="store_true")
-    parser.add_argument("--jobs", type=int, default=4)
+    parser.add_argument("--jobs", type=int, default=6)
     options = parser.parse_args()
 
     for needed, how in [(EMULATOR, "build the release preset"), (BIOS, "it's needed"),
@@ -116,21 +154,31 @@ def main():
 
     games = tomllib.loads(GAMES.read_text())
     # Presses at fixed times would land elsewhere in another layout, so a game with them is left
-    # out until its recipe is in steps (scripts/recipe-steps).
+    # out until its recipe is in steps (scripts/recipe-steps). One with none to make is in.
     chosen = {name: game for name, game in games.items()
-              if "outcome" in game and "presses" not in game and options.only in name
+              if "outcome" in game and not game.get("presses") and options.only in name
               and (ROOT / "roms/discs" / game["disc"]).exists()}
     if not chosen:
         sys.exit("no game in scripts/games.toml has an outcome table and its disc")
 
+    # The longest first, as long as they took last time, so that none starts late and ends last.
+    keys = {name: reference_key(game) for name, game in chosen.items()}
+    def expected(name):
+        kept = kept_reference(WORK / name / "reference")
+        if not options.fresh and kept.get("key") == keys[name]:
+            return 0.0  # It won't run
+        return kept.get("seconds", chosen[name]["outcome"]["seconds"] * 10.0)
+    order = sorted(chosen, key=expected, reverse=True)
+
+    started = time.monotonic()
     with concurrent.futures.ThreadPoolExecutor(options.jobs) as pool:
-        futures = [pool.submit(check, name, game, options) for name, game in chosen.items()]
+        futures = [pool.submit(check, name, chosen[name], options, keys[name]) for name in order]
         results = []
         for future in concurrent.futures.as_completed(futures):
             results.append(future.result())
             print(results[-1], flush=True)
     failed = sum(result.startswith("FAIL") for result in results)
-    print(f"{len(results) - failed} passed, {failed} failed")
+    print(f"{len(results) - failed} passed, {failed} failed, in {time.monotonic() - started:.0f} s")
     sys.exit(1 if failed else 0)
 
 

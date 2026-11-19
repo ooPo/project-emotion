@@ -2890,8 +2890,18 @@ JIT: its presses are timed for `scripts/play`'s instant reads, and land elsewher
 reads, games reach the same milestones in the same order 3.3 to 4.2 s sooner. Games booted
 without presses agree with the reference to a quarter of a second.
 
-## Still unexplained
+### An empty recipe left games out of the outcomes
 
+*Surprise,* five games had silently dropped out of `scripts/outcomes`, 2026-11-19. Okami, Shadow of
+the Colossus, Jak, Tekken 5 and Disgaea have `presses = []`, nothing to press, and the filter that
+left out recipes still pressing at fixed times asked only whether `presses` was there, so since
+recipes took steps every pass checked five games and said nothing of the rest. It now leaves out
+only a recipe with presses in it, and all ten agree with the reference. Timing the pass showed it's
+as long as its longest game, Katamari Damacy's reference at 25 minutes: six games at a time took
+1731 s, ten 1763 s. Kept reference runs, used again while nothing they depended on changed, bring a
+pass with nothing changed to 433 s.
+
+## Still unexplained
 
 - What the block at `0x1A000000` is.
 - What `0x1000F100`–`0x1000F150`, `0x1000F410`–`0x1000F490` and `0x1000F500` do.
