@@ -128,22 +128,17 @@ private:
 
     u32 code_bytes() const { return static_cast<u32>(unit_.code().size()); }
 
-    // Upper instructions as decoded, by pair, for as long as each word stays the same. Nothing
-    // needs to know when micro memory changes, since a changed word decodes again.
-    struct DecodedUpper {
-        u32 raw = 0;
-        VuUpperOp op;
-        bool valid = false;
-    };
-    std::vector<DecodedUpper> decoded_upper_;
-    // The registers each pair reads and writes, as the hazards see them, kept the same way.
-    struct DecodedAccess {
+    // Each pair as decoded, for as long as its words stay the same: the upper instruction, and the
+    // registers the pair reads and writes, as the hazards see them. Nothing needs to know when
+    // micro memory changes, since a changed word decodes again.
+    struct DecodedPair {
         u32 lower = 0;
         u32 upper = 0;
+        VuUpperOp op;
         VuAccess access;
         bool valid = false;
     };
-    std::vector<DecodedAccess> decoded_access_;
+    std::vector<DecodedPair> decoded_;
 
     Scheduler& scheduler_;
     EventType run_event_;

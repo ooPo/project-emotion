@@ -58,8 +58,7 @@ constexpr u32 upper_destination(u32 raw) {
 } // namespace
 
 VuCore::VuCore(Scheduler& scheduler, VectorUnits& units, u32 index)
-    : decoded_upper_((index == 0 ? units.vu0() : units.vu1()).code().size() / instruction_size),
-      decoded_access_(decoded_upper_.size()),
+    : decoded_((index == 0 ? units.vu0() : units.vu1()).code().size() / instruction_size),
       scheduler_{scheduler},
       run_event_{scheduler.register_event(std::format("vu{}.run", index), [this](u32) { run(); })},
       units_{units}, unit_{index == 0 ? units.vu0() : units.vu1()}, index_{index} {}
@@ -431,12 +430,11 @@ bool VuCore::step() {
     pc_ = this_pc + instruction_size;
 
     // The pair waits for what it reads, then for what lands meanwhile.
-    DecodedAccess& decoded_access =
-        decoded_access_[(this_pc & (code_bytes() - 1)) / instruction_size];
-    if (!decoded_access.valid || decoded_access.lower != lower || decoded_access.upper != upper) {
-        decoded_access = {lower, upper, vu_access(lower, upper), true};
+    DecodedPair& decoded = decoded_[(this_pc & (code_bytes() - 1)) / instruction_size];
+    if (!decoded.valid || decoded.lower != lower || decoded.upper != upper) {
+        decoded = {lower, upper, decode_vu_upper(upper), vu_access(lower, upper), true};
     }
-    const VuAccess& access = decoded_access.access;
+    const VuAccess& access = decoded.access;
     wait_for_operands(access);
     settle_results();
 
@@ -445,11 +443,6 @@ bool VuCore::step() {
     }
 
     if ((upper & 0x7FF) != upper_nop) {
-        // Decoded once, while the word stays the same.
-        DecodedUpper& decoded = decoded_upper_[(this_pc & (code_bytes() - 1)) / instruction_size];
-        if (!decoded.valid || decoded.raw != upper) {
-            decoded = {upper, decode_vu_upper(upper), true};
-        }
         if (decoded.op.run != nullptr) {
             decoded.op.run(unit_, decoded.op.fields);
         } else if (warned_(upper & 0x7FF)) {
@@ -550,10 +543,8 @@ void VuCore::wait_for_operands(const VuAccess& access) {
             }
         }
     }
-    for (u32 reg = 1; reg < 16; ++reg) {
-        if (((access.vi_reads >> reg) & 1) != 0) {
-            ready = std::max(ready, registers.vi_ready[reg]);
-        }
+    for (u32 reads = access.vi_reads & 0xFFFEu; reads != 0; reads &= reads - 1) {
+        ready = std::max(ready, registers.vi_ready[std::countr_zero(reads)]);
     }
     registers.cycle = ready;
 }
