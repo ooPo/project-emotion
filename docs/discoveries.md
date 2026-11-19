@@ -2913,8 +2913,12 @@ VU's own bookkeeping (stepping pairs, waiting for operands, the lower instructio
 events, the switching between parts of the machine, take 3% to 10%. Inside the EE, the issue
 step is the most, a fifth of Sonic's thread, and a quarter of that is one lookup in the bus's page
 table, to see whether code is cached: the table holds an entry for each 4 KB of the 4 GB space, 32
-MB, so the lookup misses the host's caches. A third of `step()` is calling and leaving it, once
-for each instruction.
+MB, so the lookup misses the host's caches; kept with the page of code instead, Sonic ran 3.5%
+faster. A third of `step()`'s samples fell on its first and last lines, which looked like the cost
+of calling it for each instruction, but inlining it made Sonic 9% slower: those samples were the
+calls before them, landing late. And VU1's results loop went over all fifteen integer registers
+for each pair to find the ones loaded; going over only those made Katamari 6% faster. All three
+leave the reference's runs exactly as they were.
 
 ## Still unexplained
 

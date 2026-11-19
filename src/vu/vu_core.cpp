@@ -570,10 +570,8 @@ void VuCore::note_results(const VuAccess& access) {
             }
         }
     }
-    for (u32 reg = 1; reg < 16; ++reg) {
-        if (((access.vi_loads >> reg) & 1) != 0) {
-            registers.vi_ready[reg] = ready;
-        }
+    for (u32 loads = access.vi_loads & 0xFFFEu; loads != 0; loads &= loads - 1) {
+        registers.vi_ready[std::countr_zero(loads)] = ready;
     }
 }
 

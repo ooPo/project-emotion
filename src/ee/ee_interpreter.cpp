@@ -402,13 +402,14 @@ const EeInterpreter::DecodedWord& EeInterpreter::fetch(EeState& state, u32 addre
         if (decoded.empty()) {
             decoded.resize(words_per_page);
         }
-        fetch_page_ = {page, context, state.tlb_generation, {frame, false, target.cache}, host,
-                       decoded.data()};
+        fetch_page_ = {page,  context, state.tlb_generation, frame, cached_fetch(target),
+                       host, decoded.data()};
     }
 
     const u32 offset = address & offset_mask;
     if (timed_) {
-        fetch_target_ = {fetch_page_.frame.address | offset, false, fetch_page_.frame.cache};
+        fetch_address_ = fetch_page_.frame | offset;
+        fetch_cached_ = fetch_page_.cached;
     }
     u32 raw;
     std::memcpy(&raw, fetch_page_.host + offset, sizeof(raw));
@@ -419,14 +420,16 @@ const EeInterpreter::DecodedWord& EeInterpreter::fetch(EeState& state, u32 addre
     return word;
 }
 
+// The BIOS's ROM is taken to be cached however it's reached, as its timing isn't measured.
+bool EeInterpreter::cached_fetch(const EeTranslation& target) const {
+    return target.address >= main_memory_end ||
+           (target.cache == EeCacheMode::Cached && !target.scratchpad &&
+            bus_.host(target.address) != nullptr);
+}
+
 void EeInterpreter::issue(EeState& state, u32 address, const ee_timing::Decoded& decoded) {
-    // The BIOS's ROM is taken to be cached however it's reached, as its timing isn't measured.
-    const EeTranslation& from = fetch_target_;
-    const bool cached = from.address >= main_memory_end ||
-                        (from.cache == EeCacheMode::Cached && !from.scratchpad &&
-                         bus_.host(from.address) != nullptr);
     const ee_timing::Issue issue =
-        state.timing.issue(decoded, address, state.cycles, from.address, cached);
+        state.timing.issue(decoded, address, state.cycles, fetch_address_, fetch_cached_);
     if (issue.spent != 0) {
         spend(state, 1);
     }
@@ -547,7 +550,8 @@ template <class T> T EeInterpreter::load(EeState& state, u32 address, EeAccess a
 
     const EeTranslation target = translate(state, address, access);
     if (timed_ && access == EeAccess::Fetch) {
-        fetch_target_ = target;
+        fetch_address_ = target.address;
+        fetch_cached_ = cached_fetch(target);
     }
     T value;
     if (target.scratchpad) {

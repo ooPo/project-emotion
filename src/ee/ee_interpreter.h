@@ -186,7 +186,11 @@ private:
     Bus& bus_;
     VectorUnits* vector_units_;
     bool timed_ = false;
-    EeTranslation fetch_target_{}; // Where the last fetch went, for the timing
+    // Where the last fetch went, physically, and whether through the instruction cache, for the
+    // timing.
+    u32 fetch_address_ = 0;
+    bool fetch_cached_ = false;
+    bool cached_fetch(const EeTranslation& target) const;
     TraceHook trace_hook_;
     Breakpoint breakpoint_;
     u32 breakpoint_address_ = 0;
@@ -229,7 +233,8 @@ private:
         u32 page = no_page;
         u32 context = 0;
         u32 tlb_generation = 0;
-        EeTranslation frame{}; // Where the page's first word is
+        u32 frame = 0;       // Where the page's first word is, physically
+        bool cached = false; // Whether its fetches go through the instruction cache
         const u8* host = nullptr;
         DecodedWord* decoded = nullptr; // The page's words, which never move once made
     };
