@@ -7,6 +7,7 @@
 #include "sim/scheduler.h"
 #include "vu/vector_unit.h"
 #include "vu/vu_arithmetic.h"
+#include "vu/vu_hazards.h"
 
 #include <functional>
 #include <memory>
@@ -135,6 +136,14 @@ private:
         bool valid = false;
     };
     std::vector<DecodedUpper> decoded_upper_;
+    // The registers each pair reads and writes, as the hazards see them, kept the same way.
+    struct DecodedAccess {
+        u32 lower = 0;
+        u32 upper = 0;
+        VuAccess access;
+        bool valid = false;
+    };
+    std::vector<DecodedAccess> decoded_access_;
 
     Scheduler& scheduler_;
     EventType run_event_;

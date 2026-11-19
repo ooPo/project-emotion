@@ -339,10 +339,12 @@ void EeInterpreter::step(EeState& state) {
             address_error(state, address, EeException::AddressErrorLoad);
         }
 
-        const EeInstruction in{load<u32>(state, address, EeAccess::Fetch)};
-        ee_timing::Decoded timing;
+        const DecodedWord& word = fetch(state, address);
+        const EeInstruction in{word.raw};
+        const ee_timing::Decoded timing = word.timing;
+        const EeOp op = word.op;
         if (timed_) {
-            timing = issue(state, address, in.raw);
+            issue(state, address, timing);
             issued = true;
         }
 
@@ -353,7 +355,6 @@ void EeInterpreter::step(EeState& state) {
         state.pc = state.next_pc;
         state.next_pc += 4;
 
-        const EeOp op = decode_ee(in);
         if (raises_always(op)) {
             executing_ = address;
             if (timed_) {
@@ -377,13 +378,53 @@ void EeInterpreter::step(EeState& state) {
     }
 }
 
-ee_timing::Decoded EeInterpreter::issue(EeState& state, u32 address, u32 raw) {
+const EeInterpreter::DecodedWord& EeInterpreter::fetch(EeState& state, u32 address) {
+    constexpr u32 page_bits = 12;
+    constexpr u32 offset_mask = (1u << page_bits) - 1;
+    constexpr u32 mode_mask = 0x1F; // KSU, ERL and EXL, as translate() keys its answers.
+    constexpr u32 asid_mask = 0xFF;
+
+    const u32 page = address >> page_bits;
+    const u32 context =
+        (state.cop0[cop0::status] & mode_mask) << 8 | (state.cop0[cop0::entry_hi] & asid_mask);
+    if (fetch_page_.page != page || fetch_page_.context != context ||
+        fetch_page_.tlb_generation != state.tlb_generation) {
+        const EeTranslation target = translate(state, address, EeAccess::Fetch);
+        const u32 frame = target.address & ~offset_mask;
+        const u8* host = target.scratchpad ? nullptr : bus_.host(frame);
+        if (host == nullptr) {
+            fetch_page_.page = no_page;
+            const u32 raw = load<u32>(state, address, EeAccess::Fetch);
+            uncached_word_ = {raw, true, decode_ee(EeInstruction{raw}), ee_timing::decode(raw)};
+            return uncached_word_;
+        }
+        std::vector<DecodedWord>& decoded = decoded_pages_[frame >> page_bits];
+        if (decoded.empty()) {
+            decoded.resize(words_per_page);
+        }
+        fetch_page_ = {page, context, state.tlb_generation, {frame, false, target.cache}, host,
+                       decoded.data()};
+    }
+
+    const u32 offset = address & offset_mask;
+    if (timed_) {
+        fetch_target_ = {fetch_page_.frame.address | offset, false, fetch_page_.frame.cache};
+    }
+    u32 raw;
+    std::memcpy(&raw, fetch_page_.host + offset, sizeof(raw));
+    DecodedWord& word = fetch_page_.decoded[offset / 4];
+    if (!word.valid || word.raw != raw) {
+        word = {raw, true, decode_ee(EeInstruction{raw}), ee_timing::decode(raw)};
+    }
+    return word;
+}
+
+void EeInterpreter::issue(EeState& state, u32 address, const ee_timing::Decoded& decoded) {
     // The BIOS's ROM is taken to be cached however it's reached, as its timing isn't measured.
     const EeTranslation& from = fetch_target_;
     const bool cached = from.address >= main_memory_end ||
                         (from.cache == EeCacheMode::Cached && !from.scratchpad &&
                          bus_.host(from.address) != nullptr);
-    const ee_timing::Decoded decoded = ee_timing::decode(raw);
     const ee_timing::Issue issue =
         state.timing.issue(decoded, address, state.cycles, from.address, cached);
     if (issue.spent != 0) {
@@ -391,7 +432,6 @@ ee_timing::Decoded EeInterpreter::issue(EeState& state, u32 address, u32 raw) {
     }
     state.stall += issue.wait;
     state.timing.stall_at_issue = state.stall;
-    return decoded;
 }
 
 namespace {

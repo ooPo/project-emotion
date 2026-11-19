@@ -870,8 +870,8 @@ fault becomes a small test, run on the PS2, fixed, and documented.
 - [ ] FFX's recipe with a console's disc reads: a trigger that knows its title is up
 - [ ] The reference exact beyond its 64-cycle slice: what crosses between processes delivered at
       its own time
-- [ ] The reference faster by plain means: each instruction decoded once, fetches translated
-      once a page
+- [x] The reference faster by plain means: each instruction decoded once, fetches within a page
+      without translating again; 1.35 to 1.42 times on the BIOS menu and Sonic
 - [ ] The probes on the reference
 - [ ] The JIT's timing closer to the console: misses, uncached stores, MULTs back to back,
       pairing across blocks

@@ -145,12 +145,23 @@ private:
     void execute(EeState& state, EeOp op, EeInstruction in, u32 address);
     // With timing, issues a fetched instruction: spends its first cycle unless it pairs with the
     // one before, and puts what it waits to issue into state.stall.
-    ee_timing::Decoded issue(EeState& state, u32 address, u32 raw);
+    void issue(EeState& state, u32 address, const ee_timing::Decoded& decoded);
     // Then, once it has run, records when its result is ready.
     void retire(EeState& state, const ee_timing::Decoded& decoded, u32 address,
                 bool in_delay_slot);
 
     EeTranslation translate(EeState& state, u32 address, EeAccess access);
+
+    // An instruction as fetched: its word, and its decoding for execution and for the timing.
+    struct DecodedWord {
+        u32 raw = 0;
+        bool valid = false;
+        EeOp op{};
+        ee_timing::Decoded timing;
+    };
+    // Fetches the instruction at `address`, as a load of its word would, but decoding each word of
+    // memory once rather than each time it runs (see fetch_page_).
+    const DecodedWord& fetch(EeState& state, u32 address);
     void skip_idle_loop(EeState& state, u32 branch_address);
     void skip_poll_loop(EeState& state, u32 branch_address) {
         if (poll_skip_) {
@@ -208,4 +219,21 @@ private:
     static constexpr std::size_t remembered_pages = 256;
 
     std::array<std::array<TranslatedPage, remembered_pages>, 3> translated_pages_;
+
+    // The page the last fetch came from: while its translation holds, a fetch within it reads host
+    // memory directly. Each word's decoding is kept by physical page, beside the word it was
+    // decoded from, and used while memory still holds that word, so nothing need watch writes.
+    // Only plain memory is kept; a fetch from anything else goes through load() as before.
+    static constexpr std::size_t words_per_page = 1024;
+    struct FetchPage {
+        u32 page = no_page;
+        u32 context = 0;
+        u32 tlb_generation = 0;
+        EeTranslation frame{}; // Where the page's first word is
+        const u8* host = nullptr;
+        DecodedWord* decoded = nullptr; // The page's words, which never move once made
+    };
+    FetchPage fetch_page_;
+    std::unordered_map<u32, std::vector<DecodedWord>> decoded_pages_;
+    DecodedWord uncached_word_; // A fetch from elsewhere, decoded each time
 };

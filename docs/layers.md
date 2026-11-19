@@ -334,11 +334,15 @@ As of 2026-11-18, after the order of work:
 - **The reference is exact only within a slice.** What one process does reaches another in its
   domain up to 64 cycles late ("Skipping, measured"). Delivering what crosses between processes
   at its own time would close it.
-- **The reference's speed.** Games run at 8% to 17% of real speed, all on one thread: in Sonic,
-  the EE interpreter with its timing takes about 85% of it, and in Shadow of the Colossus the VU
-  interpreter with exact floats about 23%. Plain means fit: decoding each instruction once, not
-  twice per step, and translating fetches once a page. Drawing, on 8 threads of its own, kept it
-  waiting under 0.4 s in runs of minutes.
+- **The reference's speed.** Games ran at 8% to 17% of real speed, all on one thread: in Sonic,
+  the EE interpreter with its timing took about 85% of it, and in Shadow of the Colossus the VU
+  interpreter with exact floats about 23%. Drawing, on 8 threads of its own, kept it waiting
+  under 0.4 s in runs of minutes. Since 2026-11-18 the interpreter decodes each word of memory
+  once, kept beside the word so that a changed word decodes again, and fetches within a page read
+  host memory without translating again; the VUs keep each pair's register use the same way. The
+  BIOS menu went from 27% to 37% of real speed, 3 s of Sonic from 15% to 22%, and Shadow of the
+  Colossus from 5.5% to 6.0%, with the same results. What's left of the EE's time is the timing
+  model's own work for each instruction, spread over its scoreboard, pairing and fetch.
 - **The probes on the reference.** They run on the default machine, which gives the same work;
   timing probes beyond `ee-timing` should run on `--reference`.
 - **The JIT's timing** leaves out misses, uncached stores, back-to-back MULTs waiting 4 cycles,

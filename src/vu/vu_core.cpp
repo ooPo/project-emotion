@@ -59,6 +59,7 @@ constexpr u32 upper_destination(u32 raw) {
 
 VuCore::VuCore(Scheduler& scheduler, VectorUnits& units, u32 index)
     : decoded_upper_((index == 0 ? units.vu0() : units.vu1()).code().size() / instruction_size),
+      decoded_access_(decoded_upper_.size()),
       scheduler_{scheduler},
       run_event_{scheduler.register_event(std::format("vu{}.run", index), [this](u32) { run(); })},
       units_{units}, unit_{index == 0 ? units.vu0() : units.vu1()}, index_{index} {}
@@ -430,7 +431,12 @@ bool VuCore::step() {
     pc_ = this_pc + instruction_size;
 
     // The pair waits for what it reads, then for what lands meanwhile.
-    const VuAccess access = vu_access(lower, upper);
+    DecodedAccess& decoded_access =
+        decoded_access_[(this_pc & (code_bytes() - 1)) / instruction_size];
+    if (!decoded_access.valid || decoded_access.lower != lower || decoded_access.upper != upper) {
+        decoded_access = {lower, upper, vu_access(lower, upper), true};
+    }
+    const VuAccess& access = decoded_access.access;
     wait_for_operands(access);
     settle_results();
 
