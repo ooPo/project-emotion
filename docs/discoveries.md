@@ -490,18 +490,10 @@ EE's bus: the drive's registers are on both ([iop-hardware.md](iop-hardware.md#t
 
 ### SPU2 status and the BIOS's sound drivers
 
-*Observed.* The `SPU:T/O [wait (reset)]` messages came from answering `STATX` with bit 7
-always set. Disassembling `LIBSD` and `CLEARSPU` from ROM shows three separate waits:
-after enabling a core a driver wants `STATX & 0x7FF` to be zero, before a transfer it
-waits for bit 10 to clear, with no timeout in one place, and in its DMA callback it waits
-for bit 7 to rise.
-
-*Decision.* `STATX` is now zero after enabling, loses bit 7 when `ATTR` picks a transfer
-mode, and gains it when the DMA channel finishes. Port transfers finish at once, so bit
-10 stays clear.
-
-*Observed.* `ATTR` bit 14 unmutes, as on the PS1. Reading it as a mute bit gave a perfectly
-silent run with every voice keyed on correctly, since both cores write `0xC000`.
+*Observed.* The `SPU:T/O [wait (reset)]` messages came from answering `STATX` with bit 7 always
+set: disassembling LIBSD and CLEARSPU showed three separate waits on it. And `ATTR` bit 14
+unmutes, as on the PS1: read as a mute bit, it gave a perfectly silent run with every voice keyed
+on correctly ([spu2-hardware.md](spu2-hardware.md#status-and-attributes)).
 
 ### Halfword writes to IOP DMA registers
 
@@ -511,19 +503,9 @@ read as a 12 MB transfer. Channel registers now merge partial writes
 
 ### How the BIOS's sound starts
 
-*Observed.* The menu sound uses core 1 and `KON` on voices across both halves, and
-`EVOL` on core 1 climbs slowly from zero to `0x13D2` over a second, so part of the
-intended swell is its reverb.
-
-*Observed.* The BIOS's reverb values match the shape of the PS1's presets, with `IN_COEF`
-at `0x8000`, and the registers keep the PS1's order as 32-bit pairs, so the PS1's reverb
-formulas apply. Sound is written ahead of a moving cursor and read back when the cursor
-reaches it, so in a delay line the writer has the larger offset. Adding reverb raises the
-BIOS sound's level by 5 to 20 percent, and it stays stable.
-
-*Unknown.* Reverb runs at half rate with plain averaging, not the real filters. Voice
-interpolation is linear, because the real Gaussian table isn't to hand. Nobody has yet
-listened to the recording against hardware.
+*Observed.* The menu's swell is partly its reverb, whose registers keep the PS1's order and
+presets' shape, so the PS1's formulas went in first. They ran at half rate with plain averaging,
+which a console later replaced with PCSX2's filters ([spu2-hardware.md](spu2-hardware.md#reverb)).
 
 ### The IPU's first half
 
@@ -1638,20 +1620,10 @@ to say so, or a stale block runs, and the second is part of saved states.
 
 ### The SPU2's voices, as the PlayStation's
 
-*Decision.* The SPU2's voices now do what psx-spx describes for the PlayStation's SPU, which they
-descend from; none of it has been checked on a PS2 yet.
-
-- **Interpolation** is the 4-point Gaussian filter, through psx-spx's 512-entry table, weighing
-  the last four samples by the top eight bits of the voice's fraction. It isn't quite unity: a
-  constant 0x4000 at position 0 comes out as 16318.
-- **Pitch** past 0x3FFF becomes 0x4000. With PMON, the previous voice's output, plus 0x8000, scales
-  the step, with psx-spx's sign glitch for pitches past 0x7FFF. Voice 0 can't be modulated.
-- **Noise** is one 16-bit shift register a core, clocked by the attributes' shift and step, and a
-  voice in NON plays it in place of its samples while still stepping through them, so its end
-  flags and address carry on.
-- **Volume sweeps**, for voices and the master volume, step as an envelope does, from wherever the
-  volume was, and a voice's current volume reads back at offsets 0xC and 0xE. Sweeps carry on
-  whether the voice plays or not.
+*Decision.* The SPU2's voices took what psx-spx describes for the PlayStation's SPU, which they
+descend from: the Gaussian interpolation, pitch modulation, noise and volume sweeps. A console
+later confirmed the interpolation, with a change to its rounding; the rest is still psx-spx's
+([spu2-hardware.md](spu2-hardware.md#what-the-emulator-takes-from-the-playstation-unmeasured)).
 
 *Observed.* Each core's state grew by the sweeps and the noise, so saved states from before
 don't load, and the benchmark scenes' states were made again. The system checks' pictures didn't
@@ -2223,7 +2195,7 @@ which games poll to follow a stream, is where the voice fetches next, four halfw
 what it plays, with a block's flags taken then; a voice never stops, and an end without repeat
 mutes it and sends it on from the loop. The voices were rebuilt around a fetch pointer and a
 queue of four halfwords, and the suite's 37 tests now match. With these, a voice that games had
-released keeps running silently, as on a console.
+released keeps running silently, as on a console ([spu2-hardware.md](spu2-hardware.md#voices)).
 
 ### What the SPU2 writes back, and the mixer it showed
 
@@ -2237,7 +2209,7 @@ from it, and both were empty; read in time, every sample differed. What's heard 
 samples and a step ahead of the fetching that NAX shows, and the interpolation sums before it
 shifts. With those, 966 of 971 samples match. The mixer had the output mix's voices and external
 input swapped, muted a whole core where bit 14 only gates its voices, ignored a core's input
-without AutoDMA, and rounded volumes toward zero.
+without AutoDMA, and rounded volumes toward zero ([spu2-hardware.md](spu2-hardware.md#mixing)).
 
 ### Reverb, held to a console
 
@@ -2249,7 +2221,8 @@ But two samples late, until the filters took the current sample too and the righ
 first; and the crossed lines, which carry from one side to the other, came out early on one side
 and late on the other until the cursor moved on between the two sides' steps. Now every path
 matches within one. Along the way, reading sound RAM back twice cut the console off the network,
-until the probe masked the DMA channel's interrupt it never handled.
+until the probe masked the DMA channel's interrupt it never handled
+([spu2-hardware.md](spu2-hardware.md#reverb)).
 
 ### The GIF's packets, held to a console
 
@@ -2314,14 +2287,15 @@ to a halfword, with a block's header read along with its first halfword. A data 
 raises the IRQ at the address after it too, a DMA read only where it reads, and the reverb only
 as it writes, never as it reads (`scripts/iop-probe --only irq`). Under ps2link the IOP has the
 SPU2's interrupt enabled with nothing to answer it, which may be what twice cut the console off
-the network: the probes now mask it.
+the network: the probes now mask it ([spu2-hardware.md](spu2-hardware.md#the-irq)).
 
 ### AutoDMA takes a block per half played, and leaves what it played
 
 *Measured.* With AutoDMA, a core takes a block each time it finishes half its buffer, into the
 half just played, and none up front; it plays from the same free-running position as without
 AutoDMA, and doesn't clear what it played. The emulator had taken two blocks at once, reset the
-position, and zeroed each sample played (`scripts/iop-probe --only autodma`).
+position, and zeroed each sample played (`scripts/iop-probe --only autodma`,
+[spu2-hardware.md](spu2-hardware.md#autodma)).
 
 ### SPR-to with TTE writes the whole tag into the scratchpad
 
@@ -2824,12 +2798,9 @@ the console's to within 5%: what had looked like the SIF's latency was mostly th
 - How the IPU's inverse DCT rounds near halves: two coefficients differ from the exact transform
   by 1 only within 0.021 of a half, and no fixed-point transform tried fits.
 - Why the level of detail on steep triangles fits no one sample point in its 2x2 block.
-- What the SPU2's attribute bit 0 does, which every game sets on core 1, and whether bit 15
-  silences a core's input.
-- Why the SPU2's reverb sometimes leaves -2 where the emulator leaves -1 around a burst.
-- What bit 4 of the SPU2's IRQ flags (0x7C2) is, which comes and goes with no IRQ.
 - What a GS transfer in format 0x3F writes, and where.
 - Why two of VIF1's filled V3-32 vectors take the element before the next vector's start.
 - What the EE's DMAC access does while the scratchpad channel feeding the MFIFO waits for room,
   and exactly when the ring counts as full; a probe of it could hang the console.
 - The IOP's, which are in [iop-hardware.md](iop-hardware.md#open).
+- The SPU2's, which are in [spu2-hardware.md](spu2-hardware.md#open).
