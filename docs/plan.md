@@ -885,9 +885,9 @@ fault becomes a small test, run on the PS2, fixed, and documented.
 - [ ] The JIT's timing closer to the console: misses, uncached stores, MULTs back to back,
       pairing across blocks
 - [ ] Each part's knowledge in one document, by how it's known and what the emulator does, with
-      [discoveries.md](discoveries.md) telling only the surprises: the IOP and the SPU2 done
-      ([iop-hardware.md](iop-hardware.md), [spu2-hardware.md](spu2-hardware.md)); then the EE,
-      VU, VIF, GS and IPU
+      [discoveries.md](discoveries.md) telling only the surprises: the IOP, the SPU2 and the EE done
+      ([iop-hardware.md](iop-hardware.md), [spu2-hardware.md](spu2-hardware.md),
+      [ee-hardware.md](ee-hardware.md)); then the VU, VIF and DMA, GS and IPU
 
 ## Testing
 

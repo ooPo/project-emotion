@@ -1,8 +1,155 @@
-# The EE, measured
+# The EE
 
-What the EE's core does on a real PS2, measured with the probes in `tests/hardware`. See
-[discoveries.md](discoveries.md) for how each was found, and [rethinking-time.md](rethinking-time.md)
-for why its timing matters to everything else.
+What a PlayStation 2's EE core does that its manuals leave out or get wrong: its identity and
+reset state, its instructions, its FPU, its memory map's odd corners, its interrupts and Count,
+the registers no manual names, and how long its work takes. It's written for anyone emulating
+the R5900, or programming it directly, and it's the one place this project keeps what it knows
+about the core: [discoveries.md](discoveries.md) only tells the story of the surprises, and links
+here. The EE's DMAC, VIFs and GIF are in [vif-hardware.md](vif-hardware.md), its vector units in
+[vu-hardware.md](vu-hardware.md), and the IPU in [ipu-hardware.md](ipu-hardware.md);
+[rethinking-time.md](rethinking-time.md) says why the core's timing matters to everything else.
+
+Each fact says how it's known:
+
+- **Measured:** on a console, by a probe in `tests/hardware`.
+- **Manual:** stated in Sony's EE Core User's Manual or Instruction Set Manual.
+- **ps2tek:** stated in [ps2tek](https://psi-rockin.github.io/ps2tek/).
+- **Observed:** in the BIOS's code, or in what the BIOS and games do on the emulator.
+- **Recalled:** from memory of other emulators, the weakest, and unconfirmed.
+
+## How it's measured
+
+Two probes run on the console through ps2link, from `tests/hardware`, on a SCPH-39001:
+
+- **`scripts/ee-timing`** (`ee_timing.c`) times loops of instructions with Count. Its answers are
+  in `tests/hardware/results/ee-timing.out.gz`, `--offline` compares the reference with them, and
+  `--jit` the playable emulator's JIT.
+- **`scripts/ee-probe`** (`ee_probe.c`) reads what the manuals leave open: PRId and FCR0, which of
+  Cause's bits INT0 raises and how late INT0 and INT1 arrive, the registers no manual names, and
+  how the scratchpad's channels hold the bus. It prints what it finds, compared by hand.
+
+## Identity and reset
+
+- **PRId and FCR0 both read `0x2E20`.** *Measured.* The emulator had a placeholder of `0x2E30`
+  for FCR0.
+- **One ROM boots both CPUs,** which read PRId first to find out which they are (*observed*; see
+  [iop-hardware.md](iop-hardware.md#the-core)).
+- **The reset state runs a program from `kuseg` with an empty TLB.** *Manual.* `kuseg` is
+  unmapped while `Status.ERL` is set, which it is at reset, so a program can run from
+  `0x00100000`. Clearing ERL without a mapping makes the same code fault, so a test program that
+  needs handlers moves to `kseg1` first.
+- **The Reset exception's section is the better guide to reset values.** *Manual.* `Status.BEM`
+  is "undefined" in the register table, but 0 there.
+- **D_ENABLER doubles as the chip's identity.** *Observed, ps2tek.* The BIOS's `InitRDRAM` reads
+  `D_ENABLER` at `0x1000F520` and looks it up in a table at `0x9FC43C80` of values such as
+  `0x1201` and `0x2000`; not found, it fails with -14 and the boot parks in a loop that jumps to
+  itself, at `0xBFC00928`. ps2tek says a SCPH-39001 expects `0x1201`. After the BIOS, the
+  console's reads `0x210C` (*measured*), what the BIOS left there.
+
+## Instructions
+
+All *manual*, and none of it the way a MIPS programmer would expect:
+
+- **An untaken branch still has a delay slot,** and a branch can target the next instruction, so
+  comparing the next PC with PC + 4 can't tell a delay slot. An exception in one must set
+  `Cause.BD` and restart at the branch, so an emulator needs an explicit flag.
+- **`MULT rd, rs, rt` writes rd too,** and so do MULTU and the pipeline-1 forms. `MULT1`, `DIV1`
+  and the like use the upper halves of HI and LO.
+- **`LQ` and `SQ` can't be misaligned:** they clear the address's low four bits rather than
+  raise an address error.
+- **`PABSH` and `PABSW` saturate,** though the manual says "truncated": its values show `0x8000`
+  becoming `0x7FFF`.
+- **`PDIVBW` divides four words by one signed halfword,** and sign-extends each remainder from
+  16 bits.
+- **Small slips:** `LW`'s restriction says "halfword alignment" for word alignment, and `C.LE.S`'s
+  description repeats the wording for "less than".
+
+## Floating point
+
+The FPU isn't IEEE 754:
+
+- **An exponent of 255 is an ordinary number.** *Manual.* There's no NaN or infinity, and the
+  largest value is `0x7FFFFFFF`; an "infinity" bit pattern multiplies like any other.
+- **Except in `MADD`.** *Manual.* The `MADD` family's pseudo-code treats an exponent of 255 as an
+  overflow, in the accumulator on entry too.
+- **`DIV.S` clamps without setting O or U.** *Manual.* Its operation lists only the I and D flags.
+- **Rounding keeps one guard bit.** *Recalled.* The manual says guard, round and sticky bits
+  aren't used, but PCSX2, as remembered, keeps one guard bit through alignment, and so does the
+  emulator. Not measured.
+
+## Memory
+
+- **The scratchpad's TLB entry breaks the page rules.** *Manual.* An entry with the S bit has a
+  `MASK` of zero, which would mean a pair of 4 KB pages, yet it maps all 16 KB, so its match has
+  to ignore the usual mask.
+- **The BIOS's first stack is in the scratchpad.** *Observed.* The kernel maps it with TLB entry
+  0 and runs on `0x70003FF0` before main memory is set up.
+- **The EE's accesses to a DMAC register wait for a scratchpad transfer to finish.** *Measured.*
+  See [vif-hardware.md](vif-hardware.md); the emulator doesn't charge the wait yet.
+
+## Interrupts
+
+- **INT0, the INTC's, is Cause's IP2 (bit 10); INT1, the DMAC's, is IP3 (bit 11).** *Measured.*
+  The EE Core User's Manual's Cause table has them the other way round; ps2tek's Status table
+  has them right. With interrupts off and an INTC request pending, IP2 rises. A VBLANK handler
+  can't show it, as the kernel clears the request before calling one.
+- **An interrupt reaches the core late, and a poll sees what raised it.** *Measured.* Unmasking a
+  pending INTC request with a write to I_MASK, then storing Count until the exception, gives 12
+  to 74 cycles from the write to the exception, and 212 or more to the kernel's handler. For the
+  DMAC, unmasking a finished transfer's status in D_STAT, 3 to 5 cycles, then 795 or more. So a
+  loop that clears a request, enables interrupts and polls I_STAT or D_STAT for it sees it in 64
+  of 64 rounds on the console, though the handler, which clears it, runs each time. Clearing or
+  masking a request takes effect at once. Games depend on it: Jak and Daxter: The Lost Frontier
+  waits for VBLANK start this way.
+
+*In the emulator,* INT0 reaches the core 12 cycles after the INTC raises it, the shortest
+measured, and INT1 5; each drops at once when its request is cleared or masked
+(`src/ee/ee_interrupt_delay.h`). The probe's polls then see 64 of 64, as on the console. That
+INT1's way is so much shorter than INT0's while the polls behave alike suggests the console's
+slow uncached loads play a part.
+
+## Count, and the clock
+
+- **Count advances every cycle, whatever the core is doing.** Games time themselves by it: Bink
+  films read Count and divide by 294,912, the EE's cycles in a millisecond. *In the emulator,*
+  Count and Random are brought level with guest time before each run, however much the EE idled
+  or skipped, and an idle EE wakes when Count reaches Compare.
+- **The timer interrupt comes before the instruction on whose cycle Count reaches Compare.** Both
+  the interpreter and the JIT take it there.
+- **The BIOS measures the CPU's clock against H-blanks.** *Observed, ps2tek.* The boot spins
+  reading `T0_COUNT` tens of thousands of times, then reports `cpuclk:295Mhz detected`. ps2tek
+  says a SCPH-39001 counts H-blanks with an EE timer, where a SCPH-10000 uses Count. So the
+  timers' clocks, guest time and the video's line rate have to agree.
+
+## Registers no manual names
+
+The BIOS writes and reads registers ps2tek doesn't document:
+
+- **`KPUTCHAR`, `0x1000F180`,** takes the kernel's console text a byte at a time, each after a
+  read of `0x1000F130` (*observed*). It's the first thing worth wiring up: it turned a silent boot
+  failure into `failed to initialize memory: InitRDRAM returned -14`.
+- **`0x1A000000` to `0x1A000010`.** *Observed, recalled.* The kernel writes `0x1A000006`,
+  `0x1A000002`, `0x1A000010` and `0x1A000000`, then loops until `0x1A000006` reads nonzero. The
+  emulator cycles it through 0, 1 and 2, as PCSX2 is remembered to; what the block is isn't known.
+- **The rest, as the console reads them after the BIOS and ps2link.** *Measured.* What they do is
+  unknown; the emulator reads them as zero, which the BIOS tolerates.
+
+  | Address | Value |
+  |---|---|
+  | `0x1000F100` | `0x00000020` |
+  | `0x1000F110`, `0x1000F120`, `0x1000F140` | `0` |
+  | `0x1000F130` | `0x00000002` |
+  | `0x1000F150` | `0x0000001E` |
+  | `0x1000F400` | `0x00000004` |
+  | `0x1000F410` | `0x0207F090` |
+  | `0x1000F420` | `0x00001454` |
+  | `0x1000F430` | `0x00400000` |
+  | `0x1000F440`, `0x1000F450`, `0x1000F470` | `0` |
+  | `0x1000F460` | `0x00000007` |
+  | `0x1000F480` | `0x00001280` |
+  | `0x1000F490` | `0x00882222` |
+  | `0x1000F500` | `0x00000001` |
+  | `0x1000F590` | `0x00000070` |
 
 ## How long its work takes
 
@@ -90,28 +237,9 @@ So the EE is both faster and slower than one instruction a cycle. Code that hits
 pairs its instructions goes at two a cycle. Everything that waits on a result, a miss, an
 uncached access or a register costs several times to many times more: a miss about 37 cycles, a
 register 10 to 84.
-
 ## What the emulator charges
 
-By default the emulator still issues one instruction a cycle, and on top of that charges the waits
-that don't depend on the caches' contents, as measured above:
-
-| What | Cycles, all told |
-|---|---|
-| A load from a register: the GS's | 84 |
-| the GIF's | 16 |
-| any other | 10, as INTC's, the timers', the DMAC's and SIF's |
-| A load through kseg1, or a TLB page marked uncached | 30 |
-| A load through a page marked uncached-accelerated | 39 for the first word of a 64-byte line, 1 for each after it |
-| MFHI, MFLO, MTHI, MTLO after a MULT, MULTU, DIV or DIVU | until 4 cycles after a MULT, 37 after a DIV |
-
-`scripts/ee-timing` matches the console on each of these. A wait is spent before the next
-instruction, as the console's pipeline would, so a run never ends partway through one and
-an interrupt or the end of a slice falls where it would however the run is cut. The JIT runs
-uncached pages, and the moves from HI and LO, through the interpreter, so it charges the same.
-
-**In the reference**, the interpreter charges by `src/ee/ee_timing.h` instead, which is everything
-above:
+**The reference** charges everything above through the interpreter, by `src/ee/ee_timing.h`:
 
 - Two instructions issue in a cycle when they're of different kinds, or both ALU, and the second's
   operands are ready. Loads, stores, SYNC and MFC0 are one kind; so are MULT and DIV, and the FPU.
@@ -129,25 +257,38 @@ above:
   DIV). The FPU's latencies are the table's.
 - A branch-likely that skips its slot costs 3 cycles more; SYNC.P 4.
 
-`scripts/ee-timing` holds it to the console: of the 97 tests, 80 come within a cycle a
-round or 5%, whichever is more. The other 17 are the two effects it leaves out, the SYNC.P
-fetched before a loop and the even-aligned chain. With it, the interpreter boots the BIOS to the
-browser at about four-fifths of its speed.
+`scripts/ee-timing` holds it to the console: of the 97 tests, 80 come within a cycle a round or
+5%, whichever is more. The other 17 are the two effects it leaves out, the SYNC.P fetched before
+a loop and the even-aligned chain.
 
-The JIT, the playable emulator's (docs/layers.md), charges an estimate from the same rules:
-each block's cost is worked out once, as it's compiled, by running its instructions through
-`ee_timing.h` with every register ready and every access hitting the caches. So it has dual
-issue, fetch by doublewords, the latencies within a block and the taken-branch bubble, but no
-cache misses, and no pairing across blocks; what memory, devices and HI and LO wait, the
-interpreter's untimed path charges as it runs. Against the console's `ee_timing` answers it's
-within 1 cycle a round or 5% on 57 of 97 tests, against the timed interpreter's 86; most of the
-rest are misses. It runs as fast as the JIT did untimed. An exact timed JIT was built first
-(69c54c9, d81a800), held to the interpreter instruction for instruction, and ran at a quarter
-of the speed.
+**The playable emulator's JIT** charges an estimate from the same rules: each block's cost is
+worked out once, as it's compiled, by running its instructions through `ee_timing.h` with every
+register ready and every access hitting the caches. So it has dual issue, fetch by doublewords,
+the latencies within a block and the taken-branch bubble, but no cache misses, and no pairing
+across blocks. What memory, devices and HI and LO wait, it charges as it runs, through the
+interpreter's untimed path, by region:
+
+| What | Cycles, all told |
+|---|---|
+| A load from a register: the GS's | 84 |
+| the GIF's | 16 |
+| any other | 10, as INTC's, the timers', the DMAC's and SIF's |
+| A load through kseg1, or a TLB page marked uncached | 30 |
+| A load through a page marked uncached-accelerated | 39 for the first word of a 64-byte line, 1 for each after it |
+| MFHI, MFLO, MTHI, MTLO after a MULT, MULTU, DIV or DIVU | until 4 cycles after a MULT, 37 after a DIV |
+
+A wait is spent before the next instruction, as the console's pipeline would, so an interrupt or
+the end of a slice falls where it would however the run is cut. Against the console's
+`ee-timing` answers the JIT is within 1 cycle a round or 5% on 57 of 97 tests, against the
+reference's 86 (by that measure); most of the rest are misses. It runs as fast as the JIT did
+untimed. An exact timed JIT was built first (69c54c9, d81a800), held to the interpreter
+instruction for instruction, and ran at a quarter of the speed. `--unit-costs` charges a cycle
+an instruction instead, for checking the JIT's work against the interpreter's.
 
 ## What the rest would cost games
 
-This was measured with `src/ee/ee_cost_model.h`, an instrument that the timing didn't use,
+*Modelled,* before the reference had its timing. This was measured with
+`src/ee/ee_cost_model.h`, an instrument that the timing didn't use,
 removed on 2026-11-18 once `ee_timing.h` had replaced it (it's in the history before then, with
 `scripts/ee-cost-model`). It came before the mixed pairs above: it makes every wait block, so
 its misses cost games more than the console's do, which carry on past them. The figures below
@@ -184,3 +325,17 @@ Katamari and Disgaea, and GT4's code misses the instruction cache as much again;
 back a quarter to a third everywhere, so it has to come with them. Katamari, GT4, FFX and Disgaea
 idle for most of each frame, so on the console their EE would finish its work later, not drop
 frames; SotC and TTT spin rather than idle, so their figures say little about frame time.
+
+## Open
+
+- **What the registers no manual names do,** and the block at `0x1A000000`.
+- **How long a SYNC.P fetched before a loop holds it:** 4 cycles a round for loads, SYNC, MFC0
+  and `add.s`, 3 for a chain of loads, 2 for a chain of `addu`, nothing for NOPs.
+- **Why a loop of 16 dependent `addu` costs 19 cycles a round when it starts on a doubleword,**
+  and 17 when it doesn't, when loads and NOPs follow the fetch rule.
+- **Whether the FPU keeps a guard bit.**
+- **How long the EE waits on a scratchpad transfer** when it touches the DMAC, not charged.
+- **The JIT's timing,** short of the reference's: misses, uncached stores, MULTs back to back,
+  pairing across blocks.
+- **Games' EE work measured again with the reference's timing,** in place of the cost model's
+  estimates above.
