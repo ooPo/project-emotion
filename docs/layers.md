@@ -406,8 +406,6 @@ As of 2026-11-18, after the order of work:
 - **The JIT's timing** leaves out misses, uncached stores, back-to-back MULTs waiting 4 cycles,
   and pairing across blocks, and comes within the console's tolerance on 57 of 97 `ee_timing`
   tests (ee-hardware.md).
-- **What follows FFX's logos** when nothing skips them shows only black, from about 45 s and on
-  past 80, with either disc reads; its recipe skips it with Start.
 - **Watching the picture on the GPU** costs 16% of the playable emulator's speed while a step
   waits on it, mostly reading the frame back; averaging it into blocks on the GPU and reading the
   answer a couple of fields later would save most of that.

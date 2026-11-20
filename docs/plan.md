@@ -868,7 +868,8 @@ fault becomes a small test, run on the PS2, fixed, and documented.
       Sonic's recipe in them
 - [x] The other recipes in steps: GT4 and TTT with stillness, Katamari Damacy and FFX without
 - [x] FFX's recipe with a console's disc reads: its title's presses wait for the screens
-- [ ] What follows FFX's logos when nothing skips them shows only black
+- [x] What follows FFX's logos when nothing skips them: not black after all, but the opening's
+      credits on black from 46 s, then the ruins from 56 s, in both machines, as at 9bfed2e
 - [x] GT4 in `scripts/outcomes`: its title press waits for the title, which loads more slowly
       in the reference
 - [x] The reference exact beyond its 64-cycle slice: the IOP a domain of its own, its messages a

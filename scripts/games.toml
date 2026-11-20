@@ -23,7 +23,7 @@ disc = "Final Fantasy X (USA).iso"
 # come later; at fixed times they landed on nothing.
 steps = [
     # Start skips the publisher's screen, then Squaresoft's logo, each as it comes up, and with them
-    # what follows the logos, which shows nothing here; then Up, once the title is up.
+    # the emblem and the opening's credits that follow; then Up, once the title is up.
     "wait after file:LIBSD.IRX", "start after change +0.5", "start after change +0.5",
     "up after new:0.5", "cross after 3",
     "cross after 8", "cross after 5", "cross after 5", "cross after 5", "cross after 5",

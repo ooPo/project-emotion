@@ -2517,6 +2517,16 @@ read 5 to 38, and code too big for the cache about 2 an instruction. The emulato
 cycle for every one of them. Modelled, they brought the SIF's round trips from 15-30% short of
 the console's to within 5%: what had looked like the SIF's latency was mostly the IOP's speed.
 
+### Final Fantasy X's black screen was its credits
+
+*Observed,* 2026-11-20. Left to play, Final Fantasy X's logos were said to give way to a black
+screen from about 45 s, and it stood as the one known fault in a game for a day. Looked at again,
+picture by picture to 90 s, it isn't one: the emblem fades out at 44 s, the opening's credits run
+as small text on black from 46 s, and the ruins come up at 56 s, the credits going on over the
+campfire. The reference shows the same, and so does the build that recorded the fault. A run
+judged by how bright its pictures are, or stopped before the ruins, sees only black.
+**Lesson:** look at the pictures, and run past the dark.
+
 ## Still unexplained
 
 Each part's open questions are kept with what's known of it:
