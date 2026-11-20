@@ -5,7 +5,7 @@ to get wrong: how VU0 and VU1 are reached, how a pair runs, their arithmetic, wh
 become visible, how waits and data hazards stall, the random number generator, and the EFU's
 results. It's written for anyone writing microcode or an emulator who needs more than the manual
 says, or than other emulators' tables assume, and it's the one place this project keeps what it
-knows about the VUs: [discoveries.md](discoveries.md) only tells the story of the surprises, and
+knows about the VUs: [discoveries.md](../discoveries.md) only tells the story of the surprises, and
 links here. The VIFs that feed them are in [vif-hardware.md](vif-hardware.md).
 
 Each fact says how it's known:

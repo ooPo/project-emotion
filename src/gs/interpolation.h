@@ -132,7 +132,7 @@ struct GsPlane {
 GsPlane plane_of(const GsPrimitive& primitive, s64 a, s64 b, s64 c, s32 x, s32 y);
 
 // How a Gouraud triangle's colour and fog vary across it, as a PS2 does it, measured with the
-// suites in scripts/gs-probe and written up in docs/gs-hardware.md ("Gouraud colour"): exact for
+// suites in scripts/gs-probe and written up in docs/hardware/gs-hardware.md ("Gouraud colour"): exact for
 // colour ramps of every shape measured, 95% of random triangles' colour where the exact plane
 // gets 81%, and fog likewise (94% of the fog suite's values, against 92%).
 //
@@ -263,14 +263,14 @@ s32 texel_coordinate(s64 s, s32 s_exponent, s64 q, s32 q_exponent, u32 size_log2
 // 2^L, with log2|Q| cut down to 8 bits below the point and the level raised by 9/256, as
 // gs-probe's q-ramps cross levels. K is TEX1's 12-bit field, sixteenths already. With LCM set,
 // it's K alone. A triangle passes the Q of the top right pixel of each 2x2 block, as a PS2
-// changes level only at even columns and rows (docs/gs-hardware.md, "Mipmaps").
+// changes level only at even columns and rows (docs/hardware/gs-hardware.md, "Mipmaps").
 s32 level_of_detail(s64 q, s32 q_exponent, u32 l, s32 k, bool fixed);
 
 // The value at `position` along a line from `from` at `start` to `to` at `end`, rounded down,
 // as sprites and lines use. `position` is between `start` and `end`.
 s64 along(s64 from, s64 to, s64 start, s64 end, s64 position);
 
-// U across a sprite and V down it, as a PS2 steps them (docs/gs-hardware.md, "Texture
+// U across a sprite and V down it, as a PS2 steps them (docs/hardware/gs-hardware.md, "Texture
 // coordinates on sprites"): from the first vertex, by the change times a reciprocal of the span,
 // in sixteenths, truncated toward zero with 28 bits below the point, then rounded down. So a
 // coordinate that would land exactly on a texel boundary falls just short of it. Every pixel of

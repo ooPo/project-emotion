@@ -620,7 +620,7 @@ private:
         const s32 wv = fv & 15;
 
         // With REPEAT, a PS2 wraps the second texel at level 0's size, not the level's, so at a
-        // smaller level it can read just past the level's edge (docs/gs-hardware.md).
+        // smaller level it can read just past the level's edge (docs/hardware/gs-hardware.md).
         const auto pair = [](s32 i, s32 size, s32 first_size, u32 mode, s32 minimum, s32 maximum) {
             const s32 first = wrap(i, size, mode, minimum, maximum);
             return std::array<s32, 2>{first, mode == 0 ? (first + 1) & (first_size - 1)
@@ -702,7 +702,7 @@ private:
     }
 
     // Measured on a PS2: the fog colour weighs 256 - F, not 255 - F, and the sum rounds down
-    // once. See docs/gs-hardware.md.
+    // once. See docs/hardware/gs-hardware.md.
     Rgba apply_fog(const Rgba& c, s32 fog) const {
         const auto mix = [&](s32 color, s32 distant) {
             return (fog * color + (256 - fog) * distant) >> 8;

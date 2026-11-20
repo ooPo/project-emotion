@@ -5,7 +5,7 @@ reading VRAM back: which pixels a primitive covers, and what values it gives the
 User's Manual stops; and what the BIOS and games showed about its memory, registers and display.
 It's written for anyone writing homebrew or an emulator who needs to know what the GS really
 does, and it's the one place this project keeps what it knows about the GS:
-[discoveries.md](discoveries.md) only tells the story of the surprises, and links here. How
+[discoveries.md](../discoveries.md) only tells the story of the surprises, and links here. How
 packets reach the GS, through the GIF and its paths, is in
 [vif-hardware.md](vif-hardware.md#the-gif).
 

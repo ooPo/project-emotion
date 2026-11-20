@@ -3,7 +3,7 @@
 Things that surprised us while building this emulator, kept as a companion to
 the Sony manuals and [ps2tek](https://psi-rockin.github.io/ps2tek/). Newest
 entries go at the end of each section. What's known of a part, surprising or not,
-is in its own document, such as [iop-hardware.md](iop-hardware.md); an entry here
+is in its own document, such as [iop-hardware.md](hardware/iop-hardware.md); an entry here
 tells the story and links there.
 
 Each entry says how it's supported:
@@ -32,20 +32,20 @@ Decoding them turned a silent failure into this:
 ```
 
 **Lesson:** wire up a machine's debug output before anything else that's hard
-to diagnose ([ee-hardware.md](ee-hardware.md#registers-no-manual-names)).
+to diagnose ([ee-hardware.md](hardware/ee-hardware.md#registers-no-manual-names)).
 
 ### The BIOS measures the CPU clock against H-blanks
 
 *Observed, ps2tek.* The boot spins on `T0_COUNT` and reports `cpuclk:295Mhz detected`: it times
 the CPU against H-blanks, so the timers, guest time and the line rate have to agree
-([ee-hardware.md](ee-hardware.md#count-and-the-clock)).
+([ee-hardware.md](hardware/ee-hardware.md#count-and-the-clock)).
 
 ### `InitRDRAM`'s failure had nothing to do with RDRAM
 
 *Observed, ps2tek.* The obvious suspect was the memory controller. An instruction trace showed the
 -14 came from a lookup of `D_ENABLER`, a DMAC register that doubles as the chip's identity, in a
 table of revisions; reading zero finds nothing
-([ee-hardware.md](ee-hardware.md#identity-and-reset)).
+([ee-hardware.md](hardware/ee-hardware.md#identity-and-reset)).
 
 ### Failure in early boot is a tight loop on purpose
 
@@ -67,7 +67,7 @@ runs `VISWR` in macro mode. VU addresses count quadwords, so that's byte
 `0x4210`, far past VU0's 4 KB memory. VU0's data space has a window onto VU1's
 registers at `0x4000`–`0x43FF`, and `0x4210` is VU1's `VI01`. So one vector unit
 is resetting the other's registers with ordinary store instructions
-([vu-hardware.md](vu-hardware.md#the-units)).
+([vu-hardware.md](hardware/vu-hardware.md#the-units)).
 
 ### The kernel finishes its own setup without the IOP
 
@@ -103,28 +103,29 @@ progress between the two CPUs.
 
 ## EE core
 
-What's known of the EE's core is in [ee-hardware.md](ee-hardware.md); these are the surprises on
-the way.
+What's known of the EE's core is in [ee-hardware.md](hardware/ee-hardware.md); these are the
+surprises on the way.
 
 ### `INT0` and `INT1` are swapped in the manual
 
 *Manual vs ps2tek, then measured.* The EE Core User's Manual's Cause table puts INT0 on IP3 and
 INT1 on IP2; ps2tek has them the other way. A console sides with ps2tek: INT0 is IP2, bit 10
-([ee-hardware.md](ee-hardware.md#interrupts)).
+([ee-hardware.md](hardware/ee-hardware.md#interrupts)).
 
 ## Floating point
 
-The FPU's rules are in [ee-hardware.md](ee-hardware.md#floating-point), the VUs' in
-[vu-hardware.md](vu-hardware.md#arithmetic).
+The FPU's rules are in [ee-hardware.md](hardware/ee-hardware.md#floating-point), the VUs' in
+[vu-hardware.md](hardware/vu-hardware.md#arithmetic).
 
 ### An exponent of 255 is an ordinary number
 
 *Manual.* The FPU has no NaN or infinity: an "infinity" bit pattern multiplies like any other
-value, except in the `MADD` family ([ee-hardware.md](ee-hardware.md#floating-point)).
+value, except in the `MADD` family ([ee-hardware.md](hardware/ee-hardware.md#floating-point)).
 
 ## GS and video
 
-What's known of the GS is in [gs-hardware.md](gs-hardware.md); these are the surprises on the way.
+What's known of the GS is in [gs-hardware.md](hardware/gs-hardware.md); these are the surprises on
+the way.
 
 ### A sprite can overwrite its own texture
 
@@ -134,7 +135,7 @@ with depth values as it went. The emulator was right, and our program was wrong.
 
 ## IOP and SIF
 
-What's known of the IOP's hardware is in [iop-hardware.md](iop-hardware.md); these are the
+What's known of the IOP's hardware is in [iop-hardware.md](hardware/iop-hardware.md); these are the
 surprises on the way.
 
 ### The BIOS boots a browser across two CPUs before any graphics
@@ -149,20 +150,20 @@ anything is drawn.
 *Inferred.* The first SIF1 packet arrived and its channel finished, but no interrupt followed:
 the IOP DMAC's `DMACINTEN` gates every channel's interrupt, the BIOS never writes it, and nothing
 gives its reset value. Starting it at 1 let the boot go on
-([iop-hardware.md](iop-hardware.md#booting-and-the-sif)).
+([iop-hardware.md](hardware/iop-hardware.md#booting-and-the-sif)).
 
 ### OSDSYS only opens a pad it's told is connected
 
 *Observed, by reading the code in RAM.* OSDSYS polls a pad only when PADMAN says the slot is
 connected, which hangs on MTAPMAN's answer about a multitap, so a wrong multitap answer stops a
 plain pad with no error anywhere
-([iop-hardware.md](iop-hardware.md#whether-a-pad-is-polled-at-all)).
+([iop-hardware.md](hardware/iop-hardware.md#whether-a-pad-is-polled-at-all)).
 
 ### SIO2's status has to be ready as soon as the start bit is set
 
 *Observed.* SIO2MAN reads `RECV1` to `RECV3` straight after writing the start bit. Status given
 at the end of a transfer read as zero, "everything answered", so MTAPMAN believed in a multitap
-with no slots and a plain pad was never polled ([iop-hardware.md](iop-hardware.md#sio2)).
+with no slots and a plain pad was never polled ([iop-hardware.md](hardware/iop-hardware.md#sio2)).
 
 ### First-run setup needs no memory card
 
@@ -189,7 +190,7 @@ also shows that entering the Browser works without a memory card.
 *Observed.* A linked import stub is `j function` with `li $0, n` in its delay slot, an
 instruction that does nothing and appears nowhere else, so catching it finds every call between
 modules. That's how `host:` is served
-([iop-hardware.md](iop-hardware.md#watching-the-iops-software)).
+([iop-hardware.md](hardware/iop-hardware.md#watching-the-iops-software)).
 
 ### Retail BIOSes have no `host:` device
 
@@ -208,19 +209,19 @@ it in one run.
 
 *Observed.* SIO2MAN starts a transfer with `0x3BD`, its reset bits set too. Taking them as a
 reset threw away the bytes DMA had just queued, so every controller command went out empty, while
-the language screen looked fine throughout ([iop-hardware.md](iop-hardware.md#sio2)).
+the language screen looked fine throughout ([iop-hardware.md](hardware/iop-hardware.md#sio2)).
 
 ### A disconnected peripheral still has to answer
 
 *Observed.* After `rmreset start`, the IOP spins on `RECV1` for an infrared port's answer while
 it reads zero. Nothing plugged in isn't the same as no hardware: it answers `0x1D100`
-([iop-hardware.md](iop-hardware.md#sio2)).
+([iop-hardware.md](hardware/iop-hardware.md#sio2)).
 
 ### CDVD's S status inverts "no data"
 
 *Observed.* Bit 6 of the S status means *no* result, so an unmapped register reading zero said a
 result was always waiting, and the IOP drained it forever
-([iop-hardware.md](iop-hardware.md#the-cdvd)).
+([iop-hardware.md](hardware/iop-hardware.md#the-cdvd)).
 
 ### The browser's first drawing request is VIF1
 
@@ -236,12 +237,12 @@ cycles to 1,024, the SIF command took 6,006 cycles each time. The IOP may run up
 behind the EE, so a reply sent while behind arrives about when the EE gets there, however long
 the latency; only past about 2,000 cycles does it show. So the probe can't fit it, and 512, where
 the reference is fastest without stretching the round trips, stays
-([iop-hardware.md](iop-hardware.md#round-trips-from-the-ee)).
+([iop-hardware.md](hardware/iop-hardware.md#round-trips-from-the-ee)).
 
 ## Vector path
 
-What's known of the vector units is in [vu-hardware.md](vu-hardware.md), and of the VIFs in
-[vif-hardware.md](vif-hardware.md); these are the surprises on the way.
+What's known of the vector units is in [vu-hardware.md](hardware/vu-hardware.md), and of the VIFs in
+[vif-hardware.md](hardware/vif-hardware.md); these are the surprises on the way.
 
 ### The first picture was the language screen, shown twice
 
@@ -249,7 +250,7 @@ What's known of the vector units is in [vu-hardware.md](vu-hardware.md), and of 
 language screen, with two copies stacked. The second copy was the other double
 buffer: in interlaced FRAME mode, each buffer line fills two lines of the woven
 picture, so reading 448 lines ran on into the next page
-([gs-hardware.md](gs-hardware.md#memory-registers-and-display)).
+([gs-hardware.md](hardware/gs-hardware.md#memory-registers-and-display)).
 
 ### The language screen's cost is the GS, not the EE
 
@@ -273,7 +274,7 @@ open, the emulator reading the address again for each field in DEST so that one 
 the next's address. A console reads it once, so that question has no answer to find; but with
 several fields named it doesn't keep one of them either. It ORs the x, y and z fields' low halves
 together, and takes w only when w is named alone
-([vu-hardware.md](vu-hardware.md#integer-loads-with-several-fields)).
+([vu-hardware.md](hardware/vu-hardware.md#integer-loads-with-several-fields)).
 
 ## Building the emulator
 
@@ -324,7 +325,8 @@ copy confirmed the harness could actually report `FAIL`.
 
 *Observed.* gsKit's `hires` and `coverflow` samples sat idle forever: they unmasked an interrupt
 whose flag had been set long before, and waited. Raised only when a flag was newly set, it never
-came; the line follows `CSR & ~IMR` ([gs-hardware.md](gs-hardware.md#memory-registers-and-display)).
+came; the line follows `CSR & ~IMR`
+([gs-hardware.md](hardware/gs-hardware.md#memory-registers-and-display)).
 
 ### High resolution by racing the beam
 
@@ -333,7 +335,7 @@ h-sync interrupts while it is being scanned out, in three passes at lines 0, 192
 Each line is only correct when the beam reaches it, so no single moment of VRAM holds the
 picture. Composing a frame at one instant shows bands of stale drawing, so frames are now
 built line by line as the beam passes
-([gs-hardware.md](gs-hardware.md#memory-registers-and-display)).
+([gs-hardware.md](hardware/gs-hardware.md#memory-registers-and-display)).
 
 The start of the picture matters too. gsKit's targets count h-syncs from v-sync, and the
 picture begins at `DISPLAY`'s DY rather than straight after blanking. Starting a few lines
@@ -343,49 +345,50 @@ late left one corrupt row above a pass boundary, because the next pass had alrea
 
 *Observed.* What I remembered of the card protocol put the `0x2B` acknowledge at index 1.
 SECRMAN and MCMAN in the ROM show otherwise, and later a console agreed but for three details
-([iop-hardware.md](iop-hardware.md#the-memory-card)).
+([iop-hardware.md](hardware/iop-hardware.md#the-memory-card)).
 
 ### The SIO2 queue stops at the first empty slot
 
 *Observed.* SIO2MAN doesn't clear the queue. Running all 16 slots reran stale commands, whose
 missing peripherals set `RECV1`'s high bits, and SECRMAN rejected a transfer the card had answered
-correctly ([iop-hardware.md](iop-hardware.md#sio2)).
+correctly ([iop-hardware.md](hardware/iop-hardware.md#sio2)).
 
 ### A disc's key spells out its boot program
 
 *Observed.* OSDSYS rebuilds a name such as `SLUS_123.45` from the disc key's bits, to compare
 with `BOOT2` in `SYSTEM.CNF`, so a disc can't boot `MYGAME.ELF`, and an image's key has to be
-worked out from that file ([iop-hardware.md](iop-hardware.md#booting-a-disc)).
+worked out from that file ([iop-hardware.md](hardware/iop-hardware.md#booting-a-disc)).
 
 ### OSDSYS reads the disc type from the EE
 
 *Observed.* The drive looked ignored, until a warning showed OSDSYS reading `0x1F40200F` on the
-EE's bus: the drive's registers are on both ([iop-hardware.md](iop-hardware.md#the-cdvd)).
+EE's bus: the drive's registers are on both ([iop-hardware.md](hardware/iop-hardware.md#the-cdvd)).
 
 ### A DVD's path table is at a fixed sector
 
 *Observed.* On a DVD, CDVDMAN ignores the volume descriptor and reads the path table at sector
 257, so a homemade image boots as a CD and not as a DVD until one's there
-([iop-hardware.md](iop-hardware.md#booting-a-disc)).
+([iop-hardware.md](hardware/iop-hardware.md#booting-a-disc)).
 
 ### SPU2 status and the BIOS's sound drivers
 
 *Observed.* The `SPU:T/O [wait (reset)]` messages came from answering `STATX` with bit 7 always
 set: disassembling LIBSD and CLEARSPU showed three separate waits on it. And `ATTR` bit 14
 unmutes, as on the PS1: read as a mute bit, it gave a perfectly silent run with every voice keyed
-on correctly ([spu2-hardware.md](spu2-hardware.md#status-and-attributes)).
+on correctly ([spu2-hardware.md](hardware/spu2-hardware.md#status-and-attributes)).
 
 ### Halfword writes to IOP DMA registers
 
 *Observed.* CLEARSPU writes a channel's `BCR` as two halfwords, and keeping only the last one
 read as a 12 MB transfer. Channel registers now merge partial writes
-([iop-hardware.md](iop-hardware.md#dma)).
+([iop-hardware.md](hardware/iop-hardware.md#dma)).
 
 ### How the BIOS's sound starts
 
 *Observed.* The menu's swell is partly its reverb, whose registers keep the PS1's order and
 presets' shape, so the PS1's formulas went in first. They ran at half rate with plain averaging,
-which a console later replaced with PCSX2's filters ([spu2-hardware.md](spu2-hardware.md#reverb)).
+which a console later replaced with PCSX2's filters
+([spu2-hardware.md](hardware/spu2-hardware.md#reverb)).
 
 ### The IPU's first half
 
@@ -393,7 +396,7 @@ which a console later replaced with PCSX2's filters ([spu2-hardware.md](spu2-har
 block pattern from the stream, every command interrupts as it ends, and CSC truncates each product
 before adding. It leaves MPEG-2's tables to the standard, so they were written from memory, and a
 test that they're prefix free and fill the code space found one real error, in table B-15
-([ipu-hardware.md](ipu-hardware.md#the-manual-the-tables-and-real-software)).
+([ipu-hardware.md](hardware/ipu-hardware.md#the-manual-the-tables-and-real-software)).
 
 ### Checking the IPU with real software
 
@@ -401,7 +404,7 @@ test that they're prefix free and fill the code space found one real error, in t
 a test stream through the IPU unchanged. Two things looked like faults and weren't: `libmpeg`
 shows a picture only when the next one arrives, so a single-picture stream stays black; and the
 first predicted picture hung on DMA channel 9, which had no peer
-([ipu-hardware.md](ipu-hardware.md#the-manual-the-tables-and-real-software)).
+([ipu-hardware.md](hardware/ipu-hardware.md#the-manual-the-tables-and-real-software)).
 
 *Observed.* The quantiser matrix seemed to be indexed by position in the scan, as PCSX2 does, not
 by position in the block as the standard says. A console showed otherwise; see "The IPU's
@@ -455,7 +458,7 @@ ever showed this. That address is a thirteenth "new" channel, one past our array
 ran off the end, and writes there could have corrupted the registers after it.
 
 *Decision.* The block reads as zero and ignores writes. ps2tek doesn't describe it, so zero
-comes from what `sifman` expects ([iop-hardware.md](iop-hardware.md#dma)).
+comes from what `sifman` expects ([iop-hardware.md](hardware/iop-hardware.md#dma)).
 
 *Observed.* AddressSanitizer can't catch this kind of overrun, because it stays inside the
 object. The IOP console capture watches fixed addresses, so its silence proves nothing:
@@ -468,7 +471,7 @@ and sets `0x184` to carry on. The manual says only `STR` can change while a chan
 the tag survives. We were clearing it, which read as `REFE`, so a chain ended after its data
 and before its command packet. Any EE-to-IOP transfer big enough to still be running at the
 next `SifSetDma` could lose what followed. The game hung waiting for a reply to a command it
-had never really sent ([vif-hardware.md](vif-hardware.md#chains)).
+had never really sent ([vif-hardware.md](hardware/vif-hardware.md#chains)).
 
 *Observed.* Several promising explanations were wrong on the way: a sleeping IOP thread, timer
 5, `0x1F801510`, and making `TAG` read-only, which the manual contradicts. A busy-looking
@@ -490,7 +493,8 @@ destination buffer to VIF1 as commands. The channel now reads from `HWREG`.
 
 *Observed.* Sonic's freeze at 0:01 was a scripted Start landing in the level, which pauses it.
 Check for that before debugging a still picture. A snapshot taken at a press's cycle also
-drops that press, so resume from before it ([vif-hardware.md](vif-hardware.md#the-direction)).
+drops that press, so resume from before it
+([vif-hardware.md](hardware/vif-hardware.md#the-direction)).
 
 ### A full FIFO could lose a tag's VIFcodes
 
@@ -498,7 +502,7 @@ drops that press, so resume from before it ([vif-hardware.md](vif-hardware.md#th
 "unknown" commands like `0x3F800000`, which is 1.0. With `TTE` on, a tag's upper half holds
 VIFcodes. We updated the channel, then tried to push that half, and a full FIFO threw it away, so
 the data after it ran as commands. Only heavy VIF traffic fills the FIFO that way. A tag now waits
-until its half fits ([vif-hardware.md](vif-hardware.md#what-the-emulator-does-besides)).
+until its half fits ([vif-hardware.md](hardware/vif-hardware.md#what-the-emulator-does-besides)).
 
 ### What the card shows after a boot
 
@@ -1081,7 +1085,7 @@ instructions. Across 2,000 random instructions of every kind it's within the las
 exact path, with the same zero and sign flags; underflow is flagged where non-zero operands
 give zero, but not for an exact cancellation. `--exact-floats` keeps the bit-exact path, and the
 system checks run the BIOS menu both ways
-([vu-hardware.md](vu-hardware.md#what-the-emulator-does-with-this)).
+([vu-hardware.md](hardware/vu-hardware.md#what-the-emulator-does-with-this)).
 
 *Surprise.* The host's float mode belongs to the thread, not the fiber, and a process can stop
 in the middle of a run. So each process now keeps the mode it left off in, the scheduler and its
@@ -1151,8 +1155,9 @@ consoles. An exact, integer reference has to define its own rules, or measure th
 
 *Decision.* The GS's rules now come from a console: `scripts/gs-probe` draws suites of primitives
 on a PS2 running ps2link and in the emulator, and compares what each reads back from VRAM.
-[gs-hardware.md](gs-hardware.md) records the method and everything found, written to stand on
-its own for other homebrew developers ([gs-hardware.md](gs-hardware.md#how-its-measured)).
+[gs-hardware.md](hardware/gs-hardware.md) records the method and everything found, written to stand
+on
+its own for other homebrew developers ([gs-hardware.md](hardware/gs-hardware.md#how-its-measured)).
 
 *Observed.* Which pixels triangles and sprites cover matched the hardware exactly, in every one
 of over 50,000 pixels, so `gs/coverage.h` is right. Gouraud colour and Z don't: the hardware
@@ -1170,7 +1175,8 @@ to. `scripts/ps2link` speaks its protocol directly.
 U times a reciprocal of its width truncated toward zero. That rule picks the same texel and the
 same bilinear weights as the hardware in every pixel of 256 sprites up to 32 pixels across,
 where the exact quotient misses 575: whenever a coordinate lands exactly on a texel boundary,
-the hardware falls just short ([gs-hardware.md](gs-hardware.md#texture-coordinates-on-sprites)).
+the hardware falls just short
+([gs-hardware.md](hardware/gs-hardware.md#texture-coordinates-on-sprites)).
 
 *Surprise.* It doesn't hold for large sprites at any one precision. Put in the renderer with
 24 bits below the point, it moved most of `bigtex`'s 640-pixel picture by a texel, and large
@@ -1179,7 +1185,7 @@ renderer keeps the exact quotient until the whole rule is known.
 
 *Observed.* Triangles interpolate in blocks of 8 pixels lined up with the screen: inside a block
 the GS steps by a gradient slightly short of the exact one, and each block starts again from a
-more accurate value. [gs-hardware.md](gs-hardware.md) has the patterns.
+more accurate value. [gs-hardware.md](hardware/gs-hardware.md) has the patterns.
 
 ### VRAM on the GPU
 
@@ -1245,7 +1251,7 @@ renderer's shade(): the alpha test and its failure modes, the destination alpha 
 blending with PABE, dithering, COLCLAMP and FBA, and lines and points, whose pixels now come from
 integer rounding, halves away from zero, rather than lround() of a double. It matched the software
 renderer on its first run, on both devices; breaking the blend's shift on purpose failed all 32
-configurations, so the test does reach it ([gs-hardware.md](gs-hardware.md#fog)).
+configurations, so the test does reach it ([gs-hardware.md](hardware/gs-hardware.md#fog)).
 
 *Surprise.* The console's fog isn't the formula the software renderer had. Measured on rows of
 flat sprites, it's (F C + (256 - F) FOGCOL) >> 8: the fog colour weighs 256 - F, and the sum
@@ -1471,7 +1477,7 @@ to say so, or a stale block runs, and the second is part of saved states.
 *Decision.* The SPU2's voices took what psx-spx describes for the PlayStation's SPU, which they
 descend from: the Gaussian interpolation, pitch modulation, noise and volume sweeps. A console
 later confirmed the interpolation, with a change to its rounding; the rest is still psx-spx's
-([spu2-hardware.md](spu2-hardware.md#what-the-emulator-takes-from-the-playstation-unmeasured)).
+([spu2-hardware.md](hardware/spu2-hardware.md#what-the-emulator-takes-from-the-playstation-unmeasured)).
 
 *Observed.* Each core's state grew by the sweeps and the noise, so saved states from before
 don't load, and the benchmark scenes' states were made again. The system checks' pictures didn't
@@ -1504,7 +1510,7 @@ on to the next tag, and END stops after its data. With an MFIFO set up, it wraps
 the ring, and the drain wraps its TADR, and the MADR of data that follows a tag, reading no
 further than channel 8 has written. Caught up, the drain waits with D_STAT's MFIFO-empty flag
 set, until channel 8 writes again; PCSX2 is the source for the rules. Final Fantasy X now plays
-its opening, credits and first scene ([vif-hardware.md](vif-hardware.md#the-mfifo)).
+its opening, credits and first scene ([vif-hardware.md](hardware/vif-hardware.md#the-mfifo)).
 
 ### A baseline for 3D, from PS2SDK's samples
 
@@ -1519,7 +1525,7 @@ blending hold up where tested, and GT4's wedges are something more particular.
 
 *Observed.* Two causes I first gave for the PS2 stopping were wrong, as rerunning showed: the real
 one was a read back too large for one DMA. Neither zero-sized transfers nor extra HWREG writes
-hang the GS. Those notes in `docs/gs-hardware.md` say so.
+hang the GS. Those notes in `docs/hardware/gs-hardware.md` say so.
 
 ### Gran Turismo 4's wedges, and the COP2 interlock
 
@@ -1539,8 +1545,8 @@ VU0 had written it, and take the vertex's input for its result.
 
 *Decision.* QMFC2, QMTC2, CFC2 and CTC2 with the I bit, and every COP2 macro instruction, VCALLMS
 included, now run VU0's microprogram to its end first, as the EE would wait for it
-([vu-hardware.md](vu-hardware.md#the-units)). Gran Turismo 4's opening plays clean, and nothing
-else's frames changed.
+([vu-hardware.md](hardware/vu-hardware.md#the-units)). Gran Turismo 4's opening plays clean, and
+nothing else's frames changed.
 
 ### Final Fantasy X's characters, and the VU's latency
 
@@ -1557,7 +1563,7 @@ had Q, P and the flags land at once.
 
 *Decision.* Each pair counts as a cycle, Q and P land after their latencies, WAITQ and WAITP wait
 for them, and the flag tests see the flags of four cycles before
-([vu-hardware.md](vu-hardware.md#when-results-become-visible)).
+([vu-hardware.md](hardware/vu-hardware.md#when-results-become-visible)).
 FFX's characters are whole, with the JIT and without.
 
 Katamari's tutorial changed too: the rings on the floor, which had ragged edges, are sharp, so it
@@ -1644,7 +1650,7 @@ and the random number generator's taps all matched what the emulator did. WAITP 
 go a cycle before P can be read. And data hazards stall, by rules a second suite measured: per
 field, with a broadcast reading one field, the accumulator never waiting, and of the integer
 unit only ILW's result waiting. Both engines stall by them now, and VU1's bursts last its own
-cycles in guest time ([vu-hardware.md](vu-hardware.md#data-hazards)).
+cycles in guest time ([vu-hardware.md](hardware/vu-hardware.md#data-hazards)).
 
 *A trap in measuring.* VPU_STAT doesn't show VU1 busy at once after CMSAR1 starts it, so a poll
 that waits for VU1 to stop can find it stopped before it has begun, and read data memory while
@@ -1656,7 +1662,7 @@ went wrong after 22: those were reads of memory the program hadn't written yet.
 *Measured* with `scripts/ee-probe`. PRId reads `0x2E20`, as the emulator had it, and FCR0 too,
 where the emulator had a placeholder. The registers the BIOS writes that no manual names read
 back as a scatter of values whose meaning is still unknown
-([ee-hardware.md](ee-hardware.md#registers-no-manual-names)).
+([ee-hardware.md](hardware/ee-hardware.md#registers-no-manual-names)).
 
 ### Jak and Daxter, and how late INT0 reaches the core
 
@@ -1672,7 +1678,7 @@ it, at `0x8000040C`, before the poll could read it, every time.
 reaches the console's core 12 to 74 cycles after the request, and a program reads I_STAT before
 then. INT0 now arrives 12 cycles late here, and INT1, measured the same way, 5; Jak reaches its
 first screen, and Tekken Tag Tournament's demo its character select
-([ee-hardware.md](ee-hardware.md#interrupts)).
+([ee-hardware.md](hardware/ee-hardware.md#interrupts)).
 
 *A trap in looking.* The shell's `grep` here skips files it decides are binary, and the
 emulator's logs, which carry the consoles' output, can look binary to it: searches of them came
@@ -1699,7 +1705,7 @@ GS writes, recorded and played on a PS2 with `scripts/gs-frame`, leaves VRAM as 
 all but 2 of a million words: the work buffer black on the console too. So the GS draws what it's
 given, and it's given nothing: in that second there are no 640x448 uploads at all, only a 256x40
 4-bit image and its palette each frame. The fault is before the GS, in the film's decoding or its
-stream from the disc ([vif-hardware.md](vif-hardware.md#the-gif)).
+stream from the disc ([vif-hardware.md](hardware/vif-hardware.md#the-gif)).
 
 ### Tekken 5's film, behind a VIF that had lost its place
 
@@ -1732,7 +1738,7 @@ tag's upper half leaves VU1's memory with the 12 words before the tag, the tag's
 the first two words after it. So a VIF takes only a tag's upper half, in the middle of a command
 too. The DMAC now marks the tags it gives a VIF, and the VIF skips their lower half; the
 emulator then gives the probe's answer exactly
-([vif-hardware.md](vif-hardware.md#tags-with-tte)).
+([vif-hardware.md](hardware/vif-hardware.md#tags-with-tte)).
 
 *And the interlock it serves.* The game ends its VIF1 chain with a NOP carrying the interrupt
 bit, so VIF1 stalls there, and its GIF chain with an IRQ tag after the film's frame; the channel
@@ -1813,9 +1819,9 @@ slanted ramps pinned down a rule that matches every ramp suite to within a handf
 ten thousand: blocks of 8 by 2 starting at a pair of rows' first pixel rounded down to even,
 gradients through a reciprocal of the doubled area with 8 significant bits, stepped at 10 bits
 between blocks and 4 inside them, from an anchor 2 pixels into each block, worked out from the
-top vertex. [gs-hardware.md](gs-hardware.md) has it in full, and `scripts/gs-interpolation`
+top vertex. [gs-hardware.md](hardware/gs-hardware.md) has it in full, and `scripts/gs-interpolation`
 scores it, and the exact plane, against every suite the console answered
-([gs-hardware.md](gs-hardware.md#gouraud-colour)).
+([gs-hardware.md](hardware/gs-hardware.md#gouraud-colour)).
 
 *Surprise.* The blocks aren't at multiples of 8 on screen, as the first ramps suggested: those
 all started near x = 16, where the two agree. And a falling ramp looked impossible to fit until
@@ -1886,7 +1892,7 @@ compares everything each command gives. VDEC matched at once, every code of ever
 didn't: luma below 16 darkens rather than clamping, and products are cut toward zero. FDEC's skips
 can fall 32 bits short, and BDEC's handling of what follows a macroblock had been a guess. The
 stream has to end with a start code, or the last BDEC waits for one forever, which the first
-version of the probe found by hanging ([ipu-hardware.md](ipu-hardware.md#what-isnt)).
+version of the probe found by hanging ([ipu-hardware.md](hardware/ipu-hardware.md#what-isnt)).
 
 ### The EE JIT's emitter asserted on every plain memory operand
 
@@ -1911,7 +1917,7 @@ page apart where level 0 needed two, and left the space around small levels unwr
 console fills with leftovers from earlier suites. Each level now has an area of its own, its
 surroundings marked. Both renderers now draw lines and mipmaps as measured, and work out the level
 of detail's logarithm exactly, which matches a PS2's levels for 85% of pixels where 4 bits of
-mantissa matched 75% ([gs-hardware.md](gs-hardware.md#lines)).
+mantissa matched 75% ([gs-hardware.md](hardware/gs-hardware.md#lines)).
 
 ### What VIF1 writes to the fields a vector hasn't got
 
@@ -1919,13 +1925,13 @@ mantissa matched 75% ([gs-hardware.md](gs-hardware.md#lines)).
 VU1's memory back. Every format, mask and mode was right, but the fields a V2 or V3 vector hasn't
 got, which the manual leaves undefined and the emulator wrote as 0, aren't: they hold whatever
 else is in the 64 bits the VIF has, so they come and go from vector to vector
-([vif-hardware.md](vif-hardware.md#the-fields-a-vector-hasnt-got)).
+([vif-hardware.md](hardware/vif-hardware.md#the-fields-a-vector-hasnt-got)).
 
 ### DMA chains, and a third CALL
 
 *Measured.* Every kind of tag, sent to VIF1, matched but one: a CALL with the address stack full
 stops the channel at the tag, its data unsent, where the emulator pushed a third address and
-carried on ([vif-hardware.md](vif-hardware.md#chains)).
+carried on ([vif-hardware.md](hardware/vif-hardware.md#chains)).
 
 ### The IPU's alternate scan, and samples past 10 bits
 
@@ -1935,7 +1941,7 @@ stream's alternate-scan picture had been left unchecked in the belief that the I
 the standard there. And the inverse DCT wraps its result at 10 bits before holding it to
 −256..255. The first random suites had also mixed in garbage: a macroblock starting with 8 zeros
 makes the one before it look for a start code, so the generator now avoids it
-([ipu-hardware.md](ipu-hardware.md#what-isnt)).
+([ipu-hardware.md](hardware/ipu-hardware.md#what-isnt)).
 
 ### A probe on the IOP, and the pad measured
 
@@ -1943,13 +1949,13 @@ makes the one before it look for a start code, so the generator now avoids it
 recalled from memory the pad answered nothing; read back from the BIOS's PADMAN they worked, and
 every config reply matched. What didn't: a pad answers only its reply's bytes, and SIO2 flags a
 transfer that runs past them as it does a missing device
-([iop-hardware.md](iop-hardware.md#the-pad)).
+([iop-hardware.md](hardware/iop-hardware.md#the-pad)).
 
 ### Reading a memory card without disturbing it
 
 *Measured.* Twice the console's card stopped answering altogether: a transfer a byte short of
 the reply leaves a card deaf until it's reinserted, and a card reinserted answers only MagicGate
-until MCMAN authenticates it ([iop-hardware.md](iop-hardware.md#the-memory-card)).
+until MCMAN authenticates it ([iop-hardware.md](hardware/iop-hardware.md#the-memory-card)).
 
 ### A drive that wouldn't read, and how fast a real one does
 
@@ -1958,7 +1964,8 @@ until MCMAN authenticates it ([iop-hardware.md](iop-hardware.md#the-memory-card)
 power-on and ps2link's boot skips. Then the reads showed streaming on 16-sector ECC blocks four
 times faster than one sector off them, which made the first runs, started ten sectors into a
 block, look slow for no reason
-([iop-hardware.md](iop-hardware.md#boot-certification), [reads](iop-hardware.md#reading-the-disc)).
+([iop-hardware.md](hardware/iop-hardware.md#boot-certification),
+[reads](hardware/iop-hardware.md#reading-the-disc)).
 
 ### A drive's window, and the emulator's first disc timing
 
@@ -1966,7 +1973,7 @@ block, look slow for no reason
 reads, each as long as the window, all miss, and a game's large `sceCdRead` goes at 2.4 MB/s, not
 8 to 13. Timed by this window, games load as late as on a console, and recipes timed against
 instant reads stopped working
-([iop-hardware.md](iop-hardware.md#how-the-emulator-times-a-dvds-reads)).
+([iop-hardware.md](hardware/iop-hardware.md#how-the-emulator-times-a-dvds-reads)).
 
 ### The SPU2's voices, held to a console
 
@@ -1980,7 +1987,8 @@ which games poll to follow a stream, is where the voice fetches next, four halfw
 what it plays, with a block's flags taken then; a voice never stops, and an end without repeat
 mutes it and sends it on from the loop. The voices were rebuilt around a fetch pointer and a
 queue of four halfwords, and the suite's 37 tests now match. With these, a voice that games had
-released keeps running silently, as on a console ([spu2-hardware.md](spu2-hardware.md#voices)).
+released keeps running silently, as on a console
+([spu2-hardware.md](hardware/spu2-hardware.md#voices)).
 
 ### What the SPU2 writes back, and the mixer it showed
 
@@ -1994,7 +2002,8 @@ from it, and both were empty; read in time, every sample differed. What's heard 
 samples and a step ahead of the fetching that NAX shows, and the interpolation sums before it
 shifts. With those, 966 of 971 samples match. The mixer had the output mix's voices and external
 input swapped, muted a whole core where bit 14 only gates its voices, ignored a core's input
-without AutoDMA, and rounded volumes toward zero ([spu2-hardware.md](spu2-hardware.md#mixing)).
+without AutoDMA, and rounded volumes toward zero
+([spu2-hardware.md](hardware/spu2-hardware.md#mixing)).
 
 ### Reverb, held to a console
 
@@ -2007,7 +2016,7 @@ first; and the crossed lines, which carry from one side to the other, came out e
 and late on the other until the cursor moved on between the two sides' steps. Now every path
 matches within one. Along the way, reading sound RAM back twice cut the console off the network,
 until the probe masked the DMA channel's interrupt it never handled
-([spu2-hardware.md](spu2-hardware.md#reverb)).
+([spu2-hardware.md](hardware/spu2-hardware.md#reverb)).
 
 ### The GIF's packets, held to a console
 
@@ -2015,7 +2024,7 @@ until the probe masked the DMA channel's interrupt it never handled
 nothing had checked: every GS probe wrote its registers as A+D through PATH3, while games send
 packed vertices and colours by the hundred million, through VU1's XGKICK as often as not. Sent as
 games send them, through every path, all of it matched but one: PRE sets PRIM only in PACKED mode
-([vif-hardware.md](vif-hardware.md#the-gif)).
+([vif-hardware.md](hardware/vif-hardware.md#the-gif)).
 
 ### The depth test switched off, and a Z buffer behind a Z-format frame
 
@@ -2028,7 +2037,7 @@ Transfers between the formats keep the usual renumbering of blocks, so it's the 
 lays the Z buffer out the other way from the frame. The first runs blamed both on Z's known
 interpolation, until sprites, which have one Z, took that out. Gran Turismo 4's race now draws a
 little differently. AA1, also in the census, differs along every edge, and stays open
-([gs-hardware.md](gs-hardware.md#other-modes)).
+([gs-hardware.md](hardware/gs-hardware.md#other-modes)).
 
 ### What playing the SPU2 as a console does costs
 
@@ -2044,19 +2053,19 @@ fetching, which the end flags and IRQs follow.
 
 *Measured.* Every VIFcode with its interrupt bit set stalls VIF1 once it's done, except a MARK,
 which only raises the interrupt and carries on
-([vif-hardware.md](vif-hardware.md#the-interrupt-bit)).
+([vif-hardware.md](hardware/vif-hardware.md#the-interrupt-bit)).
 
 ### A DVD sector's header holds a real IED and EDC
 
 *Measured.* Read as a game reads them, a DVD's sectors carry ECMA-267's ID, IED and EDC, where
 PCSX2's layout, which the emulator had, leaves zeros. The BIOS's CDVDMAN can't make these reads,
 so the probe drives the drive itself, behind CDVDMAN's back
-([iop-hardware.md](iop-hardware.md#reading-as-a-game-does)).
+([iop-hardware.md](hardware/iop-hardware.md#reading-as-a-game-does)).
 
 ### A DVD's table of contents ends with an EDC
 
 *Measured.* PCSX2's layout but for its last four bytes, an EDC
-([iop-hardware.md](iop-hardware.md#the-table-of-contents-and-the-drives-other-commands)).
+([iop-hardware.md](hardware/iop-hardware.md#the-table-of-contents-and-the-drives-other-commands)).
 
 ### The SPU2 reads a halfword a sample after NAX points at it
 
@@ -2065,7 +2074,7 @@ to a halfword, with a block's header read along with its first halfword. A data 
 raises the IRQ at the address after it too, a DMA read only where it reads, and the reverb only
 as it writes, never as it reads (`scripts/iop-probe --only irq`). Under ps2link the IOP has the
 SPU2's interrupt enabled with nothing to answer it, which may be what twice cut the console off
-the network: the probes now mask it ([spu2-hardware.md](spu2-hardware.md#the-irq)).
+the network: the probes now mask it ([spu2-hardware.md](hardware/spu2-hardware.md#the-irq)).
 
 ### AutoDMA takes a block per half played, and leaves what it played
 
@@ -2073,20 +2082,20 @@ the network: the probes now mask it ([spu2-hardware.md](spu2-hardware.md#the-irq
 half just played, and none up front; it plays from the same free-running position as without
 AutoDMA, and doesn't clear what it played. The emulator had taken two blocks at once, reset the
 position, and zeroed each sample played (`scripts/iop-probe --only autodma`,
-[spu2-hardware.md](spu2-hardware.md#autodma)).
+[spu2-hardware.md](hardware/spu2-hardware.md#autodma)).
 
 ### SPR-to with TTE writes the whole tag into the scratchpad
 
 *Measured.* Chained into the scratchpad with TTE, each tag's whole quadword lands there ahead of
 its data, where a VIF is given only the tag's upper half and the GIF nothing. With the tags there,
 Tekken Tag Tournament's character select screen draws its portraits, characters and timer, where
-it had drawn empty grey panels ([vif-hardware.md](vif-hardware.md#tags-with-tte)).
+it had drawn empty grey panels ([vif-hardware.md](hardware/vif-hardware.md#tags-with-tte)).
 
 ### A DMA channel resumed keeps what its last tag said
 
 *Measured.* Stopped partway through a CNT's data and started again with CHCR's TAG written as 0,
 a channel goes on to the chain's next tag; the emulator had read the 0 as REFE and ended the
-chain ([vif-hardware.md](vif-hardware.md#chains)).
+chain ([vif-hardware.md](hardware/vif-hardware.md#chains)).
 
 ### A checkpoint holds the game as the emulator left it
 
@@ -2102,19 +2111,20 @@ measured.
 ### VIF0 stops at VIF1's codes
 
 *Measured.* VIF0 has no OFFSET, BASE, MSKPATH3, FLUSH, FLUSHA, DIRECT or DIRECTHL: any of them
-stalls it with ER1, where the emulator had run them ([vif-hardware.md](vif-hardware.md#vif0)).
+stalls it with ER1, where the emulator had run them
+([vif-hardware.md](hardware/vif-hardware.md#vif0)).
 
 ### Texture format 0x09 is PSMCT24
 
 *Measured.* Final Fantasy X samples textures in format 0x09, which the manual doesn't list. A PS2
 samples it exactly as PSMCT24; the emulator drew nothing
-([gs-hardware.md](gs-hardware.md#z-formats-as-textures-and-formats-that-arent)).
+([gs-hardware.md](hardware/gs-hardware.md#z-formats-as-textures-and-formats-that-arent)).
 
 ### VIF filling looks ahead
 
 *Measured earlier, now modelled.* A vector the VIF fills while WL is more than CL isn't the row
 but the data at the next vector's start, looked ahead to and not taken; modelled, the fill suite
-went from 4 of 52 tests matching to 50 ([vif-hardware.md](vif-hardware.md#filling)).
+went from 4 of 52 tests matching to 50 ([vif-hardware.md](hardware/vif-hardware.md#filling)).
 
 ### The EE waits for a scratchpad transfer before reaching the DMAC
 
@@ -2133,7 +2143,7 @@ quadword either way; and the same two transfers set up back to back, as the game
 whole. (The R5900's loads don't wait for their result until it's used, which hid this at first.)
 The emulator now finishes a running scratchpad transfer before any access to a DMAC register,
 and the films play cleanly. How long the EE waits isn't charged to it yet
-([vif-hardware.md](vif-hardware.md#the-scratchpads-channels)).
+([vif-hardware.md](hardware/vif-hardware.md#the-scratchpads-channels)).
 
 ### The JIT took the timer interrupt an instruction late
 
@@ -2187,7 +2197,7 @@ and skipping it was wrong too. The source now waits while the ring is full, unti
 some, which it never did before, and an access finishes it as far as there's room, one quadword
 short of the drain's read position. The fighters stay. What the EE does while the source waits
 for room is still unmeasured: probing it risks a source that never finishes and an EE that waits
-for it forever, a hang ([vif-hardware.md](vif-hardware.md#the-scratchpads-channels)).
+for it forever, a hang ([vif-hardware.md](hardware/vif-hardware.md#the-scratchpads-channels)).
 
 ### A measured rule that never reached the renderers
 
@@ -2209,7 +2219,7 @@ pixel's step by what the console answered, rather than guessing at precisions, g
 exactly: one on the precise chain, one cut down to 4 bits, and steps back rounded up. Groups of 4
 anchored at their third pixel then fit every pixel of 9 depth suites. Across all of Z32 it was
 far worse at first, as the reciprocal colour uses is only good to a part in a million: 40 bits
-([gs-hardware.md](gs-hardware.md#depth)).
+([gs-hardware.md](hardware/gs-hardware.md#depth)).
 
 ### Z that folds under a 16-bit frame
 
@@ -2222,7 +2232,7 @@ fold. Once the renderers folded Z, a probe failed only in full runs: the draw th
 order, so the draw thread now draws such a primitive whole, and the GPU draws its batch in tiles
 32 rows tall, each invocation taking both rows. Drawing them on the CPU instead had cost Katamari
 Damacy a third of its speed, because its batches fold too
-([gs-hardware.md](gs-hardware.md#every-setting-games-use-held-to-the-console)).
+([gs-hardware.md](hardware/gs-hardware.md#every-setting-games-use-held-to-the-console)).
 
 ### A tie in sorting the vertices
 
@@ -2243,7 +2253,7 @@ logarithm. Two bands crossing at the same Q, 9 pixels apart, differed by 3 pixel
 fell into two sets by whether they started on an even pixel. Every level change in four suites is
 on an even column or row: the GS picks the level once per 2x2 block. Taking Q at the block's top
 right pixel halved `q-ramps`' misses. Random triangles' remaining level misses didn't move, so
-what they hold is something else ([gs-hardware.md](gs-hardware.md#mipmaps)).
+what they hold is something else ([gs-hardware.md](hardware/gs-hardware.md#mipmaps)).
 
 ### Antialiasing by distance
 
@@ -2254,7 +2264,7 @@ the triangle covers: pixels the triangle doesn't touch at all were drawn, with a
 or y whichever crosses the edge more directly, to within 0.3 of a step: a fringe a pixel wide
 outside every edge. Without blending that coverage is the blend; with blending it isn't used.
 The one real frame with AA1, PS2SDK's cube, then still differed where faces meet, until the
-fringe stopped writing Z ([gs-hardware.md](gs-hardware.md#antialiasing)).
+fringe stopped writing Z ([gs-hardware.md](hardware/gs-hardware.md#antialiasing)).
 
 ### Count stood still while the EE was idle
 
@@ -2296,13 +2306,13 @@ pairs, perhaps their FIFOs' sizes. `vif-timing-2` and `-3` then held the packet 
 moved only time: a VIF takes a word a cycle, the DMA refills its FIFO 8 quadwords at a time 32
 cycles after there's room, and a program starts 3 cycles after its MSCAL. VIF1 now works that way,
 and catches VU1 up to each word before taking it while a program runs
-([vif-hardware.md](vif-hardware.md)). VIF0 did too, until Katamari Damacy stopped on a loading
-screen with VIF0 at the console's speed; it's left as it was, below.
+([vif-hardware.md](hardware/vif-hardware.md)). VIF0 did too, until Katamari Damacy stopped on a
+loading screen with VIF0 at the console's speed; it's left as it was, below.
 
 *A probe setting.* The same suite's sums came out a unit in the last place apart until the
 emulator ran with exact VU floats, as `vu-probe` always has; `vif-unpack-probe` now does too,
 with `--fast-floats` for the host's
-([vif-hardware.md](vif-hardware.md#how-fast-the-vifs-go-against-the-programs-they-start)).
+([vif-hardware.md](hardware/vif-hardware.md#how-fast-the-vifs-go-against-the-programs-they-start)).
 
 ### How long the EE waits for the IOP
 
@@ -2311,7 +2321,7 @@ and the emulator. No lookahead between the CPUs fitted them: the SIF command too
 console's time at a lookahead of 8,192 cycles and was 17% quick at 512, while an RPC was 21% slow
 and 28% quick. The long lookahead had only looked nearer for RPCs because its delay made up for
 CPUs faster than the console's. Once the IOP's own timing was modelled, they came within 5%
-([iop-hardware.md](iop-hardware.md#round-trips-from-the-ee)).
+([iop-hardware.md](hardware/iop-hardware.md#round-trips-from-the-ee)).
 
 ### The EE isn't one cycle an instruction
 
@@ -2319,7 +2329,7 @@ CPUs faster than the console's. Once the IOP's own timing was modelled, they cam
 Code that fits the instruction cache and pairs runs at two instructions a cycle, and everything
 that waits costs several times to many times more: a data cache miss about 37 cycles, a register
 read 10 to 84. Every unit measured until then had been timed against an EE that ran each at one
-cycle ([ee-hardware.md](ee-hardware.md#how-long-its-work-takes)).
+cycle ([ee-hardware.md](hardware/ee-hardware.md#how-long-its-work-takes)).
 
 ### The GIF's channel ignores TTE, and the PS2 logo waited on it
 
@@ -2336,8 +2346,8 @@ polled GIF_STAT through its whole timeout, 51 times. A disc's program loaded at 
 cycles; it now loads at 3.0 billion, 20 seconds sooner. `gif-packet-probe`'s chains with TTE
 drew the same either way, since an empty tag draws nothing, which is how this hid: only the
 state the GIF was left in told them apart. Timing the EE's register reads as the console does
-([ee-hardware.md](ee-hardware.md)) made each timeout 3.7 times longer, which is what showed it
-([vif-hardware.md](vif-hardware.md#tags-with-tte)).
+([ee-hardware.md](hardware/ee-hardware.md)) made each timeout 3.7 times longer, which is what showed
+it ([vif-hardware.md](hardware/vif-hardware.md#tags-with-tte)).
 
 ### VPU_STAT says when VIF0 is working, and Katamari waits on it
 
@@ -2366,14 +2376,14 @@ pair's cycle. The program reads as busy for 502 cycles. On the console itself th
 shows busy for 515 cycles after VCALLMS, 466 after an MSCAL alone and 342 after an UNPACK and
 an MSCAL, which isn't explained. VIF0_STAT's FIFO count, and VEW, which the console doesn't
 show while a program VIF0 started runs, still read differently
-([vif-hardware.md](vif-hardware.md#the-registers)).
+([vif-hardware.md](hardware/vif-hardware.md#the-registers)).
 
 ### Games' EE code runs up to twice as fast here as on the console
 
 *Modelled* with a cost model held to every `ee-timing` test: six of eight benchmark scenes would
 take 1.2 to 2.3 times the EE cycles the emulator charged, mostly in data cache misses; Sonic's
 tight cached code came out slightly faster on the console, its pairs outweighing its misses
-([ee-hardware.md](ee-hardware.md#what-the-rest-would-cost-games)).
+([ee-hardware.md](hardware/ee-hardware.md#what-the-rest-would-cost-games)).
 
 ### Compiled VU1 code ran past where its bursts ended
 
@@ -2406,20 +2416,21 @@ apart compiled. The interpreter, the reference's, still stops where a burst ends
 register read doesn't stop the EE: ALU work, hits, stores and branches go on past it, and only the
 next access that needs the bus, or the first use of the value, waits. So the cost model, which
 made every wait block, overstated what misses cost games
-([ee-hardware.md](ee-hardware.md#how-long-its-work-takes)).
+([ee-hardware.md](hardware/ee-hardware.md#how-long-its-work-takes)).
 
 ### Taken branches cost a cycle by where their delay slot falls
 
 *Measured* with the same probe. A taken branch costs a cycle when its delay slot is in the next
 doubleword, as fetch brings a doubleword a cycle, and only when issue keeps up with fetch. The
 first loops measured happened to have their slots beside them, which made a loop's branch look
-free ([ee-hardware.md](ee-hardware.md#how-long-its-work-takes)).
+free ([ee-hardware.md](hardware/ee-hardware.md#how-long-its-work-takes)).
 
 ### A SYNC.P that never runs slows a loop
 
 *Measured* with the same probe: the first loops each started just after a SYNC.P, which is
 fetched with the loop's first instruction, in the same doubleword, and holds the pipeline 2 to 4
-cycles a round though it's thrown away. Not modelled ([ee-hardware.md](ee-hardware.md#open)).
+cycles a round though it's thrown away. Not modelled
+([ee-hardware.md](hardware/ee-hardware.md#open)).
 
 ### The reference is exact only within a slice
 
@@ -2517,7 +2528,7 @@ doesn't move at all, so the IOP's own speed, still a cycle an instruction, is wh
 
 *Surprise,* 2026-11-20. The IOP is usually described as the PlayStation's CPU: a 4 KB instruction
 cache, and a 1 KB scratchpad where the data cache would be. Timed on the console
-(`scripts/iop-timing`, [iop-hardware.md](iop-hardware.md#the-cores-timing)), main memory
+(`scripts/iop-timing`, [iop-hardware.md](hardware/iop-hardware.md#the-cores-timing)), main memory
 through KSEG0 behaves as if cached for loads, 1 KB in lines of 16 bytes, while the scratchpad
 still answers at `0x1F800000`; and code of 8 KB runs from the instruction cache without missing.
 The multiplier and divider are the PlayStation's: MFLO waits 6, 9 or 13 cycles by the size of
@@ -2540,10 +2551,10 @@ judged by how bright its pictures are, or stopped before the ruins, sees only bl
 
 Each part's open questions are kept with what's known of it:
 
-- The EE's, which are in [ee-hardware.md](ee-hardware.md#open).
-- The vector units', which are in [vu-hardware.md](vu-hardware.md#open).
-- The VIFs', the GIF's and DMA's, which are in [vif-hardware.md](vif-hardware.md#open).
-- The GS's, which are in [gs-hardware.md](gs-hardware.md#open).
-- The IPU's, which are in [ipu-hardware.md](ipu-hardware.md#open).
-- The IOP's, which are in [iop-hardware.md](iop-hardware.md#open).
-- The SPU2's, which are in [spu2-hardware.md](spu2-hardware.md#open).
+- The EE's, which are in [ee-hardware.md](hardware/ee-hardware.md#open).
+- The vector units', which are in [vu-hardware.md](hardware/vu-hardware.md#open).
+- The VIFs', the GIF's and DMA's, which are in [vif-hardware.md](hardware/vif-hardware.md#open).
+- The GS's, which are in [gs-hardware.md](hardware/gs-hardware.md#open).
+- The IPU's, which are in [ipu-hardware.md](hardware/ipu-hardware.md#open).
+- The IOP's, which are in [iop-hardware.md](hardware/iop-hardware.md#open).
+- The SPU2's, which are in [spu2-hardware.md](hardware/spu2-hardware.md#open).

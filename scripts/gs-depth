@@ -8,7 +8,7 @@ its Z, into a PSMZ32 buffer that's read back, so depth's stepping shows at the s
 colour's did. This reads them from tests/hardware/results, works out which pixels each triangle
 covers as scripts/gs-interpolation does, and counts how many Z values each model gives as the
 console did: the exact plane, rounded down, which the renderers use, and stepped models in the
-shape of colour's rule (docs/gs-hardware.md, "Depth"), with their parameters. With no suites
+shape of colour's rule (docs/hardware/gs-hardware.md, "Depth"), with their parameters. With no suites
 named, it scores every depth suite there are answers for.
 """
 

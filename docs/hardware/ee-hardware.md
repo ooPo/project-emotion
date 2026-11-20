@@ -4,10 +4,10 @@ What a PlayStation 2's EE core does that its manuals leave out or get wrong: its
 reset state, its instructions, its FPU, its memory map's odd corners, its interrupts and Count,
 the registers no manual names, and how long its work takes. It's written for anyone emulating
 the R5900, or programming it directly, and it's the one place this project keeps what it knows
-about the core: [discoveries.md](discoveries.md) only tells the story of the surprises, and links
+about the core: [discoveries.md](../discoveries.md) only tells the story of the surprises, and links
 here. The EE's DMAC, VIFs and GIF are in [vif-hardware.md](vif-hardware.md), its vector units in
 [vu-hardware.md](vu-hardware.md), and the IPU in [ipu-hardware.md](ipu-hardware.md);
-[rethinking-time.md](rethinking-time.md) says why the core's timing matters to everything else.
+[rethinking-time.md](../rethinking-time.md) says why the core's timing matters to everything else.
 
 Each fact says how it's known:
 

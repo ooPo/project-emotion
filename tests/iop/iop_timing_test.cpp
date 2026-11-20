@@ -3,7 +3,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 // What IopTiming charges, against what scripts/iop-timing measured on a console
-// (docs/iop-hardware.md, "The core's timing").
+// (docs/hardware/iop-hardware.md, "The core's timing").
 
 namespace {
 

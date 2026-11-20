@@ -137,9 +137,9 @@ recording from a game holds. `gs-frame` keeps its answers in `build/gsframe` unl
 
 [tests/hardware/README.md](../tests/hardware/README.md) explains how the probes work, their files'
 formats, and a table of what each has found. The findings are written up in
-[gs-hardware.md](gs-hardware.md), [vu-hardware.md](vu-hardware.md),
-[ipu-hardware.md](ipu-hardware.md), [vif-hardware.md](vif-hardware.md),
-[iop-hardware.md](iop-hardware.md), [spu2-hardware.md](spu2-hardware.md) and
+[gs-hardware.md](hardware/gs-hardware.md), [vu-hardware.md](hardware/vu-hardware.md),
+[ipu-hardware.md](hardware/ipu-hardware.md), [vif-hardware.md](hardware/vif-hardware.md),
+[iop-hardware.md](hardware/iop-hardware.md), [spu2-hardware.md](hardware/spu2-hardware.md) and
 [discoveries.md](discoveries.md), with how each was measured.
 
 ## What games use that nothing has checked

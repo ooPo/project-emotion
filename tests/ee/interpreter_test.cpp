@@ -586,7 +586,7 @@ TEST_CASE("a poll loop skipped again without its pass ends as if the pass had ru
     CHECK(kept.state.gpr[4].dwords[0] > 0);
 }
 
-// What the EE waits, as scripts/ee-timing measured it on the console (docs/ee-hardware.md).
+// What the EE waits, as scripts/ee-timing measured it on the console (docs/hardware/ee-hardware.md).
 namespace {
 
 constexpr u32 load_word(u32 rt, u32 base, u32 offset = 0) {

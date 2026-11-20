@@ -149,7 +149,7 @@ def to_ycbcr(rgb):
 
 def to_rgb(y, cb, cr):
     """The IPU's colour conversion, with the EE User's Manual's weights, as a PS2 does it (see
-    docs/ipu-hardware.md): luma below 16 isn't clamped, and each product's dropped bits are cut
+    docs/hardware/ipu-hardware.md): luma below 16 isn't clamped, and each product's dropped bits are cut
     toward zero."""
     cb -= 128
     cr -= 128

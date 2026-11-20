@@ -5,7 +5,7 @@ usage: gs-interpolation [suite ...]
 
 Reads gs-probe's suites from tests/hardware/results, works out which pixels each triangle covers
 by the measured rule, and counts how many colour values a model gives as the console did, for
-the exact plane and for the rule measured so far (docs/gs-hardware.md, "Gouraud colour"). With
+the exact plane and for the rule measured so far (docs/hardware/gs-hardware.md, "Gouraud colour"). With
 no suites named, it scores every suite that draws Gouraud triangles.
 """
 

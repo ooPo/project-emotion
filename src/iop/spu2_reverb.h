@@ -8,7 +8,7 @@
 // A core's reverb, which keeps its delay lines in a region of sound RAM and runs each side at
 // half the output rate, right on even samples and left on odd ones, through 39-tap filters that
 // halve the rate on the way in and double it on the way out. This is PCSX2's model, from the
-// PlayStation's, held to a PS2 where docs/spu2-hardware.md says. The registers come straight from the PS1's SPU, so these fields use its names: "same"
+// PlayStation's, held to a PS2 where docs/hardware/spu2-hardware.md says. The registers come straight from the PS1's SPU, so these fields use its names: "same"
 // and "diff" are reflections off the same or the opposite side, "comb" taps those delay lines, and
 // "apf" is a pair of all-pass filters. Offsets are in halfwords from a cursor moving around the
 // region.

@@ -178,7 +178,7 @@ template <class T> u64 subtract_checked(T a, T b) {
 
 namespace {
 
-// What the EE waits, measured with scripts/ee-timing (docs/ee-hardware.md), beyond the cycle
+// What the EE waits, measured with scripts/ee-timing (docs/hardware/ee-hardware.md), beyond the cycle
 // every instruction takes. Loads that hit or miss the data cache aren't modelled yet: no cache
 // is, so cached memory and the scratchpad cost nothing more.
 constexpr u32 register_read_wait = 9;     // INTC, the timers, the DMAC and SIF: 10 in all

@@ -5,10 +5,13 @@ that the emulator can be held to it. `results/` keeps the console's answers, so 
 be compared with them at any time, without the console.
 
 This is an overview: what a probe is, the files it reads and writes, and what has been found. The
-findings are written up in full in `docs/`: [gs-hardware.md](../../docs/gs-hardware.md),
-[vu-hardware.md](../../docs/vu-hardware.md), [ipu-hardware.md](../../docs/ipu-hardware.md),
-[vif-hardware.md](../../docs/vif-hardware.md), [iop-hardware.md](../../docs/iop-hardware.md),
-[spu2-hardware.md](../../docs/spu2-hardware.md) and [discoveries.md](../../docs/discoveries.md).
+findings are written up in full in `docs/`: [gs-hardware.md](../../docs/hardware/gs-hardware.md),
+[vu-hardware.md](../../docs/hardware/vu-hardware.md),
+[ipu-hardware.md](../../docs/hardware/ipu-hardware.md),
+[vif-hardware.md](../../docs/hardware/vif-hardware.md),
+[iop-hardware.md](../../docs/hardware/iop-hardware.md),
+[spu2-hardware.md](../../docs/hardware/spu2-hardware.md) and
+[discoveries.md](../../docs/discoveries.md).
 [testing.md](../../docs/testing.md) says how probes fit with the other tests, and how
 `scripts/usage` chooses what to probe next.
 
@@ -202,7 +205,7 @@ already did as the console does; *fixed* that it didn't and now does; *measured*
 console's behaviour is known and written down, but not modelled; *open* that it isn't understood
 yet.
 
-### The GS, in [gs-hardware.md](../../docs/gs-hardware.md)
+### The GS, in [gs-hardware.md](../../docs/hardware/gs-hardware.md)
 
 | Area | Finding | Status |
 |---|---|---|
@@ -226,7 +229,7 @@ yet.
 | Transfer format 0x3F | Writes nibble pairs into a corner, by no rule found | Measured |
 | AA1 | Coverage a distance across the edge's minor axis; a fringe outside triangles, tested against Z but not written; lines write no Z; points and sprites ignore it | Fixed; corners and line ends open |
 
-### VU1, in [vu-hardware.md](../../docs/vu-hardware.md)
+### VU1, in [vu-hardware.md](../../docs/hardware/vu-hardware.md)
 
 | Area | Finding | Status |
 |---|---|---|
@@ -235,7 +238,7 @@ yet.
 | EFU divisions, roots, EATAN | Rounded by some iterative method; EATAN near everywhere, unlike the manual's series | Open; nearest models used |
 | Integer loads | ILW and ILWR with several fields OR x, y and z, w only alone; the address read once | Fixed |
 
-### The IPU, in [ipu-hardware.md](../../docs/ipu-hardware.md)
+### The IPU, in [ipu-hardware.md](../../docs/hardware/ipu-hardware.md)
 
 | Area | Finding | Status |
 |---|---|---|
@@ -252,7 +255,7 @@ yet.
 | Channel 4 chains | CNT, NEXT, REF, REFE feed as the manual says; resumed partway, it goes on to the next tag whatever CHCR's TAG says | Fixed |
 | Channel 4 CALL | Nothing is delivered | Measured |
 
-### VIF1 and DMA, in [vif-hardware.md](../../docs/vif-hardware.md)
+### VIF1 and DMA, in [vif-hardware.md](../../docs/hardware/vif-hardware.md)
 
 | Area | Finding | Status |
 |---|---|---|
@@ -276,7 +279,7 @@ yet.
 | DMA VIF1 in CALLs | REF, CNT, NEXT, empty CALLs, one and two deep; an empty END with IRQ and TIE | Matches |
 | DMA SPR-to TTE | Each tag's whole quadword written into the scratchpad ahead of its data | Fixed |
 
-### The IOP, in [iop-hardware.md](../../docs/iop-hardware.md)
+### The IOP, in [iop-hardware.md](../../docs/hardware/iop-hardware.md)
 
 | Area | Finding | Status |
 |---|---|---|
@@ -299,7 +302,7 @@ yet.
 | EE to IOP round trips | Mailbox 284 cycles, SIF command 5,738, RPC 18,330 (medians) | Within 5% of the console once the IOP's timing was modelled; the reference's latency unfitted |
 | IOP core timing | Multiplier early-out, a 1 KB data cache, an 8 KB instruction cache, uncached memory, ROM and register waits, the store buffer | Modelled; within 10% but one test |
 
-### The SPU2, in [spu2-hardware.md](../../docs/spu2-hardware.md)
+### The SPU2, in [spu2-hardware.md](../../docs/hardware/spu2-hardware.md)
 
 | Area | Finding | Status |
 |---|---|---|

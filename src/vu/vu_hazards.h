@@ -5,7 +5,7 @@
 #include <array>
 
 // What a pair of instructions reads and writes that can make a later pair wait, as a PS2's VU1
-// does (docs/vu-hardware.md): each field of a float register written by arithmetic, a load,
+// does (docs/hardware/vu-hardware.md): each field of a float register written by arithmetic, a load,
 // MOVE, MR32, MFIR, MFP or the random number instructions is ready four cycles after it issues,
 // and whatever reads it sooner, any unit, stalls until then. So is a VI loaded by ILW or ILWR.
 // The accumulator, Q, P and the integer unit's own results don't wait.

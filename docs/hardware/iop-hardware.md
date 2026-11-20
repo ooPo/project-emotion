@@ -4,7 +4,7 @@ What a PlayStation 2's IOP side does: its core, its boot and the SIF to the EE, 
 the pad and the memory card behind it, and the CDVD. The SPU2, also on the IOP's bus, has its own
 write-up, [spu2-hardware.md](spu2-hardware.md). It's written for anyone emulating these parts, or
 driving them directly, who needs more than the documentation says, and it's the one place this
-project keeps what it knows about them: [discoveries.md](discoveries.md) only tells the story of
+project keeps what it knows about them: [discoveries.md](../discoveries.md) only tells the story of
 the surprises, and links here.
 
 Each fact says how it's known:

@@ -54,8 +54,8 @@ analysis scripts (`scripts/gs-interpolation`, `scripts/gs-depth`) score candidat
 every suite's answers, so a guess is held to all of them at once. That's how, for example, AA1's
 coverage turned out to be a distance across the edge's minor axis rather than an area, and the
 level of detail to be chosen once per 2x2 block. The rule then goes into both renderers and is
-written up in the hardware docs ([gs-hardware.md](gs-hardware.md) and the others), with what
-measured it and what it doesn't explain yet. Findings that surprised us go in
+written up in the hardware docs ([gs-hardware.md](hardware/gs-hardware.md) and the others), with
+what measured it and what it doesn't explain yet. Findings that surprised us go in
 [discoveries.md](discoveries.md).
 
 ### 4. Compare: hold the emulator to the console, offline

@@ -1,7 +1,7 @@
 #pragma once
 
 // The EE's timing beyond a cycle an instruction: its fetch, dual issue, units' latencies, two
-// caches and bus, as scripts/ee-timing measured them on a PS2 (docs/ee-hardware.md). Both engines
+// caches and bus, as scripts/ee-timing measured them on a PS2 (docs/hardware/ee-hardware.md). Both engines
 // are to charge by these rules, so that they agree cycle for cycle; for now only the interpreter
 // does, when asked to.
 //

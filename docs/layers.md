@@ -393,7 +393,7 @@ As of 2026-11-18, after the order of work:
 - **The SIF's latency.** The reference's IOP messages arrive 512 EE cycles late (step 9).
   Closed on 2026-11-20: with the IOP's timing modelled, `sif-probe`'s round trips come within 5%
   of the console's and don't change for any latency up to about 1,000 cycles, so 512 stays
-  ([iop-hardware.md](iop-hardware.md#round-trips-from-the-ee)).
+  ([iop-hardware.md](hardware/iop-hardware.md#round-trips-from-the-ee)).
 - **The reference's speed.** Games ran at 8% to 17% of real speed, all on one thread: in Sonic,
   the EE interpreter with its timing took about 85% of it, and in Shadow of the Colossus the VU
   interpreter with exact floats about 23%. Drawing, on 8 threads of its own, kept it waiting

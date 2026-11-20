@@ -4,7 +4,7 @@
 #include "gs/vram.h"
 
 // Draws one pixel at a time, in the order of the GS's own pipeline, AA1's coverage as measured
-// (docs/gs-hardware.md, "Antialiasing").
+// (docs/hardware/gs-hardware.md, "Antialiasing").
 class SoftwareRenderer final : public GsRenderer {
 public:
     void draw(const GsPrimitive& primitive, Vram& vram, const GsClut& clut) override;

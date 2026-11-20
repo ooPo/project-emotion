@@ -124,7 +124,7 @@ struct EeState {
     // change. The EE keeps it level with guest time, so that they count while it's idle too.
     u64 cycles = 0;
     // When HI and LO hold the last MULT's or DIV's result, in `cycles`: MFHI, MFLO and the next
-    // MULT or DIV wait until then (docs/ee-hardware.md).
+    // MULT or DIV wait until then (docs/hardware/ee-hardware.md).
     u64 hilo_ready = 0;
     // Cycles the last instruction still waits, which the EE spends before the next one, so that
     // a wait never carries a run past its end.

@@ -10,8 +10,8 @@ does where the manuals stop. Since November 2026 that comes first: the earlier a
 runs several times faster than the real one is behind us, and M7 to M9 stand as they ended.
 
 - **Accuracy**, measured on a PS2 through ps2link wherever a behaviour can be measured, and
-  written up for homebrew and emulator authors, in [gs-hardware.md](gs-hardware.md),
-  [vu-hardware.md](vu-hardware.md) and [discoveries.md](discoveries.md).
+  written up for homebrew and emulator authors, in [gs-hardware.md](hardware/gs-hardware.md),
+  [vu-hardware.md](hardware/vu-hardware.md) and [discoveries.md](discoveries.md).
 - **Speed and tooling** as far as they make testing iterate faster, without loosening guest
   timing.
 - **Playable games** in the end, reached by getting the hardware right.
@@ -677,7 +677,7 @@ fault becomes a small test, run on the PS2, fixed, and documented.
       `scripts/gs-probe` and `scripts/gs-frame`
 - [x] VU1's timing: `scripts/vu-probe` runs microprograms on the console, and measures Q's and
       P's latencies, the flags' delay, WAITQ and WAITP, data hazards and the random numbers, in
-      [vu-hardware.md](vu-hardware.md). WAITP let go a cycle late, now fixed
+      [vu-hardware.md](hardware/vu-hardware.md). WAITP let go a cycle late, now fixed
 - [x] VU data hazards: arithmetic and loaded results readable four cycles on, stalling whatever
       reads them sooner, per field, measured first for fields, broadcasts, VI, ACC and the lower
       unit; in the interpreter and the JIT, which checks only where a stall can happen. VU1's
@@ -711,7 +711,8 @@ fault becomes a small test, run on the PS2, fixed, and documented.
       measured the rule for triangles that vary one way: blocks of 8 by 2, gradients through an
       8-bit reciprocal of the area, stepped at 10 bits between blocks and 4 inside them, from an
       anchor 2 pixels in from the leftmost vertex (`scripts/gs-interpolation`;
-      docs/gs-hardware.md), on one grid per triangle set by its top vertex, and mirrored when the
+      docs/hardware/gs-hardware.md), on one grid per triangle set by its top vertex, and mirrored
+      when the
       middle vertex is on the left, anchored on a pair's bottom row unless the leftmost vertex
       is the top one, and never for a flat top or bottom: 96.6% of random triangles, every ramp
       suite 99.6% or more. Both renderers shade colour, fog and Z by it (`GsShading`); depth's
@@ -721,10 +722,10 @@ fault becomes a small test, run on the PS2, fixed, and documented.
       races without the road (the EE JIT's macro arithmetic didn't wait for VU0's microprogram).
       Plays through its menus to a race now
 - [x] The pad's replies to 0x40 and 0x4D, measured on a PS2 with an IOP probe
-      (`scripts/iop-probe`, [iop-hardware.md](iop-hardware.md)): they match; reply lengths, 0xFF
-      past them, RECV1's short-transfer bit and commands outside config mode fixed
+      (`scripts/iop-probe`, [iop-hardware.md](hardware/iop-hardware.md)): they match; reply lengths,
+      0xFF past them, RECV1's short-transfer bit and commands outside config mode fixed
 - [x] The DVD drive's read timing, measured on a PS2 (`scripts/iop-probe --only disc`,
-      [iop-hardware.md](iop-hardware.md)): boot certification, a window of four ECC blocks,
+      [iop-hardware.md](hardware/iop-hardware.md)): boot certification, a window of four ECC blocks,
       the seek curve and the radius's rate, modelled; game recipes keep `--instant-disc`
 - [x] DVD reads as games make them, N 0x08 at speeds 0x02 and 0x83, measured (`scripts/iop-probe
       --only dvd`): every 2064-byte sector's ID, IED and EDC now as a PS2 gives them
@@ -733,7 +734,7 @@ fault becomes a small test, run on the PS2, fixed, and documented.
 - [ ] N 0x08's timing: pauses every 64 sectors that depend on the speed byte, and slower
       64-sector reads, measured but not modelled
 - [x] The SPU2's voices, measured on a PS2 (`scripts/iop-probe --only spu`,
-      [spu2-hardware.md](spu2-hardware.md)): envelope rounding and phase timing, key on's
+      [spu2-hardware.md](hardware/spu2-hardware.md)): envelope rounding and phase timing, key on's
       latency, NAX as the fetch pointer, flags at fetch, and voices that never stop, fixed
 - [x] The SPU2's sound RAM read back on a PS2: the rings each core writes there each sample, and
       through them its decoding (what's heard runs ahead of the fetching; prediction and
@@ -759,8 +760,8 @@ fault becomes a small test, run on the PS2, fixed, and documented.
 - [x] A census of what programs ask of the hardware (`--usage`), and `scripts/usage`, which runs
       every recipe and says what the games use that no probe has: the way to choose what to
       measure next, instead of playing for faults
-- [x] The IPU, held to a console (`scripts/ipu-probe`, [ipu-hardware.md](ipu-hardware.md)): VDEC,
-      FDEC, CSC and DC decoding match exactly. CSC's luma below 16 and its rounding, FDEC's
+- [x] The IPU, held to a console (`scripts/ipu-probe`, [ipu-hardware.md](hardware/ipu-hardware.md)):
+  VDEC, FDEC, CSC and DC decoding match exactly. CSC's luma below 16 and its rounding, FDEC's
       short skips, what BDEC does after a macroblock and on an error, and MPEG-1's limits were
       wrong, now fixed
 - [x] The IPU's alternate scan weighs by place in the block, and samples wrap at 10 bits: random
@@ -770,13 +771,14 @@ fault becomes a small test, run on the PS2, fixed, and documented.
       half; no fixed-point transform tried fits
 - [x] The GS's modes the census found unprobed: strips, fans, points, 24-bit buffers, context 2,
       region clamping and repeating match; lines (coverage and shading) and bilinear filtering
-      past mip level 0 were wrong, now measured and fixed ([gs-hardware.md](gs-hardware.md))
+      past mip level 0 were wrong, now measured and fixed
+      ([gs-hardware.md](hardware/gs-hardware.md))
 - [ ] The level of detail from Q: chosen once per 2x2 block, from Q at its top right pixel, the
       log term cut to 8 bits (`q-ramps` 1,576 pixels differing to 696). Left: steep random
       triangles, which no sample point fits, and L of 3's extra lag
 - [x] Texture formats, palettes, alpha expansion and texture functions, measured: all match
-- [x] VIF1's UNPACK, measured ([vif-hardware.md](vif-hardware.md)): formats, skipping, masks,
-      modes and TOPS match; V2's and V3's extra fields were wrong, now fixed
+- [x] VIF1's UNPACK, measured ([vif-hardware.md](hardware/vif-hardware.md)): formats, skipping,
+  masks, modes and TOPS match; V2's and V3's extra fields were wrong, now fixed
 - [x] VIF filling's look-ahead data, modelled: 209 of 211 filled vectors
 - [x] V4-5 with modes and masks, and mode 3, modelled: every VIF test matches but two filled
       V3-32 vectors

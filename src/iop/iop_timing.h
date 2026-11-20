@@ -6,7 +6,7 @@
 #include <array>
 
 // What the IOP's instructions cost beyond a cycle each, as measured on a console by
-// scripts/iop-timing (docs/iop-hardware.md, "The core's timing"). All in IOP cycles.
+// scripts/iop-timing (docs/hardware/iop-hardware.md, "The core's timing"). All in IOP cycles.
 //
 // - Fetches go through an instruction cache of 8 KB, taken to be direct-mapped with lines of 16
 //   bytes, on main memory and the ROM through KUSEG and KSEG0. A miss costs 4 cycles from main

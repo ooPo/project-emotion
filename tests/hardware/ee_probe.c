@@ -1,5 +1,5 @@
 // Reads what the manuals leave open about the EE on a real PS2, and prints it, for
-// docs/ee-hardware.md's list of what's open. Loaded through ps2link; scripts/ee-probe runs
+// docs/hardware/ee-hardware.md's list of what's open. Loaded through ps2link; scripts/ee-probe runs
 // it and prints what it says.
 //
 // - PRId and FCR0: the implementation and revision numbers.

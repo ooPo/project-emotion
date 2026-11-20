@@ -7,10 +7,10 @@ hardware does where the manuals stop. Where they fall short, the GS's rules, VU1
 IPU's decoding, VIF1's unpacking, the GIF's packets, the EE's interrupts and registers, the pad,
 the memory card, the DVD drive's timing, the SPU2's voices, mixing and reverb, and the EE's
 timing were measured on a real PS2 over ps2link, and are written up in
-[GS hardware](docs/gs-hardware.md), [VU1 hardware](docs/vu-hardware.md),
-[IPU hardware](docs/ipu-hardware.md), [VIF hardware](docs/vif-hardware.md),
-[IOP hardware](docs/iop-hardware.md), [SPU2 hardware](docs/spu2-hardware.md),
-[EE hardware](docs/ee-hardware.md) and [Discoveries](docs/discoveries.md). The console's
+[GS hardware](docs/hardware/gs-hardware.md), [VU1 hardware](docs/hardware/vu-hardware.md),
+[IPU hardware](docs/hardware/ipu-hardware.md), [VIF hardware](docs/hardware/vif-hardware.md),
+[IOP hardware](docs/hardware/iop-hardware.md), [SPU2 hardware](docs/hardware/spu2-hardware.md),
+[EE hardware](docs/hardware/ee-hardware.md) and [Discoveries](docs/discoveries.md). The console's
 answers are kept, and [Accuracy status](docs/accuracy-status.md) gives how closely the emulator
 matches each of the 190 suites of them; [Accuracy testing](docs/accuracy-testing.md) says how
 they're chosen and taken.
@@ -211,11 +211,11 @@ stops or draws wrongly, and the traps found so far.
   for the console, and how to look into a fault.
 - [Accuracy testing](docs/accuracy-testing.md): how the console's answers are chosen, taken and
   kept, and [Accuracy status](docs/accuracy-status.md): how closely the emulator matches them.
-- [GS hardware](docs/gs-hardware.md), [VU1 hardware](docs/vu-hardware.md),
-  [IPU hardware](docs/ipu-hardware.md), [VIF hardware](docs/vif-hardware.md),
-  [IOP hardware](docs/iop-hardware.md), [SPU2 hardware](docs/spu2-hardware.md) and
-  [EE hardware](docs/ee-hardware.md): what was measured on a real PS2, for anyone writing for it
-  or emulating it.
+- [GS hardware](docs/hardware/gs-hardware.md), [VU1 hardware](docs/hardware/vu-hardware.md),
+  [IPU hardware](docs/hardware/ipu-hardware.md), [VIF hardware](docs/hardware/vif-hardware.md),
+  [IOP hardware](docs/hardware/iop-hardware.md), [SPU2 hardware](docs/hardware/spu2-hardware.md) and
+  [EE hardware](docs/hardware/ee-hardware.md): what was measured on a real PS2, for anyone writing
+  for it or emulating it.
 - [Decoupling](docs/decoupling.md): how the threads were taken out of lockstep, and what held
   them back, and [Rethinking time](docs/rethinking-time.md): what the clock limits, and the
   EE's timing, from measuring it to building it in.

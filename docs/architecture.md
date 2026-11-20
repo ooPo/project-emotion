@@ -270,7 +270,7 @@ The EE has two engines, which do the same work and charge time differently
 - **The interpreter** charges one cycle an instruction, plus the waits that don't depend on the
   caches (register reads, uncached loads, HI and LO), or, in the reference, everything
   `src/ee/ee_timing.h` models: fetch, dual issue, the caches and the bus, as measured
-  ([ee-hardware.md](ee-hardware.md)). The playable emulator runs it untimed, with
+  ([ee-hardware.md](hardware/ee-hardware.md)). The playable emulator runs it untimed, with
   `--interpreter` or for what the JIT hands it.
 - **The JIT** charges each block a cost worked out once from `ee_timing.h`'s rules as it's
   compiled, and one cycle an instruction with `--unit-costs`, which lines its runs up with the
@@ -279,7 +279,8 @@ The EE has two engines, which do the same work and charge time differently
   register spends the rest of its slice at once. Idle skipping is in both layers.
 
 The IOP has one engine, its interpreter, in both machines, and it charges what
-`src/iop/iop_timing.h` models as measured ([iop-hardware.md](iop-hardware.md#the-cores-timing)):
+`src/iop/iop_timing.h` models as measured
+([iop-hardware.md](hardware/iop-hardware.md#the-cores-timing)):
 the multiplier and divider, an instruction cache and a data cache, uncached memory, register reads
 and a store buffer. Tests of what its instructions do turn that off (`use_timing(false)`).
 
@@ -413,7 +414,7 @@ Vulkan on the CPU, so they need no GPU to pass.
 - **The rules come from a real PS2.** The GS User's Manual leaves the exact edge, interpolation
   and texture coordinate rules out, and paraLLEl-GS isn't a source for them: it interpolates
   with floats and doesn't aim for bit-accuracy. `scripts/gs-probe` measures them on a console
-  instead, and [gs-hardware.md](gs-hardware.md) records what it finds.
+  instead, and [gs-hardware.md](hardware/gs-hardware.md) records what it finds.
 - **Draws cost guest time by the pixels they cover,** counted on the CPU from each row's span,
   not by the pixels the tests let through, which only the GPU knows. Rejected pixels pass through
   the real GS's pipeline too.
@@ -436,7 +437,7 @@ device, or with `--software-gs`, it draws with the software renderer as before.
   tests read four cycles late, and data hazards: each field of a float register,
   and a VI loaded from memory, is ready four cycles after it's written, and a pair
   that reads it sooner stalls. Stalls are guest time. All of it was measured on a
-  PS2 ([vu-hardware.md](vu-hardware.md)), and the JIT checks hazards only where a
+  PS2 ([vu-hardware.md](hardware/vu-hardware.md)), and the JIT checks hazards only where a
   stall can happen.
 - **Interrupt lines:** INT0, from INTC, reaches the EE's core 12 cycles after it's
   raised, and INT1, from the DMAC, 5, so a loop polling I_STAT or D_STAT sees a

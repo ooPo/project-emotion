@@ -4,7 +4,7 @@ What a PlayStation 2's IPU gives for each command, measured by feeding it bitstr
 order and reading back everything it says: IPU_CMD, IPU_CTRL and IPU_BP after each command, and
 every quadword it sends. It's written for anyone writing an MPEG decoder for the PS2, or an
 emulator, who needs more than the EE User's Manual says, and it's the one place this project
-keeps what it knows about the IPU: [discoveries.md](discoveries.md) only tells the story of the
+keeps what it knows about the IPU: [discoveries.md](../discoveries.md) only tells the story of the
 surprises, and links here. Its DMA channels' chains are in [vif-hardware.md](vif-hardware.md#chains)
 too.
 

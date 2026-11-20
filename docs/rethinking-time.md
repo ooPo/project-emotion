@@ -136,8 +136,8 @@ the SIF's latency from the software's.
 
 ## The EE on the console
 
-`scripts/ee-timing` then timed the EE's own work ([ee-hardware.md](ee-hardware.md)). It's both
-faster and slower than the emulator's one cycle an instruction: two a cycle where instructions
+`scripts/ee-timing` then timed the EE's own work ([ee-hardware.md](hardware/ee-hardware.md)). It's
+both faster and slower than the emulator's one cycle an instruction: two a cycle where instructions
 pair and hit the caches, and far more where they wait: a data cache miss about 37 cycles, an
 uncached load 30, a register read 10 to 84, a divide 37. Which way a game's code leans decides
 whether it runs ahead of or behind the console here, and the round trips over the SIF above
@@ -152,7 +152,8 @@ reach the game's program 20 seconds sooner. The caches, stores, dual issue and t
 ## Building the EE's caches into the timing
 
 `src/ee/ee_cost_model.h` showed what the rest of the EE's timing would cost games
-([ee-hardware.md](ee-hardware.md)): up to 2.3 times the cycles charged now, mostly in data cache
+([ee-hardware.md](hardware/ee-hardware.md)): up to 2.3 times the cycles charged now, mostly in data
+cache
 misses, with dual issue taking back a quarter to a third. The console's mixed pairs then showed
 that misses don't block (discoveries.md), so that overstates them. The plan for building it in:
 

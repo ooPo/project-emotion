@@ -489,7 +489,7 @@ TEST_CASE("a voice's current volume reads back as its sweep reaches it") {
     CHECK(m.read(0xC) == 0x7FFF);
 }
 
-// As measured on a PS2, in docs/spu2-hardware.md.
+// As measured on a PS2, in docs/hardware/spu2-hardware.md.
 
 TEST_CASE("a voice's next address leads what it plays by four halfwords, skipping headers") {
     Machine m;

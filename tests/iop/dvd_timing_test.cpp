@@ -3,7 +3,7 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
-// The times a console's drive took, in docs/iop-hardware.md, reading a single-layer DVD at its
+// The times a console's drive took, in docs/hardware/iop-hardware.md, reading a single-layer DVD at its
 // maximum speed. The model's are within these bounds.
 
 namespace {

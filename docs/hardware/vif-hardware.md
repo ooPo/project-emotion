@@ -4,7 +4,7 @@ What a PlayStation 2 does between the EE's memory and its vector units and GS: t
 the MFIFO and the scratchpad's channels; what the VIFs write to VU memory, and how fast; and the
 GIF's channel and paths. It's written for anyone writing VIF or GIF packets or DMA chains, or
 emulating them, who needs more than the EE User's Manual says, and it's the one place this
-project keeps what it knows about them: [discoveries.md](discoveries.md) only tells the story of
+project keeps what it knows about them: [discoveries.md](../discoveries.md) only tells the story of
 the surprises, and links here. The vector units themselves are in [vu-hardware.md](vu-hardware.md),
 the GS's drawing in [gs-hardware.md](gs-hardware.md), and the IPU's channels in
 [ipu-hardware.md](ipu-hardware.md).

@@ -5,7 +5,7 @@ sound RAM and the decoding; how a core mixes its voices and input; its reverb; i
 and what the BIOS's drivers wait for. It's written for anyone emulating the SPU2, or driving it
 directly, who needs more than the PlayStation's documentation, which the emulator had followed,
 and it's the one place this project keeps what it knows about the SPU2:
-[discoveries.md](discoveries.md) only tells the story of the surprises, and links here.
+[discoveries.md](../discoveries.md) only tells the story of the surprises, and links here.
 
 Each fact says how it's known:
 

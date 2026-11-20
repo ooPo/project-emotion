@@ -16,7 +16,7 @@ void spu_envelope_advance(s32& level, u32& wait, bool exponential, bool decrease
 
 // The envelope that shapes a voice's volume: attack, decay, sustain, then release. It is stepped
 // once per output sample, and its rates come from the voice's ADSR registers. Measured on a PS2
-// (docs/spu2-hardware.md): each phase waits a whole period before its first step, an exponential
+// (docs/hardware/spu2-hardware.md): each phase waits a whole period before its first step, an exponential
 // decrease rounds its step down, and a release step can take the level below 0, which reads back
 // as negative for a sample before the level settles at 0.
 class SpuEnvelope {
@@ -64,7 +64,7 @@ private:
 // One of a core's 24 voices: it decodes blocks of ADPCM from sound RAM and steps through them at
 // its own pitch. Registers stay with Spu2, which passes in what each step needs.
 //
-// As measured on a PS2 (docs/spu2-hardware.md), a voice fetches sound RAM a halfword at a time,
+// As measured on a PS2 (docs/hardware/spu2-hardware.md), a voice fetches sound RAM a halfword at a time,
 // ahead of what it plays: the halfword it's decoding and three more are fetched, and its next
 // address (NAX) is the one after them, which it reads a sample later. It handles a block's flags as it fetches past the block's
 // end, so the end flag and the jump to the loop address come before the block has been heard.
