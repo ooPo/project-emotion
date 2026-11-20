@@ -95,7 +95,7 @@ def in_emulator(lookahead):
     folder = WORK / f"emulator-{lookahead or 'usual'}"
     folder.mkdir(parents=True, exist_ok=True)
     (folder / "sif_probe_iop.irx").write_bytes((WORK / "sif_probe_iop.irx").read_bytes())
-    # The lookahead is the playable emulator's; the reference has one domain.
+    # The lookahead is the playable emulator's; the reference has its own latency (src/machine/ps2.h).
     flags = ["--software-gs", "--lookahead", str(lookahead)] if lookahead else ["--reference"]
     result = subprocess.run([EMULATOR, *flags, "--stop-on", MARKER, "--bios",
                              BIOS, "--host", folder, "--elf", WORK / "sif_probe.elf",

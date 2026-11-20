@@ -871,8 +871,9 @@ fault becomes a small test, run on the PS2, fixed, and documented.
 - [ ] What follows FFX's logos when nothing skips them shows only black
 - [x] GT4 in `scripts/outcomes`: its title press waits for the title, which loads more slowly
       in the reference
-- [ ] The reference exact beyond its 64-cycle slice: what crosses between processes delivered at
-      its own time
+- [x] The reference exact beyond its 64-cycle slice: the IOP a domain of its own, its messages a
+      fixed latency late, so a run no longer depends on the slice
+- [ ] The SIF's latency measured on the console, for the reference's
 - [x] The reference faster by plain means: each instruction decoded once, fetches within a page
       without translating again; 1.35 to 1.42 times on the BIOS menu and Sonic
 - [x] The probes on the reference, and two machines: the reference, and the playable emulator

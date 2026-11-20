@@ -144,7 +144,7 @@ The last number is how many EE cycles to run; the EE runs at 294,912,000 a secon
 
 | Option | Does |
 |---|---|
-| `--reference` | The reference: one domain, interpreted, with the EE's measured timing, exact floats, the CPU's drawing and a console's disc timing |
+| `--reference` | The reference: on one thread, interpreted, with the EE's measured timing, exact floats, the CPU's drawing and a console's disc timing |
 | `--interpreter` | Interprets EE and VU code, a cycle an instruction, instead of compiling it, to find which a fault is in |
 | `--one-thread` | Runs the playable emulator's four domains on one thread, which gives the same results more slowly |
 | `--software-gs` | Draws on CPU threads instead of the GPU |

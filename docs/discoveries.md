@@ -2929,6 +2929,20 @@ nearly half, fetching and checking the decoded word, the interrupt check, counti
 shape, such as running a decoded block at a time with the checks done once a block, which isn't
 a reference's simplicity.
 
+### The reference's slice was only ever between the EE and the IOP
+
+*Surprise,* 2026-11-20. The reference ran every unit in one domain, whose processes take turns
+in slices of 64 cycles, so its results depended on the slice: the DVD boot loaded its program at
+a different cycle for slices of 16, 64 and 256. But only two units are processes, the EE and the
+IOP; everything else runs on events, which no process passes, or on items stamped with their
+time. So the whole error was in what passes between the two CPUs. Giving the IOP a domain of its
+own, kept by the playable emulator's clock on the same thread, with its messages to the EE a
+fixed 512 cycles late, made the three slices agree exactly, and the reference faster: the DVD
+boot at 57% of real speed against 37%, since the two CPUs now take turns every 128 cycles
+rather than every 64. A latency of 64 cycles cost 2.4 times that. And no latency fits the
+console's SIF round trips: they move in steps with it rather than smoothly, and the mailbox's
+doesn't move at all, so the IOP's own speed, still a cycle an instruction, is what's off there.
+
 ## Still unexplained
 
 - What the block at `0x1A000000` is.

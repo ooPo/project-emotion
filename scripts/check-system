@@ -10,7 +10,7 @@ the checks with that text in their names. A check skips, rather than fails, if s
 is missing: a ROM from roms/, or the toolchain.
 
 The reference (--reference, docs/layers.md) is what's held to recorded hashes, in
-tests/system/hashes.txt: one domain, interpreted, with every timing measured on a PS2, exact
+tests/system/hashes.txt: one thread, interpreted, with every timing measured on a PS2, exact
 floats and the software GS. --update records its current ones after a change that's meant to
 alter them. Its checks are the BIOS menu, a CD and a DVD booting, raw sectors through a cue sheet,
 which must read as the plain image does, a state saved partway and resumed, the samples and the

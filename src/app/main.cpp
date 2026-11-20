@@ -1446,7 +1446,7 @@ int main(int argc, char** argv) {
     // Threads change only how fast the machine runs: with none, the main thread runs everything.
     const auto make_machine = [&options](std::span<const u8> bios) {
         if (options.reference) {
-            return make_ps2(bios, MachineBuilder::default_window, Ps2Layout::One);
+            return make_ps2(bios, reference_latency, Ps2Layout::Reference);
         }
         Ps2 ps2 = options.lookahead != 0 ? make_ps2(bios, options.lookahead * ticks_per_ee_cycle)
                                          : make_ps2(bios);

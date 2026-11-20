@@ -16,7 +16,8 @@ constexpr Tick gif_to_gs_latency = 64 * ticks_per_ee_cycle;
 Ps2 make_ps2(std::span<const u8> bios, Tick lookahead, Ps2Layout layout) {
     assert(bios.size() <= ps2_rom_size);
 
-    MachineBuilder m{Scheduler::default_slice, lookahead};
+    const bool reference = layout == Ps2Layout::Reference;
+    MachineBuilder m{Scheduler::default_slice, reference ? reference_latency : lookahead};
 
     // The EE's side: domain 0.
     auto& bus = m.add<Bus>();
@@ -37,9 +38,10 @@ Ps2 make_ps2(std::span<const u8> bios, Tick lookahead, Ps2Layout layout) {
     auto& dmac = m.add<EeDmac>(bus, std::span<u8>{ee.state().scratchpad});
     // With Ps2Layout::Domains, the machine is four domains, whatever the threads: the EE's, which
     // leads, the IOP's, the graphics side of VU1, VIF1 and the GIF, and the GS. How many threads
-    // run them changes only how fast it goes. With Ps2Layout::One, everything is in the first.
+    // run them changes only how fast it goes. With Ps2Layout::Reference, the graphics side and the
+    // GS are in the EE's.
     const auto use_domain = [&](std::size_t domain) {
-        m.use_domain(layout == Ps2Layout::One ? 0 : domain);
+        m.use_domain(reference && domain != 1 ? 0 : domain);
     };
     const auto graphics_side = [&] { use_domain(2); };
     const auto gs_side = [&] { use_domain(3); };
@@ -108,12 +110,15 @@ Ps2 make_ps2(std::span<const u8> bios, Tick lookahead, Ps2Layout layout) {
     auto& iop_ram_port = m.add<MemoryPort>(iop_ram, ps2_iop_ram_on_ee);
 
     ee_side();
-    auto& system_registers = m.add<EeSystemRegisters>(intc, m.reach(&ee, sif_ee_port,
-                                                                    {{Sif::ee_base + 0x00, 4},
-                                                                     {Sif::ee_base + 0x10, 4},
-                                                                     {Sif::ee_base + 0x20, 4},
-                                                                     {Sif::ee_base + 0x30, 4},
-                                                                     {Sif::ee_base + 0x40, 4}}));
+    // The SIF's registers that software polls may answer from a recent read in the playable
+    // emulator; the reference waits for the IOP each time.
+    IoDevice& sif_on_ee = reference ? m.reach(&ee, sif_ee_port)
+                                    : m.reach(&ee, sif_ee_port, {{Sif::ee_base + 0x00, 4},
+                                                                 {Sif::ee_base + 0x10, 4},
+                                                                 {Sif::ee_base + 0x20, 4},
+                                                                 {Sif::ee_base + 0x30, 4},
+                                                                 {Sif::ee_base + 0x40, 4}});
+    auto& system_registers = m.add<EeSystemRegisters>(intc, sif_on_ee);
 
     m.connect(dmac.gif_output, gif.paths[Gif::path3], "gif.path3", Gif::fifo_capacity);
     m.share_input(gif.fifo_output, gif.paths[Gif::path3]);
@@ -271,7 +276,9 @@ Ps2 make_ps2(std::span<const u8> bios, Tick lookahead, Ps2Layout layout) {
 
     // A compiled block of the EE's costs what its instructions do together, so cutting one where
     // a run happens to stop would change the cycles; the EE finishes it instead (EeJit::run()).
-    m.let_leader_pass(256 * ticks_per_ee_cycle);
+    if (!reference) {
+        m.let_leader_pass(256 * ticks_per_ee_cycle);
+    }
 
     Machine machine = m.build();
     Scheduler& iop_scheduler = machine.scheduler(machine.domains() > 1 ? 1 : 0);

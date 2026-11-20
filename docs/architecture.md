@@ -10,8 +10,8 @@ M8 replaced the lockstep clock of M6 and M7 with units that synchronise only thr
 [starting-over.md](starting-over.md) explains why. The playable machine is four domains: the
 EE's, the IOP's, VU1 with VIF1 and the GIF, and the GS. The three followers have threads of
 their own; with `--one-thread`, the EE's thread runs them all. Either way the results are the
-same. `--reference` instead puts every device in one domain, with no clock (`Ps2Layout::One`),
-as the reference of [layers.md](layers.md). The same devices, in the same order, make up both,
+same. `--reference` instead puts every device but the IOP's in the EE's domain, with the IOP's a
+second, on one thread (`Ps2Layout::Reference`), as the reference of [layers.md](layers.md). The same devices, in the same order, make up both,
 and a saved state moves between them (below).
 
 ## Principles

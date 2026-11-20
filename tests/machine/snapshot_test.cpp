@@ -121,9 +121,9 @@ TEST_CASE("a machine resumes from a state just as if it had never stopped") {
 TEST_CASE("a state saved in one layout of domains resumes in the other") {
     const std::string name = GENERATE("alu.elf", "draw.elf", "exceptions.elf", "fpu.elf", "gs.elf",
                                       "memory.elf", "mmi.elf", "scene.elf", "timer.elf", "tlb.elf");
-    const auto [from, to] = GENERATE(std::pair{Ps2Layout::Domains, Ps2Layout::One},
-                                     std::pair{Ps2Layout::One, Ps2Layout::Domains});
-    CAPTURE(name, from == Ps2Layout::One);
+    const auto [from, to] = GENERATE(std::pair{Ps2Layout::Domains, Ps2Layout::Reference},
+                                     std::pair{Ps2Layout::Reference, Ps2Layout::Domains});
+    CAPTURE(name, from == Ps2Layout::Reference);
     const std::vector<u8> elf = program(name);
     REQUIRE_FALSE(elf.empty());
 

@@ -10,7 +10,8 @@ cycle. This document replaces it.
 has the work on time that led here. The order of work below was done the same day, and "What's
 open" at the end has what remains.
 
-**In short, as built:** `--reference` is the reference: every unit in one domain, the
+**In short, as built:** `--reference` is the reference: two domains on one thread, the IOP's
+and the EE's with every other unit, the IOP's messages arriving a fixed latency late, the
 interpreters, the EE's measured timing (`ee_timing.h`), exact floats, the software GS and a
 console's disc timing. Everything else is the playable emulator: four domains on threads, the
 JITs, block costs, fast floats, the GPU and poll skipping. `check-system` and `scripts/outcomes`
@@ -44,17 +45,17 @@ The interpreters, the devices and the measured timing, written to be read.
 
 - **It's as accurate as we know how to make it.** Every timing the console measured, such as the
   EE's dual issue, caches and bus or VU1's pipeline, is charged here.
-- **It has one thread and one order of time.** Every unit runs in order of its local time, and a
-  message arrives when it was sent. It has no lookahead, no promises and no threads, since those
-  exist only for speed. It's the machine with every unit in one domain (`Ps2Layout::One`); only
-  the software GS's drawing runs on threads, which changes nothing it computes.
+- **It has one thread, and a run depends only on the guest.** Every unit but the IOP is in the
+  EE's domain, where each runs in order of its local time and a message arrives when it was sent.
+  The IOP is a second domain (`Ps2Layout::Reference`): it never runs past the EE, what the EE does
+  there happens with the IOP standing at the EE's time, and what the IOP sends the EE arrives a
+  fixed latency later, `reference_latency`, 512 EE cycles until the SIF's own is measured. The
+  only threads are the software GS's drawing, which changes nothing it computes.
 - **It has no speed machinery.** It has no JIT hooks, fast-page tables, poll skipping, cached
   status reads or anything else whose only purpose is speed. Idle skipping is the exception,
   kept because it's no less true than running the loop ("Skipping, measured", below).
-- **It's what the console is compared with.** Its answers should be the emulator's answers in
-  [accuracy-status.md](accuracy-status.md). The probes don't run on it yet, but on the default
-  machine, interpreted in four domains, which gives the same work; only `scripts/ee-timing
-  --timed` uses its timing ("What's open").
+- **It's what the console is compared with.** Its answers are the emulator's answers in
+  [accuracy-status.md](accuracy-status.md): the probes run on it.
 - **It's deterministic.** The same inputs give the same run, cycle for cycle.
 
 Its speed matters only as far as testing needs it. A census or a probe has to finish in
@@ -143,7 +144,8 @@ As planned when this was written, and done in the order of work below:
 - **VU1's compiled code** went back to running whole programs, rather than stopping where the
   interpreter's bursts end (9dc96e8). The interpreter keeps exact bursts.
 - **The clock.** The lookahead, threads and cached status reads are the playable layer's. The
-  reference is the present scheduler with one domain.
+  reference was the present scheduler with one domain; since step 9 it's two, the IOP's
+  messages arriving a fixed latency late, with no cached status reads.
 - **The tests.** `check-system` keeps exact hashes for each layout, the reference's among them,
   and holds the playable runs to the reference's by milestones and pictures.
 - **The census** runs on the playable layer: it records which features games use, and the work
@@ -161,7 +163,8 @@ another domain and no polled registers answering from a recent read. `make_ps2` 
 four domains. Put every device in domain 0 and it needs two one-line fixes: `set_latency` must
 do nothing without a clock, and the SIF's IOP side must find its scheduler as domain 0. With
 those, the BIOS menu gives the same picture as four domains (`0x6a2b332cfcf73add`), in 39 s
-against 31 s on one thread. That's now `Ps2Layout::One`, behind `--reference` (step 1 below).
+against 31 s on one thread. That was `Ps2Layout::One`, behind `--reference` (step 1 below),
+until step 9 gave the IOP a domain of its own.
 
 **What sits in shared code that belongs to the playable layer:**
 
@@ -229,7 +232,8 @@ slice is the reference's limit. Within one domain, what one process does reaches
 slice late, so the reference is exact to the guest only within a slice. Closing that means
 delivering what crosses between processes at its own time, rather than shortening the slice,
 which only makes the error smaller and the reference slower. It's the reference's version of
-the promises in [rethinking-time.md](rethinking-time.md), and it's open.
+the promises in [rethinking-time.md](rethinking-time.md). Closed since (step 9): the EE and the
+IOP were the only processes, and the IOP is now a domain of its own.
 
 ## Order of work
 
@@ -359,6 +363,25 @@ the promises in [rethinking-time.md](rethinking-time.md), and it's open.
    instruction, to its interpreter, exactly (`=interp`): what `check-system --jit` did against
    the old machine's hashes, which those runs still give.
 
+9. **The reference exact beyond its slice.** Done (2026-11-20). In one domain, the EE and the
+   IOP were the only processes, taking turns in slices of 64 cycles, so what passed between them
+   (the SIF's registers and DMA, IOP memory and the CDVD as the EE reaches them, the blanks)
+   arrived up to a slice early or late, and the DVD boot loaded its program at a different cycle
+   for each slice. Everything else in the domain runs on events or on items stamped with their
+   time, which arrive at their own. The IOP is now a domain of its own, kept in step by the
+   playable emulator's clock on the same thread: it never passes the EE, the EE's reads and
+   writes there happen with it at the EE's time, and its messages to the EE arrive a fixed
+   latency later, as they would over a real bus. The SIF's polled registers don't answer from
+   old reads here. With slices of 16, 64 and 256 cycles, the menu and the DVD boot now give the
+   same frames, and the DVD loads at the same cycle, 2,926,271,472, 1,456 later than before.
+
+   No latency fits the console's round trips (`sif-probe`): its mailbox takes 134 cycles here
+   whatever the latency, against the console's 284, and the SIF command and RPC times move in
+   steps rather than with it, so the IOP's own speed dominates them. A latency of 64 cycles cost
+   2.4 times the speed of 512 on the DVD boot, so it's 512 until it's measured. At 512 the
+   reference boots the DVD at 57% of real speed, against 37% in one domain: the EE and the IOP
+   take turns 128 cycles at a time, rather than every 64.
+
 Steps 1 and 2 make the reference real. Step 3 is the one that wins the speed back, and it should
 come out simpler than what it replaces.
 
@@ -366,9 +389,10 @@ come out simpler than what it replaces.
 
 As of 2026-11-18, after the order of work:
 
-- **The reference is exact only within a slice.** What one process does reaches another in its
-  domain up to 64 cycles late ("Skipping, measured"). Delivering what crosses between processes
-  at its own time would close it.
+- **The SIF's latency.** The reference's IOP messages arrive 512 EE cycles late, a guess
+  (step 9). Timing the IOP's side of `sif-probe`'s round trips on the console would split the
+  SIF's own latency from the software's, and the IOP's timing, still a cycle an instruction,
+  matters more to those round trips than the latency does.
 - **The reference's speed.** Games ran at 8% to 17% of real speed, all on one thread: in Sonic,
   the EE interpreter with its timing took about 85% of it, and in Shadow of the Colossus the VU
   interpreter with exact floats about 23%. Drawing, on 8 threads of its own, kept it waiting

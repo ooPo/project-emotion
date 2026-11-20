@@ -4,7 +4,7 @@
 usage: accuracy-status [--fast-paths] [--only <family>] [--output <file>]
 
 Runs every probe script offline, against the PS2's answers kept in tests/hardware/results, through
-the reference (--reference: one domain, interpreted, with the EE's measured timing, exact floats
+the reference (--reference: one thread, interpreted, with the EE's measured timing, exact floats
 and the GS drawing on the CPU), and collects the result each suite reports (the scripts' --report). Any saved result no script
 reported, such as the disc suites, which need the image of the disc that was in the console, is
 listed as not run. Takes a minute or two, the suites of each family running at once.

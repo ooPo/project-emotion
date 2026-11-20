@@ -66,12 +66,21 @@ enum class Ps2Layout {
     // with a lookahead. They run on as many threads as Machine::set_threads() gives them, each
     // number giving the same results. The playable emulator's.
     Domains,
-    // Every device in one domain, with no clock: each runs in order of its own time, and what
-    // one sends another arrives when it was sent. The reference's.
-    One,
+    // Two domains on one thread: the IOP's, and the EE's with every other device, in which
+    // everything happens at its own time. The IOP never runs past the EE; what the EE does on the
+    // IOP's side happens with the IOP standing at the EE's time, and what the IOP sends the EE
+    // arrives `reference_latency` later. So a run depends only on the guest, never on how its
+    // processes take turns. The reference's (docs/layers.md).
+    Reference,
 };
 
+// How long what the IOP sends the EE takes to arrive in the reference: SIF0's data, and the
+// flags and interrupts it raises there. A guess, until the SIF's own latency is measured on the
+// console.
+inline constexpr Tick reference_latency = 512 * ticks_per_ee_cycle;
+
 // `bios` is copied to the start of the ROM, and may be empty. It must fit in ps2_rom_size.
-// `lookahead` is the clock's, with Ps2Layout::Domains; see MachineBuilder::default_window.
+// `lookahead` is the clock's, with Ps2Layout::Domains; see MachineBuilder::default_window. The
+// reference's is reference_latency.
 Ps2 make_ps2(std::span<const u8> bios = {}, Tick lookahead = MachineBuilder::default_window,
              Ps2Layout layout = Ps2Layout::Domains);
