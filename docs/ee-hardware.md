@@ -110,7 +110,7 @@ instruction, as the console's pipeline would, so a run never ends partway throug
 an interrupt or the end of a slice falls where it would however the run is cut. The JIT runs
 uncached pages, and the moves from HI and LO, through the interpreter, so it charges the same.
 
-**With `--timed-ee`**, both engines charge by `src/ee/ee_timing.h` instead, which is everything
+**In the reference**, the interpreter charges by `src/ee/ee_timing.h` instead, which is everything
 above:
 
 - Two instructions issue in a cycle when they're of different kinds, or both ALU, and the second's
@@ -129,7 +129,7 @@ above:
   DIV). The FPU's latencies are the table's.
 - A branch-likely that skips its slot costs 3 cycles more; SYNC.P 4.
 
-`scripts/ee-timing --timed` holds it to the console: of the 97 tests, 80 come within a cycle a
+`scripts/ee-timing` holds it to the console: of the 97 tests, 80 come within a cycle a
 round or 5%, whichever is more. The other 17 are the two effects it leaves out, the SYNC.P
 fetched before a loop and the even-aligned chain. With it, the interpreter boots the BIOS to the
 browser at about four-fifths of its speed.

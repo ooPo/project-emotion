@@ -104,9 +104,9 @@ def record(bench, benchmark, layout, gs_flags):
 
     data = WORK / f"{benchmark.name}-{layout}.data"
     with open(WORK / f"{benchmark.name}-{layout}.log", "wb") as log:
-        # As scripts/benchmark runs them: the scenes' presses were timed with instant disc reads.
+        # As scripts/benchmark runs them.
         subprocess.run(["perf", "record", "--freq", "999", "--output", data, EMULATOR,
-                        "--instant-disc", *bench.LAYOUTS[layout], "--jit", *gs_flags, "--stats", *benchmark.during,
+                        *bench.LAYOUTS[layout], *gs_flags, "--stats", *benchmark.during,
                         "--config", config,
                         "--memcard", card, "--disc", benchmark.disc, "--load-state", state,
                         "--bios", bench.BIOS, str(benchmark.end)],

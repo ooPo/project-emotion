@@ -34,7 +34,7 @@ WORK = ROOT / "build/probe"
 RESULTS = ROOT / "tests/hardware/results"
 EMULATOR = ROOT / "build" / BUILD / "src/ps2emu"
 FAMILY = "gif"
-EMULATOR_FLAGS = ["--software-gs"]  # Set from --jit and --vulkan
+EMULATOR_FLAGS = ["--reference"]  # The playable emulator's paths instead with --jit or --vulkan
 REPORT = None  # With --report, where each suite's result is added, through gs-probe's compare()
 BIOS = ROOT / "bios/SCPH-39001_BIOS_V7_USA_160.BIN"
 EMULATED_CYCLES = 294_912_000 * 12
@@ -971,7 +971,8 @@ def main():
     options = parser.parse_args()
     global REPORT
     REPORT = options.report
-    EMULATOR_FLAGS[:] = (["--jit", "--unit-costs"] if options.jit else []) + ([] if options.vulkan else ["--software-gs"])
+    EMULATOR_FLAGS[:] = (([] if options.jit else ["--interpreter"]) + ([] if options.vulkan else ["--software-gs"])
+                          if options.jit or options.vulkan else ["--reference"])
     gs.REPORT, gs.FAMILY = REPORT, FAMILY  # Its suites are compared by gs-probe's compare()
 
     WORK.mkdir(parents=True, exist_ok=True)

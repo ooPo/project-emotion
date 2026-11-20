@@ -68,19 +68,19 @@ Games' pictures aren't ours to publish, so these are all homebrew or made here, 
 
 [The plan](docs/plan.md) keeps what's open.
 
-The benchmark scenes (`scripts/benchmark`), with `--jit --threaded` on a 16-thread desktop with
+The benchmark scenes (`scripts/benchmark`), in the playable emulator, on a 16-thread desktop with
 an RTX 4060 Ti, drawing on the GPU, on 2026-11-20:
 
 | Scene | Speed |
 |---|---|
-| Sonic the Hedgehog, Green Hill Zone | 328% |
-| Disgaea, the title's demo battle | 216% |
-| Final Fantasy X, the blitzball film | 102% |
-| Katamari Damacy, the first level | 78% |
-| Final Fantasy X, the ruins | 75% |
+| Sonic the Hedgehog, Green Hill Zone | 327% |
+| Disgaea, the title's demo battle | 279% |
+| Katamari Damacy, the first level | 92% |
+| Final Fantasy X, the blitzball film | 89% |
+| Final Fantasy X, the ruins | 76% |
 | Tekken Tag Tournament, a fight | 65% |
-| Gran Turismo 4, a race | 50% |
-| Shadow of the Colossus, the opening | 35% |
+| Gran Turismo 4, a race | 40% |
+| Shadow of the Colossus, the opening | 33% |
 
 Speed is guest time over host time, so 100% is real speed. The plan's M9 has how that's to be
 made faster without changing a result.
@@ -125,8 +125,8 @@ that `perf` attributes time to the right functions).
 build/release/src/ps2emu --window --config build/console.cfg \
     --bios bios/SCPH-39001.BIN 100000000000
 
-# A game, with the fast paths on
-build/release/src/ps2emu --window --jit --threaded \
+# A game, in the playable emulator
+build/release/src/ps2emu --window \
     --config build/console.cfg --memcard build/card.ps2 \
     --disc "roms/discs/Katamari Damacy (USA).iso" --bios bios/SCPH-39001.BIN 1000000000000
 
@@ -138,18 +138,17 @@ build/release/src/ps2emu --reference --stats --config build/console.cfg \
     --bios bios/SCPH-39001.BIN 4000000000
 ```
 
-The last number is how many EE cycles to run; the EE runs at 294,912,000 a second.
+The last number is how many EE cycles to run; the EE runs at 294,912,000 a second. Without
+`--reference`, the playable emulator runs: four domains on threads, the JITs and the GPU.
 `ps2emu` with no arguments lists every option. The useful ones:
 
 | Option | Does |
 |---|---|
 | `--reference` | The reference: one domain, interpreted, with the EE's measured timing, exact floats, the CPU's drawing and a console's disc timing |
-| `--jit` | Compiles EE and VU code to x86-64 instead of interpreting it, charging each EE block a cost worked out as it's compiled |
-| `--threaded` | Runs the IOP, the graphics side and the GS on threads of their own |
-| `--timed-ee` | Charges the EE's fetch, dual issue, caches and bus as measured, interpreted, as the reference does |
+| `--interpreter` | Interprets EE and VU code, a cycle an instruction, instead of compiling it, to find which a fault is in |
+| `--one-thread` | Runs the playable emulator's four domains on one thread, which gives the same results more slowly |
 | `--software-gs` | Draws on CPU threads instead of the GPU |
 | `--exact-floats` | Rounds VU floats exactly as the PS2 does, more slowly |
-| `--instant-disc` | Reads a DVD in a fixed 0.54 ms a read, not the time a console's drive takes, for game recipes timed against that |
 | `--stats` | Reports the speed, where each thread's time went, and each console line and first read of a disc file with its guest time |
 | `--save-state path@cycle`, `--load-state path` | Saves the machine partway, and resumes from it, in the same layout or the other |
 | `--screenshots name@cycles` | Saves a picture to `screenshots/` every so many cycles |
@@ -167,16 +166,15 @@ TFGH push the left and right sticks.
 ## Testing
 
 - `ctest --preset release` runs about 880 unit tests, which need no BIOS, discs or console.
-- `scripts/check-system` boots the BIOS, discs made on the fly, gsKit samples and an MPEG stream,
-  and compares frames with `tests/system/hashes.txt`, and the playable emulator's runs with the
-  reference's by what they did.
-- `scripts/benchmark --jit` times scenes from real games and checks their last frames.
+- `scripts/check-system` boots the BIOS, discs made on the fly, gsKit samples and an MPEG stream
+  in the reference, and compares frames with `tests/system/hashes.txt`; and the playable
+  emulator's runs with the reference's by what they did, and with each other exactly.
+- `scripts/benchmark` times scenes from real games and checks their last frames.
 - `scripts/outcomes` boots games in the reference and the playable emulator, which must reach the
   same milestones at about the same times and show the same scenes.
 - `scripts/play <game>` plays a game to a moment from a recipe in `scripts/games.toml`, from boot
   or a saved checkpoint, and makes a contact sheet of what it showed; `--reference` carries a
-  checkpoint on in the reference. `scripts/recipe-steps` turns a recipe's fixed-time presses into
-  steps that wait for the game.
+  checkpoint on in the reference.
 - `scripts/gs-probe`, `scripts/gif-packet-probe`, `scripts/vu-probe`, `scripts/ipu-probe`,
   `scripts/vif-unpack-probe`, `scripts/iop-probe` and `scripts/gs-frame` run measurements on a
   real PS2 over ps2link and keep its answers; with `--offline` they compare the emulator with

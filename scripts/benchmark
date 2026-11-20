@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Measures how fast the emulator runs real games, and where its host time goes.
 
-usage: benchmark [--only <text>] [--layout one|threaded|both] [--jit] [--software-gs] [--jobs <n>]
+usage: benchmark [--only <text>] [--layout one|threaded|both] [--interpreter] [--software-gs] [--jobs <n>]
                  [--lookahead <cycles>] [--update]
 
 Each benchmark is a scene in a game from roms/discs/, started from one of scripts/play's
@@ -67,7 +67,7 @@ FORMAT_PRESSES = [("cross", 8_000_000_000), ("cross", 10_500_000_000), ("left", 
                   ("cross", 13_000_000_000)]
 FORMAT_CYCLES = 16_000_000_000
 
-LAYOUTS = {"one": [], "threaded": ["--threaded"]}
+LAYOUTS = {"one": ["--one-thread"], "threaded": []}
 GS_FLAGS = []  # ["--software-gs"] to draw on the CPU
 
 
@@ -137,7 +137,7 @@ def emulate(arguments, log):
     # The scenes' presses were timed when every disc read took 0.54 ms.
     with open(log, "wb") as file:
         started = time.monotonic()
-        process = subprocess.Popen([EMULATOR, "--instant-disc", *map(str, arguments)],
+        process = subprocess.Popen([EMULATOR, *map(str, arguments)],
                                    stdout=file, stderr=subprocess.STDOUT)
         _, _, usage = os.wait4(process.pid, 0)
         process.returncode = 0  # Reaped here, so Popen mustn't wait for it
@@ -183,7 +183,7 @@ def make_state(benchmark, layout):
     game, start = benchmark.checkpoint
     import tomllib
     recipe = tomllib.loads((ROOT / "scripts/games.toml").read_text())[game]
-    source = load_play().checkpoint(game, recipe, start, ["--threaded", "--instant-disc", "--jit"])
+    source = load_play().checkpoint(game, recipe, start, [])
     pairs = [(source / "state", state), (source / "card.ps2", card),
              (source / "console.cfg", config)]
     # How far the recipe's steps got, if it has steps, which the emulator keeps beside a state.
@@ -233,7 +233,7 @@ def measure(benchmark, layout, jit, lookahead):
 
     frame = folder / "frame.ppm"
     frame.unlink(missing_ok=True)
-    text = emulate([*LAYOUTS[layout], *(["--jit"] if jit else []), *GS_FLAGS,
+    text = emulate([*LAYOUTS[layout], *([] if jit else ["--interpreter"]), *GS_FLAGS,
                     *(["--lookahead", lookahead] if lookahead else []), "--stats",
                     "--dump-frame", frame, *benchmark.during, "--config", run_config,
                     "--memcard", run_card, "--disc", benchmark.disc, "--load-state", state,
@@ -273,7 +273,7 @@ def main():
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--only", default="")
     parser.add_argument("--layout", choices=["one", "threaded", "both"], default="threaded")
-    parser.add_argument("--jit", action="store_true")
+    parser.add_argument("--interpreter", action="store_true")
     parser.add_argument("--software-gs", action="store_true")
     parser.add_argument("--jobs", type=int, default=3, help="states made at once")
     parser.add_argument("--lookahead", help="the clock's lookahead, in EE cycles")
@@ -306,7 +306,7 @@ def main():
     with concurrent.futures.ThreadPoolExecutor(options.jobs) as pool:
         list(pool.map(make_states, by_game.values()))
 
-    engine = ("jit" if options.jit else "interpreter") + ("+cpu-gs" if options.software_gs else "")
+    engine = ("interpreter" if options.interpreter else "jit") + ("+cpu-gs" if options.software_gs else "")
     if options.software_gs:
         GS_FLAGS.append("--software-gs")
     print(f"{'benchmark':22}{'layout':10}{'time':>8}{'speed':>8}{'pics/s':>8}{'EE':>6}{'IOP':>6}"
@@ -331,7 +331,7 @@ def main():
             writer.writerow(RESULT_COLUMNS)
         for benchmark in chosen:
             for layout in layouts:
-                r = measure(benchmark, layout, options.jit, options.lookahead)
+                r = measure(benchmark, layout, not options.interpreter, options.lookahead)
                 running = r["running"]
                 ee = running.get("EE", running.get("machine", 0.0))
                 if benchmark.name not in expected:

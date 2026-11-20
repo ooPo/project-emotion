@@ -4,14 +4,15 @@
 usage: accuracy-status [--fast-paths] [--only <family>] [--output <file>]
 
 Runs every probe script offline, against the PS2's answers kept in tests/hardware/results, through
-the emulator's reference implementation, the EE and VUs interpreted and the GS drawing on the CPU,
-and collects the result each suite reports (the scripts' --report). Any saved result no script
+the reference (--reference: one domain, interpreted, with the EE's measured timing, exact floats
+and the GS drawing on the CPU), and collects the result each suite reports (the scripts' --report). Any saved result no script
 reported, such as the disc suites, which need the image of the disc that was in the console, is
 listed as not run. Takes a minute or two, the suites of each family running at once.
 
---fast-paths runs every suite again through the JIT and the GPU's drawing (Vulkan), as games run,
-and prints each suite whose result differs from the reference's: the fast paths must give exactly
-the reference's results, so any is a fault in one of them. It exits with an error if any differ,
+--fast-paths runs every suite again in the playable emulator, through the JIT and the GPU's drawing
+(Vulkan), as games run, and prints each suite whose result differs from the reference's: a fault
+in a fast path, or a result that depends on time, which the playable emulator charges its own way
+(docs/layers.md). It exits with an error if any differ,
 and the page says when they were checked and what was found. gs-replay has no CPU, so for the GS
 suites that's the Vulkan renderer alone; vu-replay draws nothing, so for the VU suites it's the JIT
 alone.
@@ -32,7 +33,7 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 RESULTS = ROOT / "tests/hardware/results"
 OUTPUT = ROOT / "docs/accuracy-status.md"
 
-REFERENCE = []                  # Interpreted, the GS drawing on the CPU: the scripts' default
+REFERENCE = []                  # The scripts' default: --reference
 FAST_PATHS = ["--jit", "--vulkan"]
 
 # family: (title, what it measures, runs, the prefix its saved results have)
@@ -121,8 +122,8 @@ def write(results, families, fast_path_note, output):
         "(../tests/hardware/README.md) describes each probe and its files.",
         "",
         "Every row is a suite whose answers from a real PS2 are kept in `tests/hardware/results`, "
-        "replayed through the emulator's reference implementation (the EE and VUs interpreted, the "
-        "GS drawing on the CPU) and compared value by value. \"Differ\" counts what the emulator "
+        "replayed through the emulator's reference (`--reference`: the EE and VUs interpreted, the "
+        "EE's measured timing, exact floats, the GS drawing on the CPU) and compared value by value. \"Differ\" counts what the emulator "
         "gets wrong, in the suite's own unit; many are known and written up as open in the "
         "hardware docs.",
         "",
@@ -181,7 +182,8 @@ def main():
         today = datetime.date.today().isoformat()
         if differing:
             note = (f"Checked with the JIT and the Vulkan renderer on {today}: "
-                    f"{len(differing)} suites gave different results, a fault in a fast path.")
+                    f"{len(differing)} suites gave different results, from a fault in a fast path "
+                    "or from time charged differently.")
         else:
             note = (f"Checked with the JIT and the Vulkan renderer on {today}: identical on "
                     "every suite.")

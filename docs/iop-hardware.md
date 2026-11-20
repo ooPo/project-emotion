@@ -262,9 +262,10 @@ boot anyway.
 
 With these times a game loads as late as on a console: the system check's DVD loads its program
 0.35 s later than before, and Final Fantasy X's recipe, whose presses were timed against reads
-of 0.54 ms, lands on other screens and stalls at a memory card prompt. So the game recipes, the
-census and the benchmark run with `--instant-disc`, which brings back the fixed time, until
-their presses are timed again.
+of 0.54 ms, lands on other screens and stalls at a memory card prompt. The game recipes, the
+census and the benchmark ran with a flag that brought back the fixed time until their presses
+were turned into steps that wait for what the game does; since 2026-11-20 every run reads as a
+console does.
 
 ## Not compared
 

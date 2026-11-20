@@ -4,10 +4,9 @@
 # Each game has its disc in roms/discs, the input that gets it there, and checkpoints: times to
 # keep saved states at, so that a run can start there instead of at boot. Input is either steps,
 # each waiting for what the game does, as "cross after file:SZ/SONIC.ELF +3"
-# (src/app/input_script.h, and scripts/recipe-steps to make them), or presses at fixed times as
-# "button@seconds" and sticks as "left:x,y@seconds+duration", each axis from 0 to 255 with 128 at
-# rest. Fixed times hold only while every run takes the same time to get there, as with
-# scripts/play's instant disc reads.
+# (src/app/input_script.h), or presses at fixed times as "button@seconds" and sticks as
+# "left:x,y@seconds+duration", each axis from 0 to 255 with 128 at rest. Fixed times hold only
+# while every run takes the same time to get there, so every recipe is in steps.
 #
 # A game with an outcome table is booted by scripts/outcomes in the reference and the playable
 # emulator, with its steps if it has any, for `seconds`: both must reach the same milestones within
@@ -18,8 +17,8 @@
 [ffx]
 disc = "Final Fantasy X (USA).iso"
 # Through the title to NEW GAME, which the cursor isn't on, then through the opening's dialogue,
-# with the moves between. In steps, made by scripts/recipe-steps --no-still, which keep the old
-# presses' times after what the game reads: waiting for the picture to settle pressed in cutscenes
+# with the moves between. In steps that keep the old presses' times after what the game reads,
+# rather than waiting for stillness: waiting for the picture to settle pressed in cutscenes
 # that weren't over. The title's presses wait for the screens, which with a console's disc reads
 # come later; at fixed times they landed on nothing.
 steps = [
@@ -66,7 +65,7 @@ tolerance = 0.5
 [gt4]
 disc = "Gran Turismo 4 (USA) (v2.00).iso"
 # Making game data: OK, a one-letter name ("S"), then OK through the introduction to Arcade Mode,
-# Single Race, the Nurburgring and a Ford. In steps, made by scripts/recipe-steps.
+# Single Race, the Nurburgring and a Ford. In steps.
 steps = [
     "cross after file:GT4.VOL +30.166", "left after still:0.5", "cross after still:0.5",
     "right after still:0.5", "cross after still:0.5", "cross after 7.839", "cross after 4",
@@ -157,7 +156,7 @@ tolerance = 0.5
 [ttt]
 disc = "Tekken Tag Tournament (Europe) (Demo).cue"
 # Through the title to ARCADE, then joining at the character select, which waits for a press.
-# In steps, made by scripts/recipe-steps.
+# In steps.
 steps = [
     "start after file:TEKKEN.BIN +8.988", "cross after still:0.5", "cross after 16.483",
 ]
@@ -177,8 +176,8 @@ disc = "Katamari Damacy (USA).iso"
 # Yes to starting without saved data, through the King's lessons with Cross and Start, Start to
 # skip the scene after them, and Cross through the first level's opening lines, then rolling
 # about the room: forward for 3 s, turning for 1, and on. Straight ahead it ran off the table into a
-# stack of biscuits and stayed there, facing the wall. In steps, made by scripts/recipe-steps
-# --no-still: the King is never still, so the presses keep the old times after what the game reads.
+# stack of biscuits and stayed there, facing the wall. In steps that keep the old presses' times
+# after what the game reads: the King is never still, so stillness can't be waited for.
 # The first level's opening lines take Cross every 0.75 s (0.6 still gets through, 0.5 doesn't), so
 # that they're over before the rolling; the lessons don't take it faster than every second.
 steps = [
@@ -260,8 +259,7 @@ tolerance = 0.5
 disc = "Sega Genesis Collection (USA).iso"
 # Past the missing settings, through the collection's menus to Sonic the Hedgehog, past its
 # controls and the unlocked extra, then running right through Green Hill. Each step waits for
-# the screen to settle, for what the game reads, or for its time after the step before: made by
-# scripts/recipe-steps.
+# the screen to settle, for what the game reads, or for its time after the step before.
 steps = [
     "cross after file:0B/SEGA_FFE.SR +4.14",
     "cross after file:0VIDEOS/OTHER/DESILOGO.PSS +4.344",

@@ -875,7 +875,8 @@ fault becomes a small test, run on the PS2, fixed, and documented.
       its own time
 - [x] The reference faster by plain means: each instruction decoded once, fetches within a page
       without translating again; 1.35 to 1.42 times on the BIOS menu and Sonic
-- [ ] The probes on the reference
+- [x] The probes on the reference, and two machines: the reference, and the playable emulator
+      as what runs with no flags; `--timed-ee`, `--instant-disc` and the default machine's hashes gone
 - [ ] The JIT's timing closer to the console: misses, uncached stores, MULTs back to back,
       pairing across blocks
 

@@ -111,7 +111,7 @@ must stay on the same side of every race a game depends on. In practice that mea
 - **Engine tests.** A fast engine runs the same programs as the reference and must end with the
   same registers and memory. Cycle counts aren't compared. The random programs in `jit_test`
   do this, with the JIT charging one cycle an instruction (`--unit-costs`) so that its runs line
-  up with the interpreter's.
+  up with the interpreter's; `check-system`'s `=interp` checks do the same over whole boots.
 - **Unit tests.** Captured streams, such as VIF1's data, GIF packets and VU programs, go through
   both layers' units, and the memory and VRAM that result must be identical.
 - **Game milestones.** A game run in both layers must reach the same milestones in about the same
@@ -139,7 +139,7 @@ As planned when this was written, and done in the order of work below:
 
 - **The EE JIT's timing.** The per-instruction timing calls of 69c54c9 and d81a800 came out.
   The JIT charges each block a cost worked out once from `ee_timing.h`'s rules when the block is
-  compiled. `--timed-ee` is the interpreter's, and the reference's.
+  compiled. The interpreter's timing is the reference's.
 - **VU1's compiled code** went back to running whole programs, rather than stopping where the
   interpreter's bursts end (9dc96e8). The interpreter keeps exact bursts.
 - **The clock.** The lookahead, threads and cached status reads are the playable layer's. The
@@ -344,6 +344,21 @@ the promises in [rethinking-time.md](rethinking-time.md), and it's open.
    milestones within 2.2 s, to the same race. The lesson: a press at a fixed time after anything
    that loads is a guess about how long loading takes, and the reference loads more slowly.
 
+8. **Two machines, not three.** Done (2026-11-20). With no flags, the emulator was a third
+   machine left from before the layers: four domains on one thread, the EE interpreted at a cycle
+   an instruction, drawing on the GPU. It held `check-system`'s hashes and ran every probe, though
+   it was neither layer; and the playable emulator as checked by outcomes read the disc as a
+   console does, while as played (checkpoints, the benchmark, the census) it read it instantly.
+   Now the playable emulator is what runs with no flags, threaded, with the JITs and real disc
+   reads; `--interpreter` and `--one-thread` are switches for finding faults, which must give
+   the same work. `--timed-ee` and `--instant-disc` are gone, and `scripts/recipe-steps` with
+   them, every recipe being in steps. The probes run on `--reference` by default, and `--jit` or
+   `--vulkan` runs them in the playable emulator instead; every suite kept gives what it did
+   before. `check-system` holds only the reference to hashes. The playable emulator is held to
+   the reference by outcomes, to itself on one thread, and its JIT, charging a cycle an
+   instruction, to its interpreter, exactly (`=interp`): what `check-system --jit` did against
+   the old machine's hashes, which those runs still give.
+
 Steps 1 and 2 make the reference real. Step 3 is the one that wins the speed back, and it should
 come out simpler than what it replaces.
 
@@ -363,8 +378,6 @@ As of 2026-11-18, after the order of work:
   BIOS menu went from 27% to 37% of real speed, 3 s of Sonic from 15% to 22%, and Shadow of the
   Colossus from 5.5% to 6.0%, with the same results. What's left of the EE's time is the timing
   model's own work for each instruction, spread over its scoreboard, pairing and fetch.
-- **The probes on the reference.** They run on the default machine, which gives the same work;
-  timing probes beyond `ee-timing` should run on `--reference`.
 - **The JIT's timing** leaves out misses, uncached stores, back-to-back MULTs waiting 4 cycles,
   and pairing across blocks, and comes within the console's tolerance on 57 of 97 `ee_timing`
   tests (ee-hardware.md).

@@ -70,8 +70,8 @@ def record(bench, benchmark, seconds, gs_flags):
     environment = dict(os.environ, PS2EMU_CLOCK_TRACE=str(trace))
     with open(WORK / f"{benchmark.name}.log", "wb") as log:
         subprocess.run(["perf", "record", "-k", "CLOCK_MONOTONIC", "--freq", "999",
-                        "--output", data, EMULATOR, "--instant-disc", *bench.LAYOUTS["threaded"],
-                        "--jit", *gs_flags, "--stats", *benchmark.during, "--config", config,
+                        "--output", data, EMULATOR, *bench.LAYOUTS["threaded"],
+                        *gs_flags, "--stats", *benchmark.during, "--config", config,
                         "--memcard", card, "--disc", benchmark.disc, "--load-state", state,
                         "--bios", bench.BIOS, str(end)],
                        stdout=log, stderr=subprocess.STDOUT, check=True, env=environment)

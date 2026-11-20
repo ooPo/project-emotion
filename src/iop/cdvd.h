@@ -51,10 +51,6 @@ public:
     void insert_disc(DiscType type, DiscSectorReader reader, DiscLayout layout = {},
                      RawSectorReader read_raw = {});
 
-    // Reads a DVD in a fixed time, as before the drive's timing was modelled, for game recipes
-    // whose presses were timed against that.
-    void set_instant_reads(bool instant) { instant_reads_ = instant; }
-
     // The DMA channel's side of a read.
     bool data_ready() const { return !read_data_.empty(); }
     u8 read_data();
@@ -99,7 +95,6 @@ private:
     u8 spindle_ = 0;
     u8 sticky_status_ = 0;
     DvdTiming dvd_timing_;
-    bool instant_reads_ = false;
     std::array<u8, 16> key_{};
     std::vector<u8> s_params_;
     std::deque<u8> s_results_;

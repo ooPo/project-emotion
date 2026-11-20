@@ -79,8 +79,8 @@ run in the emulator with `ps2emu --bios <bios> --elf build/<name>probe/<name>_pr
 
 All the probes' scripts take `--only <text>` to run the suites whose names contain it, `--host`
 for the console's address (192.168.1.251 by default), and `--offline`. The ones with saved answers
-also take `--jit` (the EE and VUs through the JIT), `--vulkan` (the GS drawing on the GPU; without
-it, on the CPU) and `--report <file>`, which adds a line of JSON per suite with how many values
+run the reference by default, and also take `--jit` (the playable emulator, the EE and VUs through
+the JIT), `--vulkan` (the playable emulator, the GS drawing on the GPU) and `--report <file>`, which adds a line of JSON per suite with how many values
 matched, of how many. `scripts/accuracy-status` uses those to write
 [docs/accuracy-status.md](../../docs/accuracy-status.md). They run the emulator's side of their
 suites at once, `--jobs` of them (every thread by default), each in a folder of its own; the

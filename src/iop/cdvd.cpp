@@ -219,7 +219,7 @@ void Cdvd::start_n_command(u8 command) {
         }
         Tick done = scheduler_.now() + n_command_time;
         // A seek moves the drive, so that a read there next costs only the shortest seek.
-        if (command == n_seek && disc_type_ == DiscType::Ps2Dvd && !instant_reads_ &&
+        if (command == n_seek && disc_type_ == DiscType::Ps2Dvd &&
             n_params_.size() >= 4) {
             const u32 sector = u32{n_params_[0]} | u32{n_params_[1]} << 8 |
                                u32{n_params_[2]} << 16 | u32{n_params_[3]} << 24;
@@ -249,7 +249,7 @@ void Cdvd::start_read(bool dvd) {
     reading_dvd_ = dvd;
     spindle_ = n_params_.size() > read_spindle_param ? n_params_[read_spindle_param] : u8{0};
     // CDVDMAN reads a DVD with either command, so the disc decides how long it takes.
-    if (disc_type_ != DiscType::Ps2Dvd || instant_reads_) {
+    if (disc_type_ != DiscType::Ps2Dvd) {
         // A CD's timing isn't measured yet.
         scheduler_.schedule(scheduler_.now() + seek_time, finish_seek_event_);
         return;

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Holds the playable emulator to the reference by what games do (docs/layers.md).
 
-usage: outcomes [--only <text>] [--keep-reference] [--fresh] [--instant-disc] [--jobs <n>]
+usage: outcomes [--only <text>] [--keep-reference] [--fresh] [--jobs <n>]
 
 Each game in scripts/games.toml with an outcome table boots with its recipe's steps, if any, which
 wait for what the game does (src/app/input_script.h), a freshly formatted memory card and the
@@ -20,9 +20,7 @@ started from, the disc, and the game's steps and outcome table. While none of th
 used again, so a pass after a change to one game's recipe, or one repeated, runs only what it
 must; --fresh runs them all again. A rebuild changes the build, so every reference runs again:
 --keep-reference uses the reference's runs from last time regardless, to check a change to the
-playable emulator alone. --instant-disc gives the playable emulator
-instant disc reads, as scripts/play does, which loads sooner and so may well fall outside the
-tolerance; the milestones' order is still worth seeing.
+playable emulator alone.
 
 Everything goes in build/outcomes/<game>/reference and .../playable: the log, the picture at the
 milestone and the last frame.
@@ -54,7 +52,7 @@ SETTINGS = ROOT / "build/checks/console.cfg"
 FORMATTED_CARD = ROOT / "build/bench/formatted.ps2"
 
 REFERENCE = ["--reference"]
-PLAYABLE = ["--jit", "--threaded"]
+PLAYABLE = []  # The playable emulator is what runs without --reference
 
 
 def cycles(seconds):
@@ -105,7 +103,7 @@ def check(name, game, options, key):
     table = game["outcome"]
     folder = WORK / name
     reference, playable = folder / "reference", folder / "playable"
-    flags = PLAYABLE + (["--instant-disc"] if options.instant_disc else [])
+    flags = PLAYABLE
     took = {}
     complete = (reference / "log.txt").exists() and (reference / "milestone.ppm").exists()
     if options.keep_reference and complete:
@@ -142,7 +140,6 @@ def main():
     parser.add_argument("--only", default="")
     parser.add_argument("--keep-reference", action="store_true")
     parser.add_argument("--fresh", action="store_true")
-    parser.add_argument("--instant-disc", action="store_true")
     parser.add_argument("--jobs", type=int, default=6)
     options = parser.parse_args()
 

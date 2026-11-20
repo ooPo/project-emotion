@@ -109,7 +109,7 @@ def vu1_sample():
     program = need(ROOT / "build/ps2sdk-samples/draw/vu1/vu1.elf", "scripts/ps2sdk-samples")
     with tempfile.TemporaryDirectory() as folder:
         at = 6 * CYCLES_PER_SECOND
-        subprocess.run([str(EMULATOR), "--jit", "--bios", str(BIOS), "--elf", str(program),
+        subprocess.run([str(EMULATOR), "--bios", str(BIOS), "--elf", str(program),
                         "--screenshots", f"vu1@{at}", str(at + 1000)], cwd=folder, check=True,
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         shots = sorted(pathlib.Path(folder, "screenshots").glob("vu1_*.png"))

@@ -78,7 +78,7 @@ def in_emulator():
     build()
     folder = WORK / "emulator"
     folder.mkdir(parents=True, exist_ok=True)
-    result = subprocess.run([EMULATOR, "--software-gs", "--stop-on", MARKER, "--bios", BIOS,
+    result = subprocess.run([EMULATOR, "--reference", "--stop-on", MARKER, "--bios", BIOS,
                              "--elf", WORK / "gif_dma_probe.elf", str(EMULATED_CYCLES)],
                             cwd=folder, capture_output=True, text=True, check=False)
     (folder / "log.txt").write_text(result.stdout + result.stderr)

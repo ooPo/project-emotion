@@ -1,15 +1,16 @@
 #!/usr/bin/env python3
 """Times the EE's own work on a real PS2 and in the emulator: its pipeline, caches and memory.
 
-usage: ee-timing [--host <address>] [--offline] [--jit] [--timed]
+usage: ee-timing [--host <address>] [--offline] [--jit]
 
 tests/hardware/ee_timing.c times loops of one instruction with Count, each the fastest of 8 runs:
 ALU, multiply, divide and FPU chains, SYNC, calls, loads that hit the data cache, miss it, or go
 uncached, uncached-accelerated or to the scratchpad, stores, reads of registers, and straight-line
 code that fits the instruction cache or doesn't. This prints cycles per instruction on each. The
 PS2's answers are kept in tests/hardware/results/ee-timing.out.gz, so --offline compares with
-those instead of asking the console again. --timed runs the emulator with --timed-ee, which charges
-the caches, dual issue and latencies of src/ee/ee_timing.h.
+those instead of asking the console again. The emulator runs the reference, which charges the
+caches, dual issue and latencies of src/ee/ee_timing.h; --jit runs the playable emulator instead,
+whose JIT charges each block a cost from the same rules.
 """
 
 import argparse
@@ -75,12 +76,12 @@ def on_ps2(host, offline):
     return text
 
 
-def in_emulator(jit, timed):
+def in_emulator(jit):
     build()
-    folder = WORK / ("emulator" + ("-jit" if jit else "") + ("-timed" if timed else ""))
+    folder = WORK / ("emulator" + ("-jit" if jit else ""))
     folder.mkdir(parents=True, exist_ok=True)
-    flags = (["--jit"] if jit else []) + (["--timed-ee"] if timed else [])
-    result = subprocess.run([EMULATOR, "--software-gs", *flags, "--stop-on",
+    flags = ["--software-gs"] if jit else ["--reference"]
+    result = subprocess.run([EMULATOR, *flags, "--stop-on",
                              MARKER, "--bios", BIOS, "--elf", WORK / "ee_timing.elf",
                              str(EMULATED_CYCLES)], cwd=folder, capture_output=True, text=True,
                             check=False)
@@ -94,11 +95,10 @@ def main():
     parser.add_argument("--host", default="192.168.1.251")
     parser.add_argument("--offline", action="store_true")
     parser.add_argument("--jit", action="store_true")
-    parser.add_argument("--timed", action="store_true")
     options = parser.parse_args()
 
     ps2, ps2_finished = parse(on_ps2(options.host, options.offline))
-    here, here_finished = parse(in_emulator(options.jit, options.timed))
+    here, here_finished = parse(in_emulator(options.jit))
     for name, finished in [("PS2", ps2_finished), ("emulator", here_finished)]:
         if finished != "ok":
             print(f"{name}: finished {finished!r}")

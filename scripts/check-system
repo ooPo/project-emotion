@@ -1,36 +1,40 @@
 #!/usr/bin/env python3
 """Checks the whole machine with the BIOS, which the test suite can't use.
 
-usage: check-system [--update] [--fresh] [--only <text>] [--jobs <n>] [--jit] [--software-gs]
+usage: check-system [--update] [--fresh] [--only <text>] [--jobs <n>] [--software-gs]
                     [--lookahead <cycles>]
 
 Runs the release build through the BIOS and reports each check. Files go in build/checks, and it
-exits with an error if any check fails. Frame hashes are compared with tests/system/hashes.txt, and
---update records the current ones after a change that's meant to alter them. --fresh makes the
-console settings again, and --only runs the checks with that text in their names. A check skips,
-rather than fails, if something it needs is missing: a ROM from roms/, or the toolchain.
+exits with an error if any check fails. --fresh makes the console settings again, and --only runs
+the checks with that text in their names. A check skips, rather than fails, if something it needs
+is missing: a ROM from roms/, or the toolchain.
 
---jit runs everything with the EE JIT, charging one cycle an instruction as the interpreter does
-(--unit-costs), so it must give exactly the interpreter's results: it compares with the same
-hashes and can't record new ones. Its own costs for each block are an estimate, which the
-benchmark's scenes cover. Drawing is on the GPU where there's a
-Vulkan device; --software-gs draws on the CPU instead, which must give exactly the same pictures.
-The checks ending in -ref run the reference (--reference, docs/layers.md): one domain,
-interpreted, with every timing measured on a PS2. They keep hashes of their own, and the flags
-below don't change them. The checks ending in -jit run the playable emulator as it plays, the JIT
-charging its own costs for each block, which aren't exact and so have no hashes.
+The reference (--reference, docs/layers.md) is what's held to recorded hashes, in
+tests/system/hashes.txt: one domain, interpreted, with every timing measured on a PS2, exact
+floats and the software GS. --update records its current ones after a change that's meant to
+alter them. Its checks are the BIOS menu, a CD and a DVD booting, raw sectors through a cue sheet,
+which must read as the plain image does, a state saved partway and resumed, the samples and the
+MPEG player's pictures.
 
-The playable emulator is held to the reference by outcomes, in the checks ending in ~ref: the
-same milestones, the console lines from the EE and IOP and the first read of each file on the
-disc, in the same order, each at about the same guest time, and a picture taken a while after a
-milestone that shows the same scene (scripts/outcome.py). "About the same" is a tolerance chosen
-for each; the picture's likeness is how much its blurred content differs from the reference's,
-where 0 is the same and 1 as different as a black screen. Threaded runs of the
-JIT must give exactly what one thread does, in the checks ending in =1. And snapshot>ref resumes
-the snapshot check's state, which four domains saved, in the reference, which must carry on to
-the reference's own last picture, or a moment from it.
---lookahead runs everything with another lookahead, which changes when the IOP's and the GS's
-messages reach the EE, to see whether anything notices.
+The playable emulator, the checks with -play in their names, runs as it plays: four domains on
+threads, the JITs charging their own costs, drawing on the GPU where there's a Vulkan device. It
+has no hashes of its own, but is held:
+- to the reference, by outcomes, in the checks ending in ~ref: the same milestones, the console
+  lines from the EE and IOP and the first read of each file on the disc, in the same order, each
+  at about the same guest time, and a picture taken a while after a milestone that shows the same
+  scene (scripts/outcome.py). "About the same" is a tolerance chosen for each; the picture's
+  likeness is how much its blurred content differs from the reference's, where 0 is the same and
+  1 as different as a black screen;
+- to itself on one thread (--one-thread), exactly, in the checks ending in =1;
+- the JIT's work to the interpreter's (--interpreter), exactly, in the checks ending in =interp,
+  with the JIT charging a cycle an instruction as the interpreter does (--unit-costs);
+- to its own snapshot, which must resume exactly; and snapshot-play>ref resumes that state,
+  which four domains saved, in the reference, which must carry on to the reference's own last
+  picture, or a moment from it.
+
+--software-gs draws the playable runs on the CPU instead, and --lookahead runs them with another
+lookahead, which changes when the IOP's and the GS's messages reach the EE, to see whether
+anything notices.
 """
 
 import argparse
@@ -51,7 +55,7 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 BUILD = os.environ.get("PS2EMU_BUILD", "release")  # Which preset's build to run
 WORK = pathlib.Path("build/checks")
 EMULATOR = f"build/{BUILD}/src/ps2emu"
-ENGINE = []  # Flags that choose the EE engine and the GS's drawing for every run
+ENGINE = []  # Flags for every run of the playable emulator: its drawing, its lookahead
 BIOS = "bios/SCPH-39001_BIOS_V7_USA_160.BIN"
 HASHES = pathlib.Path("tests/system/hashes.txt")
 SETTINGS = WORK / "console.cfg"
@@ -71,8 +75,7 @@ PLAYER_CYCLES = 1_200_000_000
 MENU_MILESTONE = ("rom1:DVDID", 3_600_000_000)
 DISC_MILESTONE = ("Loaded, cdrom0", 6_000_000_000)
 # How far a console line may come from the reference's, in guest seconds, and how unlike its
-# picture may be. The menu's lines come as it loads; the disc's last ones after the PS2 logo,
-# which the untimed interpreter takes 0.7 s longer over than the reference.
+# picture may be. The menu's lines come as it loads; the disc's last ones after the PS2 logo.
 MENU_TOLERANCE = 0.1
 DISC_TOLERANCE = 1.0
 
@@ -123,8 +126,9 @@ def check_hash(name, value, expected, actual, what="frame hash"):
 
 
 def make_settings():
+    # The presses were timed on the interpreter charging a cycle an instruction, on one thread.
     arguments = [item for cycle in SETTINGS_PRESSES for item in ("--press", f"cross@{cycle}")]
-    run_emulator("--config", SETTINGS, *arguments, "--bios", BIOS, SETTINGS_CYCLES,
+    run_emulator("--interpreter", "--one-thread", "--config", SETTINGS, *arguments, "--bios", BIOS, SETTINGS_CYCLES,
                  log=WORK / "settings.log")
 
 
@@ -220,7 +224,8 @@ def check_handover(name, saved_run, reference_run):
 
 
 def check_same_run(name, other, runs):
-    """Threads change only the speed, so a threaded run must match its single thread's exactly."""
+    """Two runs that must give exactly the same: threads change only the speed, and the JIT
+    charging a cycle an instruction must do exactly the interpreter's work."""
     if name not in runs or other not in runs:
         raise Failure("a run didn't finish")
     if runs[name] != runs[other]:
@@ -229,9 +234,10 @@ def check_same_run(name, other, runs):
 
 
 def check_snapshot(layout, name, reference, expected):
-    """A state saved partway through a disc boot must resume to the same picture and sound."""
+    """A state saved partway through a disc boot must resume to the same picture and sound. With
+    `reference`, the recorded hash of the run without saving, saving mustn't change the run."""
     need_settings()
-    if reference not in expected:
+    if reference is not None and reference not in expected:
         raise Skip(f"needs a recorded {reference} hash")
 
     program = pathlib.Path("roms/basic.elf")
@@ -248,7 +254,7 @@ def check_snapshot(layout, name, reference, expected):
     _, saved_run = run_emulator(*layout, "--config", SETTINGS, "--disc", image, "--dump-audio",
                                 whole_sound, "--save-state", f"{state}@{SNAPSHOT_CYCLE}", "--bios",
                                 BIOS, DISC_CYCLES, log=WORK / f"{name}-saved.log")
-    if saved_run != expected[reference]:
+    if reference is not None and saved_run != expected[reference]:
         raise Failure(f"saving changed the run: frame hash {saved_run}")
 
     _, resumed = run_emulator(*layout, "--config", SETTINGS, "--disc", image, "--dump-audio",
@@ -269,7 +275,7 @@ def check_sample(sample, expected, actual):
     program = pathlib.Path(f"roms/{sample}.elf")
     if not program.exists():
         raise Skip(f"{program} is missing")
-    _, value = run_emulator("--bios", BIOS, "--elf", program, "--host", "roms", SAMPLE_CYCLES,
+    _, value = run_emulator("--reference", "--bios", BIOS, "--elf", program, "--host", "roms", SAMPLE_CYCLES,
                             log=WORK / f"{sample}.log")
     return check_hash(sample, value, expected, actual)
 
@@ -322,7 +328,7 @@ def check_mpeg(pictures, player_ready):
     output = folder / "output.ppm"
     subprocess.run([sys.executable, "-B", "scripts/make_test_mpeg.py", folder / "test.bin",
                     expected, str(pictures)], check=True)
-    text, _ = run_emulator("--bios", BIOS, "--elf", WORK / "mpeg_player.elf", "--host", folder,
+    text, _ = run_emulator("--reference", "--bios", BIOS, "--elf", WORK / "mpeg_player.elf", "--host", folder,
                            "--dump-frame", output, PLAYER_CYCLES, log=folder / "run.log")
     if "test_mpeg: test finished" not in text:
         raise Failure("the player didn't finish")
@@ -365,23 +371,12 @@ def main():
     parser.add_argument("--fresh", action="store_true")
     parser.add_argument("--only", default="")
     parser.add_argument("--jobs", type=int, default=8)
-    parser.add_argument("--jit", action="store_true")
     parser.add_argument("--software-gs", action="store_true")
     parser.add_argument("--lookahead")
     options = parser.parse_args()
-    if options.jit:
-        if options.update:
-            sys.exit("the JIT must match the interpreter's hashes, so --jit can't record them")
-        # One cycle an instruction, as the interpreter charges, so that the JIT's work is held to
-        # it exactly; its own costs are an estimate (docs/layers.md).
-        ENGINE.extend(["--jit", "--unit-costs"])
     if options.software_gs:
-        if options.update:
-            sys.exit("the CPU must match the GPU's pictures, so --software-gs can't record them")
         ENGINE.append("--software-gs")
     if options.lookahead:
-        if options.update:
-            sys.exit("--lookahead is for comparing with the recorded hashes, not recording them")
         ENGINE.extend(["--lookahead", options.lookahead])
 
     sys.dont_write_bytecode = True
@@ -403,57 +398,43 @@ def main():
         make_settings()
 
     player_ready = build_mpeg_player()
-    # Threads change only the speed, so threaded runs must match the same hashes exactly.
-    one, threaded = [], ["--threaded"]
-    # The reference has every measured timing, so its runs have hashes of their own.
     reference = ["--reference"]
-    # The JIT as it plays, charging its own costs; --jit already runs everything with the JIT.
-    jit = [] if "--jit" in ENGINE else ["--jit"]
-    jit_runs = {}
+    play, one_thread = [], ["--one-thread"]
+    interpreter, unit_costs = ["--interpreter"], ["--unit-costs"]
+    runs = {}  # The playable emulator's frame hashes, held to each other
     checks = {
-        "menu": lambda: check_menu(one, "menu", expected, actual),
-        "disc-cd": lambda: check_disc(one, [], "disc-cd", expected, actual),
-        "disc-dvd": lambda: check_disc(one, ["--dvd"], "disc-dvd", expected, actual),
+        "menu": lambda: check_menu(reference, "menu", expected, actual),
+        "disc-cd": lambda: check_disc(reference, [], "disc-cd", expected, actual),
+        "disc-dvd": lambda: check_disc(reference, ["--dvd"], "disc-dvd", expected, actual),
         # Raw sectors through a cue sheet must read as the plain image does.
-        "disc-cd-raw": lambda: check_disc(one, ["--raw"], "disc-cd-raw", expected, actual,
+        "disc-cd-raw": lambda: check_disc(reference, ["--raw"], "disc-cd-raw", expected, actual,
                                           key="disc-cd"),
-        "snapshot": lambda: check_snapshot(one, "snapshot", "disc-dvd", expected),
-        "menu-t": lambda: check_menu(threaded, "menu-t", expected, actual, key="menu"),
-        # The bit-exact floats stay a reference, with a hash of their own.
-        "menu-exact": lambda: check_menu(["--exact-floats"], "menu-exact", expected, actual),
-        "disc-dvd-t": lambda: check_disc(threaded, ["--dvd"], "disc-dvd-t", expected, actual,
-                                         key="disc-dvd"),
-        "snapshot-t": lambda: check_snapshot(threaded, "snapshot-t", "disc-dvd", expected),
-        "menu-ref": lambda: check_menu(reference, "menu-ref", expected, actual),
-        "disc-dvd-ref": lambda: check_disc(reference, ["--dvd"], "disc-dvd-ref", expected, actual),
-        "menu-jit": lambda: check_menu(jit, "menu-jit", expected, actual, runs=jit_runs),
-        "menu-jit-t": lambda: check_menu(jit + threaded, "menu-jit-t", expected, actual,
-                                         runs=jit_runs),
-        "disc-dvd-jit": lambda: check_disc(jit, ["--dvd"], "disc-dvd-jit", expected, actual,
-                                           runs=jit_runs),
-        "disc-dvd-jit-t": lambda: check_disc(jit + threaded, ["--dvd"], "disc-dvd-jit-t",
-                                             expected, actual, runs=jit_runs),
+        "snapshot": lambda: check_snapshot(reference, "snapshot", "disc-dvd", expected),
+        "menu-play": lambda: check_menu(play, "menu-play", expected, actual, runs=runs),
+        "disc-dvd-play": lambda: check_disc(play, ["--dvd"], "disc-dvd-play", expected, actual,
+                                            runs=runs),
+        "snapshot-play": lambda: check_snapshot(play, "snapshot-play", None, expected),
     }
-    if "--jit" in ENGINE:
-        for name in ["menu-jit", "menu-jit-t", "disc-dvd-jit", "disc-dvd-jit-t"]:
-            del checks[name]
-    # Once the runs are done: the playable emulator's against the reference's.
+    for kind, flags in [("1", one_thread), ("interp", interpreter), ("unit", unit_costs)]:
+        checks[f"menu-play-{kind}"] = (lambda kind=kind, flags=flags: check_menu(
+            flags, f"menu-play-{kind}", expected, actual, runs=runs))
+        checks[f"disc-dvd-play-{kind}"] = (lambda kind=kind, flags=flags: check_disc(
+            flags, ["--dvd"], f"disc-dvd-play-{kind}", expected, actual, runs=runs))
+    # Once the runs are done: the playable emulator's against the reference's, and each other.
     outcomes = {}
-    for name, reference_run, tolerance in [
-            ("menu", "menu-ref", MENU_TOLERANCE), ("menu-t", "menu-ref", MENU_TOLERANCE),
-            ("menu-exact", "menu-ref", MENU_TOLERANCE), ("menu-jit", "menu-ref", MENU_TOLERANCE),
-            ("disc-dvd", "disc-dvd-ref", DISC_TOLERANCE),
-            ("disc-dvd-t", "disc-dvd-ref", DISC_TOLERANCE),
-            ("disc-dvd-jit", "disc-dvd-ref", DISC_TOLERANCE)]:
+    for name, reference_run, tolerance in [("menu-play", "menu", MENU_TOLERANCE),
+                                           ("disc-dvd-play", "disc-dvd", DISC_TOLERANCE)]:
         outcomes[f"{name}~ref"] = ([name, reference_run], (
             lambda name=name, reference_run=reference_run, tolerance=tolerance:
             check_outcome(name, reference_run, tolerance)))
+        for first, second in [(name, f"{name}-1"), (f"{name}-unit", f"{name}-interp")]:
+            label = f"{name}=1" if second.endswith("-1") else f"{name}=interp"
+            outcomes[label] = ([first, second], (
+                lambda first=first, second=second: check_same_run(first, second, runs)))
     # The reference carrying on from the four domains' state.
-    outcomes["snapshot>ref"] = (["snapshot", "disc-dvd-ref"],
-                                lambda: check_handover("snapshot-ref", "snapshot", "disc-dvd-ref"))
-    for name, one_thread in [("menu-jit-t", "menu-jit"), ("disc-dvd-jit-t", "disc-dvd-jit")]:
-        outcomes[f"{name}=1"] = ([name, one_thread], (
-            lambda name=name, one_thread=one_thread: check_same_run(name, one_thread, jit_runs)))
+    outcomes["snapshot-play>ref"] = (
+        ["snapshot-play", "disc-dvd"],
+        lambda: check_handover("snapshot-play-ref", "snapshot-play", "disc-dvd"))
     for sample in SAMPLES:
         checks[sample] = lambda sample=sample: check_sample(sample, expected, actual)
     for pictures in MPEG_PICTURES:

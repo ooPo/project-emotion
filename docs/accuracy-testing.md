@@ -70,17 +70,14 @@ measured: `antialiased` went from 6,344 pixels differing to 383 when AA1 was mod
 implementation (the EE and VUs interpreted, the GS drawing on the CPU) and writes
 [accuracy-status.md](accuracy-status.md), from the line of JSON each script's `--report <file>`
 adds per suite (how many values matched, of how many, in what unit). The page describes the
-reference alone: the fast paths, the JIT and the Vulkan renderer, are held to give exactly its
-results, so they'd only repeat it. `--fast-paths` checks that they do, running every suite again
-through them and listing any whose result differs, as a fault in a fast path; the page then says
-when that was checked. Day to day the unit tests and `check-system --jit` and `--software-gs`
-hold them too.
-
-That reference is the interpreted machine, as the probes run by default: four domains, the EE
-untimed, the VUs' fast floats. It isn't quite `--reference` ([layers.md](layers.md)), which runs
-one domain with the EE's measured timing and exact floats: the work is the same but for the VUs'
-floats, which may differ in the last place, and the EE's time differs. The EE's timing is held to
-the console by `scripts/ee-timing --timed`. Running every probe on `--reference` is open.
+reference alone, `--reference` ([layers.md](layers.md)), which the probes run by default: one
+domain, interpreted, with the EE's measured timing, exact floats and the CPU's drawing.
+`--fast-paths` runs every suite again in the playable emulator, through the JIT and the Vulkan
+renderer, and lists any whose result differs from the reference's; the page then says when that
+was checked. The playable emulator charges its own time, so a result that depends on timing may
+differ there without a fault in its work; one that doesn't is a fault in a fast path. Day to day
+the unit tests and `check-system`'s `=interp` checks hold the JIT's work to the interpreter's
+exactly. The EE's timing is held to the console by `scripts/ee-timing`.
 
 ## Alongside the loop
 

@@ -10,12 +10,12 @@ outcomes within a tolerance.
 
 | Reference | Held against it | By |
 |---|---|---|
-| The interpreter | The EE's and the VUs' JITs, the EE's charging one cycle an instruction (`--unit-costs`) | Unit tests of random programs; `check-system --jit` |
+| The interpreter | The EE's and the VUs' JITs, the EE's charging one cycle an instruction (`--unit-costs`) | Unit tests of random programs; `=interp` checks in `check-system` |
 | The CPU's drawing | The GPU's drawing | `[vulkan]` unit tests; `check-system --software-gs`; `benchmark --software-gs` |
-| One thread | Any number of threads | `-t` checks in `check-system`; `benchmark --layout both` |
+| One thread | Any number of threads | `=1` checks in `check-system`; `benchmark --layout both` |
 | An unbroken run | A run resumed from a saved state | `check-system`'s snapshot checks |
-| A state from the playable emulator | The reference carrying on from it | `check-system`'s `snapshot>ref`; `play --reference` |
-| Recorded frame hashes | Every change | `tests/system/hashes.txt`, `tests/system/scenes.txt` |
+| A state from the playable emulator | The reference carrying on from it | `check-system`'s `snapshot-play>ref`; `play --reference` |
+| Recorded frame hashes | Every change | `tests/system/hashes.txt` (the reference's), `tests/system/scenes.txt` (the benchmark's) |
 | The reference (`--reference`) | The playable emulator, by outcomes | `~ref` checks in `check-system`; `scripts/outcomes` |
 | A real PS2 | The GS, VU1, the IPU, the EE's interrupts and registers, the GIF | `scripts/*-probe`, `scripts/gs-frame` |
 
@@ -42,35 +42,34 @@ the interpreter and the JIT and compare everything, the VU's down to its cycle c
 passes too easily, a deliberate mistake in the code it covers should make it fail, and if it
 doesn't, the generator needs widening.
 
-**System checks:** `scripts/check-system`, about three minutes, needing the BIOS in `bios/`. It
+**System checks:** `scripts/check-system`, needing the BIOS in `bios/`. In the reference, it
 boots the BIOS to its menu and checks its sound, boots CD and DVD images it makes on the fly
 (`scripts/make_test_disc.py`), runs gsKit samples and a `libmpeg` stream it makes
 (`scripts/make_test_mpeg.py`), and resumes a saved state to check it gives the same picture and
-sound as an unbroken run. Frames are compared with `tests/system/hashes.txt`, and a disc boot also
-records the guest cycle its program loaded at, so a change to guest timing shows there.
+sound as an unbroken run. Those frames are compared with `tests/system/hashes.txt`, and a disc
+boot also records the guest cycle its program loaded at, so a change to guest timing shows there.
 
-The menu and the DVD boot also run in the reference (`-ref`, with hashes of their own) and in the
-JIT charging its own costs for each block (`-jit`, which has no hashes, and `-jit-t`, which must
-match it exactly). Every other run of those two is then held to the reference's by outcomes, in
-the `~ref` checks (`scripts/outcome.py`): the same milestones, the EE's and IOP's console lines and
-the first read of each file on the disc, in the same order, each within 0.1 s of the reference's
-for the menu and 1 s for the disc, and a picture taken a while after a milestone
-(`ps2emu --milestone-frame`) that shows the same scene. A picture's unlikeness is its blurred
-difference from the reference's over the content of both, ignoring shading; 0 is the same, a
-black screen against anything scores 1, and over 0.35 fails. `snapshot>ref` resumes the
-snapshot check's state, which four domains saved, in the reference.
+The playable emulator (`-play`) boots the menu and the DVD too. It has no hashes: its runs are
+held to the reference's by outcomes, in the `~ref` checks (`scripts/outcome.py`): the same
+milestones, the EE's and IOP's console lines and the first read of each file on the disc, in the
+same order, each within 0.1 s of the reference's for the menu and 1 s for the disc, and a picture
+taken a while after a milestone (`ps2emu --milestone-frame`) that shows the same scene. A
+picture's unlikeness is its blurred difference from the reference's over the content of both,
+ignoring shading; 0 is the same, a black screen against anything scores 1, and over 0.35 fails.
+And they're held to each other exactly: on one thread (`=1`), and the JIT charging a cycle an
+instruction against the interpreter (`=interp`). Its own snapshot must resume exactly, and
+`snapshot-play>ref` resumes that state, which four domains saved, in the reference.
 
 | Flag | Does |
 |---|---|
 | `--only <text>` | Runs the checks with that text in their names |
-| `--jit` | Runs everything with the JITs, the EE's at one cycle an instruction, which must match the interpreter's hashes |
-| `--software-gs` | Draws on the CPU, which must match the GPU |
-| `--update` | Records the current results, after a change meant to alter them |
-| `--lookahead <cycles>` | Runs with another lookahead, to see whether anything notices |
+| `--software-gs` | Draws the playable runs on the CPU |
+| `--update` | Records the reference's current results, after a change meant to alter them |
+| `--lookahead <cycles>` | Runs the playable runs with another lookahead, to see whether anything notices |
 
 Don't rebuild while it runs: it starts the emulator again for each check.
 
-**Benchmark scenes:** `scripts/benchmark --jit`, a few minutes. Each scene is a moment in a game
+**Benchmark scenes:** `scripts/benchmark`, a few minutes, in the playable emulator (`--interpreter` for the interpreters). Each scene is a moment in a game
 from `roms/discs`, reached from a formatted memory card by its recipe in `scripts/games.toml` and
 saved as a state in `build/bench`, then run for a fixed span. It reports the speed and where each
 thread's host time went, and holds each scene's last frame to `tests/system/scenes.txt`. A change to
@@ -93,7 +92,6 @@ console settings and card, the disc, the game's steps and outcome table), and us
 of those changes, so a pass after a recipe change reruns only that game's reference, and one with
 nothing changed takes about seven minutes; `--fresh` runs them all. `--keep-reference` reuses the
 reference's runs even after a rebuild, to check a change to the playable emulator.
-`--instant-disc` reads the disc at once, as `scripts/play` does.
 
 ## The console
 
@@ -204,16 +202,13 @@ sees, remove `build/play` so that they're all made again. Tekken Tag Tournament,
 from a checkpoint made before SPR-to's TTE was fixed, filled the GIF with data read as registers and
 drew garbage; made again, it plays on into a fight.
 
-The recipes, the census's runs and the benchmark's scenes were timed when every disc read took 0.54
-ms, so they run with `--instant-disc`; with a console's read times, a game loads later, and presses
-at fixed times land on other screens. A recipe in steps (`ps2emu --step`, `src/app/input_script.h`)
-doesn't mind: each step waits for something the game does, counted from the step before. A step can
-wait for a time, a read of a file on the disc, a console line, a word of RAM holding a value, the
-picture staying still, changing sharply or settling on a new screen, then a delay. `scripts/recipe-steps <game>` turns a
-recipe's presses into steps. It plays the old recipe, watching the picture (`ps2emu
---watch-picture`), and makes each press wait for the screen it was made on to settle where that's
-the first to since the step before, or else for the latest milestone since then; taps of one button
-become one held press (`right for 38`). A run saves how far its steps got beside its state
+Every recipe is in steps (`ps2emu --step`, `src/app/input_script.h`), so that a run that loads
+faster or slower still presses at the same point in what the game does: each step waits for
+something the game does, counted from the step before. A step can wait for a time, a read of a
+file on the disc, a console line, a word of RAM holding a value, the picture staying still,
+changing sharply or settling on a new screen (`ps2emu --watch-picture` prints when it does), then
+a delay; taps of one button are one held press (`right for 38`). Disc reads take as long as a
+console's in both layers. A run saves how far its steps got beside its state
 (`state.script`), so a checkpoint's run carries on from there, and ends by naming any step still
 waiting (`script: step 8 still waiting: ...`), which `play` and `outcomes` show: that's where a
 recipe broke. Booting has also grown slower, to about 35 s from 11 to 17, and the recipes in
@@ -264,7 +259,7 @@ looks for them.
 | Variable | Does |
 |---|---|
 | `PS2EMU_CLOCK_TRACE=<file>` | Writes the threads' timeline |
-| `PS2EMU_JIT=<parts>` | With `--jit`, compiles only the parts listed, of `ee`, `vu0` and `vu1`, to find which JIT a fault is in |
+| `PS2EMU_JIT=<parts>` | Compiles only the parts listed, of `ee`, `vu0` and `vu1`, to find which JIT a fault is in |
 | `PS2EMU_GS_THREADS=<n>` | Sets the CPU's drawing threads |
 | `PS2EMU_PERF_MAP=1` | Names the JITs' blocks for perf, in `/tmp/perf-<pid>.map` |
 | `PS2EMU_VULKAN_DEVICE=<name>` | Picks a Vulkan device |

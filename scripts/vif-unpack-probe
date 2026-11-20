@@ -31,7 +31,7 @@ WORK = ROOT / "build/vifunpackprobe"
 RESULTS = ROOT / "tests/hardware/results"
 EMULATOR = ROOT / "build" / BUILD / "src/ps2emu"
 FAMILY = "vif"
-EMULATOR_FLAGS = ["--software-gs"]  # Set from --jit and --vulkan
+EMULATOR_FLAGS = ["--reference"]  # The playable emulator's paths instead with --jit or --vulkan
 REPORT = None  # With --report, where each suite's result is added, a line of JSON each
 
 
@@ -918,8 +918,10 @@ def main():
     REPORT = args.report
     # VU arithmetic as a PS2 does it, unless --fast-floats asks for the host's, which a program's
     # sums can come out of a bit apart.
-    EMULATOR_FLAGS[:] = ((["--jit", "--unit-costs"] if args.jit else []) + ([] if args.vulkan else ["--software-gs"]) +
-                         ([] if args.fast_floats else ["--exact-floats"]))
+    playable = args.jit or args.vulkan or args.fast_floats
+    EMULATOR_FLAGS[:] = (([] if args.jit else ["--interpreter"]) + ([] if args.vulkan else ["--software-gs"]) +
+                         ([] if args.fast_floats else ["--exact-floats"])
+                         if playable else ["--reference"])
     WORK.mkdir(parents=True, exist_ok=True)
     failures = 0
     suites = []

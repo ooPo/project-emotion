@@ -8,8 +8,8 @@ follows.
 
 M8 replaced the lockstep clock of M6 and M7 with units that synchronise only through links;
 [starting-over.md](starting-over.md) explains why. The playable machine is four domains: the
-EE's, the IOP's, VU1 with VIF1 and the GIF, and the GS. `--threaded` gives the three followers
-threads of their own; without it, the EE's thread runs them all. Either way the results are the
+EE's, the IOP's, VU1 with VIF1 and the GIF, and the GS. The three followers have threads of
+their own; with `--one-thread`, the EE's thread runs them all. Either way the results are the
 same. `--reference` instead puts every device in one domain, with no clock (`Ps2Layout::One`),
 as the reference of [layers.md](layers.md). The same devices, in the same order, make up both,
 and a saved state moves between them (below).
@@ -268,9 +268,10 @@ The EE has two engines, which do the same work and charge time differently
 ([layers.md](layers.md)):
 
 - **The interpreter** charges one cycle an instruction, plus the waits that don't depend on the
-  caches (register reads, uncached loads, HI and LO), or, with `--timed-ee`, everything
+  caches (register reads, uncached loads, HI and LO), or, in the reference, everything
   `src/ee/ee_timing.h` models: fetch, dual issue, the caches and the bus, as measured
-  ([ee-hardware.md](ee-hardware.md)). The reference runs it timed.
+  ([ee-hardware.md](ee-hardware.md)). The playable emulator runs it untimed, with
+  `--interpreter` or for what the JIT hands it.
 - **The JIT** charges each block a cost worked out once from `ee_timing.h`'s rules as it's
   compiled, and one cycle an instruction with `--unit-costs`, which lines its runs up with the
   untimed interpreter's for tests.

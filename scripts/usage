@@ -133,7 +133,7 @@ def games_command(names, jobs):
     if unknown:
         sys.exit(f"no game {unknown[0]!r} in {play.GAMES}")
     names = names or list(games)
-    flags = ["--threaded", "--instant-disc", "--jit"]  # As scripts/play makes checkpoints with
+    flags = []  # The playable emulator, as scripts/play makes checkpoints with
     play.prerequisites()
     for name in names:
         for point in games[name].get("checkpoints", []):

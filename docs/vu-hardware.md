@@ -22,7 +22,7 @@ measurement; `--offline` compares the emulator with the saved answers.
    and polls VPU_STAT until VU1 stops, timing that with COUNT. It writes the cycles and all of data
    memory to `host:probe.out`.
 3. **The emulator.** `vu-replay` runs the same programs on the emulator's VU1 alone, with the
-   interpreter or `--jit`, and reports its own count of cycles, pairs and stalls.
+   interpreter or its own `--jit`, and reports its own count of cycles, pairs and stalls.
 
 VPU_STAT shows VU1 busy a moment after the start, so the console waits to see it busy before
 waiting for it to stop. Without that, it read data memory while long programs were still

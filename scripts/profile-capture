@@ -38,7 +38,7 @@ BIOS = ROOT / "bios/SCPH-39001_BIOS_V7_USA_160.BIN"
 EVENTS = "cycles,branch-misses,cache-misses"
 FREQUENCY = "1999"  # Samples a second of each event, off the timer's beat
 LAYERS = {"reference": ["--reference"],
-          "playable": ["--threaded", "--jit", "--instant-disc"]}
+          "playable": []}  # The playable emulator is what runs without --reference
 
 
 def load_benchmark():

@@ -272,11 +272,9 @@ struct Options {
     bool window = false;
     bool progress = false;
     bool reference = false; // One domain, the interpreters and every measured timing
-    bool threaded = false;
-    bool jit = false;
+    bool threaded = true;    // The playable emulator's: off with --one-thread
+    bool jit = true;         // The playable emulator's: off with --interpreter
     bool unit_costs = false; // The JIT charging one cycle an instruction, to check its work
-    bool timed_ee = false;
-    bool instant_disc = false;
     bool gpu_gs = true; // Where there's a Vulkan device
     bool stats = false;
     u64 lookahead = 0; // In EE cycles, or none for the default
@@ -653,10 +651,9 @@ bool jit_part(std::string_view part) {
 }
 
 void use_engine(Ps2& ps2, const Options& options) {
-    if (options.timed_ee) {
+    if (options.reference) {
         auto engine = std::make_unique<EeInterpreter>(ps2.bus, &ps2.vector_units);
         engine->use_timing(true);
-        engine->skip_poll_loops(!options.reference);
         ps2.ee.set_engine(std::move(engine));
     }
     if (options.jit) {
@@ -1086,19 +1083,16 @@ int print_usage() {
     std::println(stderr, "  --trace       also log every instruction");
     std::println(stderr, "  --reference   run the reference: one domain, interpreted, with every");
     std::println(stderr, "                timing measured on a PS2, exact floats and the software");
-    std::println(stderr, "                GS (docs/layers.md); slow, and not with --threaded,");
-    std::println(stderr, "                --jit, --lookahead or --instant-disc");
+    std::println(stderr, "                GS (docs/layers.md); slow. Without it, the playable");
+    std::println(stderr, "                emulator runs: four domains on threads, the JITs, the GPU");
     std::println(stderr, "  --window      show the display in a window");
     std::println(stderr, "  --progress    print the machine's state every billion cycles");
-    std::println(stderr,
-                 "  --threaded    run the IOP, graphics and GS on threads, which is faster");
-    std::println(stderr, "  --jit         compile EE and VU code instead of interpreting it");
-    std::println(stderr, "  --unit-costs  with --jit, charge one cycle an EE instruction, as the");
-    std::println(stderr, "                interpreter does untimed, so that the results match it");
-    std::println(stderr, "  --timed-ee    interpret, charging the EE's fetch, dual issue, caches");
-    std::println(stderr, "                and bus as measured on a PS2; not with --jit");
-    std::println(stderr, "  --instant-disc  read a DVD in 0.54 ms a read, as before its timing was");
-    std::println(stderr, "                measured, for recipes timed against that");
+    std::println(stderr, "  --one-thread  run the playable emulator's domains all on one thread,");
+    std::println(stderr, "                which gives the same results, more slowly");
+    std::println(stderr, "  --interpreter  interpret EE and VU code instead of compiling it,");
+    std::println(stderr, "                charging a cycle an instruction");
+    std::println(stderr, "  --unit-costs  charge the JIT's code a cycle an EE instruction, as the");
+    std::println(stderr, "                interpreter does, so that the results match it");
     std::println(stderr, "  --stats       report the speed, and where host time went");
     std::println(stderr, "  --exact-floats  round VU floats exactly as the PS2 does, more slowly");
     std::println(stderr, "  --software-gs  draw on the CPU instead of the GPU");
@@ -1141,7 +1135,7 @@ int print_usage() {
 // Writes instructions to the log, so that they interleave with device accesses.
 void trace_instructions(Ps2& ps2, const Options& options) {
     auto engine = std::make_unique<EeInterpreter>(ps2.bus, &ps2.vector_units);
-    engine->use_timing(options.timed_ee);
+    engine->use_timing(options.reference);
 
     engine->set_trace_hook([](const EeState&, u32 address, u32 raw) {
         logging::trace("ee", "{:08x} {:08x} {}", address, raw, ee_op_name(decode_ee({raw})));
@@ -1193,11 +1187,9 @@ int main(int argc, char** argv) {
     options.window = take_flag("--window");
     options.progress = take_flag("--progress");
     options.reference = take_flag("--reference");
-    options.threaded = take_flag("--threaded");
-    options.jit = take_flag("--jit");
+    options.threaded = !take_flag("--one-thread") && !options.reference;
+    options.jit = !take_flag("--interpreter") && !options.reference;
     options.unit_costs = take_flag("--unit-costs");
-    options.timed_ee = take_flag("--timed-ee");
-    options.instant_disc = take_flag("--instant-disc");
     options.gpu_gs = !take_flag("--software-gs") && !options.reference;
     options.stats = take_flag("--stats");
     options.watch_picture = take_flag("--watch-picture");
@@ -1434,18 +1426,13 @@ int main(int argc, char** argv) {
         args.erase(found, found + 2);
     }
 
-    if (options.reference) {
-        if (options.threaded || options.jit || options.lookahead != 0 || options.instant_disc) {
-            std::println(stderr, "--reference runs on one thread, interpreted, with the measured "
-                                 "timing, so it takes no --threaded, --jit, --lookahead or "
-                                 "--instant-disc");
-            return 1;
-        }
-        options.timed_ee = true;
+    if (options.reference && (options.lookahead != 0 || options.unit_costs)) {
+        std::println(stderr, "--reference runs one domain, interpreted, with the measured timing, "
+                             "so it takes no --lookahead or --unit-costs");
+        return 1;
     }
-    if (options.jit && options.timed_ee) {
-        std::println(stderr, "--timed-ee is the interpreter's: the JIT charges each block a cost "
-                             "worked out when it's compiled (docs/layers.md)");
+    if (options.unit_costs && !options.jit) {
+        std::println(stderr, "--unit-costs is the JIT's, so it can't go with --interpreter");
         return 1;
     }
 
@@ -1514,7 +1501,6 @@ int main(int argc, char** argv) {
                 ps2.sio2.memory_card().insert_blank();
             }
         }
-        ps2.cdvd.set_instant_reads(options.instant_disc);
         InputScript script{options.steps};
         input_script = script.empty() ? nullptr : &script;
         script.on_step = [&options](std::string_view step, Tick time) {
