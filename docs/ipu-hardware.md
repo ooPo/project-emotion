@@ -1,9 +1,20 @@
-# The IPU, measured on hardware
+# The IPU
 
-What a real PlayStation 2's IPU gives for each command, measured by feeding it bitstreams made to
+What a PlayStation 2's IPU gives for each command, measured by feeding it bitstreams made to
 order and reading back everything it says: IPU_CMD, IPU_CTRL and IPU_BP after each command, and
 every quadword it sends. It's written for anyone writing an MPEG decoder for the PS2, or an
-emulator, who needs more than the EE User's Manual says.
+emulator, who needs more than the EE User's Manual says, and it's the one place this project
+keeps what it knows about the IPU: [discoveries.md](discoveries.md) only tells the story of the
+surprises, and links here. Its DMA channels' chains are in [vif-hardware.md](vif-hardware.md#chains)
+too.
+
+Each fact says how it's known:
+
+- **Measured:** on a console, by `scripts/ipu-probe`. Everything from
+  [what's the same as the manual says](#whats-the-same-as-the-manual-says) on is measured.
+- **Manual:** stated in the EE User's Manual.
+- **ps2tek:** stated in [ps2tek](https://psi-rockin.github.io/ps2tek/).
+- **Observed:** in what software does on the emulator, or in other decoders' tables.
 
 Everything here was measured on one console, a networked PS2 running ps2link. The data is in
 `tests/hardware/results`, as `ipu-*.in.gz` and `ipu-*.out.gz`, and `scripts/ipu-probe` repeats
@@ -28,6 +39,34 @@ every measurement; `--offline` compares the emulator with the saved answers.
 3. **The emulator.** The same program runs in the emulator after its BIOS, with `--host` serving
    the same files, and the script compares the two command by command. It leaves out how full
    the FIFOs are, which depends on how fast DMA keeps up, unless asked with `--strict`.
+
+## The manual, the tables and real software
+
+What the manual and other decoders settle, before any measuring:
+
+- **BDEC reads the coded block pattern from the stream,** since IPU_CTRL's CBP is read-only.
+  *Manual.*
+- **Every command interrupts as it ends, and TOP reports busy during one.** *Manual.*
+- **RGB16's alpha bit marks translucent pixels** (`A8 == 0x40`), not opaque ones. *Manual.*
+- **The manual lists VDEC's codes with their exact results,** so its tables can be generated
+  from its text. Its motion code table repeats `00000011001`; the second copy is a slip.
+  *Manual.* MPEG-2's coefficient tables it leaves to the standard.
+- **IPU_CMD shows the top of the stream before the first command, and a reset interrupts if a
+  command is running.** *ps2tek.*
+- **The tables are the standard's.** *Observed:* FFmpeg's `mpeg12data.c`, `mathtables.c`,
+  `idctdsp.c` and `mpegvideodata.c` agree with every table the emulator has: B-14, B-15, the DC
+  sizes, coded block patterns, both scans and the non-linear scale.
+- **PS2SDK's `libmpeg` plays a stream through VDEC, BDEC, CSC and DMA unchanged,** I and P
+  pictures alike, matching an encoder's reconstruction (`scripts/make_test_mpeg.py`). It shows a
+  picture only when the next arrives, so a stream's last picture never appears, and it copies
+  blocks for motion compensation through DMA channel 9, into the scratchpad. *Observed.* B
+  pictures haven't run.
+
+*In the emulator,* a command runs to completion when its data is there, and otherwise stays busy
+and resumes as it arrives, drawing bits from its input only as it needs them, so channel 4
+stalls when the FIFO is full. A macroblock's length isn't known in advance, so BDEC decodes from
+a copy of the read position, starts again with more data if it runs out, and commits its bits
+and DC predictors only once it has decoded whole.
 
 ## What's the same as the manual says
 
@@ -150,7 +189,7 @@ NEXT over data, an empty NEXT, REF and REFE all deliver as the manual says.
 - How much the chain has fed when a command runs isn't known to the probe, so the stream's
   position isn't compared for these, only what FDEC shows.
 
-## Still unexplained
+## Open
 
 - **The last few samples.** The rest differ by 1 at halves, which a PS2's fixed-point transform
   rounds differently, or where large coefficients overflow inside the transform: the `-big`

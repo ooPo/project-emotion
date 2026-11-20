@@ -686,7 +686,7 @@ fault becomes a small test, run on the PS2, fixed, and documented.
       suites): ESADD and ESUM exact in PS2 arithmetic, ESIN 479 of 480 by the manual's series,
       EEXP within 17 in the last place. Left: the divisions and roots, which round by some
       iterative method, and EATAN, which reduces its argument some other way than the series
-- [ ] What's still unexplained in [discoveries.md](discoveries.md), each measured on the console
+- [ ] What's still open in each `*-hardware.md`, each measured on the console
       where it can be. Done: PRId and FCR0 (FCR0 was wrong), INT0 on IP2, and what the unnamed
       registers read after the BIOS. Left: what those registers do, DMACINTEN's reset value, the
       IOP's timer gates
@@ -884,12 +884,9 @@ fault becomes a small test, run on the PS2, fixed, and documented.
       as what runs with no flags; `--timed-ee`, `--instant-disc` and the default machine's hashes gone
 - [ ] The JIT's timing closer to the console: misses, uncached stores, MULTs back to back,
       pairing across blocks
-- [ ] Each part's knowledge in one document, by how it's known and what the emulator does, with
-      [discoveries.md](discoveries.md) telling only the surprises: the IOP, the SPU2, the EE,
-      the VUs, the VIFs, GIF and DMA, and the GS done
-      ([iop-hardware.md](iop-hardware.md), [spu2-hardware.md](spu2-hardware.md),
-      [ee-hardware.md](ee-hardware.md), [vu-hardware.md](vu-hardware.md),
-      [vif-hardware.md](vif-hardware.md), [gs-hardware.md](gs-hardware.md)); then the IPU
+- [x] Each part's knowledge in one document, by how it's known and what the emulator does, with
+      [discoveries.md](discoveries.md) telling only the surprises: the IOP, SPU2, EE, VUs, VIFs
+      with the GIF and DMA, GS and IPU, each in its `*-hardware.md`
 
 ## Testing
 

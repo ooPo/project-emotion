@@ -370,56 +370,23 @@ which a console later replaced with PCSX2's filters ([spu2-hardware.md](spu2-har
 
 ### The IPU's first half
 
-*Decision.* Commands run to completion when their data is there, and otherwise stay busy
-and resume as it arrives. The device draws from its input port only as it needs bits, so
-DMA channel 4 stalls naturally when the FIFO is full.
-
-*Observed.* The EE User's Manual corrected several guesses. `BDEC` reads the coded block
-pattern from the stream itself, since `CTRL.CBP` is read-only. Every command interrupts as
-it ends, and `TOP` reports busy during one. `CSC` truncates each product to one fraction
-bit before adding, and pixels under `TH0` lose their colour as well as their alpha.
-
-*Observed.* The manual leaves MPEG-2's code tables to the standard, so they're written
-from memory. A test that they're prefix free and fill the code space found one real error
-in table B-15. Table B-15 leaves gaps on purpose, so that test can only prove its shape,
-and it can't catch a wrong run or level in any table.
-
-*Observed.* The manual lists VDEC's codes with their exact results, so those tables were
-generated from its text. Its motion code table repeats `00000011001`, and the second copy
-is dropped. RGB16's alpha bit marks translucent pixels (`A8 == 0x40`), not opaque ones.
-
-*Decision.* A macroblock's length isn't known in advance, so `BDEC` decodes from a copy of
-the read position, and starts again with more data if it runs out. A macroblock only
-commits its bits and DC predictors once it has decoded whole.
-
-*Observed.* ps2tek says `IPU_CMD` shows the top of the stream before the first command,
-and that a reset interrupts if a command is running. Both are implemented on its word.
+*Observed.* The EE User's Manual corrected several guesses about the IPU: BDEC reads the coded
+block pattern from the stream, every command interrupts as it ends, and CSC truncates each product
+before adding. It leaves MPEG-2's tables to the standard, so they were written from memory, and a
+test that they're prefix free and fill the code space found one real error, in table B-15
+([ipu-hardware.md](ipu-hardware.md#the-manual-the-tables-and-real-software)).
 
 ### Checking the IPU with real software
 
-*Observed.* FFmpeg's `mpeg12data.c`, `mathtables.c`, `idctdsp.c` and `mpegvideodata.c`
-agree with every table written from memory: B-14, B-15, the DC sizes, coded block
-patterns, both scans and the non-linear scale. A deliberately wrong entry was reported, so
-the comparison does detect errors.
+*Observed.* FFmpeg's tables agree with every one written from memory, and PS2SDK's `libmpeg` plays
+a test stream through the IPU unchanged. Two things looked like faults and weren't: `libmpeg`
+shows a picture only when the next one arrives, so a single-picture stream stays black; and the
+first predicted picture hung on DMA channel 9, which had no peer
+([ipu-hardware.md](ipu-hardware.md#the-manual-the-tables-and-real-software)).
 
-*Observed.* PS2SDK's `libmpeg` sample plays a stream from `scripts/make_test_mpeg.py`
-through `VDEC`, `BDEC`, `CSC` and DMA with no changes. A separate reconstruction in Python
-agrees with the emulated output to within 4 on every channel, with a mean squared error of
-0.18. A predicted picture, with motion vectors, coded block patterns and non-intra blocks, then
-matched the encoder's own reconstruction exactly on every pixel. B pictures haven't run.
-
-*Observed.* The quantiser matrix is indexed by position in the scan, not by position in the
-block, as PCSX2 does too. So with the alternate scan the weights land differently from what
-the MPEG-2 standard implies, and a stream encoded by the standard decodes slightly off: an
-error of 1.1 against 0.23 when the reference does the same. No hardware has confirmed this.
-
-*Observed.* `libmpeg` shows a picture only when the next one arrives, so a stream's last
-picture never appears. That looked like a decoder failure at first: a single-picture
-stream leaves the screen black.
-
-*Observed.* The first predicted picture hung. `libmpeg` copies blocks through DMA channel 9,
-memory to scratchpad, for motion compensation, and that channel had no peer, so it stayed
-busy forever. Channels 8 and 9 now work. Channel 8's destination chain mode doesn't.
+*Observed.* The quantiser matrix seemed to be indexed by position in the scan, as PCSX2 does, not
+by position in the block as the standard says. A console showed otherwise; see "The IPU's
+alternate scan, and samples past 10 bits".
 
 *Observed.* The sample opens `host:/test.bin`. The leading slash made the path absolute,
 so the `host:` device refused it. Both spellings now mean the served folder.
@@ -1895,18 +1862,12 @@ through it, and nothing had compared it with a console.
 
 ### The IPU, held to a console
 
-*Measured.* A new probe (`scripts/ipu-probe`, [ipu-hardware.md](ipu-hardware.md)) feeds the IPU
-bitstreams coded to order and compares everything each command gives. VDEC matched at once, every
-code of every table. CSC didn't: a PS2 lets luma below 16 darken the colour rather than clamping
-it, and cuts each product's dropped bits toward zero, which together moved about a third of
-random pixels' channels by up to 19. FDEC's skips can fall 32 bits short, when they'd pass the 64
-bits from the stream's 32-bit word. And BDEC's handling of what follows a macroblock was a guess:
-a PS2 looks for a start code only after 8 zero bits, past zero bytes, and calls anything else
-there an error, where the emulator called any 8 zeros a start code; on an error it still sends
-the planes decoded before it; and an MPEG-1 DC size past 8 or an escape level of 0 is an error.
-The stream has to end with a start code, or the last BDEC waits for one forever, which the first
-version of the probe found by hanging. The emulator now does all of this. Its inverse DCT still
-differs where large coefficients overflow inside it.
+*Measured.* A new probe (`scripts/ipu-probe`) feeds the IPU bitstreams coded to order and
+compares everything each command gives. VDEC matched at once, every code of every table. CSC
+didn't: luma below 16 darkens rather than clamping, and products are cut toward zero. FDEC's skips
+can fall 32 bits short, and BDEC's handling of what follows a macroblock had been a guess. The
+stream has to end with a start code, or the last BDEC waits for one forever, which the first
+version of the probe found by hanging ([ipu-hardware.md](ipu-hardware.md#what-isnt)).
 
 ### The EE JIT's emitter asserted on every plain memory operand
 
@@ -1949,15 +1910,13 @@ carried on ([vif-hardware.md](vif-hardware.md#chains)).
 
 ### The IPU's alternate scan, and samples past 10 bits
 
-*Measured.* Rebuilding the IPU probe's random blocks coefficient by coefficient found two rules.
-A coefficient's weight is the matrix's for its place in the block, as the standard says, not for
-its place in the scan, which only differs with the alternate scan: a test stream's alternate-scan
-picture had been left unchecked on the belief that the IPU differed from the standard there, and
-now decodes through `libmpeg` exactly. And the inverse DCT, exact for every single coefficient,
-wraps its result at 10 bits before holding it to −256..255. The first random suites had also
-mixed in garbage: a macroblock starting with 8 zeros makes the one before it look for a start code
-and skip to the next byte, after which both machines decode nonsense differently. Real streams
-put a header between macroblocks, so the generator now avoids it.
+*Measured.* Rebuilding the probe's random blocks coefficient by coefficient found two rules. A
+coefficient's weight is the matrix's for its place in the block, as the standard says: a test
+stream's alternate-scan picture had been left unchecked in the belief that the IPU differed from
+the standard there. And the inverse DCT wraps its result at 10 bits before holding it to
+−256..255. The first random suites had also mixed in garbage: a macroblock starting with 8 zeros
+makes the one before it look for a start code, so the generator now avoids it
+([ipu-hardware.md](ipu-hardware.md#what-isnt)).
 
 ### A probe on the IOP, and the pad measured
 
@@ -2550,11 +2509,12 @@ the console's to within 5%: what had looked like the SIF's latency was mostly th
 
 ## Still unexplained
 
-- How the IPU's inverse DCT rounds near halves: two coefficients differ from the exact transform
-  by 1 only within 0.021 of a half, and no fixed-point transform tried fits.
+Each part's open questions are kept with what's known of it:
+
 - The EE's, which are in [ee-hardware.md](ee-hardware.md#open).
 - The vector units', which are in [vu-hardware.md](vu-hardware.md#open).
 - The VIFs', the GIF's and DMA's, which are in [vif-hardware.md](vif-hardware.md#open).
 - The GS's, which are in [gs-hardware.md](gs-hardware.md#open).
+- The IPU's, which are in [ipu-hardware.md](ipu-hardware.md#open).
 - The IOP's, which are in [iop-hardware.md](iop-hardware.md#open).
 - The SPU2's, which are in [spu2-hardware.md](spu2-hardware.md#open).
