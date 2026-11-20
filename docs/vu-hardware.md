@@ -1,16 +1,27 @@
-# VU1, measured on hardware
+# The vector units
 
-What a real PlayStation 2's VU1 does in time, measured by running small microprograms on a
-console: when results of the division unit and the EFU become visible, when the flag tests see
-new flags, how long waits and data hazards stall, and what the random number generator gives.
-It's written for anyone writing microcode or an emulator who needs more than the VU User's Manual
-says, or than other emulators' tables assume.
+What a PlayStation 2's two vector units do that the VU User's Manual leaves out or that's easy
+to get wrong: how VU0 and VU1 are reached, how a pair runs, their arithmetic, when results
+become visible, how waits and data hazards stall, the random number generator, and the EFU's
+results. It's written for anyone writing microcode or an emulator who needs more than the manual
+says, or than other emulators' tables assume, and it's the one place this project keeps what it
+knows about the VUs: [discoveries.md](discoveries.md) only tells the story of the surprises, and
+links here. The VIFs that feed them are in [vif-hardware.md](vif-hardware.md).
+
+Each fact says how it's known:
+
+- **Measured:** on a console, by `scripts/vu-probe` or another probe in `tests/hardware`.
+- **Manual:** stated in the VU User's Manual.
+- **Observed:** in the BIOS's or a game's code, or in what they do on the emulator.
+
+The timing was measured on VU1 alone; VU0 is the same unit with less memory, and is taken to
+time the same.
+
+## How it's measured
 
 Everything here was measured on one console, a networked PS2 running ps2link. The data is in
 `tests/hardware/results`, as `vu-*.cmd.gz` and `vu-*.out.gz`, and `scripts/vu-probe` repeats every
 measurement; `--offline` compares the emulator with the saved answers.
-
-## How it's measured
 
 1. **Programs.** `scripts/vu-probe` encodes microprograms, each a few dozen pairs ending with the
    E bit, with the data each starts with, into `probe.cmd`. A program stores what it sees to data
@@ -29,6 +40,42 @@ waiting for it to stop. Without that, it read data memory while long programs we
 running. Timed programs start with 64 empty pairs, so that VU1 is always seen running, and repeat
 the instructions being timed 32 times; the count includes a few cycles of the EE's polling, so
 rounds are reported to within a fraction of a cycle.
+
+## The units
+
+- **VU0 and VU1 differ in their memory and how they're fed.** *Manual.* VU0 has 4 KB of micro
+  memory and 4 KB of data memory, VU1 16 KB of each. VU1 has the EFU and XGKICK to the GIF.
+  VIF0 feeds VU0 and VIF1 feeds VU1, and the EE drives VU0 directly too, as COP2.
+- **VU0's data memory has a window onto VU1's registers** at `0x4000` to `0x43FF`, counted in
+  quadwords from `0x400`. *Observed, manual.* The kernel resets VU1 that way: it loads VI1 with
+  `0x421` and stores to it with VISWR in macro mode, which reaches VU1's VI01.
+- **A macro instruction is its microprogram form's upper instruction.** *Observed* with the
+  assembler: their low 11 bits match, so one implementation can serve both.
+- **COP2 transfers with the I bit, and macro instructions, wait for VU0's microprogram.**
+  *Manual, observed.* QMFC2.I, QMTC2.I, CFC2.I and CTC2.I wait for a microprogram VCALLMS started
+  to end, and so does every macro instruction. Games depend on it: Gran Turismo 4 loads a vertex
+  with QMTC2.I, starts the program with VCALLMS, and reads the last result with QMFC2.I on the
+  next pass.
+- **VPU_STAT's bit 0 shows VU0 busy, and bit 7 VIF0 working.** *Measured* with
+  `scripts/vpu-stat-probe`; see [vif-hardware.md](vif-hardware.md) for bit 7. A 512-pair program
+  shows busy for 515 cycles after VCALLMS, 466 after an MSCAL alone, and 342 after an UNPACK and
+  an MSCAL through VIF0, which isn't explained.
+
+## Pairs
+
+*Manual.* A pair's upper and lower instructions run in parallel: each reads registers as they
+were before the pair, and when both write one register, the upper's result wins. Beside a DIV,
+the upper instruction still reads the old Q. An interpreter has to fake that: the emulator holds
+the lower instruction's float result back until the upper has written.
+
+## Arithmetic
+
+- **The floats are the FPU's,** with no NaN, infinity or denormal (see
+  [ee-hardware.md](ee-hardware.md#floating-point)), rounding toward zero.
+- **`OPMULA` and `OPMSUB` take their operands in opposite orders.** *Manual.* The cross product is
+  `OPMULA ACC, a, b`, then `OPMSUB r, b, a`; the same order in both gives zero.
+- **A `MADD`'s multiply reaches only the sticky flags.** *Manual.* The addition's result sets the
+  status and MAC flags.
 
 ## When results become visible
 
@@ -127,22 +174,7 @@ RINIT, then RNEXT after RNEXT, from four seeds, give the same 23-bit sequences o
 the emulator's generator: R shifts left by one, taking in bit 4 exclusive-or bit 22. Those taps
 had come from memory of another emulator; they're confirmed.
 
-## What the emulator does with this
-
-- Q and P latencies, the flags' four-cycle delay and WAITQ were already modelled this way, and
-  match.
-- WAITP, and a new EFU instruction waiting for the last, now let go a cycle before the latency.
-- Data hazards are modelled by these rules, in `src/vu/vu_hazards.cpp`: each field of each VF,
-  and each VI, has the cycle it's ready, and a pair waits for whatever it reads, interpreted or
-  compiled. Every timed case above matches the console to within its measurement.
-- VU1's stalls are guest time: a burst lasts as many EE cycles as the unit's own count, stalls
-  included, rather than one a pair.
-- MFP's, RGET's and RNEXT's results are ready four cycles on, and a VI an ILW loads waits for
-  the load even when an integer instruction writes it meanwhile, as measured.
-- The EFU's results were a bit or two off in the last place, computed with the host's floats;
-  measured over many inputs, they're now as below.
-
-### The EFU's results
+## The EFU's results
 
 Measured with `vu-probe`'s `values-` suites (2026-11-15): each EFU instruction over 480 inputs
 across its range, every result stored. The EFU had been modelled with the host's IEEE
@@ -166,3 +198,42 @@ arithmetic.
   is only near for x near 1, where a PS2's EATAN is within a few in the last place everywhere,
   so it must reduce the argument some other way; the host's atan is nearer (and atan2 for the
   EATANxy and EATANxz).
+
+## What the emulator does with this
+
+- Q and P latencies, the flags' four-cycle delay and WAITQ are modelled as measured; WAITP, and a
+  new EFU instruction waiting for the last, let go a cycle before the latency.
+- Data hazards are modelled by these rules, in `src/vu/vu_hazards.cpp`: each field of each VF,
+  and each VI, has the cycle it's ready, and a pair waits for whatever it reads, interpreted or
+  compiled. Every timed case above matches the console to within its measurement. The JIT checks
+  a read only where a stall can happen, in a block's first three pairs or within three of a write
+  in it, since dynamic stalls only lengthen distances.
+- VU1's stalls are guest time: a burst lasts as many EE cycles as the unit's own count, stalls
+  included, rather than one a pair.
+- MFP's, RGET's and RNEXT's results are ready four cycles on, and a VI an ILW loads waits for
+  the load even when an integer instruction writes it meanwhile, as measured.
+- The EFU's sums and ESIN are computed as above, in PS2 arithmetic; its divisions, roots and
+  EATAN by the nearest models found.
+- A COP2 transfer with the I bit, and every macro instruction, runs VU0's microprogram to its
+  end first, in both engines. VCALLMS, reads of VPU_STAT and writes of CMSAR1 and FBRST bring the
+  devices up to the EE's time first, and a program reads as running until its last pair's cycle.
+- **Floats.** The reference computes the VUs' arithmetic exactly, bit for bit as above
+  (`--exact-floats` in the playable emulator). The playable emulator uses the host's SIMD:
+  operands with exponent 255 clamp to the host's largest value, exponent 0 reads as zero, and
+  rounding toward zero, set in the host's float mode, gives the largest value on overflow as the
+  PS2 clamps. Over 2,000 random instructions of every kind it's within the last place of the
+  exact path, with the same zero and sign flags; underflow is flagged where non-zero operands
+  give zero, but not for an exact cancellation. The probes run with exact floats.
+- **Bursts and VIF1.** The reference's interpreter stops a burst where VIF1's next write is due,
+  so a program's loads see memory as it was then. The playable emulator's JIT runs a block
+  whole, past that point, and may differ in time.
+
+## Open
+
+- **How the EFU divides and takes roots** (ERCPR, ERSQRT, ERSADD, ERLENG, ESQRT, ELENG), whose
+  last bit no threshold explains, and **how EATAN reduces its argument**, near everywhere where
+  the manual's series is near only around 1.
+- **EEXP,** within 17 in the last place, and ESIN's one result in 480.
+- **Why VU0's program shows busy for different times** by how it was started: 515, 466 or 342
+  cycles.
+- **VU0's timing,** taken to be VU1's.

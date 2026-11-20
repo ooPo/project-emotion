@@ -66,7 +66,8 @@ dependency. Those reads tolerate zeros. The first real stop was in
 runs `VISWR` in macro mode. VU addresses count quadwords, so that's byte
 `0x4210`, far past VU0's 4 KB memory. VU0's data space has a window onto VU1's
 registers at `0x4000`–`0x43FF`, and `0x4210` is VU1's `VI01`. So one vector unit
-is resetting the other's registers with ordinary store instructions.
+is resetting the other's registers with ordinary store instructions
+([vu-hardware.md](vu-hardware.md#the-units)).
 
 ### The kernel finishes its own setup without the IOP
 
@@ -114,27 +115,12 @@ INT1 on IP2; ps2tek has them the other way. A console sides with ps2tek: INT0 is
 ## Floating point
 
 The FPU's rules are in [ee-hardware.md](ee-hardware.md#floating-point), the VUs' in
-[vu-hardware.md](vu-hardware.md).
+[vu-hardware.md](vu-hardware.md#arithmetic).
 
 ### An exponent of 255 is an ordinary number
 
 *Manual.* The FPU has no NaN or infinity: an "infinity" bit pattern multiplies like any other
 value, except in the `MADD` family ([ee-hardware.md](ee-hardware.md#floating-point)).
-
-### VU instructions use one encoding in two worlds
-
-*Observed, assembler.* A macro instruction's low 11 bits match the microprogram
-form of the same upper instruction, so one implementation can serve both.
-
-### `OPMULA` and `OPMSUB` swap their operands
-
-*Manual.* The cross product idiom is `OPMULA ACC, a, b` followed by
-`OPMSUB r, b, a`. Using the same order in both gives zero.
-
-### `MADD`'s multiply has its own flag path
-
-*Manual.* In a VU `MADD`, the result of the addition sets the status and MAC
-flags, while the multiply inside it only reaches the sticky flags.
 
 ## GS and video
 
@@ -255,19 +241,8 @@ hardware, and it goes through the vector path rather than straight to the GIF.
 
 ## Vector path
 
-### Upper and lower instructions don't happen in order
-
-*From the manual.* A VU pair runs in parallel: each side reads registers from
-before the pair, and when both write one register, the upper result wins. An
-interpreter has to fake that. Lower float results are held back until the upper
-instruction has finished, and Q is put back for the upper one beside a `DIV`.
-
-### No pipeline model yet
-
-*Decision.* Every pair takes one cycle and results arrive immediately. Hardware
-interlocks mean most programs can't tell, but one that reads a register during
-its stale window, or depends on flag timing, will get the wrong answer. The EFU
-uses host floats rather than the manual's series, so it isn't bit-exact either.
+What's known of the vector units is in [vu-hardware.md](vu-hardware.md), and of the VIFs in
+[vif-hardware.md](vif-hardware.md); these are the surprises on the way.
 
 ### A VIF tag can carry VIFcodes
 
@@ -1152,7 +1127,8 @@ largest value on overflow as the PS2 clamps. Flags come from the result with a f
 instructions. Across 2,000 random instructions of every kind it's within the last place of the
 exact path, with the same zero and sign flags; underflow is flagged where non-zero operands
 give zero, but not for an exact cancellation. `--exact-floats` keeps the bit-exact path, and the
-system checks run the BIOS menu both ways.
+system checks run the BIOS menu both ways
+([vu-hardware.md](vu-hardware.md#what-the-emulator-does-with-this)).
 
 *Surprise.* The host's float mode belongs to the thread, not the fiber, and a process can stop
 in the middle of a run. So each process now keeps the mode it left off in, the scheduler and its
@@ -1609,8 +1585,9 @@ The emulator ignored it, and VU0 runs in bursts as time passes, so the EE could 
 VU0 had written it, and take the vertex's input for its result.
 
 *Decision.* QMFC2, QMTC2, CFC2 and CTC2 with the I bit, and every COP2 macro instruction, VCALLMS
-included, now run VU0's microprogram to its end first, as the EE would wait for it. Gran
-Turismo 4's opening plays clean, and nothing else's frames changed.
+included, now run VU0's microprogram to its end first, as the EE would wait for it
+([vu-hardware.md](vu-hardware.md#the-units)). Gran Turismo 4's opening plays clean, and nothing
+else's frames changed.
 
 ### Final Fantasy X's characters, and the VU's latency
 
@@ -1625,14 +1602,10 @@ next, and the pair after that still expects the first quotient. It reads MAC fla
 in the same pair as an ADD, expecting the flags of the arithmetic four cycles before. The core
 had Q, P and the flags land at once.
 
-*Decision.* Each pair counts as a cycle. DIV and SQRT's Q lands seven cycles after they issue,
-and RSQRT's thirteen; the EFU's P lands 11 to 54 cycles after, by instruction, as PCSX2 tables
-them from the manual. WAITQ and WAITP wait for them, as does a new division or EFU instruction.
-FMAND, FMEQ, FMOR, FSAND, FSEQ, FSOR, FCAND, FCEQ, FCOR and FCGET see the flags as they were four
-cycles before; FCSET and FSSET write them at once. Compiled VU code records each pair's flags as
-it goes, leaves those instructions to the interpreter, and isn't used while a Q or P is on its
-way. FFX's characters are whole, with the JIT and without. Other stalls aren't modelled, so code
-that relies on them still runs as if there were none.
+*Decision.* Each pair counts as a cycle, Q and P land after their latencies, WAITQ and WAITP wait
+for them, and the flag tests see the flags of four cycles before
+([vu-hardware.md](vu-hardware.md#when-results-become-visible)).
+FFX's characters are whole, with the JIT and without.
 
 Katamari's tutorial changed too: the rings on the floor, which had ragged edges, are sharp, so it
 had been reading Q or the flags early as well. It also slowed from 208% to 178% of real speed,
@@ -1712,27 +1685,13 @@ the queued lines. SotC went from 17% to 20.5%, and the scenes, which waited less
 
 ### VU1's timing, held to a console
 
-*Observed.* `scripts/vu-probe` runs small microprograms on the PS2 and in the emulator and
-compares what they store: see [vu-hardware.md](vu-hardware.md). The latencies of Q and P, the
-flags' delay of four cycles, WAITQ, and the random number generator's taps all match what the
-emulator already did. Two things don't. WAITP lets go a cycle before P can be read: an EFU
-instruction and WAITP take exactly its latency, not one more as the division unit's do, and a new
-EFU instruction waits likewise. And data hazards stall: an arithmetic result or a loaded
-quadword can be read four cycles after it's made, and whatever reads it sooner waits, which the
-emulator doesn't model yet. ELENG, ESIN, EEXP and the EATANs also differ in the last bit or two.
-
-*Decision.* WAITP and the EFU now let go a cycle sooner. Data hazards come next, with their rules
-measured first.
-
-*Then.* The rules, measured with a second suite: the stall is per field, a broadcast reads one
-field, writing a register twice doesn't wait, the accumulator doesn't wait, the lower unit's
-moves, loads and stores take part like the FMACs, and of the integer unit only ILW's result waits.
-Both engines stall by them now. The JIT checks a read only where a stall can happen, in a block's
-first three pairs or within three of a write in it, since dynamic stalls only lengthen distances,
-and records a write's ready cycle only where something could read it too soon. Its random
-programs needed fewer registers, and arithmetic beside a loop's last pairs, before they caught
-mistakes in that. And VU1's bursts now last its own cycles in guest time, stalls included, where
-they had lasted a cycle a pair. The three scenes kept their frames through all of it.
+*Measured* with `scripts/vu-probe`, which runs small microprograms on the PS2 and in the emulator
+and compares what they store. The latencies of Q and P, the flags' delay of four cycles, WAITQ
+and the random number generator's taps all matched what the emulator did. WAITP didn't: it lets
+go a cycle before P can be read. And data hazards stall, by rules a second suite measured: per
+field, with a broadcast reading one field, the accumulator never waiting, and of the integer
+unit only ILW's result waiting. Both engines stall by them now, and VU1's bursts last its own
+cycles in guest time ([vu-hardware.md](vu-hardware.md#data-hazards)).
 
 *A trap in measuring.* VPU_STAT doesn't show VU1 busy at once after CMSAR1 starts it, so a poll
 that waits for VU1 to stop can find it stopped before it has begun, and read data memory while
@@ -2648,8 +2607,6 @@ the console's to within 5%: what had looked like the SIF's latency was mostly th
   about the 32nd bit, never for areas of 9 significant bits or fewer (`z-reciprocal-sweep`).
 - How AA1 decides the pixels at a triangle's corners and a line's ends, and whether an AA1
   line's pixels are tested against Z.
-- How the EFU divides and takes roots, whose last bit no threshold explains, and how EATAN
-  reduces its argument, being near everywhere where the manual's series is only near 1.
 - How the IPU's inverse DCT rounds near halves: two coefficients differ from the exact transform
   by 1 only within 0.021 of a half, and no fixed-point transform tried fits.
 - Why the level of detail on steep triangles fits no one sample point in its 2x2 block.
@@ -2658,5 +2615,6 @@ the console's to within 5%: what had looked like the SIF's latency was mostly th
 - What the EE's DMAC access does while the scratchpad channel feeding the MFIFO waits for room,
   and exactly when the ring counts as full; a probe of it could hang the console.
 - The EE's, which are in [ee-hardware.md](ee-hardware.md#open).
+- The vector units', which are in [vu-hardware.md](vu-hardware.md#open).
 - The IOP's, which are in [iop-hardware.md](iop-hardware.md#open).
 - The SPU2's, which are in [spu2-hardware.md](spu2-hardware.md#open).
