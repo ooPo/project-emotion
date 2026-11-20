@@ -1873,6 +1873,10 @@ GAME_TESTS_2 = [
 GAME_FILTERS_2 = [
     "STQ MMAG-NEAREST MMIN-LINEAR",
 ]
+# What the census of 2026-11-19 found besides, in Tekken Tag Tournament's fights.
+GAME_TESTS_3 = [
+    "alpha-NEVER fail-FB_ONLY depth-GREATER",
+]
 GAME_BUFFERS_2 = [
     "frame-PSMCT32 FBMSK-partial depth-PSMZ24 FBA",
     "frame-PSMCT32 FBMSK-partial depth-PSMZ24 ZMSK FBA",
@@ -2235,6 +2239,7 @@ SUITES = {
     "game-filters-2": lambda: game_filters(53, GAME_FILTERS_2),
     "game-buffers-2": lambda: game_buffers(54, GAME_BUFFERS_2),
     "game-leftovers-2": lambda: game_leftovers_2(55),
+    "game-tests-3": lambda: game_tests(56, GAME_TESTS_3),
 }
 # Each colour suite again, measuring depth: the same triangles, red as Z, named z-<suite>.
 for _name in ["unit-ramps", "ramps", "shallow-ramps", "shallow-ramps-3", "vertical-ramps",

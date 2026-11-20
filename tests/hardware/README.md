@@ -346,4 +346,6 @@ suites for most of them on 2026-11-16: `vif-unpack-probe`'s `vif0-programs` and 
 4's point), and `gif-packet-probe`'s `gif-games-2` (Disgaea's NLOOP 0 tags through PATH3,
 REGLIST with TEX0_2, GIF chains' REF in a CALL and empty CNT and REFE, normal mode with TTE).
 `vif-timing` followed, timing an UNPACK sent behind an MSCAL against the program it started.
+The census of 2026-11-19 found one more, Tekken Tag Tournament's pixel test (alpha NEVER, failed
+pixels writing only the frame, depth GREATER), which `gs-probe`'s `game-tests-3` covers.
 `--offline` skips a suite the console hasn't run.
