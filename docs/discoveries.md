@@ -244,16 +244,6 @@ hardware, and it goes through the vector path rather than straight to the GIF.
 What's known of the vector units is in [vu-hardware.md](vu-hardware.md), and of the VIFs in
 [vif-hardware.md](vif-hardware.md); these are the surprises on the way.
 
-### A VIF tag can carry VIFcodes
-
-*From the manual.* With `TTE` set, the upper half of a DMA tag travels down the
-channel, so two VIFcodes fit inside the tag itself.
-
-### VIF, GIF and the FIFOs share a page
-
-*Observed.* The registers for the GIF, VIF0 and VIF1 all sit in the same 4 KB
-page. The BIOS's "unknown GIF register" warnings were VIF registers all along.
-
 ### The first picture was the language screen, shown twice
 
 *Observed.* OSDSYS's first frame through the vector path was the first-run
@@ -502,7 +492,7 @@ ever showed this. That address is a thirteenth "new" channel, one past our array
 ran off the end, and writes there could have corrupted the registers after it.
 
 *Decision.* The block reads as zero and ignores writes. ps2tek doesn't describe it, so zero
-comes from what `sifman` expects.
+comes from what `sifman` expects ([iop-hardware.md](iop-hardware.md#dma)).
 
 *Observed.* AddressSanitizer can't catch this kind of overrun, because it stays inside the
 object. The IOP console capture watches fixed addresses, so its silence proves nothing:
@@ -515,7 +505,7 @@ and sets `0x184` to carry on. The manual says only `STR` can change while a chan
 the tag survives. We were clearing it, which read as `REFE`, so a chain ended after its data
 and before its command packet. Any EE-to-IOP transfer big enough to still be running at the
 next `SifSetDma` could lose what followed. The game hung waiting for a reply to a command it
-had never really sent.
+had never really sent ([vif-hardware.md](vif-hardware.md#chains)).
 
 *Observed.* Several promising explanations were wrong on the way: a sleeping IOP thread, timer
 5, `0x1F801510`, and making `TAG` read-only, which the manual contradicts. A busy-looking
@@ -537,7 +527,7 @@ destination buffer to VIF1 as commands. The channel now reads from `HWREG`.
 
 *Observed.* Sonic's freeze at 0:01 was a scripted Start landing in the level, which pauses it.
 Check for that before debugging a still picture. A snapshot taken at a press's cycle also
-drops that press, so resume from before it.
+drops that press, so resume from before it ([vif-hardware.md](vif-hardware.md#the-direction)).
 
 ### A full FIFO could lose a tag's VIFcodes
 
@@ -545,7 +535,7 @@ drops that press, so resume from before it.
 "unknown" commands like `0x3F800000`, which is 1.0. With `TTE` on, a tag's upper half holds
 VIFcodes. We updated the channel, then tried to push that half, and a full FIFO threw it away, so
 the data after it ran as commands. Only heavy VIF traffic fills the FIFO that way. A tag now waits
-until its half fits.
+until its half fits ([vif-hardware.md](vif-hardware.md#what-the-emulator-does-besides)).
 
 ### What the card shows after a boot
 
@@ -1551,7 +1541,7 @@ on to the next tag, and END stops after its data. With an MFIFO set up, it wraps
 the ring, and the drain wraps its TADR, and the MADR of data that follows a tag, reading no
 further than channel 8 has written. Caught up, the drain waits with D_STAT's MFIFO-empty flag
 set, until channel 8 writes again; PCSX2 is the source for the rules. Final Fantasy X now plays
-its opening, credits and first scene.
+its opening, credits and first scene ([vif-hardware.md](vif-hardware.md#the-mfifo)).
 
 ### A baseline for 3D, from PS2SDK's samples
 
@@ -1746,7 +1736,7 @@ GS writes, recorded and played on a PS2 with `scripts/gs-frame`, leaves VRAM as 
 all but 2 of a million words: the work buffer black on the console too. So the GS draws what it's
 given, and it's given nothing: in that second there are no 640x448 uploads at all, only a 256x40
 4-bit image and its palette each frame. The fault is before the GS, in the film's decoding or its
-stream from the disc.
+stream from the disc ([vif-hardware.md](vif-hardware.md#the-gif)).
 
 ### Tekken 5's film, behind a VIF that had lost its place
 
@@ -1778,7 +1768,8 @@ were harmless NOPs.
 tag's upper half leaves VU1's memory with the 12 words before the tag, the tag's upper two, then
 the first two words after it. So a VIF takes only a tag's upper half, in the middle of a command
 too. The DMAC now marks the tags it gives a VIF, and the VIF skips their lower half; the
-emulator then gives the probe's answer exactly.
+emulator then gives the probe's answer exactly
+([vif-hardware.md](vif-hardware.md#tags-with-tte)).
 
 *And the interlock it serves.* The game ends its VIF1 chain with a NOP carrying the interrupt
 bit, so VIF1 stalls there, and its GIF chain with an IRQ tag after the film's frame; the channel
@@ -1966,21 +1957,17 @@ mantissa matched 75%.
 
 ### What VIF1 writes to the fields a vector hasn't got
 
-*Measured.* A new probe (`scripts/vif-unpack-probe`, [vif-hardware.md](vif-hardware.md)) sends
-VIF1 packets coded to order and reads VU1's memory back. Every format's elements, skipping, masks,
-modes and TOPS were right. The fields a V2 or V3 vector hasn't got, which the manual leaves
-undefined and the emulator wrote as 0, aren't: a V2's Z is its X and its W its Y, and a V3's W is
-the next element of the data, but only when that's in the same 64 bits of the transfer as the
-element before, so it comes and goes from vector to vector. The VIF seems to hold its data 64 bits
-at a time. Filling, where WL is more than CL, writes the next vector's data decoded as a V2, not
-the row; no game measured relies on that, so it's written down and not yet modelled.
+*Measured.* A new probe (`scripts/vif-unpack-probe`) sends VIF1 packets coded to order and reads
+VU1's memory back. Every format, mask and mode was right, but the fields a V2 or V3 vector hasn't
+got, which the manual leaves undefined and the emulator wrote as 0, aren't: they hold whatever
+else is in the 64 bits the VIF has, so they come and go from vector to vector
+([vif-hardware.md](vif-hardware.md#the-fields-a-vector-hasnt-got)).
 
 ### DMA chains, and a third CALL
 
-*Measured.* The VIF probe can send DMA chains too, so `chains` sends every kind of tag to VIF1,
-with CALL and RET nested, IRQ under TIE, and tags with no data, and reads back what arrived and
-the channel's registers. All match but one: a CALL with the address stack full stops the channel
-at the tag, its data unsent, where the emulator pushed a third address and carried on.
+*Measured.* Every kind of tag, sent to VIF1, matched but one: a CALL with the address stack full
+stops the channel at the tag, its data unsent, where the emulator pushed a third address and
+carried on ([vif-hardware.md](vif-hardware.md#chains)).
 
 ### The IPU's alternate scan, and samples past 10 bits
 
@@ -2070,14 +2057,9 @@ until the probe masked the DMA channel's interrupt it never handled
 
 *Measured.* The census said the GIF's handling of packets was the largest thing games use that
 nothing had checked: every GS probe wrote its registers as A+D through PATH3, while games send
-packed vertices and colours by the hundred million, through VU1's XGKICK as often as not. The
-GS probe learned to send packets as they are, through any path, and four suites drew with every
-packed format and descriptor, junk in their unused bits, fog and the vertex flag that holds a
-kick back, REGLIST, IMAGE, NLOOP 0, sixteen registers and PRE, through PATH1, PATH2 and PATH3.
-All of it matched but one: a tag's PRE sets PRIM only in PACKED mode, and a PS2 ignores it in
-REGLIST, where the emulator had sent it. Two things the suites ran into belong to the GS and
-are already open there: sprites' texture coordinates landing on a texel's edge, and fog across
-Gouraud triangles; the suites keep clear of them.
+packed vertices and colours by the hundred million, through VU1's XGKICK as often as not. Sent as
+games send them, through every path, all of it matched but one: PRE sets PRIM only in PACKED mode
+([vif-hardware.md](vif-hardware.md#the-gif)).
 
 ### The depth test switched off, and a Z buffer behind a Z-format frame
 
@@ -2104,11 +2086,8 @@ fetching, which the end flags and IRQs follow.
 ### A MARK with the interrupt bit doesn't stall VIF1
 
 *Measured.* Every VIFcode with its interrupt bit set stalls VIF1 once it's done, except a MARK,
-which only raises the interrupt (STAT's INT without VIS) and carries on, so the codes after it
-run. Stalled, STAT reads VPS 2, and the FIFO's count leaves out two quadwords more than the one
-being decoded. `scripts/vif-unpack-probe --only codes`; the emulator had stalled on a MARK too,
-and read VPS 0 and a fuller FIFO. MSKPATH3, DIRECT, DIRECTHL and the flushes after MSCAL already
-matched.
+which only raises the interrupt and carries on
+([vif-hardware.md](vif-hardware.md#the-interrupt-bit)).
 
 ### A DVD sector's header holds a real IED and EDC
 
@@ -2142,19 +2121,15 @@ position, and zeroed each sample played (`scripts/iop-probe --only autodma`,
 ### SPR-to with TTE writes the whole tag into the scratchpad
 
 *Measured.* Chained into the scratchpad with TTE, each tag's whole quadword lands there ahead of
-its data, where a VIF is given only the tag's upper half and the GIF draws as if given nothing.
-Tekken Tag Tournament chains into the scratchpad with TTE, and with the tags there its character
-select screen draws its portraits, characters and timer, where it had drawn empty grey panels.
-The same suites found every tag of the
-GIF's channel, and of SPR-to, carrying its data as the manual says, and TIE stopping after a tag
-with its IRQ bit (`scripts/gif-packet-probe --only gif-chains` and `gif-scratchpad`).
+its data, where a VIF is given only the tag's upper half and the GIF nothing. With the tags there,
+Tekken Tag Tournament's character select screen draws its portraits, characters and timer, where
+it had drawn empty grey panels ([vif-hardware.md](vif-hardware.md#tags-with-tte)).
 
 ### A DMA channel resumed keeps what its last tag said
 
-*Measured.* Channel 4, stopped partway through a CNT's data and started again with CHCR's TAG
-written as 0, goes on to the chain's next tag on a PS2. The emulator had taken TAG from CHCR as
-written, 0 being REFE, and ended the chain. It now keeps the end from the tag it last read
-(`scripts/ipu-probe --only chains`). On the IPU's channel a CALL delivers nothing at all.
+*Measured.* Stopped partway through a CNT's data and started again with CHCR's TAG written as 0,
+a channel goes on to the chain's next tag; the emulator had read the 0 as REFE and ended the
+chain ([vif-hardware.md](vif-hardware.md#chains)).
 
 ### A checkpoint holds the game as the emulator left it
 
@@ -2170,9 +2145,7 @@ measured.
 ### VIF0 stops at VIF1's codes
 
 *Measured.* VIF0 has no OFFSET, BASE, MSKPATH3, FLUSH, FLUSHA, DIRECT or DIRECTHL: any of them
-stalls it with ER1 in STAT, CODE holding it, and nothing after it runs. The emulator had run
-them (`scripts/vif-unpack-probe --only vif0`). Everything games send VIF0, chains with TTE, MPG
-and the cycle and mask codes, matches.
+stalls it with ER1, where the emulator had run them ([vif-hardware.md](vif-hardware.md#vif0)).
 
 ### Texture format 0x09 is PSMCT24
 
@@ -2184,18 +2157,9 @@ area by no rule found yet.
 
 ### VIF filling looks ahead
 
-*Measured earlier, now modelled.* A vector the VIF fills while WL is more than CL is the data at
-the next vector's start, taken as a V2 of its element size, or broadcast, or for V4-5 the next
-pixel: 209 of 211 filled vectors, all V4-5's. Modelled, the fill suite went from 4 of 52 tests
-matching to 50, cycles from 24 of 40 to 37, modes from 25 of 56 to 39. Two V3-32 vectors take
-the element before, by no rule found.
-
-### VIF mode 3 keeps data in the row, and V4-5 goes in halves
-
-*Measured earlier, now modelled.* Mode 3 writes data as it is and keeps it in the row, even
-where a mask protects memory. V4-5 is two halves to a mask: the row in x clears y, the row in z
-clears w; offset mode leaves it alone and difference mode acts as mode 3. With filling, every
-VIF test now matches but two filled vectors.
+*Measured earlier, now modelled.* A vector the VIF fills while WL is more than CL isn't the row
+but the data at the next vector's start, looked ahead to and not taken; modelled, the fill suite
+went from 4 of 52 tests matching to 50 ([vif-hardware.md](vif-hardware.md#filling)).
 
 ### The EE waits for a scratchpad transfer before reaching the DMAC
 
@@ -2213,7 +2177,8 @@ starting a transfer of 1,000 quadwords returns 0, some 2,500 cycles later, at ab
 quadword either way; and the same two transfers set up back to back, as the game does, both land
 whole. (The R5900's loads don't wait for their result until it's used, which hid this at first.)
 The emulator now finishes a running scratchpad transfer before any access to a DMAC register,
-and the films play cleanly. How long the EE waits isn't charged to it yet.
+and the films play cleanly. How long the EE waits isn't charged to it yet
+([vif-hardware.md](vif-hardware.md#the-scratchpads-channels)).
 
 ### The JIT took the timer interrupt an instruction late
 
@@ -2267,7 +2232,7 @@ and skipping it was wrong too. The source now waits while the ring is full, unti
 some, which it never did before, and an access finishes it as far as there's room, one quadword
 short of the drain's read position. The fighters stay. What the EE does while the source waits
 for room is still unmeasured: probing it risks a source that never finishes and an EE that waits
-for it forever, a hang.
+for it forever, a hang ([vif-hardware.md](vif-hardware.md#the-scratchpads-channels)).
 
 ### A measured rule that never reached the renderers
 
@@ -2379,7 +2344,8 @@ screen with VIF0 at the console's speed; it's left as it was, below.
 
 *A probe setting.* The same suite's sums came out a unit in the last place apart until the
 emulator ran with exact VU floats, as `vu-probe` always has; `vif-unpack-probe` now does too,
-with `--fast-floats` for the host's.
+with `--fast-floats` for the host's
+([vif-hardware.md](vif-hardware.md#how-fast-the-vifs-go-against-the-programs-they-start)).
 
 ### How long the EE waits for the IOP
 
@@ -2413,7 +2379,8 @@ polled GIF_STAT through its whole timeout, 51 times. A disc's program loaded at 
 cycles; it now loads at 3.0 billion, 20 seconds sooner. `gif-packet-probe`'s chains with TTE
 drew the same either way, since an empty tag draws nothing, which is how this hid: only the
 state the GIF was left in told them apart. Timing the EE's register reads as the console does
-([ee-hardware.md](ee-hardware.md)) made each timeout 3.7 times longer, which is what showed it.
+([ee-hardware.md](ee-hardware.md)) made each timeout 3.7 times longer, which is what showed it
+([vif-hardware.md](vif-hardware.md#tags-with-tte)).
 
 ### VPU_STAT says when VIF0 is working, and Katamari waits on it
 
@@ -2441,7 +2408,8 @@ idle from the burst's start, up to 127 cycles early; it now reads as running unt
 pair's cycle. The program reads as busy for 502 cycles. On the console itself the same program
 shows busy for 515 cycles after VCALLMS, 466 after an MSCAL alone and 342 after an UNPACK and
 an MSCAL, which isn't explained. VIF0_STAT's FIFO count, and VEW, which the console doesn't
-show while a program VIF0 started runs, still read differently.
+show while a program VIF0 started runs, still read differently
+([vif-hardware.md](vif-hardware.md#the-registers)).
 
 ### Games' EE code runs up to twice as fast here as on the console
 
@@ -2611,10 +2579,8 @@ the console's to within 5%: what had looked like the SIF's latency was mostly th
   by 1 only within 0.021 of a half, and no fixed-point transform tried fits.
 - Why the level of detail on steep triangles fits no one sample point in its 2x2 block.
 - What a GS transfer in format 0x3F writes, and where.
-- Why two of VIF1's filled V3-32 vectors take the element before the next vector's start.
-- What the EE's DMAC access does while the scratchpad channel feeding the MFIFO waits for room,
-  and exactly when the ring counts as full; a probe of it could hang the console.
 - The EE's, which are in [ee-hardware.md](ee-hardware.md#open).
 - The vector units', which are in [vu-hardware.md](vu-hardware.md#open).
+- The VIFs', the GIF's and DMA's, which are in [vif-hardware.md](vif-hardware.md#open).
 - The IOP's, which are in [iop-hardware.md](iop-hardware.md#open).
 - The SPU2's, which are in [spu2-hardware.md](spu2-hardware.md#open).

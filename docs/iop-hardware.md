@@ -171,6 +171,10 @@ Two ways of seeing what the IOP's modules do, which the emulator uses:
   size and count separately, so a register that kept only the last write saw `0x00300000`, a
   12 MB transfer. The emulator merges partial writes into a channel's registers, but not into the
   global ones, as `DICR`'s flags clear on a write of 1.
+- **There's a register block one past the twelve channels, at `0x1F801560`.** *Observed.* Sega
+  Genesis Collection's own SIFMAN reads it before starting SIF0, and skips the transfer unless it
+  reads 0; the BIOS's doesn't. ps2tek doesn't describe it. The emulator reads it as 0 and ignores
+  writes.
 - **Channels with nothing behind them still have to finish.** *In the emulator,* a channel with no
   device behind it finishes after the time its `BCR` implies, without moving data, and warns once.
 

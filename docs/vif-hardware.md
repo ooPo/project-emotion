@@ -1,59 +1,164 @@
-# VIF1, measured on hardware
+# The VIFs, the GIF and DMA
 
-What a real PlayStation 2's VIF1 writes to VU1's data memory for UNPACK, measured by sending it
-packets made to order and reading the memory and VIF1's registers back. It's written for anyone
-writing VIF packets or emulating the VIF, who needs more than the EE User's Manual says.
+What a PlayStation 2 does between the EE's memory and its vector units and GS: the DMAC's chains,
+the MFIFO and the scratchpad's channels; what the VIFs write to VU memory, and how fast; and the
+GIF's channel and paths. It's written for anyone writing VIF or GIF packets or DMA chains, or
+emulating them, who needs more than the EE User's Manual says, and it's the one place this
+project keeps what it knows about them: [discoveries.md](discoveries.md) only tells the story of
+the surprises, and links here. The vector units themselves are in [vu-hardware.md](vu-hardware.md),
+the GS's drawing in [gs-hardware.md](gs-hardware.md), and the IPU's channels in
+[ipu-hardware.md](ipu-hardware.md).
 
-Everything here was measured on one console, a networked PS2 running ps2link. The data is in
-`tests/hardware/results`, as `vif-*.in.gz` and `vif-*.out.gz`, and `scripts/vif-unpack-probe`
-repeats every measurement; `--offline` compares the emulator with the saved answers.
+Each fact says how it's known:
+
+- **Measured:** on a console, by a probe in `tests/hardware`.
+- **Manual:** stated in the EE User's Manual.
+- **Observed:** in the BIOS's or a game's code, or in what they do on the emulator.
+- **Recalled:** taken from PCSX2, and good enough for the games so far.
+
+Where the emulator had something else, it says so; all of those are fixed unless the
+[open list](#open) has them.
 
 ## How it's measured
 
-`scripts/vif-unpack-probe` makes packets: the codes that set up an UNPACK (STCYCL, STMOD, STMASK,
-STROW, STCOL, BASE and OFFSET), then the UNPACK and random data, at random over every format,
-signedness, cycle, mode and mask, with and without TOPS. In every packet the UNPACK's code is the
-first word of a quadword, so its data starts in the second. `tests/hardware/vif_unpack_probe.c`
-resets VIF1, fills VU1's data memory with a pattern, sends a packet through DMA channel 1 in
-normal mode, and sends back the memory and every VIF1 register. The emulator runs the same program
-after its BIOS. ITOP and TOP aren't compared: only MSCAL sets them, so on a PS2 they keep what an
-earlier program left, and a reset doesn't clear them.
+Everything measured here was measured on one console, a networked PS2 running ps2link. The data
+is in `tests/hardware/results`, and each script repeats its measurements, with `--offline` to
+compare the emulator with the saved answers.
 
-A test can also be a DMA chain, which the probe starts on channel 1 in chain mode with TIE set,
-relocating the tags' addresses to where the packet landed, and it sends back the channel's
-registers afterwards too.
+- **`scripts/vif-unpack-probe`** makes VIF packets: the codes that set up an UNPACK (STCYCL,
+  STMOD, STMASK, STROW, STCOL, BASE and OFFSET), then the UNPACK and random data, at random over
+  every format, signedness, cycle, mode and mask, with and without TOPS. In every packet the
+  UNPACK's code is the first word of a quadword, so its data starts in the second.
+  `tests/hardware/vif_unpack_probe.c` resets VIF1, fills VU1's data memory with a pattern, sends
+  a packet through DMA channel 1 in normal mode, and sends back the memory and every VIF1
+  register. ITOP and TOP aren't compared: only MSCAL sets them, so on a PS2 they keep what an
+  earlier program left, and a reset doesn't clear them.
 
-A test can also go through the MFIFO: the probe copies the packet to the scratchpad, points
-D_RBOR and D_RBSR at a ring of 64 quadwords, sends the packet into the ring from a given place on
-channel 8, and has channel 1 drain the chain from there, with D_CTRL's MFD set for VIF1.
+  A test can also be a DMA chain, which the probe starts on channel 1 in chain mode with TIE set,
+  relocating the tags' addresses to where the packet landed, and sends back the channel's
+  registers afterwards too. Or it can go through the MFIFO: the probe copies the packet to the
+  scratchpad, points D_RBOR and D_RBSR at a ring of 64 quadwords, sends the packet into the ring
+  from a given place on channel 8, and has channel 1 drain the chain from there, with D_CTRL's
+  MFD set for VIF1.
 
-The suites: `mfifo`, chains of CNT and REF tags through the MFIFO, from places that make them wrap
-round the ring's end; `programs`, an MPG of small microprograms that log TOP and ITOP (with XTOP and XITOP)
-to data memory each time they run, started by MSCAL, MSCNT and MSCALF among BASE, OFFSET, ITOP,
-flushes and UNPACKs to TOPS; `chains`, every kind of tag, CALL and RET to three deep, IRQ with TIE, tags with no
-data, and random chains of them; `formats`, every format both ways, the cycle 4 of 4; `cycles`,
-CL and WL of every relation for a few formats, some masked; `modes`, every mode with masks and
-TOPS; `fill`, filling behind every format; `codes`, the interrupt bit on codes of each kind,
-MARK, MSKPATH3, DIRECT and DIRECTHL, and the flushes after MSCAL.
+  Its suites: `mfifo`, chains of CNT and REF tags through the MFIFO, from places that make them
+  wrap round the ring's end; `programs`, an MPG of small microprograms that log TOP and ITOP
+  (with XTOP and XITOP) to data memory each time they run, started by MSCAL, MSCNT and MSCALF
+  among BASE, OFFSET, ITOP, flushes and UNPACKs to TOPS; `chains`, every kind of tag, CALL and
+  RET to three deep, IRQ with TIE, tags with no data, and random chains of them; `formats`, every
+  format both ways, the cycle 4 of 4; `cycles`, CL and WL of every relation for a few formats,
+  some masked; `modes`, every mode with masks and TOPS; `fill`, filling behind every format;
+  `codes`, the interrupt bit on codes of each kind, MARK, MSKPATH3, DIRECT and DIRECTHL, and the
+  flushes after MSCAL; `vif0` and `vif0-programs`, VIF0 as games use it; and `vif-timing`, `-2`
+  and `-3`, how fast the VIFs go.
+- **`scripts/vif-probe`** sends VIF1 a chain whose UNPACK runs on through a tag.
+- **`scripts/gif-packet-probe`** sends the GIF chains on its own channel and into and out of the
+  scratchpad, drawn and read back from VRAM; and the GS probe sends packets through any path
+  (see [gs-hardware.md](gs-hardware.md)).
+- **`scripts/gif-probe`** and **`scripts/gif-dma-probe`** read GIF_STAT and the GIF's tag
+  registers after packets left unfinished, or chained with TTE.
+- **`scripts/vpu-stat-probe`** reads VPU_STAT, VIF0_STAT and D0_CHCR as fast as the EE can
+  while transfers to VIF0 run.
+- **`scripts/ee-probe`** times how the scratchpad's channels hold the bus, and
+  **`scripts/ipu-probe`**'s `chains` how the IPU's channel resumes.
 
-Another probe, `scripts/vif-probe`, measured what VIF1 takes of a DMA tag; see
-[discoveries.md](discoveries.md).
+## The registers
 
-## What's the same as the manual says
+- **The GIF's, VIF0's and VIF1's registers share one 4 KB page,** at `0x10003000`. *Observed:*
+  the BIOS's "unknown GIF register" warnings were VIF registers.
+- **VPU_STAT's bit 7 is set while VIF0 works through a transfer.** *Measured.* It stays set after
+  the channel stops until VIF0 has finished, and after an UNPACK and an MSCAL it hands over to bit
+  0, VU0 busy, with no moment of 0 between. An MSCAL sent alone shows VIF0 decoding, but not bit
+  7, for about 140 cycles. Games depend on it: Katamari Damacy waits for VIF0's channel to stop,
+  then for `VPU_STAT & 0x83` to clear, before reading what VU0's program left.
+
+## DMA
+
+### Chains
+
+Every tag does as the manual says, on VIF1's channel, VIF0's, the GIF's, into the scratchpad and
+out of it, and so do the channels' registers afterwards: CNT, NEXT, REF and REFE, REFS, CALL and
+RET to two deep, END, tags with no data, and with TIE a tag's IRQ bit stopping the chain once that
+tag's data has gone, an empty NEXT's straight away. *Measured.* Besides:
+
+- **A third CALL stops the channel.** A CALL with both addresses already on the stack (ASP of 2)
+  stops the channel there without sending the tag's data: CHCR keeps the CALL and an ASP of 2,
+  TADR the tag's address, MADR its data's, and QWC its count. The emulator had pushed a third
+  address. Whether the stop flags the channel's interrupt isn't measured.
+- **A channel resumed keeps what its last tag said.** *Measured* on the IPU's channel 4: stopped
+  partway through a CNT's data and started again with CHCR's TAG written as 0, it goes on to the
+  chain's next tag. The emulator had taken TAG from CHCR as written, 0 being REFE, and ended the
+  chain.
+- **Stopping a channel keeps its tag.** *Manual, observed.* Only STR can change while a channel
+  runs. The kernel's `SifSetDma` stops SIF1 by writing 0 to `D6_CHCR`, reads it back and sets
+  `0x184` to carry on; a cleared tag reads as REFE, which ends the chain after its data.
+
+### The direction
+
+- **VIF1's channel can run backwards.** *Observed.* With FDR set in `VIF1_STAT` and channel 1
+  started with DIR 0, the channel reads from VIF1, as Sonic Genesis Collection does to read a
+  picture back from the GS. The emulator now reads from the GS's `HWREG` there.
+- **Channel 0's DIR reads 1** whatever is written. *Measured.* Katamari Damacy starts VIF0 with it
+  clear, and the transfer goes as usual.
+
+### Tags with TTE
+
+What becomes of a tag's quadword when CHCR's TTE is set depends on where it goes. *Measured:*
+
+- **A VIF takes only the tag's upper half,** as two VIFcodes or as data, in the middle of a
+  command too: an S-32 UNPACK of 16 words that runs on through a tag leaves VU1's memory with the
+  12 words before the tag, the tag's upper two, then the first two words after it. Tekken 5's
+  film depends on it, with a V2-32 UNPACK whose data runs through a REF, a tag's upper half and
+  its quadword. The emulator had given the VIF the whole tag, its lower half zeroed.
+- **The GIF's channel sends no tag at all.** After a chain with TTE, GIF_STAT reads idle and
+  GIF_TAG0 to 3 hold the last packet's own GIFtag, whatever the DMA tags' upper halves say. The
+  emulator had sent the upper halves, as a VIF takes them; the BIOS's PS2 logo chains its PATH3
+  packets with TTE and those halves zero, which left PATH3 inside a packet of no loops, and every
+  `sceGsSyncPath` in the logo polled GIF_STAT through its timeout.
+- **Into the scratchpad (SPR-to), each tag's whole quadword lands ahead of its data,** the DMA
+  tag in the lower half and what was in the upper. Tekken Tag Tournament's character select
+  screen depends on it.
+
+### The MFIFO
+
+*Recalled, then measured.* With D_CTRL's MFD set, channel 8 fills a ring buffer at D_RBOR, D_RBSR
+in size, from the scratchpad, and the drain, VIF1's channel or the GIF's, follows a chain through
+it. Channel 8 follows destination tags in chain mode, as SIF0 does: CNT and CNTS go on, END stops
+after its data. It wraps its MADR within the ring; the drain wraps its TADR, and the MADR of data
+that follows a tag, reads no further than channel 8 has written, and caught up waits with
+D_STAT's MFIFO-empty flag set until channel 8 writes again. The rules are PCSX2's; the probe's
+`mfifo` and `gif-mfifo` suites hold them to the console, with chains wrapping round the ring's end
+and REF tags reaching outside it.
+
+### The scratchpad's channels
+
+- **A scratchpad transfer holds the bus, and the EE's access to any DMAC register waits for it.**
+  *Measured.* A read of QWC just after starting a transfer of 1,000 quadwords returns 0, some
+  2,500 cycles later, at about 2.5 cycles a quadword either way; and two transfers set up back to
+  back, as Final Fantasy X does, both land whole. (The R5900's loads don't wait for their result
+  until it's used, which hid this at first.)
+- **The same for the channel feeding the MFIFO.** *Measured:* with a ring of 256 quadwords and 32
+  to write, a read of QWC 48 cycles after the start returns 0, about 100 cycles later.
+
+*In the emulator,* an access to a DMAC register finishes a running scratchpad transfer first; one
+feeding the MFIFO goes as far as there's room, a quadword short of the drain's read position, as
+the source waits while the ring is full. The EE isn't charged for the wait.
+
+## The VIFs
+
+### What's the same as the manual says
 
 Every format's elements, signed and unsigned, skipping, masks choosing data, row, column or
 protection field by field, offset and difference modes, and TOPS, for every format but V4-5.
-The MFIFO: channel 8 filling the ring from the scratchpad, and channel 1 draining chains from it
-across the ring's end, with REF tags reaching outside it. Starting VU1: the double buffer's TOPS flipping between BASE and BASE + OFFSET at each start, TOP
-and ITOP as a program sees them, through MSCAL, MSCNT and MSCALF, and MPG.
-
-## What isn't
+Starting VU1: the double buffer's TOPS flipping between BASE and BASE + OFFSET at each start, TOP
+and ITOP as a program sees them, through MSCAL, MSCNT and MSCALF, and MPG. MARK, MSKPATH3, DIRECT
+and DIRECTHL, and the flushes after MSCAL. *Measured.*
 
 ### The interrupt bit
 
 Any code with bit 31 set stalls VIF1 once the code is done, as the manual says, with STAT's VIS
 and INT set and CODE holding the code, whether it's a NOP, STCYCL, ITOP, BASE, STROW or UNPACK,
-except a MARK:
+except a MARK. *Measured:*
 
 - **A MARK's interrupt bit raises the interrupt without stalling.** STAT shows INT, not VIS, and
   the codes after it run. The emulator had stalled.
@@ -62,63 +167,14 @@ except a MARK:
   behind the stall it reads 0, and with 11 it reads 9. That's only measured stalled at an
   interrupt.
 
-A reset of VIF1 leaves MARK as it was, so each test sets its own first.
-
-### A third CALL
-
-Every tag does as the manual says, and so do the channel's registers afterwards, except a CALL
-with both addresses already on the stack (ASP of 2). A PS2 stops the channel there without sending
-the tag's data: CHCR keeps the CALL and an ASP of 2, TADR the tag's address, MADR its data's, and
-QWC its count. The emulator had pushed a third address. Whether the stop flags the channel's
-interrupt isn't measured.
-
-### VIF0
-
-The `vif0` suite runs packets through VIF0, its DMA channel 0 and VU0, as games use it: Tekken
-Tag Tournament sends thousands of chains a second there, started with TTE, of CNTs carrying
-codes in their tags and an empty END, and their data MPGs, STCYCL, STMASK and STMOD. The
-probe sends VU0's code memory back for MPG, and its data memory otherwise.
-
-- STCYCL, STMASK, STMOD, ITOP, MARK, MPG and FLUSHE do as on VIF1, and so do the chains with
-  TTE: CNT's tag gives VIF0 its two codes, and the empty END its own. UNPACK, which no game
-  measured sends to VIF0, writes VU0's data memory as on VIF1. MPG past the end of VU0's 4 KB
-  of code memory wraps to its start.
-- **VIF1's own codes stop VIF0 with ER1.** OFFSET, BASE, MSKPATH3, FLUSH, FLUSHA, DIRECT and
-  DIRECTHL each leave STAT at 0x2002, ER1 and decoding, CODE holding the code, and nothing after
-  it runs; no interrupt is raised. The emulator had run them, and kept a BASE, OFFSET and TOPS
-  for VIF0 that it hasn't got, which a PS2 reads as 0. Now they stall it; cancelling goes on
-  after the code. What ERR's ME1 does to this isn't measured: the emulator lets the code pass.
-- **A reset leaves CYCLE, MODE, MASK, ROW and COL as they were**, on VIF0 as on VIF1; the
-  console's VIF0 holds leftover ROW and COL from before. Each test after the first sets them.
-- **CHCR's DIR reads 1 on channel 0** whatever is written; Katamari Damacy starts VIF0 with it
-  clear, and the transfer goes as usual (`vif0-programs`).
-
-### The GIF's channel and the scratchpad's
-
-`scripts/gif-packet-probe` holds the other channels games chain on to the console, through what
-arrives. Its `gif-chains` suite sends GIF packets on the GIF's channel in chain mode, three
-strips to a cell. Every kind of tag carries its data in order and skips what it should: CNT,
-NEXT over a decoy, REF and REFE elsewhere, CALL to two deep with data on the CALL and the RET,
-empty tags of every kind, a packet split across a CNT and a REF, and REF from the scratchpad.
-With TIE, a tag's IRQ bit stops the chain once that tag's data has gone, an empty NEXT's straight
-away; without TIE it runs on. With TTE the GIF draws the same, because the GIF's channel sends
-no tag at all: `scripts/gif-dma-probe` reads GIF_STAT idle and the last packet's tag in GIF_TAG0
-to 3 after a chain with TTE. (This page once said a tag's upper half reached the GIF as a GIFtag
-of NLOOP 0. That draws the same, but leaves PATH3 inside a packet.)
-
-Its `gif-scratchpad` suite chains into the scratchpad (SPR-to), then sends the scratchpad to
-VRAM as an IMAGE and reads it back exactly. REF, REFE, CNT, NEXT, END and empty tags fill it as
-they should, and the IRQ bit with TIE stops after its tag. **With TTE, SPR-to writes each tag's
-whole quadword into the scratchpad ahead of its data,** the DMA tag in the lower half and what
-was in the upper; the emulator had written only the data, and Tekken Tag Tournament's character
-select screen drew empty grey panels for want of them. A normal transfer out of the
-scratchpad (SPR-from) to memory, drawn from there, matches. So does the GIF draining the MFIFO (`gif-mfifo`), as Tekken Tag
-Tournament has it: chains SPR-from puts in a 64-quadword ring, drawn from the ring's start and
-from places where they wrap round its end.
+A reset of VIF1 leaves MARK as it was, so each test sets its own first. Games use the stall as an
+interlock: Tekken 5 ends its VIF1 chain with a NOP carrying the interrupt bit, and its GIF chain
+with an IRQ tag, whose handler clears VIF1's stall with FBRST.STC, so VIF1 waits for PATH3 each
+frame.
 
 ### The fields a vector hasn't got
 
-The manual leaves them undefined. A PS2 writes:
+The manual leaves them undefined. A PS2 writes (*measured*):
 
 - **V2:** Z is X. W is Y, if Y is in the same 64 bits of the transfer as X; otherwise 0, which
   happens only for V2-32 starting in a word's second half of 64 bits.
@@ -138,9 +194,9 @@ the next vector's start, not taken, decoded as a V2 of the same element size (th
 then the one after it if that's in the same 64 bits of the transfer, else 0, then those again),
 broadcast for S formats, and for V4-5 the next pixel decoded. Masks and modes treat it as data.
 The VIF waits for that data, so a filled vector whose look-ahead starts the next quadword waits
-for it. This fits 209 of the 211 filled vectors of the fill suite, and every V4-5 one; the
-emulator had written the row, and now fills so: the fill suite matches 50 of 52, cycles 37 of 40
-and modes 39 of 56, the rest V4-5 under masks and modes and mode 3, below.
+for it. *Measured:* this fits 209 of the 211 filled vectors of the fill suite, and every V4-5
+one; the emulator had written the row, and now fills so: the fill suite matches 50 of 52, cycles
+37 of 40 and modes 39 of 56, the rest V4-5 under masks and modes and mode 3, below.
 
 - **Two filled vectors don't fit:** both V3-32, CL 1 of WL 2, after the fifth vector read, where
   a PS2 writes the element before the next vector's start, and 0 for y, as if it hadn't got the
@@ -150,23 +206,42 @@ and modes 39 of 56, the rest V4-5 under masks and modes and mode 3, below.
   which isn't measured.
 
 Only Gran Turismo 4 fills, among the games measured, with masks that choose the row for every
-filled field, which hides this: no checkpoint picture changed.
+filled field, which hides this.
 
 ### Mode 3
 
 Mode 3 writes the data as it is, and keeps it in the row: each field the mask takes from the
 data sets that field of the row, and so does a field the mask protects, though memory there is
-left alone; a field the mask gives the row or the column leaves the row as it was. The emulator
-had treated mode 3 as mode 0. No game measured uses it.
+left alone; a field the mask gives the row or the column leaves the row as it was. *Measured.*
+The emulator had treated mode 3 as mode 0. No game measured uses it.
 
 ### V4-5 with masks and modes
 
 V4-5's fields go in two halves, x with y and z with w: where the mask puts the row in x, y comes
 out 0 whatever the data says, and the same for z and w; data or protection in x leaves y be.
 (The column there isn't measured.) Offset mode adds nothing to V4-5, and difference mode keeps it
-in the row as mode 3 does. No game measured uses V4-5.
+in the row as mode 3 does. *Measured.* No game measured uses V4-5.
 
 With these, every test of every VIF suite matches but the two filled V3-32 vectors above.
+
+### VIF0
+
+The `vif0` suite runs packets through VIF0, its DMA channel 0 and VU0, as games use it: Tekken
+Tag Tournament sends thousands of chains a second there, started with TTE, of CNTs carrying
+codes in their tags and an empty END, and their data MPGs, STCYCL, STMASK and STMOD. The probe
+sends VU0's code memory back for MPG, and its data memory otherwise. *Measured:*
+
+- STCYCL, STMASK, STMOD, ITOP, MARK, MPG and FLUSHE do as on VIF1, and so do the chains with
+  TTE: CNT's tag gives VIF0 its two codes, and the empty END its own. UNPACK, which no game
+  measured sends to VIF0, writes VU0's data memory as on VIF1. MPG past the end of VU0's 4 KB
+  of code memory wraps to its start.
+- **VIF1's own codes stop VIF0 with ER1.** OFFSET, BASE, MSKPATH3, FLUSH, FLUSHA, DIRECT and
+  DIRECTHL each leave STAT at 0x2002, ER1 and decoding, CODE holding the code, and nothing after
+  it runs; no interrupt is raised. The emulator had run them, and kept a BASE, OFFSET and TOPS
+  for VIF0 that it hasn't got, which a PS2 reads as 0. Now they stall it; cancelling goes on
+  after the code. What ERR's ME1 does to this isn't measured: the emulator lets the code pass.
+- **A reset leaves CYCLE, MODE, MASK, ROW and COL as they were**, on VIF0 as on VIF1; the
+  console's VIF0 holds leftover ROW and COL from before. Each test after the first sets them.
 
 ### How fast the VIFs go, against the programs they start
 
@@ -175,7 +250,7 @@ loads what A wrote, and an UNPACK of B to the same place behind it, on VIF0 and 
 each load returns says whether B had landed by then. `vif-timing-2` keeps the packet's layout
 fixed and moves only the MSCAL's start and K NOPs before B; `vif-timing-3` lands 24 vectors
 behind it, loaded on 24 cycles in a row, for N from 0 to 80 and K from 0 to 7. Fitted to every
-load (`build/vif-fit.py`, a cycle model of the DMA, the FIFO and the VIF):
+load (`build/vif-fit.py`, a cycle model of the DMA, the FIFO and the VIF), *measured*:
 
 - **A VIF takes a word a cycle.** B's vectors of three words land three cycles apart, and each
   NOP before them puts them a cycle later. The emulator had taken two a cycle.
@@ -187,23 +262,60 @@ load (`build/vif-fit.py`, a cycle model of the DMA, the FIFO and the VIF):
 - **VIF1's timing varies by a few cycles from run to run**, VIF0's hardly at all: the same test
   run twice may see a vector more or less.
 
-The model gets 98.7% of VIF0's 4,398 loads and 96.7% of VIF1's. VIF1 now takes words as it
-does: it works out its FIFO's deliveries itself, since the channel from the DMAC holds a
-lookahead's worth between domains; before taking a word while its program runs, it runs VU1 up
-to that word's time; and VU1 runs no further at once than VIF1's next burst. It gets 95.2% of
-VIF1's loads, the rest within a few cycles: it takes a quadword at once where a PS2 takes it a
-word at a time.
+The model gets 98.7% of VIF0's 4,398 loads and 96.7% of VIF1's.
 
-VIF0 went the same way, and got 97.8% of its loads and all of `vif0-programs`, but Katamari
-Damacy then crashed on its "Sending things to Earth" screen. The game waits for VIF0's channel
-to stop, then for VPU_STAT & 0x83 to clear, before it reads what VU0's program left in its
-integer registers. `scripts/vpu-stat-probe` shows that VPU_STAT's bit 7 is set while VIF0
-works through a transfer, and clears as VU0's busy bit sets after an MSCAL, so that wait covers
-both. The emulator didn't have the bit: with VIF0 at its measured speed, the channel stopped
-with an UNPACK and its MSCAL still in VIF0, VPU_STAT read 0, and the game read VU0's old results,
-followed a float as a pointer and took a TLB miss into the kernel's debugger. With the bit, VIF0
-goes at the measured speed too, and Katamari plays on. Unmeasured: other
-formats than V3-32, where writing VU memory may be slower than reading the FIFO; the DMA's
-bursts in chain mode and through the MFIFO; the FIFO's writes from the EE, which the model
-times as the DMA's.
+*In the emulator,* both VIFs take words as they do: each works out its FIFO's deliveries itself,
+since the channel from the DMAC holds a lookahead's worth between domains; before taking a word
+while its program runs, it runs its VU up to that word's time; and VU1 runs no further at once
+than VIF1's next burst. It gets 95.2% of VIF1's loads and 97.8% of VIF0's, the rest within a few
+cycles: it takes a quadword at once where a PS2 takes it a word at a time. VIF0 at this speed
+needs VPU_STAT's bit 7 (see [the registers](#the-registers)): without it Katamari Damacy read
+VU0's results before the program had made them.
 
+## The GIF
+
+- **PATH3 stopped partway through an IMAGE packet holds the GIF.** *Measured* with
+  `scripts/gif-probe`: PATH3 gets an IMAGE tag for four quadwords and only two of them, then VIF1's
+  DIRECT gets a packet writing SIGNAL. SIGNAL doesn't reach the GS, and GIF_STAT shows PATH3 still
+  active (`0xE00`), until PATH3's other two quadwords come. GIF_MODE's IMT bit makes no difference
+  with fewer quadwords waiting than one of its eight-quadword slices. A packet whose data simply
+  runs out keeps PATH3 active the same way.
+- **A GIFtag's PRE sets PRIM only in PACKED mode.** *Measured* by the GS probe's packet suites,
+  which draw with every packed format and descriptor, junk in their unused bits, fog and the
+  vertex flag that holds a kick back, REGLIST, IMAGE, NLOOP 0, sixteen registers and PRE, through
+  PATH1, PATH2 and PATH3: a PS2 ignores PRE in REGLIST, where the emulator had sent it. All the
+  rest matched.
+- **The GIF's channel, and the scratchpad's.** *Measured* by `scripts/gif-packet-probe`. Its
+  `gif-chains` suite sends GIF packets on the GIF's channel in chain mode, three strips to a cell:
+  every kind of tag carries its data in order and skips what it should, NEXT over a decoy, REF
+  and REFE elsewhere, CALL to two deep with data on the CALL and the RET, empty tags of every
+  kind, a packet split across a CNT and a REF, and REF from the scratchpad. Its `gif-scratchpad`
+  suite chains into the scratchpad, then sends it to VRAM as an IMAGE and reads it back exactly;
+  a normal transfer out of the scratchpad to memory matches too. And `gif-mfifo` has the GIF
+  drain the MFIFO, as Tekken Tag Tournament does: chains SPR-from puts in a 64-quadword ring,
+  drawn from the ring's start and from places where they wrap round its end.
+
+## What the emulator does besides
+
+- **A tag waits until its upper half fits in the VIF's FIFO.** A full FIFO had thrown the half
+  away under heavy VIF traffic, so the data after it ran as codes.
+- **A stream between domains keeps each item in the writer's channel until the reader takes it
+  out** (`MachineBuilder::connect`), so the EE's DMA sees the VIF's FIFO fill as a console's
+  would, only later, and can't be more than the channel's capacity ahead. The reader tells the
+  writer in batches of an eighth of the channel, and a channel whose peer is full sleeps until
+  there's room.
+
+## Open
+
+- **The two filled V3-32 vectors** that take the element before the next vector's start.
+- **What a filled vector holds past an UNPACK's last data,** outside its quadword.
+- **The column in V4-5's halves,** and what ERR's ME1 does to VIF0's stall at VIF1's codes.
+- **Whether a third CALL's stop raises the channel's interrupt.**
+- **What the EE's DMAC access does while the channel feeding the MFIFO waits for room,** and
+  exactly when the ring counts as full. A probe of it could hang the console.
+- **The VIFs' timing for formats other than V3-32,** where writing VU memory may be slower than
+  reading the FIFO; the DMA's bursts in chain mode and through the MFIFO; and the FIFO's writes
+  from the EE, which the model times as the DMA's.
+- **VIF0_STAT's FIFO count and VEW,** which read differently from the console while a program
+  VIF0 started runs.
+- **GIF_MODE's IMT** with more than a slice waiting.
