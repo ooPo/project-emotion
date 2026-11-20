@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Times the EE's own work on a real PS2 and in the emulator: its pipeline, caches and memory.
 
-usage: ee-timing [--host <address>] [--offline] [--jit]
+usage: ee-timing [--host <address>] [--offline] [--jit] [--report <file>]
 
 tests/hardware/ee_timing.c times loops of one instruction with Count, each the fastest of 8 runs:
 ALU, multiply, divide and FPU chains, SYNC, calls, loads that hit the data cache, miss it, or go
@@ -89,12 +89,25 @@ def in_emulator(jit):
     return result.stdout + result.stderr
 
 
+def report(path, suite, matching, total):
+    """Adds the suite's result to --report's file, for scripts/accuracy-status."""
+    if path is None:
+        return
+    import json
+    with open(path, "a") as file:
+        file.write(json.dumps({"family": "timing", "suite": suite, "matching": matching,
+                               "total": total, "unit": "tests"}) + "\n")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--host", default="192.168.1.251")
     parser.add_argument("--offline", action="store_true")
     parser.add_argument("--jit", action="store_true")
+    parser.add_argument("--vulkan", action="store_true", help="accepted for "
+                        "scripts/accuracy-status; this draws nothing")
+    parser.add_argument("--report", help="add the result to this file, as a JSON line")
     options = parser.parse_args()
 
     ps2, ps2_finished = parse(on_ps2(options.host, options.offline))
@@ -103,11 +116,14 @@ def main():
         if finished != "ok":
             print(f"{name}: finished {finished!r}")
     print(f"{'test':24}{'PS2':>10}{'here':>10}   cycles per instruction")
+    close = 0
     for test, (count, cycles) in ps2.items():
         theirs = cycles / count
         ours = here[test][1] / here[test][0] if test in here else float("nan")
-        mark = "" if abs(theirs - ours) <= max(0.1, 0.1 * theirs) else "   DIFF"
-        print(f"{test:24}{theirs:10.2f}{ours:10.2f}{mark}")
+        near = abs(theirs - ours) <= max(0.1, 0.1 * theirs)
+        close += near
+        print(f"{test:24}{theirs:10.2f}{ours:10.2f}{'' if near else '   DIFF'}")
+    report(options.report, "ee-timing", close, len(ps2))
 
 
 if __name__ == "__main__":

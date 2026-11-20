@@ -1,6 +1,6 @@
 # Accuracy status
 
-Written by `scripts/accuracy-status` on 2026-11-20, at commit `0b2f123`. Don't edit it by hand: run the script again. [accuracy-testing.md](accuracy-testing.md) says how probes are made and what these numbers mean; [tests/hardware/README.md](../tests/hardware/README.md) describes each probe and its files.
+Written by `scripts/accuracy-status` on 2026-11-20, at commit `fd06ba9`. Don't edit it by hand: run the script again. [accuracy-testing.md](accuracy-testing.md) says how probes are made and what these numbers mean; [tests/hardware/README.md](../tests/hardware/README.md) describes each probe and its files.
 
 Every row is a suite whose answers from a real PS2 are kept in `tests/hardware/results`, replayed through the emulator's reference (`--reference`: the EE and VUs interpreted, the EE's measured timing, exact floats, the GS drawing on the CPU) and compared value by value. "Differ" counts what the emulator gets wrong, in the suite's own unit; many are known and written up as open in the hardware docs.
 
@@ -10,13 +10,14 @@ Checked with the JIT and the Vulkan renderer on 2026-11-20: 5 suites gave differ
 
 | Family | Suites kept | Matching the PS2 fully |
 |---|---|---|
-| GS drawing | 115 | 52 |
+| GS drawing | 114 | 52 |
 | Whole GS frames | 3 | 1 |
 | GIF | 10 | 9 |
 | VU1 | 37 | 22 |
 | IPU | 17 | 5 |
 | VIF | 15 | 11 |
-| IOP | 12 | 7 |
+| IOP | 11 | 7 |
+| CPU timing | 2 | 0 |
 | **All** | **209** | **107** |
 
 Plus 3 probes checked by hand (below).
@@ -52,7 +53,6 @@ Measures coverage, colour, depth, texturing, filtering, mipmaps, blending, fog, 
 | `edge-slope-ramps` | ✓ all 131,072 pixels |
 | `edge-slope-ramps-down` | 119 of 131,072 pixels differ (99.91% match) |
 | `edge-slope-ramps-up` | ✓ all 131,072 pixels |
-| `ee-timing` | not run |
 | `flat-dithering` | ✓ all 65,536 pixels |
 | `flat-fog` | ✓ all 131,072 pixels |
 | `flat-triangles` | ✓ all 131,072 pixels |
@@ -276,8 +276,16 @@ Measures SIO2 (pad, memory card), CDVD S commands and reads, the SPU2's voices, 
 | `pad` | ✓ all 52 tests |
 | `spu` | ✓ all 71 tests |
 | `spu-games` | 1 of 56 tests differ (98.21% match) |
-| `timing` | not run |
 | `toc` | not run |
+
+## CPU timing
+
+Measures the EE's and the IOP's own work, loops of an instruction or a few timed on the console, each test close when within 0.1 cycles or 10%.
+
+| Suite | Result |
+|---|---|
+| `ee-timing` | 11 of 97 tests differ (88.66% match) |
+| `iop-timing` | 1 of 124 tests differ (99.19% match) |
 
 ## Checked by hand
 

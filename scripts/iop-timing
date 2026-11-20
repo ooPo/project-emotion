@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Times the IOP's own work on a real PS2 and in the emulator: its pipeline, cache and memory.
 
-usage: iop-timing [--host <address>] [--offline]
+usage: iop-timing [--host <address>] [--offline] [--jit] [--report <file>]
 
 tests/hardware/iop_timing/iop_timing.c, an IOP module that iop_timing_loader.c loads from host:,
 times loops of one instruction with a 32-bit timer counting the IOP's clock, each the fastest of
@@ -10,7 +10,9 @@ stores to main memory through KSEG0 and KSEG1 and to the scratchpad, reads of th
 registers, and straight-line code that fits the instruction cache, doesn't, or runs without it.
 This prints IOP cycles per instruction on each. The PS2's answers are kept in
 tests/hardware/results/iop-timing.out.gz, so --offline compares with those instead of asking the
-console again. The emulator runs the reference.
+console again. The emulator runs the reference; --jit runs the playable emulator instead, whose
+IOP is the same interpreter, timed alike, in a domain of its own. A test is close when it's within
+0.1 cycles or 10% of the PS2's; --report adds how many are, for scripts/accuracy-status.
 """
 
 import argparse
@@ -88,12 +90,13 @@ def on_ps2(host, offline):
     return text
 
 
-def in_emulator():
+def in_emulator(jit):
     build()
-    folder = WORK / "emulator"
+    folder = WORK / ("emulator" + ("-jit" if jit else ""))
     folder.mkdir(parents=True, exist_ok=True)
     (folder / "iop_timing.irx").write_bytes((WORK / "iop_timing.irx").read_bytes())
-    result = subprocess.run([EMULATOR, "--reference", "--stop-on", MARKER, "--bios", BIOS,
+    flags = ["--software-gs"] if jit else ["--reference"]
+    result = subprocess.run([EMULATOR, *flags, "--stop-on", MARKER, "--bios", BIOS,
                              "--host", folder, "--elf", WORK / "iop_timing_loader.elf",
                              str(EMULATED_CYCLES)], cwd=folder, capture_output=True, text=True,
                             check=False)
@@ -101,24 +104,41 @@ def in_emulator():
     return result.stdout + result.stderr
 
 
+def report(path, suite, matching, total):
+    """Adds the suite's result to --report's file, for scripts/accuracy-status."""
+    if path is None:
+        return
+    import json
+    with open(path, "a") as file:
+        file.write(json.dumps({"family": "timing", "suite": suite, "matching": matching,
+                               "total": total, "unit": "tests"}) + "\n")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--host", default="192.168.1.251")
     parser.add_argument("--offline", action="store_true")
+    parser.add_argument("--jit", action="store_true")
+    parser.add_argument("--vulkan", action="store_true", help="accepted for "
+                        "scripts/accuracy-status; this draws nothing")
+    parser.add_argument("--report", help="add the result to this file, as a JSON line")
     options = parser.parse_args()
 
     ps2, ps2_finished = parse(on_ps2(options.host, options.offline))
-    here, here_finished = parse(in_emulator())
+    here, here_finished = parse(in_emulator(options.jit))
     for name, finished in [("PS2", ps2_finished), ("emulator", here_finished)]:
         if finished != "ok":
             print(f"{name}: finished {finished!r}")
     print(f"{'test':24}{'PS2':>10}{'here':>10}   IOP cycles per instruction")
+    close = 0
     for test, (count, cycles) in ps2.items():
         theirs = cycles / count
         ours = here[test][1] / here[test][0] if test in here else float("nan")
-        mark = "" if abs(theirs - ours) <= max(0.1, 0.1 * theirs) else "   DIFF"
-        print(f"{test:24}{theirs:10.2f}{ours:10.2f}{mark}")
+        near = abs(theirs - ours) <= max(0.1, 0.1 * theirs)
+        close += near
+        print(f"{test:24}{theirs:10.2f}{ours:10.2f}{'' if near else '   DIFF'}")
+    report(options.report, "iop-timing", close, len(ps2))
 
 
 if __name__ == "__main__":

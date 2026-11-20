@@ -17,8 +17,8 @@ and the page says when they were checked and what was found. gs-replay has no CP
 suites that's the Vulkan renderer alone; vu-replay draws nothing, so for the VU suites it's the JIT
 alone.
 
---only runs one family (gs, gif, gs-frame, vu, ipu, vif, iop) and writes nothing unless --output
-is given.
+--only runs one family (gs, gif, gs-frame, vu, ipu, vif, iop, timing) and writes nothing unless
+--output is given.
 """
 
 import argparse
@@ -54,7 +54,11 @@ FAMILIES = {
             [["scripts/vif-unpack-probe"]], "vif-"),
     "iop": ("IOP", "SIO2 (pad, memory card), CDVD S commands and reads, the SPU2's voices, "
             "mixing, reverb, IRQ and AutoDMA", [["scripts/iop-probe"]], "iop-"),
+    "timing": ("CPU timing", "the EE's and the IOP's own work, loops of an instruction or a "
+               "few timed on the console, each test close when within 0.1 cycles or 10%",
+               [["scripts/ee-timing"], ["scripts/iop-timing"]], ""),
 }
+TIMING_SUITES = ["ee-timing", "iop-timing"]
 
 # Probes that print what they find and keep no answers, so nothing compares them automatically.
 BY_HAND = [
@@ -91,7 +95,13 @@ def saved_suites(family):
     if family == "gs":
         # Everything without another family's prefix; frame-24 and frame-masks are GS suites
         others = ("gif-", "vu-", "ipu-", "vif-", "iop-")
-        return [n for n in names if not n.startswith(others) and n not in recorded]
+        return [n for n in names
+                if not n.startswith(others) and n not in recorded and n not in TIMING_SUITES]
+    if family == "timing":
+        return [n for n in names if n in TIMING_SUITES]
+    if family == "iop":
+        return [n[len(prefix):] for n in names
+                if n.startswith(prefix) and n not in TIMING_SUITES]
     if family == "gs-frame":
         return [n for n in names if n in recorded]
     if family == "gif":
