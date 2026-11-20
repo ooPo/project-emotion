@@ -34,6 +34,11 @@ enum class VuLowerOp : u8 {
 
 VuLowerOp decode_vu_lower(u32 raw);
 
+// Which fields of a quadword ILW and ILWR take, by their DEST (x in bit 3, w in bit 0): x, y and
+// z, their low halves ORed together, and w only when it's alone. Measured on a PS2
+// (scripts/vu-probe's integer-loads suites, docs/vu-hardware.md).
+constexpr u32 vu_integer_load_fields(u32 dest) { return dest == 1 ? 1 : dest & 0xE; }
+
 // Whether a pair runs its lower word as an instruction: not with the upper's I bit, and not the
 // usual NOP.
 constexpr bool vu_pair_has_lower(u32 lower, u32 upper) {

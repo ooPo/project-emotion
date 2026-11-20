@@ -412,6 +412,66 @@ def random_numbers():
     return programs, see
 
 
+def ilwr(it, is_, dest=X): return GROUP | (dest << 21) | (it << 16) | (is_ << 11) | 0x3FE
+
+
+INTEGER_LOAD_DESTS = [X, Y, Z, W, X | Y, X | Z, X | W, Y | Z, Z | W, X | Y | Z, Y | Z | W, XYZW]
+INTEGER_PATTERN = 128  # From this quadword on, every field holds an address in the pattern
+
+
+def integer_pattern(q, lane):
+    return INTEGER_PATTERN + (q * 37 + lane * 211) % (1024 - INTEGER_PATTERN)
+
+
+def integer_loads():
+    """ILWR and ILW with several fields in DEST, into the register holding their address and into
+    another: which field's load a register keeps, and whether a field's load moves the next
+    field's address. Every field from quadword INTEGER_PATTERN on holds an address in the
+    pattern, so each reading gives its own answer. VI2 and VI3 are stored after each."""
+    programs = []
+    for same in (True, False):
+        for load in ("ilwr", "ilw"):
+            for dest in INTEGER_LOAD_DESTS:
+                p = Program()
+                for q in range(INTEGER_PATTERN, 1024):
+                    p.quadword(q, [integer_pattern(q, lane) for lane in range(4)])
+                p.pair(iaddiu(2, 0, 300))
+                p.pair(iaddiu(3, 0, 7))
+                p.nops(8)
+                it = 2 if same else 3
+                p.pair(ilwr(it, 2, dest) if load == "ilwr" else ilw(it, 2, 0, dest))
+                p.nops(8)
+                p.pair(isw(2, 0, OUT))
+                p.pair(isw(3, 0, OUT + 1))
+                p.nops(4)
+                programs.append(p)
+    see = lambda memory: [word(memory, OUT) & 0xFFFF, word(memory, OUT + 1) & 0xFFFF]
+    return programs, see
+
+
+def integer_loads_2():
+    """ILWR and ILW with every DEST, from quadwords of random fields, each with its own top half:
+    how the fields of several combine."""
+    import random
+    rng = random.Random("integer loads 2")
+    programs = []
+    for _ in range(4):
+        fields = [rng.getrandbits(32) for _ in range(4)]
+        for load in ("ilwr", "ilw"):
+            for dest in range(1, 16):
+                p = Program()
+                p.quadword(200, fields)
+                p.pair(iaddiu(2, 0, 200))
+                p.nops(8)
+                p.pair(ilwr(3, 2, dest) if load == "ilwr" else ilw(3, 2, 0, dest))
+                p.nops(8)
+                p.pair(isw(3, 0, OUT))
+                p.nops(4)
+                programs.append(p)
+    see = lambda memory: [word(memory, OUT) & 0xFFFF]
+    return programs, see
+
+
 # --- Running --------------------------------------------------------------------------------------
 
 def build_probe():
@@ -473,6 +533,8 @@ for which in ["mac", "status", "clipping"]:
 SUITES["hazards"] = ("timing", hazards)
 SUITES["hazards-more"] = ("timing", hazards_more)
 SUITES["random"] = ("values", random_numbers)
+SUITES["integer-loads"] = ("values", integer_loads)
+SUITES["integer-loads-2"] = ("values", integer_loads_2)
 for name in EFU_OPS:
     SUITES[f"values-{name}"] = ("values", lambda name=name: efu_values(name))
 

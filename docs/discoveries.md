@@ -266,6 +266,15 @@ about 35, with every frame hash unchanged.
 jump to itself. Neither touches state, so each can spend its slice at once. That
 leaves about 64 cycles per slice, not free: both CPUs still take turns.
 
+### An integer load with several fields ORs them, and leaves w out
+
+*Measured,* 2026-11-20. What ILWR does with its address register as its destination had been left
+open, the emulator reading the address again for each field in DEST so that one field's load moved
+the next's address. A console reads it once, so that question has no answer to find; but with
+several fields named it doesn't keep one of them either. It ORs the x, y and z fields' low halves
+together, and takes w only when w is named alone
+([vu-hardware.md](vu-hardware.md#integer-loads-with-several-fields)).
+
 ## Building the emulator
 
 ### Syncing on reads isn't enough

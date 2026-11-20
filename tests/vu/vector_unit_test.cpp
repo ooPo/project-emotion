@@ -2,6 +2,7 @@
 #include "ee/ee_interpreter.h"
 #include "vu/vector_unit.h"
 
+#include <array>
 #include <catch2/catch_test_macros.hpp>
 #include <functional>
 #include <initializer_list>
@@ -352,6 +353,37 @@ TEST_CASE("vilwr and viswr move integers") {
     vu0.vi[1] = 0;
     units.execute_macro(vilwr_x);
     CHECK(vu0.vi[1] == 0xBEEF);
+}
+
+TEST_CASE("vilwr with several fields ORs x, y and z, and takes w only alone") {
+    // As a PS2 does (scripts/vu-probe's integer-loads suites): the address is read once.
+    const auto vilwr = [](u32 dest, u32 it, u32 is) {
+        return 0x4A0003FEu | dest << 21 | it << 16 | is << 11;
+    };
+    VectorUnits units;
+    VuRegisters& vu0 = units.vu0().registers();
+    const std::array<u32, 4> fields{0xAB0001, 0xCD0002, 0xEF0004, 0x128000};
+    for (u32 lane = 0; lane < 4; ++lane) {
+        units.write_vu0_data(4, lane, fields[lane]);
+    }
+    const auto load = [&](u32 dest) {
+        vu0.vi[1] = 0;
+        vu0.vi[2] = 4;
+        units.execute_macro(vilwr(dest, 1, 2));
+        return vu0.vi[1];
+    };
+    CHECK(load(0b1000) == 0x0001);
+    CHECK(load(0b0001) == 0x8000);
+    CHECK(load(0b1100) == 0x0003);
+    CHECK(load(0b1001) == 0x0001);
+    CHECK(load(0b0011) == 0x0004);
+    CHECK(load(0b0111) == 0x0006);
+    CHECK(load(0b1111) == 0x0007);
+
+    // Into the register it takes its address from: x's 1 doesn't move y's address.
+    vu0.vi[2] = 4;
+    units.execute_macro(vilwr(0b1100, 2, 2));
+    CHECK(vu0.vi[2] == 0x0003);
 }
 
 TEST_CASE("integer arithmetic stays in 16 bits") {

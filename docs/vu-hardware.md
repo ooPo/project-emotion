@@ -168,6 +168,22 @@ So the stall is per field of a float register, for every unit that writes or rea
 FMACs, LQ, MOVE, MFIR, SQ, MOVE's source and MTIR's. The accumulator doesn't wait, and nor do the
 integer unit's results, except a load's: ILW's takes four cycles like LQ's.
 
+## Integer loads with several fields
+
+ILW and ILWR load a 16-bit integer from one field of a quadword, which DEST is meant to name. With
+several fields named, the manual doesn't say. A PS2 (*measured*, `integer-loads` and
+`integer-loads-2`: every DEST, into the register holding the address and into another, over a
+pattern of addresses and over random fields):
+
+- **ORs the low halves of the x, y and z fields named,** and takes w only when it's named alone:
+  `.xw` gives x, `.zw` z, `.yzw` y | z, and `.xyzw` x | y | z. This fits all 168 cases; ORing
+  every field named, w included, fits 78 of the 120 random ones.
+- **Reads the address once,** before the load: ILWR into the register that holds its address
+  gives the same as into any other, so one field's load doesn't move the next's address.
+- ILW and ILWR do the same.
+
+The emulator had kept the last field named, and for ILWR read the address again for each field.
+
 ## Random numbers
 
 RINIT, then RNEXT after RNEXT, from four seeds, give the same 23-bit sequences on the console as
@@ -210,6 +226,8 @@ arithmetic.
   in it, since dynamic stalls only lengthen distances.
 - VU1's stalls are guest time: a burst lasts as many EE cycles as the unit's own count, stalls
   included, rather than one a pair.
+- ILW and ILWR take their fields as measured (`vu_integer_load_fields()`), in both engines, and
+  so does the EE's macro VILWR, though only microprograms were measured.
 - MFP's, RGET's and RNEXT's results are ready four cycles on, and a VI an ILW loads waits for
   the load even when an integer instruction writes it meanwhile, as measured.
 - The EFU's sums and ESIN are computed as above, in PS2 arithmetic; its divisions, roots and

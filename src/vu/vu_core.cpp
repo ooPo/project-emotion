@@ -671,12 +671,19 @@ void VuCore::execute_lower(VuLowerOp op, u32 raw) {
             }
         }
     };
+    // The address is read once, and the fields taken are ORed (vu_integer_load_fields()).
     const auto load_integer = [&](u32 address) {
+        const u32 fields = vu_integer_load_fields(dest);
+        if (fields == 0) {
+            return;
+        }
+        u32 value = 0;
         for (u32 lane = 0; lane < 4; ++lane) {
-            if (has_lane(dest, lane)) {
-                set_integer(it, read_data(address, lane));
+            if (has_lane(fields, lane)) {
+                value |= read_data(address, lane);
             }
         }
+        set_integer(it, value);
     };
     const auto store_integer = [&](u32 address) {
         for (u32 lane = 0; lane < 4; ++lane) {
@@ -766,15 +773,7 @@ void VuCore::execute_lower(VuLowerOp op, u32 raw) {
         defer_float(ft, dest, {value, value, value, value});
         return;
     }
-    case Op::Ilwr:
-        // The address is read again for each lane, so that with IT as IS a lane's load moves the
-        // next lane's address, as the JIT does it too. What a PS2 does there isn't measured.
-        for (u32 lane = 0; lane < 4; ++lane) {
-            if (has_lane(dest, lane)) {
-                set_integer(it, read_data(registers.vi[is], lane));
-            }
-        }
-        return;
+    case Op::Ilwr: load_integer(registers.vi[is]); return;
     case Op::Iswr: store_integer(registers.vi[is]); return;
     case Op::Mfp: {
         const u32 p = registers.p;

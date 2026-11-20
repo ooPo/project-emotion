@@ -588,7 +588,7 @@ public:
         case Op::Iaddi: integer_immediate(ft, fs, static_cast<u32>(sign_extend<5>(id))); return true;
         case Op::Iand: integer(id, fs, ft, x64::Alu::and_); return true;
         case Op::Ior: integer(id, fs, ft, x64::Alu::or_); return true;
-        case Op::Ilwr: return data_size_ != 0 && load_integer_each(ft, fs, dest);
+        case Op::Ilwr: return data_size_ != 0 && load_integer(ft, fs, 0, dest);
         case Op::Iswr: return data_size_ != 0 && store_integer(ft, fs, 0, dest);
         case Op::Lqi: return data_size_ != 0 && load_quadword(ft, fs, 0, dest, true);
         case Op::Sqi: return data_size_ != 0 && store_quadword(fs, ft, 0, dest, true);
@@ -693,30 +693,29 @@ private:
     }
 
     // ILW: the lanes in DEST are read in turn, so the last of them, the lowest bit, wins.
+    // ILW and ILWR, as the interpreter does them: the fields vu_integer_load_fields() takes from
+    // the quadword at VI[base] + offset, read once, ORed.
     bool load_integer(u32 it, u32 base, u32 offset, u32 dest) {
-        if (it == 0 || dest == 0) {
+        const u32 fields = vu_integer_load_fields(dest);
+        if (it == 0 || fields == 0) {
             return true;
         }
-        const u32 lane = 3 - static_cast<u32>(std::countr_zero(dest));
         address(base, offset);
-        e_.load(x64::Load::u16, x64::rcx, {x64::r15, static_cast<s32>(lane * 4), x64::rax});
-        e_.store(x64::Width::b16, {x64::rbx, vi_offset(it)}, x64::rcx);
-        return true;
-    }
-
-    // ILWR, as the interpreter does it: each lane in DEST in turn, from the address VI[is] holds
-    // then, which the lane before may have just changed.
-    bool load_integer_each(u32 it, u32 base, u32 dest) {
-        if (it == 0) {
-            return true;
-        }
+        bool first = true;
         for (u32 lane = 0; lane < 4; ++lane) {
-            if (((dest >> (3 - lane)) & 1) != 0) {
-                address(base, 0);
-                e_.load(x64::Load::u16, x64::rcx, {x64::r15, static_cast<s32>(lane * 4), x64::rax});
-                e_.store(x64::Width::b16, {x64::rbx, vi_offset(it)}, x64::rcx);
+            if (((fields >> (3 - lane)) & 1) == 0) {
+                continue;
+            }
+            const x64::Mem field{x64::r15, static_cast<s32>(lane * 4), x64::rax};
+            if (first) {
+                e_.load(x64::Load::u16, x64::rcx, field);
+                first = false;
+            } else {
+                e_.load(x64::Load::u16, x64::rdx, field);
+                e_.alu(false, x64::Alu::or_, x64::rcx, x64::rdx);
             }
         }
+        e_.store(x64::Width::b16, {x64::rbx, vi_offset(it)}, x64::rcx);
         return true;
     }
 

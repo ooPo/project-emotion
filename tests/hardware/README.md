@@ -62,7 +62,7 @@ in the data cache, so each suite's first test read whatever memory held before.
 | `scripts/gs-probe` | `gs_probe.c` | The GS: coverage, colour, depth, texturing, blending, fog, the tests, lines, mipmaps, texture formats; primitives one to a 32x32 cell, VRAM read back | `probe.cmd`, `GSPROBE1` | `gs-replay` | `<suite>.cmd.gz`, `<suite>.out.gz` |
 | `scripts/gs-frame` | `gs_probe.c` | Whole frames that `ps2emu --record-gs` recorded, all of VRAM read back | `<name>.rec`, `GSPROBE1` | `gs-replay` | `frame-<name>.*` (free samples only) |
 | `scripts/gif-packet-probe` | `gs_probe.c` | The GIF: packed formats, REGLIST, IMAGE, tags' NLOOP, NREG and PRE, through PATH1, PATH2 and PATH3; the GIF's channel in chain mode; the scratchpad's channels; packets drawing one to a cell, VRAM read back | `probe.cmd`, `GSPROBE1` | whole emulator | `gif-<suite>.cmd.gz`, `.out.gz` |
-| `scripts/vu-probe` | `vu_probe.c` | VU1: Q's and P's latencies, flags, waits, hazards, random numbers | `probe.cmd`, `VUPROBE1` | `vu-replay` | `vu-<suite>.*` |
+| `scripts/vu-probe` | `vu_probe.c` | VU1: Q's and P's latencies, flags, waits, hazards, random numbers, the EFU's results, integer loads with several fields | `probe.cmd`, `VUPROBE1` | `vu-replay` | `vu-<suite>.*` |
 | `scripts/ipu-probe` | `ipu_probe.c` | The IPU: every command's registers and output, for bitstreams coded to order | `probe.in`, `IPUPROB1` | whole emulator | `ipu-<suite>.in.gz`, `.out.gz` |
 | `scripts/vif-unpack-probe` | `vif_unpack_probe.c` | VIF1's UNPACK, starting VU1, DMA chains, the MFIFO; VU1 memory and registers read back | `probe.in`, `VIFPROB2` | whole emulator | `vif-<suite>.in.gz`, `.out.gz` |
 | `scripts/iop-probe` | `iop/iop_probe.c`, `iop/iop_probe_loader.c` | The IOP's hardware: the pad and the memory card through SIO2, reply by reply, the CDVD's S commands, disc reads, timed, and the SPU2's voices, mixing, reverb, IRQ and AutoDMA, through its registers and sound RAM read back | `probe.in`, `IOPPROB1` | whole emulator | `iop-<suite>.in.gz`, `.out.gz` |
@@ -233,6 +233,7 @@ yet.
 | Timing | Q's and P's latencies, flags' delay, WAITQ and WAITP, data hazards stalling four cycles | Fixed (WAITP was a cycle late; hazards added) |
 | EFU sums and series | ESADD, ESUM in PS2 arithmetic; ESIN and EEXP by the manual's series | Fixed; ESADD, ESUM exact, ESIN 479 of 480, EEXP within 17 in the last place |
 | EFU divisions, roots, EATAN | Rounded by some iterative method; EATAN near everywhere, unlike the manual's series | Open; nearest models used |
+| Integer loads | ILW and ILWR with several fields OR x, y and z, w only alone; the address read once | Fixed |
 
 ### The IPU, in [ipu-hardware.md](../../docs/ipu-hardware.md)
 

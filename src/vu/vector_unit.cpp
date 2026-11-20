@@ -2,6 +2,7 @@
 
 #include "common/bits.h"
 #include "vu/vu_arithmetic.h"
+#include "vu/vu_lower.h"
 
 #include <cstring>
 
@@ -255,13 +256,21 @@ bool VectorUnits::execute_macro(u32 raw) {
             }
         }
         return true;
-    case 0x3FE: // VILWR
-        for (u32 lane = 3; lane < 4; --lane) {
-            if (has_lane(dest, lane)) {
-                vu0_.write_integer(it, static_cast<u16>(read_vu0_data(registers.vi[is], lane)));
+    case 0x3FE: { // VILWR: as a microprogram's ILWR, which is measured (vu_integer_load_fields())
+        const u32 fields = vu_integer_load_fields(dest);
+        if (fields == 0) {
+            return true;
+        }
+        const u32 address = registers.vi[is];
+        u32 value = 0;
+        for (u32 lane = 0; lane < 4; ++lane) {
+            if (has_lane(fields, lane)) {
+                value |= read_vu0_data(address, lane);
             }
         }
+        vu0_.write_integer(it, static_cast<u16>(value));
         return true;
+    }
 
     case 0x33C: masked_move(ft, registers.vf[fs]); return true; // VMOVE
     case 0x33D: {                                               // VMR32
