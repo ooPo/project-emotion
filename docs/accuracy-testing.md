@@ -77,7 +77,8 @@ renderer, and lists any whose result differs from the reference's; the page then
 was checked. The playable emulator charges its own time, so a result that depends on timing may
 differ there without a fault in its work; one that doesn't is a fault in a fast path. Day to day
 the unit tests and `check-system`'s `=interp` checks hold the JIT's work to the interpreter's
-exactly. The EE's timing is held to the console by `scripts/ee-timing`.
+exactly. The EE's timing is held to the console by `scripts/ee-timing`, and the IOP's by
+`scripts/iop-timing`.
 
 ## Alongside the loop
 

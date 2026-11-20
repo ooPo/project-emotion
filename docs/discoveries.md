@@ -2943,6 +2943,18 @@ rather than every 64. A latency of 64 cycles cost 2.4 times that. And no latency
 console's SIF round trips: they move in steps with it rather than smoothly, and the mailbox's
 doesn't move at all, so the IOP's own speed, still a cycle an instruction, is what's off there.
 
+### The IOP has a data cache, and a bigger instruction cache than thought
+
+*Surprise,* 2026-11-20. The IOP is usually described as the PlayStation's CPU: a 4 KB instruction
+cache, and a 1 KB scratchpad where the data cache would be. Timed on the console
+(`scripts/iop-timing`, [iop-hardware.md](iop-hardware.md#the-iops-own-timing)), main memory
+through KSEG0 behaves as if cached for loads, 1 KB in lines of 16 bytes, while the scratchpad
+still answers at `0x1F800000`; and code of 8 KB runs from the instruction cache without missing.
+The multiplier and divider are the PlayStation's: MFLO waits 6, 9 or 13 cycles by the size of
+MULT's first operand, and 36 after DIV. A load from uncached memory takes 7 cycles, a register
+read 5 to 38, and code too big for the cache about 2 an instruction. The emulator charged a
+cycle for every one of them.
+
 ## Still unexplained
 
 - What the block at `0x1A000000` is.

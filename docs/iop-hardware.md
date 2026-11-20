@@ -1,8 +1,8 @@
 # The IOP's hardware, measured
 
 What a real PlayStation 2's IOP-side hardware does, measured by an IOP module that runs tests and
-writes what it finds back to `host:`: so far the pad and the memory card, through SIO2, and the
-CDVD's drive controller and its reads. The same probe measured the SPU2, written up in
+writes what it finds back to `host:`: so far the pad and the memory card, through SIO2, the
+CDVD's drive controller and its reads, and the IOP's own timing. The same probe measured the SPU2, written up in
 [spu2-hardware.md](spu2-hardware.md). It's written for anyone emulating these parts, or driving
 them directly, who needs more than the documentation says.
 
@@ -266,6 +266,55 @@ of 0.54 ms, lands on other screens and stalls at a memory card prompt. The game 
 census and the benchmark ran with a flag that brought back the fixed time until their presses
 were turned into steps that wait for what the game does; since 2026-11-20 every run reads as a
 console does.
+
+## The IOP's own timing
+
+`scripts/iop-timing` times the IOP's core: `tests/hardware/iop_timing/iop_timing.c`, an IOP module
+that `iop_timing_loader.c` loads from `host:`, runs loops of one instruction or a short group,
+written 16 times, against a 32-bit timer counting the IOP's clock (36.864 MHz, an eighth of the
+EE's), each the fastest of 8 runs with interrupts off. The timer is the kernel's TIMRMAN's, asked
+for with `AllocHardTimer(SYSCLOCK, 32, 1)`; it handed out the one at `0x1F801490`. The answers are
+in `tests/hardware/results/iop-timing.out.gz`. Every figure here is in IOP cycles, with the loop's
+own three instructions taken off; most come out whole.
+
+| What | Cycles |
+|---|---|
+| ALU work, chained or not; COP0 reads; branches, taken or not; JAL and JR | 1 each, no penalty for a taken branch |
+| MULT, then MFLO at once | 8 the pair when MULT's first operand (rs) is within −2,048 to 2,047; 11 within −2^20 to 2^20 − 1; 15 otherwise. The second operand doesn't matter |
+| MULTU, then MFLO | the same, with rs taken unsigned: below 0x800, below 0x100000, the rest |
+| DIV or DIVU, then MFLO | 38, whatever the operands |
+| MULT with 8 instructions before MFLO; MULT after MULT | no wait |
+| Loads, KSEG0, repeated from one address | 1 |
+| Loads, KSEG0, a chain round a ring of up to 1 KB | 2 a load and its delay slot: no wait |
+| Loads, KSEG0, a chain round a bigger ring, a word every 4 bytes | 4 a load and its delay slot |
+| Loads, KSEG0, a chain a word every 8 bytes / every 16 or more | 6.03 / 9.78 |
+| Loads, KSEG1 (uncached), repeated or chained | 7 a load; 8 a chained load and its slot |
+| Loads and stores, the scratchpad at `0x1F800000` | 1 |
+| Stores to main memory, KSEG0 or KSEG1, back to back | 2 each; two stores followed by four ALU instructions don't wait |
+| Register reads: INTC, the DMAC's DPCR, a timer, SIO2 | 4.94 |
+| Register reads: the CDVD's N status / the SIF's SMFLG / the SPU2's ATTR | 6.94 / 7.94 / 38.44 |
+| Straight-line code up to 2,048 instructions, called again and again | 1.01 to 1.05 an instruction |
+| The same, 2,560 / 3,072 / 3,584 / 4,096 instructions | 1.52 / 1.83 / 2.00 / 2.08 |
+| Code fetched through KSEG1 | 6.06 an instruction |
+
+What that says:
+
+- **The multiplier stops early** by the size of rs alone, as the PlayStation's R3000A is known to:
+  MFLO waits 6, 9 or 13 cycles after MULT issues, and 36 after DIV. A second MULT doesn't wait for
+  the first.
+- **There's a data cache of 1 KB, with lines of 16 bytes**, on main memory through KSEG0: loads
+  round a ring of 1 KB never wait, and from 2 KB every new line costs about 8 cycles, once every
+  four words when they're read in order. Stores go through to memory, two cycles each, through a
+  buffer that holds at least two. It's beside the scratchpad, which answers in a cycle too.
+- **The instruction cache holds about 8 KB**: runs of 2,048 instructions stay in it, and longer
+  ones miss more the longer they are, as a direct-mapped cache does, until 4,096 miss throughout,
+  at about 4.3 cycles a line of four instructions.
+- **A slow load stalls the pipeline at once**, but its last cycle overlaps the next instruction
+  when that doesn't need it: an INTC read followed by three independent instructions costs 2.94
+  cycles more than they do, against 4 when the third uses it or another load follows. An
+  uncached load is the same with 4.87 and 6.
+
+Not modelled yet: the emulator's IOP charges one cycle an instruction and nothing else.
 
 ## Not compared
 
