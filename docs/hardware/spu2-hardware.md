@@ -162,7 +162,12 @@ No game measured uses these but pitch modulation, seen four times, so they're ps
 
 - **Pitch** past 0x3FFF becomes 0x4000. With PMON, the previous voice's output, plus 0x8000,
   scales the step, with psx-spx's sign glitch for pitches past 0x7FFF. Voice 0 can't be
-  modulated.
+  modulated. *Measured* against this once, by `spu-games`' modulated test: voice 1 at pitch
+  0x0C00 reading silence, keyed on with voice 0 playing a square wave at 0x1000. The rates come
+  out right, a halfword about every 3 samples while voice 0 is high and about 29 samples while
+  it's low, every 112 samples, but the emulator's slow stretches fall a few samples off where
+  voice 1 is reading: 75 of 397 readings differ. Perhaps the modulation uses voice 0's output a
+  sample late or early; not modelled yet.
 - **Noise** is one 16-bit shift register a core, clocked by the attributes' shift and step, and a
   voice in NON plays it in place of its samples while still stepping through them, so its end
   flags and address carry on.
@@ -308,5 +313,6 @@ its effect volume climbs from 0 to 0x13D2 over a second, so part of its swell is
 - **Bit 4 of the IRQ flags at 0x7C2,** which comes and goes with no IRQ.
 - **The reverb's occasional -2** around a burst, where the emulator leaves -1.
 - **The Gaussian table's entries one by one,** one or two of which may differ by one.
-- **Pitch modulation, noise and sweeps,** which are psx-spx's, unmeasured.
+- **Pitch modulation's timing,** measured once and a few samples off (above), and **noise and
+  sweeps,** which are psx-spx's, unmeasured.
 - **The transfer address of 0x2400's early blocks,** measured once, not modelled.
