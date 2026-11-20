@@ -69,18 +69,18 @@ Games' pictures aren't ours to publish, so these are all homebrew or made here, 
 [The plan](docs/plan.md) keeps what's open.
 
 The benchmark scenes (`scripts/benchmark`), with `--jit --threaded` on a 16-thread desktop with
-an RTX 4060 Ti, drawing on the GPU, on 2026-11-18:
+an RTX 4060 Ti, drawing on the GPU, on 2026-11-20:
 
 | Scene | Speed |
 |---|---|
-| Sonic the Hedgehog, Green Hill Zone | 330% |
-| Disgaea, the title's demo battle | 208% |
-| Final Fantasy X, the blitzball film | 101% |
-| Tekken Tag Tournament, a fight | 79% |
-| Final Fantasy X, the ruins | 76% |
-| Katamari Damacy, the first level | 64% |
+| Sonic the Hedgehog, Green Hill Zone | 328% |
+| Disgaea, the title's demo battle | 216% |
+| Final Fantasy X, the blitzball film | 102% |
+| Katamari Damacy, the first level | 78% |
+| Final Fantasy X, the ruins | 75% |
+| Tekken Tag Tournament, a fight | 65% |
 | Gran Turismo 4, a race | 50% |
-| Shadow of the Colossus, the opening | 34% |
+| Shadow of the Colossus, the opening | 35% |
 
 Speed is guest time over host time, so 100% is real speed. The plan's M9 has how that's to be
 made faster without changing a result.
