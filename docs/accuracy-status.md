@@ -1,23 +1,23 @@
 # Accuracy status
 
-Written by `scripts/accuracy-status` on 2026-11-15, at commit `ab71332`. Don't edit it by hand: run the script again. [accuracy-testing.md](accuracy-testing.md) says how probes are made and what these numbers mean; [tests/hardware/README.md](../tests/hardware/README.md) describes each probe and its files.
+Written by `scripts/accuracy-status` on 2026-11-20, at commit `c667be9`. Don't edit it by hand: run the script again. [accuracy-testing.md](accuracy-testing.md) says how probes are made and what these numbers mean; [tests/hardware/README.md](../tests/hardware/README.md) describes each probe and its files.
 
-Every row is a suite whose answers from a real PS2 are kept in `tests/hardware/results`, replayed through the emulator's reference implementation (the EE and VUs interpreted, the GS drawing on the CPU) and compared value by value. "Differ" counts what the emulator gets wrong, in the suite's own unit; many are known and written up as open in the hardware docs.
+Every row is a suite whose answers from a real PS2 are kept in `tests/hardware/results`, replayed through the emulator's reference (`--reference`: the EE and VUs interpreted, the EE's measured timing, exact floats, the GS drawing on the CPU) and compared value by value. "Differ" counts what the emulator gets wrong, in the suite's own unit; many are known and written up as open in the hardware docs.
 
-Checked with the JIT and the Vulkan renderer on 2026-11-15: identical on every suite.
+The JIT and the Vulkan renderer weren't checked in this run; `scripts/accuracy-status --fast-paths` checks they give these results exactly.
 
 ## Summary
 
 | Family | Suites kept | Matching the PS2 fully |
 |---|---|---|
-| GS drawing | 106 | 48 |
+| GS drawing | 114 | 51 |
 | Whole GS frames | 3 | 1 |
-| GIF | 8 | 8 |
+| GIF | 10 | 9 |
 | VU1 | 35 | 20 |
 | IPU | 17 | 5 |
-| VIF | 10 | 9 |
+| VIF | 15 | 11 |
 | IOP | 11 | 8 |
-| **All** | **190** | **99** |
+| **All** | **205** | **105** |
 
 Plus 3 probes checked by hand (below).
 
@@ -52,6 +52,7 @@ Measures coverage, colour, depth, texturing, filtering, mipmaps, blending, fog, 
 | `edge-slope-ramps` | ✓ all 131,072 pixels |
 | `edge-slope-ramps-down` | 119 of 131,072 pixels differ (99.91% match) |
 | `edge-slope-ramps-up` | ✓ all 131,072 pixels |
+| `ee-timing` | not run |
 | `flat-dithering` | ✓ all 65,536 pixels |
 | `flat-fog` | ✓ all 131,072 pixels |
 | `flat-triangles` | ✓ all 131,072 pixels |
@@ -59,10 +60,15 @@ Measures coverage, colour, depth, texturing, filtering, mipmaps, blending, fog, 
 | `frame-24` | 995 of 262,144 pixels differ (99.62% match) |
 | `frame-masks` | ✓ all 131,072 pixels |
 | `game-buffers` | ✓ all 131,072 pixels |
+| `game-buffers-2` | ✓ all 131,072 pixels |
 | `game-filters` | 437 of 131,072 pixels differ (99.67% match) |
+| `game-filters-2` | 18 of 131,072 pixels differ (99.99% match) |
 | `game-leftovers` | ✓ all 155,648 pixels |
+| `game-leftovers-2` | ✓ all 135,168 pixels |
 | `game-primitives` | 2,276 of 131,072 pixels differ (98.26% match) |
+| `game-primitives-2` | 536 of 131,072 pixels differ (99.59% match) |
 | `game-tests` | ✓ all 262,144 pixels |
+| `game-tests-2` | ✓ all 262,144 pixels |
 | `game-textures` | ✓ all 131,072 pixels |
 | `gouraud-lines` | 98 of 131,072 pixels differ (99.93% match) |
 | `gouraud-triangles` | 996 of 131,072 pixels differ (99.24% match) |
@@ -89,6 +95,7 @@ Measures coverage, colour, depth, texturing, filtering, mipmaps, blending, fog, 
 | `region-repeat` | 7 of 131,072 pixels differ (99.99% match) |
 | `shallow-ramps` | 96 of 131,072 pixels differ (99.93% match) |
 | `shallow-ramps-3` | 76 of 131,072 pixels differ (99.94% match) |
+| `sif-latency` | not run |
 | `slanted-ramps` | ✓ all 131,072 pixels |
 | `slanted-ramps-down` | 100 of 131,072 pixels differ (99.92% match) |
 | `slanted-ramps-down-2` | 382 of 131,072 pixels differ (99.71% match) |
@@ -109,6 +116,7 @@ Measures coverage, colour, depth, texturing, filtering, mipmaps, blending, fog, 
 | `unit-sprites` | ✓ all 131,072 pixels |
 | `uv-ramps` | ✓ all 131,072 pixels |
 | `vertical-ramps` | 64 of 131,072 pixels differ (99.95% match) |
+| `vpu-stat` | not run |
 | `z-antialiased-2` | 12 of 131,072 pixels differ (99.99% match) |
 | `z-bent-left-ramps` | ✓ all 131,072 pixels |
 | `z-bottom-left-ramps` | 2,177 of 131,072 pixels differ (98.34% match) |
@@ -151,7 +159,9 @@ Measures packet formats, REGLIST and IMAGE, PATH1/2/3, chains, the scratchpad, t
 | Suite | Result |
 |---|---|
 | `gif-chains` | ✓ all 131,072 pixels |
+| `gif-dma` | not run |
 | `gif-games` | ✓ all 131,072 pixels |
+| `gif-games-2` | ✓ all 131,072 pixels |
 | `gif-mfifo` | ✓ all 131,072 pixels |
 | `gif-more` | ✓ all 131,072 pixels |
 | `gif-packed` | ✓ all 131,072 pixels |
@@ -237,10 +247,15 @@ Measures UNPACK formats and modes, VIF codes, starting VU1, DMA chains, the MFIF
 | `fill` | 2 of 52 tests differ (96.15% match) |
 | `formats` | ✓ all 52 tests |
 | `games` | ✓ all 99 tests |
+| `games-2` | ✓ all 3 tests |
 | `mfifo` | ✓ all 12 tests |
 | `modes` | ✓ all 56 tests |
 | `programs` | ✓ all 10 tests |
+| `vif-timing` | 2 of 34 tests differ (94.12% match) |
+| `vif-timing-2` | 24 of 210 tests differ (88.57% match) |
+| `vif-timing-3` | 150 of 336 tests differ (55.36% match) |
 | `vif0` | ✓ all 17 tests |
+| `vif0-programs` | ✓ all 10 tests |
 
 ## IOP
 
