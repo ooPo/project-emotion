@@ -278,6 +278,11 @@ The EE has two engines, which do the same work and charge time differently
 - **Poll skipping** (`EePollSkip`) is the playable layer's: a loop that only reads a status
   register spends the rest of its slice at once. Idle skipping is in both layers.
 
+The IOP has one engine, its interpreter, in both machines, and it charges what
+`src/iop/iop_timing.h` models as measured ([iop-hardware.md](iop-hardware.md#the-iops-own-timing)):
+the multiplier and divider, an instruction cache and a data cache, uncached memory, register reads
+and a store buffer. Tests of what its instructions do turn that off (`use_timing(false)`).
+
 ### Machine composition
 
 A machine is a function that adds and connects devices. Chips hold `Input` and

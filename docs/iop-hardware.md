@@ -296,6 +296,9 @@ own three instructions taken off; most come out whole.
 | Straight-line code up to 2,048 instructions, called again and again | 1.01 to 1.05 an instruction |
 | The same, 2,560 / 3,072 / 3,584 / 4,096 instructions | 1.52 / 1.83 / 2.00 / 2.08 |
 | Code fetched through KSEG1 | 6.06 an instruction |
+| A load that misses the data cache, a line on from the last, then three instructions that don't use it / the third using it / a load from the same line | 8.84 / 10.04 / 12 the group of four |
+| Loads from the BIOS ROM through KSEG1 / KSEG0 | 34.13 back to back / 1.19: KSEG0's are cached |
+| A call through a register to a function in the ROM that only returns (`jr $ra`, `nop`), through KSEG1 / KSEG0 | 68 / 4 the call: 33 for each instruction fetched from the ROM uncached |
 
 What that says:
 
@@ -313,8 +316,22 @@ What that says:
   when that doesn't need it: an INTC read followed by three independent instructions costs 2.94
   cycles more than they do, against 4 when the third uses it or another load follows. An
   uncached load is the same with 4.87 and 6.
+- **A miss fills its line for about 10 cycles**: its own word comes as an uncached load's does,
+  after 6, but another load, even from the same line, waits for the whole line.
 
-Not modelled yet: the emulator's IOP charges one cycle an instruction and nothing else.
+`src/iop/iop_timing.h` charges all of this in both machines, and `scripts/iop-timing` gives the
+console's figures to within 10% everywhere but one: a miss followed only by work that doesn't
+need it, 2.53 an instruction against 2.26, as the fill's 10 cycles are fitted to the chains of
+loads, which run within 2%. Taken without measuring: both caches direct-mapped, the instruction
+cache's lines 16 bytes as the data cache's are, the ROM's lines when they're cached, and stores to
+registers as main memory's.
+
+The IOP boots from the ROM through KSEG1, so at 33 cycles an instruction its boot takes the
+console's time now, and everything after it starts later: the BIOS menu reaches `rom1:DVDID` 1.5 s
+in where it had taken 0.7 s, and the disc boots load their programs 1.65 s later. With it, the SIF's round trips from the EE (`scripts/sif-probe`)
+come within 5% of the console's: the command 6,006 cycles against 5,738 and an RPC 19,024 against
+18,330, where they had been 15% to 30% short, and the mailbox 246 against 284, where it had been
+134.
 
 ## Not compared
 

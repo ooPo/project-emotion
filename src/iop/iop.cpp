@@ -45,6 +45,34 @@ void take_exception(IopState& state, u32 code, u32 address, bool in_delay_slot) 
     state.jump_to(bootstrap ? 0xBFC00180 : 0x80000080);
 }
 
+// The registers an instruction reads, a bit each, for IopTiming.
+u32 registers_read(u32 raw) {
+    const u32 opcode = bits(raw, 31, 26);
+    const u32 rs = 1u << bits(raw, 25, 21);
+    const u32 rt = 1u << bits(raw, 20, 16);
+    u32 reads = 0;
+    switch (opcode) {
+    case 0x00:
+        switch (bits(raw, 5, 0)) {
+        case 0x00: case 0x02: case 0x03: reads = rt; break;          // Shifts by sa
+        case 0x08: case 0x09: case 0x11: case 0x13: reads = rs; break; // JR, JALR, MTHI, MTLO
+        case 0x0C: case 0x0D: case 0x10: case 0x12: break;          // SYSCALL, BREAK, MFHI, MFLO
+        default: reads = rs | rt; break;
+        }
+        break;
+    case 0x01: case 0x06: case 0x07: reads = rs; break; // Branches on one register
+    case 0x02: case 0x03: case 0x0F: break;             // J, JAL, LUI
+    case 0x04: case 0x05: reads = rs | rt; break;       // BEQ, BNE
+    case 0x10: reads = bits(raw, 25, 21) == 0x04 ? rt : 0; break; // MTC0
+    case 0x22: case 0x26: reads = rs | rt; break;       // LWL, LWR
+    default:
+        // Immediate arithmetic and loads read rs; stores read rs and rt.
+        reads = opcode >= 0x28 ? rs | rt : rs;
+        break;
+    }
+    return reads & ~1u;
+}
+
 bool interrupt_pending(const IopState& state) {
     const u32 status = state.cop0[iop_cop0::status];
     return (status & iop_cop0::status_interrupt_enable) != 0 &&
@@ -71,11 +99,26 @@ u64 IopInterpreter::run(IopState& state, u64 max_cycles) {
     skipped_cycles_ = 0;
 
     while (remaining_cycles_ > 0) {
+        if (owed_cycles_ != 0) {
+            const u64 paid = std::min(owed_cycles_, remaining_cycles_);
+            owed_cycles_ -= paid;
+            remaining_cycles_ -= paid;
+            elapsed_cycles_ += paid;
+            continue;
+        }
         --remaining_cycles_;
         ++elapsed_cycles_;
         step(state);
     }
     return take_elapsed_cycles();
+}
+
+// An instruction's waits, spent from this run's budget, and any beyond it owed to the next run's.
+void IopInterpreter::charge(u32 cycles) {
+    const u64 paid = std::min<u64>(cycles, remaining_cycles_);
+    remaining_cycles_ -= paid;
+    elapsed_cycles_ += paid;
+    owed_cycles_ += cycles - paid;
 }
 
 // A jump to itself over a NOP can only end with an interrupt, which only arrives between time
@@ -88,6 +131,7 @@ void IopInterpreter::skip_idle_loop(IopState& state, u32 jump_address) {
 
     skipped_cycles_ = remaining_cycles_;
     elapsed_cycles_ += remaining_cycles_;
+    timing_.pass(remaining_cycles_);
     remaining_cycles_ = 0;
     ended_idle_ = true;
 }
@@ -152,6 +196,7 @@ void IopInterpreter::step(IopState& state) {
 
     try {
         const u32 raw = load<u32>(state, address);
+        timing_.begin(address, registers_read(raw));
 
         state.pc = state.next_pc;
         state.next_pc += 4;
@@ -159,6 +204,10 @@ void IopInterpreter::step(IopState& state) {
         execute(state, raw, address);
     } catch (const GuestException& guest) {
         take_exception(state, guest.code, address, in_delay_slot);
+    }
+    const u32 waits = timing_.finish();
+    if (timed_) {
+        charge(waits);
     }
 
     if (arriving_register_ != 0 && arriving_register_ != written_register_) {
@@ -183,11 +232,12 @@ template <class T> void IopInterpreter::store(IopState& state, u32 address, T va
         raise(exception_address_store);
     }
 
-    // With the cache isolated, stores only reach the cache, which isn't modelled.
+    // With the cache isolated, stores only reach the cache, whose data isn't modelled.
     if (address >= kseg2_start ||
         (state.cop0[iop_cop0::status] & iop_cop0::status_isolate_cache) != 0) {
         return;
     }
+    timing_.store(address);
     bus_.write<T>(address & physical_mask, value);
 }
 
@@ -254,23 +304,38 @@ void IopInterpreter::execute(IopState& state, u32 raw, u32 address) {
             break;
         case 0x0C: raise(exception_syscall);
         case 0x0D: raise(exception_break);
-        case 0x10: write_register(state, rd, state.hi); break;
-        case 0x11: state.hi = s; break;
-        case 0x12: write_register(state, rd, state.lo); break;
-        case 0x13: state.lo = s; break;
+        case 0x10:
+            timing_.read_hilo();
+            write_register(state, rd, state.hi);
+            break;
+        case 0x11:
+            timing_.write_hilo();
+            state.hi = s;
+            break;
+        case 0x12:
+            timing_.read_hilo();
+            write_register(state, rd, state.lo);
+            break;
+        case 0x13:
+            timing_.write_hilo();
+            state.lo = s;
+            break;
         case 0x18: {
+            timing_.multiply(s, true);
             const s64 product = s64{signed_s} * s64{signed_t};
             state.lo = static_cast<u32>(product);
             state.hi = static_cast<u32>(static_cast<u64>(product) >> 32);
             break;
         }
         case 0x19: {
+            timing_.multiply(s, false);
             const u64 product = u64{s} * u64{t};
             state.lo = static_cast<u32>(product);
             state.hi = static_cast<u32>(product >> 32);
             break;
         }
         case 0x1A:
+            timing_.divide();
             if (t == 0) {
                 state.lo = signed_s >= 0 ? 0xFFFFFFFF : 1;
                 state.hi = s;
@@ -283,6 +348,7 @@ void IopInterpreter::execute(IopState& state, u32 raw, u32 address) {
             }
             break;
         case 0x1B:
+            timing_.divide();
             state.lo = t == 0 ? 0xFFFFFFFF : s / t;
             state.hi = t == 0 ? s : s % t;
             break;
@@ -364,19 +430,36 @@ void IopInterpreter::execute(IopState& state, u32 raw, u32 address) {
         }
         break;
 
-    case 0x20: defer(static_cast<u32>(s32{static_cast<s8>(load<u8>(state, effective))})); break;
-    case 0x21: defer(static_cast<u32>(s32{static_cast<s16>(load<u16>(state, effective))})); break;
-    case 0x23: defer(load<u32>(state, effective)); break;
-    case 0x24: defer(load<u8>(state, effective)); break;
-    case 0x25: defer(load<u16>(state, effective)); break;
+    case 0x20:
+        timing_.load(effective, rt);
+        defer(static_cast<u32>(s32{static_cast<s8>(load<u8>(state, effective))}));
+        break;
+    case 0x21:
+        timing_.load(effective, rt);
+        defer(static_cast<u32>(s32{static_cast<s16>(load<u16>(state, effective))}));
+        break;
+    case 0x23:
+        timing_.load(effective, rt);
+        defer(load<u32>(state, effective));
+        break;
+    case 0x24:
+        timing_.load(effective, rt);
+        defer(load<u8>(state, effective));
+        break;
+    case 0x25:
+        timing_.load(effective, rt);
+        defer(load<u16>(state, effective));
+        break;
 
     case 0x22: { // LWL
+        timing_.load(effective, rt);
         const u32 shift = (effective & 3) * 8;
         const u32 memory = load<u32>(state, effective & ~3u);
         defer((memory << (24 - shift)) | (load_merge_base(state, rt) & (0x00FFFFFFu >> shift)));
         break;
     }
     case 0x26: { // LWR
+        timing_.load(effective, rt);
         const u32 shift = (effective & 3) * 8;
         const u32 memory = load<u32>(state, effective & ~3u);
         const u32 kept = load_merge_base(state, rt) & ~(~u32{0} >> shift);

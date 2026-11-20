@@ -3,6 +3,7 @@
 #include "bus/bus.h"
 #include "common/state_archive.h"
 #include "common/types.h"
+#include "iop/iop_timing.h"
 #include "sim/process.h"
 
 #include <algorithm>
@@ -68,11 +69,12 @@ struct IopState {
     std::array<u32, 32> cop0;
 };
 
-// Executes R3000A instructions one at a time, each costing one IOP cycle for now.
+// Executes R3000A instructions one at a time, each costing a cycle and the waits IopTiming
+// charges, as measured.
 class IopInterpreter {
 public:
     void serialize(StateArchive& archive) {
-        archive(written_register_, arriving_register_, arriving_value_);
+        archive(written_register_, arriving_register_, arriving_value_, timing_, owed_cycles_);
     }
 
     // Called before an instruction at a watched address, compared without the segment bits.
@@ -84,6 +86,10 @@ public:
     using ImportHook = std::function<bool(IopState&, std::string_view module, u32 index)>;
 
     explicit IopInterpreter(Bus& bus) : bus_{bus} {}
+
+    // Whether instructions cost what IopTiming says, as both machines have them, or a cycle each,
+    // for tests of what instructions do.
+    void use_timing(bool timed) { timed_ = timed; }
 
     u64 run(IopState& state, u64 max_cycles);
     // Whether the last run ended in an idle loop.
@@ -101,6 +107,7 @@ public:
 
 private:
     void step(IopState& state);
+    void charge(u32 cycles);
     void run_import_hook(IopState& state, u32 address, u32 index);
     void skip_idle_loop(IopState& state, u32 jump_address);
     void execute(IopState& state, u32 raw, u32 address);
@@ -126,6 +133,10 @@ private:
     u32 written_register_ = 0;
     u32 arriving_register_ = 0;
     u32 arriving_value_ = 0;
+    IopTiming timing_;
+    bool timed_ = true;
+    // Waits charged beyond the last run's budget, which the next run spends first.
+    u64 owed_cycles_ = 0;
 };
 
 class Iop : public Process {

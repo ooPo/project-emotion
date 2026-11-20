@@ -24,6 +24,7 @@ add_library(ps2_iop STATIC
     iop/host_files.cpp
     iop/memory_card.cpp
     iop/iop.cpp
+    iop/iop_timing.cpp
     iop/iop_dmac.cpp
     iop/iop_intc.cpp
     iop/iop_registers.cpp

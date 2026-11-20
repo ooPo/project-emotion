@@ -2953,7 +2953,8 @@ still answers at `0x1F800000`; and code of 8 KB runs from the instruction cache 
 The multiplier and divider are the PlayStation's: MFLO waits 6, 9 or 13 cycles by the size of
 MULT's first operand, and 36 after DIV. A load from uncached memory takes 7 cycles, a register
 read 5 to 38, and code too big for the cache about 2 an instruction. The emulator charged a
-cycle for every one of them.
+cycle for every one of them. Modelled, they brought the SIF's round trips from 15-30% short of
+the console's to within 5%: what had looked like the SIF's latency was mostly the IOP's speed.
 
 ## Still unexplained
 

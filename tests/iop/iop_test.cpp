@@ -61,6 +61,7 @@ class Cpu {
 public:
     Cpu() {
         bus.map_memory(0, ram, Bus::Access::ReadWrite);
+        interpreter.use_timing(false); // A cycle an instruction; IopTiming has tests of its own
         state.jump_to(code_base);
         state.gpr[2] = data_base;
     }

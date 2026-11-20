@@ -100,6 +100,19 @@ TEST(t_store_pair_alu, "li $9, 1",
      "sw $0, 0(%[a])\nsw $0, 4(%[a])\naddu $9, $9, $0\naddu $9, $9, $0\naddu $9, $9, $0\n"
      "addu $9, $9, $0")
 
+// Fourth round: a data cache miss, each load a line on from the last, followed by work that
+// doesn't use it, that does, and by another load.
+TEST(t_miss_then_alu, "li $10, 1\nli $11, 1",
+     "lw $8, 0(%[a])\naddiu %[a], %[a], 16\naddu $10, $10, $0\naddu $11, $11, $0")
+TEST(t_miss_then_use, "li $10, 1\nli $11, 1",
+     "lw $8, 0(%[a])\naddiu %[a], %[a], 16\naddu $10, $10, $0\naddu $11, $8, $0")
+TEST(t_miss_then_load, "",
+     "lw $8, 0(%[a])\nlw $9, 4(%[a])\naddiu %[a], %[a], 16\nnop")
+
+// Fifth round: calls through a register, to a function in the ROM that returns at once, for what
+// the ROM's code costs to fetch.
+TEST(t_call_register, "", "jalr %[a]\nnop")
+
 // Straight-line code, called whole: 1,024 instructions fill the 4 KB instruction cache, 4,096
 // don't, so each call of the long one misses all the way through. The short one is called through
 // KSEG1 too, which fetches without the cache.
@@ -115,6 +128,10 @@ __asm__(".set push\n.set noreorder\n.text\n.align 4\n"
         ".align 4\nrun_3072:\n.rept 3070\nnop\n.endr\njr $31\nnop\n"
         ".align 4\nrun_3584:\n.rept 3582\nnop\n.endr\njr $31\nnop\n.set pop\n");
 void short_run(void);
+void leaf(void);
+static void* leaf_address(void) {
+    return (void*)leaf;
+}
 void long_run(void);
 void run_768(void);
 void run_1024(void);
@@ -347,6 +364,33 @@ int _start(int argc, char* argv[]) {
         char name[40];
         sprintf(name, "multu-rs-%08x", (unsigned)unsigned_operands[i]);
         run(name, t_multu_rs, 2, rounds, unsigned_operands[i]);
+    }
+
+    // Fourth round: misses with work after them; the BIOS ROM read through KSEG1 and KSEG0; main
+    // memory through KSEG0's own addresses.
+    const u32 lines = (CHAIN_WORDS * 4) / (16 * 16); // Rounds that walk the buffer once
+    run("miss-then-alu", t_miss_then_alu, 4, lines, (u32)chain);
+    run("miss-then-use", t_miss_then_use, 4, lines, (u32)chain);
+    run("miss-then-load", t_miss_then_load, 4, lines, (u32)chain);
+    run("read-rom", t_load_same, 1, rounds, 0xBFC00000);
+    run("read-rom-kseg0", t_load_same, 1, rounds, 0x9FC00000);
+    run("read-rom-chain", t_load_then_use, 4, rounds, 0xBFC00100);
+    run("load-chain-kseg0", t_load_chain, 2, rounds, link(chain, CHAIN_WORDS, 4, 0x80000000));
+    run("load-same-kseg0", t_load_same, 1, rounds, (u32)chain | 0x80000000);
+
+    // Fifth round: the ROM's code, through a stub found in it that only returns.
+    u32 stub = 0;
+    for (u32 at = 0xBFC00000; at < 0xBFC10000 && stub == 0; at += 4) {
+        if (*(volatile u32*)at == 0x03E00008 && *(volatile u32*)(at + 4) == 0) {
+            stub = at;
+        }
+    }
+    if (stub != 0) {
+        printf("iop_timing: a stub in the ROM at %08x\n", (unsigned)stub);
+        run("call-ram", t_call_register, 4, rounds, (u32)leaf_address());
+        run("call-rom-kseg1", t_call_register, 4, rounds, stub);
+        run("call-rom-kseg0", t_call_register, 4, rounds, stub - 0x20000000);
+        run("call-ram-kseg1", t_call_register, 4, rounds, (u32)leaf_address() | UNCACHED);
     }
 
     printf("iop_timing finished: ok\n");

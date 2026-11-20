@@ -1,8 +1,8 @@
-disgaea-battle-demo 0xfd66a0368dfba915
-ffx-film 0x6a510e3ef0ffd679
-ffx-ruins 0xed7b8c49c54d01d5
-gt4-race 0xec8a40eec6e8a215
-katamari-first-level 0xead7f833028e3e51
-sonic-green-hill 0x8bde309a3e9d9a0b
-sotc-opening 0xfc50d3333c3085af
-ttt-fight 0x3f6ddf6c1b8caecd
+disgaea-battle-demo 0x1440646fa72df2d2
+ffx-film 0xf9d0cb2337b4da10
+ffx-ruins 0xa7f7d0333b131199
+gt4-race 0xd4c85886b57d7fd5
+katamari-first-level 0x748f2853ba06e1f4
+sonic-green-hill 0x19e10e7df5796635
+sotc-opening 0x4e2dd19a35654ef3
+ttt-fight 0xbfcebd51fadcce51

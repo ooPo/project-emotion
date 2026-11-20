@@ -38,6 +38,7 @@ add_executable(ps2_tests
     iop/disc_image_test.cpp
     iop/dvd_timing_test.cpp
     iop/iop_test.cpp
+    iop/iop_timing_test.cpp
     iop/memory_card_test.cpp
     iop/spu2_test.cpp
     ipu/ipu_test.cpp

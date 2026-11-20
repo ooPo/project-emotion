@@ -875,7 +875,9 @@ fault becomes a small test, run on the PS2, fixed, and documented.
       fixed latency late, so a run no longer depends on the slice
 - [x] The IOP's own timing measured (`scripts/iop-timing`): the multiplier and divider, a 1 KB
       data cache, an 8 KB instruction cache, uncached memory and register reads
-- [ ] The IOP's timing modelled in the reference, then the SIF's latency measured again against it
+- [x] The IOP's timing modelled (`src/iop/iop_timing.h`), in both machines: the SIF's round trips
+      came within 5% of the console's
+- [ ] The reference's SIF latency fitted again, now that the IOP's speed is right
 - [x] The reference faster by plain means: each instruction decoded once, fetches within a page
       without translating again; 1.35 to 1.42 times on the BIOS menu and Sonic
 - [x] The probes on the reference, and two machines: the reference, and the playable emulator

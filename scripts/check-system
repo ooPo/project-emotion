@@ -71,8 +71,9 @@ SAMPLE_CYCLES = 3_000_000_000
 PLAYER_CYCLES = 1_200_000_000
 
 # Each milestone is a console line, and the picture is taken that many cycles after it. The BIOS
-# menu's last line comes as it loads its files; the disc's when the program on it is loaded.
-MENU_MILESTONE = ("rom1:DVDID", 3_600_000_000)
+# menu's last line comes as it loads its files, 1.5 s in since the IOP's boot from the ROM takes
+# the console's time (2026-11-20); the disc's when the program on it is loaded.
+MENU_MILESTONE = ("rom1:DVDID", 3_300_000_000)
 DISC_MILESTONE = ("Loaded, cdrom0", 6_000_000_000)
 # How far a console line may come from the reference's, in guest seconds, and how unlike its
 # picture may be. The menu's lines come as it loads; the disc's last ones after the PS2 logo.
