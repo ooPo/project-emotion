@@ -1,6 +1,8 @@
 #include "machine/ps2.h"
 
 #include "ee/ee_interpreter.h"
+#include "ee/ee_jit.h"
+#include "vu/vu_arithmetic.h"
 
 #include <algorithm>
 #include <cassert>
@@ -308,4 +310,28 @@ Ps2 make_ps2(std::span<const u8> bios, Tick lookahead, Ps2Layout layout) {
         .spu2 = spu2,
         .ipu = ipu,
     };
+}
+
+Ps2 make_reference(std::span<const u8> bios) {
+    use_exact_vu_floats(true);
+    Ps2 ps2 = make_ps2(bios, reference_latency, Ps2Layout::Reference);
+    auto engine = std::make_unique<EeInterpreter>(ps2.bus, &ps2.vector_units);
+    engine->use_timing(true);
+    ps2.ee.set_engine(std::move(engine));
+    return ps2;
+}
+
+Ps2 make_playable(std::span<const u8> bios, const PlayableSettings& settings) {
+    assert(!settings.unit_costs || settings.jit_ee);
+    use_exact_vu_floats(settings.exact_floats);
+    Ps2 ps2 = make_ps2(bios, settings.lookahead, Ps2Layout::Domains);
+    if (settings.jit_ee) {
+        auto engine = std::make_unique<EeJit>(ps2.bus, &ps2.vector_units);
+        engine->use_unit_costs(settings.unit_costs);
+        ps2.ee.set_engine(std::move(engine));
+    }
+    ps2.vu0_core.use_jit(settings.jit_vu0);
+    ps2.vu1_core.use_jit(settings.jit_vu1);
+    ps2.machine.set_threads(settings.threaded ? ps2.machine.domains() - 1 : 0);
+    return ps2;
 }

@@ -26,9 +26,9 @@ Directories are created when their milestone starts.
 
 ```text
 src/
-  common/    Shared types, bit helpers, logging
+  common/    Shared types, bit helpers, logging, the JITs' x86-64 emitter
   sim/       Fiber, Process, Scheduler, Clock, Channel
-  machine/   MachineBuilder, make_ps2()
+  machine/   MachineBuilder, make_ps2(), make_reference(), make_playable()
   bus/       Memory map and device registration
   ee/        EE state, engines, FPU, DMAC, INTC, timers
   vu/        Shared vector unit core, VU0, VU1

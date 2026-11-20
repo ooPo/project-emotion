@@ -1,5 +1,6 @@
 #include "common/log.h"
 #include "ee/ee_system_registers.h"
+#include "iop/sif.h"
 
 #include <catch2/catch_test_macros.hpp>
 #include <string>

@@ -2,7 +2,7 @@
 
 #include "common/bits.h"
 #include "common/perf_map.h"
-#include "ee/x64_emitter.h"
+#include "common/x64_emitter.h"
 #include "vu/vector_unit.h"
 #include "vu/vu_core.h"
 #include "vu/vu_hazards.h"

@@ -118,34 +118,36 @@ TEST_CASE("a machine resumes from a state just as if it had never stopped") {
     check_same(expected, outcome_of(resumed));
 }
 
-TEST_CASE("a state saved in one layout of domains resumes in the other") {
+TEST_CASE("a state saved in one machine resumes in the other") {
     const std::string name = GENERATE("alu.elf", "draw.elf", "exceptions.elf", "fpu.elf", "gs.elf",
                                       "memory.elf", "mmi.elf", "scene.elf", "timer.elf", "tlb.elf");
-    const auto [from, to] = GENERATE(std::pair{Ps2Layout::Domains, Ps2Layout::Reference},
-                                     std::pair{Ps2Layout::Reference, Ps2Layout::Domains});
-    CAPTURE(name, from == Ps2Layout::Reference);
+    // The playable emulator's state resumed in the reference, and the reference's in the playable
+    // emulator.
+    const bool from_reference = GENERATE(false, true);
+    CAPTURE(name, from_reference);
     const std::vector<u8> elf = program(name);
     REQUIRE_FALSE(elf.empty());
 
-    const auto start = [&elf](Ps2Layout layout) {
-        Ps2 ps2 = make_ps2({}, MachineBuilder::default_window, layout);
+    const auto make = [](bool reference) { return reference ? make_reference() : make_playable(); };
+    const auto start = [&elf, &make](bool reference) {
+        Ps2 ps2 = make(reference);
         const auto entry = load_elf(elf, ps2.bus);
         REQUIRE(entry);
         ps2.ee.state().jump_to(entry->entry);
         return ps2;
     };
 
-    Ps2 saved = start(from);
+    Ps2 saved = start(from_reference);
     saved.machine.run_until(saved_at);
     const std::vector<u8> state = saved.machine.save_state();
 
-    // Each layout runs its own way, but the programs' results don't depend on how, as their own
-    // tests in both layouts show, so memory ends the same however they got there. Registers can
-    // differ, holding how long a program polled the GS, say.
-    Ps2 uninterrupted = start(to);
+    // Each machine runs its own way, but the programs' results don't depend on how, as their own
+    // tests in both show, so memory ends the same however they got there. Registers can differ,
+    // holding how long a program polled the GS, say.
+    Ps2 uninterrupted = start(!from_reference);
     uninterrupted.machine.run_until(stopped_at);
 
-    Ps2 resumed = make_ps2({}, MachineBuilder::default_window, to);
+    Ps2 resumed = make(!from_reference);
     resumed.machine.load_state(state);
     resumed.machine.run_until(stopped_at);
 

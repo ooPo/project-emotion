@@ -71,13 +71,13 @@ u32 run_program(Ps2& ps2, const std::string& name) {
 TEST_CASE("EE test programs pass") {
     const std::string name = GENERATE("alu", "memory", "mmi", "fpu", "exceptions", "tlb", "timer",
                                       "gs", "draw", "scene");
-    // In the playable emulator's four domains, and in the reference's one.
-    const Ps2Layout layout = GENERATE(Ps2Layout::Domains, Ps2Layout::Reference);
-    INFO(name << (layout == Ps2Layout::Reference ? ", in the reference's two domains" : ", in four domains"));
+    // In the playable emulator, and in the reference.
+    const bool reference = GENERATE(false, true);
+    INFO(name << (reference ? ", in the reference" : ", in the playable emulator"));
 
     CapturedConsole console;
-    Ps2 ps2 = make_ps2({}, MachineBuilder::default_window, layout);
-    REQUIRE(ps2.machine.domains() == (layout == Ps2Layout::Reference ? 2 : 4));
+    Ps2 ps2 = reference ? make_reference() : make_playable();
+    REQUIRE(ps2.machine.domains() == (reference ? 2 : 4));
 
     const u32 result = run_program(ps2, name);
 

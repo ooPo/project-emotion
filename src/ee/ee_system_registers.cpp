@@ -1,6 +1,7 @@
 #include "ee/ee_system_registers.h"
 
 #include "common/bits.h"
+#include "iop/sif.h"
 
 namespace {
 

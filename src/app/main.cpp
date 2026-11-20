@@ -276,6 +276,7 @@ struct Options {
     bool jit = true;         // The playable emulator's: off with --interpreter
     bool unit_costs = false; // The JIT charging one cycle an instruction, to check its work
     bool gpu_gs = true; // Where there's a Vulkan device
+    bool exact_floats = false;
     bool stats = false;
     u64 lookahead = 0; // In EE cycles, or none for the default
     std::vector<ScriptedPress> presses;
@@ -626,7 +627,7 @@ std::optional<ScriptedStick> parse_stick(std::string_view text) {
     return result;
 }
 
-// With --jit, PS2EMU_JIT can name the parts to compile, as a list of ee, vu0 and vu1, and the
+// In the playable emulator, PS2EMU_JIT can name the parts to compile, as a list of ee, vu0 and vu1, and the
 // rest are interpreted: for narrowing down which JIT a fault is in.
 bool jit_part(std::string_view part) {
     const char* parts = std::getenv("PS2EMU_JIT");
@@ -650,36 +651,26 @@ bool jit_part(std::string_view part) {
     return false;
 }
 
-void use_engine(Ps2& ps2, const Options& options) {
-    if (options.reference) {
-        auto engine = std::make_unique<EeInterpreter>(ps2.bus, &ps2.vector_units);
-        engine->use_timing(true);
-        ps2.ee.set_engine(std::move(engine));
+// Draws on the GPU, where there's a Vulkan device: the one part of the playable emulator that
+// make_playable() leaves to the program.
+void use_gpu(Ps2& ps2, const Options& options) {
+    if (!options.gpu_gs) {
+        return;
     }
-    if (options.jit) {
-        if (jit_part("ee")) {
-            auto engine = std::make_unique<EeJit>(ps2.bus, &ps2.vector_units);
-            engine->use_unit_costs(options.unit_costs);
-            ps2.ee.set_engine(std::move(engine));
-        }
-        ps2.vu0_core.use_jit(jit_part("vu0"));
-        ps2.vu1_core.use_jit(jit_part("vu1"));
-    }
-    if (options.gpu_gs) {
 #if PS2_HAS_VULKAN
-        std::unique_ptr<VulkanContext> context = VulkanContext::create();
-        if (!context) {
-            logging::info("gs", "no Vulkan device to draw with, so drawing on the CPU");
-            return;
-        }
-        logging::info("gs", "drawing on {}", context->device_name());
-        ps2.gs.use_drawing([&context](Vram& vram) {
-            return std::make_unique<GpuDrawing>(std::move(context), vram);
-        });
-#else
-        logging::debug("gs", "built without Vulkan, so drawing on the CPU");
-#endif
+    std::unique_ptr<VulkanContext> context = VulkanContext::create();
+    if (!context) {
+        logging::info("gs", "no Vulkan device to draw with, so drawing on the CPU");
+        return;
     }
+    logging::info("gs", "drawing on {}", context->device_name());
+    ps2.gs.use_drawing([&context](Vram& vram) {
+        return std::make_unique<GpuDrawing>(std::move(context), vram);
+    });
+#else
+    (void)ps2;
+    logging::debug("gs", "built without Vulkan, so drawing on the CPU");
+#endif
 }
 
 // Holds and releases buttons at fixed cycles, so that a boot without a window can get past menus.
@@ -1194,7 +1185,7 @@ int main(int argc, char** argv) {
     options.stats = take_flag("--stats");
     options.watch_picture = take_flag("--watch-picture");
     // The vector units' floats are done with the host's SIMD unless asked to be bit-exact.
-    use_exact_vu_floats(take_flag("--exact-floats") || options.reference);
+    options.exact_floats = take_flag("--exact-floats");
 
     for (auto found = std::ranges::find(args, std::string_view{"--press"}); found != args.end();
          found = std::ranges::find(args, std::string_view{"--press"})) {
@@ -1443,14 +1434,22 @@ int main(int argc, char** argv) {
         logging::set_level(logging::Level::Trace);
     }
 
-    // Threads change only how fast the machine runs: with none, the main thread runs everything.
     const auto make_machine = [&options](std::span<const u8> bios) {
         if (options.reference) {
-            return make_ps2(bios, reference_latency, Ps2Layout::Reference);
+            return make_reference(bios);
         }
-        Ps2 ps2 = options.lookahead != 0 ? make_ps2(bios, options.lookahead * ticks_per_ee_cycle)
-                                         : make_ps2(bios);
-        ps2.machine.set_threads(options.threaded ? ps2.machine.domains() - 1 : 0);
+        const bool jit_ee = options.jit && jit_part("ee");
+        PlayableSettings settings{.jit_ee = jit_ee,
+                                  .jit_vu0 = options.jit && jit_part("vu0"),
+                                  .jit_vu1 = options.jit && jit_part("vu1"),
+                                  .unit_costs = options.unit_costs && jit_ee,
+                                  .threaded = options.threaded,
+                                  .exact_floats = options.exact_floats};
+        if (options.lookahead != 0) {
+            settings.lookahead = options.lookahead * ticks_per_ee_cycle;
+        }
+        Ps2 ps2 = make_playable(bios, settings);
+        use_gpu(ps2, options);
         return ps2;
     };
     const bool boot_bios = !args.empty() && args[0] == "--bios";
@@ -1486,7 +1485,6 @@ int main(int argc, char** argv) {
             return 1;
         }
         Ps2 ps2 = make_machine(*file);
-        use_engine(ps2, options);
         if (!options.config_path.empty()) {
             if (const auto saved = read_file(options.config_path);
                 saved && saved->size() == ps2.cdvd.config().size()) {
@@ -1576,7 +1574,6 @@ int main(int argc, char** argv) {
     }
 
     Ps2 ps2 = make_machine({});
-    use_engine(ps2, options);
     const auto image = load_elf(*file, ps2.bus);
     if (!image) {
         std::println(stderr, "{}", image.error());

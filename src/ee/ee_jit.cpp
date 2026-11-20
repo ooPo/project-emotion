@@ -1,12 +1,12 @@
 #include "ee/ee_jit.h"
 
 #include "common/perf_map.h"
+#include "common/x64_emitter.h"
 #include "ee/ee_fpu.h"
 
 #include "ee/ee_decoder.h"
 #include "ee/ee_exceptions.h"
 #include "ee/ee_link.h"
-#include "ee/x64_emitter.h"
 
 #include <sys/mman.h>
 

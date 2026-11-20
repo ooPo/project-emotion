@@ -79,8 +79,33 @@ enum class Ps2Layout {
 // console.
 inline constexpr Tick reference_latency = 512 * ticks_per_ee_cycle;
 
-// `bios` is copied to the start of the ROM, and may be empty. It must fit in ps2_rom_size.
-// `lookahead` is the clock's, with Ps2Layout::Domains; see MachineBuilder::default_window. The
-// reference's is reference_latency.
+// The devices, wired in `layout`, with an EE interpreter charging a cycle an instruction and its
+// measured waits, and the VUs interpreted: the parts the two machines below are made of, and what
+// tests of one device run on. `bios` is copied to the start of the ROM, and may be empty. It must
+// fit in ps2_rom_size. `lookahead` is the clock's, with Ps2Layout::Domains; see
+// MachineBuilder::default_window. The reference's is reference_latency.
 Ps2 make_ps2(std::span<const u8> bios = {}, Tick lookahead = MachineBuilder::default_window,
              Ps2Layout layout = Ps2Layout::Domains);
+
+// The reference (docs/layers.md), whole: Ps2Layout::Reference on one thread, the EE interpreter
+// charging by ee_timing.h, the VUs interpreted with exact floats, and drawing on the CPU. It takes
+// no settings, so that whatever makes one gets the same machine. Exact floats are a setting of
+// the whole process (use_exact_vu_floats()), which this turns on.
+Ps2 make_reference(std::span<const u8> bios = {});
+
+// The playable emulator's choices. Each departs from the defaults only to check something.
+struct PlayableSettings {
+    // Which units are compiled; the rest are interpreted.
+    bool jit_ee = true;
+    bool jit_vu0 = true;
+    bool jit_vu1 = true;
+    bool unit_costs = false; // The EE's JIT charging a cycle an instruction, to check its work
+    bool threaded = true;    // A thread for each domain but the first; results don't depend on it
+    bool exact_floats = false; // The VUs' floats as the reference does them, rather than by SIMD
+    Tick lookahead = MachineBuilder::default_window;
+};
+
+// The playable emulator (docs/layers.md): Ps2Layout::Domains with `settings`. It draws on the CPU
+// until given a GPU (Gs::use_drawing()), which the program running it has to provide. Sets
+// use_exact_vu_floats() for the whole process, as make_reference() does.
+Ps2 make_playable(std::span<const u8> bios = {}, const PlayableSettings& settings = {});

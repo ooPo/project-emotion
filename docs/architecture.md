@@ -283,7 +283,12 @@ The EE has two engines, which do the same work and charge time differently
 A machine is a function that adds and connects devices. Chips hold `Input` and
 `Output` ports, `MachineBuilder` creates the channels between them, and
 `Machine` owns everything and stops the scheduler before destroying it. `make_ps2()` is the
-stock machine, and it must stay cycle-identical as extensions are added.
+stock machine's devices, wired in either layout, and it must stay cycle-identical as extensions
+are added. `make_reference()` and `make_playable()` in `src/machine/ps2.h` build the two machines
+of [layers.md](layers.md) whole, engines and all, so that a test or a tool gets the same reference
+as `ps2emu --reference`. The reference takes no settings; the playable emulator's are only the
+diagnostic switches. Drawing on the GPU is the one part left to the program, as `ps2_machine`
+doesn't link Vulkan.
 
 - The GIF takes a list of input paths and an arbitration rule.
 - Devices register their address ranges with the bus.

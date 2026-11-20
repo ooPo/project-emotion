@@ -5,7 +5,6 @@
 #include "common/state_archive.h"
 #include "common/types.h"
 #include "ee/ee_intc.h"
-#include "iop/sif.h"
 
 #include <string>
 
