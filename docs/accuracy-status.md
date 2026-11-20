@@ -1,23 +1,23 @@
 # Accuracy status
 
-Written by `scripts/accuracy-status` on 2026-11-20, at commit `c667be9`. Don't edit it by hand: run the script again. [accuracy-testing.md](accuracy-testing.md) says how probes are made and what these numbers mean; [tests/hardware/README.md](../tests/hardware/README.md) describes each probe and its files.
+Written by `scripts/accuracy-status` on 2026-11-20, at commit `0b2f123`. Don't edit it by hand: run the script again. [accuracy-testing.md](accuracy-testing.md) says how probes are made and what these numbers mean; [tests/hardware/README.md](../tests/hardware/README.md) describes each probe and its files.
 
 Every row is a suite whose answers from a real PS2 are kept in `tests/hardware/results`, replayed through the emulator's reference (`--reference`: the EE and VUs interpreted, the EE's measured timing, exact floats, the GS drawing on the CPU) and compared value by value. "Differ" counts what the emulator gets wrong, in the suite's own unit; many are known and written up as open in the hardware docs.
 
-The JIT and the Vulkan renderer weren't checked in this run; `scripts/accuracy-status --fast-paths` checks they give these results exactly.
+Checked with the JIT and the Vulkan renderer on 2026-11-20: 5 suites gave different results, from a fault in a fast path or from time charged differently.
 
 ## Summary
 
 | Family | Suites kept | Matching the PS2 fully |
 |---|---|---|
-| GS drawing | 114 | 51 |
+| GS drawing | 115 | 52 |
 | Whole GS frames | 3 | 1 |
 | GIF | 10 | 9 |
-| VU1 | 35 | 20 |
+| VU1 | 37 | 22 |
 | IPU | 17 | 5 |
 | VIF | 15 | 11 |
-| IOP | 11 | 8 |
-| **All** | **205** | **105** |
+| IOP | 12 | 7 |
+| **All** | **209** | **107** |
 
 Plus 3 probes checked by hand (below).
 
@@ -69,6 +69,7 @@ Measures coverage, colour, depth, texturing, filtering, mipmaps, blending, fog, 
 | `game-primitives-2` | 536 of 131,072 pixels differ (99.59% match) |
 | `game-tests` | ✓ all 262,144 pixels |
 | `game-tests-2` | ✓ all 262,144 pixels |
+| `game-tests-3` | ✓ all 262,144 pixels |
 | `game-textures` | ✓ all 131,072 pixels |
 | `gouraud-lines` | 98 of 131,072 pixels differ (99.93% match) |
 | `gouraud-triangles` | 996 of 131,072 pixels differ (99.24% match) |
@@ -180,6 +181,8 @@ Measures Q and P latencies, flags' delays, hazards, random numbers.
 | `flags-status` | ✓ all 16 gaps |
 | `hazards` | ✓ all 18 cases within 8 cycles |
 | `hazards-more` | ✓ all 26 cases within 8 cycles |
+| `integer-loads` | ✓ all 48 cases |
+| `integer-loads-2` | ✓ all 120 cases |
 | `p-eatan` | 11 of 64 gaps differ (82.81% match) |
 | `p-eatanxy` | 11 of 64 gaps differ (82.81% match) |
 | `p-eatanxz` | 11 of 64 gaps differ (82.81% match) |
@@ -272,7 +275,8 @@ Measures SIO2 (pad, memory card), CDVD S commands and reads, the SPU2's voices, 
 | `irq` | ✓ all 39 tests |
 | `pad` | ✓ all 52 tests |
 | `spu` | ✓ all 71 tests |
-| `spu-games` | ✓ all 56 tests |
+| `spu-games` | 1 of 56 tests differ (98.21% match) |
+| `timing` | not run |
 | `toc` | not run |
 
 ## Checked by hand
