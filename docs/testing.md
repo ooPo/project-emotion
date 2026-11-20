@@ -80,18 +80,21 @@ whole time and peak memory, with a warning when the process takes much longer th
 reports or holds over 2 GB: work the speed doesn't show, as drawing that fell behind once did, drawn
 after the run ended.
 
-**Game outcomes:** `scripts/outcomes`, about half an hour, holds the playable emulator to the
-reference in games: each game in `scripts/games.toml` with an outcome table boots in both, with its
-recipe's steps if it has them, and they must reach the same milestones, the steps among them, within
-the table's tolerance and show the same scene at its picture. A game whose recipe still presses at
-fixed times is left out. When the runs disagree, a step still waiting at the end is named with the
-failure: that's where the recipe broke. The reference runs at 8% to 17% of real speed, so the games
-run side by side, six at a time, the longest first: Katamari Damacy's reference alone takes 25
-minutes. Each reference run is kept with what it depended on (the emulator's build, the BIOS, the
-console settings and card, the disc, the game's steps and outcome table), and used again while none
-of those changes, so a pass after a recipe change reruns only that game's reference, and one with
-nothing changed takes about seven minutes; `--fresh` runs them all. `--keep-reference` reuses the
-reference's runs even after a rebuild, to check a change to the playable emulator.
+**Game outcomes:** `scripts/outcomes`, about eight minutes (half an hour with `--fresh`), holds the
+playable emulator to the reference in games: each game in `scripts/games.toml` with an outcome table
+boots in both, with its recipe's steps if it has them, and they must reach the same milestones, the
+steps among them, within the table's tolerance and show the same scene at its picture. A game whose
+recipe still presses at fixed times is left out. When the runs disagree, a step still waiting at the
+end is named with the failure: that's where the recipe broke. The reference runs at 8% to 17% of
+real speed, so the games run side by side, six at a time, the longest first: Katamari Damacy's
+reference alone takes 25 minutes. Each reference run is kept with what it depended on outside the
+emulator (the BIOS, the console settings and card, the disc, the game's steps and outcome table),
+and used again while none of those changes, even after a rebuild: a reference run's milestones
+change only when the emulator changes the reference, which `check-system`'s hashes catch. So a pass
+is mostly the playable runs, about eight minutes, and a pass after a recipe change reruns only that
+game's reference. Each result says how old its reference run is. When a change is meant to move the
+reference, `--fresh` runs the references again (with `--only`, just those games'), as `check-system
+--update` records new hashes.
 
 ## The console
 

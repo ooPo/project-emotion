@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Holds the playable emulator to the reference by what games do (docs/layers.md).
 
-usage: outcomes [--only <text>] [--keep-reference] [--fresh] [--jobs <n>]
+usage: outcomes [--only <text>] [--fresh] [--jobs <n>]
 
 Each game in scripts/games.toml with an outcome table boots with its recipe's steps, if any, which
 wait for what the game does (src/app/input_script.h), a freshly formatted memory card and the
@@ -14,13 +14,15 @@ milestone holding `picture` must show the same scene (scripts/outcome.py).
 
 The reference runs at about a tenth of real speed, so half a minute of a game takes some minutes;
 the games run side by side, --jobs at a time (6 unless told; 10 was no faster), the longest first,
-so that the pass takes about as long as its longest game, Katamari Damacy's half hour. A reference run is kept with
-what it depended on: the emulator's build, the BIOS, the console settings and memory card it
-started from, the disc, and the game's steps and outcome table. While none of those changes, it's
-used again, so a pass after a change to one game's recipe, or one repeated, runs only what it
-must; --fresh runs them all again. A rebuild changes the build, so every reference runs again:
---keep-reference uses the reference's runs from last time regardless, to check a change to the
-playable emulator alone.
+so that a pass that runs them takes about as long as its longest game, Katamari Damacy's half
+hour. A reference run is kept with what it depended on outside the emulator: the BIOS, the console
+settings and memory card it started from, the disc, and the game's steps and outcome table. While
+none of those changes it's used again, even after a rebuild, so that a pass is mostly the playable
+runs, about eight minutes. A reference run gives the same milestones until the emulator itself
+changes them, which check-system's hashes of the reference catch, as a stale reference does
+here: the playable runs no longer agree with it. --fresh runs the chosen games' references again
+(with --only, just those), as check-system --update records new hashes; each result says how old
+its reference run is.
 
 Everything goes in build/outcomes/<game>/reference and .../playable: the log, the picture at the
 milestone and the last frame.
@@ -83,20 +85,30 @@ def file_hash(path):
 
 
 def reference_key(game):
-    """What a reference run depends on. The disc stands for itself by its name and size."""
+    """What a reference run depends on outside the emulator. The disc stands for itself by its
+    name and size."""
     disc = ROOT / "roms/discs" / game["disc"]
-    return {"emulator": file_hash(EMULATOR), "bios": file_hash(BIOS),
+    return {"bios": file_hash(BIOS),
             "settings": file_hash(SETTINGS), "card": file_hash(FORMATTED_CARD),
             "disc": [game["disc"], disc.stat().st_size], "steps": game.get("steps", []),
             "outcome": game["outcome"]}
 
 
 def kept_reference(folder):
-    """The record kept beside a reference run: its key and how long it took."""
+    """The record kept beside a reference run: its key, the emulator that ran it and how long it
+    took. Records from before the emulator was kept apart had it in the key."""
     try:
-        return json.loads((folder / "key.json").read_text())
+        kept = json.loads((folder / "key.json").read_text())
     except (OSError, ValueError):
         return {}
+    kept.get("key", {}).pop("emulator", None)
+    return kept
+
+
+def age(folder):
+    """How long ago a reference run was made, in words."""
+    days = (time.time() - (folder / "key.json").stat().st_mtime) / 86400
+    return "made today" if days < 1 else f"made {days:.0f} days ago"
 
 
 def check(name, game, options, key):
@@ -106,13 +118,12 @@ def check(name, game, options, key):
     flags = PLAYABLE
     took = {}
     complete = (reference / "log.txt").exists() and (reference / "milestone.ppm").exists()
-    if options.keep_reference and complete:
-        took["reference kept"] = 0
-    elif not options.fresh and complete and kept_reference(reference).get("key") == key:
-        took["reference unchanged"] = 0
+    if not options.fresh and complete and kept_reference(reference).get("key") == key:
+        took[f"reference {age(reference)}"] = 0
     else:
         took["reference"] = run(game, table, reference, REFERENCE)
         (reference / "key.json").write_text(json.dumps({"key": key,
+                                                         "emulator": file_hash(EMULATOR),
                                                          "seconds": took["reference"]}))
     took["playable"] = run(game, table, playable, flags)
     spent = ", ".join(f"{which} {seconds:.0f} s" if seconds else which
@@ -138,7 +149,6 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--only", default="")
-    parser.add_argument("--keep-reference", action="store_true")
     parser.add_argument("--fresh", action="store_true")
     parser.add_argument("--jobs", type=int, default=6)
     options = parser.parse_args()
@@ -151,7 +161,7 @@ def main():
 
     games = tomllib.loads(GAMES.read_text())
     # Presses at fixed times would land elsewhere in another layout, so a game with them is left
-    # out until its recipe is in steps (scripts/recipe-steps). One with none to make is in.
+    # out until its recipe is in steps. One with none to make is in.
     chosen = {name: game for name, game in games.items()
               if "outcome" in game and not game.get("presses") and options.only in name
               and (ROOT / "roms/discs" / game["disc"]).exists()}
