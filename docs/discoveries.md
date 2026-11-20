@@ -228,6 +228,16 @@ result was always waiting, and the IOP drained it forever
 after probing `rom1:DVDID`. That's the first time OSDSYS has asked for graphics
 hardware, and it goes through the vector path rather than straight to the GIF.
 
+### The SIF's latency hides behind the IOP
+
+*Measured,* 2026-11-20. With the IOP's timing modelled, the reference's latency from the IOP to the
+EE was swept against `sif-probe`'s round trips, to fit it at last. They didn't move: from 8 EE
+cycles to 1,024, the SIF command took 6,006 cycles each time. The IOP may run up to the latency
+behind the EE, so a reply sent while behind arrives about when the EE gets there, however long
+the latency; only past about 2,000 cycles does it show. So the probe can't fit it, and 512, where
+the reference is fastest without stretching the round trips, stays
+([iop-hardware.md](iop-hardware.md#round-trips-from-the-ee)).
+
 ## Vector path
 
 What's known of the vector units is in [vu-hardware.md](vu-hardware.md), and of the VIFs in

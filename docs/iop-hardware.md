@@ -146,10 +146,19 @@ later.
 | RPC call to a server that returns at once | 18,330 | 19,024 |
 
 Before the core's timing was modelled these were 15% to 30% short, and no latency between the CPUs
-fitted them: what had looked like the SIF's latency was mostly the IOP's speed. The reference
-still carries messages from the IOP to the EE with a fixed latency of 512 EE cycles, not fitted
-to these since. A SIF register read alone costs the EE about 4 cycles more on the console than
-here.
+fitted them: what had looked like the SIF's latency was mostly the IOP's speed.
+
+*In the reference,* what the IOP sends the EE arrives a fixed latency late, 512 EE cycles. These
+round trips can't measure it: from 8 cycles to 1,024 the SIF command takes 6,006 cycles and an RPC
+18,912 to 19,208, and only from about 2,048 do they grow (10,845 and 19,024 at 2,048; 15,411 and
+37,828 at 8,192). The IOP may run up to the latency behind the EE, so a reply it sends while
+behind reaches the EE about when the EE gets there, however long the latency is, as long as the
+EE doesn't need it sooner. The mailbox goes through the registers, which the EE reads with the
+IOP at its own time, and doesn't depend on it at all. So what's left, the command 5% and an RPC
+4% slower here than on the console, lies in the two CPUs' software and timing, not the SIF. And
+512 stays: below it the reference slows (1.5 billion cycles of the BIOS menu took 23 s at 512,
+29 s at 128 and 51 s at 32, with the same picture), and above it the round trips begin to
+stretch.
 
 ## Watching the IOP's software
 
@@ -510,8 +519,9 @@ What isn't known or isn't compared yet:
 - **How long an SIO2 transfer takes.** The emulator answers at once and delays only the interrupt.
 - **The core's unmeasured details:** whether the caches are direct-mapped, the instruction cache's
   line size, the ROM's lines when cached, and stores to registers.
-- **The SIF's latency.** The reference's fixed 512 EE cycles is unfitted now that the IOP's speed
-  is right; the SIF's FIFO depth and tag rules are unverified.
+- **The SIF's own latency,** which the round trips above can't see below about 1,000 EE cycles;
+  timing it would need the two CPUs' clocks compared directly. The SIF's FIFO depth and tag rules
+  are unverified.
 - **`DMACINTEN`'s reset value,** and whether the SIF needs its SBUS interrupts.
 - **The timers' gates,** which aren't modelled.
 - **The CDVD's writes to `0x1F402006` and `0x1F40203A`,** whose purpose isn't known.

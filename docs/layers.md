@@ -49,7 +49,8 @@ The interpreters, the devices and the measured timing, written to be read.
   EE's domain, where each runs in order of its local time and a message arrives when it was sent.
   The IOP is a second domain (`Ps2Layout::Reference`): it never runs past the EE, what the EE does
   there happens with the IOP standing at the EE's time, and what the IOP sends the EE arrives a
-  fixed latency later, `reference_latency`, 512 EE cycles until the SIF's own is measured. The
+  fixed latency later, `reference_latency`, 512 EE cycles, which the SIF's round trips can't
+  tell from anything shorter. The
   only threads are the software GS's drawing, which changes nothing it computes.
 - **It has no speed machinery.** It has no JIT hooks, fast-page tables, poll skipping, cached
   status reads or anything else whose only purpose is speed. Idle skipping is the exception,
@@ -389,10 +390,10 @@ come out simpler than what it replaces.
 
 As of 2026-11-18, after the order of work:
 
-- **The SIF's latency.** The reference's IOP messages arrive 512 EE cycles late, a guess
-  (step 9). Timing the IOP's side of `sif-probe`'s round trips on the console would split the
-  SIF's own latency from the software's, and the IOP's timing, still a cycle an instruction,
-  matters more to those round trips than the latency does.
+- **The SIF's latency.** The reference's IOP messages arrive 512 EE cycles late (step 9).
+  Closed on 2026-11-20: with the IOP's timing modelled, `sif-probe`'s round trips come within 5%
+  of the console's and don't change for any latency up to about 1,000 cycles, so 512 stays
+  ([iop-hardware.md](iop-hardware.md#round-trips-from-the-ee)).
 - **The reference's speed.** Games ran at 8% to 17% of real speed, all on one thread: in Sonic,
   the EE interpreter with its timing took about 85% of it, and in Shadow of the Colossus the VU
   interpreter with exact floats about 23%. Drawing, on 8 threads of its own, kept it waiting

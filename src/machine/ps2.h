@@ -75,8 +75,9 @@ enum class Ps2Layout {
 };
 
 // How long what the IOP sends the EE takes to arrive in the reference: SIF0's data, and the
-// flags and interrupts it raises there. A guess, until the SIF's own latency is measured on the
-// console.
+// flags and interrupts it raises there. scripts/sif-probe's round trips come out the same for
+// any latency up to about 1,000 EE cycles, since the IOP runs up to this far behind the EE; less
+// costs the reference speed (docs/iop-hardware.md, "Round trips from the EE").
 inline constexpr Tick reference_latency = 512 * ticks_per_ee_cycle;
 
 // The devices, wired in `layout`, with an EE interpreter charging a cycle an instruction and its
