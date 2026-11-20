@@ -12,6 +12,10 @@
 namespace {
 
 constexpr u32 most_bands = 8;
+// The drawing thread takes everything queued at once and sleeps when it's done, so a wake for
+// each job was a system call for nearly every primitive. It's woken when this many are waiting,
+// and before anything waits for it.
+constexpr std::size_t jobs_per_wake = 32;
 constexpr u32 threads_left_for_the_rest = 2;
 
 } // namespace
@@ -57,17 +61,22 @@ GsDrawThread::~GsDrawThread() {
 
 // Waits first while too much is in flight, as GsDrawing says.
 void GsDrawThread::enqueue(Job job) {
+    bool wake = false;
     {
         std::unique_lock lock{mutex_};
         if (submitted_ - completed_ >= most_in_flight) {
             const auto started = std::chrono::steady_clock::now();
+            work_ready_.notify_one();
             done_.wait(lock, [this] { return submitted_ - completed_ < most_in_flight; });
             waiting_ += std::chrono::steady_clock::now() - started;
         }
         queue_.push_back(std::move(job));
+        wake = queue_.size() == jobs_per_wake;
     }
     ++submitted_;
-    work_ready_.notify_one();
+    if (wake) {
+        work_ready_.notify_one();
+    }
 }
 
 void GsDrawThread::submit(const GsPrimitive& primitive, std::shared_ptr<const GsClut> clut) {
@@ -152,6 +161,7 @@ void GsDrawThread::finish() {
     }
 
     const auto started = std::chrono::steady_clock::now();
+    work_ready_.notify_one();
     std::unique_lock lock{mutex_};
     done_.wait(lock, [this] { return completed_ == submitted_; });
     waiting_ += std::chrono::steady_clock::now() - started;
