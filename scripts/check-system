@@ -60,8 +60,11 @@ BIOS = "bios/SCPH-39001_BIOS_V7_USA_160.BIN"
 HASHES = pathlib.Path("tests/system/hashes.txt")
 SETTINGS = WORK / "console.cfg"
 
-# Five presses of Cross go through the first-run screens, and the settings save on exit.
-SETTINGS_PRESSES = [5_500_000_000, 7_000_000_000, 8_500_000_000, 10_000_000_000, 11_500_000_000]
+# Five presses of Cross go through the first-run screens, and the settings save on exit. The first
+# waits for the language screen, the only one before it that's still for 3 s (the logos are still
+# for 1.7 s at most), and the rest follow it 5 s apart, as the User Preferences screen's lights
+# never let the picture settle. So they land however long the boot takes.
+SETTINGS_STEPS = ["cross after still:3"] + ["cross after 5"] * 4
 SETTINGS_CYCLES = 14_000_000_000
 
 MENU_CYCLES = 4_000_000_000
@@ -127,9 +130,8 @@ def check_hash(name, value, expected, actual, what="frame hash"):
 
 
 def make_settings():
-    # The presses were timed on the interpreter charging a cycle an instruction, on one thread.
-    arguments = [item for cycle in SETTINGS_PRESSES for item in ("--press", f"cross@{cycle}")]
-    run_emulator("--interpreter", "--one-thread", "--config", SETTINGS, *arguments, "--bios", BIOS, SETTINGS_CYCLES,
+    arguments = [item for step in SETTINGS_STEPS for item in ("--step", step)]
+    run_emulator("--config", SETTINGS, *arguments, "--bios", BIOS, SETTINGS_CYCLES,
                  log=WORK / "settings.log")
 
 
