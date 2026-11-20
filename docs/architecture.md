@@ -279,7 +279,7 @@ The EE has two engines, which do the same work and charge time differently
   register spends the rest of its slice at once. Idle skipping is in both layers.
 
 The IOP has one engine, its interpreter, in both machines, and it charges what
-`src/iop/iop_timing.h` models as measured ([iop-hardware.md](iop-hardware.md#the-iops-own-timing)):
+`src/iop/iop_timing.h` models as measured ([iop-hardware.md](iop-hardware.md#the-cores-timing)):
 the multiplier and divider, an instruction cache and a data cache, uncached memory, register reads
 and a store buffer. Tests of what its instructions do turn that off (`use_timing(false)`).
 

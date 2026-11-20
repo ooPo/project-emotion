@@ -1,103 +1,305 @@
-# The IOP's hardware, measured
+# The IOP
 
-What a real PlayStation 2's IOP-side hardware does, measured by an IOP module that runs tests and
-writes what it finds back to `host:`: so far the pad and the memory card, through SIO2, the
-CDVD's drive controller and its reads, and the IOP's own timing. The same probe measured the SPU2, written up in
-[spu2-hardware.md](spu2-hardware.md). It's written for anyone emulating these parts, or driving
-them directly, who needs more than the documentation says.
+What a PlayStation 2's IOP side does: its core, its boot and the SIF to the EE, its DMA, SIO2 with
+the pad and the memory card behind it, and the CDVD. The SPU2, also on the IOP's bus, has its own
+write-up, [spu2-hardware.md](spu2-hardware.md). It's written for anyone emulating these parts, or
+driving them directly, who needs more than the documentation says, and it's the one place this
+project keeps what it knows about them: [discoveries.md](discoveries.md) only tells the story of
+the surprises, and links here.
 
-Everything here was measured on one console, a networked PS2 running ps2link, with an official
-DualShock 2 in the first port, untouched, a formatted 8 MB memory card in the first slot, and a
-single-layer PS2 DVD in the drive, a demo of Final Fantasy XII of 604,880 sectors. Its BIOS is
-v1.10 for America (`rom0:ROMVER` reads `0110AC20000727`). The
-data is in `tests/hardware/results`, as `iop-*.in.gz` and `iop-*.out.gz`, and `scripts/iop-probe`
-repeats every measurement; `--offline` compares the emulator with the saved answers.
+Each fact says how it's known:
 
-## How it's measured
+- **Measured:** on a console, by a probe whose answers are kept in `tests/hardware/results`.
+- **Observed:** in the BIOS's code, or in what the BIOS does on the emulator. That shows only what
+  the BIOS needs, not that a console does it.
+- **Inferred:** reasoned from what software tests for.
+- **Unverified:** taken from memory of other emulators, and good enough for the BIOS and games so
+  far.
 
-`scripts/iop-probe` builds two programs in the ps2dev image: an IOP module,
-`tests/hardware/iop/iop_probe.c`, and a small EE program, `iop_probe_loader.c`, which loads the
-BIOS's SIO2MAN and then the module from `host:` with `SifLoadModule`. The module reads its tests
-from `host:probe.in`, runs them in its start function, writes `host:probe.out`, and unloads
-itself. The emulator runs the same pair after its BIOS, with `--host` serving the same files, so
-the BIOS's own module loader and SIO2MAN run on the emulated IOP.
+Where the emulator does something other than the console, or something worth knowing, it says so.
 
-The pad suite is a list of SIO2 transfers, each 21 bytes, the longest a DualShock 2 answers, made
-through SIO2MAN's `sio2_transfer` with the port settings the BIOS's PADMAN uses. The probe records
-SIO2MAN's copies of RECV1, RECV2 and RECV3 and every byte back. It walks the pad from whatever
-state it was in to digital mode, through config mode's queries, to analog with pressures, sends
-config commands outside config mode and commands no driver sends, reads a port with no pad, and
-puts the pad back in digital mode.
+## The console, and how it's measured
 
-The port settings came from the console too: a first attempt with values from memory got no
-answer at all. The fix was to start PADMAN through libpad, let it talk to the pad, and read
-SIO2's registers back: SEND1 is 0xFFC00505 and SEND2 0x00020014 for the pad's port, and each
-transfer's SEND3 is the port, 0x40, and the length out and in, at bits 8 and 18.
+Everything measured here was measured on one console, a networked PS2 running ps2link, with an
+official DualShock 2 in the first port, untouched, a formatted 8 MB memory card in the first slot,
+and a single-layer PS2 DVD in the drive, a demo of Final Fantasy XII of 604,880 sectors. Its BIOS
+is v1.10 for America (`rom0:ROMVER` reads `0110AC20000727`).
 
-## What's the same as the emulator had it
+Three scripts measure it, each running the same programs on the console and on the emulator's
+reference, and comparing:
 
-Every reply in config mode: the model (0x45, a DualShock 2, saying whether it's analog), the act
-and comb tables (0x46 and 0x47), the modes (0x4C), the mask (0x41), setting the mode (0x44),
-mapping the motors (0x4D, six 0xFF), enabling pressures (0x4F), and the pressure buttons' VREF
-(0x40, `00 00 02 00 00 5A`). The last two were from documentation, for Gran Turismo 4's pad
-driver, and are now measured. Reads in digital, analog and pressure modes, with the pressures of
-untouched buttons all 0.
+- **`scripts/iop-probe`** builds an IOP module, `tests/hardware/iop/iop_probe.c`, and a small EE
+  program, `iop_probe_loader.c`, which loads the BIOS's SIO2MAN and then the module from `host:`
+  with `SifLoadModule`. The module reads its tests from `host:probe.in`, runs them in its start
+  function, writes `host:probe.out`, and unloads itself. The emulator runs the same pair after its
+  BIOS, with `--host` serving the same files, so the BIOS's own module loader and SIO2MAN run on
+  the emulated IOP. Its answers are `iop-*.in.gz` and `iop-*.out.gz`, and `--offline` compares the
+  emulator with them. It has suites for the pad, the memory card, the drive's S commands, the
+  disc's reads, DVD reads as games make them, the table of contents, and the SPU2.
+- **`scripts/iop-timing`** times the core (see [its timing](#the-cores-timing)).
+- **`scripts/sif-probe`** times round trips from the EE (see [the SIF](#round-trips-from-the-ee)).
 
-## What isn't
+## The core
 
-### How many bytes the pad answers
+The IOP is the PlayStation's R3000A, with a clock of 36.864 MHz, an eighth of the EE's.
+
+- **One ROM boots both CPUs.** *Observed.* The EE and the IOP both start at `0xBFC00000` and read
+  `PRId` first to find out which they are. A bare R3000 core started at the reset vector, with
+  only `PRId` set differently, went down the IOP's path with no other help.
+- **An interrupt between a load and its delay slot must let the load land first.** *Inferred.*
+  Otherwise the handler saves the stale register and restores it on return, losing the load.
+
+### The core's timing
+
+*Measured* by `scripts/iop-timing`: `tests/hardware/iop_timing/iop_timing.c`, an IOP module that
+`iop_timing_loader.c` loads from `host:`, runs loops of one instruction or a short group, written
+16 times, against a 32-bit timer counting the IOP's clock, each the fastest of 8 runs with
+interrupts off. The timer is the kernel's TIMRMAN's, asked for with
+`AllocHardTimer(SYSCLOCK, 32, 1)`; it handed out the one at `0x1F801490`. The answers are in
+`tests/hardware/results/iop-timing.out.gz`. Every figure here is in IOP cycles, with the loop's
+own three instructions taken off; most come out whole.
+
+| What | Cycles |
+|---|---|
+| ALU work, chained or not; COP0 reads; branches, taken or not; JAL and JR | 1 each, no penalty for a taken branch |
+| MULT, then MFLO at once | 8 the pair when MULT's first operand (rs) is within −2,048 to 2,047; 11 within −2^20 to 2^20 − 1; 15 otherwise. The second operand doesn't matter |
+| MULTU, then MFLO | the same, with rs taken unsigned: below 0x800, below 0x100000, the rest |
+| DIV or DIVU, then MFLO | 38, whatever the operands |
+| MULT with 8 instructions before MFLO; MULT after MULT | no wait |
+| Loads, KSEG0, repeated from one address | 1 |
+| Loads, KSEG0, a chain round a ring of up to 1 KB | 2 a load and its delay slot: no wait |
+| Loads, KSEG0, a chain round a bigger ring, a word every 4 bytes | 4 a load and its delay slot |
+| Loads, KSEG0, a chain a word every 8 bytes / every 16 or more | 6.03 / 9.78 |
+| Loads, KSEG1 (uncached), repeated or chained | 7 a load; 8 a chained load and its slot |
+| Loads and stores, the scratchpad at `0x1F800000` | 1 |
+| Stores to main memory, KSEG0 or KSEG1, back to back | 2 each; two stores followed by four ALU instructions don't wait |
+| Register reads: INTC, the DMAC's DPCR, a timer, SIO2 | 4.94 |
+| Register reads: the CDVD's N status / the SIF's SMFLG / the SPU2's ATTR | 6.94 / 7.94 / 38.44 |
+| Straight-line code up to 2,048 instructions, called again and again | 1.01 to 1.05 an instruction |
+| The same, 2,560 / 3,072 / 3,584 / 4,096 instructions | 1.52 / 1.83 / 2.00 / 2.08 |
+| Code fetched through KSEG1 | 6.06 an instruction |
+| A load that misses the data cache, a line on from the last, then three instructions that don't use it / the third using it / a load from the same line | 8.84 / 10.04 / 12 the group of four |
+| Loads from the BIOS ROM through KSEG1 / KSEG0 | 34.13 back to back / 1.19: KSEG0's are cached |
+| A call through a register to a function in the ROM that only returns (`jr $ra`, `nop`), through KSEG1 / KSEG0 | 68 / 4 the call: 33 for each instruction fetched from the ROM uncached |
+
+What that says:
+
+- **The multiplier stops early** by the size of rs alone, as the PlayStation's R3000A is known to:
+  MFLO waits 6, 9 or 13 cycles after MULT issues, and 36 after DIV. A second MULT doesn't wait for
+  the first.
+- **There's a data cache of 1 KB, with lines of 16 bytes**, on main memory through KSEG0: loads
+  round a ring of 1 KB never wait, and from 2 KB every new line costs about 8 cycles, once every
+  four words when they're read in order. Stores go through to memory, two cycles each, through a
+  buffer that holds at least two. It's beside the scratchpad, which answers in a cycle too. The
+  IOP is usually described as having only the scratchpad where the PlayStation's data cache would
+  be.
+- **The instruction cache holds about 8 KB**, not the PlayStation's 4: runs of 2,048 instructions
+  stay in it, and longer ones miss more the longer they are, as a direct-mapped cache does, until
+  4,096 miss throughout, at about 4.3 cycles a line of four instructions.
+- **A slow load stalls the pipeline at once**, but its last cycle overlaps the next instruction
+  when that doesn't need it: an INTC read followed by three independent instructions costs 2.94
+  cycles more than they do, against 4 when the third uses it or another load follows. An
+  uncached load is the same with 4.87 and 6.
+- **A miss fills its line for about 10 cycles**: its own word comes as an uncached load's does,
+  after 6, but another load, even from the same line, waits for the whole line.
+- **The ROM is slow uncached:** 33 cycles a load or a fetch through KSEG1, where the IOP boots.
+
+*In the emulator,* `src/iop/iop_timing.h` charges all of this in both machines, and
+`scripts/iop-timing` gives the console's figures to within 10% everywhere but one: a miss followed
+only by work that doesn't need it, 2.53 an instruction against 2.26, as the fill's 10 cycles are
+fitted to the chains of loads, which run within 2%. Taken without measuring: both caches
+direct-mapped, the instruction cache's lines 16 bytes as the data cache's are, the ROM's lines
+when they're cached, and stores to registers as main memory's.
+
+Because the IOP boots from the ROM through KSEG1, its boot takes the console's time, and
+everything after it starts later than when every instruction cost a cycle: the BIOS menu reaches
+`rom1:DVDID` 1.5 s in where it had taken 0.7 s, and the disc boots load their programs 1.65 s
+later.
+
+## Booting, and the SIF
+
+- **The boot is a handshake through SMFLAG.** *Observed.* Once the IOP is running, the EE reads
+  `SMFLAG` as `0x10000`, "SIF hardware initialized" in ps2tek, then polls it for `0x20000` and
+  `0x40000`, the later stages. Then the EE asks the IOP over the SIF to load `rom0:OSDSYS`; the
+  IOP reads the ELF out of the ROM, reports `start address 0x100008`, and reboots itself, all
+  before anything is drawn.
+- **The IOP DMAC's `DMACINTEN` (`0x1F80157C`) starts at 1.** *Inferred.* Its bit 0 gates every
+  channel's interrupt and the BIOS never writes it, so with 0 the first SIF1 packet's channel
+  finished and no interrupt followed. ps2tek gives no reset value.
+- **The SIF's details.** *Unverified,* from memory of PCSX2 and DobieStation, which ps2tek doesn't
+  cover: sizes round up to quadwords, either top bit of a tag ends a transfer, the EE's tag sits in
+  the first two words of a quadword, and the FIFO holds 8 quadwords.
+- **The EE's accesses to the IOP's register page, `0x1F80xxxx`, are dropped.** *Observed.* The
+  EE touches it during boot, at `0x1F801470` for one. Whether it programs anything there isn't
+  settled; the boot gets through regardless.
+
+### Round trips from the EE
+
+*Measured* with `scripts/sif-probe`: the EE times round trips to a module on the IOP with Count,
+64 of each, on the console and in the emulator's reference. Medians in EE cycles:
+
+| Round trip | PS2 | Reference |
+|---|---|---|
+| A read of SMFLG, between two reads of Count | 7 | 3 |
+| Mailbox: MSFLG set, an IOP thread polling it sets SMFLG | 284 | 246 |
+| SIF command over SIF1, answered from its handler over SIF0 | 5,738 | 6,006 |
+| RPC call to a server that returns at once | 18,330 | 19,024 |
+
+Before the core's timing was modelled these were 15% to 30% short, and no latency between the CPUs
+fitted them: what had looked like the SIF's latency was mostly the IOP's speed. The reference
+still carries messages from the IOP to the EE with a fixed latency of 512 EE cycles, not fitted
+to these since. A SIF register read alone costs the EE about 4 cycles more on the console than
+here.
+
+## Watching the IOP's software
+
+Two ways of seeing what the IOP's modules do, which the emulator uses:
+
+- **`li $0, n` marks every import.** *Observed.* A linked import stub is `j function` with
+  `li $0, n` in its delay slot. Writing to `$0` does nothing, so that instruction appears nowhere
+  else in practice, and the module's name sits in a header just before the stubs. Catching it
+  finds every call between modules with no addresses, survives the IOP's reboots, and costs
+  nothing on other instructions. It's how the emulator serves `host:`, which a retail BIOS
+  doesn't have.
+- **The IOP's console is a list of addresses.** *Observed.* The IOP has no console device, so
+  ps2tek's method watches for the print routines' addresses. It works on this BIOS, but other code
+  lands on those addresses after the reboot with nonsense sizes, which needs a guard.
+
+## DMA
+
+- **A channel's `BCR` can be written as two halfwords.** *Observed.* CLEARSPU writes the block
+  size and count separately, so a register that kept only the last write saw `0x00300000`, a
+  12 MB transfer. The emulator merges partial writes into a channel's registers, but not into the
+  global ones, as `DICR`'s flags clear on a write of 1.
+- **Channels with nothing behind them still have to finish.** *In the emulator,* a channel with no
+  device behind it finishes after the time its `BCR` implies, without moving data, and warns once.
+
+## SIO2
+
+SIO2 sends a queue of commands to the pads, memory cards, multitap and infrared port, and reads
+their replies.
+
+- **A start bit outranks the reset bits in `CTRL`.** *Observed.* SIO2MAN keeps `0x3BC` in `CTRL`
+  and starts a transfer with `0x3BD`, so bits 2 and 3 are set on the start write too. Treating
+  them as a reset throws away the bytes DMA has just queued, and every command goes out empty.
+- **The status must be there as soon as the start bit is set.** *Observed.* SIO2MAN writes the
+  start, reads `RECV1`, `RECV2` and `RECV3` straight away, and handles the interrupt after. Status
+  given only at the end of a transfer reads as zero, "everything answered", and MTAPMAN then
+  believes in a multitap with no slots. The emulator works out the results on the start write and
+  only delays the interrupt. How long a console takes isn't known, only that the BIOS depends on
+  this.
+- **The queue stops at the first empty slot.** *Observed.* SIO2MAN doesn't clear the queue, so
+  running all 16 slots reruns stale commands from longer transfers.
+- **A command has a send length at bit 8 and a receive length at bit 18.** *Observed.* Under DMA
+  each command takes a whole block in both directions: MCMAN uses 144-byte blocks, so input past
+  the send length is thrown away and replies are padded.
+- **`RECV1` has a bit for each command.** *Measured, with inferences.* MTAPMAN tests bit 16 + n to
+  see whether command n was answered, and PADMAN sends both ports in one transfer, so one value for
+  a whole transfer lets an empty port hide the pad. `0x1100` is every command answered and
+  `0x1D100` the first unanswered; `0x2D100` for the second is derived. The console sets the bit
+  too when a transfer runs past a reply (see [the pad](#how-many-bytes-the-pad-answers)). Keeping
+  `RECV1` across a reset is inferred.
+- **A port with nothing in it still answers.** *Observed.* After `rmreset start`, the IOP sends one
+  command to the infrared port and spins on `RECV1` while it's zero. `0x1D100`, unanswered, lets
+  the boot go on.
+- **The port settings are the drivers'.** *Measured.* PADMAN's are SEND1 `0xFFC00505` and SEND2
+  `0x00020014`; MCMAN's SEND1 `0xFFC00505` and SEND2 `0x000201F4`. Each transfer's SEND3 is the
+  port, 0x40, and the lengths out and in. Values from memory got no answer at all.
+
+### The pad
+
+*Measured* by the pad suite: a list of SIO2 transfers, each 21 bytes, the longest a DualShock 2
+answers, made through SIO2MAN's `sio2_transfer` with PADMAN's port settings. It records SIO2MAN's
+copies of `RECV1`, `RECV2` and `RECV3` and every byte back. It walks the pad from whatever state
+it was in to digital mode, through config mode's queries, to analog with pressures, sends config
+commands outside config mode and commands no driver sends, reads a port with no pad, and puts the
+pad back in digital mode.
+
+Every reply in config mode is as the emulator had it: the model (0x45, a DualShock 2, saying
+whether it's analog), the act and comb tables (0x46 and 0x47), the modes (0x4C), the mask (0x41),
+setting the mode (0x44), mapping the motors (0x4D, six 0xFF), enabling pressures (0x4F), and the
+pressure buttons' VREF (0x40, `00 00 02 00 00 5A`). The last two were from documentation, for
+Gran Turismo 4's pad driver. So are reads in digital, analog and pressure modes, with the
+pressures of untouched buttons all 0. What the emulator had otherwise:
+
+#### How many bytes the pad answers
 
 A pad answers as many bytes as its reply has, and no more: 5 for a read in digital mode, 9 in
 analog mode, 21 with pressures, and 9 for anything in config mode. Past them, the line rests at
-0xFF. A transfer longer than the reply sets the command's bit in RECV1, as a missing device does
-(0x1D100 for the first command), so RECV1 reads 0x1100 only when every command was answered in
+0xFF. A transfer longer than the reply sets the command's bit in `RECV1`, as a missing device does
+(0x1D100 for the first command), so `RECV1` reads 0x1100 only when every command was answered in
 full. The emulator had answered every byte, with 0 past the reply, and never flagged a short one.
 
-### Config commands outside config mode
+#### Config commands outside config mode
 
 Outside config mode, a config command gets the pad's mode byte back and nothing more: `FF 41 FF`.
 The emulator had answered with config mode's byte, 0xF3, and 0x5A.
 
-### Commands no driver sends
+#### Commands no driver sends
 
 In config mode, 0x48 answers `00 00 00 00 01 00`, and 0x4E answers as 0x41 does, with the
 pressure mask. 0x49, 0x4A and 0x4B answer zeros.
 
-## The memory card
+#### Whether a pad is polled at all
 
-The card suite uses only commands that read: a probe (0x11), the card's specs (0x26), its
-terminator, asked for (0x28) and set (0x27), changed and put back, the read address (0x23), page
-0 read in four pieces of 128 bytes and its 16 bytes of ECC (0x43), and the end of a read (0x81).
-Nothing writes, erases or authenticates. The data a read returns is blanked before it's saved or
-compared, and its checksum replaced with whether it was right, so no save is kept, of the
-console's card or of the formatted card the emulator gets.
+*Observed,* by reading OSDSYS in RAM. An OSDSYS thread at `0x206E00` calls `padPortOpen` only when
+`padGetConnection` says a slot is connected. PADMAN sets that from a detection pass every 30
+frames, which first asks SIO2MAN to select the slot, and MTAPMAN hooks that request, so the
+multitap's answer decides whether a plain pad is ever polled. A wrong one stops the pad with no
+error anywhere.
+
+### The memory card
+
+*Measured* by the card suite, which uses only commands that read: a probe (0x11), the card's specs
+(0x26), its terminator, asked for (0x28) and set (0x27), changed and put back, the read address
+(0x23), page 0 read in four pieces of 128 bytes and its 16 bytes of ECC (0x43), and the end of a
+read (0x81). Nothing writes, erases or authenticates. The data a read returns is blanked before
+it's saved or compared, and its checksum replaced with whether it was right, so no save is kept,
+of the console's card or of the formatted card the emulator gets.
 
 Three things about real cards decide how a probe must treat them:
 
 - **A card answers nothing until it's authenticated.** After it's inserted, a card ignores every
   command but MagicGate's, until the BIOS's MCMAN has authenticated it. So the loader has MCMAN
-  look at both slots first, through libmc. MCMAN uses SEND1 0xFFC00505 and SEND2 0x000201F4.
+  look at both slots first, through libmc.
 - **A transfer must be exactly as long as the reply.** One that stops short leaves the card in the
-  middle of the command, and it answers nothing after that until it's reinserted. The replies are
-  the command's bytes, then the acknowledge (0x2B), then any data and its checksum, then the
-  terminator: a probe is 4 bytes, the specs 13, a read address 9, a read 6 more than its data.
-- **MCMAN sets the terminator to 0x5A.** A card starts at 0x55; the suite leaves it at 0x5A.
+  middle of the command, and it answers nothing after that until it's reinserted.
+- **MCMAN sets the terminator to 0x5A.** A card starts at 0x55, and MCMAN checks for it.
 
-The specs are 512-byte pages, 16 to a block, 16384 pages, as the emulator had them. What it had
-wrong:
+A reply is the command's bytes, during which the card answers 0xFF, then the acknowledge (0x2B),
+then any data and its checksum, an XOR, then the terminator: a probe is 4 bytes, the specs 13, a
+read address 9, a read 6 more than its data. A reply ending in 0x66 is an error (*observed* in
+MCMAN). Asking for the terminator answers `FF FF 2B term term`, and setting it ends with the new
+one. The specs are 512-byte pages, 16 to a block, 16384 pages.
 
-- **While the command's bytes go out,** the card answers 0xFF; the emulator gave 0.
-- **Asking for the terminator** answers `FF FF 2B term term`, the acknowledge straight after the
-  command; the emulator lost the acknowledge under the terminator.
-- **Setting the terminator** ends its reply with the new one; the emulator used the old one.
+The emulator had answered 0 while the command went out, lost the terminator request's acknowledge
+under the terminator, and ended a set with the old one; all three are fixed, and the rest matched.
+Its replies were first read out of SECRMAN and MCMAN in the ROM, where the acknowledge's place
+differed from memory.
 
-## The drive controller
+**MagicGate** is stubbed. *Observed.* Each of MCMAN's `0xF0` authentication steps has its own
+shape: steps 1, 2, 4, 0xF, 0x11 and 0x13 send data, 6, 7 and 0xB take data, and the rest only
+acknowledge. SECRMAN asks the drive to verify the card with S commands `0x80` to `0x8F` and tests
+only the first result byte, so the emulator answers all of them with zeros and any card passes.
+Software that wants a real signature won't get one. None of it is probed: it would talk to the
+console's card, and it's copy protection.
 
-The drive suite sends the CDVD's S commands that only read, through its registers as CDVDMAN does,
-with interrupts off: the drive controller's version (0x03 with 0x00), the clock (0x08), the model
-(0x17), the question about DVDs CDVDMAN asks at boot (0x15), and the console's settings, opened
-for reading, a block read and closed (0x40, 0x41, 0x43). Every command finishes, with the status
-register's bits before and after and the number of result bytes as the emulator gives them.
+## The CDVD
+
+The drive's registers are at `0x1F402000`, and on both buses. *Observed:* OSDSYS reads the disc's
+type at `0x1F40200F` from the EE.
+
+- **The S status's bit 6 means *no* result.** *Observed.* The IOP drains old results until bit 6
+  of `0x1F402017` is set, so a register reading zero says a result is always waiting.
+
+### The drive controller's S commands
+
+*Measured* by the drive suite, which sends the S commands that only read through the registers as
+CDVDMAN does, with interrupts off: the controller's version (0x03 with 0x00), the clock (0x08), the
+model (0x17), the question about DVDs CDVDMAN asks at boot (0x15), and the console's settings,
+opened for reading, a block read and closed (0x40, 0x41, 0x43). Every command finishes, with the
+status register's bits before and after and the number of result bytes as the emulator gives
+them.
 
 The values are the console's own, and this one is another model than the emulator's BIOS, so they
 aren't compared: its controller is version 1.2.4 (`01 02 04 00`), against the emulator's
@@ -106,35 +308,53 @@ aren't compared: its controller is version 1.2.4 (`01 02 04 00`), against the em
 
 Two more every game sends match exactly, results included: 0x05, which clears the sticky status
 register (0x0B, 0x1E before it here, with a disc in the drive) and answers 0, and 0x1B, which
-cancels a power-off and answers 0. The commands from 0x80 to 0x88, and 0x8F, which games send too,
-are MagicGate's authentication of memory cards; they're left alone, as they'd talk to the card
-in the console and are copy protection.
+cancels a power-off and answers 0.
 
-## Boot certification
+**The console's settings** are written with S command `0x42` and fit in one checksummed block.
+*Observed.* After the BIOS's first-run setup, one 16-byte block is non-zero: area 1, block 1,
+`30 21 81 0E`, zeros, and a last byte of `E0`, the sum of the others. The area and block are a
+reading of what OSDSYS sends, not documented. `--config` keeps them.
 
-Started through ps2link, the console's drive never said it was ready, so every read failed:
-`sceCdRead` returned 0, `sceCdDiskReady(1)` said not ready (6) however long it was given, and
-`sceCdInit`, which waits for the drive without limit, hung the console. The drive itself was well:
-spinning, paused (0x0A), and knowing the disc for a PS2 DVD (0x14). Its N status register read
-0x0A and never set 0x40, the ready bit every N command waits for. A break didn't change it, nor
-did opening and closing the tray, and a standby written straight to it was busy for a millisecond
-and then refused (CDVDMAN's error 0x13, not ready).
+### Boot certification
+
+*Measured.* Started through ps2link, the console's drive never said it was ready, so every read
+failed: `sceCdRead` returned 0, `sceCdDiskReady(1)` said not ready (6) however long it was given,
+and `sceCdInit`, which waits for the drive without limit, hung the console. The drive itself was
+well: spinning, paused (0x0A), and knowing the disc for a PS2 DVD (0x14). Its N status register
+read 0x0A and never set 0x40, the ready bit every N command waits for. A break didn't change it,
+nor did opening and closing the tray, and a standby written straight to it was busy for a
+millisecond and then refused (CDVDMAN's error 0x13, not ready).
 
 What it was waiting for is boot certification: S command 0x1A, with four bytes from
 `rom0:ROMVER`, the version's two numbers and the region and type letters (1, 10, `A`, `C` here).
 The browser sends it at power-on; booting into ps2link skipped it. After it the N status reads
 0x4A, ready, and stays so until the console is turned off. The command answers 0 on this console,
-though it worked; the emulator answers 1. The disc suite certifies first, so it works however the
-console was started.
+though it worked; the emulator answers 1, and doesn't require it before reads, as the browser
+certifies at boot anyway. The disc suite certifies first, so it works however the console was
+started.
 
-## Reading the disc
+### Booting a disc
 
-The disc suite reads through CDVDMAN's `sceCdRead` and times each read from the call until
-`sceCdSync` says it's done, polling without sleeping, in the IOP's clock. It keeps an FNV-1a hash
-of each read, never the sectors, and every hash matches the ISO the emulator reads. CDVDMAN sends
-a read of up to 64 sectors to the drive as one N command, so up to there these are the drive's
-own times. They repeat from run to run within a few percent, except where a seek's start differs.
-More experiments, not in the suite, read with pauses between, at other sizes and alignments.
+- **A disc's key spells out its boot program.** *Observed.* OSDSYS reads the disc key twice, in
+  modes 75 and 3075, and rejects a key whose first five bytes are zero or differ between reads. It
+  then rebuilds a name such as `SLUS_123.45` from the key's bits, to compare with `BOOT2` in
+  `SYSTEM.CNF`. A disc image has no key, so the emulator works it out from that file, as the drive
+  does when a disc goes in. The program's name has to have that form, so a disc can't boot
+  `MYGAME.ELF`. The comparison with `SYSTEM.CNF` is inferred from the routine beside the key
+  check, and hasn't been tried with a mismatch.
+- **On a DVD, the path table is at sector 257.** *Observed.* CDVDMAN ignores the path table's
+  location in the volume descriptor. A homemade image without one there falls back to the menu,
+  though the same files boot as a CD.
+
+### Reading the disc
+
+*Measured* by the disc suite, which reads through CDVDMAN's `sceCdRead` and times each read from
+the call until `sceCdSync` says it's done, polling without sleeping, in the IOP's clock. It keeps
+an FNV-1a hash of each read, never the sectors, and every hash matches the ISO the emulator reads.
+CDVDMAN sends a read of up to 64 sectors to the drive as one N command, so up to there these are
+the drive's own times. They repeat from run to run within a few percent, except where a seek's
+start differs. More experiments, not in the suite, read with pauses between, at other sizes and
+alignments.
 
 A PS2 answers like this, at the maximum spindle speed:
 
@@ -173,7 +393,7 @@ A PS2 answers like this, at the maximum spindle speed:
 - **Changing the spindle speed** costs a seek of 100 to 450 ms. At x1 (spindle setting 2),
   16 sectors took 17 to 146 ms; at the others, 9 to 10 ms.
 
-## Reading as a game does
+### Reading as a game does
 
 The BIOS's CDVDMAN, which the probe runs under, reads a DVD with N command 0x06, as if it were a
 CD. A game brings a newer CDVDMAN, which reads with 0x08 instead: whole 2064-byte sectors, at
@@ -216,16 +436,19 @@ and the first and last sectors' 12-byte headers and 4-byte EDCs, which hold none
 - **Changing speed costs a seek:** 100 ms to 0x02 and 205 ms to 0x83 here. Seeks themselves
   take about what they did with 0x06.
 
-## The table of contents, and the drive's other commands
+### The table of contents, and the drive's other commands
 
-The `toc` suite reads the table of contents through CDVDMAN's `sceCdGetToc`, N command 0x09,
-three times, and times seeks (0x05), pauses (0x04), stops (0x03) and standbys through CDVDMAN,
-with the drive's status before and after.
+*Measured* by the `toc` suite, which reads the table of contents through CDVDMAN's `sceCdGetToc`,
+N command 0x09, three times, and times seeks (0x05), pauses (0x04), stops (0x03) and standbys
+through CDVDMAN, with the drive's status before and after.
 
 - **A DVD's table of contents is PCSX2's layout, with an EDC.** Of its 2064 bytes, the first
   2060 match PCSX2's, the physical format information with the first layer's last sector, and
   the last four are an EDC over them, as a sector's is. The emulator had 0 there. It takes 1.5 to
-  1.7 s when the drive has to spin up first, and 144 ms when it doesn't.
+  1.7 s when the drive has to spin up first, and 144 ms when it doesn't. A CD's table, in the
+  emulator, is PCSX2's too, unmeasured: first and last tracks and the lead-out, then each track's
+  type (0x41 for mode 1, 0x61 for mode 2, 0x01 for audio) and start, in BCD minutes, seconds and
+  frames from 00:02:00, track n at byte 10n + 30.
 - **A seek on its own takes 45 ms less than a read's,** and 8.5 ms at least: 8.5 ms for 15
   sectors, 23 for 983, 126 for 300,000. The drive is left there with nothing read, so the read
   that follows still takes 50 to 70 ms, the shortest seek. The emulator had seeks done at once,
@@ -236,7 +459,7 @@ with the drive's status before and after.
   though, comes back in 1.3 ms. A standby from paused takes 300 ms. The emulator keeps the status
   at 0x0A and doesn't stop; no game measured sends a stop or a standby, so it's left so.
 
-## How the emulator times a DVD's reads
+### How the emulator times a DVD's reads
 
 `src/iop/dvd_timing.cpp` models the window: after a seek it holds the 64 sectors from the read's
 block; a read that starts in it waits for its sectors as the drive reads on at the rate for its
@@ -255,87 +478,42 @@ The disc suite scores each read's time: 84 of its 108 are within a quarter of th
 - streaming from partway into a block, whose pauses fit no rule found yet;
 - the window filling after a seek: a read just past a single sector that seeked takes 5 to 9 ms
   more, where the model has the window there at once;
-- the occasional pauses while streaming on blocks, which the model spreads out as a steady rate.
+- the occasional pauses while streaming on blocks, which the model spreads out as a steady rate;
+- N 0x08's pauses every 64 sectors, and its slower 64-sector reads.
 
-Nor does the emulator require boot certification before reads; the BIOS's browser certifies at
-boot anyway.
+With these times a game loads as late as on a console, and input that was timed against a fixed
+read time lands on other screens: the game recipes wait for what the game does instead.
 
-With these times a game loads as late as on a console: the system check's DVD loads its program
-0.35 s later than before, and Final Fantasy X's recipe, whose presses were timed against reads
-of 0.54 ms, lands on other screens and stalls at a memory card prompt. The game recipes, the
-census and the benchmark ran with a flag that brought back the fixed time until their presses
-were turned into steps that wait for what the game does; since 2026-11-20 every run reads as a
-console does.
+### Disc images
 
-## The IOP's own timing
+*In the emulator,* `--disc` takes an `.iso` of 2048-byte sectors, a `.bin` of raw 2352-byte ones,
+found by the sync pattern at its start, or a `.cue` sheet over one or more `.bin` files, with
+tracks in modes 1 and 2, audio, pregaps the files leave out, and INDEX 00 before INDEX 01. A CD
+read can ask for 2328 bytes a sector, from the data on, or 2340, from the header; for an image
+with only the data, the sync, header and form 1 subheader are made up around it. A dual-layer DVD
+image holds both layers in turn: the first layer's volume descriptor gives its size, and the
+second starts with a volume descriptor of its own, as PCSX2 finds it. Reads from the second layer
+report layer 1 and number its sectors from 0x30000 again.
 
-`scripts/iop-timing` times the IOP's core: `tests/hardware/iop_timing/iop_timing.c`, an IOP module
-that `iop_timing_loader.c` loads from `host:`, runs loops of one instruction or a short group,
-written 16 times, against a 32-bit timer counting the IOP's clock (36.864 MHz, an eighth of the
-EE's), each the fastest of 8 runs with interrupts off. The timer is the kernel's TIMRMAN's, asked
-for with `AllocHardTimer(SYSCLOCK, 32, 1)`; it handed out the one at `0x1F801490`. The answers are
-in `tests/hardware/results/iop-timing.out.gz`. Every figure here is in IOP cycles, with the loop's
-own three instructions taken off; most come out whole.
+## Open
 
-| What | Cycles |
-|---|---|
-| ALU work, chained or not; COP0 reads; branches, taken or not; JAL and JR | 1 each, no penalty for a taken branch |
-| MULT, then MFLO at once | 8 the pair when MULT's first operand (rs) is within −2,048 to 2,047; 11 within −2^20 to 2^20 − 1; 15 otherwise. The second operand doesn't matter |
-| MULTU, then MFLO | the same, with rs taken unsigned: below 0x800, below 0x100000, the rest |
-| DIV or DIVU, then MFLO | 38, whatever the operands |
-| MULT with 8 instructions before MFLO; MULT after MULT | no wait |
-| Loads, KSEG0, repeated from one address | 1 |
-| Loads, KSEG0, a chain round a ring of up to 1 KB | 2 a load and its delay slot: no wait |
-| Loads, KSEG0, a chain round a bigger ring, a word every 4 bytes | 4 a load and its delay slot |
-| Loads, KSEG0, a chain a word every 8 bytes / every 16 or more | 6.03 / 9.78 |
-| Loads, KSEG1 (uncached), repeated or chained | 7 a load; 8 a chained load and its slot |
-| Loads and stores, the scratchpad at `0x1F800000` | 1 |
-| Stores to main memory, KSEG0 or KSEG1, back to back | 2 each; two stores followed by four ALU instructions don't wait |
-| Register reads: INTC, the DMAC's DPCR, a timer, SIO2 | 4.94 |
-| Register reads: the CDVD's N status / the SIF's SMFLG / the SPU2's ATTR | 6.94 / 7.94 / 38.44 |
-| Straight-line code up to 2,048 instructions, called again and again | 1.01 to 1.05 an instruction |
-| The same, 2,560 / 3,072 / 3,584 / 4,096 instructions | 1.52 / 1.83 / 2.00 / 2.08 |
-| Code fetched through KSEG1 | 6.06 an instruction |
-| A load that misses the data cache, a line on from the last, then three instructions that don't use it / the third using it / a load from the same line | 8.84 / 10.04 / 12 the group of four |
-| Loads from the BIOS ROM through KSEG1 / KSEG0 | 34.13 back to back / 1.19: KSEG0's are cached |
-| A call through a register to a function in the ROM that only returns (`jr $ra`, `nop`), through KSEG1 / KSEG0 | 68 / 4 the call: 33 for each instruction fetched from the ROM uncached |
-
-What that says:
-
-- **The multiplier stops early** by the size of rs alone, as the PlayStation's R3000A is known to:
-  MFLO waits 6, 9 or 13 cycles after MULT issues, and 36 after DIV. A second MULT doesn't wait for
-  the first.
-- **There's a data cache of 1 KB, with lines of 16 bytes**, on main memory through KSEG0: loads
-  round a ring of 1 KB never wait, and from 2 KB every new line costs about 8 cycles, once every
-  four words when they're read in order. Stores go through to memory, two cycles each, through a
-  buffer that holds at least two. It's beside the scratchpad, which answers in a cycle too.
-- **The instruction cache holds about 8 KB**: runs of 2,048 instructions stay in it, and longer
-  ones miss more the longer they are, as a direct-mapped cache does, until 4,096 miss throughout,
-  at about 4.3 cycles a line of four instructions.
-- **A slow load stalls the pipeline at once**, but its last cycle overlaps the next instruction
-  when that doesn't need it: an INTC read followed by three independent instructions costs 2.94
-  cycles more than they do, against 4 when the third uses it or another load follows. An
-  uncached load is the same with 4.87 and 6.
-- **A miss fills its line for about 10 cycles**: its own word comes as an uncached load's does,
-  after 6, but another load, even from the same line, waits for the whole line.
-
-`src/iop/iop_timing.h` charges all of this in both machines, and `scripts/iop-timing` gives the
-console's figures to within 10% everywhere but one: a miss followed only by work that doesn't
-need it, 2.53 an instruction against 2.26, as the fill's 10 cycles are fitted to the chains of
-loads, which run within 2%. Taken without measuring: both caches direct-mapped, the instruction
-cache's lines 16 bytes as the data cache's are, the ROM's lines when they're cached, and stores to
-registers as main memory's.
-
-The IOP boots from the ROM through KSEG1, so at 33 cycles an instruction its boot takes the
-console's time now, and everything after it starts later: the BIOS menu reaches `rom1:DVDID` 1.5 s
-in where it had taken 0.7 s, and the disc boots load their programs 1.65 s later. With it, the SIF's round trips from the EE (`scripts/sif-probe`)
-come within 5% of the console's: the command 6,006 cycles against 5,738 and an RPC 19,024 against
-18,330, where they had been 15% to 30% short, and the mailbox 246 against 284, where it had been
-134.
-
-## Not compared
+What isn't known or isn't compared yet:
 
 - **The sticks.** An untouched DualShock 2's sticks rest a little off centre (0x86, 0x7A, 0x73
   and 0x84 on this one), so an analog reply's four stick bytes aren't compared.
-- **RECV3.** It reads 0x150000 after these 21-byte transfers, and 0x30000 after PADMAN's of 5,
+- **`RECV3`.** It reads 0x150000 after these 21-byte transfers, and 0x30000 after PADMAN's of 5,
   by no rule found yet. The emulator gives 0.
+- **How long an SIO2 transfer takes.** The emulator answers at once and delays only the interrupt.
+- **The core's unmeasured details:** whether the caches are direct-mapped, the instruction cache's
+  line size, the ROM's lines when cached, and stores to registers.
+- **The SIF's latency.** The reference's fixed 512 EE cycles is unfitted now that the IOP's speed
+  is right; the SIF's FIFO depth and tag rules are unverified.
+- **`DMACINTEN`'s reset value,** and whether the SIF needs its SBUS interrupts.
+- **The timers' gates,** which aren't modelled.
+- **The CDVD's writes to `0x1F402006` and `0x1F40203A`,** whose purpose isn't known.
+- **Why the drive streams four times slower from partway into an ECC block,** and why N 0x08's
+  reads pause every 64 sectors and, at speed 0x02, stream slower towards the outside.
+- **The drive's spin up, its stopping when left alone, and spindle speed changes,** measured in
+  part and not modelled.
+- **The EE's accesses to `0x1F80xxxx`,** dropped.
+- **MagicGate and DNAS,** left alone on purpose.

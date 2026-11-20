@@ -295,7 +295,8 @@ yet.
 | CDVD N 0x08 timing | Pauses every 64 sectors, by speed byte 0x02 or 0x83; slower 64-sector reads | Measured |
 | CDVD read-ahead | A window of four ECC blocks from where a read began, moving on 32 sectors at a time | Modelled |
 | CDVD read timing | 1.1 ms at least; streaming 8 to 13 MB/s on ECC blocks, 2.4 off them and for long reads; seeks of 47 to 201 ms by distance | Modelled; 84 of 108 within a quarter; spin up, speed changes and unaligned streaming open |
-| EE to IOP round trips | Mailbox 284 cycles, SIF command 5,738, RPC 18,330 (medians) | Mailbox within 6%; command and RPC off by the lookahead and the CPUs' speed ([discoveries.md](../../docs/discoveries.md#how-long-the-ee-waits-for-the-iop)) |
+| EE to IOP round trips | Mailbox 284 cycles, SIF command 5,738, RPC 18,330 (medians) | Within 5% of the console once the IOP's timing was modelled; the reference's latency unfitted |
+| IOP core timing | Multiplier early-out, a 1 KB data cache, an 8 KB instruction cache, uncached memory, ROM and register waits, the store buffer | Modelled; within 10% but one test |
 
 ### The SPU2, in [spu2-hardware.md](../../docs/spu2-hardware.md)
 

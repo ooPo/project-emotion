@@ -884,6 +884,9 @@ fault becomes a small test, run on the PS2, fixed, and documented.
       as what runs with no flags; `--timed-ee`, `--instant-disc` and the default machine's hashes gone
 - [ ] The JIT's timing closer to the console: misses, uncached stores, MULTs back to back,
       pairing across blocks
+- [ ] Each part's knowledge in one document, by how it's known and what the emulator does, with
+      [discoveries.md](discoveries.md) telling only the surprises: the IOP done
+      ([iop-hardware.md](iop-hardware.md)); then the SPU2, the EE, VU, VIF, GS and IPU
 
 ## Testing
 

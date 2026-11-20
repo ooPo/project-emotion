@@ -2,18 +2,21 @@
 
 Things that surprised us while building this emulator, kept as a companion to
 the Sony manuals and [ps2tek](https://psi-rockin.github.io/ps2tek/). Newest
-entries go at the end of each section.
+entries go at the end of each section. What's known of a part, surprising or not,
+is in its own document, such as [iop-hardware.md](iop-hardware.md); an entry here
+tells the story and links there.
 
 Each entry says how it's supported:
 
+- **Measured:** on a console, by a probe in `tests/hardware`.
 - **Observed:** seen in a trace, in the BIOS image, or on screen.
 - **Manual:** stated in a Sony manual.
 - **ps2tek:** stated there.
 - **Recalled:** from memory of how other emulators behave, so it's the weakest
   evidence and needs confirming.
 
-Nothing here has been checked on a real console yet. A behaviour that "works"
-only shows that the emulator and the BIOS agree with each other.
+Anything but a measurement shows only that the emulator and the BIOS, or a game,
+agree with each other.
 
 ## Booting the BIOS
 
@@ -237,6 +240,9 @@ with depth values as it went. The emulator was right, and our program was wrong.
 
 ## IOP and SIF
 
+What's known of the IOP's hardware is in [iop-hardware.md](iop-hardware.md); these are the
+surprises on the way.
+
 ### The BIOS boots a browser across two CPUs before any graphics
 
 *Observed.* With the DMA and interrupt path in place, the EE asks the IOP over
@@ -246,56 +252,23 @@ anything is drawn.
 
 ### One missing reset value stopped the whole handshake
 
-*Inferred.* The first SIF1 packet arrived and channel 10 finished, but no DMA
-interrupt followed, because `DMACINTEN` bit 0 gates every channel interrupt and
-the BIOS never writes it. ps2tek gives no reset value. Starting it at 1 let the
-boot continue through two kernel restarts, so 1 is inferred from behaviour.
-
-### Interrupts expose the load delay
-
-*Reasoned, not observed failing.* An interrupt between a load and its delay slot
-must let the load land first. Otherwise the handler saves the stale register and
-restores it on return, losing the load.
-
-### The IOP's console is a list of addresses
-
-*Observed.* The IOP has no console device, so ps2tek's method watches for the
-print routines' addresses. It works on this BIOS, but other code lands on those
-addresses after the reboot with nonsense sizes, which needs a guard. One garbled
-line in the output shows the capture isn't perfect.
-
-### EE addresses `0x1F80xxxx` are still dropped
-
-*Observed.* The EE touches the IOP's register page, such as `0x1F801470`, and
-those accesses are currently dropped on its bus. Whether it also programs the
-IOP's DMA registers there isn't settled, since the trace doesn't name the CPU.
-The boot gets through regardless.
+*Inferred.* The first SIF1 packet arrived and its channel finished, but no interrupt followed:
+the IOP DMAC's `DMACINTEN` gates every channel's interrupt, the BIOS never writes it, and nothing
+gives its reset value. Starting it at 1 let the boot go on
+([iop-hardware.md](iop-hardware.md#booting-and-the-sif)).
 
 ### OSDSYS only opens a pad it's told is connected
 
-*Observed, by reading the code in RAM.* An OSDSYS thread at `0x206E00` calls
-`padPortOpen` only when `padGetConnection` says a slot is connected. padman sets
-that from a detection pass every 30 frames, which first asks sio2man to select the
-slot. mtapman hooks that request, so multitap state decides whether a plain pad is
-ever polled. A wrong multitap answer stops the pad with no error anywhere.
+*Observed, by reading the code in RAM.* OSDSYS polls a pad only when PADMAN says the slot is
+connected, which hangs on MTAPMAN's answer about a multitap, so a wrong multitap answer stops a
+plain pad with no error anywhere
+([iop-hardware.md](iop-hardware.md#whether-a-pad-is-polled-at-all)).
 
 ### SIO2's status has to be ready as soon as the start bit is set
 
-*Observed.* `SIO2MAN` writes `CTRL` with bit 0, then reads `RECV1`, `RECV2` and
-`RECV3` straight away, and handles the interrupt afterwards. With the status
-delivered at the end of a transfer, it read zero, which means "everything
-answered". mtapman then believed in a multitap with zero slots, and slot 0 failed
-on every port, so a plain pad was never polled. Results are now computed on the
-start write, and only the interrupt is delayed. Whether real hardware is this fast
-isn't known, only that this BIOS depends on the status being there.
-
-### `RECV1` has a bit for each command
-
-*Inferred from mtapman.* It tests bit 16 + n to see whether command n got an
-answer, and padman sends both ports in one transfer, so one value for the whole
-transfer lets an empty port hide the pad. Only `0x1100` and `0x1D100` are
-documented, so `0x2D100` for command 1 is derived. Keeping `RECV1` across a reset
-is also inferred.
+*Observed.* SIO2MAN reads `RECV1` to `RECV3` straight after writing the start bit. Status given
+at the end of a transfer read as zero, "everything answered", so MTAPMAN believed in a multitap
+with no slots and a plain pad was never polled ([iop-hardware.md](iop-hardware.md#sio2)).
 
 ### First-run setup needs no memory card
 
@@ -303,12 +276,6 @@ is also inferred.
 User Preferences and a settings message to the main menu, with memory cards
 reported absent. The settings go through CDVD S command `0x42`, and with them saved
 by `--config`, a boot reaches the menu with no presses.
-
-### The console's settings fit in one checksummed block
-
-*Observed.* After first-run setup, one 16-byte block is non-zero: area 1, block 1,
-`30 21 81 0E`, zeros, and a last byte of `E0`, which is the sum of the others. The
-area and block parameters are my reading of what OSDSYS sends, not documented.
 
 ### OSDSYS's entry point is a good place to start a program
 
@@ -325,11 +292,10 @@ also shows that entering the Browser works without a memory card.
 
 ### `li $0, n` marks every IOP import
 
-*Observed.* A linked import stub is `j function` with `li $0, n` in its delay slot.
-Writing to `$0` does nothing, so that instruction appears nowhere else in practice,
-and the module's name sits in a header just before the stubs. Catching it finds
-every call between modules with no addresses, and it survives IOP reboots. It costs
-nothing on other instructions. This is how `host:` is served.
+*Observed.* A linked import stub is `j function` with `li $0, n` in its delay slot, an
+instruction that does nothing and appears nowhere else, so catching it finds every call between
+modules. That's how `host:` is served
+([iop-hardware.md](iop-hardware.md#watching-the-iops-software)).
 
 ### Retail BIOSes have no `host:` device
 
@@ -344,53 +310,29 @@ EE-side wait and a CDVD fault. Dumping RAM, profiling per instruction and
 disassembling padman and mtapman found the real path, and the register log settled
 it in one run.
 
-### Answering `0x1A` didn't change the boot
-
-*Tried.* CDVD S commands `0x17` and `0x1A` now return nine zeros and a 1, which is
-my memory of `sceCdReadModel` and `sceCdBootCertify`. Frames are unchanged.
-
 ### A start bit outranks the reset bits in `SIO2_CTRL`
 
-*Observed.* `SIO2MAN` keeps `0x3BC` in `CTRL` and starts a transfer with `0x3BD`,
-so bits 2 and 3 are set on the start write as well. Treating those as a reset threw
-away the bytes DMA had just queued, so every controller command arrived empty and
-OSDSYS never saw a pad. The language screen looked fine throughout. With the fix,
-memory card and multitap probes run, and a multitap query repeats about every 37
-million cycles, but no pad command has been sent yet.
+*Observed.* SIO2MAN starts a transfer with `0x3BD`, its reset bits set too. Taking them as a
+reset threw away the bytes DMA had just queued, so every controller command went out empty, while
+the language screen looked fine throughout ([iop-hardware.md](iop-hardware.md#sio2)).
 
 ### A disconnected peripheral still has to answer
 
-*Observed.* After `rmreset start`, the IOP sends one SIO2 command to the infrared
-port and spins on `RECV1` forever if it stays zero. Reporting ps2tek's
-disconnected value, `0x1D100`, lets the browser's modules load, so having nothing
-plugged in isn't the same as having no hardware.
+*Observed.* After `rmreset start`, the IOP spins on `RECV1` for an infrared port's answer while
+it reads zero. Nothing plugged in isn't the same as no hardware: it answers `0x1D100`
+([iop-hardware.md](iop-hardware.md#sio2)).
 
 ### CDVD's S status inverts "no data"
 
-*Observed.* The IOP drains old results until bit 6 of `0x1F402017` is set, and
-that bit means *no* data. An unmapped register reads as zero, which says data is
-always waiting, so the IOP looped on it indefinitely.
-
-### Giving DMA channels no peer a way to finish
-
-*Decision.* Channels for the SPU, SIO2 and others now finish after the time their
-`BCR` implies, without moving data. OSDSYS's SPU driver still prints
-`SPU:T/O [wait (SPU2_STATX_DREQ)]`, so this only keeps the boot moving. The SPU's
-registers now exist, with bit 7 of its status always set, and the timeouts drop
-to a handful. Nothing behind them plays sound.
+*Observed.* Bit 6 of the S status means *no* result, so an unmapped register reading zero said a
+result was always waiting, and the IOP drained it forever
+([iop-hardware.md](iop-hardware.md#the-cdvd)).
 
 ### The browser's first drawing request is VIF1
 
 *Observed.* With the SPU registers in place, a long boot starts DMA channel 1
 after probing `rom1:DVDID`. That's the first time OSDSYS has asked for graphics
 hardware, and it goes through the vector path rather than straight to the GIF.
-
-### SIF details taken from memory of other emulators
-
-*Unverified.* ps2tek doesn't cover these, so they come from memory of PCSX2 and
-DobieStation, and the boot only shows they are good enough: sizes rounding up to
-quadwords, either top tag bit ending a transfer, the EE tag sitting in the first
-two words of a quadword, and the FIFO depth of 8 quadwords.
 
 ## Vector path
 
@@ -520,56 +462,31 @@ late left one corrupt row above a pass boundary, because the next pass had alrea
 ### Memory card replies were read out of the BIOS
 
 *Observed.* What I remembered of the card protocol put the `0x2B` acknowledge at index 1.
-`SECRMAN` and `MCMAN` are in ROM, and they show otherwise: a plain command ends in the
-acknowledge and terminator, and one carrying data has the acknowledge ahead of the data
-and an XOR checksum in its place. A reply's last byte being `0x66` means an error.
-`MCMAN` changes the terminator from `0x55` to `0x5A`, and checks for it.
-
-Each `0xF0` authentication step has its own shape: steps 1, 2, 4, 0xF, 0x11 and 0x13 send
-data, 6, 7 and 0xB take data, and the rest only acknowledge.
-
-### MagicGate is stubbed
-
-*Inferred.* `SECRMAN` asks the mechanism to verify the card with S-commands `0x80` to
-`0x8F`, and only tests the first result byte. All of them answer with zeros, so the card
-sends no real data and any card passes. Software that wants a real MagicGate signature,
-as opposed to `SECRMAN`'s pass, won't get one.
+SECRMAN and MCMAN in the ROM show otherwise, and later a console agreed but for three details
+([iop-hardware.md](iop-hardware.md#the-memory-card)).
 
 ### The SIO2 queue stops at the first empty slot
 
-*Observed.* `sio2man` doesn't clear the queue. Running all 16 slots reran stale commands
-from longer transfers, whose missing peripherals set `RECV1`'s high bits, and `SECRMAN`
-rejected the transfer even though the card had replied correctly.
-
-### SIO2 commands have separate send and receive lengths
-
-*Observed.* A command has a send length at bit 8 and a receive length at bit 18. Under
-DMA, each command takes up a whole block in both directions: `MCMAN` uses 144-byte blocks,
-so input past the send length is thrown away and replies are padded.
+*Observed.* SIO2MAN doesn't clear the queue. Running all 16 slots reran stale commands, whose
+missing peripherals set `RECV1`'s high bits, and SECRMAN rejected a transfer the card had answered
+correctly ([iop-hardware.md](iop-hardware.md#sio2)).
 
 ### A disc's key spells out its boot program
 
-*Observed.* OSDSYS reads the disc key twice, with modes 75 and 3075, and rejects a key
-whose first five bytes are zero or differ between reads. It then rebuilds a name such as
-`SLUS_123.45` from the key's bits, to compare with `BOOT2` in `SYSTEM.CNF`. A disc image
-has no key, but it can be worked out from that file, which is what the drive does when a
-disc goes in. The program's name has to have that form, so a disc can't boot `MYGAME.ELF`.
-
-The check of the name against `SYSTEM.CNF` is inferred from the comparison routine beside
-the key check, and hasn't been tried with a mismatch.
+*Observed.* OSDSYS rebuilds a name such as `SLUS_123.45` from the disc key's bits, to compare
+with `BOOT2` in `SYSTEM.CNF`, so a disc can't boot `MYGAME.ELF`, and an image's key has to be
+worked out from that file ([iop-hardware.md](iop-hardware.md#booting-a-disc)).
 
 ### OSDSYS reads the disc type from the EE
 
-*Observed.* The drive looked like it was being ignored. The warning was
-`unmapped read at 0x1f40200f` on the EE's bus: OSDSYS reads that register directly, so
-the drive's registers have to be mapped on both buses.
+*Observed.* The drive looked ignored, until a warning showed OSDSYS reading `0x1F40200F` on the
+EE's bus: the drive's registers are on both ([iop-hardware.md](iop-hardware.md#the-cdvd)).
 
 ### A DVD's path table is at a fixed sector
 
-*Observed.* On a DVD, CDVDMAN ignores the path table location in the volume descriptor
-and reads sector 257. A homemade image without one there fell back to the menu, even
-though the same files boot as a CD. It also reads DVDs with N command `0x06`, not `0x08`,
-at least for opening files, so `0x08`'s sector header hasn't been tested against the BIOS.
+*Observed.* On a DVD, CDVDMAN ignores the volume descriptor and reads the path table at sector
+257, so a homemade image boots as a CD and not as a DVD until one's there
+([iop-hardware.md](iop-hardware.md#booting-a-disc)).
 
 ### SPU2 status and the BIOS's sound drivers
 
@@ -588,12 +505,9 @@ silent run with every voice keyed on correctly, since both cores write `0xC000`.
 
 ### Halfword writes to IOP DMA registers
 
-*Observed.* `CLEARSPU` writes `BCR`'s block size and count as two halfwords, unlike the
-drivers seen so far, and the register file kept only the count. Channel 4 showed `BCR`
-`0x00300000`, which read as a 12 MB transfer.
-
-*Decision.* Channel registers now take a mask, so that a partial write merges. Global
-registers ignore it, because `DICR`'s flags clear on a write of 1.
+*Observed.* CLEARSPU writes a channel's `BCR` as two halfwords, and keeping only the last one
+read as a 12 MB transfer. Channel registers now merge partial writes
+([iop-hardware.md](iop-hardware.md#dma)).
 
 ### How the BIOS's sound starts
 
@@ -1722,32 +1636,6 @@ JIT comparing each block's words against code memory before running it is 3.5%, 
 byte buffer 1.9%. Neither is free to remove: the first needs every writer of VU1's code memory
 to say so, or a stale block runs, and the second is part of saved states.
 
-### Disc images beyond plain sectors
-
-*Decision.* `--disc` takes an `.iso` of 2048-byte sectors, a `.bin` of raw 2352-byte ones, found by
-the sync pattern at its start, or a `.cue` sheet over one or more `.bin` files, with tracks in
-modes 1 and 2, audio, pregaps the files leave out, and INDEX 00 before INDEX 01. A raw sector's
-data starts after its header, which says whether it's mode 1 or 2. A CD read can ask for 2328
-bytes a sector, from the data on, or 2340, from the header; for an image with only the data, the
-sync, header and form 1 subheader are made up around it. The system checks boot the homemade CD
-as raw sectors through a cue sheet too, to the same picture and loading at the same cycle.
-
-*Decision.* GetToc now returns a real table of contents, in PCSX2's layout, which hasn't been
-checked on hardware. A CD's lists its first and last tracks and its lead-out, then each track's
-type (0x41 for mode 1, 0x61 for mode 2, 0x01 for audio) and start, in BCD minutes, seconds and
-frames from 00:02:00. PCSX2 puts track n at byte 10n + 30, so track 1 starts at byte 40, ten past
-where the lead-out's entry ends. A DVD's is its physical format information: fixed bytes, and the
-last sector of the first layer, counted from 0x30000.
-
-*Decision.* A dual-layer DVD image holds both layers in turn. The first layer's volume
-descriptor gives its size, and the second layer starts with a volume descriptor of its own, as
-PCSX2 finds it. Reads from the second layer report layer 1 and number its sectors from 0x30000
-again.
-
-*Observed.* A read's sector size is in its parameters, which the drive already keeps in saved
-states. They now stay until the read's seek ends, rather than a new field holding the size, so
-existing states still load.
-
 ### The SPU2's voices, as the PlayStation's
 
 *Decision.* The SPU2's voices now do what psx-spx describes for the PlayStation's SPU, which they
@@ -2294,53 +2182,34 @@ put a header between macroblocks, so the generator now avoids it.
 
 ### A probe on the IOP, and the pad measured
 
-*Measured.* The probes so far ran on the EE. The IOP probe is an IOP module, which a small EE
-program loads from `host:` after the BIOS's SIO2MAN, and which writes its answers back to `host:`;
-the emulator runs the pair too, its BIOS loading the module from the emulator's `host:` service.
-Its first suite talks to the pad through SIO2MAN. With port settings recalled from memory the pad
-answered nothing; starting the BIOS's PADMAN and reading SIO2's registers back gave the right ones
-(SEND2 is 0x00020014). Every config reply the emulator gives matched, including the VREF and motor
-replies added for Gran Turismo 4 from documentation. What didn't: a pad answers only as many bytes
-as its reply has, the line reading 0xFF after, and SIO2 flags a transfer that runs past them as it
-does a missing device; and a config command outside config mode gets only the mode byte back.
+*Measured.* The first probe on the IOP, a module loaded from `host:`. With port settings
+recalled from memory the pad answered nothing; read back from the BIOS's PADMAN they worked, and
+every config reply matched. What didn't: a pad answers only its reply's bytes, and SIO2 flags a
+transfer that runs past them as it does a missing device
+([iop-hardware.md](iop-hardware.md#the-pad)).
 
 ### Reading a memory card without disturbing it
 
-*Measured.* The IOP probe reads the console's memory card with commands that only read, keeping
-none of its data. Twice the card stopped answering altogether: a transfer a byte shorter than the
-reply leaves a card in the middle of a command, deaf until it's reinserted. And after reinsertion
-it answered nothing at all, because a card answers only MagicGate's commands until MCMAN has
-authenticated it, which the first runs had inherited from a diagnostic that started MCMAN. With
-both understood, every reply matches but three the emulator had wrong: 0xFF while the command
-goes out, where it gave 0, and the two terminator commands' layouts.
+*Measured.* Twice the console's card stopped answering altogether: a transfer a byte short of
+the reply leaves a card deaf until it's reinserted, and a card reinserted answers only MagicGate
+until MCMAN authenticates it ([iop-hardware.md](iop-hardware.md#the-memory-card)).
 
 ### A drive that wouldn't read, and how fast a real one does
 
-*Measured.* With a disc in the console's drive, the IOP probe's reads all failed: the drive was
-spinning and knew the disc, but its N status never set the ready bit, and `sceCdInit` waits for
-that bit without limit, which hung the console. Neither a break nor the tray helped. It was boot
-certification, S command 0x1A with the BIOS's version and region, which the browser sends at
-power-on and ps2link's boot skips; after it the drive is ready until it's turned off. Then the
-reads all matched the ISO by hash, and their times showed how far the emulator's flat 0.56 ms is
-from a drive: at least 1.1 ms a read, seeks from 7 to 201 ms by distance, a spin up of 1.5 s, and
-streaming at 8.4 to 13.3 MB/s from the inside out, but only if each read starts on a 16-sector
-ECC block. One sector off, every third read waits 36 ms, and streaming falls to 2.4 MB/s, a
-quarter. The first runs had started their streams at a third of the disc, ten sectors into a
-block, and looked slow for no reason, until one started on a block's start.
+*Measured.* The console's drive spun and knew the disc but never said it was ready, and
+`sceCdInit` hung the console waiting. It wanted boot certification, which the browser sends at
+power-on and ps2link's boot skips. Then the reads showed streaming on 16-sector ECC blocks four
+times faster than one sector off them, which made the first runs, started ten sectors into a
+block, look slow for no reason
+([iop-hardware.md](iop-hardware.md#boot-certification), [reads](iop-hardware.md#reading-the-disc)).
 
 ### A drive's window, and the emulator's first disc timing
 
-*Measured, and modelled.* Pausing between reads showed what the drive keeps: four ECC blocks
-from where a read began, which a read in the window's second half moves on by two. Past it, or
-back into a block already read, is a seek of 50 ms or more, even one block away. That explains
-the speed of long reads: CDVDMAN breaks them into reads of 64 sectors, each as long as the
-window, so each one misses, and a game's large `sceCdRead` goes at 2.4 MB/s, not the 8 to 13
-of 16-sector reads in order. The emulator now times a DVD's reads by this window, the seek curve
-and the radius's rate, instead of 0.54 ms each; 84 of the disc suite's 108 reads come within a
-quarter of the console's. The emulated BIOS reads this DVD with the CD read command, so the
-timing follows the disc, not the command. The game recipes, timed against reads of 0.54 ms,
-don't survive it: Final Fantasy X's presses land on other screens. They run with
-`--instant-disc` until they're timed again.
+*Measured, and modelled.* The drive keeps a window of four ECC blocks, so CDVDMAN's 64-sector
+reads, each as long as the window, all miss, and a game's large `sceCdRead` goes at 2.4 MB/s, not
+8 to 13. Timed by this window, games load as late as on a console, and recipes timed against
+instant reads stopped working
+([iop-hardware.md](iop-hardware.md#how-the-emulator-times-a-dvds-reads)).
 
 ### The SPU2's voices, held to a console
 
@@ -2428,21 +2297,15 @@ matched.
 
 ### A DVD sector's header holds a real IED and EDC
 
-*Measured.* Read as a game's CDVDMAN reads a DVD, with N command 0x08, each 2064-byte sector
-starts with ECMA-267's ID (a flags byte of 0 on a single-layer disc, then the sector number plus
-0x30000), its two-byte Reed-Solomon IED, and six zero bytes of copyright management, and ends
-with ECMA-267's 32-bit EDC over all of that and the data. PCSX2's layout, which the emulator had,
-puts 0x20 in the flags byte and zeros in the IED and EDC. The BIOS's own CDVDMAN can't make
-these reads, so `scripts/iop-probe --only dvd` drives the command itself, with the CDVD's
-interrupt masked so that CDVDMAN never sees it. The same reads show streaming pausing every 64
-sectors by amounts that depend on the speed byte, measured but not yet modelled.
+*Measured.* Read as a game reads them, a DVD's sectors carry ECMA-267's ID, IED and EDC, where
+PCSX2's layout, which the emulator had, leaves zeros. The BIOS's CDVDMAN can't make these reads,
+so the probe drives the drive itself, behind CDVDMAN's back
+([iop-hardware.md](iop-hardware.md#reading-as-a-game-does)).
 
 ### A DVD's table of contents ends with an EDC
 
-*Measured.* N command 0x09's 2064 bytes for a DVD are PCSX2's layout for the first 2060, and an
-ECMA-267 EDC over them in the last four, which PCSX2 and the emulator left at 0. The same suite
-found a seek command takes 45 ms less than a read's seek and leaves nothing read, and a stop
-leaves the drive status at 0 and costs a 1.5 s spin up after (`scripts/iop-probe --only toc`).
+*Measured.* PCSX2's layout but for its last four bytes, an EDC
+([iop-hardware.md](iop-hardware.md#the-table-of-contents-and-the-drives-other-commands)).
 
 ### The SPU2 reads a halfword a sample after NAX points at it
 
@@ -2704,25 +2567,12 @@ with `--fast-floats` for the host's.
 
 ### How long the EE waits for the IOP
 
-*Measured* with `scripts/sif-probe`: the EE times round trips to a module on the IOP with Count,
-64 of each, on the console and in the emulator, at its usual lookahead of 8,192 and at 512.
-Medians in EE cycles:
-
-| Round trip | PS2 | Emulator, 8,192 | Emulator, 512 |
-|---|---|---|---|
-| A read of SMFLG, between two reads of Count | 7 | 3 | 3 |
-| Mailbox: MSFLG set, an IOP thread polling it sets SMFLG | 284 | 268 | 268 |
-| SIF command over SIF1, answered from its handler over SIF0 | 5,738 | 13,236 | 4,768 |
-| RPC call to a server that returns at once | 18,330 | 22,266 | 13,214 |
-
-The mailbox doesn't depend on the lookahead, since the EE's reads of SIF registers wait for the
-IOP, and it comes within 6%. A SIF command does: at the usual lookahead it takes 2.3 times the
-console's time, the lookahead's delay on the answer dwarfing everything else, and at 512 it's 17%
-quick. An RPC, two crossings with more software on both sides, is 21% slow at 8,192 and 28% quick
-at 512. So neither lookahead is right: the long one was nearer for RPC only because its delay
-made up for CPUs that run faster than the console's, as the EE does at a cycle an instruction.
-Getting these right needs both the SIF's own latency and the CPUs' timing; a SIF register read
-alone costs the EE about 4 cycles more on the console than here.
+*Measured* with `scripts/sif-probe`: round trips from the EE to the IOP and back, on the console
+and the emulator. No lookahead between the CPUs fitted them: the SIF command took 2.3 times the
+console's time at a lookahead of 8,192 cycles and was 17% quick at 512, while an RPC was 21% slow
+and 28% quick. The long lookahead had only looked nearer for RPCs because its delay made up for
+CPUs faster than the console's. Once the IOP's own timing was modelled, they came within 5%
+([iop-hardware.md](iop-hardware.md#round-trips-from-the-ee)).
 
 ### The EE isn't one cycle an instruction
 
@@ -2947,7 +2797,7 @@ doesn't move at all, so the IOP's own speed, still a cycle an instruction, is wh
 
 *Surprise,* 2026-11-20. The IOP is usually described as the PlayStation's CPU: a 4 KB instruction
 cache, and a 1 KB scratchpad where the data cache would be. Timed on the console
-(`scripts/iop-timing`, [iop-hardware.md](iop-hardware.md#the-iops-own-timing)), main memory
+(`scripts/iop-timing`, [iop-hardware.md](iop-hardware.md#the-cores-timing)), main memory
 through KSEG0 behaves as if cached for loads, 1 KB in lines of 16 bytes, while the scratchpad
 still answers at `0x1F800000`; and code of 8 KB runs from the instruction cache without missing.
 The multiplier and divider are the PlayStation's: MFLO waits 6, 9 or 13 cycles by the size of
@@ -2974,9 +2824,6 @@ the console's to within 5%: what had looked like the SIF's latency was mostly th
 - How the IPU's inverse DCT rounds near halves: two coefficients differ from the exact transform
   by 1 only within 0.021 of a half, and no fixed-point transform tried fits.
 - Why the level of detail on steep triangles fits no one sample point in its 2x2 block.
-- `DMACINTEN`'s reset value, and whether SIF needs its SBUS interrupts.
-- How the IOP's timer gates behave, which aren't modelled.
-- What the writes to CDVD registers `0x1F402006` and `0x1F40203A` do.
 - What the SPU2's attribute bit 0 does, which every game sets on core 1, and whether bit 15
   silences a core's input.
 - Why the SPU2's reverb sometimes leaves -2 where the emulator leaves -1 around a burst.
@@ -2985,6 +2832,4 @@ the console's to within 5%: what had looked like the SIF's latency was mostly th
 - Why two of VIF1's filled V3-32 vectors take the element before the next vector's start.
 - What the EE's DMAC access does while the scratchpad channel feeding the MFIFO waits for room,
   and exactly when the ring counts as full; a probe of it could hang the console.
-- Why the CDVD's reads stream four times slower from partway into an ECC block.
-- Why the CDVD's reads with N 0x08 pause every 64 sectors, and why at speed 0x02 they stream
-  slower towards the outside of the disc.
+- The IOP's, which are in [iop-hardware.md](iop-hardware.md#open).
