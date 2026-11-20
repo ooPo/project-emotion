@@ -2920,6 +2920,15 @@ calls before them, landing late. And VU1's results loop went over all fifteen in
 for each pair to find the ones loaded; going over only those made Katamari 6% faster. All three
 leave the reference's runs exactly as they were.
 
+After those, the EE's loop has nothing left to find by profiling (2026-11-19, Sonic, release
+build). The host runs it at 3.7 instructions a cycle, and mispredicted branches cost about 5% of
+its time in all, so it doesn't stall; it simply does about two hundred host instructions for each
+guest one, outside the instruction's own work, spread evenly: the timing model's issue and retire
+nearly half, fetching and checking the decoded word, the interrupt check, counting cycles, and
+`step()`'s own call. No piece is more than a few percent, so a 5-10% gain would need a different
+shape, such as running a decoded block at a time with the checks done once a block, which isn't
+a reference's simplicity.
+
 ## Still unexplained
 
 - What the block at `0x1A000000` is.
