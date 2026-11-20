@@ -40,12 +40,11 @@ constexpr std::size_t code_size = 64 * 1024 * 1024;
 // The most one block can take, so a block is never cut short by the buffer filling up.
 constexpr std::size_t largest_block_code = 64 * 1024;
 
-constexpr u32 page_bits = 12;
+constexpr u32 page_bits = EeInterpreter::page_bits;
 constexpr u32 page_offset_mask = (1u << page_bits) - 1;
 constexpr u32 words_per_page = Bus::page_size / 4;
 
-// The interpreter skips a loop of nothing but NOPs, as long as this, when its branch is taken.
-constexpr u32 longest_idle_loop = 64;
+constexpr u32 longest_idle_loop = EeInterpreter::longest_idle_loop;
 
 static_assert(std::is_standard_layout_v<EeState>);
 

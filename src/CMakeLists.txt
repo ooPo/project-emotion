@@ -13,7 +13,7 @@ add_library(ps2_bus STATIC bus/bus.cpp)
 target_link_libraries(ps2_bus PUBLIC ps2_common PRIVATE ps2_warnings)
 
 add_library(ps2_vu STATIC vu/vector_unit.cpp vu/vu_arithmetic.cpp vu/vu_core.cpp vu/vu_hazards.cpp
-            vu/vu_jit.cpp)
+            vu/vu_jit.cpp vu/vu_lower.cpp)
 target_link_libraries(ps2_vu PUBLIC ps2_bus PRIVATE ps2_warnings)
 
 add_library(ps2_iop STATIC

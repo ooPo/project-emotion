@@ -1,11 +1,10 @@
 #include "vu/vu_hazards.h"
 
 #include "common/bits.h"
+#include "vu/vu_lower.h"
 
 namespace {
 
-constexpr u32 upper_flag_load_i = 1u << 31;
-constexpr u32 lower_group = 0x40;
 constexpr u32 xyz = 0b1110;
 constexpr u32 all = 0b1111;
 
@@ -87,126 +86,76 @@ void upper_access(VuAccess& a, u32 raw) {
 }
 
 void lower_access(VuAccess& a, u32 raw) {
-    const u32 opcode = bits(raw, 31, 25);
     const u32 dest = bits(raw, 24, 21);
     const u32 ft = bits(raw, 20, 16); // Also IT
     const u32 fs = bits(raw, 15, 11); // Also IS
     const u32 fsf = bits(raw, 22, 21);
     const u32 ftf = bits(raw, 24, 23);
 
-    switch (opcode) {
-    case 0x00: // LQ
+    using Op = VuLowerOp;
+    switch (decode_vu_lower(raw)) {
+    case Op::Lq: case Op::Lqi: case Op::Lqd:
         a.read_vi(fs);
         a.write(ft, dest);
         return;
-    case 0x01: // SQ
+    case Op::Sq: case Op::Sqi: case Op::Sqd:
         a.read(fs, dest);
         a.read_vi(ft);
         return;
-    case 0x04: // ILW
+    case Op::Ilw: case Op::Ilwr:
         a.read_vi(fs);
         a.load_vi(ft);
         return;
-    case 0x05: // ISW
+    case Op::Isw: case Op::Iswr:
+    case Op::Ibeq: case Op::Ibne:
+    case Op::Iadd: case Op::Isub: case Op::Iand: case Op::Ior:
         a.read_vi(fs);
         a.read_vi(ft);
         return;
-    case 0x08: case 0x09: // IADDIU, ISUBIU
+    case Op::Iaddiu: case Op::Isubiu: case Op::Iaddi:
+    case Op::Fmeq: case Op::Fmand: case Op::Fmor:
+    case Op::Jr: case Op::Jalr:
+    case Op::Ibltz: case Op::Ibgtz: case Op::Iblez: case Op::Ibgez:
+    case Op::Xgkick:
         a.read_vi(fs);
         return;
-    case 0x18: case 0x1A: case 0x1B: // FMEQ, FMAND, FMOR
-        a.read_vi(fs);
-        return;
-    case 0x24: case 0x25: // JR, JALR
-        a.read_vi(fs);
-        return;
-    case 0x28: case 0x29: // IBEQ, IBNE
-        a.read_vi(ft);
-        a.read_vi(fs);
-        return;
-    case 0x2C: case 0x2D: case 0x2E: case 0x2F: // IBLTZ, IBGTZ, IBLEZ, IBGEZ
-        a.read_vi(fs);
-        return;
-    case lower_group: break;
-    default: return;
-    }
-
-    switch (raw & 0x3F) {
-    case 0x30: case 0x31: case 0x34: case 0x35: // IADD, ISUB, IAND, IOR
-        a.read_vi(fs);
-        a.read_vi(ft);
-        return;
-    case 0x32: // IADDI
-        a.read_vi(fs);
-        return;
-    default: break;
-    }
-
-    switch (raw & 0x7FF) {
-    case 0x33C: // MOVE
+    case Op::Move:
         a.read(fs, dest);
         a.write(ft, dest);
         return;
-    case 0x33D: // MR32
+    case Op::Mr32:
         a.read(fs, rotated(dest));
         a.write(ft, dest);
         return;
-    case 0x37C: case 0x37E: // LQI, LQD
-        a.read_vi(fs);
-        a.write(ft, dest);
-        return;
-    case 0x37D: case 0x37F: // SQI, SQD
-        a.read(fs, dest);
-        a.read_vi(ft);
-        return;
-    case 0x3BC: case 0x3BE: // DIV, RSQRT
+    case Op::Div: case Op::Rsqrt:
         a.read(fs, lane_mask(fsf));
         a.read(ft, lane_mask(ftf));
         return;
-    case 0x3BD: // SQRT
+    case Op::Sqrt:
         a.read(ft, lane_mask(ftf));
         return;
-    case 0x3FC: // MTIR
+    case Op::Mtir: case Op::Rinit: case Op::Rxor:
+    case Op::Esqrt: case Op::Ersqrt: case Op::Ercpr: case Op::Esin: case Op::Eatan: case Op::Eexp:
         a.read(fs, lane_mask(fsf));
         return;
-    case 0x3FD: // MFIR
+    case Op::Mfir:
         a.read_vi(fs);
         a.write(ft, dest);
         return;
-    case 0x3FE: // ILWR
-        a.read_vi(fs);
-        a.load_vi(ft);
-        return;
-    case 0x3FF: // ISWR
-        a.read_vi(fs);
-        a.read_vi(ft);
-        return;
-    case 0x43C: case 0x43D: // RNEXT, RGET
+    case Op::Rnext: case Op::Rget: case Op::Mfp:
         a.write(ft, dest);
         return;
-    case 0x43E: case 0x43F: // RINIT, RXOR
-        a.read(fs, lane_mask(fsf));
-        return;
-    case 0x67C: // MFP
-        a.write(ft, dest);
-        return;
-    case 0x6FC: // XGKICK
-        a.read_vi(fs);
-        return;
-    case 0x73C: case 0x73D: case 0x73E: case 0x73F: // ESADD, ERSADD, ELENG, ERLENG
+    case Op::Esadd: case Op::Ersadd: case Op::Eleng: case Op::Erleng:
         a.read(fs, xyz);
         return;
-    case 0x77E: // ESUM
+    case Op::Esum:
         a.read(fs, all);
         return;
-    case 0x77C: // EATANxy
+    case Op::Eatanxy:
         a.read(fs, 0b1100);
         return;
-    case 0x77D: // EATANxz
+    case Op::Eatanxz:
         a.read(fs, 0b1010);
-        return;
-    case 0x7BC: case 0x7BD: case 0x7BE: case 0x7FC: case 0x7FD: case 0x7FE: // One lane's EFU
-        a.read(fs, lane_mask(fsf));
         return;
     default: return;
     }
@@ -237,7 +186,7 @@ void VuAccess::load_vi(u32 reg) {
 VuAccess vu_access(u32 lower, u32 upper) {
     VuAccess access;
     upper_access(access, upper);
-    if ((upper & upper_flag_load_i) == 0) {
+    if ((upper & vu_upper_load_i) == 0) {
         lower_access(access, lower);
     }
     return access;

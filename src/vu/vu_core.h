@@ -8,6 +8,7 @@
 #include "vu/vector_unit.h"
 #include "vu/vu_arithmetic.h"
 #include "vu/vu_hazards.h"
+#include "vu/vu_lower.h"
 
 #include <functional>
 #include <memory>
@@ -24,14 +25,13 @@ struct VuAccess;
 struct VuJitCalls {
     // A lower instruction, with `next_pc` where step() would have moved PC to, with the
     // division unit's and the EFU's latency and the flags' delay, as step() runs it.
-    static void lower(VuCore* core, u32 raw, u32 next_pc);
+    static void lower(VuCore* core, u32 raw, u32 op, u32 next_pc); // `op` a VuLowerOp
     // The start of a pair whose cycle has reached `settle_at`: Q or P lands.
     static void settle(VuCore* core);
     // WAITQ and WAITP, and DIV, SQRT or RSQRT, decoded as `op`, as run_lower() does them.
     static void wait_q(VuCore* core);
     static void wait_p(VuCore* core);
     static void divide(VuCore* core, const VuUpperOp* op, u32 latency);
-    static u32 division_latency(u32 raw);
     static void upper(VuCore* core, const VuUpperOp* op);
     // The end of a pair: a lower instruction's float result lands, unless the upper one wrote
     // `upper_destination` and it's the same register.
@@ -102,9 +102,8 @@ private:
     void hold_end(bool ended);
     std::pair<u32, bool> run_cycles(u32 limit);
     bool step();
-    void execute_lower(u32 raw);
-    void execute_efu(u32 raw);
-    bool execute_special(u32 raw);
+    void execute_lower(VuLowerOp op, u32 raw);
+    void execute_efu(VuLowerOp op, u32 raw);
     void pump_kick();
     void begin_kick(u32 address);
 
@@ -123,17 +122,18 @@ private:
     void land_q();
     void land_p();
     void update_settle_at();
-    void run_lower(u32 lower);
+    void run_lower(VuLowerOp op, u32 lower);
     void jump(u32 target);
 
     u32 code_bytes() const { return static_cast<u32>(unit_.code().size()); }
 
-    // Each pair as decoded, for as long as its words stay the same: the upper instruction, and the
+    // Each pair as decoded, for as long as its words stay the same: both instructions, and the
     // registers the pair reads and writes, as the hazards see them. Nothing needs to know when
     // micro memory changes, since a changed word decodes again.
     struct DecodedPair {
         u32 lower = 0;
         u32 upper = 0;
+        VuLowerOp lower_op = VuLowerOp::Unknown;
         VuUpperOp op;
         VuAccess access;
         bool valid = false;

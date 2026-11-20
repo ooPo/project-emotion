@@ -444,4 +444,7 @@ device, or with `--software-gs`, it draws with the software renderer as before.
   `catch (...)` rethrows, because `Fiber` unwinds destroyed stacks with a
   private exception.
 - Recoverable failures use `std::expected`.
-- Decoders are kept separate from execution so that a JIT can reuse them.
+- Decoders are kept separate from execution so that a JIT can reuse them: each instruction set
+  has one table that its interpreter, its JIT and its timing or hazards all switch on
+  (`ee_decoder.h`'s `EeOp`, `vu_arithmetic.h`'s upper instructions, `vu_lower.h`'s `VuLowerOp`),
+  and an instruction is added or corrected there once.

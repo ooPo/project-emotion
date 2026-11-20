@@ -35,6 +35,13 @@ public:
 
     void set_trace_hook(TraceHook hook) { trace_hook_ = std::move(hook); }
 
+    // The longest loop of nothing but NOPs whose taken branch skips the rest of the slice, in
+    // bytes from the branch back to its target. A JIT ends a block at such a branch, to let the
+    // interpreter take it.
+    static constexpr u32 longest_idle_loop = 64;
+    // The smallest page the TLB maps, which the fast paths remember translations by.
+    static constexpr u32 page_bits = 12;
+
     // Charges by ee_timing.h. Only run() and step() do: not the calls a JIT makes.
     void use_timing(bool timed) { timed_ = timed; }
 
@@ -228,7 +235,7 @@ private:
     // memory directly. Each word's decoding is kept by physical page, beside the word it was
     // decoded from, and used while memory still holds that word, so nothing need watch writes.
     // Only plain memory is kept; a fetch from anything else goes through load() as before.
-    static constexpr std::size_t words_per_page = 1024;
+    static constexpr std::size_t words_per_page = (std::size_t{1} << page_bits) / 4;
     struct FetchPage {
         u32 page = no_page;
         u32 context = 0;

@@ -6,6 +6,7 @@
 #include "vu/vector_unit.h"
 #include "vu/vu_core.h"
 #include "vu/vu_hazards.h"
+#include "vu/vu_lower.h"
 
 #include <sys/mman.h>
 
@@ -25,13 +26,6 @@ using x64::Reg;
 constexpr std::size_t code_size = 16 * 1024 * 1024;
 constexpr std::size_t largest_block_code = 64 * 1024;
 constexpr u32 longest_block = 64; // Pairs
-
-constexpr u32 pair_size = 8;
-constexpr u32 upper_flag_load_i = 1u << 31;
-constexpr u32 upper_flag_end = 1u << 30;
-constexpr u32 upper_nop = 0x2FF;
-constexpr u32 lower_nop = 0x8000033C;
-constexpr u32 lower_group = 0x40;
 
 static_assert(std::is_standard_layout_v<VuRegisters>);
 constexpr auto q_offset = static_cast<s32>(offsetof(VuRegisters, q));
@@ -123,21 +117,18 @@ u32 word_at(std::span<const u8> code, u32 address) {
 // Whether the interpreter must run a pair, rather than a block: anything that changes the flow,
 // waits, or ends the program.
 bool ends_block(u32 lower, u32 upper) {
-    if ((upper & upper_flag_end) != 0) {
+    if ((upper & vu_upper_end) != 0) {
         return true;
     }
-    if ((upper & 0x7FF) != upper_nop && decode_vu_upper(upper).run == nullptr) {
+    if ((upper & 0x7FF) != vu_upper_nop && decode_vu_upper(upper).run == nullptr) {
         return true; // Unknown, which the interpreter warns about
     }
-    if ((upper & upper_flag_load_i) != 0 || lower == lower_nop) {
+    if (!vu_pair_has_lower(lower, upper)) {
         return false;
     }
-    const u32 opcode = bits(lower, 31, 25);
-    if (opcode >= 0x20 && opcode <= 0x2F) {
-        return true; // Branches and jumps
-    }
-    // XGKICK may wait for PATH1.
-    return opcode == lower_group && (lower & 0x7FF) == 0x6FC;
+    // Branches and jumps, and XGKICK, which may wait for PATH1.
+    const VuLowerOp op = decode_vu_lower(lower);
+    return vu_lower_branches(op) || op == VuLowerOp::Xgkick;
 }
 
 // Which lanes of each register, and of ACC, hold what the fast arithmetic itself left there in
@@ -584,53 +575,46 @@ public:
         const auto imm11 = static_cast<u32>(sign_extend<11>(raw & 0x7FF));
         const u32 imm15 = (bits(raw, 24, 21) << 11) | (raw & 0x7FF);
 
-        switch (bits(raw, 31, 25)) {
-        case 0x00: return data_size_ != 0 && load_quadword(ft, fs, imm11, dest, false);
-        case 0x01: return data_size_ != 0 && store_quadword(fs, ft, imm11, dest, false);
-        case 0x04: return data_size_ != 0 && load_integer(ft, fs, imm11, dest);
-        case 0x05: return data_size_ != 0 && store_integer(ft, fs, imm11, dest);
-        case 0x08: integer_immediate(ft, fs, imm15); return true;
-        case 0x09: integer_immediate(ft, fs, 0u - imm15); return true;
-        case lower_group: break;
-        default: return false;
-        }
-
-        switch (raw & 0x3F) {
-        case 0x30: integer(id, fs, ft, x64::Alu::add); return true;
-        case 0x31: integer(id, fs, ft, x64::Alu::sub); return true;
-        case 0x32: integer_immediate(ft, fs, static_cast<u32>(sign_extend<5>(id))); return true;
-        case 0x34: integer(id, fs, ft, x64::Alu::and_); return true;
-        case 0x35: integer(id, fs, ft, x64::Alu::or_); return true;
-        default: break;
-        }
-        switch (raw & 0x7FF) {
-        case 0x3FE: return data_size_ != 0 && load_integer_each(ft, fs, dest); // ILWR
-        case 0x3FF: return data_size_ != 0 && store_integer(ft, fs, 0, dest); // ISWR
-        case 0x37C: return data_size_ != 0 && load_quadword(ft, fs, 0, dest, true);
-        case 0x37D: return data_size_ != 0 && store_quadword(fs, ft, 0, dest, true);
-        case 0x33C: // MOVE
+        using Op = VuLowerOp;
+        switch (decode_vu_lower(raw)) {
+        case Op::Lq: return data_size_ != 0 && load_quadword(ft, fs, imm11, dest, false);
+        case Op::Sq: return data_size_ != 0 && store_quadword(fs, ft, imm11, dest, false);
+        case Op::Ilw: return data_size_ != 0 && load_integer(ft, fs, imm11, dest);
+        case Op::Isw: return data_size_ != 0 && store_integer(ft, fs, imm11, dest);
+        case Op::Iaddiu: integer_immediate(ft, fs, imm15); return true;
+        case Op::Isubiu: integer_immediate(ft, fs, 0u - imm15); return true;
+        case Op::Iadd: integer(id, fs, ft, x64::Alu::add); return true;
+        case Op::Isub: integer(id, fs, ft, x64::Alu::sub); return true;
+        case Op::Iaddi: integer_immediate(ft, fs, static_cast<u32>(sign_extend<5>(id))); return true;
+        case Op::Iand: integer(id, fs, ft, x64::Alu::and_); return true;
+        case Op::Ior: integer(id, fs, ft, x64::Alu::or_); return true;
+        case Op::Ilwr: return data_size_ != 0 && load_integer_each(ft, fs, dest);
+        case Op::Iswr: return data_size_ != 0 && store_integer(ft, fs, 0, dest);
+        case Op::Lqi: return data_size_ != 0 && load_quadword(ft, fs, 0, dest, true);
+        case Op::Sqi: return data_size_ != 0 && store_quadword(fs, ft, 0, dest, true);
+        case Op::Move:
             e_.sse(x64::Sse::movdqu_load, x64::xmm0, x64::Mem{x64::rbx, vf_offset(fs)});
             defer(ft, dest);
             return true;
-        case 0x33D: // MR32
+        case Op::Mr32:
             e_.sse(x64::Sse::movdqu_load, x64::xmm0, x64::Mem{x64::rbx, vf_offset(fs)});
             e_.pshufd(x64::xmm0, x64::xmm0, 0x39);
             defer(ft, dest);
             return true;
-        case 0x3FC: // MTIR
+        case Op::Mtir:
             if (ft != 0) {
                 e_.load(x64::Load::u16, x64::rax,
                         {x64::rbx, vf_offset(fs) + static_cast<s32>(bits(raw, 22, 21) * 4)});
                 e_.store(x64::Width::b16, {x64::rbx, vi_offset(ft)}, x64::rax);
             }
             return true;
-        case 0x3FD: // MFIR
+        case Op::Mfir:
             e_.load(x64::Load::s16, x64::rax, {x64::rbx, vi_offset(fs)});
             e_.movd(x64::xmm0, x64::rax);
             e_.pshufd(x64::xmm0, x64::xmm0, 0);
             defer(ft, dest);
             return true;
-        case 0x67C: // MFP
+        case Op::Mfp:
             e_.load32(x64::rax, p_offset);
             e_.movd(x64::xmm0, x64::rax);
             e_.pshufd(x64::xmm0, x64::xmm0, 0);
@@ -802,7 +786,7 @@ const VuJit::Block* VuJit::block_at(u32 pc, std::span<const u8> code) {
     const auto found = blocks_.find(pc);
     if (found != blocks_.end()) {
         const Block& block = *found->second;
-        if (block.pairs * pair_size <= code.size() - pc &&
+        if (block.pairs * vu_pair_size <= code.size() - pc &&
             std::memcmp(block.words.data(), code.data() + pc, block.words.size()) == 0) {
             return block.pairs != 0 ? &block : nullptr;
         }
@@ -817,9 +801,7 @@ const VuJit::Block* VuJit::block_at(u32 pc, std::span<const u8> code) {
 }
 
 bool is_branch(u32 lower, u32 upper) {
-    const u32 opcode = bits(lower, 31, 25);
-    return (upper & upper_flag_load_i) == 0 && lower != lower_nop && opcode >= 0x20 &&
-           opcode <= 0x2F;
+    return vu_pair_has_lower(lower, upper) && vu_lower_branches(decode_vu_lower(lower));
 }
 
 // Compiled code keeps the unit's cycle in R13, and in memory only around calls, which may read
@@ -845,9 +827,9 @@ void compile_branch(Emitter& e, u32 raw, u32 offset) {
     const u32 is = bits(raw, 15, 11);
     const u32 it = bits(raw, 20, 16);
     const auto relative =
-        static_cast<s32>(sign_extend<11>(raw & 0x7FF)) * static_cast<s32>(pair_size);
-    const s32 after_delay = static_cast<s32>(offset + 2 * pair_size);
-    const s32 target = static_cast<s32>(offset + pair_size) + relative;
+        static_cast<s32>(sign_extend<11>(raw & 0x7FF)) * static_cast<s32>(vu_pair_size);
+    const s32 after_delay = static_cast<s32>(offset + 2 * vu_pair_size);
+    const s32 target = static_cast<s32>(offset + vu_pair_size) + relative;
     const x64::Mem start{x64::rsp, start_slot};
     const x64::Mem next{x64::rsp, next_slot};
 
@@ -863,20 +845,21 @@ void compile_branch(Emitter& e, u32 raw, u32 offset) {
         }
     };
 
-    const u32 opcode = bits(raw, 31, 25);
-    switch (opcode) {
-    case 0x20: // B
-    case 0x21: // BAL
+    using Op = VuLowerOp;
+    const Op op = decode_vu_lower(raw);
+    switch (op) {
+    case Op::B:
+    case Op::Bal:
         from_start(x64::rax, target);
-        if (opcode == 0x21) {
+        if (op == Op::Bal) {
             link();
         }
         break;
-    case 0x24: // JR
-    case 0x25: // JALR
+    case Op::Jr:
+    case Op::Jalr:
         e.load(x64::Load::u16, x64::rax, {x64::rbx, vi_offset(is)});
         e.shift(false, x64::Shift::shl, x64::rax, 3);
-        if (opcode == 0x25) {
+        if (op == Op::Jalr) {
             link();
         }
         break;
@@ -885,19 +868,19 @@ void compile_branch(Emitter& e, u32 raw, u32 offset) {
         from_start(x64::rax, after_delay);
         from_start(x64::rcx, target);
         x64::Cond taken = x64::equal;
-        if (opcode == 0x28 || opcode == 0x29) {
+        if (op == Op::Ibeq || op == Op::Ibne) {
             e.load(x64::Load::u16, x64::rdx, {x64::rbx, vi_offset(is)});
             e.load(x64::Load::u16, x64::rsi, {x64::rbx, vi_offset(it)});
             e.alu(true, x64::Alu::cmp, x64::rdx, x64::rsi);
-            taken = opcode == 0x28 ? x64::equal : x64::not_equal;
+            taken = op == Op::Ibeq ? x64::equal : x64::not_equal;
         } else {
             e.load(x64::Load::s16, x64::rdx, {x64::rbx, vi_offset(is)});
             e.alu(true, x64::Alu::cmp, x64::rdx, 0);
-            switch (opcode) {
-            case 0x2C: taken = x64::less; break;
-            case 0x2D: taken = x64::greater; break;
-            case 0x2E: taken = x64::less_equal; break;
-            default: taken = x64::greater_equal; break;
+            switch (op) {
+            case Op::Ibltz: taken = x64::less; break;
+            case Op::Ibgtz: taken = x64::greater; break;
+            case Op::Iblez: taken = x64::less_equal; break;
+            default: taken = x64::greater_equal; break; // IBGEZ
             }
         }
         e.cmov(false, taken, x64::rax, x64::rcx);
@@ -913,39 +896,36 @@ void compile_branch(Emitter& e, u32 raw, u32 offset) {
 // interpreter's dispatch, and the flag tests inline when the flags of four cycles ago are in the
 // history as they usually are, with the interpreter's way for the rest. Returns false for others.
 bool VuJit::compile_timed(Emitter& e, u32 raw, u32 next_pc) {
-    const u32 opcode = bits(raw, 31, 25);
-    if (opcode == lower_group) {
-        const u32 op = raw & 0x7FF;
-        if (op == 0x3BF || op == 0x7BF) {
-            e.mov(true, x64::rdi, x64::rbp);
-            call_out(e, reinterpret_cast<const void*>(op == 0x3BF ? &VuJitCalls::wait_q
-                                                               : &VuJitCalls::wait_p));
-            return true;
-        }
-        if (op >= 0x3BC && op <= 0x3BE) {
-            const VuUpperOp& decoded = upper_ops_.emplace_back(decode_vu_upper(raw));
-            e.mov(true, x64::rdi, x64::rbp);
-            e.mov64(x64::rsi, reinterpret_cast<u64>(&decoded));
-            e.mov32(x64::rdx, VuJitCalls::division_latency(raw));
-            call_out(e, reinterpret_cast<const void*>(&VuJitCalls::divide));
-            return true;
-        }
-        return false;
+    using Op = VuLowerOp;
+    const Op op = decode_vu_lower(raw);
+    if (op == Op::Waitq || op == Op::Waitp) {
+        e.mov(true, x64::rdi, x64::rbp);
+        call_out(e, reinterpret_cast<const void*>(op == Op::Waitq ? &VuJitCalls::wait_q
+                                                                  : &VuJitCalls::wait_p));
+        return true;
+    }
+    if (vu_lower_divides(op)) {
+        const VuUpperOp& decoded = upper_ops_.emplace_back(decode_vu_upper(raw));
+        e.mov(true, x64::rdi, x64::rbp);
+        e.mov64(x64::rsi, reinterpret_cast<u64>(&decoded));
+        e.mov32(x64::rdx, vu_division_latency(op));
+        call_out(e, reinterpret_cast<const void*>(&VuJitCalls::divide));
+        return true;
     }
 
     // Which flags each test reads, at what offset into a history entry, and where it writes.
     s32 field = 0;
-    switch (opcode) {
-    case 0x10: case 0x12: case 0x13: case 0x1C: field = 16; break; // Clipping
-    case 0x14: case 0x16: case 0x17: field = 12; break;            // Status
-    case 0x18: case 0x1A: case 0x1B: field = 8; break;             // MAC
+    switch (op) {
+    case Op::Fceq: case Op::Fcand: case Op::Fcor: case Op::Fcget: field = 16; break; // Clipping
+    case Op::Fseq: case Op::Fsand: case Op::Fsor: field = 12; break;                // Status
+    case Op::Fmeq: case Op::Fmand: case Op::Fmor: field = 8; break;                 // MAC
     default: return false;
     }
     const u32 it = bits(raw, 20, 16);
     const u32 is = bits(raw, 15, 11);
     const u32 imm12 = (bit(raw, 21) ? 0x800u : 0) | (raw & 0x7FF);
     const u32 imm24 = raw & 0xFFFFFF;
-    const bool clipping_test = opcode == 0x10 || opcode == 0x12 || opcode == 0x13;
+    const bool clipping_test = op == Op::Fceq || op == Op::Fcand || op == Op::Fcor;
     const u32 target = clipping_test ? 1 : it;
 
     // The entry stamped with this cycle less three is the one VuCore::visible_flags() picks.
@@ -959,49 +939,49 @@ bool VuJit::compile_timed(Emitter& e, u32 raw, u32 next_pc) {
     e.alu(true, x64::Alu::cmp, x64::rdx, x64::rax);
     const x64::Label missing = e.jump(x64::not_equal);
     e.load(x64::Load::u32, x64::rdx, {x64::rbx, history_offset + field, x64::rcx});
-    if (opcode == 0x18 || opcode == 0x1A || opcode == 0x1B) {
+    if (field == 8) {
         e.load(x64::Load::u16, x64::rcx, {x64::rbx, vi_offset(is)});
     }
-    switch (opcode) {
-    case 0x10: // FCEQ
+    switch (op) {
+    case Op::Fceq:
         e.alu(false, x64::Alu::and_, x64::rdx, 0xFFFFFF);
         e.alu(false, x64::Alu::cmp, x64::rdx, static_cast<s32>(imm24));
         e.set(x64::equal, x64::rax);
         break;
-    case 0x12: // FCAND
+    case Op::Fcand:
         e.alu(false, x64::Alu::and_, x64::rdx, static_cast<s32>(imm24));
         e.set(x64::not_equal, x64::rax);
         break;
-    case 0x13: // FCOR
+    case Op::Fcor:
         e.alu(false, x64::Alu::or_, x64::rdx, static_cast<s32>(imm24));
         e.alu(false, x64::Alu::and_, x64::rdx, 0xFFFFFF);
         e.alu(false, x64::Alu::cmp, x64::rdx, 0xFFFFFF);
         e.set(x64::equal, x64::rax);
         break;
-    case 0x1C: // FCGET
+    case Op::Fcget:
         e.alu(false, x64::Alu::and_, x64::rdx, 0xFFF);
         e.mov(false, x64::rax, x64::rdx);
         break;
-    case 0x14: // FSEQ
+    case Op::Fseq:
         e.alu(false, x64::Alu::and_, x64::rdx, 0xFFF);
         e.alu(false, x64::Alu::cmp, x64::rdx, static_cast<s32>(imm12));
         e.set(x64::equal, x64::rax);
         break;
-    case 0x16: // FSAND
+    case Op::Fsand:
         e.alu(false, x64::Alu::and_, x64::rdx, static_cast<s32>(0xFFF & imm12));
         e.mov(false, x64::rax, x64::rdx);
         break;
-    case 0x17: // FSOR
+    case Op::Fsor:
         e.alu(false, x64::Alu::and_, x64::rdx, 0xFFF);
         e.alu(false, x64::Alu::or_, x64::rdx, static_cast<s32>(imm12));
         e.mov(false, x64::rax, x64::rdx);
         break;
-    case 0x18: // FMEQ
+    case Op::Fmeq:
         e.alu(false, x64::Alu::and_, x64::rdx, 0xFFFF);
         e.alu(false, x64::Alu::cmp, x64::rdx, x64::rcx);
         e.set(x64::equal, x64::rax);
         break;
-    case 0x1A: // FMAND
+    case Op::Fmand:
         e.alu(false, x64::Alu::and_, x64::rdx, x64::rcx);
         e.mov(false, x64::rax, x64::rdx);
         break;
@@ -1019,7 +999,8 @@ bool VuJit::compile_timed(Emitter& e, u32 raw, u32 next_pc) {
     e.bind(missing);
     e.mov(true, x64::rdi, x64::rbp);
     e.mov32(x64::rsi, raw);
-    e.mov32(x64::rdx, next_pc);
+    e.mov32(x64::rdx, static_cast<u32>(op));
+    e.mov32(x64::rcx, next_pc);
     call_out(e, reinterpret_cast<const void*>(&VuJitCalls::lower));
     e.bind(done);
     return true;
@@ -1031,15 +1012,15 @@ std::unique_ptr<VuJit::Block> VuJit::compile(u32 pc, std::span<const u8> code) {
     // Up to a branch and its delay slot, or anything else the interpreter must run.
     u32 pairs = 0;
     bool branches = false;
-    const auto fits = [&](u32 count) { return pc + count * pair_size <= code.size(); };
+    const auto fits = [&](u32 count) { return pc + count * vu_pair_size <= code.size(); };
     while (pairs + 1 < longest_block && fits(pairs + 1)) {
-        const u32 at = pc + pairs * pair_size;
+        const u32 at = pc + pairs * vu_pair_size;
         const u32 lower = word_at(code, at);
         const u32 upper = word_at(code, at + 4);
         if (is_branch(lower, upper)) {
-            const bool upper_ok = ends_block(lower_nop, upper) == false;
-            const u32 delay_lower = word_at(code, at + pair_size);
-            const u32 delay_upper = word_at(code, at + pair_size + 4);
+            const bool upper_ok = ends_block(vu_lower_nop, upper) == false;
+            const u32 delay_lower = word_at(code, at + vu_pair_size);
+            const u32 delay_upper = word_at(code, at + vu_pair_size + 4);
             if (upper_ok && fits(pairs + 2) && !is_branch(delay_lower, delay_upper) &&
                 !ends_block(delay_lower, delay_upper)) {
                 pairs += 2;
@@ -1052,7 +1033,7 @@ std::unique_ptr<VuJit::Block> VuJit::compile(u32 pc, std::span<const u8> code) {
         }
         ++pairs;
     }
-    block->words.assign(code.begin() + pc, code.begin() + pc + std::max<u32>(pairs, 1) * pair_size);
+    block->words.assign(code.begin() + pc, code.begin() + pc + std::max<u32>(pairs, 1) * vu_pair_size);
     if (pairs == 0) {
         return block;
     }
@@ -1088,7 +1069,7 @@ std::unique_ptr<VuJit::Block> VuJit::compile(u32 pc, std::span<const u8> code) {
     // which the next block or pass may read, or when a pair within three reads it.
     std::vector<VuAccess> accesses(pairs);
     for (u32 index = 0; index < pairs; ++index) {
-        const u32 at = pc + index * pair_size;
+        const u32 at = pc + index * vu_pair_size;
         accesses[index] = vu_access(word_at(code, at), word_at(code, at + 4));
     }
     std::array<std::array<s32, 4>, 32> last_write;
@@ -1124,14 +1105,9 @@ std::unique_ptr<VuJit::Block> VuJit::compile(u32 pc, std::span<const u8> code) {
     // could never be picked.
     std::vector<bool> flags_read(pairs, false);
     for (u32 index = 0; index < pairs; ++index) {
-        const u32 lower = word_at(code, pc + index * pair_size);
-        const u32 upper = word_at(code, pc + index * pair_size + 4);
-        const u32 opcode = bits(lower, 31, 25);
-        const bool test = (upper & upper_flag_load_i) == 0 && lower != lower_nop &&
-                          (opcode == 0x10 || (opcode >= 0x12 && opcode <= 0x14) || opcode == 0x16 ||
-                           opcode == 0x17 || opcode == 0x18 || opcode == 0x1A || opcode == 0x1B ||
-                           opcode == 0x1C);
-        if (test) {
+        const u32 lower = word_at(code, pc + index * vu_pair_size);
+        const u32 upper = word_at(code, pc + index * vu_pair_size + 4);
+        if (vu_pair_has_lower(lower, upper) && vu_lower_reads_flags(decode_vu_lower(lower))) {
             for (u32 before = index >= 4 ? index - 4 : 0; before < index; ++before) {
                 flags_read[before] = true;
             }
@@ -1142,12 +1118,12 @@ std::unique_ptr<VuJit::Block> VuJit::compile(u32 pc, std::span<const u8> code) {
     }
 
     for (u32 index = 0; index < pairs; ++index) {
-        const u32 at = pc + index * pair_size;
+        const u32 at = pc + index * vu_pair_size;
         const u32 lower = word_at(code, at);
         const u32 upper = word_at(code, at + 4);
-        const bool load_i = (upper & upper_flag_load_i) != 0;
+        const bool load_i = (upper & vu_upper_load_i) != 0;
         const bool branch = branches && index == pairs - 2;
-        bool has_lower = !load_i && lower != lower_nop && !branch;
+        bool has_lower = !load_i && lower != vu_lower_nop && !branch;
         const VuAccess& access = accesses[index];
         const auto could_stall = [&](s32 writer) {
             return writer < 0 ? index < 3 : static_cast<s32>(index) - writer < 4;
@@ -1213,9 +1189,9 @@ std::unique_ptr<VuJit::Block> VuJit::compile(u32 pc, std::span<const u8> code) {
         call_out(e, reinterpret_cast<const void*>(&VuJitCalls::settle));
         e.bind(not_yet);
         if (branch) {
-            compile_branch(e, lower, index * pair_size);
+            compile_branch(e, lower, index * vu_pair_size);
         }
-        const bool timed = has_lower && compile_timed(e, lower, at + pair_size);
+        const bool timed = has_lower && compile_timed(e, lower, at + vu_pair_size);
         const bool native_lower = has_lower && !timed && lowers.compile(lower);
         has_lower = has_lower && !native_lower && !timed;
 
@@ -1223,7 +1199,8 @@ std::unique_ptr<VuJit::Block> VuJit::compile(u32 pc, std::span<const u8> code) {
             host_form.forget(); // The interpreter's lower instruction may write anything
             e.mov(true, x64::rdi, x64::rbp);
             e.mov32(x64::rsi, lower);
-            e.mov32(x64::rdx, at + pair_size);
+            e.mov32(x64::rdx, static_cast<u32>(decode_vu_lower(lower)));
+            e.mov32(x64::rcx, at + vu_pair_size);
             call_out(e, reinterpret_cast<const void*>(&VuJitCalls::lower));
         }
         const std::optional<VuArithmetic> arithmetic =
@@ -1237,7 +1214,7 @@ std::unique_ptr<VuJit::Block> VuJit::compile(u32 pc, std::span<const u8> code) {
         if (arithmetic) {
             ArithmeticCompiler{e}.compile(*arithmetic, host_form);
         } else if (!exact_vu_floats() && ArithmeticCompiler{e}.compile_other(upper)) {
-        } else if ((upper & 0x7FF) != upper_nop) {
+        } else if ((upper & 0x7FF) != vu_upper_nop) {
             host_form.forget(); // The interpreter may write anything, ACC too
             const VuUpperOp& op = upper_ops_.emplace_back(decode_vu_upper(upper));
             e.mov(true, x64::rdi, x64::rbp);
@@ -1304,7 +1281,7 @@ std::unique_ptr<VuJit::Block> VuJit::compile(u32 pc, std::span<const u8> code) {
         e.bind(full);
     } else {
         e.load(x64::Load::u32, x64::rax, {x64::rsp, start_slot});
-        e.alu(false, x64::Alu::add, x64::rax, static_cast<s32>(pairs * pair_size));
+        e.alu(false, x64::Alu::add, x64::rax, static_cast<s32>(pairs * vu_pair_size));
     }
     e.load(x64::Load::u32, x64::rcx, {x64::rsp, executed_slot});
     e.shift(true, x64::Shift::shl, x64::rcx, 32);

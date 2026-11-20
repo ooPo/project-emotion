@@ -6,6 +6,7 @@
 #include "vu/vu_arithmetic.h"
 #include "vu/vu_hazards.h"
 #include "vu/vu_jit.h"
+#include "vu/vu_lower.h"
 
 #include <algorithm>
 #include <bit>
@@ -17,22 +18,16 @@
 
 namespace {
 
-constexpr u32 upper_flag_load_i = 1u << 31;
-constexpr u32 upper_flag_end = 1u << 30;
-
-constexpr u32 upper_nop = 0x2FF;
-constexpr u32 lower_nop = 0x8000033C; // The whole word, which many programs fill gaps with
-
 constexpr u32 clip_mask = 0xFFFFFF;
 constexpr u32 sticky_mask = 0xFC0;
 constexpr u32 status_mask = 0xFFF;
 
-constexpr u32 instruction_size = 8;
+constexpr u32 instruction_size = vu_pair_size;
 constexpr u32 quadword_size = 16;
 constexpr u32 burst_instructions = 128;
 constexpr u32 burst_kick_quadwords = 8;
-
-constexpr u32 lower_group = 0x40;
+// Unknown lower instructions are warned about once each, apart from unknown upper ones.
+constexpr u32 unknown_lower_key = 1u << 20;
 
 constexpr bool has_lane(u32 dest, u32 lane) {
     return ((dest >> (3 - lane)) & 1) != 0;
@@ -75,9 +70,9 @@ void VuCore::use_jit(bool use) {
     }
 }
 
-void VuJitCalls::lower(VuCore* core, u32 raw, u32 next_pc) {
+void VuJitCalls::lower(VuCore* core, u32 raw, u32 op, u32 next_pc) {
     core->pc_ = next_pc;
-    core->run_lower(raw);
+    core->run_lower(static_cast<VuLowerOp>(op), raw);
 }
 
 void VuJitCalls::settle(VuCore* core) {
@@ -417,7 +412,17 @@ bool VuCore::step() {
     const u32 lower = read_code(pc_);
     const u32 upper = read_code(pc_ + 4);
 
-    if (bits(lower, 31, 25) == lower_group && (lower & 0x7FF) == 0x6FC && kick_active_) {
+    // The pair waits for what it reads, then for what lands meanwhile.
+    DecodedPair& decoded = decoded_[(pc_ & (code_bytes() - 1)) / instruction_size];
+    if (!decoded.valid || decoded.lower != lower || decoded.upper != upper) {
+        decoded = {lower,
+                   upper,
+                   decode_vu_lower(lower),
+                   decode_vu_upper(upper),
+                   vu_access(lower, upper),
+                   true};
+    }
+    if (decoded.lower_op == VuLowerOp::Xgkick && kick_active_) {
         return false;
     }
 
@@ -429,20 +434,15 @@ bool VuCore::step() {
     branch_pending_ = false;
     pc_ = this_pc + instruction_size;
 
-    // The pair waits for what it reads, then for what lands meanwhile.
-    DecodedPair& decoded = decoded_[(this_pc & (code_bytes() - 1)) / instruction_size];
-    if (!decoded.valid || decoded.lower != lower || decoded.upper != upper) {
-        decoded = {lower, upper, decode_vu_upper(upper), vu_access(lower, upper), true};
-    }
     const VuAccess& access = decoded.access;
     wait_for_operands(access);
     settle_results();
 
-    if ((upper & upper_flag_load_i) == 0 && lower != lower_nop) {
-        run_lower(lower);
+    if (vu_pair_has_lower(lower, upper)) {
+        run_lower(decoded.lower_op, lower);
     }
 
-    if ((upper & 0x7FF) != upper_nop) {
+    if ((upper & 0x7FF) != vu_upper_nop) {
         if (decoded.op.run != nullptr) {
             decoded.op.run(unit_, decoded.op.fields);
         } else if (warned_(upper & 0x7FF)) {
@@ -452,7 +452,7 @@ bool VuCore::step() {
     note_results(access);
     record_flags();
 
-    if ((upper & upper_flag_load_i) != 0) {
+    if ((upper & vu_upper_load_i) != 0) {
         registers.i = lower;
     }
 
@@ -472,48 +472,10 @@ bool VuCore::step() {
         // What's still on its way lands before anything outside can look.
         land_q();
         land_p();
-    } else if ((upper & upper_flag_end) != 0) {
+    } else if ((upper & vu_upper_end) != 0) {
         stop_after_next_ = true;
     }
     return true;
-}
-
-namespace {
-
-constexpr u32 op_div = 0x3BC;
-constexpr u32 op_sqrt = 0x3BD;
-constexpr u32 op_rsqrt = 0x3BE;
-constexpr u32 op_waitq = 0x3BF;
-constexpr u32 op_waitp = 0x7BF;
-
-// Cycles from issue until the result can be read, from the VU manual, as PCSX2 tables them.
-u32 fdiv_latency(u32 op) {
-    return op == op_rsqrt ? 13 : 7;
-}
-
-std::optional<u32> efu_latency(u32 op) {
-    switch (op) {
-    case 0x73C: return 11; // ESADD
-    case 0x73D: return 18; // ERSADD
-    case 0x73E: return 18; // ELENG
-    case 0x73F: return 24; // ERLENG
-    case 0x77C:            // EATANxy
-    case 0x77D: return 54; // EATANxz
-    case 0x77E: return 12; // ESUM
-    case 0x7BC: return 12; // ESQRT
-    case 0x7BD: return 18; // ERSQRT
-    case 0x7BE: return 12; // ERCPR
-    case 0x7FC: return 29; // ESIN
-    case 0x7FD: return 54; // EATAN
-    case 0x7FE: return 44; // EEXP
-    default: return std::nullopt;
-    }
-}
-
-} // namespace
-
-u32 VuJitCalls::division_latency(u32 raw) {
-    return fdiv_latency(raw & 0x7FF);
 }
 
 constexpr u64 flag_latency = 4;
@@ -609,17 +571,16 @@ void VuCore::update_settle_at() {
 
 // A lower instruction, with the division unit's and the EFU's latency: a new one, or WAITQ or
 // WAITP, waits for the last to finish, and a result lands only when its time comes.
-void VuCore::run_lower(u32 lower) {
+void VuCore::run_lower(VuLowerOp op, u32 lower) {
     VuRegisters& registers = unit_.registers();
-    const u32 op = bits(lower, 31, 25) == lower_group ? lower & 0x7FF : 0;
-    const bool fdiv = op == op_div || op == op_sqrt || op == op_rsqrt;
-    const std::optional<u32> efu = op != 0 ? efu_latency(op) : std::nullopt;
+    const bool fdiv = vu_lower_divides(op);
+    const std::optional<u32> efu = vu_efu_latency(op);
 
-    if ((fdiv || op == op_waitq) && q_pending_) {
+    if ((fdiv || op == VuLowerOp::Waitq) && q_pending_) {
         unit_.registers().cycle = std::max(unit_.registers().cycle, q_ready_at_);
         land_q();
     }
-    if ((efu || op == op_waitp) && p_pending_) {
+    if ((efu || op == VuLowerOp::Waitp) && p_pending_) {
         // The EFU takes a new instruction, and lets WAITP go, a cycle before MFP can see its
         // result, unlike the division unit, as a PS2 shows: EFU and WAITP rounds take exactly
         // the latency.
@@ -628,29 +589,25 @@ void VuCore::run_lower(u32 lower) {
     }
 
     // The flag tests and FCGET read the flags as they were four cycles ago.
-    const u32 opcode = bits(lower, 31, 25);
-    const bool reads_flags = opcode == 0x10 || (opcode >= 0x12 && opcode <= 0x14) ||
-                             opcode == 0x16 || opcode == 0x17 || opcode == 0x18 || opcode == 0x1A ||
-                             opcode == 0x1B || opcode == 0x1C;
     const u32 q_before = registers.q;
     const u32 p_before = registers.p;
-    if (reads_flags) {
+    if (vu_lower_reads_flags(op)) {
         const Flags now{.mac = registers.mac, .status = registers.status,
                         .clipping = registers.clipping};
         const Flags seen = visible_flags();
         registers.mac = seen.mac;
         registers.status = seen.status;
         registers.clipping = seen.clipping;
-        execute_lower(lower);
+        execute_lower(op, lower);
         registers.mac = now.mac;
         registers.status = now.status;
         registers.clipping = now.clipping;
     } else {
-        execute_lower(lower);
+        execute_lower(op, lower);
     }
     // FCSET and FSSET write the flags themselves, not through the arithmetic's pipeline, so the
     // tests see what they wrote straight away.
-    if (opcode == 0x11 || opcode == 0x15) {
+    if (vu_lower_sets_flags(op)) {
         for (Flags* flags : {&flags_at_start_}) {
             flags->clipping = registers.clipping;
             flags->status = registers.status;
@@ -663,7 +620,7 @@ void VuCore::run_lower(u32 lower) {
     if (fdiv) {
         q_pending_value_ = registers.q;
         registers.q = q_before;
-        q_ready_at_ = unit_.registers().cycle + fdiv_latency(op);
+        q_ready_at_ = unit_.registers().cycle + vu_division_latency(op);
         q_pending_ = true;
     }
     if (efu) {
@@ -675,10 +632,9 @@ void VuCore::run_lower(u32 lower) {
     update_settle_at();
 }
 
-void VuCore::execute_lower(u32 raw) {
+void VuCore::execute_lower(VuLowerOp op, u32 raw) {
     VuRegisters& registers = unit_.registers();
 
-    const u32 opcode = bits(raw, 31, 25);
     const u32 dest = bits(raw, 24, 21);
     const u32 ft = bits(raw, 20, 16);
     const u32 fs = bits(raw, 15, 11);
@@ -694,6 +650,7 @@ void VuCore::execute_lower(u32 raw) {
     const auto set_integer = [&](u32 reg, u32 value) {
         unit_.write_integer(reg, static_cast<u16>(value));
     };
+    const auto add_to = [&](u32 reg, u32 amount) { set_integer(reg, registers.vi[reg] + amount); };
     const auto branch_to = pc_ + imm11 * instruction_size;
     const auto branch_if = [&](bool taken) {
         if (taken) {
@@ -714,176 +671,139 @@ void VuCore::execute_lower(u32 raw) {
             }
         }
     };
-
-    switch (opcode) {
-    case 0x00: load(ft, registers.vi[is] + imm11); return;                // LQ
-    case 0x01: store(registers.vf[fs], registers.vi[it] + imm11); return; // SQ
-    case 0x04:                                                            // ILW
-    case 0x05: {                                                          // ISW
-        const u32 address = registers.vi[is] + imm11;
+    const auto load_integer = [&](u32 address) {
         for (u32 lane = 0; lane < 4; ++lane) {
-            if (!has_lane(dest, lane)) {
-                continue;
-            }
-            if (opcode == 0x04) {
+            if (has_lane(dest, lane)) {
                 set_integer(it, read_data(address, lane));
-            } else {
+            }
+        }
+    };
+    const auto store_integer = [&](u32 address) {
+        for (u32 lane = 0; lane < 4; ++lane) {
+            if (has_lane(dest, lane)) {
                 write_data(address, lane, registers.vi[it]);
             }
         }
-        return;
-    }
-    case 0x08: set_integer(it, registers.vi[is] + imm15); return;
-    case 0x09: set_integer(it, registers.vi[is] - imm15); return;
+    };
+    const auto link = [&] { set_integer(it, (pc_ + instruction_size) / instruction_size); };
 
-    case 0x10: set_integer(1, (registers.clipping & clip_mask) == imm24 ? 1 : 0); return;
-    case 0x11: registers.clipping = imm24; return;
-    case 0x12: set_integer(1, (registers.clipping & imm24) != 0 ? 1 : 0); return;
-    case 0x13:
+    using Op = VuLowerOp;
+    switch (op) {
+    case Op::Lq: load(ft, registers.vi[is] + imm11); return;
+    case Op::Sq: store(registers.vf[fs], registers.vi[it] + imm11); return;
+    case Op::Ilw: load_integer(registers.vi[is] + imm11); return;
+    case Op::Isw: store_integer(registers.vi[is] + imm11); return;
+    case Op::Iaddiu: set_integer(it, registers.vi[is] + imm15); return;
+    case Op::Isubiu: set_integer(it, registers.vi[is] - imm15); return;
+
+    case Op::Fceq: set_integer(1, (registers.clipping & clip_mask) == imm24 ? 1 : 0); return;
+    case Op::Fcset: registers.clipping = imm24; return;
+    case Op::Fcand: set_integer(1, (registers.clipping & imm24) != 0 ? 1 : 0); return;
+    case Op::Fcor:
         set_integer(1, ((registers.clipping | imm24) & clip_mask) == clip_mask ? 1 : 0);
         return;
-    case 0x14: set_integer(it, (registers.status & status_mask) == imm12 ? 1 : 0); return;
-    case 0x15: registers.status = (registers.status & ~sticky_mask) | (imm12 & sticky_mask); return;
-    case 0x16: set_integer(it, registers.status & status_mask & imm12); return;
-    case 0x17: set_integer(it, (registers.status & status_mask) | imm12); return;
-    case 0x18: set_integer(it, (registers.mac & 0xFFFF) == registers.vi[is] ? 1 : 0); return;
-    case 0x1A: set_integer(it, registers.mac & registers.vi[is]); return;
-    case 0x1B: set_integer(it, (registers.mac & 0xFFFF) | registers.vi[is]); return;
-    case 0x1C: set_integer(it, registers.clipping & 0xFFF); return;
+    case Op::Fseq: set_integer(it, (registers.status & status_mask) == imm12 ? 1 : 0); return;
+    case Op::Fsset:
+        registers.status = (registers.status & ~sticky_mask) | (imm12 & sticky_mask);
+        return;
+    case Op::Fsand: set_integer(it, registers.status & status_mask & imm12); return;
+    case Op::Fsor: set_integer(it, (registers.status & status_mask) | imm12); return;
+    case Op::Fmeq: set_integer(it, (registers.mac & 0xFFFF) == registers.vi[is] ? 1 : 0); return;
+    case Op::Fmand: set_integer(it, registers.mac & registers.vi[is]); return;
+    case Op::Fmor: set_integer(it, (registers.mac & 0xFFFF) | registers.vi[is]); return;
+    case Op::Fcget: set_integer(it, registers.clipping & 0xFFF); return;
 
-    case 0x20: jump(branch_to); return; // B
-    case 0x21:                          // BAL
-        set_integer(it, (pc_ + instruction_size) / instruction_size);
+    case Op::B: jump(branch_to); return;
+    case Op::Bal:
+        link();
         jump(branch_to);
         return;
-    case 0x24: jump(registers.vi[is] * instruction_size); return; // JR
-    case 0x25: {                                                  // JALR
+    case Op::Jr: jump(registers.vi[is] * instruction_size); return;
+    case Op::Jalr: {
         const u32 target = registers.vi[is] * instruction_size;
-        set_integer(it, (pc_ + instruction_size) / instruction_size);
+        link();
         jump(target);
         return;
     }
-    case 0x28: branch_if(registers.vi[is] == registers.vi[it]); return;
-    case 0x29: branch_if(registers.vi[is] != registers.vi[it]); return;
-    case 0x2C: branch_if(signed_vi(is) < 0); return;
-    case 0x2D: branch_if(signed_vi(is) > 0); return;
-    case 0x2E: branch_if(signed_vi(is) <= 0); return;
-    case 0x2F: branch_if(signed_vi(is) >= 0); return;
-    case lower_group: break;
-    default:
-        if (warned_(opcode)) {
-            logging::warn("vu", "unknown lower instruction {:#010x}", raw);
-        }
-        return;
-    }
+    case Op::Ibeq: branch_if(registers.vi[is] == registers.vi[it]); return;
+    case Op::Ibne: branch_if(registers.vi[is] != registers.vi[it]); return;
+    case Op::Ibltz: branch_if(signed_vi(is) < 0); return;
+    case Op::Ibgtz: branch_if(signed_vi(is) > 0); return;
+    case Op::Iblez: branch_if(signed_vi(is) <= 0); return;
+    case Op::Ibgez: branch_if(signed_vi(is) >= 0); return;
 
-    switch (raw & 0x3F) {
-    case 0x30: set_integer(id, registers.vi[is] + registers.vi[it]); return;
-    case 0x31: set_integer(id, registers.vi[is] - registers.vi[it]); return;
-    case 0x32: set_integer(it, registers.vi[is] + static_cast<u32>(sign_extend<5>(id))); return;
-    case 0x34: set_integer(id, registers.vi[is] & registers.vi[it]); return;
-    case 0x35: set_integer(id, registers.vi[is] | registers.vi[it]); return;
-    default: break;
-    }
+    case Op::Iadd: set_integer(id, registers.vi[is] + registers.vi[it]); return;
+    case Op::Isub: set_integer(id, registers.vi[is] - registers.vi[it]); return;
+    case Op::Iaddi: set_integer(it, registers.vi[is] + static_cast<u32>(sign_extend<5>(id))); return;
+    case Op::Iand: set_integer(id, registers.vi[is] & registers.vi[it]); return;
+    case Op::Ior: set_integer(id, registers.vi[is] | registers.vi[it]); return;
 
-    if ((raw & 0x3C) == 0x3C && !execute_special(raw) && warned_(raw & 0x7FF)) {
-        logging::warn("vu", "unknown lower instruction {:#010x}", raw);
-    }
-}
-
-bool VuCore::execute_special(u32 raw) {
-    VuRegisters& registers = unit_.registers();
-
-    const u32 dest = bits(raw, 24, 21);
-    const u32 ft = bits(raw, 20, 16);
-    const u32 fs = bits(raw, 15, 11);
-    const u32 it = ft;
-    const u32 is = fs;
-
-    const auto load = [&](u32 reg, u32 address) {
-        VuVector value;
-        for (u32 lane = 0; lane < 4; ++lane) {
-            value[lane] = read_data(address, lane);
-        }
-        defer_float(reg, dest, value);
-    };
-    const auto store = [&](const VuVector& value, u32 address) {
-        for (u32 lane = 0; lane < 4; ++lane) {
-            if (has_lane(dest, lane)) {
-                write_data(address, lane, value[lane]);
-            }
-        }
-    };
-    const auto add_to = [&](u32 reg, u32 amount) {
-        unit_.write_integer(reg, static_cast<u16>(registers.vi[reg] + amount));
-    };
-
-    switch (raw & 0x7FF) {
-    case 0x33C: defer_float(ft, dest, registers.vf[fs]); return true; // MOVE
-    case 0x33D: {                                                     // MR32
+    case Op::Move: defer_float(ft, dest, registers.vf[fs]); return;
+    case Op::Mr32: {
         const VuVector& source = registers.vf[fs];
         defer_float(ft, dest, {source[1], source[2], source[3], source[0]});
-        return true;
+        return;
     }
-    case 0x37C: // LQI
+    case Op::Lqi:
         load(ft, registers.vi[is]);
         add_to(is, 1);
-        return true;
-    case 0x37D: // SQI
+        return;
+    case Op::Sqi:
         store(registers.vf[fs], registers.vi[it]);
         add_to(it, 1);
-        return true;
-    case 0x37E: // LQD
+        return;
+    case Op::Lqd:
         add_to(is, ~u32{0});
         load(ft, registers.vi[is]);
-        return true;
-    case 0x37F: // SQD
+        return;
+    case Op::Sqd:
         add_to(it, ~u32{0});
         store(registers.vf[fs], registers.vi[it]);
-        return true;
-    case 0x3FC: // MTIR
-        unit_.write_integer(it, static_cast<u16>(registers.vf[fs][bits(raw, 22, 21)]));
-        return true;
-    case 0x3FD: { // MFIR
+        return;
+    case Op::Mtir: set_integer(it, registers.vf[fs][bits(raw, 22, 21)]); return;
+    case Op::Mfir: {
         const auto value = static_cast<u32>(static_cast<s32>(static_cast<s16>(registers.vi[is])));
         defer_float(ft, dest, {value, value, value, value});
-        return true;
+        return;
     }
-    case 0x3FE: // ILWR
+    case Op::Ilwr:
+        // The address is read again for each lane, so that with IT as IS a lane's load moves the
+        // next lane's address, as the JIT does it too. What a PS2 does there isn't measured.
         for (u32 lane = 0; lane < 4; ++lane) {
             if (has_lane(dest, lane)) {
-                unit_.write_integer(it, static_cast<u16>(read_data(registers.vi[is], lane)));
+                set_integer(it, read_data(registers.vi[is], lane));
             }
         }
-        return true;
-    case 0x3FF: // ISWR
-        for (u32 lane = 0; lane < 4; ++lane) {
-            if (has_lane(dest, lane)) {
-                write_data(registers.vi[is], lane, registers.vi[it]);
-            }
-        }
-        return true;
-    case 0x67C: { // MFP
+        return;
+    case Op::Iswr: store_integer(registers.vi[is]); return;
+    case Op::Mfp: {
         const u32 p = registers.p;
         defer_float(ft, dest, {p, p, p, p});
-        return true;
+        return;
     }
-    case 0x6BC: unit_.write_integer(it, static_cast<u16>(top_)); return true;  // XTOP
-    case 0x6BD: unit_.write_integer(it, static_cast<u16>(itop_)); return true; // XITOP
-    case 0x6FC:                                                                // XGKICK
+    case Op::Xtop: set_integer(it, top_); return;
+    case Op::Xitop: set_integer(it, itop_); return;
+    case Op::Xgkick:
         if (gif_output.connected()) {
             begin_kick(registers.vi[is]);
         }
-        return true;
-    case 0x7BF: return true; // WAITP, which run_lower() waits for
-    default: break;
-    }
+        return;
+    case Op::Waitp: return; // Which run_lower() waits for
 
-    if ((raw & 0x7FF) >= 0x73C) {
-        execute_efu(raw);
-        return true;
+    // The division unit's, WAITQ and the random numbers, which share the upper instructions'
+    // decoding as macro instructions do.
+    case Op::Div: case Op::Sqrt: case Op::Rsqrt: case Op::Waitq:
+    case Op::Rnext: case Op::Rget: case Op::Rinit: case Op::Rxor:
+        execute_vu_arithmetic(unit_, raw);
+        return;
+
+    case Op::Unknown:
+        if (warned_(unknown_lower_key | (bits(raw, 31, 25) << 11) | (raw & 0x7FF))) {
+            logging::warn("vu", "unknown lower instruction {:#010x}", raw);
+        }
+        return;
+    default: execute_efu(op, raw); return;
     }
-    return execute_vu_arithmetic(unit_, raw);
 }
 
 namespace {
@@ -916,7 +836,7 @@ constexpr int exp_p[] = {0, 1, 2, 3, 4, 5, 6};
 
 } // namespace
 
-void VuCore::execute_efu(u32 raw) {
+void VuCore::execute_efu(VuLowerOp op, u32 raw) {
     VuRegisters& registers = unit_.registers();
     const VuVector& source = registers.vf[bits(raw, 15, 11)];
 
@@ -933,23 +853,24 @@ void VuCore::execute_efu(u32 raw) {
     const float squares = std::bit_cast<float>(sum_of_squares);
     const float value = std::bit_cast<float>(field);
 
+    using Op = VuLowerOp;
     u32 result = 0;
-    switch (raw & 0x7FF) {
-    case 0x73C: result = sum_of_squares; break;                               // ESADD
-    case 0x73D: result = bits_of(1.0f / squares); break;                      // ERSADD
-    case 0x73E: result = square_root(sum_of_squares).value; break;            // ELENG
-    case 0x73F: result = bits_of(1.0f / std::sqrt(squares)); break;           // ERLENG
-    case 0x77C: result = bits_of(std::atan2(std::bit_cast<float>(ry), std::bit_cast<float>(rx)));
+    switch (op) {
+    case Op::Esadd: result = sum_of_squares; break;                               // ESADD
+    case Op::Ersadd: result = bits_of(1.0f / squares); break;                      // ERSADD
+    case Op::Eleng: result = square_root(sum_of_squares).value; break;            // ELENG
+    case Op::Erleng: result = bits_of(1.0f / std::sqrt(squares)); break;           // ERLENG
+    case Op::Eatanxy: result = bits_of(std::atan2(std::bit_cast<float>(ry), std::bit_cast<float>(rx)));
         break;                                                                // EATANxy
-    case 0x77D: result = bits_of(std::atan2(std::bit_cast<float>(rz), std::bit_cast<float>(rx)));
+    case Op::Eatanxz: result = bits_of(std::atan2(std::bit_cast<float>(rz), std::bit_cast<float>(rx)));
         break;                                                                // EATANxz
-    case 0x77E: result = add(add(add(rx, ry).value, rz).value, rw).value; break; // ESUM
-    case 0x7BC: result = square_root(field).value; break;                     // ESQRT
-    case 0x7BD: result = bits_of(1.0f / std::sqrt(value)); break;             // ERSQRT
-    case 0x7BE: result = bits_of(1.0f / value); break;                        // ERCPR
-    case 0x7FC: result = series(field, sin_k, sin_p, 5); break;               // ESIN
-    case 0x7FD: result = bits_of(std::atan(value)); break;                    // EATAN
-    case 0x7FE: {                                                             // EEXP
+    case Op::Esum: result = add(add(add(rx, ry).value, rz).value, rw).value; break; // ESUM
+    case Op::Esqrt: result = square_root(field).value; break;                     // ESQRT
+    case Op::Ersqrt: result = bits_of(1.0f / std::sqrt(value)); break;             // ERSQRT
+    case Op::Ercpr: result = bits_of(1.0f / value); break;                        // ERCPR
+    case Op::Esin: result = series(field, sin_k, sin_p, 5); break;               // ESIN
+    case Op::Eatan: result = bits_of(std::atan(value)); break;                    // EATAN
+    case Op::Eexp: {                                                             // EEXP
         // exp(-x) as 1 / (the series for exp(x / 4))^4, within 17 in the last place of a PS2's
         // for x from 0 to 8, where the host's exp was thousands out past 4.
         const u32 e = series(field, exp_k, exp_p, 7);

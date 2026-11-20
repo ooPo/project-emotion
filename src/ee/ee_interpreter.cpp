@@ -271,8 +271,6 @@ u64 EeInterpreter::run(EeState& state, u64 max_cycles) {
 // A loop of nothing but NOPs can only end with an interrupt, or for BC0 a change in the DMAC,
 // which both only happen between time slices, so the rest of this slice can be spent at once.
 void EeInterpreter::skip_idle_loop(EeState& state, u32 branch_address) {
-    constexpr u32 longest_idle_loop = 64;
-
     const u32 target = state.next_pc;
 
     if (trace_hook_ || target > branch_address || branch_address - target > longest_idle_loop) {
@@ -379,7 +377,6 @@ void EeInterpreter::step(EeState& state) {
 }
 
 const EeInterpreter::DecodedWord& EeInterpreter::fetch(EeState& state, u32 address) {
-    constexpr u32 page_bits = 12;
     constexpr u32 offset_mask = (1u << page_bits) - 1;
     constexpr u32 mode_mask = 0x1F; // KSU, ERL and EXL, as translate() keys its answers.
     constexpr u32 asid_mask = 0xFF;
@@ -459,7 +456,6 @@ void EeInterpreter::retire(EeState& state, const ee_timing::Decoded& d, u32 addr
 }
 
 EeTranslation EeInterpreter::translate(EeState& state, u32 address, EeAccess access) {
-    constexpr u32 page_bits = 12;
     constexpr u32 offset_mask = (1u << page_bits) - 1;
     constexpr u32 mode_mask = 0x1F; // KSU, ERL and EXL.
     constexpr u32 asid_mask = 0xFF;
