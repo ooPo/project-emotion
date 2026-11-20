@@ -1,9 +1,25 @@
-# The GS, measured on hardware
+# The GS
 
-What a real PlayStation 2's Graphics Synthesizer does when it draws, measured by drawing
-primitives on a console and reading VRAM back. It's written for anyone writing homebrew or an
-emulator who needs to know what the GS really does where the GS User's Manual stops: which pixels
-a primitive covers, and what values it gives them.
+What a PlayStation 2's Graphics Synthesizer does, measured by drawing primitives on a console and
+reading VRAM back: which pixels a primitive covers, and what values it gives them, where the GS
+User's Manual stops; and what the BIOS and games showed about its memory, registers and display.
+It's written for anyone writing homebrew or an emulator who needs to know what the GS really
+does, and it's the one place this project keeps what it knows about the GS:
+[discoveries.md](discoveries.md) only tells the story of the surprises, and links here. How
+packets reach the GS, through the GIF and its paths, is in
+[vif-hardware.md](vif-hardware.md#the-gif).
+
+Each fact says how it's known:
+
+- **Measured:** on a console, by `scripts/gs-probe` or `scripts/gs-frame`. Everything under
+  [Findings](#findings) is measured unless it says otherwise.
+- **Manual:** stated in the GS User's Manual.
+- **Observed:** in what the BIOS, gsKit's samples or games do on the emulator.
+- **Recalled:** from PCSX2, as remembered, and good enough so far.
+
+Both of the emulator's renderers, the software one and the GPU's, draw by the rules measured
+here, and agree with each other in every pixel; where they still differ from the console, the
+section says so.
 
 Everything here was measured on one console, a networked PS2 running ps2link, unless it says
 otherwise. The data is in `tests/hardware/results`, and `scripts/gs-probe` repeats every
@@ -66,6 +82,33 @@ port than the one commands go to, and a ps2client that waits for an answer from 
 to concludes that ps2link "accepted the connection but does not answer". `scripts/ps2link`
 speaks the protocol directly, and serves `host:` from a folder. A reset command
 (`0xBABE0201`) first ends a probe still running from before.
+
+## Memory, registers and display
+
+- **The manual's pixel storage tables are the specification.** *Manual.* Chapter 8's block,
+  column and word tables translate almost directly into code. The same few tables cover all 13
+  formats, once you see that the 8-bit and 4-bit formats alternate a rotated word table by row
+  and column. The Z formats differ only by XORing the block number with 24.
+- **In interlaced FRAME mode, each line of a buffer fills two lines of the picture.** *Observed.*
+  The BIOS's first-run screen, read as 448 lines of one buffer, ran on into the next page and
+  showed the other buffer below it.
+- **A frame's length in lines is the sum of SYNCV's six fields:** 525 for NTSC, 750 for 720p
+  and 1125 for 1080i. *Observed, recalled:* the fields' layout is PCSX2's as remembered, and the
+  totals are the evidence for it. gsKit's `hires` waits for line 405 of a field, which a fixed
+  NTSC timing never reaches. Separating 240p from 480p by SMODE1's divider, and PAL's 625 lines,
+  are untested.
+- **The picture starts at DISPLAY's DY,** not straight after blanking. *Observed:* gsKit's `hires`
+  counts h-syncs from v-sync to redraw slices of the buffer while it's scanned out, so a picture
+  started a few lines late leaves a corrupt row above each slice's boundary. Since no single
+  moment of VRAM holds such a picture, the emulator builds each frame line by line as the beam
+  passes.
+- **The GS's interrupt is a level, `CSR & ~IMR`, not an edge.** *Observed.* gsKit's `hires` and
+  `coverflow` unmask HSINT long after it's set and wait; an interrupt raised only when a flag is
+  newly set never comes.
+- **GS registers answer byte reads away from their base.** *Observed:* gsKit reads CSR's field
+  flag with `lbu` at `0x12001001`.
+- **With LCM 0, the level of detail comes from Q even for UV coordinates.** *Manual.* A program
+  that leaves Q at 0 selects the minification filter as soon as it has mipmaps.
 
 ## Findings
 
@@ -672,15 +715,20 @@ transfer in format 0x3F, which Ōkami sends.
   same. No real format's layout matches. The emulator writes nothing; it's measured, not
   modelled.
 
-## Still to measure
+## Open
 
-- The exact arithmetic of colour, Z and texture coordinates across triangles, within and
-  between blocks of 8 pixels.
-- What large sprites do beyond the truncated reciprocal. (A sprite mapped a texel to a pixel
-  does show the texel before, at sizes that aren't powers of two: `unit-sprites` matched the
-  console in every pixel, so PS2SDK's `bigtex` shifting a row is right.)
-- S and T on sprites, and where Q varies across triangles; what moves the level of detail past
-  the exact value by varying amounts, and why some triangles' levels are off by whole levels.
-- Z, fog and texture coordinates along lines.
-- Antialiasing with AA1: how coverage is worked out, and what it does to Z and blending.
-- Why a read back stops working after sprites drawn past the window's right edge.
+- **Gouraud colour's remaining steps:** 4% of random triangles' values still differ by one, and
+  fog's the same way.
+- **How the GS finds depth's reciprocal:** by the area's bits alone, it sometimes errs high at
+  about the 32nd bit, never for areas of 9 significant bits or fewer (`z-reciprocal-sweep`).
+- **What large sprites do beyond the truncated reciprocal,** and S and T on sprites.
+- **The level of detail on steep triangles,** which fits no one sample point in its 2x2 block,
+  the triangles off by whole levels, and L of 3's extra lag.
+- **Texture coordinates off by one in a few pixels,** under bilinear filtering and the region
+  modes.
+- **Z, fog and texture coordinates along lines.**
+- **How AA1 decides a triangle's corners and a line's ends,** and whether an AA1 line's pixels are
+  tested against Z.
+- **What a transfer in format 0x3F writes,** and where.
+- **Why a read back stops working after sprites drawn past the window's right edge.**
+- **PAL's and 240p's timing,** untested.

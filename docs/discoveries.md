@@ -124,18 +124,7 @@ value, except in the `MADD` family ([ee-hardware.md](ee-hardware.md#floating-poi
 
 ## GS and video
 
-### Pixel storage tables are the specification
-
-*Manual.* Chapter 8's block, column and word tables translate almost directly
-into code. The same few tables cover all 13 formats, once you see that 8-bit and
-4-bit formats alternate a rotated word table by row and column. The Z formats
-only differ by XORing the block number with 24.
-
-### `Q` affects `UV` textures
-
-*Manual.* With `LCM = 0`, LOD comes from `Q` even when coordinates are `UV`. Our
-`draw` program left `Q` at zero, so `log2(1/Q)` selected the minification filter
-as soon as mipmaps existed. A frame hash caught it.
+What's known of the GS is in [gs-hardware.md](gs-hardware.md); these are the surprises on the way.
 
 ### A sprite can overwrite its own texture
 
@@ -249,7 +238,8 @@ What's known of the vector units is in [vu-hardware.md](vu-hardware.md), and of 
 *Observed.* OSDSYS's first frame through the vector path was the first-run
 language screen, with two copies stacked. The second copy was the other double
 buffer: in interlaced FRAME mode, each buffer line fills two lines of the woven
-picture, so reading 448 lines ran on into the next page.
+picture, so reading 448 lines ran on into the next page
+([gs-hardware.md](gs-hardware.md#memory-registers-and-display)).
 
 ### The language screen's cost is the GS, not the EE
 
@@ -313,23 +303,9 @@ copy confirmed the harness could actually report `FAIL`.
 
 ### The GS interrupt is a level, not an edge
 
-*Observed.* gsKit's `hires` and `coverflow` samples sat idle forever. `CSR.HSINT` had been
-set since long before anything cared, and they unmasked it in `IMR` and waited. Raising
-the interrupt only when a flag was newly set meant unmasking did nothing, and the handler
-that clears the flag never ran. The line now follows `CSR & ~IMR`.
-
-### Video timing lives in `SYNCV`
-
-*Observed.* Adding up `SYNCV`'s six fields gives a frame's length in lines: 525 for NTSC,
-750 for 720p and 1125 for 1080i. `hires` waits for line 405 of a field, which fixed NTSC
-timing never reaches. The field layout comes from PCSX2 by memory, and the totals are the
-evidence for it. Separating 240p from 480p by `SMODE1`'s divider is inference, not yet
-run against either mode, and PAL's 625 lines are untested too.
-
-### Reading byte 1 of `CSR`
-
-*Observed.* gsKit reads the field flag with `lbu` at `0x12001001`, so GS registers have
-to answer byte reads away from their base address.
+*Observed.* gsKit's `hires` and `coverflow` samples sat idle forever: they unmasked an interrupt
+whose flag had been set long before, and waited. Raised only when a flag was newly set, it never
+came; the line follows `CSR & ~IMR` ([gs-hardware.md](gs-hardware.md#memory-registers-and-display)).
 
 ### High resolution by racing the beam
 
@@ -337,7 +313,8 @@ to answer byte reads away from their base address.
 h-sync interrupts while it is being scanned out, in three passes at lines 0, 192 and 384.
 Each line is only correct when the beam reaches it, so no single moment of VRAM holds the
 picture. Composing a frame at one instant shows bands of stale drawing, so frames are now
-built line by line as the beam passes.
+built line by line as the beam passes
+([gs-hardware.md](gs-hardware.md#memory-registers-and-display)).
 
 The start of the picture matters too. gsKit's targets count h-syncs from v-sync, and the
 picture begins at `DISPLAY`'s DY rather than straight after blanking. Starting a few lines
@@ -1189,7 +1166,7 @@ consoles. An exact, integer reference has to define its own rules, or measure th
 *Decision.* The GS's rules now come from a console: `scripts/gs-probe` draws suites of primitives
 on a PS2 running ps2link and in the emulator, and compares what each reads back from VRAM.
 [gs-hardware.md](gs-hardware.md) records the method and everything found, written to stand on
-its own for other homebrew developers.
+its own for other homebrew developers ([gs-hardware.md](gs-hardware.md#how-its-measured)).
 
 *Observed.* Which pixels triangles and sprites cover matched the hardware exactly, in every one
 of over 50,000 pixels, so `gs/coverage.h` is right. Gouraud colour and Z don't: the hardware
@@ -1207,7 +1184,7 @@ to. `scripts/ps2link` speaks its protocol directly.
 U times a reciprocal of its width truncated toward zero. That rule picks the same texel and the
 same bilinear weights as the hardware in every pixel of 256 sprites up to 32 pixels across,
 where the exact quotient misses 575: whenever a coordinate lands exactly on a texel boundary,
-the hardware falls just short.
+the hardware falls just short ([gs-hardware.md](gs-hardware.md#texture-coordinates-on-sprites)).
 
 *Surprise.* It doesn't hold for large sprites at any one precision. Put in the renderer with
 24 bits below the point, it moved most of `bigtex`'s 640-pixel picture by a texel, and large
@@ -1282,7 +1259,7 @@ renderer's shade(): the alpha test and its failure modes, the destination alpha 
 blending with PABE, dithering, COLCLAMP and FBA, and lines and points, whose pixels now come from
 integer rounding, halves away from zero, rather than lround() of a double. It matched the software
 renderer on its first run, on both devices; breaking the blend's shift on purpose failed all 32
-configurations, so the test does reach it.
+configurations, so the test does reach it ([gs-hardware.md](gs-hardware.md#fog)).
 
 *Surprise.* The console's fog isn't the formula the software renderer had. Measured on rows of
 flat sprites, it's (F C + (256 - F) FOGCOL) >> 8: the fog colour weighs 256 - F, and the sum
@@ -1851,7 +1828,8 @@ ten thousand: blocks of 8 by 2 starting at a pair of rows' first pixel rounded d
 gradients through a reciprocal of the doubled area with 8 significant bits, stepped at 10 bits
 between blocks and 4 inside them, from an anchor 2 pixels into each block, worked out from the
 top vertex. [gs-hardware.md](gs-hardware.md) has it in full, and `scripts/gs-interpolation`
-scores it, and the exact plane, against every suite the console answered.
+scores it, and the exact plane, against every suite the console answered
+([gs-hardware.md](gs-hardware.md#gouraud-colour)).
 
 *Surprise.* The blocks aren't at multiples of 8 on screen, as the first ramps suggested: those
 all started near x = 16, where the two agree. And a falling ramp looked impossible to fit until
@@ -1953,7 +1931,7 @@ page apart where level 0 needed two, and left the space around small levels unwr
 console fills with leftovers from earlier suites. Each level now has an area of its own, its
 surroundings marked. Both renderers now draw lines and mipmaps as measured, and work out the level
 of detail's logarithm exactly, which matches a PS2's levels for 85% of pixels where 4 bits of
-mantissa matched 75%.
+mantissa matched 75% ([gs-hardware.md](gs-hardware.md#lines)).
 
 ### What VIF1 writes to the fields a vector hasn't got
 
@@ -2071,7 +2049,8 @@ out as PSMZ32 at all, but as PSMCT32: its Z for pixel (0, 0) lands where a colou
 Transfers between the formats keep the usual renumbering of blocks, so it's the drawing that
 lays the Z buffer out the other way from the frame. The first runs blamed both on Z's known
 interpolation, until sprites, which have one Z, took that out. Gran Turismo 4's race now draws a
-little differently. AA1, also in the census, differs along every edge, and stays open.
+little differently. AA1, also in the census, differs along every edge, and stays open
+([gs-hardware.md](gs-hardware.md#other-modes)).
 
 ### What playing the SPU2 as a console does costs
 
@@ -2150,10 +2129,8 @@ stalls it with ER1, where the emulator had run them ([vif-hardware.md](vif-hardw
 ### Texture format 0x09 is PSMCT24
 
 *Measured.* Final Fantasy X samples textures in format 0x09, which the manual doesn't list. A PS2
-samples it exactly as PSMCT24; the emulator drew nothing (`scripts/gs-probe --only
-odd-textures`). The Z formats as textures read as their colour twins, as Gran Turismo 4 uses
-PSMZ24. A transfer in format 0x3F, which Ōkami sends, writes nibble pairs into a corner of the
-area by no rule found yet.
+samples it exactly as PSMCT24; the emulator drew nothing
+([gs-hardware.md](gs-hardware.md#z-formats-as-textures-and-formats-that-arent)).
 
 ### VIF filling looks ahead
 
@@ -2253,7 +2230,8 @@ ramps of half a step a pixel, only the first odd pixel of every 4, always one hi
 pixel's step by what the console answered, rather than guessing at precisions, gave each step
 exactly: one on the precise chain, one cut down to 4 bits, and steps back rounded up. Groups of 4
 anchored at their third pixel then fit every pixel of 9 depth suites. Across all of Z32 it was
-far worse at first, as the reciprocal colour uses is only good to a part in a million: 40 bits.
+far worse at first, as the reciprocal colour uses is only good to a part in a million: 40 bits
+([gs-hardware.md](gs-hardware.md#depth)).
 
 ### Z that folds under a 16-bit frame
 
@@ -2265,7 +2243,8 @@ fold. Once the renderers folded Z, a probe failed only in full runs: the draw th
 8 rows raced on the shared words, as did the GPU's invocations. A PS2 takes the two rows in
 order, so the draw thread now draws such a primitive whole, and the GPU draws its batch in tiles
 32 rows tall, each invocation taking both rows. Drawing them on the CPU instead had cost Katamari
-Damacy a third of its speed, because its batches fold too.
+Damacy a third of its speed, because its batches fold too
+([gs-hardware.md](gs-hardware.md#every-setting-games-use-held-to-the-console)).
 
 ### A tie in sorting the vertices
 
@@ -2286,7 +2265,7 @@ logarithm. Two bands crossing at the same Q, 9 pixels apart, differed by 3 pixel
 fell into two sets by whether they started on an even pixel. Every level change in four suites is
 on an even column or row: the GS picks the level once per 2x2 block. Taking Q at the block's top
 right pixel halved `q-ramps`' misses. Random triangles' remaining level misses didn't move, so
-what they hold is something else.
+what they hold is something else ([gs-hardware.md](gs-hardware.md#mipmaps)).
 
 ### Antialiasing by distance
 
@@ -2297,7 +2276,7 @@ the triangle covers: pixels the triangle doesn't touch at all were drawn, with a
 or y whichever crosses the edge more directly, to within 0.3 of a step: a fringe a pixel wide
 outside every edge. Without blending that coverage is the blend; with blending it isn't used.
 The one real frame with AA1, PS2SDK's cube, then still differed where faces meet, until the
-fringe stopped writing Z.
+fringe stopped writing Z ([gs-hardware.md](gs-hardware.md#antialiasing)).
 
 ### Count stood still while the EE was idle
 
@@ -2571,16 +2550,11 @@ the console's to within 5%: what had looked like the SIF's latency was mostly th
 
 ## Still unexplained
 
-- How the GS finds depth's reciprocal: by the area's bits alone, it sometimes errs high at
-  about the 32nd bit, never for areas of 9 significant bits or fewer (`z-reciprocal-sweep`).
-- How AA1 decides the pixels at a triangle's corners and a line's ends, and whether an AA1
-  line's pixels are tested against Z.
 - How the IPU's inverse DCT rounds near halves: two coefficients differ from the exact transform
   by 1 only within 0.021 of a half, and no fixed-point transform tried fits.
-- Why the level of detail on steep triangles fits no one sample point in its 2x2 block.
-- What a GS transfer in format 0x3F writes, and where.
 - The EE's, which are in [ee-hardware.md](ee-hardware.md#open).
 - The vector units', which are in [vu-hardware.md](vu-hardware.md#open).
 - The VIFs', the GIF's and DMA's, which are in [vif-hardware.md](vif-hardware.md#open).
+- The GS's, which are in [gs-hardware.md](gs-hardware.md#open).
 - The IOP's, which are in [iop-hardware.md](iop-hardware.md#open).
 - The SPU2's, which are in [spu2-hardware.md](spu2-hardware.md#open).
