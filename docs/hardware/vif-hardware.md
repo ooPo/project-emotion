@@ -341,3 +341,10 @@ VU0's results before the program had made them.
   to 60 cycles of a PS2's. 256 vectors of V4-32 finish at about 1,760 cycles on a PS2 and 2,100
   here, 128 at about 1,010 and 1,090, and a PS2's VIF0_STAT shows its FIFO all but empty
   throughout, where here it's six quadwords full. (`vpu-stat-probe`: 14 of its 29 tests match.)
+  No model of the DMA's bursts fits both these end times and the `vif-timing` loads
+  (`build/vif-fit2*.py`, kept out of git): today's, refilling 8 quadwords 32 cycles after there's
+  room, gets 57 of VIF0's 4,398 loads wrong but misses the end times by 777 cycles in all; the
+  best for the end times, refilling after 6 cycles, writing a vector every 3 and taking about 50
+  to start an UNPACK, misses them by 79 but gets 292 loads wrong; the best of 672 in between, 224
+  and 131. Something neither suite varies is missing, perhaps VU0 running a program while VIF0
+  feeds it, as in `vif-timing`, or how a long transfer differs from a short one.
