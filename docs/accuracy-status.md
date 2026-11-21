@@ -1,6 +1,6 @@
 # Accuracy status
 
-Written by `scripts/accuracy-status` on 2026-11-21, at commit `d021153`. Don't edit it by hand: run the script again. [accuracy-testing.md](accuracy-testing.md) says how probes are made and what these numbers mean; [tests/hardware/README.md](../tests/hardware/README.md) describes each probe and its files.
+Written by `scripts/accuracy-status` on 2026-11-21, at commit `587c002`. Don't edit it by hand: run the script again. [accuracy-testing.md](accuracy-testing.md) says how probes are made and what these numbers mean; [tests/hardware/README.md](../tests/hardware/README.md) describes each probe and its files.
 
 Every row is a suite whose answers from a real PS2 are kept in `tests/hardware/results`, replayed through the emulator's reference (`--reference`: the EE and VUs interpreted, the EE's measured timing, exact floats, the GS drawing on the CPU) and compared value by value. "Differ" counts what the emulator gets wrong, in the suite's own unit; many are known and written up as open in the hardware docs.
 
@@ -13,12 +13,12 @@ Checked with the JIT and the Vulkan renderer on 2026-11-21: 7 suites gave differ
 | GS drawing | 112 | 52 |
 | Whole GS frames | 3 | 1 |
 | GIF | 10 | 9 |
-| VU1 | 37 | 22 |
+| VUs | 46 | 29 |
 | IPU | 19 | 5 |
 | VIF | 17 | 12 |
-| IOP | 11 | 7 |
-| CPU timing | 3 | 0 |
-| **All** | **212** | **108** |
+| IOP | 12 | 8 |
+| CPUs | 4 | 1 |
+| **All** | **223** | **117** |
 
 Plus 3 probes checked by hand (below).
 
@@ -168,9 +168,9 @@ Measures packet formats, REGLIST and IMAGE, PATH1/2/3, chains, the scratchpad, t
 | `gif-scratchpad` | ✓ all 135,168 pixels |
 | `gif-tags` | ✓ all 131,072 pixels |
 
-## VU1
+## VUs
 
-Measures Q and P latencies, flags' delays, hazards, random numbers.
+Measures Q and P latencies, flags' delays, hazards, random numbers, the EFU's results and integer loads on VU1, and the same timing on VU0 (the vu0- suites).
 
 | Suite | Result |
 |---|---|
@@ -211,6 +211,15 @@ Measures Q and P latencies, flags' delays, hazards, random numbers.
 | `values-esin` | 1 of 4 cases differ (75.00% match) |
 | `values-esqrt` | 4 of 4 cases differ (0.00% match) |
 | `values-esum` | ✓ all 4 cases |
+| `vu0-flags-clipping` | ✓ all 16 gaps |
+| `vu0-flags-mac` | ✓ all 16 gaps |
+| `vu0-flags-status` | ✓ all 16 gaps |
+| `vu0-hazards` | 7 of 18 cases within 8 cycles differ (61.11% match) |
+| `vu0-hazards-more` | 16 of 26 cases within 8 cycles differ (38.46% match) |
+| `vu0-q-div` | ✓ all 16 gaps |
+| `vu0-q-rsqrt` | ✓ all 16 gaps |
+| `vu0-q-sqrt` | ✓ all 16 gaps |
+| `vu0-random` | ✓ all 4 cases |
 
 ## IPU
 
@@ -276,17 +285,19 @@ Measures SIO2 (pad, memory card), CDVD S commands and reads, the SPU2's voices, 
 | `dvd` | not run |
 | `irq` | ✓ all 39 tests |
 | `pad` | ✓ all 52 tests |
+| `pad-lengths` | ✓ all 17 tests |
 | `spu` | ✓ all 71 tests |
 | `spu-games` | 1 of 56 tests differ (98.21% match) |
 | `toc` | not run |
 
-## CPU timing
+## CPUs
 
-Measures the EE's and the IOP's own work, loops of an instruction or a few timed on the console, each test close when within 0.1 cycles or 10%; and round trips between them over the SIF, each close when its median is within 10%.
+Measures the EE's and the IOP's own work, loops of an instruction or a few timed on the console, each test close when within 0.1 cycles or 10%; round trips between them over the SIF, each close when its median is within 10%; and the EE FPU's additions and subtractions, bit for bit.
 
 | Suite | Result |
 |---|---|
 | `ee-timing` | 11 of 97 tests differ (88.66% match) |
+| `fpu` | ✓ all 1,080 results |
 | `iop-timing` | 1 of 124 tests differ (99.19% match) |
 | `sif-latency` | 1 of 4 round trips differ (75.00% match) |
 

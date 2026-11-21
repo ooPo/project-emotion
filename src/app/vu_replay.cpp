@@ -55,12 +55,14 @@ int main(int argc, char** argv) {
         std::memcpy(header, bytes.data() + at, sizeof(header));
         at += sizeof(header);
 
-        // A unit of its own each time, as the PS2's is reset before each.
+        // A unit of its own each time, as the PS2's is reset before each: VU0 when the header's
+        // last word has bit 0 set, VU1 otherwise.
+        const u32 index = (header[3] & 1) != 0 ? 0 : 1;
         Scheduler scheduler;
         VectorUnits units;
-        VuCore core{scheduler, units, 1};
+        VuCore core{scheduler, units, index};
         core.use_jit(jit);
-        VectorUnit& vu1 = units.vu1();
+        VectorUnit& vu1 = index == 0 ? units.vu0() : units.vu1();
         const auto load = [&](std::span<u8> memory, u32 size) {
             std::fill(memory.begin(), memory.end(), u8{0});
             std::memcpy(memory.data(), bytes.data() + at, std::min<std::size_t>(size, memory.size()));
@@ -81,8 +83,11 @@ int main(int argc, char** argv) {
         }
         const u64 cycles[2] = {vu1.registers().cycle - before, 0};
         out.write(reinterpret_cast<const char*>(cycles), sizeof(cycles));
+        // VU0's 4 KB padded to VU1's 16, as the probe sends them.
+        std::vector<u8> memory(16384, 0);
         const auto data = vu1.data().bytes();
-        out.write(reinterpret_cast<const char*>(data.data()), static_cast<std::streamsize>(data.size()));
+        std::memcpy(memory.data(), data.data(), std::min(data.size(), memory.size()));
+        out.write(reinterpret_cast<const char*>(memory.data()), static_cast<std::streamsize>(memory.size()));
     }
     return 0;
 }

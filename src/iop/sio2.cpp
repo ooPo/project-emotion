@@ -139,6 +139,7 @@ void Sio2::run_commands() {
         }
         replies_.insert(replies_.end(), reply.begin(), reply.begin() + receive_length);
         reply_lengths_.push_back(receive_length);
+        recv3_ = receive_length << 16;
         ++index;
     }
 
@@ -173,9 +174,11 @@ u128 Sio2::read(u32 address, unsigned bytes) {
         value.words[0] = recv1_;
     } else if (address == reg_recv2) {
         value.words[0] = recv2_always;
+    } else if (address == reg_recv3) {
+        value.words[0] = recv3_;
     } else if (address == reg_interrupt_status) {
         value.words[0] = interrupt_status_;
-    } else if (address != reg_recv3 && warned_(address)) {
+    } else if (warned_(address)) {
         logging::warn("sio2", "unknown {}-byte register read at {:#010x}", bytes, address);
     }
     return value;

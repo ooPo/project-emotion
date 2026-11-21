@@ -47,7 +47,8 @@ FAMILIES = {
     "gif": ("GIF", "packet formats, REGLIST and IMAGE, PATH1/2/3, chains, the scratchpad, the "
             "MFIFO, and the GIF's registers after DMA to PATH3",
             [["scripts/gif-packet-probe"], ["scripts/gif-dma-probe"]], "gif-"),
-    "vu": ("VU1", "Q and P latencies, flags' delays, hazards, random numbers",
+    "vu": ("VUs", "Q and P latencies, flags' delays, hazards, random numbers, the EFU's "
+           "results and integer loads on VU1, and the same timing on VU0 (the vu0- suites)",
            [["scripts/vu-probe"]], "vu-"),
     "ipu": ("IPU", "every command's registers and output, for bitstreams coded to order",
             [["scripts/ipu-probe"]], "ipu-"),
@@ -56,12 +57,14 @@ FAMILIES = {
             [["scripts/vif-unpack-probe"], ["scripts/vpu-stat-probe"]], "vif-"),
     "iop": ("IOP", "SIO2 (pad, memory card), CDVD S commands and reads, the SPU2's voices, "
             "mixing, reverb, IRQ and AutoDMA", [["scripts/iop-probe"]], "iop-"),
-    "timing": ("CPU timing", "the EE's and the IOP's own work, loops of an instruction or a "
-               "few timed on the console, each test close when within 0.1 cycles or 10%; and "
-               "round trips between them over the SIF, each close when its median is within 10%",
-               [["scripts/ee-timing"], ["scripts/iop-timing"], ["scripts/sif-probe"]], ""),
+    "timing": ("CPUs", "the EE's and the IOP's own work, loops of an instruction or a few timed "
+               "on the console, each test close when within 0.1 cycles or 10%; round trips "
+               "between them over the SIF, each close when its median is within 10%; and the EE "
+               "FPU's additions and subtractions, bit for bit",
+               [["scripts/ee-timing"], ["scripts/iop-timing"], ["scripts/sif-probe"],
+                ["scripts/fpu-probe"]], ""),
 }
-TIMING_SUITES = ["ee-timing", "iop-timing", "sif-latency"]
+TIMING_SUITES = ["ee-timing", "iop-timing", "sif-latency", "fpu"]
 VIF_SUITES = ["vpu-stat"]  # Kept without the vif- prefix
 
 # Probes that print what they find and keep no answers, so nothing compares them automatically.

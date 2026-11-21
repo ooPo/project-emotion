@@ -74,6 +74,7 @@ in the data cache, so each suite's first test read whatever memory held before.
 | `scripts/iop-timing` | `iop_timing/iop_timing.c`, `iop_timing/iop_timing_loader.c` | The IOP's core timed with a 32-bit timer on its clock: issue, the multiplier and divider by operand, loads and stores through KSEG0, KSEG1 and the scratchpad, the data cache's size and line, register reads, the instruction cache's size | none | whole emulator | `iop-timing.out.gz` (printed lines) |
 | `scripts/gif-dma-probe` | `gif_dma_probe.c` | DMA to the GIF, normal and chained, with TTE and without, packets ended and left open; GIF_STAT and the GIF's tag registers read after each | none | whole emulator | `gif-dma.out.gz` (printed lines) |
 | `scripts/vpu-stat-probe` | `vpu_stat_probe.c` | VPU_STAT, VIF0_STAT and D0_CHCR polled, samples kept in the scratchpad, while VIF0 takes an UNPACK (six formats, three lengths), an MSCAL, both, or NOPs, and while VU0 runs from VCALLMS; and single reads timed | none | whole emulator | `vpu-stat.out.gz` (printed lines) |
+| `scripts/fpu-probe` | `fpu_probe.c` | The EE FPU's ADD.S and SUB.S over 540 pairs of operands whose exponents differ by 0 to 26: the guard bit | none | whole emulator | `fpu.out.gz` (printed lines) |
 | `scripts/ee-probe` | `ee_probe.c` | PRId, FCR0, INT0's and INT1's delays, unnamed registers, scratchpad transfers back to back and how long a DMAC access waits for one | none | by hand | printed |
 | `scripts/gif-probe` | `gif_probe.c` | The GIF's arbitration when PATH3 stops mid-IMAGE | none | by hand | printed |
 | `scripts/vif-probe` | `vif_probe.c` | What VIF1 takes of a DMA tag with TTE, mid-UNPACK | none | by hand | printed |
@@ -291,7 +292,7 @@ yet.
 | Pad reply length | The pad answers only its reply's bytes; past them the line reads 0xFF, and RECV1 flags the transfer as short | Fixed |
 | Pad outside config | A config command gets only the mode byte back | Fixed |
 | Pad unknown commands | 0x48 and 0x4E answer in config mode | Fixed |
-| SIO2 RECV3 | 0x150000 after 21-byte transfers, 0x30000 after PADMAN's | Open |
+| SIO2 RECV3 | The transfer's length received, in the high half | Fixed |
 | Memory card | Specs, probe, reads and their checksums, the end of a read | Matches |
 | Memory card replies | 0xFF while the command goes out; the terminator's replies | Fixed |
 | CDVD S commands | Version, clock, model, settings, the sticky flags' reset (0x05), power-off cancelled (0x1B): status bits and result lengths | Matches; values differ by console |

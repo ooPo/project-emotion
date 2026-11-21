@@ -19,6 +19,9 @@
 #define VU1_CODE ((volatile u32*)0x11008000)
 #define VU1_DATA ((volatile u32*)0x1100C000)
 #define VU1_MEMORY_BYTES 16384
+#define VU0_CODE ((volatile u32*)0x11000000)
+#define VU0_DATA ((volatile u32*)0x11004000)
+#define VU0_MEMORY_BYTES 4096
 
 static u32 count(void) {
     u32 value;
@@ -41,6 +44,22 @@ static void vu1_start(u32 address) {
     asm volatile("ctc2 %0, $31" ::"r"(address)); // CMSAR1
 }
 
+// VU0, for a case whose header's last word has bit 0 set: its own reset, start and busy bit.
+static int vu0_busy(void) {
+    u32 status;
+    asm volatile("cfc2 %0, $29" : "=r"(status));
+    return (status & 0x1) != 0;
+}
+
+static void vu0_reset(void) {
+    asm volatile("ctc2 %0, $28" ::"r"(0x2)); // FBRST: reset VU0
+    asm volatile("sync.p");
+}
+
+static void vu0_start(u32 address) {
+    asm volatile("ctc2 %0, $27\n\tvcallmsr $vi27" ::"r"(address)); // CMSAR0, then start there
+}
+
 static u8* read_file(const char* name, int* size) {
     FILE* file = fopen(name, "rb");
     if (file == NULL) {
@@ -61,8 +80,8 @@ static u8* read_file(const char* name, int* size) {
     return bytes;
 }
 
-static void fill(volatile u32* to, const u8* from, u32 bytes) {
-    for (u32 i = 0; i < VU1_MEMORY_BYTES / 4; ++i) {
+static void fill(volatile u32* to, const u8* from, u32 bytes, u32 size) {
+    for (u32 i = 0; i < size / 4; ++i) {
         u32 word = 0;
         if (i * 4 < bytes) {
             memcpy(&word, from + i * 4, 4);
@@ -98,22 +117,32 @@ int main(void) {
         const u32 start = header[0];
         const u32 code_bytes = header[1];
         const u32 data_bytes = header[2];
+        const int vu0 = (header[3] & 1) != 0;
+        const u32 memory_bytes = vu0 ? VU0_MEMORY_BYTES : VU1_MEMORY_BYTES;
 
-        vu1_reset();
-        fill(VU1_CODE, at, code_bytes);
+        if (vu0) {
+            vu0_reset();
+        } else {
+            vu1_reset();
+        }
+        fill(vu0 ? VU0_CODE : VU1_CODE, at, code_bytes, memory_bytes);
         at += (code_bytes + 15) & ~15u;
-        fill(VU1_DATA, at, data_bytes);
+        fill(vu0 ? VU0_DATA : VU1_DATA, at, data_bytes, memory_bytes);
         at += (data_bytes + 15) & ~15u;
         asm volatile("sync.l");
 
         // VPU_STAT says VU1 is busy a moment after the start, so the wait first sees it rise.
         const u32 started = count();
-        vu1_start(start);
+        if (vu0) {
+            vu0_start(start);
+        } else {
+            vu1_start(start);
+        }
         u32 spins = 0;
-        while (!vu1_busy() && ++spins < 1000) {
+        while (!(vu0 ? vu0_busy() : vu1_busy()) && ++spins < 1000) {
         }
         spins = 0;
-        while (vu1_busy() && ++spins < 100000000) {
+        while ((vu0 ? vu0_busy() : vu1_busy()) && ++spins < 100000000) {
         }
         const u32 stopped = count();
         if (spins >= 100000000) {
@@ -121,8 +150,9 @@ int main(void) {
             ok = 0;
         }
 
+        // VU0's 4 KB, padded with zeros, so every case's answer is the same size.
         for (u32 i = 0; i < VU1_MEMORY_BYTES / 4; ++i) {
-            memory[i] = VU1_DATA[i];
+            memory[i] = i < memory_bytes / 4 ? (vu0 ? VU0_DATA : VU1_DATA)[i] : 0;
         }
         const u64 cycles[2] = {(u64)(stopped - started), 0};
         fwrite(cycles, 8, 2, out);

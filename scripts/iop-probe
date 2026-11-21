@@ -1133,7 +1133,32 @@ def spu_games_suite():
     return t
 
 
-SUITES = {"spu-games": spu_games_suite, "pad": pad_suite, "card": card_suite, "drive": drive_suite, "disc": disc_suite,
+def pad_lengths_suite():
+    """Reads of the pad in transfers of several lengths, to find RECV3's rule: digital reads of 3
+    to 21 bytes, a read of the port with no pad, and analog reads, the pad put back after."""
+    t = Tests()
+
+    def pad(label, command, *arguments, port=0, length=PAD_BYTES):
+        t.transfer(label, port, [0x01, command, 0x00, *arguments], length)
+
+    pad("enter config", 0x43, 0x01)
+    pad("digital, locked", 0x44, 0x00, 0x03)
+    pad("leave config", 0x43, 0x00, 0x5A, 0x5A, 0x5A, 0x5A, 0x5A)
+    for length in (3, 5, 9, 12, 21):
+        pad(f"read digital, {length} bytes", 0x42, length=length)
+    pad("read on port 2, with no pad, 5 bytes", 0x42, port=1, length=5)
+    pad("enter config again", 0x43, 0x01)
+    pad("analog, locked", 0x44, 0x01, 0x03)
+    pad("leave config again", 0x43, 0x00, 0x5A, 0x5A, 0x5A, 0x5A, 0x5A)
+    for length in (9, 21):
+        pad(f"read analog, {length} bytes", 0x42, length=length)
+    pad("enter config to restore", 0x43, 0x01)
+    pad("digital, unlocked", 0x44, 0x00, 0x02)
+    pad("leave config to restore", 0x43, 0x00, 0x5A, 0x5A, 0x5A, 0x5A, 0x5A)
+    return t
+
+
+SUITES = {"pad-lengths": pad_lengths_suite, "spu-games": spu_games_suite, "pad": pad_suite, "card": card_suite, "drive": drive_suite, "disc": disc_suite,
           "dvd": dvd_suite, "toc": toc_suite, "spu": spu_suite,
           "irq": irq_suite, "autodma": autodma_suite, "core1": core1_suite}
 SANITIZE = {"card": blank_card_data}
@@ -1303,10 +1328,9 @@ def run_in_emulator(data, name="emulator"):
     return (folder / "probe.out").read_bytes()
 
 
-# What isn't compared: RECV3, which reads 0x150000 after these transfers and 0x30000 after
-# PADMAN's, by no rule found yet; and an analog pad's stick bytes, which are where the real pad's
-# sticks rest, a little off centre.
-COMPARED = ["finished", "RECV1", "RECV2"]
+# What isn't compared: an analog pad's stick bytes, which are where the real pad's sticks rest, a
+# little off centre.
+COMPARED = ["finished", "RECV1", "RECV2", "RECV3"]
 ANALOG_MODES = (0x73, 0x79)
 
 

@@ -73,9 +73,11 @@ The FPU isn't IEEE 754:
 - **Except in `MADD`.** *Manual.* The `MADD` family's pseudo-code treats an exponent of 255 as an
   overflow, in the accumulator on entry too.
 - **`DIV.S` clamps without setting O or U.** *Manual.* Its operation lists only the I and D flags.
-- **Rounding keeps one guard bit.** *Recalled.* The manual says guard, round and sticky bits
-  aren't used, but PCSX2, as remembered, keeps one guard bit through alignment, and so does the
-  emulator. Not measured.
+- **Addition keeps one guard bit.** *Measured* (`scripts/fpu-probe`: ADD.S and SUB.S over 540
+  pairs whose exponents differ by 0 to 26, signs mixed). The manual says guard, round and sticky
+  bits aren't used. Aligning the smaller operand with one bit kept below the result, then
+  truncating, gives all 1,080 results; with none, 822; with two, 960; exactly, then truncated,
+  832. The emulator, which had kept one from memory of PCSX2, matches all of them.
 
 ## Memory
 
@@ -333,7 +335,6 @@ frames; SotC and TTT spin rather than idle, so their figures say little about fr
   and `add.s`, 3 for a chain of loads, 2 for a chain of `addu`, nothing for NOPs.
 - **Why a loop of 16 dependent `addu` costs 19 cycles a round when it starts on a doubleword,**
   and 17 when it doesn't, when loads and NOPs follow the fetch rule.
-- **Whether the FPU keeps a guard bit.**
 - **How long the EE waits on a scratchpad transfer** when it touches the DMAC, not charged.
 - **The JIT's timing,** short of the reference's: misses, uncached stores, MULTs back to back,
   pairing across blocks.

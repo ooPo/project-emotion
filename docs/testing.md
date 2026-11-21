@@ -108,6 +108,7 @@ its console output, and stops at a marker line.
 | `scripts/gs-probe` | `tests/hardware/gs_probe.c` | The GS: coverage, colour, depth, texturing, blending, fog, the tests; suites of primitives, one to a cell, read back |
 | `scripts/gs-frame <name>` | the same | Whole frames that `ps2emu --record-gs` recorded, played on both and compared across all of VRAM |
 | `scripts/vu-probe` | `tests/hardware/vu_probe.c` | VU1: when Q, P and flags become visible, WAITQ and WAITP, data hazards, the random numbers |
+| `scripts/fpu-probe` | `tests/hardware/fpu_probe.c` | The FPU's ADD.S and SUB.S over operands whose exponents differ by 0 to 26, bit for bit: one guard bit |
 | `scripts/ee-probe` | `tests/hardware/ee_probe.c` | PRId, FCR0, INT0's and INT1's delays, polls of I_STAT and D_STAT, the registers no manual names, the scratchpad's transfers and how long a DMAC access waits for one |
 | `scripts/gif-probe` | `tests/hardware/gif_probe.c` | The GIF's arbitration when PATH3 stops in the middle of an IMAGE packet |
 | `scripts/gif-packet-probe` | `tests/hardware/gs_probe.c` | The GIF's packets: packed formats, REGLIST, IMAGE, tags, and all three paths, drawn one to a cell and read back, against the whole emulator |

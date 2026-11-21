@@ -114,6 +114,7 @@ class Program:
     def __init__(self):
         self.pairs = []
         self.data = bytearray(MEMORY)
+        self.vu0 = False  # On VU0, which has no EFU and 4 KB of each memory
 
     def pair(self, lower=LOWER_NOP, upper_=UPPER_NOP):
         self.pairs.append((lower, upper_))
@@ -138,7 +139,9 @@ def commands(programs):
     for program in programs:
         code = program.code()
         data = bytes(program.data)
-        words.append(struct.pack("<4I", 0, len(code), len(data), 0))
+        if program.vu0:
+            data = data[:4096]
+        words.append(struct.pack("<4I", 0, len(code), len(data), int(program.vu0)))
         words.append(code + b"\0" * (-len(code) % 16))
         words.append(data)
     return b"".join(words)
@@ -535,6 +538,21 @@ SUITES["hazards-more"] = ("timing", hazards_more)
 SUITES["random"] = ("values", random_numbers)
 SUITES["integer-loads"] = ("values", integer_loads)
 SUITES["integer-loads-2"] = ("values", integer_loads_2)
+
+
+def on_vu0(make):
+    """A suite's programs run on VU0 instead, to see whether its timing is VU1's."""
+    def made():
+        programs, see = make()
+        for program in programs:
+            program.vu0 = True
+        return programs, see
+    return made
+
+
+for _name in ["q-div", "q-sqrt", "q-rsqrt", "flags-mac", "flags-status", "flags-clipping",
+              "hazards", "hazards-more", "random"]:
+    SUITES[f"vu0-{_name}"] = (SUITES[_name][0], on_vu0(SUITES[_name][1]))
 for name in EFU_OPS:
     SUITES[f"values-{name}"] = ("values", lambda name=name: efu_values(name))
 

@@ -17,6 +17,7 @@ constexpr u32 gif_tag3 = 0x10003070;
 constexpr u32 gif_p3tag = 0x100030A0;
 
 constexpr u32 stat_path3_masked = 1u << 0;
+constexpr u32 stat_intermittent = 1u << 2;
 constexpr u32 stat_paused = 1u << 3;
 constexpr u32 stat_path3_queued = 1u << 6;
 constexpr u32 stat_transferring = 1u << 9;
@@ -307,6 +308,7 @@ u128 Gif::read(u32 address, unsigned) {
         const bool connected = paths[path3].connected();
         const u32 queued = connected ? static_cast<u32>(paths[path3].size()) : 0;
         value.words[0] = (path3_masked_ ? stat_path3_masked : 0) | (paused_ ? stat_paused : 0) |
+                         (intermittent_ ? stat_intermittent : 0) |
                          (queued != 0 ? stat_path3_queued : 0) |
                          (active_path_ ? stat_transferring | ((*active_path_ + 1) << 10) : 0) |
                          (queued << 24);
@@ -352,6 +354,7 @@ void Gif::write(u32 address, unsigned, u128 value) {
                                bit(value.words[0], 2) ? " IMT" : "");
         });
         path3_masked_ = bit(value.words[0], 0);
+        intermittent_ = bit(value.words[0], 2);
         schedule_pump();
         break;
     default:

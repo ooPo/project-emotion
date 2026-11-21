@@ -212,6 +212,10 @@ their replies.
   `0x1D100` the first unanswered; `0x2D100` for the second is derived. The console sets the bit
   too when a transfer runs past a reply (see [the pad](#how-many-bytes-the-pad-answers)). Keeping
   `RECV1` across a reset is inferred.
+- **`RECV3` holds the transfer's length, received, in its high half.** *Measured*
+  (`pad-lengths`): 0x30000 after 3 bytes, 0x50000 after 5, up to 0x150000 after 21, whether the
+  pad answered them all or nothing was plugged in. Each transfer measured had one command;
+  which of several commands' length it holds is taken to be the last's.
 - **A port with nothing in it still answers.** *Observed.* After `rmreset start`, the IOP sends one
   command to the infrared port and spins on `RECV1` while it's zero. `0x1D100`, unanswered, lets
   the boot go on.
@@ -514,8 +518,6 @@ What isn't known or isn't compared yet:
 
 - **The sticks.** An untouched DualShock 2's sticks rest a little off centre (0x86, 0x7A, 0x73
   and 0x84 on this one), so an analog reply's four stick bytes aren't compared.
-- **`RECV3`.** It reads 0x150000 after these 21-byte transfers, and 0x30000 after PADMAN's of 5,
-  by no rule found yet. The emulator gives 0.
 - **How long an SIO2 transfer takes.** The emulator answers at once and delays only the interrupt.
 - **The core's unmeasured details:** whether the caches are direct-mapped, the instruction cache's
   line size, the ROM's lines when cached, and stores to registers.

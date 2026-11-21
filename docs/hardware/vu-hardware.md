@@ -14,8 +14,8 @@ Each fact says how it's known:
 - **Manual:** stated in the VU User's Manual.
 - **Observed:** in the BIOS's or a game's code, or in what they do on the emulator.
 
-The timing was measured on VU1 alone; VU0 is the same unit with less memory, and is taken to
-time the same.
+The timing was measured on VU1, and then on VU0 with the same programs (`vu-probe`'s `vu0-`
+suites), which time the same but for two things: see [VU0](#vu0).
 
 ## How it's measured
 
@@ -168,6 +168,20 @@ So the stall is per field of a float register, for every unit that writes or rea
 FMACs, LQ, MOVE, MFIR, SQ, MOVE's source and MTIR's. The accumulator doesn't wait, and nor do the
 integer unit's results, except a load's: ILW's takes four cycles like LQ's.
 
+## VU0
+
+`vu-probe`'s `vu0-` suites run VU1's timing programs on VU0, started from the EE with CMSAR0 and
+VCALLMSR, and polled through VPU_STAT's bit 0. *Measured:*
+
+- **Q's latencies, the flags' four-cycle delay, the random numbers, and the stalls of a dependent
+  chain, a load and a store are VU1's,** and the emulator's.
+- **VU0 has no EFU:** ERCPR, ESADD, ESIN and EATAN take no time there, and WAITP and MFP don't
+  wait for them. The emulator runs them on VU0 as on VU1; what P holds after one isn't measured.
+- **Some programs take about 46 cycles longer on VU0,** in all: a round of one ADD to a register
+  nothing reads, or of MADDA, and the two-pair rounds that stall in `hazards-more`, come out
+  about 1.44 cycles a round slower over 32 rounds, while a dependent chain, two independent ADDs,
+  loads and stores don't. A fixed cost some programs pay, by no rule found.
+
 ## Integer loads with several fields
 
 ILW and ILWR load a 16-bit integer from one field of a quadword, which DEST is meant to name. With
@@ -254,4 +268,5 @@ arithmetic.
 - **EEXP,** within 17 in the last place, and ESIN's one result in 480.
 - **Why VU0's program shows busy for different times** by how it was started: 515, 466 or 342
   cycles.
-- **VU0's timing,** taken to be VU1's.
+- **VU0's extra 46 cycles in some programs,** and what VU0 does with the EFU's instructions
+  beyond taking no time.

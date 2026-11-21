@@ -293,9 +293,10 @@ VU0's results before the program had made them.
 - **PATH3 stopped partway through an IMAGE packet holds the GIF.** *Measured* with
   `scripts/gif-probe`: PATH3 gets an IMAGE tag for four quadwords and only two of them, then VIF1's
   DIRECT gets a packet writing SIGNAL. SIGNAL doesn't reach the GS, and GIF_STAT shows PATH3 still
-  active (`0xE00`), until PATH3's other two quadwords come. GIF_MODE's IMT bit makes no difference
-  with fewer quadwords waiting than one of its eight-quadword slices. A packet whose data simply
-  runs out keeps PATH3 active the same way.
+  active (`0xE00`), until PATH3's other two quadwords come. GIF_MODE's IMT bit makes no
+  difference, with two quadwords waiting or with twelve of twenty, more than one of its
+  eight-quadword slices; GIF_STAT shows it in bit 2, as the emulator now does too. A packet whose
+  data simply runs out keeps PATH3 active the same way.
 - **GIF_P3TAG holds PATH3's last tag's NLOOP and EOP** after DMA to PATH3, whatever the mode,
   though the manual says only in IMAGE mode. *Measured* with `scripts/gif-dma-probe`.
 - **A GIFtag's PRE sets PRIM only in PACKED mode.** *Measured* by the GS probe's packet suites,
@@ -333,7 +334,6 @@ VU0's results before the program had made them.
   from the EE, which the model times as the DMA's.
 - **VIF0_STAT's FIFO count and VEW,** which read differently from the console while a program
   VIF0 started runs.
-- **GIF_MODE's IMT** with more than a slice waiting.
 - **GIF_CNT and GIF_P3CNT,** which read 0 here. After DMA to PATH3 a PS2's GIF_CNT holds a
   LOOPCNT of 0 and a REGCNT of 1, as the manual would have it, but a VU address that creeps up
   from test to test (0x233, 0x236, 0x238 and on) though nothing touches VU1; and GIF_P3CNT reads

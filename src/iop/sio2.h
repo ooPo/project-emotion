@@ -18,7 +18,7 @@ class Sio2 : public IoDevice {
 public:
     void serialize(StateArchive& archive) {
         archive(commands_, port_control_, input_, replies_, reply_lengths_, input_block_,
-                replies_ready_, pad_, memory_card_, ctrl_, recv1_, interrupt_status_);
+                replies_ready_, pad_, memory_card_, ctrl_, recv1_, recv3_, interrupt_status_);
     }
 
     static constexpr u32 base_address = 0x1F808000;
@@ -63,6 +63,10 @@ private:
     MemoryCard memory_card_;
     u32 ctrl_ = 0;
     u32 recv1_ = 0;
+    // The last transfer's length, received, in its high half, as a PS2 shows it (scripts/iop-probe's
+    // pad-lengths suite, one command a transfer: which of several commands' it holds is taken to be
+    // the last's, unmeasured).
+    u32 recv3_ = 0;
     u32 interrupt_status_ = 0;
     logging::FirstSeen warned_;
 };
