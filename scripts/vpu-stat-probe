@@ -5,8 +5,9 @@ usage: vpu-stat-probe [--host <address>] [--offline] [--jit] [--report <file>]
 
 tests/hardware/vpu_stat_probe.c sends VIF0 an UNPACK of 256 quadwords, with and without an
 MSCAL after it, an MSCAL alone, and starts VU0 from the EE, each with CHCR 0x100 as Katamari
-Damacy does, and records every change of VPU_STAT, VIF0_STAT and D0_CHCR with the cycle it was
-seen. This prints both sequences side by side. The PS2's answers are kept in
+Damacy does; then UNPACKs of 64 vectors in six formats, of V4-32 at two more lengths, and
+quadwords of NOPs alone. It records every change of VPU_STAT, VIF0_STAT and D0_CHCR with the
+cycle it was seen. This prints both sequences side by side. The PS2's answers are kept in
 tests/hardware/results/vpu-stat.out.gz, so --offline compares with those instead.
 """
 

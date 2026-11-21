@@ -1,6 +1,6 @@
 # Accuracy status
 
-Written by `scripts/accuracy-status` on 2026-11-20, at commit `c61d424`. Don't edit it by hand: run the script again. [accuracy-testing.md](accuracy-testing.md) says how probes are made and what these numbers mean; [tests/hardware/README.md](../tests/hardware/README.md) describes each probe and its files.
+Written by `scripts/accuracy-status` on 2026-11-20, at commit `ed4aada`. Don't edit it by hand: run the script again. [accuracy-testing.md](accuracy-testing.md) says how probes are made and what these numbers mean; [tests/hardware/README.md](../tests/hardware/README.md) describes each probe and its files.
 
 Every row is a suite whose answers from a real PS2 are kept in `tests/hardware/results`, replayed through the emulator's reference (`--reference`: the EE and VUs interpreted, the EE's measured timing, exact floats, the GS drawing on the CPU) and compared value by value. "Differ" counts what the emulator gets wrong, in the suite's own unit; many are known and written up as open in the hardware docs.
 
@@ -257,7 +257,7 @@ Measures UNPACK formats and modes, VIF codes, starting VU1, DMA chains, the MFIF
 | `vif-timing-3` | 150 of 336 tests differ (55.36% match) |
 | `vif0` | ✓ all 17 tests |
 | `vif0-programs` | ✓ all 10 tests |
-| `vpu-stat` | 3 of 4 tests differ (25.00% match) |
+| `vpu-stat` | 15 of 29 tests differ (48.28% match) |
 
 ## IOP
 

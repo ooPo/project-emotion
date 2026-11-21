@@ -66,11 +66,21 @@ compare the emulator with the saved answers.
 
 - **The GIF's, VIF0's and VIF1's registers share one 4 KB page,** at `0x10003000`. *Observed:*
   the BIOS's "unknown GIF register" warnings were VIF registers.
-- **VPU_STAT's bit 7 is set while VIF0 works through a transfer.** *Measured.* It stays set after
-  the channel stops until VIF0 has finished, and after an UNPACK and an MSCAL it hands over to bit
-  0, VU0 busy, with no moment of 0 between. An MSCAL sent alone shows VIF0 decoding, but not bit
-  7, for about 140 cycles. Games depend on it: Katamari Damacy waits for VIF0's channel to stop,
-  then for `VPU_STAT & 0x83` to clear, before reading what VU0's program left.
+- **VPU_STAT's bit 7 shows VIF0 at work,** and games depend on it: Katamari Damacy waits for
+  VIF0's channel to stop, then for `VPU_STAT & 0x83` to clear, before reading what VU0's program
+  left. *Measured,* with the EE polling VPU_STAT, VIF0_STAT and D0_CHCR: bit 7 is set through a
+  transfer to VIF0 until the channel stops, VIF0 finishing within about 60 cycles of that, and
+  after an UNPACK and an MSCAL it hands over to bit 0, VU0 busy. What it means exactly is open:
+  see [Open](#open).
+- **Reads of these registers are quick:** D0_CHCR 9 to 11 cycles, VIF0_STAT 8 or 9, and VPU_STAT
+  through CFC2 7 to 11, even while the channel moves data. *Measured.* Starting the channel, its
+  three registers written uncached, takes about 64 cycles.
+- **A loop that polls them can't sample finely if it keeps its samples in main memory.**
+  *Measured:* while VIF0's channel moves data, each store missed the cache and waited behind the
+  transfer, and the loop sampled every 130 to 400 cycles; with its samples in the scratchpad,
+  every 34 to 48. `vpu-stat-probe`'s first runs, which kept them in memory, had seen the channel
+  stop 200 cycles before bit 7 cleared, an MSCAL alone set bit 7, and NOPs alone hold it for 220
+  cycles, none of which a finer loop shows.
 
 ## DMA
 
@@ -322,7 +332,12 @@ VU0's results before the program had made them.
 - **GIF_CNT, GIF_P3CNT and GIF_P3TAG,** which read 0 here; after DMA to PATH3 a PS2 shows the
   count of what went (GIF_CNT 0x23310000 and on, GIF_P3CNT 0x200) and PATH3's last tag
   (`gif-dma-probe`: 21 of its 56 registers).
-- **When VIF0's channel stops:** on a PS2, D0_CHCR's STR clears about 200 cycles before VPU_STAT's
-  bit 7 does, VIF0 still working through its FIFO; here they clear together. And an MSCAL sent
-  alone sets bit 7 here, where a PS2 shows only VIF0 decoding (`vpu-stat-probe`: 1 of its 4
-  tests matches).
+- **What VPU_STAT's bit 7 means.** Polling D0_CHCR too, a PS2 shows bit 7 set until VIF0's
+  channel stops; polling only VPU_STAT and VIF0_STAT, it clears about 250 cycles into a long
+  transfer, though VIF0 works on to the same end. Whether the EE's reads of the DMAC change what
+  the bit shows, or what the channel does, isn't known; nor when it first rises, as nothing in
+  the first 100 cycles of a transfer can be seen (`vpu-stat-probe`).
+- **VIF0 on long V4-32 UNPACKs.** For 64 vectors in each of six formats, VIF0 finishes within 20
+  to 60 cycles of a PS2's. 256 vectors of V4-32 finish at about 1,760 cycles on a PS2 and 2,100
+  here, 128 at about 1,010 and 1,090, and a PS2's VIF0_STAT shows its FIFO all but empty
+  throughout, where here it's six quadwords full. (`vpu-stat-probe`: 14 of its 29 tests match.)

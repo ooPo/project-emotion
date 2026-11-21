@@ -2355,7 +2355,8 @@ it ([vif-hardware.md](hardware/vif-hardware.md#tags-with-tte)).
 them, with VPU_STAT, VIF0_STAT and D0_CHCR read as fast as the EE can. VPU_STAT's bit 7 is set
 while VIF0 works through a transfer, and stays set after the channel stops until VIF0 has
 finished. After an UNPACK and an MSCAL it hands over to bit 0, VU0 busy, with no moment of 0
-between. (An MSCAL sent alone shows VIF0 decoding, but not bit 7, for about 140 cycles.)
+between. (Measured again on 2026-11-20 with a finer loop, only the last of these holds up
+without question; the rest is open ([vif-hardware.md](hardware/vif-hardware.md#open)).)
 
 Katamari waits for VIF0's channel to stop, then for VPU_STAT & 0x83 to clear, then reads the
 bitmasks VU0 left in VI1 to VI8 and follows pointers they select. The emulator had no bit 7, so
@@ -2546,6 +2547,16 @@ as small text on black from 46 s, and the ruins come up at 56 s, the credits goi
 campfire. The reference shows the same, and so does the build that recorded the fault. A run
 judged by how bright its pictures are, or stopped before the ruins, sees only black.
 **Lesson:** look at the pictures, and run past the dark.
+
+### A probe's own stores slowed what it watched
+
+*Measured,* 2026-11-20. `vpu-stat-probe` polled VPU_STAT, VIF0_STAT and D0_CHCR and kept each change
+in arrays in main memory. Each read took about ten cycles, yet the loop sampled only every 130 to
+400 while VIF0's channel ran: every store missed the cache and waited behind the transfer it was
+watching. Three findings about VPU_STAT's bit 7 came from those gaps and didn't survive a loop that
+keeps its samples in the scratchpad, sampling every 34 to 48 cycles
+([vif-hardware.md](hardware/vif-hardware.md#the-registers)). **Lesson:** a probe that watches DMA
+keeps its own data off the bus, and times its own loop.
 
 ## Still unexplained
 
