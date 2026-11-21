@@ -286,6 +286,10 @@ last one's result):
   cycles after a MULT, 4 after MMI's, 37 after a DIV. A MULT doesn't wait for it.
 - **The multipliers:** a MULT, MADD and so on waits for its pipe, busy for 2 cycles after each.
   MULT1 and MADD1 have a pipe of their own.
+
+Compiled code runs MULT, MULTU, MULT1, MULTU1, MFHI, MFLO, MTHI and MTLO itself, checking the
+same scoreboard as it goes, and hands one to the interpreter only when it would wait, so the two
+paths give the same times.
 - **Stores to uncached memory** wait for the bus, 6 cycles after the last. Compiled code hands
   them, like uncached loads, to the interpreter. Stores to uncached-accelerated memory stay in
   compiled code, uncharged: they rarely wait, as the buffer gathers them, and handing out the

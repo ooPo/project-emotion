@@ -57,6 +57,21 @@ constexpr auto status_offset = static_cast<s32>(offsetof(EeState, cop0) + cop0::
 constexpr s32 fpr_offset(u32 reg) {
     return static_cast<s32>(offsetof(EeState, fpr) + reg * sizeof(u32));
 }
+constexpr auto cycles_offset = static_cast<s32>(offsetof(EeState, cycles));
+constexpr auto stall_offset = static_cast<s32>(offsetof(EeState, stall));
+constexpr s32 hi_offset(u32 lane) {
+    return static_cast<s32>(offsetof(EeState, hi) + lane * sizeof(u64));
+}
+constexpr s32 lo_offset(u32 lane) {
+    return static_cast<s32>(offsetof(EeState, lo) + lane * sizeof(u64));
+}
+constexpr auto hilo_ready_offset =
+    static_cast<s32>(offsetof(EeState, timing) + offsetof(ee_timing::State, ready) +
+                     ee_timing::hilo_register * sizeof(u64));
+constexpr s32 multiplier_free_offset(u32 pipe) {
+    return static_cast<s32>(offsetof(EeState, timing) +
+                            offsetof(ee_timing::State, multiplier_free) + pipe * sizeof(u64));
+}
 
 // Blocks run inside the trampoline's frame: RBX holds the guest state, RBP the JIT, and R12 and
 // R13 a branch's target across its delay slot, R14 the cycles already reported, and R15 the
@@ -151,7 +166,17 @@ Kind classify(EeOp op, EeInstruction in, u32 address) {
 
     case EeOp::Addi:
     case EeOp::Mtc1:
-    case EeOp::Mfc1: return Kind::Checked;
+    case EeOp::Mfc1:
+    // Compiled while HI, LO and the multiplier are ready, as they usually are; the interpreter
+    // takes the wait otherwise.
+    case EeOp::Mult:
+    case EeOp::Multu:
+    case EeOp::Mult1:
+    case EeOp::Multu1:
+    case EeOp::Mfhi:
+    case EeOp::Mflo:
+    case EeOp::Mthi:
+    case EeOp::Mtlo: return Kind::Checked;
 
     // VCALLMS and VCALLMSR start VU0, which takes the time, so they go to the interpreter.
     case EeOp::Cop2Macro: return (in.raw & 0x3E) == 0x38 ? Kind::Interpreted : Kind::Macro;
@@ -594,6 +619,47 @@ private:
             load32(x64::rax, in.rt());
             e_.store32(fpr_offset(in.rd()), x64::rax);
             break;
+        case EeOp::Mult:
+        case EeOp::Multu:
+        case EeOp::Mult1:
+        case EeOp::Multu1: {
+            multiplier_timing(in, slow);
+            const u32 lane = item.op == EeOp::Mult1 || item.op == EeOp::Multu1 ? 1 : 0;
+            const bool is_signed = item.op == EeOp::Mult || item.op == EeOp::Mult1;
+            load32(x64::rax, in.rs());
+            load32(x64::rcx, in.rt());
+            if (is_signed) {
+                e_.movsxd(x64::rax, x64::rax);
+                e_.movsxd(x64::rcx, x64::rcx);
+            }
+            // Either way the whole product is in the low 64 bits; HI and LO take its halves,
+            // sign-extended, and rd LO's, as store_ee_product() does.
+            e_.imul(true, x64::rax, x64::rcx);
+            e_.mov(true, x64::rcx, x64::rax);
+            e_.shift(true, Shift::shr, x64::rcx, 32);
+            e_.movsxd(x64::rcx, x64::rcx);
+            e_.store64(hi_offset(lane), x64::rcx);
+            e_.movsxd(x64::rax, x64::rax);
+            e_.store64(lo_offset(lane), x64::rax);
+            if (in.rd() != 0) {
+                store64(in.rd());
+            }
+            break;
+        }
+        case EeOp::Mfhi:
+        case EeOp::Mflo:
+            multiplier_timing(in, slow);
+            if (in.rd() != 0) {
+                e_.load64(x64::rax, item.op == EeOp::Mfhi ? hi_offset(0) : lo_offset(0));
+                store64(in.rd());
+            }
+            break;
+        case EeOp::Mthi:
+        case EeOp::Mtlo:
+            multiplier_timing(in, slow);
+            load64(x64::rax, in.rs());
+            e_.store64(item.op == EeOp::Mthi ? hi_offset(0) : lo_offset(0), x64::rax);
+            break;
         default: // MFC1
             e_.load32(x64::rcx, status_offset);
             e_.alu(false, Alu::and_, x64::rcx, static_cast<s32>(cop0::status_cu1));
@@ -611,6 +677,39 @@ private:
         }
         interpreted(item, address, left, running_pc, in_delay_slot);
         e_.bind(done);
+    }
+
+    // What the interpreter's wait_for_multiplier() does, for an instruction that waits for
+    // nothing: it goes to `slow`, for the interpreter to wait, if HI and LO or its multiplier
+    // pipe aren't ready by now, which is when the interpreter would see it, the cycles so far
+    // and those the block hasn't reported. Uses RCX and RDX.
+    void multiplier_timing(EeInstruction in, std::vector<Label>& slow) {
+        const ee_timing::Decoded d = ee_timing::decode(in.raw);
+        unreported(x64::rdx); // In 32 bits, as R14 carries cycles across links
+        e_.load32(x64::rcx, stall_offset);
+        e_.alu(true, Alu::add, x64::rdx, x64::rcx);
+        e_.load64(x64::rcx, cycles_offset);
+        e_.alu(true, Alu::add, x64::rdx, x64::rcx);
+        if (std::ranges::find(d.sources, ee_timing::hilo_register) != d.sources.end()) {
+            e_.load64(x64::rcx, hilo_ready_offset);
+            e_.alu(true, Alu::cmp, x64::rcx, x64::rdx);
+            slow.push_back(e_.jump(Cond::above));
+        }
+        if (d.multiplier != 0) {
+            e_.load64(x64::rcx, multiplier_free_offset(d.multiplier - 1u));
+            e_.alu(true, Alu::cmp, x64::rcx, x64::rdx);
+            slow.push_back(e_.jump(Cond::above));
+            e_.mov(true, x64::rcx, x64::rdx);
+            e_.alu(true, Alu::add, x64::rcx, static_cast<s32>(ee_timing::multiplier_busy));
+            e_.store64(multiplier_free_offset(d.multiplier - 1u), x64::rcx);
+        }
+        const u32 hilo_after = d.hilo_latency != 0 ? d.hilo_latency
+                               : d.destination == ee_timing::hilo_register ? d.latency
+                                                                           : 0;
+        if (hilo_after != 0) {
+            e_.alu(true, Alu::add, x64::rdx, static_cast<s32>(hilo_after));
+            e_.store64(hilo_ready_offset, x64::rdx);
+        }
     }
 
     void branch(const Item& item, const Item& delay, u32 address, u32 through_slot) {

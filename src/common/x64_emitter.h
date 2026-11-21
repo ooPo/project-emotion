@@ -178,6 +178,14 @@ public:
         modrm(3, static_cast<u8>(op), reg);
     }
 
+    // dst *= src, the low half of the product, signed or not.
+    void imul(bool wide, Reg dst, Reg src) {
+        rex(wide, dst, 0, src);
+        byte(0x0F);
+        byte(0xAF);
+        modrm(3, dst, src);
+    }
+
     void not_(bool wide, Reg reg) {
         rex(wide, 0, 0, reg);
         byte(0xF7);
