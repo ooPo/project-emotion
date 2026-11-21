@@ -18,7 +18,7 @@ public:
     void serialize(StateArchive& archive) {
         archive(pump_scheduled_, active_path_, path3_masked_, vif_path3_masked_, paused_, tag_,
                 loops_left_, register_count_, register_index_, items_left_, end_of_packet_, format_,
-                descriptors_, q_);
+                descriptors_, q_, path3_tag_);
     }
 
     static constexpr u32 register_address = 0x10003000;
@@ -73,6 +73,7 @@ private:
 
     // The GIFtag in progress.
     u128 tag_{};
+    u32 path3_tag_ = 0; // GIF_P3TAG: PATH3's last tag's NLOOP and EOP
     u32 loops_left_ = 0;
     u32 register_count_ = 0;
     u32 register_index_ = 0;

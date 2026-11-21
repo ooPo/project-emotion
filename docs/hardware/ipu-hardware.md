@@ -115,8 +115,10 @@ Afterwards, IPU_CMD shows the next 32 bits of the stream, as FDEC would.
 A code no table has, a forbidden escape level of 0, or an MPEG-1 DC size past 8 stops the
 command with ECD, before the code. The IPU sends the luma once all four of its blocks are decoded,
 and the chroma after both of its blocks, so an error in chroma still sends the luma's 32
-quadwords, and one in luma sends nothing. It isn't busy afterwards; the program has to see ECD,
-since the output it waits for never comes.
+quadwords, and one in luma sends nothing. It isn't busy afterwards, but for an error in the
+third or fourth luma block, after which IPU_CTRL shows it busy when the probe reads it. The
+program has to see ECD, since the output it waits for never comes. IPU_CMD reads 0x00010000 after
+an error, as the emulator gives it.
 
 ### A DC value out of range wraps at 12 bits
 
@@ -211,6 +213,7 @@ NEXT over data, an empty NEXT, REF and REFE all deliver as the manual says.
   16 bits, 0 to 8 fraction bits between the passes, rows or columns first, every rounding) do no
   better than the exact one; summing each coefficient's contribution rounded to 7 fraction bits,
   as distributed arithmetic would, gets 160 wrong rather than 195, closer but not it.
-- **Busy after an error in blocks 2 and 3.** After an error in the third or fourth luma block,
-  IPU_CTRL shows the IPU busy, unlike an error in any other block.
-- **IPU_CMD after an error** reads 0x00010000.
+- **How long an error in the third or fourth luma block leaves IPU_CTRL busy,** and why. Not until
+  the next command: modelled so, Gran Turismo 4 stalled on a black screen before its race in both
+  machines, as it waits for the IPU to go idle after such an error. So it clears by itself, after
+  a time the probe doesn't show. And why IPU_CMD reads 0x00010000 after an error, which matches.

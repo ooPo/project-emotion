@@ -276,6 +276,15 @@ several fields named it doesn't keep one of them either. It ORs the x, y and z f
 together, and takes w only when w is named alone
 ([vu-hardware.md](hardware/vu-hardware.md#integer-loads-with-several-fields)).
 
+### Fifty-two tests that all started in the same place
+
+*Measured,* 2026-11-20. Every VIF test had put its UNPACK's code at a quadword's start, so its data
+began one word in, and a V2-32's X and Y never shared 64 bits. The emulator had made that the
+rule, a V2-32's W always 0, and all 52 tests agreed. A suite whose data starts on a quadword shows
+a PS2 giving W its Y there, as the documented rule says
+([vif-hardware.md](hardware/vif-hardware.md#the-fields-a-vector-hasnt-got)). **Lesson:** vary where
+a test's data falls, not only what it holds.
+
 ## Building the emulator
 
 ### Syncing on reads isn't enough

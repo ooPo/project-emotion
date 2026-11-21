@@ -94,7 +94,8 @@ tag's data has gone, an empty NEXT's straight away. *Measured.* Besides:
 - **A third CALL stops the channel.** A CALL with both addresses already on the stack (ASP of 2)
   stops the channel there without sending the tag's data: CHCR keeps the CALL and an ASP of 2,
   TADR the tag's address, MADR its data's, and QWC its count. The emulator had pushed a third
-  address. Whether the stop flags the channel's interrupt isn't measured.
+  address. The stop raises the channel's interrupt status in D_STAT, as an IRQ tag or an END
+  does (`vif-unpack-probe`'s `leftovers` suite).
 - **A channel resumed keeps what its last tag said.** *Measured* on the IPU's channel 4: stopped
   partway through a CNT's data and started again with CHCR's TAG written as 0, it goes on to the
   chain's next tag. The emulator had taken TAG from CHCR as written, 0 being REFE, and ended the
@@ -195,7 +196,9 @@ The manual leaves them undefined. A PS2 writes (*measured*):
 
 Both fit the VIF holding its data 64 bits at a time, and reading what's left in the 64 bits it
 has. Every one of 52 tests of every format now matches; the emulator had written 0 to all of
-these.
+these. Every one of those tests started its data one word into a quadword, and the emulator had
+taken that as the rule, a V2-32's W always 0; data starting on a quadword, as in the `leftovers`
+suite, shows a V2-32's W as its Y, and it now follows the transfer.
 
 ### Filling
 
@@ -211,9 +214,10 @@ one; the emulator had written the row, and now fills so: the fill suite matches 
 - **Two filled vectors don't fit:** both V3-32, CL 1 of WL 2, after the fifth vector read, where
   a PS2 writes the element before the next vector's start, and 0 for y, as if it hadn't got the
   next quadword; at the same place in other tests it had. Why, isn't known.
-- **After an UNPACK's last data**, the look-ahead reaches what follows it. Within the quadword
-  that's the next codes, which every test had as NOPs; past it, the emulator fills with 0,
-  which isn't measured.
+- **After an UNPACK's last data**, the look-ahead reaches what follows it, the next codes, read
+  as data and still read as codes after: a MARK after the data fills a V4-32's x and z, STROW's
+  code and first word its x, y, z and w. Past the quadword the data ended in, the VIF waits for
+  the next and fills from it (`vif-unpack-probe`'s `leftovers` suite).
 
 Only Gran Turismo 4 fills, among the games measured, with masks that choose the row for every
 filled field, which hides this.
@@ -227,10 +231,11 @@ The emulator had treated mode 3 as mode 0. No game measured uses it.
 
 ### V4-5 with masks and modes
 
-V4-5's fields go in two halves, x with y and z with w: where the mask puts the row in x, y comes
-out 0 whatever the data says, and the same for z and w; data or protection in x leaves y be.
-(The column there isn't measured.) Offset mode adds nothing to V4-5, and difference mode keeps it
-in the row as mode 3 does. *Measured.* No game measured uses V4-5.
+V4-5's fields go in two halves, x with y and z with w: where the mask puts the row or the column
+in x, y comes out 0 whatever the data says, and the same for z and w; data or protection in x
+leaves y be. Offset mode adds nothing to V4-5, and difference mode keeps it in the row as mode 3
+does, but a protected field leaves the row alone, where mode 3 itself keeps the data there.
+*Measured* (the `leftovers` suite for the column and protection). No game measured uses V4-5.
 
 With these, every test of every VIF suite matches but the two filled V3-32 vectors above.
 
@@ -249,7 +254,8 @@ sends VU0's code memory back for MPG, and its data memory otherwise. *Measured:*
   DIRECTHL each leave STAT at 0x2002, ER1 and decoding, CODE holding the code, and nothing after
   it runs; no interrupt is raised. The emulator had run them, and kept a BASE, OFFSET and TOPS
   for VIF0 that it hasn't got, which a PS2 reads as 0. Now they stall it; cancelling goes on
-  after the code. What ERR's ME1 does to this isn't measured: the emulator lets the code pass.
+  after the code. With ERR's ME1 set, the code passes: STAT shows no error, and the codes after
+  it run (`vif-unpack-probe`'s `leftovers` suite).
 - **A reset leaves CYCLE, MODE, MASK, ROW and COL as they were**, on VIF0 as on VIF1; the
   console's VIF0 holds leftover ROW and COL from before. Each test after the first sets them.
 
@@ -290,6 +296,8 @@ VU0's results before the program had made them.
   active (`0xE00`), until PATH3's other two quadwords come. GIF_MODE's IMT bit makes no difference
   with fewer quadwords waiting than one of its eight-quadword slices. A packet whose data simply
   runs out keeps PATH3 active the same way.
+- **GIF_P3TAG holds PATH3's last tag's NLOOP and EOP** after DMA to PATH3, whatever the mode,
+  though the manual says only in IMAGE mode. *Measured* with `scripts/gif-dma-probe`.
 - **A GIFtag's PRE sets PRIM only in PACKED mode.** *Measured* by the GS probe's packet suites,
   which draw with every packed format and descriptor, junk in their unused bits, fog and the
   vertex flag that holds a kick back, REGLIST, IMAGE, NLOOP 0, sixteen registers and PRE, through
@@ -318,9 +326,6 @@ VU0's results before the program had made them.
 ## Open
 
 - **The two filled V3-32 vectors** that take the element before the next vector's start.
-- **What a filled vector holds past an UNPACK's last data,** outside its quadword.
-- **The column in V4-5's halves,** and what ERR's ME1 does to VIF0's stall at VIF1's codes.
-- **Whether a third CALL's stop raises the channel's interrupt.**
 - **What the EE's DMAC access does while the channel feeding the MFIFO waits for room,** and
   exactly when the ring counts as full. A probe of it could hang the console.
 - **The VIFs' timing for formats other than V3-32,** where writing VU memory may be slower than
@@ -329,9 +334,11 @@ VU0's results before the program had made them.
 - **VIF0_STAT's FIFO count and VEW,** which read differently from the console while a program
   VIF0 started runs.
 - **GIF_MODE's IMT** with more than a slice waiting.
-- **GIF_CNT, GIF_P3CNT and GIF_P3TAG,** which read 0 here; after DMA to PATH3 a PS2 shows the
-  count of what went (GIF_CNT 0x23310000 and on, GIF_P3CNT 0x200) and PATH3's last tag
-  (`gif-dma-probe`: 21 of its 56 registers).
+- **GIF_CNT and GIF_P3CNT,** which read 0 here. After DMA to PATH3 a PS2's GIF_CNT holds a
+  LOOPCNT of 0 and a REGCNT of 1, as the manual would have it, but a VU address that creeps up
+  from test to test (0x233, 0x236, 0x238 and on) though nothing touches VU1; and GIF_P3CNT reads
+  0x200 every time, though the manual has it the loop count where PATH3 was interrupted, and
+  nothing interrupted it (`gif-dma-probe`: 14 of its 56 registers).
 - **What VPU_STAT's bit 7 means.** Polling D0_CHCR too, a PS2 shows bit 7 set until VIF0's
   channel stops; polling only VPU_STAT and VIF0_STAT, it clears about 250 cycles into a long
   transfer, though VIF0 works on to the same end. Whether the EE's reads of the DMAC change what

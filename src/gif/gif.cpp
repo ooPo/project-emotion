@@ -14,6 +14,7 @@ constexpr u32 gif_mode = 0x10003010;
 constexpr u32 gif_stat = 0x10003020;
 constexpr u32 gif_tag0 = 0x10003040;
 constexpr u32 gif_tag3 = 0x10003070;
+constexpr u32 gif_p3tag = 0x100030A0;
 
 constexpr u32 stat_path3_masked = 1u << 0;
 constexpr u32 stat_paused = 1u << 3;
@@ -194,6 +195,9 @@ void Gif::read_tag(const u128& quadword) {
     const u64 low = quadword.dwords[0];
 
     tag_ = quadword;
+    if (active_path_ == path3) {
+        path3_tag_ = static_cast<u32>(bits(low, 15, 0));
+    }
     q_ = one_float;
     end_of_packet_ = bit(low, 15);
     descriptors_ = quadword.dwords[1];
@@ -308,6 +312,11 @@ u128 Gif::read(u32 address, unsigned) {
                          (queued << 24);
         break;
     }
+    case gif_p3tag:
+        // PATH3's last tag's NLOOP and EOP, as a PS2 shows them after DMA to PATH3
+        // (scripts/gif-dma-probe), though the manual says only in IMAGE mode.
+        value.words[0] = path3_tag_;
+        break;
     default:
         if (address >= gif_tag0 && address <= gif_tag3) {
             value.words[0] = tag_.words[(address - gif_tag0) / 0x10];

@@ -246,7 +246,7 @@ yet.
 | CSC | Luma below 16 isn't clamped; products cut toward zero | Fixed; every pixel |
 | Skips | A skip passing the 64 bits from the stream's word takes 32 fewer | Fixed |
 | After a macroblock | 8 zero bits start a search for a start code; anything else there is ECD; zeros forever keep it busy | Fixed |
-| Errors | Planes decoded before an error are still sent; MPEG-1 DC sizes past 8 and escape level 0 are errors | Fixed |
+| Errors | Planes decoded before an error are still sent; MPEG-1 DC sizes past 8 and escape level 0 are errors | Fixed; busy after one in the third or fourth luma block is open |
 | Alternate scan | Coefficients weighted by their place in the block, as the standard says | Fixed; `libmpeg` decodes it exactly |
 | Samples | The inverse DCT is exact, then wraps at 10 bits before saturating | Fixed; 98–99.9% of random samples |
 | Last samples | Rounding at halves, overflow inside the transform; two coefficients wrap as modelled and differ by 1 only within 0.021 of a half | Open; measured (`bdec-pairs`) |
@@ -260,7 +260,7 @@ yet.
 | Area | Finding | Status |
 |---|---|---|
 | VIF UNPACK | Elements of every format, skipping, masks, modes, TOPS | Matches |
-| VIF missing fields | V2's Z is X and W is Y; V3's W is the next element when in the same 64 bits | Fixed; all 52 format tests |
+| VIF missing fields | V2's Z is X and W is Y when in the same 64 bits; V3's W is the next element when in the same 64 bits | Fixed; all 52 format tests, and V2-32 from a quadword's start |
 | VIF filling | Filled vectors hold the next vector's data as a V2, broadcast, or the next pixel, not the row | Fixed; 209 of 211 vectors |
 | VIF mode 3 | Data as it is, kept in the row, even where protected | Fixed |
 | VIF V4-5 with masks and modes | Row in x clears y, in z clears w; offset adds nothing; difference acts as mode 3 | Fixed |
@@ -268,9 +268,11 @@ yet.
 | VIF codes | MARK, MSKPATH3, DIRECT, DIRECTHL, flushes after MSCAL | Matches |
 | VIF interrupt bit | A MARK's doesn't stall; stalled, VPS reads 2 and FQC leaves out two quadwords | Fixed |
 | DMA chains | Every tag, CALL and RET, IRQ with TIE | Matches |
-| DMA third CALL | A CALL with the address stack full stops the channel at the tag | Fixed; whether it interrupts is open |
+| DMA third CALL | A CALL with the address stack full stops the channel at the tag, raising its interrupt status | Fixed |
+| VIF leftovers | Filling past an UNPACK's data reads the codes after; V4-5's column clears its pair; ME1 lets VIF0 pass VIF1's codes | Fixed |
 | DMA MFIFO | Channel 8 into the ring from the scratchpad, VIF1 draining across its end | Matches |
 | DMA GIF chains | Every tag, CALL and RET, empty tags, REF from the scratchpad, TIE, TTE | Matches |
+| GIF registers after PATH3 | P3TAG holds the last tag's NLOOP and EOP; CNT and P3CNT by no rule found | P3TAG fixed; the rest open |
 | DMA scratchpad | SPR-to chains of every tag, TIE; SPR-from normal | Matches |
 | DMA scratchpad bursts | A DMAC register access waits until a scratchpad transfer finishes; 2.5 cycles a quadword | Fixed; the EE's wait not charged |
 | DMA MFIFO to the GIF | The GIF's channel draining chains round the ring, wrapping | Matches |

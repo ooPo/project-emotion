@@ -12,7 +12,9 @@
 // can point within it. A packet of 0 quadwords ends the list. The second word's top bits choose
 // more: bit 31 runs the test on VIF0, channel 0 and VU0 instead; bit 30 sends back the VU's code
 // memory instead of its data memory; bit 29 starts a chain with TTE; and bit 28 starts the
-// channel with CHCR's DIR clear, in normal mode or chain, as Katamari Damacy starts VIF0.
+// channel with CHCR's DIR clear, in normal mode or chain, as Katamari Damacy starts VIF0; bit 27
+// clears the channel's interrupt status in D_STAT first and records it, with its mask bit, in the
+// spare word after; and bit 26 sets ME1 in the VIF's ERR before the transfer, clearing it after.
 //
 // Before each test VIF1 is reset and VU1's data memory filled with a pattern, each word its own
 // address with 0xA5 above it. probe.out holds, for each test, 24 words: whether the packet went
@@ -51,6 +53,9 @@
 #define DUMP_CODE 0x40000000u
 #define WITH_TTE 0x20000000u
 #define DIR_CLEAR 0x10000000u
+#define RECORD_D_STAT 0x08000000u
+#define SET_ME1 0x04000000u
+#define D_STAT ((volatile u32*)0x1000E010)
 #define D8_CHCR ((volatile u32*)0x1000D000)
 #define D8_MADR ((volatile u32*)0x1000D010)
 #define D8_QWC ((volatile u32*)0x1000D020)
@@ -75,6 +80,7 @@ static int run_test(const u8* packet, u32 qwc, u32 dump_word, u32 chain_start, F
     const u32 tte = (dump_word & WITH_TTE) != 0 ? 0x40 : 0;
     const u32 dir = (dump_word & DIR_CLEAR) != 0 ? 0 : 1;
     const u32 dump_qwc = dump_word & 0xFFFF;
+    const u32 channel_bit = vif0 ? 1u : 2u; // In D_STAT: CIS in the low half, CIM in the high
     volatile u32* const chcr = vif0 ? D0_CHCR : D1_CHCR;
     volatile u32* const madr = vif0 ? D0_MADR : D1_MADR;
     volatile u32* const qwc_reg = vif0 ? D0_QWC : D1_QWC;
@@ -93,6 +99,12 @@ static int run_test(const u8* packet, u32 qwc, u32 dump_word, u32 chain_start, F
         for (u32 i = 0; i < data_words; ++i) {
             code[i] = 0x5A000000 | i;
         }
+    }
+    if ((dump_word & SET_ME1) != 0) {
+        *(vif0 ? VIF0_REG(0x20) : VIF1_REG(0x20)) = 4; // ERR's ME1
+    }
+    if ((dump_word & RECORD_D_STAT) != 0) {
+        *D_STAT = channel_bit; // Clears only this channel's status; the others are the kernel's
     }
     FlushCache(0);
     const u32 base = (u32)packet & 0x0FFFFFFF;
@@ -150,7 +162,10 @@ static int run_test(const u8* packet, u32 qwc, u32 dump_word, u32 chain_start, F
     for (u32 i = 0; i < sizeof(registers) / sizeof(registers[0]); ++i) {
         record[1 + i] = vif0 ? *VIF0_REG(registers[i]) : *VIF1_REG(registers[i]);
     }
-    record[23] = 0;
+    record[23] = (dump_word & RECORD_D_STAT) != 0 ? *D_STAT & (channel_bit | channel_bit << 16) : 0;
+    if ((dump_word & SET_ME1) != 0) {
+        *(vif0 ? VIF0_REG(0x20) : VIF1_REG(0x20)) = 0;
+    }
     fwrite(record, 4, 24, out);
     // The address stack as offsets too, unless it holds nothing.
     const u32 stack0 = *asr0, stack1 = *asr1;

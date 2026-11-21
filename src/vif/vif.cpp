@@ -234,6 +234,9 @@ void Vif::pump() {
             feed_take(word_time_);
             words_ = quadword->words;
             next_word_ = tag ? 2 : 0; // Of a DMA tag, only the upper half is the VIF's
+            if (std::exchange(fill_pending_, false)) {
+                fill_ahead();
+            }
         }
 
         // A whole quadword of an unpack goes at once, when the burst has room for all of it.
@@ -401,13 +404,11 @@ bool Vif::execute(u32 word) {
 }
 
 void Vif::finish_command() {
-    // Vectors left to fill after an UNPACK's last data, whose look-ahead reaches past the
-    // quadword it was in: zeros, which is what followed in every test, but not measured.
-    if (receiving_ == Receiving::Unpack) {
-        static constexpr std::array<u8, 16> zeros{};
-        while (unpack_writes_left_ > 0 && in_fill_cycle()) {
-            fill_vector(zeros.data(), 0, zeros.size(), 0);
-        }
+    // Vectors left to fill after an UNPACK's last data, whose look-ahead reaches past the quadword
+    // it was in, wait for the next quadword and fill from it, which then goes on to be read as
+    // codes (scripts/vif-unpack-probe's leftovers suite: a MARK, STROW and its words).
+    if (receiving_ == Receiving::Unpack && unpack_writes_left_ > 0 && in_fill_cycle()) {
+        fill_pending_ = true;
     }
     receiving_ = Receiving::Command;
 
@@ -547,6 +548,18 @@ void Vif::note_unpack(u32 command, u32 immediate) const {
     });
 }
 
+// The vectors an UNPACK left to fill, from the quadword just taken, from the word the VIF reads
+// next, as the look-ahead would have seen it had it arrived with the data.
+void Vif::fill_ahead() {
+    const auto* bytes = reinterpret_cast<const u8*>(words_.data()) + next_word_ * 4;
+    const std::size_t available = quadword_size - next_word_ * 4;
+    while (unpack_writes_left_ > 0 && in_fill_cycle()) {
+        if (!fill_vector(bytes, 0, available, static_cast<std::ptrdiff_t>(next_word_ * 4))) {
+            break;
+        }
+    }
+}
+
 void Vif::fill_cycles() {
     while (unpack_writes_left_ > 0 && in_fill_cycle()) {
         write_vector({}, false);
@@ -624,10 +637,18 @@ void Vif::unpack_word(u32 word) {
 // VIF holds data 64 bits at a time; or null. The third element arrived with the new data, so it's
 // in the current quadword, and so is anything in its 64 bits.
 const u8* Vif::fourth_element(std::size_t offset, std::size_t kept, u32 position) const {
+    const u32 element = unpack_element_bits_ / 8;
+    if (unpack_components_ == 2) {
+        // A V2's W is its Y when the two are in the same 64 bits of the transfer; any pointer
+        // says so, as the decoder takes Y from the vector itself.
+        const s64 x = s64{position} + static_cast<s64>(offset) - static_cast<s64>(kept);
+        return floor_div(x, 8) == floor_div(x + element, 8)
+                   ? reinterpret_cast<const u8*>(words_.data())
+                   : nullptr;
+    }
     if (unpack_components_ != 3) {
         return nullptr;
     }
-    const u32 element = unpack_element_bits_ / 8;
     const s64 third = s64{position} + static_cast<s64>(offset + 2 * element) - static_cast<s64>(kept);
     if (third < 0 || third / 8 != (third + element) / 8) {
         return nullptr;
@@ -692,7 +713,8 @@ template <u32 bytes, bool is_unsigned> u32 element_at(const u8* source) {
 
 // One vector's fields, as unpack_vector() makes them, for one element size and count. What a
 // PS2 writes to the fields a vector hasn't got was measured with scripts/vif-unpack-probe: a V2's
-// z is its x, and its w its y unless the elements are 32 bits, when it's 0. A V3's w is the next
+// z is its x, and its w its y when the two are in the same 64 bits of the transfer, which `fourth`
+// says by not being null, and 0 otherwise (only V2-32's can be apart). A V3's w is the next
 // element of the data when that's in the same 64 bits of the transfer as its third, and 0
 // otherwise; `fourth` is where that element is, or null.
 template <u32 bytes, u32 components, bool is_unsigned>
@@ -704,7 +726,7 @@ void decode_vector(const u8* source, std::array<u32, 4>& fields, const u8* fourt
         fields = {fields[0], fields[0], fields[0], fields[0]};
     } else if constexpr (components == 2) {
         fields[2] = fields[0];
-        fields[3] = bytes == 4 ? 0 : fields[1];
+        fields[3] = fourth != nullptr ? fields[1] : 0;
     } else if constexpr (components == 3) {
         fields[3] = fourth != nullptr ? element_at<bytes, is_unsigned>(fourth) : 0;
     }
@@ -785,17 +807,17 @@ void Vif::write_vector(const std::array<u32, 4>& given, bool has_data) {
             unpack_masked_ ? (mask_ >> ((mask_row_index * 4 + field) * 2)) & 3 : u32{0};
     }
 
-    // V4-5 goes in two halves, x with y and z with w: a mask that puts the row in x leaves y 0,
-    // and the same for z and w; data or protection there leaves it be, and the column isn't
-    // measured. Offset mode adds nothing to it, and difference mode keeps it in the row, as
-    // mode 3 does (scripts/vif-unpack-probe's cycles and modes suites).
+    // V4-5 goes in two halves, x with y and z with w: a mask that puts the row or the column in x
+    // leaves y 0, and the same for z and w; data or protection there leaves it be. Offset mode
+    // adds nothing to it, and difference mode keeps it in the row, as mode 3 does, but not where
+    // a field is protected (scripts/vif-unpack-probe's cycles, modes and leftovers suites).
     std::array<u32, 4> source = given;
     u32 mode = mode_;
     if (unpack_element_bits_ == 5) {
-        if (choices[0] == mask_row) {
+        if (choices[0] == mask_row || choices[0] == mask_column) {
             source[1] = 0;
         }
-        if (choices[2] == mask_row) {
+        if (choices[2] == mask_row || choices[2] == mask_column) {
             source[3] = 0;
         }
         mode = mode_ == mode_offset ? 0 : mode_ == mode_accumulate ? mode_keep : mode_;
@@ -806,7 +828,7 @@ void Vif::write_vector(const std::array<u32, 4>& given, bool has_data) {
 
         if (choice == mask_protect) {
             // Mode 3 keeps the data in the row even where memory is protected.
-            if (mode == mode_keep && has_data) {
+            if (mode_ == mode_keep && has_data) {
                 row_[field] = source[field];
             }
             continue;

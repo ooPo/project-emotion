@@ -25,7 +25,8 @@ public:
                 code_, mark_, mark_flag_, error_mask_, cycle_length_, write_length_, mode_, mask_,
                 itop_, itops_, top_, tops_, base_, offset_, double_buffer_, row_, column_,
                 unpack_components_, unpack_element_bits_, unpack_masked_, unpack_unsigned_,
-                unpack_address_, unpack_writes_left_, unpack_cycle_, unpack_bytes_, feed_);
+                unpack_address_, unpack_writes_left_, unpack_cycle_, unpack_bytes_, fill_pending_,
+                feed_);
     }
 
     static constexpr u32 fifo_capacity(u32 index) { return index == 0 ? 8 : 16; }
@@ -80,6 +81,7 @@ private:
     const u8* fourth_element(std::size_t offset, std::size_t kept, u32 position) const;
     void write_vector(const std::array<u32, 4>& source, bool has_data);
     void fill_cycles();
+    void fill_ahead();
     bool fill_vector(const u8* bytes, std::size_t at, std::size_t available, std::ptrdiff_t start);
     bool in_fill_cycle() const;
     bool stalled() const { return interrupt_stall_ || force_break_ || code_error_; }
@@ -138,6 +140,9 @@ private:
     u32 unpack_writes_left_ = 0;
     u32 unpack_cycle_ = 0;
     std::vector<u8> unpack_bytes_;
+    // Vectors still to fill once an UNPACK's data has ended on a quadword: they look ahead into the
+    // next quadword, which then goes on to be read as codes.
+    bool fill_pending_ = false;
 
     // How the DMA's quadwords reach the FIFO, as measured with scripts/vif-unpack-probe's
     // vif-timing suites: the VIF takes them as this says they arrive, though the channel from the

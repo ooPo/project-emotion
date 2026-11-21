@@ -20,6 +20,7 @@ import concurrent.futures
 import os
 import gzip
 import pathlib
+import math
 import random
 import struct
 import subprocess
@@ -71,6 +72,8 @@ class Test:
         self.dump_code = False   # The VU's code memory sent back, instead of its data memory
         self.tte = False         # A chain started with TTE
         self.dir_clear = False   # The channel started with CHCR's DIR clear, as Katamari's VIF0
+        self.d_stat = False      # D_STAT's bits for the channel recorded, in the spare word
+        self.me1 = False         # ERR's ME1 set before the transfer
 
     def put(self, *words):
         self.words += [w & 0xFFFFFFFF for w in words]
@@ -788,7 +791,63 @@ def mfifo_suite():
     return tests
 
 
-SUITES = {"games": games_suite, "games-2": lambda: games_suite(GAME_UNPACKS_2, "games-2"),
+def leftovers_suite():
+    """What the hardware docs leave open that one run can settle: whether a third CALL's stop
+    raises the channel's interrupt, against an IRQ tag and a plain END; V4-5 under masks that
+    choose the column, in every mode; what a filled vector holds when its look-ahead runs past an
+    UNPACK's data into the codes after; and what ME1 does to VIF0's stall at VIF1's codes."""
+    tests = []
+    for label, build in [
+            ("a third CALL", lambda c: (c.tag("CALL", 2, "one"), c.block(1), c.tag("END", 0),
+                                      c.label("one"), c.tag("CALL", 2, "two"), c.block(2),
+                                      c.tag("RET", 0), c.label("two"), c.tag("CALL", 2, "three"),
+                                      c.block(3), c.tag("RET", 0), c.label("three"),
+                                      c.tag("CNT", 2), c.block(4), c.tag("RET", 0))),
+            ("an IRQ on a CNT", lambda c: (c.tag("CNT", 2, irq=True), c.block(1), c.tag("CNT", 2),
+                                        c.block(2), c.tag("END", 0))),
+            ("a plain END", lambda c: (c.tag("CNT", 2), c.block(1), c.tag("END", 0)))]:
+        c = Chain()
+        build(c)
+        test = c.test(f"D_STAT after {label}")
+        test.d_stat = True
+        tests.append(test)
+
+    rng = random.Random("leftovers")
+    for mode in range(4):
+        for mask, name in [(0xAAAAAAAA, "column"), (0x5555AAAA, "row and column"),
+                           (0x9999EEEE, "column and protect")]:
+            tests.append(random_unpack(rng, f"V4-5 mode {mode}, masks {name}", 3, 3,
+                                       rng.random() < 0.5, 4, 4, mode, mask, False))
+
+    for after, words in [("a MARK", [code(0x07, 0, 0x1234), 0, 0, 0]),
+                         ("STROW's words", [code(0x30), 0x11111111, 0x22222222, 0x33333333,
+                                            0x44444444, 0, 0, 0])]:
+        for vn, vl in [(3, 0), (2, 0), (1, 0), (0, 0)]:
+            test = Test(f"fill past the data, {FORMATS[(vn, vl)]}, then {after}")
+            # The UNPACK is a quadword's last word, so its data starts on the next, and there are
+            # enough vectors that the data ends on a quadword too: the last vector, filled, looks
+            # ahead into what follows.
+            per = vn + 1                                # Words a 32-bit vector takes
+            reads = 4 // math.gcd(4, per) * 2
+            test.put(code(0x01, 0, 1 | (2 << 8)), code(0x05, 0, 0), 0,  # STCYCL CL 1 WL 2, STMOD 0
+                     code(0x60 | (vn << 2) | vl, reads * 2, 0))
+            test.put(*[rng.getrandbits(32) for _ in range(unpack_words(vn, vl, reads))])
+            assert len(test.words) % 4 == 0
+            test.put(*words)
+            tests.append(test)
+
+    for me1 in (False, True):
+        test = Test(f"VIF0 at BASE, {'with' if me1 else 'without'} ME1")
+        test.vif0 = True
+        test.me1 = me1
+        # A reset leaves ROW and COL as they were, so they're set first, as in the vif0 suite.
+        test.put(code(0x30), 0, 0, 0, 0, code(0x31), 0, 0, 0, 0)
+        test.put(code(0x03, 0, 5), code(0x07, 0, 0x55))  # BASE, then a MARK
+        tests.append(test)
+    return tests
+
+
+SUITES = {"leftovers": leftovers_suite, "games": games_suite, "games-2": lambda: games_suite(GAME_UNPACKS_2, "games-2"),
           "mfifo": mfifo_suite, "programs": programs_suite, "chains": chains_suite, "formats": formats_suite, "cycles": cycles_suite, "modes": modes_suite,
           "fill": fill_suite, "codes": codes_suite, "vif0": vif0_suite,
           "vif0-programs": vif0_programs_suite, "vif-timing": vif_timing_suite,
@@ -801,7 +860,8 @@ def data_of(tests):
         packet = test.packet()
         start = 0xFFFFFFFF if test.chain_start is None else test.chain_start
         dump = (DUMP_QWC | int(test.vif0) << 31 | int(test.dump_code) << 30 |
-                int(test.tte) << 29 | int(test.dir_clear) << 28)
+                int(test.tte) << 29 | int(test.dir_clear) << 28 | int(test.d_stat) << 27 |
+                int(test.me1) << 26)
         out += struct.pack("<IIII", len(packet) // 16, dump, start, len(test.relocations))
         out += struct.pack(f"<{len(test.relocations)}I", *test.relocations)
         out += bytes(-len(out) % 16)

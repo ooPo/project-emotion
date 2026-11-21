@@ -1,6 +1,6 @@
 # Accuracy status
 
-Written by `scripts/accuracy-status` on 2026-11-20, at commit `ed4aada`. Don't edit it by hand: run the script again. [accuracy-testing.md](accuracy-testing.md) says how probes are made and what these numbers mean; [tests/hardware/README.md](../tests/hardware/README.md) describes each probe and its files.
+Written by `scripts/accuracy-status` on 2026-11-20, at commit `44ed55a`. Don't edit it by hand: run the script again. [accuracy-testing.md](accuracy-testing.md) says how probes are made and what these numbers mean; [tests/hardware/README.md](../tests/hardware/README.md) describes each probe and its files.
 
 Every row is a suite whose answers from a real PS2 are kept in `tests/hardware/results`, replayed through the emulator's reference (`--reference`: the EE and VUs interpreted, the EE's measured timing, exact floats, the GS drawing on the CPU) and compared value by value. "Differ" counts what the emulator gets wrong, in the suite's own unit; many are known and written up as open in the hardware docs.
 
@@ -15,10 +15,10 @@ Checked with the JIT and the Vulkan renderer on 2026-11-20: 7 suites gave differ
 | GIF | 10 | 9 |
 | VU1 | 37 | 22 |
 | IPU | 17 | 5 |
-| VIF | 16 | 11 |
+| VIF | 17 | 12 |
 | IOP | 11 | 7 |
 | CPU timing | 3 | 0 |
-| **All** | **209** | **107** |
+| **All** | **210** | **108** |
 
 Plus 3 probes checked by hand (below).
 
@@ -158,7 +158,7 @@ Measures packet formats, REGLIST and IMAGE, PATH1/2/3, chains, the scratchpad, t
 | Suite | Result |
 |---|---|
 | `gif-chains` | ✓ all 131,072 pixels |
-| `gif-dma` | 21 of 56 registers differ (62.50% match) |
+| `gif-dma` | 14 of 56 registers differ (75.00% match) |
 | `gif-games` | ✓ all 131,072 pixels |
 | `gif-games-2` | ✓ all 131,072 pixels |
 | `gif-mfifo` | ✓ all 131,072 pixels |
@@ -249,6 +249,7 @@ Measures UNPACK formats and modes, VIF codes, starting VU1, DMA chains, the MFIF
 | `formats` | ✓ all 52 tests |
 | `games` | ✓ all 99 tests |
 | `games-2` | ✓ all 3 tests |
+| `leftovers` | ✓ all 25 tests |
 | `mfifo` | ✓ all 12 tests |
 | `modes` | ✓ all 56 tests |
 | `programs` | ✓ all 10 tests |
