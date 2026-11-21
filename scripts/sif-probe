@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Times round trips between the EE and the IOP on a real PS2 and in the emulator.
 
-usage: sif-probe [--host <address>] [--offline] [--lookahead <cycles>...]
+usage: sif-probe [--host <address>] [--offline] [--lookahead <cycles>...] [--jit] [--report <file>]
 
 tests/hardware/sif/sif_probe.c, on the EE, loads sif_probe_iop.c's module from host: and times
 with Count, in EE cycles, a look at a SIF register, and 64 round trips each through the mailbox
@@ -114,13 +114,29 @@ def summary(values):
             f"  ({us(min(values)):6.2f} / {us(median):6.2f} / {us(max(values)):6.2f} µs)")
 
 
+def report(path, suite, matching, total, unit):
+    """Adds the suite's result to --report's file, for scripts/accuracy-status."""
+    if path is None:
+        return
+    import json
+    with open(path, "a") as file:
+        file.write(json.dumps({"family": "timing", "suite": suite, "matching": matching,
+                               "total": total, "unit": unit}) + "\n")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--host", default="192.168.1.251")
     parser.add_argument("--offline", action="store_true")
     parser.add_argument("--lookahead", type=int, nargs="*", default=[None])
+    parser.add_argument("--jit", action="store_true", help="run the playable emulator instead")
+    parser.add_argument("--vulkan", action="store_true", help="accepted for "
+                        "scripts/accuracy-status; this draws nothing")
+    parser.add_argument("--report", help="add the result to this file, as a JSON line")
     options = parser.parse_args()
+    if options.jit and options.lookahead == [None]:
+        options.lookahead = [8192]  # The playable emulator's own
 
     runs = [("PS2", on_ps2(options.host, options.offline))]
     for lookahead in options.lookahead:
@@ -134,6 +150,12 @@ def main():
         print(kind)
         for name, rounds, _ in parsed:
             print(f"  {name:16} {summary(rounds.get(kind, []))}")
+    # Each round trip close when its median is within 10% of the PS2's, in the first emulator run.
+    theirs, ours = parsed[0][1], parsed[1][1]
+    close = sum(1 for kind in KINDS if theirs.get(kind) and ours.get(kind) and
+                abs(statistics.median(ours[kind]) - statistics.median(theirs[kind])) <=
+                0.1 * statistics.median(theirs[kind]))
+    report(options.report, "sif-latency", close, len(KINDS), "round trips")
 
 
 if __name__ == "__main__":

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Holds VPU_STAT to a real PS2's while VIF0 and VU0 work.
 
-usage: vpu-stat-probe [--host <address>] [--offline]
+usage: vpu-stat-probe [--host <address>] [--offline] [--jit] [--report <file>]
 
 tests/hardware/vpu_stat_probe.c sends VIF0 an UNPACK of 256 quadwords, with and without an
 MSCAL after it, an MSCAL alone, and starts VU0 from the EE, each with CHCR 0x100 as Katamari
@@ -73,15 +73,41 @@ def on_ps2(host, offline):
     return text
 
 
-def in_emulator():
+def in_emulator(jit):
     build()
-    folder = WORK / "emulator"
+    folder = WORK / ("emulator" + ("-jit" if jit else ""))
     folder.mkdir(parents=True, exist_ok=True)
-    result = subprocess.run([EMULATOR, "--reference", "--stop-on", MARKER, "--bios", BIOS,
+    result = subprocess.run([EMULATOR, *(["--software-gs"] if jit else ["--reference"]),
+                             "--stop-on", MARKER, "--bios", BIOS,
                              "--elf", WORK / "vpu_stat_probe.elf", str(EMULATED_CYCLES)],
                             cwd=folder, capture_output=True, text=True, check=False)
     (folder / "log.txt").write_text(result.stdout + result.stderr)
     return result.stdout + result.stderr
+
+
+def report(path, suite, matching, total, unit):
+    """Adds the suite's result to --report's file, for scripts/accuracy-status."""
+    if path is None:
+        return
+    import json
+    with open(path, "a") as file:
+        file.write(json.dumps({"family": "vif", "suite": suite, "matching": matching,
+                               "total": total, "unit": unit}) + "\n")
+
+
+def matches(theirs, ours):
+    """Whether a test's VPU_STAT and D0_CHCR go through the same values, each change within 10% or
+    100 cycles of the PS2's. VIF0_STAT isn't compared: its FIFO count and VEW are an open
+    difference (docs/hardware/vif-hardware.md)."""
+    def changes(readings):
+        seen = []
+        for cycles, vpu_stat, _, chcr in readings:
+            if not seen or seen[-1][1:] != (vpu_stat, chcr):
+                seen.append((cycles, vpu_stat, chcr))
+        return seen
+    a, b = changes(theirs), changes(ours)
+    return len(a) == len(b) and all(
+        x[1:] == y[1:] and abs(x[0] - y[0]) <= max(100, x[0] // 10) for x, y in zip(a, b))
 
 
 def main():
@@ -89,10 +115,14 @@ def main():
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--host", default="192.168.1.251")
     parser.add_argument("--offline", action="store_true")
+    parser.add_argument("--jit", action="store_true", help="run the playable emulator instead")
+    parser.add_argument("--vulkan", action="store_true", help="accepted for "
+                        "scripts/accuracy-status; this draws nothing")
+    parser.add_argument("--report", help="add the result to this file, as a JSON line")
     options = parser.parse_args()
 
     ps2, ps2_finished = parse(on_ps2(options.host, options.offline))
-    here, here_finished = parse(in_emulator())
+    here, here_finished = parse(in_emulator(options.jit))
     for name, finished in [("PS2", ps2_finished), ("emulator", here_finished)]:
         if finished != "ok":
             print(f"{name}: finished {finished!r}")
@@ -104,6 +134,9 @@ def main():
             row = lambda r: f"{r[0]:7} {r[1]} {r[2]} {r[3]}" if r else ""
             print(f"  {row(theirs[i] if i < len(theirs) else None):40}  "
                   f"{row(ours[i] if i < len(ours) else None)}")
+        print(f"  {'same' if matches(theirs, ours) else 'DIFF'}: VPU_STAT and D0_CHCR")
+    same = sum(matches(theirs, here.get(test, [])) for test, theirs in ps2.items())
+    report(options.report, "vpu-stat", same, len(ps2), "tests")
 
 if __name__ == "__main__":
     main()

@@ -45,20 +45,24 @@ FAMILIES = {
                  "VRAM compared", [["scripts/gs-frame", name] for name in ("cube", "teapot", "vu1")],
                  "frame-"),
     "gif": ("GIF", "packet formats, REGLIST and IMAGE, PATH1/2/3, chains, the scratchpad, the "
-            "MFIFO", [["scripts/gif-packet-probe"]], "gif-"),
+            "MFIFO, and the GIF's registers after DMA to PATH3",
+            [["scripts/gif-packet-probe"], ["scripts/gif-dma-probe"]], "gif-"),
     "vu": ("VU1", "Q and P latencies, flags' delays, hazards, random numbers",
            [["scripts/vu-probe"]], "vu-"),
     "ipu": ("IPU", "every command's registers and output, for bitstreams coded to order",
             [["scripts/ipu-probe"]], "ipu-"),
-    "vif": ("VIF", "UNPACK formats and modes, VIF codes, starting VU1, DMA chains, the MFIFO",
-            [["scripts/vif-unpack-probe"]], "vif-"),
+    "vif": ("VIF", "UNPACK formats and modes, VIF codes, starting VU1, DMA chains, the MFIFO, "
+            "and VPU_STAT and D0_CHCR while VIF0 and VU0 work",
+            [["scripts/vif-unpack-probe"], ["scripts/vpu-stat-probe"]], "vif-"),
     "iop": ("IOP", "SIO2 (pad, memory card), CDVD S commands and reads, the SPU2's voices, "
             "mixing, reverb, IRQ and AutoDMA", [["scripts/iop-probe"]], "iop-"),
     "timing": ("CPU timing", "the EE's and the IOP's own work, loops of an instruction or a "
-               "few timed on the console, each test close when within 0.1 cycles or 10%",
-               [["scripts/ee-timing"], ["scripts/iop-timing"]], ""),
+               "few timed on the console, each test close when within 0.1 cycles or 10%; and "
+               "round trips between them over the SIF, each close when its median is within 10%",
+               [["scripts/ee-timing"], ["scripts/iop-timing"], ["scripts/sif-probe"]], ""),
 }
-TIMING_SUITES = ["ee-timing", "iop-timing"]
+TIMING_SUITES = ["ee-timing", "iop-timing", "sif-latency"]
+VIF_SUITES = ["vpu-stat"]  # Kept without the vif- prefix
 
 # Probes that print what they find and keep no answers, so nothing compares them automatically.
 BY_HAND = [
@@ -95,8 +99,11 @@ def saved_suites(family):
     if family == "gs":
         # Everything without another family's prefix; frame-24 and frame-masks are GS suites
         others = ("gif-", "vu-", "ipu-", "vif-", "iop-")
-        return [n for n in names
-                if not n.startswith(others) and n not in recorded and n not in TIMING_SUITES]
+        return [n for n in names if not n.startswith(others) and n not in recorded and
+                n not in TIMING_SUITES and n not in VIF_SUITES]
+    if family == "vif":
+        return [n[len(prefix):] for n in names if n.startswith(prefix)] + [
+            n for n in names if n in VIF_SUITES]
     if family == "timing":
         return [n for n in names if n in TIMING_SUITES]
     if family == "iop":

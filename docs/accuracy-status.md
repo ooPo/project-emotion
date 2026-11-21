@@ -1,23 +1,23 @@
 # Accuracy status
 
-Written by `scripts/accuracy-status` on 2026-11-20, at commit `fd06ba9`. Don't edit it by hand: run the script again. [accuracy-testing.md](accuracy-testing.md) says how probes are made and what these numbers mean; [tests/hardware/README.md](../tests/hardware/README.md) describes each probe and its files.
+Written by `scripts/accuracy-status` on 2026-11-20, at commit `c61d424`. Don't edit it by hand: run the script again. [accuracy-testing.md](accuracy-testing.md) says how probes are made and what these numbers mean; [tests/hardware/README.md](../tests/hardware/README.md) describes each probe and its files.
 
 Every row is a suite whose answers from a real PS2 are kept in `tests/hardware/results`, replayed through the emulator's reference (`--reference`: the EE and VUs interpreted, the EE's measured timing, exact floats, the GS drawing on the CPU) and compared value by value. "Differ" counts what the emulator gets wrong, in the suite's own unit; many are known and written up as open in the hardware docs.
 
-Checked with the JIT and the Vulkan renderer on 2026-11-20: 5 suites gave different results, from a fault in a fast path or from time charged differently.
+Checked with the JIT and the Vulkan renderer on 2026-11-20: 7 suites gave different results, from a fault in a fast path or from time charged differently.
 
 ## Summary
 
 | Family | Suites kept | Matching the PS2 fully |
 |---|---|---|
-| GS drawing | 114 | 52 |
+| GS drawing | 112 | 52 |
 | Whole GS frames | 3 | 1 |
 | GIF | 10 | 9 |
 | VU1 | 37 | 22 |
 | IPU | 17 | 5 |
-| VIF | 15 | 11 |
+| VIF | 16 | 11 |
 | IOP | 11 | 7 |
-| CPU timing | 2 | 0 |
+| CPU timing | 3 | 0 |
 | **All** | **209** | **107** |
 
 Plus 3 probes checked by hand (below).
@@ -96,7 +96,6 @@ Measures coverage, colour, depth, texturing, filtering, mipmaps, blending, fog, 
 | `region-repeat` | 7 of 131,072 pixels differ (99.99% match) |
 | `shallow-ramps` | 96 of 131,072 pixels differ (99.93% match) |
 | `shallow-ramps-3` | 76 of 131,072 pixels differ (99.94% match) |
-| `sif-latency` | not run |
 | `slanted-ramps` | ✓ all 131,072 pixels |
 | `slanted-ramps-down` | 100 of 131,072 pixels differ (99.92% match) |
 | `slanted-ramps-down-2` | 382 of 131,072 pixels differ (99.71% match) |
@@ -117,7 +116,6 @@ Measures coverage, colour, depth, texturing, filtering, mipmaps, blending, fog, 
 | `unit-sprites` | ✓ all 131,072 pixels |
 | `uv-ramps` | ✓ all 131,072 pixels |
 | `vertical-ramps` | 64 of 131,072 pixels differ (99.95% match) |
-| `vpu-stat` | not run |
 | `z-antialiased-2` | 12 of 131,072 pixels differ (99.99% match) |
 | `z-bent-left-ramps` | ✓ all 131,072 pixels |
 | `z-bottom-left-ramps` | 2,177 of 131,072 pixels differ (98.34% match) |
@@ -155,12 +153,12 @@ Measures every GS write of a free PS2SDK sample's frames, all of VRAM compared.
 
 ## GIF
 
-Measures packet formats, REGLIST and IMAGE, PATH1/2/3, chains, the scratchpad, the MFIFO.
+Measures packet formats, REGLIST and IMAGE, PATH1/2/3, chains, the scratchpad, the MFIFO, and the GIF's registers after DMA to PATH3.
 
 | Suite | Result |
 |---|---|
 | `gif-chains` | ✓ all 131,072 pixels |
-| `gif-dma` | not run |
+| `gif-dma` | 21 of 56 registers differ (62.50% match) |
 | `gif-games` | ✓ all 131,072 pixels |
 | `gif-games-2` | ✓ all 131,072 pixels |
 | `gif-mfifo` | ✓ all 131,072 pixels |
@@ -240,7 +238,7 @@ Measures every command's registers and output, for bitstreams coded to order.
 
 ## VIF
 
-Measures UNPACK formats and modes, VIF codes, starting VU1, DMA chains, the MFIFO.
+Measures UNPACK formats and modes, VIF codes, starting VU1, DMA chains, the MFIFO, and VPU_STAT and D0_CHCR while VIF0 and VU0 work.
 
 | Suite | Result |
 |---|---|
@@ -259,6 +257,7 @@ Measures UNPACK formats and modes, VIF codes, starting VU1, DMA chains, the MFIF
 | `vif-timing-3` | 150 of 336 tests differ (55.36% match) |
 | `vif0` | ✓ all 17 tests |
 | `vif0-programs` | ✓ all 10 tests |
+| `vpu-stat` | 3 of 4 tests differ (25.00% match) |
 
 ## IOP
 
@@ -280,12 +279,13 @@ Measures SIO2 (pad, memory card), CDVD S commands and reads, the SPU2's voices, 
 
 ## CPU timing
 
-Measures the EE's and the IOP's own work, loops of an instruction or a few timed on the console, each test close when within 0.1 cycles or 10%.
+Measures the EE's and the IOP's own work, loops of an instruction or a few timed on the console, each test close when within 0.1 cycles or 10%; and round trips between them over the SIF, each close when its median is within 10%.
 
 | Suite | Result |
 |---|---|
 | `ee-timing` | 11 of 97 tests differ (88.66% match) |
 | `iop-timing` | 1 of 124 tests differ (99.19% match) |
+| `sif-latency` | 1 of 4 round trips differ (75.00% match) |
 
 ## Checked by hand
 

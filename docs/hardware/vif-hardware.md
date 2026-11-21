@@ -319,3 +319,10 @@ VU0's results before the program had made them.
 - **VIF0_STAT's FIFO count and VEW,** which read differently from the console while a program
   VIF0 started runs.
 - **GIF_MODE's IMT** with more than a slice waiting.
+- **GIF_CNT, GIF_P3CNT and GIF_P3TAG,** which read 0 here; after DMA to PATH3 a PS2 shows the
+  count of what went (GIF_CNT 0x23310000 and on, GIF_P3CNT 0x200) and PATH3's last tag
+  (`gif-dma-probe`: 21 of its 56 registers).
+- **When VIF0's channel stops:** on a PS2, D0_CHCR's STR clears about 200 cycles before VPU_STAT's
+  bit 7 does, VIF0 still working through its FIFO; here they clear together. And an MSCAL sent
+  alone sets bit 7 here, where a PS2 shows only VIF0 decoding (`vpu-stat-probe`: 1 of its 4
+  tests matches).
