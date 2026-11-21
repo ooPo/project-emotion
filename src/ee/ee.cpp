@@ -38,7 +38,10 @@ void Ee::main() {
                 engine_->idle_polls_another_domain()
                     ? last_remote_read() + remote_poll_interval * ticks_per_ee_cycle
                     : never_look_again;
-            wait_idle(spent - engine_->skipped_cycles(), std::min(look_again, compare_time()));
+            // One polling a timer looks again at its next tick, when it would read differently.
+            const Tick changes = engine_->idle_changes_at();
+            wait_idle(spent - engine_->skipped_cycles(),
+                      std::min({look_again, changes, compare_time()}));
         } else {
             wait_parked(spent);
         }

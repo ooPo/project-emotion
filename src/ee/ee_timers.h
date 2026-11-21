@@ -30,6 +30,8 @@ public:
     void set_gate(Gate gate, bool high);
 
     u128 read(u32 address, unsigned bytes) override;
+    // A COUNT counting by time changes at its next tick; one counting H-blanks only at an event.
+    u64 next_change(u32 address) const override;
     void write(u32 address, unsigned bytes, u128 value) override;
 
     // Called with the timer's number when its interrupt flags rise.

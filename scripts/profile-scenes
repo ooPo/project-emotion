@@ -40,7 +40,7 @@ PARTS = [
     ("EE poll-loop detection",
      lambda dso, symbol: any(name in symbol for name in [
          "find_ee_poll_loop", "effects_of", "arm_poll_loop", "find_poll_loop", "skip_known_poll",
-         "stable_status_register"])),
+         "pollable_register"])),
     ("EE interpreter, for the JIT",
      lambda dso, symbol: any(name in symbol for name in [
          "call_interpreter", "run_in_interpreter", "run_macro", "run_memory_access"])),

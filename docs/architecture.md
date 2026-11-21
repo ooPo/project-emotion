@@ -276,7 +276,10 @@ The EE has two engines, which do the same work and charge time differently
   compiled, and one cycle an instruction with `--unit-costs`, which lines its runs up with the
   untimed interpreter's for tests.
 - **Poll skipping** (`EePollSkip`) is the playable layer's: a loop that only reads a status
-  register spends the rest of its slice at once. Idle skipping is in both layers.
+  register spends the rest of its slice at once. A loop reading a timer's COUNT, which changes
+  with time, is skipped only to the timer's next tick, which its device names
+  (`IoDevice::next_change`), and the EE wakes there to run a pass. Idle skipping is in both
+  layers.
 
 The IOP has one engine, its interpreter, in both machines, and it charges what
 `src/iop/iop_timing.h` models as measured

@@ -2598,6 +2598,17 @@ spinning costs host time the EE would only spend waiting. It's worth another loo
 becomes what limits this game. The game's code was disassembled from a memory dump, kept out of
 the repository and deleted after.
 
+### Tekken Tag's JIT dispatch was a loop waiting on a timer
+
+*Observed,* 2026-11-21. Tekken Tag's fight is the benchmark scene the EE limits, and a tenth of
+the EE's thread went on the JIT returning to its dispatch loop. Behind that, one instruction made
+79 million of the scene's 80 million slow loads: a loop reading timer 0's COUNT until it reaches
+2194, 1.7 million passes a second, each read charged a register's wait, which ends a compiled
+block. Poll skipping left it alone, as a timer's count changes with time, not at events. But it
+changes at known ticks (here every 512 EE cycles, at the bus clock over 256), so the loop is now
+skipped to the next tick and runs a pass there: 3.9 million passes instead of 80 million. The
+scene gained only 3%, as the GS's drawing, busy 97% of the time, has become what limits it.
+
 ## Still unexplained
 
 Each part's open questions are kept with what's known of it:

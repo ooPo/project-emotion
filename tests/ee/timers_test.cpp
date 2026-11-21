@@ -61,6 +61,20 @@ TEST_CASE("a stopped timer doesn't count") {
     CHECK(rig.get(t0_count) == 0);
 }
 
+TEST_CASE("a count by time says when it next changes, for skipping a loop that polls it") {
+    Rig rig;
+    CHECK(rig.timers.next_change(t0_count) == IoDevice::never); // Stopped
+
+    rig.set(t0_mode, enable | clock_256);
+    rig.advance_bus_cycles(2560 + 100);
+    CHECK(rig.get(t0_count) == 10);
+    CHECK(rig.timers.next_change(t0_count) == 11 * 256 * ticks_per_bus_cycle);
+    CHECK(rig.timers.next_change(t0_mode) == IoDevice::never); // Only writes change it
+
+    rig.set(t0_mode, enable | 3); // H-blanks, which come as events
+    CHECK(rig.timers.next_change(t0_count) == IoDevice::never);
+}
+
 TEST_CASE("an enabled timer counts bus cycles") {
     Rig rig;
     rig.set(t0_mode, enable);

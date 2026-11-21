@@ -6,8 +6,10 @@
 #include <algorithm>
 #include <cstring>
 
-bool stable_status_register(u32 address) {
-    return address == 0x1000F000 || address == 0x1000F010 ||
+bool pollable_register(u32 address) {
+    const bool timer_count = address == 0x10000000 || address == 0x10000800 ||
+                             address == 0x10001000 || address == 0x10001800;
+    return timer_count || address == 0x1000F000 || address == 0x1000F010 ||
            (address >= 0x1000F200 && address < 0x1000F250) ||
            (address >= 0x1000F520 && address < 0x1000F5A0) ||
            (address >= 0x10008000 && address < 0x1000E070) || address == 0x10003020 ||
@@ -79,7 +81,7 @@ void EePollSkip::read_status(EeState& state, u32 executing) {
         const u32 address = state.gpr[load.base].words[0] + static_cast<u32>(load.offset);
         const auto translation = translate(state, address, EeAccess::Load, data_hint_);
         return translation && (translation->scratchpad || bus_.host(translation->address) ||
-                               stable_status_register(translation->address));
+                               pollable_register(translation->address));
     };
 
     if (std::ranges::all_of(loop->loads, stable)) {
@@ -97,6 +99,7 @@ void EePollSkip::branched(EeInterpreter& interpreter, EeState& state, u32 branch
     }
     known_.reset();
     if (state.in_delay_slot && state.next_pc == loop_->start) {
+        wake_at_ = next_change(state, reads_);
         interpreter.skip_rest(0);
         polled_remote_ = remote_reads_ && remote_reads_() != reads_at_arm_;
         ++skips_;
@@ -105,6 +108,19 @@ void EePollSkip::branched(EeInterpreter& interpreter, EeState& state, u32 branch
         }
     }
     loop_.reset();
+}
+
+// The earliest a pass's reads would answer differently with only time passing, at a timer's next
+// tick, or never.
+u64 EePollSkip::next_change(EeState& state, const std::vector<Read>& reads) {
+    u64 earliest = IoDevice::never;
+    for (const Read& read : reads) {
+        const auto translation = translate(state, read.address, EeAccess::Load, data_hint_);
+        if (translation && !translation->scratchpad) {
+            earliest = std::min(earliest, bus_.next_change(translation->address));
+        }
+    }
+    return earliest;
 }
 
 // A load as the poll loop would make it, without its side effects. Poll loops only read memory
@@ -130,6 +146,7 @@ std::optional<u64> EePollSkip::peek(EeState& state, u32 address, u32 bytes) {
 
 bool EePollSkip::start_run(EeInterpreter& interpreter, EeState& state, bool may_skip) {
     polled_remote_ = false;
+    wake_at_ = IoDevice::never;
     no_loop_at_.reset();
     if (!known_ || !may_skip || state.stall != 0) {
         return false;
@@ -182,6 +199,7 @@ bool EePollSkip::start_run(EeInterpreter& interpreter, EeState& state, bool may_
     }
     advance_ee_cycles(state, waits);
     state.accelerated_line = accelerated_line;
+    wake_at_ = next_change(state, known.reads);
     interpreter.skip_rest(pass); // The pass counts as run
     ++skips_;
     ++known_skips_;

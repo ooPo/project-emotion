@@ -569,7 +569,7 @@ template <class T> T EeInterpreter::load(EeState& state, u32 address, EeAccess a
         std::memcpy(&value, state.scratchpad.data() + target.address, sizeof(T));
     } else {
         if (poll_skip_ && !trace_hook_ && access == EeAccess::Load &&
-            bus_.host(target.address) == nullptr && stable_status_register(target.address)) {
+            bus_.host(target.address) == nullptr && pollable_register(target.address)) {
             poll_skip_->read_status(state, executing_);
         }
         value = bus_.read<T>(target.address);

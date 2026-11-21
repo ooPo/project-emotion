@@ -50,6 +50,7 @@ public:
     bool idle_polls_another_domain() const override {
         return interpreter_.idle_polls_another_domain();
     }
+    u64 idle_changes_at() const override { return interpreter_.idle_changes_at(); }
     u64 skipped_cycles() const override { return interpreter_.skipped_cycles(); }
     void serialize(StateArchive& archive) override { interpreter_.serialize(archive); }
     Counts counts() const override;

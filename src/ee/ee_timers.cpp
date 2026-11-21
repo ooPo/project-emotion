@@ -178,6 +178,19 @@ void EeTimers::raise_flag(u32 index, u32 flag) {
     }
 }
 
+u64 EeTimers::next_change(u32 address) const {
+    const u32 index = (address - base_address) / timer_stride;
+    const u32 reg = (address - base_address) % timer_stride;
+    const Timer& timer = timers_[index];
+    if (reg != count_register || !counts_by_time(timer)) {
+        return never;
+    }
+    // updated_at is a tick at or before now, from which the count runs on by the rate.
+    const Tick rate = ticks_per_count(timer.mode);
+    const Tick now = scheduler_.now();
+    return timer.updated_at + ((now - timer.updated_at) / rate + 1) * rate;
+}
+
 u128 EeTimers::read(u32 address, unsigned) {
     const u32 index = (address - base_address) / timer_stride;
     const u32 reg = (address - base_address) % timer_stride;

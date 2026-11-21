@@ -45,6 +45,9 @@ public:
     using ReadCount = std::function<u64()>;
     virtual void watch_remote_reads(ReadCount) {}
     virtual bool idle_polls_another_domain() const { return false; }
+    // When a poll loop that ended the run idle would read differently with only time passing,
+    // as a timer's count does, in ticks; the EE looks again by then. ~0 for never.
+    virtual u64 idle_changes_at() const { return ~u64{0}; }
 
     // How much of the last run an idle or poll loop skipped, rather than ran. The run reports it
     // as spent, but where the skip ends depends on where the run was told to stop, so the EE

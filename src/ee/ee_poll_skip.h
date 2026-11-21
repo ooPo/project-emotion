@@ -56,6 +56,9 @@ public:
     bool armed() const { return loop_.has_value(); }
     // Whether the pass that ended the last run read another domain, where a change can't wake it.
     bool polled_remote() const { return polled_remote_; }
+    // When the pass that ended the last run would read differently with only time passing, as
+    // at a timer's next tick, in ticks, or IoDevice::never: the EE wakes by then.
+    u64 wake_at() const { return wake_at_; }
     void watch_remote_reads(EeEngine::ReadCount count) { remote_reads_ = std::move(count); }
 
     // A pass can span runs, so the armed loop goes into saved states.
@@ -89,6 +92,7 @@ private:
 
     std::optional<EePollLoop> find(EeState& state, u32 executing);
     std::optional<u64> peek(EeState& state, u32 address, u32 bytes);
+    u64 next_change(EeState& state, const std::vector<Read>& reads);
     std::optional<EeTranslation> translate(EeState& state, u32 address, EeAccess access,
                                            u32& hint);
 
@@ -99,6 +103,7 @@ private:
     EeEngine::ReadCount remote_reads_;
     u64 reads_at_arm_ = 0;       // The count when the armed loop's pass began
     bool polled_remote_ = false; // Whether the pass that ended the run read another domain
+    u64 wake_at_ = IoDevice::never;
     u64 skips_ = 0;
     u64 known_skips_ = 0;
     u32 fetch_hint_ = 0;
@@ -120,7 +125,8 @@ private:
     std::optional<u32> no_loop_at_;
 };
 
-// Status registers that only change when an event runs, and that reading doesn't change: the
-// INTC's, SIF's, DMAC's, GIF's and VIFs', and the GS's CSR. A timer's count changes with time, and
-// a FIFO's reads take data, so neither is here.
-bool stable_status_register(u32 address);
+// Registers a poll loop can be skipped on, which reading doesn't change: status registers that
+// only change when an event runs (the INTC's, SIF's, DMAC's, GIF's and VIFs', and the GS's CSR),
+// and the timers' counts, which change with time but at known ticks, up to which a loop is
+// skipped (IoDevice::next_change()). A FIFO's reads take data, so none is here.
+bool pollable_register(u32 address);

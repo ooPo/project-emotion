@@ -890,7 +890,9 @@ fault becomes a small test, run on the PS2, fixed, and documented.
       to uncached memory (2026-11-21)
 - [ ] The JIT's timing closer to the console: misses, pairing across blocks
 - [x] MULT and the HI/LO moves compiled, calling out only to wait (2026-11-21)
-- [ ] DIV, MADD and COP0's moves compiled the same way
+- [ ] DIV and MADD compiled the same way; COP0's moves measured and left (2026-11-21): almost
+      all are Shadow of the Colossus's kernel calls, in a scene the EE doesn't limit
+- [x] Poll skipping on timers' counts, to their next tick (2026-11-21)
 - [x] Each part's knowledge in one document, by how it's known and what the emulator does, with
       [discoveries.md](discoveries.md) telling only the surprises: the IOP, SPU2, EE, VUs, VIFs
       with the GIF and DMA, GS and IPU, each in its `*-hardware.md`

@@ -68,6 +68,9 @@ public:
     bool idle_polls_another_domain() const override {
         return poll_skip_ && poll_skip_->polled_remote();
     }
+    u64 idle_changes_at() const override {
+        return poll_skip_ ? poll_skip_->wake_at() : ~u64{0};
+    }
     u64 skipped_cycles() const override { return skipped_cycles_; }
     // Starts a run whose budget is set, as run() does: nothing skipped yet. Returns whether a poll
     // loop skipped all of it at once.

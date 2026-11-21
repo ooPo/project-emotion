@@ -32,6 +32,12 @@ public:
 
     virtual u128 read(u32 address, unsigned bytes) = 0;
     virtual void write(u32 address, unsigned bytes, u128 value) = 0;
+
+    // When a read of `address` would next answer differently with only time passing, in ticks,
+    // as a timer's count does; `never` if only an event or a write changes it. A loop polling
+    // it can be skipped up to then (EePollSkip).
+    static constexpr u64 never = ~u64{0};
+    virtual u64 next_change(u32 /*address*/) const { return never; }
 };
 
 // Memory reached as a device, for a bus that can't share it directly, such as one in another
@@ -73,6 +79,12 @@ public:
 
     bool writable(u32 address) const {
         return page(address).write != nullptr || page(address).watched != nullptr;
+    }
+
+    // IoDevice::next_change() for the device at `address`, or never for memory or nothing.
+    u64 next_change(u32 address) const {
+        const IoDevice* device = page(address).device;
+        return device != nullptr ? device->next_change(address) : IoDevice::never;
     }
 
     // Host memory behind an address, for reading, or nullptr for a device or nothing.
