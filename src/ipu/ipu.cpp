@@ -275,6 +275,9 @@ void Ipu::start(u32 command) {
     command_sent_ = true;
     start_code_ = false;
     error_code_ = false;
+    // A PS2 clears CBP as any command starts, and BDEC and IDEC set it again (Gran Turismo 4's
+    // FDECs and VDECs after a BDEC, replayed on a console).
+    coded_blocks_ = 0;
     progress_ = 0;
     skipped_forward_ = false;
     busy_ = true;

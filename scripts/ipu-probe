@@ -473,6 +473,28 @@ def bdec_errors():
     return probe
 
 
+def bdec_overflow():
+    """Non-intra blocks whose coefficients run past the 64th, then end properly: what a PS2 does
+    with the ones past the end, which it doesn't call an error (Gran Turismo 4 decodes padding
+    that way). Only block 0 is coded, with flat matrices and a quantiser code of 1."""
+    probe = Probe()
+    flat = bytes([16] * 64)
+    cases = [("within the block", [(0, 8), (10, 3)]),
+             ("one past", [(0, 8), (62, 6), (0, 5)]),
+             ("two past", [(0, 8), (62, 6), (1, 5)]),
+             ("one and two past", [(0, 8), (62, 6), (0, 5), (0, 4)]),
+             ("one past by a long run", [(0, 8), (63, 5)]),
+             ("one past, then more", [(0, 8), (63, 5), (0, 3), (2, 2)]),
+             ("eleven past", [(0, 3), (62, 7), (10, 9)]),
+             ("sixty-five past", [(0, 3), (63, 7), (63, 9)])]
+    for label, pairs in cases:
+        stream = mpeg.Bits()
+        stream.code(TABLES.patterns[32])
+        put_coefficients(stream, pairs, 0, True, False)
+        run_fixed_bdecs(probe, f"coefficients {label}", 0, False, stream, [1], flat, flat)
+    return probe
+
+
 def bdec_error_busy():
     """How long IPU_CTRL shows busy after an error in a BDEC's third luma block, and what ends it:
     with and without channel 3 taking output, and then a BCLR, a reset, or a VDEC. An error in the
@@ -745,6 +767,7 @@ SUITES = {
     "bdec-pairs-random": bdec_pairs_random,
     "bdec-errors": bdec_errors,
     "bdec-error-busy": bdec_error_busy,
+    "bdec-overflow": bdec_overflow,
     "vdec": vdec_suite,
     "fdec": fdec_suite,
     "csc": csc_suite,

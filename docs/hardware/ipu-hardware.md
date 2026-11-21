@@ -122,11 +122,27 @@ After an error in the first or second luma block, IPU_CTRL shows the IPU idle ab
 after the command was written. **After one in the third or fourth, it stays busy until the IPU is
 reset** (`bdec-error-busy`, timing IPU_CTRL with Count up to 2 million cycles): with channel 3
 taking output or not, and after a BCLR or a VDEC, which leaves it busy with ECD set; a reset
-clears it, and a BCLR after that is done in 28 cycles. The emulator doesn't model this: Gran
-Turismo 4 meets BDEC errors here, 162 of them between 120 and 135 s of its recipe, where its
-picture is white, and waits for the IPU to go idle without resetting it, so modelled, it stalls.
-As GT4 doesn't stall on a console, the emulator's IPU most likely finds errors in its stream that
-a PS2 doesn't.
+clears it, and a BCLR after that is done in 28 cycles. Which errors do this isn't only a matter
+of the block: replaying Gran Turismo 4's own commands and stream on a console, an error in block
+1, with block 0 not coded, left the IPU busy for good too. The emulator doesn't model it, as
+modelled by block, GT4 stalls waiting for the IPU (below).
+
+### A block whose coefficients run past the 64th
+
+A non-intra block whose runs take it past its 64th coefficient isn't an error: a PS2 reads on to
+the block's end, or to a code no table has, and the macroblock decodes, dropping what's past the
+end (`bdec-overflow`: blocks one, two, eleven and sixty-five past, each ending properly, decode
+without ECD, and as the coefficients within the block alone give, but for two samples off by one
+in four of them, perhaps the mismatch control counting what was dropped, and a block 65 past,
+where a PS2 puts something in the next block, by no rule found). The emulator had called it an
+error, and stopped there. Gran Turismo 4 runs BDECs on through the padding after its menu films'
+pictures, where it matters: there a PS2 reads 109 bits further before it meets its error.
+
+### CBP clears as a command starts
+
+IPU_CTRL's CBP, which BDEC and IDEC set, reads 0 again once any other command starts: replaying
+Gran Turismo 4's commands on a console, its FDECs and VDECs after a BDEC show 0 there, where the
+emulator had kept the BDEC's until the next.
 
 ### A DC value out of range wraps at 12 bits
 
@@ -221,8 +237,14 @@ NEXT over data, an empty NEXT, REF and REFE all deliver as the manual says.
   16 bits, 0 to 8 fraction bits between the passes, rows or columns first, every rounding) do no
   better than the exact one; summing each coefficient's contribution rounded to 7 fraction bits,
   as distributed arithmetic would, gets 160 wrong rather than 195, closer but not it.
-- **Gran Turismo 4's BDEC and VDEC errors** between 120 and 135 s, which no other game measured
-  has, and which a console can't be meeting where it would leave the IPU busy for good (above).
-  Until they're explained, the busy state after an error in the third or fourth luma block isn't
-  modelled.
-- **Why** an error there leaves the IPU busy, and why IPU_CMD reads 0x00010000 after one.
+- **Which BDEC errors leave the IPU busy until a reset,** and why: errors in the third and fourth
+  luma blocks of a fully coded macroblock do, and one in block 1 with block 0 not coded does too,
+  but one in block 1 of a fully coded macroblock doesn't. Not modelled, as Gran Turismo 4 then
+  stalls in the emulator: between 120 and 135 s of its recipe it meets BDEC errors in its menu
+  films (9 of them, down from 162 once a block past its 64th coefficient wasn't one), and waits
+  for the IPU to go idle. Its own commands, replayed on a console, leave the console's IPU stuck
+  too, at an earlier one of them, so the real game must recover in a way the emulator's run
+  doesn't reach, perhaps by resetting the IPU.
+- **A block 65 coefficients past its end,** where a PS2 writes into the next block, and the two
+  samples off by one when coefficients past the end are dropped.
+- **Why** IPU_CMD reads 0x00010000 after an error.

@@ -1,10 +1,10 @@
 # Accuracy status
 
-Written by `scripts/accuracy-status` on 2026-11-20, at commit `2daee2a`. Don't edit it by hand: run the script again. [accuracy-testing.md](accuracy-testing.md) says how probes are made and what these numbers mean; [tests/hardware/README.md](../tests/hardware/README.md) describes each probe and its files.
+Written by `scripts/accuracy-status` on 2026-11-21, at commit `d021153`. Don't edit it by hand: run the script again. [accuracy-testing.md](accuracy-testing.md) says how probes are made and what these numbers mean; [tests/hardware/README.md](../tests/hardware/README.md) describes each probe and its files.
 
 Every row is a suite whose answers from a real PS2 are kept in `tests/hardware/results`, replayed through the emulator's reference (`--reference`: the EE and VUs interpreted, the EE's measured timing, exact floats, the GS drawing on the CPU) and compared value by value. "Differ" counts what the emulator gets wrong, in the suite's own unit; many are known and written up as open in the hardware docs.
 
-Checked with the JIT and the Vulkan renderer on 2026-11-20: 7 suites gave different results, from a fault in a fast path or from time charged differently.
+Checked with the JIT and the Vulkan renderer on 2026-11-21: 7 suites gave different results, from a fault in a fast path or from time charged differently.
 
 ## Summary
 
@@ -14,11 +14,11 @@ Checked with the JIT and the Vulkan renderer on 2026-11-20: 7 suites gave differ
 | Whole GS frames | 3 | 1 |
 | GIF | 10 | 9 |
 | VU1 | 37 | 22 |
-| IPU | 18 | 5 |
+| IPU | 19 | 5 |
 | VIF | 17 | 12 |
 | IOP | 11 | 7 |
 | CPU timing | 3 | 0 |
-| **All** | **211** | **108** |
+| **All** | **212** | **108** |
 
 Plus 3 probes checked by hand (below).
 
@@ -228,6 +228,7 @@ Measures every command's registers and output, for bitstreams coded to order.
 | `bdec-mpeg1-non-intra` | 3 of 16 commands differ (81.25% match) |
 | `bdec-non-intra` | 41 of 80 commands differ (48.75% match) |
 | `bdec-non-intra-big` | 31 of 80 commands differ (61.25% match) |
+| `bdec-overflow` | 5 of 24 commands differ (79.17% match) |
 | `bdec-pairs` | 35 of 114 commands differ (69.30% match) |
 | `bdec-pairs-random` | 103 of 264 commands differ (60.98% match) |
 | `bdec-range` | ✓ all 296 commands |

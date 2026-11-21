@@ -2567,6 +2567,19 @@ keeps its samples in the scratchpad, sampling every 34 to 48 cycles
 ([vif-hardware.md](hardware/vif-hardware.md#the-registers)). **Lesson:** a probe that watches DMA
 keeps its own data off the bus, and times its own loop.
 
+### Gran Turismo 4's films end in padding, and the IPU reads it as a PS2 does
+
+*Measured,* 2026-11-21. Only Gran Turismo 4 met BDEC errors in the census: 162 between 120 and
+135 s, in its menus' background films. Replaying a stretch of its own commands and stream on a
+console showed every one of 9,488 commands leaving the stream where the emulator did, until a BDEC
+GT4 runs past a picture's end, into padding: the console read 109 bits further before its error.
+The padding gives a block more than 64 coefficients, which the emulator called an error and a PS2
+doesn't; it reads on and drops them. With that, and IPU_CTRL's CBP clearing as each command
+starts, GT4's errors fell to 9. A second replay then stuck the console's own IPU, busy for good
+after one of them, where the emulator's rule for which errors stick didn't, so that rule is open
+([ipu-hardware.md](hardware/ipu-hardware.md#open)). The replays used the game's data, kept out of
+the repository and deleted after.
+
 ## Still unexplained
 
 Each part's open questions are kept with what's known of it:

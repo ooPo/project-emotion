@@ -245,9 +245,11 @@ public:
             index = first ? run : index + run + 1;
             first = false;
 
+            // Past the block's 64th coefficient, a PS2 reads on to the end of the block, or to a
+            // code no table has, and drops what's past it; it isn't an error
+            // (scripts/ipu-probe's bdec-overflow suite, and Gran Turismo 4 decoding padding).
             if (index >= coefficients) {
-                reader_.mark_error();
-                break;
+                continue;
             }
             store(block, scan_[index], quantise(level, index));
         }
