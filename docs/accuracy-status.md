@@ -1,6 +1,6 @@
 # Accuracy status
 
-Written by `scripts/accuracy-status` on 2026-11-20, at commit `44ed55a`. Don't edit it by hand: run the script again. [accuracy-testing.md](accuracy-testing.md) says how probes are made and what these numbers mean; [tests/hardware/README.md](../tests/hardware/README.md) describes each probe and its files.
+Written by `scripts/accuracy-status` on 2026-11-20, at commit `2daee2a`. Don't edit it by hand: run the script again. [accuracy-testing.md](accuracy-testing.md) says how probes are made and what these numbers mean; [tests/hardware/README.md](../tests/hardware/README.md) describes each probe and its files.
 
 Every row is a suite whose answers from a real PS2 are kept in `tests/hardware/results`, replayed through the emulator's reference (`--reference`: the EE and VUs interpreted, the EE's measured timing, exact floats, the GS drawing on the CPU) and compared value by value. "Differ" counts what the emulator gets wrong, in the suite's own unit; many are known and written up as open in the hardware docs.
 
@@ -14,11 +14,11 @@ Checked with the JIT and the Vulkan renderer on 2026-11-20: 7 suites gave differ
 | Whole GS frames | 3 | 1 |
 | GIF | 10 | 9 |
 | VU1 | 37 | 22 |
-| IPU | 17 | 5 |
+| IPU | 18 | 5 |
 | VIF | 17 | 12 |
 | IOP | 11 | 7 |
 | CPU timing | 3 | 0 |
-| **All** | **210** | **108** |
+| **All** | **211** | **108** |
 
 Plus 3 probes checked by hand (below).
 
@@ -220,6 +220,7 @@ Measures every command's registers and output, for bitstreams coded to order.
 |---|---|
 | `bdec-edges` | 4 of 438 commands differ (99.09% match) |
 | `bdec-empty` | ✓ all 36 commands |
+| `bdec-error-busy` | 9 of 30 commands differ (70.00% match) |
 | `bdec-errors` | 2 of 54 commands differ (96.30% match) |
 | `bdec-intra` | 223 of 320 commands differ (30.31% match) |
 | `bdec-intra-big` | 234 of 320 commands differ (26.88% match) |

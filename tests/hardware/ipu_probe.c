@@ -17,6 +17,11 @@
 //                        relocates, then the chain, from the next quadword of the file
 //   6 chcr               stop channel 4, then start it again with CHCR as given, leaving its
 //                        other registers as they were: resuming, as games do
+//   7 command out_qwc limit
+//                        as 4, but waiting only for IPU_CTRL to show the IPU idle, at most
+//                        `limit` EE cycles, timed with Count, whatever channel 3 does; then
+//                        channel 3 is stopped. Its record's first word says whether the IPU went
+//                        idle, and its last how many cycles that took, or the limit
 // probe.out holds, for each kind 4, six words: whether it finished (1) or timed out (0), IPU_CMD
 // as two words, IPU_CTRL, IPU_BP, and how many quadwords channel 4 has fed since the last reset;
 // then what channel 3 brought, out_qwc quadwords, with any it didn't bring left as 0xCDCDCDCD.
@@ -45,6 +50,43 @@
 
 static u8 output[0x10000 * 16] __attribute__((aligned(64)));
 static u32 feeding = 0; // Quadwords the last kind 3 asked channel 4 for
+
+static inline u32 count(void) {
+    u32 value;
+    asm volatile("mfc0 %0, $9\n\tsync.p" : "=r"(value));
+    return value;
+}
+
+// Kind 7: a command, timed until the IPU shows idle.
+static void run_timed(u64 command, u32 out_qwc, u32 limit, FILE* out) {
+    memset(output, 0xCD, out_qwc * 16);
+    FlushCache(0);
+    if (out_qwc != 0) {
+        *D3_CHCR = 0;
+        *D3_MADR = (u32)output & 0x0FFFFFFF;
+        *D3_QWC = out_qwc;
+        asm volatile("sync.l");
+        *D3_CHCR = 0x100;
+    }
+    const u32 start = count();
+    *IPU_CMD = command;
+    asm volatile("sync.l");
+    u32 took = 0;
+    int idle = 0;
+    while ((took = count() - start) < limit) {
+        if ((*IPU_CTRL & CTRL_BUSY) == 0) {
+            idle = 1;
+            break;
+        }
+    }
+    *D3_CHCR = 0;
+    asm volatile("sync.l");
+    const u64 result = *IPU_CMD;
+    u32 record[6] = {(u32)idle, (u32)result, (u32)(result >> 32), *IPU_CTRL, *IPU_BP, took};
+    InvalidDCache(output, output + out_qwc * 16 - 1);
+    fwrite(record, 4, 6, out);
+    fwrite(output, 16, out_qwc, out);
+}
 
 static void stop_feeding(void) {
     *D4_CHCR = 0;
@@ -181,6 +223,10 @@ int main(void) {
         } else if (kind == 4) {
             timed_out += !run_command(word[0], word[1], out);
             word += 2;
+            ++ran;
+        } else if (kind == 7) {
+            run_timed(word[0], word[1], word[2], out);
+            word += 3;
             ++ran;
         } else {
             printf("ipu_probe: unknown command %u\n", (unsigned)kind);

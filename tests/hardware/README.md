@@ -246,7 +246,7 @@ yet.
 | CSC | Luma below 16 isn't clamped; products cut toward zero | Fixed; every pixel |
 | Skips | A skip passing the 64 bits from the stream's word takes 32 fewer | Fixed |
 | After a macroblock | 8 zero bits start a search for a start code; anything else there is ECD; zeros forever keep it busy | Fixed |
-| Errors | Planes decoded before an error are still sent; MPEG-1 DC sizes past 8 and escape level 0 are errors | Fixed; busy after one in the third or fourth luma block is open |
+| Errors | Planes decoded before an error are still sent; MPEG-1 DC sizes past 8 and escape level 0 are errors; one in the third or fourth luma block leaves the IPU busy until a reset | Fixed; the busy state not modelled, pending GT4's errors |
 | Alternate scan | Coefficients weighted by their place in the block, as the standard says | Fixed; `libmpeg` decodes it exactly |
 | Samples | The inverse DCT is exact, then wraps at 10 bits before saturating | Fixed; 98–99.9% of random samples |
 | Last samples | Rounding at halves, overflow inside the transform; two coefficients wrap as modelled and differ by 1 only within 0.021 of a half | Open; measured (`bdec-pairs`) |

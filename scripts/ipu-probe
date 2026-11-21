@@ -103,6 +103,12 @@ class Probe:
         self.put(4, word, out_qwc)
         self.commands.append((label, word, out_qwc, output))
 
+    def timed(self, label, word, out_qwc=0, limit=2_000_000):
+        """A command waited for only until the IPU shows idle, timed: its result's "finished"
+        says whether it went idle within `limit` EE cycles, and "fed" how long it took."""
+        self.put(7, word, out_qwc, limit)
+        self.commands.append((label, word, out_qwc, "timed"))
+
     def data(self):
         return bytes(self.words) + struct.pack("<I", 0)
 
@@ -467,6 +473,51 @@ def bdec_errors():
     return probe
 
 
+def bdec_error_busy():
+    """How long IPU_CTRL shows busy after an error in a BDEC's third luma block, and what ends it:
+    with and without channel 3 taking output, and then a BCLR, a reset, or a VDEC. An error in the
+    second and the fourth block too, for comparison. Each BDEC is timed until the IPU shows idle,
+    up to 2 million EE cycles."""
+    probe = Probe()
+    flat = bytes([16] * 64)
+
+    def setup(bad):
+        stream = mpeg.Bits()
+        for block in range(6):
+            put_dc(stream, 0 if block < 4 else 1, 5)
+            if block == bad:
+                stream.code("0000000000000001")
+                break
+            put_coefficients(stream, [(1, 3)], 0, False, False)
+        out = mpeg.Bits()
+        for matrix in (flat, flat):
+            for byte in matrix:
+                out.put(byte, 8)
+        out.code("".join(stream.text))
+        out.start_code(SEQUENCE_END)
+        out.align()
+        probe.reset()
+        probe.control(0)
+        probe.feed(out.to_bytes() + bytes(64))
+        probe.command(f"error in block {bad}: SETIQ intra", SETIQ << 28)
+        probe.command(f"error in block {bad}: SETIQ non-intra", SETIQ << 28 | 1 << 27)
+
+    bdec = BDEC << 28 | 1 << 27 | 1 << 26 | 1 << 16
+    for bad in (1, 2, 3):
+        for out_qwc in (0, MACROBLOCK_OUT_QWC):
+            setup(bad)
+            probe.timed(f"error in block {bad}, output {'taken' if out_qwc else 'not taken'}",
+                        bdec, out_qwc)
+    for then, act in [("a BCLR", lambda: probe.timed("  then a BCLR", BCLR << 28)),
+                      ("a reset", lambda: (probe.reset(), probe.timed("  then, reset, a BCLR",
+                                                                      BCLR << 28))),
+                      ("a VDEC", lambda: probe.timed("  then a VDEC", VDEC << 28))]:
+        setup(2)
+        probe.timed(f"error in block 2, before {then}", bdec, 0)
+        act()
+    return probe
+
+
 def vdec_suite():
     """Random codes from each VDEC table, decoded one by one, then a code that isn't one."""
     rng = random.Random("vdec")
@@ -693,6 +744,7 @@ SUITES = {
     "bdec-pairs": bdec_pairs,
     "bdec-pairs-random": bdec_pairs_random,
     "bdec-errors": bdec_errors,
+    "bdec-error-busy": bdec_error_busy,
     "vdec": vdec_suite,
     "fdec": fdec_suite,
     "csc": csc_suite,
@@ -772,7 +824,9 @@ CTRL_FIFOS = 0xFF
 BP_FIFOS = 0x30F00
 
 
-def compared_fields(word, strict):
+def compared_fields(word, strict, kind=None):
+    if kind == "timed":
+        return ["finished", "ctrl"]  # When it went idle is printed, not compared
     fields = ["finished", "ctrl", "bp", "position"]
     if strict or (word >> 28) in (VDEC, FDEC):
         fields.append("cmd")
@@ -789,7 +843,10 @@ def compare(name, commands, ps2, emulated, show, strict=False):
     differing = 0
     for (label, word, _, kind), a, b in zip(commands, ps2, emulated):
         notes = []
-        for field in compared_fields(word, strict):
+        if kind == "timed" and show >= 0:
+            print(f"     {name}: {label:52} idle {'after ' + str(a['fed']) + ' cycles' if a['finished'] else 'never':22}"
+                  f" on the PS2, {'after ' + str(b['fed']) + ' cycles' if b['finished'] else 'never'} here")
+        for field in compared_fields(word, strict, kind):
             if field == "position" and name == "chains" and not strict:
                 continue  # How much a chain has fed isn't known, so the position can't be told
             x, y = masked(field, a[field], strict), masked(field, b[field], strict)
