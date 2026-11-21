@@ -21,7 +21,6 @@ void EeState::reset() {
     tlb = {};
     scratchpad = {};
     cp0_condition = false;
-    hilo_ready = 0;
     stall = 0;
     accelerated_line = no_accelerated_line;
     timing = {};

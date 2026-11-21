@@ -178,9 +178,10 @@ template <class T> u64 subtract_checked(T a, T b) {
 
 namespace {
 
-// What the EE waits, measured with scripts/ee-timing (docs/hardware/ee-hardware.md), beyond the cycle
-// every instruction takes. Loads that hit or miss the data cache aren't modelled yet: no cache
-// is, so cached memory and the scratchpad cost nothing more.
+// What a load waits, measured with scripts/ee-timing (docs/hardware/ee-hardware.md), beyond the
+// cycle every instruction takes. Without the full timing, loads that hit or miss the data cache
+// aren't modelled: no cache is, so cached memory and the scratchpad cost nothing more. Stores,
+// HI and LO and the multipliers wait by ee_timing.h's rules either way.
 constexpr u32 register_read_wait = 9;     // INTC, the timers, the DMAC and SIF: 10 in all
 constexpr u32 gif_register_read_wait = 15; // GIF_STAT: 16
 constexpr u32 gs_register_read_wait = 83;  // The GS's CSR: 84
@@ -188,8 +189,6 @@ constexpr u32 uncached_read_wait = 29;     // Main memory, uncached: 30
 // Main memory, uncached-accelerated: a whole line comes in at once, about 57 cycles for 16 words
 // read in order, then words of that line wait nothing more.
 constexpr u32 accelerated_line_wait = 38;
-constexpr u32 multiply_cycles = 4; // MULT's result, after its issue
-constexpr u32 divide_cycles = 37;  // DIV's
 
 constexpr u32 main_memory_end = 0x10000000;
 constexpr u32 gif_registers = 0x10003000;
@@ -525,15 +524,31 @@ u32 EeInterpreter::load_wait(const EeTranslation& target, u32& accelerated_line)
     return accelerated_line_wait;
 }
 
-void EeInterpreter::wait_for_hilo(EeState& state) {
-    if (timed_) {
-        return; // HI and LO are on the timing's scoreboard
-    }
-    // Counted as the instruction's own wait, after it, which takes the same time.
-    // With timing, the stall may already hold a wait to issue, which goes first.
+void EeInterpreter::wait_for_multiplier(EeState& state, u32 raw) {
+    // ee_timing.h's rules for HI and LO and the two multiplier pipes alone, on its scoreboard:
+    // an instruction that reads HI and LO waits for them, a MULT for its pipe, not for the last
+    // MULT's result. The wait is counted as the instruction's own, after it, which takes the
+    // same time.
+    const ee_timing::Decoded d = ee_timing::decode(raw);
+    ee_timing::State& t = state.timing;
     const u64 now = state.cycles + state.stall;
-    if (state.hilo_ready > now) {
-        state.stall += static_cast<u32>(state.hilo_ready - now);
+    u64 at = now;
+    for (const u8 source : d.sources) {
+        if (source == ee_timing::hilo_register && t.ready[source] > at) {
+            at = t.ready[source];
+        }
+    }
+    if (d.multiplier != 0 && t.multiplier_free[d.multiplier - 1] > at) {
+        at = t.multiplier_free[d.multiplier - 1];
+    }
+    state.stall += static_cast<u32>(at - now);
+    if (d.multiplier != 0) {
+        t.multiplier_free[d.multiplier - 1] = at + ee_timing::multiplier_busy;
+    }
+    if (d.hilo_latency != 0) {
+        t.ready[ee_timing::hilo_register] = at + d.hilo_latency;
+    } else if (d.destination == ee_timing::hilo_register) {
+        t.ready[ee_timing::hilo_register] = at + d.latency; // MTHI and MTLO
     }
 }
 
@@ -589,6 +604,11 @@ template <class T> void EeInterpreter::store(EeState& state, u32 address, T valu
         ee_timing::State& t = state.timing;
         state.stall += t.data(memory_kind(target), target.address, true, sizeof(T), 0,
                               t.issued_at + (state.stall - t.stall_at_issue));
+    } else if (!target.scratchpad && target.cache != EeCacheMode::Cached) {
+        // Without the caches, a store to uncached memory still waits for the bus, and one to
+        // uncached-accelerated memory for its buffer, by the same rules.
+        state.stall += state.timing.data(memory_kind(target), target.address, true, sizeof(T), 0,
+                                         state.cycles + state.stall);
     }
     if (target.scratchpad) {
         std::memcpy(state.scratchpad.data() + target.address, &value, sizeof(T));
@@ -682,6 +702,18 @@ void EeInterpreter::execute(EeState& state, EeOp op, EeInstruction in, u32 addre
     const auto immediate_unsigned = static_cast<u64>(immediate);
     const u32 effective = static_cast<u32>(rs_value + immediate_unsigned);
 
+    if (!timed_) {
+        switch (op) {
+        case EeOp::Mfhi: case EeOp::Mthi: case EeOp::Mflo: case EeOp::Mtlo:
+        case EeOp::Mult: case EeOp::Multu: case EeOp::Div: case EeOp::Divu:
+        case EeOp::Madd: case EeOp::Maddu: case EeOp::Mult1: case EeOp::Multu1:
+        case EeOp::Div1: case EeOp::Divu1: case EeOp::Madd1: case EeOp::Maddu1:
+            wait_for_multiplier(state, in.raw);
+            break;
+        default: break;
+        }
+    }
+
     switch (op) {
     case EeOp::Sll: write_word(state, rd, low_word(state, rt) << sa); break;
     case EeOp::Srl: write_word(state, rd, low_word(state, rt) >> sa); break;
@@ -724,19 +756,15 @@ void EeInterpreter::execute(EeState& state, EeOp op, EeInstruction in, u32 addre
     case EeOp::Pref: break;
 
     case EeOp::Mfhi:
-        wait_for_hilo(state);
         write_gpr(state, rd, state.hi.dwords[0]);
         break;
     case EeOp::Mthi:
-        wait_for_hilo(state);
         state.hi.dwords[0] = rs_value;
         break;
     case EeOp::Mflo:
-        wait_for_hilo(state);
         write_gpr(state, rd, state.lo.dwords[0]);
         break;
     case EeOp::Mtlo:
-        wait_for_hilo(state);
         state.lo.dwords[0] = rs_value;
         break;
 
@@ -745,26 +773,18 @@ void EeInterpreter::execute(EeState& state, EeOp op, EeInstruction in, u32 addre
     case EeOp::Dsrav: write_gpr(state, rd, static_cast<u64>(rt_signed >> (rs_value & 63))); break;
 
     case EeOp::Mult:
-        wait_for_hilo(state);
         store_ee_product(
             state, 0, rd,
             static_cast<u64>(s64{signed_word(state, rs)} * s64{signed_word(state, rt)}));
-        state.hilo_ready = state.cycles + state.stall + multiply_cycles;
         break;
     case EeOp::Multu:
-        wait_for_hilo(state);
         store_ee_product(state, 0, rd, u64{low_word(state, rs)} * u64{low_word(state, rt)});
-        state.hilo_ready = state.cycles + state.stall + multiply_cycles;
         break;
     case EeOp::Div:
-        wait_for_hilo(state);
         divide_ee_signed(state, 0, signed_word(state, rs), signed_word(state, rt));
-        state.hilo_ready = state.cycles + state.stall + divide_cycles;
         break;
     case EeOp::Divu:
-        wait_for_hilo(state);
         divide_ee_unsigned(state, 0, low_word(state, rs), low_word(state, rt));
-        state.hilo_ready = state.cycles + state.stall + divide_cycles;
         break;
 
     case EeOp::Add:

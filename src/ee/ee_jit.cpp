@@ -1422,10 +1422,11 @@ void EeJit::remember_page(EeState& state, u32 address, bool store) {
     } else {
         host = store ? bus_.host_for_write(frame) : bus_.host_for_read(frame);
     }
-    // A load from uncached memory waits, which only the interpreter's path charges. Stores aren't
-    // charged a wait yet, so they keep the fast path wherever they go.
-    if (host != nullptr && (store || translation->scratchpad ||
-                            translation->cache == EeCacheMode::Cached)) {
+    // A load or store to uncached memory waits, which only the interpreter's path charges.
+    // Stores to uncached-accelerated memory rarely wait, as its buffer gathers them, and games
+    // make tens of millions a minute (Sonic's level), so they keep the fast path, uncharged.
+    if (host != nullptr && (translation->scratchpad || translation->cache == EeCacheMode::Cached ||
+                            (store && translation->cache != EeCacheMode::Uncached))) {
         const u32 page = address >> page_bits;
         auto& table = store ? fast_pages_->store : fast_pages_->load;
         table[page % fast_page_entries] = {page, 0, host};

@@ -886,8 +886,10 @@ fault becomes a small test, run on the PS2, fixed, and documented.
       without translating again; 1.35 to 1.42 times on the BIOS menu and Sonic
 - [x] The probes on the reference, and two machines: the reference, and the playable emulator
       as what runs with no flags; `--timed-ee`, `--instant-disc` and the default machine's hashes gone
-- [ ] The JIT's timing closer to the console: misses, uncached stores, MULTs back to back,
-      pairing across blocks
+- [x] The untimed path's waits by ee_timing.h's rules: HI and LO, the multiplier pipes, stores
+      to uncached memory (2026-11-21)
+- [ ] The JIT's timing closer to the console: misses, pairing across blocks
+- [ ] MULT, DIV and the HI/LO moves compiled, calling out only to wait
 - [x] Each part's knowledge in one document, by how it's known and what the emulator does, with
       [discoveries.md](discoveries.md) telling only the surprises: the IOP, SPU2, EE, VUs, VIFs
       with the GIF and DMA, GS and IPU, each in its `*-hardware.md`

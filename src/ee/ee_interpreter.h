@@ -179,8 +179,9 @@ private:
     template <class T> T load(EeState& state, u32 address, EeAccess access = EeAccess::Load);
     // What kind of memory an access reaches, for the timing.
     ee_timing::Memory memory_kind(const EeTranslation& target) const;
-    // Waits until the last MULT's or DIV's result is in HI and LO.
-    void wait_for_hilo(EeState& state);
+    // Without the full timing, waits as ee_timing.h would for HI and LO and the multiplier pipes,
+    // before an instruction that uses them, `raw`, runs.
+    void wait_for_multiplier(EeState& state, u32 raw);
     template <class T> void store(EeState& state, u32 address, T value);
 
     void load_left(EeState& state, EeInstruction in, u32 address, bool doubleword);

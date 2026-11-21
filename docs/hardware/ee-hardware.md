@@ -268,7 +268,7 @@ worked out once, as it's compiled, by running its instructions through `ee_timin
 register ready and every access hitting the caches. So it has dual issue, fetch by doublewords,
 the latencies within a block and the taken-branch bubble, but no cache misses, and no pairing
 across blocks. What memory, devices and HI and LO wait, it charges as it runs, through the
-interpreter's untimed path, by region:
+interpreter's untimed path. Loads wait by region:
 
 | What | Cycles, all told |
 |---|---|
@@ -277,12 +277,25 @@ interpreter's untimed path, by region:
 | any other | 10, as INTC's, the timers', the DMAC's and SIF's |
 | A load through kseg1, or a TLB page marked uncached | 30 |
 | A load through a page marked uncached-accelerated | 39 for the first word of a 64-byte line, 1 for each after it |
-| MFHI, MFLO, MTHI, MTLO after a MULT, MULTU, DIV or DIVU | until 4 cycles after a MULT, 37 after a DIV |
+
+Everything else that waits is charged by `ee_timing.h`'s own rules, on its scoreboard (since
+2026-11-21; before, the untimed path had rules of its own, which made each MULT wait for the
+last one's result):
+
+- **HI and LO:** MFHI, MFLO, DIV, MADD and the like wait for the last MULT's or DIV's result, 3
+  cycles after a MULT, 4 after MMI's, 37 after a DIV. A MULT doesn't wait for it.
+- **The multipliers:** a MULT, MADD and so on waits for its pipe, busy for 2 cycles after each.
+  MULT1 and MADD1 have a pipe of their own.
+- **Stores to uncached memory** wait for the bus, 6 cycles after the last. Compiled code hands
+  them, like uncached loads, to the interpreter. Stores to uncached-accelerated memory stay in
+  compiled code, uncharged: they rarely wait, as the buffer gathers them, and handing out the
+  50 million a minute of Sonic's level cost a fifth of its speed.
 
 A wait is spent before the next instruction, as the console's pipeline would, so an interrupt or
 the end of a slice falls where it would however the run is cut. Against the console's
-`ee-timing` answers the JIT is within 1 cycle a round or 5% on 57 of 97 tests, against the
-reference's 86 (by that measure); most of the rest are misses. It runs as fast as the JIT did
+`ee-timing` answers the JIT is within 0.1 cycles a round or 10% on 65 of 97 tests (53 before
+the rules above), against the reference's 86; most of the rest are misses, and pairing across a
+block's end. It runs as fast as the JIT did
 untimed. An exact timed JIT was built first (69c54c9, d81a800), held to the interpreter
 instruction for instruction, and ran at a quarter of the speed. `--unit-costs` charges a cycle
 an instruction instead, for checking the JIT's work against the interpreter's.
@@ -336,7 +349,7 @@ frames; SotC and TTT spin rather than idle, so their figures say little about fr
 - **Why a loop of 16 dependent `addu` costs 19 cycles a round when it starts on a doubleword,**
   and 17 when it doesn't, when loads and NOPs follow the fetch rule.
 - **How long the EE waits on a scratchpad transfer** when it touches the DMAC, not charged.
-- **The JIT's timing,** short of the reference's: misses, uncached stores, MULTs back to back,
-  pairing across blocks.
+- **The JIT's timing,** short of the reference's: misses, pairing across blocks, stores to uncached-accelerated memory, uncharged in compiled code, and
+  loads of it, which the untimed path charges by a rule of its own.
 - **Games' EE work measured again with the reference's timing,** in place of the cost model's
   estimates above.

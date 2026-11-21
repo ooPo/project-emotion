@@ -47,6 +47,8 @@ inline constexpr u32 register_jump = 1;   // More fetch after JR or JALR, whose 
 
 enum class Class : u8 { Alu, Memory, Branch, MulDiv, Fpu, Cop2, System };
 
+inline constexpr u8 hilo_register = 65; // HI and LO, on the scoreboard
+
 // Registers on the scoreboard: 0-31 the GPRs, 32-63 the FPRs, 64 ACC, 65 HI and LO.
 inline constexpr u32 scoreboard_size = 66;
 

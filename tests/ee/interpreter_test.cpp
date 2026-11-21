@@ -620,6 +620,16 @@ TEST_CASE("a load waits by where it reads") {
     CHECK(cycles_for(cpu, {load_word(4, 3)}) == 84); // The GS's CSR
 }
 
+TEST_CASE("a store to uncached memory waits for the bus") {
+    Cpu cpu;
+    const u32 store = i_type(0x2B, 3, 4, 0); // SW
+    cpu.set(3, 0x80000000 | data_base);
+    CHECK(cycles_for(cpu, {store, store}) == 2); // Cached
+    cpu.set(3, 0xA0000000 | data_base);
+    // The first goes at once; the second waits for the bus, six cycles from the first.
+    CHECK(cycles_for(cpu, {store, store}) == 7);
+}
+
 TEST_CASE("MFLO waits for a DIV's or MULT's result") {
     Cpu cpu;
     cpu.set(5, 100);
@@ -630,8 +640,19 @@ TEST_CASE("MFLO waits for a DIV's or MULT's result") {
 
     CHECK(cycles_for(cpu, {div, mflo}) == 38);
     CHECK(cpu.reg(4) == 14);
-    CHECK(cycles_for(cpu, {mult, mflo}) == 5);
+    CHECK(cycles_for(cpu, {mult, mflo}) == 4); // MFLO three cycles after MULT, as ee_timing.h
     CHECK(cpu.reg(4) == 700);
     // Work in between hides the wait.
     CHECK(cycles_for(cpu, {mult, nop, nop, nop, mflo}) == 5);
+}
+
+TEST_CASE("A MULT waits for its pipe, not for the last MULT's result") {
+    Cpu cpu;
+    Cpu other;
+    const u32 mult = r_type(0x18, 5, 6, 0);
+    const u32 mult1 = (0x1Cu << 26) | (5u << 21) | (6u << 16) | 0x18; // MMI MULT1
+    // The second MULT waits a cycle for MULT's pipe, busy two cycles after each.
+    CHECK(cycles_for(cpu, {mult, mult}) == 3);
+    // MULT1 has a pipe of its own.
+    CHECK(cycles_for(other, {mult, mult1}) == 2);
 }
