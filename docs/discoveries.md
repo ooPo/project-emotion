@@ -2580,6 +2580,24 @@ after one of them, where the emulator's rule for which errors stick didn't, so t
 ([ipu-hardware.md](hardware/ipu-hardware.md#open)). The replays used the game's data, kept out of
 the repository and deleted after.
 
+### Shadow of the Colossus spins through the kernel when it has nothing to do
+
+*Observed,* 2026-11-21. Counting the JIT's calls out showed Shadow of the Colossus's opening
+making about 80 million COP0 moves in its minute, and behind them 10 million system calls, where
+other games make a few hundred thousand. Three calls, one place each: GetThreadId, WaitSema and
+SignalSema, 3.1 million apiece, all from one loop. A low-priority thread of the game's spins
+forever: each turn it tries to take from an object of its own, a lock and an unlock around a
+check that finds nothing and returns at once, and every millionth turn it reads the real-time
+clock. It's the game's idle loop, built of system calls, 55,000 turns a second.
+
+It isn't a skip worth having yet. The idle and poll skips look for short loops on a register;
+each turn here runs the BIOS's exception handler three times and changes kernel state that's
+put back by the end of the turn, so a skip would have to show that a whole turn leaves memory as
+it was, but for the counter. And the scene is held up by the graphics side, not the EE, so the
+spinning costs host time the EE would only spend waiting. It's worth another look if the EE
+becomes what limits this game. The game's code was disassembled from a memory dump, kept out of
+the repository and deleted after.
+
 ## Still unexplained
 
 Each part's open questions are kept with what's known of it:
