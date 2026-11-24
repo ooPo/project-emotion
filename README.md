@@ -69,18 +69,18 @@ Games' pictures aren't ours to publish, so these are all homebrew or made here, 
 [The plan](docs/plan.md) keeps what's open.
 
 The benchmark scenes (`scripts/benchmark`), in the playable emulator, on a 16-thread desktop with
-an RTX 4060 Ti, drawing on the GPU, on 2026-11-20:
+an RTX 4060 Ti, drawing on the GPU, on 2026-11-21:
 
 | Scene | Speed |
 |---|---|
-| Sonic the Hedgehog, Green Hill Zone | 327% |
-| Disgaea, the title's demo battle | 279% |
-| Katamari Damacy, the first level | 92% |
-| Final Fantasy X, the blitzball film | 89% |
-| Final Fantasy X, the ruins | 76% |
-| Tekken Tag Tournament, a fight | 65% |
-| Gran Turismo 4, a race | 40% |
-| Shadow of the Colossus, the opening | 33% |
+| Disgaea, the title's demo battle | 415% |
+| Sonic the Hedgehog, Green Hill Zone | 325% |
+| Katamari Damacy, the first level | 94% |
+| Final Fantasy X, the blitzball film | 85% |
+| Final Fantasy X, the ruins | 74% |
+| Tekken Tag Tournament, a fight | 68% |
+| Gran Turismo 4, a race | 35% |
+| Shadow of the Colossus, the opening | 32% |
 
 Speed is guest time over host time, so 100% is real speed. The plan's M9 has how that's to be
 made faster without changing a result.
@@ -165,7 +165,7 @@ TFGH push the left and right sticks.
 
 ## Testing
 
-- `ctest --preset release` runs about 880 unit tests, which need no BIOS, discs or console.
+- `ctest --preset release` runs about 900 unit tests, which need no BIOS, discs or console.
 - `scripts/check-system` boots the BIOS, discs made on the fly, gsKit samples and an MPEG stream
   in the reference, and compares frames with `tests/system/hashes.txt`; and the playable
   emulator's runs with the reference's by what they did, and with each other exactly.

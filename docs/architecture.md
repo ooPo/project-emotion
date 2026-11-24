@@ -268,7 +268,8 @@ The EE has two engines, which do the same work and charge time differently
 ([layers.md](layers.md)):
 
 - **The interpreter** charges one cycle an instruction, plus the waits that don't depend on the
-  caches (register reads, uncached loads, HI and LO), or, in the reference, everything
+  caches (register reads, uncached loads and stores, HI and LO and the multiplier pipes, by
+  `ee_timing.h`'s rules), or, in the reference, everything
   `src/ee/ee_timing.h` models: fetch, dual issue, the caches and the bus, as measured
   ([ee-hardware.md](hardware/ee-hardware.md)). The playable emulator runs it untimed, with
   `--interpreter` or for what the JIT hands it.

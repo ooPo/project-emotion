@@ -254,8 +254,8 @@ IOP were the only processes, and the IOP is now a domain of its own.
    engine tests compare registers and memory, not cycles. Done (2026-11-18): the JIT is back to
    its untimed code with one change, the cycles each block counts, and the interpreter has lost
    its calls for a timed JIT. It runs as fast as it did untimed (Katamari's boot 365% of real
-   speed, Sonic's 183%), and comes within tolerance of the console on 57 of 97 `ee_timing` tests
-   (ee-hardware.md). `--unit-costs` makes it charge one cycle an instruction, as the interpreter
+   speed, Sonic's 183%), and came within tolerance of the console on 57 of 97 `ee_timing` tests
+   (65 since 2026-11-21, ee-hardware.md). `--unit-costs` makes it charge one cycle an instruction, as the interpreter
    does untimed, so that `jit_test`, `check-system --jit` and the probes' `--jit` hold its work
    to the interpreter's exactly.
 4. **VU1's compiled code** runs whole programs again. Done (2026-11-18): 9dc96e8's stops inside
@@ -403,9 +403,9 @@ As of 2026-11-18, after the order of work:
   BIOS menu went from 27% to 37% of real speed, 3 s of Sonic from 15% to 22%, and Shadow of the
   Colossus from 5.5% to 6.0%, with the same results. What's left of the EE's time is the timing
   model's own work for each instruction, spread over its scoreboard, pairing and fetch.
-- **The JIT's timing** leaves out misses, uncached stores, back-to-back MULTs waiting 4 cycles,
-  and pairing across blocks, and comes within the console's tolerance on 57 of 97 `ee_timing`
-  tests (ee-hardware.md).
+- **The JIT's timing** leaves out cache misses and pairing across blocks, and comes within the
+  console's tolerance on 65 of 97 `ee_timing` tests (ee-hardware.md). Uncached stores, HI and LO
+  and the multiplier pipes are charged by `ee_timing.h`'s rules since 2026-11-21.
 - **Watching the picture on the GPU** costs 16% of the playable emulator's speed while a step
   waits on it, mostly reading the frame back; averaging it into blocks on the GPU and reading the
   answer a couple of fields later would save most of that.

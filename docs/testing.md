@@ -34,7 +34,7 @@ The scripts run `build/release`'s binaries unless `PS2EMU_BUILD` names another p
 built into the executable from `glslc -mfmt=c`'s output; an earlier CMake script that converted
 the binary itself had come to take about 44 minutes for the drawing shader.
 
-**Unit tests:** `ctest --preset release`, about 880 Catch2 tests mirroring `src/`, in about two
+**Unit tests:** `ctest --preset release`, about 900 Catch2 tests mirroring `src/`, in about two
 minutes. They need no BIOS, discs or console. Guest programs they run are homebrew, committed as
 ELFs in `tests/ee/programs` and rebuilt by `scripts/build-test-programs`; the EE decoder's test
 vectors come from `scripts/gen-decoder-vectors`. Differential tests run random programs through

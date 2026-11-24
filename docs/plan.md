@@ -866,8 +866,8 @@ fault becomes a small test, run on the PS2, fixed, and documented.
       and pictures after them, in `check-system` and `scripts/outcomes`
 - [x] Saved states that move between layouts, so the reference carries on from a playable
       checkpoint (`play --reference`)
-- [x] Input in steps that wait for what the game does, `scripts/recipe-steps` to make them, and
-      Sonic's recipe in them
+- [x] Input in steps that wait for what the game does, `scripts/recipe-steps` to make them (gone
+      now that every recipe is in steps), and Sonic's recipe in them
 - [x] The other recipes in steps: GT4 and TTT with stillness, Katamari Damacy and FFX without
 - [x] FFX's recipe with a console's disc reads: its title's presses wait for the screens
 - [x] What follows FFX's logos when nothing skips them: not black after all, but the opening's
