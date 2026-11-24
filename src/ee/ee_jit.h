@@ -27,6 +27,13 @@ public:
 
     // Charges one cycle an instruction, as the interpreter does without timing, rather than each
     // block's costs, so that tests can hold the two to the same results at every point.
+    // Compiles through the IR (docs/jit-ir.md) rather than straight to x86-64, which
+    // PS2EMU_JIT_IR=1 also asks for, while the IR's back end is held to the old compiler's.
+    void use_ir(bool ir) {
+        use_ir_ = ir;
+        forget_code();
+    }
+
     void use_unit_costs(bool unit) {
         unit_costs_ = unit;
         forget_code();
@@ -172,6 +179,7 @@ private:
     VectorUnits* vector_units_;
     EeInterpreter interpreter_;
     bool unit_costs_ = false;
+    bool use_ir_ = false;
     u64 may_pass_ = 0;    // How far the run may go past its budget; see EeEngine::set_may_pass()
     bool passed_ = false; // It went past to finish a block, and stops after it
 

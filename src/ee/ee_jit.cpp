@@ -7,6 +7,8 @@
 #include "ee/ee_decoder.h"
 #include "ee/ee_exceptions.h"
 #include "ee/ee_link.h"
+#include "jit/ir.h"
+#include "jit/ir_x64.h"
 
 #include <sys/mman.h>
 
@@ -14,6 +16,7 @@
 #include <array>
 #include <bit>
 #include <cstddef>
+#include <cstdlib>
 #include <cstring>
 #include <deque>
 #include <format>
@@ -78,8 +81,9 @@ constexpr s32 multiplier_free_offset(u32 pipe) {
 
 // Blocks run inside the trampoline's frame: RBX holds the guest state, RBP the JIT, and R12 and
 // R13 a branch's target across its delay slot, R14 the cycles already reported, and R15 the
-// tables of fast pages. RSP stays put, this far below the frame's top.
-constexpr u8 frame_size = 64;
+// tables of fast pages. RSP stays put, this far below the frame's top, with the IR back end's
+// spill slots at its bottom.
+constexpr u8 frame_size = 64 + ir::spill_slots * 8;
 
 constexpr s32 load_table_offset = static_cast<s32>(offsetof(EeJit::FastPages, load));
 constexpr s32 store_table_offset = static_cast<s32>(offsetof(EeJit::FastPages, store));
@@ -264,9 +268,12 @@ u64 vu0_running(const VectorUnits* units) {
 
 constexpr u32 delay_flag = 1u << 8;
 
+class IrBuilder;
+
 // Emits one block's instructions.
 class BlockCompiler {
 public:
+    friend class IrBuilder;
     // `link_checks` are the routines an exit calls to go straight on, for a target always the
     // same and for one in R12.
     BlockCompiler(Emitter& emitter, const u8* exit, VectorUnits* vector_units,
@@ -1031,6 +1038,502 @@ private:
     std::vector<Label> stops_;
 };
 
+// The front end of the JIT's IR (docs/jit-ir.md): a block's instructions as IR, doing just what
+// BlockCompiler's code does, so that a back end for any host can compile them.
+class IrBuilder {
+public:
+    using Item = BlockCompiler::Item;
+    using Costs = BlockCompiler::Costs;
+
+    IrBuilder(VectorUnits* vector_units, std::deque<VuFields>& macro_fields)
+        : vector_units_{vector_units}, macro_fields_{macro_fields} {}
+
+    ir::Block build(u32 start, std::span<const Item> items, const Costs& costs) {
+        costs_ = &costs;
+        const auto count = static_cast<u32>(items.size());
+        for (u32 i = 0; i < count; ++i) {
+            const Item& item = items[i];
+            const u32 address = start + i * 4;
+            counted_ = costs.through[i];
+            const u32 left = costs.most() - counted_;
+            const Pc after = Pc::fixed(address + 4);
+            switch (item.kind) {
+            case Kind::Native: native(item.op, item.in); break;
+            case Kind::Memory: memory(item, address, left, after); break;
+            case Kind::Checked: checked(item, address, left, after); break;
+            case Kind::Macro: macro(item, address, left, after); break;
+            case Kind::Fpu: fpu(item, address, left, after); break;
+            case Kind::Interpreted:
+            case Kind::Last: interpret(item, address, left, after); break;
+            case Kind::Branch:
+                branch(item, items[i + 1], address, costs.through[i + 1]);
+                return std::move(block_);
+            }
+            if (item.kind == Kind::Last) {
+                add({.op = ir::Op::Stop});
+                return std::move(block_);
+            }
+        }
+        add({.op = ir::Op::Exit, .imm = start + count * 4});
+        return std::move(block_);
+    }
+
+private:
+    // The PC an instruction runs with: a fixed address, or the branch target in a value.
+    struct Pc {
+        u32 address = 0;
+        ir::Value value = ir::none;
+        static Pc fixed(u32 address) { return {address, ir::none}; }
+        static Pc in(ir::Value value) { return {0, value}; }
+    };
+
+    ir::Value add(ir::Operation operation) {
+        operation.counted = counted_;
+        return block_.add(std::move(operation));
+    }
+    ir::Value constant(u64 value) { return add({.op = ir::Op::Const, .imm = value}); }
+    ir::Value load(s32 offset, u8 size, bool sign = false) {
+        return add(
+            {.op = ir::Op::Load, .size = size, .sign = sign, .imm = static_cast<u64>(offset)});
+    }
+    void store(s32 offset, ir::Value value, u8 size = 8) {
+        add({.op = ir::Op::Store, .size = size, .a = value, .imm = static_cast<u64>(offset)});
+    }
+    ir::Value binary(ir::Op op, ir::Value a, ir::Value b) {
+        return add({.op = op, .a = a, .b = b});
+    }
+    ir::Value unary(ir::Op op, ir::Value a) { return add({.op = op, .a = a}); }
+    ir::Value gpr64(u32 reg) { return reg == 0 ? constant(0) : load(gpr_offset(reg), 8); }
+    ir::Value gpr32(u32 reg) { return reg == 0 ? constant(0) : load(gpr_offset(reg), 4); }
+    void set_gpr(u32 reg, ir::Value value) { store(gpr_offset(reg), value); }
+    static u64 extended(s32 value) { return static_cast<u64>(static_cast<s64>(value)); }
+
+    // The interpreter's call: the instruction, its address, the cycles unreported, and those the
+    // block has left, with the delay-slot flag.
+    std::vector<ir::Arg> call_args(const Item& item, u32 address, u32 left, bool in_delay_slot) {
+        using ArgKind = ir::Arg::Kind;
+        return {{ArgKind::jit, 0},
+                {ArgKind::state, 0},
+                {ArgKind::constant, u64{item.in.raw} | (u64{static_cast<u16>(item.op)} << 32)},
+                {ArgKind::constant, address},
+                {ArgKind::unreported, 0},
+                {ArgKind::constant, left | (in_delay_slot ? delay_flag : 0)}};
+    }
+    void interpret(const Item& item, u32 address, u32 left, Pc pc, bool in_delay_slot = false,
+                   const void* thunk = nullptr) {
+        add({.op = ir::Op::Interpret,
+             .a = pc.value,
+             .imm = pc.address,
+             .call = thunk != nullptr ? thunk : reinterpret_cast<const void*>(&call_interpreter),
+             .call_args = call_args(item, address, left, in_delay_slot)});
+    }
+    void begin(const Item& item, u32 address, u32 left, Pc pc, bool in_delay_slot,
+               const void* thunk = nullptr) {
+        add({.op = ir::Op::Begin,
+             .a = pc.value,
+             .imm = pc.address,
+             .call = thunk != nullptr ? thunk : reinterpret_cast<const void*>(&call_interpreter),
+             .call_args = call_args(item, address, left, in_delay_slot)});
+    }
+    void guard(ir::Value condition) { add({.op = ir::Op::Guard, .a = condition}); }
+    void end() { add({.op = ir::Op::End}); }
+    // To the fallback unless Status has `bit`.
+    void require(u32 bit) {
+        guard(binary(ir::Op::Eq, binary(ir::Op::And, load(status_offset, 4), constant(bit)),
+                     constant(0)));
+    }
+
+    void memory(const Item& item, u32 address, u32 left, Pc pc, bool in_delay_slot = false) {
+        const EeInstruction in = item.in;
+        const u32 rs = in.rs();
+        const u32 rt = in.rt();
+        enum class Holder { gpr, fpr, vf };
+        struct Access {
+            bool store;
+            u8 size;
+            bool sign = false;
+            Holder holder = Holder::gpr;
+            u32 usable = 0;
+        };
+        Access access{};
+        switch (item.op) {
+        case EeOp::Lb: access = {false, 1, true}; break;
+        case EeOp::Lbu: access = {false, 1}; break;
+        case EeOp::Lh: access = {false, 2, true}; break;
+        case EeOp::Lhu: access = {false, 2}; break;
+        case EeOp::Lw: access = {false, 4, true}; break;
+        case EeOp::Lwu: access = {false, 4}; break;
+        case EeOp::Ld: access = {false, 8}; break;
+        case EeOp::Lq: access = {false, 16}; break;
+        case EeOp::Sb: access = {true, 1}; break;
+        case EeOp::Sh: access = {true, 2}; break;
+        case EeOp::Sw: access = {true, 4}; break;
+        case EeOp::Sd: access = {true, 8}; break;
+        case EeOp::Sq: access = {true, 16}; break;
+        case EeOp::Lwc1: access = {false, 4, false, Holder::fpr, cop0::status_cu1}; break;
+        case EeOp::Swc1: access = {true, 4, false, Holder::fpr, cop0::status_cu1}; break;
+        case EeOp::Lqc2: access = {false, 16, false, Holder::vf, cop0::status_cu2}; break;
+        default: access = {true, 16, false, Holder::vf, cop0::status_cu2}; break; // SQC2
+        }
+        if ((!access.store && rt == 0 && access.holder != Holder::fpr) ||
+            (access.holder == Holder::vf && vector_units_ == nullptr)) {
+            interpret(item, address, left, pc, in_delay_slot);
+            return;
+        }
+
+        begin(item, address, left, pc, in_delay_slot, reinterpret_cast<const void*>(&call_memory));
+        if (access.usable != 0) {
+            require(access.usable);
+        }
+        // The guest register's host address, for a quadword.
+        const auto held = [&] {
+            return access.holder == Holder::vf
+                       ? constant(
+                             reinterpret_cast<u64>(vector_units_->vu0().registers().vf[rt].data()))
+                       : add({.op = ir::Op::StateAddr, .imm = static_cast<u64>(gpr_offset(rt))});
+        };
+        ir::Value at = binary(ir::Op::Add32, gpr32(rs), constant(extended(in.signed_immediate())));
+        if (access.size == 16) {
+            at = binary(ir::Op::And, at, constant(0xFFFFFFF0)); // LQ and SQ ignore the low bits
+        }
+        const ir::Value host =
+            add({.op = ir::Op::HostAddr, .size = access.size, .sign = access.store, .a = at});
+        if (access.size == 16) {
+            if (access.store) {
+                add({.op = ir::Op::Copy16, .a = held(), .b = host});
+            } else {
+                add({.op = ir::Op::Copy16, .a = host, .b = held()});
+            }
+        } else if (access.store) {
+            const ir::Value value =
+                access.holder == Holder::fpr ? load(fpr_offset(rt), 4) : load(gpr_offset(rt), 8);
+            add({.op = ir::Op::StoreHost, .size = access.size, .a = host, .b = value});
+        } else {
+            const ir::Value value =
+                add({.op = ir::Op::LoadHost, .size = access.size, .sign = access.sign, .a = host});
+            if (access.holder == Holder::fpr) {
+                store(fpr_offset(rt), value, 4);
+            } else {
+                set_gpr(rt, value);
+            }
+        }
+        end();
+    }
+
+    void macro(const Item& item, u32 address, u32 left, Pc pc, bool in_delay_slot = false) {
+        const auto thunk = reinterpret_cast<const void*>(&call_macro);
+        const VuUpperOp op = VectorUnits::decode_macro_arithmetic(item.in.raw);
+        if (op.run == nullptr || vector_units_ == nullptr) {
+            interpret(item, address, left, pc, in_delay_slot, thunk);
+            return;
+        }
+        const VuFields& fields = macro_fields_.emplace_back(op.fields);
+        using ArgKind = ir::Arg::Kind;
+        begin(item, address, left, pc, in_delay_slot, thunk);
+        require(cop0::status_cu2);
+        // While VU0 runs a microprogram, the instruction waits for it, as the interpreter does.
+        guard(add({.op = ir::Op::Call,
+                   .call = reinterpret_cast<const void*>(&vu0_running),
+                   .call_args = {{ArgKind::constant, reinterpret_cast<u64>(vector_units_)}}}));
+        add({.op = ir::Op::Call,
+             .size = 0,
+             .call = reinterpret_cast<const void*>(op.run),
+             .call_args = {{ArgKind::constant, reinterpret_cast<u64>(&vector_units_->vu0())},
+                           {ArgKind::constant, reinterpret_cast<u64>(&fields)}}});
+        end();
+    }
+
+    void fpu(const Item& item, u32 address, u32 left, Pc pc, bool in_delay_slot = false) {
+        using ArgKind = ir::Arg::Kind;
+        begin(item, address, left, pc, in_delay_slot);
+        require(cop0::status_cu1);
+        add({.op = ir::Op::Call,
+             .size = 0,
+             .call = reinterpret_cast<const void*>(ee_fpu_function(item.op)),
+             .call_args = {{ArgKind::state, 0}, {ArgKind::constant, item.in.raw}}});
+        end();
+    }
+
+    // What wait_for_multiplier() does, for an instruction that waits for nothing: to the
+    // fallback if HI and LO or its pipe aren't ready by now.
+    void multiplier_timing(EeInstruction in) {
+        const ee_timing::Decoded d = ee_timing::decode(in.raw);
+        const ir::Value now =
+            binary(ir::Op::Add,
+                   binary(ir::Op::Add, add({.op = ir::Op::Unreported}), load(stall_offset, 4)),
+                   load(cycles_offset, 8));
+        if (std::ranges::find(d.sources, ee_timing::hilo_register) != d.sources.end()) {
+            guard(binary(ir::Op::Gtu, load(hilo_ready_offset, 8), now));
+        }
+        if (d.multiplier != 0) {
+            const s32 pipe = multiplier_free_offset(d.multiplier - 1u);
+            guard(binary(ir::Op::Gtu, load(pipe, 8), now));
+            store(pipe, binary(ir::Op::Add, now, constant(ee_timing::multiplier_busy)));
+        }
+        const u32 hilo_after = d.hilo_latency != 0                         ? d.hilo_latency
+                               : d.destination == ee_timing::hilo_register ? d.latency
+                                                                           : 0;
+        if (hilo_after != 0) {
+            store(hilo_ready_offset, binary(ir::Op::Add, now, constant(hilo_after)));
+        }
+    }
+
+    void checked(const Item& item, u32 address, u32 left, Pc pc, bool in_delay_slot = false) {
+        const EeInstruction in = item.in;
+        begin(item, address, left, pc, in_delay_slot);
+        switch (item.op) {
+        case EeOp::Addi: {
+            const ir::Value a = gpr32(in.rs());
+            const ir::Value b = constant(extended(in.signed_immediate()));
+            const ir::Value sum = binary(ir::Op::Add32, a, b);
+            guard(binary(ir::Op::Overflow32, a, b));
+            if (in.rt() != 0) {
+                set_gpr(in.rt(), sum);
+            }
+            break;
+        }
+        case EeOp::Mtc1:
+            require(cop0::status_cu1);
+            store(fpr_offset(in.rd()), gpr32(in.rt()), 4);
+            break;
+        case EeOp::Mult:
+        case EeOp::Multu:
+        case EeOp::Mult1:
+        case EeOp::Multu1: {
+            multiplier_timing(in);
+            const u32 lane = item.op == EeOp::Mult1 || item.op == EeOp::Multu1 ? 1 : 0;
+            const bool is_signed = item.op == EeOp::Mult || item.op == EeOp::Mult1;
+            const ir::Op extend = is_signed ? ir::Op::Sext32 : ir::Op::Zext32;
+            const ir::Value product =
+                binary(ir::Op::Mul, unary(extend, gpr32(in.rs())), unary(extend, gpr32(in.rt())));
+            store(hi_offset(lane),
+                  unary(ir::Op::Sext32, binary(ir::Op::Shr, product, constant(32))));
+            const ir::Value low = unary(ir::Op::Sext32, product);
+            store(lo_offset(lane), low);
+            if (in.rd() != 0) {
+                set_gpr(in.rd(), low);
+            }
+            break;
+        }
+        case EeOp::Mfhi:
+        case EeOp::Mflo:
+            multiplier_timing(in);
+            if (in.rd() != 0) {
+                set_gpr(in.rd(), load(item.op == EeOp::Mfhi ? hi_offset(0) : lo_offset(0), 8));
+            }
+            break;
+        case EeOp::Mthi:
+        case EeOp::Mtlo:
+            multiplier_timing(in);
+            store(item.op == EeOp::Mthi ? hi_offset(0) : lo_offset(0), gpr64(in.rs()));
+            break;
+        default: // MFC1
+            require(cop0::status_cu1);
+            if (in.rt() != 0) {
+                set_gpr(in.rt(), unary(ir::Op::Sext32, load(fpr_offset(in.rd()), 4)));
+            }
+            break;
+        }
+        end();
+    }
+
+    void branch(const Item& item, const Item& delay, u32 address, u32 through_slot) {
+        const EeInstruction in = item.in;
+        const u32 link_value = address + 8;
+        const u32 relative_target = address + 4 + (static_cast<u32>(in.signed_immediate()) << 2);
+        const auto link = [&](u32 reg) {
+            set_gpr(reg, constant(extended(static_cast<s32>(link_value))));
+        };
+
+        ir::Value taken = ir::none; // 1 if a conditional branch is taken
+        bool likely = false;
+        bool link_31 = false;
+        Pc target = Pc::fixed(relative_target);
+
+        switch (item.op) {
+        case EeOp::J:
+        case EeOp::Jal:
+            target = Pc::fixed(((address + 4) & 0xF0000000) | (in.target() << 2));
+            link_31 = item.op == EeOp::Jal;
+            break;
+        case EeOp::Jr:
+        case EeOp::Jalr:
+            target = Pc::in(gpr32(in.rs()));
+            if (item.op == EeOp::Jalr && in.rd() != 0) {
+                link(in.rd());
+            }
+            break;
+        case EeOp::Beq:
+        case EeOp::Beql:
+        case EeOp::Bne:
+        case EeOp::Bnel: {
+            const ir::Value equal = binary(ir::Op::Eq, gpr64(in.rs()), gpr64(in.rt()));
+            taken = item.op == EeOp::Beq || item.op == EeOp::Beql
+                        ? equal
+                        : binary(ir::Op::Xor, equal, constant(1));
+            likely = item.op == EeOp::Beql || item.op == EeOp::Bnel;
+            break;
+        }
+        default: {
+            const ir::Value value = gpr64(in.rs());
+            switch (item.op) {
+            case EeOp::Blez:
+            case EeOp::Blezl: taken = binary(ir::Op::Lt, value, constant(1)); break;
+            case EeOp::Bgtz:
+            case EeOp::Bgtzl: taken = binary(ir::Op::Lt, constant(0), value); break;
+            case EeOp::Bltz:
+            case EeOp::Bltzl:
+            case EeOp::Bltzal:
+            case EeOp::Bltzall: taken = binary(ir::Op::Lt, value, constant(0)); break;
+            default:
+                taken = binary(ir::Op::Xor, binary(ir::Op::Lt, value, constant(0)), constant(1));
+                break;
+            }
+            likely = item.op == EeOp::Blezl || item.op == EeOp::Bgtzl || item.op == EeOp::Bltzl ||
+                     item.op == EeOp::Bgezl || item.op == EeOp::Bltzall || item.op == EeOp::Bgezall;
+            link_31 = item.op == EeOp::Bltzal || item.op == EeOp::Bgezal ||
+                      item.op == EeOp::Bltzall || item.op == EeOp::Bgezall;
+            break;
+        }
+        }
+
+        // B and BAL, written as BEQ of a register with itself and BGEZ of R0, go as jumps do.
+        const bool always =
+            ((item.op == EeOp::Beq || item.op == EeOp::Beql) && in.rs() == in.rt()) ||
+            ((item.op == EeOp::Bgez || item.op == EeOp::Bgezl || item.op == EeOp::Bgezal ||
+              item.op == EeOp::Bgezall) &&
+             in.rs() == 0);
+        if (always) {
+            taken = ir::none;
+            likely = false;
+        }
+
+        // A conditional branch picks its next PC before the delay slot, which may change what
+        // it tested.
+        std::optional<std::pair<u32, u32>> ways;
+        if (taken != ir::none && !likely) {
+            ways = std::pair{relative_target, link_value};
+            target = Pc::in(add({.op = ir::Op::Select,
+                                 .a = taken,
+                                 .b = constant(relative_target),
+                                 .c = constant(link_value)}));
+        }
+        if (link_31) {
+            link(31);
+        }
+        if (likely) {
+            // A likely branch that isn't taken skips its delay slot.
+            const ir::Value not_taken = binary(ir::Op::Xor, taken, constant(1));
+            add({.op = ir::Op::ExitIf, .b = not_taken, .imm = link_value});
+            block_.operations.back().counted = counted_ + costs_->skipped;
+        }
+
+        counted_ = through_slot;
+        switch (delay.kind) {
+        case Kind::Native: native(delay.op, delay.in); break;
+        case Kind::Memory: memory(delay, address + 4, 0, target, true); break;
+        case Kind::Checked: checked(delay, address + 4, 0, target, true); break;
+        case Kind::Macro: macro(delay, address + 4, 0, target, true); break;
+        case Kind::Fpu: fpu(delay, address + 4, 0, target, true); break;
+        default: interpret(delay, address + 4, 0, target, true); break;
+        }
+
+        if (ways && ways->first == ways->second) {
+            // A branch to the word after its slot goes on there either way; it's charged as not
+            // taken.
+            add({.op = ir::Op::Exit, .imm = ways->first});
+        } else if (ways) {
+            const ir::Value first = binary(ir::Op::Eq, target.value, constant(ways->first));
+            add({.op = ir::Op::ExitIf, .b = first, .imm = ways->first});
+            block_.operations.back().counted = counted_ + costs_->taken;
+            add({.op = ir::Op::Exit, .imm = ways->second});
+        } else if (target.value != ir::none) {
+            add({.op = ir::Op::Exit, .a = target.value});
+            block_.operations.back().counted = counted_ + costs_->taken;
+        } else {
+            add({.op = ir::Op::Exit, .imm = target.address});
+            block_.operations.back().counted = counted_ + costs_->taken;
+        }
+    }
+
+    void native(EeOp op, EeInstruction in) {
+        const u32 rs = in.rs();
+        const u32 rt = in.rt();
+        const u32 rd = in.rd();
+        const u64 sa = in.sa();
+        const u64 immediate = extended(static_cast<s32>(in.signed_immediate()));
+        const u64 zero_extended = in.immediate();
+        if (BlockCompiler::destination(op, in) == 0u) {
+            return;
+        }
+        const auto shift = [&](ir::Op kind, u32 to, ir::Value value, ir::Value amount) {
+            set_gpr(to, binary(kind, value, amount));
+        };
+        switch (op) {
+        case EeOp::Sll: shift(ir::Op::Shl32, rd, gpr32(rt), constant(sa)); break;
+        case EeOp::Srl: shift(ir::Op::Shr32, rd, gpr32(rt), constant(sa)); break;
+        case EeOp::Sra: shift(ir::Op::Sar32, rd, gpr32(rt), constant(sa)); break;
+        case EeOp::Sllv: shift(ir::Op::Shl32, rd, gpr32(rt), gpr32(rs)); break;
+        case EeOp::Srlv: shift(ir::Op::Shr32, rd, gpr32(rt), gpr32(rs)); break;
+        case EeOp::Srav: shift(ir::Op::Sar32, rd, gpr32(rt), gpr32(rs)); break;
+        case EeOp::Dsll: shift(ir::Op::Shl, rd, gpr64(rt), constant(sa)); break;
+        case EeOp::Dsrl: shift(ir::Op::Shr, rd, gpr64(rt), constant(sa)); break;
+        case EeOp::Dsra: shift(ir::Op::Sar, rd, gpr64(rt), constant(sa)); break;
+        case EeOp::Dsll32: shift(ir::Op::Shl, rd, gpr64(rt), constant(sa + 32)); break;
+        case EeOp::Dsrl32: shift(ir::Op::Shr, rd, gpr64(rt), constant(sa + 32)); break;
+        case EeOp::Dsra32: shift(ir::Op::Sar, rd, gpr64(rt), constant(sa + 32)); break;
+        case EeOp::Dsllv: shift(ir::Op::Shl, rd, gpr64(rt), gpr32(rs)); break;
+        case EeOp::Dsrlv: shift(ir::Op::Shr, rd, gpr64(rt), gpr32(rs)); break;
+        case EeOp::Dsrav: shift(ir::Op::Sar, rd, gpr64(rt), gpr32(rs)); break;
+        case EeOp::Movz:
+        case EeOp::Movn: {
+            // RS goes to RD if RT is zero (MOVZ) or isn't (MOVN); otherwise RD keeps its value.
+            const ir::Value test = gpr64(rt);
+            const ir::Value moved = gpr64(rs);
+            const ir::Value kept = gpr64(rd);
+            set_gpr(rd, op == EeOp::Movn
+                            ? add({.op = ir::Op::Select, .a = test, .b = moved, .c = kept})
+                            : add({.op = ir::Op::Select, .a = test, .b = kept, .c = moved}));
+            break;
+        }
+        case EeOp::Addu: set_gpr(rd, binary(ir::Op::Add32, gpr32(rs), gpr32(rt))); break;
+        case EeOp::Subu: set_gpr(rd, binary(ir::Op::Sub32, gpr32(rs), gpr32(rt))); break;
+        case EeOp::Daddu: set_gpr(rd, binary(ir::Op::Add, gpr64(rs), gpr64(rt))); break;
+        case EeOp::Dsubu: set_gpr(rd, binary(ir::Op::Sub, gpr64(rs), gpr64(rt))); break;
+        case EeOp::And: set_gpr(rd, binary(ir::Op::And, gpr64(rs), gpr64(rt))); break;
+        case EeOp::Or: set_gpr(rd, binary(ir::Op::Or, gpr64(rs), gpr64(rt))); break;
+        case EeOp::Xor: set_gpr(rd, binary(ir::Op::Xor, gpr64(rs), gpr64(rt))); break;
+        case EeOp::Nor:
+            set_gpr(rd, unary(ir::Op::Not, binary(ir::Op::Or, gpr64(rs), gpr64(rt))));
+            break;
+        case EeOp::Slt: set_gpr(rd, binary(ir::Op::Lt, gpr64(rs), gpr64(rt))); break;
+        case EeOp::Sltu: set_gpr(rd, binary(ir::Op::Ltu, gpr64(rs), gpr64(rt))); break;
+        case EeOp::Addiu: set_gpr(rt, binary(ir::Op::Add32, gpr32(rs), constant(immediate))); break;
+        case EeOp::Daddiu: set_gpr(rt, binary(ir::Op::Add, gpr64(rs), constant(immediate))); break;
+        case EeOp::Slti: set_gpr(rt, binary(ir::Op::Lt, gpr64(rs), constant(immediate))); break;
+        case EeOp::Sltiu: set_gpr(rt, binary(ir::Op::Ltu, gpr64(rs), constant(immediate))); break;
+        case EeOp::Andi:
+            set_gpr(rt, binary(ir::Op::And, gpr64(rs), constant(zero_extended)));
+            break;
+        case EeOp::Ori: set_gpr(rt, binary(ir::Op::Or, gpr64(rs), constant(zero_extended))); break;
+        case EeOp::Xori:
+            set_gpr(rt, binary(ir::Op::Xor, gpr64(rs), constant(zero_extended)));
+            break;
+        case EeOp::Lui:
+            set_gpr(rt,
+                    constant(extended(static_cast<s32>(static_cast<u32>(zero_extended) << 16))));
+            break;
+        default: break;
+        }
+    }
+
+    VectorUnits* vector_units_;
+    std::deque<VuFields>& macro_fields_;
+    const Costs* costs_ = nullptr;
+    u32 counted_ = 0;
+    ir::Block block_;
+};
+
 // What a block costs, by ee_timing.h's rules applied once, as it's compiled: pairing, fetch by
 // doublewords and the latencies between its own instructions, with every register ready as it
 // starts and every access hitting the caches. What the running block waits for memory, devices
@@ -1116,6 +1619,9 @@ void pad_record(std::vector<u8>& out, std::size_t start) {
 EeJit::EeJit(Bus& bus, VectorUnits* vector_units)
     : bus_{bus}, vector_units_{vector_units}, interpreter_{bus, vector_units} {
     interpreter_.skip_poll_loops(true); // The JIT is the playable emulator's
+    if (const char* ir = std::getenv("PS2EMU_JIT_IR"); ir != nullptr && ir[0] == '1') {
+        use_ir_ = true;
+    }
     void* memory = mmap(nullptr, code_size, PROT_READ | PROT_WRITE | PROT_EXEC,
                         MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     if (memory == MAP_FAILED) {
@@ -1150,14 +1656,15 @@ void EeJit::write_trampoline() {
     e.push(x64::r13);
     e.push(x64::r14);
     e.push(x64::r15);
-    e.alu(true, Alu::sub, x64::rsp, 8); // Keeps calls from blocks 16-byte aligned
+    // Keeps calls from blocks 16-byte aligned, below the spill slots.
+    e.alu(true, Alu::sub, x64::rsp, 8 + ir::spill_slots * 8);
     e.mov(true, x64::rbx, x64::rdi);
     e.mov(true, x64::rbp, x64::rsi);
     e.mov(true, x64::r15, x64::rcx);
     e.jump_to(x64::rdx);
 
     const std::size_t exit = e.size();
-    e.alu(true, Alu::add, x64::rsp, 8);
+    e.alu(true, Alu::add, x64::rsp, 8 + ir::spill_slots * 8);
     e.pop(x64::r15);
     e.pop(x64::r14);
     e.pop(x64::r13);
@@ -1444,9 +1951,31 @@ std::unique_ptr<EeJit::Block> EeJit::build(u32 virtual_start, u32 physical_start
     block->end = static_cast<u8>(end);
     block->end_op = end_op;
 
-    if (!items.empty()) {
+    if (!items.empty() && use_ir_) {
+        const ir::Block block_ir =
+            IrBuilder{vector_units_, macro_fields_}.build(virtual_start, items, costs);
+        const ir::X64Runtime runtime{
+            pc_offset,
+            next_pc_offset,
+            load_table_offset,
+            store_table_offset,
+            page_bits,
+            static_cast<u32>(fast_page_entries),
+            exit_,
+            link_checks_,
+            reinterpret_cast<const void*>(&call_chain),
+            [this] { return reinterpret_cast<u64>(&chain_links_.emplace_back()); }};
+        const auto compiled = ir::compile_x64(block_ir, runtime, code_.data() + code_used_);
+        if (compiled && compiled->bytes.size() <= largest_block_code) {
+            std::memcpy(code_.data() + code_used_, compiled->bytes.data(), compiled->bytes.size());
+            block->code = code_.data() + code_used_;
+            block->linked = block->code + compiled->linked_entry;
+            note_compiled_code(block->code, compiled->bytes.size(), "ee", virtual_start);
+            code_used_ = (code_used_ + compiled->bytes.size() + 15) & ~std::size_t{15};
+        }
+    } else if (!items.empty()) {
         Emitter emitter{code_.subspan(code_used_, largest_block_code)};
-        BlockCompiler compiler{emitter,      exit_,         vector_units_,
+        BlockCompiler compiler{emitter,       exit_,        vector_units_,
                                macro_fields_, chain_links_, link_checks_};
         compiler.compile(virtual_start, items, costs);
         if (!emitter.overflowed()) {

@@ -1,0 +1,108 @@
+#pragma once
+
+#include "common/types.h"
+
+#include <string>
+#include <vector>
+
+// The JIT's intermediate representation (docs/jit-ir.md): what a front end makes of a stretch of
+// guest code, and a back end turns into host code. It knows no guest: guest registers are state
+// at offsets from the state pointer, and what only a guest's interpreter can do is a call out.
+//
+// A block is a list of operations. Each that produces something produces one 64-bit value, named
+// by its index; a 32-bit operation sign-extends its result, as MIPS does. Operations run in
+// order, except that a guard jumps to its group's fallback and an exit leaves the block.
+namespace ir {
+
+using Value = u32;
+inline constexpr Value none = 0xFFFFFFFF;
+
+enum class Op : u8 {
+    // Values.
+    Const,      // imm
+    StateAddr,  // The host address of the state at offset imm
+    Load,       // From the state at offset imm, `size` bytes, sign-extended if `sign`
+    Store,      // a to the state at offset imm, `size` bytes
+    Add,        // a + b
+    Sub,        // a - b
+    And,        // a & b
+    Or,         // a | b
+    Xor,        // a ^ b
+    Not,        // ~a
+    Shl,        // a << (b & 63)
+    Shr,        // a >> (b & 63), logical
+    Sar,        // a >> (b & 63), arithmetic
+    Add32,      // The low words added, sign-extended
+    Sub32,      // The low words subtracted, sign-extended
+    Shl32,      // The low word shifted left by b & 31, sign-extended
+    Shr32,      // The low word shifted right by b & 31, logically, sign-extended
+    Sar32,      // The low word shifted right by b & 31, arithmetically, sign-extended
+    Sext32,     // The low word, sign-extended
+    Zext32,     // The low word, zero-extended
+    Mul,        // The low 64 bits of a * b
+    Lt,         // 1 if a < b as signed, else 0
+    Ltu,        // 1 if a < b as unsigned, else 0
+    Gtu,        // 1 if a > b as unsigned, else 0
+    Eq,         // 1 if a == b, else 0
+    Select,     // b if a != 0, else c
+    Overflow32, // 1 if the low words of a + b overflow as signed, else 0
+    Unreported, // The cycles counted through this operation that the run hasn't been told of
+
+    // Instruction groups: an instruction compiled with its interpreter behind it. The group's
+    // guards jump to its fallback, which hands the instruction to the guest's interpreter, after
+    // which the block carries on or stops.
+    Begin,     // Starts a group: `call` is its fallback, `call_args` what it's told
+    Guard,     // To the fallback if a != 0
+    End,       // Ends the group
+    Interpret, // An instruction for the interpreter alone: a group that's all fallback
+
+    // Memory, through the fast-page tables: the host address of guest address a for `size`
+    // bytes, loading or, with `sign` set, storing. A misaligned access, or one whose page isn't in
+    // the tables, goes to the group's fallback.
+    HostAddr,
+    LoadHost,  // From host address a, `size` bytes, sign-extended if `sign`
+    StoreHost, // b to host address a, `size` bytes
+    Copy16,    // 16 bytes from host address a to host address b
+
+    // A direct call of `call` with `call_args`, returning a value, or none if `size` is 0.
+    Call,
+
+    // Leaving the block, for the next guest address: imm, or a if a isn't none. `counted` is
+    // what the block has cost by then.
+    Exit,
+    ExitIf, // The same if b != 0, else on
+    Stop,   // The interpreter left everything as it should be: back to the run, reported
+};
+
+// An argument to a call: a value, a constant, or the state or the JIT.
+struct Arg {
+    enum class Kind : u8 { value, constant, state, jit, unreported } kind = Kind::constant;
+    u64 constant = 0; // Or the value's index
+};
+
+struct Operation {
+    Op op{};
+    u8 size = 8;
+    bool sign = false;
+    Value a = none;
+    Value b = none;
+    Value c = none;
+    u64 imm = 0;
+    u32 counted = 0; // The block's cycles through this operation, by its costs
+    const void* call = nullptr;
+    std::vector<Arg> call_args{};
+};
+
+struct Block {
+    std::vector<Operation> operations;
+
+    Value add(Operation operation) {
+        operations.push_back(std::move(operation));
+        return static_cast<Value>(operations.size() - 1);
+    }
+};
+
+// The block, one operation a line, for tests and logs.
+std::string describe(const Block& block);
+
+} // namespace ir

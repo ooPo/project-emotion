@@ -187,6 +187,16 @@ something like 5% to 10% of the EE's work, before registers kept across them. Wo
 after stages 1 to 3, and not alone a large gain; the call-outs of stage 5, and SotC's 20% of
 moves through the interpreter, matter as much.
 
+## Progress
+
+**Stage 1, 2026-11-24, begun.** `src/jit/ir.h` holds the IR, the EE's front end is `IrBuilder`
+in `ee_jit.cpp`, beside the compiler it is to replace, and `src/jit/ir_x64.cpp` the x86-64 back
+end, through AsmJit, with values that outlive a call in eight slots the trampoline sets aside.
+`EeJit::use_ir()` or `PS2EMU_JIT_IR=1` switches to it, and `jit_test` runs every test both ways.
+Every test passes, and every benchmark scene ends on the same frame. It runs 0% to 4% slower
+than the old compiler, from compiling more slowly and from a few more moves. The evaluator, the
+gap and the old compiler's removal remain.
+
 ## Decided
 
 Naomi, 2026-11-24:

@@ -61,6 +61,8 @@ add_library(ps2_ee STATIC
     ee/ee_state.cpp
     ee/ee_system_registers.cpp
     ee/ee_timers.cpp
+    jit/ir.cpp
+    jit/ir_x64.cpp
 )
 find_package(asmjit CONFIG REQUIRED)
 target_link_libraries(ps2_ee PUBLIC ps2_bus ps2_iop ps2_sim ps2_vu PRIVATE ps2_warnings asmjit::asmjit)
