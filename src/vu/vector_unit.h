@@ -81,6 +81,10 @@ private:
 };
 
 // Both units, with the control registers they share. The EE reaches these through COP2.
+// VU0's data memory, in quadwords, holds VU1's registers from here: VF, VI, then the controls.
+inline constexpr u32 vu0_window_start = 0x400;
+inline constexpr u32 vu0_window_size = 0x40;
+
 class VectorUnits {
 public:
     void serialize(StateArchive& archive) { archive(vu0_, vu1_, fbrst_, cmsar0_, cmsar1_); }

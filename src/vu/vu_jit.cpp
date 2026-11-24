@@ -556,13 +556,16 @@ private:
 
 } // namespace
 
+void call_out(Emitter& e, const void* function);
+
 // The lower instructions that microprograms use most, compiled: integer arithmetic on VI, and
-// quadword loads and stores straight to data memory, which R15 points at. A load's result waits
-// on the stack until after the upper instruction, as step() defers it. Anything else, or any
-// access to VU0's data, which has VU1's registers in it, goes to the interpreter.
+// quadword loads and stores straight to data memory, which R15 points at, except where VU0's has
+// VU1's registers. A load's result waits on the stack until after the upper instruction, as
+// step() defers it. Anything else goes to the interpreter.
 class LowerCompiler {
 public:
-    LowerCompiler(Emitter& emitter, u32 data_size) : e_{emitter}, data_size_{data_size} {}
+    LowerCompiler(Emitter& emitter, u32 data_size, bool vu1_window)
+        : e_{emitter}, data_size_{data_size}, vu1_window_{vu1_window} {}
 
     // Before the upper instruction. Returns false to leave it to the interpreter.
     bool compile(u32 raw) {
@@ -577,10 +580,10 @@ public:
 
         using Op = VuLowerOp;
         switch (decode_vu_lower(raw)) {
-        case Op::Lq: return data_size_ != 0 && load_quadword(ft, fs, imm11, dest, false);
-        case Op::Sq: return data_size_ != 0 && store_quadword(fs, ft, imm11, dest, false);
-        case Op::Ilw: return data_size_ != 0 && load_integer(ft, fs, imm11, dest);
-        case Op::Isw: return data_size_ != 0 && store_integer(ft, fs, imm11, dest);
+        case Op::Lq: return load_quadword(ft, fs, imm11, dest, false);
+        case Op::Sq: return store_quadword(fs, ft, imm11, dest, false);
+        case Op::Ilw: return load_integer(ft, fs, imm11, dest);
+        case Op::Isw: return store_integer(ft, fs, imm11, dest);
         case Op::Iaddiu: integer_immediate(ft, fs, imm15); return true;
         case Op::Isubiu: integer_immediate(ft, fs, 0u - imm15); return true;
         case Op::Iadd: integer(id, fs, ft, x64::Alu::add); return true;
@@ -588,10 +591,10 @@ public:
         case Op::Iaddi: integer_immediate(ft, fs, static_cast<u32>(sign_extend<5>(id))); return true;
         case Op::Iand: integer(id, fs, ft, x64::Alu::and_); return true;
         case Op::Ior: integer(id, fs, ft, x64::Alu::or_); return true;
-        case Op::Ilwr: return data_size_ != 0 && load_integer(ft, fs, 0, dest);
-        case Op::Iswr: return data_size_ != 0 && store_integer(ft, fs, 0, dest);
-        case Op::Lqi: return data_size_ != 0 && load_quadword(ft, fs, 0, dest, true);
-        case Op::Sqi: return data_size_ != 0 && store_quadword(fs, ft, 0, dest, true);
+        case Op::Ilwr: return load_integer(ft, fs, 0, dest);
+        case Op::Iswr: return store_integer(ft, fs, 0, dest);
+        case Op::Lqi: return load_quadword(ft, fs, 0, dest, true);
+        case Op::Sqi: return store_quadword(fs, ft, 0, dest, true);
         case Op::Move:
             e_.sse(x64::Sse::movdqu_load, x64::xmm0, x64::Mem{x64::rbx, vf_offset(fs)});
             defer(ft, dest);
@@ -657,12 +660,31 @@ private:
         e_.store(x64::Width::b16, {x64::rbx, vi_offset(target)}, x64::rax);
     }
 
-    // RAX = the data memory offset of quadword VI[base] + offset, wrapped to the memory.
-    void address(u32 base, u32 offset) {
+    // Quadword VI[base] + offset: `direct` with RAX its offset in data memory, wrapped to the
+    // memory, or in VU0's, if it's in VU1's registers' window, `windowed` with RDI the core and
+    // ESI the quadword, as the interpreter has it, before wrapping.
+    template <typename Direct, typename Windowed>
+    void access(u32 base, u32 offset, Direct direct, Windowed windowed) {
         e_.load(x64::Load::u16, x64::rax, {x64::rbx, vi_offset(base)});
         e_.alu(false, x64::Alu::add, x64::rax, static_cast<s32>(offset));
+        std::optional<x64::Label> in_window;
+        if (vu1_window_) {
+            e_.mov(false, x64::rcx, x64::rax);
+            e_.alu(false, x64::Alu::sub, x64::rcx, static_cast<s32>(vu0_window_start));
+            e_.alu(false, x64::Alu::cmp, x64::rcx, static_cast<s32>(vu0_window_size));
+            in_window = e_.jump(x64::below);
+        }
         e_.shift(false, x64::Shift::shl, x64::rax, 4);
         e_.alu(false, x64::Alu::and_, x64::rax, static_cast<s32>(data_size_ - 1));
+        direct();
+        if (in_window) {
+            const x64::Label done = e_.jump();
+            e_.bind(*in_window);
+            e_.mov(false, x64::rsi, x64::rax);
+            e_.mov(true, x64::rdi, x64::rbp);
+            windowed();
+            e_.bind(done);
+        }
     }
 
     void step_after(u32 reg) {
@@ -672,9 +694,16 @@ private:
     }
 
     bool load_quadword(u32 ft, u32 base, u32 offset, u32 dest, bool increment) {
-        address(base, offset);
-        e_.sse(x64::Sse::movdqu_load, x64::xmm0, x64::Mem{x64::r15, 0, x64::rax});
-        e_.movdqu({x64::rsp, 0}, x64::xmm0);
+        access(
+            base, offset,
+            [&] {
+                e_.sse(x64::Sse::movdqu_load, x64::xmm0, x64::Mem{x64::r15, 0, x64::rax});
+                e_.movdqu({x64::rsp, 0}, x64::xmm0);
+            },
+            [&] {
+                e_.mov(true, x64::rdx, x64::rsp);
+                call_out(e_, reinterpret_cast<const void*>(&VuJitCalls::read_window));
+            });
         deferred_ = true;
         deferred_register_ = ft;
         deferred_dest_ = dest;
@@ -700,13 +729,20 @@ private:
         if (it == 0 || fields == 0) {
             return true;
         }
-        address(base, offset);
+        // RAX points at the quadword: in data memory, or read from the window onto the stack.
+        access(
+            base, offset, [&] { e_.alu(true, x64::Alu::add, x64::rax, x64::r15); },
+            [&] {
+                e_.mov(true, x64::rdx, x64::rsp);
+                call_out(e_, reinterpret_cast<const void*>(&VuJitCalls::read_window));
+                e_.mov(true, x64::rax, x64::rsp);
+            });
         bool first = true;
         for (u32 lane = 0; lane < 4; ++lane) {
             if (((fields >> (3 - lane)) & 1) == 0) {
                 continue;
             }
-            const x64::Mem field{x64::r15, static_cast<s32>(lane * 4), x64::rax};
+            const x64::Mem field{x64::rax, static_cast<s32>(lane * 4)};
             if (first) {
                 e_.load(x64::Load::u16, x64::rcx, field);
                 first = false;
@@ -721,23 +757,39 @@ private:
 
     // ISW: VI[it], zero-extended, into each lane in DEST.
     bool store_integer(u32 it, u32 base, u32 offset, u32 dest) {
-        address(base, offset);
-        e_.load(x64::Load::u16, x64::rcx, {x64::rbx, vi_offset(it)});
-        for (u32 lane = 0; lane < 4; ++lane) {
-            if (((dest >> (3 - lane)) & 1) != 0) {
-                e_.store(x64::Width::b32, {x64::r15, static_cast<s32>(lane * 4), x64::rax},
-                         x64::rcx);
-            }
-        }
+        access(
+            base, offset,
+            [&] {
+                e_.load(x64::Load::u16, x64::rcx, {x64::rbx, vi_offset(it)});
+                for (u32 lane = 0; lane < 4; ++lane) {
+                    if (((dest >> (3 - lane)) & 1) != 0) {
+                        e_.store(x64::Width::b32,
+                                 {x64::r15, static_cast<s32>(lane * 4), x64::rax}, x64::rcx);
+                    }
+                }
+            },
+            [&] {
+                e_.mov32(x64::rdx, dest);
+                e_.mov32(x64::rcx, it);
+                call_out(e_, reinterpret_cast<const void*>(&VuJitCalls::write_window_integer));
+            });
         return true;
     }
 
     bool store_quadword(u32 fs, u32 base, u32 offset, u32 dest, bool increment) {
-        address(base, offset);
-        e_.sse(x64::Sse::movdqu_load, x64::xmm0, x64::Mem{x64::rbx, vf_offset(fs)});
-        e_.sse(x64::Sse::movdqu_load, x64::xmm1, x64::Mem{x64::r15, 0, x64::rax});
-        blend(x64::xmm0, x64::xmm1, dest);
-        e_.movdqu({x64::r15, 0, x64::rax}, x64::xmm2);
+        access(
+            base, offset,
+            [&] {
+                e_.sse(x64::Sse::movdqu_load, x64::xmm0, x64::Mem{x64::rbx, vf_offset(fs)});
+                e_.sse(x64::Sse::movdqu_load, x64::xmm1, x64::Mem{x64::r15, 0, x64::rax});
+                blend(x64::xmm0, x64::xmm1, dest);
+                e_.movdqu({x64::r15, 0, x64::rax}, x64::xmm2);
+            },
+            [&] {
+                e_.mov32(x64::rdx, dest);
+                e_.mov32(x64::rcx, fs);
+                call_out(e_, reinterpret_cast<const void*>(&VuJitCalls::write_window_vector));
+            });
         if (increment) {
             step_after(base);
         }
@@ -756,13 +808,15 @@ private:
 
     Emitter& e_;
     u32 data_size_;
+    bool vu1_window_;
     u32 raw_ = 0;
     bool deferred_ = false;
     u32 deferred_register_ = 0;
     u32 deferred_dest_ = 0;
 };
 
-VuJit::VuJit(std::span<u8> data, const u64* settle_at) : data_{data}, settle_at_{settle_at} {
+VuJit::VuJit(std::span<u8> data, const u64* settle_at, bool vu1_window)
+    : data_{data}, vu1_window_{vu1_window}, settle_at_{settle_at} {
     void* memory = mmap(nullptr, code_size, PROT_READ | PROT_WRITE | PROT_EXEC,
                         MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     if (memory == MAP_FAILED) {
@@ -1056,7 +1110,7 @@ std::unique_ptr<VuJit::Block> VuJit::compile(u32 pc, std::span<const u8> code) {
     e.store(x64::Width::b32, {x64::rsp, budget_slot}, x64::rcx);
     e.mov32(x64::rax, 0);
     e.store(x64::Width::b32, {x64::rsp, executed_slot}, x64::rax);
-    LowerCompiler lowers{e, static_cast<u32>(data_.size())};
+    LowerCompiler lowers{e, static_cast<u32>(data_.size()), vu1_window_};
     // What's in host form is known only from the block's start, where a pass goes round too.
     HostForm host_form;
     const std::size_t top = e.size();

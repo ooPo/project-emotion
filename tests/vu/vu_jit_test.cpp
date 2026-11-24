@@ -111,23 +111,28 @@ struct Generator {
 };
 
 struct Machine {
+    explicit Machine(u32 index) : index{index} {}
+
+    u32 index;
     Scheduler scheduler;
     VectorUnits units;
-    VuCore core{scheduler, units, 1};
+    VuCore core{scheduler, units, index};
+
+    VectorUnit& unit() { return index == 0 ? units.vu0() : units.vu1(); }
 
     void load(const std::vector<std::pair<u32, u32>>& program) {
         for (std::size_t i = 0; i < program.size(); ++i) {
             const u32 lower = program[i].first;
             const u32 upper = program[i].second;
-            std::memcpy(units.vu1().code().bytes().data() + i * 8, &lower, 4);
-            std::memcpy(units.vu1().code().bytes().data() + i * 8 + 4, &upper, 4);
+            std::memcpy(unit().code().bytes().data() + i * 8, &lower, 4);
+            std::memcpy(unit().code().bytes().data() + i * 8 + 4, &upper, 4);
         }
     }
 };
 
-void check_same(Machine& a, Machine& b) {
-    const VuRegisters& x = a.units.vu1().registers();
-    const VuRegisters& y = b.units.vu1().registers();
+void check_same(VectorUnit& a, VectorUnit& b) {
+    const VuRegisters& x = a.registers();
+    const VuRegisters& y = b.registers();
     for (u32 reg = 0; reg < 32; ++reg) {
         INFO("VF" << reg);
         CHECK(x.vf[reg] == y.vf[reg]);
@@ -142,9 +147,19 @@ void check_same(Machine& a, Machine& b) {
     CHECK(x.clipping == y.clipping);
     CHECK(x.tpc == y.tpc);
     CHECK(x.cycle == y.cycle); // The same stalls
-    const auto data_a = a.units.vu1().data().bytes();
-    const auto data_b = b.units.vu1().data().bytes();
+    const auto data_a = a.data().bytes();
+    const auto data_b = b.data().bytes();
     CHECK(std::memcmp(data_a.data(), data_b.data(), data_a.size()) == 0);
+}
+
+// VU0's programs reach VU1's registers through its data, so both units are compared.
+void check_same(Machine& a, Machine& b) {
+    {
+        INFO("VU0");
+        check_same(a.units.vu0(), b.units.vu0());
+    }
+    INFO("VU1");
+    check_same(a.units.vu1(), b.units.vu1());
 }
 
 } // namespace
@@ -161,6 +176,10 @@ TEST_CASE("the VU JIT leaves everything as the interpreter does") {
     const bool finishing = GENERATE(false, true);
     const bool short_bursts = !finishing && GENERATE(false, true);
     INFO((finishing ? "finished at once" : short_bursts ? "run in short bursts" : "run in bursts"));
+    // VU0's data has VU1's registers at quadwords 0x400 to 0x43F, which its programs reach now
+    // and then.
+    const u32 index = GENERATE(1u, 0u);
+    INFO("VU" << index);
     for (u32 seed = 1; seed <= 600; ++seed) {
         INFO("seed " << seed);
         Generator generate{std::mt19937{seed}};
@@ -191,31 +210,33 @@ TEST_CASE("the VU JIT leaves everything as the interpreter does") {
         program.push_back({lower_nop, upper_nop | flag_end});
         program.push_back({lower_nop, upper_nop});
 
-        Machine interpreted;
-        Machine compiled;
+        Machine interpreted{index};
+        Machine compiled{index};
         compiled.core.use_jit(true);
         for (Machine* m : {&interpreted, &compiled}) {
             m->load(program);
         }
 
-        VuRegisters& registers = interpreted.units.vu1().registers();
+        VuRegisters& registers = interpreted.unit().registers();
         for (u32 reg = 1; reg < 32; ++reg) {
             registers.vf[reg] = {generate.value(), generate.value(), generate.value(),
                                  generate.value()};
         }
         for (u32 reg = 1; reg < 16; ++reg) {
-            registers.vi[reg] = static_cast<u16>(generate.pick(0x400));
+            registers.vi[reg] = static_cast<u16>(index == 0 && generate.pick(2) == 0
+                                                     ? vu0_window_start - 0x40 + generate.pick(0xC0)
+                                                     : generate.pick(0x400));
         }
         registers.acc = {generate.value(), generate.value(), generate.value(), generate.value()};
         registers.i = generate.value();
         registers.q = generate.value();
-        compiled.units.vu1().registers() = registers;
-        auto data = interpreted.units.vu1().data().bytes();
+        compiled.unit().registers() = registers;
+        auto data = interpreted.unit().data().bytes();
         for (std::size_t i = 0; i < data.size(); i += 4) {
             const u32 value = generate.value();
             std::memcpy(data.data() + i, &value, 4);
         }
-        std::memcpy(compiled.units.vu1().data().bytes().data(), data.data(), data.size());
+        std::memcpy(compiled.unit().data().bytes().data(), data.data(), data.size());
 
         for (Machine* m : {&interpreted, &compiled}) {
             if (short_bursts) {

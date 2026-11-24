@@ -25,10 +25,11 @@ struct VuRegisters;
 // register, and the I bit loads I.
 class VuJit {
 public:
-    // `data` is the unit's data memory, for loads and stores to go straight to, or empty to
-    // leave them to the interpreter, as VU0's must be.
+    // `data` is the unit's data memory, for loads and stores to go straight to. With
+    // `vu1_window`, it's VU0's, where quadwords 0x400 to 0x43F are VU1's registers instead, so
+    // accesses there go through the interpreter's way.
     // `settle_at` is the cycle at which Q or P next lands, which each pair checks first.
-    VuJit(std::span<u8> data, const u64* settle_at);
+    VuJit(std::span<u8> data, const u64* settle_at, bool vu1_window = false);
     ~VuJit();
 
     VuJit(const VuJit&) = delete;
@@ -56,6 +57,7 @@ private:
     bool compile_timed(x64::Emitter& e, u32 raw, u32 next_pc);
 
     std::span<u8> data_;
+    bool vu1_window_;
     const u64* settle_at_;
     std::span<u8> buffer_;
     std::size_t used_ = 0;

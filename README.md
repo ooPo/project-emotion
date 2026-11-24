@@ -78,7 +78,7 @@ an RTX 4060 Ti, drawing on the GPU, on 2026-11-24:
 | Katamari Damacy, the first level | 93% |
 | Final Fantasy X, the blitzball film | 85% |
 | Final Fantasy X, the ruins | 75% |
-| Tekken Tag Tournament, a fight | 79% |
+| Tekken Tag Tournament, a fight | 87% |
 | Gran Turismo 4, a race | 39% |
 | Shadow of the Colossus, the opening | 32% |
 

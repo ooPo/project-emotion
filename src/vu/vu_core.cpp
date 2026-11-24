@@ -62,9 +62,8 @@ VuCore::~VuCore() = default;
 
 void VuCore::use_jit(bool use) {
     if (use && !jit_) {
-        // VU0's data has VU1's registers in it, so its accesses go to the interpreter.
-        jit_ = std::make_unique<VuJit>(index_ == 1 ? unit_.data().bytes() : std::span<u8>{},
-                                       &settle_at_);
+        // VU0's data has VU1's registers in it, which its compiled code leaves to read_data().
+        jit_ = std::make_unique<VuJit>(unit_.data().bytes(), &settle_at_, index_ == 0);
     } else if (!use) {
         jit_.reset();
     }
@@ -73,6 +72,30 @@ void VuCore::use_jit(bool use) {
 void VuJitCalls::lower(VuCore* core, u32 raw, u32 op, u32 next_pc) {
     core->pc_ = next_pc;
     core->run_lower(static_cast<VuLowerOp>(op), raw);
+}
+
+void VuJitCalls::read_window(VuCore* core, u32 quadword, u32* into) {
+    for (u32 lane = 0; lane < 4; ++lane) {
+        into[lane] = core->read_data(quadword, lane);
+    }
+}
+
+void VuJitCalls::write_window_vector(VuCore* core, u32 quadword, u32 dest, u32 fs) {
+    const VuVector value = core->unit_.registers().vf[fs];
+    for (u32 lane = 0; lane < 4; ++lane) {
+        if (((dest >> (3 - lane)) & 1) != 0) {
+            core->write_data(quadword, lane, value[lane]);
+        }
+    }
+}
+
+void VuJitCalls::write_window_integer(VuCore* core, u32 quadword, u32 dest, u32 it) {
+    const u32 value = core->unit_.registers().vi[it];
+    for (u32 lane = 0; lane < 4; ++lane) {
+        if (((dest >> (3 - lane)) & 1) != 0) {
+            core->write_data(quadword, lane, value);
+        }
+    }
 }
 
 void VuJitCalls::settle(VuCore* core) {

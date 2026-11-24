@@ -662,6 +662,16 @@ and VU1 has nothing to do while the EE runs the game, as on a PS2. So the run is
 work alone plus the graphics domain's and the GS's while they hold it, and only making those
 faster, or a model in which the EE runs on while VU1 works, makes it shorter.
 
+**Tekken Tag again, 2026-11-24.** Its drawing thread, busy 97% of the time, was mostly waiting:
+the display counted DISPLAY's lines as buffer rows, so in interlaced FRAME mode it took in the
+frame being drawn below the one shown, and each line after a draw there waited for the GPU and
+read back pages it never showed (discoveries). That fixed, 68% became 79% and Gran Turismo 4's
+35% became 39%, and the EE limited Tekken Tag. On the EE's thread, 14% went on VU0's
+microprograms leaving compiled code for every load and store, 243 million in the scene, as VU0's
+data has VU1's registers in it. Its compiled code now checks for that window and goes straight
+to memory outside it, and the VU JIT's differential test runs VU0 too: 79% became 86%, with
+every scene's frame the same.
+
 - [x] Heavy scenes in the benchmark, profiled, with the JIT's counts: a baseline
 - [x] AsmJit proved on one hot piece: identical results, faster, pinned
 - [ ] An IR between decoding and code generation, and the JIT built out on it

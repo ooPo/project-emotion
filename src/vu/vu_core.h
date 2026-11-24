@@ -37,6 +37,11 @@ struct VuJitCalls {
     // `upper_destination` and it's the same register.
     static void finish(VuCore* core, u32 upper_destination);
     static u32 upper_destination(u32 upper);
+    // VU0's accesses to VU1's registers, through its data, as the interpreter makes them: a
+    // quadword's lanes into `into`, or VF[fs]'s or VI[it]'s into the lanes DEST picks.
+    static void read_window(VuCore* core, u32 quadword, u32* into);
+    static void write_window_vector(VuCore* core, u32 quadword, u32 dest, u32 fs);
+    static void write_window_integer(VuCore* core, u32 quadword, u32 dest, u32 it);
 };
 
 // Runs one vector unit's microprograms. Each instruction pair takes one EE cycle. Most results are

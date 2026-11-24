@@ -63,10 +63,10 @@ void VectorUnit::write_integer(u32 reg, u16 value) {
 
 namespace {
 
-constexpr u32 window_start = 0x400;
+constexpr u32 window_start = vu0_window_start;
 constexpr u32 window_integers = 0x420;
 constexpr u32 window_controls = 0x430;
-constexpr u32 window_end = 0x440;
+constexpr u32 window_end = vu0_window_start + vu0_window_size;
 
 constexpr u32 vu0_data_mask = 0xFF;
 
