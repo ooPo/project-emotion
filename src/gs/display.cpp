@@ -559,11 +559,28 @@ VramPages texture_reads(const GsPrimitive& primitive) {
         return {};
     }
     // Mipmapping reads other levels, which this doesn't follow.
-    if (primitive.type != GsPrimitiveType::Sprite || bits(primitive.tex1, 8, 6) >= 2) {
+    if (bits(primitive.tex1, 8, 6) >= 2) {
         return texture_pages(primitive);
     }
     const u32 width_log2 = static_cast<u32>(std::min<u64>(bits(primitive.tex0, 29, 26), 10));
     const u32 height_log2 = static_cast<u32>(std::min<u64>(bits(primitive.tex0, 33, 30), 10));
+    const u64 clamp = primitive.clamp;
+    if (primitive.type != GsPrimitiveType::Sprite) {
+        // REGION_CLAMP on both axes holds every texel read, filtered or not, to its rectangle,
+        // which is often far smaller than the texture's size; otherwise the whole texture.
+        const s64 min_u = static_cast<s64>(bits(clamp, 13, 4));
+        const s64 max_u = static_cast<s64>(bits(clamp, 23, 14));
+        const s64 min_v = static_cast<s64>(bits(clamp, 33, 24));
+        const s64 max_v = static_cast<s64>(bits(clamp, 43, 34));
+        if (bits(clamp, 1, 0) != 2 || bits(clamp, 3, 2) != 2 || min_u > max_u || min_v > max_v ||
+            max_u >= (s64{1} << width_log2) || max_v >= (s64{1} << height_log2)) {
+            return texture_pages(primitive);
+        }
+        return rectangle_pages(static_cast<u32>(bits(primitive.tex0, 13, 0)),
+                               static_cast<u32>(bits(primitive.tex0, 19, 14)),
+                               static_cast<Psm>(bits(primitive.tex0, 25, 20)), min_u, max_u,
+                               min_v, max_v);
+    }
     const GsVertex& a = primitive.vertices[0];
     const GsVertex& b = primitive.vertices[1];
 
@@ -582,7 +599,6 @@ VramPages texture_reads(const GsPrimitive& primitive) {
         v0 = std::bit_cast<float>(a.t) * scale_v;
         v1 = std::bit_cast<float>(b.t) * scale_v;
     }
-    const u64 clamp = primitive.clamp;
     const auto columns =
         sprite_texels(u0, u1, u64{1} << width_log2, bits(clamp, 1, 0),
                       static_cast<s64>(bits(clamp, 13, 4)), static_cast<s64>(bits(clamp, 23, 14)));

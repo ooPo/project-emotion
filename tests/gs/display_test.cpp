@@ -438,3 +438,27 @@ TEST_CASE("the displayed pages are the rows the circuits read, not the lines the
     CHECK(pages.pages.count() == 70);
     CHECK(!pages.pages.test(210));
 }
+
+TEST_CASE("a triangle with REGION_CLAMP on both axes reads only the region") {
+    // As Tekken Tag Tournament's: an 8-bit texture at page 497, 128 wide and 1,024 tall, which
+    // would wrap past the end of memory onto page 0, clamped to a region of its first rows.
+    GsPrimitive primitive{};
+    primitive.type = GsPrimitiveType::Triangle;
+    primitive.textured = true;
+    primitive.tex0 = u64{497 * 32} | (u64{2} << 14) | (u64{static_cast<u8>(Psm::T8)} << 20) |
+                     (u64{7} << 26) | (u64{10} << 30);
+    const auto region = [](u64 min_u, u64 max_u, u64 min_v, u64 max_v) {
+        return u64{2} | (u64{2} << 2) | (min_u << 4) | (max_u << 14) | (min_v << 24) |
+               (max_v << 34);
+    };
+    primitive.clamp = region(0, 127, 0, 63);
+    VramPages pages = texture_reads(primitive);
+    CHECK(pages.pages.count() == 1);
+    CHECK(pages.pages.test(497));
+    CHECK(!pages.pages.test(0));
+
+    // Clamped any other way, it may read the whole texture.
+    primitive.clamp = 0;
+    pages = texture_reads(primitive);
+    CHECK(pages.pages.test(0));
+}

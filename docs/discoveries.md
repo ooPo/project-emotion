@@ -2621,6 +2621,18 @@ there waited for the GPU and read back 70 pages it never showed. Counting rows a
 reads them, MAGV included, left 1,900 readbacks: Tekken Tag went from 68% to 79% of real speed,
 Gran Turismo 4 from 35% to 39%, with every picture the same.
 
+### Tekken Tag's textures wrap round memory, but never read past their region
+
+*Observed,* 2026-11-24. Tekken Tag's fighters are drawn from 8-bit textures at pages 497 and
+494, declared 128 or 256 texels wide and 1,024 tall, which would run past the end of local
+memory and wrap onto page 0, where the frame is drawn. Each triangle clamps its texels with
+REGION_CLAMP to a region of the first rows, so it never reads that far, but the emulator worked
+out a triangle's reads from the texture's declared size. It took 703,000 triangles in the
+benchmark scene for sampling the frame they drew to, and drew each alone, after copying the
+pages, with the GPU waiting on every one. Reads held to the region's rectangle, as a sprite's
+already were, left 40,000, mostly the frame copied to the display, and took the scene from 90%
+to 112% of real speed with every picture the same.
+
 ## Still unexplained
 
 Each part's open questions are kept with what's known of it:

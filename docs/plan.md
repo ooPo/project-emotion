@@ -677,7 +677,11 @@ plain data, with closures beside it, gave 2% to 5% in every scene but Sonic's. W
 then reading the GS's CSR while the GS waited on a full queue of drawing, the GPU drawing
 thread's work came down: uploads written a row at a time, a triangle's unused planes no longer
 worked out, and its shading through two 128-bit divisions instead of thirty. The thread is 4 to
-11 points less busy, Disgaea 5% faster and the rest by up to 1.5%, every frame the same.
+11 points less busy, Disgaea 5% faster and the rest by up to 1.5%, every frame the same. What
+still held Tekken Tag back was 703,000 triangles a scene taken for sampling their own targets,
+each sent alone after a copy of the pages: their texture, declared 1,024 rows tall near the end
+of memory, wrapped onto the frame, though REGION_CLAMP held them to its first rows. Their reads
+are now the region's rectangle, and Tekken Tag runs at 112% of real speed (discoveries).
 
 - [x] Heavy scenes in the benchmark, profiled, with the JIT's counts: a baseline
 - [x] AsmJit proved on one hot piece: identical results, faster, pinned

@@ -162,11 +162,12 @@ const VramPages& GpuDrawing::reads_of(const GsPrimitive& primitive) {
         reads_ = texture_reads(primitive);
         return reads_;
     }
+    // Anything else's depend only on these.
     const u64 key[5] = {primitive.tex0, primitive.tex1, primitive.clamp, primitive.miptbp1,
                         primitive.miptbp2};
     if (!std::equal(key, key + 5, reads_key_)) {
         std::copy(key, key + 5, reads_key_);
-        reads_ = texture_pages(primitive);
+        reads_ = texture_reads(primitive);
     }
     return reads_;
 }
