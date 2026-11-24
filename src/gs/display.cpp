@@ -402,11 +402,19 @@ VramPages image_pages(u32 first_block, u32 width_units, u32 lines, Psm psm) {
 
 VramPages displayed_pages(const GsPrivilegedRegisters& registers) {
     const u64 pmode = registers[reg_pmode];
+    const u64 smode2 = registers[reg_smode2];
     VramPages pages;
 
+    // The rows the composer reads: DISPLAY's height counts lines shown, which MAGV repeats and,
+    // in interlaced FRAME mode, both fields share. Counting the lines instead takes in the buffer
+    // below, often the one being drawn, as Tekken Tag Tournament's is.
+    const u32 lines_per_row = bit(smode2, 0) && bit(smode2, 1) ? 2 : 1;
     const auto add = [&](u64 dispfb, u64 display) {
         const u32 buffer_y = static_cast<u32>(bits(dispfb, 53, 43));
-        const u32 lines = buffer_y + static_cast<u32>(bits(display, 54, 44)) + 1;
+        const u32 vertical_scale = static_cast<u32>(bits(display, 28, 27)) + 1;
+        const u32 shown = static_cast<u32>(bits(display, 54, 44)) + 1;
+        const u32 per_row = vertical_scale * lines_per_row;
+        const u32 lines = buffer_y + (shown + per_row - 1) / per_row;
 
         pages.add(image_pages(static_cast<u32>(bits(dispfb, 8, 0)) * 32,
                               static_cast<u32>(bits(dispfb, 14, 9)), lines,

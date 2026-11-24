@@ -69,17 +69,17 @@ Games' pictures aren't ours to publish, so these are all homebrew or made here, 
 [The plan](docs/plan.md) keeps what's open.
 
 The benchmark scenes (`scripts/benchmark`), in the playable emulator, on a 16-thread desktop with
-an RTX 4060 Ti, drawing on the GPU, on 2026-11-21:
+an RTX 4060 Ti, drawing on the GPU, on 2026-11-24:
 
 | Scene | Speed |
 |---|---|
-| Disgaea, the title's demo battle | 415% |
-| Sonic the Hedgehog, Green Hill Zone | 325% |
-| Katamari Damacy, the first level | 94% |
+| Disgaea, the title's demo battle | 420% |
+| Sonic the Hedgehog, Green Hill Zone | 328% |
+| Katamari Damacy, the first level | 93% |
 | Final Fantasy X, the blitzball film | 85% |
-| Final Fantasy X, the ruins | 74% |
-| Tekken Tag Tournament, a fight | 68% |
-| Gran Turismo 4, a race | 35% |
+| Final Fantasy X, the ruins | 75% |
+| Tekken Tag Tournament, a fight | 79% |
+| Gran Turismo 4, a race | 39% |
 | Shadow of the Colossus, the opening | 32% |
 
 Speed is guest time over host time, so 100% is real speed. The plan's M9 has how that's to be

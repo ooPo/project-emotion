@@ -2609,6 +2609,18 @@ changes at known ticks (here every 512 EE cycles, at the bus clock over 256), so
 skipped to the next tick and runs a pass there: 3.9 million passes instead of 80 million. The
 scene gained only 3%, as the GS's drawing, busy 97% of the time, has become what limits it.
 
+### Tekken Tag's drawing waited on the frame it was drawing
+
+*Observed,* 2026-11-24. The drawing that limited Tekken Tag's fight was mostly waiting: of the GPU
+drawing thread's 44.6 s, 20 s went on bringing pages back from the GPU, 28,000 times, each
+waiting for everything sent before it. The display asks for its pages before each line it shows
+while drawing is pending, and the emulator counted DISPLAY's 512 lines as 512 rows of the
+buffer. In interlaced FRAME mode both fields read the same row, so the circuits read 256: pages
+140 to 219. The next frame is drawn just below, at pages 220 to 289, and every line after a draw
+there waited for the GPU and read back 70 pages it never showed. Counting rows as the composer
+reads them, MAGV included, left 1,900 readbacks: Tekken Tag went from 68% to 79% of real speed,
+Gran Turismo 4 from 35% to 39%, with every picture the same.
+
 ## Still unexplained
 
 Each part's open questions are kept with what's known of it:

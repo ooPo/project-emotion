@@ -416,3 +416,25 @@ TEST_CASE("a mipmapped texture reads only its levels") {
     CHECK(pages.pages.test(107));
     CHECK(!pages.pages.test(108));
 }
+
+TEST_CASE("the displayed pages are the rows the circuits read, not the lines they fill") {
+    // Tekken Tag Tournament's display: 512 lines in interlaced FRAME mode, from 256 rows of a
+    // 640-wide 32-bit buffer at page 140, with the next frame drawn just below it.
+    GsPrivilegedRegisters registers{};
+    registers[pmode] = enable_1 | enable_2;
+    registers[smode2] = 0b11;
+    registers[dispfb1] = registers[dispfb2] = dispfb(140, 10);
+    registers[display1] = registers[display2] = display(640, 512);
+    VramPages pages = displayed_pages(registers);
+    CHECK(pages.pages.count() == 80);
+    CHECK(pages.pages.test(140));
+    CHECK(pages.pages.test(219));
+    CHECK(!pages.pages.test(220));
+
+    // Without interlacing, each line is a row of its own, and MAGV repeats rows.
+    registers[smode2] = 0;
+    registers[display1] = registers[display2] = display(640, 224, 1, 2);
+    pages = displayed_pages(registers);
+    CHECK(pages.pages.count() == 70);
+    CHECK(!pages.pages.test(210));
+}
