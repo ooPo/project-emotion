@@ -36,7 +36,10 @@ using x64::Label;
 using x64::Reg;
 using x64::Shift;
 
-constexpr std::size_t code_size = 64 * 1024 * 1024;
+// Room for the heaviest scenes' code, shorter copies and all. At 64 MB, Shadow of the Colossus's
+// and Gran Turismo 4's filled it every few seconds, and everything was compiled again; only the
+// pages written to take memory.
+constexpr std::size_t code_size = 256 * 1024 * 1024;
 // The most one block can take, so a block is never cut short by the buffer filling up.
 constexpr std::size_t largest_block_code = 64 * 1024;
 
@@ -1374,6 +1377,7 @@ const EeJit::Block* EeJit::shorter_block(const Block& block, u64 cycles) {
 }
 
 std::unique_ptr<EeJit::Block> EeJit::build(u32 virtual_start, u32 physical_start, u32 most) {
+    ++blocks_compiled_;
     const u8* host = bus_.host(physical_start);
 
     // Gather the block: up to a branch and its delay slot, an instruction that may change the
@@ -1696,6 +1700,7 @@ EeJit::Fallback EeJit::fallback_reason(const EeState& state, const Block* block,
 
 EeEngine::Counts EeJit::counts() const {
     Counts counts = {
+        {"blocks compiled", blocks_compiled_},
         {"blocks run", blocks_run_ + blocks_linked_},
         {"of them chained from the last", blocks_chained_},
         {"of them linked straight on", blocks_linked_},

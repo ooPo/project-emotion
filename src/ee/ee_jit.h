@@ -194,6 +194,7 @@ private:
     enum class Fallback { DelaySlot, Interrupt, PollLoop, NoBlock, SliceEnd, Compare, Other };
     std::array<u64, 7> fallbacks_{};
     Fallback fallback_reason(const EeState& state, const Block* block, bool cut_short) const;
+    u64 blocks_compiled_ = 0;
     u64 blocks_run_ = 0;
     u64 blocks_chained_ = 0;
     u64 blocks_linked_ = 0; // Run by an exit going straight on, which counts no more of them
