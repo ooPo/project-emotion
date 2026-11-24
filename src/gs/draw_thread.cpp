@@ -146,9 +146,17 @@ void GsUpload::apply(Vram& vram) const {
     u32 column = x;
     u32 row = y;
 
-    for (const u32 pixel : pixels) {
-        surface.write((left + column) % coordinate_range, (top + row) % coordinate_range, pixel);
-        if (++column >= columns) {
+    // A row at a time, split where it wraps past the coordinates' range. A pixel past the
+    // area's width, as with a width of 0, goes alone, and the next starts a row.
+    for (std::size_t done = 0; done < pixels.size();) {
+        const u32 at_x = (left + column) % coordinate_range;
+        const auto count = static_cast<u32>(
+            std::min<std::size_t>({column < columns ? columns - column : 1, coordinate_range - at_x,
+                                   pixels.size() - done}));
+        surface.write_row(at_x, (top + row) % coordinate_range, count, pixels.data() + done);
+        done += count;
+        column += count;
+        if (column >= columns) {
             column = 0;
             ++row;
         }
@@ -228,8 +236,8 @@ void GsDrawThread::draw_batch(std::span<const Job> batch) {
         // already in the segment touch its pages, in which case they're drawn first. Draws in the
         // segment after it see what it did, as they would in order.
         if (const Job& job = batch[i]; !job.draws()) {
-            const bool conflicts = job.upload    ? job.upload->pages.overlaps(drawn_pages) ||
-                                                       job.upload->pages.overlaps(read_pages)
+            const bool conflicts = job.upload ? job.upload->pages.overlaps(drawn_pages) ||
+                                                    job.upload->pages.overlaps(read_pages)
                                    : job.clut_load ? job.clut_load->pages.overlaps(drawn_pages)
                                                    : job.pages.overlaps(drawn_pages);
             if (conflicts) {
@@ -268,8 +276,7 @@ void GsDrawThread::draw_batch(std::span<const Job> batch) {
         targets.add(drawn_z_pages(primitive));
 
         const bool reads_drawn =
-            primitive.textured &&
-            texture_reads(primitive).overlaps(drawn_pages);
+            primitive.textured && texture_reads(primitive).overlaps(drawn_pages);
         const bool moves_target = i > start && !same_targets(batch[start].primitive, primitive) &&
                                   targets.overlaps(drawn_pages);
         // Each band reads a texture anywhere, but writes only its own rows, so one band could

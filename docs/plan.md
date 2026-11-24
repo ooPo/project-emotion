@@ -673,7 +673,11 @@ to memory outside it, and the VU JIT's differential test runs VU0 too: 79% becam
 every scene's frame the same. Compiling CTC2, QMTC2 and QMFC2 without the I bit gained under 1%
 and was left out. The scheduler's events, a few pending in each domain but scheduled tens of
 millions of times, were in a map that allocated for each; a vector in order of time holding
-plain data, with closures beside it, gave 2% to 5% in every scene but Sonic's.
+plain data, with closures beside it, gave 2% to 5% in every scene but Sonic's. With the EE
+then reading the GS's CSR while the GS waited on a full queue of drawing, the GPU drawing
+thread's work came down: uploads written a row at a time, a triangle's unused planes no longer
+worked out, and its shading through two 128-bit divisions instead of thirty. The thread is 4 to
+11 points less busy, Disgaea 5% faster and the rest by up to 1.5%, every frame the same.
 
 - [x] Heavy scenes in the benchmark, profiled, with the JIT's counts: a baseline
 - [x] AsmJit proved on one hot piece: identical results, faster, pinned

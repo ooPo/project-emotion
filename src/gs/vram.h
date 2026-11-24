@@ -110,19 +110,32 @@ public:
     }
 
 protected:
-    template <Psm psm> void read_row_as(u32 x, u32 y, u32 count, u32* out) const {
+    // A row's place in the page table, worked out once for the pixels along it.
+    struct Row {
+        u32 first_page;
+        const u32* offsets;
+    };
+    Row row(u32 y) const {
+        const VramPageTable& table = *table_;
+        return {(y >> table.y_shift) * pages_per_row_,
+                table.offsets.data() + ((y & table.y_mask) << table.x_shift)};
+    }
+    // As locate() gives it, for column `x` of `row`.
+    Location locate(const Row& row, u32 x) const {
         constexpr u32 blocks_per_page = 32;
         constexpr u32 bytes_per_block = 256;
 
         const VramPageTable& table = *table_;
-        const u32 page_row = (y >> table.y_shift) * pages_per_row_;
-        const u32* offsets = table.offsets.data() + ((y & table.y_mask) << table.x_shift);
+        const u32 page = row.first_page + (x >> table.x_shift);
+        const u32 entry = row.offsets[x & table.x_mask];
+        const u32 address = (base_ + page * blocks_per_page) * bytes_per_block + (entry >> 1);
+        return {address & (vram_size - 1), (entry & 1) != 0};
+    }
+
+    template <Psm psm> void read_row_as(u32 x, u32 y, u32 count, u32* out) const {
+        const Row at = row(y);
         for (u32 i = 0; i < count; ++i) {
-            const u32 column = x + i;
-            const u32 page = page_row + (column >> table.x_shift);
-            const u32 address = ((base_ + page * blocks_per_page) * bytes_per_block +
-                                 (offsets[column & table.x_mask] >> 1)) &
-                                (vram_size - 1);
+            const u32 address = locate(at, x + i).address;
             if constexpr (psm == Psm::Ct32) {
                 out[i] = load_word(address);
             } else if constexpr (psm == Psm::Ct24) {
@@ -157,34 +170,64 @@ public:
 
     void write(u32 x, u32 y, u32 value) {
         const Location location = locate(x, y);
+        by_format([&]<Psm psm>() { store<psm>(location, value); });
+    }
+
+    // `count` pixels into row `y` from `x`, as write() puts them, with the row's place in the page
+    // table and the format worked out once. The row mustn't wrap past the coordinates' range.
+    void write_row(u32 x, u32 y, u32 count, const u32* in) {
+        const Row at = row(y);
+        by_format([&]<Psm psm>() {
+            for (u32 i = 0; i < count; ++i) {
+                store<psm>(locate(at, x + i), in[i]);
+            }
+        });
+    }
+
+private:
+    // Calls `f` with the format whose stores the surface's matches.
+    template <typename F> void by_format(F&& f) {
+        switch (psm()) {
+        case Psm::Ct32:
+        case Psm::Z32: f.template operator()<Psm::Ct32>(); break;
+        case Psm::Ct24:
+        case Psm::Z24: f.template operator()<Psm::Ct24>(); break;
+        case Psm::T8h: f.template operator()<Psm::T8h>(); break;
+        case Psm::T4hl: f.template operator()<Psm::T4hl>(); break;
+        case Psm::T4hh: f.template operator()<Psm::T4hh>(); break;
+        case Psm::T8: f.template operator()<Psm::T8>(); break;
+        case Psm::T4: f.template operator()<Psm::T4>(); break;
+        default: f.template operator()<Psm::Ct16>(); break;
+        }
+    }
+
+    template <Psm psm> void store(Location location, u32 value) {
         const auto merge = [&](u32 mask, unsigned shift) {
             const u32 kept = load_word(location.address) & ~mask;
             store_word(location.address, kept | ((value << shift) & mask));
         };
-
-        switch (psm()) {
-        case Psm::Ct32:
-        case Psm::Z32: store_word(location.address, value); break;
-        case Psm::Ct24:
-        case Psm::Z24: merge(0x00FFFFFF, 0); break;
-        case Psm::T8h: merge(0xFF000000, 24); break;
-        case Psm::T4hl: merge(0x0F000000, 24); break;
-        case Psm::T4hh: merge(0xF0000000, 28); break;
-        case Psm::T8: bytes_[location.address] = static_cast<u8>(value); break;
-        case Psm::T4: {
+        if constexpr (psm == Psm::Ct32) {
+            store_word(location.address, value);
+        } else if constexpr (psm == Psm::Ct24) {
+            merge(0x00FFFFFF, 0);
+        } else if constexpr (psm == Psm::T8h) {
+            merge(0xFF000000, 24);
+        } else if constexpr (psm == Psm::T4hl) {
+            merge(0x0F000000, 24);
+        } else if constexpr (psm == Psm::T4hh) {
+            merge(0xF0000000, 28);
+        } else if constexpr (psm == Psm::T8) {
+            bytes_[location.address] = static_cast<u8>(value);
+        } else if constexpr (psm == Psm::T4) {
             u8& byte = bytes_[location.address];
             byte = location.high_nibble ? static_cast<u8>((byte & 0x0F) | (value << 4))
                                         : static_cast<u8>((byte & 0xF0) | (value & 0x0F));
-            break;
-        }
-        default:
+        } else {
             bytes_[location.address] = static_cast<u8>(value);
             bytes_[location.address + 1] = static_cast<u8>(value >> 8);
-            break;
         }
     }
 
-private:
     void store_word(u32 address, u32 value) {
         std::memcpy(bytes_ + address, &value, sizeof(value));
     }

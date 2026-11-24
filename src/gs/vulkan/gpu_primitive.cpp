@@ -253,17 +253,16 @@ std::optional<GpuPrimitive> gpu_primitive_of(const GsPrimitive& p, u32 clut_inde
         }
         return GpuPlane{made.origin, made.step_x, made.step_y, made.lowest, made.highest};
     };
-    g.planes[1] = plane([](const GsVertex& v) { return s64{v.r}; });
-    g.planes[2] = plane([](const GsVertex& v) { return s64{v.g}; });
-    g.planes[3] = plane([](const GsVertex& v) { return s64{v.b}; });
-    g.planes[4] = plane([](const GsVertex& v) { return s64{v.a}; });
-    g.exponent_s = common_exponent(v0.s, v1.s, c.s);
-    g.exponent_t = common_exponent(v0.t, v1.t, c.t);
-    g.exponent_q = common_exponent(v0.q, v1.q, c.q);
-    g.planes[5] = plane([&](const GsVertex& v) { return scaled(v.s, g.exponent_s); });
-    g.planes[6] = plane([&](const GsVertex& v) { return scaled(v.t, g.exponent_t); });
-    g.planes[7] = plane([&](const GsVertex& v) { return scaled(v.q, g.exponent_q); });
-    g.planes[10] = plane([](const GsVertex& v) { return s64{v.fog}; });
-    g.shading = shading_of(p); // Depth too, which every triangle has
+    // A triangle's colour, fog and depth come from its shading; only its texture coordinates
+    // come from planes, which the shader reads only for a textured one.
+    if (p.textured) {
+        g.exponent_s = common_exponent(v0.s, v1.s, c.s);
+        g.exponent_t = common_exponent(v0.t, v1.t, c.t);
+        g.exponent_q = common_exponent(v0.q, v1.q, c.q);
+        g.planes[5] = plane([&](const GsVertex& v) { return scaled(v.s, g.exponent_s); });
+        g.planes[6] = plane([&](const GsVertex& v) { return scaled(v.t, g.exponent_t); });
+        g.planes[7] = plane([&](const GsVertex& v) { return scaled(v.q, g.exponent_q); });
+    }
+    g.shading = shading_of(p);
     return g;
 }

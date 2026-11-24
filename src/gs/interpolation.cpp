@@ -2,14 +2,35 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
+#include <optional>
 #include <utility>
 
 namespace {
 
 __extension__ typedef __int128 s128;
 
+// The bits a positive value needs: the least n with 2^n above it.
+u32 bit_length(s128 value) {
+    const auto high = static_cast<u64>(value >> 64);
+    return high != 0 ? 64 + static_cast<u32>(std::bit_width(high))
+                     : static_cast<u32>(std::bit_width(static_cast<u64>(value)));
+}
+
+// A positive divisor's power of two, if it is one. Most here are, and a shift is far quicker
+// than dividing 128 bits.
+std::optional<u32> power_of_two(s128 divisor) {
+    if ((divisor & (divisor - 1)) != 0) {
+        return std::nullopt;
+    }
+    return bit_length(divisor) - 1;
+}
+
 // Rounds a quotient down, for a positive divisor.
 s128 floor_divide(s128 dividend, s128 divisor) {
+    if (const std::optional<u32> shift = power_of_two(divisor)) {
+        return dividend >> *shift;
+    }
     const s128 quotient = dividend / divisor;
     return (dividend % divisor != 0 && dividend < 0) ? quotient - 1 : quotient;
 }
@@ -78,11 +99,14 @@ GsPlane plane_of(const GsPrimitive& primitive, s64 a, s64 b, s64 c, s32 x, s32 y
     return plane;
 }
 
-
 namespace {
 
-// Rounds a quotient toward zero, which C++ division of integers already does; named for clarity.
+// Rounds a quotient toward zero, which C++ division of integers already does, for a positive
+// divisor.
 s128 toward_zero(s128 dividend, s128 divisor) {
+    if (const std::optional<u32> shift = power_of_two(divisor)) {
+        return dividend >= 0 ? dividend >> *shift : -((-dividend) >> *shift);
+    }
     return dividend / divisor;
 }
 
@@ -152,6 +176,17 @@ GsShading shading_of(const GsPrimitive& primitive) {
     const s128 det =
         s128{s64{v1.x} - v0.x} * (s64{v2.y} - v0.y) - s128{s64{v2.x} - v0.x} * (s64{v1.y} - v0.y);
     const Corner& left = corners[left_index];
+    // The gradients, per pixel, are 16 nx / det and 16 ny / det. The GS divides through a
+    // reciprocal of |det| with 8 significant bits, truncated, for colour and fog, and with 40
+    // for depth and U and V.
+    const s128 area = det < 0 ? -det : det;
+    const s128 sign = det < 0 ? -1 : 1;
+    const u32 area_bits = det != 0 ? bit_length(area) : 0;
+    const u32 colour_shift = 7 + area_bits;
+    const s128 colour_reciprocal = det != 0 ? (s128{1} << colour_shift) / area : 0;
+    const u32 fine_shift = 39 + area_bits; // The product stays below 2^110
+    const s128 fine_whole = s128{1} << fine_shift;
+    const s128 fine_reciprocal = det != 0 ? fine_whole / area : 0;
     for (u32 channel = 0; channel < 5; ++channel) {
         GsShading::Channel& c = shading.channels[channel];
         const s64 a = v0.values[channel];
@@ -163,24 +198,15 @@ GsShading shading_of(const GsPrimitive& primitive) {
             c.base = left.values[channel] << GsShading::fraction_bits;
             continue;
         }
-        // The gradients, per pixel, are 16 nx / det and 16 ny / det. The GS divides through a
-        // reciprocal of |det| with 8 significant bits, truncated.
-        const s128 area = det < 0 ? -det : det;
-        u32 bits = 0;
-        while ((s128{1} << bits) <= area) {
-            ++bits;
-        }
-        const u32 shift = 7 + bits;
-        const s128 reciprocal = (s128{1} << shift) / area;
-        const s128 sign = det < 0 ? -1 : 1;
         const s128 nx = 16 * (s128{b - a} * (s64{v2.y} - v0.y) - s128{d - a} * (s64{v1.y} - v0.y));
         const s128 ny = 16 * (s128{d - a} * (s64{v1.x} - v0.x) - s128{b - a} * (s64{v2.x} - v0.x));
-        const s128 gx_scaled = nx * reciprocal * sign; // The gradient times 2^shift
-        const s128 gy_scaled = ny * reciprocal * sign;
-        const s128 gx_block = toward_zero(gx_scaled * 1024, s128{1} << shift); // In 1/1024ths
-        const s128 gy_block = toward_zero(gy_scaled * 1024, s128{1} << shift);
-        const s128 gx_pixel = toward_zero(gx_scaled * 16, s128{1} << shift); // In 1/16ths
-        const s128 gy_pixel = toward_zero(gy_scaled * 16, s128{1} << shift);
+        const s128 gx_scaled = nx * colour_reciprocal * sign; // The gradient times 2^shift
+        const s128 gy_scaled = ny * colour_reciprocal * sign;
+        const s128 gx_block =
+            toward_zero(gx_scaled * 1024, s128{1} << colour_shift); // In 1/1024ths
+        const s128 gy_block = toward_zero(gy_scaled * 1024, s128{1} << colour_shift);
+        const s128 gx_pixel = toward_zero(gx_scaled * 16, s128{1} << colour_shift); // In 1/16ths
+        const s128 gy_pixel = toward_zero(gy_scaled * 16, s128{1} << colour_shift);
         // In 2^-14: a 1/1024th is 16 of them, and a sixteenth of a pixel times a 1/1024th one.
         c.block_x = static_cast<s64>(gx_block * 16);
         c.block_y = static_cast<s64>(gy_block * 16);
@@ -201,17 +227,12 @@ GsShading shading_of(const GsPrimitive& primitive) {
     depth.highest = std::max({z0, z1, z2});
     depth.base = z_left << GsShading::fraction_bits;
     if (det != 0) {
-        const s128 area = det < 0 ? -det : det;
-        u32 bits = 0;
-        while ((s128{1} << bits) <= area) {
-            ++bits;
-        }
-        const u32 shift = 39 + bits; // 40 significant bits: the product stays below 2^110
-        const s128 whole = s128{1} << shift;
-        const s128 reciprocal = whole / area;
-        const s128 sign = det < 0 ? -1 : 1;
-        const s128 nx = 16 * (s128{z1 - z0} * (s64{v2.y} - v0.y) - s128{z2 - z0} * (s64{v1.y} - v0.y));
-        const s128 ny = 16 * (s128{z2 - z0} * (s64{v1.x} - v0.x) - s128{z1 - z0} * (s64{v2.x} - v0.x));
+        const s128 whole = fine_whole;
+        const s128 reciprocal = fine_reciprocal;
+        const s128 nx =
+            16 * (s128{z1 - z0} * (s64{v2.y} - v0.y) - s128{z2 - z0} * (s64{v1.y} - v0.y));
+        const s128 ny =
+            16 * (s128{z2 - z0} * (s64{v1.x} - v0.x) - s128{z1 - z0} * (s64{v2.x} - v0.x));
         const s128 gx_scaled = nx * reciprocal * sign; // The gradient times 2^shift
         const s128 gy_scaled = ny * reciprocal * sign;
         const s128 gx_chain = toward_zero(gx_scaled * 1024, whole); // In 1/1024ths
@@ -222,9 +243,9 @@ GsShading shading_of(const GsPrimitive& primitive) {
         const s128 row = toward_zero(gy_scaled * 16, whole);
         depth.chain_x = static_cast<s64>(gx_chain * 16);
         depth.chain_y = static_cast<s64>(gy_chain * 16);
-        depth.base = static_cast<s64>((s128{z_left} << GsShading::fraction_bits) +
-                                      gx_chain * (s128{shading.start} * 16 - left.x) -
-                                      gy_chain * left.y);
+        depth.base =
+            static_cast<s64>((s128{z_left} << GsShading::fraction_bits) +
+                             gx_chain * (s128{shading.start} * 16 - left.x) - gy_chain * left.y);
         depth.steps[0] = static_cast<s64>(-twice_up * 1024);
         depth.steps[1] = static_cast<s64>(-up * 1024);
         depth.steps[2] = 0;
@@ -249,15 +270,8 @@ GsShading shading_of(const GsPrimitive& primitive) {
         if (det == 0) {
             continue;
         }
-        const s128 area = det < 0 ? -det : det;
-        u32 length = 0;
-        while ((s128{1} << length) <= area) {
-            ++length;
-        }
-        const u32 shift = 39 + length; // As depth's: 40 significant bits
-        const s128 whole = s128{1} << shift;
-        const s128 reciprocal = whole / area;
-        const s128 sign = det < 0 ? -1 : 1;
+        const s128 whole = fine_whole;
+        const s128 reciprocal = fine_reciprocal;
         const s128 nx = 16 * (s128{b - a} * (s64{v2.y} - v0.y) - s128{e - a} * (s64{v1.y} - v0.y));
         const s128 ny = 16 * (s128{e - a} * (s64{v1.x} - v0.x) - s128{b - a} * (s64{v2.x} - v0.x));
         // Per pixel, cut toward zero to 11 bits below the point, in 2^-11 sixteenths.
