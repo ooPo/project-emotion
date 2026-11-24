@@ -3,6 +3,7 @@
 #include "jit/ir_x64.h"
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <algorithm>
 #include <array>
@@ -39,15 +40,15 @@ u64 dummy(u64, u64, u64, u64, u64, u64) {
 // A well-formed block of every kind of operation, at random: values used only after they're
 // made, groups closed, compares often straight before a guard, an exit or a select that tests
 // them, and an exit at the end.
-ir::Block random_block(std::mt19937& random) {
+ir::Block random_block(std::mt19937& random, u32 reach) {
     using ir::Op;
     const auto pick = [&](u32 count) { return static_cast<u32>(random() % count); };
     ir::Block block;
     std::vector<ir::Value> values;
-    // Operands come from the last few values, as the front end's are short-lived, which keeps
-    // the values alive at once within the registers and spill slots there are.
+    // Operands come from the last `reach` values: a few, as the front end's are short-lived, or
+    // more, as values kept across a block are, which needs more than the registers there are.
     const auto any = [&] {
-        const auto recent = static_cast<u32>(std::min<std::size_t>(values.size(), 6));
+        const auto recent = static_cast<u32>(std::min<std::size_t>(values.size(), reach));
         return values[values.size() - 1 - pick(recent)];
     };
     const auto add = [&](ir::Operation o) {
@@ -171,14 +172,16 @@ TEST_CASE("both back ends compile any well-formed block") {
                                  [&] { return reinterpret_cast<u64>(&links) + 8 * links++; }};
     ir::X64Backend x64;
     ir::A64Backend a64;
+    const u32 reach = GENERATE(6u, 16u);
+    INFO("operands from the last " << reach << " values");
     for (u32 seed = 1; seed <= 2000; ++seed) {
         INFO("seed " << seed);
         std::mt19937 random{seed};
-        const ir::Block block = random_block(random);
+        const ir::Block block = random_block(random, reach);
         INFO(ir::describe(block));
         const auto on_x64 = x64.compile(block, runtime, std::span{buffer}.subspan(1024));
         const auto on_a64 = a64.compile(block, runtime, std::span{buffer}.subspan(1024));
-        // Nothing here needs more spill slots than there are, so both must succeed.
+        // Nothing here keeps more values alive than registers and slots hold together.
         REQUIRE(on_x64);
         REQUIRE(on_a64);
         CHECK(on_a64->size % 4 == 0);

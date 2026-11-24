@@ -218,6 +218,18 @@ first time they ran. `backend_test` also holds both back ends to compiling rando
 operation. Still to come: macOS, whose code memory is `MAP_JIT` and switched between writing and
 running per thread, and its unwinder; and measuring on ARM hardware, which qemu can't.
 
+**Stage 3, 2026-11-24, begun, and held for stage 4.** A pass that kept the state's values in
+values across a block, forwarding loads and dropping stores overwritten unseen, made Sonic 5%
+faster and the rest no faster, as stage 0 foretold for compiled code alone, and changed SotC's
+frame. Not by its own fault: values kept longer needed more than the eight registers, the back
+end gave up on such blocks, and the interpreter ran them, charging their cycles otherwise, which
+shifted SotC's timing enough over many blocks to change what it drew. The back ends now put a
+value the current operation doesn't use into a spill slot, sixteen of them, when they run out of
+registers, and `backend_test` gives them blocks that need it; a block they can't compile at all
+would still go to the interpreter, which nothing now reaches. The pass waits, in
+`build/stage3-pass`, for traces, where values cross blocks rather than going back to the state at
+each, to give it a measured reason.
+
 ## Decided
 
 Naomi, 2026-11-24:

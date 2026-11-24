@@ -63,6 +63,7 @@ public:
         a_.mov(reported, a64::wzr); // Nothing reported yet
         const std::size_t linked_entry = a_.offset();
         for (u32 i = 0; i < ops_.size(); ++i) {
+            current_ = i;
             if (!emit(i)) {
                 return std::nullopt;
             }
@@ -139,7 +140,38 @@ private:
                 return r;
             }
         }
+        // None is free: a value the current operation doesn't use goes to a slot, and its
+        // register is this.
+        for (u32 v = 0; v < current_; ++v) {
+            if (homes_[v].kind != Home::Kind::reg || used_now(v)) {
+                continue;
+            }
+            const auto slot = free_slot();
+            if (!slot) {
+                return std::nullopt;
+            }
+            const u32 r = homes_[v].index;
+            a_.str(reg(r), slot_mem(*slot));
+            homes_[v] = {Home::Kind::slot, *slot};
+            return r;
+        }
         return std::nullopt;
+    }
+
+    // Whether the current operation reads `v`, itself or through the compare fused into it, or,
+    // at a group's end, as the PC its fallback stores.
+    bool used_now(Value v) const {
+        const Operation& o = ops_[current_];
+        if (o.a == v || o.b == v || o.c == v) {
+            return true;
+        }
+        if (fused_into_[current_] != none) {
+            const Operation& test = ops_[fused_into_[current_]];
+            if (test.a == v || test.b == v) {
+                return true;
+            }
+        }
+        return o.op == Op::End && ops_[ended_begin_].a == v; // Set before the fallback's call
     }
     std::optional<u32> free_slot() {
         for (u32 s = 0; s < spill_slots; ++s) {
@@ -737,6 +769,7 @@ private:
     std::array<bool, pool.size()> busy_{};
     std::array<bool, spill_slots> slot_busy_{};
     std::vector<u32> temps_;
+    u32 current_ = 0; // The operation being emitted
     std::vector<Group> groups_;
     u32 ended_begin_ = 0;
 };

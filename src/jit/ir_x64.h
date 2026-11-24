@@ -18,7 +18,7 @@
 // slots at its bottom for values that must outlive a call.
 namespace ir {
 
-inline constexpr u32 spill_slots = 8;
+inline constexpr u32 spill_slots = 16;
 
 // What the guest's JIT provides that compiled code goes through.
 struct X64Runtime {
