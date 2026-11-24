@@ -155,6 +155,38 @@ alone:
 6. **VU1's JIT** on the same IR, with 128-bit vector operations for its arithmetic, and then the
    old emitter goes.
 
+## Stage 0, measured
+
+2026-11-24, with every link turned off so that each move from block to block went through
+`chain()` and could be counted (a probe, since removed), in the benchmark's scenes, each frame
+the same as with links:
+
+| | Tekken Tag | SotC | GT4 |
+|---|---|---|---|
+| block to block, in the scene | 1,544M | 1,027M | 317M |
+| through `run()`, the interpreter between | 2% | 20% | 15% |
+| ending at a conditional branch | 36% | 54% | 52% |
+| at JR or JALR | 31% | 20% | 17% |
+| at J or JAL | 30% | 17% | 13% |
+| at a page's end or the longest block | 2% | 2% | 10% |
+| at an instruction that ends a block for the interpreter | 0% | 6% (MTC0, ERET, SYSCALL) | 5% (BC1F, BC1T, BC1TL) |
+| JR to the address after the last JAL | 96% | 84% | 76% |
+| a trace could take in: fixed targets, and conditional branches one way 90% of the time | 65% | 70% | 55% |
+| the same, with every such return | 95% | 86% | 66% |
+| from the 100 hottest blocks | 96% | 84% | 38% |
+
+Most of SotC's predictable branches go one way 90% to 99% of the time, as loops do, which a
+trace keeps as a loop with an exit. GT4's FPU branches end blocks now, which stage 5 compiles.
+
+What the moves cost, from profiles of the EE's thread: going between blocks in C++ (`chain()`,
+`run()`, `find_block()`, the fast pages and the link epoch) is 7.8% of it in Tekken Tag, 10.8%
+in SotC and 9.8% in GT4, against 20%, 2.5% and 2.2% in compiled code and the link routines. The
+threads of SotC and GT4 wait half the time, so it's about a fifth of their EE's work. Traces that
+take in two thirds of the moves would save most of that and the link routines' share besides:
+something like 5% to 10% of the EE's work, before registers kept across them. Worth building,
+after stages 1 to 3, and not alone a large gain; the call-outs of stage 5, and SotC's 20% of
+moves through the interpreter, matter as much.
+
 ## Decided
 
 Naomi, 2026-11-24:
