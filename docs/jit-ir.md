@@ -189,13 +189,21 @@ moves through the interpreter, matter as much.
 
 ## Progress
 
-**Stage 1, 2026-11-24, begun.** `src/jit/ir.h` holds the IR, the EE's front end is `IrBuilder`
-in `ee_jit.cpp`, beside the compiler it is to replace, and `src/jit/ir_x64.cpp` the x86-64 back
-end, through AsmJit, with values that outlive a call in eight slots the trampoline sets aside.
-`EeJit::use_ir()` or `PS2EMU_JIT_IR=1` switches to it, and `jit_test` runs every test both ways.
-Every test passes, and every benchmark scene ends on the same frame. It runs 0% to 4% slower
-than the old compiler, from compiling more slowly and from a few more moves. The evaluator, the
-gap and the old compiler's removal remain.
+**Stage 1, 2026-11-24, done.** `src/jit/ir.h` holds the IR; the EE's front end is `IrBuilder` in
+`ee_jit.cpp`; `src/jit/ir_x64.cpp` is the x86-64 back end, through AsmJit, with values that
+outlive a call in eight slots the trampoline sets aside, and a compare fused into the guard, exit
+or select that tests it; and `src/jit/ir_eval.cpp` runs IR without a back end. The old compiler is
+gone, 900 lines with it. `jit_test` runs every test compiled and evaluated, and every check
+passes and every benchmark scene ends on the same frame.
+
+Building it found SotC and GT4 filling the code buffer every few seconds, mostly with the shorter
+copies of blocks made for a slice's end, and compiling everything again each time; 256 MB rather
+than 64 MB made them 6% faster with either compiler. Through the IR the scenes run 0% to 3%
+slower than with the old compiler: AsmJit encodes an instruction several times more slowly than
+the old emitter did, which shows in Disgaea's short scene, which compiles 28,000 blocks in four
+and a half seconds, and the heavy scenes are level. Exits share their slow way through `chain()`,
+which cut each from twenty instructions to seven, and keep their link check inline, which Tekken
+Tag's billion and a half moves between blocks needed.
 
 ## Decided
 

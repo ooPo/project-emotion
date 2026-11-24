@@ -62,6 +62,7 @@ add_library(ps2_ee STATIC
     ee/ee_system_registers.cpp
     ee/ee_timers.cpp
     jit/ir.cpp
+    jit/ir_eval.cpp
     jit/ir_x64.cpp
 )
 find_package(asmjit CONFIG REQUIRED)

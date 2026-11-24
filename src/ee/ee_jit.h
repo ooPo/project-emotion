@@ -3,6 +3,8 @@
 #include "bus/bus.h"
 #include "ee/ee_engine.h"
 #include "ee/ee_interpreter.h"
+#include "jit/ir_eval.h"
+#include "jit/ir_x64.h"
 #include "vu/vector_unit.h"
 
 #include <array>
@@ -10,13 +12,14 @@
 #include <cstddef>
 #include <deque>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <unordered_map>
 #include <vector>
 
-// Compiles EE code to x86-64, a block at a time. The integer instructions that most code is made
-// of, and branches, become native code. The rest, such as loads, stores and the coprocessors, go
+// Compiles EE code a block at a time, through the IR (docs/jit-ir.md) to x86-64. The integer
+// instructions that most code is made of, and branches, become native code. The rest, such as loads, stores and the coprocessors, go
 // to the interpreter one at a time. Guest time and state stay exactly as the interpreter would
 // leave them, so the two engines give the same frames, and the interpreter can stand in wherever
 // a block can't run.
@@ -27,10 +30,10 @@ public:
 
     // Charges one cycle an instruction, as the interpreter does without timing, rather than each
     // block's costs, so that tests can hold the two to the same results at every point.
-    // Compiles through the IR (docs/jit-ir.md) rather than straight to x86-64, which
-    // PS2EMU_JIT_IR=1 also asks for, while the IR's back end is held to the old compiler's.
-    void use_ir(bool ir) {
-        use_ir_ = ir;
+    // Runs each block's IR without a back end (docs/jit-ir.md), for tests, every exit going back
+    // to run().
+    void evaluate_ir(bool evaluate) {
+        evaluate_ir_ = evaluate;
         forget_code();
     }
 
@@ -132,6 +135,7 @@ public:
         u32 length; // Instructions, at most, including a final delay slot
         const u8* code;
         const u8* linked = nullptr; // Where a block linked from another goes in
+        std::unique_ptr<const ir::Block> ir{}; // To evaluate rather than run, for tests
         u32 cycles = 0;             // What it charges, at most, by its costs
         u8 end = 0;     // Why it ends: an End
         u16 end_op = 0; // The instruction it ends with, for a branch or one that ends blocks
@@ -165,6 +169,7 @@ private:
     std::unique_ptr<Block> build(u32 virtual_start, u32 physical_start, u32 most);
     const Block* shorter_block(const Block& block, u64 cycles);
     void write_trampoline();
+    ir::EvalContext eval_context(EeState& state);
     void register_unwind_info();
     void watched_write(u32 address, unsigned bytes);
     void forget_page(u32 page);
@@ -179,7 +184,9 @@ private:
     VectorUnits* vector_units_;
     EeInterpreter interpreter_;
     bool unit_costs_ = false;
-    bool use_ir_ = false;
+    bool evaluate_ir_ = false;
+    ir::X64Backend ir_backend_;
+    std::optional<ir::X64Runtime> ir_runtime_; // Once the trampoline is written
     u64 may_pass_ = 0;    // How far the run may go past its budget; see EeEngine::set_may_pass()
     bool passed_ = false; // It went past to finish a block, and stops after it
 
@@ -189,6 +196,7 @@ private:
     u64 (*enter_)(EeState*, EeJit*, const u8*, FastPages*) = nullptr;
     const u8* exit_ = nullptr;
     std::array<const u8*, 2> link_checks_{}; // For a fixed target, and for one in R12
+    const u8* unlinked_ = nullptr; // Where the IR's exits go when their link doesn't hold
     std::vector<u8> unwind_info_;
 
     std::unordered_map<u32, std::unique_ptr<Block>> blocks_;

@@ -2,6 +2,9 @@
 
 #include "common/types.h"
 
+#include <algorithm>
+#include <array>
+#include <initializer_list>
 #include <string>
 #include <vector>
 
@@ -44,6 +47,8 @@ enum class Op : u8 {
     Ltu,        // 1 if a < b as unsigned, else 0
     Gtu,        // 1 if a > b as unsigned, else 0
     Eq,         // 1 if a == b, else 0
+    Ne,         // 1 if a != b, else 0
+    Ge,         // 1 if a >= b as signed, else 0
     Select,     // b if a != 0, else c
     Overflow32, // 1 if the low words of a + b overflow as signed, else 0
     Unreported, // The cycles counted through this operation that the run hasn't been told of
@@ -80,6 +85,21 @@ struct Arg {
     u64 constant = 0; // Or the value's index
 };
 
+// A call's arguments, up to six, without allocating.
+class Args {
+public:
+    Args() = default;
+    Args(std::initializer_list<Arg> list) : count_{static_cast<u8>(list.size())} {
+        std::copy(list.begin(), list.end(), items_.begin());
+    }
+    std::size_t size() const { return count_; }
+    const Arg& operator[](std::size_t n) const { return items_[n]; }
+
+private:
+    std::array<Arg, 6> items_{};
+    u8 count_ = 0;
+};
+
 struct Operation {
     Op op{};
     u8 size = 8;
@@ -90,7 +110,7 @@ struct Operation {
     u64 imm = 0;
     u32 counted = 0; // The block's cycles through this operation, by its costs
     const void* call = nullptr;
-    std::vector<Arg> call_args{};
+    Args call_args{};
 };
 
 struct Block {

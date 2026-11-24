@@ -33,6 +33,8 @@ const char* name_of(Op op) {
     case Op::Ltu: return "ltu";
     case Op::Gtu: return "gtu";
     case Op::Eq: return "eq";
+    case Op::Ne: return "ne";
+    case Op::Ge: return "ge";
     case Op::Select: return "select";
     case Op::Overflow32: return "overflow32";
     case Op::Unreported: return "unreported";

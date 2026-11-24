@@ -36,8 +36,10 @@ constexpr u32 jump(u32 opcode, u32 address) {
     return (opcode << 26) | ((address >> 2) & 0x03FFFFFF);
 }
 
-// Whether the JIT compiles through the IR (docs/jit-ir.md), which every test runs both ways.
-bool compile_through_ir = false;
+// Whether the JIT's blocks are compiled, or their IR evaluated (docs/jit-ir.md), as every test runs
+// them.
+enum class Path { compiled, evaluated };
+Path compile_path = Path::compiled;
 
 // One machine, running one engine.
 struct Rig {
@@ -48,7 +50,7 @@ struct Rig {
             // instruction and their results can be compared exactly.
             auto compiled = std::make_unique<EeJit>(bus, vector_units);
             compiled->use_unit_costs(unit_costs);
-            compiled->use_ir(compile_through_ir);
+            compiled->evaluate_ir(compile_path == Path::evaluated);
             engine = std::move(compiled);
         } else {
             engine = std::make_unique<EeInterpreter>(bus, vector_units);
@@ -210,8 +212,8 @@ void seed_registers(std::mt19937& random, EeState& state) {
 } // namespace
 
 TEST_CASE("the JIT matches the interpreter on random programs") {
-    compile_through_ir = GENERATE(false, true);
-    INFO((compile_through_ir ? "through the IR" : "compiled straight"));
+    compile_path = GENERATE(Path::compiled, Path::evaluated);
+    INFO((compile_path == Path::compiled ? "compiled" : "IR evaluated"));
     for (u32 seed = 1; seed <= 200; ++seed) {
         INFO("seed " << seed);
         std::mt19937 random{seed};
@@ -238,8 +240,8 @@ TEST_CASE("the JIT matches the interpreter on random programs") {
 }
 
 TEST_CASE("the JIT notices code changing under it") {
-    compile_through_ir = GENERATE(false, true);
-    INFO((compile_through_ir ? "through the IR" : "compiled straight"));
+    compile_path = GENERATE(Path::compiled, Path::evaluated);
+    INFO((compile_path == Path::compiled ? "compiled" : "IR evaluated"));
     constexpr u32 add_five = i_type(0x09, 3, 3, 5); // addiu r3, r3, 5
 
     const std::vector<u32> program = {
@@ -282,8 +284,8 @@ TEST_CASE("the JIT notices code changing under it") {
 }
 
 TEST_CASE("the JIT keeps the timer interrupt on the same instruction") {
-    compile_through_ir = GENERATE(false, true);
-    INFO((compile_through_ir ? "through the IR" : "compiled straight"));
+    compile_path = GENERATE(Path::compiled, Path::evaluated);
+    INFO((compile_path == Path::compiled ? "compiled" : "IR evaluated"));
     // Count reaches Compare partway through a long block, with interrupts enabled.
     std::vector<u32> program;
     for (u32 i = 0; i < 40; ++i) {
@@ -306,8 +308,8 @@ TEST_CASE("the JIT keeps the timer interrupt on the same instruction") {
 }
 
 TEST_CASE("a compiled macro instruction waits for VU0's microprogram, as the interpreter does") {
-    compile_through_ir = GENERATE(false, true);
-    INFO((compile_through_ir ? "through the IR" : "compiled straight"));
+    compile_path = GENERATE(Path::compiled, Path::evaluated);
+    INFO((compile_path == Path::compiled ? "compiled" : "IR evaluated"));
     // VADD.xyzw vf3, vf1, vf2, while a microprogram started earlier is still to write vf1: the
     // instruction must wait for it to end and add what it wrote. Gran Turismo 4's road went
     // missing when the JIT added the old value instead.
@@ -341,8 +343,8 @@ TEST_CASE("a compiled macro instruction waits for VU0's microprogram, as the int
 }
 
 TEST_CASE("blocks linked straight on keep the timer interrupt on the same instruction") {
-    compile_through_ir = GENERATE(false, true);
-    INFO((compile_through_ir ? "through the IR" : "compiled straight"));
+    compile_path = GENERATE(Path::compiled, Path::evaluated);
+    INFO((compile_path == Path::compiled ? "compiled" : "IR evaluated"));
     // Short blocks that jump to each other, so exits go straight on, with Count reaching
     // Compare at every point along them, in a block and between two, after a few passes have
     // linked them.
@@ -371,8 +373,8 @@ TEST_CASE("blocks linked straight on keep the timer interrupt on the same instru
         check_same(interpreted, compiled);
         CHECK(compiled.state.gpr[7].dwords[0] > 0); // The interrupt was taken
 
-        if (compare < 100) {
-            continue; // Too soon for links to have formed
+        if (compare < 100 || compile_path == Path::evaluated) {
+            continue; // Too soon for links to have formed, or evaluated IR, which never links
         }
         u64 linked = 0;
         for (const auto& [name, count] : compiled.engine->counts()) {
@@ -385,8 +387,8 @@ TEST_CASE("blocks linked straight on keep the timer interrupt on the same instru
 }
 
 TEST_CASE("a compiled block is charged its costs, with independent instructions paired") {
-    compile_through_ir = GENERATE(false, true);
-    INFO((compile_through_ir ? "through the IR" : "compiled straight"));
+    compile_path = GENERATE(Path::compiled, Path::evaluated);
+    INFO((compile_path == Path::compiled ? "compiled" : "IR evaluated"));
     // Eight additions to eight registers, which pair, or to one, which can't; then a jump back.
     const auto program = [](bool independent) {
         std::vector<u32> code;
@@ -415,8 +417,8 @@ TEST_CASE("a compiled block is charged its costs, with independent instructions 
 }
 
 TEST_CASE("a compiled branch pairs with its delay slot, wherever it falls") {
-    compile_through_ir = GENERATE(false, true);
-    INFO((compile_through_ir ? "through the IR" : "compiled straight"));
+    compile_path = GENERATE(Path::compiled, Path::evaluated);
+    INFO((compile_path == Path::compiled ? "compiled" : "IR evaluated"));
     // Eight branches never taken, to the word after their slots, then a jump back; with a NOP
     // first, every branch is at an odd word and its slot in the next doubleword.
     for (const bool odd : {false, true}) {
@@ -445,8 +447,8 @@ TEST_CASE("a compiled branch pairs with its delay slot, wherever it falls") {
 }
 
 TEST_CASE("compiled blocks run the same however a run's target cuts them, given room to pass it") {
-    compile_through_ir = GENERATE(false, true);
-    INFO((compile_through_ir ? "through the IR" : "compiled straight"));
+    compile_path = GENERATE(Path::compiled, Path::evaluated);
+    INFO((compile_path == Path::compiled ? "compiled" : "IR evaluated"));
     // With threads, where a run's target falls depends on the host. Blocks cost what their
     // instructions do together, so one cut short would cost differently; given room to pass the
     // target, the JIT finishes the block instead, and stops where one long run would.

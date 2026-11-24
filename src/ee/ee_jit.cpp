@@ -36,8 +36,6 @@ using x64::Alu;
 using x64::Cond;
 using x64::Emitter;
 using x64::Label;
-using x64::Reg;
-using x64::Shift;
 
 // Room for the heaviest scenes' code, shorter copies and all. At 64 MB, Shadow of the Colossus's
 // and Gran Turismo 4's filled it every few seconds, and everything was compiled again; only the
@@ -79,9 +77,8 @@ constexpr s32 multiplier_free_offset(u32 pipe) {
                             offsetof(ee_timing::State, multiplier_free) + pipe * sizeof(u64));
 }
 
-// Blocks run inside the trampoline's frame: RBX holds the guest state, RBP the JIT, and R12 and
-// R13 a branch's target across its delay slot, R14 the cycles already reported, and R15 the
-// tables of fast pages. RSP stays put, this far below the frame's top, with the IR back end's
+// Blocks run inside the trampoline's frame: RBX holds the guest state, RBP the JIT, R12 an exit's
+// target, R14 the cycles already reported, and R15 the tables of fast pages. RSP stays put, this far below the frame's top, with the IR back end's
 // spill slots at its bottom.
 constexpr u8 frame_size = 64 + ir::spill_slots * 8;
 
@@ -89,10 +86,6 @@ constexpr s32 load_table_offset = static_cast<s32>(offsetof(EeJit::FastPages, lo
 constexpr s32 store_table_offset = static_cast<s32>(offsetof(EeJit::FastPages, store));
 constexpr auto fast_page_entries = static_cast<s32>(EeJit::fast_page_entries);
 static_assert(sizeof(EeJit::FastPage) == 16 && offsetof(EeJit::FastPage, host) == 8);
-
-constexpr Cond inverse(Cond cond) {
-    return static_cast<Cond>(cond ^ 1);
-}
 
 // How a block treats each instruction.
 enum class Kind {
@@ -268,788 +261,51 @@ u64 vu0_running(const VectorUnits* units) {
 
 constexpr u32 delay_flag = 1u << 8;
 
-class IrBuilder;
-
-// Emits one block's instructions.
-class BlockCompiler {
-public:
-    friend class IrBuilder;
-    // `link_checks` are the routines an exit calls to go straight on, for a target always the
-    // same and for one in R12.
-    BlockCompiler(Emitter& emitter, const u8* exit, VectorUnits* vector_units,
-                  std::deque<VuFields>& macro_fields, std::deque<EeJit::ChainLink>& chain_links,
-                  std::array<const u8*, 2> link_checks)
-        : e_{emitter}, exit_{exit}, vector_units_{vector_units}, macro_fields_{macro_fields},
-          chain_links_{chain_links}, link_checks_{link_checks} {}
-
-    struct Item {
-        EeInstruction in;
-        EeOp op;
-        Kind kind;
-    };
-
-    // Where a block linked from another goes in: past where it starts its count of reported
-    // cycles, so that the cycles the last one left unreported carry over.
-    std::size_t linked_entry() const { return linked_entry_; }
-
-    // What a block's instructions cost, worked out before it's compiled: the cycles through each,
-    // and what leaving it costs more by a taken branch or jump, or by a branch-likely that skips
-    // its delay slot. With a branch at the end, the costs at most come to 255 cycles.
-    struct Costs {
-        std::vector<u32> through;
-        u32 taken = 0;
-        u32 skipped = 0;
-        u32 most() const { return through.back() + std::max(taken, skipped); }
-    };
-
-    void compile(u32 start, std::span<const Item> items, const Costs& costs) {
-        const auto count = static_cast<u32>(items.size());
-        costs_ = &costs;
-        e_.mov32(x64::r14, 0); // Nothing reported yet
-        linked_entry_ = e_.size();
-
-        for (u32 i = 0; i < count; ++i) {
-            const Item& item = items[i];
-            const u32 address = start + i * 4;
-            counted_ = costs.through[i];
-            // The cycles the block has to run after this one, which a call out checks are there.
-            const u32 left = costs.most() - counted_;
-
-            switch (item.kind) {
-            case Kind::Native: native(item.op, item.in); break;
-            case Kind::Memory: memory(item, address, left, Target::after(address)); break;
-            case Kind::Checked: checked(item, address, left, Target::after(address)); break;
-            case Kind::Macro: macro(item, address, left, Target::after(address)); break;
-            case Kind::Fpu: fpu(item, address, left, Target::after(address)); break;
-            case Kind::Interpreted:
-            case Kind::Last: interpreted(item, address, left, Target::after(address)); break;
-            case Kind::Branch:
-                branch(item, items[i + 1], address, costs.through[i + 1]);
-                finish_exits();
-                return;
-            }
-
-            if (item.kind == Kind::Last) {
-                // The interpreter left the state as it should be, so return without touching it.
-                e_.mov32(x64::rax, 0);
-                e_.jump_to(exit_);
-                finish_exits();
-                return;
-            }
-        }
-
-        leave(Target::fixed(start + count * 4));
-        finish_exits();
-    }
-
-private:
-    // Where execution goes next: a known address, or one in R12.
-    struct Target {
-        bool dynamic;
-        u32 address;
-
-        static Target after(u32 address) { return {false, address + 4}; }
-        static Target fixed(u32 address) { return {false, address}; }
-        static Target in_r12() { return {true, 0}; }
-    };
-
-    // Sets PC and next PC as the interpreter has them while running an instruction, or once the
-    // block is done.
-    void store_pc(Target target) {
-        if (target.dynamic) {
-            e_.store32(pc_offset, x64::r12);
-            e_.mov(false, x64::r13, x64::r12);
-            e_.alu(false, Alu::add, x64::r13, 4);
-            e_.store32(next_pc_offset, x64::r13);
-        } else {
-            e_.store32(pc_offset, target.address);
-            e_.store32(next_pc_offset, target.address + 4);
-        }
-    }
-
-    // Puts the cycles counted so far and not yet reported in `dst`. Whether the interpreter has
-    // been called, and so how many it has been told of, can depend on the path taken, so R14
-    // holds that at run time.
-    void unreported(Reg dst) {
-        e_.mov32(dst, counted_);
-        e_.alu(false, Alu::sub, dst, x64::r14);
-    }
-
-    // Ends the block, and goes on to the next one if run() would: the chain helper reports the
-    // cycles it hasn't yet, and hands back the next block's code and page tables, or nothing.
-    // A conditional branch's two ways out each have a link of their own.
-    // The first way is the branch taken, which costs `taken` more.
-    void leave(Target target, std::optional<std::pair<u32, u32>> ways = std::nullopt,
-               u32 taken = 0) {
-        if (ways) {
-            e_.alu(false, Alu::cmp, x64::r12, static_cast<s32>(ways->first));
-            const Label second = e_.jump(Cond::not_equal);
-            counted_ += taken;
-            leave(Target::fixed(ways->first));
-            counted_ -= taken;
-            e_.bind(second);
-            leave(Target::fixed(ways->second));
-            return;
-        }
-        store_pc(target);
-        EeJit::ChainLink& link = chain_links_.emplace_back();
-        e_.mov64(x64::rcx, reinterpret_cast<u64>(&link));
-        e_.mov32(x64::rdx, counted_);
-        e_.call_near(link_checks_[target.dynamic ? 1 : 0]);
-        e_.test(true, x64::rax, x64::rax);
-        const Label unlinked = e_.jump(Cond::equal);
-        e_.jump_to(x64::rax);
-        e_.bind(unlinked);
-        e_.mov(true, x64::rdi, x64::rbp);
-        e_.mov(true, x64::rsi, x64::rbx);
-        unreported(x64::rdx);
-        e_.mov64(x64::rcx, reinterpret_cast<u64>(&link));
-        e_.call(reinterpret_cast<const void*>(&call_chain));
-        e_.test(true, x64::rax, x64::rax);
-        const Label onward = e_.jump(Cond::not_equal);
-        e_.jump_to(exit_); // Nothing left to report, as RAX says
-        e_.bind(onward);
-        e_.mov(true, x64::r15, x64::rdx);
-        e_.jump_to(x64::rax);
-    }
-
-    void interpreted(const Item& item, u32 address, u32 left, Target running_pc,
-                     bool in_delay_slot = false, const void* thunk = nullptr) {
-        store_pc(running_pc);
-        e_.mov(true, x64::rdi, x64::rbp);
-        e_.mov(true, x64::rsi, x64::rbx);
-        e_.mov64(x64::rdx, u64{item.in.raw} | (u64{static_cast<u16>(item.op)} << 32));
-        e_.mov32(x64::rcx, address);
-        unreported(x64::r8);
-        e_.mov32(x64::r9, left | (in_delay_slot ? delay_flag : 0));
-        e_.call(thunk != nullptr ? thunk : reinterpret_cast<const void*>(&call_interpreter));
-        e_.test(true, x64::rax, x64::rax);
-        stops_.push_back(e_.jump(Cond::equal));
-        e_.mov32(x64::r14, counted_);
-    }
-
-    // A load or store goes straight to host memory when its page is in the JIT's table of
-    // pages known to be plain memory, and to the interpreter otherwise, which also adds pages
-    // to the table. R15 points at the tables. The guest register may be a GPR, an FPU register or
-    // one of VU0's, which need their coprocessor usable.
-    void memory(const Item& item, u32 address, u32 left, Target running_pc,
-                bool in_delay_slot = false) {
-        const EeInstruction in = item.in;
-        const u32 rs = in.rs();
-        const u32 rt = in.rt();
-
-        enum class Holder { gpr, fpr, vf };
-        struct Access {
-            bool store;
-            u32 size;
-            x64::Load load = x64::Load::u64;
-            x64::Width width = x64::Width::b64;
-            Holder holder = Holder::gpr;
-            u32 usable = 0; // The Status bit the instruction's coprocessor needs
-        };
-        Access access{};
-        switch (item.op) {
-        case EeOp::Lb: access = {false, 1, x64::Load::s8}; break;
-        case EeOp::Lbu: access = {false, 1, x64::Load::u8}; break;
-        case EeOp::Lh: access = {false, 2, x64::Load::s16}; break;
-        case EeOp::Lhu: access = {false, 2, x64::Load::u16}; break;
-        case EeOp::Lw: access = {false, 4, x64::Load::s32}; break;
-        case EeOp::Lwu: access = {false, 4, x64::Load::u32}; break;
-        case EeOp::Ld: access = {false, 8, x64::Load::u64}; break;
-        case EeOp::Lq: access = {false, 16}; break;
-        case EeOp::Sb: access = {true, 1, {}, x64::Width::b8}; break;
-        case EeOp::Sh: access = {true, 2, {}, x64::Width::b16}; break;
-        case EeOp::Sw: access = {true, 4, {}, x64::Width::b32}; break;
-        case EeOp::Sd: access = {true, 8, {}, x64::Width::b64}; break;
-        case EeOp::Sq: access = {true, 16}; break;
-        case EeOp::Lwc1:
-            access = {false, 4, x64::Load::u32, {}, Holder::fpr, cop0::status_cu1};
-            break;
-        case EeOp::Swc1:
-            access = {true, 4, {}, x64::Width::b32, Holder::fpr, cop0::status_cu1};
-            break;
-        case EeOp::Lqc2: access = {false, 16, {}, {}, Holder::vf, cop0::status_cu2}; break;
-        default: access = {true, 16, {}, {}, Holder::vf, cop0::status_cu2}; break; // SQC2
-        }
-
-        // A load into R0, or VF00, still has to fault like one, so it's left to the interpreter.
-        if (!access.store && rt == 0 && access.holder != Holder::fpr) {
-            interpreted(item, address, left, running_pc, in_delay_slot);
-            return;
-        }
-        if (access.holder == Holder::vf && vector_units_ == nullptr) {
-            interpreted(item, address, left, running_pc, in_delay_slot);
-            return;
-        }
-
-        const auto call_slow = reinterpret_cast<const void*>(&call_memory);
-        std::vector<Label> slow;
-
-        if (access.usable != 0) {
-            e_.load32(x64::rcx, status_offset);
-            e_.alu(false, Alu::and_, x64::rcx, static_cast<s32>(access.usable));
-            slow.push_back(e_.jump(Cond::equal));
-        }
-
-        // Where the guest register lives: in the state, or for VU0, at an address RSI holds.
-        if (access.holder == Holder::vf) {
-            e_.mov64(x64::rsi,
-                     reinterpret_cast<u64>(vector_units_->vu0().registers().vf[rt].data()));
-        }
-        const auto held = [&](s32 offset) {
-            switch (access.holder) {
-            case Holder::gpr: return x64::Mem{x64::rbx, gpr_offset(rt) + offset};
-            case Holder::fpr: return x64::Mem{x64::rbx, fpr_offset(rt) + offset};
-            default: return x64::Mem{x64::rsi, offset};
-            }
-        };
-
-        // The address, in EAX.
-        load32(x64::rax, rs);
-        e_.alu(false, Alu::add, x64::rax, static_cast<s32>(in.signed_immediate()));
-        if (access.size == 16) {
-            e_.alu(false, Alu::and_, x64::rax, -16); // LQ and SQ ignore the low bits
-        } else if (access.size > 1) {
-            e_.mov(false, x64::rcx, x64::rax);
-            e_.alu(false, Alu::and_, x64::rcx, static_cast<s32>(access.size - 1));
-            slow.push_back(e_.jump(Cond::not_equal));
-        }
-
-        // The page's entry, at R15 + table + (page % entries) * 16, must name this page.
-        const s32 table = access.store ? store_table_offset : load_table_offset;
-        e_.mov(false, x64::rcx, x64::rax);
-        e_.shift(false, Shift::shr, x64::rcx, static_cast<u8>(page_bits));
-        e_.mov(false, x64::rdx, x64::rcx);
-        e_.alu(false, Alu::and_, x64::rdx, fast_page_entries - 1);
-        e_.shift(false, Shift::shl, x64::rdx, 4);
-        e_.compare(x64::Mem{x64::r15, table, x64::rdx}, x64::rcx);
-        slow.push_back(e_.jump(Cond::not_equal));
-        e_.load(x64::Load::u64, x64::rdx, x64::Mem{x64::r15, table + 8, x64::rdx});
-        e_.alu(false, Alu::and_, x64::rax, static_cast<s32>(page_offset_mask));
-
-        const auto at = [](s32 offset) { return x64::Mem{x64::rdx, offset, x64::rax}; };
-        if (access.size == 16) {
-            for (const s32 half : {0, 8}) {
-                if (access.store) {
-                    e_.load(x64::Load::u64, x64::rcx, held(half));
-                    e_.store(x64::Width::b64, at(half), x64::rcx);
-                } else {
-                    e_.load(x64::Load::u64, x64::rcx, at(half));
-                    e_.store(x64::Width::b64, held(half), x64::rcx);
-                }
-            }
-        } else if (access.store) {
-            e_.load(x64::Load::u64, x64::rcx, held(0));
-            e_.store(access.width, at(0), x64::rcx);
-        } else {
-            e_.load(access.load, x64::rcx, at(0));
-            e_.store(access.holder == Holder::fpr ? x64::Width::b32 : x64::Width::b64, held(0),
-                     x64::rcx);
-        }
-        const Label done = e_.jump();
-
-        for (const Label& label : slow) {
-            e_.bind(label);
-        }
-        interpreted(item, address, left, running_pc, in_delay_slot, call_slow);
-        e_.bind(done);
-    }
-
-    // A COP2 macro instruction. One that VU0's arithmetic runs is decoded now and called
-    // directly: it neither faults nor depends on time, so nothing else needs doing. The rest, or
-    // any while COP2 isn't usable, go through the vector units' own decoding.
-    void macro(const Item& item, u32 address, u32 left, Target running_pc,
-               bool in_delay_slot = false) {
-        const auto call_slow = reinterpret_cast<const void*>(&call_macro);
-        const VuUpperOp op = VectorUnits::decode_macro_arithmetic(item.in.raw);
-        if (op.run == nullptr || vector_units_ == nullptr) {
-            interpreted(item, address, left, running_pc, in_delay_slot, call_slow);
-            return;
-        }
-
-        const VuFields& fields = macro_fields_.emplace_back(op.fields);
-        e_.load32(x64::rcx, status_offset);
-        e_.alu(false, Alu::and_, x64::rcx, static_cast<s32>(cop0::status_cu2));
-        const Label unusable = e_.jump(Cond::equal);
-        // While VU0 runs a microprogram, the instruction waits for it to end, as the interpreter
-        // has it do, with the cycles before it spent first; calling the arithmetic straight away
-        // read VU0's registers before the microprogram had written them.
-        e_.mov64(x64::rdi, reinterpret_cast<u64>(vector_units_));
-        e_.call(reinterpret_cast<const void*>(&vu0_running));
-        e_.test(true, x64::rax, x64::rax);
-        const Label running = e_.jump(Cond::not_equal);
-        e_.mov64(x64::rdi, reinterpret_cast<u64>(&vector_units_->vu0()));
-        e_.mov64(x64::rsi, reinterpret_cast<u64>(&fields));
-        e_.call(reinterpret_cast<const void*>(op.run));
-        const Label done = e_.jump();
-
-        e_.bind(unusable);
-        e_.bind(running);
-        interpreted(item, address, left, running_pc, in_delay_slot, call_slow);
-        e_.bind(done);
-    }
-
-    // An FPU instruction is a direct call, without the interpreter's decoding and dispatch, once
-    // COP1 is known to be usable. It neither faults nor depends on time after that.
-    void fpu(const Item& item, u32 address, u32 left, Target running_pc,
-             bool in_delay_slot = false) {
-        e_.load32(x64::rcx, status_offset);
-        e_.alu(false, Alu::and_, x64::rcx, static_cast<s32>(cop0::status_cu1));
-        const Label unusable = e_.jump(Cond::equal);
-        e_.mov(true, x64::rdi, x64::rbx);
-        e_.mov32(x64::rsi, item.in.raw);
-        e_.call(reinterpret_cast<const void*>(ee_fpu_function(item.op)));
-        const Label done = e_.jump();
-
-        e_.bind(unusable);
-        interpreted(item, address, left, running_pc, in_delay_slot);
-        e_.bind(done);
-    }
-
-    // Native with a way out: an instruction that's usually simple, but may need the interpreter,
-    // as when it overflows or its coprocessor isn't usable.
-    void checked(const Item& item, u32 address, u32 left, Target running_pc,
-                 bool in_delay_slot = false) {
-        const EeInstruction in = item.in;
-        std::vector<Label> slow;
-
-        switch (item.op) {
-        case EeOp::Addi:
-            load32(x64::rax, in.rs());
-            e_.alu(false, Alu::add, x64::rax, static_cast<s32>(in.signed_immediate()));
-            slow.push_back(e_.jump(Cond::overflow));
-            if (in.rt() != 0) {
-                store_word(in.rt());
-            }
-            break;
-        case EeOp::Mtc1:
-            e_.load32(x64::rcx, status_offset);
-            e_.alu(false, Alu::and_, x64::rcx, static_cast<s32>(cop0::status_cu1));
-            slow.push_back(e_.jump(Cond::equal));
-            load32(x64::rax, in.rt());
-            e_.store32(fpr_offset(in.rd()), x64::rax);
-            break;
-        case EeOp::Mult:
-        case EeOp::Multu:
-        case EeOp::Mult1:
-        case EeOp::Multu1: {
-            multiplier_timing(in, slow);
-            const u32 lane = item.op == EeOp::Mult1 || item.op == EeOp::Multu1 ? 1 : 0;
-            const bool is_signed = item.op == EeOp::Mult || item.op == EeOp::Mult1;
-            load32(x64::rax, in.rs());
-            load32(x64::rcx, in.rt());
-            if (is_signed) {
-                e_.movsxd(x64::rax, x64::rax);
-                e_.movsxd(x64::rcx, x64::rcx);
-            }
-            // Either way the whole product is in the low 64 bits; HI and LO take its halves,
-            // sign-extended, and rd LO's, as store_ee_product() does.
-            e_.imul(true, x64::rax, x64::rcx);
-            e_.mov(true, x64::rcx, x64::rax);
-            e_.shift(true, Shift::shr, x64::rcx, 32);
-            e_.movsxd(x64::rcx, x64::rcx);
-            e_.store64(hi_offset(lane), x64::rcx);
-            e_.movsxd(x64::rax, x64::rax);
-            e_.store64(lo_offset(lane), x64::rax);
-            if (in.rd() != 0) {
-                store64(in.rd());
-            }
-            break;
-        }
-        case EeOp::Mfhi:
-        case EeOp::Mflo:
-            multiplier_timing(in, slow);
-            if (in.rd() != 0) {
-                e_.load64(x64::rax, item.op == EeOp::Mfhi ? hi_offset(0) : lo_offset(0));
-                store64(in.rd());
-            }
-            break;
-        case EeOp::Mthi:
-        case EeOp::Mtlo:
-            multiplier_timing(in, slow);
-            load64(x64::rax, in.rs());
-            e_.store64(item.op == EeOp::Mthi ? hi_offset(0) : lo_offset(0), x64::rax);
-            break;
-        default: // MFC1
-            e_.load32(x64::rcx, status_offset);
-            e_.alu(false, Alu::and_, x64::rcx, static_cast<s32>(cop0::status_cu1));
-            slow.push_back(e_.jump(Cond::equal));
-            if (in.rt() != 0) {
-                e_.load32(x64::rax, fpr_offset(in.rd()));
-                store_word(in.rt());
-            }
-            break;
-        }
-        const Label done = e_.jump();
-
-        for (const Label& label : slow) {
-            e_.bind(label);
-        }
-        interpreted(item, address, left, running_pc, in_delay_slot);
-        e_.bind(done);
-    }
-
-    // What the interpreter's wait_for_multiplier() does, for an instruction that waits for
-    // nothing: it goes to `slow`, for the interpreter to wait, if HI and LO or its multiplier
-    // pipe aren't ready by now, which is when the interpreter would see it, the cycles so far
-    // and those the block hasn't reported. Uses RCX and RDX.
-    void multiplier_timing(EeInstruction in, std::vector<Label>& slow) {
-        const ee_timing::Decoded d = ee_timing::decode(in.raw);
-        unreported(x64::rdx); // In 32 bits, as R14 carries cycles across links
-        e_.load32(x64::rcx, stall_offset);
-        e_.alu(true, Alu::add, x64::rdx, x64::rcx);
-        e_.load64(x64::rcx, cycles_offset);
-        e_.alu(true, Alu::add, x64::rdx, x64::rcx);
-        if (std::ranges::find(d.sources, ee_timing::hilo_register) != d.sources.end()) {
-            e_.load64(x64::rcx, hilo_ready_offset);
-            e_.alu(true, Alu::cmp, x64::rcx, x64::rdx);
-            slow.push_back(e_.jump(Cond::above));
-        }
-        if (d.multiplier != 0) {
-            e_.load64(x64::rcx, multiplier_free_offset(d.multiplier - 1u));
-            e_.alu(true, Alu::cmp, x64::rcx, x64::rdx);
-            slow.push_back(e_.jump(Cond::above));
-            e_.mov(true, x64::rcx, x64::rdx);
-            e_.alu(true, Alu::add, x64::rcx, static_cast<s32>(ee_timing::multiplier_busy));
-            e_.store64(multiplier_free_offset(d.multiplier - 1u), x64::rcx);
-        }
-        const u32 hilo_after = d.hilo_latency != 0 ? d.hilo_latency
-                               : d.destination == ee_timing::hilo_register ? d.latency
-                                                                           : 0;
-        if (hilo_after != 0) {
-            e_.alu(true, Alu::add, x64::rdx, static_cast<s32>(hilo_after));
-            e_.store64(hilo_ready_offset, x64::rdx);
-        }
-    }
-
-    void branch(const Item& item, const Item& delay, u32 address, u32 through_slot) {
-        const EeInstruction in = item.in;
-        const u32 link_value = address + 8;
-        const u32 relative_target = address + 4 + (static_cast<u32>(in.signed_immediate()) << 2);
-
-        std::optional<Cond> taken;
-        bool likely = false;
-        bool link_31 = false;
-        Target target = Target::fixed(relative_target);
-
-        switch (item.op) {
-        case EeOp::J:
-        case EeOp::Jal:
-            target = Target::fixed(((address + 4) & 0xF0000000) | (in.target() << 2));
-            link_31 = item.op == EeOp::Jal;
-            break;
-        case EeOp::Jr:
-        case EeOp::Jalr:
-            load32(x64::r12, in.rs());
-            target = Target::in_r12();
-            if (item.op == EeOp::Jalr && in.rd() != 0) {
-                e_.store64(gpr_offset(in.rd()), static_cast<s32>(link_value));
-            }
-            break;
-        case EeOp::Beq:
-        case EeOp::Beql:
-        case EeOp::Bne:
-        case EeOp::Bnel:
-            load64(x64::rax, in.rs());
-            load64(x64::rcx, in.rt());
-            e_.alu(true, Alu::cmp, x64::rax, x64::rcx);
-            taken = item.op == EeOp::Beq || item.op == EeOp::Beql ? Cond::equal : Cond::not_equal;
-            likely = item.op == EeOp::Beql || item.op == EeOp::Bnel;
-            break;
-        default:
-            load64(x64::rax, in.rs());
-            e_.test(true, x64::rax, x64::rax);
-            switch (item.op) {
-            case EeOp::Blez:
-            case EeOp::Blezl: taken = Cond::less_equal; break;
-            case EeOp::Bgtz:
-            case EeOp::Bgtzl: taken = Cond::greater; break;
-            case EeOp::Bltz:
-            case EeOp::Bltzl:
-            case EeOp::Bltzal:
-            case EeOp::Bltzall: taken = Cond::less; break;
-            default: taken = Cond::greater_equal; break;
-            }
-            likely = item.op == EeOp::Blezl || item.op == EeOp::Bgtzl || item.op == EeOp::Bltzl ||
-                     item.op == EeOp::Bgezl || item.op == EeOp::Bltzall || item.op == EeOp::Bgezall;
-            link_31 = item.op == EeOp::Bltzal || item.op == EeOp::Bgezal ||
-                      item.op == EeOp::Bltzall || item.op == EeOp::Bgezall;
-            break;
-        }
-
-        // BEQ with a register against itself, and BGEZ on R0, are always taken: they're how B and
-        // BAL are written. They go as jumps do, and pay as jumps do for being taken.
-        const bool always = ((item.op == EeOp::Beq || item.op == EeOp::Beql) && in.rs() == in.rt()) ||
-                            ((item.op == EeOp::Bgez || item.op == EeOp::Bgezl ||
-                              item.op == EeOp::Bgezal || item.op == EeOp::Bgezall) &&
-                             in.rs() == 0);
-        if (always) {
-            taken.reset();
-            likely = false;
-        }
-
-        // A conditional branch picks its next PC now, since the delay slot may change what it
-        // tested. Moves and stores leave the flags alone.
-        std::optional<std::pair<u32, u32>> ways;
-        if (taken && !likely) {
-            ways = std::pair{relative_target, link_value};
-            e_.mov32(x64::r12, link_value);
-            e_.mov32(x64::r13, relative_target);
-            e_.cmov(false, *taken, x64::r12, x64::r13);
-            target = Target::in_r12();
-        }
-        if (link_31) {
-            e_.store64(gpr_offset(31), static_cast<s32>(link_value));
-        }
-
-        std::optional<Label> not_taken;
-        const u32 counted_at_branch = counted_;
-        if (likely) {
-            not_taken = e_.jump(inverse(*taken));
-        }
-
-        // The delay slot.
-        counted_ = through_slot;
-        if (delay.kind == Kind::Native) {
-            native(delay.op, delay.in);
-        } else if (delay.kind == Kind::Memory) {
-            memory(delay, address + 4, 0, target, true);
-        } else if (delay.kind == Kind::Checked) {
-            checked(delay, address + 4, 0, target, true);
-        } else if (delay.kind == Kind::Macro) {
-            macro(delay, address + 4, 0, target, true);
-        } else if (delay.kind == Kind::Fpu) {
-            fpu(delay, address + 4, 0, target, true);
-        } else {
-            interpreted(delay, address + 4, 0, target, true);
-        }
-        if (ways && ways->first == ways->second) {
-            // A branch to the word after its slot goes on there either way, so whether it was
-            // taken can't be told from where it goes; it's charged as not taken.
-            leave(Target::fixed(ways->first));
-        } else if (ways) {
-            leave(target, ways, costs_->taken);
-        } else {
-            counted_ += costs_->taken;
-            leave(target);
-        }
-
-        if (not_taken) {
-            // A likely branch that isn't taken skips its delay slot.
-            e_.bind(*not_taken);
-            counted_ = counted_at_branch + costs_->skipped;
-            leave(Target::fixed(address + 8));
-        }
-    }
-
-    // A block that stops early has already reported its cycles to the interpreter.
-    void finish_exits() {
-        if (stops_.empty()) {
-            return;
-        }
-        for (const Label& stop : stops_) {
-            e_.bind(stop);
-        }
-        e_.mov32(x64::rax, 0);
-        e_.jump_to(exit_);
-    }
-
-    void load64(Reg dst, u32 reg) {
-        if (reg == 0) {
-            e_.mov32(dst, 0);
-        } else {
-            e_.load64(dst, gpr_offset(reg));
-        }
-    }
-    void load32(Reg dst, u32 reg) {
-        if (reg == 0) {
-            e_.mov32(dst, 0);
-        } else {
-            e_.load32(dst, gpr_offset(reg));
-        }
-    }
-    // Writes the low 32 bits of RAX, sign-extended, as the interpreter's write_word() does.
-    void store_word(u32 reg) {
-        e_.movsxd(x64::rax, x64::rax);
-        e_.store64(gpr_offset(reg), x64::rax);
-    }
-    void store64(u32 reg) { e_.store64(gpr_offset(reg), x64::rax); }
-
-    void shift_word(Shift op, u32 rd, u32 rt, u8 amount) {
-        load32(x64::rax, rt);
-        e_.shift(false, op, x64::rax, amount);
-        store_word(rd);
-    }
-    void shift_word_variable(Shift op, u32 rd, u32 rt, u32 rs) {
-        load32(x64::rcx, rs);
-        load32(x64::rax, rt);
-        e_.shift(false, op, x64::rax);
-        store_word(rd);
-    }
-    void shift_doubleword(Shift op, u32 rd, u32 rt, u8 amount) {
-        load64(x64::rax, rt);
-        e_.shift(true, op, x64::rax, amount);
-        store64(rd);
-    }
-    void shift_doubleword_variable(Shift op, u32 rd, u32 rt, u32 rs) {
-        load32(x64::rcx, rs);
-        load64(x64::rax, rt);
-        e_.shift(true, op, x64::rax);
-        store64(rd);
-    }
-    void arithmetic_word(Alu op, u32 rd, u32 rs, u32 rt) {
-        load32(x64::rax, rs);
-        load32(x64::rcx, rt);
-        e_.alu(false, op, x64::rax, x64::rcx);
-        store_word(rd);
-    }
-    void arithmetic_doubleword(Alu op, u32 rd, u32 rs, u32 rt) {
-        load64(x64::rax, rs);
-        load64(x64::rcx, rt);
-        e_.alu(true, op, x64::rax, x64::rcx);
-        store64(rd);
-    }
-    void set_if(Cond cond, u32 rd, u32 rs, u32 rt) {
-        load64(x64::rax, rs);
-        load64(x64::rcx, rt);
-        e_.alu(true, Alu::cmp, x64::rax, x64::rcx);
-        e_.set(cond, x64::rax);
-        store64(rd);
-    }
-    void set_if_immediate(Cond cond, u32 rt, u32 rs, s32 immediate) {
-        load64(x64::rax, rs);
-        e_.alu(true, Alu::cmp, x64::rax, immediate);
-        e_.set(cond, x64::rax);
-        store64(rt);
-    }
-    void logic_immediate(Alu op, u32 rt, u32 rs, u32 immediate) {
-        load64(x64::rax, rs);
-        e_.alu(true, op, x64::rax, static_cast<s32>(immediate));
-        store64(rt);
-    }
-    // Copies RS to RD if RT is zero, or isn't.
-    void move_if(bool zero, u32 rd, u32 rs, u32 rt) {
-        load64(x64::rcx, rt);
-        e_.test(true, x64::rcx, x64::rcx);
-        const Label skip = e_.jump(zero ? Cond::not_equal : Cond::equal);
-        load64(x64::rax, rs);
-        store64(rd);
-        e_.bind(skip);
-    }
-
-    // The register an instruction writes, or none for one that only has other effects.
-    static std::optional<u32> destination(EeOp op, EeInstruction in) {
-        switch (op) {
-        case EeOp::Sync:
-        case EeOp::Cache:
-        case EeOp::Pref: return std::nullopt;
-        case EeOp::Addiu:
-        case EeOp::Daddiu:
-        case EeOp::Slti:
-        case EeOp::Sltiu:
-        case EeOp::Andi:
-        case EeOp::Ori:
-        case EeOp::Xori:
-        case EeOp::Lui: return in.rt();
-        default: return in.rd();
-        }
-    }
-
-    void native(EeOp op, EeInstruction in) {
-        const u32 rs = in.rs();
-        const u32 rt = in.rt();
-        const u32 rd = in.rd();
-        const auto sa = static_cast<u8>(in.sa());
-        const auto immediate = static_cast<s32>(in.signed_immediate());
-        const u32 zero_extended = in.immediate();
-
-        // A result for R0 is thrown away, and these have no other effect.
-        if (destination(op, in) == 0u) {
-            return;
-        }
-
-        switch (op) {
-        case EeOp::Sll: shift_word(Shift::shl, rd, rt, sa); break;
-        case EeOp::Srl: shift_word(Shift::shr, rd, rt, sa); break;
-        case EeOp::Sra: shift_word(Shift::sar, rd, rt, sa); break;
-        case EeOp::Sllv: shift_word_variable(Shift::shl, rd, rt, rs); break;
-        case EeOp::Srlv: shift_word_variable(Shift::shr, rd, rt, rs); break;
-        case EeOp::Srav: shift_word_variable(Shift::sar, rd, rt, rs); break;
-        case EeOp::Dsll: shift_doubleword(Shift::shl, rd, rt, sa); break;
-        case EeOp::Dsrl: shift_doubleword(Shift::shr, rd, rt, sa); break;
-        case EeOp::Dsra: shift_doubleword(Shift::sar, rd, rt, sa); break;
-        case EeOp::Dsll32: shift_doubleword(Shift::shl, rd, rt, static_cast<u8>(sa + 32)); break;
-        case EeOp::Dsrl32: shift_doubleword(Shift::shr, rd, rt, static_cast<u8>(sa + 32)); break;
-        case EeOp::Dsra32: shift_doubleword(Shift::sar, rd, rt, static_cast<u8>(sa + 32)); break;
-        case EeOp::Dsllv: shift_doubleword_variable(Shift::shl, rd, rt, rs); break;
-        case EeOp::Dsrlv: shift_doubleword_variable(Shift::shr, rd, rt, rs); break;
-        case EeOp::Dsrav: shift_doubleword_variable(Shift::sar, rd, rt, rs); break;
-
-        case EeOp::Movz: move_if(true, rd, rs, rt); break;
-        case EeOp::Movn: move_if(false, rd, rs, rt); break;
-
-        case EeOp::Addu: arithmetic_word(Alu::add, rd, rs, rt); break;
-        case EeOp::Subu: arithmetic_word(Alu::sub, rd, rs, rt); break;
-        case EeOp::Daddu: arithmetic_doubleword(Alu::add, rd, rs, rt); break;
-        case EeOp::Dsubu: arithmetic_doubleword(Alu::sub, rd, rs, rt); break;
-        case EeOp::And: arithmetic_doubleword(Alu::and_, rd, rs, rt); break;
-        case EeOp::Or: arithmetic_doubleword(Alu::or_, rd, rs, rt); break;
-        case EeOp::Xor: arithmetic_doubleword(Alu::xor_, rd, rs, rt); break;
-        case EeOp::Nor:
-            load64(x64::rax, rs);
-            load64(x64::rcx, rt);
-            e_.alu(true, Alu::or_, x64::rax, x64::rcx);
-            e_.not_(true, x64::rax);
-            store64(rd);
-            break;
-        case EeOp::Slt: set_if(Cond::less, rd, rs, rt); break;
-        case EeOp::Sltu: set_if(Cond::below, rd, rs, rt); break;
-
-        case EeOp::Addiu:
-            load32(x64::rax, rs);
-            e_.alu(false, Alu::add, x64::rax, immediate);
-            store_word(rt);
-            break;
-        case EeOp::Daddiu:
-            load64(x64::rax, rs);
-            e_.alu(true, Alu::add, x64::rax, immediate);
-            store64(rt);
-            break;
-        case EeOp::Slti: set_if_immediate(Cond::less, rt, rs, immediate); break;
-        case EeOp::Sltiu: set_if_immediate(Cond::below, rt, rs, immediate); break;
-        case EeOp::Andi: logic_immediate(Alu::and_, rt, rs, zero_extended); break;
-        case EeOp::Ori: logic_immediate(Alu::or_, rt, rs, zero_extended); break;
-        case EeOp::Xori: logic_immediate(Alu::xor_, rt, rs, zero_extended); break;
-        case EeOp::Lui: e_.store64(gpr_offset(rt), static_cast<s32>(zero_extended << 16)); break;
-
-        default: break;
-        }
-    }
-
-    Emitter& e_;
-    const u8* exit_;
-    VectorUnits* vector_units_;
-    std::deque<VuFields>& macro_fields_;
-    std::deque<EeJit::ChainLink>& chain_links_;
-    std::array<const u8*, 2> link_checks_;
-    u32 counted_ = 0; // Cycles so far in the block, by its costs
-    const Costs* costs_ = nullptr;
-    std::size_t linked_entry_ = 0;
-    std::vector<Label> stops_;
+// One instruction of a block, and how the block treats it.
+struct Item {
+    EeInstruction in;
+    EeOp op;
+    Kind kind;
 };
 
-// The front end of the JIT's IR (docs/jit-ir.md): a block's instructions as IR, doing just what
-// BlockCompiler's code does, so that a back end for any host can compile them.
+// What a block's instructions cost, worked out before it's compiled: the cycles through each,
+// and what leaving it costs more by a taken branch or jump, or by a branch-likely that skips its
+// delay slot. With a branch at the end, the costs at most come to 255 cycles.
+struct Costs {
+    std::vector<u32> through;
+    u32 taken = 0;
+    u32 skipped = 0;
+    u32 most() const { return through.back() + std::max(taken, skipped); }
+};
+
+// The register an instruction writes, or none for one that only has other effects.
+std::optional<u32> destination(EeOp op, EeInstruction in) {
+    switch (op) {
+    case EeOp::Sync:
+    case EeOp::Cache:
+    case EeOp::Pref: return std::nullopt;
+    case EeOp::Addiu:
+    case EeOp::Daddiu:
+    case EeOp::Slti:
+    case EeOp::Sltiu:
+    case EeOp::Andi:
+    case EeOp::Ori:
+    case EeOp::Xori:
+    case EeOp::Lui: return in.rt();
+    default: return in.rd();
+    }
+}
+
+// The front end of the JIT's IR (docs/jit-ir.md): a block's instructions as IR, for a back end for
+// any host to compile.
 class IrBuilder {
 public:
-    using Item = BlockCompiler::Item;
-    using Costs = BlockCompiler::Costs;
-
     IrBuilder(VectorUnits* vector_units, std::deque<VuFields>& macro_fields)
         : vector_units_{vector_units}, macro_fields_{macro_fields} {}
 
     ir::Block build(u32 start, std::span<const Item> items, const Costs& costs) {
         costs_ = &costs;
+        block_.operations.reserve(items.size() * 8);
         const auto count = static_cast<u32>(items.size());
         for (u32 i = 0; i < count; ++i) {
             const Item& item = items[i];
@@ -1110,7 +366,7 @@ private:
 
     // The interpreter's call: the instruction, its address, the cycles unreported, and those the
     // block has left, with the delay-slot flag.
-    std::vector<ir::Arg> call_args(const Item& item, u32 address, u32 left, bool in_delay_slot) {
+    ir::Args call_args(const Item& item, u32 address, u32 left, bool in_delay_slot) {
         using ArgKind = ir::Arg::Kind;
         return {{ArgKind::jit, 0},
                 {ArgKind::state, 0},
@@ -1367,10 +623,8 @@ private:
         case EeOp::Beql:
         case EeOp::Bne:
         case EeOp::Bnel: {
-            const ir::Value equal = binary(ir::Op::Eq, gpr64(in.rs()), gpr64(in.rt()));
-            taken = item.op == EeOp::Beq || item.op == EeOp::Beql
-                        ? equal
-                        : binary(ir::Op::Xor, equal, constant(1));
+            taken = binary(item.op == EeOp::Beq || item.op == EeOp::Beql ? ir::Op::Eq : ir::Op::Ne,
+                           gpr64(in.rs()), gpr64(in.rt()));
             likely = item.op == EeOp::Beql || item.op == EeOp::Bnel;
             break;
         }
@@ -1385,9 +639,7 @@ private:
             case EeOp::Bltzl:
             case EeOp::Bltzal:
             case EeOp::Bltzall: taken = binary(ir::Op::Lt, value, constant(0)); break;
-            default:
-                taken = binary(ir::Op::Xor, binary(ir::Op::Lt, value, constant(0)), constant(1));
-                break;
+            default: taken = binary(ir::Op::Ge, value, constant(0)); break;
             }
             likely = item.op == EeOp::Blezl || item.op == EeOp::Bgtzl || item.op == EeOp::Bltzl ||
                      item.op == EeOp::Bgezl || item.op == EeOp::Bltzall || item.op == EeOp::Bgezall;
@@ -1423,7 +675,14 @@ private:
         }
         if (likely) {
             // A likely branch that isn't taken skips its delay slot.
-            const ir::Value not_taken = binary(ir::Op::Xor, taken, constant(1));
+            const ir::Op test = block_.operations[taken].op;
+            const ir::Value first = block_.operations[taken].a;
+            const ir::Value second = block_.operations[taken].b;
+            const ir::Op inverse = test == ir::Op::Eq   ? ir::Op::Ne
+                                   : test == ir::Op::Ne ? ir::Op::Eq
+                                   : test == ir::Op::Lt ? ir::Op::Ge
+                                                        : ir::Op::Lt;
+            const ir::Value not_taken = binary(inverse, first, second);
             add({.op = ir::Op::ExitIf, .b = not_taken, .imm = link_value});
             block_.operations.back().counted = counted_ + costs_->skipped;
         }
@@ -1463,7 +722,7 @@ private:
         const u64 sa = in.sa();
         const u64 immediate = extended(static_cast<s32>(in.signed_immediate()));
         const u64 zero_extended = in.immediate();
-        if (BlockCompiler::destination(op, in) == 0u) {
+        if (destination(op, in) == 0u) {
             return;
         }
         const auto shift = [&](ir::Op kind, u32 to, ir::Value value, ir::Value amount) {
@@ -1540,9 +799,9 @@ private:
 // and HI and LO, the interpreter's path charges as it goes. So it's an estimate, as the playable
 // emulator's timing may be (docs/layers.md). With `unit`, each instruction costs one cycle, as
 // the interpreter charges without timing, so that the two can be held to the same results.
-BlockCompiler::Costs block_costs(u32 start, std::span<const BlockCompiler::Item> items,
+Costs block_costs(u32 start, std::span<const Item> items,
                                  bool unit) {
-    BlockCompiler::Costs costs;
+    Costs costs;
     const auto count = static_cast<u32>(items.size());
     if (unit) {
         for (u32 i = 0; i < count; ++i) {
@@ -1619,9 +878,6 @@ void pad_record(std::vector<u8>& out, std::size_t start) {
 EeJit::EeJit(Bus& bus, VectorUnits* vector_units)
     : bus_{bus}, vector_units_{vector_units}, interpreter_{bus, vector_units} {
     interpreter_.skip_poll_loops(true); // The JIT is the playable emulator's
-    if (const char* ir = std::getenv("PS2EMU_JIT_IR"); ir != nullptr && ir[0] == '1') {
-        use_ir_ = true;
-    }
     void* memory = mmap(nullptr, code_size, PROT_READ | PROT_WRITE | PROT_EXEC,
                         MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     if (memory == MAP_FAILED) {
@@ -1647,6 +903,18 @@ EeJit::~EeJit() {
 
 // The way in and out of blocks. It saves what the ABI asks a callee to keep, then jumps to the
 // block, which jumps back to the exit with the cycles it hasn't reported in RAX.
+ir::EvalContext EeJit::eval_context(EeState& state) {
+    return {reinterpret_cast<u8*>(&state),
+            this,
+            reinterpret_cast<const u8*>(fast_pages_),
+            pc_offset,
+            next_pc_offset,
+            load_table_offset,
+            store_table_offset,
+            page_bits,
+            static_cast<u32>(fast_page_entries)};
+}
+
 void EeJit::write_trampoline() {
     Emitter e{code_};
 
@@ -1692,10 +960,29 @@ void EeJit::write_trampoline() {
         e.append(assemble_link_check(e.here(), check, dynamic));
     }
 
+    // Where the IR's exits go when their link doesn't hold, with the link in RCX and the cycles
+    // counted in EDX: through chain(), or back to the run.
+    unlinked_ = e.here();
+    e.mov(true, x64::rdi, x64::rbp);
+    e.mov(true, x64::rsi, x64::rbx);
+    e.alu(false, Alu::sub, x64::rdx, x64::r14);
+    e.call(reinterpret_cast<const void*>(&call_chain));
+    e.test(true, x64::rax, x64::rax);
+    const Label onward = e.jump(Cond::not_equal);
+    e.jump_to(code_.data() + exit); // Nothing left to report, as RAX says
+    e.bind(onward);
+    e.mov(true, x64::r15, x64::rdx);
+    e.jump_to(x64::rax);
+
     enter_ = reinterpret_cast<u64 (*)(EeState*, EeJit*, const u8*, FastPages*)>(code_.data());
     exit_ = code_.data() + exit;
     blocks_start_ = (e.size() + 15) & ~std::size_t{15};
     code_used_ = blocks_start_;
+
+    ir_runtime_.emplace(ir::X64Runtime{
+        pc_offset, next_pc_offset, load_table_offset, store_table_offset, page_bits,
+        static_cast<u32>(fast_page_entries), exit_, link_checks_, unlinked_,
+        [this] { return reinterpret_cast<u64>(&chain_links_.emplace_back()); }});
 }
 
 // Describes the frame every block runs in, so that an exception can unwind through a block, as
@@ -1889,27 +1176,27 @@ std::unique_ptr<EeJit::Block> EeJit::build(u32 virtual_start, u32 physical_start
 
     // Gather the block: up to a branch and its delay slot, an instruction that may change the
     // flow, the end of the page or the longest block.
-    std::vector<BlockCompiler::Item> items;
+    std::vector<Item> items;
     const u32 words_left = words_per_page - (physical_start & page_offset_mask) / 4;
     const auto fetch = [&](u32 index) {
         u32 raw;
         std::memcpy(&raw, host + index * 4, sizeof(raw));
         const EeInstruction in{raw};
         const EeOp op = decode_ee(in);
-        return BlockCompiler::Item{in, op, classify(op, in, virtual_start + index * 4)};
+        return Item{in, op, classify(op, in, virtual_start + index * 4)};
     };
 
     End end = End::Longest;
     u16 end_op = 0;
     for (u32 i = 0; i < most && i < words_left; ++i) {
-        const BlockCompiler::Item item = fetch(i);
+        const Item item = fetch(i);
         if (item.kind == Kind::Branch) {
             // The delay slot must be on the same page, within the length, and something a block
             // can run there.
             end = End::BranchAlone;
             end_op = static_cast<u16>(item.op);
             if (i + 1 < words_left && i + 1 < most) {
-                const BlockCompiler::Item delay = fetch(i + 1);
+                const Item delay = fetch(i + 1);
                 if (delay.kind == Kind::Native || delay.kind == Kind::Memory ||
                     delay.kind == Kind::Checked || delay.kind == Kind::Macro ||
                     delay.kind == Kind::Fpu || delay.kind == Kind::Interpreted) {
@@ -1932,7 +1219,7 @@ std::unique_ptr<EeJit::Block> EeJit::build(u32 virtual_start, u32 physical_start
     }
     // A call out is told the cycles the block has left in eight bits, so a block that would
     // cost more stops sooner, never between a branch and its slot.
-    BlockCompiler::Costs costs = block_costs(virtual_start, items, unit_costs_);
+    Costs costs = block_costs(virtual_start, items, unit_costs_);
     while (!items.empty() && costs.most() > 0xFF) {
         items.pop_back();
         while (!items.empty() && items.back().kind == Kind::Branch) {
@@ -1951,38 +1238,19 @@ std::unique_ptr<EeJit::Block> EeJit::build(u32 virtual_start, u32 physical_start
     block->end = static_cast<u8>(end);
     block->end_op = end_op;
 
-    if (!items.empty() && use_ir_) {
+    if (!items.empty()) {
         const ir::Block block_ir =
             IrBuilder{vector_units_, macro_fields_}.build(virtual_start, items, costs);
-        const ir::X64Runtime runtime{
-            pc_offset,
-            next_pc_offset,
-            load_table_offset,
-            store_table_offset,
-            page_bits,
-            static_cast<u32>(fast_page_entries),
-            exit_,
-            link_checks_,
-            reinterpret_cast<const void*>(&call_chain),
-            [this] { return reinterpret_cast<u64>(&chain_links_.emplace_back()); }};
-        const auto compiled = ir::compile_x64(block_ir, runtime, code_.data() + code_used_);
-        if (compiled && compiled->bytes.size() <= largest_block_code) {
-            std::memcpy(code_.data() + code_used_, compiled->bytes.data(), compiled->bytes.size());
+        if (evaluate_ir_) {
+            // Nothing to run, but it has to look compiled: run() evaluates it instead.
+            block->code = code_.data() + blocks_start_;
+            block->ir = std::make_unique<const ir::Block>(block_ir);
+        } else if (const auto placed = ir_backend_.compile(
+                       block_ir, *ir_runtime_, code_.subspan(code_used_, largest_block_code))) {
             block->code = code_.data() + code_used_;
-            block->linked = block->code + compiled->linked_entry;
-            note_compiled_code(block->code, compiled->bytes.size(), "ee", virtual_start);
-            code_used_ = (code_used_ + compiled->bytes.size() + 15) & ~std::size_t{15};
-        }
-    } else if (!items.empty()) {
-        Emitter emitter{code_.subspan(code_used_, largest_block_code)};
-        BlockCompiler compiler{emitter,       exit_,        vector_units_,
-                               macro_fields_, chain_links_, link_checks_};
-        compiler.compile(virtual_start, items, costs);
-        if (!emitter.overflowed()) {
-            block->code = code_.data() + code_used_;
-            block->linked = block->code + compiler.linked_entry();
-            note_compiled_code(block->code, emitter.size(), "ee", virtual_start);
-            code_used_ = (code_used_ + emitter.size() + 15) & ~std::size_t{15};
+            block->linked = block->code + placed->linked_entry;
+            note_compiled_code(block->code, placed->size, "ee", virtual_start);
+            code_used_ = (code_used_ + placed->size + 15) & ~std::size_t{15};
         }
     }
 
@@ -2319,7 +1587,9 @@ u64 EeJit::run(EeState& state, u64 max_cycles) {
         count_end(*block);
         choose_fast_pages(state);
         check_link_epoch(state);
-        const u64 unsynced = enter_(&state, this, block->code, fast_pages_);
+        const u64 unsynced =
+            block->ir ? ir::evaluate(*block->ir, eval_context(state))
+                      : enter_(&state, this, block->code, fast_pages_);
         interpreter_.spend(state, static_cast<u32>(unsynced));
     }
     return interpreter_.take_elapsed_cycles();

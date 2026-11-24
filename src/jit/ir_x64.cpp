@@ -25,14 +25,15 @@ bool fits_imm32(u64 value) {
 
 class Compiler {
 public:
-    Compiler(const Block& block, const X64Runtime& runtime, const u8* at)
-        : ops_{block.operations}, rt_{runtime} {
+    Compiler(const Block& block, const X64Runtime& runtime, CodeHolder& code, const u8* at)
+        : ops_{block.operations}, rt_{runtime}, code_{code} {
+        code_.reset(ResetPolicy::kSoft);
         code_.init(Environment::host(), reinterpret_cast<std::uint64_t>(at));
         code_.attach(&a_);
         stop_ = a_.newLabel();
     }
 
-    std::optional<X64Code> compile() {
+    std::optional<X64Backend::Placed> compile(std::span<u8> into) {
         analyse();
         a_.mov(x86::r14d, 0); // Nothing reported yet
         const std::size_t linked_entry = a_.offset();
@@ -51,9 +52,12 @@ public:
             code_.relocateToBase(code_.baseAddress()) != kErrorOk) {
             return std::nullopt;
         }
-        X64Code out{std::vector<u8>(code_.codeSize()), linked_entry};
-        code_.copyFlattenedData(out.bytes.data(), out.bytes.size());
-        return out;
+        const std::size_t size = code_.codeSize();
+        if (size > into.size()) {
+            return std::nullopt;
+        }
+        code_.copyFlattenedData(into.data(), size);
+        return X64Backend::Placed{size, linked_entry};
     }
 
 private:
@@ -95,10 +99,44 @@ private:
                 calls.push_back(i);
             }
         }
+        // A compare whose only use is a guard, a conditional exit or a select straight after it,
+        // constants aside, sets the flags that one tests, rather than a value.
+        fused_.assign(count, false);
+        fused_into_.assign(count, none);
+        for (u32 i = 0; i < count; ++i) {
+            if (!is_compare(ops_[i].op)) {
+                continue;
+            }
+            u32 j = i + 1;
+            while (j < count && ops_[j].op == Op::Const) {
+                ++j;
+            }
+            if (j >= count || last_use_[i] != j) {
+                continue;
+            }
+            const Operation& user = ops_[j];
+            const bool tests = (user.op == Op::Guard && user.a == i) ||
+                               (user.op == Op::ExitIf && user.b == i) ||
+                               (user.op == Op::Select && user.a == i && user.b != i && user.c != i);
+            if (tests) {
+                fused_[i] = true;
+                fused_into_[j] = i;
+                for (const Value v : {ops_[i].a, ops_[i].b}) {
+                    last_use_[v] = std::max(last_use_[v], j);
+                }
+            }
+        }
+
+        // A value outlives a call if the first call after it comes before its last use.
         spilled_.assign(count, false);
-        for (u32 v = 0; v < count; ++v) {
-            spilled_[v] = std::ranges::any_of(
-                calls, [&](u32 call) { return v < call && call < last_use_[v]; });
+        u32 next_call = std::numeric_limits<u32>::max();
+        auto call = calls.rbegin();
+        for (u32 v = count; v-- > 0;) {
+            while (call != calls.rend() && *call > v) {
+                next_call = *call;
+                ++call;
+            }
+            spilled_[v] = next_call < last_use_[v];
         }
     }
 
@@ -118,6 +156,14 @@ private:
         for (const Value v : {o.a, o.b, o.c}) {
             if (v != none && last_use_[v] <= i) {
                 free(v);
+            }
+        }
+        if (fused_into_[i] != none) {
+            const Operation& test = ops_[fused_into_[i]];
+            for (const Value v : {test.a, test.b}) {
+                if (last_use_[v] <= i) {
+                    free(v);
+                }
             }
         }
         if (o.op == Op::End) {
@@ -168,6 +214,46 @@ private:
     }
 
     bool is_constant(Value v) const { return ops_[v].op == Op::Const; }
+
+    static bool is_compare(Op op) {
+        return op == Op::Lt || op == Op::Ltu || op == Op::Gtu || op == Op::Eq || op == Op::Ne ||
+               op == Op::Ge || op == Op::Overflow32;
+    }
+
+    // Sets the flags as fused compare `i` would test them, and says which condition is true.
+    std::optional<x86::CondCode> flags_of(u32 i) {
+        const Operation& o = ops_[i];
+        const auto a = in_reg(o.a);
+        if (!a) {
+            return std::nullopt;
+        }
+        if (o.op == Op::Overflow32) {
+            const auto b = in_reg(o.b);
+            if (!b) {
+                return std::nullopt;
+            }
+            a_.mov(x86::ecx, a->r32());
+            a_.add(x86::ecx, b->r32());
+            return x86::CondCode::kO;
+        }
+        if (is_constant(o.b) && fits_imm32(constant_of(o.b))) {
+            a_.cmp(*a, Imm(static_cast<s64>(constant_of(o.b))));
+        } else {
+            const auto b = in_reg(o.b);
+            if (!b) {
+                return std::nullopt;
+            }
+            a_.cmp(*a, *b);
+        }
+        switch (o.op) {
+        case Op::Lt: return x86::CondCode::kL;
+        case Op::Ltu: return x86::CondCode::kB;
+        case Op::Gtu: return x86::CondCode::kA;
+        case Op::Eq: return x86::CondCode::kE;
+        case Op::Ne: return x86::CondCode::kNE;
+        default: return x86::CondCode::kGE;
+        }
+    }
     u64 constant_of(Value v) const { return ops_[v].imm; }
 
     void move_constant(const Gp& dst, u64 value) {
@@ -202,7 +288,11 @@ private:
     // is its last use, or a fresh one with a copy.
     std::optional<Gp> take(Value v, u32 i) {
         const Operation& o = ops_[i];
-        const int uses = (o.a == v) + (o.b == v) + (o.c == v);
+        int uses = (o.a == v) + (o.b == v) + (o.c == v);
+        if (fused_into_[i] != none) {
+            const Operation& test = ops_[fused_into_[i]];
+            uses += (test.a == v) + (test.b == v);
+        }
         if (homes_[v].kind == Home::Kind::reg && last_use_[v] == i && uses == 1) {
             const u32 r = homes_[v].index;
             homes_[v].kind = Home::Kind::none;
@@ -304,31 +394,19 @@ private:
         return true;
     }
 
-    // Leaves for the next block: straight on through the link check if the link holds, or
-    // through the JIT's chain(), or back to the run.
+    // Leaves for the next block: straight on if the link holds, or through the guest JIT's
+    // shared routine. The link check can change EDX, so it's set again for that.
     void leave(bool dynamic, u32 counted) {
-        const u64 link = rt_.new_link();
         const Label unlinked = a_.newLabel();
-        const Label onward = a_.newLabel();
-        a_.mov(x86::rcx, Imm(link));
+        a_.mov(x86::rcx, Imm(rt_.new_link()));
         a_.mov(x86::edx, Imm(counted));
         a_.call(Imm(reinterpret_cast<std::uint64_t>(rt_.link_checks[dynamic ? 1 : 0])));
         a_.test(x86::rax, x86::rax);
         a_.jz(unlinked);
         a_.jmp(x86::rax);
         a_.bind(unlinked);
-        a_.mov(x86::rdi, x86::rbp);
-        a_.mov(x86::rsi, x86::rbx);
-        unreported(x86::rdx, counted);
-        a_.mov(x86::rcx, Imm(link));
-        a_.mov(x86::rax, Imm(reinterpret_cast<std::uint64_t>(rt_.chain)));
-        a_.call(x86::rax);
-        a_.test(x86::rax, x86::rax);
-        a_.jnz(onward);
-        a_.jmp(Imm(reinterpret_cast<std::uint64_t>(rt_.exit))); // Nothing left to report
-        a_.bind(onward);
-        a_.mov(x86::r15, x86::rdx);
-        a_.jmp(x86::rax);
+        a_.mov(x86::edx, Imm(counted));
+        a_.jmp(Imm(reinterpret_cast<std::uint64_t>(rt_.unlinked)));
     }
 
     // A two-operand operation, into a register holding a.
@@ -396,6 +474,9 @@ private:
 
     bool emit(u32 i) {
         const Operation& o = ops_[i];
+        if (fused_[i]) {
+            return true; // Its user sets and tests the flags
+        }
         switch (o.op) {
         case Op::Const: homes_[i] = {Home::Kind::constant, 0}; return true;
         case Op::StateAddr: {
@@ -515,7 +596,19 @@ private:
         case Op::Ltu: return compare(i, o, [&](const Gp& d) { a_.setb(d); });
         case Op::Gtu: return compare(i, o, [&](const Gp& d) { a_.seta(d); });
         case Op::Eq: return compare(i, o, [&](const Gp& d) { a_.sete(d); });
+        case Op::Ne: return compare(i, o, [&](const Gp& d) { a_.setne(d); });
+        case Op::Ge: return compare(i, o, [&](const Gp& d) { a_.setge(d); });
         case Op::Select: {
+            if (fused_into_[i] != none) {
+                const auto chosen = in_reg(o.b);
+                const auto dst = chosen ? take(o.c, i) : std::nullopt;
+                const auto condition = dst ? flags_of(o.a) : std::nullopt;
+                if (!condition) {
+                    return false;
+                }
+                a_.cmov(*condition, *dst, *chosen);
+                return settle(i);
+            }
             const auto test = in_reg(o.a);
             const auto chosen = test ? in_reg(o.b) : std::nullopt;
             const auto dst = chosen ? take(o.c, i) : std::nullopt;
@@ -549,6 +642,14 @@ private:
         }
         case Op::Begin: groups_.push_back({a_.newLabel(), a_.newLabel(), i}); return true;
         case Op::Guard: {
+            if (fused_into_[i] != none) {
+                const auto condition = flags_of(o.a);
+                if (!condition) {
+                    return false;
+                }
+                a_.j(*condition, groups_.back().fallback);
+                return true;
+            }
             const auto condition = in_reg(o.a);
             if (!condition) {
                 return false;
@@ -662,13 +763,21 @@ private:
             leave(o.a != none, o.counted);
             return true;
         case Op::ExitIf: {
-            const auto condition = in_reg(o.b);
-            if (!condition) {
-                return false;
-            }
             const Label on = a_.newLabel();
-            a_.test(*condition, *condition);
-            a_.jz(on);
+            if (fused_into_[i] != none) {
+                const auto condition = flags_of(o.b);
+                if (!condition) {
+                    return false;
+                }
+                a_.j(x86::negateCond(*condition), on);
+            } else {
+                const auto condition = in_reg(o.b);
+                if (!condition) {
+                    return false;
+                }
+                a_.test(*condition, *condition);
+                a_.jz(on);
+            }
             store_pc_fixed(static_cast<u32>(o.imm));
             leave(false, o.counted);
             a_.bind(on);
@@ -690,12 +799,14 @@ private:
 
     const std::vector<Operation>& ops_;
     const X64Runtime& rt_;
-    CodeHolder code_;
+    CodeHolder& code_;
     x86::Assembler a_;
     Label stop_;
     bool stop_used_ = false;
     std::vector<u32> last_use_;
     std::vector<bool> spilled_;
+    std::vector<bool> fused_;       // A compare its user makes
+    std::vector<Value> fused_into_; // For a user, the compare it makes
     std::vector<Home> homes_;
     std::array<bool, pool.size()> busy_{};
     std::array<bool, spill_slots> slot_busy_{};
@@ -706,8 +817,16 @@ private:
 
 } // namespace
 
-std::optional<X64Code> compile_x64(const Block& block, const X64Runtime& runtime, const u8* at) {
-    return Compiler{block, runtime, at}.compile();
+struct X64Backend::Buffers {
+    CodeHolder code;
+};
+
+X64Backend::X64Backend() : buffers_{std::make_unique<Buffers>()} {}
+X64Backend::~X64Backend() = default;
+
+std::optional<X64Backend::Placed> X64Backend::compile(const Block& block, const X64Runtime& runtime,
+                                                      std::span<u8> into) {
+    return Compiler{block, runtime, buffers_->code, into.data()}.compile(into);
 }
 
 } // namespace ir
