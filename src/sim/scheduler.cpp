@@ -62,7 +62,7 @@ Tick Scheduler::run_until(Tick target, Tick may_pass) {
             slice_end = runner_up + slice_;
         }
 
-        const Tick next_event = events_.empty() ? never : events_.begin()->first.time;
+        const Tick next_event = events_.empty() ? never : events_.front().id.time;
         const Tick next_process = next == nullptr ? never : next->now();
 
         if (next_event < target && next_event <= next_process) {
@@ -134,7 +134,8 @@ void Scheduler::stop() {
 
 EventId Scheduler::schedule(Tick time, Event event) {
     const EventId id{time, next_sequence_++};
-    events_.emplace(id, Pending{std::move(event), 0, 0});
+    closures_.emplace_back(id.sequence, std::move(event));
+    insert_event({id, 0, 0, true});
     limit_running(time);
     return id;
 }
@@ -146,20 +147,45 @@ EventType Scheduler::register_event(std::string name, std::function<void(u32)> h
 
 EventId Scheduler::schedule(Tick time, EventType type, u32 argument) {
     const EventId id{time, next_sequence_++};
-    events_.emplace(id, Pending{{}, type, argument});
+    insert_event({id, type, argument});
     limit_running(time);
     return id;
 }
 
+// After the last event due no later, as most are the latest yet.
+void Scheduler::insert_event(Pending event) {
+    auto at = events_.end();
+    while (at != events_.begin() && event.id < (at - 1)->id) {
+        --at;
+    }
+    events_.insert(at, event);
+}
+
+Scheduler::Event Scheduler::take_closure(u64 sequence) {
+    const auto found = std::ranges::find(closures_, sequence, &std::pair<u64, Event>::first);
+    Event closure = std::move(found->second);
+    closures_.erase(found);
+    return closure;
+}
+
 bool Scheduler::cancel(EventId id) {
-    return events_.erase(id) != 0;
+    const auto found = std::ranges::find(events_, id, &Pending::id);
+    if (found == events_.end()) {
+        return false;
+    }
+    if (found->closure) {
+        take_closure(id.sequence);
+    }
+    events_.erase(found);
+    return true;
 }
 
 void Scheduler::save_portable(std::vector<SavedEvent>& events,
                               std::vector<SavedProcess>& processes) const {
-    for (const auto& [id, event] : events_) {
+    for (const Pending& event : events_) {
         if (!event.closure) {
-            events.push_back({handlers_[event.type].name, id.time, id.sequence, event.argument});
+            events.push_back(
+                {handlers_[event.type].name, event.id.time, event.id.sequence, event.argument});
         }
     }
     for (const Process* process : processes_) {
@@ -174,6 +200,7 @@ std::size_t Scheduler::load_portable(const std::vector<SavedEvent>& events,
                                      bool same_layout) {
     std::size_t taken = 0;
     events_.clear();
+    closures_.clear();
     std::vector<std::pair<const SavedEvent*, EventType>> mine;
     for (const SavedEvent& event : events) {
         const auto handler = std::ranges::find(handlers_, event.handler, &EventHandler::name);
@@ -187,7 +214,7 @@ std::size_t Scheduler::load_portable(const std::vector<SavedEvent>& events,
     for (std::size_t i = 0; i < mine.size(); ++i) {
         const auto& [event, type] = mine[i];
         const u64 sequence = same_layout ? event->sequence : i;
-        events_.emplace(EventId{event->time, sequence}, Pending{{}, type, event->argument});
+        insert_event({EventId{event->time, sequence}, type, event->argument});
     }
     taken += mine.size();
 
@@ -277,13 +304,13 @@ void Scheduler::limit_running(Tick limit) {
 
 void Scheduler::fire_next_event() {
     // Detach the event first, because it may schedule or cancel others.
-    auto node = events_.extract(events_.begin());
-    Pending& event = node.mapped();
+    const Pending event = events_.front();
+    events_.erase(events_.begin());
 
-    event_time_ = node.key().time;
+    event_time_ = event.id.time;
     ++happenings_;
     if (event.closure) {
-        event.closure();
+        take_closure(event.id.sequence)();
     } else {
         handlers_[event.type].handler(event.argument);
     }

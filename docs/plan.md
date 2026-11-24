@@ -670,7 +670,10 @@ read back pages it never showed (discoveries). That fixed, 68% became 79% and Gr
 microprograms leaving compiled code for every load and store, 243 million in the scene, as VU0's
 data has VU1's registers in it. Its compiled code now checks for that window and goes straight
 to memory outside it, and the VU JIT's differential test runs VU0 too: 79% became 86%, with
-every scene's frame the same.
+every scene's frame the same. Compiling CTC2, QMTC2 and QMFC2 without the I bit gained under 1%
+and was left out. The scheduler's events, a few pending in each domain but scheduled tens of
+millions of times, were in a map that allocated for each; a vector in order of time holding
+plain data, with closures beside it, gave 2% to 5% in every scene but Sonic's.
 
 - [x] Heavy scenes in the benchmark, profiled, with the JIT's counts: a baseline
 - [x] AsmJit proved on one hot piece: identical results, faster, pinned

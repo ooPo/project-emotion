@@ -73,14 +73,14 @@ an RTX 4060 Ti, drawing on the GPU, on 2026-11-24:
 
 | Scene | Speed |
 |---|---|
-| Disgaea, the title's demo battle | 420% |
-| Sonic the Hedgehog, Green Hill Zone | 328% |
-| Katamari Damacy, the first level | 93% |
-| Final Fantasy X, the blitzball film | 85% |
-| Final Fantasy X, the ruins | 75% |
-| Tekken Tag Tournament, a fight | 87% |
-| Gran Turismo 4, a race | 39% |
-| Shadow of the Colossus, the opening | 32% |
+| Disgaea, the title's demo battle | 422% |
+| Sonic the Hedgehog, Green Hill Zone | 331% |
+| Katamari Damacy, the first level | 97% |
+| Final Fantasy X, the blitzball film | 88% |
+| Final Fantasy X, the ruins | 77% |
+| Tekken Tag Tournament, a fight | 89% |
+| Gran Turismo 4, a race | 40% |
+| Shadow of the Colossus, the opening | 34% |
 
 Speed is guest time over host time, so 100% is real speed. The plan's M9 has how that's to be
 made faster without changing a result.

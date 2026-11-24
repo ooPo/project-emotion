@@ -6,7 +6,6 @@
 #include <algorithm>
 #include <compare>
 #include <functional>
-#include <map>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -157,17 +156,24 @@ private:
         std::function<void(u32)> handler;
     };
 
+    // Plain data, so that the few pending move cheaply; a closure waits in `closures_`.
     struct Pending {
-        Event closure; // Empty for a registered event.
+        EventId id;
         EventType type = 0;
         u32 argument = 0;
+        bool closure = false;
     };
+    void insert_event(Pending event);
+    Event take_closure(u64 sequence);
 
     Tick slice_;
     std::vector<Process*> processes_;
     std::vector<EventHandler> handlers_;
     bool end_early_ = false;
-    std::map<EventId, Pending> events_;
+    // In order of time, the next first. A domain has only a few pending at once, so a vector
+    // searched from its end beats a tree, which allocates for each.
+    std::vector<Pending> events_;
+    std::vector<std::pair<u64, Event>> closures_; // By sequence, for events scheduled as closures
     u64 next_sequence_ = 0;
     u64 remote_reads_ = 0;
     Tick last_remote_read_ = 0;
