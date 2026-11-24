@@ -43,6 +43,45 @@ inline constexpr unsigned standard_mode = 0x1F80;
 // denormal inputs read as zero (bit 6).
 inline constexpr unsigned ps2_mode = standard_mode | 0x6000 | 0x8000 | 0x0040;
 
+#elif defined(__aarch64__)
+
+// FPCR, as x86's MXCSR above.
+inline unsigned read_fpcr() {
+    unsigned long value;
+    asm volatile("mrs %0, fpcr" : "=r"(value));
+    return static_cast<unsigned>(value);
+}
+inline void write_fpcr(unsigned value) {
+    asm volatile("msr fpcr, %0" : : "r"(static_cast<unsigned long>(value)));
+}
+
+class Mode {
+public:
+    explicit Mode(unsigned mode) : saved_{read_fpcr()} {
+        if (saved_ != mode) {
+            write_fpcr(mode);
+        }
+    }
+    ~Mode() {
+        if (read_fpcr() != saved_) {
+            write_fpcr(saved_);
+        }
+    }
+
+    Mode(const Mode&) = delete;
+    Mode& operator=(const Mode&) = delete;
+
+private:
+    unsigned saved_;
+};
+
+// Rounding to nearest, denormals kept, no traps: the state a program starts in.
+inline constexpr unsigned standard_mode = 0;
+
+// Rounding toward zero (RMode, bits 22 and 23), with denormal inputs and results flushed to zero
+// (FZ, bit 24), as MXCSR's ps2_mode does.
+inline constexpr unsigned ps2_mode = (3u << 22) | (1u << 24);
+
 #else
 
 class Mode {
@@ -58,6 +97,8 @@ inline constexpr unsigned ps2_mode = 0;
 inline unsigned current() {
 #if defined(__x86_64__) || defined(__i386__)
     return _mm_getcsr();
+#elif defined(__aarch64__)
+    return read_fpcr();
 #else
     return 0;
 #endif
@@ -67,6 +108,10 @@ inline void set(unsigned mode) {
 #if defined(__x86_64__) || defined(__i386__)
     if (_mm_getcsr() != mode) {
         _mm_setcsr(mode);
+    }
+#elif defined(__aarch64__)
+    if (read_fpcr() != mode) {
+        write_fpcr(mode);
     }
 #else
     (void)mode;

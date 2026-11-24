@@ -2,7 +2,6 @@
 
 #include <array>
 #include <cstdint>
-#include <emmintrin.h>
 
 using u8 = std::uint8_t;
 using u16 = std::uint16_t;
@@ -20,7 +19,6 @@ union alignas(16) u128 {
     std::array<u16, 8> halves;
     std::array<u32, 4> words;
     std::array<u64, 2> dwords;
-    __m128i simd;
 };
 
 static_assert(sizeof(u128) == 16);

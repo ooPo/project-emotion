@@ -1,7 +1,6 @@
 #include "ee/ee_jit.h"
 
 #include "common/perf_map.h"
-#include "common/x64_emitter.h"
 #include "ee/ee_fpu.h"
 
 #include "ee/ee_decoder.h"
@@ -32,10 +31,12 @@ extern "C" void __deregister_frame(void* eh_frame);
 
 namespace {
 
-using x64::Alu;
-using x64::Cond;
-using x64::Emitter;
-using x64::Label;
+// Code just written must reach the instruction cache, which AArch64 doesn't do of itself, as
+// x86-64 does.
+void flush_instruction_cache(const u8* code, std::size_t size) {
+    auto* begin = const_cast<char*>(reinterpret_cast<const char*>(code));
+    __builtin___clear_cache(begin, begin + size);
+}
 
 // Room for the heaviest scenes' code, shorter copies and all. At 64 MB, Shadow of the Colossus's
 // and Gran Turismo 4's filled it every few seconds, and everything was compiled again; only the
@@ -916,32 +917,7 @@ ir::EvalContext EeJit::eval_context(EeState& state) {
 }
 
 void EeJit::write_trampoline() {
-    Emitter e{code_};
-
-    e.push(x64::rbx);
-    e.push(x64::rbp);
-    e.push(x64::r12);
-    e.push(x64::r13);
-    e.push(x64::r14);
-    e.push(x64::r15);
-    // Keeps calls from blocks 16-byte aligned, below the spill slots.
-    e.alu(true, Alu::sub, x64::rsp, 8 + ir::spill_slots * 8);
-    e.mov(true, x64::rbx, x64::rdi);
-    e.mov(true, x64::rbp, x64::rsi);
-    e.mov(true, x64::r15, x64::rcx);
-    e.jump_to(x64::rdx);
-
-    const std::size_t exit = e.size();
-    e.alu(true, Alu::add, x64::rsp, 8 + ir::spill_slots * 8);
-    e.pop(x64::r15);
-    e.pop(x64::r14);
-    e.pop(x64::r13);
-    e.pop(x64::r12);
-    e.pop(x64::rbp);
-    e.pop(x64::rbx);
-    e.ret();
-
-    // The routines exits call to go straight on to the next block, written with AsmJit.
+    // The routines blocks run inside of and exit through, for the host.
     const EeLinkCheck check{
         static_cast<s32>(offsetof(ChainLink, entry)),
         static_cast<s32>(offsetof(ChainLink, epoch)),
@@ -955,28 +931,15 @@ void EeJit::write_trampoline() {
         static_cast<s32>(offsetof(EeState, cop0) + cop0::count * sizeof(u32)),
         static_cast<s32>(offsetof(EeState, cop0) + cop0::compare * sizeof(u32)),
     };
-    for (const bool dynamic : {false, true}) {
-        link_checks_[dynamic ? 1 : 0] = e.here();
-        e.append(assemble_link_check(e.here(), check, dynamic));
-    }
-
-    // Where the IR's exits go when their link doesn't hold, with the link in RCX and the cycles
-    // counted in EDX: through chain(), or back to the run.
-    unlinked_ = e.here();
-    e.mov(true, x64::rdi, x64::rbp);
-    e.mov(true, x64::rsi, x64::rbx);
-    e.alu(false, Alu::sub, x64::rdx, x64::r14);
-    e.call(reinterpret_cast<const void*>(&call_chain));
-    e.test(true, x64::rax, x64::rax);
-    const Label onward = e.jump(Cond::not_equal);
-    e.jump_to(code_.data() + exit); // Nothing left to report, as RAX says
-    e.bind(onward);
-    e.mov(true, x64::r15, x64::rdx);
-    e.jump_to(x64::rax);
-
-    enter_ = reinterpret_cast<u64 (*)(EeState*, EeJit*, const u8*, FastPages*)>(code_.data());
-    exit_ = code_.data() + exit;
-    blocks_start_ = (e.size() + 15) & ~std::size_t{15};
+    const EeRoutines at = assemble_ee_routines(code_, check, ir::spill_slots * 8,
+                                               reinterpret_cast<const void*>(&call_chain));
+    enter_ = reinterpret_cast<u64 (*)(EeState*, EeJit*, const u8*, FastPages*)>(code_.data() +
+                                                                                at.enter);
+    exit_ = code_.data() + at.exit;
+    link_checks_ = {code_.data() + at.link_checks[0], code_.data() + at.link_checks[1]};
+    unlinked_ = code_.data() + at.unlinked;
+    flush_instruction_cache(code_.data(), at.size);
+    blocks_start_ = (at.size + 15) & ~std::size_t{15};
     code_used_ = blocks_start_;
 
     ir_runtime_.emplace(ir::X64Runtime{
@@ -996,6 +959,21 @@ void EeJit::register_unwind_info() {
     put(out, 0, 4); // CIE id
     out.push_back(1);
     out.insert(out.end(), {'z', 'R', 0});
+#if defined(__aarch64__)
+    // The routines' frame (ee_link_a64.cpp): X29 and X30 then X19 to X24 in the 64 bytes at the
+    // top, and the blocks' room below them.
+    put_uleb(out, 4);    // Code alignment
+    out.push_back(0x78); // Data alignment, -8
+    put_uleb(out, 30);   // The return address is in X30
+    put_uleb(out, 1);    // Augmentation data length
+    out.push_back(0);    // Addresses are absolute
+    out.push_back(0x0C); // DW_CFA_def_cfa: SP + the frame
+    put_uleb(out, 31);
+    put_uleb(out, 64 + ((ir::spill_slots * 8 + 8 + 15) & ~15u));
+    // DW_CFA_offset for each saved register, in units of 8 below the CFA.
+    constexpr std::array<std::pair<u8, u8>, 8> saved{
+        {{29, 8}, {30, 7}, {19, 6}, {20, 5}, {21, 4}, {22, 3}, {23, 2}, {24, 1}}};
+#else
     put_uleb(out, 1);    // Code alignment
     out.push_back(0x78); // Data alignment, -8
     put_uleb(out, 16);   // The return address is in "register" 16, RIP
@@ -1008,6 +986,7 @@ void EeJit::register_unwind_info() {
     // RIP, then RBX, RBP and R12 to R15, as the trampoline pushes them.
     constexpr std::array<std::pair<u8, u8>, 7> saved{
         {{16, 1}, {3, 2}, {6, 3}, {12, 4}, {13, 5}, {14, 6}, {15, 7}}};
+#endif
     for (const auto& [dwarf, slot] : saved) {
         out.push_back(static_cast<u8>(0x80 | dwarf));
         put_uleb(out, slot);
@@ -1249,6 +1228,7 @@ std::unique_ptr<EeJit::Block> EeJit::build(u32 virtual_start, u32 physical_start
                        block_ir, *ir_runtime_, code_.subspan(code_used_, largest_block_code))) {
             block->code = code_.data() + code_used_;
             block->linked = block->code + placed->linked_entry;
+            flush_instruction_cache(block->code, placed->size);
             note_compiled_code(block->code, placed->size, "ee", virtual_start);
             code_used_ = (code_used_ + placed->size + 15) & ~std::size_t{15};
         }

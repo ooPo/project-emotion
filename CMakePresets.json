@@ -44,6 +44,16 @@
             }
         },
         {
+            "name": "arm64",
+            "inherits": "base",
+            "description": "AArch64 Linux, cross-built and tested under qemu-aarch64",
+            "toolchainFile": "${sourceDir}/cmake/aarch64-linux-gnu.cmake",
+            "cacheVariables": {
+                "CMAKE_BUILD_TYPE": "RelWithDebInfo",
+                "CMAKE_CXX_FLAGS_RELWITHDEBINFO": "-O2 -g -DNDEBUG"
+            }
+        },
+        {
             "name": "asan",
             "inherits": "base",
             "cacheVariables": {
@@ -57,12 +67,14 @@
         { "name": "release", "configurePreset": "release" },
         { "name": "dev", "configurePreset": "dev" },
         { "name": "profile", "configurePreset": "profile" },
+        { "name": "arm64", "configurePreset": "arm64" },
         { "name": "asan", "configurePreset": "asan" }
     ],
     "testPresets": [
         { "name": "debug", "configurePreset": "debug", "output": { "outputOnFailure": true } },
         { "name": "release", "configurePreset": "release", "output": { "outputOnFailure": true } },
         { "name": "dev", "configurePreset": "dev", "output": { "outputOnFailure": true } },
+        { "name": "arm64", "configurePreset": "arm64", "output": { "outputOnFailure": true } },
         { "name": "asan", "configurePreset": "asan", "output": { "outputOnFailure": true } }
     ]
 }

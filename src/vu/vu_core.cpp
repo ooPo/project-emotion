@@ -61,6 +61,9 @@ VuCore::VuCore(Scheduler& scheduler, VectorUnits& units, u32 index)
 VuCore::~VuCore() = default;
 
 void VuCore::use_jit(bool use) {
+#if !defined(__x86_64__)
+    use = false; // The VU JIT writes x86-64 alone, until it moves onto the IR (docs/jit-ir.md)
+#endif
     if (use && !jit_) {
         // VU0's data has VU1's registers in it, which its compiled code leaves to read_data().
         jit_ = std::make_unique<VuJit>(unit_.data().bytes(), &settle_at_, index_ == 0);

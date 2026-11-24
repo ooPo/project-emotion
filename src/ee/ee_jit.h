@@ -4,6 +4,7 @@
 #include "ee/ee_engine.h"
 #include "ee/ee_interpreter.h"
 #include "jit/ir_eval.h"
+#include "jit/ir_a64.h"
 #include "jit/ir_x64.h"
 #include "vu/vector_unit.h"
 
@@ -185,7 +186,11 @@ private:
     EeInterpreter interpreter_;
     bool unit_costs_ = false;
     bool evaluate_ir_ = false;
+#if defined(__aarch64__)
+    ir::A64Backend ir_backend_;
+#else
     ir::X64Backend ir_backend_;
+#endif
     std::optional<ir::X64Runtime> ir_runtime_; // Once the trampoline is written
     u64 may_pass_ = 0;    // How far the run may go past its budget; see EeEngine::set_may_pass()
     bool passed_ = false; // It went past to finish a block, and stops after it

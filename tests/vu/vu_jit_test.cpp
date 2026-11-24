@@ -111,7 +111,7 @@ struct Generator {
 };
 
 struct Machine {
-    explicit Machine(u32 index) : index{index} {}
+    explicit Machine(u32 unit) : index{unit} {}
 
     u32 index;
     Scheduler scheduler;

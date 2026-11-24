@@ -20,6 +20,7 @@ add_executable(ps2_tests
     ee/interpreter_test.cpp
     ee/timing_test.cpp
     ee/jit_test.cpp
+    jit/backend_test.cpp
     ee/mmi_test.cpp
     ee/mmu_test.cpp
     ee/poll_loop_test.cpp

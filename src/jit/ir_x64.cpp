@@ -1,4 +1,5 @@
 #include "jit/ir_x64.h"
+#include "jit/ir_liveness.h"
 
 #include <asmjit/x86.h>
 
@@ -26,9 +27,9 @@ bool fits_imm32(u64 value) {
 class Compiler {
 public:
     Compiler(const Block& block, const X64Runtime& runtime, CodeHolder& code, const u8* at)
-        : ops_{block.operations}, rt_{runtime}, code_{code} {
+        : block_{block}, ops_{block.operations}, rt_{runtime}, code_{code} {
         code_.reset(ResetPolicy::kSoft);
-        code_.init(Environment::host(), reinterpret_cast<std::uint64_t>(at));
+        code_.init(Environment{Arch::kX64}, reinterpret_cast<std::uint64_t>(at));
         code_.attach(&a_);
         stop_ = a_.newLabel();
     }
@@ -66,78 +67,13 @@ private:
     static constexpr std::array<x86::Gp, 8> pool{x86::rax, x86::rdx, x86::rsi, x86::rdi,
                                                  x86::r8,  x86::r9,  x86::r10, x86::r11};
 
-    // Where each value is last used, and which outlive a call, as values in the pool don't.
     void analyse() {
-        const auto count = static_cast<u32>(ops_.size());
-        last_use_.resize(count);
-        for (u32 v = 0; v < count; ++v) {
-            last_use_[v] = v; // Unused, it's free as soon as it's made
-        }
-        homes_.assign(count, {});
-        std::vector<u32> calls;
-        std::vector<u32> begins;
-        for (u32 i = 0; i < count; ++i) {
-            const Operation& o = ops_[i];
-            for (const Value v : {o.a, o.b, o.c}) {
-                if (v != none) {
-                    last_use_[v] = std::max(last_use_[v], i);
-                }
-            }
-            if (o.op == Op::Begin) {
-                begins.push_back(i);
-            }
-            if (o.op == Op::End) {
-                // The fallback, at the group's end, stores the PC the group began with.
-                const Operation& begin = ops_[begins.back()];
-                if (begin.a != none) {
-                    last_use_[begin.a] = std::max(last_use_[begin.a], i);
-                }
-                begins.pop_back();
-                calls.push_back(i);
-            }
-            if (o.op == Op::Interpret || o.op == Op::Call) {
-                calls.push_back(i);
-            }
-        }
-        // A compare whose only use is a guard, a conditional exit or a select straight after it,
-        // constants aside, sets the flags that one tests, rather than a value.
-        fused_.assign(count, false);
-        fused_into_.assign(count, none);
-        for (u32 i = 0; i < count; ++i) {
-            if (!is_compare(ops_[i].op)) {
-                continue;
-            }
-            u32 j = i + 1;
-            while (j < count && ops_[j].op == Op::Const) {
-                ++j;
-            }
-            if (j >= count || last_use_[i] != j) {
-                continue;
-            }
-            const Operation& user = ops_[j];
-            const bool tests = (user.op == Op::Guard && user.a == i) ||
-                               (user.op == Op::ExitIf && user.b == i) ||
-                               (user.op == Op::Select && user.a == i && user.b != i && user.c != i);
-            if (tests) {
-                fused_[i] = true;
-                fused_into_[j] = i;
-                for (const Value v : {ops_[i].a, ops_[i].b}) {
-                    last_use_[v] = std::max(last_use_[v], j);
-                }
-            }
-        }
-
-        // A value outlives a call if the first call after it comes before its last use.
-        spilled_.assign(count, false);
-        u32 next_call = std::numeric_limits<u32>::max();
-        auto call = calls.rbegin();
-        for (u32 v = count; v-- > 0;) {
-            while (call != calls.rend() && *call > v) {
-                next_call = *call;
-                ++call;
-            }
-            spilled_[v] = next_call < last_use_[v];
-        }
+        Liveness l = ir::analyse(block_);
+        last_use_ = std::move(l.last_use);
+        spilled_ = std::move(l.spilled);
+        fused_ = std::move(l.fused);
+        fused_into_ = std::move(l.fused_into);
+        homes_.assign(ops_.size(), {});
     }
 
     // Frees what op `i` last used, and its own result if nothing uses it.
@@ -214,11 +150,6 @@ private:
     }
 
     bool is_constant(Value v) const { return ops_[v].op == Op::Const; }
-
-    static bool is_compare(Op op) {
-        return op == Op::Lt || op == Op::Ltu || op == Op::Gtu || op == Op::Eq || op == Op::Ne ||
-               op == Op::Ge || op == Op::Overflow32;
-    }
 
     // Sets the flags as fused compare `i` would test them, and says which condition is true.
     std::optional<x86::CondCode> flags_of(u32 i) {
@@ -797,6 +728,7 @@ private:
         u32 begin;
     };
 
+    const Block& block_;
     const std::vector<Operation>& ops_;
     const X64Runtime& rt_;
     CodeHolder& code_;
