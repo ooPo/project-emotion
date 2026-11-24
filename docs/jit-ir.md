@@ -1,0 +1,165 @@
+# The JIT's IR
+
+A design, 2026-11-24, for step 3 of M9's plan: an intermediate representation between decoding
+guest code and generating host code. Nothing here is built yet. It serves two ends, which Naomi
+set: the emulator must run on AArch64, and it must get faster.
+
+## Why, as measured
+
+The EE JIT turns guest code straight into x86-64 with its own emitter (`src/common/x64_emitter.h`,
+`src/ee/ee_jit.cpp`, 1,800 lines), and VU1's JIT does the same (`src/vu/vu_jit.cpp`, 1,400). An
+AArch64 port of either would be a second JIT. An IR makes it a second back end: the decoding, the
+timing, the call-outs and the linking are written once.
+
+For speed, the profiles of 2026-11-24 say an IR's better code alone won't do much. On the EE's
+thread:
+
+| | Tekken Tag's fight | Shadow of the Colossus's opening |
+|---|---|---|
+| compiled code | 17% to 18% | 2.5% |
+| the interpreter, for call-outs and stepping | about 13% | about 16% |
+| going from block to block | 7.5% | 12.7% |
+| instructions in a block, on average | 4.3 | 5.3 |
+
+What costs is leaving compiled code: for the next block, a billion times in SotC's scene, and
+for the interpreter, tens of millions of times for COP0, the FPU's branches, COP2 and MMI. So the
+IR is also where longer runs of compiled code live: traces through several blocks, registers kept
+in host registers across them, and compiled forms of what calls out today. In the scenes the
+domains take turns (discoveries, "Two threads that take turns"), and the EE runs alone for 23%
+to 27% of SotC's and GT4's runs, which is the most a faster EE gives them; Tekken Tag's EE is
+its limit outright.
+
+## What must stay true
+
+Everything the JIT promises now, which the tests hold it to:
+
+- **The same results as the interpreter.** `jit_test`'s random programs, with unit costs,
+  compare every register and memory; the probes' `--jit`, `check-system --jit` and the
+  benchmark's frames hold whole runs to it.
+- **Fixed costs.** A block's cycles come from `ee_timing.h` when it's compiled, as the playable
+  layer's timing. A trace charges exactly what its blocks would, one after another, so that it
+  changes how fast the emulator runs and nothing else.
+- **Runs stop where they would anyway.** A run's target can fall anywhere, and must not change
+  what runs: a block runs whole or not at all, with shorter copies for a slice's end, and may
+  pass the target once to finish (`pass()`). The cut-run test holds this. A trace may stop only
+  at its blocks' boundaries, and at each it checks what a link does now: that the run has the
+  next block's cycles and that Count won't reach Compare.
+- **Call-outs as they are.** An instruction handed to the interpreter goes with the cycles not
+  yet reported and those the block has left, and returns whether the block may carry on; one
+  that leaves a stall, an interrupt or a poll loop armed ends it.
+- **Code that changes.** Writes to a page that code was compiled from forget its blocks
+  (`watched_write`), and a trace is forgotten with any block it took in.
+- **The reference doesn't use it.** `--reference` interprets, as now.
+
+## The shape
+
+    guest code ── front end ──► IR ── passes ──► back end ──► x86-64 or AArch64
+                 (per guest)                     (per host, through AsmJit's Assembler)
+
+**The front end** decodes a block, or a trace of them, with the decoder the interpreter uses,
+and writes IR. It knows the guest: what each instruction does, its cost from `ee_timing.h`, which
+instructions call out and why. It knows nothing of the host.
+
+**The IR** is a list of operations on numbered values, each of 32, 64 or 128 bits, in straight
+runs that end at an exit. Guest registers are read and written by explicit operations, so that a
+later pass can keep them in host registers. Its operations are few:
+
+- arithmetic, logic, shifts, compares and selects on values, as MIPS and MMI need them;
+- guest register reads and writes, of the GPRs, HI and LO, the FPU's and COP0's;
+- a memory access, with the fast-page lookup the JIT makes now and the interpreter behind it;
+- a guard: a condition that sends the rest to the interpreter, as an overflow or an unusable
+  coprocessor does now;
+- a call-out, carrying the instruction, the cycles so far and those left;
+- a direct call, for the FPU's and VU0's arithmetic that runs without the interpreter;
+- an exit, to a fixed address or one in a value, with the cycles it charges and its link.
+
+Each operation keeps the cycles counted through it, as `Costs::through` does now, so that any
+exit or call-out knows what's unreported.
+
+**The passes** start with what pays: keeping guest registers in host registers within a trace
+and writing them back at exits, call-outs and guards, which are the only places anything else
+reads them; and dropping writes that are overwritten before anything reads them. More waits for
+profiles.
+
+**The back ends** lower each operation to AsmJit's Assembler for their host, with the state,
+the JIT, the cycles reported and the fast-page tables in fixed host registers, as R12 to R15 and
+RBX and RBP hold them now, so that blocks still jump straight into one another. AsmJit's
+Compiler allocates registers itself, but within a function, and blocks aren't functions; the
+IR's own allocation is a simple linear scan over a trace. AArch64 has twice the registers for
+it. AsmJit is already pinned for the link routines (`src/ee/ee_link.cpp`), and has both
+assemblers in the version Debian packages.
+
+## Traces
+
+A block ends at its first branch. A trace goes on through the branch when its target is fixed:
+J and JAL, and a conditional branch's likelier way, with an exit for the other. Where it goes
+through a block boundary it checks, inline, what a link checks through a call now; failing that
+it leaves as a block's end does. The trace's cost on each path is its blocks' costs added up,
+each worked out as that block alone is now, so it charges what chained blocks would.
+
+Which way a conditional branch usually goes, and which blocks are worth joining, comes from
+counting at run time: a block that has run some number of times is compiled again as the head of
+a trace. What to count, and when to recompile, is the first thing to measure (below).
+
+JR's targets aren't fixed, but returns are most of them: a trace can test the target against the
+address a JAL in the same trace left, and exit the usual way when it differs.
+
+## The host
+
+AArch64 brings its own needs, which the back end and the code buffer meet:
+
+- **Writing code.** macOS maps JIT memory with `MAP_JIT` and switches it between writable and
+  executable per thread (`pthread_jit_write_protect_np`); Linux allows a writable, executable
+  mapping, or two mappings of the same pages. Either way the instruction cache is flushed after
+  writing (`__builtin___clear_cache`), which x86-64 doesn't need.
+- **Unwinding.** The x86-64 JIT registers unwind information so that a C++ exception thrown from
+  a call-out can pass its frames. AArch64 needs its own, or call-outs that never throw through
+  compiled code.
+- **Floating point.** VU1's fast arithmetic relies on the host rounding toward zero and flushing
+  denormals, set in MXCSR; on AArch64 it's FPCR's RMode and FZ bits, with the same effect. The
+  EE's FPU instructions are C++ either way.
+- **Everything else** is the same: both are little-endian, take unaligned accesses, and each
+  domain runs compiled code on one thread, with the clock's messages between them in portable
+  C++.
+
+Without ARM hardware, the AArch64 back end can be tested on this machine by building the tests
+for AArch64 and running them under `qemu-aarch64`, which the JIT's tests need no more than.
+
+## Testing
+
+The tests that hold the JIT now hold the IR: `jit_test`'s random programs against the
+interpreter, the cut-run test, the probes and `check-system` with `--jit`, and the benchmark's
+frames, each on both back ends. Two more help:
+
+- **An IR evaluator**: a few hundred lines of C++ that run IR directly, so that the front end
+  and the passes can be tested against the interpreter without either back end, and a back end's
+  fault is told from the front end's.
+- **Each back end against the evaluator**, on random IR.
+
+## In stages
+
+Each ends with every test passing and the benchmark's frames the same, and each is worth having
+alone:
+
+0. **Measure.** How often each block follows each other, how many of SotC's and Tekken Tag's
+   blocks a trace could take in, and what that would save in leaving and entering blocks. This
+   decides how much traces are worth before anything is built.
+1. **The IR, its evaluator and an x86-64 back end** that does what `BlockCompiler` does now,
+   instruction for instruction, replacing it. No faster: the point is the same results through
+   the new path.
+2. **The AArch64 back end**, tested under `qemu-aarch64`, then on hardware.
+3. **Registers kept across a block**, and then a trace.
+4. **Traces**, as stage 0 says they pay.
+5. **Fewer call-outs**: compiled COP0 moves, FPU branches, MMI and DIV, each where the counts
+   say it's worth the code.
+6. **VU1's JIT** on the same IR, with 128-bit vector operations for its arithmetic, and then the
+   old emitter goes.
+
+## Decided
+
+Naomi, 2026-11-24:
+
+- **Both AArch64 hosts**, macOS on Apple silicon and Linux, so code memory is written both ways
+  above.
+- **`qemu-aarch64` for now**, with hardware testing when there's hardware.
+- **VU1's JIT after this work**: stages 0 to 5 are the EE's, and stage 6 follows them.
