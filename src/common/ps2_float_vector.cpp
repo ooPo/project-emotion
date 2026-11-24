@@ -1,6 +1,8 @@
 #include "common/ps2_float_vector.h"
 
+#if defined(__x86_64__)
 #include <immintrin.h>
+#endif
 
 namespace ps2_float {
 namespace {

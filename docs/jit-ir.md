@@ -205,6 +205,19 @@ and a half seconds, and the heavy scenes are level. Exits share their slow way t
 which cut each from twenty instructions to seven, and keep their link check inline, which Tekken
 Tag's billion and a half moves between blocks needed.
 
+**Stage 2, 2026-11-24, on Linux.** `src/jit/ir_a64.cpp` is the AArch64 back end and
+`src/ee/ee_link_a64.cpp` the EE JIT's entry, exit, link checks and unlinked path for it, with the
+liveness, fusing and spilling both back ends share in `src/jit/ir_liveness.cpp`; the x86-64
+routines are AsmJit's now too, and the EE JIT no longer uses the old emitter, which only VU1's
+JIT does. On AArch64 the float mode is FPCR's, the clock's spins yield, written code is flushed
+to the instruction cache, the unwind information describes its frame, and VU1 is interpreted.
+The `arm64` preset cross-builds with Debian's `g++-aarch64-linux-gnu` and its arm64 libraries,
+fetching Catch2, whose package can't sit beside the host's, and runs the tests under
+`qemu-aarch64`: every test passes there, the JIT's random programs and cut runs among them, the
+first time they ran. `backend_test` also holds both back ends to compiling random blocks of every
+operation. Still to come: macOS, whose code memory is `MAP_JIT` and switched between writing and
+running per thread, and its unwinder; and measuring on ARM hardware, which qemu can't.
+
 ## Decided
 
 Naomi, 2026-11-24:

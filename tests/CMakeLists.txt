@@ -1,4 +1,14 @@
-find_package(Catch2 3 REQUIRED)
+# Debian's Catch2 can't be installed for two architectures at once, so a cross build makes its
+# own, at the version Debian has.
+option(PS2_FETCH_CATCH2 "Build Catch2 from its source rather than finding it" OFF)
+if(PS2_FETCH_CATCH2)
+    include(FetchContent)
+    FetchContent_Declare(Catch2 GIT_REPOSITORY https://github.com/catchorg/Catch2.git GIT_TAG v3.7.1)
+    FetchContent_MakeAvailable(Catch2)
+    list(APPEND CMAKE_MODULE_PATH ${catch2_SOURCE_DIR}/extras)
+else()
+    find_package(Catch2 3 REQUIRED)
+endif()
 include(Catch)
 
 add_executable(ps2_tests

@@ -49,6 +49,7 @@
             "description": "AArch64 Linux, cross-built and tested under qemu-aarch64",
             "toolchainFile": "${sourceDir}/cmake/aarch64-linux-gnu.cmake",
             "cacheVariables": {
+                "PS2_FETCH_CATCH2": "ON",
                 "CMAKE_BUILD_TYPE": "RelWithDebInfo",
                 "CMAKE_CXX_FLAGS_RELWITHDEBINFO": "-O2 -g -DNDEBUG"
             }
