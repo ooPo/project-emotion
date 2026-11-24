@@ -2186,6 +2186,16 @@ unwinder: the interpreter raised every guest exception as a C++ exception, and S
 600,000 system calls a guest second (GetThreadId, WaitSema and SignalSema around each poll).
 SYSCALL and BREAK, which always raise theirs, are now taken directly, and SotC runs 20% faster.
 
+Found again, 2026-11-24, from the other end: the JIT's 116 million slow loads in SotC's opening
+are that polling, all but 2 million from one instruction. The loop calls a function at 0x1C35E8
+that reads D1_CHCR and D2_CHCR and returns whether either channel is running, which the poll-loop
+finder doesn't recognise, as it closes through a JAL and a JR and tests with BNEZL. Skipping it
+by hand took 114 million passes down to 7.5 million skips and the EE's busy time from 40 s to
+30 s, and SotC ran no faster (34.0% against 34.1%): the graphics domain's waits on the EE are
+while the EE runs the game, not while it polls. A clock trace of the benchmark scenes gives the
+split: the graphics domain runs without the EE for 36% of SotC's run and 33% of Gran Turismo
+4's, the EE without the graphics domain for 23% and 27%, and both for 39% and 36%.
+
 ### Finishing scratchpad transfers at once lapped the MFIFO's drain
 
 *Observed.* A census found Tekken Tag Tournament's fighters gone from its first fight, the stage
