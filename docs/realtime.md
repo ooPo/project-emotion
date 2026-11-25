@@ -193,6 +193,13 @@ a ceiling of 48% where it was 44%; GT4's from 34.9 to 33.1. Threaded, SotC runs 
 ran at 37.5%, and Katamari at 105% where it ran at 98%. Every frame is the same, on x86 and, in
 the tests, on AArch64.
 
+*Flags and the settle check, again.* With blocks linked, the bounds are 6.5 seconds for the flags,
+16% of SotC's graphics work, and 2.6 for the check for Q and P landing, 6%. Flags kept as vector
+masks until something can see them saved 1.1%. Not writing the history at blocks' ends at all,
+unsafely, saved nothing, and changed the frame: those entries are read. What the bound holds is
+each arithmetic instruction's own flags, which the sticky status bits need from every one of
+them. Neither is worth its complexity yet.
+
 ### 3. Data moved a transfer at a time
 
 The change with the most in it, and the one that moves the playable emulator's timing:
