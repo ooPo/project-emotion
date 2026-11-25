@@ -12,6 +12,7 @@
 #include <memory>
 #include <mutex>
 #include <thread>
+#include <unordered_map>
 #include <vector>
 
 // The GS's drawing on the GPU, from a thread of its own, as the CPU's drawing threads work: the GS
@@ -81,6 +82,11 @@ private:
     // Returns how many ran.
     std::size_t run_set_aside(bool wait);
     bool needs_cpu(const GsPrimitive& primitive);
+    // The batch's place for a CLUT, adding it if it isn't there yet.
+    u32 batch_clut(const std::shared_ptr<const GsClut>& clut);
+    u32 free_clut_slot();
+    // Copies the CLUTs loaded on the GPU back to the CPU's, once every drawn page is back too.
+    void bring_cluts_back();
     const VramPages& targets_of(const GsPrimitive& primitive);
     const VramPages& reads_of(const GsPrimitive& primitive);
 
@@ -99,6 +105,16 @@ private:
     std::vector<GpuPrimitive> batch_;
     std::vector<std::shared_ptr<const GsClut>> clut_pointers_;
     std::vector<GsClut> cluts_;
+    std::vector<u32> clut_slots_; // For each of cluts_, its slot in the GPU's pool, or no_slot
+
+    // CLUTs loaded on the GPU from pages it drew, by the CPU's CLUT they'll fill in, with their
+    // slots in the pool. The CPU's holds nothing until bring_cluts_back().
+    struct OnGpu {
+        std::shared_ptr<GsClut> clut;
+        u32 slot;
+    };
+    std::unordered_map<const GsClut*, OnGpu> on_gpu_cluts_;
+    std::vector<u32> free_clut_slots_;
     VramPages drawn_pages_;
     VramPages read_pages_;
 

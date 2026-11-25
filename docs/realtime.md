@@ -141,6 +141,17 @@ for nearly every line, 314,000 of them, as a copy was given up once its tasks ha
 stays the latest until another takes its place. GT4's drawing, held by its CLUT loads, is as it
 was.
 
+*Done, CLUTs (2026-11-25).* A CLUT load that reads pages the GPU drew, or a 4-bit load whose
+other entries are in a CLUT loaded there, runs on the GPU (`shaders/clut.comp`, the same reads
+as `load_gs_clut`) into a slot of a pool of 1,024; a batch's draws copy it from its slot into
+their place for CLUTs before they run. The CPU's copies of those CLUTs are filled in when every
+drawn page comes back, since only then does the GS read a CLUT itself, and the CPU's drawing
+brings everything back first. GT4's drawing went from 38.2 to 26.7 seconds of its 20, a ceiling of
+75% where it was 52%; every frame is the same. Almost all of its 1.15 million loads go to the GPU
+now, as its 4-bit loads build on CLUTs that are there, at about 5 µs each to record. What's left
+of its drawing is its own work: draws 13.4 s, of which handing batches to the GPU 6.5 s, CLUT
+loads 6.0 s, uploads 2.4 s.
+
 ### 2. VU1's compiled code
 
 The largest single part of the graphics side. [graphics-domain.md](graphics-domain.md) measured

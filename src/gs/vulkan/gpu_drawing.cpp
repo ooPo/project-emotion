@@ -18,6 +18,9 @@ constexpr std::chrono::microseconds set_aside_poll{200};
 
 GpuDrawing::GpuDrawing(std::unique_ptr<VulkanContext> context, Vram& vram)
     : context_{std::move(context)}, gpu_{*context_}, vram_{vram} {
+    for (u32 slot = GpuVram::clut_slots; slot-- > 0;) {
+        free_clut_slots_.push_back(slot);
+    }
     thread_ = std::jthread{[this](const std::stop_token& stop) {
         name_this_thread("gpu");
         run(stop);
@@ -314,6 +317,10 @@ void GpuDrawing::bring_back(const VramPages& pages) {
         }
     }
     drawn_.pages &= ~wanted.pages;
+    // The GS reads its CLUTs only once nothing drawn is left on the GPU.
+    if (drawn_.empty()) {
+        bring_cluts_back();
+    }
     nothing_drawn_.store(drawn_.empty(), std::memory_order_release);
 }
 
@@ -345,7 +352,9 @@ void GpuDrawing::draw(const GsPrimitive& primitive, const std::shared_ptr<const 
         GpuPrimitive alone = *gpu_primitive_of(primitive, 0);
         alone.flags |= GpuPrimitive::textures_from_snapshot;
         const GsClut copy = *clut;
-        gpu_.draw(std::span{&alone, 1}, std::span{&copy, 1});
+        const auto found = on_gpu_cluts_.find(clut.get());
+        const u32 slot = found != on_gpu_cluts_.end() ? found->second.slot : GpuVram::no_slot;
+        gpu_.draw(std::span{&alone, 1}, std::span{&copy, 1}, std::span{&slot, 1});
         drawn_.add(targets);
         nothing_drawn_.store(false, std::memory_order_release);
         return;
@@ -361,14 +370,7 @@ void GpuDrawing::draw(const GsPrimitive& primitive, const std::shared_ptr<const 
         flush();
     }
 
-    // Each CLUT goes in the batch once.
-    const auto found = std::ranges::find(clut_pointers_, clut);
-    const auto clut_index = static_cast<u32>(found - clut_pointers_.begin());
-    if (found == clut_pointers_.end()) {
-        clut_pointers_.push_back(clut);
-        cluts_.push_back(*clut);
-    }
-    batch_.push_back(*gpu_primitive_of(primitive, clut_index));
+    batch_.push_back(*gpu_primitive_of(primitive, batch_clut(clut)));
     batch_primitives_.push_back(primitive);
     drawn_pages_.add(targets);
     read_pages_.add(reads);
@@ -395,25 +397,92 @@ void GpuDrawing::upload(const GsUpload& upload) {
     }
 }
 
+// Each CLUT goes in the batch once.
+u32 GpuDrawing::batch_clut(const std::shared_ptr<const GsClut>& clut) {
+    const auto found = std::ranges::find(clut_pointers_, clut);
+    if (found != clut_pointers_.end()) {
+        return static_cast<u32>(found - clut_pointers_.begin());
+    }
+    const auto on_gpu = on_gpu_cluts_.find(clut.get());
+    clut_pointers_.push_back(clut);
+    cluts_.push_back(*clut);
+    clut_slots_.push_back(on_gpu != on_gpu_cluts_.end() ? on_gpu->second.slot : GpuVram::no_slot);
+    return static_cast<u32>(clut_pointers_.size() - 1);
+}
+
+// A CLUT read from pages the GPU has drawn is loaded there, rather than waiting for the pages to
+// come back; so is a 4-bit load whose other entries are in one loaded there.
 void GpuDrawing::load_clut(const GsClutLoad& load) {
+    const auto psm = static_cast<Psm>(bits(load.tex0, 25, 20));
+    const bool four_bit = psm == Psm::T4 || psm == Psm::T4hl || psm == Psm::T4hh;
+    const auto from = on_gpu_cluts_.find(load.from.get());
+    const bool from_on_gpu = from != on_gpu_cluts_.end();
+    if (!load.pages.overlaps(drawn_) && !(four_bit && from_on_gpu)) {
+        if (load.pages.overlaps(drawn_pages_)) {
+            flush();
+        }
+        load.apply(vram_);
+        return;
+    }
+    make_gpu_current();
     if (load.pages.overlaps(drawn_pages_)) {
         flush();
     }
-    bring_back(load.pages);
-    load.apply(vram_);
+    const u32 from_slot = four_bit && from_on_gpu ? from->second.slot : GpuVram::no_slot;
+    const u32 slot = free_clut_slot();
+    gpu_.load_clut(slot, load.tex0, load.texclut, from_slot, *load.from);
+    on_gpu_cluts_[load.to.get()] = {load.to, slot};
+}
+
+// A slot whose CLUT nothing holds any more can be loaded again: what was recorded before reads it
+// first. With none, every CLUT on the GPU comes back.
+u32 GpuDrawing::free_clut_slot() {
+    if (free_clut_slots_.empty()) {
+        for (auto it = on_gpu_cluts_.begin(); it != on_gpu_cluts_.end();) {
+            if (it->second.clut.use_count() == 1) {
+                free_clut_slots_.push_back(it->second.slot);
+                it = on_gpu_cluts_.erase(it);
+            } else {
+                ++it;
+            }
+        }
+    }
+    if (free_clut_slots_.empty()) {
+        bring_cluts_back();
+    }
+    const u32 slot = free_clut_slots_.back();
+    free_clut_slots_.pop_back();
+    return slot;
+}
+
+void GpuDrawing::bring_cluts_back() {
+    if (on_gpu_cluts_.empty()) {
+        return;
+    }
+    flush();
+    std::vector<u32> slots;
+    std::vector<GsClut*> into;
+    for (const auto& [key, entry] : on_gpu_cluts_) {
+        slots.push_back(entry.slot);
+        into.push_back(entry.clut.get());
+        free_clut_slots_.push_back(entry.slot);
+    }
+    gpu_.read_cluts(slots, into);
+    on_gpu_cluts_.clear();
 }
 
 void GpuDrawing::flush() {
     if (batch_.empty()) {
         return;
     }
-    gpu_.draw(batch_, cluts_);
+    gpu_.draw(batch_, cluts_, clut_slots_);
     // The GPU starts on it now, so that by the time the CPU needs the results, little is left.
     gpu_.kick();
     batch_.clear();
     batch_primitives_.clear();
     clut_pointers_.clear();
     cluts_.clear();
+    clut_slots_.clear();
     drawn_pages_ = {};
     read_pages_ = {};
 }

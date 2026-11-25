@@ -27,8 +27,19 @@ public:
 
     // Draws primitives, in order, each reading the CLUT its clut_index picks from `cluts`. They
     // must not draw where another of them reads or writes through a different buffer, or where
-    // one of them reads as a texture, which batches of the GS's draws never do.
-    void draw(std::span<const GpuPrimitive> primitives, std::span<const GsClut> cluts = {});
+    // one of them reads as a texture, which batches of the GS's draws never do. Where `slots`
+    // has an entry other than no_slot, that CLUT is the one in the pool's slot instead.
+    void draw(std::span<const GpuPrimitive> primitives, std::span<const GsClut> cluts = {},
+              std::span<const u32> slots = {});
+
+    // CLUTs that live on the GPU, loaded from pages the GPU has drawn without bringing them back.
+    // load_clut() fills a slot of the pool, after everything recorded so far, as load_gs_clut()
+    // would with TEX0 and TEXCLUT: a 4-bit load's other entries come from slot `from`, or from
+    // `from_cpu` if that's no_slot. read_cluts() copies slots back to the CPU, waiting.
+    static constexpr u32 clut_slots = 1024;
+    static constexpr u32 no_slot = ~u32{0};
+    void load_clut(u32 slot, u64 tex0, u64 texclut, u32 from, const GsClut& from_cpu);
+    void read_cluts(std::span<const u32> slots, std::span<GsClut* const> into);
 
     // Copies the whole of VRAM to or from the host, as a snapshot or a readback needs.
     void read(std::span<u8> into);
@@ -94,6 +105,9 @@ private:
     VkDescriptorSet upload_set_ = VK_NULL_HANDLE;
     VulkanContext::Pipeline draw_pipeline_;
     VkDescriptorSet draw_set_ = VK_NULL_HANDLE;
+    VulkanBuffer clut_pool_; // clut_slots CLUTs of 256 entries
+    VulkanContext::Pipeline clut_pipeline_;
+    VkDescriptorSet clut_set_ = VK_NULL_HANDLE;
 
     std::vector<std::vector<u32>> tile_lists_ = std::vector<std::vector<u32>>(128 * 128);
     std::vector<u32> touched_tiles_;

@@ -1,0 +1,77 @@
+#version 450
+// Loads a CLUT from VRAM into a slot of the pool of CLUTs that live on the GPU, as load_gs_clut()
+// does on the CPU, for a CLUT read from pages the GPU has drawn: one invocation an entry. A
+// 4-bit load replaces 16 entries of what the slot holds already; an 8-bit load, all 256.
+
+layout(local_size_x = 256) in;
+
+struct Format {
+    uint table;
+    uint x_mask;
+    uint y_mask;
+    uint x_shift;
+    uint y_shift;
+    uint row_shift;
+};
+
+layout(std430, binding = 0) readonly buffer Vram { uint words[]; };
+layout(std430, binding = 1) buffer Pool { uint pool[]; }; // 256 entries a slot
+layout(std430, binding = 2) readonly buffer Tables { uint offsets[]; };
+layout(std430, binding = 3) readonly buffer Formats { Format formats[]; };
+
+layout(push_constant) uniform Load {
+    uint slot;
+    uint psm;      // CPSM: CT32, CT16 or CT16S
+    uint base;     // CBP, in blocks of 256 bytes
+    uint width;    // In units of 64 pixels: TEXCLUT's CBW with CSM2, else 1
+    uint four_bit; // A 4-bit texture's 16 entries, rather than 256
+    uint offset;   // CSA's first entry, for 4 bits
+    uint csm2;     // A plain row at (x, y), rather than CSM1's arrangement
+    uint x;        // CSM2's: TEXCLUT's COU times 16
+    uint y;        // CSM2's: TEXCLUT's COV
+} load;
+
+const uint CT16 = 0x02u, CT16S = 0x0Au, CT24 = 0x01u;
+const uint VRAM_BYTES = 4u * 1024u * 1024u;
+
+// As draw.comp's.
+uint address_of(uint psm, uint base, uint width, uint x, uint y) {
+    const Format f = formats[psm];
+    const uint pages_per_row = max(1u, width >> f.row_shift);
+    const uint page = (y >> f.y_shift) * pages_per_row + (x >> f.x_shift);
+    const uint entry = offsets[f.table + (((y & f.y_mask) << f.x_shift) | (x & f.x_mask))];
+    return ((base + page * 32u) * 256u + (entry >> 1)) & (VRAM_BYTES - 1u);
+}
+
+uint read_pixel(uint psm, uint address) {
+    const uint word = words[address >> 2];
+    if (psm == CT16 || psm == CT16S) {
+        return (word >> ((address & 3u) * 8u)) & 0xFFFFu;
+    }
+    return psm == CT24 ? word & 0xFFFFFFu : word;
+}
+
+void main() {
+    const uint i = gl_LocalInvocationID.x;
+    if (load.four_bit != 0u && i >= 16u) {
+        return;
+    }
+    // CSM1 arranges 256 entries in a 16x16 square with two index bits swapped, and 16 entries in
+    // an 8x2 rectangle. CSM2 is a plain row.
+    uint x;
+    uint y;
+    if (load.csm2 != 0u) {
+        x = load.x + i;
+        y = load.y;
+    } else if (load.four_bit != 0u) {
+        x = i & 7u;
+        y = i >> 3;
+    } else {
+        const uint swapped = (i & 0xE7u) | ((i & 0x08u) << 1) | ((i & 0x10u) >> 1);
+        x = swapped & 0xFu;
+        y = swapped >> 4;
+    }
+    const uint entry = read_pixel(load.psm, address_of(load.psm, load.base, load.width, x, y));
+    const uint index = load.four_bit != 0u ? (load.offset + i) & 0xFFu : i;
+    pool[load.slot * 256u + index] = entry;
+}

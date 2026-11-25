@@ -1,8 +1,10 @@
 #include "gs/vulkan/gpu_vram.h"
 
+#include "common/bits.h"
 #include "gs/draw_thread.h"
 #include "gs/vram.h"
 #include "gs/vulkan/gpu_primitive.h"
+#include "gs/vulkan/shaders/clut.h"
 #include "gs/vulkan/shaders/draw.h"
 #include "gs/vulkan/shaders/upload.h"
 
@@ -37,6 +39,20 @@ struct UploadConstants {
 };
 
 // Matches the draw shader's push constants.
+struct ClutConstants {
+    u32 slot;
+    u32 psm;
+    u32 base;
+    u32 width;
+    u32 four_bit;
+    u32 offset;
+    u32 csm2;
+    u32 x;
+    u32 y;
+};
+
+constexpr VkDeviceSize clut_bytes = sizeof(GsClut);
+
 struct DrawConstants {
     u32 primitive_base;
     u32 clut_base;
@@ -135,6 +151,10 @@ GpuVram::GpuVram(VulkanContext& context) : context_{context} {
     upload_set_ = allocate_set(upload_pipeline_);
     draw_pipeline_ = context_.make_pipeline(draw_spirv, 8, sizeof(DrawConstants));
     draw_set_ = allocate_set(draw_pipeline_);
+    clut_pool_ = VulkanBuffer::make(context_, clut_slots * clut_bytes, storage,
+                                    VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+    clut_pipeline_ = context_.make_pipeline(clut_spirv, 4, sizeof(ClutConstants));
+    clut_set_ = allocate_set(clut_pipeline_);
     write_descriptors();
 
     // Starts as zeros, as the CPU's does.
@@ -147,6 +167,9 @@ GpuVram::~GpuVram() {
     vkDeviceWaitIdle(context_.device());
     vkFreeDescriptorSets(context_.device(), context_.descriptor_pool(), 1, &upload_set_);
     vkFreeDescriptorSets(context_.device(), context_.descriptor_pool(), 1, &draw_set_);
+    vkFreeDescriptorSets(context_.device(), context_.descriptor_pool(), 1, &clut_set_);
+    context_.destroy(clut_pipeline_);
+    clut_pool_.destroy(context_);
     context_.destroy(upload_pipeline_);
     context_.destroy(draw_pipeline_);
     for (Arena& arena : arenas_) {
@@ -176,7 +199,18 @@ void GpuVram::write_descriptors() {
          whole(formats_.buffer), whole(arenas_[cluts].buffer.buffer),
          whole(arenas_[tiles].buffer.buffer), whole(arenas_[indices].buffer.buffer),
          whole(snapshot_.buffer)}};
+    const std::array<VkDescriptorBufferInfo, 4> clut_buffers{
+        {whole(vram_.buffer), whole(clut_pool_.buffer), whole(tables_.buffer),
+         whole(formats_.buffer)}};
     std::vector<VkWriteDescriptorSet> writes;
+    for (u32 i = 0; i < clut_buffers.size(); ++i) {
+        writes.push_back({.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+                          .dstSet = clut_set_,
+                          .dstBinding = i,
+                          .descriptorCount = 1,
+                          .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
+                          .pBufferInfo = &clut_buffers[i]});
+    }
     for (u32 i = 0; i < upload_buffers.size(); ++i) {
         writes.push_back({.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
                           .dstSet = upload_set_,
@@ -301,8 +335,8 @@ void GpuVram::upload(const GsUpload& upload) {
     }
 }
 
-void GpuVram::draw(std::span<const GpuPrimitive> primitive_list,
-                   std::span<const GsClut> clut_list) {
+void GpuVram::draw(std::span<const GpuPrimitive> primitive_list, std::span<const GsClut> clut_list,
+                   std::span<const u32> slots) {
     if (primitive_list.empty()) {
         return;
     }
@@ -360,6 +394,19 @@ void GpuVram::draw(std::span<const GpuPrimitive> primitive_list,
     };
     copy(primitives, primitive_list.data(), primitive_list.size_bytes());
     copy(cluts, clut_list.data(), clut_list.size_bytes());
+    // CLUTs from the pool go into the batch's place for them on the GPU, before it draws.
+    std::vector<VkBufferCopy> from_pool;
+    for (std::size_t i = 0; i < slots.size(); ++i) {
+        if (slots[i] != no_slot) {
+            from_pool.push_back({slots[i] * clut_bytes, at[cluts] + i * clut_bytes, clut_bytes});
+        }
+    }
+    if (!from_pool.empty()) {
+        VkCommandBuffer commands = context_.recording();
+        vkCmdCopyBuffer(commands, clut_pool_.buffer, arenas_[cluts].buffer.buffer,
+                        static_cast<u32>(from_pool.size()), from_pool.data());
+        barrier(commands);
+    }
     copy(tiles, tile_list.data(), tile_list.size() * sizeof(tile_list[0]));
     copy(indices, index_list.data(), index_list.size() * sizeof(u32));
     const DrawConstants constants{.primitive_base =
@@ -377,6 +424,60 @@ void GpuVram::draw(std::span<const GpuPrimitive> primitive_list,
                        sizeof(constants), &constants);
     vkCmdDispatch(commands, static_cast<u32>(tile_list.size()), 1, 1);
     barrier(commands);
+}
+
+void GpuVram::load_clut(u32 slot, u64 tex0, u64 texclut, u32 from, const GsClut& from_cpu) {
+    const auto psm = static_cast<Psm>(bits(tex0, 25, 20));
+    const bool four_bit = psm == Psm::T4 || psm == Psm::T4hl || psm == Psm::T4hh;
+    const bool csm2 = bit(tex0, 55);
+    VkCommandBuffer commands = context_.recording();
+    // A 4-bit load keeps the other 240 entries of the CLUT it starts from.
+    if (four_bit) {
+        if (from != no_slot) {
+            const VkBufferCopy copy{from * clut_bytes, slot * clut_bytes, clut_bytes};
+            vkCmdCopyBuffer(commands, clut_pool_.buffer, clut_pool_.buffer, 1, &copy);
+        } else {
+            vkCmdUpdateBuffer(commands, clut_pool_.buffer, slot * clut_bytes, clut_bytes,
+                              from_cpu.data());
+        }
+    }
+    barrier(commands);
+    const ClutConstants constants{.slot = slot,
+                                  .psm = static_cast<u32>(bits(tex0, 54, 51)),
+                                  .base = static_cast<u32>(bits(tex0, 50, 37)),
+                                  .width = csm2 ? static_cast<u32>(bits(texclut, 5, 0)) : 1u,
+                                  .four_bit = four_bit ? 1u : 0u,
+                                  .offset = static_cast<u32>(bits(tex0, 60, 56)) * 16,
+                                  .csm2 = csm2 ? 1u : 0u,
+                                  .x = static_cast<u32>(bits(texclut, 11, 6)) * 16,
+                                  .y = static_cast<u32>(bits(texclut, 21, 12))};
+    vkCmdBindPipeline(commands, VK_PIPELINE_BIND_POINT_COMPUTE, clut_pipeline_.pipeline);
+    vkCmdBindDescriptorSets(commands, VK_PIPELINE_BIND_POINT_COMPUTE, clut_pipeline_.layout, 0, 1,
+                            &clut_set_, 0, nullptr);
+    vkCmdPushConstants(commands, clut_pipeline_.layout, VK_SHADER_STAGE_COMPUTE_BIT, 0,
+                       sizeof(constants), &constants);
+    vkCmdDispatch(commands, 1, 1, 1);
+    barrier(commands);
+}
+
+void GpuVram::read_cluts(std::span<const u32> slots, std::span<GsClut* const> into) {
+    std::vector<VkBufferCopy> regions;
+    for (std::size_t i = 0; i < slots.size(); ++i) {
+        regions.push_back({slots[i] * clut_bytes, i * clut_bytes, clut_bytes});
+    }
+    if (regions.empty()) {
+        return;
+    }
+    context_.run([&](VkCommandBuffer commands) {
+        barrier(commands);
+        vkCmdCopyBuffer(commands, clut_pool_.buffer, readback_.buffer,
+                        static_cast<u32>(regions.size()), regions.data());
+    });
+    readback_.invalidate(context_);
+    for (std::size_t i = 0; i < slots.size(); ++i) {
+        std::memcpy(into[i]->data(), static_cast<const u8*>(readback_.mapped) + i * clut_bytes,
+                    clut_bytes);
+    }
 }
 
 void GpuVram::read(std::span<u8> into) {

@@ -91,7 +91,7 @@ target_link_libraries(ps2_gs PUBLIC ps2_bus ps2_sim Threads::Threads PRIVATE ps2
 # the executable as headers.
 find_package(Vulkan COMPONENTS glslc)
 if(Vulkan_FOUND AND Vulkan_GLSLC_EXECUTABLE)
-    set(PS2_SHADERS draw upload)
+    set(PS2_SHADERS clut draw upload)
     set(shader_headers "")
     foreach(shader ${PS2_SHADERS})
         set(source ${CMAKE_CURRENT_SOURCE_DIR}/gs/vulkan/shaders/${shader}.comp)
