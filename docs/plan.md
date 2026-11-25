@@ -688,6 +688,8 @@ are now the region's rectangle, and Tekken Tag runs at 112% of real speed (disco
 - [ ] An IR between decoding and code generation, and the JIT built out on it: designed in
       [jit-ir.md](jit-ir.md) (2026-11-24), for AArch64 and for speed
 - [ ] An AArch64 backend, if wanted
+- [ ] Real time in the heaviest scenes: designed in [realtime.md](realtime.md) (2026-11-25), from
+      measured ceilings
 
 ### M10: Held to the hardware
 

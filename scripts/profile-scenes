@@ -35,7 +35,8 @@ PARTS = [
          "Clock::send", "Clock::arrive", "Clock::post", "Clock::deliver", "Clock::take_arrivals",
          "MachineBuilder::connect", "MachineBuilder::link_with"])),
     ("Waiting for other domains", lambda dso, symbol: "Clock" in symbol),
-    ("EE compiled code",
+    # The EE's on its thread, VU1's on the graphics side's, VU0's wherever the EE runs it.
+    ("Compiled code",
      lambda dso, symbol: dso.startswith("[JIT]") or dso == "[unknown]" or symbol.startswith("0x")),
     ("EE poll-loop detection",
      lambda dso, symbol: any(name in symbol for name in [
@@ -138,15 +139,18 @@ def parts_of(data, thread):
     """Shares of one thread's samples, by part, largest first."""
     # perf's own --comm filter also takes threads that had the name before they renamed
     # themselves, as every thread starts with the process's, so the name is matched here.
+    # Samples are counted, not percentages added: compiled code without symbols comes as one
+    # line an address, each well under the 0.01% a percentage shows, and summing those rounded
+    # lost most of it.
     report = subprocess.run(["perf", "report", "--input", data, "--no-children", "--sort",
-                             "comm,dso,symbol", "--field-separator", "\t", "--stdio",
-                             "--percent-limit", "0"],
+                             "comm,dso,symbol", "--fields", "sample,comm,dso,sym",
+                             "--field-separator", "\t", "--stdio"],
                             capture_output=True, text=True, check=True).stdout
     shares = {}
     for line in report.splitlines():
         fields = [field.strip() for field in line.split("\t")]
-        if len(fields) >= 4 and fields[0].endswith("%") and fields[1] == thread:
-            share, dso = float(fields[0].rstrip("%")), fields[2]
+        if len(fields) >= 4 and fields[0].isdigit() and fields[1] == thread:
+            share, dso = float(fields[0]), fields[2]
             symbol = re.sub(r"^\[.\]\s+", "", fields[3])
             part = next((name for name, test in PARTS if test(dso, symbol)), "Other")
             shares[part] = shares.get(part, 0.0) + share

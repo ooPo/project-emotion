@@ -1,0 +1,164 @@
+# Towards real time
+
+A design, 2026-11-25, for the playable emulator to run the heaviest scenes at the console's speed
+without giving up what it's held to. Nothing here is built yet. It starts from measurements, as
+[jit-ir.md](jit-ir.md) did, because the last round of small changes showed that guesses about
+where the time goes were wrong more often than right.
+
+## Where it stands
+
+The benchmark's scenes, threaded, on the Ryzen 7 5700X with drawing on the RTX 4060 Ti:
+
+| Scene | Speed |
+|---|---|
+| Disgaea's battle demo | 450% |
+| Sonic's Green Hill | 340% |
+| Tekken Tag's fight | 112% |
+| Katamari's first level | 100% |
+| Final Fantasy X's film | 91% |
+| Final Fantasy X's ruins | 80% |
+| Gran Turismo 4's race | 43% |
+| Shadow of the Colossus's opening | 38% |
+
+The goal is the last four at 100% or better, and nothing that's there now falling below it.
+
+## The ceilings, measured
+
+On one thread (`--one-thread`), each domain's running time is its own work, with no waiting in
+it. A domain can't run faster than the guest time over that work, whatever the others do, so
+these are ceilings: the speed each would allow if everything else were free. Twenty guest
+seconds of each scene:
+
+| Work | SotC: host seconds | SotC: ceiling | GT4: host seconds | GT4: ceiling |
+|---|---|---|---|---|
+| The graphics side (VIF1, VU1, the GIF) | 45.0 | 44% | 34.9 | 57% |
+| Drawing (the GS's primitives set up for the GPU) | 34.1 | 59% | 38.8 | 52% |
+| The EE | 29.4 | 68% | 27.0 | 74% |
+| The GS | 11.3 | 177% | 15.1 | 133% |
+| The IOP | 2.5 | 790% | 3.2 | 630% |
+
+So there are three limits, not one. Freeing the graphics side alone stops SotC at the drawing
+thread's 59%, then the EE's 68%. GT4's drawing is already lower than its graphics side. Real time
+needs all three past 100%: the graphics side by 2.3 times in SotC, drawing by 1.9 times in GT4,
+the EE by 1.5 times in SotC.
+
+## Where each one's time goes
+
+Threaded profiles, by `scripts/profile-scenes`, as shares of each thread's samples. (Until
+2026-11-25 the script added perf's rounded percentages, which lost compiled code without symbols
+almost entirely: VU1's showed as 1% of the graphics thread. It now counts samples.)
+
+**The graphics side:**
+
+| | SotC | GT4 |
+|---|---|---|
+| VU1's compiled code | 32.7% | 21.9% |
+| Waiting | 15.9% | 23.3% |
+| VIF1 | 15.2% | 6.4% |
+| VU1 going in and out of compiled code, finding blocks, XGKICK | 10.6% | 8.5% |
+| Messages between domains | 6.4% | 14.1% |
+| The GIF | 5.1% | 7.9% |
+| The scheduler | 4.5% | 4.0% |
+| VU arithmetic called out | 0.9% | 4.2% |
+
+Data moves a quadword at a time. In SotC's 20 seconds the EE sent VIF1 177 million quadwords and
+the GIF sent the GS 281 million register writes, each an item of its own, about a dozen to a
+message. Arrivals cut the graphics side's run into 14 million pieces in SotC and 22 million in
+GT4, four in five shorter than 64 EE cycles; the EE's are 1,300 cycles long.
+
+**Drawing:** the CPU works out each primitive exactly before the GPU draws it: its edges, its
+shading and texture planes, with 128-bit divisions (`gpu_primitive_of`, `shading_of`,
+`toward_zero`, `GsTriangle::row`, `plane_of`), about half the thread. The rest is pages the
+primitive touches, uploads and copies. A primitive's setup doesn't depend on any other's.
+
+**The EE**, of its work (its thread less waiting): in SotC, compiled code 26%, the interpreter
+26%, going from block to block 15%; in GT4, compiled code 24%, block to block 16%, messages 13%,
+the interpreter 12%. The interpreter is there for COP0 (44 million MFC0s, 37 million MTC0s and
+10 million ERETs in SotC's 20 seconds, which spins through the kernel when it has nothing to do),
+syscalls, and the FPU's and COP2's branches.
+
+## What must stay true
+
+From [layers.md](layers.md), which already gives the playable emulator room for this:
+
+- **The work is exact.** Registers, memory and VRAM come out as the reference's would from the
+  same inputs. Fast floats stay within their bound.
+- **The time may be approximate,** within limits: cheaper timing models and less frequent
+  synchronisation are allowed, but waits games poll for stay close to the reference's, and every
+  shortcut can be turned off.
+- **Determinism.** The same result with any number of threads, held by `=1` and `=cut`.
+- **The reference doesn't change** to make the playable emulator faster.
+- **Held by outcomes.** Where the playable emulator's timing moves, its own frame hashes are
+  recorded again; it stays held to the reference by `~ref`, `scripts/outcomes` and the census,
+  and to the console by the probes.
+
+## The changes
+
+In the order they'd be done: the contained ones first, each measured against its ceiling.
+
+### 1. Drawing set up on several threads
+
+Each primitive's setup is independent, so a batch's primitives can be set up by a few worker
+threads and handed to the GPU in their order. The order is the only thing the result depends on,
+so the frames stay exactly the same, and the software GS's frames still check them. The 5700X has
+eight cores, and the emulator keeps three or four of them busy. Two or three workers would take drawing past
+100% in both scenes.
+
+*Checked by:* every benchmark and system-check frame unchanged, `[vulkan]` tests, `=cut`.
+
+### 2. VU1's compiled code
+
+The largest single part of the graphics side. [graphics-domain.md](graphics-domain.md) measured
+dropping every flag from compiled arithmetic at 6% to 7%; the IR now makes possible what that
+note couldn't: VF registers kept in host registers across a block's pairs, and flags worked out
+only where a test, a stall or the block's end can see them, keeping the sticky bits.
+
+*Checked by:* the VU JIT's random programs against the interpreter, the probes' VU suites, the
+frames.
+
+### 3. Data moved a transfer at a time
+
+The change with the most in it, and the one that moves the playable emulator's timing:
+
+- **DMA to VIF1 as bursts.** A burst goes as one message whose quadwords keep their own times;
+  the FIFO holds each from its time. The graphics side is no longer cut at every arrival, and
+  VIF1 finds more to do each time it runs.
+- **The GIF's writes to the GS as packets,** one message for a packet's writes.
+- **VIF1 unpacking a command at a time,** where VU1 isn't running, or where its program can't read
+  what's being written. Where it can, VU1 catches up first, as now.
+
+The first two need not move guest time at all, if each quadword still arrives when it does now;
+that's to be shown, not assumed, and `=1`, `=cut` and the frames will show it. The third may move
+timing within layers.md's limits, and then the playable emulator's hashes are recorded again,
+after the outcome checks and the census pass.
+
+*Ceiling:* in SotC, about half of the graphics side's work is the work itself: VU1's compiled
+code, unpacking and parsing GIF packets. With all the rest gone, it would run at about 95%, which
+is why 2 comes before 3: SotC needs both. GT4's would reach about 140%.
+
+### 4. The EE
+
+- **COP0 compiled** (the parked batch): MFC0, MTC0, ERET and the exception paths, most of SotC's
+  interpreter share.
+- **The kernel's idle paths skipped,** deterministically, as poll loops are now.
+- **Going from block to block:** traces and registers kept across blocks, stage 4 of the IR.
+- **Fewer messages,** from 3's bursts: 13% of GT4's EE work.
+
+### 5. Running in real time
+
+Pacing to the display, the sound kept in step, and input from a player. Input recorded with the
+guest time it arrived at keeps a session replayable exactly, which keeps determinism.
+
+## Order and stopping points
+
+1, then 2, then 3's first two parts, then 4, each benchmarked: kept if the scene it aims at
+gains 5% or more, as with everything else. After each, the ceilings are measured again, since the
+limit moves. 3's third part and 5 are decided when the others are in.
+
+## Open
+
+- What the drawing thread's unnamed code is: 5.5% of it in SotC, 16.5% in GT4, without symbols,
+  probably the GPU's driver.
+- Whether a burst's quadwords can keep their exact arrival times with the FIFO's room and the
+  "taken" replies as they are now: the first thing to settle in 3.
+- FFX's two scenes, at 80% to 91%, haven't been taken apart this way yet.
