@@ -3,9 +3,9 @@
 #include "bus/bus.h"
 #include "ee/ee_engine.h"
 #include "ee/ee_interpreter.h"
+#include "jit/code_buffer.h"
 #include "jit/ir_eval.h"
-#include "jit/ir_a64.h"
-#include "jit/ir_x64.h"
+#include "jit/ir_host.h"
 #include "vu/vector_unit.h"
 
 #include <array>
@@ -172,7 +172,6 @@ private:
     const Block* shorter_block(const Block& block, u64 cycles);
     void write_trampoline();
     ir::EvalContext eval_context(EeState& state);
-    void register_unwind_info();
     void watched_write(u32 address, unsigned bytes);
     void forget_page(u32 page);
     void forget_recent();
@@ -187,23 +186,16 @@ private:
     EeInterpreter interpreter_;
     bool unit_costs_ = false;
     bool evaluate_ir_ = false;
-#if defined(__aarch64__)
-    ir::A64Backend ir_backend_;
-#else
-    ir::X64Backend ir_backend_;
-#endif
-    std::optional<ir::X64Runtime> ir_runtime_; // Once the trampoline is written
+    ir::HostBackend ir_backend_;
+    std::optional<ir::Runtime> ir_runtime_; // Once the trampoline is written
     u64 may_pass_ = 0;    // How far the run may go past its budget; see EeEngine::set_may_pass()
     bool passed_ = false; // It went past to finish a block, and stops after it
 
-    std::span<u8> code_;
-    std::size_t code_used_ = 0;
-    std::size_t blocks_start_ = 0;
+    ir::CodeBuffer code_;
     u64 (*enter_)(EeState*, EeJit*, const u8*, FastPages*) = nullptr;
     const u8* exit_ = nullptr;
     std::array<const u8*, 2> link_checks_{}; // For a fixed target, and for one in R12
     const u8* unlinked_ = nullptr; // Where the IR's exits go when their link doesn't hold
-    std::vector<u8> unwind_info_;
 
     std::unordered_map<u32, std::unique_ptr<Block>> blocks_;
     std::deque<VuFields> macro_fields_; // Fields compiled macro instructions point at

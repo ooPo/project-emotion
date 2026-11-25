@@ -13,7 +13,7 @@ namespace ir {
 struct EvalContext {
     u8* state;
     void* jit;
-    const u8* fast_pages; // The tables, as X64Runtime describes them
+    const u8* fast_pages; // The tables, as Runtime describes them
     s32 pc_offset;
     s32 next_pc_offset;
     s32 load_table_offset;

@@ -2,7 +2,7 @@
 
 #include "common/types.h"
 #include "jit/ir.h"
-#include "jit/ir_x64.h"
+#include "jit/ir_runtime.h"
 
 #include <memory>
 #include <optional>
@@ -33,14 +33,6 @@ inline constexpr u32 link = 9;
 inline constexpr u32 counted = 10;
 } // namespace a64_reg
 
-// What the guest's JIT provides, as for x86-64: the same fields, with the routines' AArch64
-// conventions.
-using A64Runtime = X64Runtime;
-
-// Routines for a guest whose blocks are functions, as assemble_function_routines_x64() writes
-// for x86-64: `enter` takes the state, the JIT and the block's code in X0 to X2.
-X64Routines assemble_function_routines_a64(std::span<u8> into);
-
 class A64Backend {
 public:
     A64Backend();
@@ -48,8 +40,7 @@ public:
     A64Backend(const A64Backend&) = delete;
     A64Backend& operator=(const A64Backend&) = delete;
 
-    using Placed = X64Backend::Placed;
-    std::optional<Placed> compile(const Block& block, const A64Runtime& runtime,
+    std::optional<Placed> compile(const Block& block, const Runtime& runtime,
                                   std::span<u8> into);
 
 private:

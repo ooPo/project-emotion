@@ -350,6 +350,16 @@ routines for blocks that are functions; and the VU JIT is on for AArch64. Under
 without falling back, and `vu_jit_test` holds them to the interpreter, fast floats and exact;
 swapping AND-NOT's operands fails both. On ARM hardware, still to come, the speed is unmeasured.
 
+**Consolidated, 2026-11-25.** With both guests and both hosts through the IR, what each had
+written for itself is now shared in `src/jit/`: `CodeBuffer` maps every JIT's code, places
+blocks, flushes the instruction cache and registers the frame's unwind information, which VU
+blocks had lacked, so that an exception from a VU call out couldn't pass through them;
+`ir_allocator.h` is the register allocator both back ends derive from, naming their registers
+and how to move, spill and reload them, where each had its own copy of the rest; the EE's routines
+are the shared way in and out with its link checks after them; and `ir_runtime.h` and
+`ir_host.h` hold what the back ends share and which one the host uses, as `Runtime`, `Routines`,
+`Placed` and `HostBackend`, rather than names that said x86-64 for both.
+
 ## Decided
 
 Naomi, 2026-11-24:

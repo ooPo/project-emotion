@@ -37,19 +37,20 @@ struct EeRoutines {
     std::size_t size;
 };
 
-// The routines, written into the start of `into`, for x86-64 or AArch64. Blocks have
-// `frame_bytes` of stack below the routines' own frame. `chain` is EeJit's chain().
-EeRoutines assemble_ee_routines_x64(std::span<u8> into, const EeLinkCheck& check, u32 frame_bytes,
+// The routines, written into the start of `into`, for x86-64 or AArch64: the way in and out that
+// every guest's blocks use (ir_x64.h), and the link checks and unlinked path after them. `chain`
+// is EeJit's chain().
+EeRoutines assemble_ee_routines_x64(std::span<u8> into, const EeLinkCheck& check,
                                     const void* chain);
-EeRoutines assemble_ee_routines_a64(std::span<u8> into, const EeLinkCheck& check, u32 frame_bytes,
+EeRoutines assemble_ee_routines_a64(std::span<u8> into, const EeLinkCheck& check,
                                     const void* chain);
 
 // The same for the host this runs on.
 inline EeRoutines assemble_ee_routines(std::span<u8> into, const EeLinkCheck& check,
-                                       u32 frame_bytes, const void* chain) {
+                                       const void* chain) {
 #if defined(__aarch64__)
-    return assemble_ee_routines_a64(into, check, frame_bytes, chain);
+    return assemble_ee_routines_a64(into, check, chain);
 #else
-    return assemble_ee_routines_x64(into, check, frame_bytes, chain);
+    return assemble_ee_routines_x64(into, check, chain);
 #endif
 }

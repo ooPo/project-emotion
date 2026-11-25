@@ -1,6 +1,6 @@
 #include "jit/ir_a64.h"
 
-#include "jit/ir_liveness.h"
+#include "jit/ir_allocator.h"
 
 #include <asmjit/a64.h>
 
@@ -32,22 +32,20 @@ struct Failed : ErrorHandler {
     void handleError(Error, const char*, BaseEmitter*) override { failed = true; }
 };
 
-// Where a value is: in a register, in a spill slot, a constant not yet in either, or nowhere. A
-// vector's register and slot are of its own kinds.
-struct Home {
-    enum class Kind : u8 { none, reg, slot, constant, vreg, vslot } kind = Kind::none;
-    u32 index = 0;
-};
-
 // Immediates ADD, SUB and CMP take: 12 bits, perhaps shifted by 12.
 bool arithmetic_immediate(u64 value) {
     return value < 4096 || ((value & 0xFFF) == 0 && value < (u64{1} << 24));
 }
 
-class Compiler {
+constexpr std::size_t gp_pool_size = 14;
+constexpr std::size_t vec_pool_size = 14;
+
+class Compiler : private Allocator<Compiler, Gp, Vec, gp_pool_size, vec_pool_size> {
+    friend class Allocator<Compiler, Gp, Vec, gp_pool_size, vec_pool_size>;
+
 public:
-    Compiler(const Block& block, const A64Runtime& runtime, CodeHolder& code, const u8* at)
-        : block_{block}, ops_{block.operations}, rt_{runtime}, code_{code} {
+    Compiler(const Block& block, const Runtime& runtime, CodeHolder& code, const u8* at)
+        : Allocator{block}, block_{block}, rt_{runtime}, code_{code} {
         code_.reset(ResetPolicy::kSoft);
         code_.init(Environment{Arch::kAArch64}, reinterpret_cast<std::uint64_t>(at));
         code_.setErrorHandler(&failed_);
@@ -55,13 +53,8 @@ public:
         stop_ = a_.newLabel();
     }
 
-    std::optional<A64Backend::Placed> compile(std::span<u8> into) {
-        Liveness l = ir::analyse(block_);
-        last_use_ = std::move(l.last_use);
-        spilled_ = std::move(l.spilled);
-        fused_ = std::move(l.fused);
-        fused_into_ = std::move(l.fused_into);
-        homes_.assign(ops_.size(), {});
+    std::optional<Placed> compile(std::span<u8> into) {
+        analyse(block_, false);
 
         a_.mov(reported, a64::wzr); // Nothing reported yet
         const std::size_t linked_entry = a_.offset();
@@ -89,7 +82,7 @@ public:
             return std::nullopt;
         }
         code_.copyFlattenedData(into.data(), size);
-        return A64Backend::Placed{size, linked_entry};
+        return Placed{size, linked_entry};
     }
 
 private:
@@ -98,196 +91,47 @@ private:
     static constexpr std::array<u32, 14> pool{0, 1, 2, 3, 4, 5, 6, 7, 8, 11, 12, 13, 14, 15};
     static Gp reg(u32 index) { return a64::x(pool[index]); }
     // Vectors' registers, which calls don't keep; V30 and V31 are for working.
-    static constexpr u32 vpool_size = 14;
     static Vec vreg(u32 index) { return a64::v(16 + index); }
     static Vec v4(const Vec& v) { return v.s4(); }
     static Vec v16(const Vec& v) { return v.b16(); }
     const Vec work0 = a64::v(30);
     const Vec work1 = a64::v(31);
 
-    void release(u32 i) {
-        const Operation& o = ops_[i];
-        const auto free = [&](Value v) {
-            if (homes_[v].kind == Home::Kind::reg) {
-                busy_[homes_[v].index] = false;
-            } else if (homes_[v].kind == Home::Kind::slot) {
-                slot_busy_[homes_[v].index] = false;
-            } else if (homes_[v].kind == Home::Kind::vreg) {
-                vbusy_[homes_[v].index] = false;
-            } else if (homes_[v].kind == Home::Kind::vslot) {
-                vslot_busy_[homes_[v].index] = false;
-            } else {
-                return;
-            }
-            homes_[v].kind = Home::Kind::none;
-        };
-        for (const Value v : {o.a, o.b, o.c}) {
-            if (v != none && last_use_[v] <= i) {
-                free(v);
-            }
-        }
-        if (fused_into_[i] != none) {
-            const Operation& test = ops_[fused_into_[i]];
-            for (const Value v : {test.a, test.b}) {
-                if (last_use_[v] <= i) {
-                    free(v);
-                }
-            }
-        }
-        if (o.op == Op::End) {
-            const Operation& begin = ops_[ended_begin_];
-            if (begin.a != none && last_use_[begin.a] <= i) {
-                free(begin.a);
-            }
-        }
-        if (last_use_[i] <= i) {
-            free(i);
-        }
-        for (const u32 temp : temps_) {
-            busy_[temp] = false;
-        }
-        temps_.clear();
-        for (const u32 temp : vtemps_) {
-            vbusy_[temp] = false;
-        }
-        vtemps_.clear();
-    }
-
-    std::optional<u32> free_vregister() {
-        for (u32 r = 0; r < vpool_size; ++r) {
-            if (!vbusy_[r]) {
-                vbusy_[r] = true;
-                return r;
-            }
-        }
-        for (u32 v = 0; v < current_; ++v) {
-            if (homes_[v].kind != Home::Kind::vreg || used_now(v)) {
-                continue;
-            }
-            const auto slot = free_vslot();
-            if (!slot) {
-                return std::nullopt;
-            }
-            const u32 r = homes_[v].index;
-            a_.str(vreg(r).q(), vslot_mem(*slot));
-            homes_[v] = {Home::Kind::vslot, *slot};
-            return r;
-        }
-        return std::nullopt;
-    }
-    std::optional<u32> free_vslot() {
-        for (u32 s = 0; s < vector_slots; ++s) {
-            if (!vslot_busy_[s]) {
-                vslot_busy_[s] = true;
-                return s;
-            }
-        }
-        return std::nullopt;
-    }
+    // The allocator's hooks.
+    static Gp gp(u32 index) { return reg(index); }
+    static Vec vec(u32 index) { return vreg(index); }
+    void copy(const Gp& dst, const Gp& src) { a_.mov(dst, src); }
+    void copy(const Vec& dst, const Vec& src) { a_.mov(v16(dst), v16(src)); }
+    void spill(const Gp& value, u32 slot) { a_.str(value, slot_mem(slot)); }
+    void reload(const Gp& value, u32 slot) { a_.ldr(value, slot_mem(slot)); }
+    void spill(const Vec& value, u32 slot) { a_.str(value.q(), vslot_mem(slot)); }
+    void reload(const Vec& value, u32 slot) { a_.ldr(value.q(), vslot_mem(slot)); }
+    static a64::Mem slot_mem(u32 slot) { return a64::ptr(a64::sp, static_cast<s32>(slot * 8)); }
     static a64::Mem vslot_mem(u32 slot) {
         return a64::ptr(a64::sp, static_cast<s32>(spill_slots * 8 + slot * 16));
     }
-    std::optional<Vec> vtemp() {
-        const auto r = free_vregister();
-        if (!r) {
-            return std::nullopt;
-        }
-        vtemps_.push_back(*r);
-        return vreg(*r);
-    }
-    std::optional<Vec> in_vreg(Value v) {
-        if (homes_[v].kind == Home::Kind::vreg) {
-            return vreg(homes_[v].index);
-        }
-        const auto t = vtemp();
-        if (!t) {
-            return std::nullopt;
-        }
-        a_.ldr(t->q(), vslot_mem(homes_[v].index));
-        return t;
-    }
-    // A register for vector result `i`: `reuse`'s, as for result(), or a fresh one.
-    std::optional<Vec> vresult(u32 i, Value reuse = none) {
-        if (reuse != none) {
-            const Operation& o = ops_[i];
-            const int uses = (o.a == reuse) + (o.b == reuse) + (o.c == reuse);
-            if (homes_[reuse].kind == Home::Kind::vreg && last_use_[reuse] == i && uses == 1) {
-                const u32 r = homes_[reuse].index;
-                homes_[reuse].kind = Home::Kind::none;
-                homes_[i] = {Home::Kind::vreg, r};
-                return vreg(r);
-            }
-        }
-        const auto r = free_vregister();
-        if (!r) {
-            return std::nullopt;
-        }
-        homes_[i] = {Home::Kind::vreg, *r};
-        return vreg(*r);
-    }
 
-    std::optional<u32> free_register() {
-        for (u32 r = 0; r < pool.size(); ++r) {
-            if (!busy_[r]) {
-                busy_[r] = true;
+    // A register for result `i`: `reuse`'s own if this is its last use and only use here, as
+    // three-operand instructions read their operands before writing, or a fresh one.
+    using Allocator::result;
+    using Allocator::vresult;
+    std::optional<Gp> result(u32 i, Value reuse) {
+        if (reuse != none) {
+            if (const auto r = steal(reuse, i)) {
                 return r;
             }
         }
-        // None is free: a value the current operation doesn't use goes to a slot, and its
-        // register is this.
-        for (u32 v = 0; v < current_; ++v) {
-            if (homes_[v].kind != Home::Kind::reg || used_now(v)) {
-                continue;
+        return result(i);
+    }
+    std::optional<Vec> vresult(u32 i, Value reuse) {
+        if (reuse != none) {
+            if (const auto r = vsteal(reuse, i)) {
+                return r;
             }
-            const auto slot = free_slot();
-            if (!slot) {
-                return std::nullopt;
-            }
-            const u32 r = homes_[v].index;
-            a_.str(reg(r), slot_mem(*slot));
-            homes_[v] = {Home::Kind::slot, *slot};
-            return r;
         }
-        return std::nullopt;
+        return vresult(i);
     }
 
-    // Whether the current operation reads `v`, itself or through the compare fused into it, or,
-    // at a group's end, as the PC its fallback stores.
-    bool used_now(Value v) const {
-        const Operation& o = ops_[current_];
-        if (o.a == v || o.b == v || o.c == v) {
-            return true;
-        }
-        if (fused_into_[current_] != none) {
-            const Operation& test = ops_[fused_into_[current_]];
-            if (test.a == v || test.b == v) {
-                return true;
-            }
-        }
-        return o.op == Op::End && ops_[ended_begin_].a == v; // Set before the fallback's call
-    }
-    std::optional<u32> free_slot() {
-        for (u32 s = 0; s < spill_slots; ++s) {
-            if (!slot_busy_[s]) {
-                slot_busy_[s] = true;
-                return s;
-            }
-        }
-        return std::nullopt;
-    }
-    static a64::Mem slot_mem(u32 slot) { return a64::ptr(a64::sp, static_cast<s32>(slot * 8)); }
-
-    std::optional<Gp> temp() {
-        const auto r = free_register();
-        if (!r) {
-            return std::nullopt;
-        }
-        temps_.push_back(*r);
-        return reg(*r);
-    }
-
-    bool is_constant(Value v) const { return ops_[v].op == Op::Const; }
-    u64 constant_of(Value v) const { return ops_[v].imm; }
 
     void move_constant(const Gp& dst, u64 value) {
         if (value == 0) {
@@ -331,71 +175,6 @@ private:
         }
         move_constant(scratch2, static_cast<u64>(static_cast<s64>(offset)));
         return a64::ptr(state, scratch2);
-    }
-
-    std::optional<Gp> in_reg(Value v) {
-        if (homes_[v].kind == Home::Kind::reg) {
-            return reg(homes_[v].index);
-        }
-        const auto t = temp();
-        if (!t) {
-            return std::nullopt;
-        }
-        if (is_constant(v)) {
-            move_constant(*t, constant_of(v));
-        } else {
-            a_.ldr(*t, slot_mem(homes_[v].index));
-        }
-        return t;
-    }
-
-    // A register for result `i`: `reuse`'s own if this is its last use and only use here, as
-    // three-operand instructions read their operands before writing, or a fresh one.
-    std::optional<Gp> result(u32 i, Value reuse = none) {
-        if (reuse != none) {
-            const Operation& o = ops_[i];
-            int uses = (o.a == reuse) + (o.b == reuse) + (o.c == reuse);
-            if (fused_into_[i] != none) {
-                const Operation& test = ops_[fused_into_[i]];
-                uses += (test.a == reuse) + (test.b == reuse);
-            }
-            if (homes_[reuse].kind == Home::Kind::reg && last_use_[reuse] == i && uses == 1) {
-                const u32 r = homes_[reuse].index;
-                homes_[reuse].kind = Home::Kind::none;
-                homes_[i] = {Home::Kind::reg, r};
-                return reg(r);
-            }
-        }
-        const auto r = free_register();
-        if (!r) {
-            return std::nullopt;
-        }
-        homes_[i] = {Home::Kind::reg, *r};
-        return reg(*r);
-    }
-
-    bool settle(u32 i) {
-        if (spilled_[i] && homes_[i].kind == Home::Kind::vreg) {
-            const auto slot = free_vslot();
-            if (!slot) {
-                return false;
-            }
-            a_.str(vreg(homes_[i].index).q(), vslot_mem(*slot));
-            vbusy_[homes_[i].index] = false;
-            homes_[i] = {Home::Kind::vslot, *slot};
-            return true;
-        }
-        if (!spilled_[i] || homes_[i].kind != Home::Kind::reg) {
-            return true;
-        }
-        const auto slot = free_slot();
-        if (!slot) {
-            return false;
-        }
-        a_.str(reg(homes_[i].index), slot_mem(*slot));
-        busy_[homes_[i].index] = false;
-        homes_[i] = {Home::Kind::slot, *slot};
-        return true;
     }
 
     void store_pc_fixed(u32 address) {
@@ -811,8 +590,7 @@ private:
         case Op::Call:
             call(o, o.counted);
             if (o.size != 0) {
-                busy_[0] = true; // X0, the result, as nothing in the pool outlives a call
-                homes_[i] = {Home::Kind::reg, 0};
+                result_in(i, 0); // X0, as nothing in the pool outlives a call
                 return settle(i);
             }
             return true;
@@ -1043,28 +821,14 @@ private:
     };
 
     const Block& block_;
-    const std::vector<Operation>& ops_;
-    const A64Runtime& rt_;
+    const Runtime& rt_;
     CodeHolder& code_;
     Failed failed_;
     a64::Assembler a_;
     Label stop_;
     Label top_; // The first operation, where a Repeat goes
     bool stop_used_ = false;
-    std::vector<u32> last_use_;
-    std::vector<bool> spilled_;
-    std::vector<bool> fused_;
-    std::vector<Value> fused_into_;
-    std::vector<Home> homes_;
-    std::array<bool, pool.size()> busy_{};
-    std::array<bool, spill_slots> slot_busy_{};
-    std::vector<u32> temps_;
-    std::array<bool, vpool_size> vbusy_{};
-    std::array<bool, vector_slots> vslot_busy_{};
-    std::vector<u32> vtemps_;
-    u32 current_ = 0; // The operation being emitted
     std::vector<Group> groups_;
-    u32 ended_begin_ = 0;
 };
 
 } // namespace
@@ -1076,14 +840,14 @@ struct A64Backend::Buffers {
 A64Backend::A64Backend() : buffers_{std::make_unique<Buffers>()} {}
 A64Backend::~A64Backend() = default;
 
-X64Routines assemble_function_routines_a64(std::span<u8> into) {
+Routines assemble_function_routines_a64(std::span<u8> into) {
     CodeHolder code;
     code.init(Environment{Arch::kAArch64}, reinterpret_cast<std::uint64_t>(into.data()));
     Failed failed;
     code.setErrorHandler(&failed);
     a64::Assembler a{&code};
-    X64Routines at{};
-    const u32 room = (frame_bytes + 15) & ~15u;
+    Routines at{};
+    const u32 room = routines_room_a64;
     at.enter = a.offset();
     a.stp(a64::x29, a64::x30, a64::ptr_pre(a64::sp, -64));
     a.stp(a64::x19, a64::x20, a64::ptr(a64::sp, 16));
@@ -1092,6 +856,7 @@ X64Routines assemble_function_routines_a64(std::span<u8> into) {
     a.sub(a64::sp, a64::sp, Imm(room));
     a.mov(state, a64::x0);
     a.mov(jit, a64::x1);
+    a.mov(pages, a64::x3); // The fast-page tables, for a guest that has them
     a.br(a64::x2);
     at.exit = a.offset();
     a.add(a64::sp, a64::sp, Imm(room));
@@ -1108,7 +873,7 @@ X64Routines assemble_function_routines_a64(std::span<u8> into) {
     return at;
 }
 
-std::optional<A64Backend::Placed> A64Backend::compile(const Block& block, const A64Runtime& runtime,
+std::optional<Placed> A64Backend::compile(const Block& block, const Runtime& runtime,
                                                       std::span<u8> into) {
     return Compiler{block, runtime, buffers_->code, into.data()}.compile(into);
 }

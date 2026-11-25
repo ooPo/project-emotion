@@ -1,8 +1,7 @@
 #include "common/host_float.h"
 #include "ee/ee_link.h"
 #include "jit/ir_eval.h"
-#include "jit/ir_a64.h"
-#include "jit/ir_x64.h"
+#include "jit/ir_host.h"
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
@@ -26,7 +25,7 @@ TEST_CASE("the EE JIT's AArch64 routines assemble") {
     u64 instructions = 0;
     const EeLinkCheck check{0,    8,   16, 20, 24, &epoch, &remaining, &linked, &instructions,
                             1000, 1004};
-    const EeRoutines at = assemble_ee_routines_a64(buffer, check, 64, &epoch);
+    const EeRoutines at = assemble_ee_routines_a64(buffer, check, &epoch);
     CHECK(at.size > 0);
     CHECK(at.exit > at.enter);
     CHECK(at.link_checks[0] > at.exit);
@@ -164,7 +163,7 @@ ir::Block random_block(std::mt19937& random, u32 reach) {
 TEST_CASE("both back ends compile any well-formed block") {
     std::vector<u8> buffer(256 * 1024);
     u64 links = 0;
-    const ir::X64Runtime runtime{0x228,
+    const ir::Runtime runtime{0x228,
                                  0x22C,
                                  0,
                                  0x10000,
@@ -301,16 +300,12 @@ TEST_CASE("the host's vector operations do what the evaluator does") {
     const std::span<u8> code{static_cast<u8*>(memory), code_size};
 
     // Blocks are functions here, returning through the host's routines.
-#if defined(__aarch64__)
-    const ir::X64Routines at = ir::assemble_function_routines_a64(code);
-    ir::A64Backend backend;
-#else
-    const ir::X64Routines at = ir::assemble_function_routines_x64(code);
-    ir::X64Backend backend;
-#endif
+    const ir::Routines at = ir::assemble_function_routines(code);
+    ir::HostBackend backend;
     using Enter = u64 (*)(u8*, void*, const u8*);
     const auto enter = reinterpret_cast<Enter>(code.data() + at.enter);
-    const ir::X64Runtime runtime{-1, -1, 0, 0, 12, 1, code.data() + at.exit, {}, nullptr, {}};
+    ir::Runtime runtime;
+    runtime.exit = code.data() + at.exit;
     u8* const block_code = code.data() + 64 * 1024;
 
     for (u32 seed = 1; seed <= 2000; ++seed) {

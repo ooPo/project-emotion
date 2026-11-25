@@ -10,8 +10,6 @@
 #include "jit/ir.h"
 #include "jit/ir_x64.h"
 
-#include <sys/mman.h>
-
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -26,18 +24,7 @@
 #include <utility>
 #include <vector>
 
-// libgcc's unwinder learns about generated code from these.
-extern "C" void __register_frame(void* eh_frame);
-extern "C" void __deregister_frame(void* eh_frame);
-
 namespace {
-
-// Code just written must reach the instruction cache, which AArch64 doesn't do of itself, as
-// x86-64 does.
-void flush_instruction_cache(const u8* code, std::size_t size) {
-    auto* begin = const_cast<char*>(reinterpret_cast<const char*>(code));
-    __builtin___clear_cache(begin, begin + size);
-}
 
 // Room for the heaviest scenes' code, shorter copies and all. At 64 MB, Shadow of the Colossus's
 // and Gran Turismo 4's filled it every few seconds, and everything was compiled again; only the
@@ -79,11 +66,6 @@ constexpr s32 multiplier_free_offset(u32 pipe) {
     return static_cast<s32>(offsetof(EeState, timing) +
                             offsetof(ee_timing::State, multiplier_free) + pipe * sizeof(u64));
 }
-
-// Blocks run inside the trampoline's frame: RBX holds the guest state, RBP the JIT, R12 an exit's
-// target, R14 the cycles already reported, and R15 the tables of fast pages. RSP stays put, this far below the frame's top, with the IR back end's
-// spill slots at its bottom.
-constexpr u32 frame_size = 64 + ir::frame_bytes;
 
 constexpr s32 load_table_offset = static_cast<s32>(offsetof(EeJit::FastPages, load));
 constexpr s32 store_table_offset = static_cast<s32>(offsetof(EeJit::FastPages, store));
@@ -994,44 +976,12 @@ Costs block_costs(u32 start, std::span<const Item> items,
     return costs;
 }
 
-// Little-endian writers for the unwind tables.
-void put(std::vector<u8>& out, u64 value, int bytes) {
-    for (int i = 0; i < bytes; ++i) {
-        out.push_back(static_cast<u8>(value >> (i * 8)));
-    }
-}
-void put_uleb(std::vector<u8>& out, u32 value) {
-    do {
-        u8 byte = value & 0x7F;
-        value >>= 7;
-        if (value != 0) {
-            byte |= 0x80;
-        }
-        out.push_back(byte);
-    } while (value != 0);
-}
-void pad_record(std::vector<u8>& out, std::size_t start) {
-    while ((out.size() - start) % 8 != 0) {
-        out.push_back(0); // DW_CFA_nop
-    }
-    const auto length = static_cast<u32>(out.size() - start - 4);
-    std::memcpy(out.data() + start, &length, sizeof(length));
-}
-
 } // namespace
 
 EeJit::EeJit(Bus& bus, VectorUnits* vector_units)
-    : bus_{bus}, vector_units_{vector_units}, interpreter_{bus, vector_units} {
+    : bus_{bus}, vector_units_{vector_units}, interpreter_{bus, vector_units}, code_{code_size} {
     interpreter_.skip_poll_loops(true); // The JIT is the playable emulator's
-    void* memory = mmap(nullptr, code_size, PROT_READ | PROT_WRITE | PROT_EXEC,
-                        MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-    if (memory == MAP_FAILED) {
-        throw std::bad_alloc{};
-    }
-    code_ = {static_cast<u8*>(memory), code_size};
-
     write_trampoline();
-    register_unwind_info();
     forget_recent();
 
     bus_.on_watched_write = [this](u32 address, unsigned bytes) { watched_write(address, bytes); };
@@ -1042,8 +992,6 @@ EeJit::~EeJit() {
     for (const auto& [page, record] : code_pages_) {
         bus_.unwatch(page << page_bits);
     }
-    __deregister_frame(unwind_info_.data());
-    munmap(code_.data(), code_.size());
 }
 
 // The way in and out of blocks. It saves what the ABI asks a callee to keep, then jumps to the
@@ -1075,79 +1023,20 @@ void EeJit::write_trampoline() {
         static_cast<s32>(offsetof(EeState, cop0) + cop0::count * sizeof(u32)),
         static_cast<s32>(offsetof(EeState, cop0) + cop0::compare * sizeof(u32)),
     };
-    const EeRoutines at = assemble_ee_routines(code_, check, ir::frame_bytes,
+    const EeRoutines at = assemble_ee_routines(code_.all(), check,
                                                reinterpret_cast<const void*>(&call_chain));
     enter_ = reinterpret_cast<u64 (*)(EeState*, EeJit*, const u8*, FastPages*)>(code_.data() +
                                                                                 at.enter);
     exit_ = code_.data() + at.exit;
     link_checks_ = {code_.data() + at.link_checks[0], code_.data() + at.link_checks[1]};
     unlinked_ = code_.data() + at.unlinked;
-    flush_instruction_cache(code_.data(), at.size);
     note_compiled_code(code_.data(), at.size, "ee routines", 0);
-    blocks_start_ = (at.size + 15) & ~std::size_t{15};
-    code_used_ = blocks_start_;
+    code_.start_blocks(at.size);
 
-    ir_runtime_.emplace(ir::X64Runtime{
+    ir_runtime_.emplace(ir::Runtime{
         pc_offset, next_pc_offset, load_table_offset, store_table_offset, page_bits,
         static_cast<u32>(fast_page_entries), exit_, link_checks_, unlinked_,
         [this] { return reinterpret_cast<u64>(&chain_links_.emplace_back()); }});
-}
-
-// Describes the frame every block runs in, so that an exception can unwind through a block, as
-// one from a device or the end of a fiber may. One record covers every block, since they all
-// leave RSP where the trampoline put it.
-void EeJit::register_unwind_info() {
-    std::vector<u8>& out = unwind_info_;
-
-    const std::size_t cie = out.size();
-    put(out, 0, 4); // Length, filled in later
-    put(out, 0, 4); // CIE id
-    out.push_back(1);
-    out.insert(out.end(), {'z', 'R', 0});
-#if defined(__aarch64__)
-    // The routines' frame (ee_link_a64.cpp): X29 and X30 then X19 to X24 in the 64 bytes at the
-    // top, and the blocks' room below them.
-    put_uleb(out, 4);    // Code alignment
-    out.push_back(0x78); // Data alignment, -8
-    put_uleb(out, 30);   // The return address is in X30
-    put_uleb(out, 1);    // Augmentation data length
-    out.push_back(0);    // Addresses are absolute
-    out.push_back(0x0C); // DW_CFA_def_cfa: SP + the frame
-    put_uleb(out, 31);
-    put_uleb(out, 64 + ((ir::frame_bytes + 8 + 15) & ~15u));
-    // DW_CFA_offset for each saved register, in units of 8 below the CFA.
-    constexpr std::array<std::pair<u8, u8>, 8> saved{
-        {{29, 8}, {30, 7}, {19, 6}, {20, 5}, {21, 4}, {22, 3}, {23, 2}, {24, 1}}};
-#else
-    put_uleb(out, 1);    // Code alignment
-    out.push_back(0x78); // Data alignment, -8
-    put_uleb(out, 16);   // The return address is in "register" 16, RIP
-    put_uleb(out, 1);    // Augmentation data length
-    out.push_back(0);    // Addresses are absolute
-    out.push_back(0x0C); // DW_CFA_def_cfa: RSP + frame_size
-    put_uleb(out, 7);
-    put_uleb(out, frame_size);
-    // DW_CFA_offset for each saved register, in units of 8 below the CFA.
-    // RIP, then RBX, RBP and R12 to R15, as the trampoline pushes them.
-    constexpr std::array<std::pair<u8, u8>, 7> saved{
-        {{16, 1}, {3, 2}, {6, 3}, {12, 4}, {13, 5}, {14, 6}, {15, 7}}};
-#endif
-    for (const auto& [dwarf, slot] : saved) {
-        out.push_back(static_cast<u8>(0x80 | dwarf));
-        put_uleb(out, slot);
-    }
-    pad_record(out, cie);
-
-    const std::size_t fde = out.size();
-    put(out, 0, 4);
-    put(out, fde + 4 - cie, 4); // Back to the CIE
-    put(out, reinterpret_cast<u64>(code_.data() + blocks_start_), 8);
-    put(out, code_.size() - blocks_start_, 8);
-    put_uleb(out, 0);
-    pad_record(out, fde);
-
-    put(out, 0, 4); // The end
-    __register_frame(out.data());
 }
 
 void EeJit::forget_recent() {
@@ -1163,7 +1052,7 @@ void EeJit::forget_code() {
     }
     code_pages_.clear();
     blocks_.clear();
-    code_used_ = blocks_start_;
+    code_.forget();
     ++forgotten_;
     forget_recent();
 }
@@ -1269,7 +1158,7 @@ const EeJit::Block* EeJit::compile(u32 virtual_start, u32 physical_start) {
     if (bus_.host(physical_start) == nullptr) {
         return nullptr; // Code in a device, which runs in the interpreter.
     }
-    if (code_.size() - code_used_ < largest_block_code) {
+    if (!code_.fits(largest_block_code)) {
         forget_code();
     }
     std::unique_ptr<Block> block = build(virtual_start, physical_start, longest_block);
@@ -1289,7 +1178,7 @@ const EeJit::Block* EeJit::shorter_block(const Block& block, u64 cycles) {
         std::unique_ptr<Block>& shorter = block.shorter[std::countr_zero(most)];
         if (!shorter) {
             // Making room would forget `block` itself, so the interpreter runs this one instead.
-            if (code_.size() - code_used_ < largest_block_code) {
+            if (!code_.fits(largest_block_code)) {
                 return nullptr;
             }
             shorter = build(block.virtual_start, block.physical_start, most);
@@ -1375,15 +1264,13 @@ std::unique_ptr<EeJit::Block> EeJit::build(u32 virtual_start, u32 physical_start
             IrBuilder{vector_units_, macro_fields_}.build(virtual_start, items, costs);
         if (evaluate_ir_) {
             // Nothing to run, but it has to look compiled: run() evaluates it instead.
-            block->code = code_.data() + blocks_start_;
+            block->code = code_.blocks_start();
             block->ir = std::make_unique<const ir::Block>(block_ir);
         } else if (const auto placed = ir_backend_.compile(
-                       block_ir, *ir_runtime_, code_.subspan(code_used_, largest_block_code))) {
-            block->code = code_.data() + code_used_;
+                       block_ir, *ir_runtime_, code_.room(largest_block_code))) {
+            block->code = code_.place(placed->size);
             block->linked = block->code + placed->linked_entry;
-            flush_instruction_cache(block->code, placed->size);
             note_compiled_code(block->code, placed->size, "ee", virtual_start);
-            code_used_ = (code_used_ + placed->size + 15) & ~std::size_t{15};
         }
     }
 

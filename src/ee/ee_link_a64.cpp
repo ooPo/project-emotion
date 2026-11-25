@@ -100,47 +100,30 @@ struct Failed : ErrorHandler {
 
 } // namespace
 
-EeRoutines assemble_ee_routines_a64(std::span<u8> into, const EeLinkCheck& check, u32 frame_bytes,
+EeRoutines assemble_ee_routines_a64(std::span<u8> into, const EeLinkCheck& check,
                                     const void* chain) {
+    // The way in and out, as every guest's, then the link checks and the unlinked path after.
+    const ir::Routines head = ir::assemble_function_routines_a64(into);
+    const std::size_t start = (head.size + 15) & ~std::size_t{15};
+    u8* const base = into.data() + start;
     CodeHolder code;
-    code.init(Environment{Arch::kAArch64}, reinterpret_cast<std::uint64_t>(into.data()));
+    code.init(Environment{Arch::kAArch64}, reinterpret_cast<std::uint64_t>(base));
     Failed failed;
     code.setErrorHandler(&failed);
     Assembler a{&code};
     EeRoutines at{};
-    // The room blocks use, with the counted cycles' slot, kept 16-byte aligned.
-    const u32 room = (frame_bytes + 8 + 15) & ~15u;
-
-    // In: the state, the JIT, the block and the fast-page tables, in X0 to X3.
-    at.enter = a.offset();
-    a.stp(x29, x30, ptr_pre(sp, -64));
-    a.stp(x19, x20, ptr(sp, 16));
-    a.stp(x21, x22, ptr(sp, 32));
-    a.stp(x23, x24, ptr(sp, 48));
-    a.sub(sp, sp, Imm(room));
-    a.mov(state, x0);
-    a.mov(jit, x1);
-    a.mov(pages, x3);
-    a.br(x2);
-
-    // Out, with the cycles left unreported in X0.
-    at.exit = a.offset();
-    a.add(sp, sp, Imm(room));
-    a.ldp(x23, x24, ptr(sp, 48));
-    a.ldp(x21, x22, ptr(sp, 32));
-    a.ldp(x19, x20, ptr(sp, 16));
-    a.ldp(x29, x30, ptr_post(sp, 64));
-    a.ret(x30);
+    at.enter = head.enter;
+    at.exit = head.exit;
 
     for (const bool dynamic : {false, true}) {
-        at.link_checks[dynamic ? 1 : 0] = a.offset();
+        at.link_checks[dynamic ? 1 : 0] = start + a.offset();
         link_check(a, check, dynamic);
     }
 
     // Where an exit goes when its link doesn't hold, with the link in X9 and the cycles counted
     // in W10: through chain(), which returns the next block and its tables in X0 and X1, or back
     // to the run.
-    at.unlinked = a.offset();
+    at.unlinked = start + a.offset();
     const Label onward = a.newLabel();
     a.mov(x0, jit);
     a.mov(x1, state);
@@ -156,11 +139,11 @@ EeRoutines assemble_ee_routines_a64(std::span<u8> into, const EeLinkCheck& check
     a.br(x0);
 
     if (failed.failed || code.flatten() != kErrorOk || code.resolveUnresolvedLinks() != kErrorOk ||
-        code.relocateToBase(reinterpret_cast<std::uint64_t>(into.data())) != kErrorOk ||
-        code.codeSize() > into.size()) {
+        code.relocateToBase(reinterpret_cast<std::uint64_t>(base)) != kErrorOk ||
+        start + code.codeSize() > into.size()) {
         throw std::runtime_error{"AsmJit couldn't assemble the EE JIT's AArch64 routines"};
     }
-    code.copyFlattenedData(into.data(), code.codeSize());
-    at.size = code.codeSize();
+    code.copyFlattenedData(base, code.codeSize());
+    at.size = start + code.codeSize();
     return at;
 }

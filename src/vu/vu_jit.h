@@ -1,8 +1,8 @@
 #pragma once
 
 #include "common/types.h"
-#include "jit/ir_a64.h"
-#include "jit/ir_x64.h"
+#include "jit/code_buffer.h"
+#include "jit/ir_host.h"
 #include "vu/vu_arithmetic.h"
 
 #include <array>
@@ -68,16 +68,10 @@ private:
     std::span<u8> data_;
     bool vu1_window_;
     const u64* settle_at_;
-    std::span<u8> buffer_;
-    std::size_t routines_size_ = 0;
-    std::size_t used_ = 0;
+    ir::CodeBuffer buffer_;
     u64 (*enter_)(VuRegisters*, VuCore*, const u8*) = nullptr;
-#if defined(__aarch64__)
-    ir::A64Backend backend_;
-#else
-    ir::X64Backend backend_;
-#endif
-    ir::X64Runtime runtime_{};
+    ir::HostBackend backend_;
+    ir::Runtime runtime_{};
     // The frame and the arithmetic's constants, in the code buffer's first page, where compiled
     // code reaches them relative to RIP, kept apart from code it writes so as not to look like
     // code changing.

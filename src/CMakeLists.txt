@@ -14,8 +14,8 @@ target_link_libraries(ps2_bus PUBLIC ps2_common PRIVATE ps2_warnings)
 
 # The JIT's IR and its back ends (docs/jit-ir.md), which the EE's and the VUs' JITs share.
 find_package(asmjit CONFIG REQUIRED)
-add_library(ps2_jit STATIC jit/ir.cpp jit/ir_eval.cpp jit/ir_liveness.cpp jit/ir_x64.cpp
-            jit/ir_a64.cpp)
+add_library(ps2_jit STATIC jit/code_buffer.cpp jit/ir.cpp jit/ir_eval.cpp jit/ir_liveness.cpp
+            jit/ir_x64.cpp jit/ir_a64.cpp)
 target_link_libraries(ps2_jit PUBLIC ps2_common PRIVATE ps2_warnings asmjit::asmjit)
 
 add_library(ps2_vu STATIC vu/vector_unit.cpp vu/vu_arithmetic.cpp vu/vu_core.cpp vu/vu_hazards.cpp

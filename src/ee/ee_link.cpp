@@ -1,5 +1,7 @@
 #include "ee/ee_link.h"
 
+#include "jit/ir_x64.h"
+
 #include <asmjit/x86.h>
 
 #include <stdexcept>
@@ -66,42 +68,29 @@ void link_check(Assembler& a, const EeLinkCheck& check, bool dynamic) {
 
 } // namespace
 
-EeRoutines assemble_ee_routines_x64(std::span<u8> into, const EeLinkCheck& check, u32 frame_bytes,
+EeRoutines assemble_ee_routines_x64(std::span<u8> into, const EeLinkCheck& check,
                                     const void* chain) {
+    // The way in and out, as every guest's, then the link checks and the unlinked path after.
+    const ir::Routines head = ir::assemble_function_routines_x64(into);
+    const std::size_t start = (head.size + 15) & ~std::size_t{15};
+    u8* const base = into.data() + start;
     CodeHolder code;
-    code.init(Environment{Arch::kX64}, reinterpret_cast<std::uint64_t>(into.data()));
+    code.init(Environment{Arch::kX64}, reinterpret_cast<std::uint64_t>(base));
     Failed failed;
     code.setErrorHandler(&failed);
     Assembler a{&code};
     EeRoutines at{};
-
-    // In: the state, the JIT, the block and the fast-page tables, as EeJit's enter_ takes them.
-    at.enter = a.offset();
-    for (const Gp& saved : {rbx, rbp, r12, r13, r14, r15}) {
-        a.push(saved);
-    }
-    // Keeps calls from blocks 16-byte aligned, below the room blocks use.
-    a.sub(rsp, Imm(8 + frame_bytes));
-    a.mov(rbx, rdi);
-    a.mov(rbp, rsi);
-    a.mov(r15, rcx);
-    a.jmp(rdx);
-
-    at.exit = a.offset();
-    a.add(rsp, Imm(8 + frame_bytes));
-    for (const Gp& saved : {r15, r14, r13, r12, rbp, rbx}) {
-        a.pop(saved);
-    }
-    a.ret();
+    at.enter = head.enter;
+    at.exit = head.exit;
 
     for (const bool dynamic : {false, true}) {
-        at.link_checks[dynamic ? 1 : 0] = a.offset();
+        at.link_checks[dynamic ? 1 : 0] = start + a.offset();
         link_check(a, check, dynamic);
     }
 
     // Where an exit goes when its link doesn't hold, with the link in RCX and the cycles counted
     // in EDX: through chain(), or back to the run.
-    at.unlinked = a.offset();
+    at.unlinked = start + a.offset();
     const Label onward = a.newLabel();
     a.mov(rdi, rbp);
     a.mov(rsi, rbx);
@@ -116,11 +105,11 @@ EeRoutines assemble_ee_routines_x64(std::span<u8> into, const EeLinkCheck& check
     a.jmp(rax);
 
     if (failed.failed || code.flatten() != kErrorOk || code.resolveUnresolvedLinks() != kErrorOk ||
-        code.relocateToBase(reinterpret_cast<std::uint64_t>(into.data())) != kErrorOk ||
-        code.codeSize() > into.size()) {
+        code.relocateToBase(reinterpret_cast<std::uint64_t>(base)) != kErrorOk ||
+        start + code.codeSize() > into.size()) {
         throw std::runtime_error{"AsmJit couldn't assemble the EE JIT's routines"};
     }
-    code.copyFlattenedData(into.data(), code.codeSize());
-    at.size = code.codeSize();
+    code.copyFlattenedData(base, code.codeSize());
+    at.size = start + code.codeSize();
     return at;
 }
