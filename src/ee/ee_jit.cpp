@@ -1393,8 +1393,10 @@ bool EeJit::run_memory_access(EeState& state, u64 raw_and_op, u32 address, u32 p
     const EeInstruction in{static_cast<u32>(raw_and_op)};
     const auto op = static_cast<EeOp>(raw_and_op >> 32);
     ++slow_memory_[raw_and_op >> 32];
-    const bool store =
-        op == EeOp::Sb || op == EeOp::Sh || op == EeOp::Sw || op == EeOp::Sd || op == EeOp::Sq;
+    // Every store a block compiles, the FPU's and COP2's included, so that its page goes in the
+    // table for stores: missing from here, SWC1 and SQC2 took this way every time.
+    const bool store = op == EeOp::Sb || op == EeOp::Sh || op == EeOp::Sw || op == EeOp::Sd ||
+                       op == EeOp::Sq || op == EeOp::Swc1 || op == EeOp::Sqc2;
     const u32 target = state.gpr[in.rs()].words[0] + static_cast<u32>(in.signed_immediate());
     const u32 expected_pc = state.pc; // Anything else afterwards means it faulted
 

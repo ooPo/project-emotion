@@ -255,6 +255,24 @@ FFX's EE work went from 15.0 to 13.8 seconds of the film's 20, 7.9%; threaded th
 97.8% where it ran at 92.6%, and the ruins at 88.5% where they ran at 82.4%. Every frame is the
 same.
 
+### The EE: what holds it now, and stores that never got a fast page
+
+`scripts/profile-phases` on FFX's film: the graphics side holds the EE 32% of the time, and the
+EE runs alone 22%. Alone, a fifth of its work went through C++: 49 million slow memory accesses
+in the film's 20 seconds. Counted by instruction and page, 14.8 million were SQC2 and 5.6 million
+SWC1 to the scratchpad, and more SQC2 to main memory: plain memory, whose page a slow access
+remembers for the next. But `run_memory_access()` took SWC1 and SQC2 for loads, so their pages
+went in the table for loads, and every one of them took the slow way again. With them counted as
+stores, the film's slow SQC2s went from 23 million to 75,000, its EE work from 13.8 to 13.1
+seconds, and the film runs at 100.9% of real speed, the ruins at 90.6%. Every frame is the same.
+What's left slow is device registers, which must be: DMA channel 2's, the IPU's and the
+scratchpad DMA's.
+
+Still in view for the EE: 11 million delay slots the interpreter runs, 50,000 blocks compiled
+during the film (the assembler is 3.5% of its EE alone), and the check that VU0 isn't running,
+a call through `std::function` for each macro instruction (2.9%). For the graphics side: OPMULA
+and OPMSUB, called out to C++ (3.2% of what holds the EE in the film).
+
 ### 3. Data moved a transfer at a time
 
 The change with the most in it, and the one that moves the playable emulator's timing:

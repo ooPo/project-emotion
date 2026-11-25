@@ -2699,6 +2699,17 @@ steps cut at random, and is the one recorded.
 frame while it's on screen is held to a recorded hash. With the register's write dropped again,
 both fail.
 
+### SWC1 and SQC2 never got a fast page
+
+*Measured.* Final Fantasy X's film took the EE JIT's slow way for memory 49 million times in 20
+seconds, 23 million of them SQC2 and 6 million SWC1, most to the scratchpad. A block's access
+that misses its table of fast pages goes through the interpreter, then remembers the page for
+the next, unless it's a device. `run_memory_access()` told stores from loads by a list that left
+out SWC1 and SQC2, so their pages were remembered as pages to load from, and each store to them
+missed again. Counted as stores, the film's slow SQC2s fell to 75,000 and its SWC1s to 39,000,
+and the film runs at 101% of real speed where it ran at 98%. Nothing else changed: the slow way
+gives the same result, only later in host time.
+
 ## Still unexplained
 
 Each part's open questions are kept with what's known of it:
