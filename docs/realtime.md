@@ -66,10 +66,22 @@ the GIF sent the GS 281 million register writes, each an item of its own, about 
 message. Arrivals cut the graphics side's run into 14 million pieces in SotC and 22 million in
 GT4, four in five shorter than 64 EE cycles; the EE's are 1,300 cycles long.
 
-**Drawing:** the CPU works out each primitive exactly before the GPU draws it: its edges, its
-shading and texture planes, with 128-bit divisions (`gpu_primitive_of`, `shading_of`,
-`toward_zero`, `GsTriangle::row`, `plane_of`), about half the thread. The rest is pages the
-primitive touches, uploads and copies. A primitive's setup doesn't depend on any other's.
+**Drawing** mostly waits for the GPU. Timed by the kind of job, on one thread:
+
+| | SotC | GT4 |
+|---|---|---|
+| The drawing thread's work | 36.1 s | 39.8 s |
+| CLUT loads | 0.1 s | 23.8 s |
+| Tasks: display lines and counting pictures | 13.4 s | 2.0 s |
+| Draws: setting primitives up and batching them | 16.8 s | 9.1 s |
+| Of all of it, pages read back from the GPU | 11.7 s, 833 times | 21.4 s, 121,000 times |
+
+A read back finishes the batch and waits for the GPU to finish everything before it, then copies
+the pages. GT4 loads a CLUT from pages the GPU has drawn about 100 times a frame, at 177 µs a
+time. SotC's are the display: the first line composed after a frame's draws brings the whole
+displayed buffer back, 14 ms of waiting, for a picture only the host sees. Setting primitives up
+on three more threads was tried: the helpers took most of it, and the drawing thread's work
+didn't change at all, 39.0 s for GT4 and 34.8 s for SotC.
 
 **The EE**, of its work (its thread less waiting): in SotC, compiled code 26%, the interpreter
 26%, going from block to block 15%; in GT4, compiled code 24%, block to block 16%, messages 13%,
@@ -95,14 +107,26 @@ From [layers.md](layers.md), which already gives the playable emulator room for 
 ## The changes
 
 In the order they'd be done: the contained ones first, each measured against its ceiling.
+Step 1 was first written as setting primitives up on more threads, from a profile that showed
+setup as half the drawing thread; timing its jobs showed the waits instead.
 
-### 1. Drawing set up on several threads
+### 1. Drawing without waiting for the GPU
 
-Each primitive's setup is independent, so a batch's primitives can be set up by a few worker
-threads and handed to the GPU in their order. The order is the only thing the result depends on,
-so the frames stay exactly the same, and the software GS's frames still check them. The 5700X has
-eight cores, and the emulator keeps three or four of them busy. Two or three workers would take drawing past
-100% in both scenes.
+- **The display read back without waiting.** The pages a frame's display shows are copied on the
+  GPU, in order with the draws, into a buffer the CPU reads when the copy is done; the lines are
+  composed from that copy, and the pictures counted, then. They show exactly what they do now,
+  later in host time, and the drawing thread carries on meanwhile.
+- **CLUT loads on the GPU.** A CLUT loaded from pages the GPU has drawn is read there, into the
+  batch's CLUTs, by the same decoding as `load_gs_clut`, rather than bringing the pages back.
+  The CPU's copy of the CLUT is needed only when a draw falls back to the CPU, which brings
+  everything back first anyway.
+
+Both keep every result: the same pages are read at the same point among the draws, only by the
+GPU or later. With the waits gone, GT4's drawing would come to about 18 seconds of its 20, just
+past the console's speed, and SotC's to about 24, still short of it: SotC's draws themselves,
+16.8 seconds, would be next. Setting primitives up on more threads may count then, where today
+whatever it saves is spent waiting for the display's read instead. The GPU's own time has to be
+measured once the waits are gone.
 
 *Checked by:* every benchmark and system-check frame unchanged, `[vulkan]` tests, `=cut`.
 
