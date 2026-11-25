@@ -333,5 +333,6 @@ Ps2 make_playable(std::span<const u8> bios, const PlayableSettings& settings) {
     ps2.vu0_core.use_jit(settings.jit_vu0);
     ps2.vu1_core.use_jit(settings.jit_vu1);
     ps2.machine.set_threads(settings.threaded ? ps2.machine.domains() - 1 : 0);
+    ps2.machine.cut_steps(settings.cut_steps);
     return ps2;
 }

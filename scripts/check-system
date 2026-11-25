@@ -26,6 +26,9 @@ has no hashes of its own, but is held:
   likeness is how much its blurred content differs from the reference's, where 0 is the same and
   1 as different as a black screen;
 - to itself on one thread (--one-thread), exactly, in the checks ending in =1;
+- on one thread to itself with every domain's steps cut short at random points (--cut-steps),
+  exactly, in the checks ending in =cut, as where a run stops, which threads decide, must change
+  nothing;
 - the JIT's work to the interpreter's (--interpreter), exactly, in the checks ending in =interp,
   with the JIT charging a cycle an instruction as the interpreter does (--unit-costs);
 - to its own snapshot, which must resume exactly; and snapshot-play>ref resumes that state,
@@ -227,8 +230,8 @@ def check_handover(name, saved_run, reference_run):
 
 
 def check_same_run(name, other, runs):
-    """Two runs that must give exactly the same: threads change only the speed, and the JIT
-    charging a cycle an instruction must do exactly the interpreter's work."""
+    """Two runs that must give exactly the same: threads, and where runs stop, change only the
+    speed, and the JIT charging a cycle an instruction must do exactly the interpreter's work."""
     if name not in runs or other not in runs:
         raise Failure("a run didn't finish")
     if runs[name] != runs[other]:
@@ -403,6 +406,9 @@ def main():
     player_ready = build_mpeg_player()
     reference = ["--reference"]
     play, one_thread = [], ["--one-thread"]
+    # The seed is fixed, so that a failure comes back: what matters is that cuts fall where no
+    # plain run stops.
+    cut = ["--one-thread", "--cut-steps", "1"]
     interpreter, unit_costs = ["--interpreter"], ["--unit-costs"]
     runs = {}  # The playable emulator's frame hashes, held to each other
     checks = {
@@ -418,7 +424,8 @@ def main():
                                             runs=runs),
         "snapshot-play": lambda: check_snapshot(play, "snapshot-play", None, expected),
     }
-    for kind, flags in [("1", one_thread), ("interp", interpreter), ("unit", unit_costs)]:
+    for kind, flags in [("1", one_thread), ("cut", cut), ("interp", interpreter),
+                        ("unit", unit_costs)]:
         checks[f"menu-play-{kind}"] = (lambda kind=kind, flags=flags: check_menu(
             flags, f"menu-play-{kind}", expected, actual, runs=runs))
         checks[f"disc-dvd-play-{kind}"] = (lambda kind=kind, flags=flags: check_disc(
@@ -430,8 +437,9 @@ def main():
         outcomes[f"{name}~ref"] = ([name, reference_run], (
             lambda name=name, reference_run=reference_run, tolerance=tolerance:
             check_outcome(name, reference_run, tolerance)))
-        for first, second in [(name, f"{name}-1"), (f"{name}-unit", f"{name}-interp")]:
-            label = f"{name}=1" if second.endswith("-1") else f"{name}=interp"
+        for first, second, label in [(name, f"{name}-1", f"{name}=1"),
+                                     (f"{name}-1", f"{name}-cut", f"{name}=cut"),
+                                     (f"{name}-unit", f"{name}-interp", f"{name}=interp")]:
             outcomes[label] = ([first, second], (
                 lambda first=first, second=second: check_same_run(first, second, runs)))
     # The reference carrying on from the four domains' state.

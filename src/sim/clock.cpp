@@ -191,6 +191,12 @@ void Clock::set_quiet(Scheduler& follower, bool quiet) {
     domain.quiet.store(quiet, std::memory_order_relaxed);
 }
 
+void Clock::cut_steps(u64 seed) {
+    for (const auto& domain : domains_) {
+        domain->cut_state = seed == 0 ? 0 : (seed * 0x9E3779B97F4A7C15ull) ^ (domain->index + 1);
+    }
+}
+
 void Clock::set_time(Tick time) {
     time_ = time;
     target_ = time;
@@ -482,6 +488,13 @@ void Clock::step(Domain& domain, Tick safe) {
     const u8 bound =
         tracing_ ? (from + lookahead_ / 4 < safe ? bounded_by_step : bound_of(domain, safe)) : 0;
     safe = std::min(safe, from + lookahead_ / 4);
+    if (domain.cut_state != 0 && safe > from + 1) {
+        u64& state = domain.cut_state; // A xorshift, one for each domain, whichever thread runs it
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        safe = from + 1 + state % (safe - from);
+    }
     const auto started = host_now();
     take_arrivals(domain);
     for (;;) {

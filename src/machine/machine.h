@@ -44,6 +44,13 @@ public:
         }
     }
 
+    // Clock::cut_steps(). In one domain, where nothing steps, it does nothing.
+    void cut_steps(u64 seed) {
+        if (clock_) {
+            clock_->cut_steps(seed);
+        }
+    }
+
     // The first domain's scheduler, which is the only one in a machine of one domain.
     Scheduler& scheduler() { return *schedulers_.front(); }
     Scheduler& scheduler(std::size_t domain) { return *schedulers_.at(domain); }

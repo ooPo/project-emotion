@@ -69,6 +69,11 @@ public:
     // further from its followers, so that it still has their messages before their time. At most
     // half the lookahead. Set it before the first run.
     void set_leader_pass(Tick pass) { leader_pass_ = std::min(pass, lookahead_ / 2); }
+
+    // Cuts every domain's steps short at random points, from `seed`, where they'd stop anyway on
+    // a host whose threads ran otherwise. Nothing may change but the speed: check-system holds
+    // such runs to plain ones, so that nothing comes to depend on where a run stops.
+    void cut_steps(u64 seed);
     Tick lookahead() const { return lookahead_; }
     // Messages and stream items sent and not yet delivered, anywhere, taking in what was handed
     // over as a save does. Between runs only.
@@ -219,6 +224,7 @@ private:
         std::atomic<Tick> time{0};         // How far it has run, published to the others
         std::atomic<bool> stepping{false}; // Claimed by whichever thread runs it next
         std::atomic<bool> quiet{false};    // Sends the leader nothing; see set_quiet()
+        u64 cut_state = 0;                 // Where the next cut_steps() cut falls, or none
 
         // What it has sent each domain since it last published, which no domain can need until
         // it publishes a time past them, so they go over then, a batch at a time.

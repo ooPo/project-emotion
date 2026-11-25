@@ -279,6 +279,7 @@ struct Options {
     bool exact_floats = false;
     bool stats = false;
     u64 lookahead = 0; // In EE cycles, or none for the default
+    u64 cut_steps = 0; // A seed for cutting the domains' steps at random, or none
     std::vector<ScriptedPress> presses;
     std::vector<ScriptedStick> sticks;
     std::vector<ScriptStep> steps;
@@ -1102,6 +1103,8 @@ int print_usage() {
     std::println(stderr, "  --memcard <path>  keep a memory card in slot 1 in a file");
     std::println(stderr, "  --lookahead <cycles>  how far domains may run apart, which only");
     std::println(stderr, "                software sensitive to their timing should notice");
+    std::println(stderr, "  --cut-steps <seed>  cut the domains' steps short at random points from");
+    std::println(stderr, "                <seed>, which must change nothing but the speed");
     std::println(stderr, "  --disc <path>  put a disc image in the drive: .iso, .bin or .cue");
     std::println(stderr, "  --press <button>@<cycle>  press a controller button, and repeat");
     std::println(stderr, "  --dump-frame <path>  write the final frame as a PPM");
@@ -1296,6 +1299,20 @@ int main(int argc, char** argv) {
         args.erase(found, found + 2);
     }
 
+    if (const auto found = std::ranges::find(args, std::string_view{"--cut-steps"});
+        found != args.end()) {
+        if (found + 1 == args.end()) {
+            return print_usage();
+        }
+        const std::string_view text = *(found + 1);
+        const auto [end, error] =
+            std::from_chars(text.data(), text.data() + text.size(), options.cut_steps);
+        if (error != std::errc{} || end != text.data() + text.size() || options.cut_steps == 0) {
+            return print_usage();
+        }
+        args.erase(found, found + 2);
+    }
+
     if (const auto found = std::ranges::find(args, std::string_view{"--memcard"});
         found != args.end()) {
         if (found + 1 == args.end()) {
@@ -1417,9 +1434,9 @@ int main(int argc, char** argv) {
         args.erase(found, found + 2);
     }
 
-    if (options.reference && (options.lookahead != 0 || options.unit_costs)) {
+    if (options.reference && (options.lookahead != 0 || options.unit_costs || options.cut_steps != 0)) {
         std::println(stderr, "--reference runs one domain, interpreted, with the measured timing, "
-                             "so it takes no --lookahead or --unit-costs");
+                             "so it takes no --lookahead, --unit-costs or --cut-steps");
         return 1;
     }
     if (options.unit_costs && !options.jit) {
@@ -1448,6 +1465,7 @@ int main(int argc, char** argv) {
         if (options.lookahead != 0) {
             settings.lookahead = options.lookahead * ticks_per_ee_cycle;
         }
+        settings.cut_steps = options.cut_steps;
         Ps2 ps2 = make_playable(bios, settings);
         use_gpu(ps2, options);
         return ps2;
