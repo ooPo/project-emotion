@@ -2659,9 +2659,16 @@ bus told the EE's engine, which kept the budget it began with and ran past the e
 the run happened to go. The scheduler now tells the running process when its limit comes nearer
 (`Process::limit_lowered()`), and the EE and the IOP take it into their engines' budgets, less
 the cycles they haven't yet passed on. Threaded runs with the software GS are now the same, every
-picture and the last frame; every benchmark frame and check is as it was. Small differences
-remain with the Vulkan GS, tens to hundreds of pixels, which come from drawing alone but reach
-the census through presses that wait for the picture to be still.
+picture and the last frame; every benchmark frame and check is as it was.
+
+That left the Vulkan GS's pictures differing by tens to hundreds of pixels, on one thread too.
+Drawing a batch's tiles one workgroup at a time made them repeat, and finishing each batch before
+the next didn't, so two tiles of one dispatch were touching the same memory. A batch was cut when
+a primitive sampled pages drawn earlier in it, but not when one drew over pages an earlier one
+sampled: the reflection on the car is drawn over a texture the same batch reads, and whether a
+tile read it before or after another tile drew depended on the GPU. Cut there too, the Vulkan
+GS's pictures repeat, and are the software GS's exactly, where at 150 s they had differed from
+them by 6,452 pixels; the benchmark is as fast as before, every frame the same.
 
 ## Still unexplained
 

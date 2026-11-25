@@ -248,7 +248,10 @@ void GpuDrawing::draw(const GsPrimitive& primitive, const std::shared_ptr<const 
     const bool moves_target = !batch_primitives_.empty() &&
                               !same_targets(batch_primitives_.front(), primitive) &&
                               targets.overlaps(drawn_pages_);
-    if (reads_drawn || moves_target || batch_.size() >= most_in_a_batch) {
+    // Drawing over a page that one before it in the batch samples would race with that sampling,
+    // as the batch's tiles run at once, so the page changes after it, as on a PS2.
+    const bool draws_read = targets.overlaps(read_pages_);
+    if (reads_drawn || moves_target || draws_read || batch_.size() >= most_in_a_batch) {
         flush();
     }
 
