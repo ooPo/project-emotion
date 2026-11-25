@@ -900,8 +900,9 @@ bool compile_timed(Builder& b, std::deque<VuUpperOp>& upper_ops, u32 raw, u32 ne
 
 } // namespace
 
-VuJit::VuJit(std::span<u8> data, const u64* settle_at, bool vu1_window)
-    : data_{data}, vu1_window_{vu1_window}, settle_at_{settle_at}, buffer_{code_size} {
+VuJit::VuJit(std::span<u8> data, const u64* settle_at, bool vu1_window, const u64* code_writes)
+    : data_{data}, vu1_window_{vu1_window}, settle_at_{settle_at}, buffer_{code_size},
+      code_writes_{code_writes} {
     constants_ = new (buffer_.data()) Constants{initial_constants};
     frame_ = new (buffer_.data() + sizeof(Constants)) Frame{};
     const ir::Routines at = ir::assemble_function_routines(buffer_.all().subspan(data_page));
@@ -915,11 +916,20 @@ VuJit::~VuJit() = default;
 
 void VuJit::forget() {
     blocks_.clear();
+    links_.fill({});
     upper_ops_.clear();
     buffer_.forget();
 }
 
 const VuJit::Block* VuJit::block_at(u32 pc, std::span<const u8> code) {
+    const Block* found = find_or_compile(pc, code);
+    // What a block's end checks before going on into the block here.
+    links_[pc / vu_pair_size] = {found != nullptr ? found->code : nullptr,
+                                 code_writes_ != nullptr ? *code_writes_ : 0};
+    return found;
+}
+
+const VuJit::Block* VuJit::find_or_compile(u32 pc, std::span<const u8> code) {
     // Games load the same microprograms again and again, so each start keeps the blocks of
     // the last few programs it held, the latest first.
     std::vector<std::unique_ptr<Block>>& held = blocks_[pc];
@@ -944,10 +954,12 @@ const VuJit::Block* VuJit::block_at(u32 pc, std::span<const u8> code) {
     return result;
 }
 
-u64 VuJit::run(const Block& block, VuCore* core, VuRegisters* registers, u32 pc, u32 budget) {
+u64 VuJit::run(const Block& block, VuCore* core, VuRegisters* registers, u32 pc, u32 budget,
+               u64 cycle_limit) {
     frame_->start = pc;
     frame_->budget = budget;
     frame_->executed = 0;
+    frame_->cycle_limit = cycle_limit;
     const u64 next = enter_(registers, core, block.code);
     return (u64{frame_->executed} << 32) | static_cast<u32>(next);
 }
@@ -1200,8 +1212,9 @@ std::unique_ptr<VuJit::Block> VuJit::compile(u32 pc, std::span<const u8> code) {
     const Value executed_at = b.pointer(&frame_->executed);
     const Value executed = b.binary(Op::Add, b.load_at(executed_at, 4), b.constant(pairs));
     b.store_at(executed_at, executed, 4);
+    Value next = ir::none;
     if (branches) {
-        const Value next = b.load_at(b.pointer(&frame_->next), 4);
+        next = b.load_at(b.pointer(&frame_->next), 4);
         const Value again = b.binary(
             Op::And, b.binary(Op::Eq, next, b.load_at(b.pointer(&frame_->start), 4)),
             b.binary(Op::Xor,
@@ -1209,13 +1222,34 @@ std::unique_ptr<VuJit::Block> VuJit::compile(u32 pc, std::span<const u8> code) {
                               b.binary(Op::Add, executed, b.constant(pairs))),
                      b.constant(1)));
         b.add({.op = Op::Repeat, .a = again});
-        b.add({.op = Op::Return, .a = b.load_at(b.pointer(&frame_->next), 4)});
+        next = b.load_at(b.pointer(&frame_->next), 4);
     } else {
-        b.add({.op = Op::Return,
-               .a = b.unary(Op::Zext32,
-                            b.binary(Op::Add32, b.load_at(b.pointer(&frame_->start), 4),
-                                     b.constant(pairs * vu_pair_size)))});
+        next = b.unary(Op::Zext32, b.binary(Op::Add32, b.load_at(b.pointer(&frame_->start), 4),
+                                            b.constant(pairs * vu_pair_size)));
     }
+    if (code_writes_ != nullptr) {
+        // On into the next block, as run_cycles() would go on: while the burst has cycles left,
+        // into the block block_at() last found there if the code hasn't been written since,
+        // starting there, with the cycles left as its budget, the pairs so far beside them.
+        const Value limit = b.load_at(b.pointer(&frame_->cycle_limit), 8);
+        const Value cycle = b.cycle();
+        const Value link =
+            b.binary(Op::Add, b.pointer(links_.data()),
+                     b.binary(Op::Shl, b.binary(Op::And, next, b.constant(code.size() - 1)),
+                              b.constant(1))); // 16 bytes a Link, 8 a pair
+        static_assert(sizeof(Link) == 2 * vu_pair_size);
+        const Value target = b.load_at(link, 8);
+        const Value current = b.binary(Op::Eq, b.load_at(b.binary(Op::Add, link, b.constant(8)), 8),
+                                       b.load_at(b.pointer(code_writes_), 8));
+        const Value go =
+            b.binary(Op::And, b.binary(Op::And, current, b.binary(Op::Ne, target, b.constant(0))),
+                     b.binary(Op::Ltu, cycle, limit));
+        b.store_at(b.pointer(&frame_->start), next, 4);
+        b.store_at(b.pointer(&frame_->budget),
+                   b.binary(Op::Add, executed, b.binary(Op::Sub, limit, cycle)), 4);
+        b.add({.op = Op::JumpIf, .a = go, .b = target});
+    }
+    b.add({.op = Op::Return, .a = next});
 
     const auto placed =
         backend_.compile(ir_block, runtime_, buffer_.room(largest_block_code));

@@ -62,8 +62,7 @@ Ps2 make_ps2(std::span<const u8> bios, Tick lookahead, Ps2Layout layout) {
     auto& vif0 = m.add<Vif>(vector_units.vu0(), vu0_core, 0u);
     graphics_side();
     auto& vif1 = m.add<Vif>(vector_units.vu1(), vu1_core, 1u);
-    auto& vu1_code_port =
-        m.add<MemoryPort>(vector_units.vu1().code(), VectorUnits::vu1_code_address);
+    auto& vu1_code_port = m.add<VuCodePort>(vector_units.vu1(), VectorUnits::vu1_code_address);
     auto& vu1_data_port =
         m.add<MemoryPort>(vector_units.vu1().data(), VectorUnits::vu1_data_address);
     ee_side();

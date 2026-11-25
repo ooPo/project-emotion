@@ -80,6 +80,9 @@ enum class Op : u8 {
     Stop,   // The interpreter left everything as it should be: back to the run, reported
     Return, // Back to the run with the value a, for a guest whose blocks are functions
     Repeat, // Back to the block's first operation if a != 0, which no value outlives
+    // On to the host code at b if a != 0, leaving as Return does but into another block's code,
+    // as the run would have entered it, else on
+    JumpIf,
 
     // Vectors: four 32-bit lanes. The float operations run in the host's float mode, which the
     // guest's JIT sets, and are given no infinities or NaNs, on which the hosts differ.

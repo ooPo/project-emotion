@@ -179,6 +179,12 @@ public:
                 break;
             case Op::Stop: return 0;
             case Op::Return: return a();
+            case Op::JumpIf:
+                // Host code can't be evaluated: it stops there, with the code's address.
+                if (a() != 0) {
+                    return b();
+                }
+                break;
             case Op::Repeat:
                 if (a() != 0) {
                     groups.clear();

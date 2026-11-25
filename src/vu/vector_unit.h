@@ -61,9 +61,20 @@ struct VuConfig {
 // connections.
 class VectorUnit {
 public:
-    void serialize(StateArchive& archive) { archive(registers_, code_, data_); }
+    void serialize(StateArchive& archive) {
+        archive(registers_, code_, data_);
+        if (archive.loading()) {
+            note_code_written();
+        }
+    }
 
     explicit VectorUnit(VuConfig config) : code_{config.code_size}, data_{config.data_size} {}
+
+    // Counts writes to the code memory, for compiled blocks linked to each other to see that
+    // the code they were compiled from may have changed. Every writer but the EE's direct
+    // mapping of VU0's calls this: VIF's MPG, VU1's port, and loading a state.
+    void note_code_written() { ++code_writes_; }
+    const u64* code_writes() const { return &code_writes_; }
 
     VuRegisters& registers() { return registers_; }
     Memory& code() { return code_; }
@@ -78,6 +89,21 @@ private:
     VuRegisters registers_;
     Memory code_;
     Memory data_;
+    u64 code_writes_ = 0;
+};
+
+// VU1's code memory as the EE reaches it from another domain, counting its writes.
+class VuCodePort : public MemoryPort {
+public:
+    VuCodePort(VectorUnit& unit, u32 base) : MemoryPort{unit.code(), base}, unit_{unit} {}
+
+    void write(u32 address, unsigned bytes, u128 value) override {
+        MemoryPort::write(address, bytes, value);
+        unit_.note_code_written();
+    }
+
+private:
+    VectorUnit& unit_;
 };
 
 // Both units, with the control registers they share. The EE reaches these through COP2.

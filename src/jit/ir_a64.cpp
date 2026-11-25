@@ -641,6 +641,18 @@ private:
             a_.cbnz(*again, top_);
             return true;
         }
+        case Op::JumpIf: {
+            const auto taken = in_reg(o.a);
+            const auto code = taken ? in_reg(o.b) : std::nullopt;
+            if (!code) {
+                return false;
+            }
+            const Label on = a_.newLabel();
+            a_.cbz(*taken, on);
+            a_.br(*code);
+            a_.bind(on);
+            return true;
+        }
         default: return vector(i, o);
         }
         return false;

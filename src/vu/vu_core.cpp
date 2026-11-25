@@ -63,7 +63,10 @@ VuCore::~VuCore() = default;
 void VuCore::use_jit(bool use) {
     if (use && !jit_) {
         // VU0's data has VU1's registers in it, which its compiled code leaves to read_data().
-        jit_ = std::make_unique<VuJit>(unit_.data().bytes(), &settle_at_, index_ == 0);
+        // VU0's code memory is written straight from the EE's bus, uncounted, so only VU1's
+        // blocks are linked.
+        jit_ = std::make_unique<VuJit>(unit_.data().bytes(), &settle_at_, index_ == 0,
+                                       index_ == 1 ? unit_.code_writes() : nullptr);
     } else if (!use) {
         jit_.reset();
     }
@@ -312,7 +315,8 @@ std::pair<u32, bool> VuCore::run_cycles(u32 limit) {
             const VuJit::Block* block =
                 jit_->block_at(pc_ & (code_bytes() - 1), unit_.code().bytes());
             if (block != nullptr && block->pairs != 0) {
-                const u64 ran = jit_->run(*block, this, &unit_.registers(), pc_, limit - cycles_so_far());
+                const u64 ran = jit_->run(*block, this, &unit_.registers(), pc_,
+                                          limit - cycles_so_far(), started + limit);
                 pc_ = static_cast<u32>(ran);
                 continue;
             }

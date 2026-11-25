@@ -162,6 +162,37 @@ only where a test, a stall or the block's end can see them, keeping the sticky b
 *Checked by:* the VU JIT's random programs against the interpreter, the probes' VU suites, the
 frames.
 
+*Measured first (2026-11-25).* Turned off, wrongly, to bound them: the flags were 12% of SotC's
+graphics work and the per-pair check for Q and P landing 5.5%, 15% together. Flags kept as vector
+masks and written only where something could see them saved 0.6%: SotC's VU1 code is branchy,
+and nearly every pair is within four of its block's end, whose flags the next block may test.
+Its blocks ran 344 million times in 20 guest seconds, nine pairs a run, more than half of them
+two or three pairs long: a WAITQ or an FCOR, then IBNE and its delay slot. Each goes back to
+`run_cycles()`, finds the next block in `block_at()`, and enters compiled code again, about four
+blocks a burst.
+
+*So, first: VU1's blocks linked.* A block's end goes on into the next block's code, within the
+same entry to compiled code, when:
+
+- the next block has been found valid at that address since VU1's code memory last changed:
+  `block_at()` records each block it hands out, with a count of the writes to the code memory,
+  which VIF1's MPG and the EE's port bump, and loading a state too;
+- the burst still has cycles left, as `run_cycles()` would see them.
+
+It then takes the budget `run_cycles()` would have given it, the cycles left, so that loops
+inside blocks go round as many times as now: the results and the timing are exactly the same,
+with fewer trips out of compiled code. VU0's code memory is written straight from the EE's bus,
+so its blocks aren't linked. The IR gains a jump to host code, which leaves a block as Return
+does.
+
+*Checked by:* the JIT's random programs, `=cut` and `=interp`, every frame unchanged; kept if
+SotC's graphics work falls by 5%.
+
+*Done (2026-11-25).* SotC's graphics work went from 44.9 to 41.5 seconds of its 20, 7.7% less,
+a ceiling of 48% where it was 44%; GT4's from 34.9 to 33.1. Threaded, SotC runs at 40.8% where it
+ran at 37.5%, and Katamari at 105% where it ran at 98%. Every frame is the same, on x86 and, in
+the tests, on AArch64.
+
 ### 3. Data moved a transfer at a time
 
 The change with the most in it, and the one that moves the playable emulator's timing:

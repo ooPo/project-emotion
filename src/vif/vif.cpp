@@ -432,6 +432,7 @@ void Vif::receive(u32 word) {
     case Receiving::Program: {
         const auto memory = unit_.code().bytes();
         std::memcpy(memory.data() + (program_address_ & (memory.size() - 1)), &word, sizeof(word));
+        unit_.note_code_written();
         program_address_ += 4;
         break;
     }
