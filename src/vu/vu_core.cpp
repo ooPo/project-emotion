@@ -315,7 +315,7 @@ std::pair<u32, bool> VuCore::run_cycles(u32 limit) {
             const VuJit::Block* block =
                 jit_->block_at(pc_ & (code_bytes() - 1), unit_.code().bytes());
             if (block != nullptr && block->pairs != 0) {
-                const u64 ran = block->code(this, &unit_.registers(), pc_, limit - cycles_so_far());
+                const u64 ran = jit_->run(*block, this, &unit_.registers(), pc_, limit - cycles_so_far());
                 pc_ = static_cast<u32>(ran);
                 continue;
             }
@@ -414,7 +414,7 @@ void VuCore::finish() {
             const VuJit::Block* block =
                 jit_->block_at(pc_ & (code_bytes() - 1), unit_.code().bytes());
             if (block != nullptr && block->pairs != 0 && block->pairs <= most_pairs - pairs) {
-                const u64 ran = block->code(this, &unit_.registers(), pc_, most_pairs - pairs);
+                const u64 ran = jit_->run(*block, this, &unit_.registers(), pc_, most_pairs - pairs);
                 pc_ = static_cast<u32>(ran);
                 pairs += static_cast<u32>(ran >> 32) - 1;
                 continue;

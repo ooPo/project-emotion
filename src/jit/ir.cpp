@@ -50,6 +50,8 @@ const char* name_of(Op op) {
     case Op::Exit: return "exit";
     case Op::ExitIf: return "exit_if";
     case Op::Stop: return "stop";
+    case Op::Return: return "return";
+    case Op::Repeat: return "repeat";
     case Op::VLoad: return "vload";
     case Op::VStore: return "vstore";
     case Op::VLoadHost: return "vload_host";

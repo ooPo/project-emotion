@@ -178,6 +178,13 @@ public:
                 }
                 break;
             case Op::Stop: return 0;
+            case Op::Return: return a();
+            case Op::Repeat:
+                if (a() != 0) {
+                    groups.clear();
+                    i = static_cast<u32>(-1); // On to the first operation
+                }
+                break;
             default: vector(i, o); break;
             }
             if (fall_back) {

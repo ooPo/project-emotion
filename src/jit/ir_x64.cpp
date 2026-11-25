@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <limits>
+#include <stdexcept>
 
 namespace ir {
 
@@ -20,16 +21,6 @@ struct Home {
     enum class Kind : u8 { none, reg, slot, constant, vreg, vslot } kind = Kind::none;
     u32 index = 0; // Of the register in the pool, or of the slot
 };
-
-// Four bits in movmskps's order, X lowest, reversed into the IR's, X highest.
-constexpr std::array<u8, 16> lane_order = [] {
-    std::array<u8, 16> order{};
-    for (u32 bits = 0; bits < 16; ++bits) {
-        order[bits] = static_cast<u8>(((bits & 1) << 3) | ((bits & 2) << 1) | ((bits & 4) >> 1) |
-                                      ((bits & 8) >> 3));
-    }
-    return order;
-}();
 
 bool fits_imm32(u64 value) {
     const auto s = static_cast<s64>(value);
@@ -50,12 +41,21 @@ public:
         analyse();
         a_.mov(x86::r14d, 0); // Nothing reported yet
         const std::size_t linked_entry = a_.offset();
+        top_ = a_.newLabel();
+        a_.bind(top_);
         for (u32 i = 0; i < ops_.size(); ++i) {
             current_ = i;
             if (!emit(i)) {
                 return std::nullopt;
             }
             release(i);
+        }
+        for (const Group& group : out_of_line_) {
+            a_.bind(group.fallback);
+            if (!call_out(ops_[group.begin])) {
+                return std::nullopt;
+            }
+            a_.jmp(group.done);
         }
         if (stop_used_) {
             a_.bind(stop_);
@@ -85,7 +85,8 @@ private:
         x86::xmm7, x86::xmm8, x86::xmm9, x86::xmm10, x86::xmm11, x86::xmm12, x86::xmm13};
 
     void analyse() {
-        Liveness l = ir::analyse(block_);
+        Liveness l = ir::analyse(block_, true);
+        folded_ = std::move(l.folded);
         last_use_ = std::move(l.last_use);
         spilled_ = std::move(l.spilled);
         fused_ = std::move(l.fused);
@@ -121,6 +122,11 @@ private:
                 if (last_use_[v] <= i) {
                     free(v);
                 }
+            }
+        }
+        for (const Value v : {o.a, o.b}) {
+            if (v != none && folded_[v] && last_use_[ops_[v].a] <= i) {
+                free(ops_[v].a);
             }
         }
         if (o.op == Op::End) {
@@ -260,6 +266,11 @@ private:
         if (o.a == v || o.b == v || o.c == v) {
             return true;
         }
+        for (const Value address : {o.a, o.b}) {
+            if (address != none && folded_[address] && ops_[address].a == v) {
+                return true;
+            }
+        }
         if (fused_into_[current_] != none) {
             const Operation& test = ops_[fused_into_[current_]];
             if (test.a == v || test.b == v) {
@@ -292,6 +303,40 @@ private:
     }
 
     bool is_constant(Value v) const { return ops_[v].op == Op::Const; }
+
+    // A constant address the code can reach relative to RIP, as it can data within 2 GB of it,
+    // rather than moving the address into a register first.
+    std::optional<x86::Mem> near_address(Value v, u32 size) const {
+        if (!is_constant(v)) {
+            return std::nullopt;
+        }
+        const auto distance =
+            static_cast<s64>(constant_of(v) - code_.baseAddress());
+        if (distance < -(s64{1} << 30) || distance > (s64{1} << 30)) {
+            return std::nullopt;
+        }
+        return x86::ptr(constant_of(v), size);
+    }
+
+    // The memory at address value `v`, for `size` bytes: near, from a register plus a folded
+    // displacement, or from the register holding it.
+    std::optional<x86::Mem> memory_at(Value v, u32 size) {
+        if (const auto near = near_address(v, size)) {
+            return near;
+        }
+        if (folded_[v]) {
+            const auto base = in_reg(ops_[v].a);
+            if (!base) {
+                return std::nullopt;
+            }
+            return x86::ptr(*base, static_cast<s32>(constant_of(ops_[v].b)), size);
+        }
+        const auto at = in_reg(v);
+        if (!at) {
+            return std::nullopt;
+        }
+        return x86::ptr(*at, 0, size);
+    }
 
     // Sets the flags as fused compare `i` would test them, and says which condition is true.
     std::optional<x86::CondCode> flags_of(u32 i) {
@@ -359,10 +404,12 @@ private:
 
     // A register holding `v` that this operation may overwrite for its result `i`: v's own if this
     // is its last use, or a fresh one with a copy.
-    std::optional<Gp> take(Value v, u32 i) {
+    // `before_flags` is for a user whose fused compare reads `v` before the result is written,
+    // as a select's does, so that it may still take v's register.
+    std::optional<Gp> take(Value v, u32 i, bool before_flags = false) {
         const Operation& o = ops_[i];
         int uses = (o.a == v) + (o.b == v) + (o.c == v);
-        if (fused_into_[i] != none) {
+        if (fused_into_[i] != none && !before_flags) {
             const Operation& test = ops_[fused_into_[i]];
             uses += (test.a == v) + (test.b == v);
         }
@@ -466,7 +513,7 @@ private:
     // A call out to the interpreter: the block stops if it says so, and otherwise the run has
     // been told of every cycle through `counted`.
     bool call_out(const Operation& o) {
-        if (!store_pc(o)) {
+        if (rt_.pc_offset >= 0 && !store_pc(o)) {
             return false;
         }
         call(o, o.counted);
@@ -557,8 +604,8 @@ private:
 
     bool emit(u32 i) {
         const Operation& o = ops_[i];
-        if (fused_[i]) {
-            return true; // Its user sets and tests the flags
+        if (fused_[i] || folded_[i]) {
+            return true; // Its user sets and tests the flags, or makes the address
         }
         switch (o.op) {
         case Op::Const: homes_[i] = {Home::Kind::constant, 0}; return true;
@@ -683,10 +730,12 @@ private:
         case Op::Ge: return compare(i, o, [&](const Gp& d) { a_.setge(d); });
         case Op::Select: {
             if (fused_into_[i] != none) {
+                // The flags first, as taking c's register may give it to the result; what take()
+                // moves after leaves them be.
                 const auto chosen = in_reg(o.b);
-                const auto dst = chosen ? take(o.c, i) : std::nullopt;
-                const auto condition = dst ? flags_of(o.a) : std::nullopt;
-                if (!condition) {
+                const auto condition = chosen ? flags_of(o.a) : std::nullopt;
+                const auto dst = condition ? take(o.c, i, o.b != o.c) : std::nullopt;
+                if (!dst) {
                     return false;
                 }
                 a_.cmov(*condition, *dst, *chosen);
@@ -745,6 +794,12 @@ private:
             const Group group = groups_.back();
             groups_.pop_back();
             ended_begin_ = group.begin;
+            if (ops_[group.begin].a == none) {
+                // Its call needs nothing in a register, so it goes after the block, out of the way.
+                a_.bind(group.done);
+                out_of_line_.push_back(group);
+                return true;
+            }
             a_.jmp(group.done);
             a_.bind(group.fallback);
             if (!call_out(ops_[group.begin])) {
@@ -781,51 +836,46 @@ private:
             return settle(i);
         }
         case Op::LoadHost: {
-            const auto dst = take(o.a, i);
-            if (!dst) {
+            const bool direct = near_address(o.a, o.size) || folded_[o.a];
+            const auto dst = direct ? result(i) : take(o.a, i);
+            const auto at = dst ? (direct ? memory_at(o.a, o.size)
+                                          : std::optional<x86::Mem>{x86::ptr(*dst, 0, o.size)})
+                                : std::nullopt;
+            if (!at) {
                 return false;
             }
+            const x86::Mem from = *at;
             switch (o.size) {
-            case 8: a_.mov(*dst, x86::qword_ptr(*dst)); break;
-            case 4:
-                o.sign ? a_.movsxd(*dst, x86::dword_ptr(*dst))
-                       : a_.mov(dst->r32(), x86::dword_ptr(*dst));
-                break;
-            case 2:
-                o.sign ? a_.movsx(*dst, x86::word_ptr(*dst))
-                       : a_.movzx(dst->r32(), x86::word_ptr(*dst));
-                break;
-            default:
-                o.sign ? a_.movsx(*dst, x86::byte_ptr(*dst))
-                       : a_.movzx(dst->r32(), x86::byte_ptr(*dst));
-                break;
+            case 8: a_.mov(*dst, from); break;
+            case 4: o.sign ? a_.movsxd(*dst, from) : a_.mov(dst->r32(), from); break;
+            case 2: o.sign ? a_.movsx(*dst, from) : a_.movzx(dst->r32(), from); break;
+            default: o.sign ? a_.movsx(*dst, from) : a_.movzx(dst->r32(), from); break;
             }
             return settle(i);
         }
         case Op::StoreHost: {
-            const auto at = in_reg(o.a);
+            const auto at = memory_at(o.a, o.size);
             const auto value = at ? in_reg(o.b) : std::nullopt;
             if (!value) {
                 return false;
             }
+            const x86::Mem to = *at;
             switch (o.size) {
-            case 8: a_.mov(x86::qword_ptr(*at), *value); break;
-            case 4: a_.mov(x86::dword_ptr(*at), value->r32()); break;
-            case 2: a_.mov(x86::word_ptr(*at), value->r16()); break;
-            default: a_.mov(x86::byte_ptr(*at), value->r8()); break;
+            case 8: a_.mov(to, *value); break;
+            case 4: a_.mov(to, value->r32()); break;
+            case 2: a_.mov(to, value->r16()); break;
+            default: a_.mov(to, value->r8()); break;
             }
             return true;
         }
         case Op::Copy16: {
-            const auto from = in_reg(o.a);
-            const auto to = from ? in_reg(o.b) : std::nullopt;
+            const auto from = memory_at(o.a, 16);
+            const auto to = from ? memory_at(o.b, 16) : std::nullopt;
             if (!to) {
                 return false;
             }
-            for (const s32 half : {0, 8}) {
-                a_.mov(x86::rcx, x86::qword_ptr(*from, half));
-                a_.mov(x86::qword_ptr(*to, half), x86::rcx);
-            }
+            a_.movdqu(x86::xmm15, *from);
+            a_.movdqu(*to, x86::xmm15);
             return true;
         }
         case Op::Call: {
@@ -870,6 +920,24 @@ private:
             a_.xor_(x86::eax, x86::eax);
             a_.jmp(Imm(reinterpret_cast<std::uint64_t>(rt_.exit)));
             return true;
+        case Op::Return: {
+            const auto value = in_reg(o.a);
+            if (!value) {
+                return false;
+            }
+            a_.mov(x86::rax, *value);
+            a_.jmp(Imm(reinterpret_cast<std::uint64_t>(rt_.exit)));
+            return true;
+        }
+        case Op::Repeat: {
+            const auto again = in_reg(o.a);
+            if (!again) {
+                return false;
+            }
+            a_.test(*again, *again);
+            a_.jnz(top_);
+            return true;
+        }
         default: return vector(i, o);
         }
         return false;
@@ -905,21 +973,21 @@ private:
             return true;
         }
         case Op::VLoadHost: {
-            const auto at = in_reg(o.a);
+            const auto at = memory_at(o.a, 16);
             const auto dst = at ? vresult(i) : std::nullopt;
             if (!dst) {
                 return false;
             }
-            a_.movdqu(*dst, x86::xmmword_ptr(*at));
+            a_.movdqu(*dst, *at);
             return settle(i);
         }
         case Op::VStoreHost: {
-            const auto at = in_reg(o.a);
+            const auto at = memory_at(o.a, 16);
             const auto value = at ? in_vreg(o.b) : std::nullopt;
             if (!value) {
                 return false;
             }
-            a_.movdqu(x86::xmmword_ptr(*at), *value);
+            a_.movdqu(*at, *value);
             return true;
         }
         case Op::VSplat: {
@@ -952,9 +1020,8 @@ private:
             if (!dst) {
                 return false;
             }
-            a_.movaps(x86::xmm14, *b);
-            a_.pandn(x86::xmm14, *a);
-            a_.movaps(*dst, x86::xmm14);
+            a_.movaps(*dst, *b);
+            a_.pandn(*dst, *a);
             return settle(i);
         }
         case Op::VAddF: return vbinary(i, o, [&](const Vec& d, const Vec& b) { a_.addps(d, b); });
@@ -1010,9 +1077,9 @@ private:
             if (!dst) {
                 return false;
             }
-            a_.movmskps(dst->r32(), *from);
-            a_.mov(x86::rcx, Imm(reinterpret_cast<std::uint64_t>(lane_order.data())));
-            a_.movzx(dst->r32(), x86::byte_ptr(x86::rcx, *dst));
+            // With the lanes reversed, MOVMSKPS gives X as 8.
+            a_.pshufd(x86::xmm15, *from, Imm(0x1B));
+            a_.movmskps(dst->r32(), x86::xmm15);
             return settle(i);
         }
         default: return false;
@@ -1031,6 +1098,7 @@ private:
     CodeHolder& code_;
     x86::Assembler a_;
     Label stop_;
+    Label top_; // The first operation, where a Repeat goes
     bool stop_used_ = false;
     std::vector<u32> last_use_;
     std::vector<bool> spilled_;
@@ -1045,6 +1113,8 @@ private:
     std::vector<u32> vtemps_;
     u32 current_ = 0; // The operation being emitted
     std::vector<Group> groups_;
+    std::vector<Group> out_of_line_; // Fallbacks after the block
+    std::vector<bool> folded_;       // An address a memory access makes itself
     u32 ended_begin_ = 0;
 };
 
@@ -1056,6 +1126,33 @@ struct X64Backend::Buffers {
 
 X64Backend::X64Backend() : buffers_{std::make_unique<Buffers>()} {}
 X64Backend::~X64Backend() = default;
+
+X64Routines assemble_function_routines_x64(std::span<u8> into) {
+    CodeHolder code;
+    code.init(Environment{Arch::kX64}, reinterpret_cast<std::uint64_t>(into.data()));
+    x86::Assembler a{&code};
+    X64Routines at{};
+    at.enter = a.offset();
+    for (const Gp& saved : {x86::rbx, x86::rbp, x86::r12, x86::r13, x86::r14, x86::r15}) {
+        a.push(saved);
+    }
+    a.sub(x86::rsp, Imm(8 + frame_bytes)); // Calls from blocks stay 16-byte aligned
+    a.mov(x86::rbx, x86::rdi);
+    a.mov(x86::rbp, x86::rsi);
+    a.jmp(x86::rdx);
+    at.exit = a.offset();
+    a.add(x86::rsp, Imm(8 + frame_bytes));
+    for (const Gp& saved : {x86::r15, x86::r14, x86::r13, x86::r12, x86::rbp, x86::rbx}) {
+        a.pop(saved);
+    }
+    a.ret();
+    if (code.flatten() != kErrorOk || code.codeSize() > into.size()) {
+        throw std::runtime_error{"AsmJit couldn't assemble the function routines"};
+    }
+    code.copyFlattenedData(into.data(), code.codeSize());
+    at.size = code.codeSize();
+    return at;
+}
 
 std::optional<X64Backend::Placed> X64Backend::compile(const Block& block, const X64Runtime& runtime,
                                                       std::span<u8> into) {

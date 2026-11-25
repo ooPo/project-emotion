@@ -22,7 +22,8 @@ struct EvalContext {
     u32 page_entries;
 };
 
-// Runs `block`, and returns the cycles it counted that the run hasn't been told of. Calls are made
+// Runs `block`, and returns the cycles it counted that the run hasn't been told of, or the value
+// a Return gives. Calls are made
 // as the back ends make them, so each callee must take up to six integer or pointer arguments and
 // return an integer, or nothing where `size` is 0.
 u64 evaluate(const Block& block, const EvalContext& context);

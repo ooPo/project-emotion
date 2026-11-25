@@ -2,7 +2,7 @@
 
 #include "common/bits.h"
 #include "common/perf_map.h"
-#include "common/x64_emitter.h"
+#include "jit/ir.h"
 #include "vu/vector_unit.h"
 #include "vu/vu_core.h"
 #include "vu/vu_hazards.h"
@@ -10,6 +10,7 @@
 
 #include <sys/mman.h>
 
+#include <algorithm>
 #include <array>
 #include <bit>
 #include <cstddef>
@@ -20,12 +21,13 @@
 
 namespace {
 
-using x64::Emitter;
-using x64::Reg;
+using ir::Op;
+using ir::Value;
 
 constexpr std::size_t code_size = 16 * 1024 * 1024;
 constexpr std::size_t largest_block_code = 64 * 1024;
 constexpr u32 longest_block = 64; // Pairs
+constexpr std::size_t programs_kept = 8; // Blocks kept for each start, from different programs
 
 static_assert(std::is_standard_layout_v<VuRegisters>);
 constexpr auto q_offset = static_cast<s32>(offsetof(VuRegisters, q));
@@ -39,7 +41,8 @@ constexpr auto cycle_offset = static_cast<s32>(offsetof(VuRegisters, cycle));
 constexpr auto history_offset = static_cast<s32>(offsetof(VuRegisters, flag_history));
 static_assert(offsetof(VuRegisters::FlagSnapshot, mac) == 8 &&
               offsetof(VuRegisters::FlagSnapshot, status) == 12 &&
-              offsetof(VuRegisters::FlagSnapshot, clipping) == 16);
+              offsetof(VuRegisters::FlagSnapshot, clipping) == 16 &&
+              sizeof(VuRegisters::FlagSnapshot) == 32);
 constexpr s32 vf_offset(u32 reg) {
     return static_cast<s32>(offsetof(VuRegisters, vf) + reg * sizeof(VuVector));
 }
@@ -53,19 +56,18 @@ constexpr s32 vi_offset(u32 reg) {
     return static_cast<s32>(offsetof(VuRegisters, vi) + reg * sizeof(u16));
 }
 
-// What the compiled arithmetic reads, which R12 points at.
+// What the compiled arithmetic reads.
 struct alignas(16) Constants {
     VuVector exponent;
     VuVector sign;
     VuVector largest;
     VuVector magnitude;
     VuVector zero;
-    std::array<VuVector, 16> dest;    // The lanes each DEST selects
-    std::array<VuVector, 4> scale_up; // 2^0, 2^4, 2^12 and 2^15, for FTOI
+    std::array<VuVector, 16> dest;      // The lanes each DEST selects
+    std::array<VuVector, 4> scale_up;   // 2^0, 2^4, 2^12 and 2^15, for FTOI
     std::array<VuVector, 4> scale_down; // Their inverses, for ITOF
-    std::array<u8, 16> vu_lane_order; // A movemask's lanes, X lowest, in the VU's order
-    // CLIP's six new flags, from the lanes above the limit, X lowest, and those below its
-    // negative, three bits up.
+    // CLIP's six new flags, from the lanes above the limit, X as 4, Y 2 and Z 1, and those below
+    // its negative, three bits up.
     std::array<u8, 64> clip_flags;
 };
 
@@ -87,26 +89,21 @@ constexpr Constants make_constants() {
             c.scale_down[i][lane] = (127 - fractions[i]) << 23;
         }
     }
+    // Lane X (0), Y (1) and Z (2) set flag bits 2 * lane above and 2 * lane + 1 below.
     for (u32 index = 0; index < 64; ++index) {
         u32 flags = 0;
         for (u32 lane = 0; lane < 3; ++lane) {
-            flags |= ((index >> lane) & 1) << (lane * 2);
-            flags |= ((index >> (lane + 3)) & 1) << (lane * 2 + 1);
+            flags |= ((index >> (2 - lane)) & 1) << (lane * 2);
+            flags |= ((index >> (5 - lane)) & 1) << (lane * 2 + 1);
         }
         c.clip_flags[index] = static_cast<u8>(flags);
-    }
-    for (u32 lanes = 0; lanes < 16; ++lanes) {
-        c.vu_lane_order[lanes] = static_cast<u8>(((lanes & 1) << 3) | ((lanes & 2) << 1) |
-                                                 ((lanes & 4) >> 1) | ((lanes & 8) >> 3));
     }
     return c;
 }
 
-const Constants constants = make_constants();
-
-constexpr x64::Mem pool(std::size_t offset) {
-    return {x64::r12, static_cast<s32>(offset)};
-}
+constexpr Constants initial_constants = make_constants();
+constexpr std::size_t data_page = 4096; // The frame and the constants, before the routines
+static_assert(sizeof(Constants) + sizeof(VuJit::Frame) <= data_page);
 
 u32 word_at(std::span<const u8> code, u32 address) {
     u32 value;
@@ -131,6 +128,10 @@ bool ends_block(u32 lower, u32 upper) {
     return vu_lower_branches(op) || op == VuLowerOp::Xgkick;
 }
 
+bool is_branch(u32 lower, u32 upper) {
+    return vu_pair_has_lower(lower, upper) && vu_lower_branches(decode_vu_lower(lower));
+}
+
 // Which lanes of each register, and of ACC, hold what the fast arithmetic itself left there in
 // this block, as DEST: X is 8. In the PS2's host mode, which rounds toward zero and flushes
 // denormals, arithmetic never makes an exponent of 255 or a denormal, so such a lane is in host
@@ -147,11 +148,127 @@ struct HostForm {
     bool has(u32 reg, u32 dest) const { return (lanes[reg] & dest) == dest; }
 };
 
-// The fast arithmetic, as vu_arithmetic.cpp's arithmetic_fast does it, instruction for
-// instruction, so that both give the same bits.
+// The calls a block makes that its group's fallback needs to go on afterwards.
+u64 settle_then_go(VuCore* core) {
+    VuJitCalls::settle(core);
+    return 1;
+}
+u64 lower_then_go(VuCore* core, u64 raw, u64 op, u64 next_pc) {
+    VuJitCalls::lower(core, static_cast<u32>(raw), static_cast<u32>(op), static_cast<u32>(next_pc));
+    return 1;
+}
+// VU0's accesses to VU1's registers, at quadword VI[base] + offset.
+u64 read_window_then_go(VuCore* core, VuRegisters* registers, u64 base, u64 offset, u32* into) {
+    VuJitCalls::read_window(core, registers->vi[base] + static_cast<u32>(offset), into);
+    return 1;
+}
+u64 write_vector_then_go(VuCore* core, VuRegisters* registers, u64 base, u64 offset, u64 dest,
+                         u64 fs) {
+    VuJitCalls::write_window_vector(core, registers->vi[base] + static_cast<u32>(offset),
+                                    static_cast<u32>(dest), static_cast<u32>(fs));
+    return 1;
+}
+u64 write_integer_then_go(VuCore* core, VuRegisters* registers, u64 base, u64 offset, u64 dest,
+                          u64 it) {
+    VuJitCalls::write_window_integer(core, registers->vi[base] + static_cast<u32>(offset),
+                                     static_cast<u32>(dest), static_cast<u32>(it));
+    return 1;
+}
+
+// A block's IR, with what its parts share: the state is the unit's registers and the JIT the
+// core, and the cycle stays in the registers, where every call finds it.
+class Builder {
+public:
+    Builder(ir::Block& block, const Constants& pool) : block_{block}, constants{pool} {}
+
+    Value add(ir::Operation o) { return block_.add(o); }
+    Value constant(u64 value) { return add({.op = Op::Const, .imm = value}); }
+    Value pointer(const void* at) { return constant(reinterpret_cast<u64>(at)); }
+    Value load(s32 offset, u8 size, bool sign = false) {
+        return add({.op = Op::Load, .size = size, .sign = sign, .imm = static_cast<u64>(offset)});
+    }
+    void store(s32 offset, Value value, u8 size) {
+        add({.op = Op::Store, .size = size, .a = value, .imm = static_cast<u64>(offset)});
+    }
+    Value load_at(Value at, u8 size, bool sign = false) {
+        return add({.op = Op::LoadHost, .size = size, .sign = sign, .a = at});
+    }
+    void store_at(Value at, Value value, u8 size) {
+        add({.op = Op::StoreHost, .size = size, .a = at, .b = value});
+    }
+    Value binary(Op op, Value a, Value b) { return add({.op = op, .a = a, .b = b}); }
+    Value unary(Op op, Value a) { return add({.op = op, .a = a}); }
+
+    Value vload(s32 offset) { return add({.op = Op::VLoad, .imm = static_cast<u64>(offset)}); }
+    void vstore(s32 offset, Value value) {
+        add({.op = Op::VStore, .a = value, .imm = static_cast<u64>(offset)});
+    }
+    Value vload_at(Value at) { return add({.op = Op::VLoadHost, .a = at}); }
+    void vstore_at(Value at, Value value) { add({.op = Op::VStoreHost, .a = at, .b = value}); }
+    Value vconstant(const VuVector& value) { return vload_at(pointer(value.data())); }
+    Value splat(Value scalar) { return add({.op = Op::VSplat, .a = scalar}); }
+    Value shuffle(Value v, u32 order) { return add({.op = Op::VShuffle, .a = v, .imm = order}); }
+    Value vsar(Value v, u32 bits) { return add({.op = Op::VSar32, .a = v, .imm = bits}); }
+
+    Value vi(u32 reg) { return load(vi_offset(reg), 2); }
+    void set_vi(u32 reg, Value value) { store(vi_offset(reg), value, 2); }
+    // The cycle, read once until something it calls may move it.
+    Value cycle() {
+        if (cycle_ == ir::none) {
+            cycle_ = load(cycle_offset, 8);
+        }
+        return cycle_;
+    }
+    void set_cycle(Value value) {
+        store(cycle_offset, value, 8);
+        cycle_ = value;
+    }
+
+    void call(const void* function, ir::Args args) {
+        add({.op = Op::Call, .size = 0, .call = function, .call_args = args});
+        cycle_ = ir::none;
+    }
+    // A group whose fallback calls `function` with `args` and goes on. What's read inside it
+    // isn't there after it on the fallback's way, which may also move the cycle.
+    void begin(const void* function, ir::Args args) {
+        add({.op = Op::Begin, .call = function, .call_args = args});
+    }
+    void guard(Value condition) { add({.op = Op::Guard, .a = condition}); }
+    void end() {
+        add({.op = Op::End});
+        cycle_ = ir::none;
+    }
+
+    // `taken` in the lanes DEST selects, and `kept` in the rest.
+    Value blend(Value taken, Value kept, u32 dest) {
+        const Value mask = vconstant(constants.dest[dest]);
+        return binary(Op::VOr, binary(Op::VAnd, taken, mask), binary(Op::VAndNot, kept, mask));
+    }
+    // VF[target]'s lanes in DEST become `value`, unless it's VF0.
+    void write_lanes(u32 target, u32 dest, Value value) {
+        if (target == 0) {
+            return;
+        }
+        if (dest == 0xF) {
+            vstore(vf_offset(target), value);
+        } else {
+            vstore(vf_offset(target), blend(value, vload(vf_offset(target)), dest));
+        }
+    }
+
+private:
+    ir::Block& block_;
+    const Constants& constants;
+    Value cycle_ = ir::none;
+};
+
+using ArgKind = ir::Arg::Kind;
+
+// The fast arithmetic, as vu_arithmetic.cpp's arithmetic_fast does it, operation for operation,
+// so that both give the same bits.
 class ArithmeticCompiler {
 public:
-    explicit ArithmeticCompiler(Emitter& emitter) : e_{emitter} {}
+    ArithmeticCompiler(Builder& b, const Constants& pool) : b_{b}, constants{pool} {}
 
     // Records the lanes it writes in `host_form`, and converts only what isn't in host form.
     void compile(const VuArithmetic& op, HostForm& host_form) {
@@ -160,87 +277,75 @@ public:
         const u32 dest = f.dest;
 
         // Lanes outside DEST reach neither the result nor the flags.
-        load(x64::xmm0, vf_offset(f.fs));
+        Value a = b_.vload(vf_offset(f.fs));
         if (!host_form.has(f.fs, dest)) {
-            to_host_input(x64::xmm0);
+            a = to_host_input(a);
         }
+        Value second = ir::none;
         bool second_in_host_form = false;
         switch (op.second) {
         case VuSecond::Register:
-            load(x64::xmm1, vf_offset(f.ft));
+            second = b_.vload(vf_offset(f.ft));
             second_in_host_form = host_form.has(f.ft, dest);
             break;
         case VuSecond::Broadcast:
-            splat(x64::xmm1, vf_offset(f.ft) + static_cast<s32>(f.broadcast * 4));
+            second = b_.splat(b_.load(vf_offset(f.ft) + static_cast<s32>(f.broadcast * 4), 4));
             second_in_host_form = host_form.has(f.ft, 8u >> f.broadcast);
             break;
-        case VuSecond::I: splat(x64::xmm1, i_offset); break;
-        case VuSecond::Q: splat(x64::xmm1, q_offset); break;
+        case VuSecond::I: second = b_.splat(b_.load(i_offset, 4)); break;
+        case VuSecond::Q: second = b_.splat(b_.load(q_offset, 4)); break;
         }
         if (!second_in_host_form) {
-            to_host_input(x64::xmm1);
+            second = to_host_input(second);
         }
 
-        e_.mov32(x64::r8, 0); // Sticky flags from a multiply-add's product
+        Value sticky = b_.constant(0); // From a multiply-add's product
+        Value result = ir::none;
+        Value underflows = ir::none; // The lanes whose zero means an underflow
         switch (op.operation) {
         case Add:
-            could_underflow(x64::xmm0, x64::xmm1);
-            sum(x64::xmm0, x64::xmm1);
+            underflows = could_underflow(a, second);
+            result = b_.binary(Op::VAddF, a, second);
             break;
-        case Subtract:
-            negate(x64::xmm3, x64::xmm1);
-            e_.sse(Sse::movaps, x64::xmm1, x64::xmm3);
-            could_underflow(x64::xmm0, x64::xmm1);
-            sum(x64::xmm0, x64::xmm1);
-            break;
-        case Multiply:
-            both_nonzero(x64::xmm0, x64::xmm1);
-            e_.sse(Sse::movaps, x64::xmm3, x64::xmm0);
-            e_.sse(Sse::mulps, x64::xmm3, x64::xmm1);
-            break;
-        case MultiplyAdd:
-        case MultiplySubtract:
-            // The product's flags reach only the sticky ones.
-            both_nonzero(x64::xmm0, x64::xmm1);
-            e_.sse(Sse::movaps, x64::xmm3, x64::xmm0);
-            e_.sse(Sse::mulps, x64::xmm3, x64::xmm1);
-            lane_flags(x64::xmm3, dest);
-            any_flags(x64::r8);
-            load(x64::xmm0, acc_offset);
-            if (!host_form.has(HostForm::accumulator, dest)) {
-                to_host_input(x64::xmm0);
-            }
-            if (op.operation == MultiplySubtract) {
-                negate(x64::xmm1, x64::xmm3);
-            } else {
-                e_.sse(Sse::movaps, x64::xmm1, x64::xmm3);
-            }
-            could_underflow(x64::xmm0, x64::xmm1);
-            sum(x64::xmm0, x64::xmm1);
+        case Subtract: {
+            const Value negative = negate(second);
+            underflows = could_underflow(a, negative);
+            result = b_.binary(Op::VAddF, a, negative);
             break;
         }
+        case Multiply:
+            underflows = both_nonzero(a, second);
+            result = b_.binary(Op::VMulF, a, second);
+            break;
+        case MultiplyAdd:
+        case MultiplySubtract: {
+            // The product's flags reach only the sticky ones.
+            const Value product_underflows = both_nonzero(a, second);
+            const Value product = b_.binary(Op::VMulF, a, second);
+            sticky = any_flags(lane_flags(product, product_underflows, dest));
+            Value accumulator = b_.vload(acc_offset);
+            if (!host_form.has(HostForm::accumulator, dest)) {
+                accumulator = to_host_input(accumulator);
+            }
+            const Value term = op.operation == MultiplySubtract ? negate(product) : product;
+            underflows = could_underflow(accumulator, term);
+            result = b_.binary(Op::VAddF, accumulator, term);
+            break;
+        }
+        }
 
-        // XMM3 holds the result, and XMM2 the lanes whose zero means an underflow. All four
-        // lanes go straight in; fewer are blended with what was there.
+        // All four lanes go straight in; fewer are blended with what was there.
         if (op.to_accumulator || f.fd != 0) {
             const s32 target = op.to_accumulator ? acc_offset : vf_offset(f.fd);
             if (dest == 0xF) {
-                e_.movdqu({x64::rbx, target}, x64::xmm3);
+                b_.vstore(target, result);
             } else {
-                load(x64::xmm4, target);
-                e_.sse(Sse::movaps, x64::xmm5,
-                       pool(offsetof(Constants, dest) + dest * sizeof(VuVector)));
-                e_.sse(Sse::movaps, x64::xmm6, x64::xmm5);
-                e_.sse(Sse::pandn, x64::xmm6, x64::xmm4);
-                e_.sse(Sse::pand, x64::xmm5, x64::xmm3);
-                e_.sse(Sse::por, x64::xmm5, x64::xmm6);
-                e_.movdqu({x64::rbx, target}, x64::xmm5);
+                b_.vstore(target, b_.blend(result, b_.vload(target), dest));
             }
             host_form.lanes[op.to_accumulator ? HostForm::accumulator : f.fd] |=
                 static_cast<u8>(dest);
         }
-        lane_flags(x64::xmm3, dest);
-        store_flags();
+        store_flags(lane_flags(result, underflows, dest), sticky);
     }
 
     // The other upper instructions VU1 spends its time on, as the interpreter does them, with
@@ -269,307 +374,196 @@ public:
             return false;
         }
         if ((funct & ~3u) == 0x10 || (funct & ~3u) == 0x14) {
-            load(x64::xmm1, vf_offset(ft));
-            e_.pshufd(x64::xmm1, x64::xmm1, static_cast<u8>(low * 0x55));
-            maximum(fd, fs, dest, (funct & ~3u) == 0x10);
+            maximum(fd, fs, dest, (funct & ~3u) == 0x10,
+                    b_.shuffle(b_.vload(vf_offset(ft)), low * 0x55));
             return true;
         }
         if (funct == 0x1D || funct == 0x1F) {
-            splat(x64::xmm1, i_offset);
-            maximum(fd, fs, dest, funct == 0x1D);
+            maximum(fd, fs, dest, funct == 0x1D, b_.splat(b_.load(i_offset, 4)));
             return true;
         }
         if (funct == 0x2B || funct == 0x2F) {
-            load(x64::xmm1, vf_offset(ft));
-            maximum(fd, fs, dest, funct == 0x2B);
+            maximum(fd, fs, dest, funct == 0x2B, b_.vload(vf_offset(ft)));
             return true;
         }
         return false;
     }
 
 private:
-    using Sse = x64::Sse;
-    using Xmm = x64::Xmm;
+    Builder& b_;
+    const Constants& constants;
 
-    // `target`'s lanes in DEST become XMM3, unless it's VF0.
-    void write_lanes(u32 target, u32 dest) {
-        if (target == 0) {
-            return;
-        }
-        load(x64::xmm4, vf_offset(target));
-        e_.sse(Sse::movaps, x64::xmm5, pool(offsetof(Constants, dest) + dest * sizeof(VuVector)));
-        e_.sse(Sse::movaps, x64::xmm6, x64::xmm5);
-        e_.sse(Sse::pandn, x64::xmm6, x64::xmm4);
-        e_.sse(Sse::pand, x64::xmm5, x64::xmm3);
-        e_.sse(Sse::por, x64::xmm5, x64::xmm6);
-        e_.movdqu({x64::rbx, vf_offset(target)}, x64::xmm5);
+    struct Flags {
+        Value zero, sign, underflow, overflow; // Four bits each, X as 8, for the lanes in DEST
+    };
+
+    Value k(const VuVector& value) { return b_.vconstant(value); }
+    Value v(Op op, Value a, Value b) { return b_.binary(op, a, b); }
+
+    // Keys that order `src` as ps2_float::ordered_less() does: the bits, with a negative one's
+    // magnitude inverted, compared as signed.
+    Value ordered_key(Value src) {
+        return v(Op::VXor, v(Op::VAnd, b_.vsar(src, 31), k(constants.magnitude)), src);
     }
 
-    // `dst` = keys that order `src` as ps2_float::ordered_less() does: the bits, with a negative
-    // one's magnitude inverted, compared as signed.
-    void ordered_key(Xmm dst, Xmm src) {
-        e_.sse(Sse::movaps, dst, src);
-        e_.psrad(dst, 31);
-        e_.sse(Sse::pand, dst, pool(offsetof(Constants, magnitude)));
-        e_.sse(Sse::pxor, dst, src);
-    }
-
-    // MAX or MINI of VF[fs] and XMM1, into VF[fd].
-    void maximum(u32 fd, u32 fs, u32 dest, bool want_larger) {
-        load(x64::xmm0, vf_offset(fs));
-        ordered_key(x64::xmm2, x64::xmm0);
-        ordered_key(x64::xmm3, x64::xmm1);
-        e_.sse(Sse::pcmpgtd, x64::xmm3, x64::xmm2); // Where VF[fs] is the smaller
+    // MAX or MINI of VF[fs] and `other`, into VF[fd].
+    void maximum(u32 fd, u32 fs, u32 dest, bool want_larger, Value other) {
+        Value mine = b_.vload(vf_offset(fs));
+        const Value smaller = v(Op::VGt32, ordered_key(other), ordered_key(mine)); // VF[fs]'s
         if (!want_larger) {
-            e_.sse(Sse::movaps, x64::xmm2, x64::xmm0);
-            e_.sse(Sse::movaps, x64::xmm0, x64::xmm1);
-            e_.sse(Sse::movaps, x64::xmm1, x64::xmm2);
+            std::swap(mine, other);
         }
-        // XMM3 = XMM1 where the mask is set, and XMM0 elsewhere.
-        e_.sse(Sse::pand, x64::xmm1, x64::xmm3);
-        e_.sse(Sse::pandn, x64::xmm3, x64::xmm0);
-        e_.sse(Sse::por, x64::xmm3, x64::xmm1);
-        write_lanes(fd, dest);
+        b_.write_lanes(fd, dest,
+                       v(Op::VOr, v(Op::VAnd, other, smaller), v(Op::VAndNot, mine, smaller)));
     }
 
     // FTOI: scaled by a power of two, truncated, and limited, a positive overflow to the
-    // largest integer, as conversion gives 0x80000000 for both.
+    // largest integer.
     void float_to_integer(u32 ft, u32 fs, u32 dest, u32 fraction) {
-        load(x64::xmm0, vf_offset(fs));
-        to_host(x64::xmm0);
+        Value value = to_host(b_.vload(vf_offset(fs)));
         if (fraction != 0) {
-            e_.sse(Sse::mulps, x64::xmm0,
-                   pool(offsetof(Constants, scale_up) + fraction * sizeof(VuVector)));
+            value = v(Op::VMulF, value, k(constants.scale_up[fraction]));
         }
-        e_.sse(Sse::cvttps2dq, x64::xmm3, x64::xmm0);
-        e_.sse(Sse::movaps, x64::xmm1, x64::xmm3);
-        e_.sse(Sse::pcmpeqd, x64::xmm1, pool(offsetof(Constants, sign)));
-        e_.psrad(x64::xmm0, 31);
-        e_.sse(Sse::pandn, x64::xmm0, x64::xmm1); // Overflowed, and positive
-        e_.sse(Sse::pxor, x64::xmm3, x64::xmm0);
-        write_lanes(ft, dest);
+        b_.write_lanes(ft, dest, b_.unary(Op::VToInt, value));
     }
 
     // ITOF: converted, rounding toward zero as the PS2 mode does, then scaled down.
     void integer_to_float(u32 ft, u32 fs, u32 dest, u32 fraction) {
-        load(x64::xmm0, vf_offset(fs));
-        e_.sse(Sse::cvtdq2ps, x64::xmm3, x64::xmm0);
+        Value value = b_.unary(Op::VFromInt, b_.vload(vf_offset(fs)));
         if (fraction != 0) {
-            e_.sse(Sse::mulps, x64::xmm3,
-                   pool(offsetof(Constants, scale_down) + fraction * sizeof(VuVector)));
+            value = v(Op::VMulF, value, k(constants.scale_down[fraction]));
         }
-        write_lanes(ft, dest);
+        b_.write_lanes(ft, dest, value);
     }
 
-    // `dst` = keys that order `src` as ps2_float::less() does: every zero the same, and a
-    // negative one's magnitude negated. XMM7 is scratch.
-    void comparison_key(Xmm dst, Xmm src) {
-        e_.sse(Sse::movaps, dst, src);
-        e_.sse(Sse::pand, dst, pool(offsetof(Constants, magnitude)));
-        e_.sse(Sse::pxor, x64::xmm7, x64::xmm7);
-        e_.sse(Sse::psubd, x64::xmm7, dst); // The magnitude negated
-        e_.sse(Sse::movaps, x64::xmm6, src);
-        e_.psrad(x64::xmm6, 31);
-        e_.sse(Sse::pand, x64::xmm7, x64::xmm6);
-        e_.sse(Sse::pandn, x64::xmm6, dst);
-        e_.sse(Sse::por, x64::xmm7, x64::xmm6);
-        e_.sse(Sse::movaps, dst, src);
-        e_.sse(Sse::pand, dst, pool(offsetof(Constants, exponent)));
-        e_.sse(Sse::pcmpeqd, dst, pool(offsetof(Constants, zero)));
-        e_.sse(Sse::pandn, dst, x64::xmm7);
+    // Keys that order `src` as ps2_float::less() does: every zero the same, and a negative
+    // one's magnitude negated.
+    Value comparison_key(Value src) {
+        const Value magnitude = v(Op::VAnd, src, k(constants.magnitude));
+        const Value negated = v(Op::VSub32, k(constants.zero), magnitude);
+        const Value negative = b_.vsar(src, 31);
+        const Value signed_key =
+            v(Op::VOr, v(Op::VAnd, negated, negative), v(Op::VAndNot, magnitude, negative));
+        const Value is_zero =
+            v(Op::VEq32, v(Op::VAnd, src, k(constants.exponent)), k(constants.zero));
+        return v(Op::VAndNot, signed_key, is_zero);
     }
 
     // CLIP: X, Y and Z against W of VF[ft], made positive, six new flags on the old ones.
     void clip(u32 ft, u32 fs) {
-        load(x64::xmm0, vf_offset(fs));
-        splat(x64::xmm1, vf_offset(ft) + 12);
-        e_.sse(Sse::pand, x64::xmm1, pool(offsetof(Constants, magnitude)));
-        comparison_key(x64::xmm2, x64::xmm0);
-        comparison_key(x64::xmm3, x64::xmm1);
-        e_.sse(Sse::pxor, x64::xmm4, x64::xmm4);
-        e_.sse(Sse::psubd, x64::xmm4, x64::xmm3); // The negative limit's key
-        e_.sse(Sse::movaps, x64::xmm5, x64::xmm2);
-        e_.sse(Sse::pcmpgtd, x64::xmm5, x64::xmm3); // Above the limit
-        e_.sse(Sse::pcmpgtd, x64::xmm4, x64::xmm2); // Below its negative
-        e_.movmskps(x64::rax, x64::xmm5);
-        e_.alu(false, x64::Alu::and_, x64::rax, 7);
-        e_.movmskps(x64::rcx, x64::xmm4);
-        e_.alu(false, x64::Alu::and_, x64::rcx, 7);
-        e_.shift(false, x64::Shift::shl, x64::rcx, 3);
-        e_.alu(false, x64::Alu::or_, x64::rax, x64::rcx);
-        e_.load(x64::Load::u8, x64::rax,
-                {x64::r12, static_cast<s32>(offsetof(Constants, clip_flags)), x64::rax});
-        e_.load32(x64::rcx, clipping_offset);
-        e_.shift(false, x64::Shift::shl, x64::rcx, 6);
-        e_.alu(false, x64::Alu::or_, x64::rcx, x64::rax);
-        e_.alu(false, x64::Alu::and_, x64::rcx, 0xFFFFFF);
-        e_.store32(clipping_offset, x64::rcx);
+        const Value value = b_.vload(vf_offset(fs));
+        const Value limit =
+            v(Op::VAnd, b_.splat(b_.load(vf_offset(ft) + 12, 4)), k(constants.magnitude));
+        const Value value_key = comparison_key(value);
+        const Value limit_key = comparison_key(limit);
+        const Value negative_limit = v(Op::VSub32, k(constants.zero), limit_key);
+        // Masks of X, Y and Z, as 4, 2 and 1, W dropped.
+        const auto xyz = [&](Value lanes) {
+            return b_.binary(Op::Shr, b_.unary(Op::VMask, lanes), b_.constant(1));
+        };
+        const Value above = xyz(v(Op::VGt32, value_key, limit_key));
+        const Value below = xyz(v(Op::VGt32, negative_limit, value_key));
+        const Value index = b_.binary(Op::Or, above, b_.binary(Op::Shl, below, b_.constant(3)));
+        const Value flags =
+            b_.load_at(b_.binary(Op::Add, b_.pointer(constants.clip_flags.data()), index), 1);
+        const Value old = b_.binary(Op::Shl, b_.load(clipping_offset, 4), b_.constant(6));
+        b_.store(clipping_offset,
+                 b_.binary(Op::And, b_.binary(Op::Or, old, flags), b_.constant(0xFFFFFF)), 4);
     }
 
-    void load(Xmm dst, s32 offset) { e_.sse(Sse::movdqu_load, dst, x64::Mem{x64::rbx, offset}); }
-
-    void splat(Xmm dst, s32 offset) {
-        e_.load32(x64::rax, offset);
-        e_.movd(dst, x64::rax);
-        e_.pshufd(dst, dst, 0);
-    }
-
-    // PS2 floats in host form: exponent 0 is zero, and 255 the largest host value. XMM4 to XMM7
-    // are scratch.
-    void to_host(Xmm x) {
-        e_.sse(Sse::movaps, x64::xmm4, x);
-        e_.sse(Sse::pand, x64::xmm4, pool(offsetof(Constants, exponent)));
-        e_.sse(Sse::movaps, x64::xmm5, x64::xmm4);
-        e_.sse(Sse::pcmpeqd, x64::xmm5, pool(offsetof(Constants, zero)));     // Zero
-        e_.sse(Sse::pcmpeqd, x64::xmm4, pool(offsetof(Constants, exponent))); // Huge
-        e_.sse(Sse::movaps, x64::xmm6, x);
-        e_.sse(Sse::pand, x64::xmm6, pool(offsetof(Constants, sign)));
-        e_.sse(Sse::movaps, x64::xmm7, x64::xmm5);
-        e_.sse(Sse::pandn, x64::xmm7, x);        // Kept where not zero
-        e_.sse(Sse::pand, x64::xmm5, x64::xmm6); // The sign where zero
-        e_.sse(Sse::por, x64::xmm7, x64::xmm5);
-        e_.sse(Sse::por, x64::xmm6, pool(offsetof(Constants, largest)));
-        e_.sse(Sse::pand, x64::xmm6, x64::xmm4);  // The signed largest where huge
-        e_.sse(Sse::pandn, x64::xmm4, x64::xmm7); // Kept where not huge
-        e_.sse(Sse::por, x64::xmm4, x64::xmm6);
-        e_.sse(Sse::movaps, x, x64::xmm4);
+    // PS2 floats in host form: exponent 0 is zero, and 255 the largest host value.
+    Value to_host(Value x) {
+        const Value exponent = v(Op::VAnd, x, k(constants.exponent));
+        const Value zero = v(Op::VEq32, exponent, k(constants.zero));
+        const Value huge = v(Op::VEq32, exponent, k(constants.exponent));
+        const Value sign = v(Op::VAnd, x, k(constants.sign));
+        const Value kept = v(Op::VOr, v(Op::VAndNot, x, zero), v(Op::VAnd, zero, sign));
+        const Value largest = v(Op::VAnd, v(Op::VOr, sign, k(constants.largest)), huge);
+        return v(Op::VOr, v(Op::VAndNot, kept, huge), largest);
     }
 
     // An arithmetic instruction's operand in host form, as to_host() leaves it, but for the
     // exponent of 255 alone, as the largest value with its sign. An exponent of 0 needs nothing:
     // the PS2's host mode treats denormal operands as zero, keeping their sign, as to_host() does.
-    // XMM4 and XMM5 are scratch.
-    void to_host_input(Xmm x) {
-        e_.sse(Sse::movaps, x64::xmm4, x);
-        e_.sse(Sse::pand, x64::xmm4, pool(offsetof(Constants, magnitude)));
-        e_.sse(Sse::pcmpgtd, x64::xmm4, pool(offsetof(Constants, largest))); // Exponent 255
-        e_.sse(Sse::movaps, x64::xmm5, x);
-        e_.sse(Sse::pand, x64::xmm5, pool(offsetof(Constants, sign)));
-        e_.sse(Sse::por, x64::xmm5, pool(offsetof(Constants, largest))); // The signed largest
-        e_.sse(Sse::pxor, x64::xmm5, x);
-        e_.sse(Sse::pand, x64::xmm5, x64::xmm4);
-        e_.sse(Sse::pxor, x, x64::xmm5);
+    Value to_host_input(Value x) {
+        const Value huge =
+            v(Op::VGt32, v(Op::VAnd, x, k(constants.magnitude)), k(constants.largest));
+        const Value largest = v(Op::VOr, v(Op::VAnd, x, k(constants.sign)), k(constants.largest));
+        return v(Op::VXor, x, v(Op::VAnd, v(Op::VXor, largest, x), huge));
     }
 
-    // dst = 0 - src.
-    void negate(Xmm dst, Xmm src) {
-        e_.sse(Sse::xorps, dst, dst);
-        e_.sse(Sse::subps, dst, src);
+    Value negate(Value x) { return v(Op::VSubF, k(constants.zero), x); }
+
+    // The lanes where a and b are both non-zero.
+    Value both_nonzero(Value a, Value b) {
+        const Value zero = k(constants.zero);
+        return v(Op::VAnd, v(Op::VNeF, a, zero), v(Op::VNeF, b, zero));
     }
 
-    // XMM2 = the lanes where a and b are both non-zero.
-    void both_nonzero(Xmm a, Xmm b) {
-        e_.sse(Sse::xorps, x64::xmm7, x64::xmm7);
-        e_.sse(Sse::movaps, x64::xmm2, a);
-        e_.cmpps(x64::xmm2, x64::xmm7, 4);
-        e_.sse(Sse::movaps, x64::xmm5, b);
-        e_.cmpps(x64::xmm5, x64::xmm7, 4);
-        e_.sse(Sse::andps, x64::xmm2, x64::xmm5);
-    }
-
-    // XMM2 = the lanes where a + b could only be zero by underflowing: both non-zero, and not
+    // The lanes where a + b could only be zero by underflowing: both non-zero, and not
     // cancelling exactly.
-    void could_underflow(Xmm a, Xmm b) {
-        negate(x64::xmm6, b);
-        e_.sse(Sse::movaps, x64::xmm4, a);
-        e_.cmpps(x64::xmm4, x64::xmm6, 0); // Cancelling
-        both_nonzero(a, b);
-        e_.sse(Sse::andnps, x64::xmm4, x64::xmm2);
-        e_.sse(Sse::movaps, x64::xmm2, x64::xmm4);
+    Value could_underflow(Value a, Value b) {
+        const Value cancelling = v(Op::VEqF, a, negate(b));
+        return v(Op::VAndNot, both_nonzero(a, b), cancelling);
     }
 
-    // XMM3 = a + b.
-    void sum(Xmm a, Xmm b) {
-        e_.sse(Sse::movaps, x64::xmm3, a);
-        e_.sse(Sse::addps, x64::xmm3, b);
+    Flags lane_flags(Value value, Value underflows, u32 dest) {
+        const Value zero =
+            v(Op::VEq32, v(Op::VAnd, value, k(constants.exponent)), k(constants.zero));
+        const Value overflow =
+            v(Op::VEq32, v(Op::VAnd, value, k(constants.magnitude)), k(constants.largest));
+        const auto in_dest = [&](Value lanes) {
+            return b_.binary(Op::And, b_.unary(Op::VMask, lanes), b_.constant(dest));
+        };
+        return {in_dest(zero), in_dest(value), in_dest(v(Op::VAnd, zero, underflows)),
+                in_dest(overflow)};
     }
 
-    // A movemask of `lanes` into `dst`, in the VU's lane order.
-    void mask(Reg dst, Xmm lanes) {
-        e_.movmskps(dst, lanes);
-        e_.load(x64::Load::u8, dst,
-                {x64::r12, static_cast<s32>(offsetof(Constants, vu_lane_order)), dst});
-    }
-
-    // EAX zero, EDX sign, ECX underflow and ESI overflow, for the lanes in DEST, of `value`,
-    // with XMM2 the lanes whose zero is an underflow.
-    void lane_flags(Xmm value, u32 dest) {
-        e_.sse(Sse::movaps, x64::xmm4, value);
-        e_.sse(Sse::pand, x64::xmm4, pool(offsetof(Constants, exponent)));
-        e_.sse(Sse::pcmpeqd, x64::xmm4, pool(offsetof(Constants, zero)));
-        mask(x64::rax, x64::xmm4);
-        e_.sse(Sse::pand, x64::xmm4, x64::xmm2);
-        mask(x64::rcx, x64::xmm4);
-        mask(x64::rdx, value);
-        e_.sse(Sse::movaps, x64::xmm5, value);
-        e_.sse(Sse::pand, x64::xmm5, pool(offsetof(Constants, magnitude)));
-        e_.sse(Sse::pcmpeqd, x64::xmm5, pool(offsetof(Constants, largest)));
-        mask(x64::rsi, x64::xmm5);
-        for (const Reg reg : {x64::rax, x64::rdx, x64::rcx, x64::rsi}) {
-            e_.alu(false, x64::Alu::and_, reg, static_cast<s32>(dest));
-        }
-    }
-
-    // `dst` = status bits Z, S, U and O for whether any lane has each, from lane_flags().
-    // (x + 15) >> 4 is 1 for any four-bit x but 0.
-    void any_flags(Reg dst) {
-        e_.mov32(dst, 0);
-        u8 bit = 0;
-        for (const Reg reg : {x64::rax, x64::rdx, x64::rcx, x64::rsi}) {
-            e_.mov(false, x64::rdi, reg);
-            e_.alu(false, x64::Alu::add, x64::rdi, 15);
-            e_.shift(false, x64::Shift::shr, x64::rdi, 4);
-            if (bit != 0) {
-                e_.shift(false, x64::Shift::shl, x64::rdi, bit);
-            }
-            e_.alu(false, x64::Alu::or_, dst, x64::rdi);
+    // Status bits Z, S, U and O for whether any lane has each. (x + 15) >> 4 is 1 for any
+    // four-bit x but 0.
+    Value any_flags(const Flags& flags) {
+        Value any = ir::none;
+        u32 bit = 0;
+        for (const Value lanes : {flags.zero, flags.sign, flags.underflow, flags.overflow}) {
+            const Value one = b_.binary(Op::Shr, b_.binary(Op::Add, lanes, b_.constant(15)),
+                                        b_.constant(4));
+            const Value placed = bit == 0 ? one : b_.binary(Op::Shl, one, b_.constant(bit));
+            any = any == ir::none ? placed : b_.binary(Op::Or, any, placed);
             ++bit;
         }
+        return any;
     }
 
-    // MAC from lane_flags(), and the status: its flags now, and the sticky ones with R8's.
-    void store_flags() {
-        e_.mov(false, x64::r9, x64::rax);
-        e_.mov(false, x64::r10, x64::rdx);
-        e_.shift(false, x64::Shift::shl, x64::r10, 4);
-        e_.alu(false, x64::Alu::or_, x64::r9, x64::r10);
-        e_.mov(false, x64::r10, x64::rcx);
-        e_.shift(false, x64::Shift::shl, x64::r10, 8);
-        e_.alu(false, x64::Alu::or_, x64::r9, x64::r10);
-        e_.mov(false, x64::r10, x64::rsi);
-        e_.shift(false, x64::Shift::shl, x64::r10, 12);
-        e_.alu(false, x64::Alu::or_, x64::r9, x64::r10);
-        e_.store32(mac_offset, x64::r9);
+    // MAC from the flags, and the status: its flags now, and the sticky ones with `sticky`'s.
+    void store_flags(const Flags& flags, Value sticky) {
+        const auto shifted = [&](Value lanes, u32 by) {
+            return b_.binary(Op::Shl, lanes, b_.constant(by));
+        };
+        const Value mac = b_.binary(
+            Op::Or, b_.binary(Op::Or, flags.zero, shifted(flags.sign, 4)),
+            b_.binary(Op::Or, shifted(flags.underflow, 8), shifted(flags.overflow, 12)));
+        b_.store(mac_offset, mac, 4);
 
-        any_flags(x64::r11);
-        e_.load32(x64::r9, status_offset);
-        e_.alu(false, x64::Alu::and_, x64::r9, ~0xF);
-        e_.alu(false, x64::Alu::or_, x64::r9, x64::r11);
-        e_.alu(false, x64::Alu::or_, x64::r11, x64::r8);
-        e_.shift(false, x64::Shift::shl, x64::r11, 6);
-        e_.alu(false, x64::Alu::or_, x64::r9, x64::r11);
-        e_.store32(status_offset, x64::r9);
+        const Value any = any_flags(flags);
+        const Value kept = b_.binary(Op::And, b_.load(status_offset, 4), b_.constant(~u64{0xF}));
+        const Value status = b_.binary(
+            Op::Or, b_.binary(Op::Or, kept, any),
+            b_.binary(Op::Shl, b_.binary(Op::Or, any, sticky), b_.constant(6)));
+        b_.store(status_offset, status, 4);
     }
-
-    Emitter& e_;
 };
 
-} // namespace
-
-void call_out(Emitter& e, const void* function);
-
 // The lower instructions that microprograms use most, compiled: integer arithmetic on VI, and
-// quadword loads and stores straight to data memory, which R15 points at, except where VU0's has
-// VU1's registers. A load's result waits on the stack until after the upper instruction, as
-// step() defers it. Anything else goes to the interpreter.
+// quadword loads and stores straight to data memory, except where VU0's has VU1's registers. A
+// load's result waits in the frame until after the upper instruction, as step() defers it.
+// Anything else goes to the interpreter.
 class LowerCompiler {
 public:
-    LowerCompiler(Emitter& emitter, u32 data_size, bool vu1_window)
-        : e_{emitter}, data_size_{data_size}, vu1_window_{vu1_window} {}
+    LowerCompiler(Builder& b, std::span<u8> data, bool vu1_window, VuJit::Frame& frame)
+        : b_{b}, data_{data}, vu1_window_{vu1_window}, frame_{frame} {}
 
     // Before the upper instruction. Returns false to leave it to the interpreter.
     bool compile(u32 raw) {
-        raw_ = raw;
         deferred_ = false;
         const u32 dest = bits(raw, 24, 21);
         const u32 ft = bits(raw, 20, 16); // Also IT
@@ -578,51 +572,34 @@ public:
         const auto imm11 = static_cast<u32>(sign_extend<11>(raw & 0x7FF));
         const u32 imm15 = (bits(raw, 24, 21) << 11) | (raw & 0x7FF);
 
-        using Op = VuLowerOp;
+        using LowerOp = VuLowerOp;
         switch (decode_vu_lower(raw)) {
-        case Op::Lq: return load_quadword(ft, fs, imm11, dest, false);
-        case Op::Sq: return store_quadword(fs, ft, imm11, dest, false);
-        case Op::Ilw: return load_integer(ft, fs, imm11, dest);
-        case Op::Isw: return store_integer(ft, fs, imm11, dest);
-        case Op::Iaddiu: integer_immediate(ft, fs, imm15); return true;
-        case Op::Isubiu: integer_immediate(ft, fs, 0u - imm15); return true;
-        case Op::Iadd: integer(id, fs, ft, x64::Alu::add); return true;
-        case Op::Isub: integer(id, fs, ft, x64::Alu::sub); return true;
-        case Op::Iaddi: integer_immediate(ft, fs, static_cast<u32>(sign_extend<5>(id))); return true;
-        case Op::Iand: integer(id, fs, ft, x64::Alu::and_); return true;
-        case Op::Ior: integer(id, fs, ft, x64::Alu::or_); return true;
-        case Op::Ilwr: return load_integer(ft, fs, 0, dest);
-        case Op::Iswr: return store_integer(ft, fs, 0, dest);
-        case Op::Lqi: return load_quadword(ft, fs, 0, dest, true);
-        case Op::Sqi: return store_quadword(fs, ft, 0, dest, true);
-        case Op::Move:
-            e_.sse(x64::Sse::movdqu_load, x64::xmm0, x64::Mem{x64::rbx, vf_offset(fs)});
-            defer(ft, dest);
+        case LowerOp::Lq: return load_quadword(ft, fs, imm11, dest, false);
+        case LowerOp::Sq: return store_quadword(fs, ft, imm11, dest, false);
+        case LowerOp::Ilw: return load_integer(ft, fs, imm11, dest);
+        case LowerOp::Isw: return store_integer(ft, fs, imm11, dest);
+        case LowerOp::Iaddiu: integer_immediate(ft, fs, imm15); return true;
+        case LowerOp::Isubiu: integer_immediate(ft, fs, 0u - imm15); return true;
+        case LowerOp::Iadd: integer(id, fs, ft, Op::Add); return true;
+        case LowerOp::Isub: integer(id, fs, ft, Op::Sub); return true;
+        case LowerOp::Iaddi:
+            integer_immediate(ft, fs, static_cast<u32>(sign_extend<5>(id)));
             return true;
-        case Op::Mr32:
-            e_.sse(x64::Sse::movdqu_load, x64::xmm0, x64::Mem{x64::rbx, vf_offset(fs)});
-            e_.pshufd(x64::xmm0, x64::xmm0, 0x39);
-            defer(ft, dest);
-            return true;
-        case Op::Mtir:
+        case LowerOp::Iand: integer(id, fs, ft, Op::And); return true;
+        case LowerOp::Ior: integer(id, fs, ft, Op::Or); return true;
+        case LowerOp::Ilwr: return load_integer(ft, fs, 0, dest);
+        case LowerOp::Iswr: return store_integer(ft, fs, 0, dest);
+        case LowerOp::Lqi: return load_quadword(ft, fs, 0, dest, true);
+        case LowerOp::Sqi: return store_quadword(fs, ft, 0, dest, true);
+        case LowerOp::Move: defer(b_.vload(vf_offset(fs)), ft, dest); return true;
+        case LowerOp::Mr32: defer(b_.shuffle(b_.vload(vf_offset(fs)), 0x39), ft, dest); return true;
+        case LowerOp::Mtir:
             if (ft != 0) {
-                e_.load(x64::Load::u16, x64::rax,
-                        {x64::rbx, vf_offset(fs) + static_cast<s32>(bits(raw, 22, 21) * 4)});
-                e_.store(x64::Width::b16, {x64::rbx, vi_offset(ft)}, x64::rax);
+                b_.set_vi(ft, b_.load(vf_offset(fs) + static_cast<s32>(bits(raw, 22, 21) * 4), 2));
             }
             return true;
-        case Op::Mfir:
-            e_.load(x64::Load::s16, x64::rax, {x64::rbx, vi_offset(fs)});
-            e_.movd(x64::xmm0, x64::rax);
-            e_.pshufd(x64::xmm0, x64::xmm0, 0);
-            defer(ft, dest);
-            return true;
-        case Op::Mfp:
-            e_.load32(x64::rax, p_offset);
-            e_.movd(x64::xmm0, x64::rax);
-            e_.pshufd(x64::xmm0, x64::xmm0, 0);
-            defer(ft, dest);
-            return true;
+        case LowerOp::Mfir: defer(b_.splat(b_.load(vi_offset(fs), 2, true)), ft, dest); return true;
+        case LowerOp::Mfp: defer(b_.splat(b_.load(p_offset, 4)), ft, dest); return true;
         default: return false;
         }
     }
@@ -633,58 +610,56 @@ public:
         if (!deferred_ || deferred_register_ == 0 || deferred_register_ == upper_destination) {
             return;
         }
-        e_.sse(x64::Sse::movdqu_load, x64::xmm0, x64::Mem{x64::rsp, 0});
-        e_.sse(x64::Sse::movdqu_load, x64::xmm1, x64::Mem{x64::rbx, vf_offset(deferred_register_)});
-        blend(x64::xmm0, x64::xmm1, deferred_dest_);
-        e_.movdqu({x64::rbx, vf_offset(deferred_register_)}, x64::xmm2);
+        b_.write_lanes(deferred_register_, deferred_dest_, b_.vload_at(deferred_at()));
     }
 
 private:
+    Value deferred_at() { return b_.pointer(frame_.deferred.data()); }
+
     // VI[target] = VI[source] op VI[other], as a 16-bit value. VI0 can't change.
-    void integer(u32 target, u32 source, u32 other, x64::Alu op) {
-        if (target == 0) {
-            return;
+    void integer(u32 target, u32 source, u32 other, Op op) {
+        if (target != 0) {
+            b_.set_vi(target, b_.binary(op, b_.vi(source), b_.vi(other)));
         }
-        e_.load(x64::Load::u16, x64::rax, {x64::rbx, vi_offset(source)});
-        e_.load(x64::Load::u16, x64::rcx, {x64::rbx, vi_offset(other)});
-        e_.alu(false, op, x64::rax, x64::rcx);
-        e_.store(x64::Width::b16, {x64::rbx, vi_offset(target)}, x64::rax);
     }
 
     void integer_immediate(u32 target, u32 source, u32 value) {
-        if (target == 0) {
-            return;
+        if (target != 0) {
+            b_.set_vi(target, b_.binary(Op::Add32, b_.vi(source), b_.constant(value)));
         }
-        e_.load(x64::Load::u16, x64::rax, {x64::rbx, vi_offset(source)});
-        e_.alu(false, x64::Alu::add, x64::rax, static_cast<s32>(value));
-        e_.store(x64::Width::b16, {x64::rbx, vi_offset(target)}, x64::rax);
     }
 
-    // Quadword VI[base] + offset: `direct` with RAX its offset in data memory, wrapped to the
-    // memory, or in VU0's, if it's in VU1's registers' window, `windowed` with RDI the core and
-    // ESI the quadword, as the interpreter has it, before wrapping.
-    template <typename Direct, typename Windowed>
-    void access(u32 base, u32 offset, Direct direct, Windowed windowed) {
-        e_.load(x64::Load::u16, x64::rax, {x64::rbx, vi_offset(base)});
-        e_.alu(false, x64::Alu::add, x64::rax, static_cast<s32>(offset));
-        std::optional<x64::Label> in_window;
+    // The quadword at VI[base] + offset: `direct` with its host address in data memory, wrapped
+    // to the memory, or, in VU0's, if it's in VU1's registers' window, a group whose fallback
+    // calls `windowed` with `window_args` instead.
+    template <typename Direct>
+    void access(u32 base, u32 offset, Direct direct, const void* windowed,
+                ir::Args window_args) {
+        const Value quadword =
+            offset == 0 ? b_.vi(base) : b_.binary(Op::Add32, b_.vi(base), b_.constant(offset));
         if (vu1_window_) {
-            e_.mov(false, x64::rcx, x64::rax);
-            e_.alu(false, x64::Alu::sub, x64::rcx, static_cast<s32>(vu0_window_start));
-            e_.alu(false, x64::Alu::cmp, x64::rcx, static_cast<s32>(vu0_window_size));
-            in_window = e_.jump(x64::below);
+            b_.begin(windowed, window_args);
+            const Value into_window = b_.binary(
+                Op::Sub32, quadword, b_.constant(static_cast<u32>(vu0_window_start)));
+            b_.guard(b_.binary(Op::Ltu, b_.unary(Op::Zext32, into_window),
+                               b_.constant(vu0_window_size)));
         }
-        e_.shift(false, x64::Shift::shl, x64::rax, 4);
-        e_.alu(false, x64::Alu::and_, x64::rax, static_cast<s32>(data_size_ - 1));
-        direct();
-        if (in_window) {
-            const x64::Label done = e_.jump();
-            e_.bind(*in_window);
-            e_.mov(false, x64::rsi, x64::rax);
-            e_.mov(true, x64::rdi, x64::rbp);
-            windowed();
-            e_.bind(done);
+        const Value at = b_.binary(
+            Op::Add, b_.pointer(data_.data()),
+            b_.binary(Op::And, b_.binary(Op::Shl, quadword, b_.constant(4)),
+                      b_.constant(data_.size() - 1)));
+        direct(at);
+        if (vu1_window_) {
+            b_.end();
         }
+    }
+
+    ir::Args window(const void* into_or_dest, u32 base, u32 offset) {
+        return {{ArgKind::jit, 0},
+                {ArgKind::state, 0},
+                {ArgKind::constant, base},
+                {ArgKind::constant, offset},
+                {ArgKind::constant, reinterpret_cast<u64>(into_or_dest)}};
     }
 
     void step_after(u32 reg) {
@@ -696,14 +671,9 @@ private:
     bool load_quadword(u32 ft, u32 base, u32 offset, u32 dest, bool increment) {
         access(
             base, offset,
-            [&] {
-                e_.sse(x64::Sse::movdqu_load, x64::xmm0, x64::Mem{x64::r15, 0, x64::rax});
-                e_.movdqu({x64::rsp, 0}, x64::xmm0);
-            },
-            [&] {
-                e_.mov(true, x64::rdx, x64::rsp);
-                call_out(e_, reinterpret_cast<const void*>(&VuJitCalls::read_window));
-            });
+            [&](Value at) { add_copy(at, deferred_at()); },
+            reinterpret_cast<const void*>(&read_window_then_go),
+            window(frame_.deferred.data(), base, offset));
         deferred_ = true;
         deferred_register_ = ft;
         deferred_dest_ = dest;
@@ -713,15 +683,16 @@ private:
         return true;
     }
 
-    // XMM0 lands in VF[reg]'s lanes in DEST after the upper instruction, as a load's does.
-    void defer(u32 reg, u32 dest) {
-        e_.movdqu({x64::rsp, 0}, x64::xmm0);
+    void add_copy(Value from, Value to) { b_.add({.op = Op::Copy16, .a = from, .b = to}); }
+
+    // `value` lands in VF[reg]'s lanes in DEST after the upper instruction, as a load's does.
+    void defer(Value value, u32 reg, u32 dest) {
+        b_.vstore_at(deferred_at(), value);
         deferred_ = true;
         deferred_register_ = reg;
         deferred_dest_ = dest;
     }
 
-    // ILW: the lanes in DEST are read in turn, so the last of them, the lowest bit, wins.
     // ILW and ILWR, as the interpreter does them: the fields vu_integer_load_fields() takes from
     // the quadword at VI[base] + offset, read once, ORed.
     bool load_integer(u32 it, u32 base, u32 offset, u32 dest) {
@@ -729,91 +700,207 @@ private:
         if (it == 0 || fields == 0) {
             return true;
         }
-        // RAX points at the quadword: in data memory, or read from the window onto the stack.
+        // The quadword goes to the frame first, from data memory or from the window.
         access(
-            base, offset, [&] { e_.alu(true, x64::Alu::add, x64::rax, x64::r15); },
-            [&] {
-                e_.mov(true, x64::rdx, x64::rsp);
-                call_out(e_, reinterpret_cast<const void*>(&VuJitCalls::read_window));
-                e_.mov(true, x64::rax, x64::rsp);
-            });
-        bool first = true;
+            base, offset, [&](Value at) { add_copy(at, deferred_at()); },
+            reinterpret_cast<const void*>(&read_window_then_go),
+            window(frame_.deferred.data(), base, offset));
+        Value value = ir::none;
         for (u32 lane = 0; lane < 4; ++lane) {
             if (((fields >> (3 - lane)) & 1) == 0) {
                 continue;
             }
-            const x64::Mem field{x64::rax, static_cast<s32>(lane * 4)};
-            if (first) {
-                e_.load(x64::Load::u16, x64::rcx, field);
-                first = false;
-            } else {
-                e_.load(x64::Load::u16, x64::rdx, field);
-                e_.alu(false, x64::Alu::or_, x64::rcx, x64::rdx);
-            }
+            const Value field =
+                b_.load_at(b_.pointer(reinterpret_cast<const u8*>(frame_.deferred.data()) + lane * 4), 2);
+            value = value == ir::none ? field : b_.binary(Op::Or, value, field);
         }
-        e_.store(x64::Width::b16, {x64::rbx, vi_offset(it)}, x64::rcx);
+        b_.set_vi(it, value);
         return true;
     }
 
     // ISW: VI[it], zero-extended, into each lane in DEST.
     bool store_integer(u32 it, u32 base, u32 offset, u32 dest) {
+        ir::Args args = window(nullptr, base, offset);
+        args = {args[0], args[1], args[2], args[3], {ArgKind::constant, dest},
+                {ArgKind::constant, it}};
         access(
             base, offset,
-            [&] {
-                e_.load(x64::Load::u16, x64::rcx, {x64::rbx, vi_offset(it)});
+            [&](Value at) {
+                const Value value = b_.vi(it);
                 for (u32 lane = 0; lane < 4; ++lane) {
                     if (((dest >> (3 - lane)) & 1) != 0) {
-                        e_.store(x64::Width::b32,
-                                 {x64::r15, static_cast<s32>(lane * 4), x64::rax}, x64::rcx);
+                        b_.store_at(b_.binary(Op::Add, at, b_.constant(lane * 4)), value, 4);
                     }
                 }
             },
-            [&] {
-                e_.mov32(x64::rdx, dest);
-                e_.mov32(x64::rcx, it);
-                call_out(e_, reinterpret_cast<const void*>(&VuJitCalls::write_window_integer));
-            });
+            reinterpret_cast<const void*>(&write_integer_then_go), args);
         return true;
     }
 
     bool store_quadword(u32 fs, u32 base, u32 offset, u32 dest, bool increment) {
+        ir::Args args = window(nullptr, base, offset);
+        args = {args[0], args[1], args[2], args[3], {ArgKind::constant, dest},
+                {ArgKind::constant, fs}};
         access(
             base, offset,
-            [&] {
-                e_.sse(x64::Sse::movdqu_load, x64::xmm0, x64::Mem{x64::rbx, vf_offset(fs)});
-                e_.sse(x64::Sse::movdqu_load, x64::xmm1, x64::Mem{x64::r15, 0, x64::rax});
-                blend(x64::xmm0, x64::xmm1, dest);
-                e_.movdqu({x64::r15, 0, x64::rax}, x64::xmm2);
+            [&](Value at) {
+                b_.vstore_at(at, b_.blend(b_.vload(vf_offset(fs)), b_.vload_at(at), dest));
             },
-            [&] {
-                e_.mov32(x64::rdx, dest);
-                e_.mov32(x64::rcx, fs);
-                call_out(e_, reinterpret_cast<const void*>(&VuJitCalls::write_window_vector));
-            });
+            reinterpret_cast<const void*>(&write_vector_then_go), args);
         if (increment) {
             step_after(base);
         }
         return true;
     }
 
-    // XMM2 = `taken` in the lanes DEST selects, and `kept` in the rest.
-    void blend(x64::Xmm taken, x64::Xmm kept, u32 dest) {
-        e_.sse(x64::Sse::movaps, x64::xmm2,
-               pool(offsetof(Constants, dest) + dest * sizeof(VuVector)));
-        e_.sse(x64::Sse::movaps, x64::xmm3, x64::xmm2);
-        e_.sse(x64::Sse::pandn, x64::xmm3, kept);
-        e_.sse(x64::Sse::pand, x64::xmm2, taken);
-        e_.sse(x64::Sse::por, x64::xmm2, x64::xmm3);
-    }
-
-    Emitter& e_;
-    u32 data_size_;
+    Builder& b_;
+    std::span<u8> data_;
     bool vu1_window_;
-    u32 raw_ = 0;
+    VuJit::Frame& frame_;
     bool deferred_ = false;
     u32 deferred_register_ = 0;
     u32 deferred_dest_ = 0;
 };
+
+// Works out where a branch goes, into the frame's next PC, and writes a link if it has one. The
+// block started at the frame's start, and the branch is `offset` bytes into it. Targets count
+// from that start, as step() counts from PC, which needn't be inside the code memory.
+void compile_branch(Builder& b, VuJit::Frame& frame, u32 raw, u32 offset) {
+    const u32 is = bits(raw, 15, 11);
+    const u32 it = bits(raw, 20, 16);
+    const auto relative =
+        static_cast<s32>(sign_extend<11>(raw & 0x7FF)) * static_cast<s32>(vu_pair_size);
+    const s32 after_delay = static_cast<s32>(offset + 2 * vu_pair_size);
+    const s32 target = static_cast<s32>(offset + vu_pair_size) + relative;
+
+    const Value start = b.load_at(b.pointer(&frame.start), 4);
+    const auto from_start = [&](s32 delta) {
+        return b.unary(Op::Zext32,
+                       b.binary(Op::Add32, start, b.constant(static_cast<u64>(static_cast<s64>(delta)))));
+    };
+    const auto link = [&] {
+        if (it != 0) {
+            b.set_vi(it, b.binary(Op::Shr, from_start(after_delay), b.constant(3)));
+        }
+    };
+
+    using LowerOp = VuLowerOp;
+    const LowerOp op = decode_vu_lower(raw);
+    Value next = ir::none;
+    switch (op) {
+    case LowerOp::B:
+    case LowerOp::Bal:
+        next = from_start(target);
+        if (op == LowerOp::Bal) {
+            link();
+        }
+        break;
+    case LowerOp::Jr:
+    case LowerOp::Jalr:
+        next = b.binary(Op::Shl, b.vi(is), b.constant(3));
+        if (op == LowerOp::Jalr) {
+            link();
+        }
+        break;
+    default: {
+        // The rest are conditional: taken, or on past the delay slot.
+        Value taken = ir::none;
+        if (op == LowerOp::Ibeq || op == LowerOp::Ibne) {
+            taken = b.binary(op == LowerOp::Ibeq ? Op::Eq : Op::Ne, b.vi(is), b.vi(it));
+        } else {
+            const Value value = b.load(vi_offset(is), 2, true);
+            switch (op) {
+            case LowerOp::Ibltz: taken = b.binary(Op::Lt, value, b.constant(0)); break;
+            case LowerOp::Ibgtz: taken = b.binary(Op::Lt, b.constant(0), value); break;
+            case LowerOp::Iblez: taken = b.binary(Op::Lt, value, b.constant(1)); break;
+            default: taken = b.binary(Op::Ge, value, b.constant(0)); break; // IBGEZ
+            }
+        }
+        const Value on = from_start(after_delay);
+        const Value there = from_start(target);
+        next = b.add({.op = Op::Select, .a = taken, .b = there, .c = on});
+        break;
+    }
+    }
+    b.store_at(b.pointer(&frame.next), next, 4);
+}
+
+// The lower instructions with latency or a delay, called directly rather than through the
+// interpreter's dispatch, and the flag tests inline when the flags of four cycles ago are in the
+// history as they usually are, with the interpreter's way for the rest. Returns false for others.
+bool compile_timed(Builder& b, std::deque<VuUpperOp>& upper_ops, u32 raw, u32 next_pc) {
+    using LowerOp = VuLowerOp;
+    const LowerOp op = decode_vu_lower(raw);
+    if (op == LowerOp::Waitq || op == LowerOp::Waitp) {
+        b.call(reinterpret_cast<const void*>(op == LowerOp::Waitq ? &VuJitCalls::wait_q
+                                                                  : &VuJitCalls::wait_p),
+               {{ArgKind::jit, 0}});
+        return true;
+    }
+    if (vu_lower_divides(op)) {
+        const VuUpperOp& decoded = upper_ops.emplace_back(decode_vu_upper(raw));
+        b.call(reinterpret_cast<const void*>(&VuJitCalls::divide),
+               {{ArgKind::jit, 0},
+                {ArgKind::constant, reinterpret_cast<u64>(&decoded)},
+                {ArgKind::constant, vu_division_latency(op)}});
+        return true;
+    }
+
+    // Which flags each test reads, at what offset into a history entry, and where it writes.
+    s32 field = 0;
+    switch (op) {
+    case LowerOp::Fceq: case LowerOp::Fcand: case LowerOp::Fcor: case LowerOp::Fcget: field = 16; break;
+    case LowerOp::Fseq: case LowerOp::Fsand: case LowerOp::Fsor: field = 12; break;
+    case LowerOp::Fmeq: case LowerOp::Fmand: case LowerOp::Fmor: field = 8; break;
+    default: return false;
+    }
+    const u32 it = bits(raw, 20, 16);
+    const u32 is = bits(raw, 15, 11);
+    const u32 imm12 = (bit(raw, 21) ? 0x800u : 0) | (raw & 0x7FF);
+    const u32 imm24 = raw & 0xFFFFFF;
+    const bool clipping_test = op == LowerOp::Fceq || op == LowerOp::Fcand || op == LowerOp::Fcor;
+    const u32 target = clipping_test ? 1 : it;
+
+    // The entry stamped with this cycle less three is the one VuCore::visible_flags() picks;
+    // too early, or not there, the interpreter's way finds it.
+    b.begin(reinterpret_cast<const void*>(&lower_then_go),
+            {{ArgKind::jit, 0},
+             {ArgKind::constant, raw},
+             {ArgKind::constant, static_cast<u64>(op)},
+             {ArgKind::constant, next_pc}});
+    const Value stamp = b.binary(Op::Sub, b.cycle(), b.constant(3));
+    b.guard(b.binary(Op::Lt, stamp, b.constant(1)));
+    const Value entry =
+        b.binary(Op::Add, b.add({.op = Op::StateAddr, .imm = static_cast<u64>(history_offset)}),
+                 b.binary(Op::Shl, b.binary(Op::And, stamp, b.constant(7)), b.constant(5)));
+    b.guard(b.binary(Op::Ne, b.load_at(entry, 8), stamp));
+    const Value flags = b.load_at(b.binary(Op::Add, entry, b.constant(static_cast<u64>(field))), 4);
+    const auto c = [&](u64 value) { return b.constant(value); };
+    const auto masked = [&](u64 mask) { return b.binary(Op::And, flags, c(mask)); };
+    Value result = ir::none;
+    switch (op) {
+    case LowerOp::Fceq: result = b.binary(Op::Eq, masked(0xFFFFFF), c(imm24)); break;
+    case LowerOp::Fcand: result = b.binary(Op::Ne, masked(imm24), c(0)); break;
+    case LowerOp::Fcor:
+        result = b.binary(Op::Eq, b.binary(Op::And, b.binary(Op::Or, flags, c(imm24)), c(0xFFFFFF)),
+                          c(0xFFFFFF));
+        break;
+    case LowerOp::Fcget: result = masked(0xFFF); break;
+    case LowerOp::Fseq: result = b.binary(Op::Eq, masked(0xFFF), c(imm12)); break;
+    case LowerOp::Fsand: result = masked(0xFFF & imm12); break;
+    case LowerOp::Fsor: result = b.binary(Op::Or, masked(0xFFF), c(imm12)); break;
+    case LowerOp::Fmeq: result = b.binary(Op::Eq, masked(0xFFFF), b.vi(is)); break;
+    case LowerOp::Fmand: result = b.binary(Op::And, flags, b.vi(is)); break;
+    default: result = b.binary(Op::Or, masked(0xFFFF), b.vi(is)); break; // FMOR
+    }
+    if (target != 0) {
+        b.set_vi(target, result);
+    }
+    b.end();
+    return true;
+}
+
+} // namespace
 
 VuJit::VuJit(std::span<u8> data, const u64* settle_at, bool vu1_window)
     : data_{data}, vu1_window_{vu1_window}, settle_at_{settle_at} {
@@ -823,6 +910,15 @@ VuJit::VuJit(std::span<u8> data, const u64* settle_at, bool vu1_window)
         throw std::bad_alloc{};
     }
     buffer_ = {static_cast<u8*>(memory), code_size};
+    constants_ = new (buffer_.data()) Constants{initial_constants};
+    frame_ = new (buffer_.data() + sizeof(Constants)) Frame{};
+    const ir::X64Routines at = ir::assemble_function_routines_x64(buffer_.subspan(data_page));
+    enter_ = reinterpret_cast<u64 (*)(VuRegisters*, VuCore*, const u8*)>(buffer_.data() +
+                                                                         data_page + at.enter);
+    routines_size_ = data_page + ((at.size + 15) & ~std::size_t{15});
+    used_ = routines_size_;
+    runtime_ = ir::X64Runtime{-1,      -1, 0, 0, 12, 1, buffer_.data() + data_page + at.exit,
+                              {},      nullptr, {}};
 }
 
 VuJit::~VuJit() {
@@ -832,15 +928,18 @@ VuJit::~VuJit() {
 void VuJit::forget() {
     blocks_.clear();
     upper_ops_.clear();
-    used_ = 0;
+    used_ = routines_size_;
 }
 
 const VuJit::Block* VuJit::block_at(u32 pc, std::span<const u8> code) {
-    const auto found = blocks_.find(pc);
-    if (found != blocks_.end()) {
-        const Block& block = *found->second;
+    // Games load the same microprograms again and again, so each start keeps the blocks of
+    // the last few programs it held, the latest first.
+    std::vector<std::unique_ptr<Block>>& held = blocks_[pc];
+    for (auto it = held.begin(); it != held.end(); ++it) {
+        const Block& block = **it;
         if (block.pairs * vu_pair_size <= code.size() - pc &&
             std::memcmp(block.words.data(), code.data() + pc, block.words.size()) == 0) {
+            std::rotate(held.begin(), it, it + 1);
             return block.pairs != 0 ? &block : nullptr;
         }
     }
@@ -849,214 +948,20 @@ const VuJit::Block* VuJit::block_at(u32 pc, std::span<const u8> code) {
     }
     std::unique_ptr<Block> block = compile(pc, code);
     const Block* result = block->pairs != 0 ? block.get() : nullptr;
-    blocks_[pc] = std::move(block);
+    std::vector<std::unique_ptr<Block>>& kept = blocks_[pc]; // forget() may have cleared it
+    kept.insert(kept.begin(), std::move(block));
+    if (kept.size() > programs_kept) {
+        kept.pop_back();
+    }
     return result;
 }
 
-bool is_branch(u32 lower, u32 upper) {
-    return vu_pair_has_lower(lower, upper) && vu_lower_branches(decode_vu_lower(lower));
-}
-
-// Compiled code keeps the unit's cycle in R13, and in memory only around calls, which may read
-// or move it.
-void call_out(Emitter& e, const void* function) {
-    e.store64(cycle_offset, x64::r13);
-    e.call(function);
-    e.load64(x64::r13, cycle_offset);
-}
-
-// The stack: a deferred load's result, then the next PC, the pairs run so far, the PC the block
-// started at and the most pairs it may run.
-constexpr s32 next_slot = 16;
-constexpr s32 executed_slot = 20;
-constexpr s32 start_slot = 24;
-constexpr s32 budget_slot = 28;
-constexpr s32 frame_size = 40; // With six pushes, this leaves the stack aligned for calls
-
-// Works out where a branch goes, into the next PC's slot, and writes a link if it has one. The
-// block started at START_SLOT's PC, and the branch is `offset` bytes into it. Targets count from
-// that start, as step() counts from PC, which needn't be inside the code memory.
-void compile_branch(Emitter& e, u32 raw, u32 offset) {
-    const u32 is = bits(raw, 15, 11);
-    const u32 it = bits(raw, 20, 16);
-    const auto relative =
-        static_cast<s32>(sign_extend<11>(raw & 0x7FF)) * static_cast<s32>(vu_pair_size);
-    const s32 after_delay = static_cast<s32>(offset + 2 * vu_pair_size);
-    const s32 target = static_cast<s32>(offset + vu_pair_size) + relative;
-    const x64::Mem start{x64::rsp, start_slot};
-    const x64::Mem next{x64::rsp, next_slot};
-
-    const auto from_start = [&](Reg dst, s32 delta) {
-        e.load(x64::Load::u32, dst, start);
-        e.alu(false, x64::Alu::add, dst, delta);
-    };
-    const auto link = [&] {
-        if (it != 0) {
-            from_start(x64::rdx, after_delay);
-            e.shift(false, x64::Shift::shr, x64::rdx, 3);
-            e.store(x64::Width::b16, {x64::rbx, vi_offset(it)}, x64::rdx);
-        }
-    };
-
-    using Op = VuLowerOp;
-    const Op op = decode_vu_lower(raw);
-    switch (op) {
-    case Op::B:
-    case Op::Bal:
-        from_start(x64::rax, target);
-        if (op == Op::Bal) {
-            link();
-        }
-        break;
-    case Op::Jr:
-    case Op::Jalr:
-        e.load(x64::Load::u16, x64::rax, {x64::rbx, vi_offset(is)});
-        e.shift(false, x64::Shift::shl, x64::rax, 3);
-        if (op == Op::Jalr) {
-            link();
-        }
-        break;
-    default: {
-        // The rest are conditional: taken, or on past the delay slot.
-        from_start(x64::rax, after_delay);
-        from_start(x64::rcx, target);
-        x64::Cond taken = x64::equal;
-        if (op == Op::Ibeq || op == Op::Ibne) {
-            e.load(x64::Load::u16, x64::rdx, {x64::rbx, vi_offset(is)});
-            e.load(x64::Load::u16, x64::rsi, {x64::rbx, vi_offset(it)});
-            e.alu(true, x64::Alu::cmp, x64::rdx, x64::rsi);
-            taken = op == Op::Ibeq ? x64::equal : x64::not_equal;
-        } else {
-            e.load(x64::Load::s16, x64::rdx, {x64::rbx, vi_offset(is)});
-            e.alu(true, x64::Alu::cmp, x64::rdx, 0);
-            switch (op) {
-            case Op::Ibltz: taken = x64::less; break;
-            case Op::Ibgtz: taken = x64::greater; break;
-            case Op::Iblez: taken = x64::less_equal; break;
-            default: taken = x64::greater_equal; break; // IBGEZ
-            }
-        }
-        e.cmov(false, taken, x64::rax, x64::rcx);
-        break;
-    }
-    }
-    e.store(x64::Width::b32, next, x64::rax);
-}
-
-// A block's code is an ordinary function: RBP holds the core and RBX its registers, and R13 and
-// R14 hold Q from before and after a pair's lower instruction.
-// The lower instructions with latency or a delay, called directly rather than through the
-// interpreter's dispatch, and the flag tests inline when the flags of four cycles ago are in the
-// history as they usually are, with the interpreter's way for the rest. Returns false for others.
-bool VuJit::compile_timed(Emitter& e, u32 raw, u32 next_pc) {
-    using Op = VuLowerOp;
-    const Op op = decode_vu_lower(raw);
-    if (op == Op::Waitq || op == Op::Waitp) {
-        e.mov(true, x64::rdi, x64::rbp);
-        call_out(e, reinterpret_cast<const void*>(op == Op::Waitq ? &VuJitCalls::wait_q
-                                                                  : &VuJitCalls::wait_p));
-        return true;
-    }
-    if (vu_lower_divides(op)) {
-        const VuUpperOp& decoded = upper_ops_.emplace_back(decode_vu_upper(raw));
-        e.mov(true, x64::rdi, x64::rbp);
-        e.mov64(x64::rsi, reinterpret_cast<u64>(&decoded));
-        e.mov32(x64::rdx, vu_division_latency(op));
-        call_out(e, reinterpret_cast<const void*>(&VuJitCalls::divide));
-        return true;
-    }
-
-    // Which flags each test reads, at what offset into a history entry, and where it writes.
-    s32 field = 0;
-    switch (op) {
-    case Op::Fceq: case Op::Fcand: case Op::Fcor: case Op::Fcget: field = 16; break; // Clipping
-    case Op::Fseq: case Op::Fsand: case Op::Fsor: field = 12; break;                // Status
-    case Op::Fmeq: case Op::Fmand: case Op::Fmor: field = 8; break;                 // MAC
-    default: return false;
-    }
-    const u32 it = bits(raw, 20, 16);
-    const u32 is = bits(raw, 15, 11);
-    const u32 imm12 = (bit(raw, 21) ? 0x800u : 0) | (raw & 0x7FF);
-    const u32 imm24 = raw & 0xFFFFFF;
-    const bool clipping_test = op == Op::Fceq || op == Op::Fcand || op == Op::Fcor;
-    const u32 target = clipping_test ? 1 : it;
-
-    // The entry stamped with this cycle less three is the one VuCore::visible_flags() picks.
-    e.mov(true, x64::rax, x64::r13);
-    e.alu(true, x64::Alu::sub, x64::rax, 3);
-    const x64::Label too_early = e.jump(x64::less_equal);
-    e.mov(false, x64::rcx, x64::rax);
-    e.alu(false, x64::Alu::and_, x64::rcx, 7);
-    e.shift(false, x64::Shift::shl, x64::rcx, 5);
-    e.load(x64::Load::u64, x64::rdx, {x64::rbx, history_offset, x64::rcx});
-    e.alu(true, x64::Alu::cmp, x64::rdx, x64::rax);
-    const x64::Label missing = e.jump(x64::not_equal);
-    e.load(x64::Load::u32, x64::rdx, {x64::rbx, history_offset + field, x64::rcx});
-    if (field == 8) {
-        e.load(x64::Load::u16, x64::rcx, {x64::rbx, vi_offset(is)});
-    }
-    switch (op) {
-    case Op::Fceq:
-        e.alu(false, x64::Alu::and_, x64::rdx, 0xFFFFFF);
-        e.alu(false, x64::Alu::cmp, x64::rdx, static_cast<s32>(imm24));
-        e.set(x64::equal, x64::rax);
-        break;
-    case Op::Fcand:
-        e.alu(false, x64::Alu::and_, x64::rdx, static_cast<s32>(imm24));
-        e.set(x64::not_equal, x64::rax);
-        break;
-    case Op::Fcor:
-        e.alu(false, x64::Alu::or_, x64::rdx, static_cast<s32>(imm24));
-        e.alu(false, x64::Alu::and_, x64::rdx, 0xFFFFFF);
-        e.alu(false, x64::Alu::cmp, x64::rdx, 0xFFFFFF);
-        e.set(x64::equal, x64::rax);
-        break;
-    case Op::Fcget:
-        e.alu(false, x64::Alu::and_, x64::rdx, 0xFFF);
-        e.mov(false, x64::rax, x64::rdx);
-        break;
-    case Op::Fseq:
-        e.alu(false, x64::Alu::and_, x64::rdx, 0xFFF);
-        e.alu(false, x64::Alu::cmp, x64::rdx, static_cast<s32>(imm12));
-        e.set(x64::equal, x64::rax);
-        break;
-    case Op::Fsand:
-        e.alu(false, x64::Alu::and_, x64::rdx, static_cast<s32>(0xFFF & imm12));
-        e.mov(false, x64::rax, x64::rdx);
-        break;
-    case Op::Fsor:
-        e.alu(false, x64::Alu::and_, x64::rdx, 0xFFF);
-        e.alu(false, x64::Alu::or_, x64::rdx, static_cast<s32>(imm12));
-        e.mov(false, x64::rax, x64::rdx);
-        break;
-    case Op::Fmeq:
-        e.alu(false, x64::Alu::and_, x64::rdx, 0xFFFF);
-        e.alu(false, x64::Alu::cmp, x64::rdx, x64::rcx);
-        e.set(x64::equal, x64::rax);
-        break;
-    case Op::Fmand:
-        e.alu(false, x64::Alu::and_, x64::rdx, x64::rcx);
-        e.mov(false, x64::rax, x64::rdx);
-        break;
-    default: // FMOR
-        e.alu(false, x64::Alu::and_, x64::rdx, 0xFFFF);
-        e.alu(false, x64::Alu::or_, x64::rdx, x64::rcx);
-        e.mov(false, x64::rax, x64::rdx);
-        break;
-    }
-    if (target != 0) {
-        e.store(x64::Width::b16, {x64::rbx, vi_offset(target)}, x64::rax);
-    }
-    const x64::Label done = e.jump();
-    e.bind(too_early);
-    e.bind(missing);
-    e.mov(true, x64::rdi, x64::rbp);
-    e.mov32(x64::rsi, raw);
-    e.mov32(x64::rdx, static_cast<u32>(op));
-    e.mov32(x64::rcx, next_pc);
-    call_out(e, reinterpret_cast<const void*>(&VuJitCalls::lower));
-    e.bind(done);
-    return true;
+u64 VuJit::run(const Block& block, VuCore* core, VuRegisters* registers, u32 pc, u32 budget) {
+    frame_->start = pc;
+    frame_->budget = budget;
+    frame_->executed = 0;
+    const u64 next = enter_(registers, core, block.code);
+    return (u64{frame_->executed} << 32) | static_cast<u32>(next);
 }
 
 std::unique_ptr<VuJit::Block> VuJit::compile(u32 pc, std::span<const u8> code) {
@@ -1086,34 +991,18 @@ std::unique_ptr<VuJit::Block> VuJit::compile(u32 pc, std::span<const u8> code) {
         }
         ++pairs;
     }
-    block->words.assign(code.begin() + pc, code.begin() + pc + std::max<u32>(pairs, 1) * vu_pair_size);
+    block->words.assign(code.begin() + pc,
+                        code.begin() + pc + std::max<u32>(pairs, 1) * vu_pair_size);
     if (pairs == 0) {
         return block;
     }
 
-    Emitter e{buffer_.subspan(used_, largest_block_code)};
-    // Six pushes and 24 bytes, for a deferred load's result, leave the stack aligned for calls.
-    e.push(x64::rbx);
-    e.push(x64::rbp);
-    e.push(x64::r12);
-    e.push(x64::r13);
-    e.push(x64::r14);
-    e.push(x64::r15);
-    e.alu(true, x64::Alu::sub, x64::rsp, frame_size);
-    e.mov(true, x64::rbp, x64::rdi);
-    e.mov(true, x64::rbx, x64::rsi);
-    e.mov64(x64::r12, reinterpret_cast<u64>(&constants));
-    e.mov64(x64::r15, reinterpret_cast<u64>(data_.data()));
-    e.mov64(x64::r14, reinterpret_cast<u64>(settle_at_));
-    e.load64(x64::r13, cycle_offset);
-    e.store(x64::Width::b32, {x64::rsp, start_slot}, x64::rdx);
-    e.store(x64::Width::b32, {x64::rsp, budget_slot}, x64::rcx);
-    e.mov32(x64::rax, 0);
-    e.store(x64::Width::b32, {x64::rsp, executed_slot}, x64::rax);
-    LowerCompiler lowers{e, static_cast<u32>(data_.size()), vu1_window_};
+    ir::Block ir_block;
+    const auto& constants = *static_cast<const Constants*>(constants_);
+    Builder b{ir_block, constants};
+    LowerCompiler lowers{b, data_, vu1_window_, *frame_};
     // What's in host form is known only from the block's start, where a pass goes round too.
     HostForm host_form;
-    const std::size_t top = e.size();
 
     // Data hazards, as VuCore::step() waits for them, but checked only where a stall can happen:
     // in the first three pairs, which may read what came before the block, and within three
@@ -1197,11 +1086,15 @@ std::unique_ptr<VuJit::Block> VuJit::compile(u32 pc, std::span<const u8> code) {
             }
         }
         if (!waits.empty()) {
+            Value now = b.cycle();
             for (const s32 offset : waits) {
-                e.load(x64::Load::u64, x64::rdx, {x64::rbx, offset});
-                e.alu(true, x64::Alu::cmp, x64::r13, x64::rdx);
-                e.cmov(true, x64::below, x64::r13, x64::rdx);
+                const Value ready = b.load(offset, 8);
+                now = b.add({.op = Op::Select,
+                             .a = b.binary(Op::Ltu, now, ready),
+                             .b = ready,
+                             .c = now});
             }
+            b.set_cycle(now);
         }
         for (u32 n = 0; n < access.write_count; ++n) {
             const VuAccess::Fields& fields = access.writes[n];
@@ -1235,26 +1128,26 @@ std::unique_ptr<VuJit::Block> VuJit::compile(u32 pc, std::span<const u8> code) {
         }
 
         // Q or P whose time has come lands first, as VuCore::step() settles it.
-        e.load(x64::Load::u64, x64::rdx, {x64::r14, 0});
-        e.alu(true, x64::Alu::cmp, x64::r13, x64::rdx);
-        const x64::Label not_yet = e.jump(x64::below);
-        e.mov(true, x64::rdi, x64::rbp);
-        call_out(e, reinterpret_cast<const void*>(&VuJitCalls::settle));
-        e.bind(not_yet);
+        b.begin(reinterpret_cast<const void*>(&settle_then_go), {{ArgKind::jit, 0}});
+        // Due when the cycle is at or past it: cycle + 1 > settle_at, which is never for the
+        // largest, meaning nothing is pending.
+        const Value settle_at = b.load_at(b.pointer(settle_at_), 8);
+        b.guard(b.binary(Op::Gtu, b.binary(Op::Add, b.cycle(), b.constant(1)), settle_at));
+        b.end();
         if (branch) {
-            compile_branch(e, lower, index * vu_pair_size);
+            compile_branch(b, *frame_, lower, index * vu_pair_size);
         }
-        const bool timed = has_lower && compile_timed(e, lower, at + vu_pair_size);
+        const bool timed = has_lower && compile_timed(b, upper_ops_, lower, at + vu_pair_size);
         const bool native_lower = has_lower && !timed && lowers.compile(lower);
         has_lower = has_lower && !native_lower && !timed;
 
         if (has_lower) {
             host_form.forget(); // The interpreter's lower instruction may write anything
-            e.mov(true, x64::rdi, x64::rbp);
-            e.mov32(x64::rsi, lower);
-            e.mov32(x64::rdx, static_cast<u32>(decode_vu_lower(lower)));
-            e.mov32(x64::rcx, at + vu_pair_size);
-            call_out(e, reinterpret_cast<const void*>(&VuJitCalls::lower));
+            b.call(reinterpret_cast<const void*>(&VuJitCalls::lower),
+                   {{ArgKind::jit, 0},
+                    {ArgKind::constant, lower},
+                    {ArgKind::constant, static_cast<u64>(decode_vu_lower(lower))},
+                    {ArgKind::constant, at + vu_pair_size}});
         }
         const std::optional<VuArithmetic> arithmetic =
             exact_vu_floats() ? std::nullopt : vu_arithmetic_of(upper);
@@ -1265,19 +1158,18 @@ std::unique_ptr<VuJit::Block> VuJit::compile(u32 pc, std::span<const u8> code) {
                 ? (arithmetic->to_accumulator ? HostForm::accumulator : arithmetic->fields.fd)
                 : HostForm::accumulator + 1;
         if (arithmetic) {
-            ArithmeticCompiler{e}.compile(*arithmetic, host_form);
-        } else if (!exact_vu_floats() && ArithmeticCompiler{e}.compile_other(upper)) {
+            ArithmeticCompiler{b, constants}.compile(*arithmetic, host_form);
+        } else if (!exact_vu_floats() && ArithmeticCompiler{b, constants}.compile_other(upper)) {
         } else if ((upper & 0x7FF) != vu_upper_nop) {
             host_form.forget(); // The interpreter may write anything, ACC too
             const VuUpperOp& op = upper_ops_.emplace_back(decode_vu_upper(upper));
-            e.mov(true, x64::rdi, x64::rbp);
-            e.mov64(x64::rsi, reinterpret_cast<u64>(&op));
-            call_out(e, reinterpret_cast<const void*>(&VuJitCalls::upper));
+            b.call(reinterpret_cast<const void*>(&VuJitCalls::upper),
+                   {{ArgKind::jit, 0}, {ArgKind::constant, reinterpret_cast<u64>(&op)}});
         }
         if (has_lower) {
-            e.mov(true, x64::rdi, x64::rbp);
-            e.mov32(x64::rsi, VuJitCalls::upper_destination(upper));
-            call_out(e, reinterpret_cast<const void*>(&VuJitCalls::finish));
+            b.call(reinterpret_cast<const void*>(&VuJitCalls::finish),
+                   {{ArgKind::jit, 0},
+                    {ArgKind::constant, VuJitCalls::upper_destination(upper)}});
         }
         if (native_lower) {
             lowers.finish(VuJitCalls::upper_destination(upper));
@@ -1289,74 +1181,63 @@ std::unique_ptr<VuJit::Block> VuJit::compile(u32 pc, std::span<const u8> code) {
         }
         host_form.lanes[0] = 0xF;
         if (load_i) {
-            e.store32(i_offset, lower);
+            b.store(i_offset, b.constant(lower), 4);
         }
         if (!results.empty()) {
-            e.mov(true, x64::rax, x64::r13);
-            e.alu(true, x64::Alu::add, x64::rax, static_cast<s32>(vu_result_latency));
+            const Value ready = b.binary(Op::Add, b.cycle(), b.constant(vu_result_latency));
             for (const s32 offset : results) {
-                e.store(x64::Width::b64, {x64::rbx, offset}, x64::rax);
+                b.store(offset, ready, 8);
             }
         }
         // Flags are read four cycles late, so each pair's that may be read go into the history,
-        // inline, as VuCore::record_flags() does it, stamped with the cycle the pair ends on.
-        e.alu(true, x64::Alu::add, x64::r13, 1);
+        // as VuCore::record_flags() does it, stamped with the cycle the pair ends on.
+        const Value ended = b.binary(Op::Add, b.cycle(), b.constant(1));
+        b.set_cycle(ended);
         if (!flags_read[index]) {
             continue;
         }
-        e.mov(true, x64::rax, x64::r13);
-        e.mov(false, x64::rcx, x64::rax);
-        e.alu(false, x64::Alu::and_, x64::rcx, 7);
-        e.shift(false, x64::Shift::shl, x64::rcx, 5);
-        e.store(x64::Width::b64, {x64::rbx, history_offset, x64::rcx}, x64::rax);
-        for (const auto& [from, to] : {std::pair{mac_offset, history_offset + 8},
-                                       {status_offset, history_offset + 12},
-                                       {clipping_offset, history_offset + 16}}) {
-            e.load32(x64::rdx, from);
-            e.store(x64::Width::b32, {x64::rbx, to, x64::rcx}, x64::rdx);
+        const Value entry =
+            b.binary(Op::Add, b.add({.op = Op::StateAddr, .imm = static_cast<u64>(history_offset)}),
+                     b.binary(Op::Shl, b.binary(Op::And, ended, b.constant(7)), b.constant(5)));
+        b.store_at(entry, ended, 8);
+        for (const auto& [from, to] :
+             {std::pair{mac_offset, 8}, {status_offset, 12}, {clipping_offset, 16}}) {
+            b.store_at(b.binary(Op::Add, entry, b.constant(static_cast<u64>(to))),
+                       b.load(from, 4), 4);
         }
     }
 
     // The pairs run, and where to go next: past the block, or where its branch went. A branch
     // back to the start goes round again while another pass fits the budget.
-    e.load(x64::Load::u32, x64::rcx, {x64::rsp, executed_slot});
-    e.alu(false, x64::Alu::add, x64::rcx, static_cast<s32>(pairs));
-    e.store(x64::Width::b32, {x64::rsp, executed_slot}, x64::rcx);
+    const Value executed_at = b.pointer(&frame_->executed);
+    const Value executed = b.binary(Op::Add, b.load_at(executed_at, 4), b.constant(pairs));
+    b.store_at(executed_at, executed, 4);
     if (branches) {
-        e.load(x64::Load::u32, x64::rax, {x64::rsp, next_slot});
-        e.compare({x64::rsp, start_slot}, x64::rax);
-        const x64::Label elsewhere = e.jump(x64::not_equal);
-        e.alu(false, x64::Alu::add, x64::rcx, static_cast<s32>(pairs));
-        e.compare({x64::rsp, budget_slot}, x64::rcx);
-        const x64::Label full = e.jump(x64::below);
-        e.patch(e.jump(), top);
-        e.bind(elsewhere);
-        e.bind(full);
+        const Value next = b.load_at(b.pointer(&frame_->next), 4);
+        const Value again = b.binary(
+            Op::And, b.binary(Op::Eq, next, b.load_at(b.pointer(&frame_->start), 4)),
+            b.binary(Op::Xor,
+                     b.binary(Op::Ltu, b.load_at(b.pointer(&frame_->budget), 4),
+                              b.binary(Op::Add, executed, b.constant(pairs))),
+                     b.constant(1)));
+        b.add({.op = Op::Repeat, .a = again});
+        b.add({.op = Op::Return, .a = b.load_at(b.pointer(&frame_->next), 4)});
     } else {
-        e.load(x64::Load::u32, x64::rax, {x64::rsp, start_slot});
-        e.alu(false, x64::Alu::add, x64::rax, static_cast<s32>(pairs * vu_pair_size));
+        b.add({.op = Op::Return,
+               .a = b.unary(Op::Zext32,
+                            b.binary(Op::Add32, b.load_at(b.pointer(&frame_->start), 4),
+                                     b.constant(pairs * vu_pair_size)))});
     }
-    e.load(x64::Load::u32, x64::rcx, {x64::rsp, executed_slot});
-    e.shift(true, x64::Shift::shl, x64::rcx, 32);
-    e.alu(true, x64::Alu::or_, x64::rax, x64::rcx);
 
-    e.store64(cycle_offset, x64::r13);
-    e.alu(true, x64::Alu::add, x64::rsp, frame_size);
-    e.pop(x64::r15);
-    e.pop(x64::r14);
-    e.pop(x64::r13);
-    e.pop(x64::r12);
-    e.pop(x64::rbp);
-    e.pop(x64::rbx);
-    e.ret();
-
-    if (e.overflowed()) {
+    const auto placed =
+        backend_.compile(ir_block, runtime_, buffer_.subspan(used_, largest_block_code));
+    if (!placed) {
         block->pairs = 0; // Too big, so the interpreter runs it
         return block;
     }
     block->pairs = pairs;
-    block->code = reinterpret_cast<Code>(buffer_.data() + used_);
-    note_compiled_code(buffer_.data() + used_, e.size(), data_.size() > 4096 ? "vu1" : "vu0", pc);
-    used_ = (used_ + e.size() + 15) & ~std::size_t{15};
+    block->code = buffer_.data() + used_;
+    note_compiled_code(block->code, placed->size, data_.size() > 4096 ? "vu1" : "vu0", pc);
+    used_ = (used_ + placed->size + 15) & ~std::size_t{15};
     return block;
 }

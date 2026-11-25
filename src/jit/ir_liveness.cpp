@@ -10,7 +10,7 @@ bool is_compare(Op op) {
            op == Op::Ge || op == Op::Overflow32;
 }
 
-Liveness analyse(const Block& block) {
+Liveness analyse(const Block& block, bool fold_addresses) {
     const std::vector<Operation>& ops = block.operations;
     const auto count = static_cast<u32>(ops.size());
     Liveness l;
@@ -66,6 +66,36 @@ Liveness analyse(const Block& block) {
             l.fused_into[j] = i;
             for (const Value v : {ops[i].a, ops[i].b}) {
                 l.last_use[v] = std::max(l.last_use[v], j);
+            }
+        }
+    }
+
+    l.folded.assign(count, false);
+    if (fold_addresses) {
+        for (u32 i = 0; i < count; ++i) {
+            const Operation& user = ops[i];
+            const bool accesses = user.op == Op::LoadHost || user.op == Op::StoreHost ||
+                                  user.op == Op::VLoadHost || user.op == Op::VStoreHost ||
+                                  user.op == Op::Copy16;
+            if (!accesses) {
+                continue;
+            }
+            for (const Value address : {user.a, user.op == Op::Copy16 ? user.b : none}) {
+                if (address == none || l.last_use[address] != i ||
+                    (user.a == address) + (user.b == address) != 1) {
+                    continue;
+                }
+                const Operation& sum = ops[address];
+                if (sum.op != Op::Add || ops[sum.b].op != Op::Const ||
+                    ops[sum.a].op == Op::Const) {
+                    continue;
+                }
+                const auto displacement = static_cast<s64>(ops[sum.b].imm);
+                if (displacement < -(s64{1} << 31) || displacement >= (s64{1} << 31)) {
+                    continue;
+                }
+                l.folded[address] = true;
+                l.last_use[sum.a] = std::max(l.last_use[sum.a], i);
             }
         }
     }

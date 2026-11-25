@@ -26,7 +26,9 @@ inline constexpr u32 frame_bytes = spill_slots * 8 + vector_slots * 16;
 
 // What the guest's JIT provides that compiled code goes through.
 struct X64Runtime {
-    s32 pc_offset; // The guest PC and the next one, in the state, which exits and calls set
+    // The guest PC and the next one, in the state, which exits and calls out set; negative for a
+    // guest whose calls out need no PC, whose blocks return rather than exit.
+    s32 pc_offset;
     s32 next_pc_offset;
     s32 load_table_offset;  // The fast-page tables: entries of a 32-bit page number, padding, and
     s32 store_table_offset; // a host pointer, 16 bytes each, from R15
@@ -40,6 +42,17 @@ struct X64Runtime {
     const u8* unlinked;
     std::function<u64()> new_link; // A fresh link cell for an exit, by address
 };
+
+// Routines for a guest whose blocks are functions: `enter`, called with the state, the JIT and the
+// block's code, sets up the frame blocks run in and jumps into it, with RBX the state and RBP the
+// JIT; `exit` is where a block's Return goes, leaving with its value. Written at the start of
+// `into`; offsets from it.
+struct X64Routines {
+    std::size_t enter;
+    std::size_t exit;
+    std::size_t size;
+};
+X64Routines assemble_function_routines_x64(std::span<u8> into);
 
 // Compiles blocks, keeping AsmJit's buffers from one to the next.
 class X64Backend {

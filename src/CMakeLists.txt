@@ -12,9 +12,15 @@ target_link_libraries(ps2_sim PUBLIC ps2_common Boost::context Threads::Threads 
 add_library(ps2_bus STATIC bus/bus.cpp)
 target_link_libraries(ps2_bus PUBLIC ps2_common PRIVATE ps2_warnings)
 
+# The JIT's IR and its back ends (docs/jit-ir.md), which the EE's and the VUs' JITs share.
+find_package(asmjit CONFIG REQUIRED)
+add_library(ps2_jit STATIC jit/ir.cpp jit/ir_eval.cpp jit/ir_liveness.cpp jit/ir_x64.cpp
+            jit/ir_a64.cpp)
+target_link_libraries(ps2_jit PUBLIC ps2_common PRIVATE ps2_warnings asmjit::asmjit)
+
 add_library(ps2_vu STATIC vu/vector_unit.cpp vu/vu_arithmetic.cpp vu/vu_core.cpp vu/vu_hazards.cpp
             vu/vu_jit.cpp vu/vu_lower.cpp)
-target_link_libraries(ps2_vu PUBLIC ps2_bus PRIVATE ps2_warnings)
+target_link_libraries(ps2_vu PUBLIC ps2_bus ps2_jit PRIVATE ps2_warnings)
 
 add_library(ps2_iop STATIC
     iop/cdvd.cpp
@@ -62,14 +68,8 @@ add_library(ps2_ee STATIC
     ee/ee_state.cpp
     ee/ee_system_registers.cpp
     ee/ee_timers.cpp
-    jit/ir.cpp
-    jit/ir_eval.cpp
-    jit/ir_liveness.cpp
-    jit/ir_x64.cpp
-    jit/ir_a64.cpp
 )
-find_package(asmjit CONFIG REQUIRED)
-target_link_libraries(ps2_ee PUBLIC ps2_bus ps2_iop ps2_sim ps2_vu PRIVATE ps2_warnings asmjit::asmjit)
+target_link_libraries(ps2_ee PUBLIC ps2_bus ps2_iop ps2_sim ps2_vu ps2_jit PRIVATE ps2_warnings asmjit::asmjit)
 
 add_library(ps2_gs STATIC
     gif/gif.cpp

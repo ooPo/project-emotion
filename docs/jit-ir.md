@@ -321,6 +321,25 @@ and evaluated in the PS2's float mode, from floats of every size and none infini
 holds every word they leave to be the same; breaking FTOI's fix-up, a compare, a shift or AND-NOT
 each fails it. AArch64 declines vector blocks until step 3.
 
+**Step 2, 2026-11-24, done.** `vu_jit.cpp` writes IR now, pair for pair what it wrote as
+x86-64 before, and the old emitter is gone; the IR and its back ends are a library of their own,
+`ps2_jit`, which the EE and the VUs share. A block is a function again through routines the back
+end assembles for such guests (`assemble_function_routines_x64`), returning its next PC with
+Return, and goes round with Repeat; the cycle stays in the registers, read once a pair until a
+call may move it; a branch's target, the pairs run and a lower instruction's waiting result live in
+a frame at the head of the code buffer, with the arithmetic's constants, all reached relative to
+RIP. Flag tests, Q and P landing and VU0's window onto VU1's registers are groups whose fallbacks
+call out. `vu_jit_test`'s random programs hold it to the interpreter, as they held the old
+compiler, and breaking CLIP's flags or the operands' conversion fails them.
+
+The first build was 4% to 15% slower. Three things brought it back and past: SotC loaded the same
+microprograms again and again, so that 99% of its 100,000 compiles in the scene were of code it
+had compiled before, and each start now keeps the blocks of its last eight programs; the back
+end folds a constant offset into the access that uses it, reaches constants near the code
+relative to RIP, puts a group's fallback after the block when it needs nothing in a register, and
+lets a select keep its operand's register; and a lane mask is a shuffle and MOVMSKPS. Every scene
+is as fast as before or faster, Katamari 5% and Tekken Tag 4%, with every frame the same.
+
 ## Decided
 
 Naomi, 2026-11-24:

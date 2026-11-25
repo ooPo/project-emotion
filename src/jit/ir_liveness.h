@@ -17,10 +17,14 @@ struct Liveness {
     // constants aside, sets the host's flags for that one to test, rather than making a value.
     std::vector<bool> fused;
     std::vector<Value> fused_into; // For such a user, the compare
+    // With `fold_addresses`: an Add of a constant whose only use is a memory access's address,
+    // which the access makes as its displacement rather than a value. Its first operand lives to
+    // the access.
+    std::vector<bool> folded;
 };
 
 bool is_compare(Op op);
 
-Liveness analyse(const Block& block);
+Liveness analyse(const Block& block, bool fold_addresses = false);
 
 } // namespace ir
