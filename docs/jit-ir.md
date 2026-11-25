@@ -243,6 +243,18 @@ across pages. What's left going through C++ is mostly what traces wouldn't touch
 million stops at MTC0, slices' ends and reads of other domains. So stage 5 comes first, and
 traces wait for profiles that call for them.
 
+**Stage 5, 2026-11-24, done as far as it pays.** Blocks now run MMI instructions, ADD, SUB,
+DADD and DSUB, COP2's moves and the SA moves themselves, which FFX's scenes handed to the
+interpreter over a hundred million times each, and they run 3% to 4% faster. COP0's moves came
+next (SotC's exception handler reads Status, EPC and Cause and writes EPC sixty million times),
+and compiling them made SotC under 1% faster: a call out costs a few nanoseconds, so only counts
+in the hundreds of millions show. That work waits in `build/stage5-cop0`. A profile after it found
+nothing on the EE's thread in SotC or GT4 left to take: blocks missing the cache of recent blocks
+(17% of GT4's lookups) went to 5% with a cache eight times the size, and the speed stayed the
+same. Those scenes take turns between the EE and the graphics domain, and the EE's work is a
+fraction of the turns; the FPU's branches, LDL and LDR and the rest wait for a scene that needs
+them. VCALLMS, the most called out of all, starts VU0's microprogram, which is the work itself.
+
 ## Decided
 
 Naomi, 2026-11-24:
