@@ -75,6 +75,8 @@ const char* name_of(Op op) {
     case Op::VToInt: return "vtoint";
     case Op::VFromInt: return "vfromint";
     case Op::VMask: return "vmask";
+    case Op::VNarrow: return "vnarrow";
+    case Op::VMaskNibbles: return "vmask-nibbles";
     }
     return "?";
 }

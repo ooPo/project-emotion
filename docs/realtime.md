@@ -219,6 +219,24 @@ GIF 7%, the scheduler 6%. Real time needs it at 20 s or less: removing every par
 compiled code and VIF1's unpacking would only just do it. No single change to the data's
 movement comes near; it would take many of them, or the work spread over two threads.
 
+### Final Fantasy X
+
+Its two scenes' ceilings are all past real time on one thread: the EE's 133% and 132%, the
+graphics side's 198% and 143%. Threaded they run at 92% and 81%, as the EE waits for the graphics
+side: traced, it was held behind the graphics side for 5 seconds in the film's 22, a few
+microseconds at a time, while the graphics side worked through a frame's bursts. A wider
+lookahead changed the number of waits, not their total, as the EE needs the graphics side's work
+every frame. So FFX gets faster with the graphics side and the EE, as the other two do.
+
+### VU1's flags, cheaper
+
+Each arithmetic instruction worked MAC and the status flags out with a mask a flag, about 45
+operations. The IR now narrows the four flags' lanes into one vector and takes MAC from it at
+once (`VNarrow`, `VMaskNibbles`), DEST applies to MAC as a whole, and the status bits come from
+MAC by folding each nibble into its lowest bit and gathering them with a multiply. The same bits,
+in about half the work: SotC's graphics work went from 41.5 to 39.3 seconds of its 20, 5.1%; the
+scene runs at 41.8%, Katamari at 108%, every frame the same.
+
 ### 3. Data moved a transfer at a time
 
 The change with the most in it, and the one that moves the playable emulator's timing:

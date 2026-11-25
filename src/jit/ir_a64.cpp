@@ -805,6 +805,42 @@ private:
             return vunary(i, o, [&](const Vec& d, const Vec& a) { a_.fcvtzs(v4(d), v4(a)); });
         case Op::VFromInt:
             return vunary(i, o, [&](const Vec& d, const Vec& a) { a_.scvtf(v4(d), v4(a)); });
+        case Op::VNarrow: {
+            const auto a = in_vreg(o.a);
+            const auto b = a ? in_vreg(o.b) : std::nullopt;
+            const auto dst = b ? vresult(i, o.a) : std::nullopt;
+            if (!dst) {
+                return false;
+            }
+            a_.sqxtn(work0.h4(), a->s4());
+            a_.sqxtn2(work0.h8(), b->s4());
+            a_.mov(v16(*dst), v16(work0));
+            return settle(i);
+        }
+        case Op::VMaskNibbles: {
+            // Each four lanes reversed and narrowed to bytes, each byte's sign picking its bit
+            // from {1, 2, 4 ... 128}, and the bytes of each half summed by pairs, three times.
+            const auto a = in_vreg(o.a);
+            const auto b = a ? in_vreg(o.b) : std::nullopt;
+            const auto dst = b ? result(i) : std::nullopt;
+            if (!dst) {
+                return false;
+            }
+            a_.rev64(work0.h8(), a->h8());
+            a_.rev64(work1.h8(), b->h8());
+            a_.sqxtn(work0.b8(), work0.h8());
+            a_.sqxtn2(work0.b16(), work1.h8());
+            a_.cmlt(work0.b16(), work0.b16(), Imm(0));
+            move_constant(scratch, 0x8040201008040201);
+            a_.ins(work1.d2().at(0), scratch);
+            a_.ins(work1.d2().at(1), scratch);
+            a_.and_(work0.b16(), work0.b16(), work1.b16());
+            for (int round = 0; round < 3; ++round) {
+                a_.addp(work0.b16(), work0.b16(), work0.b16());
+            }
+            a_.umov(dst->w(), work0.h8().at(0));
+            return settle(i);
+        }
         case Op::VMask: {
             // Each lane's sign, all ones or none, picks its bit from {8, 4, 2, 1}, summed.
             const auto from = in_vreg(o.a);

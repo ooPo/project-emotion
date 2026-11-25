@@ -231,7 +231,7 @@ ir::Block random_vector_block(std::mt19937& random) {
     }
     const u32 length = 10 + pick(60);
     for (u32 n = 0; n < length; ++n) {
-        switch (pick(14)) {
+        switch (pick(16)) {
         case 0: floats.push_back(add({.op = Op::VLoad, .imm = pick(32) * 16})); break;
         case 1: vectors.push_back(add({.op = Op::VLoad, .imm = (32 + pick(32)) * 16})); break;
         case 2:
@@ -273,6 +273,16 @@ ir::Block random_vector_block(std::mt19937& random) {
         case 11: floats.push_back(add({.op = Op::VFromInt, .a = any_vector()})); break;
         case 12: {
             const ir::Value mask = add({.op = Op::VMask, .a = any_vector()});
+            add({.op = Op::Store, .size = 8, .a = mask, .imm = 0x400 + pick(64) * 8});
+            break;
+        }
+        case 13:
+            vectors.push_back(add({.op = Op::VNarrow, .a = any_vector(), .b = any_vector()}));
+            break;
+        case 14: {
+            const ir::Value narrowed =
+                add({.op = Op::VNarrow, .a = any_vector(), .b = any_vector()});
+            const ir::Value mask = add({.op = Op::VMaskNibbles, .a = narrowed, .b = any_vector()});
             add({.op = Op::Store, .size = 8, .a = mask, .imm = 0x400 + pick(64) * 8});
             break;
         }

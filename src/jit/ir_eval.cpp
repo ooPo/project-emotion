@@ -275,6 +275,30 @@ private:
                 values_[i] |= u64{va()[n] >> 31} << (3 - n);
             }
             break;
+        case Op::VNarrow: {
+            const auto narrowed = [](u32 lane) {
+                return static_cast<u32>(
+                    static_cast<u16>(std::clamp<s32>(static_cast<s32>(lane), -32768, 32767)));
+            };
+            const std::array<u32, 4> a = va();
+            const std::array<u32, 4> b = vb();
+            out[0] = narrowed(a[0]) | narrowed(a[1]) << 16;
+            out[1] = narrowed(a[2]) | narrowed(a[3]) << 16;
+            out[2] = narrowed(b[0]) | narrowed(b[1]) << 16;
+            out[3] = narrowed(b[2]) | narrowed(b[3]) << 16;
+            break;
+        }
+        case Op::VMaskNibbles: {
+            const std::array<u32, 4> a = va();
+            const std::array<u32, 4> b = vb();
+            values_[i] = 0;
+            for (u32 lane = 0; lane < 16; ++lane) {
+                const u32 word = lane < 8 ? a[lane / 2 % 4] : b[(lane - 8) / 2];
+                const u32 sign = (word >> ((lane % 2) * 16 + 15)) & 1;
+                values_[i] |= u64{sign} << (lane / 4 * 4 + 3 - lane % 4);
+            }
+            break;
+        }
         default: break;
         }
     }

@@ -757,6 +757,24 @@ private:
         case Op::VGt32:
             return vbinary(i, o, [&](const Vec& d, const Vec& b) { a_.pcmpgtd(d, b); });
         case Op::VSub32: return vbinary(i, o, [&](const Vec& d, const Vec& b) { a_.psubd(d, b); });
+        case Op::VNarrow:
+            return vbinary(i, o, [&](const Vec& d, const Vec& b) { a_.packssdw(d, b); });
+        case Op::VMaskNibbles: {
+            const auto a = in_vreg(o.a);
+            const auto b = a ? in_vreg(o.b) : std::nullopt;
+            const auto dst = b ? result(i) : std::nullopt;
+            if (!dst) {
+                return false;
+            }
+            // Each four 16-bit lanes reversed, so that PMOVMSKB gives each X as 8.
+            a_.pshuflw(x86::xmm15, *a, Imm(0x1B));
+            a_.pshufhw(x86::xmm15, x86::xmm15, Imm(0x1B));
+            a_.pshuflw(x86::xmm14, *b, Imm(0x1B));
+            a_.pshufhw(x86::xmm14, x86::xmm14, Imm(0x1B));
+            a_.packsswb(x86::xmm15, x86::xmm14);
+            a_.pmovmskb(dst->r32(), x86::xmm15);
+            return settle(i);
+        }
         case Op::VSar32: {
             const auto dst = vtake(o.a, i);
             if (!dst) {

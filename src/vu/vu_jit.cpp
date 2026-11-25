@@ -297,7 +297,7 @@ public:
             second = to_host_input(second);
         }
 
-        Value sticky = b_.constant(0); // From a multiply-add's product
+        Value product_mac = ir::none; // A multiply-add's product's, for the sticky flags alone
         Value result = ir::none;
         Value underflows = ir::none; // The lanes whose zero means an underflow
         switch (op.operation) {
@@ -320,7 +320,7 @@ public:
             // The product's flags reach only the sticky ones.
             const Value product_underflows = both_nonzero(a, second);
             const Value product = b_.binary(Op::VMulF, a, second);
-            sticky = any_flags(lane_flags(product, product_underflows, dest));
+            product_mac = mac_of(product, product_underflows, dest);
             Value accumulator = b_.vload(acc_offset);
             if (!host_form.has(HostForm::accumulator, dest)) {
                 accumulator = to_host_input(accumulator);
@@ -343,7 +343,7 @@ public:
             host_form.lanes[op.to_accumulator ? HostForm::accumulator : f.fd] |=
                 static_cast<u8>(dest);
         }
-        store_flags(lane_flags(result, underflows, dest), sticky);
+        store_flags(mac_of(result, underflows, dest), product_mac);
     }
 
     // The other upper instructions VU1 spends its time on, as the interpreter does them, with
@@ -390,10 +390,6 @@ public:
 private:
     Builder& b_;
     const Constants& constants;
-
-    struct Flags {
-        Value zero, sign, underflow, overflow; // Four bits each, X as 8, for the lanes in DEST
-    };
 
     Value k(const VuVector& value) { return b_.vconstant(value); }
     Value v(Op op, Value a, Value b) { return b_.binary(op, a, b); }
@@ -505,48 +501,37 @@ private:
         return v(Op::VAndNot, both_nonzero(a, b), cancelling);
     }
 
-    Flags lane_flags(Value value, Value underflows, u32 dest) {
+    // MAC's bits for `value`: zero, sign, underflow and overflow, a nibble each, X as 8, for the
+    // lanes in DEST alone. Each flag's lanes have their signs set; narrowed, they keep them.
+    Value mac_of(Value value, Value underflows, u32 dest) {
         const Value zero =
             v(Op::VEq32, v(Op::VAnd, value, k(constants.exponent)), k(constants.zero));
         const Value overflow =
             v(Op::VEq32, v(Op::VAnd, value, k(constants.magnitude)), k(constants.largest));
-        const auto in_dest = [&](Value lanes) {
-            return b_.binary(Op::And, b_.unary(Op::VMask, lanes), b_.constant(dest));
-        };
-        return {in_dest(zero), in_dest(value), in_dest(v(Op::VAnd, zero, underflows)),
-                in_dest(overflow)};
+        const Value mac = v(Op::VMaskNibbles, v(Op::VNarrow, zero, value),
+                            v(Op::VNarrow, v(Op::VAnd, zero, underflows), overflow));
+        return dest == 0xF ? mac : b_.binary(Op::And, mac, b_.constant(dest * 0x1111u));
     }
 
-    // Status bits Z, S, U and O for whether any lane has each. (x + 15) >> 4 is 1 for any
-    // four-bit x but 0.
-    Value any_flags(const Flags& flags) {
-        Value any = ir::none;
-        u32 bit = 0;
-        for (const Value lanes : {flags.zero, flags.sign, flags.underflow, flags.overflow}) {
-            const Value one = b_.binary(Op::Shr, b_.binary(Op::Add, lanes, b_.constant(15)),
-                                        b_.constant(4));
-            const Value placed = bit == 0 ? one : b_.binary(Op::Shl, one, b_.constant(bit));
-            any = any == ir::none ? placed : b_.binary(Op::Or, any, placed);
-            ++bit;
-        }
-        return any;
+    // Status bits Z, S, U and O for whether each of MAC's nibbles has any bit: each nibble's
+    // bits ORed into its lowest, which a multiply then gathers into bits 12 to 15.
+    Value any_flags(Value mac) {
+        const auto op = [&](Op o, Value a, u64 b) { return b_.binary(o, a, b_.constant(b)); };
+        Value folded = b_.binary(Op::Or, mac, op(Op::Shr, mac, 1));
+        folded = b_.binary(Op::Or, folded, op(Op::Shr, folded, 2));
+        return op(Op::And, op(Op::Shr, op(Op::Mul, op(Op::And, folded, 0x1111), 0x1248), 12), 0xF);
     }
 
-    // MAC from the flags, and the status: its flags now, and the sticky ones with `sticky`'s.
-    void store_flags(const Flags& flags, Value sticky) {
-        const auto shifted = [&](Value lanes, u32 by) {
-            return b_.binary(Op::Shl, lanes, b_.constant(by));
-        };
-        const Value mac = b_.binary(
-            Op::Or, b_.binary(Op::Or, flags.zero, shifted(flags.sign, 4)),
-            b_.binary(Op::Or, shifted(flags.underflow, 8), shifted(flags.overflow, 12)));
+    // MAC, and the status: its flags now, and the sticky ones with these and a multiply-add's
+    // product's.
+    void store_flags(Value mac, Value product_mac) {
         b_.store(mac_offset, mac, 4);
-
-        const Value any = any_flags(flags);
+        const Value any = any_flags(mac);
+        const Value sticky =
+            product_mac == ir::none ? any : any_flags(b_.binary(Op::Or, mac, product_mac));
         const Value kept = b_.binary(Op::And, b_.load(status_offset, 4), b_.constant(~u64{0xF}));
-        const Value status = b_.binary(
-            Op::Or, b_.binary(Op::Or, kept, any),
-            b_.binary(Op::Shl, b_.binary(Op::Or, any, sticky), b_.constant(6)));
+        const Value status = b_.binary(Op::Or, b_.binary(Op::Or, kept, any),
+                                       b_.binary(Op::Shl, sticky, b_.constant(6)));
         b_.store(status_offset, status, 4);
     }
 };

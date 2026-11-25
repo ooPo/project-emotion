@@ -108,11 +108,16 @@ enum class Op : u8 {
     VToInt,     // a's floats as integers, truncated, and limited to the integers' range
     VFromInt,   // a's integers as floats
     VMask,      // Each lane's sign as a bit, X as 8, Y 4, Z 2 and W 1, as a 64-bit value
+    VNarrow,    // a's and b's lanes, each saturated to 16 bits, as eight 16-bit lanes, a's first
+    // The signs of a's and b's eight 16-bit lanes as 16 bits, four nibbles in turn, each X as 8:
+    // a's first four lanes give bits 3 to 0, its next four 7 to 4, b's 11 to 8 and 15 to 12
+    VMaskNibbles,
 };
 
 // Whether an operation's value is a vector.
 inline bool is_vector(Op op) {
-    return op >= Op::VLoad && op != Op::VStore && op != Op::VStoreHost && op != Op::VMask;
+    return op >= Op::VLoad && op != Op::VStore && op != Op::VStoreHost && op != Op::VMask &&
+           op != Op::VMaskNibbles;
 }
 
 // An argument to a call: a value, a constant, or the state or the JIT.
