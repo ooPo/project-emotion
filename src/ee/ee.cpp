@@ -72,6 +72,19 @@ void Ee::catch_up() {
     wait(engine_->take_elapsed_cycles());
 }
 
+// An event something the EE ran scheduled, without a device access around it, as VCALLMS starting
+// VU0 does. Its cycles not yet passed on to now() count against the nearer limit, so as not to
+// suspend it inside whatever scheduled the event.
+void Ee::limit_lowered() {
+    if (!engine_) {
+        return;
+    }
+    const u64 until = cycles_until_limit();
+    const u64 elapsed = engine_->elapsed_cycles();
+    engine_->set_remaining_cycles(until > elapsed ? until - elapsed : 0);
+    engine_->set_may_pass(cycles_may_pass());
+}
+
 void Ee::update_budget() {
     engine_->set_remaining_cycles(cycles_until_limit());
     engine_->set_may_pass(cycles_may_pass());

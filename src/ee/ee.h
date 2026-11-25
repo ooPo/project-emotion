@@ -46,6 +46,8 @@ public:
     void update_budget();
 
 private:
+    void limit_lowered() override;
+
     // Advances Count and Random over guest time the engine didn't run: idle loops and poll loops
     // it skipped, and time spent waiting. On a PS2 they count every cycle, idle or not, and
     // software times itself by Count: Jak and Daxter's Bink films play by it.

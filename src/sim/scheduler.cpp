@@ -296,9 +296,10 @@ Process& Scheduler::current() const {
 // The running process's limit was set before this change, so a process it has just woken, or an
 // event it has just scheduled, could otherwise fall far behind it.
 void Scheduler::limit_running(Tick limit) {
-    if (current_ != nullptr) {
+    if (current_ != nullptr && (limit < current_->deadline_ || limit < current_->hard_deadline_)) {
         current_->deadline_ = std::min(current_->deadline_, limit);
         current_->hard_deadline_ = std::min(current_->hard_deadline_, limit);
+        current_->limit_lowered();
     }
 }
 

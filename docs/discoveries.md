@@ -2643,6 +2643,26 @@ pages, with the GPU waiting on every one. Reads held to the region's rectangle, 
 already were, left 40,000, mostly the frame copied to the display, and took the scene from 90%
 to 112% of real speed with every picture the same.
 
+### Gran Turismo 4's runs varied with how the host ran the domains
+
+*Observed,* 2026-11-25. Gran Turismo 4's census pictures changed from run to run on the same
+commit, though its presses fell at the same guest times: from the car selection on, its frames
+differed, by thousands of pixels with the software GS as with the Vulkan one, and with every JIT
+off, but never on one thread. Cutting the clock's steps short at random points on one thread
+reproduced it, which held the search to one question: what depends on where a run stops? Logs of
+what each domain received, the EE's reads and writes of other domains, and every block the EE
+ran found the EE one cycle apart from the other run where it ran a 30-instruction block whole in
+one and cut in three in the other, at a stop that allowed no passing. The stop was an event VU0
+had scheduled for its next burst, started by VCALLMS within the EE's previous run: an event
+scheduled from inside a run lowers the running process's limit, but only a device access on the
+bus told the EE's engine, which kept the budget it began with and ran past the event as far as
+the run happened to go. The scheduler now tells the running process when its limit comes nearer
+(`Process::limit_lowered()`), and the EE and the IOP take it into their engines' budgets, less
+the cycles they haven't yet passed on. Threaded runs with the software GS are now the same, every
+picture and the last frame; every benchmark frame and check is as it was. Small differences
+remain with the Vulkan GS, tens to hundreds of pixels, which come from drawing alone but reach
+the census through presses that wait for the picture to be still.
+
 ## Still unexplained
 
 Each part's open questions are kept with what's known of it:

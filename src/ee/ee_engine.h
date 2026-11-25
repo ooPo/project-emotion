@@ -22,6 +22,8 @@ public:
     // Reports the cycles spent so far in the current run, so that the EE can bring guest time up
     // to date before a device access. Each cycle is reported once.
     virtual u64 take_elapsed_cycles() { return 0; }
+    // The same, without taking them.
+    virtual u64 elapsed_cycles() const { return 0; }
 
     // Replaces what's left of the current run's budget. A device access can schedule an event, so
     // a run must be able to end sooner than it planned.

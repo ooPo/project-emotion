@@ -35,6 +35,12 @@ public:
 protected:
     virtual void main() = 0;
 
+    // Called while this process runs, when something it did scheduled an event before its time
+    // limit, which has moved the limit there: a process that runs ahead in a budget of its own,
+    // as the EE's and the IOP's engines do, must take the nearer limit into it, or it would run
+    // past the event as far as the run happened to reach, which can depend on the host.
+    virtual void limit_lowered() {}
+
     // Spends simulated time in this process's own cycles, yielding at the time limit.
     void wait(u64 cycles) {
         now_ += cycles * ticks_per_cycle_;

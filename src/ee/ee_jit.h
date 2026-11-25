@@ -48,6 +48,7 @@ public:
 
     u64 run(EeState& state, u64 max_cycles) override;
     u64 take_elapsed_cycles() override { return interpreter_.take_elapsed_cycles(); }
+    u64 elapsed_cycles() const override { return interpreter_.elapsed_cycles(); }
     void set_remaining_cycles(u64 cycles) override { interpreter_.set_remaining_cycles(cycles); }
     void set_may_pass(u64 cycles) override { may_pass_ = cycles; }
     void set_breakpoint(u32 address, Breakpoint action) override {

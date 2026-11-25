@@ -165,6 +165,7 @@ public:
 
 private:
     void main() override;
+    void limit_lowered() override;
 
     IopState state_;
     IopInterpreter interpreter_;

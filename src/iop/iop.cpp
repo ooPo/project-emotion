@@ -515,6 +515,13 @@ void Iop::catch_up() {
     wait(interpreter_.take_elapsed_cycles());
 }
 
+// As Ee::limit_lowered(): an event the IOP scheduled without a device access around it.
+void Iop::limit_lowered() {
+    const u64 until = cycles_until_limit();
+    const u64 elapsed = interpreter_.elapsed_cycles();
+    interpreter_.set_remaining_cycles(until > elapsed ? until - elapsed : 0);
+}
+
 void Iop::update_budget() {
     interpreter_.set_remaining_cycles(cycles_until_limit());
 }

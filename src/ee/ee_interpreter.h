@@ -128,6 +128,7 @@ public:
         return breakpoint_ && breakpoint_address_ >= start && breakpoint_address_ < end;
     }
     u64 take_elapsed_cycles() override;
+    u64 elapsed_cycles() const override { return elapsed_cycles_; }
     // A state saved with poll skipping loads without it, and the other way round.
     void serialize(StateArchive& archive) override {
         if (poll_skip_) {
