@@ -200,6 +200,25 @@ unsafely, saved nothing, and changed the frame: those entries are read. What the
 each arithmetic instruction's own flags, which the sticky status bits need from every one of
 them. Neither is worth its complexity yet.
 
+### What step 3 can reach, measured
+
+VIF1 runs VU1 up to each word's time before taking it (`VuCore::catch_up()`), and VU1's bursts
+stop at VIF1's next event, so that a load never sees a write too early. Bounded on SotC, with
+VU1's blocks linked, on one thread, frames changing as expected:
+
+| | Graphics work, 20 guest seconds |
+|---|---|
+| As it is | 41.5 s |
+| VU1 caught up once a VIF burst, not each word | 40.1 s |
+| Never caught up | 40.7 s |
+| Never caught up, and its bursts not stopped at VIF1's events | 39.5 s |
+
+So how the two take turns costs under 5%. The graphics thread's work, less its waiting, is VU1's
+compiled code 40% (about 16.6 s), VIF1 20%, going in and out of VU1's code 11%, messages 8%, the
+GIF 7%, the scheduler 6%. Real time needs it at 20 s or less: removing every part but VU1's
+compiled code and VIF1's unpacking would only just do it. No single change to the data's
+movement comes near; it would take many of them, or the work spread over two threads.
+
 ### 3. Data moved a transfer at a time
 
 The change with the most in it, and the one that moves the playable emulator's timing:
