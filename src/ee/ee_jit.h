@@ -221,9 +221,11 @@ private:
     u64 blocks_linked_ = 0; // Run by an exit going straight on, which counts no more of them
 
     // Changes whenever something a link depends on and blocks can't change themselves has: the
-    // translation, the TLB, forgotten code, tracing or breakpoints. Blocks only ever see it
-    // change from outside, so a link made in this epoch holds until it moves on.
-    u64 link_epoch_ = 1;
+    // translation's context, the TLB, forgotten code, tracing or breakpoints. Blocks only ever
+    // see it change from outside, so a link made in this epoch holds while it's current. It's
+    // the context under a generation that counts the rest, so it comes back with the context.
+    u64 link_generation_ = 1;
+    u64 link_epoch_ = link_generation_ << 16;
     struct LinkKey {
         u32 context = 0;
         u32 tlb = 0;

@@ -939,6 +939,7 @@ void EeJit::write_trampoline() {
     link_checks_ = {code_.data() + at.link_checks[0], code_.data() + at.link_checks[1]};
     unlinked_ = code_.data() + at.unlinked;
     flush_instruction_cache(code_.data(), at.size);
+    note_compiled_code(code_.data(), at.size, "ee routines", 0);
     blocks_start_ = (at.size + 15) & ~std::size_t{15};
     code_used_ = blocks_start_;
 
@@ -1069,10 +1070,17 @@ u32 EeJit::translation_context(const EeState& state) {
 void EeJit::check_link_epoch(const EeState& state) {
     const LinkKey key{translation_context(state), state.tlb_generation, forgotten_,
                       interpreter_.tracing() || interpreter_.has_breakpoint()};
-    if (key != link_key_) {
-        link_key_ = key;
-        ++link_epoch_;
+    if (key == link_key_) {
+        return;
     }
+    if (key.tlb != link_key_.tlb || key.forgotten != link_key_.forgotten ||
+        key.unlinked != link_key_.unlinked) {
+        ++link_generation_;
+    }
+    link_key_ = key;
+    // Code moves between a few contexts all the time, as exceptions come and go, and links made
+    // in one hold again on coming back to it, so the context is part of the epoch.
+    link_epoch_ = link_generation_ << 16 | key.context;
 }
 
 bool EeJit::compare_due(const EeState& state, u32 cycles) const {

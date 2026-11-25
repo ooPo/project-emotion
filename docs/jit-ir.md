@@ -230,6 +230,19 @@ would still go to the interpreter, which nothing now reaches. The pass waits, in
 `build/stage3-pass`, for traces, where values cross blocks rather than going back to the state at
 each, to give it a measured reason.
 
+**Stage 4, 2026-11-24, deferred.** Counting why moves between blocks went through `chain()`
+rather than a link found most of SotC's (196 million of 235 million) failing on the link epoch,
+which every change of the translation's context moved on, and SotC's code goes in and out of
+exceptions 40 million times in its scene. The epoch is now the context under a generation that
+counts everything else, so a link made in a context holds again on coming back to it: SotC's moves
+through `chain()` fell to 42 million and GT4's from 87 to 48 million, and the scenes ran 1% to 3%
+faster. After that, the link routines are 3.6% of Tekken Tag's EE thread and 4.3% of SotC's
+(perf names them "ee routines"), which is about what traces would take back, with some of the
+C++ around them: 2% to 5%, for trace heads, predicted returns and branches, and forgetting
+across pages. What's left going through C++ is mostly what traces wouldn't touch: SotC's 36
+million stops at MTC0, slices' ends and reads of other domains. So stage 5 comes first, and
+traces wait for profiles that call for them.
+
 ## Decided
 
 Naomi, 2026-11-24:
