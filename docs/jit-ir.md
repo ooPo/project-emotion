@@ -255,6 +255,62 @@ same. Those scenes take turns between the EE and the graphics domain, and the EE
 fraction of the turns; the FPU's branches, LDL and LDR and the rest wait for a scene that needs
 them. VCALLMS, the most called out of all, starts VU0's microprogram, which is the work itself.
 
+## Stage 6, the design
+
+2026-11-24. VU0's and VU1's JIT (`src/vu/vu_jit.cpp`, 1,360 lines) writes x86-64 through the old
+emitter, and is the last thing that does. What it compiles, a block at a time:
+
+- **Blocks** of up to 64 pairs, ending at a branch and its delay slot, XGKICK, the E bit or an
+  instruction it doesn't know; a block that branches back to its own start goes round again
+  while the budget has room for another pass. Each is an ordinary function, returning the pairs
+  run and the next PC.
+- **Each pair's timing**: waits for the registers it reads, checked only where a stall can
+  happen; Q or P landing when their cycle comes, through a call; the cycle each written lane is
+  ready; and the flags, into the history the flag tests read four cycles late, only where a test
+  may read them.
+- **Lower instructions**: VI's arithmetic, LQ, SQ, ILW and ISW straight to data memory (VU0's
+  accesses to VU1's registers through a call), MOVE, MR32, MFIR, MTIR and MFP landing after the
+  upper instruction as `step()` lands them, the flag tests inline when the history has their
+  entry, the branches, and calls for DIV, SQRT, RSQRT, WAITQ, WAITP and the rest.
+- **Upper instructions**: ADD, SUB, MUL, MADD and MSUB with their flags, MAX, MINI, FTOI, ITOF and
+  CLIP, as SSE instructions doing exactly what `arithmetic_fast` does with intrinsics, converting
+  to the host's form only lanes not known to be in it; the rest through a call.
+
+What the IR needs for it, beyond what the EE's blocks use:
+
+- **128-bit values**, and the lane operations the arithmetic is made of: loads and stores of
+  them, from the state, from host addresses and from constants; AND, OR, XOR and AND-NOT; the
+  four lanes' float add, subtract and multiply in the host's float mode; float compares for
+  equal and not equal; 32-bit lane compares for equal and greater, subtraction and arithmetic
+  shift; a shuffle by a constant and a broadcast of one lane or of a 32-bit value; conversions
+  to and from integers, truncating and saturating, as FTOI needs, which the x86-64 back end makes
+  with the fix-up the JIT has now and AArch64's FCVTZS does alone; and a lane mask, four bits in
+  the VU's order.
+- **A loop** back to the block's start, which no value outlives.
+- **An exit that returns a value**, through routines of the VU's own that set up and leave its
+  frame, as the EE's enter and exit do: the registers in one fixed host register, the core in
+  another, data memory where the fast pages are for the EE. The cycle stays in memory, which
+  the JIT keeps in R13 now; a pass can keep it in a register later if it shows.
+- Groups as the EE's are, for a flag test that falls back to a call when its history entry
+  isn't there.
+
+The host's float mode is what makes the arithmetic the PS2's: rounding toward zero, and
+denormals flushed going in and coming out. MXCSR and FPCR give the same results here. With
+rounding toward zero, a result is denormal before rounding exactly when it is after, so it
+doesn't matter that x86 flushes after rounding and AArch64 before; an overflow gives the largest
+finite value on both; and operands in the host's form are never infinite or NaN, so neither
+host's NaN rules come in.
+
+In stages, each ending with every test passing and every frame the same:
+
+1. **The vector operations** in the IR, the evaluator and the x86-64 back end, with
+   `backend_test` holding the back end to the evaluator on random vector blocks.
+2. **VU blocks through the IR on x86-64**, replacing the old compiler, at the same speed; then
+   the old emitter goes.
+3. **AArch64**: `arithmetic_fast` in NEON as well as SSE, so that ARM's interpreter has the fast
+   floats too and gives x86-64's results bit for bit, then the vector operations in NEON and VU
+   blocks compiled there, tested under qemu, with the fast-float test no longer x86-64's alone.
+
 ## Decided
 
 Naomi, 2026-11-24:
@@ -263,3 +319,4 @@ Naomi, 2026-11-24:
   above.
 - **`qemu-aarch64` for now**, with hardware testing when there's hardware.
 - **VU1's JIT after this work**: stages 0 to 5 are the EE's, and stage 6 follows them.
+- **Fast floats on AArch64 too** (stage 6): NEON as well as SSE, in the interpreter and the JIT.
