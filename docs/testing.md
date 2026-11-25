@@ -242,7 +242,10 @@ interpreter.
 **Seeing why it's slow:** `PS2EMU_CLOCK_TRACE=<file>` records every domain's steps and waits as a
 Chrome trace for Perfetto. The `profile` preset builds release code without link-time optimization
 and with frame pointers, so `perf record --call-graph=fp` attributes time properly, and
-`scripts/profile-scenes` sorts a benchmark scene's time by part of the machine. Host threads are
+`scripts/profile-scenes` sorts a benchmark scene's time by part of the machine. It keeps every
+run: the profile, log and JIT map in `build/profile-scenes/history/`, and each thread's parts and
+commonest functions as rows of `build/profile-scenes/results.csv` and `symbols.csv`, with the
+time and commit, so that a part's share can be followed from commit to commit. Host threads are
 named, so `perf report --sort comm` splits by domain. A thread's whole profile can mislead, as
 domains take turns holding each other up: `scripts/profile-phases` profiles a scene and traces
 its clock together, on the host's monotonic clock, and sorts each sample by what the others were
@@ -260,6 +263,11 @@ time. They stay in `build/profiles/<date>-<commit>` with the runs' `--stats` log
 copy of the emulator and the JITs' maps. With `PS2EMU_PERF_MAP` set, the JITs name their blocks
 for perf by guest address (`ee 0x0015f5b4`, `vu1 0x0120`) in `/tmp/perf-<pid>.map`, where perf
 looks for them.
+
+**Experiments to keep:** code tried and taken out again, probes and bounds alike, goes in
+`build/experiments/` as diffs, with a README saying what each was, the commit it applies to,
+what it showed and where its numbers are written up, so a measurement can be repeated or built
+on.
 
 | Variable | Does |
 |---|---|

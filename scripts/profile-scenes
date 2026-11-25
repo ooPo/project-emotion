@@ -10,11 +10,24 @@ the machine's work, so its parts add up to the whole; with --layout threaded, --
 domain's thread, such as "domain 2", and can be given more than once. --software-gs draws on the
 CPU, as scripts/benchmark's option does. Each run also lists the EE JIT's counts: the instructions
 blocks hand to the interpreter and the memory accesses they take the slow way, most first. The
-states come from scripts/benchmark, which must have made them. Profiles stay in
-build/profile-scenes for `perf report`.
+states come from scripts/benchmark, which must have made them.
+
+Every run is kept, so that decisions can lean on what was measured before:
+
+- build/profile-scenes/history/ holds each run's profile, log and perf map (which names the EE
+  JIT's and VU1's blocks by guest address, and lives in /tmp otherwise), as
+  <date>_<commit>_<scene>-<layout>, for `perf report --input`, with the map copied back to
+  /tmp/perf-<pid>.map first; the latest is also build/profile-scenes/<scene>-<layout>.data.
+- build/profile-scenes/results.csv gets a row for each part of each thread with 1% of the
+  samples or more, and symbols.csv each such thread's 40 commonest functions, with the run's time
+  and commit, which git describe marks -dirty for a tree with changes, such as probes.
 """
 
 import argparse
+import csv
+import datetime
+import glob
+import time
 import importlib.machinery
 import importlib.util
 import os
@@ -26,6 +39,15 @@ import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 WORK = pathlib.Path("build/profile-scenes")
+HISTORY = WORK / "history"
+RESULTS = WORK / "results.csv"
+SYMBOLS = WORK / "symbols.csv"
+RESULT_COLUMNS = ["when", "commit", "benchmark", "layout", "gs", "thread", "thread_share", "part",
+                  "share"]
+SYMBOL_COLUMNS = ["when", "commit", "benchmark", "layout", "gs", "thread", "dso", "symbol",
+                  "share"]
+KEPT_THREAD_SHARE = 1.0  # Percent of all samples
+KEPT_SYMBOLS = 40
 EMULATOR = "build/profile/src/ps2emu"
 
 # Each sample goes to the first part whose test its shared object and symbol pass.
@@ -111,7 +133,8 @@ def record(bench, benchmark, layout, gs_flags):
                         "--config", config,
                         "--memcard", card, "--disc", benchmark.disc, "--load-state", state,
                         "--bios", bench.BIOS, str(benchmark.end)],
-                       stdout=log, stderr=subprocess.STDOUT, check=True)
+                       stdout=log, stderr=subprocess.STDOUT, check=True,
+                       env={**os.environ, "PS2EMU_PERF_MAP": "1"}) # Names compiled blocks
     return data
 
 
@@ -135,8 +158,8 @@ def jit_counts(log, shown=12):
     return lines
 
 
-def parts_of(data, thread):
-    """Shares of one thread's samples, by part, largest first."""
+def samples_of(data):
+    """Each thread's samples, by shared object and symbol: {thread: {(dso, symbol): count}}."""
     # perf's own --comm filter also takes threads that had the name before they renamed
     # themselves, as every thread starts with the process's, so the name is matched here.
     # Samples are counted, not percentages added: compiled code without symbols comes as one
@@ -146,16 +169,78 @@ def parts_of(data, thread):
                              "comm,dso,symbol", "--fields", "sample,comm,dso,sym",
                              "--field-separator", "\t", "--stdio"],
                             capture_output=True, text=True, check=True).stdout
-    shares = {}
+    threads = {}
     for line in report.splitlines():
         fields = [field.strip() for field in line.split("\t")]
-        if len(fields) >= 4 and fields[0].isdigit() and fields[1] == thread:
-            share, dso = float(fields[0]), fields[2]
+        if len(fields) >= 4 and fields[0].isdigit():
             symbol = re.sub(r"^\[.\]\s+", "", fields[3])
-            part = next((name for name, test in PARTS if test(dso, symbol)), "Other")
-            shares[part] = shares.get(part, 0.0) + share
-    total = sum(shares.values()) or 1.0
+            key = (fields[2], symbol)
+            counts = threads.setdefault(fields[1], {})
+            counts[key] = counts.get(key, 0) + int(fields[0])
+    return threads
+
+
+def parts_from(counts):
+    """Shares of one thread's samples, by part, largest first."""
+    shares = {}
+    for (dso, symbol), count in counts.items():
+        part = next((name for name, test in PARTS if test(dso, symbol)), "Other")
+        shares[part] = shares.get(part, 0) + count
+    total = sum(shares.values()) or 1
     return sorted(((share * 100 / total, part) for part, share in shares.items()), reverse=True)
+
+
+def parts_of(data, thread):
+    """Shares of one thread's samples, by part, largest first."""
+    return parts_from(samples_of(data).get(thread, {}))
+
+
+def commit():
+    found = subprocess.run(["git", "describe", "--always", "--dirty"], capture_output=True,
+                           text=True, check=False)
+    return found.stdout.strip() or "unknown"
+
+
+def append_rows(path, columns, rows):
+    new_file = not path.exists()
+    with open(path, "a", newline="") as file:
+        writer = csv.writer(file)
+        if new_file:
+            writer.writerow(columns)
+        writer.writerows(rows)
+
+
+def keep(data, benchmark, layout, gs, started, threads):
+    """Keeps the run's profile, log and perf map in the history, and its parts and commonest
+    functions in the CSV files."""
+    when = datetime.datetime.now().isoformat(timespec="seconds")
+    version = commit()
+    stem = f"{when.replace(':', '-')}_{version}_{benchmark.name}-{layout}"
+    HISTORY.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(data, HISTORY / f"{stem}.data")
+    shutil.copy2(data.with_suffix(".log"), HISTORY / f"{stem}.log")
+    for perf_map in glob.glob("/tmp/perf-*.map"):
+        if os.path.getmtime(perf_map) >= started:
+            shutil.copy2(perf_map, HISTORY / f"{stem}.{pathlib.Path(perf_map).name}")
+
+    total = sum(sum(counts.values()) for counts in threads.values()) or 1
+    results, symbols = [], []
+    for thread, counts in sorted(threads.items()):
+        thread_samples = sum(counts.values())
+        thread_share = thread_samples * 100 / total
+        if thread_share < KEPT_THREAD_SHARE:
+            continue
+        common = [round(thread_share, 2)]
+        for share, part in parts_from(counts):
+            results.append([when, version, benchmark.name, layout, gs, thread, *common, part,
+                            round(share, 2)])
+        hottest = sorted(counts.items(), key=lambda item: item[1], reverse=True)[:KEPT_SYMBOLS]
+        for (dso, symbol), count in hottest:
+            symbols.append([when, version, benchmark.name, layout, gs, thread, dso, symbol,
+                            round(count * 100 / thread_samples, 2)])
+    append_rows(RESULTS, RESULT_COLUMNS, results)
+    append_rows(SYMBOLS, SYMBOL_COLUMNS, symbols)
+    print(f"kept as {HISTORY / stem}.*")
 
 
 def main():
@@ -177,10 +262,14 @@ def main():
         if options.only not in benchmark.name or not pathlib.Path(benchmark.disc).exists():
             continue
         gs_flags = ["--software-gs"] if options.software_gs else []
+        started = time.time()
         data = record(bench, benchmark, options.layout, gs_flags)
+        threads = samples_of(data)
+        keep(data, benchmark, options.layout, "cpu" if options.software_gs else "gpu", started,
+             threads)
         for thread in options.thread or ["ps2emu"]:
             print(f"{benchmark.name} ({options.layout}, thread {thread}):")
-            for share, part in parts_of(data, thread):
+            for share, part in parts_from(threads.get(thread, {})):
                 if share >= 0.5:
                     print(f"  {share:5.1f}%  {part}")
         print(f"{benchmark.name}, EE JIT:")
