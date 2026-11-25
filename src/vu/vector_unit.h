@@ -100,6 +100,9 @@ public:
     // Control registers, numbered as CTC2 and CFC2 number them.
     u32 read_control(u32 reg);
     void write_control(u32 reg, u32 value);
+    // A control register past VI that CFC2 reads, or CTC2 writes, as plain memory, with nothing
+    // else to it, for a JIT to reach directly; null for the rest.
+    u32* plain_control(u32 reg, bool write);
 
     // VU0's data space, by quadword address and lane. Past its memory, a window holds VU1's
     // registers.

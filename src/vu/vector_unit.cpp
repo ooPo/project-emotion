@@ -366,6 +366,20 @@ u32 VectorUnits::read_control(u32 reg) {
     }
 }
 
+u32* VectorUnits::plain_control(u32 reg, bool write) {
+    VuRegisters& registers = vu0_.registers();
+    switch (reg) {
+    case reg_status: return &registers.status;
+    case reg_clipping: return &registers.clipping;
+    case reg_r: return &registers.r;
+    case reg_i: return &registers.i;
+    case reg_q: return &registers.q;
+    case reg_mac: return write ? nullptr : &registers.mac;
+    case reg_tpc: return write ? nullptr : &registers.tpc;
+    default: return nullptr;
+    }
+}
+
 void VectorUnits::write_control(u32 reg, u32 value) {
     VuRegisters& registers = vu0_.registers();
 

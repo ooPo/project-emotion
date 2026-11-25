@@ -6,6 +6,7 @@
 #include "ee/ee_decoder.h"
 #include "ee/ee_exceptions.h"
 #include "ee/ee_link.h"
+#include "ee/ee_mmi.h"
 #include "jit/ir.h"
 #include "jit/ir_x64.h"
 
@@ -62,6 +63,7 @@ constexpr auto status_offset = static_cast<s32>(offsetof(EeState, cop0) + cop0::
 constexpr s32 fpr_offset(u32 reg) {
     return static_cast<s32>(offsetof(EeState, fpr) + reg * sizeof(u32));
 }
+constexpr auto sa_offset = static_cast<s32>(offsetof(EeState, sa));
 constexpr auto cycles_offset = static_cast<s32>(offsetof(EeState, cycles));
 constexpr auto stall_offset = static_cast<s32>(offsetof(EeState, stall));
 constexpr s32 hi_offset(u32 lane) {
@@ -96,9 +98,20 @@ enum class Kind {
     Checked,     // Compiled, with the interpreter behind it when it overflows or can't run
     Macro,       // A COP2 macro instruction, run by the vector units without the interpreter
     Fpu,         // An FPU instruction, called directly once COP1 is known to be usable
+    Mmi,         // A multimedia instruction, called directly, with HI and LO's timing checked
     Interpreted, // Handed to the interpreter
     Last,        // Handed to the interpreter, and ends the block, as it may change the flow
 };
+
+bool is_mmi(EeOp op) {
+    switch (op) {
+#define X(op, name) case EeOp::op:
+        EE_MMI_OPS(X)
+#undef X
+        return true;
+    default: return false;
+    }
+}
 
 bool is_idle_loop_branch(EeInstruction in, u32 address) {
     const u32 target = address + 4 + (static_cast<u32>(in.signed_immediate()) << 2);
@@ -116,6 +129,8 @@ Kind classify(EeOp op, EeInstruction in, u32 address) {
     case EeOp::Srav:
     case EeOp::Movz:
     case EeOp::Movn:
+    case EeOp::Mfsa:
+    case EeOp::Mtsa:
     case EeOp::Sync:
     case EeOp::Cache:
     case EeOp::Pref:
@@ -166,6 +181,14 @@ Kind classify(EeOp op, EeInstruction in, u32 address) {
     case EeOp::Sqc2: return Kind::Memory;
 
     case EeOp::Addi:
+    case EeOp::Add:
+    case EeOp::Sub:
+    case EeOp::Dadd:
+    case EeOp::Dsub:
+    case EeOp::Qmfc2:
+    case EeOp::Qmtc2:
+    case EeOp::Cfc2:
+    case EeOp::Ctc2:
     case EeOp::Mtc1:
     case EeOp::Mfc1:
     // Compiled while HI, LO and the multiplier are ready, as they usually are; the interpreter
@@ -231,7 +254,10 @@ Kind classify(EeOp op, EeInstruction in, u32 address) {
     case EeOp::Reserved:
     case EeOp::Unimplemented: return Kind::Last;
 
-    default: return ee_fpu_function(op) != nullptr ? Kind::Fpu : Kind::Interpreted;
+    default:
+        return ee_fpu_function(op) != nullptr ? Kind::Fpu
+               : is_mmi(op)                    ? Kind::Mmi
+                                               : Kind::Interpreted;
     }
 }
 
@@ -256,6 +282,11 @@ u64 call_memory(EeJit* jit, EeState* state, u64 raw_and_op, u32 address, u32 pen
 }
 
 // Whether VU0 is running a microprogram, which a macro instruction must wait for.
+void call_mmi(EeState* state, u64 raw_and_op) {
+    execute_ee_mmi(*state, static_cast<EeOp>(raw_and_op >> 32),
+                   EeInstruction{static_cast<u32>(raw_and_op)});
+}
+
 u64 vu0_running(const VectorUnits* units) {
     return units->vu0_busy() ? 1 : 0;
 }
@@ -284,7 +315,8 @@ std::optional<u32> destination(EeOp op, EeInstruction in) {
     switch (op) {
     case EeOp::Sync:
     case EeOp::Cache:
-    case EeOp::Pref: return std::nullopt;
+    case EeOp::Pref:
+    case EeOp::Mtsa: return std::nullopt;
     case EeOp::Addiu:
     case EeOp::Daddiu:
     case EeOp::Slti:
@@ -320,6 +352,7 @@ public:
             case Kind::Checked: checked(item, address, left, after); break;
             case Kind::Macro: macro(item, address, left, after); break;
             case Kind::Fpu: fpu(item, address, left, after); break;
+            case Kind::Mmi: mmi(item, address, left, after); break;
             case Kind::Interpreted:
             case Kind::Last: interpret(item, address, left, after); break;
             case Kind::Branch:
@@ -511,15 +544,36 @@ private:
         end();
     }
 
+    void mmi(const Item& item, u32 address, u32 left, Pc pc, bool in_delay_slot = false) {
+        using ArgKind = ir::Arg::Kind;
+        begin(item, address, left, pc, in_delay_slot);
+        multiplier_timing(item.in);
+        add({.op = ir::Op::Call,
+             .size = 0,
+             .call = reinterpret_cast<const void*>(&call_mmi),
+             .call_args = {{ArgKind::state, 0},
+                           {ArgKind::constant,
+                            u64{item.in.raw} | (u64{static_cast<u16>(item.op)} << 32)}}});
+        end();
+    }
+
     // What wait_for_multiplier() does, for an instruction that waits for nothing: to the
     // fallback if HI and LO or its pipe aren't ready by now.
     void multiplier_timing(EeInstruction in) {
         const ee_timing::Decoded d = ee_timing::decode(in.raw);
+        const bool reads_hilo =
+            std::ranges::find(d.sources, ee_timing::hilo_register) != d.sources.end();
+        const u32 hilo_after = d.hilo_latency != 0                         ? d.hilo_latency
+                               : d.destination == ee_timing::hilo_register ? d.latency
+                                                                           : 0;
+        if (!reads_hilo && d.multiplier == 0 && hilo_after == 0) {
+            return;
+        }
         const ir::Value now =
             binary(ir::Op::Add,
                    binary(ir::Op::Add, add({.op = ir::Op::Unreported}), load(stall_offset, 4)),
                    load(cycles_offset, 8));
-        if (std::ranges::find(d.sources, ee_timing::hilo_register) != d.sources.end()) {
+        if (reads_hilo) {
             guard(binary(ir::Op::Gtu, load(hilo_ready_offset, 8), now));
         }
         if (d.multiplier != 0) {
@@ -527,9 +581,6 @@ private:
             guard(binary(ir::Op::Gtu, load(pipe, 8), now));
             store(pipe, binary(ir::Op::Add, now, constant(ee_timing::multiplier_busy)));
         }
-        const u32 hilo_after = d.hilo_latency != 0                         ? d.hilo_latency
-                               : d.destination == ee_timing::hilo_register ? d.latency
-                                                                           : 0;
         if (hilo_after != 0) {
             store(hilo_ready_offset, binary(ir::Op::Add, now, constant(hilo_after)));
         }
@@ -537,8 +588,98 @@ private:
 
     void checked(const Item& item, u32 address, u32 left, Pc pc, bool in_delay_slot = false) {
         const EeInstruction in = item.in;
+        const bool cop2_move = item.op == EeOp::Qmfc2 || item.op == EeOp::Qmtc2 ||
+                               item.op == EeOp::Cfc2 || item.op == EeOp::Ctc2;
+        // CFC2 and CTC2 of a register with more to it than its value, as VPU_STAT, CMSAR1 and
+        // FBRST, go to the interpreter.
+        const bool control = item.op == EeOp::Cfc2 || item.op == EeOp::Ctc2;
+        if (cop2_move &&
+            (vector_units_ == nullptr ||
+             (control && in.rd() >= 16 &&
+              vector_units_->plain_control(in.rd(), item.op == EeOp::Ctc2) == nullptr))) {
+            interpret(item, address, left, pc, in_delay_slot);
+            return;
+        }
         begin(item, address, left, pc, in_delay_slot);
+        if (cop2_move) {
+            require(cop0::status_cu2);
+            if ((in.raw & 1) != 0) {
+                // With their I bit, they wait for VU0's microprogram to end.
+                guard(add({.op = ir::Op::Call,
+                           .call = reinterpret_cast<const void*>(&vu0_running),
+                           .call_args = {{ir::Arg::Kind::constant,
+                                          reinterpret_cast<u64>(vector_units_)}}}));
+            }
+        }
         switch (item.op) {
+        case EeOp::Add:
+        case EeOp::Sub:
+        case EeOp::Dadd:
+        case EeOp::Dsub: {
+            // Overflow when the operands' signs, the second's inverted for a subtraction, agree
+            // and the result's differs.
+            const bool wide = item.op == EeOp::Dadd || item.op == EeOp::Dsub;
+            const bool subtract = item.op == EeOp::Sub || item.op == EeOp::Dsub;
+            const ir::Value a = wide ? gpr64(in.rs()) : gpr32(in.rs());
+            const ir::Value b = wide ? gpr64(in.rt()) : gpr32(in.rt());
+            const ir::Value result =
+                binary(wide ? (subtract ? ir::Op::Sub : ir::Op::Add)
+                            : (subtract ? ir::Op::Sub32 : ir::Op::Add32),
+                       a, b);
+            const ir::Value signs = binary(ir::Op::Xor, a, b);
+            const ir::Value overflow =
+                binary(ir::Op::And, subtract ? signs : unary(ir::Op::Not, signs),
+                       binary(ir::Op::Xor, a, result));
+            guard(binary(ir::Op::And, overflow, constant(wide ? 1ull << 63 : 1ull << 31)));
+            if (in.rd() != 0) {
+                set_gpr(in.rd(), result);
+            }
+            break;
+        }
+        case EeOp::Qmfc2:
+            if (in.rt() != 0) {
+                add({.op = ir::Op::Copy16,
+                     .a = constant(reinterpret_cast<u64>(
+                         vector_units_->vu0().registers().vf[in.rd()].data())),
+                     .b = add({.op = ir::Op::StateAddr,
+                               .imm = static_cast<u64>(gpr_offset(in.rt()))})});
+            }
+            break;
+        case EeOp::Qmtc2:
+            if (in.rd() != 0) {
+                add({.op = ir::Op::Copy16,
+                     .a = add({.op = ir::Op::StateAddr,
+                               .imm = static_cast<u64>(gpr_offset(in.rt()))}),
+                     .b = constant(reinterpret_cast<u64>(
+                         vector_units_->vu0().registers().vf[in.rd()].data()))});
+            }
+            break;
+        case EeOp::Cfc2:
+            if (in.rt() != 0) {
+                VuRegisters& registers = vector_units_->vu0().registers();
+                const bool integer = in.rd() < 16;
+                const void* held = integer
+                                       ? static_cast<const void*>(&registers.vi[in.rd()])
+                                       : vector_units_->plain_control(in.rd(), false);
+                set_gpr(in.rt(), add({.op = ir::Op::LoadHost,
+                                      .size = static_cast<u8>(integer ? 2 : 4),
+                                      .sign = !integer,
+                                      .a = constant(reinterpret_cast<u64>(held))}));
+            }
+            break;
+        case EeOp::Ctc2:
+            if (in.rd() != 0) {
+                VuRegisters& registers = vector_units_->vu0().registers();
+                const bool integer = in.rd() < 16;
+                const void* held = integer
+                                       ? static_cast<const void*>(&registers.vi[in.rd()])
+                                       : vector_units_->plain_control(in.rd(), true);
+                add({.op = ir::Op::StoreHost,
+                     .size = static_cast<u8>(integer ? 2 : 4),
+                     .a = constant(reinterpret_cast<u64>(held)),
+                     .b = gpr32(in.rt())});
+            }
+            break;
         case EeOp::Addi: {
             const ir::Value a = gpr32(in.rs());
             const ir::Value b = constant(extended(in.signed_immediate()));
@@ -695,6 +836,7 @@ private:
         case Kind::Checked: checked(delay, address + 4, 0, target, true); break;
         case Kind::Macro: macro(delay, address + 4, 0, target, true); break;
         case Kind::Fpu: fpu(delay, address + 4, 0, target, true); break;
+        case Kind::Mmi: mmi(delay, address + 4, 0, target, true); break;
         default: interpret(delay, address + 4, 0, target, true); break;
         }
 
@@ -756,6 +898,8 @@ private:
                             : add({.op = ir::Op::Select, .a = test, .b = kept, .c = moved}));
             break;
         }
+        case EeOp::Mfsa: set_gpr(rd, load(sa_offset, 8)); break;
+        case EeOp::Mtsa: store(sa_offset, gpr64(rs)); break;
         case EeOp::Addu: set_gpr(rd, binary(ir::Op::Add32, gpr32(rs), gpr32(rt))); break;
         case EeOp::Subu: set_gpr(rd, binary(ir::Op::Sub32, gpr32(rs), gpr32(rt))); break;
         case EeOp::Daddu: set_gpr(rd, binary(ir::Op::Add, gpr64(rs), gpr64(rt))); break;
@@ -1186,7 +1330,8 @@ std::unique_ptr<EeJit::Block> EeJit::build(u32 virtual_start, u32 physical_start
                 const Item delay = fetch(i + 1);
                 if (delay.kind == Kind::Native || delay.kind == Kind::Memory ||
                     delay.kind == Kind::Checked || delay.kind == Kind::Macro ||
-                    delay.kind == Kind::Fpu || delay.kind == Kind::Interpreted) {
+                    delay.kind == Kind::Fpu || delay.kind == Kind::Mmi ||
+                    delay.kind == Kind::Interpreted) {
                     items.push_back(item);
                     items.push_back(delay);
                     end = End::Branch;

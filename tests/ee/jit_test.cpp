@@ -1,4 +1,5 @@
 #include "bus/bus.h"
+#include "ee/ee_decoder.h"
 #include "ee/ee_exceptions.h"
 #include "ee/ee_interpreter.h"
 #include "ee/ee_jit.h"
@@ -94,6 +95,9 @@ void check_same(Rig& interpreted, Rig& compiled) {
     CHECK(a.fpr == b.fpr);
     CHECK(a.hi.dwords[0] == b.hi.dwords[0]);
     CHECK(a.lo.dwords[0] == b.lo.dwords[0]);
+    CHECK(a.hi.dwords[1] == b.hi.dwords[1]);
+    CHECK(a.lo.dwords[1] == b.lo.dwords[1]);
+    CHECK(a.sa == b.sa);
     for (u32 reg = 0; reg < 32; ++reg) {
         INFO("COP0 register " << reg);
         CHECK(a.cop0[reg] == b.cop0[reg]);
@@ -134,8 +138,9 @@ std::vector<u32> random_program(std::mt19937& random, u32 length) {
 
     constexpr std::array r_functs{0x00u, 0x02u, 0x03u, 0x04u, 0x06u, 0x07u, 0x0Au, 0x0Bu, 0x10u,
                                   0x11u, 0x12u, 0x13u, 0x14u, 0x16u, 0x17u, 0x18u, 0x19u, 0x1Au,
-                                  0x1Bu, 0x21u, 0x23u, 0x24u, 0x25u, 0x26u, 0x27u, 0x2Au, 0x2Bu,
-                                  0x2Du, 0x2Fu, 0x38u, 0x3Au, 0x3Bu, 0x3Cu, 0x3Eu, 0x3Fu};
+                                  0x1Bu, 0x20u, 0x21u, 0x22u, 0x23u, 0x24u, 0x25u, 0x26u, 0x27u,
+                                  0x28u, 0x29u, 0x2Au, 0x2Bu, 0x2Cu, 0x2Du, 0x2Eu, 0x2Fu, 0x38u,
+                                  0x3Au, 0x3Bu, 0x3Cu, 0x3Eu, 0x3Fu};
     constexpr std::array i_opcodes{0x09u, 0x0Au, 0x0Bu, 0x0Cu, 0x0Du, 0x0Eu, 0x0Fu, 0x19u};
     constexpr std::array branch_opcodes{0x04u, 0x05u, 0x06u, 0x07u, 0x14u, 0x15u, 0x16u, 0x17u};
     constexpr std::array regimm_kinds{0x00u, 0x01u, 0x02u, 0x03u, 0x10u, 0x11u, 0x12u, 0x13u};
@@ -144,7 +149,7 @@ std::vector<u32> random_program(std::mt19937& random, u32 length) {
 
     std::vector<u32> code;
     for (u32 at = 0; at < length; ++at) {
-        const u32 kind = pick(100);
+        const u32 kind = pick(110);
         if (kind < 40) {
             const u32 funct = r_functs[pick(r_functs.size())];
             const bool shifts_by_sa = funct <= 0x03 || funct >= 0x38;
@@ -179,8 +184,27 @@ std::vector<u32> random_program(std::mt19937& random, u32 length) {
             // lwc1 or swc1
             code.push_back(
                 i_type(pick(2) == 0 ? 0x31 : 0x39, base_reg, pick(32), pick(data_size / 4) * 4));
-        } else {
+        } else if (kind < 100) {
             code.push_back(0); // nop
+        } else if (kind < 105) {
+            // A multimedia instruction, of any kind that decodes.
+            for (;;) {
+                const u32 raw = (0x1Cu << 26) | (source() << 21) | (source() << 16) |
+                                (destination() << 11) | (pick(32) << 6) | pick(64);
+                const EeOp op = decode_ee(EeInstruction{raw});
+                if (op != EeOp::Reserved && op != EeOp::Unimplemented) {
+                    code.push_back(raw);
+                    break;
+                }
+            }
+        } else {
+            // QMFC2, CFC2, QMTC2 or CTC2, which need COP2 usable, of any VU0 register, with or
+            // without the I bit.
+            constexpr std::array formats{1u, 2u, 5u, 6u};
+            const u32 format = formats[pick(formats.size())];
+            const u32 gpr = format <= 2 ? destination() : source();
+            code.push_back((0x12u << 26) | (format << 21) | (gpr << 16) | (pick(32) << 11) |
+                           pick(2));
         }
     }
 
@@ -204,6 +228,9 @@ void seed_registers(std::mt19937& random, EeState& state) {
     if (random() % 2 == 0) {
         state.cop0[cop0::status] |= cop0::status_cu1;
     }
+    if (random() % 4 != 0) {
+        state.cop0[cop0::status] |= cop0::status_cu2;
+    }
     for (u32& reg : state.fpr) {
         reg = static_cast<u32>(random());
     }
@@ -219,8 +246,10 @@ TEST_CASE("the JIT matches the interpreter on random programs") {
         std::mt19937 random{seed};
         const std::vector<u32> program = random_program(random, 64 + seed % 192);
 
-        Rig interpreted{false};
-        Rig compiled{true};
+        VectorUnits interpreted_units;
+        VectorUnits compiled_units;
+        Rig interpreted{false, &interpreted_units};
+        Rig compiled{true, &compiled_units};
         interpreted.load(program);
         compiled.load(program);
         seed_registers(random, interpreted.state);
@@ -236,6 +265,12 @@ TEST_CASE("the JIT matches the interpreter on random programs") {
         const u64 compiled_cycles = compiled.run(slices);
         CHECK(interpreted_cycles == compiled_cycles);
         check_same(interpreted, compiled);
+        const VuRegisters& a = interpreted_units.vu0().registers();
+        const VuRegisters& b = compiled_units.vu0().registers();
+        CHECK(a.vf == b.vf);
+        CHECK(a.vi == b.vi);
+        CHECK((a.status == b.status && a.clipping == b.clipping && a.r == b.r && a.i == b.i &&
+               a.q == b.q));
     }
 }
 
@@ -457,8 +492,10 @@ TEST_CASE("compiled blocks run the same however a run's target cuts them, given 
         std::mt19937 random{seed};
         const std::vector<u32> program = random_program(random, 64 + seed % 192);
 
-        Rig whole{true, nullptr, false};
-        Rig cut{true, nullptr, false};
+        VectorUnits whole_units;
+        VectorUnits cut_units;
+        Rig whole{true, &whole_units, false};
+        Rig cut{true, &cut_units, false};
         whole.load(program);
         cut.load(program);
         seed_registers(random, whole.state);
