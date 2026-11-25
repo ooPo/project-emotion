@@ -10,6 +10,7 @@
 
 #include <array>
 #include <functional>
+#include <memory>
 #include <optional>
 #include <stdexcept>
 #include <unordered_map>
@@ -48,10 +49,7 @@ public:
     // Skips loops that poll a status register, a shortcut of the playable emulator's that the
     // reference doesn't take (docs/layers.md). Off unless asked for.
     void skip_poll_loops(bool skip) {
-        poll_skip_.reset();
-        if (skip) {
-            poll_skip_.emplace(bus_);
-        }
+        poll_skip_ = skip ? std::make_unique<EePollSkip>(bus_) : nullptr;
         if (poll_skip_ && remote_reads_) {
             poll_skip_->watch_remote_reads(remote_reads_);
         }
@@ -211,7 +209,9 @@ private:
     bool ended_idle_ = false;
     u32 fetch_tlb_hint_ = 0;
 
-    std::optional<EePollSkip> poll_skip_; // Only in the playable emulator
+    // Only in the playable emulator. On the heap rather than in an optional, whose emplace GCC
+    // misreads as destroying a map that was never made.
+    std::unique_ptr<EePollSkip> poll_skip_;
     ReadCount remote_reads_;
     u64 skipped_cycles_ = 0;
     u64 idle_skips_ = 0;

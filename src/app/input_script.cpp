@@ -204,8 +204,9 @@ std::expected<ScriptStep, std::string> parse_step(std::string_view text) {
         const std::string_view position = action.substr(colon + 1);
         const std::size_t comma = position.find(',');
         const auto x = parse_number(position.substr(0, comma));
-        const auto y = comma == std::string_view::npos ? std::nullopt
-                                                       : parse_number(position.substr(comma + 1));
+        // No comma leaves y empty, which isn't a number.
+        const auto y = parse_number(comma == std::string_view::npos ? std::string_view{}
+                                                                    : position.substr(comma + 1));
         if ((name != "left" && name != "right") || !x || !y || *x > 255 || *y > 255) {
             return fail("a stick is left:<x>,<y> or right:<x>,<y>, each from 0 to 255");
         }

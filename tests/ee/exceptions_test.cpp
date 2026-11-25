@@ -11,7 +11,7 @@ namespace {
 constexpr u32 code_base = 0x00100000;
 constexpr u32 data_base = 0x00200000;
 
-constexpr u32 syscall = 0x0000000C;
+constexpr u32 syscall_op = 0x0000000C; // SYSCALL; the plain name is POSIX's too
 constexpr u32 eret = 0x42000018;
 constexpr u32 ei = 0x42000038;
 constexpr u32 di = 0x42000039;
@@ -95,7 +95,7 @@ public:
 TEST_CASE("syscall enters the common vector") {
     Cpu cpu;
 
-    cpu.run({syscall});
+    cpu.run({syscall_op});
 
     CHECK(cpu.state.pc == bootstrap_common);
     CHECK(cpu.state.next_pc == bootstrap_common + 4);
@@ -109,7 +109,7 @@ TEST_CASE("BEV selects the vector base") {
     Cpu cpu;
     cpu.cop(cop0::status) &= ~cop0::status_bev;
 
-    cpu.run({syscall});
+    cpu.run({syscall_op});
 
     CHECK(cpu.state.pc == 0x80000180);
 }
@@ -117,7 +117,7 @@ TEST_CASE("BEV selects the vector base") {
 TEST_CASE("an exception in a taken branch's delay slot restarts at the branch") {
     Cpu cpu;
 
-    cpu.run({i_type(0x04, 0, 0, 4), syscall});
+    cpu.run({i_type(0x04, 0, 0, 4), syscall_op});
 
     CHECK(cpu.cop(cop0::epc) == code_base);
     CHECK((cpu.cop(cop0::cause) & cop0::cause_bd) != 0);
@@ -126,7 +126,7 @@ TEST_CASE("an exception in a taken branch's delay slot restarts at the branch") 
 TEST_CASE("an untaken branch still has a delay slot") {
     Cpu cpu;
 
-    cpu.run({i_type(0x05, 0, 0, 4), syscall});
+    cpu.run({i_type(0x05, 0, 0, 4), syscall_op});
 
     CHECK(cpu.cop(cop0::epc) == code_base);
     CHECK((cpu.cop(cop0::cause) & cop0::cause_bd) != 0);
@@ -135,7 +135,7 @@ TEST_CASE("an untaken branch still has a delay slot") {
 TEST_CASE("a branch to the next instruction still has a delay slot") {
     Cpu cpu;
 
-    cpu.run({i_type(0x04, 0, 0, 0), syscall});
+    cpu.run({i_type(0x04, 0, 0, 0), syscall_op});
 
     CHECK(cpu.cop(cop0::epc) == code_base);
     CHECK((cpu.cop(cop0::cause) & cop0::cause_bd) != 0);
@@ -145,7 +145,7 @@ TEST_CASE("a jump's delay slot is detected too") {
     Cpu cpu;
     cpu.set(3, code_base + 0x100);
 
-    cpu.run({r_type(0x08, 3, 0, 0), syscall});
+    cpu.run({r_type(0x08, 3, 0, 0), syscall_op});
 
     CHECK(cpu.cop(cop0::epc) == code_base);
     CHECK((cpu.cop(cop0::cause) & cop0::cause_bd) != 0);
@@ -154,7 +154,7 @@ TEST_CASE("a jump's delay slot is detected too") {
 TEST_CASE("the instruction after a delay slot isn't in one") {
     Cpu cpu;
 
-    cpu.run({i_type(0x05, 0, 0, 4), nop, syscall});
+    cpu.run({i_type(0x05, 0, 0, 4), nop, syscall_op});
 
     CHECK(cpu.cop(cop0::epc) == code_base + 8);
     CHECK((cpu.cop(cop0::cause) & cop0::cause_bd) == 0);
@@ -164,7 +164,7 @@ TEST_CASE("BD clears on a later exception") {
     Cpu cpu;
     cpu.cop(cop0::cause) = cop0::cause_bd;
 
-    cpu.run({syscall});
+    cpu.run({syscall_op});
 
     CHECK((cpu.cop(cop0::cause) & cop0::cause_bd) == 0);
 }
@@ -174,7 +174,7 @@ TEST_CASE("an exception inside a handler keeps EPC and BD") {
     cpu.cop(cop0::status) |= cop0::status_exl;
     cpu.cop(cop0::epc) = 0x1234;
 
-    cpu.run({syscall});
+    cpu.run({syscall_op});
 
     CHECK(cpu.cop(cop0::epc) == 0x1234);
     CHECK(cpu.state.pc == bootstrap_common);
