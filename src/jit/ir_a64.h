@@ -17,7 +17,9 @@
 //   X24  the fast-page tables
 //
 // An exit passes its link in X9 and the cycles counted in W10, as RCX and EDX on x86-64. X16 and
-// X17 are scratch. SP stays put, with `spill_slots` eight-byte slots at its bottom.
+// X17 are scratch. SP stays put, with `spill_slots` eight-byte slots at its bottom and
+// `vector_slots` sixteen-byte ones above them. Vectors live in V16 to V29, with V30 and V31
+// for working.
 namespace ir {
 
 namespace a64_reg {
@@ -34,6 +36,10 @@ inline constexpr u32 counted = 10;
 // What the guest's JIT provides, as for x86-64: the same fields, with the routines' AArch64
 // conventions.
 using A64Runtime = X64Runtime;
+
+// Routines for a guest whose blocks are functions, as assemble_function_routines_x64() writes
+// for x86-64: `enter` takes the state, the JIT and the block's code in X0 to X2.
+X64Routines assemble_function_routines_a64(std::span<u8> into);
 
 class A64Backend {
 public:

@@ -11,7 +11,6 @@
 
 #include <algorithm>
 #include <array>
-#include <deque>
 #include <random>
 #include <span>
 #include <vector>
@@ -193,17 +192,7 @@ TEST_CASE("both back ends compile any well-formed block") {
     }
 }
 
-#if defined(__x86_64__)
-
 namespace {
-
-struct NoChain {
-    const u8* code;
-    void* pages;
-};
-NoChain no_chain(void*, void*, u32, void*) {
-    return {nullptr, nullptr};
-}
 
 // Floats a lane may start with: zeros, denormals, and normal values of every size, but no
 // infinities or NaNs, which the float operations aren't given.
@@ -298,41 +287,31 @@ ir::Block random_vector_block(std::mt19937& random) {
     for (std::size_t n = floats.size() >= 4 ? floats.size() - 4 : 0; n < floats.size(); ++n) {
         add({.op = Op::VStore, .a = floats[n], .imm = (32 + pick(32)) * 16});
     }
-    add({.op = Op::Exit, .imm = 0x100000});
+    add({.op = Op::Return, .a = add({.op = Op::Const, .imm = 0})});
     return block;
 }
 
 } // namespace
 
-TEST_CASE("x86-64's vector operations do what the evaluator does") {
+TEST_CASE("the host's vector operations do what the evaluator does") {
     constexpr std::size_t code_size = 1024 * 1024;
     void* memory = mmap(nullptr, code_size, PROT_READ | PROT_WRITE | PROT_EXEC,
                         MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     REQUIRE(memory != MAP_FAILED);
     const std::span<u8> code{static_cast<u8*>(memory), code_size};
 
-    // Exits find no link, and their chain() goes nowhere, so each block returns after one run.
-    u64 epoch = 1;
-    u64 remaining = 0;
-    u64 linked = 0;
-    u64 instructions = 0;
-    const EeLinkCheck check{0, 8, 16, 20, 24, &epoch, &remaining, &linked, &instructions, 0, 4};
-    const EeRoutines at = assemble_ee_routines_x64(code, check, ir::frame_bytes,
-                                                   reinterpret_cast<const void*>(&no_chain));
-    using Enter = u64 (*)(u8*, void*, const u8*, void*);
+    // Blocks are functions here, returning through the host's routines.
+#if defined(__aarch64__)
+    const ir::X64Routines at = ir::assemble_function_routines_a64(code);
+    ir::A64Backend backend;
+#else
+    const ir::X64Routines at = ir::assemble_function_routines_x64(code);
+    ir::X64Backend backend;
+#endif
+    using Enter = u64 (*)(u8*, void*, const u8*);
     const auto enter = reinterpret_cast<Enter>(code.data() + at.enter);
-    std::deque<std::array<u64, 4>> links;
-    const ir::X64Runtime runtime{0x7F0,
-                                 0x7F4,
-                                 0,
-                                 0,
-                                 12,
-                                 4096,
-                                 code.data() + at.exit,
-                                 {code.data() + at.link_checks[0], code.data() + at.link_checks[1]},
-                                 code.data() + at.unlinked,
-                                 [&] { return reinterpret_cast<u64>(links.emplace_back().data()); }};
-    ir::X64Backend x64;
+    const ir::X64Runtime runtime{-1, -1, 0, 0, 12, 1, code.data() + at.exit, {}, nullptr, {}};
+    u8* const block_code = code.data() + 64 * 1024;
 
     for (u32 seed = 1; seed <= 2000; ++seed) {
         INFO("seed " << seed);
@@ -350,13 +329,15 @@ TEST_CASE("x86-64's vector operations do what the evaluator does") {
         std::array<u32, 512> evaluated = start;
         std::array<u32, 512> compiled = start;
 
-        const auto placed = x64.compile(block, runtime, code.subspan(64 * 1024));
+        const auto placed = backend.compile(block, runtime, code.subspan(64 * 1024));
         REQUIRE(placed);
+        __builtin___clear_cache(reinterpret_cast<char*>(block_code),
+                                reinterpret_cast<char*>(block_code + placed->size));
         const host_float::Mode mode{host_float::ps2_mode};
         const ir::EvalContext context{reinterpret_cast<u8*>(evaluated.data()), nullptr, nullptr,
-                                      0x7F0, 0x7F4, 0, 0, 12, 4096};
+                                      -1, -1, 0, 0, 12, 1};
         ir::evaluate(block, context);
-        enter(reinterpret_cast<u8*>(compiled.data()), nullptr, code.data() + 64 * 1024, nullptr);
+        enter(reinterpret_cast<u8*>(compiled.data()), nullptr, block_code);
         for (u32 n = 0; n < 512; ++n) {
             INFO("word " << n);
             REQUIRE(evaluated[n] == compiled[n]);
@@ -365,4 +346,3 @@ TEST_CASE("x86-64's vector operations do what the evaluator does") {
     munmap(memory, code_size);
 }
 
-#endif

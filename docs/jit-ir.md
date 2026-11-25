@@ -340,6 +340,16 @@ relative to RIP, puts a group's fallback after the block when it needs nothing i
 lets a select keep its operand's register; and a lane mask is a shuffle and MOVMSKPS. Every scene
 is as fast as before or faster, Katamari 5% and Tekken Tag 4%, with every frame the same.
 
+**Step 3, 2026-11-24, done under qemu.** `arithmetic_fast` is written with the compiler's vector
+types rather than SSE's intrinsics, which makes it SSE on x86-64 and NEON on AArch64, so ARM's
+interpreter has the fast floats too, and the fast-float test runs on both. `ir_a64.cpp` lowers the
+vector operations to NEON, in V16 to V29 with V30 and V31 for working, where FCVTZS limits FTOI's
+integers itself and a lane mask is the signs' bits summed; it has Return and Repeat and its own
+routines for blocks that are functions; and the VU JIT is on for AArch64. Under
+`qemu-aarch64` the random vector blocks match the evaluator word for word, VU blocks compile
+without falling back, and `vu_jit_test` holds them to the interpreter, fast floats and exact;
+swapping AND-NOT's operands fails both. On ARM hardware, still to come, the speed is unmeasured.
+
 ## Decided
 
 Naomi, 2026-11-24:

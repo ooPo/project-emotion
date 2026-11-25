@@ -6,10 +6,8 @@
 #include "vu/vector_unit.h"
 
 #include <array>
-#if defined(__x86_64__)
-#include <emmintrin.h>
-#endif
 #include <cmath>
+#include <cstring>
 #include <limits>
 
 namespace {
@@ -170,31 +168,36 @@ void arithmetic(VectorUnit& unit, const Fields& f) {
     flags.store(registers);
 }
 
-#if defined(__x86_64__)
-
 // The same with the host's SIMD, in the rounding that host_float::Ps2Rounding sets, which a run
 // must set first. PS2 floats have no infinities or denormals: exponent 255 is just large, so it's
 // clamped to the host's largest, and exponent 0 is zero. Rounding toward zero gives the largest
 // value on overflow, as the PS2 clamps. Results can differ from the exact path's in the last
 // place, where the PS2 keeps fewer guard bits, and underflow is flagged only where a result of
-// non-zero operands came out zero.
-__m128i to_host(__m128i value) {
-    const __m128i sign = _mm_and_si128(value, _mm_set1_epi32(static_cast<int>(0x80000000)));
-    const __m128i exponent = _mm_and_si128(value, _mm_set1_epi32(0x7F800000));
-    const __m128i zero = _mm_cmpeq_epi32(exponent, _mm_setzero_si128());
-    const __m128i huge = _mm_cmpeq_epi32(exponent, _mm_set1_epi32(0x7F800000));
-    const __m128i largest = _mm_or_si128(sign, _mm_set1_epi32(0x7F7FFFFF));
-    value = _mm_or_si128(_mm_andnot_si128(zero, value), _mm_and_si128(zero, sign));
-    return _mm_or_si128(_mm_andnot_si128(huge, value), _mm_and_si128(huge, largest));
+// non-zero operands came out zero. The compiler's vector types make it SSE on x86-64 and NEON
+// on AArch64, which give the same bits in that rounding: a result is denormal before rounding
+// toward zero exactly when it is after, so where each host flushes doesn't matter.
+using Lanes = u32 __attribute__((vector_size(16)));
+using Floats = float __attribute__((vector_size(16)));
+using Masks = s32 __attribute__((vector_size(16))); // All ones where true, as compares give
+
+Lanes splat(u32 value) {
+    return Lanes{value, value, value, value};
 }
 
-__m128i load_lanes(const VuVector& lanes) {
-    return _mm_loadu_si128(reinterpret_cast<const __m128i*>(lanes.data()));
+Lanes to_host(Lanes value) {
+    const Lanes sign = value & splat(0x80000000);
+    const Lanes exponent = value & splat(0x7F800000);
+    const auto zero = reinterpret_cast<Lanes>(exponent == splat(0));
+    const auto huge = reinterpret_cast<Lanes>(exponent == splat(0x7F800000));
+    const Lanes largest = sign | splat(0x7F7FFFFF);
+    value = (~zero & value) | (zero & sign);
+    return (~huge & value) | (huge & largest);
 }
 
-// A lane mask from movemask's order, lane 0 lowest, to the VU's, X highest.
-constexpr u32 vu_lane_order(u32 lanes) {
-    return ((lanes & 1) << 3) | ((lanes & 2) << 1) | ((lanes & 4) >> 1) | ((lanes & 8) >> 3);
+Lanes load_lanes(const VuVector& lanes) {
+    Lanes value;
+    std::memcpy(&value, lanes.data(), sizeof(value));
+    return value;
 }
 
 struct FastFlags {
@@ -204,39 +207,48 @@ struct FastFlags {
     u32 overflow;
 };
 
-// A result's flags, VU lane order, from the result and whether each lane's operands were both
-// non-zero, which a zero result then means underflowed.
-FastFlags fast_flags(__m128i result, __m128i operands_nonzero) {
-    const __m128i exponent = _mm_and_si128(result, _mm_set1_epi32(0x7F800000));
-    const __m128i zero = _mm_cmpeq_epi32(exponent, _mm_setzero_si128());
-    const __m128i magnitude = _mm_and_si128(result, _mm_set1_epi32(0x7FFFFFFF));
-    const __m128i over = _mm_cmpeq_epi32(magnitude, _mm_set1_epi32(0x7F7FFFFF));
-    const __m128i under = _mm_and_si128(zero, operands_nonzero);
-    const auto mask = [](__m128i lanes) {
-        return vu_lane_order(static_cast<u32>(_mm_movemask_ps(_mm_castsi128_ps(lanes))));
-    };
-    return {mask(zero), mask(result), mask(under), mask(over)};
+// Each lane's top bit, in the VU's order, X as 8.
+u32 lane_mask(Lanes lanes) {
+    return ((lanes[0] >> 31) << 3) | ((lanes[1] >> 31) << 2) | ((lanes[2] >> 31) << 1) |
+           (lanes[3] >> 31);
 }
 
-__m128i nonzero(__m128 value) {
-    return _mm_castps_si128(_mm_cmpneq_ps(value, _mm_setzero_ps()));
+// A result's flags, VU lane order, from the result and whether each lane's operands were both
+// non-zero, which a zero result then means underflowed.
+FastFlags fast_flags(Lanes result, Lanes operands_nonzero) {
+    const auto zero = reinterpret_cast<Lanes>((result & splat(0x7F800000)) == splat(0));
+    const auto over =
+        reinterpret_cast<Lanes>((result & splat(0x7FFFFFFF)) == splat(0x7F7FFFFF));
+    const Lanes under = zero & operands_nonzero;
+    return {lane_mask(zero), lane_mask(result), lane_mask(under), lane_mask(over)};
+}
+
+Floats as_floats(Lanes value) {
+    return reinterpret_cast<Floats>(value);
+}
+Lanes as_lanes(Floats value) {
+    return reinterpret_cast<Lanes>(value);
+}
+
+Lanes nonzero(Floats value) {
+    return reinterpret_cast<Lanes>(value != Floats{});
 }
 
 // Lanes where a sum of non-zero operands could only be zero by underflowing: not where they
 // cancel exactly, which gives zero without it.
-__m128i sum_could_underflow(__m128 a, __m128 b) {
-    const __m128i cancel = _mm_castps_si128(_mm_cmpeq_ps(a, _mm_sub_ps(_mm_setzero_ps(), b)));
-    return _mm_andnot_si128(cancel, _mm_and_si128(nonzero(a), nonzero(b)));
+Lanes sum_could_underflow(Floats a, Floats b) {
+    const auto cancel = reinterpret_cast<Lanes>(a == Floats{} - b);
+    return ~cancel & (nonzero(a) & nonzero(b));
 }
 
 template <Operation operation, Second second, Destination destination>
 void arithmetic_fast(VectorUnit& unit, const Fields& f) {
     VuRegisters& registers = unit.registers();
 
-    const __m128 a = _mm_castsi128_ps(to_host(load_lanes(registers.vf[f.fs])));
-    __m128 b;
+    const Floats a = as_floats(to_host(load_lanes(registers.vf[f.fs])));
+    Floats b;
     if constexpr (second == Second::Register) {
-        b = _mm_castsi128_ps(to_host(load_lanes(registers.vf[f.ft])));
+        b = as_floats(to_host(load_lanes(registers.vf[f.ft])));
     } else {
         u32 value;
         if constexpr (second == Second::Broadcast) {
@@ -246,52 +258,48 @@ void arithmetic_fast(VectorUnit& unit, const Fields& f) {
         } else {
             value = registers.q;
         }
-        b = _mm_castsi128_ps(to_host(_mm_set1_epi32(static_cast<int>(value))));
+        b = as_floats(to_host(splat(value)));
     }
 
     const u32 dest = f.dest;
     u32 sticky = 0;
-    __m128 result;
-    __m128i operands_nonzero;
+    Floats result;
+    Lanes operands_nonzero;
     if constexpr (operation == Operation::Add) {
         operands_nonzero = sum_could_underflow(a, b);
-        result = _mm_add_ps(a, b);
+        result = a + b;
     } else if constexpr (operation == Operation::Subtract) {
-        const __m128 negative = _mm_sub_ps(_mm_setzero_ps(), b);
+        const Floats negative = Floats{} - b;
         operands_nonzero = sum_could_underflow(a, negative);
-        result = _mm_add_ps(a, negative);
+        result = a + negative;
     } else if constexpr (operation == Operation::Multiply) {
-        operands_nonzero = _mm_and_si128(nonzero(a), nonzero(b));
-        result = _mm_mul_ps(a, b);
+        operands_nonzero = nonzero(a) & nonzero(b);
+        result = a * b;
     } else {
         // A multiply inside a multiply-add only reaches the sticky flags, from the lanes it wrote.
-        const __m128 product = _mm_mul_ps(a, b);
-        const FastFlags products =
-            fast_flags(_mm_castps_si128(product), _mm_and_si128(nonzero(a), nonzero(b)));
+        const Floats product = a * b;
+        const FastFlags products = fast_flags(as_lanes(product), nonzero(a) & nonzero(b));
         sticky = ((products.zero & dest) != 0 ? status_zero : 0) |
                  ((products.sign & dest) != 0 ? status_sign : 0) |
                  ((products.underflow & dest) != 0 ? status_underflow : 0) |
                  ((products.overflow & dest) != 0 ? status_overflow : 0);
-        const __m128 accumulator = _mm_castsi128_ps(to_host(load_lanes(registers.acc)));
-        const __m128 term =
-            operation == Operation::MultiplyAdd ? product : _mm_sub_ps(_mm_setzero_ps(), product);
+        const Floats accumulator = as_floats(to_host(load_lanes(registers.acc)));
+        const Floats term = operation == Operation::MultiplyAdd ? product : Floats{} - product;
         operands_nonzero = sum_could_underflow(accumulator, term);
-        result = _mm_add_ps(accumulator, term);
+        result = accumulator + term;
     }
 
-    const __m128i value = _mm_castps_si128(result);
+    const Lanes value = as_lanes(result);
     const FastFlags flags = fast_flags(value, operands_nonzero);
 
     // Only the lanes in DEST change, and only they set flags.
     VuVector& target = destination == Destination::Accumulator ? registers.acc : registers.vf[f.fd];
-    const __m128i chosen = _mm_cmpeq_epi32(
-        _mm_and_si128(_mm_set1_epi32(static_cast<int>(dest)), _mm_set_epi32(1, 2, 4, 8)),
-        _mm_set_epi32(1, 2, 4, 8));
+    const Lanes order{8, 4, 2, 1};
+    const auto chosen = reinterpret_cast<Lanes>((splat(dest) & order) == order);
     if (destination == Destination::Accumulator || f.fd != 0) {
-        const __m128i kept = load_lanes(target);
-        _mm_storeu_si128(
-            reinterpret_cast<__m128i*>(target.data()),
-            _mm_or_si128(_mm_and_si128(chosen, value), _mm_andnot_si128(chosen, kept)));
+        const Lanes kept = load_lanes(target);
+        const Lanes written = (chosen & value) | (~chosen & kept);
+        std::memcpy(target.data(), &written, sizeof(written));
     }
 
     const u32 mac = (flags.zero & dest) | ((flags.sign & dest) << 4) |
@@ -304,7 +312,6 @@ void arithmetic_fast(VectorUnit& unit, const Fields& f) {
                        ((current | sticky) << status_sticky_shift);
 }
 
-#endif
 
 // OPMULA and OPMSUB: the cross product's halves, y*z, z*x and x*y, all three lanes at once.
 void outer_product(VectorUnit& unit, const Fields& f, bool to_accumulator) {
@@ -522,11 +529,9 @@ void random_xor(VectorUnit& unit, const Fields& f) { // RXOR
 
 // Exact, or with the host's SIMD, as chosen when it's decoded.
 template <Operation operation, Second second, Destination destination> VuUpperFn op() {
-#if defined(__x86_64__)
     if (!exact_floats) {
         return &arithmetic_fast<operation, second, destination>;
     }
-#endif
     return &arithmetic<operation, second, destination>;
 }
 
@@ -651,12 +656,7 @@ struct Instantiation {
 template <Operation operation, Second second, Destination destination>
 constexpr Instantiation instantiation() {
     return {&arithmetic<operation, second, destination>,
-#if defined(__x86_64__)
-            &arithmetic_fast<operation, second, destination>,
-#else
-            nullptr,
-#endif
-            operation, second, destination == Destination::Accumulator};
+            &arithmetic_fast<operation, second, destination>, operation, second, destination == Destination::Accumulator};
 }
 
 template <Operation operation, Destination destination>

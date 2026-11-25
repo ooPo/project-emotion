@@ -626,9 +626,6 @@ TEST_CASE(
 }
 
 TEST_CASE("fast floats clamp, flush and flag as the PS2 does") {
-#if !defined(__x86_64__)
-    SKIP("Fast VU arithmetic is x86-64's alone; elsewhere it's the exact arithmetic");
-#endif
     Rig rig;
 
     SECTION("an overflow clamps to the largest value, and flags it") {

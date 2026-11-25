@@ -1,6 +1,7 @@
 #pragma once
 
 #include "common/types.h"
+#include "jit/ir_a64.h"
 #include "jit/ir_x64.h"
 #include "vu/vu_arithmetic.h"
 
@@ -71,7 +72,11 @@ private:
     std::size_t routines_size_ = 0;
     std::size_t used_ = 0;
     u64 (*enter_)(VuRegisters*, VuCore*, const u8*) = nullptr;
+#if defined(__aarch64__)
+    ir::A64Backend backend_;
+#else
     ir::X64Backend backend_;
+#endif
     ir::X64Runtime runtime_{};
     // The frame and the arithmetic's constants, in the code buffer's first page, where compiled
     // code reaches them relative to RIP, kept apart from code it writes so as not to look like

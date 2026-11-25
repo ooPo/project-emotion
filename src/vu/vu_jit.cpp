@@ -105,6 +105,17 @@ constexpr Constants initial_constants = make_constants();
 constexpr std::size_t data_page = 4096; // The frame and the constants, before the routines
 static_assert(sizeof(Constants) + sizeof(VuJit::Frame) <= data_page);
 
+// What was just written there runs next; AArch64 must be told, and x86-64 sees it anyway.
+void flush_instruction_cache(const u8* code, std::size_t size) {
+#if defined(__aarch64__)
+    __builtin___clear_cache(reinterpret_cast<char*>(const_cast<u8*>(code)),
+                            reinterpret_cast<char*>(const_cast<u8*>(code + size)));
+#else
+    (void)code;
+    (void)size;
+#endif
+}
+
 u32 word_at(std::span<const u8> code, u32 address) {
     u32 value;
     std::memcpy(&value, code.data() + (address & (code.size() - 1)), sizeof(value));
@@ -912,7 +923,12 @@ VuJit::VuJit(std::span<u8> data, const u64* settle_at, bool vu1_window)
     buffer_ = {static_cast<u8*>(memory), code_size};
     constants_ = new (buffer_.data()) Constants{initial_constants};
     frame_ = new (buffer_.data() + sizeof(Constants)) Frame{};
+#if defined(__aarch64__)
+    const ir::X64Routines at = ir::assemble_function_routines_a64(buffer_.subspan(data_page));
+#else
     const ir::X64Routines at = ir::assemble_function_routines_x64(buffer_.subspan(data_page));
+#endif
+    flush_instruction_cache(buffer_.data() + data_page, at.size);
     enter_ = reinterpret_cast<u64 (*)(VuRegisters*, VuCore*, const u8*)>(buffer_.data() +
                                                                          data_page + at.enter);
     routines_size_ = data_page + ((at.size + 15) & ~std::size_t{15});
@@ -1237,6 +1253,7 @@ std::unique_ptr<VuJit::Block> VuJit::compile(u32 pc, std::span<const u8> code) {
     }
     block->pairs = pairs;
     block->code = buffer_.data() + used_;
+    flush_instruction_cache(block->code, placed->size);
     note_compiled_code(block->code, placed->size, data_.size() > 4096 ? "vu1" : "vu0", pc);
     used_ = (used_ + placed->size + 15) & ~std::size_t{15};
     return block;

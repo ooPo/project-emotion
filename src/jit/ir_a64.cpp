@@ -5,6 +5,7 @@
 #include <asmjit/a64.h>
 
 #include <algorithm>
+#include <stdexcept>
 
 namespace ir {
 
@@ -12,6 +13,7 @@ namespace {
 
 using namespace asmjit;
 using a64::Gp;
+using Vec = a64::Vec;
 
 const Gp state = a64::x(ir::a64_reg::state);
 const Gp jit = a64::x(ir::a64_reg::jit);
@@ -30,9 +32,10 @@ struct Failed : ErrorHandler {
     void handleError(Error, const char*, BaseEmitter*) override { failed = true; }
 };
 
-// Where a value is: in a register, in a spill slot, a constant not yet in either, or nowhere.
+// Where a value is: in a register, in a spill slot, a constant not yet in either, or nowhere. A
+// vector's register and slot are of its own kinds.
 struct Home {
-    enum class Kind : u8 { none, reg, slot, constant } kind = Kind::none;
+    enum class Kind : u8 { none, reg, slot, constant, vreg, vslot } kind = Kind::none;
     u32 index = 0;
 };
 
@@ -62,6 +65,8 @@ public:
 
         a_.mov(reported, a64::wzr); // Nothing reported yet
         const std::size_t linked_entry = a_.offset();
+        top_ = a_.newLabel();
+        a_.bind(top_);
         for (u32 i = 0; i < ops_.size(); ++i) {
             current_ = i;
             if (!emit(i)) {
@@ -92,6 +97,13 @@ private:
     // and X16 and X17 are scratch.
     static constexpr std::array<u32, 14> pool{0, 1, 2, 3, 4, 5, 6, 7, 8, 11, 12, 13, 14, 15};
     static Gp reg(u32 index) { return a64::x(pool[index]); }
+    // Vectors' registers, which calls don't keep; V30 and V31 are for working.
+    static constexpr u32 vpool_size = 14;
+    static Vec vreg(u32 index) { return a64::v(16 + index); }
+    static Vec v4(const Vec& v) { return v.s4(); }
+    static Vec v16(const Vec& v) { return v.b16(); }
+    const Vec work0 = a64::v(30);
+    const Vec work1 = a64::v(31);
 
     void release(u32 i) {
         const Operation& o = ops_[i];
@@ -100,6 +112,10 @@ private:
                 busy_[homes_[v].index] = false;
             } else if (homes_[v].kind == Home::Kind::slot) {
                 slot_busy_[homes_[v].index] = false;
+            } else if (homes_[v].kind == Home::Kind::vreg) {
+                vbusy_[homes_[v].index] = false;
+            } else if (homes_[v].kind == Home::Kind::vslot) {
+                vslot_busy_[homes_[v].index] = false;
             } else {
                 return;
             }
@@ -131,6 +147,83 @@ private:
             busy_[temp] = false;
         }
         temps_.clear();
+        for (const u32 temp : vtemps_) {
+            vbusy_[temp] = false;
+        }
+        vtemps_.clear();
+    }
+
+    std::optional<u32> free_vregister() {
+        for (u32 r = 0; r < vpool_size; ++r) {
+            if (!vbusy_[r]) {
+                vbusy_[r] = true;
+                return r;
+            }
+        }
+        for (u32 v = 0; v < current_; ++v) {
+            if (homes_[v].kind != Home::Kind::vreg || used_now(v)) {
+                continue;
+            }
+            const auto slot = free_vslot();
+            if (!slot) {
+                return std::nullopt;
+            }
+            const u32 r = homes_[v].index;
+            a_.str(vreg(r).q(), vslot_mem(*slot));
+            homes_[v] = {Home::Kind::vslot, *slot};
+            return r;
+        }
+        return std::nullopt;
+    }
+    std::optional<u32> free_vslot() {
+        for (u32 s = 0; s < vector_slots; ++s) {
+            if (!vslot_busy_[s]) {
+                vslot_busy_[s] = true;
+                return s;
+            }
+        }
+        return std::nullopt;
+    }
+    static a64::Mem vslot_mem(u32 slot) {
+        return a64::ptr(a64::sp, static_cast<s32>(spill_slots * 8 + slot * 16));
+    }
+    std::optional<Vec> vtemp() {
+        const auto r = free_vregister();
+        if (!r) {
+            return std::nullopt;
+        }
+        vtemps_.push_back(*r);
+        return vreg(*r);
+    }
+    std::optional<Vec> in_vreg(Value v) {
+        if (homes_[v].kind == Home::Kind::vreg) {
+            return vreg(homes_[v].index);
+        }
+        const auto t = vtemp();
+        if (!t) {
+            return std::nullopt;
+        }
+        a_.ldr(t->q(), vslot_mem(homes_[v].index));
+        return t;
+    }
+    // A register for vector result `i`: `reuse`'s, as for result(), or a fresh one.
+    std::optional<Vec> vresult(u32 i, Value reuse = none) {
+        if (reuse != none) {
+            const Operation& o = ops_[i];
+            const int uses = (o.a == reuse) + (o.b == reuse) + (o.c == reuse);
+            if (homes_[reuse].kind == Home::Kind::vreg && last_use_[reuse] == i && uses == 1) {
+                const u32 r = homes_[reuse].index;
+                homes_[reuse].kind = Home::Kind::none;
+                homes_[i] = {Home::Kind::vreg, r};
+                return vreg(r);
+            }
+        }
+        const auto r = free_vregister();
+        if (!r) {
+            return std::nullopt;
+        }
+        homes_[i] = {Home::Kind::vreg, *r};
+        return vreg(*r);
     }
 
     std::optional<u32> free_register() {
@@ -282,6 +375,16 @@ private:
     }
 
     bool settle(u32 i) {
+        if (spilled_[i] && homes_[i].kind == Home::Kind::vreg) {
+            const auto slot = free_vslot();
+            if (!slot) {
+                return false;
+            }
+            a_.str(vreg(homes_[i].index).q(), vslot_mem(*slot));
+            vbusy_[homes_[i].index] = false;
+            homes_[i] = {Home::Kind::vslot, *slot};
+            return true;
+        }
         if (!spilled_[i] || homes_[i].kind != Home::Kind::reg) {
             return true;
         }
@@ -337,7 +440,7 @@ private:
     }
 
     bool call_out(const Operation& o) {
-        if (!store_pc(o)) {
+        if (rt_.pc_offset >= 0 && !store_pc(o)) {
             return false;
         }
         call(o, o.counted);
@@ -743,9 +846,194 @@ private:
             a_.mov(a64::x0, a64::xzr);
             jump_to(rt_.exit);
             return true;
-        default: return false; // Vectors, which come to AArch64 in stage 6's third step
+        case Op::Return: {
+            const auto value = in_reg(o.a);
+            if (!value) {
+                return false;
+            }
+            a_.mov(a64::x0, *value);
+            jump_to(rt_.exit);
+            return true;
+        }
+        case Op::Repeat: {
+            const auto again = in_reg(o.a);
+            if (!again) {
+                return false;
+            }
+            a_.cbnz(*again, top_);
+            return true;
+        }
+        default: return vector(i, o);
         }
         return false;
+    }
+
+    // A two-operand vector operation.
+    template <typename Emit> bool vbinary(u32 i, const Operation& o, Emit emit) {
+        const auto a = in_vreg(o.a);
+        const auto b = a ? in_vreg(o.b) : std::nullopt;
+        const auto dst = b ? vresult(i, o.a) : std::nullopt;
+        if (!dst) {
+            return false;
+        }
+        emit(*dst, *a, *b);
+        return settle(i);
+    }
+    template <typename Emit> bool vunary(u32 i, const Operation& o, Emit emit) {
+        const auto a = in_vreg(o.a);
+        const auto dst = a ? vresult(i, o.a) : std::nullopt;
+        if (!dst) {
+            return false;
+        }
+        emit(*dst, *a);
+        return settle(i);
+    }
+
+    bool vector(u32 i, const Operation& o) {
+        switch (o.op) {
+        case Op::VLoad: {
+            const auto dst = vresult(i);
+            if (!dst) {
+                return false;
+            }
+            a_.ldr(dst->q(), state_mem(static_cast<s32>(o.imm), 16));
+            return settle(i);
+        }
+        case Op::VStore: {
+            const auto value = in_vreg(o.a);
+            if (!value) {
+                return false;
+            }
+            a_.str(value->q(), state_mem(static_cast<s32>(o.imm), 16));
+            return true;
+        }
+        case Op::VLoadHost: {
+            const auto at = in_reg(o.a);
+            const auto dst = at ? vresult(i) : std::nullopt;
+            if (!dst) {
+                return false;
+            }
+            a_.ldr(dst->q(), at_host(*at));
+            return settle(i);
+        }
+        case Op::VStoreHost: {
+            const auto at = in_reg(o.a);
+            const auto value = at ? in_vreg(o.b) : std::nullopt;
+            if (!value) {
+                return false;
+            }
+            a_.str(value->q(), at_host(*at));
+            return true;
+        }
+        case Op::VSplat: {
+            const auto value = in_reg(o.a);
+            const auto dst = value ? vresult(i) : std::nullopt;
+            if (!dst) {
+                return false;
+            }
+            a_.dup(v4(*dst), value->w());
+            return settle(i);
+        }
+        case Op::VShuffle: {
+            const auto from = in_vreg(o.a);
+            const auto dst = from ? vresult(i) : std::nullopt;
+            if (!dst) {
+                return false;
+            }
+            const u32 order = static_cast<u32>(o.imm & 0xFF);
+            if (order == (order & 3) * 0x55) {
+                a_.dup(v4(*dst), v4(*from).at(order & 3)); // One lane in all four
+            } else {
+                for (u32 n = 0; n < 4; ++n) {
+                    a_.ins(v4(work0).at(n), v4(*from).at((order >> (2 * n)) & 3));
+                }
+                a_.mov(v16(*dst), v16(work0));
+            }
+            return settle(i);
+        }
+        case Op::VAnd:
+            return vbinary(i, o, [&](const Vec& d, const Vec& a, const Vec& b) {
+                a_.and_(v16(d), v16(a), v16(b));
+            });
+        case Op::VOr:
+            return vbinary(i, o, [&](const Vec& d, const Vec& a, const Vec& b) {
+                a_.orr(v16(d), v16(a), v16(b));
+            });
+        case Op::VXor:
+            return vbinary(i, o, [&](const Vec& d, const Vec& a, const Vec& b) {
+                a_.eor(v16(d), v16(a), v16(b));
+            });
+        case Op::VAndNot:
+            return vbinary(i, o, [&](const Vec& d, const Vec& a, const Vec& b) {
+                a_.bic(v16(d), v16(a), v16(b));
+            });
+        case Op::VAddF:
+            return vbinary(i, o, [&](const Vec& d, const Vec& a, const Vec& b) {
+                a_.fadd(v4(d), v4(a), v4(b));
+            });
+        case Op::VSubF:
+            return vbinary(i, o, [&](const Vec& d, const Vec& a, const Vec& b) {
+                a_.fsub(v4(d), v4(a), v4(b));
+            });
+        case Op::VMulF:
+            return vbinary(i, o, [&](const Vec& d, const Vec& a, const Vec& b) {
+                a_.fmul(v4(d), v4(a), v4(b));
+            });
+        case Op::VEqF:
+            return vbinary(i, o, [&](const Vec& d, const Vec& a, const Vec& b) {
+                a_.fcmeq(v4(d), v4(a), v4(b));
+            });
+        case Op::VNeF:
+            return vbinary(i, o, [&](const Vec& d, const Vec& a, const Vec& b) {
+                a_.fcmeq(v4(d), v4(a), v4(b));
+                a_.mvn(v16(d), v16(d));
+            });
+        case Op::VEq32:
+            return vbinary(i, o, [&](const Vec& d, const Vec& a, const Vec& b) {
+                a_.cmeq(v4(d), v4(a), v4(b));
+            });
+        case Op::VGt32:
+            return vbinary(i, o, [&](const Vec& d, const Vec& a, const Vec& b) {
+                a_.cmgt(v4(d), v4(a), v4(b));
+            });
+        case Op::VSub32:
+            return vbinary(i, o, [&](const Vec& d, const Vec& a, const Vec& b) {
+                a_.sub(v4(d), v4(a), v4(b));
+            });
+        case Op::VSar32: {
+            const u32 bits = static_cast<u32>(o.imm & 31);
+            return vunary(i, o, [&](const Vec& d, const Vec& a) {
+                if (bits == 0) {
+                    a_.mov(v16(d), v16(a));
+                } else {
+                    a_.sshr(v4(d), v4(a), Imm(bits));
+                }
+            });
+        }
+        case Op::VToInt:
+            // FCVTZS truncates and limits to the integers' range itself.
+            return vunary(i, o, [&](const Vec& d, const Vec& a) { a_.fcvtzs(v4(d), v4(a)); });
+        case Op::VFromInt:
+            return vunary(i, o, [&](const Vec& d, const Vec& a) { a_.scvtf(v4(d), v4(a)); });
+        case Op::VMask: {
+            // Each lane's sign, all ones or none, picks its bit from {8, 4, 2, 1}, summed.
+            const auto from = in_vreg(o.a);
+            const auto dst = from ? result(i) : std::nullopt;
+            if (!dst) {
+                return false;
+            }
+            move_constant(scratch, (u64{4} << 32) | 8);
+            move_constant(scratch2, (u64{1} << 32) | 2);
+            a_.ins(work1.d2().at(0), scratch);
+            a_.ins(work1.d2().at(1), scratch2);
+            a_.sshr(v4(work0), v4(*from), Imm(31));
+            a_.and_(v16(work0), v16(work0), v16(work1));
+            a_.addv(work0.s(), v4(work0));
+            a_.umov(dst->w(), v4(work0).at(0));
+            return settle(i);
+        }
+        default: return false;
+        }
     }
 
     struct Group {
@@ -761,6 +1049,7 @@ private:
     Failed failed_;
     a64::Assembler a_;
     Label stop_;
+    Label top_; // The first operation, where a Repeat goes
     bool stop_used_ = false;
     std::vector<u32> last_use_;
     std::vector<bool> spilled_;
@@ -770,6 +1059,9 @@ private:
     std::array<bool, pool.size()> busy_{};
     std::array<bool, spill_slots> slot_busy_{};
     std::vector<u32> temps_;
+    std::array<bool, vpool_size> vbusy_{};
+    std::array<bool, vector_slots> vslot_busy_{};
+    std::vector<u32> vtemps_;
     u32 current_ = 0; // The operation being emitted
     std::vector<Group> groups_;
     u32 ended_begin_ = 0;
@@ -783,6 +1075,38 @@ struct A64Backend::Buffers {
 
 A64Backend::A64Backend() : buffers_{std::make_unique<Buffers>()} {}
 A64Backend::~A64Backend() = default;
+
+X64Routines assemble_function_routines_a64(std::span<u8> into) {
+    CodeHolder code;
+    code.init(Environment{Arch::kAArch64}, reinterpret_cast<std::uint64_t>(into.data()));
+    Failed failed;
+    code.setErrorHandler(&failed);
+    a64::Assembler a{&code};
+    X64Routines at{};
+    const u32 room = (frame_bytes + 15) & ~15u;
+    at.enter = a.offset();
+    a.stp(a64::x29, a64::x30, a64::ptr_pre(a64::sp, -64));
+    a.stp(a64::x19, a64::x20, a64::ptr(a64::sp, 16));
+    a.stp(a64::x21, a64::x22, a64::ptr(a64::sp, 32));
+    a.stp(a64::x23, a64::x24, a64::ptr(a64::sp, 48));
+    a.sub(a64::sp, a64::sp, Imm(room));
+    a.mov(state, a64::x0);
+    a.mov(jit, a64::x1);
+    a.br(a64::x2);
+    at.exit = a.offset();
+    a.add(a64::sp, a64::sp, Imm(room));
+    a.ldp(a64::x23, a64::x24, a64::ptr(a64::sp, 48));
+    a.ldp(a64::x21, a64::x22, a64::ptr(a64::sp, 32));
+    a.ldp(a64::x19, a64::x20, a64::ptr(a64::sp, 16));
+    a.ldp(a64::x29, a64::x30, a64::ptr_post(a64::sp, 64));
+    a.ret(a64::x30);
+    if (failed.failed || code.flatten() != kErrorOk || code.codeSize() > into.size()) {
+        throw std::runtime_error{"AsmJit couldn't assemble the AArch64 function routines"};
+    }
+    code.copyFlattenedData(into.data(), code.codeSize());
+    at.size = code.codeSize();
+    return at;
+}
 
 std::optional<A64Backend::Placed> A64Backend::compile(const Block& block, const A64Runtime& runtime,
                                                       std::span<u8> into) {
