@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <format>
 #include <string>
 #include <ranges>
@@ -31,6 +32,11 @@ constexpr u32 key_run_stride = 8;
 constexpr u32 key_run_length = 5;
 constexpr std::size_t key_flag_index = 15;
 constexpr u32 reg_key_xor = 0x1F402039;
+// How the drive decodes the sectors it reads next: bit 0 XORs each byte with the key's fifth, bit 1
+// then rotates it right by bits 4 to 6. The BIOS sets it to read a disc's PS2 logo, which is stored
+// XORed (docs/discoveries.md).
+constexpr u32 reg_decode = 0x1F40203A;
+constexpr std::size_t decode_key_index = 4;
 
 constexpr std::size_t read_spindle_param = 9;
 constexpr u8 spindle_speed_mask = 0x3F;
@@ -285,6 +291,20 @@ u8 Cdvd::read_speed() const {
     return dvd ? speed + dvd_speed_base : speed - 1;
 }
 
+void Cdvd::decode(std::span<u8> data) const {
+    const bool xor_key = (decode_ & 1) != 0;
+    const bool rotate = (decode_ & 2) != 0;
+    const unsigned shift = (decode_ >> 4) & 7;
+    for (u8& byte : data) {
+        if (xor_key) {
+            byte ^= key_[decode_key_index];
+        }
+        if (rotate) {
+            byte = std::rotr(byte, static_cast<int>(shift));
+        }
+    }
+}
+
 void Cdvd::load_sectors() {
     std::array<u8, sector_size> sector{};
     std::array<u8, disc_raw_sector_size> raw{};
@@ -310,6 +330,7 @@ void Cdvd::load_sectors() {
         }
 
         read_sector_(number, sector);
+        decode(sector);
         if (reading_dvd_) {
             // The second layer of a dual-layer disc numbers its sectors again from the start.
             const bool second = layout_.layer1_start && number >= *layout_.layer1_start;
@@ -549,6 +570,7 @@ u128 Cdvd::read(u32 address, unsigned bytes) {
         break;
     case reg_key_flag: value.words[0] = key_[key_flag_index]; break;
     case reg_key_xor: break; // The key isn't scrambled.
+    case reg_decode: value.words[0] = decode_; break;
     case reg_error: break;
     case reg_drive_status:
         if (disc_type_ != DiscType::None) {
@@ -577,6 +599,7 @@ void Cdvd::write(u32 address, unsigned bytes, u128 value) {
     case reg_interrupt_status: interrupt_status_ &= ~written; break;
     case reg_s_command: run_s_command(written); break;
     case reg_s_status: s_params_.push_back(written); break;
+    case reg_decode: decode_ = written; break;
     default:
         if (warned_(address)) {
             logging::warn("cdvd", "unknown {}-byte register write at {:#010x}", bytes, address);

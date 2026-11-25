@@ -359,6 +359,12 @@ started.
   does when a disc goes in. The program's name has to have that form, so a disc can't boot
   `MYGAME.ELF`. The comparison with `SYSTEM.CNF` is inferred from the routine beside the key
   check, and hasn't been tried with a mismatch.
+- **The drive decodes the PS2 logo as it reads it.** *Observed.* A disc's first 12 sectors hold
+  the logo, every byte XORed with the fifth byte of the disc's key. PS2LOGO writes 0x1F40203A
+  before reading them, and the drive hands back the sectors decoded: with bit 0 set, each byte
+  XORed with that key byte, and with bit 1, then rotated right by bits 4 to 6. The bits are
+  PCSX2's; the logo needs only the XOR. Whether the drive decodes a DVD sector's header as well as
+  its data hasn't been tried; the emulator decodes the data alone.
 - **On a DVD, the path table is at sector 257.** *Observed.* CDVDMAN ignores the path table's
   location in the volume descriptor. A homemade image without one there falls back to the menu,
   though the same files boot as a CD.

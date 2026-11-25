@@ -24,7 +24,7 @@ public:
     void serialize(StateArchive& archive) {
         archive(config_, config_area_, config_block_, disc_type_, boot_name_, n_params_, read_data_,
                 read_sector_number_, read_count_, reading_dvd_, sticky_status_, spindle_, key_,
-                s_params_, s_results_, n_command_, s_command_, interrupt_status_, n_busy_);
+                decode_, s_params_, s_results_, n_command_, s_command_, interrupt_status_, n_busy_);
         dvd_timing_.serialize(archive);
         if (archive.loading() && disc_type_ != DiscType::None && !read_sector_) {
             throw StateError{"this state had a disc in the drive, so it needs --disc"};
@@ -65,6 +65,7 @@ private:
     void start_read(bool dvd);
     void finish_seek();
     void load_sectors();
+    void decode(std::span<u8> data) const;
     u8 read_speed() const;
     void read_key();
     void build_toc();
@@ -96,6 +97,7 @@ private:
     u8 sticky_status_ = 0;
     DvdTiming dvd_timing_;
     std::array<u8, 16> key_{};
+    u8 decode_ = 0; // How read sectors are decoded (reg_decode)
     std::vector<u8> s_params_;
     std::deque<u8> s_results_;
     u8 n_command_ = 0;

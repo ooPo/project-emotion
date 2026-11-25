@@ -1774,7 +1774,9 @@ select screen but for the edges and filtered textures where `gs-probe` already f
 step or two off. So both are in what the GS is given.
 
 *Observed: the logo.* The BIOS draws the PS2 logo from the disc's first 12 sectors, each byte
-XORed with the first. Decoded that way and laid out in rows, Tekken 5's American logo makes the
+XORed with the first. (The drive was later found to do that XOR, with a byte of the disc's key, and
+the emulator to have been leaving it undone; see "Every PS2 logo was grey outlines". The streaks
+remain, now white on black.) Decoded that way and laid out in rows, Tekken 5's American logo makes the
 picture at 384 bytes a row, and Tekken Tag Tournament's European one at 344. Laid out at 384,
 the European logo gives exactly the streaks on the screen. The BIOS here is American, so it
 reads every logo 384 wide, and a US console booting this disc, which only a modchip lets it do,
@@ -2669,6 +2671,28 @@ sampled: the reflection on the car is drawn over a texture the same batch reads,
 tile read it before or after another tile drew depended on the GPU. Cut there too, the Vulkan
 GS's pictures repeat, and are the software GS's exactly, where at 150 s they had differed from
 them by 6,452 pixels; the benchmark is as fast as before, every frame the same.
+
+### Every PS2 logo was grey outlines
+
+*Observed.* Every game's PS2 logo ended as a grey band with the letters in thin outline, instead of
+white letters on black. PS2LOGO uploads the logo as a 384 by 64 texture, and the texture was the
+disc's first 12 sectors byte for byte: 0x85 where the background goes and 0x7A in the letters on
+Katamari Damacy, 0xC5 and 0x3A on Final Fantasy X. The pairs differ by 0xFF, and each disc's
+background byte is the fifth byte of its key, which OSDSYS had read just before. So the logo is
+stored XORed with that byte, and nothing was undoing it.
+
+The drive does: PS2LOGO writes 0x1F40203A before it reads the logo, which the emulator warned
+about and dropped. As PCSX2 has it, bit 0 there makes the drive XOR each byte it reads with the
+key's fifth byte, and bit 1 rotate it. With the register kept, Katamari Damacy's, Final Fantasy
+X's and Shadow of the Colossus's logos come out white on black, the blue light gathering into
+them, and the last two are the same frame. Tekken Tag Tournament's European demo still shows
+streaks, white now, for the width explained above. Every check and test is as it was.
+
+The register goes in the saved state, so older states no longer load. Remade from boot through
+the decoded logo, seven of the benchmark's scenes end on the frames they had. Gran Turismo 4's
+race is the same place with the lap timer 0.63 s further on (17.750 for 17.116): its recipe now
+reaches the checkpoint a little later in the race. The new frame is the same on one thread with
+steps cut at random, and is the one recorded.
 
 ## Still unexplained
 
