@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Measures how fast the emulator runs real games, and where its host time goes.
 
-usage: benchmark [--only <text>] [--layout one|threaded|both] [--interpreter] [--software-gs] [--jobs <n>]
+usage: benchmark [--only <text>] [--layout one|threaded|cut|both] [--interpreter] [--software-gs] [--jobs <n>]
                  [--lookahead <cycles>] [--update]
 
 Each benchmark is a scene in a game from roms/discs/, started from one of scripts/play's
@@ -22,6 +22,10 @@ host speed can't show, and its last frame, which must match the hash recorded fo
 tests/system/scenes.txt with any number of threads. The frame is saved as frame.png beside the
 run's log. --update records new hashes, after a change that's meant to alter them; check the
 frames by eye first.
+
+--layout cut runs on one thread with the domains' steps cut short at random, from a fixed seed
+(--cut-steps), as a host that scheduled them differently would: speed aside, nothing may change,
+so its frames are held to the same hashes. It takes the timing of a one-thread run, a little worse.
 
 --lookahead runs with a different lookahead, as a probe: a scene whose pictures per second or
 frame change with it depends on how promptly the domains hear from each other.
@@ -67,7 +71,7 @@ FORMAT_PRESSES = [("cross", 8_000_000_000), ("cross", 10_500_000_000), ("left", 
                   ("cross", 13_000_000_000)]
 FORMAT_CYCLES = 16_000_000_000
 
-LAYOUTS = {"one": ["--one-thread"], "threaded": []}
+LAYOUTS = {"one": ["--one-thread"], "threaded": [], "cut": ["--one-thread", "--cut-steps", "1"]}
 GS_FLAGS = []  # ["--software-gs"] to draw on the CPU
 
 
@@ -272,7 +276,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--only", default="")
-    parser.add_argument("--layout", choices=["one", "threaded", "both"], default="threaded")
+    parser.add_argument("--layout", choices=["one", "threaded", "cut", "both"], default="threaded")
     parser.add_argument("--interpreter", action="store_true")
     parser.add_argument("--software-gs", action="store_true")
     parser.add_argument("--jobs", type=int, default=3, help="states made at once")
