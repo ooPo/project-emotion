@@ -50,6 +50,28 @@ const char* name_of(Op op) {
     case Op::Exit: return "exit";
     case Op::ExitIf: return "exit_if";
     case Op::Stop: return "stop";
+    case Op::VLoad: return "vload";
+    case Op::VStore: return "vstore";
+    case Op::VLoadHost: return "vload_host";
+    case Op::VStoreHost: return "vstore_host";
+    case Op::VSplat: return "vsplat";
+    case Op::VShuffle: return "vshuffle";
+    case Op::VAnd: return "vand";
+    case Op::VOr: return "vor";
+    case Op::VXor: return "vxor";
+    case Op::VAndNot: return "vandnot";
+    case Op::VAddF: return "vaddf";
+    case Op::VSubF: return "vsubf";
+    case Op::VMulF: return "vmulf";
+    case Op::VEqF: return "veqf";
+    case Op::VNeF: return "vnef";
+    case Op::VEq32: return "veq32";
+    case Op::VGt32: return "vgt32";
+    case Op::VSub32: return "vsub32";
+    case Op::VSar32: return "vsar32";
+    case Op::VToInt: return "vtoint";
+    case Op::VFromInt: return "vfromint";
+    case Op::VMask: return "vmask";
     }
     return "?";
 }

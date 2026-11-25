@@ -1,5 +1,7 @@
 #include "jit/ir_eval.h"
 
+#include <array>
+#include <bit>
 #include <cstring>
 #include <vector>
 
@@ -36,11 +38,39 @@ void store_to(u8* at, u64 value, u8 size) {
     std::memcpy(at, &value, size); // Little-endian, as both hosts are
 }
 
+using Lanes = std::array<u32, 4>;
+
+float as_float(u32 bits) {
+    return std::bit_cast<float>(bits);
+}
+u32 as_bits(float value) {
+    return std::bit_cast<u32>(value);
+}
+
+// Each lane of the result from the same lanes of a and b.
+template <typename Lane> Lanes lanewise(const Lanes& a, const Lanes& b, Lane lane) {
+    Lanes out{};
+    for (u32 n = 0; n < 4; ++n) {
+        out[n] = lane(a[n], b[n]);
+    }
+    return out;
+}
+
+u32 truncated(float value) {
+    if (value >= 2147483648.0f) {
+        return 0x7FFFFFFF;
+    }
+    if (value < -2147483648.0f || value != value) {
+        return 0x80000000;
+    }
+    return static_cast<u32>(static_cast<s32>(value));
+}
+
 class Evaluator {
 public:
     Evaluator(const Block& block, const EvalContext& context)
         : ops_{block.operations}, cx_{context}, values_(block.operations.size()),
-          end_of_(block.operations.size()) {
+          vectors_(block.operations.size()), end_of_(block.operations.size()) {
         std::vector<u32> open;
         for (u32 i = 0; i < ops_.size(); ++i) {
             if (ops_[i].op == Op::Begin) {
@@ -148,6 +178,7 @@ public:
                 }
                 break;
             case Op::Stop: return 0;
+            default: vector(i, o); break;
             }
             if (fall_back) {
                 // The group's fallback, then on after its end.
@@ -163,6 +194,78 @@ public:
     }
 
 private:
+    void vector(u32 i, const Operation& o) {
+        const auto va = [&] { return vectors_[o.a]; };
+        const auto vb = [&] { return vectors_[o.b]; };
+        const auto floats = [&](auto lane) {
+            return lanewise(va(), vb(), [&](u32 x, u32 y) {
+                return as_bits(lane(as_float(x), as_float(y)));
+            });
+        };
+        const auto mask = [](bool set) { return set ? 0xFFFFFFFFu : 0u; };
+        Lanes& out = vectors_[i];
+        switch (o.op) {
+        case Op::VLoad: std::memcpy(out.data(), cx_.state + o.imm, 16); break;
+        case Op::VStore: std::memcpy(cx_.state + o.imm, va().data(), 16); break;
+        case Op::VLoadHost:
+            std::memcpy(out.data(), reinterpret_cast<const u8*>(values_[o.a]), 16);
+            break;
+        case Op::VStoreHost:
+            std::memcpy(reinterpret_cast<u8*>(values_[o.a]), vb().data(), 16);
+            break;
+        case Op::VSplat: out.fill(static_cast<u32>(values_[o.a])); break;
+        case Op::VShuffle:
+            for (u32 n = 0; n < 4; ++n) {
+                out[n] = va()[(o.imm >> (2 * n)) & 3];
+            }
+            break;
+        case Op::VAnd: out = lanewise(va(), vb(), [](u32 x, u32 y) { return x & y; }); break;
+        case Op::VOr: out = lanewise(va(), vb(), [](u32 x, u32 y) { return x | y; }); break;
+        case Op::VXor: out = lanewise(va(), vb(), [](u32 x, u32 y) { return x ^ y; }); break;
+        case Op::VAndNot: out = lanewise(va(), vb(), [](u32 x, u32 y) { return x & ~y; }); break;
+        case Op::VAddF: out = floats([](float x, float y) { return x + y; }); break;
+        case Op::VSubF: out = floats([](float x, float y) { return x - y; }); break;
+        case Op::VMulF: out = floats([](float x, float y) { return x * y; }); break;
+        case Op::VEqF:
+            out = lanewise(va(), vb(),
+                           [&](u32 x, u32 y) { return mask(as_float(x) == as_float(y)); });
+            break;
+        case Op::VNeF:
+            out = lanewise(va(), vb(),
+                           [&](u32 x, u32 y) { return mask(as_float(x) != as_float(y)); });
+            break;
+        case Op::VEq32: out = lanewise(va(), vb(), [&](u32 x, u32 y) { return mask(x == y); }); break;
+        case Op::VGt32:
+            out = lanewise(va(), vb(), [&](u32 x, u32 y) {
+                return mask(static_cast<s32>(x) > static_cast<s32>(y));
+            });
+            break;
+        case Op::VSub32: out = lanewise(va(), vb(), [](u32 x, u32 y) { return x - y; }); break;
+        case Op::VSar32:
+            for (u32 n = 0; n < 4; ++n) {
+                out[n] = static_cast<u32>(static_cast<s32>(va()[n]) >> (o.imm & 31));
+            }
+            break;
+        case Op::VToInt:
+            for (u32 n = 0; n < 4; ++n) {
+                out[n] = truncated(as_float(va()[n]));
+            }
+            break;
+        case Op::VFromInt:
+            for (u32 n = 0; n < 4; ++n) {
+                out[n] = as_bits(static_cast<float>(static_cast<s32>(va()[n])));
+            }
+            break;
+        case Op::VMask:
+            values_[i] = 0;
+            for (u32 n = 0; n < 4; ++n) {
+                values_[i] |= u64{va()[n] >> 31} << (3 - n);
+            }
+            break;
+        default: break;
+        }
+    }
+
     void store_pc(u32 address) {
         store_to(cx_.state + cx_.pc_offset, address, 4);
         store_to(cx_.state + cx_.next_pc_offset, address + 4, 4);
@@ -200,6 +303,7 @@ private:
     const std::vector<Operation>& ops_;
     const EvalContext& cx_;
     std::vector<u64> values_;
+    std::vector<Lanes> vectors_;
     std::vector<u32> end_of_;
     u32 reported_ = 0;
 };

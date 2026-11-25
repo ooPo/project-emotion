@@ -311,6 +311,16 @@ In stages, each ending with every test passing and every frame the same:
    floats too and gives x86-64's results bit for bit, then the vector operations in NEON and VU
    blocks compiled there, tested under qemu, with the fast-float test no longer x86-64's alone.
 
+## Stage 6, progress
+
+**Step 1, 2026-11-24, done.** `ir.h` has the vector operations, `ir_eval.cpp` runs them lane by
+lane in C++, and `ir_x64.cpp` lowers them to SSE2, with fourteen XMM registers for values, XMM14
+and XMM15 for working, and sixteen sixteen-byte slots in the frame for vectors that outlive a
+call, as no XMM register survives one. `backend_test` runs 2,000 random blocks of them, compiled
+and evaluated in the PS2's float mode, from floats of every size and none infinite or NaN, and
+holds every word they leave to be the same; breaking FTOI's fix-up, a compare, a shift or AND-NOT
+each fails it. AArch64 declines vector blocks until step 3.
+
 ## Decided
 
 Naomi, 2026-11-24:

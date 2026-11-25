@@ -83,7 +83,7 @@ constexpr s32 multiplier_free_offset(u32 pipe) {
 // Blocks run inside the trampoline's frame: RBX holds the guest state, RBP the JIT, R12 an exit's
 // target, R14 the cycles already reported, and R15 the tables of fast pages. RSP stays put, this far below the frame's top, with the IR back end's
 // spill slots at its bottom.
-constexpr u8 frame_size = 64 + ir::spill_slots * 8;
+constexpr u32 frame_size = 64 + ir::frame_bytes;
 
 constexpr s32 load_table_offset = static_cast<s32>(offsetof(EeJit::FastPages, load));
 constexpr s32 store_table_offset = static_cast<s32>(offsetof(EeJit::FastPages, store));
@@ -1075,7 +1075,7 @@ void EeJit::write_trampoline() {
         static_cast<s32>(offsetof(EeState, cop0) + cop0::count * sizeof(u32)),
         static_cast<s32>(offsetof(EeState, cop0) + cop0::compare * sizeof(u32)),
     };
-    const EeRoutines at = assemble_ee_routines(code_, check, ir::spill_slots * 8,
+    const EeRoutines at = assemble_ee_routines(code_, check, ir::frame_bytes,
                                                reinterpret_cast<const void*>(&call_chain));
     enter_ = reinterpret_cast<u64 (*)(EeState*, EeJit*, const u8*, FastPages*)>(code_.data() +
                                                                                 at.enter);
@@ -1114,7 +1114,7 @@ void EeJit::register_unwind_info() {
     out.push_back(0);    // Addresses are absolute
     out.push_back(0x0C); // DW_CFA_def_cfa: SP + the frame
     put_uleb(out, 31);
-    put_uleb(out, 64 + ((ir::spill_slots * 8 + 8 + 15) & ~15u));
+    put_uleb(out, 64 + ((ir::frame_bytes + 8 + 15) & ~15u));
     // DW_CFA_offset for each saved register, in units of 8 below the CFA.
     constexpr std::array<std::pair<u8, u8>, 8> saved{
         {{29, 8}, {30, 7}, {19, 6}, {20, 5}, {21, 4}, {22, 3}, {23, 2}, {24, 1}}};

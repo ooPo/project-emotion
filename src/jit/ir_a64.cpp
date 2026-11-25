@@ -743,6 +743,7 @@ private:
             a_.mov(a64::x0, a64::xzr);
             jump_to(rt_.exit);
             return true;
+        default: return false; // Vectors, which come to AArch64 in stage 6's third step
         }
         return false;
     }

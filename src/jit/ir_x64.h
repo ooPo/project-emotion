@@ -15,10 +15,14 @@
 // the frame the guest JIT's trampoline sets up: RBX holds the state, RBP the JIT, R14 the cycles
 // already reported, as counted minus R14 is what isn't, and R15 the fast-page tables. A dynamic
 // exit leaves its target in R12 for the link check. RSP stays put, with `spill_slots` eight-byte
-// slots at its bottom for values that must outlive a call.
+// slots at its bottom for values that must outlive a call, and `vector_slots` sixteen-byte ones
+// above them for vectors.
 namespace ir {
 
 inline constexpr u32 spill_slots = 16;
+// And sixteen-byte ones for vectors above them, and the room both take.
+inline constexpr u32 vector_slots = 16;
+inline constexpr u32 frame_bytes = spill_slots * 8 + vector_slots * 16;
 
 // What the guest's JIT provides that compiled code goes through.
 struct X64Runtime {

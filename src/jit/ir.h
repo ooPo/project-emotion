@@ -12,9 +12,10 @@
 // guest code, and a back end turns into host code. It knows no guest: guest registers are state
 // at offsets from the state pointer, and what only a guest's interpreter can do is a call out.
 //
-// A block is a list of operations. Each that produces something produces one 64-bit value, named
-// by its index; a 32-bit operation sign-extends its result, as MIPS does. Operations run in
-// order, except that a guard jumps to its group's fallback and an exit leaves the block.
+// A block is a list of operations. Each that produces something produces one value, named by its
+// index: 64 bits, where a 32-bit operation sign-extends its result, as MIPS does, or, for the
+// vector operations, 128 bits as four 32-bit lanes, X lowest. Operations run in order, except that
+// a guard jumps to its group's fallback and an exit leaves the block.
 namespace ir {
 
 using Value = u32;
@@ -77,7 +78,37 @@ enum class Op : u8 {
     Exit,
     ExitIf, // The same if b != 0, else on
     Stop,   // The interpreter left everything as it should be: back to the run, reported
+
+    // Vectors: four 32-bit lanes. The float operations run in the host's float mode, which the
+    // guest's JIT sets, and are given no infinities or NaNs, on which the hosts differ.
+    VLoad,      // 16 bytes from the state at offset imm
+    VStore,     // a to the state at offset imm
+    VLoadHost,  // 16 bytes from host address a
+    VStoreHost, // b to host address a
+    VSplat,     // The low word of a, in every lane
+    VShuffle,   // Lane n is a's lane (imm >> 2n) & 3
+    VAnd,       // a & b
+    VOr,        // a | b
+    VXor,       // a ^ b
+    VAndNot,    // a & ~b
+    VAddF,      // a + b, as floats
+    VSubF,      // a - b, as floats
+    VMulF,      // a * b, as floats
+    VEqF,       // All ones in each lane where a == b as floats, else zero
+    VNeF,       // All ones where a != b as floats
+    VEq32,      // All ones where a == b as integers
+    VGt32,      // All ones where a > b as signed integers
+    VSub32,     // a - b, as integers
+    VSar32,     // a >> (imm & 31), arithmetic, in each lane
+    VToInt,     // a's floats as integers, truncated, and limited to the integers' range
+    VFromInt,   // a's integers as floats
+    VMask,      // Each lane's sign as a bit, X as 8, Y 4, Z 2 and W 1, as a 64-bit value
 };
+
+// Whether an operation's value is a vector.
+inline bool is_vector(Op op) {
+    return op >= Op::VLoad && op != Op::VStore && op != Op::VStoreHost && op != Op::VMask;
+}
 
 // An argument to a call: a value, a constant, or the state or the JIT.
 struct Arg {

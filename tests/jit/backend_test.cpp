@@ -1,12 +1,17 @@
+#include "common/host_float.h"
 #include "ee/ee_link.h"
+#include "jit/ir_eval.h"
 #include "jit/ir_a64.h"
 #include "jit/ir_x64.h"
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 
+#include <sys/mman.h>
+
 #include <algorithm>
 #include <array>
+#include <deque>
 #include <random>
 #include <span>
 #include <vector>
@@ -187,3 +192,177 @@ TEST_CASE("both back ends compile any well-formed block") {
         CHECK(on_a64->size % 4 == 0);
     }
 }
+
+#if defined(__x86_64__)
+
+namespace {
+
+struct NoChain {
+    const u8* code;
+    void* pages;
+};
+NoChain no_chain(void*, void*, u32, void*) {
+    return {nullptr, nullptr};
+}
+
+// Floats a lane may start with: zeros, denormals, and normal values of every size, but no
+// infinities or NaNs, which the float operations aren't given.
+u32 random_float(std::mt19937& random) {
+    const auto next = [&] { return static_cast<u32>(random()); };
+    const u32 sign = (next() & 1) << 31;
+    switch (next() % 6) {
+    case 0: return sign;
+    case 1: return sign | (next() & 0x7FFFFF); // Denormal, or zero
+    case 2: return sign | ((1 + next() % 254) << 23) | (next() & 0x7FFFFF);
+    case 3: return sign | ((120 + next() % 16) << 23) | (next() & 0x7FFFFF); // Near one
+    case 4: return sign | ((150 + next() % 10) << 23);                       // Near 2^31
+    default: return sign | ((250 + next() % 5) << 23) | (next() & 0x7FFFFF); // Huge
+    }
+}
+
+// A block of vector operations at random, over a state of 64 quadwords whose first 32 hold
+// floats and the rest anything: floats come only from there and from float operations, which give
+// no infinities or NaNs in the PS2's mode, and everything else is stored, compared or masked.
+ir::Block random_vector_block(std::mt19937& random) {
+    using ir::Op;
+    const auto pick = [&](u32 count) { return static_cast<u32>(random() % count); };
+    ir::Block block;
+    std::vector<ir::Value> floats;
+    std::vector<ir::Value> vectors;
+    const auto add = [&](ir::Operation o) { return block.add(o); };
+    const auto recent = [&](const std::vector<ir::Value>& from) {
+        return from[from.size() - 1 - pick(static_cast<u32>(std::min<std::size_t>(from.size(), 4)))];
+    };
+    const auto any_float = [&] { return recent(floats); };
+    const auto any_vector = [&] {
+        return pick(2) == 0 || vectors.empty() ? any_float() : recent(vectors);
+    };
+    const auto fn = reinterpret_cast<const void*>(&dummy);
+    for (u32 i = 0; i < 4; ++i) {
+        floats.push_back(add({.op = Op::VLoad, .imm = pick(32) * 16}));
+    }
+    const u32 length = 10 + pick(60);
+    for (u32 n = 0; n < length; ++n) {
+        switch (pick(14)) {
+        case 0: floats.push_back(add({.op = Op::VLoad, .imm = pick(32) * 16})); break;
+        case 1: vectors.push_back(add({.op = Op::VLoad, .imm = (32 + pick(32)) * 16})); break;
+        case 2:
+            add({.op = Op::VStore, .a = any_vector(), .imm = (32 + pick(32)) * 16});
+            break;
+        case 3: {
+            const ir::Value at = add({.op = Op::StateAddr, .imm = (32 + pick(32)) * 16});
+            if (pick(2) == 0) {
+                add({.op = Op::VStoreHost, .a = at, .b = any_vector()});
+            } else {
+                vectors.push_back(add({.op = Op::VLoadHost, .a = at}));
+            }
+            break;
+        }
+        case 4: {
+            const ir::Value word = add({.op = Op::Load, .size = 4, .imm = pick(128) * 4});
+            floats.push_back(add({.op = Op::VSplat, .a = word}));
+            break;
+        }
+        case 5: floats.push_back(add({.op = Op::VShuffle, .a = any_float(), .imm = pick(256)})); break;
+        case 6: {
+            const Op op = std::array{Op::VAddF, Op::VSubF, Op::VMulF}[pick(3)];
+            floats.push_back(add({.op = op, .a = any_float(), .b = any_float()}));
+            break;
+        }
+        case 7: {
+            const Op op = std::array{Op::VEqF, Op::VNeF}[pick(2)];
+            vectors.push_back(add({.op = op, .a = any_float(), .b = any_float()}));
+            break;
+        }
+        case 8: {
+            const Op op = std::array{Op::VAnd, Op::VOr, Op::VXor, Op::VAndNot, Op::VEq32,
+                                     Op::VGt32, Op::VSub32}[pick(7)];
+            vectors.push_back(add({.op = op, .a = any_vector(), .b = any_vector()}));
+            break;
+        }
+        case 9: vectors.push_back(add({.op = Op::VSar32, .a = any_vector(), .imm = pick(32)})); break;
+        case 10: vectors.push_back(add({.op = Op::VToInt, .a = any_float()})); break;
+        case 11: floats.push_back(add({.op = Op::VFromInt, .a = any_vector()})); break;
+        case 12: {
+            const ir::Value mask = add({.op = Op::VMask, .a = any_vector()});
+            add({.op = Op::Store, .size = 8, .a = mask, .imm = 0x400 + pick(64) * 8});
+            break;
+        }
+        default:
+            // Nothing outlives a call in a register, so the vectors live on go to their slots.
+            add({.op = Op::Call, .size = 0, .call = fn, .call_args = {{ir::Arg::Kind::constant, 1}}});
+            break;
+        }
+    }
+    // The last floats kept, so that the float operations' results are seen.
+    for (std::size_t n = floats.size() >= 4 ? floats.size() - 4 : 0; n < floats.size(); ++n) {
+        add({.op = Op::VStore, .a = floats[n], .imm = (32 + pick(32)) * 16});
+    }
+    add({.op = Op::Exit, .imm = 0x100000});
+    return block;
+}
+
+} // namespace
+
+TEST_CASE("x86-64's vector operations do what the evaluator does") {
+    constexpr std::size_t code_size = 1024 * 1024;
+    void* memory = mmap(nullptr, code_size, PROT_READ | PROT_WRITE | PROT_EXEC,
+                        MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    REQUIRE(memory != MAP_FAILED);
+    const std::span<u8> code{static_cast<u8*>(memory), code_size};
+
+    // Exits find no link, and their chain() goes nowhere, so each block returns after one run.
+    u64 epoch = 1;
+    u64 remaining = 0;
+    u64 linked = 0;
+    u64 instructions = 0;
+    const EeLinkCheck check{0, 8, 16, 20, 24, &epoch, &remaining, &linked, &instructions, 0, 4};
+    const EeRoutines at = assemble_ee_routines_x64(code, check, ir::frame_bytes,
+                                                   reinterpret_cast<const void*>(&no_chain));
+    using Enter = u64 (*)(u8*, void*, const u8*, void*);
+    const auto enter = reinterpret_cast<Enter>(code.data() + at.enter);
+    std::deque<std::array<u64, 4>> links;
+    const ir::X64Runtime runtime{0x7F0,
+                                 0x7F4,
+                                 0,
+                                 0,
+                                 12,
+                                 4096,
+                                 code.data() + at.exit,
+                                 {code.data() + at.link_checks[0], code.data() + at.link_checks[1]},
+                                 code.data() + at.unlinked,
+                                 [&] { return reinterpret_cast<u64>(links.emplace_back().data()); }};
+    ir::X64Backend x64;
+
+    for (u32 seed = 1; seed <= 2000; ++seed) {
+        INFO("seed " << seed);
+        std::mt19937 random{seed};
+        const ir::Block block = random_vector_block(random);
+        INFO(ir::describe(block));
+
+        std::array<u32, 512> start{};
+        for (u32 n = 0; n < 128; ++n) {
+            start[n] = random_float(random);
+        }
+        for (u32 n = 128; n < 512; ++n) {
+            start[n] = static_cast<u32>(random());
+        }
+        std::array<u32, 512> evaluated = start;
+        std::array<u32, 512> compiled = start;
+
+        const auto placed = x64.compile(block, runtime, code.subspan(64 * 1024));
+        REQUIRE(placed);
+        const host_float::Mode mode{host_float::ps2_mode};
+        const ir::EvalContext context{reinterpret_cast<u8*>(evaluated.data()), nullptr, nullptr,
+                                      0x7F0, 0x7F4, 0, 0, 12, 4096};
+        ir::evaluate(block, context);
+        enter(reinterpret_cast<u8*>(compiled.data()), nullptr, code.data() + 64 * 1024, nullptr);
+        for (u32 n = 0; n < 512; ++n) {
+            INFO("word " << n);
+            REQUIRE(evaluated[n] == compiled[n]);
+        }
+    }
+    munmap(memory, code_size);
+}
+
+#endif

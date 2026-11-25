@@ -12,12 +12,24 @@ namespace {
 
 using namespace asmjit;
 using x86::Gp;
+using Vec = x86::Xmm;
 
-// Where a value is: in a register, in a spill slot, a constant not yet in either, or nowhere.
+// Where a value is: in a register, in a spill slot, a constant not yet in either, or nowhere. A
+// vector's register and slot are of its own kinds.
 struct Home {
-    enum class Kind : u8 { none, reg, slot, constant } kind = Kind::none;
+    enum class Kind : u8 { none, reg, slot, constant, vreg, vslot } kind = Kind::none;
     u32 index = 0; // Of the register in the pool, or of the slot
 };
+
+// Four bits in movmskps's order, X lowest, reversed into the IR's, X highest.
+constexpr std::array<u8, 16> lane_order = [] {
+    std::array<u8, 16> order{};
+    for (u32 bits = 0; bits < 16; ++bits) {
+        order[bits] = static_cast<u8>(((bits & 1) << 3) | ((bits & 2) << 1) | ((bits & 4) >> 1) |
+                                      ((bits & 8) >> 3));
+    }
+    return order;
+}();
 
 bool fits_imm32(u64 value) {
     const auto s = static_cast<s64>(value);
@@ -67,6 +79,10 @@ private:
     // R12 and R13 for exits' targets.
     static constexpr std::array<x86::Gp, 8> pool{x86::rax, x86::rdx, x86::rsi, x86::rdi,
                                                  x86::r8,  x86::r9,  x86::r10, x86::r11};
+    // Vectors' registers; XMM14 and XMM15 are kept free for working.
+    static constexpr std::array<x86::Xmm, 14> vpool{
+        x86::xmm0, x86::xmm1, x86::xmm2,  x86::xmm3,  x86::xmm4,  x86::xmm5,  x86::xmm6,
+        x86::xmm7, x86::xmm8, x86::xmm9, x86::xmm10, x86::xmm11, x86::xmm12, x86::xmm13};
 
     void analyse() {
         Liveness l = ir::analyse(block_);
@@ -85,6 +101,10 @@ private:
                 busy_[homes_[v].index] = false;
             } else if (homes_[v].kind == Home::Kind::slot) {
                 slot_busy_[homes_[v].index] = false;
+            } else if (homes_[v].kind == Home::Kind::vreg) {
+                vbusy_[homes_[v].index] = false;
+            } else if (homes_[v].kind == Home::Kind::vslot) {
+                vslot_busy_[homes_[v].index] = false;
             } else {
                 return;
             }
@@ -116,6 +136,96 @@ private:
             busy_[temp] = false;
         }
         temps_.clear();
+        for (const u32 temp : vtemps_) {
+            vbusy_[temp] = false;
+        }
+        vtemps_.clear();
+    }
+
+    // The same for vectors: a free register, or one a value the current operation doesn't use
+    // gives up for a slot.
+    std::optional<u32> free_vregister() {
+        for (u32 r = 0; r < vpool.size(); ++r) {
+            if (!vbusy_[r]) {
+                vbusy_[r] = true;
+                return r;
+            }
+        }
+        for (u32 v = 0; v < current_; ++v) {
+            if (homes_[v].kind != Home::Kind::vreg || used_now(v)) {
+                continue;
+            }
+            const auto slot = free_vslot();
+            if (!slot) {
+                return std::nullopt;
+            }
+            const u32 r = homes_[v].index;
+            a_.movdqu(vslot_mem(*slot), vpool[r]);
+            homes_[v] = {Home::Kind::vslot, *slot};
+            return r;
+        }
+        return std::nullopt;
+    }
+    std::optional<u32> free_vslot() {
+        for (u32 s = 0; s < vector_slots; ++s) {
+            if (!vslot_busy_[s]) {
+                vslot_busy_[s] = true;
+                return s;
+            }
+        }
+        return std::nullopt;
+    }
+    static x86::Mem vslot_mem(u32 slot) {
+        return x86::xmmword_ptr(x86::rsp, static_cast<s32>(spill_slots * 8 + slot * 16));
+    }
+    std::optional<Vec> vtemp() {
+        const auto r = free_vregister();
+        if (!r) {
+            return std::nullopt;
+        }
+        vtemps_.push_back(*r);
+        return vpool[*r];
+    }
+    std::optional<Vec> vresult(u32 i) {
+        const auto r = free_vregister();
+        if (!r) {
+            return std::nullopt;
+        }
+        homes_[i] = {Home::Kind::vreg, *r};
+        return vpool[*r];
+    }
+    // A vector in a register, from its slot for this operation if need be.
+    std::optional<Vec> in_vreg(Value v) {
+        if (homes_[v].kind == Home::Kind::vreg) {
+            return vpool[homes_[v].index];
+        }
+        const auto t = vtemp();
+        if (!t) {
+            return std::nullopt;
+        }
+        a_.movdqu(*t, vslot_mem(homes_[v].index));
+        return t;
+    }
+    // A register holding vector `v` that result `i` may overwrite.
+    std::optional<Vec> vtake(Value v, u32 i) {
+        const Operation& o = ops_[i];
+        const int uses = (o.a == v) + (o.b == v) + (o.c == v);
+        if (homes_[v].kind == Home::Kind::vreg && last_use_[v] == i && uses == 1) {
+            const u32 r = homes_[v].index;
+            homes_[v].kind = Home::Kind::none;
+            homes_[i] = {Home::Kind::vreg, r};
+            return vpool[r];
+        }
+        const auto dst = vresult(i);
+        if (!dst) {
+            return std::nullopt;
+        }
+        if (homes_[v].kind == Home::Kind::vreg) {
+            a_.movaps(*dst, vpool[homes_[v].index]);
+        } else {
+            a_.movdqu(*dst, vslot_mem(homes_[v].index));
+        }
+        return dst;
     }
 
     std::optional<u32> free_register() {
@@ -288,6 +398,16 @@ private:
 
     // Once result `i` is computed: a value that outlives a call goes to a slot.
     bool settle(u32 i) {
+        if (spilled_[i] && homes_[i].kind == Home::Kind::vreg) {
+            const auto slot = free_vslot();
+            if (!slot) {
+                return false;
+            }
+            a_.movdqu(vslot_mem(*slot), vpool[homes_[i].index]);
+            vbusy_[homes_[i].index] = false;
+            homes_[i] = {Home::Kind::vslot, *slot};
+            return true;
+        }
         if (!spilled_[i] || homes_[i].kind != Home::Kind::reg) {
             return true;
         }
@@ -750,8 +870,153 @@ private:
             a_.xor_(x86::eax, x86::eax);
             a_.jmp(Imm(reinterpret_cast<std::uint64_t>(rt_.exit)));
             return true;
+        default: return vector(i, o);
         }
         return false;
+    }
+
+    // A two-operand vector operation, into a register holding a.
+    template <typename Emit> bool vbinary(u32 i, const Operation& o, Emit emit) {
+        const auto dst = vtake(o.a, i);
+        const auto b = dst ? in_vreg(o.b) : std::nullopt;
+        if (!b) {
+            return false;
+        }
+        emit(*dst, *b);
+        return settle(i);
+    }
+
+    bool vector(u32 i, const Operation& o) {
+        switch (o.op) {
+        case Op::VLoad: {
+            const auto dst = vresult(i);
+            if (!dst) {
+                return false;
+            }
+            a_.movdqu(*dst, x86::xmmword_ptr(x86::rbx, static_cast<s32>(o.imm)));
+            return settle(i);
+        }
+        case Op::VStore: {
+            const auto value = in_vreg(o.a);
+            if (!value) {
+                return false;
+            }
+            a_.movdqu(x86::xmmword_ptr(x86::rbx, static_cast<s32>(o.imm)), *value);
+            return true;
+        }
+        case Op::VLoadHost: {
+            const auto at = in_reg(o.a);
+            const auto dst = at ? vresult(i) : std::nullopt;
+            if (!dst) {
+                return false;
+            }
+            a_.movdqu(*dst, x86::xmmword_ptr(*at));
+            return settle(i);
+        }
+        case Op::VStoreHost: {
+            const auto at = in_reg(o.a);
+            const auto value = at ? in_vreg(o.b) : std::nullopt;
+            if (!value) {
+                return false;
+            }
+            a_.movdqu(x86::xmmword_ptr(*at), *value);
+            return true;
+        }
+        case Op::VSplat: {
+            const auto value = in_reg(o.a);
+            const auto dst = value ? vresult(i) : std::nullopt;
+            if (!dst) {
+                return false;
+            }
+            a_.movd(*dst, value->r32());
+            a_.pshufd(*dst, *dst, Imm(0));
+            return settle(i);
+        }
+        case Op::VShuffle: {
+            const auto from = in_vreg(o.a);
+            const auto dst = from ? vresult(i) : std::nullopt;
+            if (!dst) {
+                return false;
+            }
+            a_.pshufd(*dst, *from, Imm(o.imm & 0xFF));
+            return settle(i);
+        }
+        case Op::VAnd: return vbinary(i, o, [&](const Vec& d, const Vec& b) { a_.pand(d, b); });
+        case Op::VOr: return vbinary(i, o, [&](const Vec& d, const Vec& b) { a_.por(d, b); });
+        case Op::VXor: return vbinary(i, o, [&](const Vec& d, const Vec& b) { a_.pxor(d, b); });
+        case Op::VAndNot: {
+            // PANDN inverts its destination: ~b & a.
+            const auto a = in_vreg(o.a);
+            const auto b = a ? in_vreg(o.b) : std::nullopt;
+            const auto dst = b ? vresult(i) : std::nullopt;
+            if (!dst) {
+                return false;
+            }
+            a_.movaps(x86::xmm14, *b);
+            a_.pandn(x86::xmm14, *a);
+            a_.movaps(*dst, x86::xmm14);
+            return settle(i);
+        }
+        case Op::VAddF: return vbinary(i, o, [&](const Vec& d, const Vec& b) { a_.addps(d, b); });
+        case Op::VSubF: return vbinary(i, o, [&](const Vec& d, const Vec& b) { a_.subps(d, b); });
+        case Op::VMulF: return vbinary(i, o, [&](const Vec& d, const Vec& b) { a_.mulps(d, b); });
+        case Op::VEqF:
+            return vbinary(i, o, [&](const Vec& d, const Vec& b) { a_.cmpps(d, b, Imm(0)); });
+        case Op::VNeF:
+            return vbinary(i, o, [&](const Vec& d, const Vec& b) { a_.cmpps(d, b, Imm(4)); });
+        case Op::VEq32:
+            return vbinary(i, o, [&](const Vec& d, const Vec& b) { a_.pcmpeqd(d, b); });
+        case Op::VGt32:
+            return vbinary(i, o, [&](const Vec& d, const Vec& b) { a_.pcmpgtd(d, b); });
+        case Op::VSub32: return vbinary(i, o, [&](const Vec& d, const Vec& b) { a_.psubd(d, b); });
+        case Op::VSar32: {
+            const auto dst = vtake(o.a, i);
+            if (!dst) {
+                return false;
+            }
+            a_.psrad(*dst, Imm(o.imm & 31));
+            return settle(i);
+        }
+        case Op::VToInt: {
+            // CVTTPS2DQ gives 0x80000000 for any lane out of range; a positive one becomes the
+            // largest integer.
+            const auto from = in_vreg(o.a);
+            const auto dst = from ? vresult(i) : std::nullopt;
+            if (!dst) {
+                return false;
+            }
+            a_.cvttps2dq(*dst, *from);
+            a_.pcmpeqd(x86::xmm15, x86::xmm15);
+            a_.pslld(x86::xmm15, Imm(31));
+            a_.pcmpeqd(x86::xmm15, *dst); // Out of range
+            a_.movaps(x86::xmm14, *from);
+            a_.psrad(x86::xmm14, Imm(31)); // Negative
+            a_.pandn(x86::xmm14, x86::xmm15);
+            a_.pxor(*dst, x86::xmm14);
+            return settle(i);
+        }
+        case Op::VFromInt: {
+            const auto from = in_vreg(o.a);
+            const auto dst = from ? vresult(i) : std::nullopt;
+            if (!dst) {
+                return false;
+            }
+            a_.cvtdq2ps(*dst, *from);
+            return settle(i);
+        }
+        case Op::VMask: {
+            const auto from = in_vreg(o.a);
+            const auto dst = from ? result(i) : std::nullopt;
+            if (!dst) {
+                return false;
+            }
+            a_.movmskps(dst->r32(), *from);
+            a_.mov(x86::rcx, Imm(reinterpret_cast<std::uint64_t>(lane_order.data())));
+            a_.movzx(dst->r32(), x86::byte_ptr(x86::rcx, *dst));
+            return settle(i);
+        }
+        default: return false;
+        }
     }
 
     struct Group {
@@ -775,6 +1040,9 @@ private:
     std::array<bool, pool.size()> busy_{};
     std::array<bool, spill_slots> slot_busy_{};
     std::vector<u32> temps_;
+    std::array<bool, vpool.size()> vbusy_{};
+    std::array<bool, vector_slots> vslot_busy_{};
+    std::vector<u32> vtemps_;
     u32 current_ = 0; // The operation being emitted
     std::vector<Group> groups_;
     u32 ended_begin_ = 0;
