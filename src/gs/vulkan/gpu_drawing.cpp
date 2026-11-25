@@ -11,6 +11,8 @@ namespace {
 
 constexpr std::size_t most_in_a_batch = 2048;
 constexpr std::size_t page_bytes = Vram::size / VramPages::count;
+// How often a thread with tasks set aside and nothing else to do looks for their pages.
+constexpr std::chrono::microseconds set_aside_poll{200};
 
 } // namespace
 
@@ -105,33 +107,135 @@ void GpuDrawing::run(const std::stop_token& stop) {
     for (;;) {
         {
             std::unique_lock lock{mutex_};
-            if (!work_ready_.wait(lock, stop, [this] { return !queue_.empty(); })) {
-                return;
+            if (set_aside_.empty()) {
+                if (!work_ready_.wait(lock, stop, [this] { return !queue_.empty(); })) {
+                    return;
+                }
+            } else if (!work_ready_.wait_for(lock, stop, set_aside_poll,
+                                             [this] { return !queue_.empty(); })) {
+                if (stop.stop_requested()) {
+                    return;
+                }
+                lock.unlock();
+                const auto started = std::chrono::steady_clock::now();
+                const std::size_t ran = run_set_aside(false);
+                drawing_.fetch_add((std::chrono::steady_clock::now() - started).count(),
+                                   std::memory_order_relaxed);
+                if (ran != 0) {
+                    {
+                        const std::lock_guard done_lock{mutex_};
+                        completed_ += ran;
+                    }
+                    done_.notify_all();
+                }
+                continue;
             }
             std::swap(jobs, queue_);
         }
         const auto started = std::chrono::steady_clock::now();
+        std::size_t done = 0;
         for (const Job& job : jobs) {
+            ++done;
             switch (job.kind) {
             case Job::Kind::draw: draw(job.primitive, job.clut); break;
             case Job::Kind::upload: upload(*job.upload); break;
             case Job::Kind::clut_load: load_clut(*job.clut_load); break;
             case Job::Kind::finish: bring_everything_back(); break;
             case Job::Kind::task:
-                bring_back(job.pages);
-                (*job.task)(vram_);
+                if (!run_task(job)) {
+                    --done; // It counts once it runs
+                }
                 break;
             }
         }
+        done += run_set_aside(false);
         drawing_.fetch_add((std::chrono::steady_clock::now() - started).count(),
                            std::memory_order_relaxed);
         {
             const std::lock_guard lock{mutex_};
-            completed_ += jobs.size();
+            completed_ += done;
         }
         done_.notify_all();
         jobs.clear();
     }
+}
+
+bool GpuDrawing::run_task(const Job& job) {
+    if (set_aside_.empty() && !job.pages.overlaps(drawn_)) {
+        (*job.task)(vram_);
+        return true;
+    }
+    std::size_t copy = no_copy;
+    if (!job.pages.empty()) {
+        // Lines of one picture read the same pages, which nothing has drawn over since. The latest
+        // copy keeps them until another copy is taken into it, whether or not tasks still read it.
+        const bool reusable = latest_copy_ != no_copy &&
+                              (job.pages.pages & ~copies_[latest_copy_].pages.pages).none() &&
+                              !job.pages.overlaps(written_since_copy_);
+        copy = reusable ? latest_copy_ : snapshot(job.pages);
+        ++copies_[copy].users;
+    }
+    set_aside_.push_back({job.task, copy});
+    return false;
+}
+
+// Takes a copy of these pages as they are now, among the draws: the GPU's read back once the
+// batch so far is drawn, and the CPU's at once. Waits for tasks set aside before it if every copy
+// is in use.
+std::size_t GpuDrawing::snapshot(const VramPages& pages) {
+    // Any copy no task reads, the latest included, since this one replaces it.
+    auto free = std::ranges::find_if(copies_, [](const Copy& copy) { return copy.users == 0; });
+    while (free == copies_.end()) {
+        const std::size_t ran = run_set_aside(true);
+        {
+            const std::lock_guard lock{mutex_};
+            completed_ += ran;
+        }
+        done_.notify_all();
+        free = std::ranges::find_if(copies_, [](const Copy& copy) { return copy.users == 0; });
+    }
+    Copy& copy = *free;
+    VramPages on_gpu;
+    on_gpu.pages = pages.pages & drawn_.pages;
+    for (u32 page = 0; page < VramPages::count; ++page) {
+        if (pages.pages.test(page) && !on_gpu.pages.test(page)) {
+            std::memcpy(copy.vram.data() + page * page_bytes, vram_.data() + page * page_bytes,
+                        page_bytes);
+        }
+    }
+    copy.pages = pages;
+    copy.reading = !on_gpu.empty();
+    if (copy.reading) {
+        flush();
+        copy.read = gpu_.start_read(on_gpu);
+    }
+    latest_copy_ = static_cast<std::size_t>(free - copies_.begin());
+    written_since_copy_ = {};
+    return latest_copy_;
+}
+
+std::size_t GpuDrawing::run_set_aside(bool wait) {
+    std::size_t ran = 0;
+    while (!set_aside_.empty()) {
+        const SetAside& next = set_aside_.front();
+        if (next.copy != no_copy) {
+            Copy& copy = copies_[next.copy];
+            if (copy.reading) {
+                if (!wait && !gpu_.read_landed(copy.read)) {
+                    break;
+                }
+                gpu_.take_read(copy.read, std::span<u8>{copy.vram.data(), Vram::size});
+                copy.reading = false;
+            }
+        }
+        (*next.task)(next.copy != no_copy ? copies_[next.copy].vram : vram_);
+        if (next.copy != no_copy) {
+            --copies_[next.copy].users;
+        }
+        set_aside_.pop_front();
+        ++ran;
+    }
+    return ran;
 }
 
 const VramPages& GpuDrawing::targets_of(const GsPrimitive& primitive) {
@@ -224,11 +328,13 @@ void GpuDrawing::draw(const GsPrimitive& primitive, const std::shared_ptr<const 
     if (needs_cpu(primitive)) {
         bring_everything_back();
         software_.draw(primitive, vram_, *clut);
+        written_since_copy_.add(targets_of(primitive));
         return;
     }
     make_gpu_current();
 
     const VramPages& targets = targets_of(primitive);
+    written_since_copy_.add(targets);
     const VramPages& reads = reads_of(primitive);
 
     // One that samples its own targets reads them as they were before it began, from a copy
@@ -280,6 +386,7 @@ void GpuDrawing::upload(const GsUpload& upload) {
     }
     gpu_.upload(upload);
     upload.apply(vram_);
+    written_since_copy_.add(upload.pages);
     for (u32 page = 0; page < VramPages::count; ++page) {
         if (upload.pages.pages.test(page) && !drawn_.pages.test(page)) {
             std::memcpy(gpu_copy_.data() + page * page_bytes, vram_.data() + page * page_bytes,

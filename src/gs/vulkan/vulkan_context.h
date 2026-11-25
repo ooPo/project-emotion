@@ -44,6 +44,12 @@ public:
     // Runs everything recorded, and waits for all of it to finish.
     void submit();
 
+    // Starts what's recorded running, as kick() does, and returns a ticket for it: finished()
+    // says whether that and everything before it has finished, and wait() waits for it.
+    u64 kick_with_ticket();
+    bool finished(u64 ticket);
+    void wait(u64 ticket);
+
     // Records more commands, then runs everything recorded and waits.
     template <typename Record> void run(Record&& record) {
         record(recording());
@@ -78,6 +84,8 @@ private:
     std::array<VkFence, slots> fences_{};
     std::array<bool, slots> running_{};
     std::size_t next_ = 0; // The slot to record into next, in turn
+    u64 kicks_ = 0;        // Buffers started so far, which number the tickets
+    std::array<u64, slots> ticket_of_{}; // Which kick each slot last ran
     bool recording_ = false;
     VkDescriptorPool descriptor_pool_ = VK_NULL_HANDLE;
     VkPhysicalDeviceMemoryProperties memory_{};

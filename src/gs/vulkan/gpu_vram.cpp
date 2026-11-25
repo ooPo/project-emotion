@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <array>
 #include <cstring>
+#include <stdexcept>
 #include <vector>
 
 namespace {
@@ -155,6 +156,9 @@ GpuVram::~GpuVram() {
     tables_.destroy(context_);
     staging_.destroy(context_);
     readback_.destroy(context_);
+    for (Read& read : reads_) {
+        read.buffer.destroy(context_);
+    }
     snapshot_.destroy(context_);
     vram_.destroy(context_);
 }
@@ -415,6 +419,54 @@ void GpuVram::read_pages(const VramPages& pages, std::span<u8> into) {
         std::memcpy(into.data() + region.dstOffset,
                     static_cast<const u8*>(readback_.mapped) + region.dstOffset, region.size);
     }
+}
+
+std::size_t GpuVram::start_read(const VramPages& pages) {
+    constexpr VkDeviceSize page_bytes = 8192;
+    const auto free = std::ranges::find_if(reads_, [](const Read& read) { return !read.busy; });
+    if (free == reads_.end()) {
+        throw std::logic_error{"every read back is in flight"};
+    }
+    Read& read = *free;
+    if (read.buffer.buffer == VK_NULL_HANDLE) {
+        read.buffer = VulkanBuffer::make(context_, Vram::size, storage,
+                                         VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
+                                             VK_MEMORY_PROPERTY_HOST_CACHED_BIT);
+    }
+    std::vector<VkBufferCopy> regions;
+    for (u32 page = 0; page < VramPages::count; ++page) {
+        if (pages.pages.test(page)) {
+            regions.push_back({page * page_bytes, page * page_bytes, page_bytes});
+        }
+    }
+    VkCommandBuffer commands = context_.recording();
+    barrier(commands);
+    if (!regions.empty()) {
+        vkCmdCopyBuffer(commands, vram_.buffer, read.buffer.buffer,
+                        static_cast<u32>(regions.size()), regions.data());
+    }
+    read.pages = pages;
+    read.ticket = context_.kick_with_ticket();
+    read.busy = true;
+    return static_cast<std::size_t>(free - reads_.begin());
+}
+
+bool GpuVram::read_landed(std::size_t read) {
+    return context_.finished(reads_[read].ticket);
+}
+
+void GpuVram::take_read(std::size_t index, std::span<u8> into) {
+    constexpr std::size_t page_bytes = 8192;
+    Read& read = reads_[index];
+    context_.wait(read.ticket);
+    read.buffer.invalidate(context_);
+    for (u32 page = 0; page < VramPages::count; ++page) {
+        if (read.pages.pages.test(page)) {
+            std::memcpy(into.data() + page * page_bytes,
+                        static_cast<const u8*>(read.buffer.mapped) + page * page_bytes, page_bytes);
+        }
+    }
+    read.busy = false;
 }
 
 void GpuVram::write_pages(const VramPages& pages, std::span<const u8> from) {

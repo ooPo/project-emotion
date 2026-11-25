@@ -8,6 +8,7 @@
 
 #include <atomic>
 #include <condition_variable>
+#include <deque>
 #include <memory>
 #include <mutex>
 #include <thread>
@@ -72,6 +73,13 @@ private:
     void flush();
     void make_gpu_current();
     void bring_back(const VramPages& pages);
+    // Runs a task now, or, if it needs pages the GPU has drawn or one before it is waiting,
+    // sets it aside with a copy of its pages as they are now, and returns false.
+    bool run_task(const Job& job);
+    std::size_t snapshot(const VramPages& pages);
+    // Runs the tasks set aside whose pages have come back, in turn, or all of them, waiting.
+    // Returns how many ran.
+    std::size_t run_set_aside(bool wait);
     bool needs_cpu(const GsPrimitive& primitive);
     const VramPages& targets_of(const GsPrimitive& primitive);
     const VramPages& reads_of(const GsPrimitive& primitive);
@@ -107,6 +115,26 @@ private:
     std::vector<Job> queue_;
     std::size_t submitted_ = 0; // Only the GS's thread uses this.
     std::size_t completed_ = 0;
+
+    // Tasks set aside until the pages they read come back from the GPU, so that this thread goes
+    // on drawing meanwhile, and the copies they read. A copy holds the pages that were on the
+    // GPU, read back after the draws before the task, and the rest as the CPU had them then.
+    struct Copy {
+        Vram vram;
+        VramPages pages;
+        std::size_t read = 0; // The GPU's read back, while `reading`
+        bool reading = false;
+        u32 users = 0; // Tasks set aside that read it
+    };
+    struct SetAside {
+        std::shared_ptr<const Task> task;
+        std::size_t copy; // Or no_copy, for a task that reads nothing
+    };
+    static constexpr std::size_t no_copy = ~std::size_t{0};
+    std::array<Copy, GpuVram::reads_in_flight> copies_;
+    std::deque<SetAside> set_aside_;
+    std::size_t latest_copy_ = no_copy;
+    VramPages written_since_copy_; // Pages drawn or written since the latest copy was taken
 
     std::atomic<std::chrono::nanoseconds::rep> drawing_{0};
     std::chrono::nanoseconds waiting_{}; // Only the GS's thread uses this.

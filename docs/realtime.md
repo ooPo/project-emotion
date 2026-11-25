@@ -130,6 +130,17 @@ measured once the waits are gone.
 
 *Checked by:* every benchmark and system-check frame unchanged, `[vulkan]` tests, `=cut`.
 
+*Done, the display (2026-11-25).* A task that reads pages the GPU drew, or comes after one that
+does, is set aside with a copy of its pages: the GPU's read back after the batch so far, without
+waiting, and the CPU's copied at once. The lines of a picture share one copy until something is
+drawn or written over its pages. The set-aside tasks run in turn as their reads land, and count
+as done only then, so `settle()` and `finish()` still wait for them. SotC's drawing went from
+36.1 to 27.2 seconds of its 20, a ceiling of 74% where it was 59%; the drawing thread is less busy
+in every scene, Sonic's from 47% to 27%; every frame is the same. The first version took a copy
+for nearly every line, 314,000 of them, as a copy was given up once its tasks had run: it now
+stays the latest until another takes its place. GT4's drawing, held by its CLUT loads, is as it
+was.
+
 ### 2. VU1's compiled code
 
 The largest single part of the graphics side. [graphics-domain.md](graphics-domain.md) measured

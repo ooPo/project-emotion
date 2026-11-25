@@ -194,7 +194,30 @@ void VulkanContext::kick() {
                         .pCommandBuffers = &buffers_[next_]};
     check(vkQueueSubmit(queue_, 1, &submit, fences_[next_]), "vkQueueSubmit");
     running_[next_] = true;
+    ticket_of_[next_] = ++kicks_;
     next_ = (next_ + 1) % slots;
+}
+
+u64 VulkanContext::kick_with_ticket() {
+    kick();
+    return kicks_;
+}
+
+// A ticket's buffer is done once its fence is; a slot that has run a later kick since waited for
+// it before reuse.
+bool VulkanContext::finished(u64 ticket) {
+    const std::size_t slot = (ticket + slots - 1) % slots;
+    if (ticket == 0 || ticket_of_[slot] != ticket || !running_[slot]) {
+        return true;
+    }
+    return vkGetFenceStatus(device_, fences_[slot]) == VK_SUCCESS;
+}
+
+void VulkanContext::wait(u64 ticket) {
+    const std::size_t slot = (ticket + slots - 1) % slots;
+    if (ticket != 0 && ticket_of_[slot] == ticket) {
+        wait_for(slot);
+    }
 }
 
 void VulkanContext::submit() {

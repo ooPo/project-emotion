@@ -40,6 +40,16 @@ public:
 
     VkBuffer buffer() const { return vram_.buffer; }
 
+    // Starts copying these pages back to the host, after everything recorded so far, without
+    // waiting, and returns which of the reads in flight it is; there are `reads_in_flight` at
+    // most, so one must be taken before another can start. read_landed() says whether it has
+    // come back, and take_read() copies its pages into the same places in `into`, waiting for it
+    // first if need be, which frees it.
+    static constexpr std::size_t reads_in_flight = 4;
+    std::size_t start_read(const VramPages& pages);
+    bool read_landed(std::size_t read);
+    void take_read(std::size_t read, std::span<u8> into);
+
     // Copies these pages aside, after everything recorded so far, for a primitive that samples
     // its own targets to read its texture from.
     void snapshot(const VramPages& pages);
@@ -69,6 +79,13 @@ private:
     VulkanBuffer snapshot_; // The pages a primitive that samples its own targets reads
     VulkanBuffer staging_;  // Host-visible, as large as VRAM, for copies to the GPU
     VulkanBuffer readback_; // The same, cached, for copies back, which the CPU reads
+    struct Read {
+        VulkanBuffer buffer; // Like readback_, made when first needed
+        VramPages pages;
+        u64 ticket = 0;
+        bool busy = false;
+    };
+    std::array<Read, reads_in_flight> reads_;
     VulkanBuffer tables_;   // Every format's page table, one after another
     VulkanBuffer formats_;  // Where each format's table starts, and its shape
     // Upload pixels, primitives, CLUTs, tiles and tile lists, in that order.
