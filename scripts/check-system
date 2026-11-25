@@ -13,8 +13,9 @@ The reference (--reference, docs/layers.md) is what's held to recorded hashes, i
 tests/system/hashes.txt: one thread, interpreted, with every timing measured on a PS2, exact
 floats and the software GS. --update records its current ones after a change that's meant to
 alter them. Its checks are the BIOS menu, a CD and a DVD booting, raw sectors through a cue sheet,
-which must read as the plain image does, a state saved partway and resumed, the samples and the
-MPEG player's pictures.
+which must read as the plain image does, the PS2 logo shown from a disc's own (disc-logo), a state
+saved partway and resumed, the samples and the MPEG player's pictures. disc-logo-play is held to
+the reference's logo hash, as the frame is the same.
 
 The playable emulator, the checks with -play in their names, runs as it plays: four domains on
 threads, the JITs charging their own costs, drawing on the GPU where there's a Vulkan device. It
@@ -72,6 +73,9 @@ SETTINGS_CYCLES = 14_000_000_000
 
 MENU_CYCLES = 4_000_000_000
 DISC_CYCLES = 10_000_000_000
+# The test disc's logo (make_test_disc.py --logo) is on screen, whole and still, from 9.0 s to
+# 10.75 s in the reference and the playable emulator alike; this is the middle of that.
+LOGO_CYCLES = 2_920_000_000
 SNAPSHOT_CYCLE = 6_000_000_000
 SAMPLE_CYCLES = 3_000_000_000
 PLAYER_CYCLES = 1_200_000_000
@@ -200,6 +204,22 @@ def check_disc(layout, flags, name, expected, actual, key=None, runs=None):
     check_hash(key or name, value, expected, actual)
     check_hash(f"{key or name}-loaded", str(loaded), expected, actual, what="loaded at cycle")
     return f"{value}, loaded at cycle {loaded:,}"
+
+
+def check_logo(layout, name, expected, actual):
+    """The BIOS shows a disc's logo, which the drive decodes as it reads it: black where it's
+    decoded right, grey where it isn't."""
+    need_settings()
+    program = pathlib.Path("roms/basic.elf")
+    if not program.exists():
+        raise Skip("roms/basic.elf is missing")
+    image = WORK / f"{name}.iso"
+    subprocess.run([sys.executable, "-B", "scripts/make_test_disc.py", "--dvd", "--logo", program,
+                    image], check=True, stdout=subprocess.DEVNULL)
+    _, value = run_emulator(*layout, "--config", SETTINGS, "--disc", image, "--dump-frame",
+                            WORK / f"{name}-last.ppm", "--bios", BIOS, LOGO_CYCLES,
+                            log=WORK / f"{name}.log")
+    return check_hash("disc-logo", value, expected, actual)
 
 
 def check_outcome(name, reference, tolerance):
@@ -418,6 +438,8 @@ def main():
         # Raw sectors through a cue sheet must read as the plain image does.
         "disc-cd-raw": lambda: check_disc(reference, ["--raw"], "disc-cd-raw", expected, actual,
                                           key="disc-cd"),
+        "disc-logo": lambda: check_logo(reference, "disc-logo", expected, actual),
+        "disc-logo-play": lambda: check_logo(play, "disc-logo-play", expected, actual),
         "snapshot": lambda: check_snapshot(reference, "snapshot", "disc-dvd", expected),
         "menu-play": lambda: check_menu(play, "menu-play", expected, actual, runs=runs),
         "disc-dvd-play": lambda: check_disc(play, ["--dvd"], "disc-dvd-play", expected, actual,

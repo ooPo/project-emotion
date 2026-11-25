@@ -1,11 +1,15 @@
 #!/usr/bin/env python3
 """Builds a small ISO9660 disc image that boots a program, for testing disc reads.
 
-usage: make_test_disc.py [--dvd | --raw] <program.elf> <output>
+usage: make_test_disc.py [--dvd | --raw] [--logo] <program.elf> <output>
 
 With --dvd the image is padded past what a CD can hold, so the drive treats it as a DVD. The padding
 is a sparse file, so it takes no real space. With --raw the output is a .cue sheet, beside a .bin of
 raw 2352-byte sectors in mode 2 form 1, as a CD is usually dumped.
+
+With --logo the first 12 sectors hold a logo of plain shapes, where a game's disc holds the PS2
+logo, stored as the drive expects: each byte XORed with the fifth byte of the disc's key. The
+BIOS shows it before the program runs, black where the drive decodes it right.
 """
 import struct
 import sys
@@ -21,6 +25,10 @@ FILES_LBA = 21
 # OSDSYS expects the form of a game's serial, which a disc's key spells out.
 BOOT_NAME = "SLUS_000.01"
 DVD_SIZE = 1_000_000_000
+
+# The logo: 384 bytes a row, one a pixel, 64 rows, in the disc's first 12 sectors.
+LOGO_WIDTH = 384
+LOGO_HEIGHT = 64
 
 # CDVDMAN looks for a DVD's path table here, whatever its volume descriptor says.
 DVD_PATH_TABLE_LBA = 257
@@ -46,11 +54,34 @@ def path_table():
     return bytes([1, 0]) + struct.pack("<IH", ROOT_LBA, 1) + b"\0\0"
 
 
+def key_byte(name):
+    """The fifth byte of the key a drive gives for a disc booting `name`, as src/iop/disc_boot.cpp
+    works it out: the serial's last digits and the top bits of its letters."""
+    digits = int(name[5:8] + name[9:11])
+    letters = 0
+    for letter in name[:4]:
+        letters = (letters << 7) | (ord(letter) & 0x7F)
+    return ((digits & 0x1F) << 3) | ((letters >> 25) & 0x07)
+
+
+def logo(name):
+    """A frame, three blocks and a bar across, bright on black, stored XORed with the key byte."""
+    pixels = bytearray(LOGO_WIDTH * LOGO_HEIGHT)
+    for y in range(LOGO_HEIGHT):
+        for x in range(LOGO_WIDTH):
+            frame = x < 4 or x >= LOGO_WIDTH - 4 or y < 4 or y >= LOGO_HEIGHT - 4
+            block = 16 <= y < 48 and any(start <= x < start + 48 for start in (40, 120, 200))
+            bar = 280 <= x < 360 and abs((x - 280) * LOGO_HEIGHT // 80 - y) < 6
+            pixels[y * LOGO_WIDTH + x] = 0xFF if frame or block or bar else 0x00
+    key = key_byte(name)
+    return bytes(pixel ^ key for pixel in pixels)
+
+
 def sectors_for(size):
     return (size + SECTOR - 1) // SECTOR
 
 
-def build(program, name):
+def build(program, name, with_logo=False):
     system_cnf = f"BOOT2 = cdrom0:\\{name};1\r\nVER = 1.00\r\nVMODE = NTSC\r\n".encode()
     files = [("SYSTEM.CNF;1", system_cnf), (f"{name};1", program)]
 
@@ -88,6 +119,9 @@ def build(program, name):
     big = bytes([1, 0]) + struct.pack(">IH", ROOT_LBA, 1) + b"\0\0"
 
     image = bytearray(total * SECTOR)
+    if with_logo:
+        picture = logo(name)
+        image[:len(picture)] = picture
     image[PVD_LBA * SECTOR:(PVD_LBA + 1) * SECTOR] = pvd
     image[TERMINATOR_LBA * SECTOR:(TERMINATOR_LBA + 1) * SECTOR] = terminator
     image[PATH_TABLE_LBA * SECTOR:PATH_TABLE_LBA * SECTOR + len(little)] = little
@@ -122,11 +156,14 @@ def main():
     raw = "--raw" in args
     if raw:
         args.remove("--raw")
+    with_logo = "--logo" in args
+    if with_logo:
+        args.remove("--logo")
     if len(args) != 2 or (dvd and raw):
         sys.exit(__doc__)
 
     output = Path(args[1])
-    image = build(Path(args[0]).read_bytes(), BOOT_NAME)
+    image = build(Path(args[0]).read_bytes(), BOOT_NAME, with_logo)
     if raw:
         binary = output.with_suffix(".bin")
         binary.write_bytes(raw_sectors(image))

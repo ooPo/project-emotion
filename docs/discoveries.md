@@ -2694,6 +2694,11 @@ race is the same place with the lap timer 0.63 s further on (17.750 for 17.116):
 reaches the checkpoint a little later in the race. The new frame is the same on one thread with
 steps cut at random, and is the one recorded.
 
+`check-system`'s `disc-logo` and `disc-logo-play` now guard it: the test disc built with
+`make_test_disc.py --logo` carries a logo of plain shapes, stored XORed with its key byte, and the
+frame while it's on screen is held to a recorded hash. With the register's write dropped again,
+both fail.
+
 ## Still unexplained
 
 Each part's open questions are kept with what's known of it:
