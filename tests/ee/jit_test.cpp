@@ -1,15 +1,18 @@
 #include "bus/bus.h"
+#include "common/host_float.h"
 #include "ee/ee_decoder.h"
 #include "ee/ee_exceptions.h"
 #include "ee/ee_interpreter.h"
 #include "ee/ee_jit.h"
 #include "vu/vector_unit.h"
+#include "vu/vu_arithmetic.h"
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <cstring>
 #include <initializer_list>
 #include <memory>
+#include <optional>
 #include <random>
 #include <vector>
 
@@ -149,7 +152,7 @@ std::vector<u32> random_program(std::mt19937& random, u32 length) {
 
     std::vector<u32> code;
     for (u32 at = 0; at < length; ++at) {
-        const u32 kind = pick(110);
+        const u32 kind = pick(112);
         if (kind < 40) {
             const u32 funct = r_functs[pick(r_functs.size())];
             const bool shifts_by_sa = funct <= 0x03 || funct >= 0x38;
@@ -197,6 +200,23 @@ std::vector<u32> random_program(std::mt19937& random, u32 length) {
                     break;
                 }
             }
+        } else if (kind < 107) {
+            // VMOVE, VMR32 or VNOP, with any DEST, of any VU0 registers, VF0 included.
+            constexpr std::array moves{0x33Cu, 0x33Du, 0x2FFu};
+            code.push_back((0x12u << 26) | (1u << 25) | (pick(16) << 21) | (pick(32) << 16) |
+                           (pick(32) << 11) | moves[pick(moves.size())]);
+        } else if (kind < 109) {
+            // VU0's arithmetic as macro instructions: by function, with FD, or by the whole low
+            // eleven bits, for those to ACC, ITOF, FTOI and CLIP.
+            constexpr std::array functs{0x00u, 0x01u, 0x02u, 0x03u, 0x08u, 0x0Bu, 0x18u,
+                                        0x1Au, 0x1Cu, 0x1Eu, 0x20u, 0x22u, 0x28u, 0x29u,
+                                        0x2Au, 0x2Bu, 0x2Cu, 0x2Du, 0x2Fu};
+            constexpr std::array codes{0x2BCu, 0x2BDu, 0x2BEu, 0x23Eu, 0x13Cu,
+                                       0x13Du, 0x17Cu, 0x17Fu, 0x1FFu, 0x0BCu};
+            const u32 fields =
+                (0x12u << 26) | (1u << 25) | (pick(16) << 21) | (pick(32) << 16) | (pick(32) << 11);
+            code.push_back(pick(3) != 0 ? fields | (pick(32) << 6) | functs[pick(functs.size())]
+                                        : fields | codes[pick(codes.size())]);
         } else {
             // QMFC2, CFC2, QMTC2 or CTC2, which need COP2 usable, of any VU0 register, with or
             // without the I bit.
@@ -241,6 +261,11 @@ void seed_registers(std::mt19937& random, EeState& state) {
 TEST_CASE("the JIT matches the interpreter on random programs") {
     compile_path = GENERATE(Path::compiled, Path::evaluated);
     INFO((compile_path == Path::compiled ? "compiled" : "IR evaluated"));
+    // With exact floats, VU0's macro arithmetic calls what the interpreter calls; with fast ones,
+    // the JIT compiles its own, which must give the same bits, in the host mode the EE sets.
+    const bool exact = GENERATE(true, false);
+    use_exact_vu_floats(exact);
+    INFO((exact ? "exact" : "fast") << " floats");
     for (u32 seed = 1; seed <= 200; ++seed) {
         INFO("seed " << seed);
         std::mt19937 random{seed};
@@ -254,6 +279,15 @@ TEST_CASE("the JIT matches the interpreter on random programs") {
         compiled.load(program);
         seed_registers(random, interpreted.state);
         compiled.state = interpreted.state;
+        // VU0's registers differ lane from lane, so that a move that takes the wrong lanes shows.
+        for (u32 reg = 1; reg < 32; ++reg) {
+            VuVector value{};
+            for (u32& lane : value) {
+                lane = static_cast<u32>(random());
+            }
+            interpreted_units.vu0().write_float(reg, value);
+            compiled_units.vu0().write_float(reg, value);
+        }
 
         // Slices of every size, so that budgets end inside blocks.
         std::vector<u64> slices;
@@ -261,8 +295,13 @@ TEST_CASE("the JIT matches the interpreter on random programs") {
             slices.push_back(1 + random() % (i % 3 == 0 ? 7 : 300));
         }
 
+        std::optional<host_float::Ps2Rounding> rounding;
+        if (!exact) {
+            rounding.emplace();
+        }
         const u64 interpreted_cycles = interpreted.run(slices);
         const u64 compiled_cycles = compiled.run(slices);
+        rounding.reset();
         CHECK(interpreted_cycles == compiled_cycles);
         check_same(interpreted, compiled);
         const VuRegisters& a = interpreted_units.vu0().registers();
@@ -271,7 +310,10 @@ TEST_CASE("the JIT matches the interpreter on random programs") {
         CHECK(a.vi == b.vi);
         CHECK((a.status == b.status && a.clipping == b.clipping && a.r == b.r && a.i == b.i &&
                a.q == b.q));
+        CHECK(a.mac == b.mac);
+        CHECK(a.acc == b.acc);
     }
+    use_exact_vu_floats(true);
 }
 
 TEST_CASE("the JIT notices code changing under it") {

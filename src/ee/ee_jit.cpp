@@ -1,4 +1,5 @@
 #include "ee/ee_jit.h"
+#include <cstdio>
 
 #include "common/perf_map.h"
 #include "ee/ee_fpu.h"
@@ -9,6 +10,7 @@
 #include "ee/ee_mmi.h"
 #include "jit/ir.h"
 #include "jit/ir_x64.h"
+#include "vu/vu_ir.h"
 
 #include <algorithm>
 #include <array>
@@ -273,6 +275,18 @@ u64 vu0_running(const VectorUnits* units) {
     return units->vu0_busy() ? 1 : 0;
 }
 
+// For each DEST, all ones in the lanes it selects, X first, which compiled moves blend with.
+constexpr std::array<std::array<u32, 4>, 16> make_dest_lanes() {
+    std::array<std::array<u32, 4>, 16> lanes{};
+    for (u32 dest = 0; dest < 16; ++dest) {
+        for (u32 lane = 0; lane < 4; ++lane) {
+            lanes[dest][lane] = ((dest >> (3 - lane)) & 1) != 0 ? 0xFFFFFFFF : 0;
+        }
+    }
+    return lanes;
+}
+alignas(16) constexpr std::array<std::array<u32, 4>, 16> dest_lanes = make_dest_lanes();
+
 constexpr u32 delay_flag = 1u << 8;
 
 // One instruction of a block, and how the block treats it.
@@ -494,6 +508,9 @@ private:
 
     void macro(const Item& item, u32 address, u32 left, Pc pc, bool in_delay_slot = false) {
         const auto thunk = reinterpret_cast<const void*>(&call_macro);
+        if (move(item, address, left, pc, in_delay_slot)) {
+            return;
+        }
         const VuUpperOp op = VectorUnits::decode_macro_arithmetic(item.in.raw);
         if (op.run == nullptr || vector_units_ == nullptr) {
             interpret(item, address, left, pc, in_delay_slot, thunk);
@@ -507,12 +524,73 @@ private:
         guard(add({.op = ir::Op::Call,
                    .call = reinterpret_cast<const void*>(&vu0_running),
                    .call_args = {{ArgKind::constant, reinterpret_cast<u64>(vector_units_)}}}));
+        // With fast floats, compiled as VU blocks compile it, on VU0's registers where they are,
+        // nothing known to be in host form already; else, the function the interpreter runs.
+        if (!exact_vu_floats()) {
+            vu_ir::Builder vu{block_, vu_ir::shared_constants, &vector_units_->vu0().registers(),
+                              counted_};
+            vu_ir::ArithmeticCompiler arithmetic{vu, vu_ir::shared_constants};
+            vu_ir::HostForm host_form;
+            if (const auto compiled = vu_arithmetic_of(item.in.raw)) {
+                arithmetic.compile(*compiled, host_form);
+                end();
+                return;
+            }
+            if (arithmetic.compile_other(item.in.raw)) {
+                end();
+                return;
+            }
+        }
         add({.op = ir::Op::Call,
              .size = 0,
              .call = reinterpret_cast<const void*>(op.run),
              .call_args = {{ArgKind::constant, reinterpret_cast<u64>(&vector_units_->vu0())},
                            {ArgKind::constant, reinterpret_cast<u64>(&fields)}}});
         end();
+    }
+
+    // VMOVE, VMR32 and VNOP, as execute_macro() does them, VF0 left as it is: VF[fs], its lanes
+    // turned for VMR32, into VF[ft]'s lanes in DEST. Like the arithmetic, they wait while VU0
+    // runs a microprogram, which the interpreter's way does.
+    bool move(const Item& item, u32 address, u32 left, Pc pc, bool in_delay_slot) {
+        constexpr u32 vmove = 0x33C;
+        constexpr u32 vmr32 = 0x33D;
+        constexpr u32 vnop = 0x2FF;
+        const u32 code = item.in.raw & 0x7FF;
+        if (vector_units_ == nullptr || (code != vmove && code != vmr32 && code != vnop)) {
+            return false;
+        }
+        using ArgKind = ir::Arg::Kind;
+        const auto pointer = [&](const void* at) {
+            return add({.op = ir::Op::Const, .imm = reinterpret_cast<u64>(at)});
+        };
+        begin(item, address, left, pc, in_delay_slot, reinterpret_cast<const void*>(&call_macro));
+        require(cop0::status_cu2);
+        guard(add({.op = ir::Op::Call,
+                   .call = reinterpret_cast<const void*>(&vu0_running),
+                   .call_args = {{ArgKind::constant, reinterpret_cast<u64>(vector_units_)}}}));
+        const u32 dest = bits(item.in.raw, 24, 21);
+        const u32 ft = bits(item.in.raw, 20, 16);
+        const u32 fs = bits(item.in.raw, 15, 11);
+        if (code != vnop && ft != 0 && dest != 0) {
+            auto& vf = vector_units_->vu0().registers().vf;
+            ir::Value value = add({.op = ir::Op::VLoadHost, .a = pointer(vf[fs].data())});
+            if (code == vmr32) {
+                value = add({.op = ir::Op::VShuffle, .a = value, .imm = 0x39}); // Y, Z, W, X
+            }
+            const ir::Value target = pointer(vf[ft].data());
+            if (dest != 0xF) {
+                const ir::Value lanes =
+                    add({.op = ir::Op::VLoadHost, .a = pointer(dest_lanes[dest].data())});
+                const ir::Value kept = add({.op = ir::Op::VLoadHost, .a = target});
+                value = add({.op = ir::Op::VOr,
+                             .a = add({.op = ir::Op::VAnd, .a = value, .b = lanes}),
+                             .b = add({.op = ir::Op::VAndNot, .a = kept, .b = lanes})});
+            }
+            add({.op = ir::Op::VStoreHost, .a = target, .b = value});
+        }
+        end();
+        return true;
     }
 
     void fpu(const Item& item, u32 address, u32 left, Pc pc, bool in_delay_slot = false) {

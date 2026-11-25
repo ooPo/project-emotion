@@ -237,6 +237,24 @@ MAC by folding each nibble into its lowest bit and gathering them with a multipl
 in about half the work: SotC's graphics work went from 41.5 to 39.3 seconds of its 20, 5.1%; the
 scene runs at 41.8%, Katamari at 108%, every frame the same.
 
+### The EE: VU0's macro instructions
+
+FFX's EE spends 15% of its work on VU0's arithmetic run as COP2 macro instructions, each a call
+to the C++ fast floats, and calls out to the interpreter 19 million times in the film's 20
+seconds for VMOVE, VMR32 and VNOP. COP0, parked since stage 5, it reaches 1.2 million times.
+
+The EE's blocks now compile them as VU blocks do: the builder, the constants and the arithmetic
+moved from `vu_jit.cpp` to `vu/vu_ir.h`, the builder reaching the registers at a host address,
+VU0's, as well as through the state, and VMOVE, VMR32 and VNOP compile to a load, a turn and a
+store under DEST. Each still waits, through the interpreter's way, while VU0 runs a
+microprogram. With exact floats the arithmetic is still the interpreter's own functions. The
+JIT's random programs now include both, with VU0's registers filled and run with fast floats as
+well, where they hadn't reached the compiled arithmetic at all.
+
+FFX's EE work went from 15.0 to 13.8 seconds of the film's 20, 7.9%; threaded the film runs at
+97.8% where it ran at 92.6%, and the ruins at 88.5% where they ran at 82.4%. Every frame is the
+same.
+
 ### 3. Data moved a transfer at a time
 
 The change with the most in it, and the one that moves the playable emulator's timing:
