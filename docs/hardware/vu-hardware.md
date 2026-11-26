@@ -268,5 +268,8 @@ arithmetic.
 - **EEXP,** within 17 in the last place, and ESIN's one result in 480.
 - **Why VU0's program shows busy for different times** by how it was started: 515, 466 or 342
   cycles.
+- **XGKICK's pace:** when PATH1 reads each quadword of what VU1 kicks, by VU1's cycles. The
+  emulator sends 8 quadwords a burst, so a program that writes over its packet while it goes
+  sends what the bursts make of it. A probe is designed in [vu-programs.md](../vu-programs.md).
 - **VU0's extra 46 cycles in some programs,** and what VU0 does with the EFU's instructions
   beyond taking no time.

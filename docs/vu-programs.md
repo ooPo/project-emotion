@@ -88,6 +88,30 @@ burst stops at each block end in SotC, and what writing back costs there.
 **Caching.** By start address, as blocks are now, each region with the words it was compiled
 from, checked as `block_at()` checks them, and with the count of code writes.
 
+## First: XGKICK's pace
+
+The captures' first replay found the two engines disagreeing on one of SotC's programs, at 0x0088:
+both left every register, flag, byte of data memory and cycle the same, but sent the GIF
+different data, 111 quadwords from the interpreter (84 with bursts cut short) and 120 from the
+JIT. The program writes over what its XGKICK hasn't sent yet, and `VuCore::pump_kick()` sends at
+most 8 quadwords a burst, from data memory as it is then, while the program goes on: what goes
+depends on where bursts end, which the engines place differently, and the interpreter by the
+burst's length. That holds for the reference too. Before any of the compiler, the kick's pace
+should be the console's, by VU1's cycles, so that whatever runs the program sends the same data.
+
+**The probe.** VU1 kicks a packet of 32 A+D writes to the GS's LABEL, the kth setting bit k of
+LBLID and leaving the rest (IDMSK bit k alone). The program then waits m cycles, and from there
+writes over quadword k at m + k, one SQ a pair, with a write that clears bit k. Afterwards the EE
+reads SIGLBLID: bit k set means PATH1 had read quadword k before the program wrote over it.
+Across m from 0 to about 80, that gives when each quadword is read, by VU1's cycles: how soon
+the kick starts, its pace, and whether it pauses. Then: the same with the GIF busy on PATH3, and
+with a second XGKICK waiting, which the manual says stalls until the first is done.
+
+`tests/hardware/vu_probe.c` gains a kind of case that resets the GIF before it, waits for the GIF
+to go idle after it, and returns SIGLBLID in the slot after the cycles; `scripts/vu-probe`, a
+suite that makes the programs; `vu-replay`, the kicked quadwords' LABEL writes kept as the GS
+keeps them. The GS's own setting-up isn't needed: LABEL draws nothing.
+
 ## Stages
 
 Each keeps every result the same, and is measured on SotC's and GT4's graphics work on one
