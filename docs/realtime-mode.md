@@ -1,0 +1,113 @@
+# A third machine: realtime
+
+A design, 2026-11-26. Nothing here is built yet. [layers.md](layers.md) has the documentation,
+the reference and the playable emulator; [realtime.md](realtime.md) has the work towards real
+speed so far, and where it stopped. This adds a third machine beside the two, looser than the
+playable one on purpose, with the other two kept as they are and used to measure how far it has
+moved from them.
+
+## Why
+
+After VU1's programs were compiled whole (vu-programs.md), FFX's film, Katamari, Tekken Tag,
+Disgaea and Sonic run at real speed or faster and FFX's ruins at 96%, but SotC's opening runs at
+44.5% and GT4's race at 47%. Every lever left was bounded (realtime.md, "Where it stands"): the
+graphics domain's remaining work is spread thin, coarser data movement done exactly is worth
+about 6%, and the EE's work is spread as thinly. In SotC the EE and the graphics domain take
+turns, as the game's own code makes them: with graphics work made free, SotC would reach about
+60%. Exactness is what holds them to taking turns, and the playable emulator keeps exact work.
+
+Other emulators reach real speed in these games by doing less: VU1 on its own thread, loosely
+tied to the EE; data moved in large steps; approximations where a game doesn't notice, and fixes
+for each game where one does. This project can do the same in a machine of its own, with a
+difference: the reference and the playable machine stay exact, so every shortcut can be measured
+against them, and when one breaks a game, the place it parts from the exact run can be found
+rather than patched around.
+
+## The three machines
+
+| Machine | Work | Time | Held by |
+|---|---|---|---|
+| Reference (`--reference`) | Exact | Exact, as measured | The console, through the probes |
+| Playable (the default) | Exact | Approximate, deterministic | Outcomes against the reference; `=1`, `=interp`, `=cut` |
+| Realtime (`--realtime`) | Approximate where licensed | Looser | Its divergence from the playable machine, measured |
+
+**The playable machine stays the default,** so that running the emulator shows what the project
+is for. Realtime is chosen. This can be revisited later.
+
+**Realtime is deterministic.** The same input gives the same run, on any host, threaded or not,
+as the other two do. That keeps replays, recipes and bisecting working, and it's what makes
+divergence measurable at all: a run that changes with the host's timing can't be compared with
+anything. A shortcut that can only work timed by the host is an exception, named as one, and kept
+out unless nothing else will do.
+
+## Licences
+
+Realtime isn't one switch. Each way it departs from the playable machine is a licence: named,
+written down here, switched on in `make_realtime()` and nowhere else, and each with:
+
+- **what it changes,** in the terms of the hardware docs;
+- **its bound,** measured before it's built, as everything has been: what it could save at most;
+- **its gain and its divergence,** measured once built, on the benchmark's scenes and the
+  census's games.
+
+A licence that gains little, or diverges more than it gains, goes, as anything below the 5% bar
+does now. Candidates, by what's known of them:
+
+1. **VU1 alongside the EE.** The EE goes on while VU1 runs a program, VU1's effects reaching the
+   rest a fixed lag of guest time later, rather than VIF1 and the EE waiting for the program as
+   they do now. Deterministic with a fixed lag, not a host thread's whim. The only lever known
+   that's large enough to change SotC and GT4: it turns their taking turns into overlap. Not yet
+   bounded.
+2. **Data moved in bursts:** VIF1 a command or a DMA burst at a time, PATH1 a packet at a time,
+   the GIF in large steps. Bounded done wrongly at 6.3% of SotC's graphics work
+   (`build/experiments/README.md`); more without exactness.
+3. **A longer lookahead between domains:** measured earlier to help GT4, with frames changing.
+4. **VU1's flags only where a test reads them,** the sticky bits not kept: bounded at 3.4 s of
+   SotC's 39.4 s of graphics work before stages 3 and 4, less now.
+5. Whatever profiles of realtime find next, each bounded before it's built.
+
+## Divergence
+
+What's acceptable is to be found as the licences are tried, not fixed in advance. What's measured
+from the start, each realtime run against the playable machine's run of the same recipe:
+
+- **Outcomes:** the same milestones (`--stats` disc reads, recipes' steps reached), and how much
+  later or earlier in guest time.
+- **Pictures:** the frames at milestones, compared by how close they are rather than by hash,
+  which will differ.
+- **Where it parted,** when an outcome differs: the two runs bisected to the first point where
+  they diverge, with the tools the playable machine's determinism hunts already use (rolling
+  hashes of what each domain receives, cut steps, replays). That says which licence did it and
+  what the game was doing, so the licence can be narrowed or dropped rather than the game
+  patched.
+
+Each licence's divergence goes in a table here, by scene and game, as its bound and gain do.
+
+## Saved states
+
+States move between the reference and the playable machine now. Between those and realtime they'd
+be good to have and may not be possible: a realtime state may hold VU1 mid-program while the EE
+is past it, which neither of the others can be in. States saved in realtime load in realtime;
+what crosses, and how, is settled per licence, if it can be.
+
+## Building it
+
+- `make_realtime()` beside `make_reference()` and `make_playable()` in `src/machine`, starting as
+  the playable machine with no licences, so that its runs are the playable machine's exactly.
+- Each licence a setting it passes to the devices it changes, as `PlayableSettings` does now, so
+  the playable machine's code paths stay as they are and are still the ones checked.
+- `scripts/benchmark --realtime`, and a realtime column in `check-system`'s outcome checks, so
+  every licence is measured in the same places as everything else.
+
+## First
+
+1. With realtime the playable machine exactly (no licences), the benchmark and outcomes run in it,
+   to have the measuring in place before anything is loosened.
+2. Bound licence 1: SotC and GT4 with VU1 crudely decoupled, frames be what they may, to see the
+   speed it could give. If it's large, design it properly, deterministic, as the first licence.
+
+## Open
+
+- Whether realtime may differ in outcomes at all, or only in pictures and timing.
+- How states cross between machines, if they can.
+- Whether realtime becomes the default for playing, later, once its divergence is known.

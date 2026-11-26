@@ -201,6 +201,8 @@ stops or draws wrongly, and the traps found so far.
 
 - [Three layers](docs/layers.md): the documentation, the reference and the playable emulator,
   the rules each follows, and what's open.
+- [A third machine: realtime](docs/realtime-mode.md): a looser machine for real speed, its
+  shortcuts licensed one by one and measured against the exact two (a design).
 - [Architecture](docs/architecture.md): the design as built.
 - [Plan](docs/plan.md): the milestones, what's done and what's next, and setup in more detail.
 - [Starting over](docs/starting-over.md): the PS2 as a network of units and links, and what

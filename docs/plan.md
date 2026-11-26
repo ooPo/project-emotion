@@ -16,6 +16,9 @@ runs several times faster than the real one is behind us, and M7 to M9 stand as 
   timing.
 - **Playable games** in the end, reached by getting the hardware right.
 
+A third machine, realtime, looser on purpose and measured against the exact two, is designed in
+[realtime-mode.md](realtime-mode.md) (2026-11-26).
+
 Since 2026-11-18 that takes three layers ([layers.md](layers.md)): the documentation, verified
 on the console; a simple reference that does what it says, not at real speed; and a playable
 emulator built on it, faster by shortcuts, held to the reference by what games do. M11 built them.
