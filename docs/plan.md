@@ -692,9 +692,14 @@ are now the region's rectangle, and Tekken Tag runs at 112% of real speed (disco
       [jit-ir.md](jit-ir.md) (2026-11-24), for AArch64 and for speed
 - [ ] An AArch64 backend, if wanted
 - [ ] Real time in the heaviest scenes: designed in [realtime.md](realtime.md) (2026-11-25), from
-      measured ceilings
-- [ ] VU1's microprograms compiled whole: designed in [vu-programs.md](vu-programs.md)
-      (2026-11-25)
+      measured ceilings; where it stands, 2026-11-26: no single lever left in the exact machines,
+      SotC at 45% and GT4 at 47%, the rest at or near real speed
+- [x] VU1's microprograms compiled whole: [vu-programs.md](vu-programs.md), stages 1, 3 and 4
+      done 2026-11-26, stage 2 set aside; XGKICK at the console's pace, which also fixed SotC's
+      stray polygons and sky
+- [ ] A realtime machine, looser on purpose and measured against the exact two:
+      [realtime-mode.md](realtime-mode.md), built 2026-11-26 with one licence (the lookahead);
+      next, the EE and the graphics domain meeting a fixed lag apart
 
 ### M10: Held to the hardware
 

@@ -12,7 +12,7 @@ timing were measured on a real PS2 over ps2link, and are written up in
 [IOP hardware](docs/hardware/iop-hardware.md), [SPU2 hardware](docs/hardware/spu2-hardware.md),
 [EE hardware](docs/hardware/ee-hardware.md) and [Discoveries](docs/discoveries.md). The console's
 answers are kept, and [Accuracy status](docs/accuracy-status.md) gives how closely the emulator
-matches each of the 190 suites of them; [Accuracy testing](docs/accuracy-testing.md) says how
+matches each of the 224 suites of them (118 exactly); [Accuracy testing](docs/accuracy-testing.md) says how
 they're chosen and taken.
 
 It's written to be read. Each chip is modelled on its own, knows only the ports it talks
@@ -28,6 +28,11 @@ devices with faster engines and shortcuts: JITs, threads, the GPU. It's held to 
 what games do: the same milestones at about the same times, and the same scenes. A saved state
 moves between the two, so the playable emulator can take a game to a scene and the reference
 carry on from there.
+
+Beside them, [a third machine](docs/realtime-mode.md), `--realtime`, is the playable emulator
+with shortcuts for speed, each a named licence, bounded before it's built and measured once it
+is for how far it moves a game from the playable emulator's run. The playable emulator stays the
+default; the exact two are what realtime is measured against, and what pulls it back.
 
 <table>
   <tr>
@@ -68,22 +73,22 @@ Games' pictures aren't ours to publish, so these are all homebrew or made here, 
 
 [The plan](docs/plan.md) keeps what's open.
 
-The benchmark scenes (`scripts/benchmark`), in the playable emulator, on a 16-thread desktop with
-an RTX 4060 Ti, drawing on the GPU, on 2026-11-24:
+The benchmark scenes (`scripts/benchmark`), on a 16-thread desktop with an RTX 4060 Ti, drawing
+on the GPU, on 2026-11-26, in the playable emulator and in realtime (`--realtime`):
 
-| Scene | Speed |
-|---|---|
-| Disgaea, the title's demo battle | 430% |
-| Sonic the Hedgehog, Green Hill Zone | 326% |
-| Katamari Damacy, the first level | 97% |
-| Final Fantasy X, the blitzball film | 87% |
-| Final Fantasy X, the ruins | 76% |
-| Tekken Tag Tournament, a fight | 110% |
-| Gran Turismo 4, a race | 42% |
-| Shadow of the Colossus, the opening | 36% |
+| Scene | Playable | Realtime |
+|---|---|---|
+| Disgaea, the title's demo battle | 469% | 512% |
+| Sonic the Hedgehog, Green Hill Zone | 340% | 378% |
+| Tekken Tag Tournament, a fight | 119% | 123% |
+| Katamari Damacy, the first level | 113% | 117% |
+| Final Fantasy X, the blitzball film | 105% | 107% |
+| Final Fantasy X, the ruins | 95% | 97% |
+| Gran Turismo 4, a race | 47% | 48% |
+| Shadow of the Colossus, the opening | 45% | 46% |
 
-Speed is guest time over host time, so 100% is real speed. The plan's M9 has how that's to be
-made faster without changing a result.
+Speed is guest time over host time, so 100% is real speed. [Real time](docs/realtime.md) has
+what's been done towards it and what each step was worth, and where the rest has to come from.
 
 ## You supply the BIOS and the discs
 
@@ -145,6 +150,7 @@ The last number is how many EE cycles to run; the EE runs at 294,912,000 a secon
 | Option | Does |
 |---|---|
 | `--reference` | The reference: on one thread, interpreted, with the EE's measured timing, exact floats, the CPU's drawing and a console's disc timing |
+| `--realtime` | The realtime machine: the playable emulator with the licences [realtime-mode.md](docs/realtime-mode.md) lists, for speed |
 | `--interpreter` | Interprets EE and VU code, a cycle an instruction, instead of compiling it, to find which a fault is in |
 | `--one-thread` | Runs the playable emulator's four domains on one thread, which gives the same results more slowly |
 | `--software-gs` | Draws on CPU threads instead of the GPU |
@@ -167,9 +173,13 @@ TFGH push the left and right sticks.
 
 - `ctest --preset release` runs about 900 unit tests, which need no BIOS, discs or console.
 - `scripts/check-system` boots the BIOS, discs made on the fly, gsKit samples and an MPEG stream
-  in the reference, and compares frames with `tests/system/hashes.txt`; and the playable
-  emulator's runs with the reference's by what they did, and with each other exactly.
-- `scripts/benchmark` times scenes from real games and checks their last frames.
+  in the reference, and compares frames with `tests/system/hashes.txt`; the playable
+  emulator's runs with the reference's by what they did, and with each other exactly; and the
+  realtime machine's with the playable emulator's by what they did.
+- `scripts/benchmark` times scenes from real games and checks their last frames; with
+  `--realtime`, it scores how far realtime's frames are from the playable emulator's.
+- `scripts/vu-captures` captures games' VU1 programs as they start, replays them through the
+  interpreter and the JIT, which must agree exactly, and deletes them.
 - `scripts/outcomes` boots games in the reference and the playable emulator, which must reach the
   same milestones at about the same times and show the same scenes.
 - `scripts/play <game>` plays a game to a moment from a recipe in `scripts/games.toml`, from boot
@@ -202,7 +212,10 @@ stops or draws wrongly, and the traps found so far.
 - [Three layers](docs/layers.md): the documentation, the reference and the playable emulator,
   the rules each follows, and what's open.
 - [A third machine: realtime](docs/realtime-mode.md): a looser machine for real speed, its
-  shortcuts licensed one by one and measured against the exact two (a design).
+  shortcuts licensed one by one and measured against the exact two, with the licences taken.
+- [Real time](docs/realtime.md): what's been done towards real speed, each step bounded first,
+  and where it stands; [VU1's programs, compiled whole](docs/vu-programs.md): the design and
+  stages of VU1's compiler.
 - [Architecture](docs/architecture.md): the design as built.
 - [Plan](docs/plan.md): the milestones, what's done and what's next, and setup in more detail.
 - [Starting over](docs/starting-over.md): the PS2 as a network of units and links, and what

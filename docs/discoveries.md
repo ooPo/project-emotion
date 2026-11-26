@@ -2710,6 +2710,22 @@ missed again. Counted as stores, the film's slow SQC2s fell to 75,000 and its SW
 and the film runs at 101% of real speed where it ran at 98%. Nothing else changed: the slow way
 gives the same result, only later in host time.
 
+### SotC's stray polygons and grey sky were packets sent after they'd been written over
+
+*Observed, 2026-11-26.* The census's pictures of Shadow of the Colossus's opening, before and
+after XGKICK was paced as the console paces it (e121742; `screenshots/sotc/2026-11-25_11-13.png`
+against `2026-11-26_12-28.png`): at 30, 40 and 50 seconds long diagonal polygons no longer cross
+the frame, and the sky at 30 and 60 seconds has its clouds rather than a flat grey haze. SotC's
+benchmark frame changed at that commit and at none of the day's others.
+
+The emulator had sent a kicked packet 8 quadwords a VU1 burst, from data memory as it was then,
+while the program went on. SotC's program at 0x0088 writes over its packet soon after kicking it
+(found when the captures' replays disagreed, vu-programs.md), so what the GS got was partly the
+next vertices and register writes: stray polygons, and fog and blending set from the wrong data.
+A PS2 reads the packet a quadword every three cycles from the XGKICK (vu-hardware.md, "XGKICK's
+pace"), ahead of the program's writes, which is what the probe measured and the emulator now
+does. A timing measured for its own sake fixed what a game showed.
+
 ### PATH1 at the console's pace: the BIOS's packet that never ends, and a doubled event
 
 *Measured and found by replay, 2026-11-25.* Once XGKICK's packet was read at the measured pace,

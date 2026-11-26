@@ -297,7 +297,9 @@ stock machine's devices, wired in either layout, and it must stay cycle-identica
 are added. `make_reference()` and `make_playable()` in `src/machine/ps2.h` build the two machines
 of [layers.md](layers.md) whole, engines and all, so that a test or a tool gets the same reference
 as `ps2emu --reference`. The reference takes no settings; the playable emulator's are only the
-diagnostic switches. Drawing on the GPU is the one part left to the program, as `ps2_machine`
+diagnostic switches. `make_realtime()` builds the playable emulator and takes the realtime
+machine's licences ([realtime-mode.md](realtime-mode.md)), which nothing else does, so that the
+playable emulator's paths stay the ones held to the reference. Drawing on the GPU is the one part left to the program, as `ps2_machine`
 doesn't link Vulkan.
 
 - The GIF takes a list of input paths and an arbitration rule.
@@ -443,6 +445,13 @@ device, or with `--software-gs`, it draws with the software renderer as before.
   that reads it sooner stalls. Stalls are guest time. All of it was measured on a
   PS2 ([vu-hardware.md](hardware/vu-hardware.md)), and the JIT checks hazards only where a
   stall can happen.
+- **VU1's JIT** compiles a program a region at a time: the blocks its start reaches through
+  branches, joined by branches inside the compiled code, each block an entry where a burst that
+  stopped there goes on. Seen whole, a region makes the status, the flags' history and the check
+  for Q and P landing only where something can see them ([vu-programs.md](vu-programs.md)).
+- **XGKICK** sends what PATH1 reads at the console's pace, a quadword every three of VU1's
+  cycles from the XGKICK's, by cycles while the program runs and by time once VU1 stops; every
+  writer to VU1's data memory lets it read what's due first.
 - **Interrupt lines:** INT0, from INTC, reaches the EE's core 12 cycles after it's
   raised, and INT1, from the DMAC, 5, so a loop polling I_STAT or D_STAT sees a
   request before the exception, as on a PS2; both drop at once.

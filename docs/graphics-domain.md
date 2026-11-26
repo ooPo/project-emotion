@@ -90,6 +90,9 @@ only part that comes away cleanly.
   work there, behind a stream from the graphics side, that domain trails further, the EE is held
   more, and the graphics side waits for the EE in turn. Moving work onto the GS's domain only
   pays where the GS is quiet.
-- **Flags only where they can be seen** stays undone: the sticky status bits need each
-  instruction's flags anyway, so it would save less than the 6% to 7% measured for dropping them
-  all.
+- **Flags only where they can be seen** stayed undone here, as the sticky status bits need each
+  instruction's flags anyway. It was done later, with VU1's programs compiled whole (2026-11-26,
+  [vu-programs.md](vu-programs.md)): each MAC ORed, the status made only where it's seen, and
+  the history and the check for Q and P only where a test or a read follows. With XGKICK paced
+  as the console paces it, that took SotC from 42% to 45% of real speed and FFX's ruins from 91%
+  to 95%; [realtime.md](realtime.md), "Where it stands", has what's bounded since.
