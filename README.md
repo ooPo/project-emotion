@@ -213,6 +213,8 @@ stops or draws wrongly, and the traps found so far.
   the rules each follows, and what's open.
 - [A third machine: realtime](docs/realtime-mode.md): a looser machine for real speed, its
   shortcuts licensed one by one and measured against the exact two, with the licences taken.
+- [Granularity](docs/granularity.md): one machine at three grains, the reference finest, realtime
+  coarsest, the playable emulator a tuned midpoint; and the ideas for getting there.
 - [Real time](docs/realtime.md): what's been done towards real speed, each step bounded first,
   and where it stands; [VU1's programs, compiled whole](docs/vu-programs.md): the design and
   stages of VU1's compiler.

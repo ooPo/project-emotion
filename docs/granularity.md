@@ -1,0 +1,147 @@
+# Granularity: one machine, three settings
+
+A design and a list of ideas, 2026-11-26, to be measured and built over time. Nothing here is
+built yet. [layers.md](layers.md) has the reference and the playable machine,
+[realtime-mode.md](realtime-mode.md) the realtime machine, and [realtime.md](realtime.md) the
+bounds that led here: every lever on the machines as they are was found small, because the cost
+is in how finely they model the PS2, spread over every part, not in any one of them.
+
+## The idea
+
+The playable machine does the reference's work at the reference's grain: VIF1 a word at a time
+with VU1 caught up before each, PATH1 a quadword every three cycles, the GIF sixteen an event,
+every crossing of domains a message. In SotC's graphics thread VU1's compiled code is about 30%
+and that machinery the rest. Faster emulators don't do it more quickly; they don't do it: a VIF
+transfer unpacked at once, a VU1 program run to its end, the GS handed whole packets.
+
+So granularity becomes a setting of the one machine, as threads and the JIT are now:
+
+- **The reference** runs at the finest grain, as measured: the definition.
+- **The playable machine** is the tuned midpoint: as coarse as is proven to change nothing, by the
+  checks that already hold it (`=1`, `=cut`, `=interp`, `~ref`). Where coarser steps are exact,
+  it takes them.
+- **The realtime machine** runs coarser still, each coarsening a licence, measured for its gain and
+  how far it moves a game (realtime-mode.md).
+
+Where a coarse path needs code of its own, it's held to the fine one as the JIT is to the
+interpreter: the same decoders and helpers shared, one written to be simple and the other to be
+fast, and tests that compare them result for result. The JIT and Vulkan are the precedent: two
+implementations, planned so that they overlap, each keeping the other honest.
+
+## The ideas
+
+Grouped by how each keeps the coarser path honest. Each says what it needs, how it's checked, and
+what to measure first.
+
+### A. Granularity as a dial: the same code, different settings
+
+**A1. A quantum for every unit.** The step sizes that are constants now become one
+`Granularity` setting, passed as `PlayableSettings` is: VIF1's words an event (`burst_words`,
+32), VU1's burst (`burst_instructions`, 128) and whether it stops at a write that's due, PATH1's
+quadwords an event (`burst_kick_quadwords`, 8), the GIF's (`burst_quadwords`, 16), the DMAC's
+bursts (16) and the feed's (8), and how often VU1 is caught up to VIF1. The reference keeps today's
+values; the playable machine takes whatever is proven to change nothing; realtime takes large
+ones. One path for all three, so the coarse one never goes stale.
+*Checked by:* the playable machine's values held by `=1`, `=cut` and the frame hashes as now; a
+new check that each of its quanta at twice and half gives the same run where it should;
+realtime's by `~realtime` and `benchmark --realtime`. *First:* the coarse-movement bound
+(`build/experiments/2026-11-26/data-movement-switches.diff`, 6.3% done wrongly) shows the steps
+alone save little while the machinery around each step stays; A1 is worth most with A2.
+
+**A2. Coarse time, exact order.** Every event keeps its place in order, but in realtime
+timestamps round to a quantum of EE cycles (64, 256), so that events falling in one quantum fire as
+a batch, and messages between domains travel a quantum at a time. The scheduler, messages and
+catch-ups are over 20% of the graphics thread, nearly all of it per event. *Needs:* the scheduler
+and the clock to take a quantum; devices whose behaviour depends on the exact cycle of an event
+to say so, and keep it. *Checked by:* realtime's checks; in the playable machine, a quantum of 1
+is today's. *First:* count events and messages per quantum in SotC at 64 and 256 (a probe), which
+bounds what batching could save.
+
+**A3. Settings measured per game.** Rather than a database of fixes written by hand, the census
+and the `~realtime` checks find, for each game, the coarsest settings that leave its outcomes as
+they were, kept like `tests/system/scenes.txt` with each entry's divergence beside it. *Needs:* A1,
+and recipes for each game reaching enough of it. *First:* once A1 exists, a sweep of one quantum
+over every recipe.
+
+### B. Shortcuts that stay exact: for every machine that can take them
+
+**B4. VU1's programs remembered.** Many programs run each frame on the same inputs: still
+geometry, the same matrices. Kept by a hash of the program and of every word of data memory and
+every register it reads, a program's output (the quadwords it kicks, and the registers and memory
+it leaves) is emitted again rather than computed. Exact if the key covers everything read: a
+program's reads are known from its region (vu-programs.md), or recorded as it runs the first
+time. *Checked by:* the capture replays, and every frame hash, unchanged. *First:* the hit rate
+on the 510 captures (`scripts/vu-captures --keep`): how many starts repeat program and inputs, and
+what hashing costs against running.
+
+**B5. Domains that speculate and roll back.** The EE runs ahead of the graphics side, assuming its
+signals (VIF1's DMA finishing, its interrupts) come when the same pattern brought them last time.
+Right, which in a steady scene is nearly always, the two overlap beyond the lookahead and the run
+is exact; wrong, the EE goes back to a checkpoint and runs again with the signal where it really
+came. Optimistic simulation, as Time Warp does it. *Needs:* checkpoints cheap enough to take each
+frame (pages copied on write, or `fork()` as the checkpoint), and every input to the EE from
+outside known to the check. *Checked by:* every exactness check there is, since it must change
+nothing. *First:* how predictable the signals are: in SotC and GT4, log when each arrives,
+frame by frame, and how often the last frame's pattern would have been right.
+
+**B6. Graphics traces, recorded and replayed.** The first time a pattern of building a frame
+appears (a DMA chain's shape, its VIF codes, which programs run in what order), it runs at the
+finest grain and is recorded; then it's compiled into one bulk operation, run when the same shape
+comes again with new data, with anything unexpected going back to the fine path, as a JIT block
+hands the interpreter what it can't do. *Needs:* a way to name a shape (the chain's tags, the codes,
+the programs' starts) and to tell a repeat cheaply. *First:* in SotC, how often a frame's shape is
+the same as a frame before it.
+
+### C. A second path, held to the first as the JIT is to the interpreter
+
+**C7. A bulk graphics executor.** In realtime, VIF1, VU1 and PATH1 take a DMA chain and run it
+straight through: unpacked into memory, each program run to its end, whole packets to the GIF,
+with no event between. It shares the unpackers, VU1's compiled code and the GIF's packet parser;
+only the scheduling is its own. *Checked by:* the capture replays, extended to whole chains run
+both ways; `~realtime`. *First:* its ceiling: a captured chain timed through the pieces alone, as
+the bulk path would run them, against the 81% of SotC's run the graphics thread is busy.
+
+**C8. A shadow on spare cores.** A realtime session uses about five of a desktop's threads. A
+shadow runs the playable machine from the realtime run's periodic states, on the same input, and
+says where they part while it's played: which frame, which unit. Determinism lets it bisect to
+the first difference itself. Divergence becomes something watched all the time rather than only
+in tests. *Needs:* states carried from realtime to playable, at least as far as the shadow must
+go (realtime-mode.md, "Saved states"). *First:* none needed; it's built when there's divergence
+worth watching.
+
+**C9. The graphics domain as a pipeline.** VIF1, VU1 and the GIF as three domains on three threads,
+with the clock's queues between them. Bounded at 13% to 19% before (graphics-domain.md), when
+every quadword was a message; with realtime's quanta the messages are few. The same code, another
+layout, as `--one-thread` is now. *First:* after A1 and A2, the same bound again.
+
+### D. The EE
+
+**D10. Traces and registers across blocks.** Blocks average five instructions, the EE's own
+problem of grain. The pass that keeps registers across blocks (`build/stage3-pass`, Sonic +5%)
+waits for traces through branches (jit-ir.md). Exact; every machine with the JIT gains.
+
+**D11. The kernel's paths compiled.** Interrupts, ERET, SYSCALL and COP0's moves go to the
+interpreter tens of millions of times in SotC. The BIOS kernel's common handlers, recognised and
+compiled as routines, held to the real code by comparing what each leaves. Exact if the routines
+are; first, which handlers and how often.
+
+## Order of work
+
+Each starts with its measurement, and is built only if what it could give, against the
+complexity it adds and, in realtime, the divergence, is worth it (realtime-mode.md, "Licences").
+
+1. **B4's hit rate** on the captures: exact, for every machine, measured with what exists.
+2. **C7's ceiling:** the bulk path's pieces timed on captured chains: the largest lever for
+   realtime, if the machinery is most of the graphics thread's time.
+3. **A1 and A2, together:** the quanta and coarse time, the playable machine's values found by the
+   checks it already has, realtime's by its own; then A3 over the census.
+4. **B5's predictability** and **B6's repeats:** cheap to log, and they say whether the ambitious
+   ones are worth designing.
+5. **D10** when traces come; **C8** and **C9** when the rest make them pay.
+
+## Open
+
+- Whether the playable machine can take any coarsening at all without a hash changing, or whether
+  the dial's exact range is only the reference's grain and realtime's is everything past it.
+- Where in each device the cycle of an event matters to what it does (A2 must keep those exact).
+- How states cross between machines with different quanta (realtime-mode.md, "Saved states").

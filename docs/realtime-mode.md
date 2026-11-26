@@ -143,6 +143,14 @@ SotC, 61% and 71% in GT4. Perfect overlap would cut a run to the busiest thread'
 largest change to the machine since its domains, and not real time, which needs each side's own
 work about halved. Not designed further for now.
 
+## Beyond settings
+
+Every licence so far is a setting on the playable machine, and settings can only turn its fine
+grain, not replace it. [granularity.md](granularity.md) has the ideas for going coarser:
+granularity as a setting of the one machine, with the playable machine a tuned midpoint between
+the reference and realtime; shortcuts that stay exact; and second paths held to the first as the
+JIT is to the interpreter.
+
 ## Licences taken
 
 **3. The lookahead, 16,384 EE cycles rather than 8,192** (`RealtimeLicences::lookahead`; a

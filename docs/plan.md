@@ -699,7 +699,10 @@ are now the region's rectangle, and Tekken Tag runs at 112% of real speed (disco
       stray polygons and sky
 - [ ] A realtime machine, looser on purpose and measured against the exact two:
       [realtime-mode.md](realtime-mode.md), built 2026-11-26 with one licence (the lookahead);
-      next, the EE and the graphics domain meeting a fixed lag apart
+      decoupling the EE and the graphics side bounded at 20% to 40%, not designed further
+- [ ] Granularity as a setting, the playable machine a tuned midpoint between the reference and
+      realtime: [granularity.md](granularity.md) (2026-11-26); first, the hit rate of VU1's
+      programs remembered, and a bulk graphics executor's ceiling
 
 ### M10: Held to the hardware
 
