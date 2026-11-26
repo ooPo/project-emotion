@@ -180,7 +180,7 @@ private:
         const Value quadword =
             offset == 0 ? b_.vi(base) : b_.binary(Op::Add32, b_.vi(base), b_.constant(offset));
         if (vu1_window_) {
-            b_.begin(windowed, window_args);
+            b_.begin(windowed, window_args, true);
             const Value into_window = b_.binary(
                 Op::Sub32, quadword, b_.constant(static_cast<u32>(vu0_window_start)));
             b_.guard(b_.binary(Op::Ltu, b_.unary(Op::Zext32, into_window),
@@ -265,7 +265,7 @@ private:
         if (kick_reading_ == nullptr) {
             return;
         }
-        b_.begin(reinterpret_cast<const void*>(&read_kick_then_go), {{ArgKind::jit, 0}});
+        b_.begin(reinterpret_cast<const void*>(&read_kick_then_go), {{ArgKind::jit, 0}}, true);
         b_.guard(b_.binary(Op::Ne, b_.load_at(b_.pointer(kick_reading_), 1), b_.constant(0)));
         b_.end();
     }
@@ -643,14 +643,59 @@ std::vector<std::unique_ptr<VuJit::Block>> VuJit::compile(u32 pc, std::span<cons
         return blocks;
     }
 
+    // Whether a flag test may come within the first `within` pairs from the start of part
+    // `index`, following the region's blocks; anywhere the region doesn't know what comes next,
+    // one may.
+    const auto tests_within = [&](auto& self, u32 index, u32 within) -> bool {
+        const Part& part = parts[index];
+        const u32 looked = std::min(within, part.shape.pairs);
+        for (u32 n = 0; n < looked; ++n) {
+            const u32 at = part.pc + n * vu_pair_size;
+            const u32 lower = word_at(code, at);
+            const u32 upper = word_at(code, at + 4);
+            if (vu_pair_has_lower(lower, upper) && vu_lower_reads_flags(decode_vu_lower(lower))) {
+                return true;
+            }
+        }
+        if (within <= part.shape.pairs) {
+            return false;
+        }
+        if (part.shape.next_count == 0) {
+            return true; // XGKICK, the E bit, a jump, or the interpreter's pairs
+        }
+        for (u32 k = 0; k < part.shape.next_count; ++k) {
+            const auto found = part_at.find(part.shape.next[k]);
+            if (found == part_at.end() || self(self, found->second, within - part.shape.pairs)) {
+                return true;
+            }
+        }
+        return false;
+    };
+    // For the pair d from part `index`'s end, whether a test may come within 5 - d pairs after
+    // the block, as bit d - 1.
+    const auto tested_after = [&](u32 index) {
+        const Shape& shape = parts[index].shape;
+        u32 bits = 0;
+        for (u32 d = 1; d <= 4; ++d) {
+            bool tested = shape.next_count == 0;
+            for (u32 k = 0; k < shape.next_count && !tested; ++k) {
+                const auto found = part_at.find(shape.next[k]);
+                tested = found == part_at.end() || tests_within(tests_within, found->second, 5 - d);
+            }
+            bits |= tested ? 1u << (d - 1) : 0;
+        }
+        return bits;
+    };
+
     ir::Block ir_block;
     const auto& constants = *static_cast<const Constants*>(constants_);
     Builder b{ir_block, constants};
+    b.defer_status(); // Nothing outside reads it before the block ends or calls out
     VuLowerCompiler lowers{b, data_, vu1_window_, *frame_, kick_reading_};
     for (u32 index = 0; index < parts.size(); ++index) {
         const Part& part = parts[index];
         b.label(index);
-        compile_pairs(b, lowers, part.pc, part.shape, code);
+        compile_pairs(b, lowers, part.pc, part.shape, code, tested_after(index));
         compile_end(b, index, part.shape, part_at, code);
     }
 
@@ -679,9 +724,37 @@ std::vector<std::unique_ptr<VuJit::Block>> VuJit::compile(u32 pc, std::span<cons
     return blocks;
 }
 
+// Whether a pair may see Q or P: its upper instruction reads Q, its lower is MFP, or either
+// goes the interpreter's way, which reads them as they are. Each is compiled into a block
+// that's thrown away to find out.
+bool VuJit::settle_seen(u32 lower, u32 upper, bool has_lower) {
+    const auto& constants = *static_cast<const Constants*>(constants_);
+    ir::Block scratch;
+    Builder b{scratch, constants};
+    if (has_lower) {
+        if (decode_vu_lower(lower) == VuLowerOp::Mfp) {
+            return true;
+        }
+        VuLowerCompiler lowers{b, data_, vu1_window_, *frame_, kick_reading_};
+        if (!lowers.compile(lower)) {
+            return true;
+        }
+    }
+    if ((upper & 0x7FF) == vu_upper_nop) {
+        return false;
+    }
+    if (exact_vu_floats()) {
+        return true;
+    }
+    if (const std::optional<VuArithmetic> arithmetic = vu_arithmetic_of(upper)) {
+        return arithmetic->second == VuSecond::Q;
+    }
+    return !ArithmeticCompiler{b, constants}.compile_other(upper);
+}
+
 // One block's pairs, as VuCore::step() runs them.
 void VuJit::compile_pairs(Builder& b, VuLowerCompiler& lowers, u32 pc, const Shape& shape,
-                          std::span<const u8> code) {
+                          std::span<const u8> code, u32 tested_after) {
     const u32 pairs = shape.pairs;
     const bool branches = shape.branches;
     const auto& constants = *static_cast<const Constants*>(constants_);
@@ -739,8 +812,13 @@ void VuJit::compile_pairs(Builder& b, VuLowerCompiler& lowers, u32 pc, const Sha
             }
         }
     }
-    for (u32 index = pairs >= 4 ? pairs - 4 : 0; index < pairs; ++index) {
-        flags_read[index] = true;
+    // The last four pairs' flags may be tested by what comes after the block, as far as the
+    // region knows: `tested_after` has bit d - 1 set if a test may come within 5 - d pairs of
+    // the block's end, which the pair d from the end needs.
+    for (u32 d = 1; d <= 4 && d <= pairs; ++d) {
+        if (((tested_after >> (d - 1)) & 1) != 0) {
+            flags_read[pairs - d] = true;
+        }
     }
 
     for (u32 index = 0; index < pairs; ++index) {
@@ -811,13 +889,18 @@ void VuJit::compile_pairs(Builder& b, VuLowerCompiler& lowers, u32 pc, const Sha
             }
         }
 
-        // Q or P whose time has come lands first, as VuCore::step() settles it.
-        b.begin(reinterpret_cast<const void*>(&settle_then_go), {{ArgKind::jit, 0}});
-        // Due when the cycle is at or past it: cycle + 1 > settle_at, which is never for the
-        // largest, meaning nothing is pending.
-        const Value settle_at = b.load_at(b.pointer(settle_at_), 8);
-        b.guard(b.binary(Op::Gtu, b.binary(Op::Add, b.cycle(), b.constant(1)), settle_at));
-        b.end();
+        // Q or P whose time has come lands first, as VuCore::step() settles it, where anything
+        // can see it: a pair whose upper instruction reads Q, MFP, anything the interpreter's
+        // way runs, and the block's last pair, so that the block leaves them as stepping would.
+        // Elsewhere a result lands a pair or more later, before anything reads it.
+        if (index + 1 == pairs || settle_seen(lower, upper, has_lower)) {
+            b.begin(reinterpret_cast<const void*>(&settle_then_go), {{ArgKind::jit, 0}}, true);
+            // Due when the cycle is at or past it: cycle + 1 > settle_at, which is never for
+            // the largest, meaning nothing is pending.
+            const Value settle_at = b.load_at(b.pointer(settle_at_), 8);
+            b.guard(b.binary(Op::Gtu, b.binary(Op::Add, b.cycle(), b.constant(1)), settle_at));
+            b.end();
+        }
         if (branch) {
             compile_branch(b, *frame_, lower, index * vu_pair_size);
         }
@@ -880,6 +963,7 @@ void VuJit::compile_pairs(Builder& b, VuLowerCompiler& lowers, u32 pc, const Sha
         if (!flags_read[index]) {
             continue;
         }
+        b.write_status();
         const Value entry =
             b.binary(Op::Add, b.add({.op = Op::StateAddr, .imm = static_cast<u64>(history_offset)}),
                      b.binary(Op::Shl, b.binary(Op::And, ended, b.constant(7)), b.constant(5)));
@@ -897,6 +981,7 @@ void VuJit::compile_pairs(Builder& b, VuLowerCompiler& lowers, u32 pc, const Sha
 void VuJit::compile_end(Builder& b, u32 index, const Shape& shape,
                         const std::unordered_map<u32, u32>& part_at, std::span<const u8> code) {
     const u32 pairs = shape.pairs;
+    b.write_status(); // What's left for the run, or another block, to see
     // The pairs run, and where to go next: past the block, or where its branch went. A branch
     // back to the start goes round again while another pass fits the budget.
     const Value executed_at = b.pointer(&frame_->executed);

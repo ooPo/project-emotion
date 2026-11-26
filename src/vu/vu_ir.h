@@ -187,18 +187,64 @@ public:
 
     // A place Branch goes to, which nothing made before it outlives, the cycle read included.
     void label(u64 name) {
+        write_status();
         add({.op = Op::Label, .imm = name});
         cycle_ = ir::none;
     }
 
+    // Anything called may read the status, so it's written first.
     void call(const void* function, ir::Args args) {
+        write_status();
         add({.op = Op::Call, .size = 0, .call = function, .call_args = args});
         cycle_ = ir::none;
     }
     // A group whose fallback calls `function` with `args` and goes on. What's read inside it
-    // isn't there after it on the fallback's way, which may also move the cycle.
-    void begin(const void* function, ir::Args args) {
+    // isn't there after it on the fallback's way, which may also move the cycle. Unless
+    // `status_unseen`, the fallback may read the status, so it's written first.
+    void begin(const void* function, ir::Args args, bool status_unseen = false) {
+        if (!status_unseen) {
+            write_status();
+        }
         add({.op = Op::Begin, .call = function, .call_args = args});
+    }
+
+    // With the status deferred, an arithmetic instruction's flags write MAC, and the status
+    // only where something can see it (write_status()): its flags are the latest MAC's, and
+    // its sticky ones every MAC's since, ORed, as they'd have been instruction by instruction.
+    // A VU program's blocks defer it; the EE's, which may read it after any instruction, don't.
+    void defer_status() { status_deferred_ = true; }
+
+    // MAC, and the status: its flags now, and the sticky ones with these and a multiply-add's
+    // product's.
+    void note_flags(Value mac, Value product_mac) {
+        store(mac_offset, mac, 4);
+        const Value seen = product_mac == ir::none ? mac : binary(Op::Or, mac, product_mac);
+        sticky_ = sticky_ == ir::none ? seen : binary(Op::Or, sticky_, seen);
+        latest_mac_ = mac;
+        if (!status_deferred_) {
+            write_status();
+        }
+    }
+    void write_status() {
+        if (sticky_ == ir::none) {
+            return;
+        }
+        const Value any = any_flags(latest_mac_);
+        const Value sticky = any_flags(sticky_);
+        sticky_ = ir::none;
+        latest_mac_ = ir::none;
+        const Value kept = binary(Op::And, load(status_offset, 4), constant(~u64{0xF}));
+        const Value status =
+            binary(Op::Or, binary(Op::Or, kept, any), binary(Op::Shl, sticky, constant(6)));
+        store(status_offset, status, 4);
+    }
+    // Status bits Z, S, U and O for whether each of MAC's nibbles has any bit: each nibble's
+    // bits ORed into its lowest, which a multiply then gathers into bits 12 to 15.
+    Value any_flags(Value mac) {
+        const auto op = [&](Op o, Value a, u64 b) { return binary(o, a, constant(b)); };
+        Value folded = binary(Op::Or, mac, op(Op::Shr, mac, 1));
+        folded = binary(Op::Or, folded, op(Op::Shr, folded, 2));
+        return op(Op::And, op(Op::Shr, op(Op::Mul, op(Op::And, folded, 0x1111), 0x1248), 12), 0xF);
     }
     void guard(Value condition) { add({.op = Op::Guard, .a = condition}); }
     void end() {
@@ -229,6 +275,9 @@ private:
     u8* registers_;
     u32 counted_;
     Value cycle_ = ir::none;
+    bool status_deferred_ = false;
+    Value sticky_ = ir::none;     // The MACs ORed since the status was last written
+    Value latest_mac_ = ir::none; // The latest of them
 };
 
 // The fast arithmetic, as vu_arithmetic.cpp's arithmetic_fast does it, operation for operation,
@@ -312,7 +361,7 @@ public:
             host_form.lanes[op.to_accumulator ? HostForm::accumulator : f.fd] |=
                 static_cast<u8>(dest);
         }
-        store_flags(mac_of(result, underflows, dest), product_mac);
+        b_.note_flags(mac_of(result, underflows, dest), product_mac);
     }
 
     // The other upper instructions VU1 spends its time on, as the interpreter does them, with
@@ -482,27 +531,6 @@ private:
         return dest == 0xF ? mac : b_.binary(Op::And, mac, b_.constant(dest * 0x1111u));
     }
 
-    // Status bits Z, S, U and O for whether each of MAC's nibbles has any bit: each nibble's
-    // bits ORed into its lowest, which a multiply then gathers into bits 12 to 15.
-    Value any_flags(Value mac) {
-        const auto op = [&](Op o, Value a, u64 b) { return b_.binary(o, a, b_.constant(b)); };
-        Value folded = b_.binary(Op::Or, mac, op(Op::Shr, mac, 1));
-        folded = b_.binary(Op::Or, folded, op(Op::Shr, folded, 2));
-        return op(Op::And, op(Op::Shr, op(Op::Mul, op(Op::And, folded, 0x1111), 0x1248), 12), 0xF);
-    }
-
-    // MAC, and the status: its flags now, and the sticky ones with these and a multiply-add's
-    // product's.
-    void store_flags(Value mac, Value product_mac) {
-        b_.store(mac_offset, mac, 4);
-        const Value any = any_flags(mac);
-        const Value sticky =
-            product_mac == ir::none ? any : any_flags(b_.binary(Op::Or, mac, product_mac));
-        const Value kept = b_.binary(Op::And, b_.load(status_offset, 4), b_.constant(~u64{0xF}));
-        const Value status = b_.binary(Op::Or, b_.binary(Op::Or, kept, any),
-                                       b_.binary(Op::Shl, sticky, b_.constant(6)));
-        b_.store(status_offset, status, 4);
-    }
 };
 
 } // namespace vu_ir

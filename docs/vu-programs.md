@@ -158,6 +158,38 @@ GT4 4.5% slower and SotC 2% on one thread. Shared, regions run exactly as fast a
 (SotC 24.0%, GT4 25.7% on one thread, either way), as the bound said; every frame is the same, and
 the 510 captures replay the same through both engines.
 
+## Stages 3 and 4, as built
+
+**What flags cost, piece by piece.** Switched off one after another on SotC's graphics work, one
+thread (frames changing where they're seen): nothing 39.3 s; the underflow lanes 38.9; the status,
+its "any" bits, sticky bits, load and store 36.9; MAC too, its masks and packing 35.1; every flag
+store 33.5. The status was the most, and needs little per instruction: the sticky bits are only
+every MAC ORed.
+
+**The status only where it's seen.** Each arithmetic instruction stores its MAC and ORs it into
+a value; the status is made from the latest MAC and that value (Builder::write_status()) only
+before a call, or a group whose fallback may read it (not settling Q and P, PATH1's reading or
+VU0's window), before a history entry, and at the block's end. The EE's blocks, which may read
+VU0's status after any instruction, write it each time as before. Alone this saved 0.1 s, as
+nearly every pair is within four of a block's end, whose history entries the next block may test.
+
+**History only where a test can follow.** A block's last four pairs record their flags only if a
+test may come within four pairs after them on some way through the region's blocks, anywhere the
+region doesn't know what follows counting as a test: 39.2 s to 38.2. Carrying the pending sticky
+bits from block to block in the frame, so that the status was made only where the code left the
+region, cost more than it saved (39.8 s; `build/experiments/2026-11-26/vu-status-carried-whole.diff`).
+
+**Q and P checked only where seen.** A pair checks for a division's or the EFU's result landing
+only if its upper instruction reads Q, its lower is MFP, either goes the interpreter's way, or it's
+its block's last; elsewhere a result lands a pair or more late, before anything reads it, and
+each block leaves the registers as stepping would. Which pairs those are is found by compiling
+them into a block that's thrown away. 38.2 s to 37.0.
+
+Together, SotC's graphics work 39.3 s to 37.0 (5.9%), GT4's 31.9 to 30.7 (3.8%), one thread;
+threaded, SotC 42.1% to 43.9% of real speed, GT4 45.2% to 46.7%, FFX's ruins 90.9% to 93.8%, the
+film 100.8% to 103.1%, Katamari 108.3% to 110.1%. Every frame, the 510 captures and the system
+checks are the same.
+
 ## Stages
 
 Each keeps every result the same, and is measured on SotC's and GT4's graphics work on one

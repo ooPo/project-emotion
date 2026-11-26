@@ -99,8 +99,9 @@ private:
         u32 next_count = 0;
     };
     static Shape shape_at(u32 pc, std::span<const u8> code);
+    bool settle_seen(u32 lower, u32 upper, bool has_lower);
     void compile_pairs(vu_ir::Builder& b, VuLowerCompiler& lowers, u32 pc, const Shape& shape,
-                       std::span<const u8> code);
+                       std::span<const u8> code, u32 tested_after);
     void compile_end(vu_ir::Builder& b, u32 index, const Shape& shape,
                      const std::unordered_map<u32, u32>& part_at, std::span<const u8> code);
     // The region from `pc`, its blocks' entries, the first `pc`'s, which has no pairs if the
