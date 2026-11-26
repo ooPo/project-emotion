@@ -1,10 +1,10 @@
 # Accuracy status
 
-Written by `scripts/accuracy-status` on 2026-11-24, at commit `cbf1347`. Don't edit it by hand: run the script again. [accuracy-testing.md](accuracy-testing.md) says how probes are made and what these numbers mean; [tests/hardware/README.md](../tests/hardware/README.md) describes each probe and its files.
+Written by `scripts/accuracy-status` on 2026-11-26, at commit `0c84589`. Don't edit it by hand: run the script again. [accuracy-testing.md](accuracy-testing.md) says how probes are made and what these numbers mean; [tests/hardware/README.md](../tests/hardware/README.md) describes each probe and its files.
 
 Every row is a suite whose answers from a real PS2 are kept in `tests/hardware/results`, replayed through the emulator's reference (`--reference`: the EE and VUs interpreted, the EE's measured timing, exact floats, the GS drawing on the CPU) and compared value by value. "Differ" counts what the emulator gets wrong, in the suite's own unit; many are known and written up as open in the hardware docs.
 
-Checked with the JIT and the Vulkan renderer on 2026-11-24: 7 suites gave different results, from a fault in a fast path or from time charged differently.
+Checked with the JIT and the Vulkan renderer on 2026-11-26: 7 suites gave different results, from a fault in a fast path or from time charged differently.
 
 ## Summary
 
@@ -13,12 +13,12 @@ Checked with the JIT and the Vulkan renderer on 2026-11-24: 7 suites gave differ
 | GS drawing | 112 | 52 |
 | Whole GS frames | 3 | 1 |
 | GIF | 10 | 9 |
-| VUs | 46 | 29 |
+| VUs | 47 | 30 |
 | IPU | 19 | 5 |
 | VIF | 17 | 12 |
 | IOP | 12 | 8 |
 | CPUs | 4 | 1 |
-| **All** | **223** | **117** |
+| **All** | **224** | **118** |
 
 Plus 3 probes checked by hand (below).
 
@@ -220,6 +220,7 @@ Measures Q and P latencies, flags' delays, hazards, random numbers, the EFU's re
 | `vu0-q-rsqrt` | ✓ all 16 gaps |
 | `vu0-q-sqrt` | ✓ all 16 gaps |
 | `vu0-random` | ✓ all 4 cases |
+| `xgkick-pace` | ✓ all 81 cases |
 
 ## IPU
 
