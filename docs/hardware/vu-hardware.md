@@ -242,7 +242,14 @@ a program may reuse what's been sent already, and only that.
 
 The emulator sent 8 quadwords at the start of each burst of VU1's, from memory as it was then,
 so a program writing over its packet sent what the bursts made of it: here, none of the 31 in
-time, at any m to 80.
+time, at any m to 80. It now reads at this pace (`VuCore::read_kick`), by VU1's cycles while the
+program runs and by time once VU1 stops or waits on a second XGKICK, and matches all 81 rounds
+with either engine. What it has read still goes to the GIF as before, 8 quadwords a burst.
+
+A packet without EOP goes on round data memory until one ends: the BIOS's first kick, at 0x12, is
+a tag of NLOOP 2 with EOP clear followed by zeroes, and ends only in what its next program writes,
+hundreds of thousands of cycles later. Read at its pace, PATH1 must keep reading by time while
+VU1 is stopped, or the menu draws nothing. Not measured on the console.
 
 ## What the emulator does with this
 

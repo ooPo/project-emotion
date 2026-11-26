@@ -10,9 +10,10 @@
 #include "vu/vu_hazards.h"
 #include "vu/vu_lower.h"
 
+#include <array>
+#include <deque>
 #include <functional>
 #include <memory>
-#include <array>
 #include <optional>
 #include <utility>
 #include <vector>
@@ -42,6 +43,9 @@ struct VuJitCalls {
     static void read_window(VuCore* core, u32 quadword, u32* into);
     static void write_window_vector(VuCore* core, u32 quadword, u32 dest, u32 fs);
     static void write_window_integer(VuCore* core, u32 quadword, u32 dest, u32 it);
+    // Before a store to data memory while a kick is still reading its packet: PATH1 reads what's
+    // due before the store's cycle.
+    static void read_kick(VuCore* core);
 };
 
 // Runs one vector unit's microprograms. Each instruction pair takes one EE cycle. Most results are
@@ -51,9 +55,10 @@ struct VuJitCalls {
 class VuCore {
 public:
     void serialize(StateArchive& archive) {
-        archive(running_, ending_, stop_after_next_, branch_pending_, pc_, branch_target_, top_, itop_,
-                deferred_register_, deferred_value_, kick_active_, kick_last_packet_, kick_address_,
-                kick_quadwords_left_, event_, q_pending_, q_pending_value_, q_ready_at_,
+        archive(running_, ending_, stop_after_next_, branch_pending_, pc_, branch_target_, top_,
+                itop_, deferred_register_, deferred_value_, kick_active_, kick_last_packet_,
+                kick_address_, kick_quadwords_left_, kick_reading_, kick_by_time_, kick_due_,
+                kick_read_, kick_unsent_, event_, q_pending_, q_pending_value_, q_ready_at_,
                 p_pending_, p_pending_value_, p_ready_at_, flags_at_start_);
         if (archive.loading()) {
             update_settle_at();
@@ -111,6 +116,15 @@ private:
     void execute_efu(VuLowerOp op, u32 raw);
     void pump_kick();
     void begin_kick(u32 address);
+    void read_kick(u64 before);
+    u128 read_kick_quadword();
+    void read_kick_now();
+    void kick_by_time(Tick now);
+    // When VU1's cycle `cycle` is, by the burst it's in.
+    Tick tick_of(u64 cycle) const {
+        return burst_tick_ + (cycle - burst_cycle_) * ticks_per_ee_cycle;
+    }
+    void catch_up_program(Tick time);
 
     u128 read_quadword(u32 address);
     u32 read_data(u32 address, u32 lane);
@@ -182,6 +196,21 @@ private:
     bool kick_last_packet_ = false;
     u32 kick_address_ = 0;
     u32 kick_quadwords_left_ = 0;
+    // PATH1 reads the packet as it goes, a quadword every three cycles from the XGKICK's, the
+    // tag first, as a PS2 does (vu-hardware.md, "XGKICK's pace"), whether VU1 runs or not, as a
+    // packet may go on into what its next program writes: each writer to data memory lets it
+    // read what's due before the write first. It goes by VU1's cycles while the program runs,
+    // so that whatever runs it reads the same, and by time once VU1 stops or waits on a second
+    // XGKICK, when its cycles stop. What it's read waits here to go to the GIF, which takes it at
+    // the pace it did before.
+    bool kick_reading_ = false;
+    bool kick_by_time_ = false;
+    u64 kick_due_ = 0;  // When the next quadword is read: VU1's cycle, or the time
+    u32 kick_read_ = 0; // Quadwords read so far
+    std::deque<u128> kick_unsent_;
+    // Where the current burst began, in time and in VU1's cycles, which tick_of() counts from.
+    Tick burst_tick_ = 0;
+    u64 burst_cycle_ = 0;
 
     std::optional<EventId> event_;
     bool watching_for_room_ = false;

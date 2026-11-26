@@ -28,6 +28,9 @@ constexpr u32 instruction_size = vu_pair_size;
 constexpr u32 quadword_size = 16;
 constexpr u32 burst_instructions = 128;
 constexpr u32 burst_kick_quadwords = 8;
+// PATH1's pace: a quadword every three cycles (vu-hardware.md, "XGKICK's pace").
+constexpr u64 kick_quadword_cycles = 3;
+constexpr Tick kick_quadword_ticks = kick_quadword_cycles * ticks_per_ee_cycle;
 // Unknown lower instructions are warned about once each, apart from unknown upper ones.
 constexpr u32 unknown_lower_key = 1u << 20;
 
@@ -68,7 +71,8 @@ void VuCore::use_jit(bool use) {
         // VU0's code memory is written straight from the EE's bus, uncounted, so only VU1's
         // blocks are linked.
         jit_ = std::make_unique<VuJit>(unit_.data().bytes(), &settle_at_, index_ == 0,
-                                       index_ == 1 ? unit_.code_writes() : nullptr);
+                                       index_ == 1 ? unit_.code_writes() : nullptr,
+                                       index_ == 1 ? &kick_reading_ : nullptr);
     } else if (!use) {
         jit_.reset();
     }
@@ -101,6 +105,10 @@ void VuJitCalls::write_window_integer(VuCore* core, u32 quadword, u32 dest, u32 
             core->write_data(quadword, lane, value);
         }
     }
+}
+
+void VuJitCalls::read_kick(VuCore* core) {
+    core->read_kick_now();
 }
 
 void VuJitCalls::settle(VuCore* core) {
@@ -154,6 +162,10 @@ u32 VuJitCalls::upper_destination(u32 upper) {
 }
 
 void VuCore::schedule(Tick delay) {
+    // One run pending at a time: a GIF making room during a run may have asked for one already.
+    if (event_) {
+        scheduler_.cancel(*event_);
+    }
     event_ = scheduler_.schedule(scheduler_.now() + delay, run_event_);
 }
 
@@ -210,6 +222,10 @@ void VuCore::write_data(u32 address, u32 lane, u32 value) {
         return;
     }
 
+    // PATH1 reads what's due before this cycle first; what's due in it reads what's stored.
+    if (kick_reading_) {
+        read_kick_now();
+    }
     const auto memory = unit_.data().bytes();
     const u32 offset = address * quadword_size & static_cast<u32>(memory.size() - 1);
     std::memcpy(memory.data() + offset + lane * 4, &value, sizeof(value));
@@ -263,39 +279,96 @@ void VuCore::begin_kick(u32 address) {
     kick_last_packet_ = false;
     kick_address_ = address;
     kick_quadwords_left_ = 0;
+    kick_reading_ = true;
+    kick_by_time_ = false;
+    kick_due_ = unit_.registers().cycle;
+    kick_read_ = 0;
 }
 
-// Sends GIF packets from data memory, reading each tag to find where the last packet ends.
+// Sends what PATH1 has read to the GIF, as many quadwords a burst as it ever has: the GIF's
+// timing is as it was, and only what's read follows the PS2's pace.
 void VuCore::pump_kick() {
-    for (u32 moved = 0; kick_active_ && moved < burst_kick_quadwords; ++moved) {
+    if (!kick_active_) {
+        return;
+    }
+    u32 moved = 0;
+    for (; moved < burst_kick_quadwords && !kick_unsent_.empty(); ++moved) {
         if (gif_output.full()) {
             return;
         }
-
-        const u128 quadword = read_quadword(kick_address_);
-
-        if (kick_quadwords_left_ == 0) {
-            const u64 tag = quadword.dwords[0];
-            const u32 loops = static_cast<u32>(bits(tag, 14, 0));
-            const u32 format = static_cast<u32>(bits(tag, 59, 58));
-            const u32 count = static_cast<u32>(bits(tag, 63, 60));
-            const u32 registers = count != 0 ? count : 16;
-
-            kick_last_packet_ = bit(tag, 15);
-            kick_quadwords_left_ = format == 0   ? loops * registers
-                                   : format == 1 ? (loops * registers + 1) / 2
-                                                 : loops;
-        } else {
-            --kick_quadwords_left_;
-        }
-
-        gif_output.try_push(quadword);
-        kick_address_ += 1;
-
-        if (kick_quadwords_left_ == 0 && kick_last_packet_) {
-            kick_active_ = false;
-        }
+        gif_output.try_push(kick_unsent_.front());
+        kick_unsent_.pop_front();
     }
+    // What's due now goes straight to the GIF. What's left due stays unread until the next
+    // pump, as nothing writes over it before reading what's due first.
+    const u64 now = kick_by_time_ ? scheduler_.now() : unit_.registers().cycle;
+    for (; moved < burst_kick_quadwords && kick_reading_ && kick_due_ < now; ++moved) {
+        if (gif_output.full()) {
+            return;
+        }
+        gif_output.try_push(read_kick_quadword());
+    }
+    kick_active_ = kick_reading_ || !kick_unsent_.empty();
+}
+
+// PATH1 reads what's due before VU1's current cycle, which a store at that cycle comes after.
+void VuCore::read_kick_now() {
+    read_kick(kick_by_time_ ? tick_of(unit_.registers().cycle) : unit_.registers().cycle);
+}
+
+// With VU1 stopped at `now`, or waiting on a second XGKICK, PATH1 goes on by time.
+void VuCore::kick_by_time(Tick now) {
+    if (!kick_reading_ || kick_by_time_) {
+        return;
+    }
+    const u64 cycle = unit_.registers().cycle;
+    read_kick(cycle);
+    kick_due_ = now + (kick_due_ - std::min(kick_due_, cycle)) * ticks_per_ee_cycle;
+    kick_by_time_ = true;
+}
+
+// PATH1 reads the packet's quadwords due before `before`, by cycle or by time, each tag telling
+// how far the packet goes, until the last packet's end. A write at the same time as a read
+// comes first.
+void VuCore::read_kick(u64 before) {
+    while (kick_reading_ && kick_due_ < before) {
+        kick_unsent_.push_back(read_kick_quadword());
+    }
+}
+
+// PATH1 reads its next quadword, which is due.
+u128 VuCore::read_kick_quadword() {
+    // PATH1 goes on round data memory until a packet ends, as the BIOS's first packet goes on
+    // into what its next program writes, 200,000 cycles later; one that never ends stops
+    // somewhere, as nothing else would.
+    constexpr u32 most_quadwords = 1u << 22;
+    u128 quadword;
+    const auto memory = unit_.data().bytes();
+    std::memcpy(&quadword, memory.data() + (kick_address_ * quadword_size & (memory.size() - 1)),
+                sizeof(quadword));
+
+    if (kick_quadwords_left_ == 0) {
+        const u64 tag = quadword.dwords[0];
+        const u32 loops = static_cast<u32>(bits(tag, 14, 0));
+        const u32 format = static_cast<u32>(bits(tag, 59, 58));
+        const u32 count = static_cast<u32>(bits(tag, 63, 60));
+        const u32 registers = count != 0 ? count : 16;
+
+        kick_last_packet_ = bit(tag, 15);
+        kick_quadwords_left_ = format == 0   ? loops * registers
+                               : format == 1 ? (loops * registers + 1) / 2
+                                             : loops;
+    } else {
+        --kick_quadwords_left_;
+    }
+
+    kick_address_ += 1;
+    ++kick_read_;
+    kick_due_ += kick_by_time_ ? kick_quadword_ticks : kick_quadword_cycles;
+    if ((kick_quadwords_left_ == 0 && kick_last_packet_) || kick_read_ >= most_quadwords) {
+        kick_reading_ = false;
+    }
+    return quadword;
 }
 
 // A program that ended partway through a burst reads as running until the burst's end, which
@@ -336,10 +409,20 @@ std::pair<u32, bool> VuCore::run_cycles(u32 limit) {
 // A writer to its memory, about to write at `time`, runs the program up to then first, so that
 // what it loads before then doesn't see the write; its next burst then starts where this ends.
 void VuCore::catch_up(Tick time) {
+    catch_up_program(time);
+    // And PATH1 reads what's due before the write.
+    if (kick_reading_) {
+        read_kick(kick_by_time_ ? time : unit_.registers().cycle);
+    }
+}
+
+void VuCore::catch_up_program(Tick time) {
     if (!running_ || ending_ || !event_ || event_->time >= time) {
         return;
     }
     const Tick at = event_->time;
+    burst_tick_ = at;
+    burst_cycle_ = unit_.registers().cycle;
     scheduler_.cancel(*event_);
     event_.reset();
     std::optional<host_float::Ps2Rounding> rounding;
@@ -363,6 +446,8 @@ void VuCore::run() {
         rounding.emplace();
     }
     event_.reset();
+    burst_tick_ = scheduler_.now();
+    burst_cycle_ = unit_.registers().cycle;
     if (std::exchange(ending_, false)) {
         running_ = false; // The end of the burst its program ended in
     }
@@ -380,6 +465,9 @@ void VuCore::run() {
     const bool was_running = running_;
     const auto [cycles, stalled] = run_cycles(limit);
     hold_end(was_running && !running_ && cycles > 1);
+    if (!running_ || ending_ || stalled) {
+        kick_by_time(scheduler_.now() + Tick{cycles} * ticks_per_ee_cycle);
+    }
 
     // Stopped, or stalled on an XGKICK, with PATH1 full, it has nothing to do until the GIF
     // makes room, which schedules it again.
@@ -388,7 +476,16 @@ void VuCore::run() {
     if (waiting_for_room) {
         return;
     }
-    if (running_ || kick_active_) {
+    if ((!running_ || stalled) && kick_by_time_ && kick_reading_ && kick_unsent_.empty()) {
+        // Stopped or waiting, with PATH1 still reading: on when a burst's worth has come due, or
+        // the packet's end if that's sooner, as a writer lets it read what's due first anyway.
+        const u32 next =
+            kick_quadwords_left_ == 0 ? 1 : std::min(kick_quadwords_left_, burst_kick_quadwords);
+        // The cycle after it's due, as every event of VU1's falls on a cycle.
+        const Tick read_at = kick_due_ + (next - 1) * kick_quadword_ticks;
+        const Tick due = read_at - read_at % ticks_per_ee_cycle + ticks_per_ee_cycle;
+        schedule(std::max<Tick>(ticks_per_ee_cycle, due - std::min(due, scheduler_.now())));
+    } else if (running_ || kick_active_) {
         schedule(std::max(cycles, u32{1}) * ticks_per_ee_cycle);
     } else if (on_idle) {
         on_idle();
@@ -406,6 +503,8 @@ void VuCore::finish() {
         scheduler_.cancel(*event_);
         event_.reset();
     }
+    burst_tick_ = scheduler_.now();
+    burst_cycle_ = unit_.registers().cycle;
     if (std::exchange(ending_, false)) {
         running_ = false;
     }
@@ -429,6 +528,9 @@ void VuCore::finish() {
         if (!step()) {
             break; // Waiting for PATH1, which only VU1 has
         }
+    }
+    if (!running_ || kick_active_) {
+        kick_by_time(scheduler_.now());
     }
     if (running_ || kick_active_) {
         schedule(ticks_per_ee_cycle);

@@ -65,9 +65,15 @@ Ran replay(const VuCapture& capture, bool jit, bool short_bursts) {
     }
     core.start(capture.pc);
     constexpr Tick step = 100'000 * ticks_per_ee_cycle;
-    // Until the program ends, and what its last XGKICK sends has all gone.
-    for (Tick until = step; (core.running() || core.kicking()) && until < 1'000 * step;
-         until += step) {
+    // Until the program ends, or for 2 million cycles, as some wait on what the game writes,
+    // which isn't here; then until what its last XGKICK sends has gone, or for a while after:
+    // a packet may go on into what the game's next program writes, and PATH1 reads on round
+    // data memory until it ends.
+    Tick until = step;
+    for (; core.running() && until < 20 * step; until += step) {
+        scheduler.run_until(until);
+    }
+    for (const Tick ended = until; core.kicking() && until < ended + 2 * step; until += step) {
         scheduler.run_until(until);
     }
 
@@ -76,7 +82,7 @@ Ran replay(const VuCapture& capture, bool jit, bool short_bursts) {
     const auto data = unit.data().bytes();
     ran.data.assign(data.begin(), data.end());
     ran.kicked = path1.quadwords;
-    ran.ended = !core.running() && !core.kicking();
+    ran.ended = !core.running();
     return ran;
 }
 

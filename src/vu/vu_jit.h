@@ -31,8 +31,10 @@ public:
     // `settle_at` is the cycle at which Q or P next lands, which each pair checks first. With
     // `code_writes`, the count of writes to the code memory (VectorUnit::code_writes()), a block
     // goes on into the next one's code itself, while the burst has cycles left; see run().
+    // With `kick_reading`, VU1's flag that its kick is still reading a packet, a store to data
+    // memory lets PATH1 read what's due before it first (VuJitCalls::read_kick).
     VuJit(std::span<u8> data, const u64* settle_at, bool vu1_window = false,
-          const u64* code_writes = nullptr);
+          const u64* code_writes = nullptr, const bool* kick_reading = nullptr);
     ~VuJit();
 
     VuJit(const VuJit&) = delete;
@@ -96,6 +98,7 @@ private:
     };
     static constexpr std::size_t most_pairs = 16 * 1024 / 8;
     const u64* code_writes_;
+    const bool* kick_reading_;
     std::array<Link, most_pairs> links_{};
     std::deque<VuUpperOp> upper_ops_; // What compiled upper instructions point at
 };

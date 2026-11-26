@@ -65,6 +65,10 @@ u64 settle_then_go(VuCore* core) {
     VuJitCalls::settle(core);
     return 1;
 }
+u64 read_kick_then_go(VuCore* core) {
+    VuJitCalls::read_kick(core);
+    return 1;
+}
 u64 lower_then_go(VuCore* core, u64 raw, u64 op, u64 next_pc) {
     VuJitCalls::lower(core, static_cast<u32>(raw), static_cast<u32>(op), static_cast<u32>(next_pc));
     return 1;
@@ -93,8 +97,9 @@ u64 write_integer_then_go(VuCore* core, VuRegisters* registers, u64 base, u64 of
 // Anything else goes to the interpreter.
 class LowerCompiler {
 public:
-    LowerCompiler(Builder& b, std::span<u8> data, bool vu1_window, VuJit::Frame& frame)
-        : b_{b}, data_{data}, vu1_window_{vu1_window}, frame_{frame} {}
+    LowerCompiler(Builder& b, std::span<u8> data, bool vu1_window, VuJit::Frame& frame,
+                  const bool* kick_reading)
+        : b_{b}, data_{data}, vu1_window_{vu1_window}, frame_{frame}, kick_reading_{kick_reading} {}
 
     // Before the upper instruction. Returns false to leave it to the interpreter.
     bool compile(u32 raw) {
@@ -252,8 +257,19 @@ private:
         return true;
     }
 
+    // While VU1's kick is still reading its packet, PATH1 reads what's due before a store lands.
+    void read_kick_first() {
+        if (kick_reading_ == nullptr) {
+            return;
+        }
+        b_.begin(reinterpret_cast<const void*>(&read_kick_then_go), {{ArgKind::jit, 0}});
+        b_.guard(b_.binary(Op::Ne, b_.load_at(b_.pointer(kick_reading_), 1), b_.constant(0)));
+        b_.end();
+    }
+
     // ISW: VI[it], zero-extended, into each lane in DEST.
     bool store_integer(u32 it, u32 base, u32 offset, u32 dest) {
+        read_kick_first();
         ir::Args args = window(nullptr, base, offset);
         args = {args[0], args[1], args[2], args[3], {ArgKind::constant, dest},
                 {ArgKind::constant, it}};
@@ -272,6 +288,7 @@ private:
     }
 
     bool store_quadword(u32 fs, u32 base, u32 offset, u32 dest, bool increment) {
+        read_kick_first();
         ir::Args args = window(nullptr, base, offset);
         args = {args[0], args[1], args[2], args[3], {ArgKind::constant, dest},
                 {ArgKind::constant, fs}};
@@ -291,6 +308,7 @@ private:
     std::span<u8> data_;
     bool vu1_window_;
     VuJit::Frame& frame_;
+    const bool* kick_reading_;
     bool deferred_ = false;
     u32 deferred_register_ = 0;
     u32 deferred_dest_ = 0;
@@ -436,9 +454,10 @@ bool compile_timed(Builder& b, std::deque<VuUpperOp>& upper_ops, u32 raw, u32 ne
 
 } // namespace
 
-VuJit::VuJit(std::span<u8> data, const u64* settle_at, bool vu1_window, const u64* code_writes)
+VuJit::VuJit(std::span<u8> data, const u64* settle_at, bool vu1_window, const u64* code_writes,
+             const bool* kick_reading)
     : data_{data}, vu1_window_{vu1_window}, settle_at_{settle_at}, buffer_{code_size},
-      code_writes_{code_writes} {
+      code_writes_{code_writes}, kick_reading_{kick_reading} {
     constants_ = new (buffer_.data()) Constants{initial_constants};
     frame_ = new (buffer_.data() + sizeof(Constants)) Frame{};
     const ir::Routines at = ir::assemble_function_routines(buffer_.all().subspan(data_page));
@@ -536,7 +555,7 @@ std::unique_ptr<VuJit::Block> VuJit::compile(u32 pc, std::span<const u8> code) {
     ir::Block ir_block;
     const auto& constants = *static_cast<const Constants*>(constants_);
     Builder b{ir_block, constants};
-    LowerCompiler lowers{b, data_, vu1_window_, *frame_};
+    LowerCompiler lowers{b, data_, vu1_window_, *frame_, kick_reading_};
     // What's in host form is known only from the block's start, where a pass goes round too.
     HostForm host_form;
 

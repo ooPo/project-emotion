@@ -2710,6 +2710,33 @@ missed again. Counted as stores, the film's slow SQC2s fell to 75,000 and its SW
 and the film runs at 101% of real speed where it ran at 98%. Nothing else changed: the slow way
 gives the same result, only later in host time.
 
+### PATH1 at the console's pace: the BIOS's packet that never ends, and a doubled event
+
+*Measured and found by replay, 2026-11-25.* Once XGKICK's packet was read at the measured pace,
+a quadword every three cycles (vu-hardware.md), the BIOS menu was black. Its first kick, at
+0x12, is a tag of NLOOP 2 with EOP clear and then zeroes, which PATH1 takes as empty packets
+until one ends, and that's in what the next program writes, about 200,000 cycles on. Sent all at
+once as before, the zeroes cost nothing; read at the pace, PATH1 has to keep going while VU1 is
+stopped, so it goes by VU1's cycles while the program runs and by time once it stops or waits.
+Pacing by time throughout gave each engine different data: VU1's cycles and the scheduler's
+time drift apart over stalls and whole-program runs, so a kick's due times even went backwards.
+
+The replays also found VU1 scheduled twice: sending to the GIF during a run can make room, the
+room's callback scheduled a run, and the run then scheduled another without cancelling it. Events
+piled up until the scheduler's queue was most of the time. `VuCore::schedule()` now replaces a
+pending run.
+
+Two costs and a dependence came after. Waking a stopped VU1 for each quadword PATH1 read slowed
+every VU1-heavy scene by 10 to 17%; waking it for 8, or at the packet's end, and sending what's
+due straight to the GIF rather than through a queue, brought each back to within noise of
+before. And SotC's frame changed from run to run, threaded, and with `--cut-steps` on one thread,
+though not on one thread uncut, where the last commit's frame was the same either way. Logs of
+VU1's kicks had the two runs agree, then the EE's next data arrive 41 cycles later, with VU1 idle
+throughout: the wake for PATH1 was scheduled a tick after the quadword was due, off the EE's
+cycles, and every event of VU1's after it fell between cycles, where where a step was cut
+mattered. On the next whole cycle, the cut and uncut frames are the same. Every event of a
+device's belongs on a cycle.
+
 ## Still unexplained
 
 Each part's open questions are kept with what's known of it:
