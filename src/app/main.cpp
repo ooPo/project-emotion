@@ -1529,7 +1529,7 @@ int main(int argc, char** argv) {
                                   .exact_floats = options.exact_floats,
                                   .lookahead = MachineBuilder::default_window,
                                   .cut_steps = 0,
-                                  .granularity = {}};
+                                  .granularity = PlayableSettings{}.granularity};
         if (options.lookahead != 0) {
             settings.lookahead = options.lookahead * ticks_per_ee_cycle;
         }

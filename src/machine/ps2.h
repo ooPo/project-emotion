@@ -95,8 +95,9 @@ Ps2 make_ps2(std::span<const u8> bios = {}, Tick lookahead = MachineBuilder::def
 Ps2 make_reference(std::span<const u8> bios = {});
 
 // How finely the machine runs (docs/granularity.md): how many steps each unit takes an event,
-// which isn't measured hardware timing. The defaults are the reference's grain; the playable
-// machine takes what's proven to change nothing, and realtime coarser, as licences.
+// which isn't measured hardware timing. The defaults are the reference's grain. The playable
+// machine takes coarser steps that keep its work exact and change only when things happen, as its
+// rule allows (layers.md), held to the reference by outcomes; realtime coarser still, as licences.
 struct Granularity {
     u32 vif1_words = 32;                // VIF1's words an event
     bool vu1_catch_up_each_word = true; // Or once a VIF1 event, which isn't exact
@@ -117,7 +118,15 @@ struct PlayableSettings {
     bool exact_floats = false; // The VUs' floats as the reference does them, rather than by SIMD
     Tick lookahead = MachineBuilder::default_window;
     u64 cut_steps = 0; // A seed for cutting the domains' steps at random (Clock::cut_steps())
-    Granularity granularity;
+    // Every step but VU1's catch-up, which would change its work; the GIF's, which gained
+    // nothing; and the DMAC's, whose 64 made SotC's run depend on where runs stop (granularity.md,
+    // A1).
+    Granularity granularity{.vif1_words = 512,
+                            .vu1_catch_up_each_word = true,
+                            .vu1_burst_cycles = 4096,
+                            .path1_quadwords = 64,
+                            .gif_quadwords = 16,
+                            .dmac_quadwords = 16};
 };
 
 // The playable emulator (docs/layers.md): Ps2Layout::Domains with `settings`. It draws on the CPU

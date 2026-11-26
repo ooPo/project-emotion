@@ -52,7 +52,16 @@ of real speed in realtime, GT4 46.9% to 55.7%, FFX's ruins to 102.9%; seven of e
 same, SotC's by 0.000. Not the 69% ceiling: a profile with them on finds the scheduler 4.5% and
 VU1's dispatch 9.2% of the thread rather than 6.3% and 11.6%, but the rest paid by the item.
 GT4's and the ruins' frames came out the same even with VU1 caught up once an event, so some of
-these steps may be exact for the playable machine too, which its checks can find. *First:* the coarse-movement bound
+these steps may be exact for the playable machine too, which its checks can find.
+*The playable machine's steps, 2026-11-26:* VIF1's 512 words, VU1's 4,096-cycle bursts and
+PATH1's 64 quadwords keep its work exact and change only when things happen, as its rule allows
+(layers.md), and it takes them: every check, `~ref` included, as before; seven of eight benchmark
+frames the same and SotC's changed (9f363f6b), the same threaded, on one thread and cut short;
+the census the same scenes. SotC 44.3% to 45.7%, Katamari 112.5% to 118.7%, FFX's ruins 95.8% to
+98.0%, others 0% to 2%. The DMAC's 64 quadwords gave most of what the four did together (GT4 52.8%,
+Tekken Tag 126.5%, the ruins 101.2%) but made SotC's run depend on where runs stop: one thread
+gave d0015e2c, cut short cf624f25. A fault in how the DMAC's events meet the EE's runs, which
+bursts of 16 don't show; open, and the DMAC stays at 16 until it's found. *First:* the coarse-movement bound
 (`build/experiments/2026-11-26/data-movement-switches.diff`, 6.3% done wrongly) shows the steps
 alone save little while the machinery around each step stays; A1 is worth most with A2.
 
