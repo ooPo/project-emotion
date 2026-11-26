@@ -1,4 +1,6 @@
 #include "ee/ee_jit.h"
+
+#include "sim/det_log.h"
 #include <cstdio>
 
 #include "common/perf_map.h"
@@ -1678,12 +1680,16 @@ u64 EeJit::run(EeState& state, u64 max_cycles) {
             interpreter_.breakpoint_between(block->virtual_start,
                                             block->virtual_start + block->length * 4)) {
             ++fallbacks_[static_cast<std::size_t>(fallback_reason(state, block, cut_short))];
+            det_log::note(det_log::ee_run, state.cycles * ticks_per_ee_cycle, state.pc, 1,
+                          cut_short ? 1 : 0, 0);
             interpreter_.step_counted(state);
             continue;
         }
 
         ++blocks_run_;
         instructions_in_blocks_ += block->length;
+        det_log::note(det_log::ee_run, state.cycles * ticks_per_ee_cycle, block->virtual_start,
+                      block->length, block->cycles, 1);
         count_end(*block);
         choose_fast_pages(state);
         check_link_epoch(state);

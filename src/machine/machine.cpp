@@ -1,5 +1,7 @@
 #include "machine/machine.h"
 
+#include "sim/det_log.h"
+
 #include <algorithm>
 #include <cassert>
 #include <limits>
@@ -183,6 +185,13 @@ u128 RemoteDevice::read_now(u32 address, unsigned bytes) {
 }
 
 u128 RemoteDevice::read(u32 address, unsigned bytes) {
+    const u128 value = read_polled(address, bytes);
+    det_log::note(det_log::remote_read, from_.now(), address, bytes, value.dwords[0],
+                  value.dwords[1]);
+    return value;
+}
+
+u128 RemoteDevice::read_polled(u32 address, unsigned bytes) {
     for (Polled& polled : polled_) {
         if (polled.address != address || polled.bytes != bytes) {
             continue;
@@ -200,6 +209,8 @@ u128 RemoteDevice::read(u32 address, unsigned bytes) {
 }
 
 void RemoteDevice::write(u32 address, unsigned bytes, u128 value) {
+    det_log::note(det_log::remote_write, from_.now(), address, bytes, value.dwords[0],
+                  value.dwords[1]);
     for (Polled& polled : polled_) {
         polled.valid = false; // A write may change what the registers read
     }

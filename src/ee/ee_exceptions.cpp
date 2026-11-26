@@ -1,6 +1,8 @@
 #include "ee/ee_exceptions.h"
 
 #include "common/bits.h"
+#include "common/types.h"
+#include "sim/det_log.h"
 
 namespace {
 
@@ -53,6 +55,8 @@ bool ee_interrupt_pending(const EeState& state) {
 }
 
 void take_ee_exception(EeState& state, EeException exception, u32 address, bool in_delay_slot) {
+    det_log::note(det_log::ee_exception, state.cycles * ticks_per_ee_cycle,
+                  static_cast<u32>(exception), state.pc, address, in_delay_slot ? 1 : 0);
     u32& status = state.cop0[cop0::status];
     u32& cause = state.cop0[cop0::cause];
 

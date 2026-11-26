@@ -240,6 +240,19 @@ recording, starting with what VRAM already holds. `--stats` reports the speed, e
 why the EE waited and for whom, the messages between domains, and why the JIT fell back to the
 interpreter.
 
+**When two runs differ:** a run on one thread and one with its steps cut short (`--cut-steps`)
+must be the same, as must threaded runs, and when they aren't, `PS2EMU_DET_LOG=<prefix>` finds
+where they part (`src/sim/det_log.h`). Each stream keeps a rolling hash of what it notes and writes
+a line every 4,096 notes, and every note between `PS2EMU_DET_WIN_LO` and `PS2EMU_DET_WIN_HI`
+(ticks): what each domain is handed (`.0` to `.3`), the EE's reads and writes of other domains
+(`.8`, `.9`), each block the EE's JIT runs and each instruction it hands the interpreter (`.10`),
+and each exception the EE takes (`.11`). Run both with the same prefix in different folders, find
+the first line that differs in each stream, set the window around it and run again. The EE's
+blocks differ wherever runs are cut, by design; its exceptions don't, so they say first when the
+EE has drifted, and its blocks then say which block was cut, and so charged, differently. It
+found SotC's runs parting on 2026-11-26: a pass worked out apart from the run's limit, each
+rounded to whole cycles, lost one where a stop fell between cycles.
+
 **Seeing why it's slow:** `PS2EMU_CLOCK_TRACE=<file>` records every domain's steps and waits as a
 Chrome trace for Perfetto. The `profile` preset builds release code without link-time optimization
 and with frame pointers, so `perf record --call-graph=fp` attributes time properly, and

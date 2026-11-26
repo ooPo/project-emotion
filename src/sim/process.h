@@ -81,8 +81,18 @@ protected:
     // the host. Then nothing is due before the next event, the slice's end or a message, which
     // may be up to Clock::set_leader_pass() later. A process that ends its run at a point of its
     // own past the target, rather than at the target, then stops where it would in any run.
+    // The limit and the pass together are what a run whose limit was the later one would have,
+    // counted from now as the limit is: worked out apart, each rounded, a stop between cycles
+    // could lose one, and with it cut a block where no other run would.
     u64 cycles_may_pass() const {
-        return hard_deadline_ > deadline_ ? (hard_deadline_ - deadline_) / ticks_per_cycle_ : 0;
+        if (hard_deadline_ <= deadline_) {
+            return 0;
+        }
+        const u64 total = hard_deadline_ > now_
+                              ? (hard_deadline_ - now_ + ticks_per_cycle_ - 1) / ticks_per_cycle_
+                              : 0;
+        const u64 limit = cycles_until_limit();
+        return total > limit ? total - limit : 0;
     }
 
     // Lets `other` catch up to this process's time. `other` may already be ahead, so both sides

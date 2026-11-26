@@ -1,6 +1,7 @@
 #include "sim/clock.h"
 
 #include "common/thread_name.h"
+#include "sim/det_log.h"
 #include "sim/scheduler.h"
 
 #include <algorithm>
@@ -437,6 +438,9 @@ void Clock::deliver(Domain& domain, Tick now) {
             ItemQueue& items = domain.pending_items[sender];
             const auto& accept = streams_[target];
             while (current().count > 0 && accept(items.front())) {
+                det_log::note(static_cast<det_log::Stream>(det_log::delivered_0 + domain.index),
+                              current().time, (u64{sender} << 32) | target, items.front().dwords[0],
+                              items.front().dwords[1]);
                 items.pop();
                 --current().count;
                 ++current().sequence;
@@ -452,6 +456,9 @@ void Clock::deliver(Domain& domain, Tick now) {
             const auto& handle = handlers_[target];
             while (current().count > 0) {
                 const auto arguments = std::bit_cast<Arguments>(items.front());
+                det_log::note(static_cast<det_log::Stream>(det_log::delivered_0 + domain.index),
+                              current().time, (u64{sender} << 32) | target | (u64{1} << 63),
+                              items.front().dwords[0], items.front().dwords[1]);
                 items.pop();
                 --current().count;
                 ++current().sequence;

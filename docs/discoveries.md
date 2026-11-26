@@ -2710,6 +2710,20 @@ missed again. Counted as stores, the film's slow SQC2s fell to 75,000 and its SW
 and the film runs at 101% of real speed where it ran at 98%. Nothing else changed: the slow way
 gives the same result, only later in host time.
 
+### A cycle lost in rounding split a block, and SotC's runs parted
+
+*Found, 2026-11-26.* With the DMAC moving 64 quadwords an event rather than 16, SotC gave one frame
+on one thread and another with its steps cut short. The determinism log (testing.md, "When two
+runs differ") had the EE's exceptions agree until a SYSCALL came 35 cycles late, and its blocks
+showed the first difference 56,000 cycles before: a block of 25 instructions, met by both runs
+eight cycles before an event, run as 8 instructions in one and as 4, 1 and 1 in the other,
+charged 30 cycles against 33. The run cut short had stopped between cycles: its limit, rounded
+up, and its pass to the event, rounded down from the stop rather than from where it stood, came
+to 7 cycles where the plain run had 8. The pass is now the cycles to the later limit less those
+to the first, both counted from now. Bursts of 16 had never put a stop there; the fault was older
+than them. The second time this day a sum of separately rounded times parted two runs that should
+be one: a time worked out in two pieces is rounded once, from one point.
+
 ### SotC's stray polygons and grey sky were packets sent after they'd been written over
 
 *Observed, 2026-11-26.* The census's pictures of Shadow of the Colossus's opening, before and

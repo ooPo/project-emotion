@@ -154,6 +154,7 @@ private:
     };
 
     u128 read_now(u32 address, unsigned bytes);
+    u128 read_polled(u32 address, unsigned bytes);
 
     Clock* clock_;
     Scheduler& from_;
