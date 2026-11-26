@@ -1,5 +1,7 @@
 #include "vu/vu_core.h"
 
+#include "vu/vu_capture.h"
+
 #include "common/bits.h"
 #include "common/host_float.h"
 #include "common/ps2_float.h"
@@ -170,6 +172,9 @@ void VuCore::start(u32 address, Tick delay) {
     stop_after_next_ = false;
     branch_pending_ = false;
     pc_ = address;
+    if (index_ == 1) {
+        capture_vu_program(unit_, address, top_, itop_);
+    }
 
     if (!event_) {
         schedule(delay);

@@ -66,6 +66,7 @@ add_executable(ps2_tests
     sim/scheduler_test.cpp
     vu/vector_unit_test.cpp
     vu/vu_arithmetic_test.cpp
+    vu/vu_capture_test.cpp
     vu/vu_jit_test.cpp
 )
 target_link_libraries(ps2_tests PRIVATE ps2_app ps2_common ps2_machine ps2_warnings

@@ -18,7 +18,7 @@ add_library(ps2_jit STATIC jit/code_buffer.cpp jit/ir.cpp jit/ir_eval.cpp jit/ir
             jit/ir_x64.cpp jit/ir_a64.cpp)
 target_link_libraries(ps2_jit PUBLIC ps2_common PRIVATE ps2_warnings asmjit::asmjit)
 
-add_library(ps2_vu STATIC vu/vector_unit.cpp vu/vu_arithmetic.cpp vu/vu_core.cpp vu/vu_hazards.cpp
+add_library(ps2_vu STATIC vu/vector_unit.cpp vu/vu_arithmetic.cpp vu/vu_capture.cpp vu/vu_core.cpp vu/vu_hazards.cpp
             vu/vu_jit.cpp vu/vu_lower.cpp)
 target_link_libraries(ps2_vu PUBLIC ps2_bus ps2_jit PRIVATE ps2_warnings)
 
