@@ -60,8 +60,17 @@ frames the same and SotC's changed (9f363f6b), the same threaded, on one thread 
 the census the same scenes. SotC 44.3% to 45.7%, Katamari 112.5% to 118.7%, FFX's ruins 95.8% to
 98.0%, others 0% to 2%. The DMAC's 64 quadwords gave most of what the four did together (GT4 52.8%,
 Tekken Tag 126.5%, the ruins 101.2%) but made SotC's run depend on where runs stop: one thread
-gave d0015e2c, cut short cf624f25. A fault in how the DMAC's events meet the EE's runs, which
-bursts of 16 don't show; open, and the DMAC stays at 16 until it's found. *First:* the coarse-movement bound
+gave d0015e2c, cut short cf624f25.
+*Found and fixed, 2026-11-26,* with the determinism log kept for it (`PS2EMU_DET_LOG`,
+testing.md, "When two runs differ"): the EE's exceptions parted first, a SYSCALL 35 cycles late
+cut short, and its blocks showed why: a block split 4, 1 and 1 where the plain run split it 8, so
+charged 33 cycles rather than 30. The run cut short had stopped between cycles, its limit and its
+pass each rounded on their own (`Process::cycles_may_pass`), and the two came to a cycle less
+than the plain run's limit to the same event. The pass is now what's left of a run whose limit
+was the later one, counted from now as the limit is. Every check and frame stayed as it was; with
+the fix, the playable machine takes the DMAC's 64 too: SotC 45.1% to 47.2% of real speed
+(0a9572f9, the same threaded, on one thread and cut short), GT4 47.7% to 52.3%, FFX's ruins 97.8%
+to 100.2%, Tekken Tag 118.1% to 123.1%, the rest 2% to 3%; their frames the same. *First:* the coarse-movement bound
 (`build/experiments/2026-11-26/data-movement-switches.diff`, 6.3% done wrongly) shows the steps
 alone save little while the machinery around each step stays; A1 is worth most with A2.
 

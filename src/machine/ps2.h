@@ -118,15 +118,14 @@ struct PlayableSettings {
     bool exact_floats = false; // The VUs' floats as the reference does them, rather than by SIMD
     Tick lookahead = MachineBuilder::default_window;
     u64 cut_steps = 0; // A seed for cutting the domains' steps at random (Clock::cut_steps())
-    // Every step but VU1's catch-up, which would change its work; the GIF's, which gained
-    // nothing; and the DMAC's, whose 64 made SotC's run depend on where runs stop (granularity.md,
-    // A1).
+    // Every step but VU1's catch-up, which would change its work, and the GIF's, which gained
+    // nothing (granularity.md, A1).
     Granularity granularity{.vif1_words = 512,
                             .vu1_catch_up_each_word = true,
                             .vu1_burst_cycles = 4096,
                             .path1_quadwords = 64,
                             .gif_quadwords = 16,
-                            .dmac_quadwords = 16};
+                            .dmac_quadwords = 64};
 };
 
 // The playable emulator (docs/layers.md): Ps2Layout::Domains with `settings`. It draws on the CPU

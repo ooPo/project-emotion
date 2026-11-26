@@ -4,5 +4,5 @@ ffx-ruins 0x15fe6c62f68a6b54
 gt4-race 0x7af4eff8ab1ad51d
 katamari-first-level 0x748f2853ba06e1f4
 sonic-green-hill 0x19e10e7df5796635
-sotc-opening 0x9f363f6bae519c13
+sotc-opening 0x0a9572f9232a2682
 ttt-fight 0xbfcebd51fadcce51
