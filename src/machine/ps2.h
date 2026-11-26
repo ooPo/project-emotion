@@ -94,6 +94,18 @@ Ps2 make_ps2(std::span<const u8> bios = {}, Tick lookahead = MachineBuilder::def
 // the whole process (use_exact_vu_floats()), which this turns on.
 Ps2 make_reference(std::span<const u8> bios = {});
 
+// How finely the machine runs (docs/granularity.md): how many steps each unit takes an event,
+// which isn't measured hardware timing. The defaults are the reference's grain; the playable
+// machine takes what's proven to change nothing, and realtime coarser, as licences.
+struct Granularity {
+    u32 vif1_words = 32;                // VIF1's words an event
+    bool vu1_catch_up_each_word = true; // Or once a VIF1 event, which isn't exact
+    u32 vu1_burst_cycles = 128;         // The most cycles VU1 runs a burst
+    u32 path1_quadwords = 8;            // PATH1's quadwords to the GIF an event
+    u32 gif_quadwords = 16;             // The GIF's quadwords an event
+    u32 dmac_quadwords = 16;            // A DMA channel's quadwords an event
+};
+
 // The playable emulator's choices. Each departs from the defaults only to check something.
 struct PlayableSettings {
     // Which units are compiled; the rest are interpreted.
@@ -105,6 +117,7 @@ struct PlayableSettings {
     bool exact_floats = false; // The VUs' floats as the reference does them, rather than by SIMD
     Tick lookahead = MachineBuilder::default_window;
     u64 cut_steps = 0; // A seed for cutting the domains' steps at random (Clock::cut_steps())
+    Granularity granularity;
 };
 
 // The playable emulator (docs/layers.md): Ps2Layout::Domains with `settings`. It draws on the CPU
@@ -121,6 +134,15 @@ struct RealtimeLicences {
     // race began 15 s early. A lookahead the playable settings already chose, as --lookahead
     // does, stands.
     Tick lookahead = 16384 * ticks_per_ee_cycle;
+    // Coarser steps (granularity.md, A1): with the lookahead, SotC 45.5% to 50.5% of real speed,
+    // GT4 47.3% to 55.2%, FFX's ruins 96.4% to 103.6%, the frames as before or differing by an
+    // unlikeness of 0.000.
+    Granularity granularity{.vif1_words = 512,
+                            .vu1_catch_up_each_word = false,
+                            .vu1_burst_cycles = 4096,
+                            .path1_quadwords = 64,
+                            .gif_quadwords = 128,
+                            .dmac_quadwords = 64};
 };
 
 struct RealtimeSettings {

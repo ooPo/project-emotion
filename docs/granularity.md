@@ -44,7 +44,15 @@ values; the playable machine takes whatever is proven to change nothing; realtim
 ones. One path for all three, so the coarse one never goes stale.
 *Checked by:* the playable machine's values held by `=1`, `=cut` and the frame hashes as now; a
 new check that each of its quanta at twice and half gives the same run where it should;
-realtime's by `~realtime` and `benchmark --realtime`. *First:* the coarse-movement bound
+realtime's by `~realtime` and `benchmark --realtime`.
+*Built, 2026-11-26:* `Granularity` in `src/machine/ps2.h`, each device's steps a setting, the
+playable machine at the old values (every frame and check as before), realtime coarser as a
+licence (realtime-mode.md, "Licences taken"), `--quanta` to measure others. SotC 44.3% to 51.2%
+of real speed in realtime, GT4 46.9% to 55.7%, FFX's ruins to 102.9%; seven of eight frames the
+same, SotC's by 0.000. Not the 69% ceiling: a profile with them on finds the scheduler 4.5% and
+VU1's dispatch 9.2% of the thread rather than 6.3% and 11.6%, but the rest paid by the item.
+GT4's and the ruins' frames came out the same even with VU1 caught up once an event, so some of
+these steps may be exact for the playable machine too, which its checks can find. *First:* the coarse-movement bound
 (`build/experiments/2026-11-26/data-movement-switches.diff`, 6.3% done wrongly) shows the steps
 alone save little while the machinery around each step stays; A1 is worth most with A2.
 
@@ -150,8 +158,9 @@ complexity it adds and, in realtime, the divergence, is worth it (realtime-mode.
 1. **B4's hit rate:** measured, closed (above).
 2. **C7's ceiling:** from the profile, SotC about 69% and GT4 about 77%, the EE's then the limit
    (above). A1 and A2 go at the same machinery with one path; C7 if they can't reach it.
-3. **A1 and A2, together:** the quanta and coarse time, the playable machine's values found by the
-   checks it already has, realtime's by its own; then A3 over the census.
+3. **A1:** built, a realtime licence. **A2 next:** what's paid by the item, the GS's register
+   writes a message each, a callback for each quadword, VIF1's and the GIF's loops by the word;
+   then which of A1's steps the playable machine can take, and A3 over the census.
 4. **B5's predictability** and **B6's repeats:** cheap to log, and they say whether the ambitious
    ones are worth designing.
 5. **D10** when traces come; **C8** and **C9** when the rest make them pay.

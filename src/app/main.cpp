@@ -281,6 +281,7 @@ struct Options {
     bool stats = false;
     u64 lookahead = 0; // In EE cycles, or none for the default
     u64 cut_steps = 0; // A seed for cutting the domains' steps at random, or none
+    std::optional<Granularity> quanta; // Realtime's steps, from --quanta
     std::vector<ScriptedPress> presses;
     std::vector<ScriptedStick> sticks;
     std::vector<ScriptStep> steps;
@@ -1080,6 +1081,9 @@ int print_usage() {
     std::println(stderr, "                emulator runs: four domains on threads, the JITs, the GPU");
     std::println(stderr, "  --realtime    run the realtime machine: the playable emulator with the");
     std::println(stderr, "                licences docs/realtime-mode.md lists, looser for speed");
+    std::println(stderr, "  --quanta vif1=N,vu1=N,path1=N,gif=N,dmac=N,catch-up=word|event");
+    std::println(stderr,
+                 "                realtime's steps an event, to measure them (granularity.md)");
     std::println(stderr, "  --window      show the display in a window");
     std::println(stderr, "  --progress    print the machine's state every billion cycles");
     std::println(stderr, "  --one-thread  run the playable emulator's domains all on one thread,");
@@ -1317,6 +1321,55 @@ int main(int argc, char** argv) {
         args.erase(found, found + 2);
     }
 
+    // --quanta vif1=512,path1=64,...: realtime's steps, to measure them (docs/granularity.md).
+    if (const auto found = std::ranges::find(args, std::string_view{"--quanta"});
+        found != args.end()) {
+        if (found + 1 == args.end()) {
+            return print_usage();
+        }
+        Granularity g = RealtimeLicences{}.granularity;
+        std::string_view list = *(found + 1);
+        while (!list.empty()) {
+            const std::size_t comma = list.find(',');
+            const std::string_view item = list.substr(0, comma);
+            list = comma == std::string_view::npos ? std::string_view{} : list.substr(comma + 1);
+            const std::size_t equals = item.find('=');
+            if (equals == std::string_view::npos) {
+                return print_usage();
+            }
+            const std::string_view name = item.substr(0, equals);
+            const std::string_view text = item.substr(equals + 1);
+            if (name == "catch-up") {
+                if (text != "word" && text != "event") {
+                    return print_usage();
+                }
+                g.vu1_catch_up_each_word = text == "word";
+                continue;
+            }
+            u32 value = 0;
+            const auto [end, error] =
+                std::from_chars(text.data(), text.data() + text.size(), value);
+            if (error != std::errc{} || end != text.data() + text.size() || value == 0) {
+                return print_usage();
+            }
+            if (name == "vif1") {
+                g.vif1_words = value;
+            } else if (name == "vu1") {
+                g.vu1_burst_cycles = value;
+            } else if (name == "path1") {
+                g.path1_quadwords = value;
+            } else if (name == "gif") {
+                g.gif_quadwords = value;
+            } else if (name == "dmac") {
+                g.dmac_quadwords = value;
+            } else {
+                return print_usage();
+            }
+        }
+        options.quanta = g;
+        args.erase(found, found + 2);
+    }
+
     if (const auto found = std::ranges::find(args, std::string_view{"--memcard"});
         found != args.end()) {
         if (found + 1 == args.end()) {
@@ -1443,6 +1496,10 @@ int main(int argc, char** argv) {
                              "so it takes no --lookahead, --unit-costs or --cut-steps");
         return 1;
     }
+    if (options.quanta && !options.realtime) {
+        std::println(stderr, "--quanta sets the realtime machine's steps, so it needs --realtime");
+        return 1;
+    }
     if (options.reference && options.realtime) {
         std::println(stderr, "--reference and --realtime are different machines; choose one");
         return 1;
@@ -1469,13 +1526,19 @@ int main(int argc, char** argv) {
                                   .jit_vu1 = options.jit && jit_part("vu1"),
                                   .unit_costs = options.unit_costs && jit_ee,
                                   .threaded = options.threaded,
-                                  .exact_floats = options.exact_floats};
+                                  .exact_floats = options.exact_floats,
+                                  .lookahead = MachineBuilder::default_window,
+                                  .cut_steps = 0,
+                                  .granularity = {}};
         if (options.lookahead != 0) {
             settings.lookahead = options.lookahead * ticks_per_ee_cycle;
         }
         settings.cut_steps = options.cut_steps;
-        Ps2 ps2 = options.realtime ? make_realtime(bios, RealtimeSettings{.playable = settings, .licences = {}})
-                                   : make_playable(bios, settings);
+        RealtimeSettings realtime{.playable = settings, .licences = {}};
+        if (options.quanta) {
+            realtime.licences.granularity = *options.quanta;
+        }
+        Ps2 ps2 = options.realtime ? make_realtime(bios, realtime) : make_playable(bios, settings);
         use_gpu(ps2, options);
         return ps2;
     };

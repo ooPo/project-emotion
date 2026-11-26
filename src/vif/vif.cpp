@@ -78,8 +78,6 @@ constexpr u32 mask_row = 1;
 constexpr u32 mask_column = 2;
 constexpr u32 mask_protect = 3;
 
-constexpr u32 burst_words = 32;
-
 // Measured with scripts/vif-unpack-probe's vif-timing suites (2026-11-16): a VIF takes a word a
 // cycle; the DMA feeds its FIFO in bursts of 8 quadwords, asked for when the FIFO has room for 8,
 // the first arriving 32 cycles after and the rest one a bus cycle; and a program an MSCAL starts
@@ -213,12 +211,14 @@ void Vif::pump() {
     event_.reset();
     const Tick began = scheduler_.now();
 
-    for (u32 moved = 0; moved < burst_words; ++moved) {
+    for (u32 moved = 0; moved < burst_words_; ++moved) {
         if (stalled()) {
             return;
         }
         word_time_ = began + moved * ticks_per_ee_cycle;
-        core_.catch_up(word_time_);
+        if (catch_up_each_word_ || moved == 0) {
+            core_.catch_up(word_time_);
+        }
 
         if (next_word_ == 4) {
             if (!input.connected() || input.size() == 0) {
@@ -241,7 +241,7 @@ void Vif::pump() {
 
         // A whole quadword of an unpack goes at once, when the burst has room for all of it.
         if (next_word_ == 0 && receiving_ == Receiving::Unpack && words_left_ >= 4 &&
-            moved + 4 <= burst_words) {
+            moved + 4 <= burst_words_) {
             unpack_bytes(reinterpret_cast<const u8*>(words_.data()), sizeof(words_), 0);
             word_index_ += 4;
             words_left_ -= 4;
@@ -263,7 +263,7 @@ void Vif::pump() {
         }
     }
 
-    schedule(burst_words * ticks_per_ee_cycle);
+    schedule(burst_words_ * ticks_per_ee_cycle);
 }
 
 bool Vif::process(u32 word) {

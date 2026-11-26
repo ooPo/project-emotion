@@ -47,7 +47,11 @@ public:
     // VIF1's MSKPATH3, which masks PATH3 alongside the GIF's own control.
     void set_vif_path3_mask(bool masked);
 
+    // How finely it runs (docs/granularity.md): the most quadwords it takes an event.
+    void set_granularity(u32 burst_quadwords) { burst_quadwords_ = burst_quadwords; }
+
 private:
+    u32 burst_quadwords_ = 16;
     enum class Format { Packed, Reglist, Image };
 
     void schedule_pump();

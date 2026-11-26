@@ -22,7 +22,6 @@ constexpr u32 stat_paused = 1u << 3;
 constexpr u32 stat_path3_queued = 1u << 6;
 constexpr u32 stat_transferring = 1u << 9;
 
-constexpr u32 burst_quadwords = 16;
 constexpr u32 one_float = 0x3F800000;
 
 constexpr u32 descriptor_prim = 0x0;
@@ -142,7 +141,7 @@ void Gif::pump() {
 
     u32 moved = 0;
 
-    while (moved < burst_quadwords) {
+    while (moved < burst_quadwords_) {
         const std::optional<u32> path = choose_path();
         if (!path || paths[*path].empty()) {
             break;

@@ -333,6 +333,11 @@ Ps2 make_playable(std::span<const u8> bios, const PlayableSettings& settings) {
     ps2.vu1_core.use_jit(settings.jit_vu1);
     ps2.machine.set_threads(settings.threaded ? ps2.machine.domains() - 1 : 0);
     ps2.machine.cut_steps(settings.cut_steps);
+    const Granularity& g = settings.granularity;
+    ps2.vif1.set_granularity(g.vif1_words, g.vu1_catch_up_each_word);
+    ps2.vu1_core.set_granularity(g.vu1_burst_cycles, g.path1_quadwords);
+    ps2.gif.set_granularity(g.gif_quadwords);
+    ps2.dmac.set_granularity(g.dmac_quadwords);
     return ps2;
 }
 
@@ -341,5 +346,6 @@ Ps2 make_realtime(std::span<const u8> bios, const RealtimeSettings& settings) {
     if (playable.lookahead == MachineBuilder::default_window) {
         playable.lookahead = settings.licences.lookahead;
     }
+    playable.granularity = settings.licences.granularity;
     return make_playable(bios, playable);
 }

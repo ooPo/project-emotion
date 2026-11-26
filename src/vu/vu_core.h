@@ -89,6 +89,13 @@ public:
     // Runs microprograms compiled, where they can be, rather than a pair at a time.
     void use_jit(bool use);
 
+    // How finely it runs (docs/granularity.md): the most cycles a burst runs, and the most
+    // quadwords PATH1 hands the GIF an event.
+    void set_granularity(u32 burst_cycles, u32 kick_quadwords) {
+        burst_cycles_ = burst_cycles;
+        burst_kick_quadwords_ = kick_quadwords;
+    }
+
     // Whether PATH1 still has data to send from an XGKICK.
     bool kicking() const { return kick_active_; }
 
@@ -103,6 +110,8 @@ public:
     std::function<void()> on_idle;
 
 private:
+    u32 burst_cycles_ = 128;
+    u32 burst_kick_quadwords_ = 8;
     friend struct VuJitCalls;
     static constexpr u32 no_register = 32;
 

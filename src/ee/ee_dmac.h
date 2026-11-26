@@ -59,7 +59,11 @@ public:
     // Publishes the reset state of the interrupt line and BC0 condition.
     void publish_signals();
 
+    // How finely it runs (docs/granularity.md): the most quadwords a channel moves an event.
+    void set_granularity(u32 burst_quadwords) { burst_quadwords_ = burst_quadwords; }
+
 private:
+    u32 burst_quadwords_ = 16;
     struct Channel {
         u32 chcr = 0;
         u32 madr = 0;

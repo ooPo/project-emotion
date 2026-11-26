@@ -26,8 +26,6 @@ constexpr u32 status_mask = 0xFFF;
 
 constexpr u32 instruction_size = vu_pair_size;
 constexpr u32 quadword_size = 16;
-constexpr u32 burst_instructions = 128;
-constexpr u32 burst_kick_quadwords = 8;
 // PATH1's pace: a quadword every three cycles (vu-hardware.md, "XGKICK's pace").
 constexpr u64 kick_quadword_cycles = 3;
 constexpr Tick kick_quadword_ticks = kick_quadword_cycles * ticks_per_ee_cycle;
@@ -292,7 +290,7 @@ void VuCore::pump_kick() {
         return;
     }
     u32 moved = 0;
-    for (; moved < burst_kick_quadwords && !kick_unsent_.empty(); ++moved) {
+    for (; moved < burst_kick_quadwords_ && !kick_unsent_.empty(); ++moved) {
         if (gif_output.full()) {
             return;
         }
@@ -302,7 +300,7 @@ void VuCore::pump_kick() {
     // What's due now goes straight to the GIF. What's left due stays unread until the next
     // pump, as nothing writes over it before reading what's due first.
     const u64 now = kick_by_time_ ? scheduler_.now() : unit_.registers().cycle;
-    for (; moved < burst_kick_quadwords && kick_reading_ && kick_due_ < now; ++moved) {
+    for (; moved < burst_kick_quadwords_ && kick_reading_ && kick_due_ < now; ++moved) {
         if (gif_output.full()) {
             return;
         }
@@ -455,7 +453,7 @@ void VuCore::run() {
 
     // A burst runs no further than the next write to its memory that's due, so that what it
     // loads after then sees it.
-    u32 limit = burst_instructions;
+    u32 limit = burst_cycles_;
     if (next_write) {
         if (const std::optional<Tick> due = next_write(); due && *due > scheduler_.now()) {
             limit = std::clamp<u32>(
@@ -480,7 +478,7 @@ void VuCore::run() {
         // Stopped or waiting, with PATH1 still reading: on when a burst's worth has come due, or
         // the packet's end if that's sooner, as a writer lets it read what's due first anyway.
         const u32 next =
-            kick_quadwords_left_ == 0 ? 1 : std::min(kick_quadwords_left_, burst_kick_quadwords);
+            kick_quadwords_left_ == 0 ? 1 : std::min(kick_quadwords_left_, burst_kick_quadwords_);
         // The cycle after it's due, as every event of VU1's falls on a cycle.
         const Tick read_at = kick_due_ + (next - 1) * kick_quadword_ticks;
         const Tick due = read_at - read_at % ticks_per_ee_cycle + ticks_per_ee_cycle;

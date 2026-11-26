@@ -176,6 +176,20 @@ same but SotC's, which differs by an unlikeness of 0.000; `check-system`'s outco
 within the tolerance. Below the exact machines' 5% where it matters most, it's kept as one
 setting with next to no divergence, by the rule above.
 
+**A1. Coarser steps** (`RealtimeLicences::granularity`, granularity.md): VIF1 512 words an event
+rather than 32, VU1 caught up to it once an event rather than each word, VU1's bursts 4,096 cycles
+rather than 128, PATH1 64 quadwords an event rather than 8, the GIF 128 rather than 16, the DMAC 64
+rather than 16; measured realtime's way with `--quanta`. Against the playable machine's runs of the
+same session, with the lookahead: SotC 44.3% to 51.2%, GT4 46.9% to 55.7%, FFX's ruins 95.8% to
+102.9%, its film 104.6% to 113.9%, Katamari 112.5% to 126.6%, Tekken Tag 113.1% to 128.5%,
+Sonic +13%, Disgaea +14%; every frame the playable machine's but SotC's, unlikeness 0.000; each
+game's pictures per second and check-system's outcomes as they were. One by one, on SotC, each
+gave 1% to 4% (VIF1's 2%, the catch-up's 4%, VU1's bursts 2%, PATH1's 2%, the GIF's none, the
+DMAC's 4%). Making the steps settings cost the playable machine about 2% (Tekken Tag 119.6% to
+117.5%), as they're no longer constants. What's left of the machinery is paid by the item, not the
+event: a message for each GS register written, a callback for each quadword pushed, VIF1's and
+the GIF's loops a word or quadword at a time (granularity.md, A2).
+
 ## Saved states
 
 States move between the reference and the playable machine now. Between those and realtime they'd

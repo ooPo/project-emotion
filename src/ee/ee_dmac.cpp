@@ -67,7 +67,6 @@ constexpr u32 tag_end = 7;
 constexpr u32 memory_scratchpad = 1u << 31;
 constexpr u32 scratchpad_mask = 0x3FFF;
 
-constexpr u32 burst_quadwords = 16;
 constexpr u32 quadword_size = 16;
 
 constexpr std::array<const char*, EeDmac::channel_count> channel_names = {
@@ -440,7 +439,7 @@ bool EeDmac::read_tag(u32 index) {
 void EeDmac::run_sif0() {
     Channel& channel = channels_[channel_sif0];
 
-    for (u32 moved = 0; moved < burst_quadwords; ++moved) {
+    for (u32 moved = 0; moved < burst_quadwords_; ++moved) {
         if (channel.qwc == 0 && channel.tag_end) {
             finish(channel_sif0);
             return;
@@ -466,14 +465,14 @@ void EeDmac::run_sif0() {
         }
     }
 
-    schedule_run(channel_sif0, burst_quadwords * ticks_per_bus_cycle);
+    schedule_run(channel_sif0, burst_quadwords_ * ticks_per_bus_cycle);
 }
 
 // Pictures from the IPU go wherever MADR says, until QWC runs out.
 void EeDmac::run_ipu_from() {
     Channel& channel = channels_[channel_ipu_from];
 
-    for (u32 moved = 0; moved < burst_quadwords; ++moved) {
+    for (u32 moved = 0; moved < burst_quadwords_; ++moved) {
         if (channel.qwc == 0) {
             finish(channel_ipu_from);
             return;
@@ -489,7 +488,7 @@ void EeDmac::run_ipu_from() {
         --channel.qwc;
     }
 
-    schedule_run(channel_ipu_from, burst_quadwords * ticks_per_bus_cycle);
+    schedule_run(channel_ipu_from, burst_quadwords_ * ticks_per_bus_cycle);
 }
 
 // With VIF1 reversed, its channel carries a picture from the GS to memory.
@@ -497,7 +496,7 @@ void EeDmac::run_vif1_download() {
     Channel& channel = channels_[channel_vif1];
     u32 moved = 0;
 
-    for (; moved < burst_quadwords && channel.qwc > 0; ++moved) {
+    for (; moved < burst_quadwords_ && channel.qwc > 0; ++moved) {
         u128 quadword{};
         quadword.dwords[0] = gs_read();
         quadword.dwords[1] = gs_read();
@@ -523,7 +522,7 @@ void EeDmac::run_from_scratchpad() {
     const bool mfifo = mfifo_drain().has_value() && rbsr_ != 0;
     u32 moved = 0;
 
-    for (; moved < burst_quadwords; ++moved) {
+    for (; moved < burst_quadwords_; ++moved) {
         if (channel.qwc == 0) {
             if (!chain || channel.tag_end) {
                 finish(channel_from_scratchpad);
@@ -594,7 +593,7 @@ void EeDmac::run(u32 index) {
     const bool draining = mode == mode_chain && mfifo_drain() == index && rbsr_ != 0;
     u32 moved = 0;
 
-    while (moved < burst_quadwords) {
+    while (moved < burst_quadwords_) {
         if (channel.qwc == 0) {
             if (mode == mode_normal || channel.tag_end) {
                 finish(index);

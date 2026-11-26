@@ -60,7 +60,16 @@ public:
     std::function<void()> on_interrupt;
     std::function<void(bool)> on_path3_mask;
 
+    // How finely it runs (docs/granularity.md): words an event, and whether its core is caught
+    // up for each word that may write its memory, or once an event, which isn't exact.
+    void set_granularity(u32 burst_words, bool catch_up_each_word) {
+        burst_words_ = burst_words;
+        catch_up_each_word_ = catch_up_each_word;
+    }
+
 private:
+    u32 burst_words_ = 32;
+    bool catch_up_each_word_ = true;
     enum class Receiving { Command, Mask, Row, Column, Program, Unpack, Direct };
 
     void schedule(Tick delay);
