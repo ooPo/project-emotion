@@ -32,9 +32,8 @@ has no hashes of its own, but is held:
   nothing;
 - the JIT's work to the interpreter's (--interpreter), exactly, in the checks ending in =interp,
   with the JIT charging a cycle an instruction as the interpreter does (--unit-costs);
-- the realtime machine to it (--realtime, docs/realtime-mode.md), in the checks ending in
-  =realtime: exactly, while the realtime machine has no licences; once it has, these become the
-  measure of how far it departs;
+- the realtime machine (--realtime, docs/realtime-mode.md) to it, by outcomes as above, in the
+  checks ending in ~realtime: its licences may change the run, but not what the game does;
 - to its own snapshot, which must resume exactly; and snapshot-play>ref resumes that state,
   which four domains saved, in the reference, which must carry on to the reference's own last
   picture, or a moment from it.
@@ -463,10 +462,12 @@ def main():
         outcomes[f"{name}~ref"] = ([name, reference_run], (
             lambda name=name, reference_run=reference_run, tolerance=tolerance:
             check_outcome(name, reference_run, tolerance)))
+        outcomes[f"{name}~realtime"] = ([name, f"{name}-realtime"], (
+            lambda name=name, tolerance=tolerance:
+            check_outcome(f"{name}-realtime", name, tolerance)))
         for first, second, label in [(name, f"{name}-1", f"{name}=1"),
                                      (f"{name}-1", f"{name}-cut", f"{name}=cut"),
-                                     (f"{name}-unit", f"{name}-interp", f"{name}=interp"),
-                                     (name, f"{name}-realtime", f"{name}=realtime")]:
+                                     (f"{name}-unit", f"{name}-interp", f"{name}=interp")]:
             outcomes[label] = ([first, second], (
                 lambda first=first, second=second: check_same_run(first, second, runs)))
     # The reference carrying on from the four domains' state.

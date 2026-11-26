@@ -114,14 +114,19 @@ Ps2 make_playable(std::span<const u8> bios = {}, const PlayableSettings& setting
 
 // The realtime machine's licences (docs/realtime-mode.md): each a named way it departs from the
 // playable machine, on in make_realtime() and nowhere else, bounded before it's built and
-// measured for its gain and its divergence once it is. None yet.
-struct RealtimeLicences {};
+// measured for its gain and its divergence once it is.
+struct RealtimeLicences {
+    // A longer lookahead between domains: in the scenes measured, 1% to 15% faster, each game's
+    // pictures per second the same, SotC's frame changed (realtime-mode.md); at 32,768, GT4's
+    // race began 15 s early. A lookahead the playable settings already chose, as --lookahead
+    // does, stands.
+    Tick lookahead = 16384 * ticks_per_ee_cycle;
+};
 
 struct RealtimeSettings {
     PlayableSettings playable;
     RealtimeLicences licences;
 };
 
-// The realtime machine: the playable machine with `settings.licences` taken. With none, it runs
-// exactly as the playable machine does.
+// The realtime machine: the playable machine with `settings.licences` taken.
 Ps2 make_realtime(std::span<const u8> bios = {}, const RealtimeSettings& settings = {});

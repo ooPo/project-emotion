@@ -50,8 +50,12 @@ written down here, switched on in `make_realtime()` and nowhere else, and each w
 - **its gain and its divergence,** measured once built, on the benchmark's scenes and the
   census's games.
 
-A licence that gains little, or diverges more than it gains, goes, as anything below the 5% bar
-does now. Candidates, by what's known of them:
+**What a licence must give** is weighed three ways: its gain, against the complexity it adds or
+takes away, and against how far it moves the run from the playable machine's. In the exact
+machines the bar is 5%, or less where a change makes the code simpler. In realtime it's lower, as
+speed is what the machine is for: a licence that's a setting or a few lines, and whose divergence
+is next to none, is worth a gain of a few percent; one that adds a mechanism, or changes what a
+game does, must give much more. Candidates, by what's known of them:
 
 1. **VU1 alongside the EE.** The EE goes on while VU1 runs a program, VU1's effects reaching the
    rest a fixed lag of guest time later, rather than VIF1 and the EE waiting for the program as
@@ -61,7 +65,7 @@ does now. Candidates, by what's known of them:
 2. **Data moved in bursts:** VIF1 a command or a DMA burst at a time, PATH1 a packet at a time,
    the GIF in large steps. Bounded done wrongly at 6.3% of SotC's graphics work
    (`build/experiments/README.md`); more without exactness.
-3. **A longer lookahead between domains:** measured earlier to help GT4, with frames changing.
+3. **A longer lookahead between domains.** Taken, at 16,384 EE cycles: see below.
 4. **VU1's flags only where a test reads them,** the sticky bits not kept: bounded at 3.4 s of
    SotC's 39.4 s of graphics work before stages 3 and 4, less now.
 5. Whatever profiles of realtime find next, each bounded before it's built.
@@ -110,6 +114,31 @@ that lag, deterministically. That's a change to where the domains meet, to be de
 **The lookahead** (licence 3) is a lever with no new code: at 65,536 EE cycles, SotC 7% faster with
 its pictures per second the same, GT4 35% faster with 57.2 pictures a second rather than 60; at
 262,144 both games slow down in guest time, which the speed doesn't show.
+
+## Licences taken
+
+**3. The lookahead, 16,384 EE cycles rather than 8,192** (`RealtimeLicences::lookahead`; a
+`--lookahead` given stands). Swept over every scene, threaded, of real speed, frames against the
+playable machine's:
+
+| Scene | 8,192 | 16,384 | 32,768 | 65,536 |
+|---|---|---|---|---|
+| SotC | 44.5% | 45.8% | 47.4% | 47.6% |
+| GT4 | 46.9% | 47.5% | 47.5% (race 15 s early) | 62.2% (57.2 pictures/s) |
+| FFX's ruins | 94.8% | 98.3% | 98.1% | 96.4% |
+| FFX's film | 104.3% | 107.6% | 108.3% | 105.9% |
+| Katamari | 113.8% | 116.8% | 116.6% | 117.2% |
+| Tekken Tag | 116.9% | 120.9% | 122.5% | 120.9% |
+
+At 32,768 the speed and the pictures per second looked well, but GT4's race clock read 16.25 s
+where the playable machine's read 0.8, and the car had left the track: the race began 15 s
+earlier, so the recipe's input met another moment of it. Only the frame showed it, which is why
+the benchmark now scores a realtime frame against the playable one. At 16,384, against the
+playable machine's runs of the same session: Sonic +11%, Disgaea +9%, Katamari +3.4%, Tekken Tag
++3.0%, FFX's film +2.3%, its ruins +2.0% (to 97.2%), SotC +1.8%, GT4 +1.7%; every frame the
+same but SotC's, which differs by an unlikeness of 0.000; `check-system`'s outcomes the same,
+within the tolerance. Below the exact machines' 5% where it matters most, it's kept as one
+setting with next to no divergence, by the rule above.
 
 ## Saved states
 

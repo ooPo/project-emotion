@@ -26,7 +26,10 @@ frames by eye first.
 --realtime runs the realtime machine (docs/realtime-mode.md) from the same states, its logs and
 frames in a realtime folder in each scene's, and its rows marked +realtime in the engine column.
 Its frames are compared with the playable machine's recorded hashes but not held to them: a
-licence may change them, which "differs" reports, to be measured rather than refused.
+licence may change them, which "differs" reports, to be measured rather than refused, with how
+unlike the playable machine's last frame of the scene it is (scripts/outcome.py: 0 the same, 1
+as different as a black screen). A frame the speed and the pictures per second hide a change in
+shows there: GT4's race at a lookahead of 32,768 began 15 s early and the car left the track.
 
 --layout cut runs on one thread with the domains' steps cut short at random, from a fixed seed
 (--cut-steps), as a host that scheduled them differently would: speed aside, nothing may change,
@@ -52,6 +55,9 @@ import subprocess
 import sys
 import time
 from dataclasses import dataclass
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+import outcome  # noqa: E402, after the line above
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 WORK = pathlib.Path("build/bench")
@@ -251,9 +257,9 @@ def measure(benchmark, layout, jit, lookahead, realtime=False):
                     "--dump-frame", frame, *benchmark.during, "--config", run_config,
                     "--memcard", run_card, "--disc", benchmark.disc, "--load-state", state,
                     "--bios", BIOS, benchmark.end], out / "run.log")
+    # The frame is kept, as the playable machine's is what a realtime run's is scored against.
     if frame.exists():
         write_png(frame, out / "frame.png")
-        frame.unlink()
 
     result = {"seconds": None, "speed": None, "hash": "none", "running": {}, "drawing wait": 0.0,
               "drawing": 0.0, "pictures": 0.0, **last_run}
@@ -358,6 +364,10 @@ def main():
                     verdict = "ok"
                 elif options.realtime:
                     verdict = "differs" # Measured, not refused
+                    playable = files_for(benchmark, layout)[0] / "frame.ppm"
+                    realtime = files_for(benchmark, layout)[0] / "realtime" / "frame.ppm"
+                    if playable.exists() and realtime.exists():
+                        verdict += f" {outcome.unlikeness(realtime, playable):.3f}"
                 else:
                     verdict = "CHANGED"
                     changed = True

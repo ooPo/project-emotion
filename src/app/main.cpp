@@ -1474,7 +1474,7 @@ int main(int argc, char** argv) {
             settings.lookahead = options.lookahead * ticks_per_ee_cycle;
         }
         settings.cut_steps = options.cut_steps;
-        Ps2 ps2 = options.realtime ? make_realtime(bios, RealtimeSettings{.playable = settings})
+        Ps2 ps2 = options.realtime ? make_realtime(bios, RealtimeSettings{.playable = settings, .licences = {}})
                                    : make_playable(bios, settings);
         use_gpu(ps2, options);
         return ps2;

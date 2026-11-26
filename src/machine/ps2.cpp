@@ -337,5 +337,9 @@ Ps2 make_playable(std::span<const u8> bios, const PlayableSettings& settings) {
 }
 
 Ps2 make_realtime(std::span<const u8> bios, const RealtimeSettings& settings) {
-    return make_playable(bios, settings.playable);
+    PlayableSettings playable = settings.playable;
+    if (playable.lookahead == MachineBuilder::default_window) {
+        playable.lookahead = settings.licences.lookahead;
+    }
+    return make_playable(bios, playable);
 }
