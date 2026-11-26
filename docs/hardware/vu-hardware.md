@@ -229,6 +229,21 @@ arithmetic.
   so it must reduce the argument some other way; the host's atan is nearer (and atan2 for the
   EATANxy and EATANxz).
 
+## XGKICK's pace
+
+*Measured* by vu-probe's `xgkick-pace` (2026-11-25), with the GIF reset and idle. VU1 kicks a
+PACKED packet of 31 A+D writes to the GS's LABEL, the kth setting bit k of LBLID alone, and then,
+m cycles after the XGKICK's pair, writes over the kth at m + k, one SQ a pair, with one that
+clears its bit. SIGLBLID afterwards says which PATH1 read first. For every m from 0 to 80, the
+kth was read in time from m = 3 + 2k on: counting from the XGKICK's cycle x, PATH1 reads the kth
+quadword after the tag at x + 3 + 3k, one quadword every three of VU1's cycles, and a write in
+the same cycle comes first. Its packet's data is read as PATH1 goes, not when the XGKICK runs, so
+a program may reuse what's been sent already, and only that.
+
+The emulator sent 8 quadwords at the start of each burst of VU1's, from memory as it was then,
+so a program writing over its packet sent what the bursts made of it: here, none of the 31 in
+time, at any m to 80.
+
 ## What the emulator does with this
 
 - Q and P latencies, the flags' four-cycle delay and WAITQ are modelled as measured; WAITP, and a
@@ -268,8 +283,7 @@ arithmetic.
 - **EEXP,** within 17 in the last place, and ESIN's one result in 480.
 - **Why VU0's program shows busy for different times** by how it was started: 515, 466 or 342
   cycles.
-- **XGKICK's pace:** when PATH1 reads each quadword of what VU1 kicks, by VU1's cycles. The
-  emulator sends 8 quadwords a burst, so a program that writes over its packet while it goes
-  sends what the bursts make of it. A probe is designed in [vu-programs.md](../vu-programs.md).
+- **XGKICK with the GIF busy,** on PATH3 or with a second XGKICK waiting; and whether PATH1's
+  pace is the GS's or the GIF's, with packets the GS takes more slowly.
 - **VU0's extra 46 cycles in some programs,** and what VU0 does with the EFU's instructions
   beyond taking no time.

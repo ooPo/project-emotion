@@ -115,6 +115,7 @@ class Program:
         self.pairs = []
         self.data = bytearray(MEMORY)
         self.vu0 = False  # On VU0, which has no EFU and 4 KB of each memory
+        self.kicks = False  # Kicks to the GS: the GIF is reset first, and SIGLBLID read after
 
     def pair(self, lower=LOWER_NOP, upper_=UPPER_NOP):
         self.pairs.append((lower, upper_))
@@ -141,7 +142,8 @@ def commands(programs):
         data = bytes(program.data)
         if program.vu0:
             data = data[:4096]
-        words.append(struct.pack("<4I", 0, len(code), len(data), int(program.vu0)))
+        words.append(struct.pack("<4I", 0, len(code), len(data),
+                                 int(program.vu0) | (2 if program.kicks else 0)))
         words.append(code + b"\0" * (-len(code) % 16))
         words.append(data)
     return b"".join(words)
@@ -155,6 +157,12 @@ def parse(output, count):
         cycles = struct.unpack_from("<Q", chunk)[0]
         cases.append((cycles, chunk[16:]))
     return cases
+
+
+def labels(output, count):
+    """Each case's LBLID, the upper half of SIGLBLID, which a kicking case reads after it."""
+    size = 16 + MEMORY
+    return [struct.unpack_from("<Q", output, n * size + 8)[0] >> 32 for n in range(count)]
 
 
 def word(memory, quadword, lane=0):
@@ -495,7 +503,7 @@ def run_on_ps2(name, data, host, offline):
     saved_out = RESULTS / f"vu-{name}.out.gz"
     if offline:
         if not saved_out.exists() or gzip.decompress(saved_cmd.read_bytes()) != data:
-            sys.exit(f"{name}: no saved answer from the PS2 for these programs")
+            return None
         return gzip.decompress(saved_out.read_bytes())
     build_probe()
     (WORK / "probe.cmd").write_bytes(data)
@@ -526,6 +534,46 @@ def first_change(values):
     return None
 
 
+KICKED = 31     # LABEL writes in the packet, each its own bit of LBLID
+PACKET = 0x100  # Quadword of the packet's tag
+OVER = 0x200    # Quadwords of the writes that replace them
+XGKICK_WAITS = list(range(0, 81))
+
+
+def xgkick(is_):
+    return GROUP | (is_ << 11) | 0x6FC
+
+
+def label_write(bit, value):
+    """A+D to LABEL: bit `bit` of LBLID becomes `value`, the rest stay."""
+    return [value << bit, 1 << bit, 0x62, 0]
+
+
+def xgkick_pace():
+    """VU1 kicks KICKED writes to LABEL, then from m cycles on writes over the kth at m + k with
+    one that clears its bit: a bit set afterwards was read by PATH1 before it was written over."""
+    programs = []
+    for wait in XGKICK_WAITS:
+        program = Program()
+        program.kicks = True
+        program.quadword(PACKET, [KICKED | 0x8000, 0x10000000, 0xE, 0])  # NLOOP, EOP, A+D
+        for k in range(KICKED):
+            program.quadword(PACKET + 1 + k, label_write(k, 1))
+            program.quadword(OVER + k, label_write(k, 0))
+        program.pair(iaddiu(1, 0, PACKET))
+        program.pair(iaddiu(2, 0, PACKET + 1))
+        program.pair(iaddiu(3, 0, OVER))
+        for k in range(KICKED):
+            program.pair(lq(k + 1, 3, k))
+        program.nops(8)  # The last loads land
+        program.pair(xgkick(1))
+        program.nops(wait)
+        for k in range(KICKED):
+            program.pair(sq(k + 1, 2, k))
+        programs.append(program)
+    return programs, None
+
+
 SUITES = {}
 for kind in ["div", "sqrt", "rsqrt"]:
     SUITES[f"q-{kind}"] = ("gaps", lambda kind=kind: q_latency(kind))
@@ -538,6 +586,7 @@ SUITES["hazards-more"] = ("timing", hazards_more)
 SUITES["random"] = ("values", random_numbers)
 SUITES["integer-loads"] = ("values", integer_loads)
 SUITES["integer-loads-2"] = ("values", integer_loads_2)
+SUITES["xgkick-pace"] = ("kick", xgkick_pace)
 
 
 def on_vu0(make):
@@ -579,8 +628,26 @@ def main():
             continue
         programs, see = make()
         data = commands(programs)
-        ps2 = parse(run_on_ps2(name, data, args.host, args.offline), len(programs))
-        emulated = parse(run_in_emulator(data, flags), len(programs))
+        ps2_output = run_on_ps2(name, data, args.host, args.offline)
+        if ps2_output is None:
+            print(f"skip {name}: no saved answer from the PS2 for these programs")
+            continue
+        ps2 = parse(ps2_output, len(programs))
+        emulated_output = run_in_emulator(data, flags)
+        emulated = parse(emulated_output, len(programs))
+        if kind == "kick":
+            # For each wait, which quadwords PATH1 read before they were written over.
+            ps2_labels = labels(ps2_output, len(programs))
+            emu_labels = labels(emulated_output, len(programs))
+            same = ps2_labels == emu_labels
+            for wait, a, b in zip(XGKICK_WAITS, ps2_labels, emu_labels):
+                seen = lambda label: "".join("1" if label >> k & 1 else "." for k in range(KICKED))
+                print(f"{'    ' if a == b else 'DIFF'} {name} wait {wait:3}: PS2 {seen(a)}  "
+                      f"here {seen(b)}")
+            report(name, sum(a == b for a, b in zip(ps2_labels, emu_labels)), len(programs),
+                   "cases")
+            failures += 0 if same else 1
+            continue
         if kind == "gaps":
             ps2_seen = [see(memory) for _, memory in ps2]
             emu_seen = [see(memory) for _, memory in emulated]

@@ -112,6 +112,10 @@ to go idle after it, and returns SIGLBLID in the slot after the cycles; `scripts
 suite that makes the programs; `vu-replay`, the kicked quadwords' LABEL writes kept as the GS
 keeps them. The GS's own setting-up isn't needed: LABEL draws nothing.
 
+*Measured, 2026-11-25:* PATH1 reads the kth quadword after the tag at the XGKICK's cycle + 3 +
+3k, one every three cycles, from an idle GIF (vu-hardware.md, "XGKICK's pace"). The emulator's
+kick is to move by VU1's cycles at that pace, in `VuCore`, whichever engine runs the program.
+
 ## Stages
 
 Each keeps every result the same, and is measured on SotC's and GT4's graphics work on one

@@ -6,8 +6,11 @@
 // probe.cmd, little-endian: the magic "VUPROBE1", a 32-bit count of cases and a 32-bit zero, then
 // each case: its start address in 8-byte units, the bytes of code and of data, a zero, then the
 // code, written to micro memory from 0, and the data, written to data memory from 0, each padded
-// to 16 bytes. probe.out has, for each case, the EE cycles from starting VU1 to seeing it stop,
-// as a 64-bit number, a 64-bit zero, then all 16 KB of data memory.
+// to 16 bytes. The header's last word has bit 0 set for VU0, and bit 1 for a case that kicks
+// to the GS: the GIF is reset before it, and after it the GIF is waited for, to go idle, and
+// SIGLBLID read. probe.out has, for each case, the EE cycles from starting VU1 to seeing it stop,
+// as a 64-bit number, then SIGLBLID for a kicking case and zero for the rest, then all 16 KB of
+// data memory.
 
 #include <kernel.h>
 #include <malloc.h>
@@ -22,6 +25,19 @@
 #define VU0_CODE ((volatile u32*)0x11000000)
 #define VU0_DATA ((volatile u32*)0x11004000)
 #define VU0_MEMORY_BYTES 4096
+#define GIF_CTRL ((volatile u32*)0x10003000)
+#define GIF_STAT ((volatile u32*)0x10003020)
+#define GS_SIGLBLID ((volatile u64*)0x12001080)
+
+// Waits, a while at most, for the GIF to have no path active and nothing in its FIFO.
+static int gif_idle(void) {
+    for (u32 spins = 0; spins < 10000000; ++spins) {
+        if ((*GIF_STAT & 0x1F000C00) == 0) {
+            return 1;
+        }
+    }
+    return 0;
+}
 
 static u32 count(void) {
     u32 value;
@@ -118,12 +134,17 @@ int main(void) {
         const u32 code_bytes = header[1];
         const u32 data_bytes = header[2];
         const int vu0 = (header[3] & 1) != 0;
+        const int kicks = (header[3] & 2) != 0;
         const u32 memory_bytes = vu0 ? VU0_MEMORY_BYTES : VU1_MEMORY_BYTES;
 
         if (vu0) {
             vu0_reset();
         } else {
             vu1_reset();
+        }
+        if (kicks) {
+            *GIF_CTRL = 1; // Reset
+            asm volatile("sync.l");
         }
         fill(vu0 ? VU0_CODE : VU1_CODE, at, code_bytes, memory_bytes);
         at += (code_bytes + 15) & ~15u;
@@ -149,12 +170,21 @@ int main(void) {
             printf("vu_probe: case %u never stopped\n", (unsigned)n);
             ok = 0;
         }
+        u64 label = 0;
+        if (kicks) {
+            if (!gif_idle()) {
+                printf("vu_probe: case %u: the GIF never went idle, GIF_STAT %08x\n", (unsigned)n,
+                       (unsigned)*GIF_STAT);
+                ok = 0;
+            }
+            label = *GS_SIGLBLID;
+        }
 
         // VU0's 4 KB, padded with zeros, so every case's answer is the same size.
         for (u32 i = 0; i < VU1_MEMORY_BYTES / 4; ++i) {
             memory[i] = i < memory_bytes / 4 ? (vu0 ? VU0_DATA : VU1_DATA)[i] : 0;
         }
-        const u64 cycles[2] = {(u64)(stopped - started), 0};
+        const u64 cycles[2] = {(u64)(stopped - started), label};
         fwrite(cycles, 8, 2, out);
         fwrite(memory, 1, VU1_MEMORY_BYTES, out);
     }
