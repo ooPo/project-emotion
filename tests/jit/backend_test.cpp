@@ -351,3 +351,111 @@ TEST_CASE("the host's vector operations do what the evaluator does") {
     munmap(memory, code_size);
 }
 
+namespace {
+
+// A block of labelled stretches at random that branch among themselves, forwards and back, and
+// end when a count in the state's first word runs out: each stretch counts it down, works on the
+// state's other words with values of its own, and branches on one of them, or on.
+ir::Block random_labelled_block(std::mt19937& random) {
+    using ir::Op;
+    const auto pick = [&](u32 count) { return static_cast<u32>(random() % count); };
+    ir::Block block;
+    const auto add = [&](ir::Operation o) { return block.add(o); };
+    const auto constant = [&](u64 value) { return add({.op = Op::Const, .imm = value}); };
+    const u32 stretches = 2 + pick(6);
+    const u32 end = stretches;
+    const auto fn = reinterpret_cast<const void*>(&dummy);
+    for (u32 stretch = 0; stretch < stretches; ++stretch) {
+        add({.op = Op::Label, .imm = stretch});
+        const ir::Value count =
+            add({.op = Op::Sub, .a = add({.op = Op::Load, .size = 4, .imm = 0}), .b = constant(1)});
+        add({.op = Op::Store, .size = 4, .a = count, .imm = 0});
+        add({.op = Op::Branch, .a = add({.op = Op::Eq, .a = count, .b = constant(0)}), .imm = end});
+        std::vector<ir::Value> values{count};
+        for (u32 n = 1 + pick(12); n > 0; --n) {
+            const auto any = [&] {
+                return values[values.size() - 1 -
+                              pick(std::min<u32>(static_cast<u32>(values.size()), 4))];
+            };
+            switch (pick(6)) {
+            case 0:
+                values.push_back(add({.op = Op::Load, .size = 4, .imm = (1 + pick(63)) * 4}));
+                break;
+            case 1: add({.op = Op::Store, .size = 4, .a = any(), .imm = (1 + pick(63)) * 4}); break;
+            case 2: values.push_back(add({.op = Op::Add, .a = any(), .b = any()})); break;
+            case 3:
+                values.push_back(add({.op = Op::Xor, .a = any(), .b = constant(random())}));
+                break;
+            case 4:
+                values.push_back(add({.op = Op::Shr, .a = any(), .b = constant(pick(8))}));
+                break;
+            default:
+                // Values living on go to their slots, which must be free again at the next label.
+                add({.op = Op::Call,
+                     .size = 0,
+                     .call = fn,
+                     .call_args = {{ir::Arg::Kind::constant, 1}}});
+                break;
+            }
+        }
+        const ir::Value test = add({.op = Op::And, .a = values.back(), .b = constant(1)});
+        add({.op = Op::Store, .size = 4, .a = values.back(), .imm = (1 + pick(63)) * 4});
+        add({.op = Op::Branch, .a = test, .imm = pick(stretches)});
+        add({.op = Op::Branch, .imm = pick(2) == 0 ? (stretch + 1) % stretches : pick(stretches)});
+    }
+    add({.op = Op::Label, .imm = end});
+    add({.op = Op::Return, .a = constant(0)});
+    return block;
+}
+
+} // namespace
+
+TEST_CASE("the host's labels and branches go where the evaluator's do") {
+    constexpr std::size_t code_size = 1024 * 1024;
+    void* memory = mmap(nullptr, code_size, PROT_READ | PROT_WRITE | PROT_EXEC,
+                        MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    REQUIRE(memory != MAP_FAILED);
+    const std::span<u8> code{static_cast<u8*>(memory), code_size};
+    const ir::Routines at = ir::assemble_function_routines(code);
+    ir::HostBackend backend;
+    using Enter = u64 (*)(u8*, void*, const u8*);
+    const auto enter = reinterpret_cast<Enter>(code.data() + at.enter);
+    ir::Runtime runtime;
+    runtime.exit = code.data() + at.exit;
+    u8* const block_code = code.data() + 64 * 1024;
+
+    for (u32 seed = 1; seed <= 2000; ++seed) {
+        INFO("seed " << seed);
+        std::mt19937 random{seed};
+        const ir::Block block = random_labelled_block(random);
+        INFO(ir::describe(block));
+        std::array<u32, 64> start{};
+        for (u32& word : start) {
+            word = static_cast<u32>(random());
+        }
+        start[0] = 1 + static_cast<u32>(random() % 200); // Stretches to run
+        std::array<u32, 64> evaluated = start;
+        std::array<u32, 64> compiled = start;
+
+        const auto placed = backend.compile(block, runtime, code.subspan(64 * 1024));
+        REQUIRE(placed);
+        __builtin___clear_cache(reinterpret_cast<char*>(block_code),
+                                reinterpret_cast<char*>(block_code + placed->size));
+        const ir::EvalContext context{
+            reinterpret_cast<u8*>(evaluated.data()), nullptr, nullptr, -1, -1, 0, 0, 12, 1};
+        ir::evaluate(block, context);
+        enter(reinterpret_cast<u8*>(compiled.data()), nullptr, block_code);
+        CHECK(evaluated == compiled);
+        CHECK(compiled[0] == 0);
+    }
+
+    // A value made before a label and used after it isn't held anywhere on the ways in, and the
+    // block isn't compiled.
+    ir::Block crossing;
+    const ir::Value early = crossing.add({.op = ir::Op::Load, .size = 4, .imm = 4});
+    crossing.add({.op = ir::Op::Label, .imm = 0});
+    crossing.add({.op = ir::Op::Store, .size = 4, .a = early, .imm = 8});
+    crossing.add({.op = ir::Op::Return, .a = early});
+    CHECK_FALSE(backend.compile(crossing, runtime, code.subspan(64 * 1024)));
+    munmap(memory, code_size);
+}

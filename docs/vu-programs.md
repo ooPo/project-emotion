@@ -118,6 +118,46 @@ kick now moves by VU1's cycles at that pace, in `VuCore`, whichever engine runs 
 all 510 captures replay the same through both, with bursts whole or cut short. A replay runs a
 program for at most 2 million cycles, as some wait on writes of the game's that aren't captured.
 
+## Measured again, 2026-11-26
+
+With blocks linked and XGKICK paced, SotC's graphics thread, threaded
+(`build/profile-scenes/history/2026-11-26T00-31-03_a555ffe_sotc-opening-threaded`): VU1's
+compiled blocks about 32%; going in and out of them only `VuJit::find_or_compile` 0.8%,
+`VuCore::run_cycles` 0.7% and part of `VuCore::run`'s 1.8%, as linking took most of the 8.4%
+above. Stage 1's own bound is so about 1 s, not 2.5: it's built for the stages after it, and is
+judged with stage 3, as the rule below allows. The same profile has `VuCore::pump_kick` at 3.4%
+and `VuCore::catch_up`, called for each of VIF1's words, at 2.8%.
+
+## Stage 1, as built
+
+**Labels in the IR.** `Label` names a place in a block, and `Branch` goes there, always or if a
+value isn't zero. No value made before a label is used after it, as with `Repeat`, so nothing is
+held in a register there whichever way it's reached: the back ends refuse a block where
+something is, and a front end forgets what it has cached (the Builder's cycle). Tested on the
+host against the evaluator with blocks of stretches branching at random, forwards and back.
+
+**A region** is found from its start as blocks are now, each block's successors followed: a
+branch's target and, for a conditional one, the pair after its delay slot, within the code
+memory; the pair after a block that stopped at its longest. JR and JALR, XGKICK, the E bit and
+what the interpreter must run end it, as does a cap on its blocks. Each block is compiled as
+today, after its label; at its end, where it would go on through the link table, it goes to its
+successor's label instead if that's where it's going, under the same conditions as the link (the
+burst's cycles), setting the frame's start and budget as the link does. A block that branches to
+itself goes round as `Repeat` did. Anywhere else, the link table and the return, as now. VU0's
+programs, which aren't linked, stay a block at a time.
+
+**The cache** checks a region's blocks' words, each where it is, and skips the comparison while
+the count of code writes is what it was when last checked.
+
+**Every block of a region is an entry.** The back ends say where each label landed, and each block
+of a region is kept as a start of its own, entering the region's code at its label, valid while
+the whole region's words are. Compiled first as a region for each start a burst asked for, GT4's
+20 seconds made 15.2 MB of VU1 code for 267 regions, every block compiled 17 times over, against
+0.95 MB a block at a time, and its VU1 code ran slower for it: 22.5% of the thread against 20.4%,
+GT4 4.5% slower and SotC 2% on one thread. Shared, regions run exactly as fast as blocks did
+(SotC 24.0%, GT4 25.7% on one thread, either way), as the bound said; every frame is the same, and
+the 510 captures replay the same through both engines.
+
 ## Stages
 
 Each keeps every result the same, and is measured on SotC's and GT4's graphics work on one

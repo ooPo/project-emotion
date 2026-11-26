@@ -83,6 +83,10 @@ enum class Op : u8 {
     // On to the host code at b if a != 0, leaving as Return does but into another block's code,
     // as the run would have entered it, else on
     JumpIf,
+    // A place in the block that Branch goes to, named by imm. No value made before a label is
+    // used after it, so nothing is held in a register there, whichever way it's reached.
+    Label,
+    Branch, // To the label named imm, if a is none or a != 0, else on
 
     // Vectors: four 32-bit lanes. The float operations run in the host's float mode, which the
     // guest's JIT sets, and are given no infinities or NaNs, on which the hosts differ.

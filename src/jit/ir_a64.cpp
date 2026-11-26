@@ -82,7 +82,12 @@ public:
             return std::nullopt;
         }
         code_.copyFlattenedData(into.data(), size);
-        return Placed{size, linked_entry};
+        Placed placed{size, linked_entry};
+        for (const Label& label : labels_) {
+            placed.labels.push_back(code_.isLabelBound(label) ? code_.labelOffsetFromBase(label)
+                                                              : Placed::no_label);
+        }
+        return placed;
     }
 
 private:
@@ -653,6 +658,25 @@ private:
             a_.bind(on);
             return true;
         }
+        case Op::Label:
+            // A value held here would be wrong on the ways that branch in.
+            if (!nothing_held()) {
+                return false;
+            }
+            a_.bind(label(o.imm));
+            return true;
+        case Op::Branch: {
+            if (o.a == none) {
+                a_.b(label(o.imm));
+                return true;
+            }
+            const auto taken = in_reg(o.a);
+            if (!taken) {
+                return false;
+            }
+            a_.cbnz(*taken, label(o.imm));
+            return true;
+        }
         default: return vector(i, o);
         }
         return false;
@@ -875,6 +899,13 @@ private:
     a64::Assembler a_;
     Label stop_;
     Label top_; // The first operation, where a Repeat goes
+    std::vector<Label> labels_; // By name, made when first named
+    Label label(u64 name) {
+        while (labels_.size() <= name) {
+            labels_.push_back(a_.newLabel());
+        }
+        return labels_[name];
+    }
     bool stop_used_ = false;
     std::vector<Group> groups_;
 };

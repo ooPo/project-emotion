@@ -26,7 +26,8 @@ using ir::Value;
 using ArgKind = ir::Arg::Kind;
 
 constexpr std::size_t code_size = 16 * 1024 * 1024;
-constexpr std::size_t largest_block_code = 64 * 1024;
+constexpr std::size_t largest_region_code = 256 * 1024;
+constexpr std::size_t most_region_blocks = 32;
 constexpr u32 longest_block = 64; // Pairs
 constexpr std::size_t programs_kept = 8; // Blocks kept for each start, from different programs
 
@@ -91,14 +92,16 @@ u64 write_integer_then_go(VuCore* core, VuRegisters* registers, u64 base, u64 of
     return 1;
 }
 
+} // namespace
+
 // The lower instructions that microprograms use most, compiled: integer arithmetic on VI, and
 // quadword loads and stores straight to data memory, except where VU0's has VU1's registers. A
 // load's result waits in the frame until after the upper instruction, as step() defers it.
 // Anything else goes to the interpreter.
-class LowerCompiler {
+class VuLowerCompiler {
 public:
-    LowerCompiler(Builder& b, std::span<u8> data, bool vu1_window, VuJit::Frame& frame,
-                  const bool* kick_reading)
+    VuLowerCompiler(Builder& b, std::span<u8> data, bool vu1_window, VuJit::Frame& frame,
+                    const bool* kick_reading)
         : b_{b}, data_{data}, vu1_window_{vu1_window}, frame_{frame}, kick_reading_{kick_reading} {}
 
     // Before the upper instruction. Returns false to leave it to the interpreter.
@@ -314,6 +317,8 @@ private:
     u32 deferred_dest_ = 0;
 };
 
+namespace {
+
 // Works out where a branch goes, into the frame's next PC, and writes a link if it has one. The
 // block started at the frame's start, and the branch is `offset` bytes into it. Targets count
 // from that start, as step() counts from PC, which needn't be inside the code memory.
@@ -484,27 +489,51 @@ const VuJit::Block* VuJit::block_at(u32 pc, std::span<const u8> code) {
     return found;
 }
 
+// Whether a region's code is still what it was compiled from: while the code memory hasn't been
+// written since its words last matched, they still do.
+bool VuJit::still_there(Region& region, std::span<const u8> code) const {
+    const u64 writes = code_writes_ != nullptr ? *code_writes_ : ~u64{0};
+    if (code_writes_ != nullptr && region.checked_writes == writes) {
+        return true;
+    }
+    const bool same = std::ranges::all_of(region.spans, [&](const Span& span) {
+        return span.words.size() <= code.size() - span.pc &&
+               std::memcmp(span.words.data(), code.data() + span.pc, span.words.size()) == 0;
+    });
+    if (same) {
+        region.checked_writes = writes;
+    }
+    return same;
+}
+
 const VuJit::Block* VuJit::find_or_compile(u32 pc, std::span<const u8> code) {
-    // Games load the same microprograms again and again, so each start keeps the blocks of
-    // the last few programs it held, the latest first.
+    // Games load the same microprograms again and again, so each start keeps the code of the
+    // last few programs it held, the latest first.
     std::vector<std::unique_ptr<Block>>& held = blocks_[pc];
     for (auto it = held.begin(); it != held.end(); ++it) {
         const Block& block = **it;
-        if (block.pairs * vu_pair_size <= code.size() - pc &&
-            std::memcmp(block.words.data(), code.data() + pc, block.words.size()) == 0) {
+        if (still_there(*block.region, code)) {
             std::rotate(held.begin(), it, it + 1);
             return block.pairs != 0 ? &block : nullptr;
         }
     }
-    if (!buffer_.fits(largest_block_code)) {
+    if (!buffer_.fits(largest_region_code)) {
         forget();
     }
-    std::unique_ptr<Block> block = compile(pc, code);
-    const Block* result = block->pairs != 0 ? block.get() : nullptr;
-    std::vector<std::unique_ptr<Block>>& kept = blocks_[pc]; // forget() may have cleared it
-    kept.insert(kept.begin(), std::move(block));
-    if (kept.size() > programs_kept) {
-        kept.pop_back();
+    // VU0's programs, which aren't linked, go a block at a time; a region too big for its room
+    // goes as its first block alone. Each of a region's blocks is a start of its own, where
+    // a burst that stopped there goes on.
+    std::vector<std::unique_ptr<Block>> blocks = compile(pc, code, code_writes_ != nullptr);
+    if (blocks.front()->code == nullptr && blocks.front()->region->spans.size() > 1) {
+        blocks = compile(pc, code, false);
+    }
+    const Block* result = blocks.front()->pairs != 0 ? blocks.front().get() : nullptr;
+    for (std::unique_ptr<Block>& block : blocks) {
+        std::vector<std::unique_ptr<Block>>& kept = blocks_[block->pc];
+        kept.insert(kept.begin(), std::move(block));
+        if (kept.size() > programs_kept) {
+            kept.pop_back();
+        }
     }
     return result;
 }
@@ -519,43 +548,143 @@ u64 VuJit::run(const Block& block, VuCore* core, VuRegisters* registers, u32 pc,
     return (u64{frame_->executed} << 32) | static_cast<u32>(next);
 }
 
-std::unique_ptr<VuJit::Block> VuJit::compile(u32 pc, std::span<const u8> code) {
-    auto block = std::make_unique<Block>(Block{pc, 0, {}, nullptr});
-
-    // Up to a branch and its delay slot, or anything else the interpreter must run.
-    u32 pairs = 0;
-    bool branches = false;
+// The pairs of the block at `pc`: up to a branch and its delay slot, or anything else the
+// interpreter must run, or its longest.
+VuJit::Shape VuJit::shape_at(u32 pc, std::span<const u8> code) {
+    Shape shape;
     const auto fits = [&](u32 count) { return pc + count * vu_pair_size <= code.size(); };
-    while (pairs + 1 < longest_block && fits(pairs + 1)) {
-        const u32 at = pc + pairs * vu_pair_size;
+    while (shape.pairs + 1 < longest_block && fits(shape.pairs + 1)) {
+        const u32 at = pc + shape.pairs * vu_pair_size;
         const u32 lower = word_at(code, at);
         const u32 upper = word_at(code, at + 4);
         if (is_branch(lower, upper)) {
             const bool upper_ok = ends_block(vu_lower_nop, upper) == false;
             const u32 delay_lower = word_at(code, at + vu_pair_size);
             const u32 delay_upper = word_at(code, at + vu_pair_size + 4);
-            if (upper_ok && fits(pairs + 2) && !is_branch(delay_lower, delay_upper) &&
+            if (upper_ok && fits(shape.pairs + 2) && !is_branch(delay_lower, delay_upper) &&
                 !ends_block(delay_lower, delay_upper)) {
-                pairs += 2;
-                branches = true;
+                shape.pairs += 2;
+                shape.branches = true;
             }
             break;
         }
         if (ends_block(lower, upper)) {
             break;
         }
-        ++pairs;
+        ++shape.pairs;
     }
-    block->words.assign(code.begin() + pc,
-                        code.begin() + pc + std::max<u32>(pairs, 1) * vu_pair_size);
-    if (pairs == 0) {
-        return block;
+    if (shape.pairs == 0) {
+        return shape;
+    }
+    // Where it may go next, within the code memory: a branch's target, and the pair after the
+    // delay slot for one that may not be taken; the pair after one that stopped at its longest.
+    const u32 after = pc + shape.pairs * vu_pair_size;
+    if (!shape.branches) {
+        if (after < code.size()) {
+            shape.next[shape.next_count++] = after;
+        }
+        return shape;
+    }
+    const u32 branch_at = after - 2 * vu_pair_size;
+    const u32 raw = word_at(code, branch_at);
+    const VuLowerOp op = decode_vu_lower(raw);
+    if (op == VuLowerOp::Jr || op == VuLowerOp::Jalr) {
+        return shape;
+    }
+    const auto relative =
+        static_cast<s32>(sign_extend<11>(raw & 0x7FF)) * static_cast<s32>(vu_pair_size);
+    const auto target = static_cast<u32>(static_cast<s32>(branch_at + vu_pair_size) + relative) &
+                        static_cast<u32>(code.size() - 1);
+    shape.next[shape.next_count++] = target;
+    if (op != VuLowerOp::B && op != VuLowerOp::Bal && after < code.size() && after != target) {
+        shape.next[shape.next_count++] = after;
+    }
+    return shape;
+}
+
+std::vector<std::unique_ptr<VuJit::Block>> VuJit::compile(u32 pc, std::span<const u8> code,
+                                                          bool whole_region) {
+    auto region = std::make_shared<Region>();
+    region->checked_writes = code_writes_ != nullptr ? *code_writes_ : ~u64{0};
+    std::vector<std::unique_ptr<Block>> blocks;
+    blocks.push_back(std::make_unique<Block>(Block{pc, 0, nullptr, region}));
+
+    // The region: the blocks reached from the first, each a part with its label, its index.
+    struct Part {
+        u32 pc;
+        Shape shape;
+    };
+    std::vector<Part> parts;
+    std::unordered_map<u32, u32> part_at;
+    const auto add_part = [&](u32 at) {
+        if (part_at.contains(at) || parts.size() >= most_region_blocks) {
+            return;
+        }
+        const Shape shape = shape_at(at, code);
+        if (shape.pairs == 0 && !parts.empty()) {
+            return; // The interpreter runs what's there, so the region leaves for it
+        }
+        part_at[at] = static_cast<u32>(parts.size());
+        parts.push_back({at, shape});
+    };
+    add_part(pc);
+    for (std::size_t n = 0; whole_region && n < parts.size(); ++n) {
+        const Shape shape = parts[n].shape;
+        for (u32 k = 0; k < shape.next_count; ++k) {
+            add_part(shape.next[k]);
+        }
+    }
+    for (const Part& part : parts) {
+        const u32 bytes = std::max<u32>(part.shape.pairs, 1) * vu_pair_size;
+        region->spans.push_back(
+            {part.pc, std::vector<u8>(code.begin() + part.pc, code.begin() + part.pc + bytes)});
+    }
+    if (parts.front().shape.pairs == 0) {
+        return blocks;
     }
 
     ir::Block ir_block;
     const auto& constants = *static_cast<const Constants*>(constants_);
     Builder b{ir_block, constants};
-    LowerCompiler lowers{b, data_, vu1_window_, *frame_, kick_reading_};
+    VuLowerCompiler lowers{b, data_, vu1_window_, *frame_, kick_reading_};
+    for (u32 index = 0; index < parts.size(); ++index) {
+        const Part& part = parts[index];
+        b.label(index);
+        compile_pairs(b, lowers, part.pc, part.shape, code);
+        compile_end(b, index, part.shape, part_at, code);
+    }
+
+    const auto placed = backend_.compile(ir_block, runtime_, buffer_.room(largest_region_code));
+    if (!placed) {
+        return blocks; // Too big, so the interpreter runs it, or its first block alone
+    }
+    const u8* const at = buffer_.place(placed->size);
+    note_compiled_code(at, placed->size, data_.size() > 4096 ? "vu1" : "vu0", pc);
+    // Each block's entry is its label, past the code's reset of the cycles reported, which VU
+    // code never reports.
+    for (u32 index = 0; index < parts.size(); ++index) {
+        const std::size_t offset =
+            index < placed->labels.size() ? placed->labels[index] : ir::Placed::no_label;
+        if (index != 0 && offset == ir::Placed::no_label) {
+            continue;
+        }
+        if (index == 0) {
+            blocks.front()->pairs = parts.front().shape.pairs;
+            blocks.front()->code = at + offset;
+        } else {
+            blocks.push_back(std::make_unique<Block>(
+                Block{parts[index].pc, parts[index].shape.pairs, at + offset, region}));
+        }
+    }
+    return blocks;
+}
+
+// One block's pairs, as VuCore::step() runs them.
+void VuJit::compile_pairs(Builder& b, VuLowerCompiler& lowers, u32 pc, const Shape& shape,
+                          std::span<const u8> code) {
+    const u32 pairs = shape.pairs;
+    const bool branches = shape.branches;
+    const auto& constants = *static_cast<const Constants*>(constants_);
     // What's in host form is known only from the block's start, where a pass goes round too.
     HostForm host_form;
 
@@ -761,14 +890,20 @@ std::unique_ptr<VuJit::Block> VuJit::compile(u32 pc, std::span<const u8> code) {
                        b.load(from, 4), 4);
         }
     }
+}
 
+// Where a block goes after its pairs: round again, on to the next block of the region, on
+// through the link table, or back to the run.
+void VuJit::compile_end(Builder& b, u32 index, const Shape& shape,
+                        const std::unordered_map<u32, u32>& part_at, std::span<const u8> code) {
+    const u32 pairs = shape.pairs;
     // The pairs run, and where to go next: past the block, or where its branch went. A branch
     // back to the start goes round again while another pass fits the budget.
     const Value executed_at = b.pointer(&frame_->executed);
     const Value executed = b.binary(Op::Add, b.load_at(executed_at, 4), b.constant(pairs));
     b.store_at(executed_at, executed, 4);
     Value next = ir::none;
-    if (branches) {
+    if (shape.branches) {
         next = b.load_at(b.pointer(&frame_->next), 4);
         const Value again = b.binary(
             Op::And, b.binary(Op::Eq, next, b.load_at(b.pointer(&frame_->start), 4)),
@@ -776,44 +911,40 @@ std::unique_ptr<VuJit::Block> VuJit::compile(u32 pc, std::span<const u8> code) {
                      b.binary(Op::Ltu, b.load_at(b.pointer(&frame_->budget), 4),
                               b.binary(Op::Add, executed, b.constant(pairs))),
                      b.constant(1)));
-        b.add({.op = Op::Repeat, .a = again});
-        next = b.load_at(b.pointer(&frame_->next), 4);
+        b.add({.op = Op::Branch, .a = again, .imm = index});
     } else {
         next = b.unary(Op::Zext32, b.binary(Op::Add32, b.load_at(b.pointer(&frame_->start), 4),
                                             b.constant(pairs * vu_pair_size)));
     }
     if (code_writes_ != nullptr) {
         // On into the next block, as run_cycles() would go on: while the burst has cycles left,
-        // into the block block_at() last found there if the code hasn't been written since,
-        // starting there, with the cycles left as its budget, the pairs so far beside them.
+        // into the block of this region there, or else into the block block_at() last found
+        // there if the code hasn't been written since, starting there, with the cycles left as
+        // its budget, the pairs so far beside them.
         const Value limit = b.load_at(b.pointer(&frame_->cycle_limit), 8);
         const Value cycle = b.cycle();
-        const Value link =
-            b.binary(Op::Add, b.pointer(links_.data()),
-                     b.binary(Op::Shl, b.binary(Op::And, next, b.constant(code.size() - 1)),
-                              b.constant(1))); // 16 bytes a Link, 8 a pair
+        const Value more = b.binary(Op::Ltu, cycle, limit);
+        b.store_at(b.pointer(&frame_->start), next, 4);
+        b.store_at(b.pointer(&frame_->budget),
+                   b.binary(Op::Add, executed, b.binary(Op::Sub, limit, cycle)), 4);
+        const Value wrapped = b.binary(Op::And, next, b.constant(code.size() - 1));
+        for (u32 k = 0; k < shape.next_count; ++k) {
+            const auto found = part_at.find(shape.next[k]);
+            if (found == part_at.end()) {
+                continue;
+            }
+            const Value there = b.binary(Op::Eq, wrapped, b.constant(shape.next[k]));
+            b.add({.op = Op::Branch, .a = b.binary(Op::And, more, there), .imm = found->second});
+        }
+        const Value link = b.binary(Op::Add, b.pointer(links_.data()),
+                                    b.binary(Op::Shl, wrapped, b.constant(1))); // 16 bytes a Link
         static_assert(sizeof(Link) == 2 * vu_pair_size);
         const Value target = b.load_at(link, 8);
         const Value current = b.binary(Op::Eq, b.load_at(b.binary(Op::Add, link, b.constant(8)), 8),
                                        b.load_at(b.pointer(code_writes_), 8));
-        const Value go =
-            b.binary(Op::And, b.binary(Op::And, current, b.binary(Op::Ne, target, b.constant(0))),
-                     b.binary(Op::Ltu, cycle, limit));
-        b.store_at(b.pointer(&frame_->start), next, 4);
-        b.store_at(b.pointer(&frame_->budget),
-                   b.binary(Op::Add, executed, b.binary(Op::Sub, limit, cycle)), 4);
+        const Value go = b.binary(
+            Op::And, b.binary(Op::And, current, b.binary(Op::Ne, target, b.constant(0))), more);
         b.add({.op = Op::JumpIf, .a = go, .b = target});
     }
     b.add({.op = Op::Return, .a = next});
-
-    const auto placed =
-        backend_.compile(ir_block, runtime_, buffer_.room(largest_block_code));
-    if (!placed) {
-        block->pairs = 0; // Too big, so the interpreter runs it
-        return block;
-    }
-    block->pairs = pairs;
-    block->code = buffer_.place(placed->size);
-    note_compiled_code(block->code, placed->size, data_.size() > 4096 ? "vu1" : "vu0", pc);
-    return block;
 }

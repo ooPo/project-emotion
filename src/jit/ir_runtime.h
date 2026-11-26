@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <functional>
 #include <span>
+#include <vector>
 
 // What both of the IR's back ends (docs/jit-ir.md) share with the guests' JITs: the frame blocks
 // run in, what a guest's JIT provides that compiled code goes through, the routines every block
@@ -58,6 +59,10 @@ Routines assemble_function_routines_a64(std::span<u8> into);
 struct Placed {
     std::size_t size;         // The code's bytes, written at the start of `into`
     std::size_t linked_entry; // Where a block linked from another goes in, past the reset
+    // Where each label is in the code, by name, for code that enters a block at one; a label
+    // never bound has none.
+    std::vector<std::size_t> labels{};
+    static constexpr std::size_t no_label = ~std::size_t{0};
 };
 
 } // namespace ir

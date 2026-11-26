@@ -191,6 +191,13 @@ public:
                     i = static_cast<u32>(-1); // On to the first operation
                 }
                 break;
+            case Op::Label: break;
+            case Op::Branch:
+                if (o.a == none || a() != 0) {
+                    groups.clear();
+                    i = label_at(o.imm); // On from the label
+                }
+                break;
             default: vector(i, o); break;
             }
             if (fall_back) {
@@ -335,6 +342,16 @@ private:
         }
         reported_ = o.counted;
         return true;
+    }
+
+    // Where the label named `name` is, which the loop's step then goes past.
+    u32 label_at(u64 name) const {
+        for (u32 i = 0; i < ops_.size(); ++i) {
+            if (ops_[i].op == Op::Label && ops_[i].imm == name) {
+                return i;
+            }
+        }
+        return static_cast<u32>(ops_.size()); // None: the block ends
     }
 
     const std::vector<Operation>& ops_;

@@ -14,12 +14,18 @@
 #include <vector>
 
 class VuCore;
+class VuLowerCompiler;
 struct VuRegisters;
+namespace vu_ir {
+class Builder;
+}
 
-// Compiles a vector unit's microprograms, a block of instruction pairs at a time, through the
-// JIT's IR (docs/jit-ir.md). A block runs straight through, or ends with a branch and its delay
-// slot; one that branches back to its own start goes round again while a whole pass fits. XGKICK
-// and the E bit end a block before them, and the interpreter runs them. Each pair keeps what
+// Compiles a vector unit's microprograms through the JIT's IR (docs/jit-ir.md), a block of
+// instruction pairs at a time, and for VU1 a region of blocks at a time (docs/vu-programs.md):
+// what a program reaches from where it starts, its blocks joined by branches inside the compiled
+// code. A block runs straight through, or ends with a branch and its delay slot; one that branches
+// back to its own start goes round again while a whole pass fits. XGKICK and the E bit end a
+// block before them, and the interpreter runs them. Each pair keeps what
 // VuCore::step() does: the upper instruction sees Q from before the lower one's division, a
 // lower instruction's float result lands after the upper one unless that writes the same
 // register, and the I bit loads I.
@@ -40,11 +46,22 @@ public:
     VuJit(const VuJit&) = delete;
     VuJit& operator=(const VuJit&) = delete;
 
+    // What a region was compiled from, a block's words where they are, which must all still be
+    // there for any of its blocks to be run.
+    struct Span {
+        u32 pc;
+        std::vector<u8> words;
+    };
+    struct Region {
+        std::vector<Span> spans;
+        u64 checked_writes = ~u64{0}; // The count of code writes when its spans last matched
+    };
+    // A block of a region, where a run can start.
     struct Block {
         u32 pc;
         u32 pairs;
-        std::vector<u8> words; // What it was compiled from, which must still be there
         const u8* code;
+        std::shared_ptr<Region> region;
     };
 
     // The block that starts at byte address `pc` of `code`, compiled now if need be, or nothing
@@ -73,7 +90,24 @@ public:
     };
 
 private:
-    std::unique_ptr<Block> compile(u32 pc, std::span<const u8> code);
+    // A block's pairs, whether it ends with a branch and its delay slot, and where it may go
+    // next within the code memory, by byte address.
+    struct Shape {
+        u32 pairs = 0;
+        bool branches = false;
+        std::array<u32, 2> next{};
+        u32 next_count = 0;
+    };
+    static Shape shape_at(u32 pc, std::span<const u8> code);
+    void compile_pairs(vu_ir::Builder& b, VuLowerCompiler& lowers, u32 pc, const Shape& shape,
+                       std::span<const u8> code);
+    void compile_end(vu_ir::Builder& b, u32 index, const Shape& shape,
+                     const std::unordered_map<u32, u32>& part_at, std::span<const u8> code);
+    // The region from `pc`, its blocks' entries, the first `pc`'s, which has no pairs if the
+    // interpreter must run what's there.
+    std::vector<std::unique_ptr<Block>> compile(u32 pc, std::span<const u8> code,
+                                                bool whole_region);
+    bool still_there(Region& region, std::span<const u8> code) const;
     const Block* find_or_compile(u32 pc, std::span<const u8> code);
     void forget();
 

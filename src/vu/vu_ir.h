@@ -185,6 +185,12 @@ public:
         cycle_ = value;
     }
 
+    // A place Branch goes to, which nothing made before it outlives, the cycle read included.
+    void label(u64 name) {
+        add({.op = Op::Label, .imm = name});
+        cycle_ = ir::none;
+    }
+
     void call(const void* function, ir::Args args) {
         add({.op = Op::Call, .size = 0, .call = function, .call_args = args});
         cycle_ = ir::none;

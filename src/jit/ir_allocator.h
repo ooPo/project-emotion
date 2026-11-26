@@ -5,6 +5,7 @@
 #include "jit/ir_liveness.h"
 #include "jit/ir_x64.h"
 
+#include <algorithm>
 #include <array>
 #include <optional>
 #include <vector>
@@ -47,6 +48,14 @@ protected:
 
     bool is_constant(Value v) const { return ops_[v].op == Op::Const; }
     u64 constant_of(Value v) const { return ops_[v].imm; }
+
+    // Whether nothing is in a register or a slot, as at a label.
+    bool nothing_held() const {
+        const auto none_of = [](const auto& busy) {
+            return std::ranges::none_of(busy, [](bool b) { return b; });
+        };
+        return none_of(busy_) && none_of(slot_busy_) && none_of(vbusy_) && none_of(vslot_busy_);
+    }
 
     // Frees what op `i` last used, and its own result if nothing uses it.
     void release(u32 i) {
