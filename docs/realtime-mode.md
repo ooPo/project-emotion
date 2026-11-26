@@ -102,7 +102,11 @@ what crosses, and how, is settled per licence, if it can be.
 ## First
 
 1. With realtime the playable machine exactly (no licences), the benchmark and outcomes run in it,
-   to have the measuring in place before anything is loosened.
+   to have the measuring in place before anything is loosened. *Done 2026-11-26:*
+   `make_realtime()` and `RealtimeSettings` (`src/machine/ps2.h`), `--realtime`,
+   `scripts/benchmark --realtime` (frames compared, "differs" reported, not refused) and
+   `check-system`'s `menu-play=realtime` and `disc-dvd-play=realtime`. Every scene's frame and
+   speed are the playable machine's.
 2. Bound licence 1: SotC and GT4 with VU1 crudely decoupled, frames be what they may, to see the
    speed it could give. If it's large, design it properly, deterministic, as the first licence.
 

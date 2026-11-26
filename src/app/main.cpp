@@ -272,6 +272,7 @@ struct Options {
     bool window = false;
     bool progress = false;
     bool reference = false; // One domain, the interpreters and every measured timing
+    bool realtime = false;  // The realtime machine: the playable one with its licences
     bool threaded = true;    // The playable emulator's: off with --one-thread
     bool jit = true;         // The playable emulator's: off with --interpreter
     bool unit_costs = false; // The JIT charging one cycle an instruction, to check its work
@@ -1077,6 +1078,8 @@ int print_usage() {
     std::println(stderr, "                timing measured on a PS2, exact floats and the software");
     std::println(stderr, "                GS (docs/layers.md); slow. Without it, the playable");
     std::println(stderr, "                emulator runs: four domains on threads, the JITs, the GPU");
+    std::println(stderr, "  --realtime    run the realtime machine: the playable emulator with the");
+    std::println(stderr, "                licences docs/realtime-mode.md lists, looser for speed");
     std::println(stderr, "  --window      show the display in a window");
     std::println(stderr, "  --progress    print the machine's state every billion cycles");
     std::println(stderr, "  --one-thread  run the playable emulator's domains all on one thread,");
@@ -1181,6 +1184,7 @@ int main(int argc, char** argv) {
     options.window = take_flag("--window");
     options.progress = take_flag("--progress");
     options.reference = take_flag("--reference");
+    options.realtime = take_flag("--realtime");
     options.threaded = !take_flag("--one-thread") && !options.reference;
     options.jit = !take_flag("--interpreter") && !options.reference;
     options.unit_costs = take_flag("--unit-costs");
@@ -1439,6 +1443,10 @@ int main(int argc, char** argv) {
                              "so it takes no --lookahead, --unit-costs or --cut-steps");
         return 1;
     }
+    if (options.reference && options.realtime) {
+        std::println(stderr, "--reference and --realtime are different machines; choose one");
+        return 1;
+    }
     if (options.unit_costs && !options.jit) {
         std::println(stderr, "--unit-costs is the JIT's, so it can't go with --interpreter");
         return 1;
@@ -1466,7 +1474,8 @@ int main(int argc, char** argv) {
             settings.lookahead = options.lookahead * ticks_per_ee_cycle;
         }
         settings.cut_steps = options.cut_steps;
-        Ps2 ps2 = make_playable(bios, settings);
+        Ps2 ps2 = options.realtime ? make_realtime(bios, RealtimeSettings{.playable = settings})
+                                   : make_playable(bios, settings);
         use_gpu(ps2, options);
         return ps2;
     };

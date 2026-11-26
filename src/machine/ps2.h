@@ -111,3 +111,17 @@ struct PlayableSettings {
 // until given a GPU (Gs::use_drawing()), which the program running it has to provide. Sets
 // use_exact_vu_floats() for the whole process, as make_reference() does.
 Ps2 make_playable(std::span<const u8> bios = {}, const PlayableSettings& settings = {});
+
+// The realtime machine's licences (docs/realtime-mode.md): each a named way it departs from the
+// playable machine, on in make_realtime() and nowhere else, bounded before it's built and
+// measured for its gain and its divergence once it is. None yet.
+struct RealtimeLicences {};
+
+struct RealtimeSettings {
+    PlayableSettings playable;
+    RealtimeLicences licences;
+};
+
+// The realtime machine: the playable machine with `settings.licences` taken. With none, it runs
+// exactly as the playable machine does.
+Ps2 make_realtime(std::span<const u8> bios = {}, const RealtimeSettings& settings = {});

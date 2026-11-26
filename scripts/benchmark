@@ -2,7 +2,7 @@
 """Measures how fast the emulator runs real games, and where its host time goes.
 
 usage: benchmark [--only <text>] [--layout one|threaded|cut|both] [--interpreter] [--software-gs] [--jobs <n>]
-                 [--lookahead <cycles>] [--update]
+                 [--lookahead <cycles>] [--realtime] [--update]
 
 Each benchmark is a scene in a game from roms/discs/, started from one of scripts/play's
 checkpoints, which its recipe in scripts/games.toml reaches from boot with a freshly formatted
@@ -22,6 +22,11 @@ host speed can't show, and its last frame, which must match the hash recorded fo
 tests/system/scenes.txt with any number of threads. The frame is saved as frame.png beside the
 run's log. --update records new hashes, after a change that's meant to alter them; check the
 frames by eye first.
+
+--realtime runs the realtime machine (docs/realtime-mode.md) from the same states, its logs and
+frames in a realtime folder in each scene's, and its rows marked +realtime in the engine column.
+Its frames are compared with the playable machine's recorded hashes but not held to them: a
+licence may change them, which "differs" reports, to be measured rather than refused.
 
 --layout cut runs on one thread with the domains' steps cut short at random, from a fixed seed
 (--cut-steps), as a host that scheduled them differently would: speed aside, nothing may change,
@@ -227,23 +232,27 @@ def write_scene_hashes(hashes):
     SCENE_HASHES.write_text("".join(f"{name} {value}\n" for name, value in sorted(hashes.items())))
 
 
-def measure(benchmark, layout, jit, lookahead):
+def measure(benchmark, layout, jit, lookahead, realtime=False):
     folder, state, card, config = files_for(benchmark, layout)
-    # The run writes the card and settings back, so it gets copies.
-    run_card = folder / "run.ps2"
-    run_config = folder / "run.cfg"
+    # The run writes the card and settings back, so it gets copies; a realtime run's go in a
+    # folder of their own, from the same state.
+    out = folder / "realtime" if realtime else folder
+    out.mkdir(exist_ok=True)
+    run_card = out / "run.ps2"
+    run_config = out / "run.cfg"
     shutil.copy(card, run_card)
     shutil.copy(config, run_config)
 
-    frame = folder / "frame.ppm"
+    frame = out / "frame.ppm"
     frame.unlink(missing_ok=True)
     text = emulate([*LAYOUTS[layout], *([] if jit else ["--interpreter"]), *GS_FLAGS,
+                    *(["--realtime"] if realtime else []),
                     *(["--lookahead", lookahead] if lookahead else []), "--stats",
                     "--dump-frame", frame, *benchmark.during, "--config", run_config,
                     "--memcard", run_card, "--disc", benchmark.disc, "--load-state", state,
-                    "--bios", BIOS, benchmark.end], folder / "run.log")
+                    "--bios", BIOS, benchmark.end], out / "run.log")
     if frame.exists():
-        write_png(frame, folder / "frame.png")
+        write_png(frame, out / "frame.png")
         frame.unlink()
 
     result = {"seconds": None, "speed": None, "hash": "none", "running": {}, "drawing wait": 0.0,
@@ -281,6 +290,7 @@ def main():
     parser.add_argument("--software-gs", action="store_true")
     parser.add_argument("--jobs", type=int, default=3, help="states made at once")
     parser.add_argument("--lookahead", help="the clock's lookahead, in EE cycles")
+    parser.add_argument("--realtime", action="store_true", help="run the realtime machine")
     parser.add_argument("--update", action="store_true", help="record the frames' hashes")
     options = parser.parse_args()
 
@@ -310,7 +320,10 @@ def main():
     with concurrent.futures.ThreadPoolExecutor(options.jobs) as pool:
         list(pool.map(make_states, by_game.values()))
 
-    engine = ("interpreter" if options.interpreter else "jit") + ("+cpu-gs" if options.software_gs else "")
+    if options.realtime and options.update:
+        sys.exit("--update records the playable machine's frames, not the realtime machine's")
+    engine = (("interpreter" if options.interpreter else "jit") +
+              ("+cpu-gs" if options.software_gs else "") + ("+realtime" if options.realtime else ""))
     if options.software_gs:
         GS_FLAGS.append("--software-gs")
     print(f"{'benchmark':22}{'layout':10}{'time':>8}{'speed':>8}{'pics/s':>8}{'EE':>6}{'IOP':>6}"
@@ -335,13 +348,16 @@ def main():
             writer.writerow(RESULT_COLUMNS)
         for benchmark in chosen:
             for layout in layouts:
-                r = measure(benchmark, layout, not options.interpreter, options.lookahead)
+                r = measure(benchmark, layout, not options.interpreter, options.lookahead,
+                            options.realtime)
                 running = r["running"]
                 ee = running.get("EE", running.get("machine", 0.0))
                 if benchmark.name not in expected:
                     verdict = "new"
                 elif expected[benchmark.name] == r["hash"]:
                     verdict = "ok"
+                elif options.realtime:
+                    verdict = "differs" # Measured, not refused
                 else:
                     verdict = "CHANGED"
                     changed = True

@@ -32,6 +32,9 @@ has no hashes of its own, but is held:
   nothing;
 - the JIT's work to the interpreter's (--interpreter), exactly, in the checks ending in =interp,
   with the JIT charging a cycle an instruction as the interpreter does (--unit-costs);
+- the realtime machine to it (--realtime, docs/realtime-mode.md), in the checks ending in
+  =realtime: exactly, while the realtime machine has no licences; once it has, these become the
+  measure of how far it departs;
 - to its own snapshot, which must resume exactly; and snapshot-play>ref resumes that state,
   which four domains saved, in the reference, which must carry on to the reference's own last
   picture, or a moment from it.
@@ -446,8 +449,9 @@ def main():
                                             runs=runs),
         "snapshot-play": lambda: check_snapshot(play, "snapshot-play", None, expected),
     }
+    realtime = ["--realtime"]
     for kind, flags in [("1", one_thread), ("cut", cut), ("interp", interpreter),
-                        ("unit", unit_costs)]:
+                        ("unit", unit_costs), ("realtime", realtime)]:
         checks[f"menu-play-{kind}"] = (lambda kind=kind, flags=flags: check_menu(
             flags, f"menu-play-{kind}", expected, actual, runs=runs))
         checks[f"disc-dvd-play-{kind}"] = (lambda kind=kind, flags=flags: check_disc(
@@ -461,7 +465,8 @@ def main():
             check_outcome(name, reference_run, tolerance)))
         for first, second, label in [(name, f"{name}-1", f"{name}=1"),
                                      (f"{name}-1", f"{name}-cut", f"{name}=cut"),
-                                     (f"{name}-unit", f"{name}-interp", f"{name}=interp")]:
+                                     (f"{name}-unit", f"{name}-interp", f"{name}=interp"),
+                                     (name, f"{name}-realtime", f"{name}=realtime")]:
             outcomes[label] = ([first, second], (
                 lambda first=first, second=second: check_same_run(first, second, runs)))
     # The reference carrying on from the four domains' state.

@@ -18,6 +18,7 @@ outcomes within a tolerance.
 | A state from the playable emulator | The reference carrying on from it | `check-system`'s `snapshot-play>ref`; `play --reference` |
 | Recorded frame hashes | Every change | `tests/system/hashes.txt` (the reference's), `tests/system/scenes.txt` (the benchmark's) |
 | The reference (`--reference`) | The playable emulator, by outcomes | `~ref` checks in `check-system`; `scripts/outcomes` |
+| The playable emulator | The realtime machine (`--realtime`, [realtime-mode.md](realtime-mode.md)): exactly while it has no licences, then by how far it departs | `=realtime` checks in `check-system`; `benchmark --realtime` |
 | A real PS2 | The GS, VU1, the IPU, the EE's interrupts and registers, the GIF | `scripts/*-probe`, `scripts/gs-frame` |
 
 The console is the reference that matters most: the others only keep the emulator consistent

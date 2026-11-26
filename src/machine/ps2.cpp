@@ -335,3 +335,7 @@ Ps2 make_playable(std::span<const u8> bios, const PlayableSettings& settings) {
     ps2.machine.cut_steps(settings.cut_steps);
     return ps2;
 }
+
+Ps2 make_realtime(std::span<const u8> bios, const RealtimeSettings& settings) {
+    return make_playable(bios, settings.playable);
+}
