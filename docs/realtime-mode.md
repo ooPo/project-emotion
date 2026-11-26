@@ -83,6 +83,34 @@ from the start, each realtime run against the playable machine's run of the same
 
 Each licence's divergence goes in a table here, by scene and game, as its bound and gain do.
 
+## Bounds taken
+
+**VU1's programs taking no guest time** (`build/experiments/2026-11-26/vu1-instant-switch.diff`:
+a program run to its end in one burst, its next event a cycle later, PATH1 reading at once),
+threaded, of real speed, the exact machine against the switch:
+
+| Scene | Lookahead | Exact | VU1 instant |
+|---|---|---|---|
+| SotC | 8,192 | 44.6% | 29.8% |
+| SotC | 65,536 | 47.7% (59.9 pictures/s) | 31.0% |
+| SotC | 262,144 | 69.5% (47.8 pictures/s) | 46.5% |
+| GT4 | 8,192 | 47.0% | 46.8% (frame unchanged) |
+| GT4 | 65,536 | 63.3% (57.2 pictures/s) | 51.2% |
+| GT4 | 262,144 | 169% (16.4 pictures/s) | 145% |
+
+VU1 taking no guest time made SotC a third slower: the host does the same work, and the EE,
+no longer waiting in guest time, meets the graphics domain's other points of contact (its status
+reads, VIF1's DMA finishing) sooner and more often. What couples the two is the lookahead: the EE
+can't be more than one ahead of the graphics domain, and every read it makes there waits for it.
+Licence 1 as first put can't overlap them; it would take the EE's view of the graphics side moved
+apart from it: VIF1's DMA done on the EE's side once its data is taken, and the graphics side's
+registers read as they stood a fixed lag earlier, so that the graphics domain can fall behind by
+that lag, deterministically. That's a change to where the domains meet, to be designed on its own.
+
+**The lookahead** (licence 3) is a lever with no new code: at 65,536 EE cycles, SotC 7% faster with
+its pictures per second the same, GT4 35% faster with 57.2 pictures a second rather than 60; at
+262,144 both games slow down in guest time, which the speed doesn't show.
+
 ## Saved states
 
 States move between the reference and the playable machine now. Between those and realtime they'd
