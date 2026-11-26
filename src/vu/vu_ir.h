@@ -498,10 +498,11 @@ private:
     // exponent of 255 alone, as the largest value with its sign. An exponent of 0 needs nothing:
     // the PS2's host mode treats denormal operands as zero, keeping their sign, as to_host() does.
     Value to_host_input(Value x) {
-        const Value huge =
-            v(Op::VGt32, v(Op::VAnd, x, k(constants.magnitude)), k(constants.largest));
-        const Value largest = v(Op::VOr, v(Op::VAnd, x, k(constants.sign)), k(constants.largest));
-        return v(Op::VXor, x, v(Op::VAnd, v(Op::VXor, largest, x), huge));
+        // A lane over the largest has the excess taken off its magnitude, which leaves its sign.
+        const Value largest = k(constants.largest);
+        const Value magnitude = v(Op::VAnd, x, k(constants.magnitude));
+        const Value huge = v(Op::VGt32, magnitude, largest);
+        return v(Op::VSub32, x, v(Op::VAnd, v(Op::VSub32, magnitude, largest), huge));
     }
 
     Value negate(Value x) { return v(Op::VSubF, k(constants.zero), x); }

@@ -190,6 +190,17 @@ threaded, SotC 42.1% to 43.9% of real speed, GT4 45.2% to 46.7%, FFX's ruins 90.
 film 100.8% to 103.1%, Katamari 108.3% to 110.1%. Every frame, the 510 captures and the system
 checks are the same.
 
+## Stage 2, set aside
+
+Converting operands to host form, all of it switched off, was 2.4 s of SotC's 37.2 s of graphics
+work after stages 1, 3 and 4 (frame unchanged). The conversion clamps an exponent of 255 to the
+largest value with its sign; done as the magnitude's excess taken off with integer subtraction,
+5 vector operations and 2 constants rather than 7 and 4, it's bit for bit the same, and took
+SotC's graphics work to 36.4 s, FFX's ruins from 93.8% to 96.1% of real speed and Katamari from
+110.1% to 114.3%. What's left, about 1.6 s, host form across blocks would only partly save, and
+every block of a region is also entered from outside it, after the interpreter or the EE may have
+written the registers, so each block would need a second version compiled for that: set aside.
+
 ## Stages
 
 Each keeps every result the same, and is measured on SotC's and GT4's graphics work on one
