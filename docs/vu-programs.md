@@ -1,0 +1,118 @@
+# VU1's microprograms, compiled whole
+
+A design, 2026-11-25, for the first of [realtime.md](realtime.md)'s larger changes. Nothing here
+is built yet. VU1's code is compiled a block at a time now (`src/vu/vu_jit.cpp`, through the IR):
+a block ends at every branch and its delay slot, at XGKICK and at the E bit, and blocks are
+linked so that one goes on into the next within a burst. This compiles instead the whole of what
+a program can reach from where it starts, with what's known about it from end to end.
+
+## Why, as measured
+
+On Shadow of the Colossus's opening, one thread, 20 guest seconds, the graphics side does 39.4
+seconds of work. Its thread (the recording in `build/profiles/2026-11-25-ed6e181`):
+
+| | Share |
+|---|---|
+| VU1's compiled code | 40.1% |
+| Going in and out of VU1's blocks | 8.4% |
+| Everything else: VIF1, XGKICK's sending, the GIF, messages, the scheduler | about 50% |
+
+SotC runs 8.5 million VU1 programs in those 20 seconds, most of 100 to 300 cycles; its blocks
+run 344 million times, nine pairs a run, half of them two or three pairs long. The six commonest
+blocks are two thirds of the compiled time.
+
+What a block can't know, switched off (wrongly) to bound it (`build/experiments/README.md`):
+
+| Switched off | Graphics work | Saved |
+|---|---|---|
+| Nothing | 39.4 s | |
+| MAC, status and their history | 36.0 s | 3.4 s |
+| Each pair's check for Q and P landing | 37.6 s | 1.8 s |
+| Operands' conversion to host form | 37.6 s | 1.8 s |
+| The test for underflow | 38.1 s | 1.3 s |
+| Stall checks and ready cycles | 39.2 s | 0.3 s |
+| The cycle's store each pair | 39.4 s | 0 |
+
+A block can't drop these because it can't see past its own end, and VU1's blocks are short:
+flags kept until something reads them saved 1.1%, as nearly every pair is within four of a
+block's end, whose flags the next block may test; host form is known only from a block's start.
+Seen whole, a program shows which flags are read and where, which registers are in host form at
+each point, and where Q or P can land. What it could save, as estimated in realtime.md: about
+1.5 s of the flags, 1.2 of the conversions, 1.5 of the checks for Q and P, and 2.5 of going in
+and out: about 7 seconds, 18% of the graphics work.
+
+## What must stay true
+
+- **The same results as the interpreter, bit for bit,** with fast floats as now and with exact
+  floats through the interpreter's functions: registers, flags, the flag history as a test reads
+  it, memory, Q, P, and the cycle.
+- **The same timing,** every stall where `VuCore::step()` takes it, so that every frame hash and
+  `=interp` check stays as it is.
+- **Stopping where a burst must stop.** VU1 runs in bursts that end at a cycle limit, the next
+  write to its memory that's due (VIF1's), or XGKICK finding PATH1 busy; it must be able to stop
+  between any two pairs a block may end between now, and go on from there, compiled or not.
+- **Code that changes is noticed,** by the count of writes to VU1's code memory that linking
+  already keeps.
+
+## The design
+
+**A program is a region.** From a start address, everything reachable without leaving: through
+conditional and unconditional branches whose targets are known, which on VU1 are all but JR and
+JALR. It ends at the E bit, at JR and JALR (a region of their own at each target, found when
+first jumped to), at XGKICK and at whatever the interpreter must run. Its pairs are the blocks
+of today, joined by the IR's own jumps rather than through the link table, with a back edge's
+check of the burst's limit where a loop goes round, as `Repeat` checks now. A burst entering
+mid-region enters at a block's start, as now.
+
+**Analyses over the region's graph,** each a fixed point over its blocks, each also what the
+interpreter would leave if a burst stopped at a block's end:
+
+1. **Host form:** which lanes of which registers the fast arithmetic left in host form, meeting
+   as the lanes known on every way in. Today's `HostForm`, carried across blocks.
+2. **Flags read:** for each arithmetic instruction, whether its MAC and status can be seen: by a
+   flag test within four pairs on any path, by a call, at a region's exit, or where a burst may
+   stop. Between, MAC and status stay in IR values (the lazy flags of
+   `build/experiments/2026-11-25/vu-lazy-flags.diff`), with the sticky bits gathered as masks.
+3. **Q and P in flight:** where a division or an EFU instruction can still be landing. Only there
+   does a pair check, as `settle_then_go` does now; at a region's entry, the first pairs check
+   until the longest latency has passed, since what came before isn't known.
+4. **Stalls:** as now, a check only where a write within three pairs, or what came before the
+   region, can be waited for; in a region, the last three pairs of every predecessor count.
+
+**Where a burst stops.** Every block end stays a place a burst can stop, with everything written
+back as the interpreter would leave it: flags, the history, the cycle. The analyses take block
+ends as places something outside may look, unless the burst's limit is checked first and the
+block goes straight on. That is the one design question to settle by measuring: how often a
+burst stops at each block end in SotC, and what writing back costs there.
+
+**Caching.** By start address, as blocks are now, each region with the words it was compiled
+from, checked as `block_at()` checks them, and with the count of code writes.
+
+## Stages
+
+Each keeps every result the same, and is measured on SotC's and GT4's graphics work on one
+thread against its bound; kept if it saves 5% or more, alone or with the stage before it.
+
+1. **Regions, with the blocks of today joined by jumps.** Nothing else changes: it measures what
+   going in and out costs (bound 2.5 s), and builds the graph the rest needs.
+2. **Host form across the region** (bound 1.8 s).
+3. **Flags only where they can be seen** (bound 3.4 s, with the sticky bits still made).
+4. **The check for Q and P only where they can land** (bound 1.8 s).
+
+## Verification
+
+- **The VU JIT's random programs** (`tests/vu/vu_jit_test.cpp`) are straight lines and one loop
+  now. They gain forward branches, nested loops, divisions and EFU instructions in flight across
+  branches, flag tests after branches, WAITQ, and bursts cut at every pair.
+- **Real programs.** A capture of VU1's programs as games run them, code and data memory and
+  registers at each start, from SotC, GT4, FFX and Katamari, kept outside the tree as discs'
+  contents are, and replayed through the interpreter and the compiler, which must agree exactly.
+  It doesn't exist yet; it is the first thing to build.
+- **The probes' VU suites**, every frame hash, `=interp` and `=cut`.
+
+## Open
+
+- How often a burst stops inside a program, in each scene, which decides how much of the flags
+  and host form is kept across block ends.
+- Whether JR and JALR targets in practice are few enough to treat as regions of their own.
+- VU0's programs, through the same compiler, once VU0's code memory's writes are counted.

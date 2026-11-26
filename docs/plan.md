@@ -690,6 +690,8 @@ are now the region's rectangle, and Tekken Tag runs at 112% of real speed (disco
 - [ ] An AArch64 backend, if wanted
 - [ ] Real time in the heaviest scenes: designed in [realtime.md](realtime.md) (2026-11-25), from
       measured ceilings
+- [ ] VU1's microprograms compiled whole: designed in [vu-programs.md](vu-programs.md)
+      (2026-11-25)
 
 ### M10: Held to the hardware
 

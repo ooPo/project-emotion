@@ -301,6 +301,8 @@ So the first two, about a third of the graphics work between them, help every ga
 on VU1; for SotC they leave the graphics side short of real time on this host, where its own
 game runs VIF1 and VU1 in turn. The third is for GT4, after them.
 
+The first is designed in [vu-programs.md](vu-programs.md).
+
 ### 3. Data moved a transfer at a time
 
 The change with the most in it, and the one that moves the playable emulator's timing:
