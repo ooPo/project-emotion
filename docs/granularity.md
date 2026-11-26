@@ -73,6 +73,15 @@ program's reads are known from its region (vu-programs.md), or recorded as it ru
 time. *Checked by:* the capture replays, and every frame hash, unchanged. *First:* the hit rate
 on the 510 captures (`scripts/vu-captures --keep`): how many starts repeat program and inputs, and
 what hashing costs against running.
+*Measured, 2026-11-26, and closed* (`build/experiments/2026-11-26/vu1-memo-probe.diff`, VU1
+interpreted, 20 s, each program's run keyed and compared with the last 64K): keyed on the program
+and every word of memory it read before writing it (PATH1's reads included), SotC's 8.5 million
+programs repeated 6.7% of the time, GT4's 1.1 million 56.7%; with the VF and VI values each pair
+read added, 6.5% and 5.2%; with ACC, Q, I and P as they started too, 0.3% and 2.1%. GT4 reads the
+same geometry again with other matrices in its registers, as the camera moves, so its outputs
+really differ. At most about 5% of programs, under 2% of the graphics work before what checking
+the inputs costs (124 to 630 words a program): not worth building. Katamari repeats 35%, nearly
+all one program, at 113% of real speed already.
 
 **B5. Domains that speculate and roll back.** The EE runs ahead of the graphics side, assuming its
 signals (VIF1's DMA finishing, its interrupts) come when the same pattern brought them last time.
@@ -130,7 +139,7 @@ are; first, which handlers and how often.
 Each starts with its measurement, and is built only if what it could give, against the
 complexity it adds and, in realtime, the divergence, is worth it (realtime-mode.md, "Licences").
 
-1. **B4's hit rate** on the captures: exact, for every machine, measured with what exists.
+1. **B4's hit rate:** measured, closed (above).
 2. **C7's ceiling:** the bulk path's pieces timed on captured chains: the largest lever for
    realtime, if the machinery is most of the graphics thread's time.
 3. **A1 and A2, together:** the quanta and coarse time, the playable machine's values found by the
