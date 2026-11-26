@@ -115,6 +115,34 @@ that lag, deterministically. That's a change to where the domains meet, to be de
 its pictures per second the same, GT4 35% faster with 57.2 pictures a second rather than 60; at
 262,144 both games slow down in guest time, which the speed doesn't show.
 
+**A lag on what the graphics side sends the EE** (`build/experiments/2026-11-26/graphics-lag-switch.diff`:
+its messages to the EE that many cycles late, the channels into it as long), threaded:
+
+| Scene | Lag | Speed | Pictures/s |
+|---|---|---|---|
+| SotC | none | 44.0% | 59.9 |
+| SotC | 65,536 | 44.1% | 59.9 |
+| SotC | 262,144 | 55.5% | 47.8 |
+| SotC | 1,048,576 | 72.8% | 18.7 |
+| GT4 | none | 46.6% | 60.0 |
+| GT4 | 65,536 | 64.7% | 57.2 |
+| GT4 | 262,144 | 164% | 16.3 |
+
+The games wait each frame for what the graphics side signals, VIF1's DMA finishing, its
+interrupts, the GS's, so a lag on the signals slows them in guest time by as much: not a gain.
+What PCSX2's MTVU does instead is give the EE its signals at once and do the work behind them later,
+the EE waiting only where it needs a drawing's result. Deterministic, that would make VIF1, VU1
+and PATH1 a pipeline the EE feeds, with VIF1's interrupts and DMA's end known on the EE's side.
+
+**What that could give at most.** The EE's guest time in 20 seconds on one thread: SotC 48% game
+work, 7% polling (VIF1's DMA, 0x10009000, the most, 1.6%), 45% idle, asleep until an interrupt;
+GT4 31%, 8% and 61%. Sleeping costs the host next to nothing, and threaded the two sides' host work
+mostly overlaps already: the EE's thread busy 65% of the time and the graphics domain's 81% in
+SotC, 61% and 71% in GT4. Perfect overlap would cut a run to the busiest thread's work: SotC about
+55% of real speed rather than 45%, GT4 about 66% rather than 47%. A ceiling of 20% to 40%, for the
+largest change to the machine since its domains, and not real time, which needs each side's own
+work about halved. Not designed further for now.
+
 ## Licences taken
 
 **3. The lookahead, 16,384 EE cycles rather than 8,192** (`RealtimeLicences::lookahead`; a
