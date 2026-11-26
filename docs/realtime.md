@@ -336,6 +336,39 @@ is why 2 comes before 3: SotC needs both. GT4's would reach about 140%.
 Pacing to the display, the sound kept in step, and input from a player. Input recorded with the
 guest time it arrived at keeps a session replayable exactly, which keeps determinism.
 
+## Where it stands, 2026-11-26
+
+VU1's programs compiled whole (vu-programs.md) and XGKICK at the console's pace brought, threaded,
+of real speed: SotC's opening 42.1% to 44.5%, GT4's race 45.2% to 46.8%, FFX's ruins 90.9% to 96.1%,
+its film 100.8% to 105.4%, Katamari 108.3% to 114.3%. Each step was bounded first, and what didn't
+reach its bound is in `build/experiments/README.md`.
+
+**Bounded since, on SotC's graphics work, one thread (36.45 s):**
+
+| Switched off, or made coarse, wrongly | Saved |
+|---|---|
+| VU1's conversions to host form, after the cheaper clamp | about 1.6 s |
+| VIF1 in 512-word bursts, VU1 caught up once a burst, PATH1 64 quadwords an event, the GIF 128 | 2.3 s (6.3%) together |
+| `Scheduler::now()` and `catch_up`'s test inline | none measurable |
+
+**Who holds whom** (`scripts/profile-phases`, SotC threaded, 10 guest seconds): the EE runs 74% of
+the time, 11% of it alone, and is held 26%; the graphics domain holds the EE 30% of its time, runs
+alongside it 58% and waits 13%; the GS holds it 10%. With graphics work made free, SotC could reach
+about 1 / 0.74 of its speed, near 60%: the EE and the graphics domain are close to balanced, and
+real time needs both much faster.
+
+**The EE's own work is diffuse.** Over 20 guest seconds its thread waits 33%; the rest is the
+interpreter for what blocks hand it (COP0's moves, ERET, SYSCALL) and slow loads, about 6 to 7%
+each, the JIT's dispatch about 10%, DMA, messages and cycles a few percent each. 130 million of its
+132 million slow loads are one loop asking whether VIF1's DMA runs (0x10009000, from 0x001c35f4),
+which the EE does while it's held: skipping it (`repeating-pass-skip.patch`, 2026-11-13) halved its
+blocks and saved nothing. Compiling is 0.98 s of the 20, nearly all after loading the state.
+
+So no one lever is left in SotC: the graphics domain's remaining work is spread over VIF1, the
+GIF, PATH1, messages and the scheduler, the most coarser movement could save is about 6%, and the
+EE's work is spread as thinly. Further speed means many smaller changes on both sides, or a model
+in which the EE runs on while VU1 works, which the console doesn't do and the reference can't.
+
 ## Order and stopping points
 
 1, then 2, then 3's first two parts, then 4, each benchmarked: kept if the scene it aims at
