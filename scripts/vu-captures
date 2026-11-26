@@ -1,0 +1,73 @@
+#!/usr/bin/env python3
+"""Captures games' VU1 programs, replays them through the interpreter and the JIT, and deletes them.
+
+usage: vu-captures [--only <text>] [--keep]
+
+Runs benchmark scenes heavy in VU1's work (scripts/benchmark's, from its checkpoints, on one
+thread) with PS2EMU_VU_CAPTURE set, which saves VU1's code, data memory and registers at chosen
+starts of each program (src/vu/vu_capture.h), into build/vu-captures/<scene>. Then it runs the
+replay test (tests/vu/vu_capture_test.cpp), which must find both engines leaving everything the
+same, and deletes the captures: they hold a game's code and data, so they're made when wanted
+rather than kept. --keep leaves them for PS2EMU_VU_CAPTURES=build/vu-captures and a debugger.
+
+Nothing goes in build/bench/results.csv: capturing slows the runs.
+"""
+
+import argparse
+import importlib.machinery
+import importlib.util
+import os
+import pathlib
+import shutil
+import subprocess
+import sys
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+CAPTURES = ROOT / "build/vu-captures"
+TESTS = ROOT / "build/dev/tests/ps2_tests"
+TEST = "games' VU1 programs run the same compiled as interpreted"
+SCENES = ["sotc-opening", "gt4-race", "ffx-film", "katamari-first-level"]
+
+
+def load_benchmark():
+    loader = importlib.machinery.SourceFileLoader("benchmark", str(ROOT / "scripts/benchmark"))
+    spec = importlib.util.spec_from_loader("benchmark", loader)
+    module = importlib.util.module_from_spec(spec)
+    loader.exec_module(module)
+    return module
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--only", default="")
+    parser.add_argument("--keep", action="store_true")
+    options = parser.parse_args()
+    os.chdir(ROOT)
+
+    benchmark = load_benchmark()
+    scenes = [b for b in benchmark.BENCHMARKS if b.name in SCENES and options.only in b.name]
+    if not scenes:
+        sys.exit(f"no scene matches {options.only!r}")
+    shutil.rmtree(CAPTURES, ignore_errors=True)
+    try:
+        for scene in scenes:
+            folder = CAPTURES / scene.name
+            benchmark.make_state(scene, "one")
+            os.environ["PS2EMU_VU_CAPTURE"] = str(folder)
+            benchmark.measure(scene, "one", True, None)
+            del os.environ["PS2EMU_VU_CAPTURE"]
+            files = list(folder.glob("*.vucap"))
+            print(f"{scene.name}: {len(files)} captures, "
+                  f"{len({f.name.rsplit('_', 1)[0] for f in files})} programs", flush=True)
+
+        replay = subprocess.run([TESTS, TEST], env={**os.environ, "PS2EMU_VU_CAPTURES": str(CAPTURES)},
+                                capture_output=True, text=True)
+        print(replay.stdout[-4000:] if replay.returncode else replay.stdout.strip().splitlines()[-1])
+    finally:
+        if not options.keep:
+            shutil.rmtree(CAPTURES, ignore_errors=True)
+    sys.exit(replay.returncode)
+
+
+if __name__ == "__main__":
+    main()

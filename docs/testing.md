@@ -264,6 +264,14 @@ copy of the emulator and the JITs' maps. With `PS2EMU_PERF_MAP` set, the JITs na
 for perf by guest address (`ee 0x0015f5b4`, `vu1 0x0120`) in `/tmp/perf-<pid>.map`, where perf
 looks for them.
 
+**Games' VU1 programs:** `scripts/vu-captures` runs the VU1-heavy benchmark scenes (SotC, GT4,
+FFX's film, Katamari) on one thread with `PS2EMU_VU_CAPTURE` set, which saves VU1's code, data
+memory and registers at chosen starts of each program; then replays them all through the
+interpreter and the JIT, which must leave everything the same, with bursts whole and cut short;
+then deletes them, as they hold games' code and data. `--keep` leaves them in `build/vu-captures`
+for `PS2EMU_VU_CAPTURES=build/vu-captures build/dev/tests/ps2_tests "games' VU1 programs*"`. It
+records no benchmark results.
+
 **Experiments to keep:** code tried and taken out again, probes and bounds alike, goes in
 `build/experiments/` as diffs, with a README saying what each was, the commit it applies to,
 what it showed and where its numbers are written up, so a measurement can be repeated or built
