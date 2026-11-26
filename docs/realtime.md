@@ -273,6 +273,34 @@ during the film (the assembler is 3.5% of its EE alone), and the check that VU0 
 a call through `std::function` for each macro instruction (2.9%). For the graphics side: OPMULA
 and OPMSUB, called out to C++ (3.2% of what holds the EE in the film).
 
+## Thinking larger, bounded
+
+Most of today's changes were worth a few percent, as the graphics side's time is spread over
+many small costs of doing everything a word, a pair or a message at a time. Three structural
+changes were bounded before any design (the code for each bound is in `build/experiments/`):
+
+- **Compiling VU1's microprograms whole, timing worked out when compiled.** On SotC, with
+  everything a whole program could drop switched off at once (flags, the check for Q and P,
+  hazards, storing the cycle), the graphics work went from 39.4 to 34.0 seconds of its 20; taking
+  operands as in host form saved 1.8 more, and not testing for underflow 1.3. Going in and out of
+  blocks is 8.4% of the thread. What a whole program could really drop comes to about 18%: VU1's
+  arithmetic, loads and stores themselves are most of its compiled code.
+- **Moving data a command at a time.** The graphics thread is VU1's compiled code 40%, VU1 in and
+  out 8%, VIF's unpacking 10%, and doing things a word, an item and an event at a time about 34%:
+  VIF's loop 11%, XGKICK's sending 7%, messages 6%, the scheduler 6%, the clock's steps 4%. VIF
+  taking 512 or 4,096 words an event rather than 32 saved 2.4%: the cost is in the loop over
+  words, not the events. Doing a command at once might save half, about 15%.
+- **VU1 on a thread of its own, beside VIF1 and the GIF,** as the PS2 runs them. It turns on how
+  often VIF1 waits for VU1. SotC runs 8.5 million VU1 programs in 20 seconds, most of 100 to 300
+  cycles, VIF1 waits for nearly every one, half the scene, and only 38% of VIF1's words come
+  while VU1 runs: on two threads each program would be a hand-off, 400,000 a second, which costs
+  more than it saves. GT4's programs are ten times longer, and 78% of VIF1's words come while VU1
+  runs: it could gain.
+
+So the first two, about a third of the graphics work between them, help every game that leans
+on VU1; for SotC they leave the graphics side short of real time on this host, where its own
+game runs VIF1 and VU1 in turn. The third is for GT4, after them.
+
 ### 3. Data moved a transfer at a time
 
 The change with the most in it, and the one that moves the playable emulator's timing:
