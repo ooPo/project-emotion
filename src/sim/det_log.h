@@ -20,11 +20,17 @@ enum Stream : u32 {
     streams = 12,
 };
 
-bool enabled();
+// Set once, before anything runs, from PS2EMU_DET_LOG: read where every note is made, so it's a
+// plain flag rather than a call.
+extern const bool on;
+
+inline bool enabled() {
+    return on;
+}
 void record(Stream stream, u64 time, u64 a, u64 b = 0, u64 c = 0, u64 d = 0);
 
 inline void note(Stream stream, u64 time, u64 a, u64 b = 0, u64 c = 0, u64 d = 0) {
-    if (enabled()) {
+    if (on) {
         record(stream, time, a, b, c, d);
     }
 }

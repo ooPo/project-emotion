@@ -28,10 +28,7 @@ u64 window(const char* name, u64 otherwise) {
 
 } // namespace
 
-bool enabled() {
-    static const bool on = prefix() != nullptr;
-    return on;
-}
+const bool on = std::getenv("PS2EMU_DET_LOG") != nullptr;
 
 // Each stream is written by one domain's thread, but a domain may move between threads, so a
 // lock keeps the files whole.
