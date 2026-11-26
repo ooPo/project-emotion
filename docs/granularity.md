@@ -109,6 +109,14 @@ with no event between. It shares the unpackers, VU1's compiled code and the GIF'
 only the scheduling is its own. *Checked by:* the capture replays, extended to whole chains run
 both ways; `~realtime`. *First:* its ceiling: a captured chain timed through the pieces alone, as
 the bulk path would run them, against the 81% of SotC's run the graphics thread is busy.
+*Ceiling, from the profile, 2026-11-26* (SotC threaded, the graphics domain's thread, at 1b64fbb):
+the work a bulk path keeps, VU1's compiled code 26.7%, unpacking about 6%, the GIF's packets 1.8%,
+VU1's arithmetic in C++ 1.0% and about half of sending the GS's writes, is about 37% of the
+thread; the machinery it drops, VIF1's, PATH1's and the GIF's pumps, VU1's dispatch and catch-ups,
+the scheduler, messages and their callbacks, about 46%; waiting 17%. Done in bulk, the thread
+would be busy about 40% of today's time rather than 83%, and the EE, busy 65% in SotC and 61% in
+GT4, would set the pace: SotC about 69% of real speed rather than 45%, GT4 about 77% rather than
+47%. Real time beyond that is the EE's own work (D10, D11).
 
 **C8. A shadow on spare cores.** A realtime session uses about five of a desktop's threads. A
 shadow runs the playable machine from the realtime run's periodic states, on the same input, and
@@ -140,8 +148,8 @@ Each starts with its measurement, and is built only if what it could give, again
 complexity it adds and, in realtime, the divergence, is worth it (realtime-mode.md, "Licences").
 
 1. **B4's hit rate:** measured, closed (above).
-2. **C7's ceiling:** the bulk path's pieces timed on captured chains: the largest lever for
-   realtime, if the machinery is most of the graphics thread's time.
+2. **C7's ceiling:** from the profile, SotC about 69% and GT4 about 77%, the EE's then the limit
+   (above). A1 and A2 go at the same machinery with one path; C7 if they can't reach it.
 3. **A1 and A2, together:** the quanta and coarse time, the playable machine's values found by the
    checks it already has, realtime's by its own; then A3 over the census.
 4. **B5's predictability** and **B6's repeats:** cheap to log, and they say whether the ambitious
