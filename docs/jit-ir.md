@@ -255,6 +255,43 @@ same. Those scenes take turns between the EE and the graphics domain, and the EE
 fraction of the turns; the FPU's branches, LDL and LDR and the rest wait for a scene that needs
 them. VCALLMS, the most called out of all, starts VU0's microprogram, which is the work itself.
 
+## Traces, the design, 2026-11-27
+
+By then a link's own work was most of what going between blocks cost: Tekken Tag runs about 1.5
+billion blocks in 20 guest seconds, 95% of them linked straight on, and the link routine was 8%
+of its EE's thread, after its counting (2% to 3.5%) was made optional (testing.md). A trace runs
+the next block's code in line where its target is known, so the call into the routine and its
+return go, and the checks it makes are made in line, where the host predicts them by site.
+
+**What stays exact.** Every block in a trace is compiled as it is alone, from the same items with
+the same costs, and charges what it charges alone; between two of them the trace makes, in line,
+the checks a link makes (link_check in ee_link.h): that Count won't reach Compare during the next
+block, counting the cycles carried, and that the run has the next block's cycles. Failing either,
+it leaves as the first block's exit would, through the link or to run(), so a trace stops exactly
+where chained blocks would, and the cut-run checks hold it as they hold links. Its blocks' cycles
+are counted on from one to the next as a link carries them (R14). A write to any page a trace took
+in forgets it, as a block's does, and a trace is kept under its first block's address, in place of
+that block.
+
+**Which blocks.** A block that has run often enough, counted where the run looks it up, is built
+again as the head of a trace, which follows its successors while they're known:
+
+1. **T1: fixed targets.** Through J and JAL, and a block that ends at a page's end or its length,
+   to the next address. A block that ends for the interpreter, at JR or JALR, or at a conditional
+   branch ends the trace. Stage 0 put J and JAL at 30% of Tekken Tag's moves and 13% to 17% of
+   SotC's and GT4's.
+2. **T2: conditional branches' likelier way,** counted at the head's run, with an exit for the
+   other: 36% to 54% of the moves, most going one way 90% of the time or more. A branch back to
+   the trace's own start is a loop, with the checks at its head.
+3. **T3: returns.** JR to the address after the trace's last JAL, tested in line, leaving the usual
+   way when it differs: most of JR's 17% to 31%.
+4. **T4: values across blocks.** The pass held in `build/stage3-pass`, which keeps the state's
+   values in host registers and drops stores overwritten unseen, now across a trace's blocks.
+
+**Held by:** the JIT's tests (random programs, the interrupt between linked blocks, cut runs),
+which gain traces of each kind; every frame hash, `=1`, `=cut` and `=interp`; and the speed
+measured after each stage, kept if it pays as anything else does.
+
 ## Stage 6, the design
 
 2026-11-24. VU0's and VU1's JIT (`src/vu/vu_jit.cpp`, 1,360 lines) writes x86-64 through the old
