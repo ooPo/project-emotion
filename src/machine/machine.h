@@ -239,14 +239,21 @@ public:
             add_route(receiver, sender);
             // Marked items take a stream of their own, which keeps their place among the others,
             // since the clock delivers each sender's messages in the order they were sent.
-            const u32 stream = clock->add_stream(*machine_.schedulers_[receiver],
-                                                 [inbox = to.channel_](const u128& item) {
-                                                     return inbox->try_push_remote(item, false);
-                                                 });
-            const u32 marked_stream = clock->add_stream(*machine_.schedulers_[receiver],
-                                                        [inbox = to.channel_](const u128& item) {
-                                                            return inbox->try_push_remote(item, true);
-                                                        });
+            // A message's items go in quietly, and the reader hears once they're in, as it would
+            // have from each: every reader across domains waits or schedules on data, never runs.
+            const auto tell = [inbox = to.channel_] { inbox->tell_pushed(); };
+            const u32 stream = clock->add_stream(
+                *machine_.schedulers_[receiver],
+                [inbox = to.channel_](const u128& item) {
+                    return inbox->try_push_remote_quietly(item, false);
+                },
+                tell);
+            const u32 marked_stream = clock->add_stream(
+                *machine_.schedulers_[receiver],
+                [inbox = to.channel_](const u128& item) {
+                    return inbox->try_push_remote_quietly(item, true);
+                },
+                tell);
             const u32 taken = clock->add_handler(
                 [outbox](const Clock::Arguments& arguments) { outbox->discard(arguments[0]); });
             to.channel_->set_on_room([clock, stream] { clock->room(stream); }); // Either stream

@@ -208,6 +208,16 @@ pace and, barely, SotC's.
   11.4 million ERETs and as many SYSCALLs in 20 guest seconds, and after each ERET or SYSCALL the
   next block is found and the fast pages chosen again (`choose_fast_pages` 1.5%, `remember_page`
   1.2%, `check_link_epoch` 0.9%). This is D11's ground. GT4's EE has a tenth of the call-outs.
+- **Quadwords between domains, 2026-11-27, built:** after stage 2, the stream's callback that puts
+  each quadword the EE's DMA sends into VIF1's or PATH3's channel was the largest function left on
+  GT4's graphics thread (7.3%; SotC 3.3%), waking the reader and calling its `on_data` for each.
+  Every reader across domains only schedules or waits on data, so now a message's quadwords go in
+  quietly (`Channel::try_push_remote_quietly`) and the reader hears once after them
+  (`Channel::tell_pushed`, from the stream's `accepted` in `Clock::add_stream`): exact, in every
+  machine with domains. Realtime GT4 55.5% to 56.6%, SotC 51.8% to 52.6% (two rounds each, one
+  build, with a per-item switch that slowed both alike): about 2% and 1.5%, small, as what's
+  left on the graphics side now is spread thin, no one part above 5% besides VU1's own code and
+  unpacking.
 
 *Held by:* `~realtime` and `benchmark --realtime`'s scores, the census, and for 1 and 4 the capture
 replays: a chain of captured programs run both ways, the GS's writes compared. *First:* stage 1,

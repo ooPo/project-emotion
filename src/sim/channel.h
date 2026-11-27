@@ -44,6 +44,29 @@ public:
     bool try_push_remote(T value, bool marked) {
         return push_item(std::move(value), true, marked);
     }
+    // The same, but telling nobody: the reader and on_data hear once, from tell_pushed(), after
+    // a run of them at one time, as they would have from each, since each only waits or schedules
+    // for some change.
+    bool try_push_remote_quietly(T value, bool marked) {
+        if (full()) {
+            return false;
+        }
+        std::size_t at = head_ + size_;
+        if (at >= capacity()) {
+            at -= capacity();
+        }
+        items_[at] = {std::move(value), scheduler_.now(), true, marked};
+        ++size_;
+        return true;
+    }
+    void tell_pushed() {
+        if (reader_ != nullptr) {
+            std::exchange(reader_, nullptr)->wake(scheduler_.now());
+        }
+        if (on_data_) {
+            on_data_();
+        }
+    }
 
     // The item pushed last, and whether it was marked.
     const T& newest() const {

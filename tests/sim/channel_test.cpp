@@ -262,6 +262,35 @@ TEST_CASE("a channel tells a remote writer what was taken, in batches") {
     CHECK(told == std::vector<std::size_t>{2, 2, 2});
 }
 
+TEST_CASE("a channel's quiet remote pushes tell their reader once, when told to") {
+    Scheduler scheduler;
+    Channel<int> channel{scheduler, "channel", 4};
+    int heard = 0;
+    channel.set_on_data([&] { ++heard; });
+    std::vector<std::size_t> told;
+    channel.set_on_taken([&](std::size_t count) { told.push_back(count); });
+
+    REQUIRE(channel.try_push_remote_quietly(1, false));
+    REQUIRE(channel.try_push_remote_quietly(2, true));
+    CHECK(heard == 0);
+    channel.tell_pushed();
+    CHECK(heard == 1);
+
+    // They wrap around the ring, keep their marks, and count as remote when taken.
+    CHECK(channel.try_pop() == 1);
+    REQUIRE(channel.try_push_remote_quietly(3, false));
+    REQUIRE(channel.try_push_remote_quietly(4, false));
+    REQUIRE(channel.try_push_remote_quietly(5, false));
+    CHECK(!channel.try_push_remote_quietly(6, false)); // Full
+    CHECK(channel.front_marked());
+    std::vector<int> out;
+    while (const auto value = channel.try_pop()) {
+        out.push_back(*value);
+    }
+    CHECK(out == std::vector<int>{2, 3, 4, 5});
+    CHECK(!told.empty());
+}
+
 TEST_CASE("a channel keeps each item's mark") {
     Scheduler scheduler;
     Channel<int> from{scheduler, "from", 4};

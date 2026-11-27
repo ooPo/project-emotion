@@ -129,7 +129,10 @@ public:
 
     // A stream between domains: each item sent arrives at the sender's time, plus the latency
     // between them, through `accept`, which returns false if there's no room yet.
-    u32 add_stream(Scheduler& to, std::function<bool(const u128&)> accept);
+    // `accepted`, if given, is called once after each run of items one message delivers, any
+    // taken, so that `accept` may leave telling its reader until then.
+    u32 add_stream(Scheduler& to, std::function<bool(const u128&)> accept,
+                   std::function<void()> accepted = {});
     void send(Scheduler& from, u32 stream, const u128& item);
     void send(u32 from, u32 stream, const u128& item);
     // From the receiver's domain: a stream's reader has taken something, so an item waiting for
@@ -293,6 +296,7 @@ private:
     std::vector<std::unique_ptr<Domain>> domains_;
     std::vector<Handler> handlers_;
     std::vector<std::function<bool(const u128&)>> streams_;
+    std::vector<std::function<void()>> streams_accepted_;
     std::vector<u32> stream_domains_; // Each stream's reader's domain
 
     // Every publish and every new target bumps progress, which waiting threads watch.

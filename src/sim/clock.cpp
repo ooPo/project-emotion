@@ -235,9 +235,11 @@ u32 Clock::add_handler(Handler handler) {
     return static_cast<u32>(handlers_.size() - 1);
 }
 
-u32 Clock::add_stream(Scheduler& to, std::function<bool(const u128&)> accept) {
+u32 Clock::add_stream(Scheduler& to, std::function<bool(const u128&)> accept,
+                      std::function<void()> accepted) {
     stream_domains_.push_back(domain_of(to).index);
     streams_.push_back(std::move(accept));
+    streams_accepted_.push_back(std::move(accepted));
     return static_cast<u32>(streams_.size() - 1);
 }
 
@@ -467,13 +469,18 @@ void Clock::deliver(Domain& domain, Tick now) {
         if (current().is_stream != 0) {
             ItemQueue& items = domain.pending_items[sender];
             const auto& accept = streams_[target];
+            bool any = false;
             while (current().count > 0 && accept(items.front())) {
+                any = true;
                 det_log::note(static_cast<det_log::Stream>(det_log::delivered_0 + domain.index),
                               current().time, (u64{sender} << 32) | target, items.front().dwords[0],
                               items.front().dwords[1]);
                 items.pop();
                 --current().count;
                 ++current().sequence;
+            }
+            if (any && streams_accepted_[target]) {
+                streams_accepted_[target]();
             }
             if (current().count > 0) {
                 domain.held_until =
