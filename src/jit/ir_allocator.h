@@ -36,8 +36,8 @@ protected:
 
     // With `fold_addresses`, for a back end that makes an Add of a constant part of the access
     // using it (Liveness::folded).
-    void analyse(const Block& block, bool fold_addresses) {
-        Liveness l = ir::analyse(block, fold_addresses);
+    void analyse(const Block& block, bool fold_addresses, bool ends_are_calls = true) {
+        Liveness l = ir::analyse(block, fold_addresses, ends_are_calls);
         last_use_ = std::move(l.last_use);
         spilled_ = std::move(l.spilled);
         fused_ = std::move(l.fused);
@@ -138,7 +138,7 @@ protected:
             }
         }
         for (u32 v = 0; v < current_; ++v) {
-            if (homes_[v].kind != Home::Kind::reg || used_now(v)) {
+            if (homes_[v].kind != Home::Kind::reg || used_now(v) || pinned(v)) {
                 continue;
             }
             const auto slot = free_slot();
@@ -160,7 +160,7 @@ protected:
             }
         }
         for (u32 v = 0; v < current_; ++v) {
-            if (homes_[v].kind != Home::Kind::vreg || used_now(v)) {
+            if (homes_[v].kind != Home::Kind::vreg || used_now(v) || pinned(v)) {
                 continue;
             }
             const auto slot = free_vslot();
@@ -191,6 +191,105 @@ protected:
             }
         }
         return std::nullopt;
+    }
+
+    // A group's fallback is a call, which leaves no caller-saved register as it was, but it's
+    // rarely taken, so what lives past the group stays in its registers, and the fallback alone
+    // keeps them round its call (liveness, ends_are_calls). Inside the group those values aren't
+    // given up to others, so both ways reach its end with them in the same places.
+    // Before it, on the way both take, enough registers are freed for what's inside it, as
+    // other values give theirs up for slots.
+    static constexpr u32 group_registers = 5;
+    static constexpr u32 group_vregisters = 4;
+    void begin_group(u32 begin) {
+        const auto free_count = [](const auto& busy) {
+            return static_cast<u32>(std::ranges::count(busy, false));
+        };
+        while (free_count(busy_) < group_registers && evict(false)) {
+        }
+        while (free_count(vbusy_) < group_vregisters && evict(true)) {
+        }
+        u32 end = begin + 1;
+        while (end < ops_.size() && ops_[end].op != Op::End) {
+            ++end; // Groups don't nest
+        }
+        pinned_before_ = begin;
+        pinned_after_ = end;
+    }
+    // A register the fallback keeps round its call, and the slot it's kept in.
+    struct Kept {
+        bool vector;
+        u32 reg;
+        u32 slot;
+    };
+    // At the group's end, op `end`: what the fallback keeps, in slots free now, which nothing
+    // else uses on its way; none if there aren't enough.
+    std::optional<std::vector<Kept>> end_group(u32 begin, u32 end) {
+        pinned_before_ = 0;
+        pinned_after_ = 0;
+        std::vector<Kept> kept;
+        std::array<bool, spill_slots> taken{};
+        std::array<bool, vector_slots> vtaken{};
+        for (u32 v = 0; v < begin; ++v) {
+            const bool vector = homes_[v].kind == Home::Kind::vreg;
+            if (last_use_[v] <= end || (!vector && homes_[v].kind != Home::Kind::reg)) {
+                continue;
+            }
+            std::optional<u32> slot;
+            for (u32 s = 0; s < (vector ? vector_slots : spill_slots) && !slot; ++s) {
+                const bool free =
+                    vector ? !vslot_busy_[s] && !vtaken[s] : !slot_busy_[s] && !taken[s];
+                if (free) {
+                    slot = s;
+                }
+            }
+            if (!slot) {
+                return std::nullopt;
+            }
+            (vector ? vtaken[*slot] : taken[*slot]) = true;
+            kept.push_back({vector, homes_[v].index, *slot});
+        }
+        return kept;
+    }
+    // Around the fallback's call.
+    void keep(const std::vector<Kept>& kept) {
+        for (const Kept& k : kept) {
+            k.vector ? host().spill(host().vec(k.reg), k.slot)
+                     : host().spill(host().gp(k.reg), k.slot);
+        }
+    }
+    void restore(const std::vector<Kept>& kept) {
+        for (const Kept& k : kept) {
+            k.vector ? host().reload(host().vec(k.reg), k.slot)
+                     : host().reload(host().gp(k.reg), k.slot);
+        }
+    }
+
+    // The first value in a register of the kind, that the current operation doesn't use, given a
+    // slot instead. Returns false if none can be.
+    bool evict(bool vector) {
+        const auto kind = vector ? Home::Kind::vreg : Home::Kind::reg;
+        for (u32 v = 0; v < current_; ++v) {
+            if (homes_[v].kind != kind || used_now(v)) {
+                continue;
+            }
+            const auto slot = vector ? free_vslot() : free_slot();
+            if (!slot) {
+                return false;
+            }
+            const u32 r = homes_[v].index;
+            if (vector) {
+                host().spill(host().vec(r), *slot);
+                vbusy_[r] = false;
+                homes_[v] = {Home::Kind::vslot, *slot};
+            } else {
+                host().spill(host().gp(r), *slot);
+                busy_[r] = false;
+                homes_[v] = {Home::Kind::slot, *slot};
+            }
+            return true;
+        }
+        return false;
     }
 
     // A register for this operation alone.
@@ -331,6 +430,11 @@ protected:
         busy_[r] = true;
         homes_[i] = {Home::Kind::reg, r};
     }
+
+    // Inside a group (begin_group()): made before it, and used after its end.
+    bool pinned(Value v) const { return v < pinned_before_ && last_use_[v] > pinned_after_; }
+    u32 pinned_before_ = 0;
+    u32 pinned_after_ = 0;
 
     const std::vector<Operation>& ops_;
     std::vector<u32> last_use_;

@@ -54,7 +54,7 @@ public:
     }
 
     std::optional<Placed> compile(std::span<u8> into) {
-        analyse(block_, false);
+        analyse(block_, false, false);
 
         a_.mov(reported, a64::wzr); // Nothing reported yet
         const std::size_t linked_entry = a_.offset();
@@ -503,7 +503,10 @@ private:
             unreported(*dst, o.counted);
             return settle(i);
         }
-        case Op::Begin: groups_.push_back({a_.newLabel(), a_.newLabel(), i}); return true;
+        case Op::Begin:
+            groups_.push_back({a_.newLabel(), a_.newLabel(), i});
+            begin_group(i);
+            return true;
         case Op::Guard: {
             const Label& fallback = groups_.back().fallback;
             if (fused_into_[i] != none) {
@@ -525,11 +528,17 @@ private:
             const Group group = groups_.back();
             groups_.pop_back();
             ended_begin_ = group.begin;
+            const auto kept = end_group(group.begin, i);
+            if (!kept) {
+                return false;
+            }
             a_.b(group.done);
             a_.bind(group.fallback);
+            keep(*kept); // What lives past the group, round the fallback's call
             if (!call_out(ops_[group.begin])) {
                 return false;
             }
+            restore(*kept);
             a_.bind(group.done);
             return true;
         }

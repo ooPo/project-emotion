@@ -310,9 +310,14 @@ private:
         }
     }
 
+    // Where the guest has a PC: an offset of -1 says it hasn't, as the back ends take it.
     void store_pc(u32 address) {
-        store_to(cx_.state + cx_.pc_offset, address, 4);
-        store_to(cx_.state + cx_.next_pc_offset, address + 4, 4);
+        if (cx_.pc_offset >= 0) {
+            store_to(cx_.state + cx_.pc_offset, address, 4);
+        }
+        if (cx_.next_pc_offset >= 0) {
+            store_to(cx_.state + cx_.next_pc_offset, address + 4, 4);
+        }
     }
 
     u64 call(const Operation& o, u32 counted) {

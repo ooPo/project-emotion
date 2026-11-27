@@ -243,9 +243,12 @@ pace and, barely, SotC's.
   fallback's call on its way alone (x64), took the cost away but gave nothing: with it, keeping
   the constants and VF values across groups, and neither, all ran the same (realtime GT4 59%–60%,
   SotC 57%–58%). So VU1's compiled code is near what this way of compiling gives: the float
-  operations, their flags and clamps, with the stores the state needs. Not committed, as it
-  gains nothing alone and the AArch64 back end would need the same; the diff is in
-  `build/experiments/2026-11-27/`.
+  operations, their flags and clamps, with the stores the state needs. Committed after all, as a
+  fix rather than a gain, in both back ends (`Allocator::begin_group` and `end_group`), since it
+  was a trap for whatever came to keep a value past a group; a group first frees five registers
+  and four vector ones, on the way both take, so that what's pinned inside it never leaves it
+  short. It brought to light that the IR's evaluator stored the PC where a guest has none (an
+  offset of -1, four bytes before the state); it skips it now, as the back ends do.
 
 *Held by:* `~realtime` and `benchmark --realtime`'s scores, the census, and for 1 and 4 the capture
 replays: a chain of captured programs run both ways, the GS's writes compared. *First:* stage 1,

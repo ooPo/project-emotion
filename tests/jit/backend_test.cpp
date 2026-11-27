@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cstring>
 #include <random>
 #include <span>
 #include <vector>
@@ -409,6 +410,85 @@ ir::Block random_labelled_block(std::mt19937& random) {
 }
 
 } // namespace
+
+namespace {
+
+// A fallback that leaves the caller-saved registers other than they were.
+u64 clobbering_fallback(u64, u64, u64, u64, u64, u64) {
+    static std::array<u8, 4096> scratch;
+    volatile u8 fill = 0x5A;
+    std::memset(scratch.data(), fill, scratch.size());
+    volatile double sum = 0;
+    for (int n = 1; n < 64; ++n) {
+        sum = sum + 1.0 / n;
+    }
+    return 1;
+}
+
+} // namespace
+
+TEST_CASE("values living past a group are as they were after its fallback runs") {
+    constexpr std::size_t code_size = 1024 * 1024;
+    void* memory = mmap(nullptr, code_size, PROT_READ | PROT_WRITE | PROT_EXEC,
+                        MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    REQUIRE(memory != MAP_FAILED);
+    const std::span<u8> code{static_cast<u8*>(memory), code_size};
+    const ir::Routines at = ir::assemble_function_routines(code);
+    ir::HostBackend backend;
+    using Enter = u64 (*)(u8*, void*, const u8*);
+    const auto enter = reinterpret_cast<Enter>(code.data() + at.enter);
+    ir::Runtime runtime;
+    runtime.exit = code.data() + at.exit;
+    u8* const block_code = code.data() + 64 * 1024;
+
+    // More values than either pool has registers, made before a group whose guard sends it to
+    // its fallback, or not, and all used after it.
+    using ir::Op;
+    ir::Block block;
+    std::vector<ir::Value> scalars;
+    std::vector<ir::Value> vectors;
+    for (u32 n = 0; n < 10; ++n) {
+        scalars.push_back(block.add({.op = Op::Load, .size = 8, .imm = 8 + n * 8}));
+    }
+    for (u32 n = 0; n < 15; ++n) {
+        vectors.push_back(block.add({.op = Op::VLoad, .imm = 256 + n * 16}));
+    }
+    block.add({.op = Op::Begin,
+               .call = reinterpret_cast<const void*>(&clobbering_fallback),
+               .call_args = {{ir::Arg::Kind::constant, 0}}});
+    block.add({.op = Op::Guard, .a = block.add({.op = Op::Load, .size = 4, .imm = 0})});
+    block.add({.op = Op::End});
+    for (u32 n = 0; n < scalars.size(); ++n) {
+        block.add({.op = Op::Store, .size = 8, .a = scalars[n], .imm = 1024 + n * 8});
+    }
+    for (u32 n = 0; n < vectors.size(); ++n) {
+        block.add({.op = Op::VStore, .a = vectors[n], .imm = 1280 + n * 16});
+    }
+    block.add({.op = Op::Return, .a = block.add({.op = Op::Const, .imm = 0})});
+
+    const auto placed = backend.compile(block, runtime, code.subspan(64 * 1024));
+    REQUIRE(placed);
+    __builtin___clear_cache(reinterpret_cast<char*>(block_code),
+                            reinterpret_cast<char*>(block_code + placed->size));
+    for (const u32 falls_back : {1u, 0u}) {
+        INFO("falls back " << falls_back);
+        std::mt19937 random{falls_back + 7};
+        std::array<u32, 512> start{};
+        for (u32& word : start) {
+            word = static_cast<u32>(random());
+        }
+        start[0] = falls_back;
+        std::array<u32, 512> evaluated = start;
+        std::array<u32, 512> compiled = start;
+        const ir::EvalContext context{
+            reinterpret_cast<u8*>(evaluated.data()), nullptr, nullptr, -1, -1, 0, 0, 12, 1};
+        ir::evaluate(block, context);
+        enter(reinterpret_cast<u8*>(compiled.data()), nullptr, block_code);
+        CHECK(evaluated == compiled);
+        CHECK(std::equal(start.begin() + 2, start.begin() + 22, compiled.begin() + 256));
+    }
+    munmap(memory, code_size);
+}
 
 TEST_CASE("the host's labels and branches go where the evaluator's do") {
     constexpr std::size_t code_size = 1024 * 1024;

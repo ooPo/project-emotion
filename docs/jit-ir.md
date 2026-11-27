@@ -196,6 +196,13 @@ or select that tests it; and `src/jit/ir_eval.cpp` runs IR without a back end. T
 gone, 900 lines with it. `jit_test` runs every test compiled and evaluated, and every check
 passes and every benchmark scene ends on the same frame.
 
+*Since 2026-11-27,* a group's end isn't a call to the allocator: what lives past a group stays in
+its register, which nothing inside the group may take, and the fallback, which is rarely taken,
+keeps those registers in free slots round its call (`Allocator::begin_group`, `end_group`, `keep`
+and `restore`, in both back ends). A group first frees five registers and four vector ones for
+its own use, spilling others on the way both take. Before, every such value went to a slot when
+made and was reloaded at each use (granularity.md, "The allocator, looked at").
+
 Building it found SotC and GT4 filling the code buffer every few seconds, mostly with the shorter
 copies of blocks made for a slice's end, and compiling everything again each time; 256 MB rather
 than 64 MB made them 6% faster with either compiler. Through the IR the scenes run 0% to 3%

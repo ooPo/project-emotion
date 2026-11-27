@@ -37,7 +37,7 @@ public:
     }
 
     std::optional<Placed> compile(std::span<u8> into) {
-        analyse(block_, true);
+        analyse(block_, true, false);
         a_.mov(x86::r14d, 0); // Nothing reported yet
         const std::size_t linked_entry = a_.offset();
         top_ = a_.newLabel();
@@ -51,7 +51,7 @@ public:
         }
         for (const Group& group : out_of_line_) {
             a_.bind(group.fallback);
-            if (!call_out(ops_[group.begin])) {
+            if (!fall_back(group)) {
                 return std::nullopt;
             }
             a_.jmp(group.done);
@@ -487,7 +487,10 @@ private:
             unreported(*dst, o.counted);
             return settle(i);
         }
-        case Op::Begin: groups_.push_back({a_.newLabel(), a_.newLabel(), i}); return true;
+        case Op::Begin:
+            groups_.push_back({a_.newLabel(), a_.newLabel(), i, {}});
+            begin_group(i);
+            return true;
         case Op::Guard: {
             if (fused_into_[i] != none) {
                 const auto condition = flags_of(o.a);
@@ -506,9 +509,14 @@ private:
             return true;
         }
         case Op::End: {
-            const Group group = groups_.back();
+            Group group = groups_.back();
             groups_.pop_back();
             ended_begin_ = group.begin;
+            const auto kept = end_group(group.begin, i);
+            if (!kept) {
+                return false;
+            }
+            group.kept = *kept;
             if (ops_[group.begin].a == none) {
                 // Its call needs nothing in a register, so it goes after the block, out of the way.
                 a_.bind(group.done);
@@ -517,7 +525,7 @@ private:
             }
             a_.jmp(group.done);
             a_.bind(group.fallback);
-            if (!call_out(ops_[group.begin])) {
+            if (!fall_back(group)) {
                 return false;
             }
             a_.bind(group.done);
@@ -854,7 +862,18 @@ private:
         Label fallback;
         Label done;
         u32 begin;
+        std::vector<Kept> kept;
     };
+
+    // A group's fallback: its call, with what lives past the group kept round it.
+    bool fall_back(const Group& group) {
+        keep(group.kept);
+        if (!call_out(ops_[group.begin])) {
+            return false;
+        }
+        restore(group.kept);
+        return true;
+    }
 
     const Block& block_;
     const Runtime& rt_;

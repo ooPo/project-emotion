@@ -10,7 +10,7 @@ bool is_compare(Op op) {
            op == Op::Ge || op == Op::Overflow32;
 }
 
-Liveness analyse(const Block& block, bool fold_addresses) {
+Liveness analyse(const Block& block, bool fold_addresses, bool ends_are_calls) {
     const std::vector<Operation>& ops = block.operations;
     const auto count = static_cast<u32>(ops.size());
     Liveness l;
@@ -37,7 +37,9 @@ Liveness analyse(const Block& block, bool fold_addresses) {
                 l.last_use[begin.a] = std::max(l.last_use[begin.a], i);
             }
             begins.pop_back();
-            calls.push_back(i);
+            if (ends_are_calls) {
+                calls.push_back(i);
+            }
         }
         if (o.op == Op::Interpret || o.op == Op::Call) {
             calls.push_back(i);

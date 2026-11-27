@@ -25,6 +25,9 @@ struct Liveness {
 
 bool is_compare(Op op);
 
-Liveness analyse(const Block& block, bool fold_addresses = false);
+// With `ends_are_calls`, a group's end counts as a call, its fallback's, which leaves no
+// caller-saved register as it was; a back end that keeps what lives past it itself, on the
+// fallback's way alone, passes false.
+Liveness analyse(const Block& block, bool fold_addresses = false, bool ends_are_calls = true);
 
 } // namespace ir
