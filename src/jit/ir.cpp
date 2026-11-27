@@ -55,7 +55,6 @@ const char* name_of(Op op) {
     case Op::JumpIf: return "jump-if";
     case Op::Label: return "label";
     case Op::Branch: return "branch";
-    case Op::Rebase: return "rebase";
     case Op::VLoad: return "vload";
     case Op::VStore: return "vstore";
     case Op::VLoadHost: return "vload_host";

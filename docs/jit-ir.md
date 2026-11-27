@@ -324,8 +324,9 @@ less than the code it adds. SotC's blocks mostly end at a BNEL to their own star
 doesn't follow, and loops need a back edge the trace doesn't have. Traces would pay only by doing
 more than the link does, as T4 would (values kept in registers across blocks), and only built at
 blocks shown to be hot rather than at every block. The diff, with the switches that measured it, is
-kept uncommitted in `build/t2-traces.diff`. T1 stays in, gaining and costing nothing, until T4 is
-tried or traces are taken out.
+kept uncommitted in `build/t2-traces.diff`. T1 was then taken out too (its diff, with `Rebase`, kept
+uncommitted in `build/t1-traces.diff`): it gained nothing, and T4 alone wouldn't pay for traces, as
+the same pass inside single blocks gave Sonic 5% and the other scenes nothing (stage 3).
 
 ## Stage 6, the design
 

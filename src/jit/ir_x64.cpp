@@ -664,7 +664,6 @@ private:
             a_.bind(on);
             return true;
         }
-        case Op::Rebase: a_.sub(x86::r14d, Imm(static_cast<u32>(o.imm))); return true;
         case Op::Label:
             // A value held here would be wrong on the ways that branch in.
             if (!nothing_held()) {
