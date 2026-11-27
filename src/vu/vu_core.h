@@ -91,6 +91,11 @@ public:
 
     // How finely it runs (docs/granularity.md): the most cycles a burst runs, and the most
     // quadwords PATH1 hands the GIF an event.
+    // For the realtime machine (granularity.md, C7): what an XGKICK sends goes straight to the
+    // GIF as it's read, read whole at the XGKICK, while this takes it; once it doesn't, the rest
+    // goes through gif_output as before. Empty, nothing does.
+    std::function<bool(const u128&)> kick_directly;
+
     void set_granularity(u32 burst_cycles, u32 kick_quadwords) {
         burst_cycles_ = burst_cycles;
         burst_kick_quadwords_ = kick_quadwords;

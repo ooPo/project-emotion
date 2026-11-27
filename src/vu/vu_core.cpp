@@ -281,6 +281,21 @@ void VuCore::begin_kick(u32 address) {
     kick_by_time_ = false;
     kick_due_ = unit_.registers().cycle;
     kick_read_ = 0;
+    if (kick_directly) {
+        // A PS2 reads each quadword before the program can write over it, so the packet read
+        // whole now is what PATH1 would have read. A packet that goes on past data memory, as the
+        // BIOS's first does into what its next program writes, goes on at PATH1's pace.
+        constexpr u32 most_at_once = 1024;
+        bool direct = true;
+        for (u32 n = 0; kick_reading_ && n < most_at_once; ++n) {
+            const u128 quadword = read_kick_quadword();
+            direct = direct && kick_directly(quadword);
+            if (!direct) {
+                kick_unsent_.push_back(quadword);
+            }
+        }
+        kick_active_ = kick_reading_ || !kick_unsent_.empty();
+    }
 }
 
 // Sends what PATH1 has read to the GIF, as many quadwords a burst as it ever has: the GIF's

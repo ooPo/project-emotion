@@ -158,6 +158,19 @@ void Gif::pump() {
     }
 }
 
+bool Gif::take_directly(u32 path, const u128& quadword) {
+    if (paused_ || (active_path_ && *active_path_ != path) || !paths[path].empty()) {
+        return false;
+    }
+    // Idle, PATH1 comes before the others, as choose_path() would have it.
+    if (!active_path_ && path != path1) {
+        return false;
+    }
+    active_path_ = path;
+    transfer(quadword);
+    return true;
+}
+
 void Gif::transfer(const u128& quadword) {
     if (items_left_ == 0) {
         read_tag(quadword);

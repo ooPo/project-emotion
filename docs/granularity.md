@@ -144,6 +144,40 @@ would be busy about 40% of today's time rather than 83%, and the EE, busy 65% in
 GT4, would set the pace: SotC about 69% of real speed rather than 45%, GT4 about 77% rather than
 47%. Real time beyond that is the EE's own work (D10, D11).
 
+**C7's design, 2026-11-26.** Not one replacement of the chain but stages, each a realtime
+licence measured for its gain and divergence as the steps were, each falling back to today's path
+where its conditions don't hold. Realtime's coarser steps already leave most of a VU1 program to
+one burst; what's left is paid by the item. In SotC's graphics thread, with realtime's steps:
+PATH1 into the GIF, the two pumps, their events and the GIF's callback for each quadword, about
+10%; a message to the GS for each register written, about 6%; VIF1's loop by the word, 6.4%
+beside the unpacking itself.
+
+1. **PATH1 straight into the GIF.** What an XGKICK sends goes to the GIF's packet parser as it's
+   read, in the same call, with no channel, callback or event between, while the GIF is idle or
+   already on PATH1 and nothing waits in PATH1's channel; otherwise as now. And the packet is read
+   whole at the XGKICK: a PS2 reads each quadword before the program can write over it
+   (vu-hardware.md, "XGKICK's pace"), so reading it all at once gives what PATH1 would have read,
+   for any program that writes over its packet no sooner than the console allows. The GS's writes
+   then carry VU1's time rather than the GIF's.
+   *Built, 2026-11-26* (`RealtimeLicences::path1_direct`, `Gif::take_directly`,
+   `VuCore::kick_directly`; a packet past 1,024 quadwords goes on at PATH1's pace): every one of
+   SotC's 192 million kicked quadwords went straight in, and 97% of GT4's. Realtime SotC 50.6% to
+   52.7% of real speed, FFX's ruins 103.5% to 106.9%, GT4 55.1% to 55.6%; GT4's and the ruins'
+   frames the same as before, SotC's by 0.000; check-system's outcomes as they were. The GIF's pump
+   fell from 3.6% of the graphics thread to 0.9% and PATH1's from 3.4% to 0.3%; the thread waits
+   21.8% of its time rather than 17%, and VIF1 (18.5%) and the GS's messages (about 7%) are what's
+   left of the chain.
+2. **The GS's writes in batches.** What one call of the parser writes goes to the GS as one
+   message of many writes rather than one each, in order, at one time.
+3. **VIF1's UNPACKs whole.** An UNPACK whose data is all in VIF1's FIFO is unpacked in one call,
+   with VU1 caught up once before it, rather than a quadword at a time through the pump's loop.
+4. **VU1's program to its end at MSCAL,** where nothing outside writes its memory meanwhile, which
+   with VIF1 running behind the program in realtime it doesn't.
+
+*Held by:* `~realtime` and `benchmark --realtime`'s scores, the census, and for 1 and 4 the capture
+replays: a chain of captured programs run both ways, the GS's writes compared. *First:* stage 1,
+the largest and simplest, built crude to bound it.
+
 **C8. A shadow on spare cores.** A realtime session uses about five of a desktop's threads. A
 shadow runs the playable machine from the realtime run's periodic states, on the same input, and
 says where they part while it's played: which frame, which unit. Determinism lets it bisect to

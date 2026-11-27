@@ -347,5 +347,12 @@ Ps2 make_realtime(std::span<const u8> bios, const RealtimeSettings& settings) {
         playable.lookahead = settings.licences.lookahead;
     }
     playable.granularity = settings.licences.granularity;
-    return make_playable(bios, playable);
+    Ps2 ps2 = make_playable(bios, playable);
+    if (settings.licences.path1_direct) {
+        Gif& gif = ps2.gif;
+        ps2.vu1_core.kick_directly = [&gif](const u128& quadword) {
+            return gif.take_directly(Gif::path1, quadword);
+        };
+    }
+    return ps2;
 }

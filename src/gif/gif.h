@@ -47,6 +47,12 @@ public:
     // VIF1's MSKPATH3, which masks PATH3 alongside the GIF's own control.
     void set_vif_path3_mask(bool masked);
 
+    // Takes a quadword straight from `path`'s sender, as pump() would take it from the path's
+    // channel, if it could now: not paused, on that path or on none, and nothing waiting in the
+    // path's channel. Returns false otherwise, and the sender's channel takes it instead. For the
+    // realtime machine (granularity.md, C7): the quadword is written now, not a bus cycle on.
+    bool take_directly(u32 path, const u128& quadword);
+
     // How finely it runs (docs/granularity.md): the most quadwords it takes an event.
     void set_granularity(u32 burst_quadwords) { burst_quadwords_ = burst_quadwords; }
 
