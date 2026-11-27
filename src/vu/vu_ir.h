@@ -11,6 +11,7 @@
 #include <optional>
 #include <type_traits>
 #include <utility>
+#include <vector>
 
 // What compiles a vector unit's work into the JIT's IR, shared by VU blocks (vu_jit.cpp) and the
 // EE's blocks, which run VU0's macro instructions: the registers' places, the constants the
@@ -166,7 +167,17 @@ public:
     }
     Value vload_at(Value at) { return add({.op = Op::VLoadHost, .a = at}); }
     void vstore_at(Value at, Value value) { add({.op = Op::VStoreHost, .a = at, .b = value}); }
-    Value vconstant(const VuVector& value) { return vload_at(pointer(value.data())); }
+    // A constant vector, loaded once until a label, a group or a call, where values can't reach.
+    Value vconstant(const VuVector& value) {
+        for (const auto& [at, held] : constants_held_) {
+            if (at == value.data()) {
+                return held;
+            }
+        }
+        const Value loaded = vload_at(pointer(value.data()));
+        constants_held_.emplace_back(value.data(), loaded);
+        return loaded;
+    }
     Value splat(Value scalar) { return add({.op = Op::VSplat, .a = scalar}); }
     Value shuffle(Value v, u32 order) { return add({.op = Op::VShuffle, .a = v, .imm = order}); }
     Value vsar(Value v, u32 bits) { return add({.op = Op::VSar32, .a = v, .imm = bits}); }
@@ -190,6 +201,7 @@ public:
         write_status();
         add({.op = Op::Label, .imm = name});
         cycle_ = ir::none;
+        constants_held_.clear();
     }
 
     // Anything called may read the status, so it's written first.
@@ -197,6 +209,7 @@ public:
         write_status();
         add({.op = Op::Call, .size = 0, .call = function, .call_args = args});
         cycle_ = ir::none;
+        constants_held_.clear();
     }
     // A group whose fallback calls `function` with `args` and goes on. What's read inside it
     // isn't there after it on the fallback's way, which may also move the cycle. Unless
@@ -206,6 +219,7 @@ public:
             write_status();
         }
         add({.op = Op::Begin, .call = function, .call_args = args});
+        constants_held_.clear();
     }
 
     // With the status deferred, an arithmetic instruction's flags write MAC, and the status
@@ -250,6 +264,7 @@ public:
     void end() {
         add({.op = Op::End});
         cycle_ = ir::none;
+        constants_held_.clear();
     }
 
     // `taken` in the lanes DEST selects, and `kept` in the rest.
@@ -275,6 +290,7 @@ private:
     u8* registers_;
     u32 counted_;
     Value cycle_ = ir::none;
+    std::vector<std::pair<const void*, Value>> constants_held_; // vconstant()'s, while they last
     bool status_deferred_ = false;
     Value sticky_ = ir::none;     // The MACs ORed since the status was last written
     Value latest_mac_ = ir::none; // The latest of them

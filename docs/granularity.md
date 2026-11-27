@@ -218,6 +218,16 @@ pace and, barely, SotC's.
   build, with a per-item switch that slowed both alike): about 2% and 1.5%, small, as what's
   left on the graphics side now is spread thin, no one part above 5% besides VU1's own code and
   unpacking.
+- **VU1's own code, 2026-11-27, built:** GT4's hottest region (`vu1 0x1c50`, 95 KB of host code)
+  holds about 260 float operations among 10,000 of IR, its samples spread flat across it: each
+  operand clamped to a finite value (five operations; mostly needed, as most come from LQ), each
+  result's MAC built for the sticky status (about twelve), and every constant vector they use
+  loaded again from its pool each time, 1,647 loads. The IR builder now loads each constant once
+  until a label, a group or a call, which values can't outlive (`Builder::vconstant`), for VU1's
+  and VU0's code alike: exact (every test, frame and captured program the same). Realtime SotC
+  55.7% to 57.7%, GT4 58.2% to 58.9% (two rounds, one build); with the rest since stage 1,
+  playable SotC 50.7%, GT4 54.1%, FFX's ruins 107.1%, the film 116.6%, Katamari 124.4%, and
+  realtime SotC 57.6%, GT4 59.3%, the ruins 120.6%.
 
 *Held by:* `~realtime` and `benchmark --realtime`'s scores, the census, and for 1 and 4 the capture
 replays: a chain of captured programs run both ways, the GS's writes compared. *First:* stage 1,
