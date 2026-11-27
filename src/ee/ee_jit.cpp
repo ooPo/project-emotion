@@ -1098,8 +1098,8 @@ void EeJit::write_trampoline() {
         static_cast<s32>(offsetof(ChainLink, pc)),
         &link_epoch_,
         interpreter_.remaining_cycles_address(),
-        &blocks_linked_,
-        &instructions_in_blocks_,
+        counting_links_ ? &blocks_linked_ : nullptr,
+        counting_links_ ? &instructions_in_blocks_ : nullptr,
         static_cast<s32>(offsetof(EeState, cop0) + cop0::count * sizeof(u32)),
         static_cast<s32>(offsetof(EeState, cop0) + cop0::compare * sizeof(u32)),
     };
@@ -1600,9 +1600,12 @@ EeJit::Fallback EeJit::fallback_reason(const EeState& state, const Block* block,
 EeEngine::Counts EeJit::counts() const {
     Counts counts = {
         {"blocks compiled", blocks_compiled_},
-        {"blocks run", blocks_run_ + blocks_linked_},
+        {counting_links_ ? "blocks run" : "blocks run, but for those linked straight on",
+         blocks_run_ + blocks_linked_},
         {"of them chained from the last", blocks_chained_},
-        {"of them linked straight on", blocks_linked_},
+        {counting_links_ ? "of them linked straight on"
+                         : "of them linked straight on (set PS2EMU_JIT_COUNTS to count)",
+         blocks_linked_},
         {"instructions in blocks", instructions_in_blocks_},
         {"interpreted in a delay slot", fallbacks_[0]},
         {"interpreted for an interrupt", fallbacks_[1]},

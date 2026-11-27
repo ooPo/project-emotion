@@ -259,7 +259,9 @@ and with frame pointers, so `perf record --call-graph=fp` attributes time proper
 `scripts/profile-scenes` sorts a benchmark scene's time by part of the machine. It keeps every
 run: the profile, log and JIT map in `build/profile-scenes/history/`, and each thread's parts and
 commonest functions as rows of `build/profile-scenes/results.csv` and `symbols.csv`, with the
-time and commit, so that a part's share can be followed from commit to commit. Host threads are
+time and commit, so that a part's share can be followed from commit to commit. The EE JIT's counts of
+blocks linked straight on, and their instructions, cost about 2% of Tekken Tag's speed, so they're
+kept only with `PS2EMU_JIT_COUNTS` set, as `profile-scenes` sets it. Host threads are
 named, so `perf report --sort comm` splits by domain. A thread's whole profile can mislead, as
 domains take turns holding each other up: `scripts/profile-phases` profiles a scene and traces
 its clock together, on the host's monotonic clock, and sorts each sample by what the others were

@@ -15,8 +15,8 @@ struct EeLinkCheck {
     s32 pc_offset;        // The address it was made for, for an exit whose target is in R12
     const u64* epoch;     // The link epoch now
     const u64* remaining; // The cycles left in the run
-    u64* linked;          // Counts blocks run this way
-    u64* instructions;    // Counts their instructions
+    u64* linked;          // Counts blocks run this way, or null to count nothing
+    u64* instructions;    // Counts their instructions, or null
     s32 count_offset;     // Count, in the guest state
     s32 compare_offset;   // Compare, in the guest state
 };

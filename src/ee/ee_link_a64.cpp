@@ -76,15 +76,17 @@ void link_check(Assembler& a, const EeLinkCheck& check, bool dynamic) {
 
     // Going on: the cycles reported become minus those carried.
     a.neg(reported, counted);
-    move_imm(a, x13, reinterpret_cast<u64>(check.linked));
-    a.ldr(x12, ptr(x13));
-    a.add(x12, x12, Imm(1));
-    a.str(x12, ptr(x13));
-    a.ldr(w12, ptr(link_reg, check.length_offset));
-    move_imm(a, x13, reinterpret_cast<u64>(check.instructions));
-    a.ldr(x11, ptr(x13));
-    a.add(x11, x11, x12);
-    a.str(x11, ptr(x13));
+    if (check.linked != nullptr) {
+        move_imm(a, x13, reinterpret_cast<u64>(check.linked));
+        a.ldr(x12, ptr(x13));
+        a.add(x12, x12, Imm(1));
+        a.str(x12, ptr(x13));
+        a.ldr(w12, ptr(link_reg, check.length_offset));
+        move_imm(a, x13, reinterpret_cast<u64>(check.instructions));
+        a.ldr(x11, ptr(x13));
+        a.add(x11, x11, x12);
+        a.str(x11, ptr(x13));
+    }
     a.ret(x30);
 
     a.bind(fail);

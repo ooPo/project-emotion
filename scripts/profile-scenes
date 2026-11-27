@@ -135,7 +135,8 @@ def record(bench, benchmark, layout, gs_flags):
                         "--memcard", card, "--disc", benchmark.disc, "--load-state", state,
                         "--bios", bench.BIOS, str(benchmark.end)],
                        stdout=log, stderr=subprocess.STDOUT, check=True,
-                       env={**os.environ, "PS2EMU_PERF_MAP": "1"}) # Names compiled blocks
+                       env={**os.environ, "PS2EMU_PERF_MAP": "1", # Names compiled blocks
+                            "PS2EMU_JIT_COUNTS": "1"}) # Counts what links run
     return data
 
 

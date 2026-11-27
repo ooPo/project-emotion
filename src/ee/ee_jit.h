@@ -8,6 +8,7 @@
 #include "jit/ir_host.h"
 #include "vu/vector_unit.h"
 
+#include <cstdlib>
 #include <array>
 #include <bitset>
 #include <cstddef>
@@ -211,6 +212,9 @@ private:
     u64 blocks_compiled_ = 0;
     u64 blocks_run_ = 0;
     u64 blocks_chained_ = 0;
+    // Whether links count the blocks they run and their instructions, which costs about 2%:
+    // with PS2EMU_JIT_COUNTS set, as scripts/profile-scenes sets it.
+    bool counting_links_ = std::getenv("PS2EMU_JIT_COUNTS") != nullptr;
     u64 blocks_linked_ = 0; // Run by an exit going straight on, which counts no more of them
 
     // Changes whenever something a link depends on and blocks can't change themselves has: the

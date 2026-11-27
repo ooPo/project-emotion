@@ -7,6 +7,7 @@
 #include "vu/vector_unit.h"
 #include "vu/vu_arithmetic.h"
 
+#include <cstdlib>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <cstring>
@@ -420,6 +421,8 @@ TEST_CASE("a compiled macro instruction waits for VU0's microprogram, as the int
 }
 
 TEST_CASE("blocks linked straight on keep the timer interrupt on the same instruction") {
+    // The JIT made below counts what its links run, to show they did.
+    setenv("PS2EMU_JIT_COUNTS", "1", 1);
     compile_path = GENERATE(Path::compiled, Path::evaluated);
     INFO((compile_path == Path::compiled ? "compiled" : "IR evaluated"));
     // Short blocks that jump to each other, so exits go straight on, with Count reaching

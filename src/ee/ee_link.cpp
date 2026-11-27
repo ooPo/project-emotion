@@ -53,11 +53,15 @@ void link_check(Assembler& a, const EeLinkCheck& check, bool dynamic) {
     // minus what this one counted, so R14 becomes minus the cycles carried.
     a.mov(r14d, edx);
     a.neg(r14d);
-    a.mov(rdi, Imm(reinterpret_cast<std::uint64_t>(check.linked)));
-    a.inc(qword_ptr(rdi));
-    a.mov(edx, dword_ptr(rcx, check.length_offset));
-    a.mov(rdi, Imm(reinterpret_cast<std::uint64_t>(check.instructions)));
-    a.add(qword_ptr(rdi), rdx);
+    // Counting, every link adds to the same two counts, each waiting on the last's add: about 2%
+    // of Tekken Tag's speed, so only when asked.
+    if (check.linked != nullptr) {
+        a.mov(rdi, Imm(reinterpret_cast<std::uint64_t>(check.linked)));
+        a.inc(qword_ptr(rdi));
+        a.mov(edx, dword_ptr(rcx, check.length_offset));
+        a.mov(rdi, Imm(reinterpret_cast<std::uint64_t>(check.instructions)));
+        a.add(qword_ptr(rdi), rdx);
+    }
     a.ret();
 
     a.bind(fail);
