@@ -4,6 +4,7 @@
 #include "ee/ee_exceptions.h"
 #include "ee/ee_interpreter.h"
 #include "ee/ee_jit.h"
+#include "ee/ee_mmu.h"
 #include "vu/vector_unit.h"
 #include "vu/vu_arithmetic.h"
 
@@ -153,7 +154,7 @@ std::vector<u32> random_program(std::mt19937& random, u32 length) {
 
     std::vector<u32> code;
     for (u32 at = 0; at < length; ++at) {
-        const u32 kind = pick(112);
+        const u32 kind = pick(114);
         if (kind < 40) {
             const u32 funct = r_functs[pick(r_functs.size())];
             const bool shifts_by_sa = funct <= 0x03 || funct >= 0x38;
@@ -218,6 +219,13 @@ std::vector<u32> random_program(std::mt19937& random, u32 length) {
                 (0x12u << 26) | (1u << 25) | (pick(16) << 21) | (pick(32) << 16) | (pick(32) << 11);
             code.push_back(pick(3) != 0 ? fields | (pick(32) << 6) | functs[pick(functs.size())]
                                         : fields | codes[pick(codes.size())]);
+        } else if (kind >= 112) {
+            // MFC0 of any register, or MTC0 of EPC or ErrorEPC, which are only held: the
+            // programs run in the kernel's mode, where the kernel's handlers make most.
+            const bool write = pick(2) == 0;
+            code.push_back((0x10u << 26) | ((write ? 4u : 0u) << 21) |
+                           ((write ? source() : destination()) << 16) |
+                           ((write ? (pick(2) == 0 ? 14u : 30u) : pick(32)) << 11));
         } else {
             // QMFC2, CFC2, QMTC2 or CTC2, which need COP2 usable, of any VU0 register, with or
             // without the I bit.
@@ -562,5 +570,49 @@ TEST_CASE("compiled blocks run the same however a run's target cuts them, given 
         }
         CHECK(whole.state.cycles == cut.state.cycles);
         check_same(whole, cut);
+    }
+}
+
+TEST_CASE("compiled COP0 moves go to the interpreter where COP0 isn't usable") {
+    compile_path = GENERATE(Path::compiled, Path::evaluated);
+    // The kernel's mode; user mode with CU0; user mode without, where MFC0 raises Coprocessor
+    // Unusable and the handler, at the general vector, spins.
+    const int mode = GENERATE(0, 1, 2);
+    INFO("mode " << mode);
+    constexpr auto mfc0 = [](u32 rt, u32 rd) { return (0x10u << 26) | (rt << 16) | (rd << 11); };
+    constexpr auto mtc0 = [](u32 rt, u32 rd) {
+        return (0x10u << 26) | (4u << 21) | (rt << 16) | (rd << 11);
+    };
+    const std::vector<u32> program{
+        mfc0(1, cop0::status), mfc0(2, cop0::cause),     mtc0(4, cop0::epc),
+        mfc0(3, cop0::epc),    mtc0(5, cop0::error_epc), mfc0(6, cop0::error_epc),
+        i_type(0x09, 7, 7, 1), jump(0x02, code_base),    0};
+    Rig interpreted{false};
+    Rig compiled{true};
+    for (Rig* rig : {&interpreted, &compiled}) {
+        rig->load(program);
+        rig->bus.write<u32>(0x180, jump(0x02, 0x80000180)); // The general vector: spins
+        rig->bus.write<u32>(0x184, 0);
+        EeState& state = rig->state;
+        state.gpr[4].dwords[0] = 0x00123450;
+        state.gpr[5].dwords[0] = 0x80001230;
+        if (mode != 0) {
+            constexpr u32 global_valid_dirty = 7;
+            state.cop0[cop0::entry_hi] = code_base;
+            state.cop0[cop0::entry_lo0] = ((code_base >> 12) << 6) | global_valid_dirty;
+            state.cop0[cop0::entry_lo1] = global_valid_dirty;
+            write_ee_tlb(state, 0);
+            state.cop0[cop0::status] = 0x10 | (mode == 1 ? cop0::status_cu0 : 0); // KSU user
+        }
+    }
+    const u64 interpreted_cycles = interpreted.run({5, 40, 3, 100});
+    const u64 compiled_cycles = compiled.run({5, 40, 3, 100});
+    CHECK(interpreted_cycles == compiled_cycles);
+    check_same(interpreted, compiled);
+    if (mode == 2) {
+        CHECK(((compiled.state.cop0[cop0::cause] >> 2) & 31) == 11); // Coprocessor Unusable
+    } else {
+        CHECK(compiled.state.gpr[3].dwords[0] == 0x00123450);
+        CHECK(compiled.state.gpr[6].dwords[0] == 0xFFFFFFFF80001230);
     }
 }

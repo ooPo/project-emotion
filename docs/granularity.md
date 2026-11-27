@@ -237,6 +237,20 @@ interpreter tens of millions of times in SotC. The BIOS kernel's common handlers
 compiled as routines, held to the real code by comparing what each leaves. Exact if the routines
 are; first, which handlers and how often.
 
+*Counted, 2026-11-27* (SotC in realtime, 20 guest seconds): nearly all of it is three system
+calls the game makes in a loop, about 3.8 million times each: 0x2F (GetThreadId), 0x44
+(WaitSema) and 0x42 (SignalSema). The kernel's handler for each reads Cause, Status and EPC with
+MFC0 (50 million in all), writes Status and EPC back with MTC0 (42 million), and ERETs.
+*First piece, built:* MFC0 of a register that's only held (all but Random, Count and the debug
+and performance groups) and MTC0 of EPC and ErrorEPC compiled, under a check that COP0 is usable
+(the kernel's mode, or CU0), the interpreter taking them otherwise; MTC0 of EPC no longer ends
+its block. Exact (the random programs gained COP0 moves, and a test runs them in each mode);
+69 million call-outs gone. Realtime SotC 54.0% to 54.8%–55.3% and Tekken Tag 132.7% to
+133.2%–134.3%, from one build, two rounds each: below the bar, kept for being small. What's left,
+MTC0 of Status (23 million), SYSCALL and ERET (11.4 million each), each ends a block; SotC's EE
+is no longer its limit in realtime (busy 70% of the time, the graphics domain 76%), so the rest
+waits until the graphics side is lighter again.
+
 ## Order of work
 
 Each starts with its measurement, and is built only if what it could give, against the

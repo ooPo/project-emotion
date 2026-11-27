@@ -38,6 +38,7 @@ constexpr std::size_t code_size = 256 * 1024 * 1024;
 constexpr std::size_t largest_block_code = 64 * 1024;
 
 constexpr u32 page_bits = EeInterpreter::page_bits;
+constexpr u32 ksu_mask = 0x18; // Status.KSU, which is 0 in the kernel's mode
 constexpr u32 page_offset_mask = (1u << page_bits) - 1;
 constexpr u32 words_per_page = Bus::page_size / 4;
 
@@ -103,6 +104,13 @@ bool is_idle_loop_branch(EeInstruction in, u32 address) {
     const u32 target = address + 4 + (static_cast<u32>(in.signed_immediate()) << 2);
     return in.rs() == 0 && in.rt() == 0 && target <= address &&
            address - target <= longest_idle_loop;
+}
+
+bool plain_cop0_read(u32 reg) {
+    return reg != cop0::random && reg != cop0::count && reg != cop0::debug && reg != cop0::perf;
+}
+bool plain_cop0_write(u32 reg) {
+    return reg == cop0::epc || reg == cop0::error_epc;
 }
 
 Kind classify(EeOp op, EeInstruction in, u32 address) {
@@ -188,6 +196,14 @@ Kind classify(EeOp op, EeInstruction in, u32 address) {
     case EeOp::Mthi:
     case EeOp::Mtlo: return Kind::Checked;
 
+    // COP0's moves of what's only held, compiled while COP0 is usable, as in the kernel, where
+    // most are: the kernel's handlers read Status, Cause and EPC and write EPC back (D11,
+    // granularity.md). Random and Count move with time; the debug and performance groups are
+    // chosen by the instruction's low bits; a write to anything else may change the mode, the
+    // timer or the translation, so it ends the block, as below.
+    case EeOp::Mfc0: return plain_cop0_read(in.rd()) ? Kind::Checked : Kind::Interpreted;
+    case EeOp::Mtc0: return plain_cop0_write(in.rd()) ? Kind::Checked : Kind::Last;
+
     // VCALLMS and VCALLMSR start VU0, which takes the time, so they go to the interpreter.
     case EeOp::Cop2Macro: return (in.raw & 0x3E) == 0x38 ? Kind::Interpreted : Kind::Macro;
 
@@ -218,7 +234,6 @@ Kind classify(EeOp op, EeInstruction in, u32 address) {
     // them and the next one starts from whatever they left.
     case EeOp::Syscall:
     case EeOp::Break:
-    case EeOp::Mtc0:
     case EeOp::Bc0f:
     case EeOp::Bc0t:
     case EeOp::Bc0fl:
@@ -749,6 +764,25 @@ private:
             guard(binary(ir::Op::Overflow32, a, b));
             if (in.rt() != 0) {
                 set_gpr(in.rt(), sum);
+            }
+            break;
+        }
+        case EeOp::Mfc0:
+        case EeOp::Mtc0: {
+            // Usable in the kernel's mode, or with CU0; the interpreter raises the exception.
+            const ir::Value status = load(status_offset, 4);
+            const auto clear = [&](u32 mask) {
+                return binary(ir::Op::Eq, binary(ir::Op::And, status, constant(mask)), constant(0));
+            };
+            const ir::Value user = binary(
+                ir::Op::And, clear(cop0::status_exl | cop0::status_erl),
+                binary(ir::Op::Ne, binary(ir::Op::And, status, constant(ksu_mask)), constant(0)));
+            guard(binary(ir::Op::And, user, clear(cop0::status_cu0)));
+            const auto offset = static_cast<s32>(offsetof(EeState, cop0) + in.rd() * sizeof(u32));
+            if (item.op == EeOp::Mtc0) {
+                store(offset, gpr32(in.rt()), 4);
+            } else if (in.rt() != 0) {
+                set_gpr(in.rt(), unary(ir::Op::Sext32, load(offset, 4)));
             }
             break;
         }
