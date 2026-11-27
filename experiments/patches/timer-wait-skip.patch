@@ -1,0 +1,571 @@
+diff --git a/src/ee/ee.cpp b/src/ee/ee.cpp
+index e554292..f6ec1fd 100644
+--- a/src/ee/ee.cpp
++++ b/src/ee/ee.cpp
+@@ -9,14 +9,25 @@
+ 
+ Ee::Ee(Scheduler& scheduler, std::unique_ptr<EeEngine> engine)
+     : Process{scheduler, "ee", ticks_per_ee_cycle}, engine_{std::move(engine)} {
+-    engine_->watch_remote_reads([this] { return remote_reads(); });
++    watch(*engine_);
++}
++
++void Ee::watch(EeEngine& engine) {
++    engine.watch_remote_reads([this] { return remote_reads(); });
++    engine.watch_future_reads([this](u32 address, u64 cycles_ahead) -> std::optional<u64> {
++        if (!timer_count_at) {
++            return std::nullopt;
++        }
++        catch_up();
++        return timer_count_at(address, now() + cycles_ahead * ticks_per_ee_cycle);
++    });
+ }
+ 
+ void Ee::main() {
+     for (;;) {
+         if (next_engine_) {
+             engine_ = std::move(next_engine_);
+-            engine_->watch_remote_reads([this] { return remote_reads(); });
++            watch(*engine_);
+         }
+         u64 spent = 0;
+         {
+diff --git a/src/ee/ee.h b/src/ee/ee.h
+index 6605ea3..2fc08e5 100644
+--- a/src/ee/ee.h
++++ b/src/ee/ee.h
+@@ -45,7 +45,14 @@ public:
+     // Shortens the current run after a device access, in case it scheduled an event.
+     void update_budget();
+ 
++    // What a timer's count register at a physical address would read at a time, if nothing but
++    // time changes it first, for loops that wait on a timer.
++    std::function<std::optional<u32>(u32 address, Tick time)> timer_count_at;
++
+ private:
++    // Gives an engine what it asks the EE about, such as reads of other domains.
++    void watch(EeEngine& engine);
++
+     // How long a loop polling another domain's register, such as SIF's flags or the GS's CSR,
+     // stays idle before reading it again: about 3.5 µs, under a quarter of a scanline.
+     static constexpr u64 remote_poll_interval = 1024;
+diff --git a/src/ee/ee_engine.h b/src/ee/ee_engine.h
+index 35a22a2..08cf46b 100644
+--- a/src/ee/ee_engine.h
++++ b/src/ee/ee_engine.h
+@@ -5,6 +5,7 @@
+ #include "ee/ee_state.h"
+ 
+ #include <functional>
++#include <optional>
+ #include <string_view>
+ #include <utility>
+ #include <vector>
+@@ -42,6 +43,12 @@ public:
+     virtual void watch_remote_reads(ReadCount) {}
+     virtual bool idle_polls_another_domain() const { return false; }
+ 
++    // What a load of a device register at a physical address would read `cycles_ahead` cycles
++    // after the running instruction, if nothing but time changes it before then; nothing if
++    // that can't be known. A loop waiting on a timer uses it to find the pass that ends it.
++    using FutureRead = std::function<std::optional<u64>(u32 address, u64 cycles_ahead)>;
++    virtual void watch_future_reads(FutureRead) {}
++
+     // How much of the last run an idle or poll loop skipped, rather than ran. The run reports it
+     // as spent, but where the skip ends depends on where the run was told to stop, so the EE
+     // goes idle from where it really got to, and the scheduler moves it on from there.
+diff --git a/src/ee/ee_interpreter.cpp b/src/ee/ee_interpreter.cpp
+index 1315d68..92c504a 100644
+--- a/src/ee/ee_interpreter.cpp
++++ b/src/ee/ee_interpreter.cpp
+@@ -253,6 +253,65 @@ bool stable_status_register(u32 address) {
+            address == 0x10003800 || address == 0x10003C00 || address == 0x12001000;
+ }
+ 
++// A timer's count. It changes with time, but while a slice runs only with time, since anything
++// else that changes it, a write, a compare or an overflow, is an event or comes from the EE.
++bool timer_count_register(u32 address) {
++    return address >= 0x10000000 && address < 0x10002000 && (address & 0x7FF) == 0;
++}
++
++bool is_load(EeOp op) {
++    switch (op) {
++    case EeOp::Lb:
++    case EeOp::Lbu:
++    case EeOp::Lh:
++    case EeOp::Lhu:
++    case EeOp::Lw:
++    case EeOp::Lwu:
++    case EeOp::Ld: return true;
++    default: return false;
++    }
++}
++
++u32 load_bytes(EeOp op) {
++    switch (op) {
++    case EeOp::Lb:
++    case EeOp::Lbu: return 1;
++    case EeOp::Lh:
++    case EeOp::Lhu: return 2;
++    case EeOp::Ld: return 8;
++    default: return 4;
++    }
++}
++
++// Writes a loaded value as the load would, sign-extended or not.
++void write_loaded(EeState& state, EeOp op, u32 reg, u64 value) {
++    switch (op) {
++    case EeOp::Lb: write_gpr(state, reg, static_cast<u64>(s64{static_cast<s8>(value)})); break;
++    case EeOp::Lh: write_gpr(state, reg, static_cast<u64>(s64{static_cast<s16>(value)})); break;
++    case EeOp::Lw: write_word(state, reg, static_cast<u32>(value)); break;
++    default: write_gpr(state, reg, value); break;
++    }
++}
++
++// Whether a branch a poll loop may hold is taken.
++bool branch_taken(const EeState& state, EeOp op, EeInstruction in) {
++    const u64 rs = low_doubleword(state, in.rs());
++    const s64 rs_signed = signed_doubleword(state, in.rs());
++    switch (op) {
++    case EeOp::Beq: return rs == low_doubleword(state, in.rt());
++    case EeOp::Bne: return rs != low_doubleword(state, in.rt());
++    case EeOp::Blez: return rs_signed <= 0;
++    case EeOp::Bgtz: return rs_signed > 0;
++    case EeOp::Bltz: return rs_signed < 0;
++    default: return rs_signed >= 0; // BGEZ
++    }
++}
++
++bool is_branch(EeOp op) {
++    return op == EeOp::Beq || op == EeOp::Bne || op == EeOp::Blez || op == EeOp::Bgtz ||
++           op == EeOp::Bltz || op == EeOp::Bgez;
++}
++
+ } // namespace
+ 
+ // Looks for a poll loop around the running load, or remembers what it found last time.
+@@ -314,7 +373,8 @@ void EeInterpreter::arm_poll_loop(EeState& state) {
+         const u32 address = state.gpr[load.base].words[0] + static_cast<u32>(load.offset);
+         const auto translation = translate_ee(state, address, EeAccess::Load, hint);
+         return translation && (translation->scratchpad || bus_.host(translation->address) ||
+-                               stable_status_register(translation->address));
++                               stable_status_register(translation->address) ||
++                               (future_read_ && timer_count_register(translation->address)));
+     };
+ 
+     if (loop && std::ranges::all_of(loop->loads, stable)) {
+@@ -331,6 +391,12 @@ void EeInterpreter::skip_poll_loop(EeState& state, u32 branch_address) {
+         return;
+     }
+     known_poll_.reset();
++    if (state.in_delay_slot && state.next_pc == poll_loop_->start && polls_timer(state)) {
++        const ArmedLoop loop = *poll_loop_;
++        poll_loop_.reset();
++        skip_timed_passes(state, loop.start, loop.branch);
++        return;
++    }
+     if (state.in_delay_slot && state.next_pc == poll_loop_->start) {
+         skipped_cycles_ = remaining_cycles_;
+         elapsed_cycles_ += remaining_cycles_;
+@@ -346,6 +412,134 @@ void EeInterpreter::skip_poll_loop(EeState& state, u32 branch_address) {
+     poll_loop_.reset();
+ }
+ 
++// Whether the armed loop's pass read a timer's count.
++bool EeInterpreter::polls_timer(EeState& state) {
++    return std::ranges::any_of(poll_reads_, [&](const PollRead& read) {
++        u32 hint = data_tlb_hint_;
++        const auto translation = translate_ee(state, read.address, EeAccess::Load, hint);
++        return translation && !translation->scratchpad &&
++               timer_count_register(translation->address);
++    });
++}
++
++// At the branch of a loop that waits on a timer, going round again: works out each pass to come
++// on a copy of the registers, and skips those that go round again, leaving the one that leaves
++// to run. Every read it works out stays before the slice's deadline, where an event could change
++// a count, and Count stays short of Compare, so the skipped passes are exactly what running them
++// would have done.
++void EeInterpreter::skip_timed_passes(EeState& state, u32 start, u32 branch) {
++    if (!future_read_ || trace_hook_ || breakpoint_ || ee_interrupt_pending(state)) {
++        return;
++    }
++
++    // A pass from here: the branch's delay slot, then the loop up to the branch.
++    struct Step {
++        EeOp op;
++        EeInstruction in;
++        u32 address;
++    };
++    std::array<Step, 18> pass{};
++    u32 length = 0;
++    u32 fetch_hint = fetch_tlb_hint_;
++    for (u32 at = branch + 4;; at = at == branch + 4 ? start : at + 4) {
++        const auto translation = translate_ee(state, at, EeAccess::Fetch, fetch_hint);
++        const u8* host = translation && !translation->scratchpad ? bus_.host(translation->address)
++                                                                  : nullptr;
++        if (host == nullptr || length == pass.size()) {
++            return;
++        }
++        u32 word;
++        std::memcpy(&word, host, sizeof(word));
++        const EeInstruction in{word};
++        const EeOp op = decode_ee(in);
++        if (!ee_poll_loop_may_hold(op, in)) {
++            return;
++        }
++        pass[length++] = {op, in, at};
++        if (at == branch) {
++            break;
++        }
++    }
++
++    const u64 until_compare = state.cop0[cop0::compare] - state.cop0[cop0::count] - 1;
++    const u64 budget = std::min(remaining_cycles_ > 0 ? remaining_cycles_ - 1 : 0, until_compare);
++
++    if (!scratch_) {
++        scratch_.emplace();
++    }
++    EeState& scratch = *scratch_;
++    scratch.gpr = state.gpr;
++    scratch.hi = state.hi;
++    scratch.lo = state.lo;
++    scratch.sa = state.sa;
++    auto kept_gpr = state.gpr;
++    u128 kept_hi = state.hi;
++    u128 kept_lo = state.lo;
++
++    const u32 running = executing_;
++    u32 data_hint = data_tlb_hint_;
++    u64 passes = 0;
++    bool stop = false;
++    while (!stop && (passes + 1) * length <= budget) {
++        for (u32 i = 0; i < length && !stop; ++i) {
++            const Step& step = pass[i];
++            if (is_load(step.op)) {
++                const u32 bytes = load_bytes(step.op);
++                const u32 address = static_cast<u32>(low_doubleword(scratch, step.in.rs()) +
++                                                     static_cast<u64>(step.in.signed_immediate()));
++                if (address % bytes != 0) {
++                    stop = true; // It would fault
++                    break;
++                }
++                const auto translation = translate_ee(state, address, EeAccess::Load, data_hint);
++                std::optional<u64> value;
++                if (!translation) {
++                } else if (translation->scratchpad) {
++                    u64 bits = 0;
++                    std::memcpy(&bits, state.scratchpad.data() + translation->address, bytes);
++                    value = bits;
++                } else if (const u8* host = bus_.host(translation->address); host != nullptr) {
++                    u64 bits = 0;
++                    std::memcpy(&bits, host, bytes);
++                    value = bits;
++                } else if (timer_count_register(translation->address)) {
++                    value = future_read_(translation->address, passes * length + i + 1);
++                }
++                if (!value) {
++                    stop = true;
++                    break;
++                }
++                write_loaded(scratch, step.op, step.in.rt(), *value);
++            } else if (is_branch(step.op)) {
++                const bool taken = branch_taken(scratch, step.op, step.in);
++                stop = step.address == branch ? !taken : taken;
++            } else {
++                execute(scratch, step.op, step.in, step.address);
++            }
++        }
++        if (!stop) {
++            kept_gpr = scratch.gpr;
++            kept_hi = scratch.hi;
++            kept_lo = scratch.lo;
++            ++passes;
++        }
++    }
++    executing_ = running;
++
++    if (passes == 0) {
++        return;
++    }
++    state.gpr = kept_gpr;
++    state.hi = kept_hi;
++    state.lo = kept_lo;
++    const u64 cycles = passes * length;
++    advance_ee_cycles(state, static_cast<u32>(cycles));
++    remaining_cycles_ -= cycles;
++    elapsed_cycles_ += cycles;
++    ++timed_skips_;
++    timed_passes_ += passes;
++}
++
+ // A load as the poll loop would make it, without its side effects on the interpreter. Poll loops
+ // only read memory and status registers, which reading doesn't change.
+ std::optional<u64> EeInterpreter::peek(EeState& state, u32 address, u32 bytes) {
+@@ -516,7 +710,7 @@ template <class T> T EeInterpreter::load(EeState& state, u32 address, EeAccess a
+         std::memcpy(&value, state.scratchpad.data() + target.address, sizeof(T));
+     } else {
+         if (access == EeAccess::Load && bus_.host(target.address) == nullptr &&
+-            stable_status_register(target.address)) {
++            (stable_status_register(target.address) || timer_count_register(target.address))) {
+             arm_poll_loop(state);
+         }
+         value = bus_.read<T>(target.address);
+diff --git a/src/ee/ee_interpreter.h b/src/ee/ee_interpreter.h
+index 21a5f67..4203269 100644
+--- a/src/ee/ee_interpreter.h
++++ b/src/ee/ee_interpreter.h
+@@ -37,6 +37,7 @@ public:
+     u64 run(EeState& state, u64 max_cycles) override;
+     bool ended_idle() const override { return ended_idle_; }
+     void watch_remote_reads(ReadCount count) override { remote_reads_ = std::move(count); }
++    void watch_future_reads(FutureRead read) override { future_read_ = std::move(read); }
+     bool idle_polls_another_domain() const override { return polls_remote_; }
+     u64 skipped_cycles() const override { return skipped_cycles_; }
+     void clear_idle() {
+@@ -89,7 +90,9 @@ public:
+     Counts counts() const override {
+         return {{"idle loops skipped", idle_skips_},
+                 {"poll loops skipped", poll_skips_},
+-                {"of them without a pass", known_poll_skips_}};
++                {"of them without a pass", known_poll_skips_},
++                {"timer waits shortened", timed_skips_},
++                {"passes of timer waits skipped", timed_passes_}};
+     }
+     void set_remaining_cycles(u64 cycles) override { remaining_cycles_ = cycles; }
+     void set_breakpoint(u32 address, Breakpoint action) override {
+@@ -105,6 +108,8 @@ private:
+     void skip_idle_loop(EeState& state, u32 branch_address);
+     void arm_poll_loop(EeState& state);
+     void skip_poll_loop(EeState& state, u32 branch_address);
++    bool polls_timer(EeState& state);
++    void skip_timed_passes(EeState& state, u32 start, u32 branch);
+ 
+     template <class T> T load(EeState& state, u32 address, EeAccess access = EeAccess::Load);
+     template <class T> void store(EeState& state, u32 address, T value);
+@@ -160,6 +165,14 @@ private:
+     u64 known_poll_skips_ = 0;
+     std::optional<u64> peek(EeState& state, u32 address, u32 bytes);
+ 
++    // A poll loop that reads a timer's count can't skip the slice, as its reads change with
++    // time, but every pass before the one that leaves can be: each is worked out on a copy of the
++    // registers, with the count a load would read then, and the first that would leave runs.
++    FutureRead future_read_;
++    std::optional<EeState> scratch_;
++    u64 timed_skips_ = 0;
++    u64 timed_passes_ = 0;
++
+     // What find_ee_poll_loop() said about each load, with the words it could have looked at,
+     // since a loop is looked for again each time it comes round. While those words stay the
+     // same, so does the answer, whatever the addresses map to.
+diff --git a/src/ee/ee_jit.h b/src/ee/ee_jit.h
+index 4402bd4..26233d0 100644
+--- a/src/ee/ee_jit.h
++++ b/src/ee/ee_jit.h
+@@ -36,6 +36,9 @@ public:
+     }
+     void forget_code() override;
+     bool ended_idle() const override { return interpreter_.ended_idle(); }
++    void watch_future_reads(FutureRead read) override {
++        interpreter_.watch_future_reads(std::move(read));
++    }
+     void watch_remote_reads(ReadCount count) override {
+         interpreter_.watch_remote_reads(std::move(count));
+     }
+diff --git a/src/ee/ee_poll_loop.cpp b/src/ee/ee_poll_loop.cpp
+index 203d984..a525392 100644
+--- a/src/ee/ee_poll_loop.cpp
++++ b/src/ee/ee_poll_loop.cpp
+@@ -204,3 +204,7 @@ std::optional<EePollLoop> find_ee_poll_loop(u32 load_address,
+     }
+     return loop;
+ }
++
++bool ee_poll_loop_may_hold(EeOp op, EeInstruction in) {
++    return effects_of(op, in).has_value();
++}
+diff --git a/src/ee/ee_poll_loop.h b/src/ee/ee_poll_loop.h
+index 70b834a..f2bde59 100644
+--- a/src/ee/ee_poll_loop.h
++++ b/src/ee/ee_poll_loop.h
+@@ -6,6 +6,9 @@
+ #include <optional>
+ #include <vector>
+ 
++enum class EeOp : u16;
++struct EeInstruction;
++
+ // A loop that only waits for something to change, such as
+ //
+ //     loop: lw   v0, 0(v1)     ; INTC_STAT
+@@ -31,3 +34,7 @@ struct EePollLoop {
+ // one pass to the next. `fetch` reads an instruction word, or returns nothing if it can't.
+ std::optional<EePollLoop> find_ee_poll_loop(u32 load_address,
+                                             const std::function<std::optional<u32>(u32)>& fetch);
++
++// Whether a poll loop may hold this instruction: a load, integer arithmetic that can't fault, a
++// branch that isn't likely, or a NOP.
++bool ee_poll_loop_may_hold(EeOp op, EeInstruction in);
+diff --git a/src/ee/ee_timers.cpp b/src/ee/ee_timers.cpp
+index 6f1bf23..75a3bf8 100644
+--- a/src/ee/ee_timers.cpp
++++ b/src/ee/ee_timers.cpp
+@@ -178,6 +178,22 @@ void EeTimers::raise_flag(u32 index, u32 flag) {
+     }
+ }
+ 
++std::optional<u32> EeTimers::count_at(u32 address, Tick time) const {
++    if (address < base_address || address >= base_address + mapped_size ||
++        (address - base_address) % timer_stride != count_register) {
++        return std::nullopt;
++    }
++    const Timer& timer = timers_[(address - base_address) / timer_stride];
++    if (!counts_by_time(timer)) {
++        return timer.count & counter_mask;
++    }
++    if (time < timer.updated_at) {
++        return std::nullopt;
++    }
++    const Tick counts = (time - timer.updated_at) / ticks_per_count(timer.mode);
++    return static_cast<u32>(timer.count + counts) & counter_mask;
++}
++
+ u128 EeTimers::read(u32 address, unsigned) {
+     const u32 index = (address - base_address) / timer_stride;
+     const u32 reg = (address - base_address) % timer_stride;
+diff --git a/src/ee/ee_timers.h b/src/ee/ee_timers.h
+index 5b9540a..db27a14 100644
+--- a/src/ee/ee_timers.h
++++ b/src/ee/ee_timers.h
+@@ -30,6 +30,10 @@ public:
+     void set_gate(Gate gate, bool high);
+ 
+     u128 read(u32 address, unsigned bytes) override;
++
++    // What a read of a count register at `address` would give at `time`, if no event or write
++    // comes first; nothing for any other register.
++    std::optional<u32> count_at(u32 address, Tick time) const;
+     void write(u32 address, unsigned bytes, u128 value) override;
+ 
+     // Called with the timer's number when its interrupt flags rise.
+diff --git a/src/machine/ps2.cpp b/src/machine/ps2.cpp
+index 2e0f362..2790cd0 100644
+--- a/src/machine/ps2.cpp
++++ b/src/machine/ps2.cpp
+@@ -168,6 +168,7 @@ Ps2 make_ps2(std::span<const u8> bios, Tick lookahead) {
+                    system_registers);
+ 
+     bus.before_device_access = [&ee] { ee.catch_up(); };
++    ee.timer_count_at = [&timers](u32 address, Tick time) { return timers.count_at(address, time); };
+     bus.after_device_access = [&ee] { ee.update_budget(); };
+     iop_intc.on_interrupt = [&iop](bool asserted) { iop.set_interrupt_line(asserted); };
+     iop_dmac.on_interrupt = [&iop_intc] { iop_intc.raise(IopIntc::dma); };
+diff --git a/tests/ee/interpreter_test.cpp b/tests/ee/interpreter_test.cpp
+index 88bb9da..15ce726 100644
+--- a/tests/ee/interpreter_test.cpp
++++ b/tests/ee/interpreter_test.cpp
+@@ -6,6 +6,8 @@
+ #include <catch2/matchers/catch_matchers_string.hpp>
+ #include <initializer_list>
+ #include <memory>
++#include <optional>
++#include <string_view>
+ #include <vector>
+ 
+ namespace {
+@@ -579,3 +581,95 @@ TEST_CASE("a poll loop skipped again without its pass ends as if the pass had ru
+     }
+     CHECK(kept.state.gpr[4].dwords[0] > 0);
+ }
++
++namespace {
++
++// A timer whose count goes up every `rate` cycles of the EE's time, which the test keeps as the
++// EE would: device accesses first bring it up to the running instruction.
++class CountingTimer : public IoDevice {
++public:
++    u64 now = 0;
++    u64 rate = 3;
++
++    u32 count_at(u64 time) const { return static_cast<u32>(time / rate) & 0xFFFF; }
++    u128 read(u32, unsigned) override {
++        u128 result{};
++        result.words[0] = count_at(now);
++        return result;
++    }
++    void write(u32, unsigned, u128) override {}
++};
++
++struct TimedCpu {
++    explicit TimedCpu(bool predicts) {
++        cpu.bus.map_device(0x10000000, Bus::page_size, timer);
++        cpu.bus.before_device_access = [this] { timer.now += cpu.interpreter.take_elapsed_cycles(); };
++        if (predicts) {
++            cpu.interpreter.watch_future_reads(
++                [this](u32 address, u64 ahead) -> std::optional<u64> {
++                    if (address != 0x10000000) {
++                        return std::nullopt;
++                    }
++                    timer.now += cpu.interpreter.take_elapsed_cycles();
++                    return timer.count_at(timer.now + ahead);
++                });
++        }
++    }
++    void run(u64 cycles) { timer.now += cpu.interpreter.run(cpu.state, cycles); }
++    u64 count(std::string_view name) const {
++        for (const auto& [counted, value] : cpu.interpreter.counts()) {
++            if (counted == name) {
++                return value;
++            }
++        }
++        return 0;
++    }
++
++    Cpu cpu;
++    CountingTimer timer;
++};
++
++} // namespace
++
++TEST_CASE("a loop waiting on a timer skips to the pass that leaves, as running it would") {
++    // Waits for the count to reach 400, keeping what it read and worked out, with work in the
++    // delay slot, then counts in $4.
++    const std::vector<u32> program = {
++        i_type(0x0F, 0, 3, 0x1000),  // lui $3, 0x1000
++        i_type(0x23, 3, 2, 0),       // loop: lw $2, 0($3), timer 0's count
++        r_type(0x23, 2, 6, 5),       // subu $5, $2, $6
++        i_type(0x0B, 5, 7, 400),     // sltiu $7, $5, 400
++        i_type(0x05, 7, 0, 0xFFFC),  // bne $7, $0, loop
++        addiu(8, 2, 1),              // addiu $8, $2, 1
++        addiu(4, 4, 1),              // done: addiu $4, $4, 1
++        i_type(0x04, 0, 0, 0xFFFE),  // b done
++        nop,
++    };
++
++    TimedCpu skipping{true};
++    TimedCpu running{false};
++    for (TimedCpu* timed : {&skipping, &running}) {
++        for (std::size_t i = 0; i < program.size(); ++i) {
++            timed->cpu.bus.write<u32>(code_base + static_cast<u32>(i * 4), program[i]);
++        }
++        timed->cpu.set(6, 0);
++        timed->cpu.state.cop0[cop0::compare] = 1000; // Reached while it waits
++    }
++
++    for (u64 cycles : {40, 7, 300, 1, 500, 33, 900, 64, 2000}) {
++        INFO("slice of " << cycles);
++        skipping.run(cycles);
++        running.run(cycles);
++        CHECK(skipping.timer.now == running.timer.now);
++        CHECK(skipping.cpu.state.pc == running.cpu.state.pc);
++        CHECK(skipping.cpu.state.in_delay_slot == running.cpu.state.in_delay_slot);
++        CHECK(skipping.cpu.state.cop0 == running.cpu.state.cop0);
++        for (u32 reg = 0; reg < 32; ++reg) {
++            INFO("register " << reg);
++            CHECK(skipping.cpu.state.gpr[reg].dwords[0] == running.cpu.state.gpr[reg].dwords[0]);
++        }
++    }
++    CHECK(running.cpu.reg(4) > 0);
++    CHECK(skipping.count("timer waits shortened") > 0);
++    CHECK(running.count("timer waits shortened") == 0);
++}

@@ -1,0 +1,24 @@
+diff --git a/src/machine/ps2.cpp b/src/machine/ps2.cpp
+index b1cf88e..c348927 100644
+--- a/src/machine/ps2.cpp
++++ b/src/machine/ps2.cpp
+@@ -4,6 +4,7 @@
+ #include "ee/ee_jit.h"
+ #include "vu/vu_arithmetic.h"
+ 
++#include <cstdlib>
+ #include <algorithm>
+ #include <cassert>
+ #include <memory>
+@@ -236,7 +237,11 @@ Ps2 make_ps2(std::span<const u8> bios, Tick lookahead, Ps2Layout layout) {
+     const auto write_gs = m.link(&gif, &gs, [&gs](u8 address, u32 low, u32 high) {
+         gs.write_register(address, (u64{high} << 32) | low);
+     });
++    static const bool probe_drop = std::getenv("PROBE_DROP_GS_WRITES") != nullptr;
+     gif.on_gs_write = [write_gs](u8 address, u64 value) {
++        if (probe_drop) {
++            return;
++        }
+         write_gs(address, static_cast<u32>(value), static_cast<u32>(value >> 32));
+     };
+     // Downloads come out of the GS by reading it, from the EE through the GIF's FIFO, or from

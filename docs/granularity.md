@@ -71,7 +71,7 @@ was the later one, counted from now as the limit is. Every check and frame staye
 the fix, the playable machine takes the DMAC's 64 too: SotC 45.1% to 47.2% of real speed
 (0a9572f9, the same threaded, on one thread and cut short), GT4 47.7% to 52.3%, FFX's ruins 97.8%
 to 100.2%, Tekken Tag 118.1% to 123.1%, the rest 2% to 3%; their frames the same. *First:* the coarse-movement bound
-(`build/experiments/2026-11-26/data-movement-switches.diff`, 6.3% done wrongly) shows the steps
+(`experiments/2026-11-26/data-movement-switches.diff`, 6.3% done wrongly) shows the steps
 alone save little while the machinery around each step stays; A1 is worth most with A2.
 
 **A2. Coarse time, exact order.** Every event keeps its place in order, but in realtime
@@ -99,7 +99,7 @@ program's reads are known from its region (vu-programs.md), or recorded as it ru
 time. *Checked by:* the capture replays, and every frame hash, unchanged. *First:* the hit rate
 on the 510 captures (`scripts/vu-captures --keep`): how many starts repeat program and inputs, and
 what hashing costs against running.
-*Measured, 2026-11-26, and closed* (`build/experiments/2026-11-26/vu1-memo-probe.diff`, VU1
+*Measured, 2026-11-26, and closed* (`experiments/2026-11-26/vu1-memo-probe.diff`, VU1
 interpreted, 20 s, each program's run keyed and compared with the last 64K): keyed on the program
 and every word of memory it read before writing it (PATH1's reads included), SotC's 8.5 million
 programs repeated 6.7% of the time, GT4's 1.1 million 56.7%; with the VF and VI values each pair
@@ -231,7 +231,7 @@ pace and, barely, SotC's.
 - **VU1's own code, tried and not taken, 2026-11-27:** the MAC kept in vector form until the
   status is written (about eight host instructions an operation fewer), and VF registers' values
   remembered from one instruction to the next rather than stored and loaded again, each exact and
-  neither faster (diffs and numbers in `build/experiments/2026-11-27/`). Keeping the constants
+  neither faster (diffs and numbers in `experiments/2026-11-27/`). Keeping the constants
   across groups whose fallbacks can't write the registers made SotC 5% slower: the code is held
   back by the registers the host has, not by the work around each operation, nor by results
   going through memory. What would pay there is fewer values live at once, or an allocator that
@@ -270,7 +270,7 @@ layout, as `--one-thread` is now. *First:* after A1 and A2, the same bound again
 ### D. The EE
 
 **D10. Traces and registers across blocks.** Blocks average five instructions, the EE's own
-problem of grain. The pass that keeps registers across blocks (`build/stage3-pass`, Sonic +5%)
+problem of grain. The pass that keeps registers across blocks (`experiments/stage3-pass`, Sonic +5%)
 waits for traces through branches (jit-ir.md). Exact; every machine with the JIT gains.
 
 **D11. The kernel's paths compiled.** Interrupts, ERET, SYSCALL and COP0's moves go to the

@@ -1,0 +1,406 @@
+diff --git a/src/gs/vulkan/gpu_drawing.cpp b/src/gs/vulkan/gpu_drawing.cpp
+index 114067f..1200e57 100644
+--- a/src/gs/vulkan/gpu_drawing.cpp
++++ b/src/gs/vulkan/gpu_drawing.cpp
+@@ -11,6 +11,8 @@ namespace {
+ 
+ constexpr std::size_t most_in_a_batch = 2048;
+ constexpr std::size_t page_bytes = Vram::size / VramPages::count;
++// How often a thread with tasks set aside and nothing else to do looks for their pages.
++constexpr std::chrono::microseconds set_aside_poll{200};
+ 
+ } // namespace
+ 
+@@ -105,35 +107,137 @@ void GpuDrawing::run(const std::stop_token& stop) {
+     for (;;) {
+         {
+             std::unique_lock lock{mutex_};
+-            if (!work_ready_.wait(lock, stop, [this] { return !queue_.empty(); })) {
+-                return;
++            if (set_aside_.empty()) {
++                if (!work_ready_.wait(lock, stop, [this] { return !queue_.empty(); })) {
++                    return;
++                }
++            } else if (!work_ready_.wait_for(lock, stop, set_aside_poll,
++                                             [this] { return !queue_.empty(); })) {
++                if (stop.stop_requested()) {
++                    return;
++                }
++                lock.unlock();
++                const auto started = std::chrono::steady_clock::now();
++                const std::size_t ran = run_set_aside(false);
++                drawing_.fetch_add((std::chrono::steady_clock::now() - started).count(),
++                                   std::memory_order_relaxed);
++                if (ran != 0) {
++                    {
++                        const std::lock_guard done_lock{mutex_};
++                        completed_ += ran;
++                    }
++                    done_.notify_all();
++                }
++                continue;
+             }
+             std::swap(jobs, queue_);
+         }
+         const auto started = std::chrono::steady_clock::now();
++        std::size_t done = 0;
+         for (const Job& job : jobs) {
++            ++done;
+             switch (job.kind) {
+             case Job::Kind::draw: draw(job.primitive, job.clut); break;
+             case Job::Kind::upload: upload(*job.upload); break;
+             case Job::Kind::clut_load: load_clut(*job.clut_load); break;
+             case Job::Kind::finish: bring_everything_back(); break;
+             case Job::Kind::task:
+-                bring_back(job.pages);
+-                (*job.task)(vram_);
++                if (!run_task(job)) {
++                    --done; // It counts once it runs
++                }
+                 break;
+             }
+         }
++        done += run_set_aside(false);
+         drawing_.fetch_add((std::chrono::steady_clock::now() - started).count(),
+                            std::memory_order_relaxed);
+         {
+             const std::lock_guard lock{mutex_};
+-            completed_ += jobs.size();
++            completed_ += done;
+         }
+         done_.notify_all();
+         jobs.clear();
+     }
+ }
+ 
++bool GpuDrawing::run_task(const Job& job) {
++    if (set_aside_.empty() && !job.pages.overlaps(drawn_)) {
++        (*job.task)(vram_);
++        return true;
++    }
++    std::size_t copy = no_copy;
++    if (!job.pages.empty()) {
++        // Lines of one picture read the same pages, which nothing has drawn over since. The latest
++        // copy keeps them until another copy is taken into it, whether or not tasks still read it.
++        const bool reusable = latest_copy_ != no_copy &&
++                              (job.pages.pages & ~copies_[latest_copy_].pages.pages).none() &&
++                              !job.pages.overlaps(written_since_copy_);
++        copy = reusable ? latest_copy_ : snapshot(job.pages);
++        ++copies_[copy].users;
++    }
++    set_aside_.push_back({job.task, copy});
++    return false;
++}
++
++// Takes a copy of these pages as they are now, among the draws: the GPU's read back once the
++// batch so far is drawn, and the CPU's at once. Waits for tasks set aside before it if every copy
++// is in use.
++std::size_t GpuDrawing::snapshot(const VramPages& pages) {
++    // Any copy no task reads, the latest included, since this one replaces it.
++    auto free = std::ranges::find_if(copies_, [](const Copy& copy) { return copy.users == 0; });
++    while (free == copies_.end()) {
++        const std::size_t ran = run_set_aside(true);
++        {
++            const std::lock_guard lock{mutex_};
++            completed_ += ran;
++        }
++        done_.notify_all();
++        free = std::ranges::find_if(copies_, [](const Copy& copy) { return copy.users == 0; });
++    }
++    Copy& copy = *free;
++    VramPages on_gpu;
++    on_gpu.pages = pages.pages & drawn_.pages;
++    for (u32 page = 0; page < VramPages::count; ++page) {
++        if (pages.pages.test(page) && !on_gpu.pages.test(page)) {
++            std::memcpy(copy.vram.data() + page * page_bytes, vram_.data() + page * page_bytes,
++                        page_bytes);
++        }
++    }
++    copy.pages = pages;
++    copy.reading = !on_gpu.empty();
++    if (copy.reading) {
++        flush();
++        copy.read = gpu_.start_read(on_gpu);
++    }
++    latest_copy_ = static_cast<std::size_t>(free - copies_.begin());
++    written_since_copy_ = {};
++    return latest_copy_;
++}
++
++std::size_t GpuDrawing::run_set_aside(bool wait) {
++    std::size_t ran = 0;
++    while (!set_aside_.empty()) {
++        const SetAside& next = set_aside_.front();
++        if (next.copy != no_copy) {
++            Copy& copy = copies_[next.copy];
++            if (copy.reading) {
++                if (!wait && !gpu_.read_landed(copy.read)) {
++                    break;
++                }
++                gpu_.take_read(copy.read, std::span<u8>{copy.vram.data(), Vram::size});
++                copy.reading = false;
++            }
++        }
++        (*next.task)(next.copy != no_copy ? copies_[next.copy].vram : vram_);
++        if (next.copy != no_copy) {
++            --copies_[next.copy].users;
++        }
++        set_aside_.pop_front();
++        ++ran;
++    }
++    return ran;
++}
++
+ const VramPages& GpuDrawing::targets_of(const GsPrimitive& primitive) {
+     // A sprite's targets follow its vertices.
+     if (primitive.type == GsPrimitiveType::Sprite) {
+@@ -224,11 +328,13 @@ void GpuDrawing::draw(const GsPrimitive& primitive, const std::shared_ptr<const
+     if (needs_cpu(primitive)) {
+         bring_everything_back();
+         software_.draw(primitive, vram_, *clut);
++        written_since_copy_.add(targets_of(primitive));
+         return;
+     }
+     make_gpu_current();
+ 
+     const VramPages& targets = targets_of(primitive);
++    written_since_copy_.add(targets);
+     const VramPages& reads = reads_of(primitive);
+ 
+     // One that samples its own targets reads them as they were before it began, from a copy
+@@ -280,6 +386,7 @@ void GpuDrawing::upload(const GsUpload& upload) {
+     }
+     gpu_.upload(upload);
+     upload.apply(vram_);
++    written_since_copy_.add(upload.pages);
+     for (u32 page = 0; page < VramPages::count; ++page) {
+         if (upload.pages.pages.test(page) && !drawn_.pages.test(page)) {
+             std::memcpy(gpu_copy_.data() + page * page_bytes, vram_.data() + page * page_bytes,
+diff --git a/src/gs/vulkan/gpu_drawing.h b/src/gs/vulkan/gpu_drawing.h
+index d2ac71d..388f5fa 100644
+--- a/src/gs/vulkan/gpu_drawing.h
++++ b/src/gs/vulkan/gpu_drawing.h
+@@ -8,6 +8,7 @@
+ 
+ #include <atomic>
+ #include <condition_variable>
++#include <deque>
+ #include <memory>
+ #include <mutex>
+ #include <thread>
+@@ -72,6 +73,13 @@ private:
+     void flush();
+     void make_gpu_current();
+     void bring_back(const VramPages& pages);
++    // Runs a task now, or, if it needs pages the GPU has drawn or one before it is waiting,
++    // sets it aside with a copy of its pages as they are now, and returns false.
++    bool run_task(const Job& job);
++    std::size_t snapshot(const VramPages& pages);
++    // Runs the tasks set aside whose pages have come back, in turn, or all of them, waiting.
++    // Returns how many ran.
++    std::size_t run_set_aside(bool wait);
+     bool needs_cpu(const GsPrimitive& primitive);
+     const VramPages& targets_of(const GsPrimitive& primitive);
+     const VramPages& reads_of(const GsPrimitive& primitive);
+@@ -108,6 +116,26 @@ private:
+     std::size_t submitted_ = 0; // Only the GS's thread uses this.
+     std::size_t completed_ = 0;
+ 
++    // Tasks set aside until the pages they read come back from the GPU, so that this thread goes
++    // on drawing meanwhile, and the copies they read. A copy holds the pages that were on the
++    // GPU, read back after the draws before the task, and the rest as the CPU had them then.
++    struct Copy {
++        Vram vram;
++        VramPages pages;
++        std::size_t read = 0; // The GPU's read back, while `reading`
++        bool reading = false;
++        u32 users = 0; // Tasks set aside that read it
++    };
++    struct SetAside {
++        std::shared_ptr<const Task> task;
++        std::size_t copy; // Or no_copy, for a task that reads nothing
++    };
++    static constexpr std::size_t no_copy = ~std::size_t{0};
++    std::array<Copy, GpuVram::reads_in_flight> copies_;
++    std::deque<SetAside> set_aside_;
++    std::size_t latest_copy_ = no_copy;
++    VramPages written_since_copy_; // Pages drawn or written since the latest copy was taken
++
+     std::atomic<std::chrono::nanoseconds::rep> drawing_{0};
+     std::chrono::nanoseconds waiting_{}; // Only the GS's thread uses this.
+ 
+diff --git a/src/gs/vulkan/gpu_vram.cpp b/src/gs/vulkan/gpu_vram.cpp
+index 3884bdd..ea5815e 100644
+--- a/src/gs/vulkan/gpu_vram.cpp
++++ b/src/gs/vulkan/gpu_vram.cpp
+@@ -9,6 +9,7 @@
+ #include <algorithm>
+ #include <array>
+ #include <cstring>
++#include <stdexcept>
+ #include <vector>
+ 
+ namespace {
+@@ -155,6 +156,9 @@ GpuVram::~GpuVram() {
+     tables_.destroy(context_);
+     staging_.destroy(context_);
+     readback_.destroy(context_);
++    for (Read& read : reads_) {
++        read.buffer.destroy(context_);
++    }
+     snapshot_.destroy(context_);
+     vram_.destroy(context_);
+ }
+@@ -417,6 +421,54 @@ void GpuVram::read_pages(const VramPages& pages, std::span<u8> into) {
+     }
+ }
+ 
++std::size_t GpuVram::start_read(const VramPages& pages) {
++    constexpr VkDeviceSize page_bytes = 8192;
++    const auto free = std::ranges::find_if(reads_, [](const Read& read) { return !read.busy; });
++    if (free == reads_.end()) {
++        throw std::logic_error{"every read back is in flight"};
++    }
++    Read& read = *free;
++    if (read.buffer.buffer == VK_NULL_HANDLE) {
++        read.buffer = VulkanBuffer::make(context_, Vram::size, storage,
++                                         VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
++                                             VK_MEMORY_PROPERTY_HOST_CACHED_BIT);
++    }
++    std::vector<VkBufferCopy> regions;
++    for (u32 page = 0; page < VramPages::count; ++page) {
++        if (pages.pages.test(page)) {
++            regions.push_back({page * page_bytes, page * page_bytes, page_bytes});
++        }
++    }
++    VkCommandBuffer commands = context_.recording();
++    barrier(commands);
++    if (!regions.empty()) {
++        vkCmdCopyBuffer(commands, vram_.buffer, read.buffer.buffer,
++                        static_cast<u32>(regions.size()), regions.data());
++    }
++    read.pages = pages;
++    read.ticket = context_.kick_with_ticket();
++    read.busy = true;
++    return static_cast<std::size_t>(free - reads_.begin());
++}
++
++bool GpuVram::read_landed(std::size_t read) {
++    return context_.finished(reads_[read].ticket);
++}
++
++void GpuVram::take_read(std::size_t index, std::span<u8> into) {
++    constexpr std::size_t page_bytes = 8192;
++    Read& read = reads_[index];
++    context_.wait(read.ticket);
++    read.buffer.invalidate(context_);
++    for (u32 page = 0; page < VramPages::count; ++page) {
++        if (read.pages.pages.test(page)) {
++            std::memcpy(into.data() + page * page_bytes,
++                        static_cast<const u8*>(read.buffer.mapped) + page * page_bytes, page_bytes);
++        }
++    }
++    read.busy = false;
++}
++
+ void GpuVram::write_pages(const VramPages& pages, std::span<const u8> from) {
+     constexpr VkDeviceSize page_bytes = 8192;
+     std::vector<VkBufferCopy> regions;
+diff --git a/src/gs/vulkan/gpu_vram.h b/src/gs/vulkan/gpu_vram.h
+index e3aea71..3baccf7 100644
+--- a/src/gs/vulkan/gpu_vram.h
++++ b/src/gs/vulkan/gpu_vram.h
+@@ -40,6 +40,16 @@ public:
+ 
+     VkBuffer buffer() const { return vram_.buffer; }
+ 
++    // Starts copying these pages back to the host, after everything recorded so far, without
++    // waiting, and returns which of the reads in flight it is; there are `reads_in_flight` at
++    // most, so one must be taken before another can start. read_landed() says whether it has
++    // come back, and take_read() copies its pages into the same places in `into`, waiting for it
++    // first if need be, which frees it.
++    static constexpr std::size_t reads_in_flight = 4;
++    std::size_t start_read(const VramPages& pages);
++    bool read_landed(std::size_t read);
++    void take_read(std::size_t read, std::span<u8> into);
++
+     // Copies these pages aside, after everything recorded so far, for a primitive that samples
+     // its own targets to read its texture from.
+     void snapshot(const VramPages& pages);
+@@ -69,6 +79,13 @@ private:
+     VulkanBuffer snapshot_; // The pages a primitive that samples its own targets reads
+     VulkanBuffer staging_;  // Host-visible, as large as VRAM, for copies to the GPU
+     VulkanBuffer readback_; // The same, cached, for copies back, which the CPU reads
++    struct Read {
++        VulkanBuffer buffer; // Like readback_, made when first needed
++        VramPages pages;
++        u64 ticket = 0;
++        bool busy = false;
++    };
++    std::array<Read, reads_in_flight> reads_;
+     VulkanBuffer tables_;   // Every format's page table, one after another
+     VulkanBuffer formats_;  // Where each format's table starts, and its shape
+     // Upload pixels, primitives, CLUTs, tiles and tile lists, in that order.
+diff --git a/src/gs/vulkan/vulkan_context.cpp b/src/gs/vulkan/vulkan_context.cpp
+index d1aa596..a450300 100644
+--- a/src/gs/vulkan/vulkan_context.cpp
++++ b/src/gs/vulkan/vulkan_context.cpp
+@@ -194,9 +194,32 @@ void VulkanContext::kick() {
+                         .pCommandBuffers = &buffers_[next_]};
+     check(vkQueueSubmit(queue_, 1, &submit, fences_[next_]), "vkQueueSubmit");
+     running_[next_] = true;
++    ticket_of_[next_] = ++kicks_;
+     next_ = (next_ + 1) % slots;
+ }
+ 
++u64 VulkanContext::kick_with_ticket() {
++    kick();
++    return kicks_;
++}
++
++// A ticket's buffer is done once its fence is; a slot that has run a later kick since waited for
++// it before reuse.
++bool VulkanContext::finished(u64 ticket) {
++    const std::size_t slot = (ticket + slots - 1) % slots;
++    if (ticket == 0 || ticket_of_[slot] != ticket || !running_[slot]) {
++        return true;
++    }
++    return vkGetFenceStatus(device_, fences_[slot]) == VK_SUCCESS;
++}
++
++void VulkanContext::wait(u64 ticket) {
++    const std::size_t slot = (ticket + slots - 1) % slots;
++    if (ticket != 0 && ticket_of_[slot] == ticket) {
++        wait_for(slot);
++    }
++}
++
+ void VulkanContext::submit() {
+     kick();
+     for (std::size_t slot = 0; slot < slots; ++slot) {
+diff --git a/src/gs/vulkan/vulkan_context.h b/src/gs/vulkan/vulkan_context.h
+index 3e04fab..9820821 100644
+--- a/src/gs/vulkan/vulkan_context.h
++++ b/src/gs/vulkan/vulkan_context.h
+@@ -44,6 +44,12 @@ public:
+     // Runs everything recorded, and waits for all of it to finish.
+     void submit();
+ 
++    // Starts what's recorded running, as kick() does, and returns a ticket for it: finished()
++    // says whether that and everything before it has finished, and wait() waits for it.
++    u64 kick_with_ticket();
++    bool finished(u64 ticket);
++    void wait(u64 ticket);
++
+     // Records more commands, then runs everything recorded and waits.
+     template <typename Record> void run(Record&& record) {
+         record(recording());
+@@ -78,6 +84,8 @@ private:
+     std::array<VkFence, slots> fences_{};
+     std::array<bool, slots> running_{};
+     std::size_t next_ = 0; // The slot to record into next, in turn
++    u64 kicks_ = 0;        // Buffers started so far, which number the tickets
++    std::array<u64, slots> ticket_of_{}; // Which kick each slot last ran
+     bool recording_ = false;
+     VkDescriptorPool descriptor_pool_ = VK_NULL_HANDLE;
+     VkPhysicalDeviceMemoryProperties memory_{};

@@ -1,0 +1,453 @@
+diff --git a/src/ee/ee.cpp b/src/ee/ee.cpp
+index e554292..3e18ddc 100644
+--- a/src/ee/ee.cpp
++++ b/src/ee/ee.cpp
+@@ -9,14 +9,19 @@
+ 
+ Ee::Ee(Scheduler& scheduler, std::unique_ptr<EeEngine> engine)
+     : Process{scheduler, "ee", ticks_per_ee_cycle}, engine_{std::move(engine)} {
+-    engine_->watch_remote_reads([this] { return remote_reads(); });
++    watch(*engine_);
++}
++
++void Ee::watch(EeEngine& engine) {
++    engine.watch_remote_reads([this] { return remote_reads(); });
++    engine.watch_happenings([this] { return happenings(); });
+ }
+ 
+ void Ee::main() {
+     for (;;) {
+         if (next_engine_) {
+             engine_ = std::move(next_engine_);
+-            engine_->watch_remote_reads([this] { return remote_reads(); });
++            watch(*engine_);
+         }
+         u64 spent = 0;
+         {
+diff --git a/src/ee/ee.h b/src/ee/ee.h
+index 6605ea3..e68926f 100644
+--- a/src/ee/ee.h
++++ b/src/ee/ee.h
+@@ -46,6 +46,9 @@ public:
+     void update_budget();
+ 
+ private:
++    // Gives an engine the counts it watches.
++    void watch(EeEngine& engine);
++
+     // How long a loop polling another domain's register, such as SIF's flags or the GS's CSR,
+     // stays idle before reading it again: about 3.5 µs, under a quarter of a scanline.
+     static constexpr u64 remote_poll_interval = 1024;
+diff --git a/src/ee/ee_engine.h b/src/ee/ee_engine.h
+index 35a22a2..3ae937c 100644
+--- a/src/ee/ee_engine.h
++++ b/src/ee/ee_engine.h
+@@ -40,6 +40,8 @@ public:
+     // during it. Such a loop can't hear of a change there, so the EE looks again before long.
+     using ReadCount = std::function<u64()>;
+     virtual void watch_remote_reads(ReadCount) {}
++    // Counts events and other changes in the EE's domain, which can change what the EE reads.
++    virtual void watch_happenings(ReadCount) {}
+     virtual bool idle_polls_another_domain() const { return false; }
+ 
+     // How much of the last run an idle or poll loop skipped, rather than ran. The run reports it
+diff --git a/src/ee/ee_interpreter.cpp b/src/ee/ee_interpreter.cpp
+index 1315d68..52a08a9 100644
+--- a/src/ee/ee_interpreter.cpp
++++ b/src/ee/ee_interpreter.cpp
+@@ -205,6 +205,8 @@ u64 EeInterpreter::run(EeState& state, u64 max_cycles) {
+     polls_remote_ = false;
+     skipped_cycles_ = 0;
+     no_poll_loop_at_.reset();
++    no_repeat_at_.reset();
++    repeat_.reset();
+     if (skip_known_poll(state)) {
+         return take_elapsed_cycles();
+     }
+@@ -300,13 +302,24 @@ std::optional<EePollLoop> EeInterpreter::find_poll_loop(EeState& state) {
+ 
+ // Called on a read of a stable status register, which may be a poll loop's.
+ void EeInterpreter::arm_poll_loop(EeState& state) {
+-    if (trace_hook_ || poll_loop_ || no_poll_loop_at_ == executing_) {
++    if (trace_hook_ || breakpoint_ || poll_loop_) {
++        return;
++    }
++    if (repeat_) {
++        if (repeat_->at == executing_) {
++            skip_repeats(state);
++        }
++        return;
++    }
++    if (no_poll_loop_at_ == executing_) {
++        watch_for_repeat(state);
+         return;
+     }
+ 
+     const auto loop = find_poll_loop(state);
+     if (!loop) {
+         no_poll_loop_at_ = executing_;
++        watch_for_repeat(state);
+         return;
+     }
+     const auto stable = [&](const EePollLoop::Load& load) {
+@@ -324,6 +337,74 @@ void EeInterpreter::arm_poll_loop(EeState& state) {
+     }
+ }
+ 
++namespace {
++
++// What a repeating pass may run besides a poll loop's instructions: jumps, calls and returns,
++// and branches likely, none of which touches memory or anything but registers.
++bool repeat_may_run(EeOp op, EeInstruction in) {
++    switch (op) {
++    case EeOp::J:
++    case EeOp::Jal:
++    case EeOp::Jr:
++    case EeOp::Jalr:
++    case EeOp::Beql:
++    case EeOp::Bnel:
++    case EeOp::Blezl:
++    case EeOp::Bgtzl:
++    case EeOp::Bltzl:
++    case EeOp::Bgezl: return true;
++    default: return ee_poll_loop_may_hold(op, in);
++    }
++}
++
++} // namespace
++
++// Starts watching the pass from the running load, a status register's, for whether it repeats.
++void EeInterpreter::watch_for_repeat(EeState& state) {
++    if (no_repeat_at_ == executing_) {
++        return;
++    }
++    repeat_ = Repeat{executing_,
++                     state.gpr,
++                     state.hi,
++                     state.lo,
++                     state.sa,
++                     state.pc,
++                     state.next_pc,
++                     remote_reads_ ? remote_reads_() : 0,
++                     happenings_ ? happenings_() : 0};
++}
++
++// Back at the watched load: if the pass left everything as it found it, skips as many more
++// passes as fit before the slice's deadline and before Count reaches Compare.
++void EeInterpreter::skip_repeats(EeState& state) {
++    const Repeat repeat = *repeat_;
++    repeat_.reset();
++
++    const bool same = std::memcmp(state.gpr.data(), repeat.gpr.data(), sizeof(repeat.gpr)) == 0 &&
++                      state.hi.dwords == repeat.hi.dwords &&
++                      state.lo.dwords == repeat.lo.dwords && state.sa == repeat.sa &&
++                      state.pc == repeat.pc && state.next_pc == repeat.next_pc &&
++                      (!remote_reads_ || remote_reads_() == repeat.remote_reads) &&
++                      (!happenings_ || happenings_() == repeat.happenings);
++    if (!same || repeat.steps == 0 || ee_interrupt_pending(state)) {
++        no_repeat_at_ = repeat.at;
++        return;
++    }
++
++    const u64 until_compare = state.cop0[cop0::compare] - state.cop0[cop0::count] - 1;
++    const u64 budget = std::min(remaining_cycles_ > 0 ? remaining_cycles_ - 1 : 0, until_compare);
++    const u64 cycles = budget / repeat.steps * repeat.steps;
++    if (cycles == 0) {
++        return;
++    }
++    advance_ee_cycles(state, static_cast<u32>(cycles));
++    remaining_cycles_ -= cycles;
++    elapsed_cycles_ += cycles;
++    ++repeat_skips_;
++    repeat_cycles_ += cycles;
++}
++
+ // At an armed loop's branch: going round again would only read the same again until an event
+ // runs, which happens between slices, so the rest of the slice is spent at once.
+ void EeInterpreter::skip_poll_loop(EeState& state, u32 branch_address) {
+@@ -449,6 +530,7 @@ void EeInterpreter::step(EeState& state) {
+     tick_ee_cycle(state);
+ 
+     if (ee_interrupt_pending(state)) {
++        repeat_.reset();
+         take_ee_exception(state, EeException::Interrupt, address, in_delay_slot);
+         return;
+     }
+@@ -467,8 +549,16 @@ void EeInterpreter::step(EeState& state) {
+         state.pc = state.next_pc;
+         state.next_pc += 4;
+ 
+-        execute(state, decode_ee(in), in, address);
++        const EeOp op = decode_ee(in);
++        if (repeat_) {
++            constexpr u32 longest_repeat = 256;
++            if (++repeat_->steps > longest_repeat || !repeat_may_run(op, in)) {
++                repeat_.reset();
++            }
++        }
++        execute(state, op, in, address);
+     } catch (const GuestException& guest) {
++        repeat_.reset();
+         take_ee_exception(state, guest.exception, address, in_delay_slot);
+     }
+ }
+@@ -515,9 +605,12 @@ template <class T> T EeInterpreter::load(EeState& state, u32 address, EeAccess a
+     if (target.scratchpad) {
+         std::memcpy(&value, state.scratchpad.data() + target.address, sizeof(T));
+     } else {
+-        if (access == EeAccess::Load && bus_.host(target.address) == nullptr &&
+-            stable_status_register(target.address)) {
+-            arm_poll_loop(state);
++        if (access == EeAccess::Load && bus_.host(target.address) == nullptr) {
++            if (stable_status_register(target.address)) {
++                arm_poll_loop(state);
++            } else {
++                repeat_.reset();
++            }
+         }
+         value = bus_.read<T>(target.address);
+     }
+diff --git a/src/ee/ee_interpreter.h b/src/ee/ee_interpreter.h
+index 21a5f67..ab4e04b 100644
+--- a/src/ee/ee_interpreter.h
++++ b/src/ee/ee_interpreter.h
+@@ -37,6 +37,7 @@ public:
+     u64 run(EeState& state, u64 max_cycles) override;
+     bool ended_idle() const override { return ended_idle_; }
+     void watch_remote_reads(ReadCount count) override { remote_reads_ = std::move(count); }
++    void watch_happenings(ReadCount count) override { happenings_ = std::move(count); }
+     bool idle_polls_another_domain() const override { return polls_remote_; }
+     u64 skipped_cycles() const override { return skipped_cycles_; }
+     void clear_idle() {
+@@ -44,6 +45,8 @@ public:
+         polls_remote_ = false;
+         skipped_cycles_ = 0;
+         no_poll_loop_at_.reset();
++        no_repeat_at_.reset();
++        repeat_.reset();
+     }
+ 
+     // For a JIT, which runs most code itself and hands the rest over. These keep the same counts
+@@ -68,8 +71,9 @@ public:
+     // that was just reached without a fault, since a failed translation records the fault.
+     std::optional<EeTranslation> data_translation(EeState& state, u32 address, EeAccess access);
+     bool tracing() const { return trace_hook_ != nullptr; }
+-    // Whether a poll loop is under way, which the interpreter must finish, as only it skips them.
+-    bool poll_armed() const { return poll_loop_.has_value(); }
++    // Whether a poll loop is under way, or a pass that may repeat is being watched, which the
++    // interpreter must finish, as only it skips them.
++    bool poll_armed() const { return poll_loop_.has_value() || repeat_.has_value(); }
+     // Skips the rest of the slice at once if the run starts where a poll loop was just skipped,
+     // and every load it makes would read what the last pass did, so that the pass would go the
+     // same way again. Returns whether it did.
+@@ -89,7 +93,9 @@ public:
+     Counts counts() const override {
+         return {{"idle loops skipped", idle_skips_},
+                 {"poll loops skipped", poll_skips_},
+-                {"of them without a pass", known_poll_skips_}};
++                {"of them without a pass", known_poll_skips_},
++                {"repeating passes found", repeat_skips_},
++                {"cycles of repeating passes skipped", repeat_cycles_}};
+     }
+     void set_remaining_cycles(u64 cycles) override { remaining_cycles_ = cycles; }
+     void set_breakpoint(u32 address, Breakpoint action) override {
+@@ -105,6 +111,8 @@ private:
+     void skip_idle_loop(EeState& state, u32 branch_address);
+     void arm_poll_loop(EeState& state);
+     void skip_poll_loop(EeState& state, u32 branch_address);
++    void watch_for_repeat(EeState& state);
++    void skip_repeats(EeState& state);
+ 
+     template <class T> T load(EeState& state, u32 address, EeAccess access = EeAccess::Load);
+     template <class T> void store(EeState& state, u32 address, T value);
+@@ -160,6 +168,32 @@ private:
+     u64 known_poll_skips_ = 0;
+     std::optional<u64> peek(EeState& state, u32 address, u32 bytes);
+ 
++    // A pass that isn't a poll loop's shape, such as one that calls a function to read a status
++    // register, can still repeat exactly: if it comes back to the same load with every register
++    // as it was, having stored nothing and read only memory and status registers that change
++    // only when events run, the passes after it go the same way until the slice ends. Whole
++    // passes up to there are skipped, by counting their cycles, so what the EE does and when is
++    // just what running them would do. Watched from a status register's load until that load
++    // comes round again, within one run and with no event in between, which could have changed
++    // what the pass read partway.
++    struct Repeat {
++        u32 at; // The load
++        std::array<u128, 32> gpr;
++        u128 hi;
++        u128 lo;
++        u64 sa;
++        u32 pc;
++        u32 next_pc;
++        u64 remote_reads;
++        u64 happenings;
++        u32 steps = 0;
++    };
++    ReadCount happenings_;
++    std::optional<Repeat> repeat_;
++    std::optional<u32> no_repeat_at_; // A load whose pass didn't repeat, for the rest of the run
++    u64 repeat_skips_ = 0;
++    u64 repeat_cycles_ = 0;
++
+     // What find_ee_poll_loop() said about each load, with the words it could have looked at,
+     // since a loop is looked for again each time it comes round. While those words stay the
+     // same, so does the answer, whatever the addresses map to.
+diff --git a/src/ee/ee_jit.h b/src/ee/ee_jit.h
+index 4402bd4..2e89bc6 100644
+--- a/src/ee/ee_jit.h
++++ b/src/ee/ee_jit.h
+@@ -39,6 +39,9 @@ public:
+     void watch_remote_reads(ReadCount count) override {
+         interpreter_.watch_remote_reads(std::move(count));
+     }
++    void watch_happenings(ReadCount count) override {
++        interpreter_.watch_happenings(std::move(count));
++    }
+     bool idle_polls_another_domain() const override {
+         return interpreter_.idle_polls_another_domain();
+     }
+diff --git a/src/ee/ee_poll_loop.cpp b/src/ee/ee_poll_loop.cpp
+index 203d984..a525392 100644
+--- a/src/ee/ee_poll_loop.cpp
++++ b/src/ee/ee_poll_loop.cpp
+@@ -204,3 +204,7 @@ std::optional<EePollLoop> find_ee_poll_loop(u32 load_address,
+     }
+     return loop;
+ }
++
++bool ee_poll_loop_may_hold(EeOp op, EeInstruction in) {
++    return effects_of(op, in).has_value();
++}
+diff --git a/src/ee/ee_poll_loop.h b/src/ee/ee_poll_loop.h
+index 70b834a..f2bde59 100644
+--- a/src/ee/ee_poll_loop.h
++++ b/src/ee/ee_poll_loop.h
+@@ -6,6 +6,9 @@
+ #include <optional>
+ #include <vector>
+ 
++enum class EeOp : u16;
++struct EeInstruction;
++
+ // A loop that only waits for something to change, such as
+ //
+ //     loop: lw   v0, 0(v1)     ; INTC_STAT
+@@ -31,3 +34,7 @@ struct EePollLoop {
+ // one pass to the next. `fetch` reads an instruction word, or returns nothing if it can't.
+ std::optional<EePollLoop> find_ee_poll_loop(u32 load_address,
+                                             const std::function<std::optional<u32>(u32)>& fetch);
++
++// Whether a poll loop may hold this instruction: a load, integer arithmetic that can't fault, a
++// branch that isn't likely, or a NOP.
++bool ee_poll_loop_may_hold(EeOp op, EeInstruction in);
+diff --git a/src/sim/process.cpp b/src/sim/process.cpp
+index 695ae75..fde1ee4 100644
+--- a/src/sim/process.cpp
++++ b/src/sim/process.cpp
+@@ -47,6 +47,10 @@ void Process::wait_idle(u64 cycles, Tick look_again) {
+     parked_ = false;
+ }
+ 
++u64 Process::happenings() const {
++    return scheduler_.happenings_;
++}
++
+ u64 Process::remote_reads() const {
+     return scheduler_.remote_reads();
+ }
+diff --git a/src/sim/process.h b/src/sim/process.h
+index f8c0a51..668f64e 100644
+--- a/src/sim/process.h
++++ b/src/sim/process.h
+@@ -63,6 +63,10 @@ protected:
+     // How many times this process's domain has read another's, and when it last did, to tell a
+     // loop that polls one.
+     u64 remote_reads() const;
++
++    // How many events have fired in this process's domain, with other changes there, so that
++    // something watching for a change can tell one happened.
++    u64 happenings() const;
+     Tick last_remote_read() const;
+ 
+     // How many of this process's cycles remain before it must yield, which is always at least one.
+diff --git a/tests/ee/interpreter_test.cpp b/tests/ee/interpreter_test.cpp
+index 88bb9da..5f29ea6 100644
+--- a/tests/ee/interpreter_test.cpp
++++ b/tests/ee/interpreter_test.cpp
+@@ -579,3 +579,75 @@ TEST_CASE("a poll loop skipped again without its pass ends as if the pass had ru
+     }
+     CHECK(kept.state.gpr[4].dwords[0] > 0);
+ }
++
++TEST_CASE("a pass that repeats exactly is skipped in whole passes, as running it would") {
++    constexpr u32 intc_stat = 0x1000F000;
++    constexpr u32 function = code_base + 0x40;
++
++    // Calls a function that answers whether bit 2 of INTC_STAT is still clear, with a load from
++    // memory in the branch's delay slot, until it's set, then counts in $4.
++    std::vector<std::pair<u32, u32>> program = {
++        {0x00, i_type(0x0F, 0, 3, 0x1001)},              // lui $3, 0x1001
++        {0x04, (0x03u << 26) | (function >> 2 & 0x3FFFFFF)}, // loop: jal function
++        {0x08, nop},
++        {0x0C, i_type(0x05, 2, 0, 0xFFFD)},              // bne $2, $0, loop
++        {0x10, i_type(0x23, 10, 9, 0)},                  // lw $9, 0($10)
++        {0x14, addiu(4, 4, 1)},                          // done: addiu $4, $4, 1
++        {0x18, i_type(0x04, 0, 0, 0xFFFE)},              // b done
++        {0x1C, nop},
++        {0x40, r_type(0x2D, 0, 0, 5)},                   // function: daddu $5, $0, $0
++        {0x44, i_type(0x23, 3, 6, 0xF000)},              // lw $6, -0x1000($3), INTC_STAT
++        {0x48, i_type(0x0C, 6, 6, 4)},                   // andi $6, $6, 4
++        {0x4C, i_type(0x14, 6, 0, 2)},                   // beql $6, $0, answer
++        {0x50, addiu(5, 0, 1)},                          // addiu $5, $0, 1
++        {0x54, nop},
++        {0x58, r_type(0x08, 31, 0, 0)},                  // answer: jr $31
++        {0x5C, r_type(0x2D, 5, 0, 2)},                   // daddu $2, $5, $0
++    };
++
++    Cpu skipping;
++    Cpu running;
++    StatusRegister skipping_status;
++    StatusRegister running_status;
++    skipping.bus.map_device(intc_stat, Bus::page_size, skipping_status);
++    running.bus.map_device(intc_stat, Bus::page_size, running_status);
++    running.interpreter.set_trace_hook([](const EeState&, u32, u32) {}); // Which runs every pass
++    for (Cpu* cpu : {&skipping, &running}) {
++        for (const auto& [offset, word] : program) {
++            cpu->bus.write<u32>(code_base + offset, word);
++        }
++        cpu->bus.write<u32>(data_base, 0x55);
++        cpu->set(10, data_base);
++        cpu->state.cop0[cop0::compare] = 1500; // Reached while it waits
++    }
++
++    const auto run_both = [&](u64 cycles) {
++        INFO("slice of " << cycles);
++        CHECK(skipping.interpreter.run(skipping.state, cycles) ==
++              running.interpreter.run(running.state, cycles));
++        CHECK(skipping.state.pc == running.state.pc);
++        CHECK(skipping.state.next_pc == running.state.next_pc);
++        CHECK(skipping.state.in_delay_slot == running.state.in_delay_slot);
++        CHECK(skipping.state.cop0 == running.state.cop0);
++        for (u32 reg = 0; reg < 32; ++reg) {
++            INFO("register " << reg);
++            CHECK(skipping.state.gpr[reg].dwords[0] == running.state.gpr[reg].dwords[0]);
++        }
++    };
++    for (u64 cycles : {50, 3, 500, 7, 1000, 64, 2}) {
++        run_both(cycles);
++    }
++    skipping_status.value = 4;
++    running_status.value = 4;
++    for (u64 cycles : {64, 300}) {
++        run_both(cycles);
++    }
++    CHECK(running.reg(4) > 0);
++    u64 skips = 0;
++    for (const auto& [name, count] : skipping.interpreter.counts()) {
++        if (name == "repeating passes found") {
++            skips = count;
++        }
++    }
++    CHECK(skips > 0);
++}

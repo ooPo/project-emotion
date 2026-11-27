@@ -1,0 +1,125 @@
+diff --git a/src/ee/ee_jit.cpp b/src/ee/ee_jit.cpp
+index 5fa7018..c0b5d69 100644
+--- a/src/ee/ee_jit.cpp
++++ b/src/ee/ee_jit.cpp
+@@ -59,7 +59,11 @@ constexpr s32 gpr_offset(u32 reg) {
+ }
+ constexpr auto pc_offset = static_cast<s32>(offsetof(EeState, pc));
+ constexpr auto next_pc_offset = static_cast<s32>(offsetof(EeState, next_pc));
+-constexpr auto status_offset = static_cast<s32>(offsetof(EeState, cop0) + cop0::status * 4);
++constexpr s32 cop0_offset(u32 reg) {
++    return static_cast<s32>(offsetof(EeState, cop0) + reg * sizeof(u32));
++}
++constexpr auto status_offset = cop0_offset(cop0::status);
++constexpr u32 status_ksu = 3u << 3; // User or supervisor mode, without EXL or ERL
+ constexpr s32 fpr_offset(u32 reg) {
+     return static_cast<s32>(offsetof(EeState, fpr) + reg * sizeof(u32));
+ }
+@@ -191,6 +195,7 @@ Kind classify(EeOp op, EeInstruction in, u32 address) {
+     case EeOp::Ctc2:
+     case EeOp::Mtc1:
+     case EeOp::Mfc1:
++    case EeOp::Mfc0:
+     // Compiled while HI, LO and the multiplier are ready, as they usually are; the interpreter
+     // takes the wait otherwise.
+     case EeOp::Mult:
+@@ -231,8 +236,11 @@ Kind classify(EeOp op, EeInstruction in, u32 address) {
+     // These can change the flow, the mode, the translation or the timer, so a block ends after
+     // them and the next one starts from whatever they left.
+     case EeOp::Syscall:
+-    case EeOp::Break:
++    case EeOp::Break: return Kind::Last;
++    // EPC and ErrorEPC are only values; the rest can change the mode, the translation or the
++    // timer.
+     case EeOp::Mtc0:
++        return in.rd() == cop0::epc || in.rd() == cop0::error_epc ? Kind::Checked : Kind::Last;
+     case EeOp::Bc0f:
+     case EeOp::Bc0t:
+     case EeOp::Bc0fl:
+@@ -588,6 +596,14 @@ private:
+ 
+     void checked(const Item& item, u32 address, u32 left, Pc pc, bool in_delay_slot = false) {
+         const EeInstruction in = item.in;
++        // MFC0 of a register that moves with time, as Count, Random and the performance
++        // counters, goes to the interpreter, which has reported the cycles before it.
++        if (item.op == EeOp::Mfc0 &&
++            (in.rd() == cop0::count || in.rd() == cop0::random || in.rd() == cop0::debug ||
++             in.rd() == cop0::perf)) {
++            interpret(item, address, left, pc, in_delay_slot);
++            return;
++        }
+         const bool cop2_move = item.op == EeOp::Qmfc2 || item.op == EeOp::Qmtc2 ||
+                                item.op == EeOp::Cfc2 || item.op == EeOp::Ctc2;
+         // CFC2 and CTC2 of a register with more to it than its value, as VPU_STAT, CMSAR1 and
+@@ -611,7 +627,26 @@ private:
+                                           reinterpret_cast<u64>(vector_units_)}}}));
+             }
+         }
++        if (item.op == EeOp::Mfc0 || item.op == EeOp::Mtc0) {
++            // To the fallback unless in kernel mode, by EXL, ERL or KSU, or COP0 is usable.
++            const ir::Value status = load(status_offset, 4);
++            const ir::Value unusable = binary(
++                ir::Op::And,
++                binary(ir::Op::Eq,
++                       binary(ir::Op::And, status,
++                              constant(cop0::status_cu0 | cop0::status_exl | cop0::status_erl)),
++                       constant(0)),
++                binary(ir::Op::Ne, binary(ir::Op::And, status, constant(status_ksu)),
++                       constant(0)));
++            guard(unusable);
++        }
+         switch (item.op) {
++        case EeOp::Mfc0:
++            if (in.rt() != 0) {
++                set_gpr(in.rt(), load(cop0_offset(in.rd()), 4, true));
++            }
++            break;
++        case EeOp::Mtc0: store(cop0_offset(in.rd()), gpr32(in.rt()), 4); break;
+         case EeOp::Add:
+         case EeOp::Sub:
+         case EeOp::Dadd:
+diff --git a/tests/ee/jit_test.cpp b/tests/ee/jit_test.cpp
+index 37f0b7d..e7a84fe 100644
+--- a/tests/ee/jit_test.cpp
++++ b/tests/ee/jit_test.cpp
+@@ -149,7 +149,7 @@ std::vector<u32> random_program(std::mt19937& random, u32 length) {
+ 
+     std::vector<u32> code;
+     for (u32 at = 0; at < length; ++at) {
+-        const u32 kind = pick(110);
++        const u32 kind = pick(115);
+         if (kind < 40) {
+             const u32 funct = r_functs[pick(r_functs.size())];
+             const bool shifts_by_sa = funct <= 0x03 || funct >= 0x38;
+@@ -197,7 +197,7 @@ std::vector<u32> random_program(std::mt19937& random, u32 length) {
+                     break;
+                 }
+             }
+-        } else {
++        } else if (kind < 110) {
+             // QMFC2, CFC2, QMTC2 or CTC2, which need COP2 usable, of any VU0 register, with or
+             // without the I bit.
+             constexpr std::array formats{1u, 2u, 5u, 6u};
+@@ -205,6 +205,13 @@ std::vector<u32> random_program(std::mt19937& random, u32 length) {
+             const u32 gpr = format <= 2 ? destination() : source();
+             code.push_back((0x12u << 26) | (format << 21) | (gpr << 16) | (pick(32) << 11) |
+                            pick(2));
++        } else if (kind < 113) {
++            // MFC0 of any register, Count and Random among them
++            code.push_back((0x10u << 26) | (destination() << 16) | (pick(32) << 11));
++        } else {
++            // MTC0 to EPC or ErrorEPC, which leave the mode and the timer alone
++            code.push_back((0x10u << 26) | (4u << 21) | (source() << 16) |
++                           ((pick(2) == 0 ? 14u : 30u) << 11));
+         }
+     }
+ 
+@@ -231,6 +238,8 @@ void seed_registers(std::mt19937& random, EeState& state) {
+     if (random() % 4 != 0) {
+         state.cop0[cop0::status] |= cop0::status_cu2;
+     }
++    state.cop0[cop0::epc] = static_cast<u32>(random());
++    state.cop0[cop0::error_epc] = static_cast<u32>(random());
+     for (u32& reg : state.fpr) {
+         reg = static_cast<u32>(random());
+     }

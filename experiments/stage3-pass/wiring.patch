@@ -1,0 +1,94 @@
+diff --git a/src/CMakeLists.txt b/src/CMakeLists.txt
+index 142d7b2..d8f8049 100644
+--- a/src/CMakeLists.txt
++++ b/src/CMakeLists.txt
+@@ -65,6 +65,7 @@ add_library(ps2_ee STATIC
+     jit/ir.cpp
+     jit/ir_eval.cpp
+     jit/ir_liveness.cpp
++    jit/ir_passes.cpp
+     jit/ir_x64.cpp
+     jit/ir_a64.cpp
+ )
+diff --git a/src/ee/ee_jit.cpp b/src/ee/ee_jit.cpp
+index 383a51e..478a938 100644
+--- a/src/ee/ee_jit.cpp
++++ b/src/ee/ee_jit.cpp
+@@ -7,6 +7,7 @@
+ #include "ee/ee_exceptions.h"
+ #include "ee/ee_link.h"
+ #include "jit/ir.h"
++#include "jit/ir_passes.h"
+ #include "jit/ir_x64.h"
+ 
+ #include <sys/mman.h>
+@@ -15,6 +16,7 @@
+ #include <array>
+ #include <bit>
+ #include <cstddef>
++#include <cstdio>
+ #include <cstdlib>
+ #include <cstring>
+ #include <deque>
+@@ -904,6 +906,18 @@ EeJit::~EeJit() {
+ 
+ // The way in and out of blocks. It saves what the ABI asks a callee to keep, then jumps to the
+ // block, which jumps back to the exit with the cycles it hasn't reported in RAX.
++// The block's code, from the IR as the passes leave it, or as the front end made it if that can't
++// be compiled: a block left to the interpreter would be charged differently, which can change
++// what a game does.
++std::optional<ir::X64Backend::Placed> EeJit::compile_ir(const ir::Block& optimised,
++                                                       const ir::Block& plain) {
++    const std::span<u8> room = code_.subspan(code_used_, largest_block_code);
++    if (auto placed = ir_backend_.compile(optimised, *ir_runtime_, room)) {
++        return placed;
++    }
++    return ir_backend_.compile(plain, *ir_runtime_, room);
++}
++
+ ir::EvalContext EeJit::eval_context(EeState& state) {
+     return {reinterpret_cast<u8*>(&state),
+             this,
+@@ -1218,14 +1232,14 @@ std::unique_ptr<EeJit::Block> EeJit::build(u32 virtual_start, u32 physical_start
+     block->end_op = end_op;
+ 
+     if (!items.empty()) {
+-        const ir::Block block_ir =
++        const ir::Block plain =
+             IrBuilder{vector_units_, macro_fields_}.build(virtual_start, items, costs);
++        const ir::Block block_ir = ir::keep_state_in_values(plain);
+         if (evaluate_ir_) {
+             // Nothing to run, but it has to look compiled: run() evaluates it instead.
+             block->code = code_.data() + blocks_start_;
+             block->ir = std::make_unique<const ir::Block>(block_ir);
+-        } else if (const auto placed = ir_backend_.compile(
+-                       block_ir, *ir_runtime_, code_.subspan(code_used_, largest_block_code))) {
++        } else if (auto placed = compile_ir(block_ir, plain)) {
+             block->code = code_.data() + code_used_;
+             block->linked = block->code + placed->linked_entry;
+             flush_instruction_cache(block->code, placed->size);
+diff --git a/src/ee/ee_jit.h b/src/ee/ee_jit.h
+index dc8357f..6367eae 100644
+--- a/src/ee/ee_jit.h
++++ b/src/ee/ee_jit.h
+@@ -171,6 +171,8 @@ private:
+     const Block* shorter_block(const Block& block, u64 cycles);
+     void write_trampoline();
+     ir::EvalContext eval_context(EeState& state);
++    std::optional<ir::X64Backend::Placed> compile_ir(const ir::Block& optimised,
++                                                     const ir::Block& plain);
+     void register_unwind_info();
+     void watched_write(u32 address, unsigned bytes);
+     void forget_page(u32 page);
+diff --git a/src/jit/ir.h b/src/jit/ir.h
+index f418b45..23c5a5c 100644
+--- a/src/jit/ir.h
++++ b/src/jit/ir.h
+@@ -94,6 +94,7 @@ public:
+     }
+     std::size_t size() const { return count_; }
+     const Arg& operator[](std::size_t n) const { return items_[n]; }
++    Arg& operator[](std::size_t n) { return items_[n]; }
+ 
+ private:
+     std::array<Arg, 6> items_{};

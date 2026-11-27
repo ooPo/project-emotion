@@ -1,0 +1,39 @@
+diff --git a/src/gs/vulkan/gpu_drawing.cpp b/src/gs/vulkan/gpu_drawing.cpp
+index 97557fc..1d451d5 100644
+--- a/src/gs/vulkan/gpu_drawing.cpp
++++ b/src/gs/vulkan/gpu_drawing.cpp
+@@ -1,4 +1,10 @@
+ #include "gs/vulkan/gpu_drawing.h"
++#include <cstdio>
++namespace { // TEMPORARY probe
++struct WaitProbe { const char* name; double s = 0; unsigned long long n = 0; ~WaitProbe() { std::fprintf(stderr, "probe gs wait %-8s %8.3f s %10llu times\n", name, s, n); } };
++WaitProbe probe_full{"full"}, probe_settle{"settle"}, probe_finish{"finish"};
++void note(WaitProbe& p, std::chrono::steady_clock::duration d) { p.s += std::chrono::duration<double>(d).count(); ++p.n; }
++}
+ 
+ #include "common/bits.h"
+ #include "common/thread_name.h"
+@@ -38,6 +44,7 @@ void GpuDrawing::enqueue(Job job) {
+             const auto started = std::chrono::steady_clock::now();
+             done_.wait(lock, [this] { return submitted_ - completed_ < most_in_flight; });
+             waiting_ += std::chrono::steady_clock::now() - started;
++            note(probe_full, std::chrono::steady_clock::now() - started);
+         }
+         queue_.push_back(std::move(job));
+     }
+@@ -69,6 +76,7 @@ void GpuDrawing::settle() {
+     submitted_ = 0;
+     completed_ = 0;
+     waiting_ += std::chrono::steady_clock::now() - started;
++    note(probe_settle, std::chrono::steady_clock::now() - started);
+ }
+ 
+ void GpuDrawing::finish() {
+@@ -79,6 +87,7 @@ void GpuDrawing::finish() {
+     submitted_ = 0;
+     completed_ = 0;
+     waiting_ += std::chrono::steady_clock::now() - started;
++    note(probe_finish, std::chrono::steady_clock::now() - started);
+ }
+ 
+ bool GpuDrawing::idle() const {

@@ -1,0 +1,634 @@
+diff --git a/src/machine/machine.cpp b/src/machine/machine.cpp
+index c1d0b06..9018560 100644
+--- a/src/machine/machine.cpp
++++ b/src/machine/machine.cpp
+@@ -99,6 +99,9 @@ void Machine::load_state(std::span<const u8> bytes) {
+     if (!archive.at_end()) {
+         throw StateError{"this state is too long for this build"};
+     }
++    for (const auto& action : after_loading_) {
++        action();
++    }
+ }
+ 
+ u128 RemoteDevice::read_now(u32 address, unsigned bytes) {
+@@ -173,6 +176,26 @@ std::function<void(bool)> MachineBuilder::quieter(const void* follower) {
+     return [clock, scheduler](bool quiet) { clock->set_quiet(*scheduler, quiet); };
+ }
+ 
++MachineBuilder::Expectations MachineBuilder::expectations(const void* follower) {
++    Clock* clock = machine_.clock_.get();
++    if (clock == nullptr) {
++        return {[](std::optional<u64>) {}, [] {}, [] {},
++                [](u32, const std::function<void(const u128&)>&) {}};
++    }
++    Scheduler* scheduler = machine_.schedulers_[domain_of(follower)].get();
++    assert(scheduler != machine_.schedulers_.front().get());
++    return {
++        [clock, scheduler](std::optional<u64> outstanding) {
++            clock->restart_expectations(*scheduler, outstanding);
++        },
++        [clock, scheduler] { clock->expect(*scheduler); },
++        [clock, scheduler] { clock->answer(*scheduler); },
++        [clock, scheduler](u32 stream, const std::function<void(const u128&)>& each) {
++            clock->for_each_waiting(*scheduler, stream, each);
++        },
++    };
++}
++
+ std::size_t MachineBuilder::domain_of(const void* part) const {
+     const auto* address = static_cast<const char*>(part);
+     for (const Place& place : places_) {
+diff --git a/src/machine/machine.h b/src/machine/machine.h
+index b8cb851..5663f4d 100644
+--- a/src/machine/machine.h
++++ b/src/machine/machine.h
+@@ -83,6 +83,7 @@ private:
+     std::vector<std::unique_ptr<Scheduler>> schedulers_;
+     std::vector<std::shared_ptr<void>> channels_;
+     std::vector<std::function<void(StateArchive&)>> serializers_;
++    std::vector<std::function<void()>> after_loading_;
+     std::vector<std::shared_ptr<void>> devices_;
+     std::unique_ptr<Clock> clock_;
+ };
+@@ -166,9 +167,12 @@ public:
+     }
+ 
+     // Connects two ports. Between domains, the writer's channel hands each item straight to the
+-    // clock, which delivers it to the reader's channel at its time.
++    // clock, which delivers it to the reader's channel at its time, and returns the stream's
++    // number; `watch` sees each item as it goes, in the writer's domain.
+     template <class T>
+-    void connect(Output<T>& from, Input<T>& to, std::string name, std::size_t capacity) {
++    std::optional<u32> connect(Output<T>& from, Input<T>& to, std::string name,
++                               std::size_t capacity,
++                               std::function<void(const u128&)> watch = {}) {
+         assert(from.channel_ == nullptr && to.channel_ == nullptr);
+ 
+         const std::size_t sender = domain_of(&from);
+@@ -185,7 +189,7 @@ public:
+         to.channel_ = sender == receiver ? outbox : make_channel<T>(receiver, name, capacity);
+ 
+         if (sender == receiver) {
+-            return;
++            return std::nullopt;
+         }
+         add_route(sender, receiver);
+         if constexpr (!std::is_same_v<T, u128>) {
+@@ -196,11 +200,15 @@ public:
+             const u32 stream = clock->add_stream(
+                 *machine_.schedulers_[receiver],
+                 [inbox = to.channel_](const u128& item) { return inbox->try_push(item); });
+-            outbox->set_on_data([outbox, clock, writer, stream] {
++            outbox->set_on_data([outbox, clock, writer, stream, watch = std::move(watch)] {
+                 while (const auto item = outbox->try_pop()) {
++                    if (watch) {
++                        watch(*item);
++                    }
+                     clock->send(writer, stream, *item);
+                 }
+             });
++            return stream;
+         }
+     }
+ 
+@@ -286,6 +294,21 @@ public:
+     // Clock::set_quiet(), whose rules for when it may change apply. In one domain, it does nothing.
+     std::function<void(bool)> quieter(const void* follower);
+ 
++    // The clock's expectations of follower `follower`, for its devices and the leader's: see
++    // Clock::restart_expectations() and the rest. In one domain, they do nothing.
++    struct Expectations {
++        std::function<void(std::optional<u64>)> restart;
++        std::function<void()> expect;
++        std::function<void()> answer;
++        std::function<void(u32, const std::function<void(const u128&)>&)> for_each_waiting;
++    };
++    Expectations expectations(const void* follower);
++
++    // Runs `action` after a state loads, with the whole machine restored.
++    void after_loading(std::function<void()> action) {
++        machine_.after_loading_.push_back(std::move(action));
++    }
++
+ private:
+     struct Place {
+         const char* start;
+diff --git a/src/machine/ps2.cpp b/src/machine/ps2.cpp
+index d1d3457..cc1015d 100644
+--- a/src/machine/ps2.cpp
++++ b/src/machine/ps2.cpp
+@@ -64,7 +64,17 @@ Ps2 make_ps2(std::span<const u8> bios, Tick lookahead) {
+     // The blanks, worked out on the EE's side from the same registers and time as the GS's own,
+     // rather than sent from the GS, which would make them a lookahead late.
+     auto& blanks = m.add<GsBlanks>(gs_on_ee);
+-    auto& vif1_on_ee = m.reach(&ee, vif1, {{Vif::register_address(1), 4}});
++    auto& vif1_remote = m.reach(&ee, vif1, {{Vif::register_address(1), 4}});
++    // VIF1's interrupts are all the graphics domain sends the EE, so the EE needn't wait for it
++    // while none is on its way.
++    const auto vif1_expectations = m.expectations(&vif1);
++    auto& vif1_on_ee = m.add<VifInterruptWatch>(
++        vif1, vif1_remote,
++        VifInterruptWatch::Clock{.synchronize = m.synchronizer(&ee, &vif1),
++                                 .restart = vif1_expectations.restart,
++                                 .expect = vif1_expectations.expect,
++                                 .for_each_waiting = vif1_expectations.for_each_waiting});
++    m.after_loading([&vif1_on_ee] { vif1_on_ee.restart(); });
+     auto& vif_gif_registers = m.add<VifGifRegisters>(gif_on_ee, vif0, vif1_on_ee);
+ 
+     // VU1's registers and state, as the EE reads them through VU0, the same way. What the EE
+@@ -108,7 +118,8 @@ Ps2 make_ps2(std::span<const u8> bios, Tick lookahead) {
+     m.connect(dmac.gif_output, gif.paths[Gif::path3], "gif.path3", Gif::fifo_capacity);
+     m.share_input(gif.fifo_output, gif.paths[Gif::path3]);
+     m.connect(dmac.vif0_output, vif0.input, "vif0", Vif::fifo_capacity(0));
+-    m.connect(dmac.vif1_output, vif1.input, "vif1", Vif::fifo_capacity(1));
++    vif1_on_ee.set_stream(m.connect(dmac.vif1_output, vif1.input, "vif1", Vif::fifo_capacity(1),
++                                    [&vif1_on_ee](const u128& item) { vif1_on_ee.sent(item); }));
+     m.share_input(vif0.fifo_output, vif0.input);
+     m.share_input(vif1.fifo_output, vif1.input);
+     m.connect(vu1_core.gif_output, gif.paths[Gif::path1], "gif.path1", Gif::fifo_capacity);
+@@ -199,7 +210,12 @@ Ps2 make_ps2(std::span<const u8> bios, Tick lookahead) {
+     vu0_core.on_idle = [&vif0] { vif0.wake(); };
+     vu1_core.on_idle = [&vif1] { vif1.wake(); };
+     vif0.on_interrupt = [&intc] { intc.raise(EeIntc::vif0); };
+-    vif1.on_interrupt = m.link(&vif1, &intc, [&intc] { intc.raise(EeIntc::vif1); });
++    vif1.on_interrupt = [answer = vif1_expectations.answer,
++                         raise = m.link(&vif1, &intc, [&intc] { intc.raise(EeIntc::vif1); })] {
++        answer();
++        raise();
++    };
++    vif1_on_ee.restart();
+     vif1.on_path3_mask = [&gif](bool masked) { gif.set_vif_path3_mask(masked); };
+     timers.on_interrupt = [&intc](u32 timer) { intc.raise(EeIntc::timer0 + timer); };
+     intc.on_int0 = [&ee](bool asserted) { ee.set_interrupt_line(cop0::cause_ip2, asserted); };
+diff --git a/src/sim/channel.h b/src/sim/channel.h
+index e1ef245..4f9385b 100644
+--- a/src/sim/channel.h
++++ b/src/sim/channel.h
+@@ -107,6 +107,12 @@ public:
+     // Called after anything is taken out, for a writer that isn't a process.
+     void set_on_room(std::function<void()> callback) { on_room_ = std::move(callback); }
+ 
++    // The item `index` places from the front, without taking it.
++    const T& peek(std::size_t index) const {
++        assert(index < size_);
++        return items_[(head_ + index) % items_.size()].value;
++    }
++
+     std::optional<T> try_pop() {
+         if (empty()) {
+             return std::nullopt;
+diff --git a/src/sim/clock.cpp b/src/sim/clock.cpp
+index 6d35aa1..f17b4cb 100644
+--- a/src/sim/clock.cpp
++++ b/src/sim/clock.cpp
+@@ -165,10 +165,61 @@ Tick Clock::bound(const Domain& from, const Domain& to) const {
+     if (latency == never || (to.index == 0 && from.quiet.load(std::memory_order_relaxed))) {
+         return never;
+     }
+-    const Tick reached = from.time.load(std::memory_order_acquire);
++    Tick reached = from.time.load(std::memory_order_acquire);
++    if (to.index == 0 && from.expecting.load(std::memory_order_relaxed)) {
++        // An answer counted is one already handed over, so the leader has it before its time.
++        const u64 answered = from.answered_published.load(std::memory_order_acquire);
++        while (from.first_unanswered < answered && !from.unanswered.empty()) {
++            from.unanswered.pop_front();
++            ++from.first_unanswered;
++        }
++        if (from.unanswered.empty()) {
++            return never;
++        }
++        reached = std::max(reached, from.unanswered.front());
++    }
+     return reached >= never - latency ? never : reached + latency;
+ }
+ 
++void Clock::restart_expectations(Scheduler& follower, std::optional<u64> outstanding) {
++    Domain& domain = domain_of(follower);
++    assert(domain.index != 0);
++    if (!outstanding) {
++        domain.expecting.store(false, std::memory_order_relaxed);
++        return;
++    }
++    const Tick now = domains_.front()->scheduler->now();
++    domain.answered_published.store(domain.answered, std::memory_order_relaxed);
++    domain.first_unanswered = domain.answered;
++    domain.unanswered.assign(*outstanding, now);
++    domain.expected.store(domain.answered + *outstanding, std::memory_order_release);
++    domain.expecting.store(true, std::memory_order_relaxed);
++}
++
++void Clock::expect(Scheduler& follower) {
++    Domain& domain = domain_of(follower);
++    if (domain.expecting.load(std::memory_order_relaxed)) {
++        domain.unanswered.push_back(domains_.front()->scheduler->now());
++        domain.expected.fetch_add(1, std::memory_order_release);
++    }
++}
++
++void Clock::answer(Scheduler& follower) {
++    ++domain_of(follower).answered;
++}
++
++void Clock::for_each_waiting(Scheduler& to, u32 stream,
++                             const std::function<void(const u128&)>& each) {
++    Domain& domain = domain_of(to);
++    take_arrivals(domain);
++    for (std::size_t index = domain.delivered; index < domain.pending.size(); ++index) {
++        const Message& message = domain.pending[index];
++        if (message.is_stream != 0 && message.target == stream) {
++            each(message.item);
++        }
++    }
++}
++
+ void Clock::set_quiet(Scheduler& follower, bool quiet) {
+     Domain& domain = domain_of(follower);
+     assert(domain.index != 0);
+@@ -257,6 +308,10 @@ void Clock::check_route(const Domain& sender, u32 receiver) const {
+     if (receiver == 0 && sender.quiet.load(std::memory_order_relaxed)) {
+         throw std::logic_error{"a quiet domain sent the leader a message"};
+     }
++    if (receiver == 0 && sender.expecting.load(std::memory_order_relaxed) &&
++        sender.answered > sender.expected.load(std::memory_order_acquire)) {
++        throw std::logic_error{"a domain answered the leader more often than expected"};
++    }
+ }
+ 
+ void Clock::post(u32 from, u32 to, u32 handler, const Arguments& arguments) {
+@@ -368,6 +423,7 @@ void Clock::deliver(Domain& domain, Tick now) {
+ 
+ void Clock::publish(Domain& domain, Tick time) {
+     hand_over(domain);
++    domain.answered_published.store(domain.answered, std::memory_order_release);
+     domain.time.store(time, std::memory_order_release);
+     progress_.fetch_add(1, std::memory_order_acq_rel);
+     progress_.notify_all();
+diff --git a/src/sim/clock.h b/src/sim/clock.h
+index 7a7e435..287e8b5 100644
+--- a/src/sim/clock.h
++++ b/src/sim/clock.h
+@@ -63,6 +63,25 @@ public:
+     // far behind it falls. Only the leader changes it, from its own thread, while the follower
+     // can't move: through synchronize(), standing at the leader's time, or between runs.
+     void set_quiet(Scheduler& follower, bool quiet);
++
++    // Expectations: a finer quiet, for a follower that sends the leader a message only in answer
++    // to something the leader sent it, as VIF1 interrupts only after a VIFcode with its I bit.
++    // The leader expects an answer as it sends whatever will cause one; the follower answers as
++    // it sends the message. With every expectation answered, the follower doesn't bound the
++    // leader; otherwise it does from the oldest unanswered one's time.
++    //
++    // From the leader's thread, while the follower can't move, as for set_quiet(): starts
++    // expecting `outstanding` answers, each caused at the leader's present time, or stops
++    // expecting anything, with nullopt, so that the follower bounds the leader as usual.
++    void restart_expectations(Scheduler& follower, std::optional<u64> outstanding);
++    // From the leader's thread, while it runs: one more answer will come.
++    void expect(Scheduler& follower);
++    // From the follower's own domain, just before sending the answer.
++    void answer(Scheduler& follower);
++    // The items on `stream` that `to` hasn't taken in yet, held up by finding no room or due at
++    // the leader's present time, through `each`, in order. From the leader's thread, while the
++    // follower can't move.
++    void for_each_waiting(Scheduler& to, u32 stream, const std::function<void(const u128&)>& each);
+     Tick lookahead() const { return lookahead_; }
+ 
+     // Where the last run_until() left every domain.
+@@ -159,6 +178,15 @@ private:
+         std::atomic<bool> stepping{false}; // Claimed by whichever thread runs it next
+         std::atomic<bool> quiet{false};    // Sends the leader nothing; see set_quiet()
+ 
++        // Expectations, while `expecting`. The follower counts its answers, and publishes the
++        // count with its time; the leader keeps the times of those not yet answered.
++        std::atomic<bool> expecting{false};
++        u64 answered = 0;
++        std::atomic<u64> answered_published{0};
++        std::atomic<u64> expected{0};
++        mutable std::deque<Tick> unanswered; // Kept by the leader's thread
++        mutable u64 first_unanswered = 0;     // The index of unanswered's front
++
+         // What it has sent each domain since it last published, which no domain can need until
+         // it publishes a time past them, so they go over then, a batch at a time.
+         std::vector<std::vector<Message>> outgoing;
+diff --git a/src/sim/port.h b/src/sim/port.h
+index 9b73f12..fb01b07 100644
+--- a/src/sim/port.h
++++ b/src/sim/port.h
+@@ -37,6 +37,7 @@ template <class T> class Input {
+ public:
+     T pop() { return channel().pop(); }
+     std::optional<T> try_pop() { return channel().try_pop(); }
++    const T& peek(std::size_t index) const { return channel().peek(index); }
+     bool empty() const { return channel().empty(); }
+     std::size_t size() const { return channel().size(); }
+     bool connected() const { return channel_ != nullptr; }
+diff --git a/src/vif/vif.cpp b/src/vif/vif.cpp
+index 85ebbe6..baf0c50 100644
+--- a/src/vif/vif.cpp
++++ b/src/vif/vif.cpp
+@@ -179,18 +179,15 @@ bool Vif::execute(u32 word) {
+ 
+     code_ = word;
+     interrupt_after_ = bit(word, 31);
+-    words_left_ = 0;
++    words_left_ = data_words(word, cycle_length_, write_length_);
+     word_index_ = 0;
+ 
+     switch (command) {
+     case cmd_nop:
+     case cmd_flushe:
+     case cmd_flush:
+-    case cmd_flusha: break;
+-    case cmd_stcycl:
+-        cycle_length_ = bits(immediate, 7, 0);
+-        write_length_ = bits(immediate, 15, 8);
+-        break;
++    case cmd_flusha:
++    case cmd_stcycl: break;
+     case cmd_offset:
+         offset_ = immediate & ten_bits;
+         double_buffer_ = false;
+@@ -211,28 +208,15 @@ bool Vif::execute(u32 word) {
+     case cmd_mscal:
+     case cmd_mscalf: start_core(immediate * 8); break;
+     case cmd_mscnt: start_core(std::nullopt); break;
+-    case cmd_stmask:
+-        receiving_ = Receiving::Mask;
+-        words_left_ = 1;
+-        break;
+-    case cmd_strow:
+-        receiving_ = Receiving::Row;
+-        words_left_ = 4;
+-        break;
+-    case cmd_stcol:
+-        receiving_ = Receiving::Column;
+-        words_left_ = 4;
+-        break;
++    case cmd_stmask: receiving_ = Receiving::Mask; break;
++    case cmd_strow: receiving_ = Receiving::Row; break;
++    case cmd_stcol: receiving_ = Receiving::Column; break;
+     case cmd_mpg:
+         receiving_ = Receiving::Program;
+-        words_left_ = (number != 0 ? number : 256) * 2;
+         program_address_ = immediate * 8;
+         break;
+     case cmd_direct:
+-    case cmd_directhl:
+-        receiving_ = Receiving::Direct;
+-        words_left_ = (immediate != 0 ? immediate : 0x10000) * 4;
+-        break;
++    case cmd_directhl: receiving_ = Receiving::Direct; break;
+     default:
+         if (command >= cmd_unpack) {
+             begin_unpack(command, number, immediate);
+@@ -300,9 +284,49 @@ bool Vif::in_fill_cycle() const {
+     return write_length_ > cycle_length_ && unpack_cycle_ >= cycle_length_;
+ }
+ 
+-void Vif::begin_unpack(u32 command, u32 number, u32 immediate) {
+-    constexpr std::array<u32, 4> element_bits = {32, 16, 8, 5};
++namespace {
++constexpr std::array<u32, 4> element_bits = {32, 16, 8, 5};
++}
++
++// How many words of data follow a VIFcode, taking STCYCL's lengths as it goes.
++u32 Vif::data_words(u32 code, u32& cycle_length, u32& write_length) {
++    const u32 command = bits(code, 30, 24);
++    const u32 number = bits(code, 23, 16);
++    const u32 immediate = bits(code, 15, 0);
++
++    switch (command) {
++    case cmd_stcycl:
++        cycle_length = bits(immediate, 7, 0);
++        write_length = bits(immediate, 15, 8);
++        return 0;
++    case cmd_stmask: return 1;
++    case cmd_strow:
++    case cmd_stcol: return 4;
++    case cmd_mpg: return (number != 0 ? number : 256) * 2;
++    case cmd_direct:
++    case cmd_directhl: return (immediate != 0 ? immediate : 0x10000) * 4;
++    default: break;
++    }
++    if (command < cmd_unpack) {
++        return 0;
++    }
++
++    if (write_length == 0) {
++        write_length = 1;
++    }
++    // When filling, only the first CL writes of each WL take data from the stream.
++    const u32 writes = number != 0 ? number : 256;
++    u32 reads = writes;
++    if (write_length > cycle_length) {
++        reads = writes / write_length * cycle_length + std::min(writes % write_length, cycle_length);
++    }
++    const u32 elements = bits(command, 1, 0);
++    const u32 vector_bits =
++        elements == elements_5551 ? 16 : (bits(command, 3, 2) + 1) * element_bits[elements];
++    return (reads * vector_bits + 31) / 32;
++}
+ 
++void Vif::begin_unpack(u32 command, u32 number, u32 immediate) {
+     const u32 writes = number != 0 ? number : 256;
+     const u32 elements = bits(command, 1, 0);
+ 
+@@ -316,21 +340,6 @@ void Vif::begin_unpack(u32 command, u32 number, u32 immediate) {
+     unpack_cycle_ = 0;
+     unpack_bytes_.clear();
+ 
+-    if (write_length_ == 0) {
+-        write_length_ = 1;
+-    }
+-
+-    // When filling, only the first CL writes of each WL take data from the stream.
+-    u32 reads = writes;
+-    if (write_length_ > cycle_length_) {
+-        reads = writes / write_length_ * cycle_length_ +
+-                std::min(writes % write_length_, cycle_length_);
+-    }
+-
+-    const u32 vector_bits =
+-        elements == elements_5551 ? 16 : unpack_components_ * unpack_element_bits_;
+-    words_left_ = (reads * vector_bits + 31) / 32;
+-
+     fill_cycles();
+     if (words_left_ == 0) {
+         unpack_writes_left_ = 0;
+@@ -524,3 +533,56 @@ void Vif::write(u32 address, unsigned, u128 value) {
+     default: break;
+     }
+ }
++
++u64 VifSkimmer::start(const Vif& vif) {
++    words_left_ = vif.receiving_ != Vif::Receiving::Command ? vif.words_left_ : 0;
++    cycle_length_ = vif.cycle_length_;
++    write_length_ = vif.write_length_;
++
++    u64 owed = vif.interrupt_after_ ? 1 : 0;
++    for (u32 word = vif.next_word_; word < 4; ++word) {
++        owed += take_word(vif.words_[word]);
++    }
++    if (vif.input.connected()) {
++        for (std::size_t index = 0; index < vif.input.size(); ++index) {
++            owed += take(vif.input.peek(index));
++        }
++    }
++    return owed;
++}
++
++u32 VifSkimmer::take(const u128& quadword) {
++    u32 codes = 0;
++    for (const u32 word : quadword.words) {
++        codes += take_word(word);
++    }
++    return codes;
++}
++
++u32 VifSkimmer::take_word(u32 word) {
++    if (words_left_ > 0) {
++        --words_left_;
++        return 0;
++    }
++    words_left_ = Vif::data_words(word, cycle_length_, write_length_);
++    return bit(word, 31) ? 1 : 0;
++}
++
++void VifInterruptWatch::write(u32 address, unsigned bytes, u128 value) {
++    remote_.write(address, bytes, value);
++    clock_.synchronize([this] { restart(); });
++}
++
++void VifInterruptWatch::sent(const u128& quadword) {
++    for (u32 codes = skimmer_.take(quadword); codes > 0; --codes) {
++        clock_.expect();
++    }
++}
++
++void VifInterruptWatch::restart() {
++    u64 owed = skimmer_.start(vif_);
++    if (stream_) {
++        clock_.for_each_waiting(*stream_, [&](const u128& quadword) { owed += skimmer_.take(quadword); });
++    }
++    clock_.restart(owed);
++}
+diff --git a/src/vif/vif.h b/src/vif/vif.h
+index 4e184d4..df5973f 100644
+--- a/src/vif/vif.h
++++ b/src/vif/vif.h
+@@ -51,7 +51,12 @@ public:
+     std::function<void()> on_interrupt;
+     std::function<void(bool)> on_path3_mask;
+ 
++    // How many words of data follow a VIFcode, taking STCYCL's lengths as it goes.
++    static u32 data_words(u32 code, u32& cycle_length, u32& write_length);
++
+ private:
++    friend class VifSkimmer;
++
+     enum class Receiving { Command, Mask, Row, Column, Program, Unpack, Direct };
+ 
+     void schedule(Tick delay);
+@@ -124,6 +129,62 @@ private:
+     logging::FirstSeen warned_;
+ };
+ 
++// Follows a VIF's stream from outside, only as far as where each VIFcode begins, to count those
++// with their I bit set, each of which interrupts once it's done.
++class VifSkimmer {
++public:
++    // Starts over from where `vif` stands, with the data it holds, and returns how many
++    // interrupts it owes for what it has taken in so far.
++    u64 start(const Vif& vif);
++
++    // How many VIFcodes with their I bit set begin in `quadword`, the next in the stream.
++    u32 take(const u128& quadword);
++
++private:
++    u32 take_word(u32 word);
++
++    u32 words_left_ = 0;
++    u32 cycle_length_ = 1;
++    u32 write_length_ = 1;
++};
++
++// VIF1 as the EE's side reaches it, telling the clock to expect an interrupt for each VIFcode
++// with its I bit set in what the EE sends it, so the EE needn't wait for the graphics domain
++// while none is on its way. Each write to VIF1, a FIFO write or a reset alike, starts the count
++// over from VIF1 itself, with the graphics domain standing at the EE's time.
++class VifInterruptWatch : public IoDevice {
++public:
++    struct Clock {
++        std::function<void(const std::function<void()>&)> synchronize;
++        std::function<void(std::optional<u64>)> restart;
++        std::function<void()> expect;
++        std::function<void(u32, const std::function<void(const u128&)>&)> for_each_waiting;
++    };
++
++    VifInterruptWatch(Vif& vif, IoDevice& remote, Clock clock)
++        : vif_{vif}, remote_{remote}, clock_{std::move(clock)} {}
++
++    // The stream that carries DMA to VIF1, whose items the clock may still hold.
++    void set_stream(std::optional<u32> stream) { stream_ = stream; }
++
++    u128 read(u32 address, unsigned bytes) override { return remote_.read(address, bytes); }
++    void write(u32 address, unsigned bytes, u128 value) override;
++
++    // Each quadword DMA sends, as it goes.
++    void sent(const u128& quadword);
++
++    // Starts the count over, from VIF1 and what's on its way to it. From the EE's side, while
++    // the graphics domain can't move.
++    void restart();
++
++private:
++    Vif& vif_;
++    IoDevice& remote_;
++    Clock clock_;
++    std::optional<u32> stream_;
++    VifSkimmer skimmer_;
++};
++
+ // The page shared by the GIF's registers and both VIFs'.
+ class VifGifRegisters : public IoDevice {
+ public:
+diff --git a/tests/vif/vif_test.cpp b/tests/vif/vif_test.cpp
+index ef2fd29..2bf3cf4 100644
+--- a/tests/vif/vif_test.cpp
++++ b/tests/vif/vif_test.cpp
+@@ -38,7 +38,7 @@ struct Rig {
+             for (std::size_t lane = 0; lane < 4; ++lane) {
+                 quadword.words[lane] = padded[i + lane];
+             }
+-            ps2.vif1.write(vif1_fifo, 16, quadword);
++            ps2.bus.write<u128>(vif1_fifo, quadword); // As the EE writes it
+             run();
+         }
+     }
+@@ -276,7 +276,7 @@ TEST_CASE("VIF: MARK sets the register and a flag the EE clears") {
+     CHECK(rig.ps2.vif1.read(vif1_mark, 4).words[0] == 0x77);
+     CHECK((rig.ps2.vif1.read(vif1_stat, 4).words[0] & (1u << 6)) != 0);
+ 
+-    rig.ps2.vif1.write(vif1_mark, 4, u128{});
++    rig.ps2.bus.write<u128>(vif1_mark, u128{});
+     CHECK((rig.ps2.vif1.read(vif1_stat, 4).words[0] & (1u << 6)) == 0);
+ }
+ 
+@@ -292,7 +292,7 @@ TEST_CASE("VIF: the interrupt bit stalls until cancelled") {
+ 
+     u128 cancel{};
+     cancel.words[0] = 1u << 3;
+-    rig.ps2.vif1.write(vif1_fbrst, 4, cancel);
++    rig.ps2.bus.write<u128>(vif1_fbrst, cancel);
+     rig.run();
+ 
+     CHECK(rig.ps2.vif1.read(vif1_mark, 4).words[0] == 5);
+@@ -302,7 +302,7 @@ TEST_CASE("VIF: ERR can mask the interrupt stall") {
+     Rig rig;
+     u128 mask{};
+     mask.words[0] = 1;
+-    rig.ps2.vif1.write(vif1_err, 4, mask);
++    rig.ps2.bus.write<u128>(vif1_err, mask);
+ 
+     rig.send({code(0x80, 0, 0), code(mark, 0, 5)});
+ 

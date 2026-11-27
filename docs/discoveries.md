@@ -1379,7 +1379,7 @@ the 13.8 s run, as its holds went from 3.4 s to 0.9 s.
 time in Katamari: the game kicks VU1 and polls until it's done. That wait is the guest's own, so
 however far ahead the EE runs, it ends up waiting for VU1's work at the next poll. The graphics
 domain's work, about 7.2 s of host time in that run, is the critical path. It was left out, as
-complexity with no gain, and kept as `build/patches/vif-expectations.patch`.
+complexity with no gain, and kept as `experiments/patches/vif-expectations.patch`.
 
 *Observed.* Where the graphics thread's time goes in Katamari: VU1's exact float addition, 15%;
 the lower-instruction interpreter, 8%; VIF1's pump, 6%; OPMULA and OPMSUB, 5%; the GIF, 5%;

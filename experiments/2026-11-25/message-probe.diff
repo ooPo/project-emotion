@@ -1,0 +1,86 @@
+diff --git a/src/machine/machine.h b/src/machine/machine.h
+index c4aa397..d7d3700 100644
+--- a/src/machine/machine.h
++++ b/src/machine/machine.h
+@@ -238,6 +238,7 @@ public:
+             add_route(receiver, sender);
+             // Marked items take a stream of their own, which keeps their place among the others,
+             // since the clock delivers each sender's messages in the order they were sent.
++            std::fprintf(stderr, "PROBE streams %u,%u: %s\n", clock->stream_count(), clock->stream_count() + 1, name.c_str());
+             const u32 stream = clock->add_stream(*machine_.schedulers_[receiver],
+                                                  [inbox = to.channel_](const u128& item) {
+                                                      return inbox->try_push_remote(item, false);
+@@ -248,6 +249,7 @@ public:
+                                                         });
+             const u32 taken = clock->add_handler(
+                 [outbox](const Clock::Arguments& arguments) { outbox->discard(arguments[0]); });
++            std::fprintf(stderr, "PROBE handler %u: taken of %s\n", taken, name.c_str());
+             to.channel_->set_on_room([clock, stream] { clock->room(stream); }); // Either stream
+             to.channel_->set_on_taken([clock, reader, writer, taken](std::size_t count) {
+                 clock->post(reader, writer, taken, Clock::Arguments{static_cast<u32>(count)});
+@@ -332,6 +334,7 @@ private:
+                     action(static_cast<Parameters>(arguments[I])...);
+                 }(std::index_sequence_for<Parameters...>{});
+             });
++            std::fprintf(stderr, "PROBE handler %u: %zu->%zu %s\n", handler, sender, receiver, typeid(Action).name());
+         }
+ 
+         return [=](Parameters... arguments) {
+diff --git a/src/sim/clock.cpp b/src/sim/clock.cpp
+index f0a76fa..1d4494a 100644
+--- a/src/sim/clock.cpp
++++ b/src/sim/clock.cpp
+@@ -2,6 +2,8 @@
+ 
+ #include "common/thread_name.h"
+ #include "sim/scheduler.h"
++#include <atomic>
++namespace { std::atomic<unsigned long> probe_post[4][64]; std::atomic<unsigned long> probe_send[4][64]; std::atomic<unsigned long> probe_env[4][4]; }
+ 
+ #include <algorithm>
+ #include <bit>
+@@ -60,6 +62,8 @@ Clock::Clock(Tick lookahead) : lookahead_{lookahead} {
+ }
+ 
+ Clock::~Clock() {
++    for (int f = 0; f < 4; ++f) for (int h = 0; h < 64; ++h) { if (probe_post[f][h]) std::fprintf(stderr, "PROBE post from %d handler %d: %lu\n", f, h, probe_post[f][h].load()); if (probe_send[f][h]) std::fprintf(stderr, "PROBE send from %d stream %d: %lu\n", f, h, probe_send[f][h].load()); }
++    for (int f = 0; f < 4; ++f) for (int t = 0; t < 4; ++t) if (probe_env[f][t]) std::fprintf(stderr, "PROBE envelopes %d->%d: %lu\n", f, t, probe_env[f][t].load());
+     stopping_ = true;
+     progress_.fetch_add(1);
+     progress_.notify_all();
+@@ -241,6 +245,7 @@ u32 Clock::add_stream(Scheduler& to, std::function<bool(const u128&)> accept) {
+ }
+ 
+ void Clock::arrive(Domain& from, const Domain& to, const Message& message) {
++    probe_env[from.index][to.index].fetch_add(1, std::memory_order_relaxed);
+     from.outgoing[to.index].push_back(message);
+ }
+ 
+@@ -311,6 +316,7 @@ void Clock::post(u32 from, u32 to, u32 handler, const Arguments& arguments) {
+     Domain& sender = *domains_[from];
+     const Domain& receiver = *domains_[to];
+     check_route(sender, receiver.index);
++    probe_post[from][handler < 64 ? handler : 63].fetch_add(1, std::memory_order_relaxed);
+     ++sender.messages;
+     const Tick time = sender.scheduler->now() + latency(sender.index, receiver.index);
+     sender.outgoing_items[receiver.index].push_back(std::bit_cast<u128>(arguments));
+@@ -333,6 +339,7 @@ void Clock::send(u32 from, u32 stream, const u128& item) {
+     Domain& sender = *domains_[from];
+     const u32 receiver = stream_domains_[stream];
+     check_route(sender, receiver);
++    probe_send[from][stream < 64 ? stream : 63].fetch_add(1, std::memory_order_relaxed);
+     ++sender.messages;
+     const Tick time = sender.scheduler->now() + latency(sender.index, receiver);
+     sender.outgoing_items[receiver].push_back(item);
+diff --git a/src/sim/clock.h b/src/sim/clock.h
+index 8c5aa7d..33442d6 100644
+--- a/src/sim/clock.h
++++ b/src/sim/clock.h
+@@ -122,6 +122,7 @@ public:
+     void post(Scheduler& from, Scheduler& to, u32 handler, const Arguments& arguments);
+     // The same, by domain, in the order added, as a machine's links and channels know them.
+     void post(u32 from, u32 to, u32 handler, const Arguments& arguments);
++    u32 stream_count() const { return static_cast<u32>(streams_.size()); }
+ 
+     // A stream between domains: each item sent arrives at the sender's time, plus the latency
+     // between them, through `accept`, which returns false if there's no room yet.

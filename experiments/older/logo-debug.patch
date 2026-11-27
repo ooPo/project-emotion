@@ -1,0 +1,110 @@
+--- /tmp/claude-1000/-home-naomi-Projects-Emulation-PlayStation-2/d3fdd545-8c4e-4dab-9d78-7f22700255b5/scratchpad/ee_interpreter.cpp.keep	2026-11-17 02:30:25.270544717 -0400
++++ src/ee/ee_interpreter.cpp	2026-11-17 03:00:13.898659626 -0400
+@@ -7,6 +7,13 @@
+ #include "ee/ee_poll_loop.h"
+ 
+ #include <algorithm>
++#include <cstdio>
++#include <map>
++#include <vector>
++static u32 executing_debug_ = 0;
++#include <cstdlib>
++static unsigned wait_mask() { static unsigned m = std::getenv("PS2EMU_WAITS") ? std::strtoul(std::getenv("PS2EMU_WAITS"), nullptr, 0) : 15; return m; }
++static std::FILE* dbg_out() { static std::FILE* f = std::fopen("/tmp/claude-1000/-home-naomi-Projects-Emulation-PlayStation-2/d3fdd545-8c4e-4dab-9d78-7f22700255b5/scratchpad/waits.txt", "w"); std::fflush(f); return f; }
+ #include <cstring>
+ #include <format>
+ #include <limits>
+@@ -496,6 +503,27 @@
+         }
+ 
+         const EeInstruction in{load<u32>(state, address, EeAccess::Fetch)};
++        executing_debug_ = address;
++        {
++            static u64 entered = 0, calls = 0, waited = 0, longest = 0;
++            if (address == 0x0011ffcc) entered = state.cycles;
++            static u64 timeouts = 0;
++            static std::map<u32, u64> stat_values;
++            if (address == 0x00120000) {
++                if (stat_values[state.gpr[2].words[0]]++ == 0)
++                    std::fprintf(dbg_out(), "GIF_STAT %08x first at %llu\n", state.gpr[2].words[0], (unsigned long long)state.cycles);
++            }
++            if (address == 0x00120044 || address == 0x0012002c || address == 0x00120038) {
++                ++timeouts;
++                std::fprintf(dbg_out(), "TIMEOUT %08x number %llu at %llu GIF_STAT\n", address, (unsigned long long)timeouts, (unsigned long long)state.cycles);
++            }
++            if (address == 0x0012000c && entered != 0) {
++                const u64 d = state.cycles - entered;
++                ++calls; waited += d; longest = std::max(longest, d); entered = 0;
++                if (calls < 4 || calls % 50 == 0)
++                    std::fprintf(dbg_out(), "SYNC calls %llu waited %llu mean %llu longest %llu at %llu\n", (unsigned long long)calls, (unsigned long long)waited, (unsigned long long)(waited / calls), (unsigned long long)longest, (unsigned long long)state.cycles);
++            }
++        }
+ 
+         if (trace_hook_) {
+             trace_hook_(state, address, in.raw);
+@@ -574,6 +602,9 @@
+     const u32 at = target.address;
+     if (bus_.host(at) == nullptr) {
+         // Registers. Those not measured are taken to wait as INTC's do.
++        if ((wait_mask() & 1) == 0) return 0;
++        if ((wait_mask() & 16) && at >= 0x10003000 && at < 0x10004000) return 0;
++        if ((wait_mask() & 32) && !(at >= 0x10003000 && at < 0x10004000)) return 0;
+         if (at >= gs_registers && at < gs_registers_end) {
+             return gs_register_read_wait;
+         }
+@@ -586,7 +617,7 @@
+         return 0; // The caches, and the BIOS's ROM, whose timing isn't measured
+     }
+     if (target.cache == EeCacheMode::Uncached) {
+-        return uncached_read_wait;
++        return (wait_mask() & 2) ? uncached_read_wait : 0;
+     }
+     const u32 line = at >> line_bits;
+     if (std::exchange(accelerated_line, line) == line) {
+@@ -597,8 +628,20 @@
+ 
+ void EeInterpreter::wait_for_hilo(EeState& state) {
+     // Counted as the instruction's own wait, after it, which takes the same time.
+-    if (state.hilo_ready > state.cycles) {
++    if ((wait_mask() & 8) && state.hilo_ready > state.cycles) {
+         state.stall += static_cast<u32>(state.hilo_ready - state.cycles);
++        static u64 hilo_total = 0;
++        static std::map<u32, u64> at;
++        const u64 w = state.hilo_ready - state.cycles;
++        at[executing_debug_] += w;
++        if (((hilo_total += w) >> 26) != ((hilo_total - w) >> 26)) {
++            std::fprintf(dbg_out(), "HILO total %llu at cycle %llu\n", (unsigned long long)hilo_total, (unsigned long long)state.cycles);
++            std::vector<std::pair<u64, u32>> top;
++            for (auto& [k, v] : at) top.push_back({v, k});
++            std::ranges::sort(top, std::greater{});
++            for (std::size_t i = 0; i < top.size() && i < 6; ++i)
++                std::fprintf(dbg_out(), "  pc %08x %llu\n", top[i].second, (unsigned long long)top[i].first);
++        }
+     }
+ }
+ 
+@@ -620,7 +663,23 @@
+         }
+         value = bus_.read<T>(target.address);
+         if (access == EeAccess::Load) {
+-            state.stall += load_wait(target, state.accelerated_line);
++            {
++                const u32 w = load_wait(target, state.accelerated_line);
++                state.stall += w;
++                if (w != 0) {
++                    static std::map<std::pair<u32, u32>, u64> waits;
++                    static u64 total = 0;
++                    waits[{executing_debug_, target.address & 0xFFFFFFF0}] += w;
++                    if (((total += w) >> 28) != ((total - w) >> 28)) {
++                        std::vector<std::pair<u64, std::pair<u32, u32>>> top;
++                        for (auto& [k, v] : waits) top.push_back({v, k});
++                        std::ranges::sort(top, std::greater{});
++                        std::fprintf(dbg_out(), "WAITS total %llu at cycle %llu\n", (unsigned long long)total, (unsigned long long)state.cycles);
++                        for (std::size_t i = 0; i < top.size() && i < 12; ++i)
++                            std::fprintf(dbg_out(), "  pc %08x addr %08x %llu\n", top[i].second.first, top[i].second.second, (unsigned long long)top[i].first);
++                    }
++                }
++            }
+         }
+     }
+     if constexpr (sizeof(T) <= sizeof(u64)) {

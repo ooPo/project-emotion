@@ -1,0 +1,85 @@
+diff --git a/src/vif/vif.cpp b/src/vif/vif.cpp
+index 7d29a0c..4f19de7 100644
+--- a/src/vif/vif.cpp
++++ b/src/vif/vif.cpp
+@@ -1,4 +1,19 @@
+ #include "vif/vif.h"
++#include <cstdio>
++namespace probe_overlap {
++inline unsigned long programs, program_cycles, buckets[6], waits, wait_cycles, wait_bucket[6], words_busy, words_idle;
++inline unsigned long long start_tick, wait_tick; inline bool waiting;
++inline int bucket(unsigned long c) { return c < 100 ? 0 : c < 300 ? 1 : c < 1000 ? 2 : c < 3000 ? 3 : c < 10000 ? 4 : 5; }
++struct Print { ~Print() {
++    std::fprintf(stderr, "PROBE VU1 programs %lu, %lu cycles in all, %.0f a program\n", programs, program_cycles, programs ? double(program_cycles) / programs : 0.0);
++    const char* names[6] = {"<100", "<300", "<1000", "<3000", "<10000", ">=10000"};
++    for (int i = 0; i < 6; ++i) std::fprintf(stderr, "PROBE VU1 programs %s cycles: %lu\n", names[i], buckets[i]);
++    std::fprintf(stderr, "PROBE VIF1 waits for VU1 %lu, %lu cycles in all, %.0f a wait\n", waits, wait_cycles, waits ? double(wait_cycles) / waits : 0.0);
++    for (int i = 0; i < 6; ++i) std::fprintf(stderr, "PROBE VIF1 waits %s cycles: %lu\n", names[i], wait_bucket[i]);
++    std::fprintf(stderr, "PROBE VIF1 words with VU1 running %lu, idle %lu\n", words_busy, words_idle);
++} };
++inline Print print;
++}
+ 
+ #include "common/bits.h"
+ #include "common/usage.h"
+@@ -253,6 +268,7 @@ void Vif::pump() {
+             continue;
+         }
+ 
++        if (index_ == 1) { (core_.running() ? probe_overlap::words_busy : probe_overlap::words_idle) += 1; }
+         if (!process(words_[next_word_])) {
+             return; // Whatever it's waiting for wakes this, or a retry does.
+         }
+@@ -314,8 +330,10 @@ bool Vif::execute(u32 word) {
+         command == cmd_flush || command == cmd_flusha || command == cmd_mscalf;
+ 
+     if ((waits_for_program && core_.running()) || (waits_for_path1 && core_.kicking())) {
++        if (index_ == 1 && waits_for_program && core_.running() && !probe_overlap::waiting) { probe_overlap::waiting = true; probe_overlap::wait_tick = scheduler_.now(); }
+         return false; // The core wakes this when it's idle.
+     }
++    if (index_ == 1 && probe_overlap::waiting) { probe_overlap::waiting = false; const unsigned long c = (scheduler_.now() - probe_overlap::wait_tick) / ticks_per_ee_cycle; ++probe_overlap::waits; probe_overlap::wait_cycles += c; ++probe_overlap::wait_bucket[probe_overlap::bucket(c)]; }
+ 
+     if (command < cmd_unpack) {
+         note_code(index_, word);
+diff --git a/src/vu/vu_core.cpp b/src/vu/vu_core.cpp
+index a10a714..b021e99 100644
+--- a/src/vu/vu_core.cpp
++++ b/src/vu/vu_core.cpp
+@@ -1,5 +1,21 @@
+ #include "vu/vu_core.h"
+ 
++#include <cstdio>
++namespace probe_overlap {
++inline unsigned long programs, program_cycles, buckets[6], waits, wait_cycles, wait_bucket[6], words_busy, words_idle;
++inline unsigned long long start_tick, wait_tick; inline bool waiting;
++inline int bucket(unsigned long c) { return c < 100 ? 0 : c < 300 ? 1 : c < 1000 ? 2 : c < 3000 ? 3 : c < 10000 ? 4 : 5; }
++struct Print { ~Print() {
++    std::fprintf(stderr, "PROBE VU1 programs %lu, %lu cycles in all, %.0f a program\n", programs, program_cycles, programs ? double(program_cycles) / programs : 0.0);
++    const char* names[6] = {"<100", "<300", "<1000", "<3000", "<10000", ">=10000"};
++    for (int i = 0; i < 6; ++i) std::fprintf(stderr, "PROBE VU1 programs %s cycles: %lu\n", names[i], buckets[i]);
++    std::fprintf(stderr, "PROBE VIF1 waits for VU1 %lu, %lu cycles in all, %.0f a wait\n", waits, wait_cycles, waits ? double(wait_cycles) / waits : 0.0);
++    for (int i = 0; i < 6; ++i) std::fprintf(stderr, "PROBE VIF1 waits %s cycles: %lu\n", names[i], wait_bucket[i]);
++    std::fprintf(stderr, "PROBE VIF1 words with VU1 running %lu, idle %lu\n", words_busy, words_idle);
++} };
++inline Print print;
++}
++
+ #include "common/bits.h"
+ #include "common/host_float.h"
+ #include "common/ps2_float.h"
+@@ -170,6 +186,7 @@ void VuCore::start(u32 address, Tick delay) {
+     stop_after_next_ = false;
+     branch_pending_ = false;
+     pc_ = address;
++    if (index_ == 1) { probe_overlap::start_tick = scheduler_.now() + delay; }
+ 
+     if (!event_) {
+         schedule(delay);
+@@ -360,6 +377,7 @@ void VuCore::run() {
+     event_.reset();
+     if (std::exchange(ending_, false)) {
+         running_ = false; // The end of the burst its program ended in
++        if (index_ == 1) { const unsigned long c = (scheduler_.now() - probe_overlap::start_tick) / ticks_per_ee_cycle; ++probe_overlap::programs; probe_overlap::program_cycles += c; ++probe_overlap::buckets[probe_overlap::bucket(c)]; }
+     }
+     pump_kick();
+ 

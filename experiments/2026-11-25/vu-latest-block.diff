@@ -1,0 +1,59 @@
+diff --git a/src/vu/vu_jit.cpp b/src/vu/vu_jit.cpp
+index f819726..e17881b 100644
+--- a/src/vu/vu_jit.cpp
++++ b/src/vu/vu_jit.cpp
+@@ -915,19 +915,33 @@ VuJit::~VuJit() = default;
+ 
+ void VuJit::forget() {
+     blocks_.clear();
++    std::ranges::fill(latest_, nullptr);
+     upper_ops_.clear();
+     buffer_.forget();
+ }
+ 
+ const VuJit::Block* VuJit::block_at(u32 pc, std::span<const u8> code) {
++    const auto matches = [&](const Block& block) {
++        return block.words.size() <= code.size() - pc &&
++               std::memcmp(block.words.data(), code.data() + pc, block.words.size()) == 0;
++    };
++    // Most often, the block found here last time, still matching the code.
++    if (latest_.size() != code.size() / vu_pair_size) {
++        latest_.assign(code.size() / vu_pair_size, nullptr);
++    }
++    const Block*& latest = latest_[pc / vu_pair_size];
++    if (latest != nullptr && matches(*latest)) {
++        return latest->pairs != 0 ? latest : nullptr;
++    }
++
+     // Games load the same microprograms again and again, so each start keeps the blocks of
+     // the last few programs it held, the latest first.
+     std::vector<std::unique_ptr<Block>>& held = blocks_[pc];
+     for (auto it = held.begin(); it != held.end(); ++it) {
+         const Block& block = **it;
+-        if (block.pairs * vu_pair_size <= code.size() - pc &&
+-            std::memcmp(block.words.data(), code.data() + pc, block.words.size()) == 0) {
++        if (matches(block)) {
+             std::rotate(held.begin(), it, it + 1);
++            latest = &block;
+             return block.pairs != 0 ? &block : nullptr;
+         }
+     }
+@@ -937,6 +951,7 @@ const VuJit::Block* VuJit::block_at(u32 pc, std::span<const u8> code) {
+     std::unique_ptr<Block> block = compile(pc, code);
+     const Block* result = block->pairs != 0 ? block.get() : nullptr;
+     std::vector<std::unique_ptr<Block>>& kept = blocks_[pc]; // forget() may have cleared it
++    latest_[pc / vu_pair_size] = block.get();
+     kept.insert(kept.begin(), std::move(block));
+     if (kept.size() > programs_kept) {
+         kept.pop_back();
+diff --git a/src/vu/vu_jit.h b/src/vu/vu_jit.h
+index 66406a9..fdb48de 100644
+--- a/src/vu/vu_jit.h
++++ b/src/vu/vu_jit.h
+@@ -78,5 +78,6 @@ private:
+     Frame* frame_ = nullptr;
+     const void* constants_ = nullptr;
+     std::unordered_map<u32, std::vector<std::unique_ptr<Block>>> blocks_; // By start
++    std::vector<const Block*> latest_; // By start, a pair at a time: the block found there last
+     std::deque<VuUpperOp> upper_ops_; // What compiled upper instructions point at
+ };

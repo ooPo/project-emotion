@@ -1,0 +1,85 @@
+diff --git a/src/ee/ee_jit.cpp b/src/ee/ee_jit.cpp
+index d4f37bf..54a0533 100644
+--- a/src/ee/ee_jit.cpp
++++ b/src/ee/ee_jit.cpp
+@@ -1361,20 +1361,45 @@ std::unique_ptr<EeJit::Block> EeJit::build(u32 virtual_start, u32 physical_start
+         // fixed address on its own page, through J or JAL or at the page's end or its length, the
+         // block there follows in line, after the checks a link makes there.
+         End last_end = head.end;
+-        u16 last_op = head.end_op;
+-        for (u32 joined = 1; most == longest_block && joined < most_trace_blocks; ++joined) {
+-            const ir::Operation& exit = trace_ir.operations.back();
+-            const bool fixed =
+-                last_end == End::Page || last_end == End::Longest ||
+-                (last_end == End::Branch &&
+-                 (last_op == static_cast<u16>(EeOp::J) || last_op == static_cast<u16>(EeOp::Jal)));
+-            if (!fixed || exit.op != ir::Op::Exit || exit.a != ir::none) {
++        u32 last_from = virtual_start;
++        auto last_length = static_cast<u32>(head.items.size());
++        static const u32 trace_limit = std::getenv("TMP_TRACE") ? std::atoi(std::getenv("TMP_TRACE")) : most_trace_blocks;
++        static const bool flip_ok = std::getenv("TMP_NOFLIP") == nullptr;
++        static const bool cond_ok = std::getenv("TMP_NOCOND") == nullptr;
++        for (u32 joined = 1; most == longest_block && joined < trace_limit; ++joined) {
++            std::vector<ir::Operation>& ops = trace_ir.operations;
++            if ((last_end != End::Page && last_end != End::Longest && last_end != End::Branch) ||
++                ops.back().op != ir::Op::Exit || ops.back().a != ir::none) {
+                 break;
+             }
++            // A conditional branch leaves through ExitIf for its target, tested against the PC it
++            // picked, and on through Exit to the word after its slot. The trace follows the way it
++            // will likelier go, guessed as hardware long did: a branch back is a loop's, mostly
++            // taken; one forward mostly not. Going back, the two exits swap.
++            if (!cond_ok && last_end == End::Branch && ops.size() >= 2 && ops[ops.size() - 2].op == ir::Op::ExitIf) break;
++            if (flip_ok && last_end == End::Branch && ops.size() >= 2 &&
++                ops[ops.size() - 2].op == ir::Op::ExitIf) {
++                ir::Operation& fork = ops[ops.size() - 2];
++                ir::Operation& on = ops.back();
++                ir::Operation& test = ops[fork.b];
++                const bool picked = test.op == ir::Op::Eq && test.b != ir::none &&
++                                    ops[test.b].op == ir::Op::Const && ops[test.b].imm == fork.imm;
++                const u32 branch_at = last_from + (last_length - 2) * 4;
++                if (picked && static_cast<u32>(fork.imm) <= branch_at) {
++                    test.op = ir::Op::Ne;
++                    std::swap(fork.imm, on.imm);
++                    std::swap(fork.counted, on.counted);
++                }
++            }
++            const ir::Operation& exit = ops.back();
+             const auto target = static_cast<u32>(exit.imm);
+             if ((target >> page_bits) != (virtual_start >> page_bits) || target == virtual_start) {
+                 break;
+             }
++            static const bool fresh = std::getenv("TMP_FRESH") != nullptr;
++            if (fresh && blocks_.contains(target)) {
++                break;
++            }
+             const u32 physical = (physical_start & ~page_offset_mask) | (target & page_offset_mask);
+             const Gathered next = gather(target, physical, longest_block);
+             if (next.items.empty()) {
+@@ -1387,7 +1412,8 @@ std::unique_ptr<EeJit::Block> EeJit::build(u32 virtual_start, u32 physical_start
+             join(trace_ir, next_ir, target, counted, next.costs.most());
+             spans.emplace_back(physical, static_cast<u32>(next.items.size()));
+             last_end = next.end;
+-            last_op = next.end_op;
++            last_from = target;
++            last_length = static_cast<u32>(next.items.size());
+         }
+         const bool traced = spans.size() > 1;
+ 
+@@ -1449,6 +1475,8 @@ void EeJit::join(ir::Block& trace, const ir::Block& next, u32 target, u32 counte
+     const auto constant = [&](u64 value) { return add({.op = Op::Const, .imm = value}); };
+     // The cycles carried and the next block's: Count mustn't reach Compare on any of them, and
+     // the run must have them all.
++    static const bool nocheck = std::getenv("TMP_NOCHECK") != nullptr;
++    if (!nocheck) {
+     const ir::Value carried = add({.op = Op::Unreported});
+     const ir::Value need = add({.op = Op::Add, .a = carried, .b = constant(next_cycles)});
+     const ir::Value count = add({.op = Op::Load, .size = 4, .imm = static_cast<u64>(count_offset)});
+@@ -1465,6 +1493,7 @@ void EeJit::join(ir::Block& trace, const ir::Block& next, u32 target, u32 counte
+              .a = constant(reinterpret_cast<u64>(interpreter_.remaining_cycles_address()))});
+     const ir::Value short_of = add({.op = Op::Ltu, .a = remaining, .b = need});
+     add({.op = Op::ExitIf, .b = add({.op = Op::Or, .a = early, .b = short_of}), .imm = target});
++    }
+     add({.op = Op::Rebase, .imm = counted});
+ 
+     const auto base = static_cast<ir::Value>(trace.operations.size());

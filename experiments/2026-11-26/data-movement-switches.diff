@@ -1,0 +1,55 @@
+diff --git a/src/gif/gif.cpp b/src/gif/gif.cpp
+index 8f947e4..aebff74 100644
+--- a/src/gif/gif.cpp
++++ b/src/gif/gif.cpp
+@@ -22,7 +22,8 @@ constexpr u32 stat_paused = 1u << 3;
+ constexpr u32 stat_path3_queued = 1u << 6;
+ constexpr u32 stat_transferring = 1u << 9;
+ 
+-constexpr u32 burst_quadwords = 16;
++#include <cstdlib>
++static const u32 burst_quadwords = std::getenv("PROBE_GIF_BURST") ? static_cast<u32>(std::atoi(std::getenv("PROBE_GIF_BURST"))) : 16;
+ constexpr u32 one_float = 0x3F800000;
+ 
+ constexpr u32 descriptor_prim = 0x0;
+diff --git a/src/vif/vif.cpp b/src/vif/vif.cpp
+index 7d29a0c..e723399 100644
+--- a/src/vif/vif.cpp
++++ b/src/vif/vif.cpp
+@@ -78,7 +78,10 @@ constexpr u32 mask_row = 1;
+ constexpr u32 mask_column = 2;
+ constexpr u32 mask_protect = 3;
+ 
+-constexpr u32 burst_words = 32;
++#include <cstdlib>
++static u32 probe_value(const char* name, u32 normal) { const char* v = std::getenv(name); return v ? static_cast<u32>(std::atoi(v)) : normal; }
++static const u32 burst_words = probe_value("PROBE_VIF_BURST", 32);
++static const bool probe_catch_up_per_burst = std::getenv("PROBE_CATCHUP_BURST") != nullptr;
+ 
+ // Measured with scripts/vif-unpack-probe's vif-timing suites (2026-11-16): a VIF takes a word a
+ // cycle; the DMA feeds its FIFO in bursts of 8 quadwords, asked for when the FIFO has room for 8,
+@@ -218,7 +221,9 @@ void Vif::pump() {
+             return;
+         }
+         word_time_ = began + moved * ticks_per_ee_cycle;
+-        core_.catch_up(word_time_);
++        if (!probe_catch_up_per_burst || moved == 0) {
++            core_.catch_up(word_time_);
++        }
+ 
+         if (next_word_ == 4) {
+             if (!input.connected() || input.size() == 0) {
+diff --git a/src/vu/vu_core.cpp b/src/vu/vu_core.cpp
+index 9ecce86..85162f2 100644
+--- a/src/vu/vu_core.cpp
++++ b/src/vu/vu_core.cpp
+@@ -27,7 +27,8 @@ constexpr u32 status_mask = 0xFFF;
+ constexpr u32 instruction_size = vu_pair_size;
+ constexpr u32 quadword_size = 16;
+ constexpr u32 burst_instructions = 128;
+-constexpr u32 burst_kick_quadwords = 8;
++#include <cstdlib>
++static const u32 burst_kick_quadwords = std::getenv("PROBE_KICK_BURST") ? static_cast<u32>(std::atoi(std::getenv("PROBE_KICK_BURST"))) : 8;
+ // PATH1's pace: a quadword every three cycles (vu-hardware.md, "XGKICK's pace").
+ constexpr u64 kick_quadword_cycles = 3;
+ constexpr Tick kick_quadword_ticks = kick_quadword_cycles * ticks_per_ee_cycle;

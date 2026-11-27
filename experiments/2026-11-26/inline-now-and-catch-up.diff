@@ -1,0 +1,77 @@
+diff --git a/src/sim/scheduler.cpp b/src/sim/scheduler.cpp
+index 2742b92..c09ab0e 100644
+--- a/src/sim/scheduler.cpp
++++ b/src/sim/scheduler.cpp
+@@ -284,10 +284,6 @@ Tick Scheduler::latest_time() const {
+     return latest;
+ }
+ 
+-Tick Scheduler::now() const {
+-    return current_ != nullptr ? current_->now() : event_time_;
+-}
+-
+ Process& Scheduler::current() const {
+     assert(current_ != nullptr);
+     return *current_;
+diff --git a/src/sim/scheduler.h b/src/sim/scheduler.h
+index ec98ad6..26d9d05 100644
+--- a/src/sim/scheduler.h
++++ b/src/sim/scheduler.h
+@@ -2,6 +2,7 @@
+ 
+ #include "common/state_archive.h"
+ #include "common/types.h"
++#include "sim/process.h"
+ 
+ #include <algorithm>
+ #include <compare>
+@@ -73,7 +74,7 @@ public:
+     bool cancel(EventId id);
+ 
+     // The time of the running process or event.
+-    Tick now() const;
++    Tick now() const { return current_ != nullptr ? current_->now() : event_time_; }
+ 
+     // Counts something that changed the domain outside an event, such as a clock's boundary, so
+     // that idle processes look again.
+diff --git a/src/vu/vu_core.cpp b/src/vu/vu_core.cpp
+index 9ecce86..80dfebf 100644
+--- a/src/vu/vu_core.cpp
++++ b/src/vu/vu_core.cpp
+@@ -408,7 +408,7 @@ std::pair<u32, bool> VuCore::run_cycles(u32 limit) {
+ 
+ // A writer to its memory, about to write at `time`, runs the program up to then first, so that
+ // what it loads before then doesn't see the write; its next burst then starts where this ends.
+-void VuCore::catch_up(Tick time) {
++void VuCore::catch_up_now(Tick time) {
+     catch_up_program(time);
+     // And PATH1 reads what's due before the write.
+     if (kick_reading_) {
+diff --git a/src/vu/vu_core.h b/src/vu/vu_core.h
+index 8f8c6bf..25f7134 100644
+--- a/src/vu/vu_core.h
++++ b/src/vu/vu_core.h
+@@ -80,8 +80,13 @@ public:
+ 
+     bool running() const { return running_; }
+ 
+-    // Before writing its memory at `time`, a VIF runs the program up to then.
+-    void catch_up(Tick time);
++    // Before writing its memory at `time`, a VIF runs the program up to then, and PATH1 reads
++    // what's due. Mostly there's neither, which is seen here, as a VIF asks for each word.
++    void catch_up(Tick time) {
++        if (kick_reading_ || (running_ && !ending_ && event_ && event_->time < time)) {
++            catch_up_now(time);
++        }
++    }
+ 
+     // When its VIF next writes, which a burst doesn't run past, if the VIF is busy.
+     std::function<std::optional<Tick>()> next_write;
+@@ -124,6 +129,7 @@ private:
+     Tick tick_of(u64 cycle) const {
+         return burst_tick_ + (cycle - burst_cycle_) * ticks_per_ee_cycle;
+     }
++    void catch_up_now(Tick time);
+     void catch_up_program(Tick time);
+ 
+     u128 read_quadword(u32 address);

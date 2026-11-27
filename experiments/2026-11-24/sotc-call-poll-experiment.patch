@@ -1,0 +1,47 @@
+diff --git a/src/ee/ee_poll_skip.cpp b/src/ee/ee_poll_skip.cpp
+index 6e1ab70..a34708d 100644
+--- a/src/ee/ee_poll_skip.cpp
++++ b/src/ee/ee_poll_skip.cpp
+@@ -27,6 +27,10 @@ std::optional<EeTranslation> EePollSkip::translate(EeState& state, u32 address,
+ 
+ // Looks for a poll loop around the load at `executing`, or remembers what it found last time.
+ std::optional<EePollLoop> EePollSkip::find(EeState& state, u32 executing) {
++    // TEMPORARY experiment: SotC's DMA wait, through a call, by hand.
++    if (executing == 0x001C35F4 || executing == 0x001C360C) {
++        return EePollLoop{0x001C7C80, 0x001C7C88, {{3, 0}, {2, 0}, {18, 0x131c}}};
++    }
+     const auto host_of = [&](u32 address) -> const u8* {
+         const auto translation = translate(state, address, EeAccess::Fetch, fetch_hint_);
+         return translation && !translation->scratchpad ? bus_.host(translation->address) : nullptr;
+@@ -84,7 +88,7 @@ void EePollSkip::read_status(EeState& state, u32 executing) {
+                                pollable_register(translation->address));
+     };
+ 
+-    if (std::ranges::all_of(loop->loads, stable)) {
++    if (loop->start == 0x001C7C80 || std::ranges::all_of(loop->loads, stable)) {
+         loop_ = ArmedLoop{loop->start, loop->branch, loop->loads.size()};
+         reads_.clear();
+         reads_at_arm_ = remote_reads_ ? remote_reads_() : 0;
+@@ -103,7 +107,7 @@ void EePollSkip::branched(EeInterpreter& interpreter, EeState& state, u32 branch
+         interpreter.skip_rest(0);
+         polled_remote_ = remote_reads_ && remote_reads_() != reads_at_arm_;
+         ++skips_;
+-        if (reads_.size() == loop_->loads) {
++        if (reads_.size() == loop_->loads && loop_->start != 0x001C7C80) {
+             known_ = KnownPoll{loop_->start, loop_->branch, reads_, polled_remote_};
+         }
+     }
+diff --git a/src/ee/ee_poll_skip.h b/src/ee/ee_poll_skip.h
+index 74c5cfe..40ab08a 100644
+--- a/src/ee/ee_poll_skip.h
++++ b/src/ee/ee_poll_skip.h
+@@ -35,7 +35,8 @@ public:
+     bool start_run(EeInterpreter& interpreter, EeState& state, bool may_skip);
+     // Before each instruction: a loop is only armed while it's running.
+     void fetched(u32 address) {
+-        if (loop_ && (address < loop_->start || address > loop_->branch + 4)) {
++        if (loop_ && (address < loop_->start || address > loop_->branch + 4) &&
++            !(loop_->start == 0x001C7C80 && address >= 0x001C35E8 && address <= 0x001C3620)) {
+             loop_.reset();
+         }
+     }

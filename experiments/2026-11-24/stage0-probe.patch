@@ -1,0 +1,48 @@
+diff --git a/src/ee/ee_jit.cpp b/src/ee/ee_jit.cpp
+index 572ba5d..1465317 100644
+--- a/src/ee/ee_jit.cpp
++++ b/src/ee/ee_jit.cpp
+@@ -1653,13 +1653,14 @@ EeJit::ChainTarget EeJit::chain(EeState& state, u32 unreported, ChainLink& link)
+         return {nullptr, nullptr};
+     }
+ 
++    probe_.record(block, true); // TEMPORARY
+     ++blocks_run_;
+     ++blocks_chained_;
+     instructions_in_blocks_ += block->length;
+     count_end(*block);
+     choose_fast_pages(state);
+     check_link_epoch(state);
+-    if (!link_key_.unlinked && block == link.block && block->linked != nullptr) {
++    if (false && !link_key_.unlinked && block == link.block && block->linked != nullptr) { // TEMPORARY: every transition through here
+         link.entry = block->linked;
+         link.epoch = link_epoch_;
+         link.length = block->length;
+@@ -1780,6 +1781,7 @@ u64 EeJit::run(EeState& state, u64 max_cycles) {
+             continue;
+         }
+ 
++        probe_.record(block, false); // TEMPORARY
+         ++blocks_run_;
+         instructions_in_blocks_ += block->length;
+         count_end(*block);
+diff --git a/src/ee/ee_jit.h b/src/ee/ee_jit.h
+index 7c028e8..594bd7b 100644
+--- a/src/ee/ee_jit.h
++++ b/src/ee/ee_jit.h
+@@ -3,6 +3,7 @@
+ #include "bus/bus.h"
+ #include "ee/ee_engine.h"
+ #include "ee/ee_interpreter.h"
++#include "ee/ee_transitions_probe.h"
+ #include "vu/vector_unit.h"
+ 
+ #include <array>
+@@ -194,6 +195,7 @@ private:
+     enum class Fallback { DelaySlot, Interrupt, PollLoop, NoBlock, SliceEnd, Compare, Other };
+     std::array<u64, 7> fallbacks_{};
+     Fallback fallback_reason(const EeState& state, const Block* block, bool cut_short) const;
++    TransitionProbe probe_;           // TEMPORARY
+     u64 blocks_run_ = 0;
+     u64 blocks_chained_ = 0;
+     u64 blocks_linked_ = 0; // Run by an exit going straight on, which counts no more of them

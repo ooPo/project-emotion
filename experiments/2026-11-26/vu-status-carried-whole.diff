@@ -1,0 +1,339 @@
+diff --git a/src/vu/vu_ir.h b/src/vu/vu_ir.h
+index 121af3f..d9b8004 100644
+--- a/src/vu/vu_ir.h
++++ b/src/vu/vu_ir.h
+@@ -186,20 +186,117 @@ public:
+     }
+ 
+     // A place Branch goes to, which nothing made before it outlives, the cycle read included.
++    // With the status carried, what's pending is in `carried`, which carry_status() left.
+     void label(u64 name) {
++        if (carried_ == nullptr) {
++            write_status();
++        }
+         add({.op = Op::Label, .imm = name});
+         cycle_ = ir::none;
++        carried_pending_ = carried_ != nullptr;
+     }
+ 
++    // Anything called may read the status, so it's written first.
+     void call(const void* function, ir::Args args) {
++        write_status();
+         add({.op = Op::Call, .size = 0, .call = function, .call_args = args});
+         cycle_ = ir::none;
+     }
+     // A group whose fallback calls `function` with `args` and goes on. What's read inside it
+-    // isn't there after it on the fallback's way, which may also move the cycle.
+-    void begin(const void* function, ir::Args args) {
++    // isn't there after it on the fallback's way, which may also move the cycle. Unless
++    // `status_unseen`, the fallback may read the status, so it's written first.
++    void begin(const void* function, ir::Args args, bool status_unseen = false) {
++        if (!status_unseen) {
++            write_status();
++        }
+         add({.op = Op::Begin, .call = function, .call_args = args});
+     }
++
++    // With the status deferred, an arithmetic instruction's flags write MAC, and the status
++    // only where something can see it (write_status()): its flags are the latest MAC's, and
++    // its sticky ones every MAC's since, ORed, as they'd have been instruction by instruction.
++    // A VU program's blocks defer it; the EE's, which may read it after any instruction, don't.
++    void defer_status() { status_deferred_ = true; }
++    // And past the end of a block into the next, through `carried`: the MACs ORed since the
++    // status was last written, with bit 16 set if there were any, which must be 0 on entry.
++    void carry_status(u32* carried) { carried_ = carried; }
++
++    // At a block's end: what's pending goes on to the next block in `carried`, as no value
++    // goes past a label. The status is written where the code leaves, by write_status().
++    void carry() {
++        if (sticky_ == ir::none) {
++            return;
++        }
++        Value seen = binary(Op::Or, sticky_, constant(0x10000));
++        if (carried_pending_) {
++            seen = binary(Op::Or, seen, load_at(pointer(carried_), 4));
++        }
++        store_at(pointer(carried_), seen, 4);
++        sticky_ = ir::none;
++        latest_mac_ = ir::none;
++        carried_pending_ = true;
++    }
++
++    // MAC, and the status: its flags now, and the sticky ones with these and a multiply-add's
++    // product's.
++    void note_flags(Value mac, Value product_mac) {
++        store(mac_offset, mac, 4);
++        const Value seen = product_mac == ir::none ? mac : binary(Op::Or, mac, product_mac);
++        sticky_ = sticky_ == ir::none ? seen : binary(Op::Or, sticky_, seen);
++        latest_mac_ = mac;
++        if (!status_deferred_) {
++            write_status();
++        }
++    }
++    void write_status() {
++        if (carried_pending_) {
++            write_carried_status();
++            return;
++        }
++        if (sticky_ == ir::none) {
++            return;
++        }
++        const Value any = any_flags(latest_mac_);
++        const Value sticky = any_flags(sticky_);
++        sticky_ = ir::none;
++        latest_mac_ = ir::none;
++        const Value kept = binary(Op::And, load(status_offset, 4), constant(~u64{0xF}));
++        const Value status =
++            binary(Op::Or, binary(Op::Or, kept, any), binary(Op::Shl, sticky, constant(6)));
++        store(status_offset, status, 4);
++    }
++    // The same with what an earlier block carried, which may be nothing: the latest MAC is the
++    // one in the registers, and the status stays as it is if nothing's pending.
++    void write_carried_status() {
++        carried_pending_ = false;
++        Value seen = load_at(pointer(carried_), 4);
++        const bool known = sticky_ != ir::none; // Something's pending for certain
++        if (known) {
++            seen = binary(Op::Or, seen, sticky_);
++        }
++        const Value latest = known ? latest_mac_ : load(mac_offset, 4);
++        sticky_ = ir::none;
++        latest_mac_ = ir::none;
++        const Value old = load(status_offset, 4);
++        const Value kept = binary(Op::And, old, constant(~u64{0xF}));
++        Value status = binary(Op::Or, binary(Op::Or, kept, any_flags(latest)),
++                              binary(Op::Shl, any_flags(binary(Op::And, seen, constant(0xFFFF))), constant(6)));
++        if (!known) {
++            const Value pending = binary(Op::Ne, seen, constant(0));
++            status = add({.op = Op::Select, .a = pending, .b = status, .c = old});
++        }
++        store(status_offset, status, 4);
++        store_at(pointer(carried_), constant(0), 4);
++    }
++
++    // Status bits Z, S, U and O for whether each of MAC's nibbles has any bit: each nibble's
++    // bits ORed into its lowest, which a multiply then gathers into bits 12 to 15.
++    Value any_flags(Value mac) {
++        const auto op = [&](Op o, Value a, u64 b) { return binary(o, a, constant(b)); };
++        Value folded = binary(Op::Or, mac, op(Op::Shr, mac, 1));
++        folded = binary(Op::Or, folded, op(Op::Shr, folded, 2));
++        return op(Op::And, op(Op::Shr, op(Op::Mul, op(Op::And, folded, 0x1111), 0x1248), 12), 0xF);
++    }
+     void guard(Value condition) { add({.op = Op::Guard, .a = condition}); }
+     void end() {
+         add({.op = Op::End});
+@@ -229,6 +326,11 @@ private:
+     u8* registers_;
+     u32 counted_;
+     Value cycle_ = ir::none;
++    bool status_deferred_ = false;
++    u32* carried_ = nullptr;
++    bool carried_pending_ = false; // Whether `carried` may hold something
++    Value sticky_ = ir::none;     // The MACs ORed since the status was last written
++    Value latest_mac_ = ir::none; // The latest of them
+ };
+ 
+ // The fast arithmetic, as vu_arithmetic.cpp's arithmetic_fast does it, operation for operation,
+@@ -312,7 +414,7 @@ public:
+             host_form.lanes[op.to_accumulator ? HostForm::accumulator : f.fd] |=
+                 static_cast<u8>(dest);
+         }
+-        store_flags(mac_of(result, underflows, dest), product_mac);
++        b_.note_flags(mac_of(result, underflows, dest), product_mac);
+     }
+ 
+     // The other upper instructions VU1 spends its time on, as the interpreter does them, with
+@@ -482,27 +584,6 @@ private:
+         return dest == 0xF ? mac : b_.binary(Op::And, mac, b_.constant(dest * 0x1111u));
+     }
+ 
+-    // Status bits Z, S, U and O for whether each of MAC's nibbles has any bit: each nibble's
+-    // bits ORed into its lowest, which a multiply then gathers into bits 12 to 15.
+-    Value any_flags(Value mac) {
+-        const auto op = [&](Op o, Value a, u64 b) { return b_.binary(o, a, b_.constant(b)); };
+-        Value folded = b_.binary(Op::Or, mac, op(Op::Shr, mac, 1));
+-        folded = b_.binary(Op::Or, folded, op(Op::Shr, folded, 2));
+-        return op(Op::And, op(Op::Shr, op(Op::Mul, op(Op::And, folded, 0x1111), 0x1248), 12), 0xF);
+-    }
+-
+-    // MAC, and the status: its flags now, and the sticky ones with these and a multiply-add's
+-    // product's.
+-    void store_flags(Value mac, Value product_mac) {
+-        b_.store(mac_offset, mac, 4);
+-        const Value any = any_flags(mac);
+-        const Value sticky =
+-            product_mac == ir::none ? any : any_flags(b_.binary(Op::Or, mac, product_mac));
+-        const Value kept = b_.binary(Op::And, b_.load(status_offset, 4), b_.constant(~u64{0xF}));
+-        const Value status = b_.binary(Op::Or, b_.binary(Op::Or, kept, any),
+-                                       b_.binary(Op::Shl, sticky, b_.constant(6)));
+-        b_.store(status_offset, status, 4);
+-    }
+ };
+ 
+ } // namespace vu_ir
+diff --git a/src/vu/vu_jit.cpp b/src/vu/vu_jit.cpp
+index 4366bc6..9537290 100644
+--- a/src/vu/vu_jit.cpp
++++ b/src/vu/vu_jit.cpp
+@@ -180,7 +180,7 @@ private:
+         const Value quadword =
+             offset == 0 ? b_.vi(base) : b_.binary(Op::Add32, b_.vi(base), b_.constant(offset));
+         if (vu1_window_) {
+-            b_.begin(windowed, window_args);
++            b_.begin(windowed, window_args, true);
+             const Value into_window = b_.binary(
+                 Op::Sub32, quadword, b_.constant(static_cast<u32>(vu0_window_start)));
+             b_.guard(b_.binary(Op::Ltu, b_.unary(Op::Zext32, into_window),
+@@ -265,7 +265,7 @@ private:
+         if (kick_reading_ == nullptr) {
+             return;
+         }
+-        b_.begin(reinterpret_cast<const void*>(&read_kick_then_go), {{ArgKind::jit, 0}});
++        b_.begin(reinterpret_cast<const void*>(&read_kick_then_go), {{ArgKind::jit, 0}}, true);
+         b_.guard(b_.binary(Op::Ne, b_.load_at(b_.pointer(kick_reading_), 1), b_.constant(0)));
+         b_.end();
+     }
+@@ -643,14 +643,60 @@ std::vector<std::unique_ptr<VuJit::Block>> VuJit::compile(u32 pc, std::span<cons
+         return blocks;
+     }
+ 
++    // Whether a flag test may come within the first `within` pairs from the start of part
++    // `index`, following the region's blocks; anywhere the region doesn't know what comes next,
++    // one may.
++    const auto tests_within = [&](auto& self, u32 index, u32 within) -> bool {
++        const Part& part = parts[index];
++        const u32 looked = std::min(within, part.shape.pairs);
++        for (u32 n = 0; n < looked; ++n) {
++            const u32 at = part.pc + n * vu_pair_size;
++            const u32 lower = word_at(code, at);
++            const u32 upper = word_at(code, at + 4);
++            if (vu_pair_has_lower(lower, upper) && vu_lower_reads_flags(decode_vu_lower(lower))) {
++                return true;
++            }
++        }
++        if (within <= part.shape.pairs) {
++            return false;
++        }
++        if (part.shape.next_count == 0) {
++            return true; // XGKICK, the E bit, a jump, or the interpreter's pairs
++        }
++        for (u32 k = 0; k < part.shape.next_count; ++k) {
++            const auto found = part_at.find(part.shape.next[k]);
++            if (found == part_at.end() || self(self, found->second, within - part.shape.pairs)) {
++                return true;
++            }
++        }
++        return false;
++    };
++    // For the pair d from part `index`'s end, whether a test may come within 5 - d pairs after
++    // the block, as bit d - 1.
++    const auto tested_after = [&](u32 index) {
++        const Shape& shape = parts[index].shape;
++        u32 bits = 0;
++        for (u32 d = 1; d <= 4; ++d) {
++            bool tested = shape.next_count == 0;
++            for (u32 k = 0; k < shape.next_count && !tested; ++k) {
++                const auto found = part_at.find(shape.next[k]);
++                tested = found == part_at.end() || tests_within(tests_within, found->second, 5 - d);
++            }
++            bits |= tested ? 1u << (d - 1) : 0;
++        }
++        return bits;
++    };
++
+     ir::Block ir_block;
+     const auto& constants = *static_cast<const Constants*>(constants_);
+     Builder b{ir_block, constants};
++    b.defer_status(); // Nothing outside reads it before the code leaves or calls out
++    b.carry_status(&frame_->carried_status);
+     VuLowerCompiler lowers{b, data_, vu1_window_, *frame_, kick_reading_};
+     for (u32 index = 0; index < parts.size(); ++index) {
+         const Part& part = parts[index];
+         b.label(index);
+-        compile_pairs(b, lowers, part.pc, part.shape, code);
++        compile_pairs(b, lowers, part.pc, part.shape, code, tested_after(index));
+         compile_end(b, index, part.shape, part_at, code);
+     }
+ 
+@@ -681,7 +727,7 @@ std::vector<std::unique_ptr<VuJit::Block>> VuJit::compile(u32 pc, std::span<cons
+ 
+ // One block's pairs, as VuCore::step() runs them.
+ void VuJit::compile_pairs(Builder& b, VuLowerCompiler& lowers, u32 pc, const Shape& shape,
+-                          std::span<const u8> code) {
++                          std::span<const u8> code, u32 tested_after) {
+     const u32 pairs = shape.pairs;
+     const bool branches = shape.branches;
+     const auto& constants = *static_cast<const Constants*>(constants_);
+@@ -739,8 +785,13 @@ void VuJit::compile_pairs(Builder& b, VuLowerCompiler& lowers, u32 pc, const Sha
+             }
+         }
+     }
+-    for (u32 index = pairs >= 4 ? pairs - 4 : 0; index < pairs; ++index) {
+-        flags_read[index] = true;
++    // The last four pairs' flags may be tested by what comes after the block, as far as the
++    // region knows: `tested_after` has bit d - 1 set if a test may come within 5 - d pairs of
++    // the block's end, which the pair d from the end needs.
++    for (u32 d = 1; d <= 4 && d <= pairs; ++d) {
++        if (((tested_after >> (d - 1)) & 1) != 0) {
++            flags_read[pairs - d] = true;
++        }
+     }
+ 
+     for (u32 index = 0; index < pairs; ++index) {
+@@ -812,7 +863,7 @@ void VuJit::compile_pairs(Builder& b, VuLowerCompiler& lowers, u32 pc, const Sha
+         }
+ 
+         // Q or P whose time has come lands first, as VuCore::step() settles it.
+-        b.begin(reinterpret_cast<const void*>(&settle_then_go), {{ArgKind::jit, 0}});
++        b.begin(reinterpret_cast<const void*>(&settle_then_go), {{ArgKind::jit, 0}}, true);
+         // Due when the cycle is at or past it: cycle + 1 > settle_at, which is never for the
+         // largest, meaning nothing is pending.
+         const Value settle_at = b.load_at(b.pointer(settle_at_), 8);
+@@ -880,6 +931,7 @@ void VuJit::compile_pairs(Builder& b, VuLowerCompiler& lowers, u32 pc, const Sha
+         if (!flags_read[index]) {
+             continue;
+         }
++        b.write_status();
+         const Value entry =
+             b.binary(Op::Add, b.add({.op = Op::StateAddr, .imm = static_cast<u64>(history_offset)}),
+                      b.binary(Op::Shl, b.binary(Op::And, ended, b.constant(7)), b.constant(5)));
+@@ -897,6 +949,7 @@ void VuJit::compile_pairs(Builder& b, VuLowerCompiler& lowers, u32 pc, const Sha
+ void VuJit::compile_end(Builder& b, u32 index, const Shape& shape,
+                         const std::unordered_map<u32, u32>& part_at, std::span<const u8> code) {
+     const u32 pairs = shape.pairs;
++    b.carry(); // On to the next block, or written below where the code leaves
+     // The pairs run, and where to go next: past the block, or where its branch went. A branch
+     // back to the start goes round again while another pass fits the budget.
+     const Value executed_at = b.pointer(&frame_->executed);
+@@ -944,7 +997,10 @@ void VuJit::compile_end(Builder& b, u32 index, const Shape& shape,
+                                        b.load_at(b.pointer(code_writes_), 8));
+         const Value go = b.binary(
+             Op::And, b.binary(Op::And, current, b.binary(Op::Ne, target, b.constant(0))), more);
++        b.write_status(); // Leaving: another region, or the run, sees the status
+         b.add({.op = Op::JumpIf, .a = go, .b = target});
++    } else {
++        b.write_status();
+     }
+     b.add({.op = Op::Return, .a = next});
+ }
+diff --git a/src/vu/vu_jit.h b/src/vu/vu_jit.h
+index bf50cf6..474d578 100644
+--- a/src/vu/vu_jit.h
++++ b/src/vu/vu_jit.h
+@@ -86,6 +86,7 @@ public:
+         u32 executed = 0;
+         u32 next = 0;
+         u64 cycle_limit = 0; // Where linking stops; 0 for none
++        u32 carried_status = 0; // MACs ORed for the status, between blocks (Builder::carry)
+         alignas(16) std::array<u32, 4> deferred{};
+     };
+ 
+@@ -100,7 +101,7 @@ private:
+     };
+     static Shape shape_at(u32 pc, std::span<const u8> code);
+     void compile_pairs(vu_ir::Builder& b, VuLowerCompiler& lowers, u32 pc, const Shape& shape,
+-                       std::span<const u8> code);
++                       std::span<const u8> code, u32 tested_after);
+     void compile_end(vu_ir::Builder& b, u32 index, const Shape& shape,
+                      const std::unordered_map<u32, u32>& part_at, std::span<const u8> code);
+     // The region from `pc`, its blocks' entries, the first `pc`'s, which has no pairs if the

@@ -289,7 +289,7 @@ for `PS2EMU_VU_CAPTURES=build/vu-captures build/dev/tests/ps2_tests "games' VU1 
 records no benchmark results.
 
 **Experiments to keep:** code tried and taken out again, probes and bounds alike, goes in
-`build/experiments/` as diffs, with a README saying what each was, the commit it applies to,
+`experiments/` as diffs, with a README saying what each was, the commit it applies to,
 what it showed and where its numbers are written up, so a measurement can be repeated or built
 on.
 

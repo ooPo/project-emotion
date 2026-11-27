@@ -1,0 +1,25 @@
+diff --git a/src/ee/ee_jit.cpp b/src/ee/ee_jit.cpp
+index 572ba5d..4d39322 100644
+--- a/src/ee/ee_jit.cpp
++++ b/src/ee/ee_jit.cpp
+@@ -12,6 +12,8 @@
+ 
+ #include <algorithm>
+ #include <array>
++#include <map>
++#include <cstdio>
+ #include <bit>
+ #include <cstddef>
+ #include <cstring>
+@@ -1498,6 +1500,11 @@ bool EeJit::run_memory_access(EeState& state, u64 raw_and_op, u32 address, u32 p
+         op == EeOp::Sb || op == EeOp::Sh || op == EeOp::Sw || op == EeOp::Sd || op == EeOp::Sq;
+     const u32 target = state.gpr[in.rs()].words[0] + static_cast<u32>(in.signed_immediate());
+     const u32 expected_pc = state.pc; // Anything else afterwards means it faulted
++    { // TEMPORARY probe
++        static std::map<std::pair<u32, u32>, u64> seen;
++        static struct Dump { std::map<std::pair<u32, u32>, u64>* m; ~Dump() { std::vector<std::pair<u64, std::pair<u32, u32>>> v; for (auto& [k, n] : *m) v.push_back({n, k}); std::sort(v.rbegin(), v.rend()); for (std::size_t i = 0; i < v.size() && i < 25; ++i) std::fprintf(stderr, "probe slow %12llu pc %#010x target %#010x\n", (unsigned long long)v[i].first, v[i].second.first, v[i].second.second); } } dump{&seen};
++        if (op == EeOp::Lw) ++seen[{address, target & ~0xFFu}];
++    }
+ 
+     const bool carry_on = run_in_interpreter(state, raw_and_op, address, pending, left_and_delay);
+     if (state.pc == expected_pc) {

@@ -64,7 +64,7 @@ game does, must give much more. Candidates, by what's known of them:
    bounded.
 2. **Data moved in bursts:** VIF1 a command or a DMA burst at a time, PATH1 a packet at a time,
    the GIF in large steps. Bounded done wrongly at 6.3% of SotC's graphics work
-   (`build/experiments/README.md`); more without exactness.
+   (`experiments/README.md`); more without exactness.
 3. **A longer lookahead between domains.** Taken, at 16,384 EE cycles: see below.
 4. **VU1's flags only where a test reads them,** the sticky bits not kept: bounded at 3.4 s of
    SotC's 39.4 s of graphics work before stages 3 and 4, less now.
@@ -89,7 +89,7 @@ Each licence's divergence goes in a table here, by scene and game, as its bound 
 
 ## Bounds taken
 
-**VU1's programs taking no guest time** (`build/experiments/2026-11-26/vu1-instant-switch.diff`:
+**VU1's programs taking no guest time** (`experiments/2026-11-26/vu1-instant-switch.diff`:
 a program run to its end in one burst, its next event a cycle later, PATH1 reading at once),
 threaded, of real speed, the exact machine against the switch:
 
@@ -115,7 +115,7 @@ that lag, deterministically. That's a change to where the domains meet, to be de
 its pictures per second the same, GT4 35% faster with 57.2 pictures a second rather than 60; at
 262,144 both games slow down in guest time, which the speed doesn't show.
 
-**A lag on what the graphics side sends the EE** (`build/experiments/2026-11-26/graphics-lag-switch.diff`:
+**A lag on what the graphics side sends the EE** (`experiments/2026-11-26/graphics-lag-switch.diff`:
 its messages to the EE that many cycles late, the channels into it as long), threaded:
 
 | Scene | Lag | Speed | Pictures/s |

@@ -1,0 +1,47 @@
+diff --git a/src/ee/ee_engine.h b/src/ee/ee_engine.h
+index 4db8528..f34ed36 100644
+--- a/src/ee/ee_engine.h
++++ b/src/ee/ee_engine.h
+@@ -9,6 +9,12 @@
+ #include <utility>
+ #include <vector>
+ 
++// How far the EE may run past where a run happens to stop, which can depend on the host, to
++// finish what it's doing: a compiled block, which costs at most 255 cycles, or a poll loop's pass
++// that EePollSkip skips. A run the host stopped can always pass this far, short of anything due,
++// so what fits within it fits in every run (Clock::set_leader_pass()).
++inline constexpr u32 ee_leader_pass_cycles = 256;
++
+ // A way of executing EE code, such as an interpreter or a JIT.
+ class EeEngine {
+ public:
+diff --git a/src/ee/ee_poll_skip.cpp b/src/ee/ee_poll_skip.cpp
+index 6e1ab70..174f5c2 100644
+--- a/src/ee/ee_poll_skip.cpp
++++ b/src/ee/ee_poll_skip.cpp
+@@ -176,6 +176,12 @@ bool EePollSkip::start_run(EeInterpreter& interpreter, EeState& state, bool may_
+         }
+     }
+     const u32 pass = instructions + waits;
++    // Whether the run has room for the pass depends on where it stops, which can depend on the
++    // host, unless the pass is short enough that any run can finish it; a longer one runs.
++    if (pass > ee_leader_pass_cycles) {
++        known_.reset();
++        return false;
++    }
+     const u32 until_compare = state.cop0[cop0::compare] - state.cop0[cop0::count] - 1;
+     if (until_compare < pass) {
+         known_.reset();
+diff --git a/src/machine/ps2.cpp b/src/machine/ps2.cpp
+index e1e4812..fb55978 100644
+--- a/src/machine/ps2.cpp
++++ b/src/machine/ps2.cpp
+@@ -279,7 +279,7 @@ Ps2 make_ps2(std::span<const u8> bios, Tick lookahead, Ps2Layout layout) {
+     // A compiled block of the EE's costs what its instructions do together, so cutting one where
+     // a run happens to stop would change the cycles; the EE finishes it instead (EeJit::run()).
+     if (!reference) {
+-        m.let_leader_pass(256 * ticks_per_ee_cycle);
++        m.let_leader_pass(ee_leader_pass_cycles * ticks_per_ee_cycle);
+     }
+ 
+     Machine machine = m.build();

@@ -1,0 +1,131 @@
+diff --git a/src/vu/vu_ir.h b/src/vu/vu_ir.h
+index 7029fb3..f0cd5dc 100644
+--- a/src/vu/vu_ir.h
++++ b/src/vu/vu_ir.h
+@@ -6,6 +6,8 @@
+ #include "vu/vector_unit.h"
+ #include "vu/vu_arithmetic.h"
+ 
++#include <algorithm>
++#include <cstdlib>
+ #include <array>
+ #include <cstddef>
+ #include <optional>
+@@ -152,22 +154,42 @@ public:
+     Value binary(Op op, Value a, Value b) { return add({.op = op, .a = a, .b = b}); }
+     Value unary(Op op, Value a) { return add({.op = op, .a = a}); }
+ 
++    // A VF register or ACC, as last loaded or stored, while that value lasts (forget()).
+     Value vload(s32 offset) {
++        static const bool novf = std::getenv("TMP_NOVF") != nullptr;
++        if (novf) return load_vector(offset);
++        for (const auto& [at, held] : registers_held_) {
++            if (at == offset) {
++                return held;
++            }
++        }
++        const Value loaded = load_vector(offset);
++        registers_held_.emplace_back(offset, loaded);
++        return loaded;
++    }
++    Value load_vector(s32 offset) {
+         if (registers_ != nullptr) {
+             return vload_at(pointer(registers_ + offset));
+         }
+         return add({.op = Op::VLoad, .imm = static_cast<u64>(offset)});
+     }
++    // Every store is made, so that whatever reads the registers finds them, and the value is
++    // kept for the next vload() too.
+     void vstore(s32 offset, Value value) {
+         if (registers_ != nullptr) {
+             vstore_at(pointer(registers_ + offset), value);
+-            return;
++        } else {
++            add({.op = Op::VStore, .a = value, .imm = static_cast<u64>(offset)});
++        }
++        std::erase_if(registers_held_, [offset](const auto& held) { return held.first == offset; });
++        registers_held_.emplace_back(offset, value);
++        if (group_ != Group::none) {
++            stored_in_group_.push_back(offset);
+         }
+-        add({.op = Op::VStore, .a = value, .imm = static_cast<u64>(offset)});
+     }
+     Value vload_at(Value at) { return add({.op = Op::VLoadHost, .a = at}); }
+     void vstore_at(Value at, Value value) { add({.op = Op::VStoreHost, .a = at, .b = value}); }
+-    // A constant vector, loaded once until a label, a group or a call, where values can't reach.
++    // A constant vector, loaded once while it lasts (forget()).
+     Value vconstant(const VuVector& value) {
+         for (const auto& [at, held] : constants_held_) {
+             if (at == value.data()) {
+@@ -201,7 +223,7 @@ public:
+         write_status();
+         add({.op = Op::Label, .imm = name});
+         cycle_ = ir::none;
+-        constants_held_.clear();
++        forget();
+     }
+ 
+     // Anything called may read the status, so it's written first.
+@@ -209,17 +231,23 @@ public:
+         write_status();
+         add({.op = Op::Call, .size = 0, .call = function, .call_args = args});
+         cycle_ = ir::none;
+-        constants_held_.clear();
++        forget();
+     }
+     // A group whose fallback calls `function` with `args` and goes on. What's read inside it
+     // isn't there after it on the fallback's way, which may also move the cycle. Unless
+-    // `status_unseen`, the fallback may read the status, so it's written first.
++    // `status_unseen`, the fallback may read the status, so it's written first, and may write
++    // the registers; with it, it's one of those that only settle results or read memory into
++    // the frame, so what was held before the group is still so after, but what it stored.
+     void begin(const void* function, ir::Args args, bool status_unseen = false) {
+         if (!status_unseen) {
+             write_status();
+         }
+         add({.op = Op::Begin, .call = function, .call_args = args});
+-        constants_held_.clear();
++        static const bool nokeep = std::getenv("TMP_NOKEEP") != nullptr;
++        group_ = status_unseen && !nokeep ? Group::keeping : Group::forgetting;
++        constants_before_group_ = constants_held_;
++        registers_before_group_ = registers_held_;
++        stored_in_group_.clear();
+     }
+ 
+     // With the status deferred, an arithmetic instruction's flags write MAC, and the status
+@@ -264,7 +292,16 @@ public:
+     void end() {
+         add({.op = Op::End});
+         cycle_ = ir::none;
+-        constants_held_.clear();
++        if (group_ == Group::keeping) {
++            constants_held_ = constants_before_group_;
++            registers_held_ = registers_before_group_;
++            std::erase_if(registers_held_, [&](const auto& held) {
++                return std::ranges::find(stored_in_group_, held.first) != stored_in_group_.end();
++            });
++        } else {
++            forget();
++        }
++        group_ = Group::none;
+     }
+ 
+     // `taken` in the lanes DEST selects, and `kept` in the rest.
+@@ -290,6 +327,17 @@ private:
+     u8* registers_;
+     u32 counted_;
+     Value cycle_ = ir::none;
++    // What's held, which a label, a call or a group's end may make unreachable or stale.
++    void forget() {
++        constants_held_.clear();
++        registers_held_.clear();
++    }
++    std::vector<std::pair<s32, Value>> registers_held_; // vload()'s and vstore()'s, by offset
++    enum class Group { none, keeping, forgetting };
++    Group group_ = Group::none;
++    std::vector<std::pair<const void*, Value>> constants_before_group_;
++    std::vector<std::pair<s32, Value>> registers_before_group_;
++    std::vector<s32> stored_in_group_;
+     std::vector<std::pair<const void*, Value>> constants_held_; // vconstant()'s, while they last
+     bool status_deferred_ = false;
+     Value sticky_ = ir::none;     // The MACs ORed since the status was last written

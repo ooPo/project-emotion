@@ -1,0 +1,225 @@
+diff --git a/src/vu/vu_jit.cpp b/src/vu/vu_jit.cpp
+index f819726..c2c2a2b 100644
+--- a/src/vu/vu_jit.cpp
++++ b/src/vu/vu_jit.cpp
+@@ -222,15 +222,81 @@ public:
+         cycle_ = value;
+     }
+ 
++    // Anything called may read or write the flags, so they're written out first.
+     void call(const void* function, ir::Args args) {
++        write_flags();
+         add({.op = Op::Call, .size = 0, .call = function, .call_args = args});
+         cycle_ = ir::none;
+     }
+     // A group whose fallback calls `function` with `args` and goes on. What's read inside it
+-    // isn't there after it on the fallback's way, which may also move the cycle.
+-    void begin(const void* function, ir::Args args) {
++    // isn't there after it on the fallback's way, which may also move the cycle. Unless
++    // `flags_unseen`, the fallback may see the flags, so they're written out first.
++    void begin(const void* function, ir::Args args, bool flags_unseen = false) {
++        if (!flags_unseen) {
++            write_flags();
++        }
+         add({.op = Op::Begin, .call = function, .call_args = args});
+     }
++
++    // An arithmetic instruction's flags, as lanes whose sign bits are set, for the lanes in DEST
++    // alone. MAC and the status flags come from the latest instruction's, and the sticky status
++    // flags from every one's, with `product`'s for a multiply-add's product, which reach only
++    // the sticky ones. They stay in the block's values until something can see them, which
++    // write_flags() writes them out for.
++    struct FlagLanes {
++        Value zero, sign, underflow, overflow;
++    };
++    void note_flags(const FlagLanes& latest, const FlagLanes* product) {
++        latest_flags_ = latest;
++        for (const FlagLanes* lanes : {&latest, product}) {
++            if (lanes == nullptr) {
++                continue;
++            }
++            const std::array<Value, 4> each{lanes->zero, lanes->sign, lanes->underflow,
++                                            lanes->overflow};
++            for (std::size_t i = 0; i < 4; ++i) {
++                sticky_[i] = sticky_[i] == ir::none ? each[i] : binary(Op::VOr, sticky_[i], each[i]);
++            }
++        }
++        flags_pending_ = true;
++    }
++    // MAC, and the status flags as each instruction in turn would have left them: the latest's
++    // now, and the sticky ones with every one's.
++    void write_flags() {
++        if (!flags_pending_) {
++            return;
++        }
++        flags_pending_ = false;
++        const auto mask = [&](Value lanes) { return unary(Op::VMask, lanes); };
++        const auto shifted = [&](Value value, u32 by) {
++            return binary(Op::Shl, value, constant(by));
++        };
++        const std::array<Value, 4> now{mask(latest_flags_.zero), mask(latest_flags_.sign),
++                                       mask(latest_flags_.underflow),
++                                       mask(latest_flags_.overflow)};
++        store(mac_offset,
++              binary(Op::Or, binary(Op::Or, now[0], shifted(now[1], 4)),
++                     binary(Op::Or, shifted(now[2], 8), shifted(now[3], 12))),
++              4);
++        // Status bits Z, S, U and O for whether any lane has each. (x + 15) >> 4 is 1 for any
++        // four-bit x but 0.
++        const auto any = [&](const std::array<Value, 4>& lanes) {
++            Value bits = ir::none;
++            for (u32 bit = 0; bit < 4; ++bit) {
++                const Value one =
++                    binary(Op::Shr, binary(Op::Add, lanes[bit], constant(15)), constant(4));
++                const Value placed = bit == 0 ? one : shifted(one, bit);
++                bits = bits == ir::none ? placed : binary(Op::Or, bits, placed);
++            }
++            return bits;
++        };
++        const std::array<Value, 4> sticky{mask(sticky_[0]), mask(sticky_[1]), mask(sticky_[2]),
++                                          mask(sticky_[3])};
++        const Value kept = binary(Op::And, load(status_offset, 4), constant(~u64{0xF}));
++        store(status_offset,
++              binary(Op::Or, binary(Op::Or, kept, any(now)), shifted(any(sticky), 6)), 4);
++        sticky_.fill(ir::none);
++    }
+     void guard(Value condition) { add({.op = Op::Guard, .a = condition}); }
+     void end() {
+         add({.op = Op::End});
+@@ -258,6 +324,9 @@ private:
+     ir::Block& block_;
+     const Constants& constants;
+     Value cycle_ = ir::none;
++    bool flags_pending_ = false;
++    FlagLanes latest_flags_{};
++    std::array<Value, 4> sticky_{ir::none, ir::none, ir::none, ir::none};
+ };
+ 
+ using ArgKind = ir::Arg::Kind;
+@@ -297,7 +366,7 @@ public:
+             second = to_host_input(second);
+         }
+ 
+-        Value sticky = b_.constant(0); // From a multiply-add's product
++        std::optional<Builder::FlagLanes> product_flags; // A multiply-add's product's
+         Value result = ir::none;
+         Value underflows = ir::none; // The lanes whose zero means an underflow
+         switch (op.operation) {
+@@ -320,7 +389,7 @@ public:
+             // The product's flags reach only the sticky ones.
+             const Value product_underflows = both_nonzero(a, second);
+             const Value product = b_.binary(Op::VMulF, a, second);
+-            sticky = any_flags(lane_flags(product, product_underflows, dest));
++            product_flags = lane_flags(product, product_underflows, dest);
+             Value accumulator = b_.vload(acc_offset);
+             if (!host_form.has(HostForm::accumulator, dest)) {
+                 accumulator = to_host_input(accumulator);
+@@ -343,7 +412,8 @@ public:
+             host_form.lanes[op.to_accumulator ? HostForm::accumulator : f.fd] |=
+                 static_cast<u8>(dest);
+         }
+-        store_flags(lane_flags(result, underflows, dest), sticky);
++        b_.note_flags(lane_flags(result, underflows, dest),
++                      product_flags ? &*product_flags : nullptr);
+     }
+ 
+     // The other upper instructions VU1 spends its time on, as the interpreter does them, with
+@@ -391,10 +461,6 @@ private:
+     Builder& b_;
+     const Constants& constants;
+ 
+-    struct Flags {
+-        Value zero, sign, underflow, overflow; // Four bits each, X as 8, for the lanes in DEST
+-    };
+-
+     Value k(const VuVector& value) { return b_.vconstant(value); }
+     Value v(Op op, Value a, Value b) { return b_.binary(op, a, b); }
+ 
+@@ -505,50 +571,19 @@ private:
+         return v(Op::VAndNot, both_nonzero(a, b), cancelling);
+     }
+ 
+-    Flags lane_flags(Value value, Value underflows, u32 dest) {
++    // Each flag's lanes, as lanes whose sign bits are set, for the lanes in DEST alone.
++    Builder::FlagLanes lane_flags(Value value, Value underflows, u32 dest) {
+         const Value zero =
+             v(Op::VEq32, v(Op::VAnd, value, k(constants.exponent)), k(constants.zero));
+         const Value overflow =
+             v(Op::VEq32, v(Op::VAnd, value, k(constants.magnitude)), k(constants.largest));
+         const auto in_dest = [&](Value lanes) {
+-            return b_.binary(Op::And, b_.unary(Op::VMask, lanes), b_.constant(dest));
++            return dest == 0xF ? lanes : v(Op::VAnd, lanes, k(constants.dest[dest]));
+         };
+         return {in_dest(zero), in_dest(value), in_dest(v(Op::VAnd, zero, underflows)),
+                 in_dest(overflow)};
+     }
+ 
+-    // Status bits Z, S, U and O for whether any lane has each. (x + 15) >> 4 is 1 for any
+-    // four-bit x but 0.
+-    Value any_flags(const Flags& flags) {
+-        Value any = ir::none;
+-        u32 bit = 0;
+-        for (const Value lanes : {flags.zero, flags.sign, flags.underflow, flags.overflow}) {
+-            const Value one = b_.binary(Op::Shr, b_.binary(Op::Add, lanes, b_.constant(15)),
+-                                        b_.constant(4));
+-            const Value placed = bit == 0 ? one : b_.binary(Op::Shl, one, b_.constant(bit));
+-            any = any == ir::none ? placed : b_.binary(Op::Or, any, placed);
+-            ++bit;
+-        }
+-        return any;
+-    }
+-
+-    // MAC from the flags, and the status: its flags now, and the sticky ones with `sticky`'s.
+-    void store_flags(const Flags& flags, Value sticky) {
+-        const auto shifted = [&](Value lanes, u32 by) {
+-            return b_.binary(Op::Shl, lanes, b_.constant(by));
+-        };
+-        const Value mac = b_.binary(
+-            Op::Or, b_.binary(Op::Or, flags.zero, shifted(flags.sign, 4)),
+-            b_.binary(Op::Or, shifted(flags.underflow, 8), shifted(flags.overflow, 12)));
+-        b_.store(mac_offset, mac, 4);
+-
+-        const Value any = any_flags(flags);
+-        const Value kept = b_.binary(Op::And, b_.load(status_offset, 4), b_.constant(~u64{0xF}));
+-        const Value status = b_.binary(
+-            Op::Or, b_.binary(Op::Or, kept, any),
+-            b_.binary(Op::Shl, b_.binary(Op::Or, any, sticky), b_.constant(6)));
+-        b_.store(status_offset, status, 4);
+-    }
+ };
+ 
+ // The lower instructions that microprograms use most, compiled: integer arithmetic on VI, and
+@@ -636,7 +671,7 @@ private:
+         const Value quadword =
+             offset == 0 ? b_.vi(base) : b_.binary(Op::Add32, b_.vi(base), b_.constant(offset));
+         if (vu1_window_) {
+-            b_.begin(windowed, window_args);
++            b_.begin(windowed, window_args, true);
+             const Value into_window = b_.binary(
+                 Op::Sub32, quadword, b_.constant(static_cast<u32>(vu0_window_start)));
+             b_.guard(b_.binary(Op::Ltu, b_.unary(Op::Zext32, into_window),
+@@ -1116,7 +1151,7 @@ std::unique_ptr<VuJit::Block> VuJit::compile(u32 pc, std::span<const u8> code) {
+         }
+ 
+         // Q or P whose time has come lands first, as VuCore::step() settles it.
+-        b.begin(reinterpret_cast<const void*>(&settle_then_go), {{ArgKind::jit, 0}});
++        b.begin(reinterpret_cast<const void*>(&settle_then_go), {{ArgKind::jit, 0}}, true);
+         // Due when the cycle is at or past it: cycle + 1 > settle_at, which is never for the
+         // largest, meaning nothing is pending.
+         const Value settle_at = b.load_at(b.pointer(settle_at_), 8);
+@@ -1184,6 +1219,7 @@ std::unique_ptr<VuJit::Block> VuJit::compile(u32 pc, std::span<const u8> code) {
+         if (!flags_read[index]) {
+             continue;
+         }
++        b.write_flags();
+         const Value entry =
+             b.binary(Op::Add, b.add({.op = Op::StateAddr, .imm = static_cast<u64>(history_offset)}),
+                      b.binary(Op::Shl, b.binary(Op::And, ended, b.constant(7)), b.constant(5)));
+@@ -1195,6 +1231,7 @@ std::unique_ptr<VuJit::Block> VuJit::compile(u32 pc, std::span<const u8> code) {
+         }
+     }
+ 
++    b.write_flags();
+     // The pairs run, and where to go next: past the block, or where its branch went. A branch
+     // back to the start goes round again while another pass fits the budget.
+     const Value executed_at = b.pointer(&frame_->executed);

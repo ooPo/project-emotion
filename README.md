@@ -233,6 +233,8 @@ stops or draws wrongly, and the traps found so far.
   [IOP hardware](docs/hardware/iop-hardware.md), [SPU2 hardware](docs/hardware/spu2-hardware.md) and
   [EE hardware](docs/hardware/ee-hardware.md): what was measured on a real PS2, for anyone writing
   for it or emulating it.
+- [Experiments](experiments/README.md): code tried and taken out again, as diffs with what each
+  showed, and the scripts that fitted the hardware's rules to the console's answers.
 - [Decoupling](docs/decoupling.md): how the threads were taken out of lockstep, and what held
   them back, and [Rethinking time](docs/rethinking-time.md): what the clock limits, and the
   EE's timing, from measuring it to building it in.

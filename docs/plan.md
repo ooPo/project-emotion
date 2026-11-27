@@ -459,7 +459,7 @@ profiles show, against the guesses:
 
 **The cheap wins, tried, 2026-11-13.** Three exact changes, each with the same frames in every
 scene and the unit tests, and none measurably faster, so each is kept as a patch in
-`build/patches` rather than in the tree:
+`experiments/patches` rather than in the tree:
 
 - `timer-wait-skip.patch`: a loop waiting on a timer's count works out each pass on a copy of
   the registers, with the count a load would read then, and skips to the pass that leaves.

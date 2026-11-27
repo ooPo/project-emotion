@@ -1,0 +1,104 @@
+diff --git a/src/gs/vulkan/gpu_drawing.cpp b/src/gs/vulkan/gpu_drawing.cpp
+index 97557fc..c3d9923 100644
+--- a/src/gs/vulkan/gpu_drawing.cpp
++++ b/src/gs/vulkan/gpu_drawing.cpp
+@@ -1,4 +1,5 @@
+ #include "gs/vulkan/gpu_drawing.h"
++#include "gs/vulkan/probe_timers.h"
+ 
+ #include "common/bits.h"
+ #include "common/thread_name.h"
+@@ -114,13 +115,14 @@ void GpuDrawing::run(const std::stop_token& stop) {
+         for (const Job& job : jobs) {
+             switch (job.kind) {
+             case Job::Kind::draw: draw(job.primitive, job.clut); break;
+-            case Job::Kind::upload: upload(*job.upload); break;
+-            case Job::Kind::clut_load: load_clut(*job.clut_load); break;
++            case Job::Kind::upload: { ProbeScope p{probe_upload}; upload(*job.upload); } break;
++            case Job::Kind::clut_load: { ProbeScope p{probe_clut}; load_clut(*job.clut_load); } break;
+             case Job::Kind::finish: bring_everything_back(); break;
+-            case Job::Kind::task:
++            case Job::Kind::task: {
++                ProbeScope p{probe_task};
+                 bring_back(job.pages);
+                 (*job.task)(vram_);
+-                break;
++            } break;
+             }
+         }
+         drawing_.fetch_add((std::chrono::steady_clock::now() - started).count(),
+@@ -177,6 +179,7 @@ bool GpuDrawing::needs_cpu(const GsPrimitive& primitive) {
+ 
+ // Sends the pages the GS changed while it held its VRAM.
+ void GpuDrawing::make_gpu_current() {
++    ProbeScope probe{probe_make_current};
+     if (!cpu_owns_.exchange(false, std::memory_order_acq_rel)) {
+         return;
+     }
+@@ -200,6 +203,8 @@ void GpuDrawing::bring_back(const VramPages& pages) {
+     if (wanted.empty()) {
+         return;
+     }
++    ProbeScope probe{probe_bring_back};
++    probe_bring_back.extra += wanted.pages.count();
+     flush();
+     gpu_.read_pages(wanted, std::span<u8>{vram_.data(), Vram::size});
+     for (u32 page = 0; page < VramPages::count; ++page) {
+@@ -221,11 +226,13 @@ void GpuDrawing::bring_everything_back() {
+ 
+ void GpuDrawing::draw(const GsPrimitive& primitive, const std::shared_ptr<const GsClut>& clut) {
+     if (needs_cpu(primitive)) {
++        ProbeScope probe{probe_cpu_draw};
+         bring_everything_back();
+         software_.draw(primitive, vram_, *clut);
+         return;
+     }
+     make_gpu_current();
++    ProbeScope probe{probe_gpu_draw};
+ 
+     const VramPages& targets = targets_of(primitive);
+     const VramPages& reads = reads_of(primitive);
+@@ -233,6 +240,7 @@ void GpuDrawing::draw(const GsPrimitive& primitive, const std::shared_ptr<const
+     // One that samples its own targets reads them as they were before it began, from a copy
+     // made after everything before it, in a batch of its own.
+     if (reads.overlaps(targets) && samples_own_targets(primitive)) {
++        ProbeScope probe2{probe_snapshot};
+         flush();
+         gpu_.snapshot(reads);
+         GpuPrimitive alone = *gpu_primitive_of(primitive, 0);
+@@ -296,6 +304,8 @@ void GpuDrawing::flush() {
+     if (batch_.empty()) {
+         return;
+     }
++    ProbeScope probe{probe_flush};
++    probe_flush.extra += batch_.size();
+     gpu_.draw(batch_, cluts_);
+     // The GPU starts on it now, so that by the time the CPU needs the results, little is left.
+     gpu_.kick();
+diff --git a/src/gs/vulkan/vulkan_context.cpp b/src/gs/vulkan/vulkan_context.cpp
+index d1aa596..b6a4829 100644
+--- a/src/gs/vulkan/vulkan_context.cpp
++++ b/src/gs/vulkan/vulkan_context.cpp
+@@ -1,4 +1,5 @@
+ #include "gs/vulkan/vulkan_context.h"
++#include "gs/vulkan/probe_timers.h"
+ 
+ #include <algorithm>
+ #include <cstdlib>
+@@ -173,7 +174,7 @@ void VulkanContext::wait_for(std::size_t slot) {
+ VkCommandBuffer VulkanContext::recording() {
+     if (!recording_) {
+         // The slot may still be running from its last turn.
+-        wait_for(next_);
++        { ProbeScope p{probe_fence_ring}; wait_for(next_); }
+         check(vkResetCommandBuffer(buffers_[next_], 0), "vkResetCommandBuffer");
+         VkCommandBufferBeginInfo info{.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
+                                       .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT};
+@@ -199,6 +200,7 @@ void VulkanContext::kick() {
+ 
+ void VulkanContext::submit() {
+     kick();
++    ProbeScope p{probe_fence_submit};
+     for (std::size_t slot = 0; slot < slots; ++slot) {
+         wait_for(slot);
+     }

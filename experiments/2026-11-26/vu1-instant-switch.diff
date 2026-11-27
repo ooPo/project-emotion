@@ -1,0 +1,43 @@
+diff --git a/src/vu/vu_core.cpp b/src/vu/vu_core.cpp
+index 9ecce86..ab03b7e 100644
+--- a/src/vu/vu_core.cpp
++++ b/src/vu/vu_core.cpp
+@@ -28,6 +28,8 @@ constexpr u32 instruction_size = vu_pair_size;
+ constexpr u32 quadword_size = 16;
+ constexpr u32 burst_instructions = 128;
+ constexpr u32 burst_kick_quadwords = 8;
++#include <cstdlib>
++static const bool probe_instant = std::getenv("PROBE_VU1_INSTANT") != nullptr;
+ // PATH1's pace: a quadword every three cycles (vu-hardware.md, "XGKICK's pace").
+ constexpr u64 kick_quadword_cycles = 3;
+ constexpr Tick kick_quadword_ticks = kick_quadword_cycles * ticks_per_ee_cycle;
+@@ -364,7 +366,7 @@ u128 VuCore::read_kick_quadword() {
+ 
+     kick_address_ += 1;
+     ++kick_read_;
+-    kick_due_ += kick_by_time_ ? kick_quadword_ticks : kick_quadword_cycles;
++    kick_due_ += probe_instant ? 0 : kick_by_time_ ? kick_quadword_ticks : kick_quadword_cycles;
+     if ((kick_quadwords_left_ == 0 && kick_last_packet_) || kick_read_ >= most_quadwords) {
+         kick_reading_ = false;
+     }
+@@ -456,7 +458,10 @@ void VuCore::run() {
+     // A burst runs no further than the next write to its memory that's due, so that what it
+     // loads after then sees it.
+     u32 limit = burst_instructions;
+-    if (next_write) {
++    const bool instant = probe_instant && index_ == 1;
++    if (instant) {
++        limit = 1u << 22;
++    } else if (next_write) {
+         if (const std::optional<Tick> due = next_write(); due && *due > scheduler_.now()) {
+             limit = std::clamp<u32>(
+                 static_cast<u32>((*due - scheduler_.now()) / ticks_per_ee_cycle), 1, limit);
+@@ -486,7 +491,7 @@ void VuCore::run() {
+         const Tick due = read_at - read_at % ticks_per_ee_cycle + ticks_per_ee_cycle;
+         schedule(std::max<Tick>(ticks_per_ee_cycle, due - std::min(due, scheduler_.now())));
+     } else if (running_ || kick_active_) {
+-        schedule(std::max(cycles, u32{1}) * ticks_per_ee_cycle);
++        schedule((instant ? 1 : std::max(cycles, u32{1})) * ticks_per_ee_cycle);
+     } else if (on_idle) {
+         on_idle();
+     }

@@ -1,0 +1,19 @@
+diff --git a/src/vif/vif.cpp b/src/vif/vif.cpp
+index 7d29a0c..5fd6f4f 100644
+--- a/src/vif/vif.cpp
++++ b/src/vif/vif.cpp
+@@ -1,4 +1,5 @@
+ #include "vif/vif.h"
++#include <cstdlib>
+ 
+ #include "common/bits.h"
+ #include "common/usage.h"
+@@ -78,7 +79,7 @@ constexpr u32 mask_row = 1;
+ constexpr u32 mask_column = 2;
+ constexpr u32 mask_protect = 3;
+ 
+-constexpr u32 burst_words = 32;
++const u32 burst_words = std::getenv("PROBE_VIF_BURST") ? static_cast<u32>(std::atoi(std::getenv("PROBE_VIF_BURST"))) : 32;
+ 
+ // Measured with scripts/vif-unpack-probe's vif-timing suites (2026-11-16): a VIF takes a word a
+ // cycle; the DMA feeds its FIFO in bursts of 8 quadwords, asked for when the FIFO has room for 8,

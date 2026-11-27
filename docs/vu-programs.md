@@ -21,7 +21,7 @@ SotC runs 8.5 million VU1 programs in those 20 seconds, most of 100 to 300 cycle
 run 344 million times, nine pairs a run, half of them two or three pairs long. The six commonest
 blocks are two thirds of the compiled time.
 
-What a block can't know, switched off (wrongly) to bound it (`build/experiments/README.md`):
+What a block can't know, switched off (wrongly) to bound it (`experiments/README.md`):
 
 | Switched off | Graphics work | Saved |
 |---|---|---|
@@ -72,7 +72,7 @@ interpreter would leave if a burst stopped at a block's end:
 2. **Flags read:** for each arithmetic instruction, whether its MAC and status can be seen: by a
    flag test within four pairs on any path, by a call, at a region's exit, or where a burst may
    stop. Between, MAC and status stay in IR values (the lazy flags of
-   `build/experiments/2026-11-25/vu-lazy-flags.diff`), with the sticky bits gathered as masks.
+   `experiments/2026-11-25/vu-lazy-flags.diff`), with the sticky bits gathered as masks.
 3. **Q and P in flight:** where a division or an EFU instruction can still be landing. Only there
    does a pair check, as `settle_then_go` does now; at a region's entry, the first pairs check
    until the longest latency has passed, since what came before isn't known.
@@ -177,7 +177,7 @@ nearly every pair is within four of a block's end, whose history entries the nex
 test may come within four pairs after them on some way through the region's blocks, anywhere the
 region doesn't know what follows counting as a test: 39.2 s to 38.2. Carrying the pending sticky
 bits from block to block in the frame, so that the status was made only where the code left the
-region, cost more than it saved (39.8 s; `build/experiments/2026-11-26/vu-status-carried-whole.diff`).
+region, cost more than it saved (39.8 s; `experiments/2026-11-26/vu-status-carried-whole.diff`).
 
 **Q and P checked only where seen.** A pair checks for a division's or the EFU's result landing
 only if its upper instruction reads Q, its lower is MFP, either goes the interpreter's way, or it's

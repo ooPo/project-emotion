@@ -1,0 +1,206 @@
+# Experiments
+
+Code tried and taken out again, kept so the measurements behind decisions can be repeated and
+built on. None of it is built or run by the emulator or its checks. Each diff applies with `git apply` to the commit named, possibly
+with fuzz to later ones. The numbers are in the docs and commits named; this is where the code
+behind them lives.
+
+"Bound" means a part was switched off, wrongly, to see the most a correct change there could give.
+Profiles kept by `scripts/profile-scenes` are in `build/profile-scenes/history/`, and every
+benchmark run is a row of `build/bench/results.csv`.
+
+## 2026-11-27 (docs/jit-ir.md, traces)
+
+`vu-mac-deferred.diff` (on 9cec914): VU arithmetic's MAC kept as two narrowed vectors, the sticky
+flags ORed in vector form, the scalar MAC made only where the status is written. Exact; realtime
+GT4 59.1%/59.9% before, 58.9%/59.2% after; SotC 57.8%/57.1%, 57.2%/57.2%. No gain.
+
+`vu-vf-held.diff` (on 9cec914, `TMP_NOVF`, `TMP_NOKEEP`): VF and ACC values remembered between
+instructions (every store still made), and what's held kept across groups whose fallbacks can't
+write the registers. Exact. Realtime GT4/SotC: neither 59.6%/57.5%; VF remembered alone
+59.4%/57.2%; constants kept across groups alone 58.8%/54.3%, register pressure.
+
+`ir-fallback-keeps-registers.diff` (on b72bc39): on x64, a group's end no longer counts as a call
+in liveness; what lives past a group stays in its register (not evicted inside the group), and
+the fallback keeps those registers in free slots round its call. Exact (tests, check-system,
+frames, VU captures). Alone, speeds as before. With `vu-vf-held.diff` on top, constants kept
+across groups no longer cost SotC 5% (54.3% became 57.4%–57.8%), but no variant gained: realtime
+GT4 59.1%–60.2%, SotC 57.2%–57.8% for all four. ARM64 not done. Committed later as a fix, in both
+back ends, with registers freed before each group (see git log).
+
+`t1-traces.diff` (applies reversed from 5d3f1ea, i.e. it is db98f2f's source change): the EE JIT's
+traces through fixed targets, with the `Rebase` IR operation. Exact, no gain; taken out.
+
+`t2-traces.diff` (on db98f2f): traces through conditional branches too, guessed static, with the
+switches that measured it (`TMP_TRACE=<blocks>`, `TMP_NOCOND`, `TMP_NOFLIP`, `TMP_FRESH`,
+`TMP_NOCHECK`, the last inexact). 2% to 5% slower; the table is in jit-ir.md, "T2, measured and
+not taken".
+
+## 2026-11-26 (after the VU1 stages)
+
+`vu1-memo-probe.diff` (cdb909d; run with `PS2EMU_JIT=ee,vu0`): each VU1 program's run keyed on the
+memory, VF and VI it read, and ACC, Q, I and P as it started, against the last 64K. SotC 6.7%
+repeat on memory alone, 6.5% with VF/VI, 0.3% with all; GT4 56.7%, 5.2%, 2.1%; FFX's film 0;
+Katamari 35%. Remembering programs closed (granularity.md, B4).
+
+`graphics-lag-switch.diff` (ed3d66d, `PROBE_GFX_LAG=<cycles>`): the graphics domain's messages to
+the EE that many cycles late, and the channels into it that much longer. SotC 44.0% at none,
+44.1% at 65,536, 55.5% at 262,144 with 47.8 pictures a second rather than 59.9, 72.8% at 1,048,576
+with 18.7; GT4 46.6%, 64.7% (57.2 pictures), 164% (16.3), 347% (4.2). The games wait each frame
+for what the graphics side signals, so a lag on its signals slows them in guest time.
+
+`vu1-instant-switch.diff` (e66e65b, `PROBE_VU1_INSTANT`): VU1's programs taking no guest time, a
+bound for realtime-mode.md's licence 1. SotC 44.6% to 29.8% of real speed, GT4 unchanged; with
+lookaheads of 65,536 and 262,144 too, the table in realtime-mode.md, "Bounds taken".
+
+`data-movement-switches.diff` (bcf4460): `PROBE_VIF_BURST`, `PROBE_CATCHUP_BURST` (VU1 caught up
+once a VIF1 burst), `PROBE_KICK_BURST`, `PROBE_GIF_BURST`. SotC's graphics work on one thread:
+36.45 s; VIF1 bursts of 512 words 35.98; catch-up once a burst 35.75; PATH1 64 quadwords an event
+35.97; the GIF 128 an event 36.34; all four 34.17 (6.3%), speed 24.5% to 25.3%. Frames change.
+
+`inline-now-and-catch-up.diff` (bcf4460): `Scheduler::now()` inline, and `VuCore::catch_up`'s
+test for nothing to do inline, as VIF1 asks for each word. SotC's graphics work on one thread
+36.43 and 36.86 s with it, 36.64 and 36.70 s without: no difference, taken out.
+
+## 2026-11-26 (docs/vu-programs.md, stages 3 and 4)
+
+Switches for VU1's flag work (`PROBE_NO_UNDERFLOW`, `PROBE_NO_STATUS`, `PROBE_NO_MAC`,
+`PROBE_NO_FLAGS`, `PROBE_NO_HISTORY` in vu_ir.h and vu_jit.cpp at ad5179f, not kept), SotC's
+graphics work on one thread: 39.3 s; 38.9 without underflow lanes; 36.9 without the status too;
+35.1 without MAC; 33.5 without any flag store. Without the history SotC went another way (398 s
+of host time), so its number isn't comparable. `vu-status-carried-whole.diff`: pending sticky bits
+carried between blocks in the frame, the status made only where code leaves: 39.8 s against 38.2.
+
+## 2026-11-26 (docs/vu-programs.md, stage 1)
+
+Regions with a switch, `PROBE_NO_REGIONS` (two lines, not kept): compiled one per start a burst
+asked for, GT4's 20 s made 15.2 MB of VU1 code for 267 regions of 4,607 blocks, against 0.95 MB
+for 275 blocks; on one thread GT4 77.7 s without against 81.2 s with, SotC 84.4 s against 86.2 s.
+With each block of a region an entry into it, both 83.3 s / 83.4 s (SotC) and 77.9 s (GT4).
+
+## 2026-11-25 (docs/realtime.md)
+
+| File | Applies to | What it is | What it showed |
+|---|---|---|---|
+| `vu-latest-block.diff` | a3013d1 | A flat cache of the last block found at each VU1 address, before `block_at()`'s hash map | Lookup 7.9% → 4.8% of SotC's graphics thread, speed +2%, within noise: taken out |
+| `message-probe.diff` | a3013d1 | Counts of messages and envelopes by route, stream and handler (`PROBE` lines on exit) | SotC, 20 guest s: 177M VIF1 quadwords EE→graphics in 13.1M envelopes, 281M GS writes graphics→GS in 23.2M |
+| `message-fastpath.diff` | a3013d1 | No route check for an item joining an open envelope; no modulo in channel slots | No change in SotC or GT4: taken out |
+| `segment-probe.diff` | c1c295c | Steps and segments per domain, how many under 64 EE cycles, host time a segment | Graphics side cut into 14M (SotC) and 21.7M (GT4) segments, 79% and 87% under 64 cycles |
+| `drawing-probe-and-setup.diff` | 4eab738 | Primitive setup on three helper threads, and timing of the drawing thread's jobs by kind | Setup moved off, drawing work unchanged; the timing found the waits: GT4's CLUT loads 23.8 s, SotC's display 13.4 s |
+| `async-display.diff` | 92bffab | The display read back without waiting, first version | Took a copy for nearly every line (314,000); fixed and committed as a2d09c8 |
+| `vu-lazy-flags.diff` | aa52e25 (applies to 15ce552 too) | VU1's MAC and status kept as vector masks, written only where something can see them | 0.6%, then 1.1% with linking: the cost is each instruction's own flags, which the sticky bits need |
+| `pollfix.diff` | 58bcb4b | GT4's run-to-run variation: limiting how far a poll-skip pass may run | No difference; the cause was elsewhere (668865f) |
+| `probes-clock.diff` | 58bcb4b | Rolling hashes of what each domain is handed (`PS2EMU_DET_LOG`, `PS2EMU_DET_WIN_*`) | Found where GT4's runs first differed; the hunt is in docs/discoveries.md |
+
+Bounds taken by switches that aren't kept as diffs, as they're a line or two each, on SotC with
+`scripts/benchmark --only sotc --layout one`, graphics work for 20 guest seconds:
+
+| Switched off | Commit | Graphics work | Normal |
+|---|---|---|---|
+| VU1's flags | aa52e25 | 39.6 s | 44.9 s |
+| VU1's check for Q and P landing, each pair | aa52e25 | 42.4 s | 44.9 s |
+| Both | aa52e25 | 38.3 s | 44.9 s |
+| VU1's flags | 15ce552 | 35.0 s | 41.5 s |
+| The check for Q and P | 15ce552 | 38.9 s | 41.5 s |
+| Flags' history at blocks' ends (frame changed: they're read) | 15ce552 + lazy flags | 41.5 s | 41.0 s |
+| VU1 caught up to VIF1 once a burst, not each word | 7286b1f | 40.1 s | 41.5 s |
+| VU1 never caught up | 7286b1f | 40.7 s | 41.5 s |
+| Never caught up, bursts not stopped at VIF1's events | 7286b1f | 39.5 s | 41.5 s |
+
+`vu1-bookkeeping-switches.diff` (applies to 9685e7c) has the switches for this bound, by
+environment variable, on SotC's graphics work for 20 guest seconds:
+
+| Switched off | Graphics work | Frame |
+|---|---|---|
+| Nothing | 39.43 s | the same |
+| `PROBE_NO_FLAGS`: MAC, status and their history | 36.02 s | changed |
+| `PROBE_NO_SETTLE`: each pair's check for Q and P landing | 37.62 s | changed |
+| `PROBE_NO_HAZARD`: stall checks and ready cycles | 39.16 s | changed |
+| `PROBE_DEFER_CYCLE`: the cycle stored only where read (exact) | 39.40 s | the same |
+| All four | 34.01 s | changed |
+| `PROBE_NO_CONVERT`: operands taken as in host form already | 37.63 s | |
+| `PROBE_NO_UNDERFLOW`: no test for underflow | 38.10 s | |
+
+The same run's recording (build/profiles/2026-11-25-ed6e181) puts VU1's compiled blocks at 40.1% of
+the graphics thread, going in and out of them 7.7%, and XGKICK's sending 6.9%; the six commonest
+blocks are two thirds of the compiled time, 0x1248 alone 9.6% of the thread.
+
+`vif-burst-switch.diff` (9685e7c): VIF1's words a pump event, `PROBE_VIF_BURST`, 32 as it is:
+SotC's graphics work 38.47 s at 512 and 38.58 s at 4,096, against 39.43 s; frames changed. The
+recording's graphics thread (ed6e181): VU1 compiled 40.1%, VU1 in and out 8.4%, VIF's unpacking
+10.3%, VIF a word and an event at a time 11.1%, XGKICK's sending 6.9%, messages 6.2%, the
+scheduler 6.0%, the clock's steps 3.7%, VU1's DIV in C++ 2.3%.
+
+`vu1-vif1-overlap-probe.diff` (9685e7c): VU1's programs and VIF1's waits for them, one thread,
+20 guest seconds (SotC's total program cycles overflowed: its first program began before the
+count did):
+
+| | SotC | GT4 |
+|---|---|---|
+| VU1 programs | 8,519,596 | 1,106,820 |
+| under 100 / 300 / 1,000 / 3,000 / 10,000 cycles, and over | 0.70M / 5.14M / 2.15M / 0.43M / 81k / 14k | 38k / 72k / 270k / 692k / 29k / 5.6k |
+| VIF1's waits for VU1 | 8,220,886, 372 cycles each | 1,043,910, 1,525 cycles each |
+| Cycles waited | 3.06 billion of 5.9 | 1.59 billion of 5.9 |
+| VIF1's words with VU1 running / idle | 167M / 271M | 37M / 11M |
+
+Lookahead, threaded (`--lookahead`), speed: SotC 38.6%, 39.1%, 39.5% and GT4 41.6%, 43.4%, 56.9%
+(fewer pictures) at 16,384, 32,768 and 65,536, against 8,192's 38.1% and 43.6%, frames changing;
+FFX film 94.1% and 94.6%, ruins 83.0% and 82.3% at 16,384 and 32,768, frames the same, the EE's
+held time unchanged.
+
+## 2026-11-24 (docs/jit-ir.md, stages 3 to 5)
+
+| File | What it is |
+|---|---|
+| `epoch-with-probe.diff` | Links kept across translation contexts, with counting; committed without the probe as 2880eaf |
+| `find-probe.diff` | Counts of `find_block()` lookups and misses |
+| `cop2-moves.patch` | COP2's moves compiled; committed in 614c3be |
+| `gif-image-messages.patch` | IMAGE quadwords to the GS as one call rather than two HWREG writes |
+| `gswait-probe.patch`, `gsw-probe.patch`, `self-probe.patch`, `probes.patch` | Probes of the GS's drawing and the GIF's writes |
+| `sched-probe.patch` | Scheduler event counts |
+| `slow-probe.patch` | The EE JIT's slow memory accesses, by address |
+| `sotc-call-poll-experiment.patch` | SotC's DMA wait skipped by hand, through a call |
+| `stage0-probe.patch` | Block-to-block transitions, before the IR |
+
+COP0's moves compiled, under 1% in SotC then, are in `stage5-cop0/cop0.patch`. The pass that keeps
+the state's registers in values across blocks (Sonic +5%, others flat), held for traces, is in
+`stage3-pass/` with the patch that wires it in.
+
+## Older
+
+| File | What it is |
+|---|---|
+| `logo-debug.patch` | 2026-11-17: the EE interpreter's waits, by mask (`PS2EMU_WAITS`) |
+
+## Patches (docs/plan.md, M9; docs/decoupling.md)
+
+`patches/timer-wait-skip.patch` and `patches/repeating-pass-skip.patch`: the cheap wins of
+2026-11-13, exact and no faster. `patches/vif-expectations.patch`: built, exact, no faster.
+
+## The EE's cost model (docs/layers.md)
+
+`ee-cost-model/`: the cost model of c53cecd that `ee_timing.h` replaced, as its header and the
+patch that wired it in, with `check.py` and `eetiming.py`, which compared its counts with the
+console's `ee-timing` answers. Both take the folder of a run's counts as their first argument.
+
+## Models
+
+`models/` has the searches that fitted the hardware's rules to the console's kept answers
+(`tests/hardware/results`). They're one-off scripts, run from the repository's root, and most
+load a probe script (`scripts/gs-probe`, `vu-probe`, `ipu-probe`, `gs-interpolation`, `gs-depth`)
+as a module and replay its suites with `PS2EMU_BUILD=dev`; they may need small fixes as the
+probes change. What they found is in the hardware documents and docs/discoveries.md. Some keep
+what they gathered as pickles in `build/` (`aa.pkl`, `aa2.pkl`, `aa-rows.pkl`, `efu.pkl`,
+`ipu-pairs.pkl`, `zfit.pkl`), which the script of the same name, or `aa-data.py` and `aa-tri.py`,
+makes again.
+
+| Scripts | What they search |
+|---|---|
+| `zshort.py`, `zfit*.py`, `zround.py`, `zblr*.py`, `zmap.py`, `depth-variants.py` | Depth's reciprocal (`z-reciprocal-sweep`, `z-bottom-left-ramps`); `zsweep.txt` is the sweep `zfit.py` reads |
+| `lod-*.py`, `q-*.py`, `filter-lod.py` | Level of detail: `lod-analysis.py` is the shared loader, `q-parity.py` found the 2x2 blocks, `lod-final.py` scores sample points |
+| `aa-*.py`, `aa2*.py`, `cube-diff.py` | AA1's coverage, fringe and lines, and the cube frame |
+| `efu.py` | Each EFU instruction's differences, in units in the last place |
+| `ipu-*.py` | The IPU's inverse DCT: fixed-point and distributed-arithmetic searches |
+| `vif-fit.py`, `vif-residuals.py`, `vif-fit2*.py` | The cycle model of the DMA, the FIFO and the VIF, fitted to `vif-timing` and `vpu-stat` |
+| `blrd*.py`, `tie-variants.py`, `mirror-*.py`, `anchor-*.py`, `start-*.py`, `uv-*.py` | Gouraud mirroring, flat-bottom ties, anchors, starts, U and V |
+| `gt4-ipu/` | Gran Turismo 4's IPU work replayed on the console and in the emulator; the game's data it works on stays in `build/gt4-ipu`, never here |

@@ -1,0 +1,165 @@
+diff --git a/src/vu/vu_ir.h b/src/vu/vu_ir.h
+index f5281a5..db50091 100644
+--- a/src/vu/vu_ir.h
++++ b/src/vu/vu_ir.h
+@@ -7,6 +7,7 @@
+ #include "vu/vu_arithmetic.h"
+ 
+ #include <array>
++#include <cstdlib>
+ #include <cstddef>
+ #include <optional>
+ #include <type_traits>
+@@ -17,6 +18,8 @@
+ // arithmetic reads, and the arithmetic itself, as vu_arithmetic.cpp's fast floats do it.
+ namespace vu_ir {
+ 
++inline bool probe(const char* name) { return std::getenv(name) != nullptr; }
++
+ using ir::Op;
+ using ir::Value;
+ 
+@@ -181,17 +184,30 @@ public:
+         return cycle_;
+     }
+     void set_cycle(Value value) {
+-        store(cycle_offset, value, 8);
++        static const bool defer = probe("PROBE_DEFER_CYCLE");
+         cycle_ = value;
++        if (defer) {
++            cycle_unstored_ = true;
++            return;
++        }
++        store(cycle_offset, value, 8);
++    }
++    void store_cycle() {
++        if (cycle_unstored_) {
++            store(cycle_offset, cycle_, 8);
++            cycle_unstored_ = false;
++        }
+     }
+ 
+     void call(const void* function, ir::Args args) {
++        store_cycle();
+         add({.op = Op::Call, .size = 0, .call = function, .call_args = args});
+         cycle_ = ir::none;
+     }
+     // A group whose fallback calls `function` with `args` and goes on. What's read inside it
+     // isn't there after it on the fallback's way, which may also move the cycle.
+     void begin(const void* function, ir::Args args) {
++        store_cycle();
+         add({.op = Op::Begin, .call = function, .call_args = args});
+     }
+     void guard(Value condition) { add({.op = Op::Guard, .a = condition}); }
+@@ -223,6 +239,7 @@ private:
+     u8* registers_;
+     u32 counted_;
+     Value cycle_ = ir::none;
++    bool cycle_unstored_ = false;
+ };
+ 
+ // The fast arithmetic, as vu_arithmetic.cpp's arithmetic_fast does it, operation for operation,
+@@ -239,7 +256,7 @@ public:
+ 
+         // Lanes outside DEST reach neither the result nor the flags.
+         Value a = b_.vload(vf_offset(f.fs));
+-        if (!host_form.has(f.fs, dest)) {
++        if (!host_form.has(f.fs, dest) && !probe("PROBE_NO_CONVERT")) {
+             a = to_host_input(a);
+         }
+         Value second = ir::none;
+@@ -256,7 +273,7 @@ public:
+         case VuSecond::I: second = b_.splat(b_.load(i_offset, 4)); break;
+         case VuSecond::Q: second = b_.splat(b_.load(q_offset, 4)); break;
+         }
+-        if (!second_in_host_form) {
++        if (!second_in_host_form && !probe("PROBE_NO_CONVERT")) {
+             second = to_host_input(second);
+         }
+ 
+@@ -453,6 +470,9 @@ private:
+ 
+     // The lanes where a and b are both non-zero.
+     Value both_nonzero(Value a, Value b) {
++        if (probe("PROBE_NO_UNDERFLOW")) {
++            return a;
++        }
+         const Value zero = k(constants.zero);
+         return v(Op::VAnd, v(Op::VNeF, a, zero), v(Op::VNeF, b, zero));
+     }
+@@ -460,6 +480,9 @@ private:
+     // The lanes where a + b could only be zero by underflowing: both non-zero, and not
+     // cancelling exactly.
+     Value could_underflow(Value a, Value b) {
++        if (probe("PROBE_NO_UNDERFLOW")) {
++            return a;
++        }
+         const Value cancelling = v(Op::VEqF, a, negate(b));
+         return v(Op::VAndNot, both_nonzero(a, b), cancelling);
+     }
+@@ -488,6 +511,9 @@ private:
+     // MAC, and the status: its flags now, and the sticky ones with these and a multiply-add's
+     // product's.
+     void store_flags(Value mac, Value product_mac) {
++        if (probe("PROBE_NO_FLAGS")) {
++            return;
++        }
+         b_.store(mac_offset, mac, 4);
+         const Value any = any_flags(mac);
+         const Value sticky =
+diff --git a/src/vu/vu_jit.cpp b/src/vu/vu_jit.cpp
+index ed409fa..d642901 100644
+--- a/src/vu/vu_jit.cpp
++++ b/src/vu/vu_jit.cpp
+@@ -621,6 +621,9 @@ std::unique_ptr<VuJit::Block> VuJit::compile(u32 pc, std::span<const u8> code) {
+                 waits.push_back(vi_ready_offset(reg));
+             }
+         }
++        if (probe("PROBE_NO_HAZARD")) {
++            waits.clear();
++        }
+         if (!waits.empty()) {
+             Value now = b.cycle();
+             for (const s32 offset : waits) {
+@@ -664,12 +667,14 @@ std::unique_ptr<VuJit::Block> VuJit::compile(u32 pc, std::span<const u8> code) {
+         }
+ 
+         // Q or P whose time has come lands first, as VuCore::step() settles it.
++        if (!probe("PROBE_NO_SETTLE")) {
+         b.begin(reinterpret_cast<const void*>(&settle_then_go), {{ArgKind::jit, 0}});
+         // Due when the cycle is at or past it: cycle + 1 > settle_at, which is never for the
+         // largest, meaning nothing is pending.
+         const Value settle_at = b.load_at(b.pointer(settle_at_), 8);
+         b.guard(b.binary(Op::Gtu, b.binary(Op::Add, b.cycle(), b.constant(1)), settle_at));
+         b.end();
++        }
+         if (branch) {
+             compile_branch(b, *frame_, lower, index * vu_pair_size);
+         }
+@@ -719,6 +724,9 @@ std::unique_ptr<VuJit::Block> VuJit::compile(u32 pc, std::span<const u8> code) {
+         if (load_i) {
+             b.store(i_offset, b.constant(lower), 4);
+         }
++        if (probe("PROBE_NO_HAZARD")) {
++            results.clear();
++        }
+         if (!results.empty()) {
+             const Value ready = b.binary(Op::Add, b.cycle(), b.constant(vu_result_latency));
+             for (const s32 offset : results) {
+@@ -729,7 +737,7 @@ std::unique_ptr<VuJit::Block> VuJit::compile(u32 pc, std::span<const u8> code) {
+         // as VuCore::record_flags() does it, stamped with the cycle the pair ends on.
+         const Value ended = b.binary(Op::Add, b.cycle(), b.constant(1));
+         b.set_cycle(ended);
+-        if (!flags_read[index]) {
++        if (!flags_read[index] || probe("PROBE_NO_FLAGS")) {
+             continue;
+         }
+         const Value entry =
+@@ -748,6 +756,7 @@ std::unique_ptr<VuJit::Block> VuJit::compile(u32 pc, std::span<const u8> code) {
+     const Value executed_at = b.pointer(&frame_->executed);
+     const Value executed = b.binary(Op::Add, b.load_at(executed_at, 4), b.constant(pairs));
+     b.store_at(executed_at, executed, 4);
++    b.store_cycle();
+     Value next = ir::none;
+     if (branches) {
+         next = b.load_at(b.pointer(&frame_->next), 4);

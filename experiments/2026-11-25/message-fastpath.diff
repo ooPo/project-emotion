@@ -1,0 +1,109 @@
+diff --git a/src/sim/channel.h b/src/sim/channel.h
+index 990c217..8e4cbda 100644
+--- a/src/sim/channel.h
++++ b/src/sim/channel.h
+@@ -48,11 +48,11 @@ public:
+     // The item pushed last, and whether it was marked.
+     const T& newest() const {
+         assert(!empty());
+-        return items_[(head_ + size_ - 1) % capacity()].value;
++        return items_[slot(size_ - 1)].value;
+     }
+     bool newest_marked() const {
+         assert(!empty());
+-        return items_[(head_ + size_ - 1) % capacity()].marked;
++        return items_[slot(size_ - 1)].marked;
+     }
+ 
+     // Whether the next item to be taken was marked.
+@@ -65,7 +65,7 @@ public:
+         if (count == 0) {
+             return;
+         }
+-        head_ = (head_ + count) % capacity();
++        head_ = slot(count);
+         size_ -= count;
+ 
+         if (writer_ != nullptr) {
+@@ -89,7 +89,7 @@ public:
+         std::size_t remote = 0;
+         for (std::size_t i = 0; i < count; ++i) {
+             Item& item = items_[head_];
+-            head_ = (head_ + 1) % capacity();
++            head_ = slot(1);
+             remote += item.remote ? 1 : 0;
+             to.items_[(to.head_ + to.size_) % to.capacity()] = {std::move(item.value), arrived,
+                                                                  false, item.marked};
+@@ -140,7 +140,7 @@ public:
+         check_unblocked();
+         std::vector<SavedItem> saved;
+         for (std::size_t i = 0; i < size_; ++i) {
+-            const Item& item = items_[(head_ + i) % capacity()];
++            const Item& item = items_[slot(i)];
+             saved.push_back({item.value, item.time, item.marked});
+         }
+         return saved;
+@@ -177,7 +177,7 @@ public:
+         }
+ 
+         Item& item = items_[head_];
+-        head_ = (head_ + 1) % capacity();
++        head_ = slot(1);
+         --size_;
+ 
+         if (scheduler_.has_current()) {
+@@ -234,12 +234,18 @@ private:
+         }
+     }
+ 
++    // The index `offset` items past the front, which is never a whole channel's worth or more.
++    std::size_t slot(std::size_t offset) const {
++        const std::size_t at = head_ + offset;
++        return at >= capacity() ? at - capacity() : at;
++    }
++
+     bool push_item(T value, bool remote, bool marked) {
+         if (full()) {
+             return false;
+         }
+ 
+-        items_[(head_ + size_) % capacity()] = {std::move(value), scheduler_.now(), remote, marked};
++        items_[slot(size_)] = {std::move(value), scheduler_.now(), remote, marked};
+         ++size_;
+ 
+         if (reader_ != nullptr) {
+diff --git a/src/sim/clock.cpp b/src/sim/clock.cpp
+index f0a76fa..bb754f0 100644
+--- a/src/sim/clock.cpp
++++ b/src/sim/clock.cpp
+@@ -310,7 +310,6 @@ void Clock::check_route(const Domain& sender, u32 receiver) const {
+ void Clock::post(u32 from, u32 to, u32 handler, const Arguments& arguments) {
+     Domain& sender = *domains_[from];
+     const Domain& receiver = *domains_[to];
+-    check_route(sender, receiver.index);
+     ++sender.messages;
+     const Tick time = sender.scheduler->now() + latency(sender.index, receiver.index);
+     sender.outgoing_items[receiver.index].push_back(std::bit_cast<u128>(arguments));
+@@ -326,13 +325,13 @@ void Clock::post(u32 from, u32 to, u32 handler, const Arguments& arguments) {
+             return;
+         }
+     }
++    check_route(sender, receiver.index); // Checked already for a message it joins
+     arrive(sender, receiver, Message{time, sender.index, sender.sent++, handler, 0, 1});
+ }
+ 
+ void Clock::send(u32 from, u32 stream, const u128& item) {
+     Domain& sender = *domains_[from];
+     const u32 receiver = stream_domains_[stream];
+-    check_route(sender, receiver);
+     ++sender.messages;
+     const Tick time = sender.scheduler->now() + latency(sender.index, receiver);
+     sender.outgoing_items[receiver].push_back(item);
+@@ -348,6 +347,7 @@ void Clock::send(u32 from, u32 stream, const u128& item) {
+             return;
+         }
+     }
++    check_route(sender, receiver); // Checked already for a message it joins
+     arrive(sender, *domains_[receiver],
+            Message{time, sender.index, sender.sent++, stream, 1, 1});
+ }

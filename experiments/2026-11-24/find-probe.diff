@@ -1,0 +1,46 @@
+diff --git a/src/ee/ee_jit.cpp b/src/ee/ee_jit.cpp
+index 5fa7018..8472aa3 100644
+--- a/src/ee/ee_jit.cpp
++++ b/src/ee/ee_jit.cpp
+@@ -30,6 +30,7 @@
+ extern "C" void __register_frame(void* eh_frame);
+ extern "C" void __deregister_frame(void* eh_frame);
+ 
++u64 probe_[8];
+ namespace {
+ 
+ // Code just written must reach the instruction cache, which AArch64 doesn't do of itself, as
+@@ -1151,6 +1152,7 @@ void EeJit::register_unwind_info() {
+ }
+ 
+ void EeJit::forget_recent() {
++    ++probe_[2];
+     recent_.fill({});
+ }
+ 
+@@ -1239,7 +1241,12 @@ const EeJit::Block* EeJit::find_block(EeState& state, bool may_compile) {
+     const u32 context = translation_context(state);
+ 
+     Recent& recent = recent_[(pc >> 2) % recent_blocks];
++    ++probe_[0];
++    if (recent.pc == no_pc) ++probe_[3];
++    else if (recent.pc != pc) ++probe_[4];
++    else if (recent.context != context || recent.tlb != state.tlb_generation) ++probe_[5];
+     if (recent.pc == pc && recent.context == context && recent.tlb == state.tlb_generation) {
++        ++probe_[1];
+         return recent.block->code != nullptr ? recent.block : nullptr;
+     }
+ 
+@@ -1642,6 +1649,12 @@ EeEngine::Counts EeJit::counts() const {
+         {"interpreted at a slice's end", fallbacks_[4]},
+         {"interpreted for Compare", fallbacks_[5]},
+         {"interpreted otherwise", fallbacks_[6]},
++        {"probe find", probe_[0]},
++        {"probe find recent hit", probe_[1]},
++        {"probe forget_recent", probe_[2]},
++        {"probe recent empty", probe_[3]},
++        {"probe recent other pc", probe_[4]},
++        {"probe recent other context", probe_[5]},
+     };
+     for (const auto& count : interpreter_.counts()) {
+         counts.push_back(count);

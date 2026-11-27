@@ -1,0 +1,135 @@
+diff --git a/src/vu/vu_core.cpp b/src/vu/vu_core.cpp
+index 9ecce86..44cb88f 100644
+--- a/src/vu/vu_core.cpp
++++ b/src/vu/vu_core.cpp
+@@ -1,6 +1,57 @@
+ #include "vu/vu_core.h"
+ 
+ #include "vu/vu_capture.h"
++#include <algorithm>
++#include <cstdio>
++#include <deque>
++#include <map>
++#include <unordered_map>
++#include <unordered_set>
++#include <vector>
++namespace {
++unsigned long long probe_mix(unsigned long long h, unsigned long long w) {
++    h = (h ^ w) * 0x9E3779B97F4A7C15ull;
++    return h ^ (h >> 29);
++}
++struct ProbeReads {
++    bool active = false;
++    unsigned pc = 0;
++    unsigned long long head = 0;
++    std::vector<std::pair<unsigned, unsigned>> reads;
++    std::unordered_set<unsigned> written;
++    unsigned long long programs = 0, repeats = 0, repeats_strict = 0, regs = 0, strict_head = 0;
++    std::unordered_map<unsigned long long, unsigned> seen, seen_strict;
++    std::deque<unsigned long long> order, order_strict;
++    std::map<unsigned, std::pair<unsigned long long, unsigned long long>> by_pc;
++    void finish() {
++        if (!active) return;
++        active = false;
++        std::sort(reads.begin(), reads.end());
++        reads.erase(std::unique(reads.begin(), reads.end(), [](auto a, auto b) { return a.first == b.first; }), reads.end());
++        unsigned long long h = head ^ regs;
++        for (auto [w, v] : reads) h = probe_mix(probe_mix(h, w), v);
++        const unsigned long long strict = probe_mix(h, strict_head);
++        if (seen_strict.count(strict)) ++repeats_strict;
++        ++seen_strict[strict];
++        order_strict.push_back(strict);
++        if (order_strict.size() > 65536) { auto o = order_strict.front(); order_strict.pop_front(); if (--seen_strict[o] == 0) seen_strict.erase(o); }
++        ++programs;
++        auto& e = by_pc[pc];
++        ++e.first;
++        if (seen.count(h)) { ++repeats; ++e.second; }
++        ++seen[h];
++        order.push_back(h);
++        if (order.size() > 65536) { auto o = order.front(); order.pop_front(); if (--seen[o] == 0) seen.erase(o); }
++    }
++    void read(unsigned word, unsigned value) {
++        if (active && !written.count(word)) reads.push_back({word, value});
++    }
++    ~ProbeReads() {
++        finish();
++        std::fprintf(stderr, "PROBE vu1 programs %llu; same memory and VF/VI read as one of the last 64K: %llu (%.1f%%); also the same ACC, Q, I, P at start: %llu (%.1f%%)\n", programs, repeats, programs ? 100.0 * repeats / programs : 0.0, repeats_strict, programs ? 100.0 * repeats_strict / programs : 0.0);
++    }
++} probe_reads;
++}
+ 
+ #include "common/bits.h"
+ #include "common/host_float.h"
+@@ -187,6 +238,22 @@ void VuCore::start(u32 address, Tick delay) {
+     if (index_ == 1) {
+         capture_vu_program(unit_, address, top_, itop_);
+     }
++    if (index_ == 1) {
++        probe_reads.finish();
++        probe_reads.head = probe_mix(probe_mix(0x51ED27ull, address), *unit_.code_writes());
++        probe_reads.regs = 0;
++        {
++            const VuRegisters& r = unit_.registers();
++            unsigned long long t = probe_mix(probe_mix(probe_mix(0, r.q), r.p), r.i);
++            const auto* acc = reinterpret_cast<const u32*>(&r.acc);
++            for (std::size_t n = 0; n < sizeof(r.acc) / 4; ++n) t = probe_mix(t, acc[n]);
++            probe_reads.strict_head = t;
++        }
++        probe_reads.pc = address;
++        probe_reads.reads.clear();
++        probe_reads.written.clear();
++        probe_reads.active = true;
++    }
+ 
+     if (!event_) {
+         schedule(delay);
+@@ -213,6 +280,7 @@ u32 VuCore::read_data(u32 address, u32 lane) {
+     const auto memory = unit_.data().bytes();
+     const u32 offset = address * quadword_size & static_cast<u32>(memory.size() - 1);
+     std::memcpy(&value, memory.data() + offset + lane * 4, sizeof(value));
++    probe_reads.read((offset + lane * 4) / 4, value);
+     return value;
+ }
+ 
+@@ -229,6 +297,7 @@ void VuCore::write_data(u32 address, u32 lane, u32 value) {
+     const auto memory = unit_.data().bytes();
+     const u32 offset = address * quadword_size & static_cast<u32>(memory.size() - 1);
+     std::memcpy(memory.data() + offset + lane * 4, &value, sizeof(value));
++    probe_reads.written.insert((offset + lane * 4) / 4);
+ }
+ 
+ u128 VuCore::read_quadword(u32 address) {
+@@ -346,6 +415,10 @@ u128 VuCore::read_kick_quadword() {
+     const auto memory = unit_.data().bytes();
+     std::memcpy(&quadword, memory.data() + (kick_address_ * quadword_size & (memory.size() - 1)),
+                 sizeof(quadword));
++    if (index_ == 1) {
++        const u32 base = (kick_address_ * quadword_size & (memory.size() - 1)) / 4;
++        for (u32 n = 0; n < 4; ++n) probe_reads.read(base + n, quadword.words[n]);
++    }
+ 
+     if (kick_quadwords_left_ == 0) {
+         const u64 tag = quadword.dwords[0];
+@@ -559,6 +632,22 @@ bool VuCore::step() {
+     if (decoded.lower_op == VuLowerOp::Xgkick && kick_active_) {
+         return false;
+     }
++    if (index_ == 1 && probe_reads.active) {
++        const VuAccess& a = decoded.access;
++        for (u32 n = 0; n < a.read_count; ++n) {
++            const auto* lanes = reinterpret_cast<const u32*>(&registers.vf[a.reads[n].reg]);
++            for (u32 lane = 0; lane < 4; ++lane) {
++                if (((a.reads[n].lanes >> (3 - lane)) & 1) != 0) {
++                    probe_reads.regs = probe_mix(probe_reads.regs, (u64{a.reads[n].reg} << 40) ^ (u64{lane} << 36) ^ lanes[lane]);
++                }
++            }
++        }
++        for (u32 reg = 0; reg < 16; ++reg) {
++            if (((a.vi_reads >> reg) & 1) != 0) {
++                probe_reads.regs = probe_mix(probe_reads.regs, (u64{reg} << 40) ^ (u64{1} << 39) ^ registers.vi[reg]);
++            }
++        }
++    }
+ 
+     const bool was_stopping = stop_after_next_;
+     const bool was_branching = branch_pending_;

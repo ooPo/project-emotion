@@ -266,7 +266,7 @@ loads what A wrote, and an UNPACK of B to the same place behind it, on VIF0 and 
 each load returns says whether B had landed by then. `vif-timing-2` keeps the packet's layout
 fixed and moves only the MSCAL's start and K NOPs before B; `vif-timing-3` lands 24 vectors
 behind it, loaded on 24 cycles in a row, for N from 0 to 80 and K from 0 to 7. Fitted to every
-load (`build/vif-fit.py`, a cycle model of the DMA, the FIFO and the VIF), *measured*:
+load (`experiments/models/vif-fit.py`, a cycle model of the DMA, the FIFO and the VIF), *measured*:
 
 - **A VIF takes a word a cycle.** B's vectors of three words land three cycles apart, and each
   NOP before them puts them a cycle later. The emulator had taken two a cycle.
@@ -349,7 +349,7 @@ VU0's results before the program had made them.
   here, 128 at about 1,010 and 1,090, and a PS2's VIF0_STAT shows its FIFO all but empty
   throughout, where here it's six quadwords full. (`vpu-stat-probe`: 14 of its 29 tests match.)
   No model of the DMA's bursts fits both these end times and the `vif-timing` loads
-  (`build/vif-fit2*.py`, kept out of git): today's, refilling 8 quadwords 32 cycles after there's
+  (`experiments/models/vif-fit2*.py`): today's, refilling 8 quadwords 32 cycles after there's
   room, gets 57 of VIF0's 4,398 loads wrong but misses the end times by 777 cycles in all; the
   best for the end times, refilling after 6 cycles, writing a vector every 3 and taking about 50
   to start an UNPACK, misses them by 79 but gets 292 loads wrong; the best of 672 in between, 224

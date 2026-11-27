@@ -1,0 +1,227 @@
+diff --git a/src/jit/ir_allocator.h b/src/jit/ir_allocator.h
+index 6c65098..2cd4651 100644
+--- a/src/jit/ir_allocator.h
++++ b/src/jit/ir_allocator.h
+@@ -36,8 +36,8 @@ protected:
+ 
+     // With `fold_addresses`, for a back end that makes an Add of a constant part of the access
+     // using it (Liveness::folded).
+-    void analyse(const Block& block, bool fold_addresses) {
+-        Liveness l = ir::analyse(block, fold_addresses);
++    void analyse(const Block& block, bool fold_addresses, bool ends_are_calls = true) {
++        Liveness l = ir::analyse(block, fold_addresses, ends_are_calls);
+         last_use_ = std::move(l.last_use);
+         spilled_ = std::move(l.spilled);
+         fused_ = std::move(l.fused);
+@@ -138,7 +138,7 @@ protected:
+             }
+         }
+         for (u32 v = 0; v < current_; ++v) {
+-            if (homes_[v].kind != Home::Kind::reg || used_now(v)) {
++            if (homes_[v].kind != Home::Kind::reg || used_now(v) || pinned(v)) {
+                 continue;
+             }
+             const auto slot = free_slot();
+@@ -160,7 +160,7 @@ protected:
+             }
+         }
+         for (u32 v = 0; v < current_; ++v) {
+-            if (homes_[v].kind != Home::Kind::vreg || used_now(v)) {
++            if (homes_[v].kind != Home::Kind::vreg || used_now(v) || pinned(v)) {
+                 continue;
+             }
+             const auto slot = free_vslot();
+@@ -193,6 +193,9 @@ protected:
+         return std::nullopt;
+     }
+ 
++    bool slot_free(u32 s) const { return !slot_busy_[s]; }
++    bool vslot_free(u32 s) const { return !vslot_busy_[s]; }
++
+     // A register for this operation alone.
+     std::optional<Gp> temp() {
+         const auto r = free_register();
+@@ -332,6 +335,13 @@ protected:
+         homes_[i] = {Home::Kind::reg, r};
+     }
+ 
++    // Inside a group whose fallback keeps what lives past its end in registers, those values
++    // stay where they are, so that both ways reach the end with them in the same places: made
++    // before op `pinned_before_`, used after op `pinned_after_`.
++    bool pinned(Value v) const { return v < pinned_before_ && last_use_[v] > pinned_after_; }
++    u32 pinned_before_ = 0;
++    u32 pinned_after_ = 0;
++
+     const std::vector<Operation>& ops_;
+     std::vector<u32> last_use_;
+     std::vector<bool> spilled_;
+diff --git a/src/jit/ir_liveness.cpp b/src/jit/ir_liveness.cpp
+index b42d2ca..09d05ae 100644
+--- a/src/jit/ir_liveness.cpp
++++ b/src/jit/ir_liveness.cpp
+@@ -10,7 +10,7 @@ bool is_compare(Op op) {
+            op == Op::Ge || op == Op::Overflow32;
+ }
+ 
+-Liveness analyse(const Block& block, bool fold_addresses) {
++Liveness analyse(const Block& block, bool fold_addresses, bool ends_are_calls) {
+     const std::vector<Operation>& ops = block.operations;
+     const auto count = static_cast<u32>(ops.size());
+     Liveness l;
+@@ -37,7 +37,9 @@ Liveness analyse(const Block& block, bool fold_addresses) {
+                 l.last_use[begin.a] = std::max(l.last_use[begin.a], i);
+             }
+             begins.pop_back();
+-            calls.push_back(i);
++            if (ends_are_calls) {
++                calls.push_back(i);
++            }
+         }
+         if (o.op == Op::Interpret || o.op == Op::Call) {
+             calls.push_back(i);
+diff --git a/src/jit/ir_liveness.h b/src/jit/ir_liveness.h
+index ade93c8..918163e 100644
+--- a/src/jit/ir_liveness.h
++++ b/src/jit/ir_liveness.h
+@@ -25,6 +25,9 @@ struct Liveness {
+ 
+ bool is_compare(Op op);
+ 
+-Liveness analyse(const Block& block, bool fold_addresses = false);
++// With `ends_are_calls`, a group's end counts as a call, its fallback's, which leaves no
++// caller-saved register as it was; a back end that keeps what lives past it itself, on the
++// fallback's way alone, passes false.
++Liveness analyse(const Block& block, bool fold_addresses = false, bool ends_are_calls = true);
+ 
+ } // namespace ir
+diff --git a/src/jit/ir_x64.cpp b/src/jit/ir_x64.cpp
+index 8c0aeb3..e0b479a 100644
+--- a/src/jit/ir_x64.cpp
++++ b/src/jit/ir_x64.cpp
+@@ -37,7 +37,7 @@ public:
+     }
+ 
+     std::optional<Placed> compile(std::span<u8> into) {
+-        analyse(block_, true);
++        analyse(block_, true, false);
+         a_.mov(x86::r14d, 0); // Nothing reported yet
+         const std::size_t linked_entry = a_.offset();
+         top_ = a_.newLabel();
+@@ -51,7 +51,7 @@ public:
+         }
+         for (const Group& group : out_of_line_) {
+             a_.bind(group.fallback);
+-            if (!call_out(ops_[group.begin])) {
++            if (!fall_back(group)) {
+                 return std::nullopt;
+             }
+             a_.jmp(group.done);
+@@ -487,7 +487,17 @@ private:
+             unreported(*dst, o.counted);
+             return settle(i);
+         }
+-        case Op::Begin: groups_.push_back({a_.newLabel(), a_.newLabel(), i}); return true;
++        case Op::Begin: {
++            // Its end: groups don't nest.
++            u32 end = i + 1;
++            while (end < ops_.size() && ops_[end].op != Op::End) {
++                ++end;
++            }
++            groups_.push_back({a_.newLabel(), a_.newLabel(), i, {}});
++            pinned_before_ = i;
++            pinned_after_ = end;
++            return true;
++        }
+         case Op::Guard: {
+             if (fused_into_[i] != none) {
+                 const auto condition = flags_of(o.a);
+@@ -506,9 +516,37 @@ private:
+             return true;
+         }
+         case Op::End: {
+-            const Group group = groups_.back();
++            Group group = groups_.back();
+             groups_.pop_back();
+             ended_begin_ = group.begin;
++            pinned_before_ = 0;
++            pinned_after_ = 0;
++            // What lives past the end, in a register, the fallback keeps round its call, in
++            // slots free now, which it alone uses.
++            std::array<bool, spill_slots> slots_taken{};
++            std::array<bool, vector_slots> vslots_taken{};
++            for (u32 v = 0; v < group.begin; ++v) {
++                if (last_use_[v] <= i) {
++                    continue;
++                }
++                const bool vector = homes_[v].kind == Home::Kind::vreg;
++                if (!vector && homes_[v].kind != Home::Kind::reg) {
++                    continue;
++                }
++                std::optional<u32> slot;
++                for (u32 s = 0; s < (vector ? vector_slots : spill_slots) && !slot; ++s) {
++                    if (vector ? !vslot_free(s) || vslots_taken[s]
++                               : !slot_free(s) || slots_taken[s]) {
++                        continue;
++                    }
++                    slot = s;
++                }
++                if (!slot) {
++                    return false;
++                }
++                (vector ? vslots_taken[*slot] : slots_taken[*slot]) = true;
++                group.kept.push_back({vector, homes_[v].index, *slot});
++            }
+             if (ops_[group.begin].a == none) {
+                 // Its call needs nothing in a register, so it goes after the block, out of the way.
+                 a_.bind(group.done);
+@@ -517,7 +555,7 @@ private:
+             }
+             a_.jmp(group.done);
+             a_.bind(group.fallback);
+-            if (!call_out(ops_[group.begin])) {
++            if (!fall_back(group)) {
+                 return false;
+             }
+             a_.bind(group.done);
+@@ -850,12 +888,41 @@ private:
+         }
+     }
+ 
++    // A register the fallback keeps round its call, and the slot it's kept in.
++    struct Kept {
++        bool vector;
++        u32 reg;
++        u32 slot;
++    };
+     struct Group {
+         Label fallback;
+         Label done;
+         u32 begin;
++        std::vector<Kept> kept;
+     };
+ 
++    // A group's fallback: its call, with what lives past the group kept round it.
++    bool fall_back(const Group& group) {
++        for (const Kept& k : group.kept) {
++            if (k.vector) {
++                spill(vec(k.reg), k.slot);
++            } else {
++                spill(gp(k.reg), k.slot);
++            }
++        }
++        if (!call_out(ops_[group.begin])) {
++            return false;
++        }
++        for (const Kept& k : group.kept) {
++            if (k.vector) {
++                reload(vec(k.reg), k.slot);
++            } else {
++                reload(gp(k.reg), k.slot);
++            }
++        }
++        return true;
++    }
++
+     const Block& block_;
+     const Runtime& rt_;
+     CodeHolder& code_;

@@ -1,0 +1,89 @@
+diff --git a/src/ee/ee_jit.cpp b/src/ee/ee_jit.cpp
+index 383a51e..9aa77bb 100644
+--- a/src/ee/ee_jit.cpp
++++ b/src/ee/ee_jit.cpp
+@@ -1066,13 +1066,21 @@ u32 EeJit::translation_context(const EeState& state) {
+     return (state.cop0[cop0::status] & mode_mask) << 8 | (state.cop0[cop0::entry_hi] & asid_mask);
+ }
+ 
++static u64 probe_[16];
+ void EeJit::check_link_epoch(const EeState& state) {
+     const LinkKey key{translation_context(state), state.tlb_generation, forgotten_,
+                       interpreter_.tracing() || interpreter_.has_breakpoint()};
+-    if (key != link_key_) {
+-        link_key_ = key;
+-        ++link_epoch_;
++    if (key == link_key_) {
++        return;
++    }
++    if (key.tlb != link_key_.tlb || key.forgotten != link_key_.forgotten ||
++        key.unlinked != link_key_.unlinked) {
++        ++link_generation_;
+     }
++    link_key_ = key;
++    // Code moves between a few contexts all the time, as exceptions come and go, and links made
++    // in one hold again on coming back to it, so the context is part of the epoch.
++    link_epoch_ = link_generation_ << 16 | key.context;
+ }
+ 
+ bool EeJit::compare_due(const EeState& state, u32 cycles) const {
+@@ -1400,9 +1408,19 @@ void EeJit::pass(u64 cycles) {
+ // runs exactly when run() would have run it. It never compiles: making room could reuse the
+ // memory the calling block is running from, so a block that isn't ready goes back to run().
+ EeJit::ChainTarget EeJit::chain(EeState& state, u32 unreported, ChainLink& link) {
++    {
++        const u32 context = translation_context(state);
++        const bool same = link.pc == state.pc && link.forgotten == forgotten_ && link.context == context && link.tlb == state.tlb_generation;
++        if (link.entry == nullptr) ++probe_[link.pc == no_pc ? 0 : 1];
++        else if (link.pc != state.pc) ++probe_[2];
++        else if (link.epoch != link_epoch_) ++probe_[3];
++        else ++probe_[4];
++        (void)same;
++    }
+     interpreter_.spend(state, unreported);
+     if (passed_ || interpreter_.remaining_cycles() == 0 || state.in_delay_slot ||
+         ee_interrupt_pending(state) || interpreter_.tracing() || interpreter_.poll_armed()) {
++        ++probe_[5 + (passed_ ? 0 : interpreter_.remaining_cycles() == 0 ? 1 : state.in_delay_slot ? 2 : ee_interrupt_pending(state) ? 3 : 4)];
+         return {nullptr, nullptr};
+     }
+ 
+@@ -1489,6 +1507,20 @@ EeEngine::Counts EeJit::counts() const {
+         {"interpreted at a slice's end", fallbacks_[4]},
+         {"interpreted for Compare", fallbacks_[5]},
+         {"interpreted otherwise", fallbacks_[6]},
++        {"probe chain: never linked", probe_[0]},
++        {"probe chain: unlinked cell", probe_[1]},
++        {"probe chain: other pc", probe_[2]},
++        {"probe chain: epoch", probe_[3]},
++        {"probe chain: cycles or compare", probe_[4]},
++        {"probe null: passed", probe_[5]},
++        {"probe null: no cycles", probe_[6]},
++        {"probe null: delay", probe_[7]},
++        {"probe null: interrupt", probe_[8]},
++        {"probe null: poll/tracing", probe_[9]},
++        {"probe epoch: context", probe_[10]},
++        {"probe epoch: tlb", probe_[11]},
++        {"probe epoch: forgotten", probe_[12]},
++        {"probe epoch: unlinked", probe_[13]},
+     };
+     for (const auto& count : interpreter_.counts()) {
+         counts.push_back(count);
+diff --git a/src/ee/ee_jit.h b/src/ee/ee_jit.h
+index dc8357f..26e970a 100644
+--- a/src/ee/ee_jit.h
++++ b/src/ee/ee_jit.h
+@@ -221,9 +221,11 @@ private:
+     u64 blocks_linked_ = 0; // Run by an exit going straight on, which counts no more of them
+ 
+     // Changes whenever something a link depends on and blocks can't change themselves has: the
+-    // translation, the TLB, forgotten code, tracing or breakpoints. Blocks only ever see it
+-    // change from outside, so a link made in this epoch holds until it moves on.
+-    u64 link_epoch_ = 1;
++    // translation's context, the TLB, forgotten code, tracing or breakpoints. Blocks only ever
++    // see it change from outside, so a link made in this epoch holds while it's current. It's
++    // the context under a generation that counts the rest, so it comes back with the context.
++    u64 link_generation_ = 1;
++    u64 link_epoch_ = link_generation_ << 16;
+     struct LinkKey {
+         u32 context = 0;
+         u32 tlb = 0;

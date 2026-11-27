@@ -28,7 +28,7 @@ out of the caches, uncached RAM, the scratchpad, register reads and `SYNC`, time
 with COP0 Count.
 
 **Each timing model exists twice.** VIF1's model was fitted by a Python simulation of the DMA
-feed, the FIFO and the VIF (`build/vif-fit.py`), then written again in C++ by hand with the
+feed, the FIFO and the VIF (`experiments/models/vif-fit.py`), then written again in C++ by hand with the
 parameters copied across. The two can disagree, and the model that ships isn't the one that was
 fitted. Units that run on their own from a probe's input, as `vu_replay` and `gs_replay` begin to,
 with timing parameters as data, would let the fit drive the emulator's own code.

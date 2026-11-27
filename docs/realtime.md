@@ -277,7 +277,7 @@ and OPMSUB, called out to C++ (3.2% of what holds the EE in the film).
 
 Most of today's changes were worth a few percent, as the graphics side's time is spread over
 many small costs of doing everything a word, a pair or a message at a time. Three structural
-changes were bounded before any design (the code for each bound is in `build/experiments/`):
+changes were bounded before any design (the code for each bound is in `experiments/`):
 
 - **Compiling VU1's microprograms whole, timing worked out when compiled.** On SotC, with
   everything a whole program could drop switched off at once (flags, the check for Q and P,
@@ -341,7 +341,7 @@ guest time it arrived at keeps a session replayable exactly, which keeps determi
 VU1's programs compiled whole (vu-programs.md) and XGKICK at the console's pace brought, threaded,
 of real speed: SotC's opening 42.1% to 44.5%, GT4's race 45.2% to 46.8%, FFX's ruins 90.9% to 96.1%,
 its film 100.8% to 105.4%, Katamari 108.3% to 114.3%. Each step was bounded first, and what didn't
-reach its bound is in `build/experiments/README.md`.
+reach its bound is in `experiments/README.md`.
 
 **Bounded since, on SotC's graphics work, one thread (36.45 s):**
 

@@ -1,0 +1,170 @@
+diff --git a/src/machine/machine.cpp b/src/machine/machine.cpp
+index dd0d9d6..499734d 100644
+--- a/src/machine/machine.cpp
++++ b/src/machine/machine.cpp
+@@ -183,6 +183,14 @@ u128 RemoteDevice::read_now(u32 address, unsigned bytes) {
+ }
+ 
+ u128 RemoteDevice::read(u32 address, unsigned bytes) {
++    const u128 value = read_probed(address, bytes);
++    DetLog& log = det_log(7);
++    log.index = 7;
++    log.note(from_.now(), address, bytes, value.dwords[0], value.dwords[1]);
++    return value;
++}
++
++u128 RemoteDevice::read_probed(u32 address, unsigned bytes) {
+     for (Polled& polled : polled_) {
+         if (polled.address != address || polled.bytes != bytes) {
+             continue;
+@@ -200,6 +208,11 @@ u128 RemoteDevice::read(u32 address, unsigned bytes) {
+ }
+ 
+ void RemoteDevice::write(u32 address, unsigned bytes, u128 value) {
++    {
++        DetLog& log = det_log(6);
++        log.index = 6;
++        log.note(from_.now(), address, bytes, value.dwords[0], value.dwords[1]);
++    }
+     for (Polled& polled : polled_) {
+         polled.valid = false; // A write may change what the registers read
+     }
+diff --git a/src/machine/machine.h b/src/machine/machine.h
+index 49d9c82..59df9ea 100644
+--- a/src/machine/machine.h
++++ b/src/machine/machine.h
+@@ -147,6 +147,7 @@ private:
+     };
+ 
+     u128 read_now(u32 address, unsigned bytes);
++    u128 read_probed(u32 address, unsigned bytes);
+ 
+     Clock* clock_;
+     Scheduler& from_;
+diff --git a/src/sim/clock.cpp b/src/sim/clock.cpp
+index ecb24cb..d7453b0 100644
+--- a/src/sim/clock.cpp
++++ b/src/sim/clock.cpp
+@@ -1,5 +1,9 @@
+ #include "sim/clock.h"
+ 
++#include <cstdio>
++#include <cstdlib>
++#include <format>
++
+ #include "common/thread_name.h"
+ #include "sim/scheduler.h"
+ 
+@@ -47,6 +51,33 @@ bool before(const auto& a, const auto& b) {
+ 
+ } // namespace
+ 
++// DETERMINISM PROBE (temporary): a rolling hash of what each domain is handed, per domain.
++DetLog& det_log(u32 domain) {
++    static std::array<DetLog, 8> logs;
++    return logs[domain];
++}
++void DetLog::note(u64 a, u64 b, u64 c, u64 d, u64 e) {
++    if (file == nullptr) {
++        static const char* prefix = std::getenv("PS2EMU_DET_LOG");
++        if (prefix == nullptr) {
++            return;
++        }
++        file = std::fopen(std::format("{}.{}", prefix, index).c_str(), "w");
++    }
++    for (const u64 x : {a, b, c, d, e}) {
++        hash = (hash ^ x) * 0x100000001B3ull;
++    }
++    ++count;
++    static const u64 win_lo = std::getenv("PS2EMU_DET_WIN_LO") ? std::strtoull(std::getenv("PS2EMU_DET_WIN_LO"), nullptr, 0) : 0;
++    static const u64 win_hi = std::getenv("PS2EMU_DET_WIN_HI") ? std::strtoull(std::getenv("PS2EMU_DET_WIN_HI"), nullptr, 0) : 0;
++    const u64 every = a >= win_lo && a <= win_hi ? 1 : 4096;
++    if (count % every == 0) {
++        std::fprintf(file, "%lu t=%lu h=%016lx | %lx %lx %lx %lx %lx\n", (unsigned long)count,
++                     (unsigned long)a, (unsigned long)hash, (unsigned long)a, (unsigned long)b,
++                     (unsigned long)c, (unsigned long)d, (unsigned long)e);
++    }
++}
++
+ Clock::Clock(Tick lookahead) : lookahead_{lookahead} {
+     assert(lookahead > 0);
+     // PS2EMU_CLOCK_TRACE names a file for a trace of every step and wait, in the Chrome trace
+@@ -431,6 +462,13 @@ void Clock::deliver(Domain& domain, Tick now) {
+             ItemQueue& items = domain.pending_items[sender];
+             const auto& accept = streams_[target];
+             while (current().count > 0 && accept(items.front())) {
++                {
++                    DetLog& log = det_log(domain.index);
++                    log.index = domain.index;
++                    const u128& item = items.front();
++                    log.note(domain.scheduler->now(), current().time, (u64{sender} << 32) | target,
++                             item.dwords[0], item.dwords[1]);
++                }
+                 items.pop();
+                 --current().count;
+                 ++current().sequence;
+@@ -446,6 +484,14 @@ void Clock::deliver(Domain& domain, Tick now) {
+             const auto& handle = handlers_[target];
+             while (current().count > 0) {
+                 const auto arguments = std::bit_cast<Arguments>(items.front());
++                {
++                    DetLog& log = det_log(domain.index);
++                    log.index = domain.index;
++                    const u128& item = items.front();
++                    log.note(domain.scheduler->now(), current().time,
++                             (u64{sender} << 32) | target | (u64{1} << 63), item.dwords[0],
++                             item.dwords[1]);
++                }
+                 items.pop();
+                 --current().count;
+                 ++current().sequence;
+@@ -482,6 +528,18 @@ void Clock::step(Domain& domain, Tick safe) {
+     const u8 bound =
+         tracing_ ? (from + lookahead_ / 4 < safe ? bounded_by_step : bound_of(domain, safe)) : 0;
+     safe = std::min(safe, from + lookahead_ / 4);
++    // DETERMINISM PROBE (temporary): steps cut short at random, by domain, to show anything that
++    // depends on where a run stops.
++    if (static const char* jitter = std::getenv("PS2EMU_DET_JITTER"); jitter != nullptr) {
++        static u64 state = std::strtoull(jitter, nullptr, 0) | 1;
++        const u32 mask = static_cast<u32>(std::strtoul(std::getenv("PS2EMU_DET_DOMAINS") ? std::getenv("PS2EMU_DET_DOMAINS") : "15", nullptr, 0));
++        if (((mask >> domain.index) & 1) != 0 && safe > from + 1) {
++            state ^= state << 13;
++            state ^= state >> 7;
++            state ^= state << 17;
++            safe = from + 1 + state % (safe - from);
++        }
++    }
+     const auto started = host_now();
+     take_arrivals(domain);
+     for (;;) {
+diff --git a/src/sim/clock.h b/src/sim/clock.h
+index f18617b..45c82c2 100644
+--- a/src/sim/clock.h
++++ b/src/sim/clock.h
+@@ -1,5 +1,7 @@
+ #pragma once
+ 
++#include <cstdio>
++
+ #include "common/state_archive.h"
+ #include "common/types.h"
+ #include "sim/scheduler.h"
+@@ -35,6 +37,18 @@ class Scheduler;
+ // nothing depends on where a run stops. The leader reads a follower's state by waiting until the
+ // follower stands exactly at the leader's time. So what a domain sees depends only on guest time,
+ // never on how the host's threads happen to run. See docs/architecture.md.
++// DETERMINISM PROBE (temporary).
++struct DetLog {
++    std::FILE* file = nullptr;
++    u64 hash = 0xCBF29CE484222325ull;
++    u64 count = 0;
++    u32 index = 0;
++    u64 window_from = ~u64{0};
++    u64 window_to = 0;
++    void note(u64 a, u64 b, u64 c, u64 d, u64 e);
++};
++DetLog& det_log(u32 domain);
++
+ class Clock {
+ public:
+     explicit Clock(Tick lookahead);

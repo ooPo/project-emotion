@@ -1,0 +1,130 @@
+diff --git a/src/vu/vu_ir.h b/src/vu/vu_ir.h
+index 7029fb3..ce48fee 100644
+--- a/src/vu/vu_ir.h
++++ b/src/vu/vu_ir.h
+@@ -56,6 +56,8 @@ struct alignas(16) Constants {
+     VuVector magnitude;
+     VuVector zero;
+     std::array<VuVector, 16> dest;      // The lanes each DEST selects
++    // The same of two vectors narrowed together (Op::VNarrow), a flag's lanes in each half
++    std::array<VuVector, 16> narrow_dest;
+     std::array<VuVector, 4> scale_up;   // 2^0, 2^4, 2^12 and 2^15, for FTOI
+     std::array<VuVector, 4> scale_down; // Their inverses, for ITOF
+     // CLIP's six new flags, from the lanes above the limit, X as 4, Y 2 and Z 1, and those below
+@@ -73,6 +75,13 @@ constexpr Constants make_constants() {
+         for (u32 lane = 0; lane < 4; ++lane) {
+             c.dest[dest][lane] = ((dest >> (3 - lane)) & 1) != 0 ? 0xFFFFFFFF : 0;
+         }
++        // Eight 16-bit lanes, two to a word, low first: X, Y, Z and W, then again.
++        for (u32 half = 0; half < 8; ++half) {
++            const u32 lane = half % 4;
++            if (((dest >> (3 - lane)) & 1) != 0) {
++                c.narrow_dest[dest][half / 2] |= 0xFFFFu << (16 * (half % 2));
++            }
++        }
+     }
+     constexpr std::array<u32, 4> fractions = {0, 4, 12, 15};
+     for (u32 i = 0; i < 4; ++i) {
+@@ -228,25 +237,45 @@ public:
+     // A VU program's blocks defer it; the EE's, which may read it after any instruction, don't.
+     void defer_status() { status_deferred_ = true; }
+ 
+-    // MAC, and the status: its flags now, and the sticky ones with these and a multiply-add's
+-    // product's.
+-    void note_flags(Value mac, Value product_mac) {
+-        store(mac_offset, mac, 4);
+-        const Value seen = product_mac == ir::none ? mac : binary(Op::Or, mac, product_mac);
+-        sticky_ = sticky_ == ir::none ? seen : binary(Op::Or, sticky_, seen);
++    // An instruction's MAC, as two narrowed vectors whose lanes' signs are its bits (MacLanes,
++    // VMaskNibbles), and a multiply-add's product's, for the sticky flags. MAC and the status
++    // are written from them by write_status(), where something can see them; until then the
++    // sticky flags gather in the lanes, whose signs OR as the bits would.
++    struct MacLanes {
++        Value zero_sign = ir::none;
++        Value under_over = ir::none;
++    };
++    void note_flags(MacLanes mac, MacLanes product_mac) {
++        const auto gather = [&](MacLanes seen) {
++            if (sticky_.zero_sign == ir::none) {
++                sticky_ = seen;
++            } else {
++                sticky_ = {binary(Op::VOr, sticky_.zero_sign, seen.zero_sign),
++                           binary(Op::VOr, sticky_.under_over, seen.under_over)};
++            }
++        };
++        gather(mac);
++        if (product_mac.zero_sign != ir::none) {
++            gather(product_mac);
++        }
+         latest_mac_ = mac;
+         if (!status_deferred_) {
+             write_status();
+         }
+     }
+     void write_status() {
+-        if (sticky_ == ir::none) {
++        if (sticky_.zero_sign == ir::none) {
+             return;
+         }
+-        const Value any = any_flags(latest_mac_);
+-        const Value sticky = any_flags(sticky_);
+-        sticky_ = ir::none;
+-        latest_mac_ = ir::none;
++        const auto bits = [&](MacLanes lanes) {
++            return binary(Op::VMaskNibbles, lanes.zero_sign, lanes.under_over);
++        };
++        const Value mac = bits(latest_mac_);
++        store(mac_offset, mac, 4);
++        const Value any = any_flags(mac);
++        const Value sticky = any_flags(bits(sticky_));
++        sticky_ = {};
++        latest_mac_ = {};
+         const Value kept = binary(Op::And, load(status_offset, 4), constant(~u64{0xF}));
+         const Value status =
+             binary(Op::Or, binary(Op::Or, kept, any), binary(Op::Shl, sticky, constant(6)));
+@@ -292,8 +321,8 @@ private:
+     Value cycle_ = ir::none;
+     std::vector<std::pair<const void*, Value>> constants_held_; // vconstant()'s, while they last
+     bool status_deferred_ = false;
+-    Value sticky_ = ir::none;     // The MACs ORed since the status was last written
+-    Value latest_mac_ = ir::none; // The latest of them
++    MacLanes sticky_;     // The MACs ORed since the status was last written
++    MacLanes latest_mac_; // The latest of them
+ };
+ 
+ // The fast arithmetic, as vu_arithmetic.cpp's arithmetic_fast does it, operation for operation,
+@@ -331,7 +360,7 @@ public:
+             second = to_host_input(second);
+         }
+ 
+-        Value product_mac = ir::none; // A multiply-add's product's, for the sticky flags alone
++        Builder::MacLanes product_mac; // A multiply-add's product's, for the sticky flags alone
+         Value result = ir::none;
+         Value underflows = ir::none; // The lanes whose zero means an underflow
+         switch (op.operation) {
+@@ -538,16 +567,20 @@ private:
+ 
+     // MAC's bits for `value`: zero, sign, underflow and overflow, a nibble each, X as 8, for the
+     // lanes in DEST alone. Each flag's lanes have their signs set; narrowed, they keep them.
+-    Value mac_of(Value value, Value underflows, u32 dest) {
++    Builder::MacLanes mac_of(Value value, Value underflows, u32 dest) {
+         const Value zero =
+             v(Op::VEq32, v(Op::VAnd, value, k(constants.exponent)), k(constants.zero));
+         const Value overflow =
+             v(Op::VEq32, v(Op::VAnd, value, k(constants.magnitude)), k(constants.largest));
+-        const Value mac = v(Op::VMaskNibbles, v(Op::VNarrow, zero, value),
+-                            v(Op::VNarrow, v(Op::VAnd, zero, underflows), overflow));
+-        return dest == 0xF ? mac : b_.binary(Op::And, mac, b_.constant(dest * 0x1111u));
++        Value zero_sign = v(Op::VNarrow, zero, value);
++        Value under_over = v(Op::VNarrow, v(Op::VAnd, zero, underflows), overflow);
++        if (dest != 0xF) {
++            const Value lanes = k(constants.narrow_dest[dest]);
++            zero_sign = v(Op::VAnd, zero_sign, lanes);
++            under_over = v(Op::VAnd, under_over, lanes);
++        }
++        return {zero_sign, under_over};
+     }
+-
+ };
+ 
+ } // namespace vu_ir

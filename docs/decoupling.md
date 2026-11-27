@@ -120,7 +120,7 @@ It is much larger:
      state and its unanswered times, which changes the format, unless the skimmer can start
      over from VIF1's own state when a state loads.
 
-   Built, and exact, but no faster, so left out (`build/patches/vif-expectations.patch`). A resync
+   Built, and exact, but no faster, so left out (`experiments/patches/vif-expectations.patch`). A resync
    from VIF1's own state, what it holds and what the clock still holds for it, after every
    write to VIF1 and on loading a state, made the saved state's format unnecessary to change.
    The EE was no longer held by the graphics domain, but its waits moved into reads of

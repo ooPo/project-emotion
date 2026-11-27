@@ -1,0 +1,35 @@
+diff --git a/src/gs/vulkan/gpu_drawing.cpp b/src/gs/vulkan/gpu_drawing.cpp
+index 97557fc..6901b06 100644
+--- a/src/gs/vulkan/gpu_drawing.cpp
++++ b/src/gs/vulkan/gpu_drawing.cpp
+@@ -6,6 +6,11 @@
+ #include <algorithm>
+ #include <cstring>
+ #include <span>
++#include <map>
++#include <string>
++#include <format>
++#include <vector>
++#include <cstdio>
+ 
+ namespace {
+ 
+@@ -233,6 +238,18 @@ void GpuDrawing::draw(const GsPrimitive& primitive, const std::shared_ptr<const
+     // One that samples its own targets reads them as they were before it began, from a copy
+     // made after everything before it, in a batch of its own.
+     if (reads.overlaps(targets) && samples_own_targets(primitive)) {
++        { // TEMPORARY probe
++            static std::map<std::string, unsigned long long> seen;
++            static struct Dump { std::map<std::string, unsigned long long>* m; ~Dump() { std::vector<std::pair<unsigned long long, std::string>> v; for (auto& [k, n] : *m) v.push_back({n, k}); std::sort(v.rbegin(), v.rend()); for (std::size_t i = 0; i < v.size() && i < 25; ++i) std::fprintf(stderr, "probe %9llu %s\n", v[i].first, v[i].second.c_str()); } } dump{&seen};
++            const auto& v = primitive.vertices;
++            const u32 n = primitive.type == GsPrimitiveType::Sprite ? 2 : 3;
++            s32 x0 = 1 << 30, x1 = -(1 << 30), y0 = 1 << 30, y1 = -(1 << 30); u32 u0 = ~0u, u1 = 0, v0 = ~0u, v1 = 0;
++            for (u32 i = 0; i < n; ++i) { x0 = std::min(x0, v[i].x); x1 = std::max(x1, v[i].x); y0 = std::min(y0, v[i].y); y1 = std::max(y1, v[i].y); u0 = std::min(u0, v[i].u); u1 = std::max(u1, v[i].u); v0 = std::min(v0, v[i].v); v1 = std::max(v1, v[i].v); }
++            const std::string key = std::format("tw {} th {} wms {} wmt {} mmag {} mmin {} lcm {} | ", bits(primitive.tex0, 29, 26), bits(primitive.tex0, 33, 30), bits(primitive.clamp, 1, 0), bits(primitive.clamp, 3, 2), bits(primitive.tex1, 5, 5), bits(primitive.tex1, 8, 6), bits(primitive.tex1, 0, 0)) + std::format("type {} uv {} fbp {} fpsm {:#x} fmsk {:#x} zbp {} zte {} tbp {} tpsm {:#x} tbw {} | w {} h {} du {} dv {} ",
++                static_cast<int>(primitive.type), primitive.use_uv, bits(primitive.frame, 8, 0), bits(primitive.frame, 29, 24), primitive.frame >> 32, bits(primitive.zbuf, 8, 0), bits(primitive.test, 16, 16), bits(primitive.tex0, 13, 0), bits(primitive.tex0, 25, 20), bits(primitive.tex0, 19, 14),
++                (x1 - x0) / 16, (y1 - y0) / 16, (u1 - u0) / 16, (v1 - v0) / 16, x0 / 16 - static_cast<s32>(u0 / 16), y0 / 16 - static_cast<s32>(v0 / 16));
++            ++seen[key];
++        }
+         flush();
+         gpu_.snapshot(reads);
+         GpuPrimitive alone = *gpu_primitive_of(primitive, 0);

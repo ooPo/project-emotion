@@ -234,7 +234,7 @@ shifted SotC's timing enough over many blocks to change what it drew. The back e
 value the current operation doesn't use into a spill slot, sixteen of them, when they run out of
 registers, and `backend_test` gives them blocks that need it; a block they can't compile at all
 would still go to the interpreter, which nothing now reaches. The pass waits, in
-`build/stage3-pass`, for traces, where values cross blocks rather than going back to the state at
+`experiments/stage3-pass`, for traces, where values cross blocks rather than going back to the state at
 each, to give it a measured reason.
 
 **Stage 4, 2026-11-24, deferred.** Counting why moves between blocks went through `chain()`
@@ -255,7 +255,7 @@ DADD and DSUB, COP2's moves and the SA moves themselves, which FFX's scenes hand
 interpreter over a hundred million times each, and they run 3% to 4% faster. COP0's moves came
 next (SotC's exception handler reads Status, EPC and Cause and writes EPC sixty million times),
 and compiling them made SotC under 1% faster: a call out costs a few nanoseconds, so only counts
-in the hundreds of millions show. That work waits in `build/stage5-cop0`. A profile after it found
+in the hundreds of millions show. That work waits in `experiments/stage5-cop0`. A profile after it found
 nothing on the EE's thread in SotC or GT4 left to take: blocks missing the cache of recent blocks
 (17% of GT4's lookups) went to 5% with a cache eight times the size, and the speed stayed the
 same. Those scenes take turns between the EE and the graphics domain, and the EE's work is a
@@ -292,7 +292,7 @@ again as the head of a trace, which follows its successors while they're known:
    the trace's own start is a loop, with the checks at its head.
 3. **T3: returns.** JR to the address after the trace's last JAL, tested in line, leaving the usual
    way when it differs: most of JR's 17% to 31%.
-4. **T4: values across blocks.** The pass held in `build/stage3-pass`, which keeps the state's
+4. **T4: values across blocks.** The pass held in `experiments/stage3-pass`, which keeps the state's
    values in host registers and drops stores overwritten unseen, now across a trace's blocks.
 
 **Held by:** the JIT's tests (random programs, the interrupt between linked blocks, cut runs),
@@ -331,7 +331,7 @@ less than the code it adds. SotC's blocks mostly end at a BNEL to their own star
 doesn't follow, and loops need a back edge the trace doesn't have. Traces would pay only by doing
 more than the link does, as T4 would (values kept in registers across blocks), and only built at
 blocks shown to be hot rather than at every block. The diff, with the switches that measured it,
-is kept uncommitted in `build/experiments/2026-11-27/t2-traces.diff`. T1 was then taken out too
+is kept in `experiments/2026-11-27/t2-traces.diff`. T1 was then taken out too
 (its diff, with `Rebase`, in `t1-traces.diff` beside it): it gained nothing, and T4 alone wouldn't
 pay for traces, as the same pass inside single blocks gave Sonic 5% and the other scenes nothing
 (stage 3).

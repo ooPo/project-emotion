@@ -1,0 +1,51 @@
+diff --git a/src/ee/ee_jit.cpp b/src/ee/ee_jit.cpp
+index 572ba5d..195e167 100644
+--- a/src/ee/ee_jit.cpp
++++ b/src/ee/ee_jit.cpp
+@@ -178,6 +178,12 @@ Kind classify(EeOp op, EeInstruction in, u32 address) {
+     case EeOp::Mthi:
+     case EeOp::Mtlo: return Kind::Checked;
+ 
++    // Moves to and from VU0 that don't wait for its microprogram (no I bit), and CTC2 to VI.
++    case EeOp::Ctc2:
++        return (in.raw & 1) == 0 && in.rd() < 16 ? Kind::Checked : Kind::Interpreted;
++    case EeOp::Qmtc2:
++    case EeOp::Qmfc2: return (in.raw & 1) == 0 ? Kind::Checked : Kind::Interpreted;
++
+     // VCALLMS and VCALLMSR start VU0, which takes the time, so they go to the interpreter.
+     case EeOp::Cop2Macro: return (in.raw & 0x3E) == 0x38 ? Kind::Interpreted : Kind::Macro;
+ 
+@@ -660,6 +666,33 @@ private:
+             load64(x64::rax, in.rs());
+             e_.store64(item.op == EeOp::Mthi ? hi_offset(0) : lo_offset(0), x64::rax);
+             break;
++        case EeOp::Ctc2:
++        case EeOp::Qmtc2:
++        case EeOp::Qmfc2: {
++            // As the interpreter's cop2() has it, with the units there and COP2 usable.
++            if (vector_units_ == nullptr) {
++                slow.push_back(e_.jump());
++                break;
++            }
++            e_.load32(x64::rcx, status_offset);
++            e_.alu(false, Alu::and_, x64::rcx, static_cast<s32>(cop0::status_cu2));
++            slow.push_back(e_.jump(Cond::equal));
++            VuRegisters& vu0 = vector_units_->vu0().registers();
++            if (item.op == EeOp::Ctc2 && in.rd() != 0) {
++                load32(x64::rax, in.rt());
++                e_.mov64(x64::rcx, reinterpret_cast<u64>(&vu0.vi[in.rd()]));
++                e_.store(x64::Width::b16, {x64::rcx, 0}, x64::rax);
++            } else if (item.op == EeOp::Qmtc2 && in.rd() != 0) {
++                e_.sse(x64::Sse::movdqu_load, x64::xmm0, {x64::rbx, gpr_offset(in.rt())});
++                e_.mov64(x64::rcx, reinterpret_cast<u64>(&vu0.vf[in.rd()]));
++                e_.movdqu({x64::rcx, 0}, x64::xmm0);
++            } else if (item.op == EeOp::Qmfc2 && in.rt() != 0) {
++                e_.mov64(x64::rcx, reinterpret_cast<u64>(&vu0.vf[in.rd()]));
++                e_.sse(x64::Sse::movdqu_load, x64::xmm0, {x64::rcx, 0});
++                e_.movdqu({x64::rbx, gpr_offset(in.rt())}, x64::xmm0);
++            }
++            break;
++        }
+         default: // MFC1
+             e_.load32(x64::rcx, status_offset);
+             e_.alu(false, Alu::and_, x64::rcx, static_cast<s32>(cop0::status_cu1));

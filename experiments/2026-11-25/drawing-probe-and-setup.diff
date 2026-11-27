@@ -1,0 +1,250 @@
+diff --git a/src/gs/vulkan/gpu_drawing.cpp b/src/gs/vulkan/gpu_drawing.cpp
+index 114067f..a99f591 100644
+--- a/src/gs/vulkan/gpu_drawing.cpp
++++ b/src/gs/vulkan/gpu_drawing.cpp
+@@ -6,16 +6,32 @@
+ #include <algorithm>
+ #include <cstring>
+ #include <span>
++#include <string>
+ 
++#include <cstdio>
+ namespace {
++std::atomic<long> probe_ns[8]; std::atomic<long> probe_clut_loads, probe_clut_flush, probe_clut_back, probe_back_pages, probe_back_calls, probe_read_ns;
++struct ProbePrint { ~ProbePrint() { const char* n[8]={"prepare","draw","upload","clut","finish","task","flush-gpu",""}; for (int i=0;i<7;++i) std::fprintf(stderr, "PROBE %s %.2f s\n", n[i], probe_ns[i].load()/1e9); std::fprintf(stderr, "PROBE clut loads %ld, flushed %ld, brought back %ld; bring_back reads %ld, %ld pages, %.2f s reading\n", probe_clut_loads.load(), probe_clut_flush.load(), probe_clut_back.load(), probe_back_calls.load(), probe_back_pages.load(), probe_read_ns.load()/1e9); } } probe_print;
++long probe_now() { return std::chrono::steady_clock::now().time_since_epoch().count(); }
+ 
+ constexpr std::size_t most_in_a_batch = 2048;
++// Helpers that set up primitives beside the drawing thread, and the fewest draws in a run of jobs
++// worth waking them for, and how many each takes at a time.
++constexpr std::size_t helper_count = 3;
++constexpr std::size_t fewest_to_share = 64;
++constexpr std::size_t share_size = 16;
+ constexpr std::size_t page_bytes = Vram::size / VramPages::count;
+ 
+ } // namespace
+ 
+ GpuDrawing::GpuDrawing(std::unique_ptr<VulkanContext> context, Vram& vram)
+     : context_{std::move(context)}, gpu_{*context_}, vram_{vram} {
++    for (std::size_t i = 0; i < helper_count; ++i) {
++        helpers_.emplace_back([this, i](const std::stop_token& stop) {
++            name_this_thread("gpu setup " + std::to_string(i));
++            help(stop);
++        });
++    }
+     thread_ = std::jthread{[this](const std::stop_token& stop) {
+         name_this_thread("gpu");
+         run(stop);
+@@ -26,6 +42,11 @@ GpuDrawing::~GpuDrawing() {
+     thread_.request_stop();
+     work_ready_.notify_all();
+     thread_.join();
++    for (std::jthread& helper : helpers_) {
++        helper.request_stop();
++    }
++    helpers_start_.notify_all();
++    helpers_.clear();
+ }
+ 
+ // --- The GS's side ---
+@@ -111,9 +132,15 @@ void GpuDrawing::run(const std::stop_token& stop) {
+             std::swap(jobs, queue_);
+         }
+         const auto started = std::chrono::steady_clock::now();
+-        for (const Job& job : jobs) {
++        { long t0 = probe_now(); prepare(jobs); probe_ns[0] += probe_now() - t0; }
++        for (std::size_t i = 0; i < jobs.size(); ++i) {
++            const Job& job = jobs[i];
++            long t0 = probe_now();
++            struct Add { long t0; int k; ~Add() { probe_ns[k] += probe_now() - t0; } } add{t0, 1 + static_cast<int>(job.kind)};
+             switch (job.kind) {
+-            case Job::Kind::draw: draw(job.primitive, job.clut); break;
++            case Job::Kind::draw:
++                draw(job.primitive, job.clut, prepared_.empty() ? std::nullopt : prepared_[i]);
++                break;
+             case Job::Kind::upload: upload(*job.upload); break;
+             case Job::Kind::clut_load: load_clut(*job.clut_load); break;
+             case Job::Kind::finish: bring_everything_back(); break;
+@@ -134,6 +161,64 @@ void GpuDrawing::run(const std::stop_token& stop) {
+     }
+ }
+ 
++void GpuDrawing::prepare(const std::vector<Job>& jobs) {
++    prepared_.clear();
++    const auto draws = std::ranges::count_if(
++        jobs, [](const Job& job) { return job.kind == Job::Kind::draw; });
++    if (static_cast<std::size_t>(draws) < fewest_to_share) {
++        return;
++    }
++    prepared_.resize(jobs.size());
++    preparing_ = &jobs;
++    next_to_prepare_.store(0, std::memory_order_relaxed);
++    {
++        const std::lock_guard lock{helpers_mutex_};
++        helping_ = helpers_.size();
++        ++round_;
++    }
++    helpers_start_.notify_all();
++    set_up_share();
++    std::unique_lock lock{helpers_mutex_};
++    helpers_done_.wait(lock, [this] { return helping_ == 0; });
++    preparing_ = nullptr;
++}
++
++// Takes draws a few at a time until none are left. Each writes only its own entries.
++void GpuDrawing::set_up_share() {
++    const std::vector<Job>& jobs = *preparing_;
++    for (;;) {
++        const std::size_t first = next_to_prepare_.fetch_add(share_size, std::memory_order_relaxed);
++        if (first >= jobs.size()) {
++            return;
++        }
++        const std::size_t end = std::min(first + share_size, jobs.size());
++        for (std::size_t i = first; i < end; ++i) {
++            if (jobs[i].kind == Job::Kind::draw) {
++                prepared_[i] = gpu_primitive_of(jobs[i].primitive, 0);
++            }
++        }
++    }
++}
++
++void GpuDrawing::help(const std::stop_token& stop) {
++    u64 seen = 0;
++    for (;;) {
++        {
++            std::unique_lock lock{helpers_mutex_};
++            if (!helpers_start_.wait(lock, stop, [&] { return round_ != seen; })) {
++                return;
++            }
++            seen = round_;
++        }
++        set_up_share();
++        {
++            const std::lock_guard lock{helpers_mutex_};
++            --helping_;
++        }
++        helpers_done_.notify_one();
++    }
++}
++
+ const VramPages& GpuDrawing::targets_of(const GsPrimitive& primitive) {
+     // A sprite's targets follow its vertices.
+     if (primitive.type == GsPrimitiveType::Sprite) {
+@@ -202,7 +287,10 @@ void GpuDrawing::bring_back(const VramPages& pages) {
+         return;
+     }
+     flush();
++    ++probe_back_calls; probe_back_pages += static_cast<long>(wanted.pages.count());
++    long t0 = probe_now();
+     gpu_.read_pages(wanted, std::span<u8>{vram_.data(), Vram::size});
++    probe_read_ns += probe_now() - t0;
+     for (u32 page = 0; page < VramPages::count; ++page) {
+         if (wanted.pages.test(page)) {
+             std::memcpy(gpu_copy_.data() + page * page_bytes, vram_.data() + page * page_bytes,
+@@ -220,7 +308,16 @@ void GpuDrawing::bring_everything_back() {
+     cpu_owns_.store(true, std::memory_order_release);
+ }
+ 
+-void GpuDrawing::draw(const GsPrimitive& primitive, const std::shared_ptr<const GsClut>& clut) {
++void GpuDrawing::draw(const GsPrimitive& primitive, const std::shared_ptr<const GsClut>& clut,
++                      const std::optional<GpuPrimitive>& prepared) {
++    // Its GPU form, set up already or now, for CLUT `index` of the batch.
++    const auto form = [&](u32 index) {
++        GpuPrimitive g = prepared ? *prepared : *gpu_primitive_of(primitive, 0);
++        if (g.textured != 0) {
++            g.clut_index = index;
++        }
++        return g;
++    };
+     if (needs_cpu(primitive)) {
+         bring_everything_back();
+         software_.draw(primitive, vram_, *clut);
+@@ -236,7 +333,7 @@ void GpuDrawing::draw(const GsPrimitive& primitive, const std::shared_ptr<const
+     if (reads.overlaps(targets) && samples_own_targets(primitive)) {
+         flush();
+         gpu_.snapshot(reads);
+-        GpuPrimitive alone = *gpu_primitive_of(primitive, 0);
++        GpuPrimitive alone = form(0);
+         alone.flags |= GpuPrimitive::textures_from_snapshot;
+         const GsClut copy = *clut;
+         gpu_.draw(std::span{&alone, 1}, std::span{&copy, 1});
+@@ -262,7 +359,7 @@ void GpuDrawing::draw(const GsPrimitive& primitive, const std::shared_ptr<const
+         clut_pointers_.push_back(clut);
+         cluts_.push_back(*clut);
+     }
+-    batch_.push_back(*gpu_primitive_of(primitive, clut_index));
++    batch_.push_back(form(clut_index));
+     batch_primitives_.push_back(primitive);
+     drawn_pages_.add(targets);
+     read_pages_.add(reads);
+@@ -289,6 +386,9 @@ void GpuDrawing::upload(const GsUpload& upload) {
+ }
+ 
+ void GpuDrawing::load_clut(const GsClutLoad& load) {
++    ++probe_clut_loads;
++    if (load.pages.overlaps(drawn_pages_)) { ++probe_clut_flush; }
++    if ((load.pages.pages & drawn_.pages).any()) { ++probe_clut_back; }
+     if (load.pages.overlaps(drawn_pages_)) {
+         flush();
+     }
+@@ -300,9 +400,11 @@ void GpuDrawing::flush() {
+     if (batch_.empty()) {
+         return;
+     }
++    long t0 = probe_now();
+     gpu_.draw(batch_, cluts_);
+     // The GPU starts on it now, so that by the time the CPU needs the results, little is left.
+     gpu_.kick();
++    probe_ns[6] += probe_now() - t0;
+     batch_.clear();
+     batch_primitives_.clear();
+     clut_pointers_.clear();
+diff --git a/src/gs/vulkan/gpu_drawing.h b/src/gs/vulkan/gpu_drawing.h
+index d2ac71d..aa29758 100644
+--- a/src/gs/vulkan/gpu_drawing.h
++++ b/src/gs/vulkan/gpu_drawing.h
+@@ -10,6 +10,7 @@
+ #include <condition_variable>
+ #include <memory>
+ #include <mutex>
++#include <optional>
+ #include <thread>
+ #include <vector>
+ 
+@@ -64,8 +65,16 @@ private:
+     void enqueue(Job job);
+     void run(const std::stop_token& stop);
+ 
+-    // On the drawing thread.
+-    void draw(const GsPrimitive& primitive, const std::shared_ptr<const GsClut>& clut);
++    // Sets up the draws among `jobs` for the GPU, on the helpers as well as this thread, into
++    // prepared_: each primitive's form depends on it alone, so where it's worked out changes
++    // nothing. Too few to be worth sharing are left to draw().
++    void prepare(const std::vector<Job>& jobs);
++    void set_up_share();
++    void help(const std::stop_token& stop);
++
++    // On the drawing thread. `prepared` is the primitive's GPU form, if it was set up already.
++    void draw(const GsPrimitive& primitive, const std::shared_ptr<const GsClut>& clut,
++              const std::optional<GpuPrimitive>& prepared);
+     void upload(const GsUpload& upload);
+     void load_clut(const GsClutLoad& load);
+     void bring_everything_back();
+@@ -108,6 +117,17 @@ private:
+     std::size_t submitted_ = 0; // Only the GS's thread uses this.
+     std::size_t completed_ = 0;
+ 
++    // The helpers, which set up primitives while the drawing thread does too.
++    std::vector<std::optional<GpuPrimitive>> prepared_;
++    const std::vector<Job>* preparing_ = nullptr;
++    std::atomic<std::size_t> next_to_prepare_{0};
++    std::mutex helpers_mutex_;
++    std::condition_variable_any helpers_start_;
++    std::condition_variable helpers_done_;
++    u64 round_ = 0;              // Counts the rounds of setting up, which wake the helpers
++    std::size_t helping_ = 0;    // Helpers not yet done with this round
++    std::vector<std::jthread> helpers_;
++
+     std::atomic<std::chrono::nanoseconds::rep> drawing_{0};
+     std::chrono::nanoseconds waiting_{}; // Only the GS's thread uses this.
+ 

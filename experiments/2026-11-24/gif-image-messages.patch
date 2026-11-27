@@ -1,0 +1,54 @@
+diff --git a/src/gif/gif.cpp b/src/gif/gif.cpp
+index 8f947e4..bdee46b 100644
+--- a/src/gif/gif.cpp
++++ b/src/gif/gif.cpp
+@@ -185,8 +185,12 @@ void Gif::transfer(const u128& quadword) {
+         break;
+ 
+     case Format::Image:
+-        write_gs(reg_hwreg, quadword.dwords[0]);
+-        write_gs(reg_hwreg, quadword.dwords[1]);
++        if (on_gs_image) {
++            on_gs_image(quadword);
++        } else {
++            write_gs(reg_hwreg, quadword.dwords[0]);
++            write_gs(reg_hwreg, quadword.dwords[1]);
++        }
+         finish_item();
+         break;
+     }
+diff --git a/src/gif/gif.h b/src/gif/gif.h
+index 09118eb..1f970f3 100644
+--- a/src/gif/gif.h
++++ b/src/gif/gif.h
+@@ -42,6 +42,9 @@ public:
+     Output<u128> fifo_output; // Register writes to the FIFO, which feed PATH3
+ 
+     std::function<void(u8 address, u64 value)> on_gs_write;
++    // A quadword of IMAGE data, which is two writes of HWREG, low half first, as one call. Unset,
++    // they go through on_gs_write.
++    std::function<void(const u128& quadword)> on_gs_image;
+     std::function<u64()> on_gs_read;
+ 
+     // VIF1's MSKPATH3, which masks PATH3 alongside the GIF's own control.
+diff --git a/src/machine/ps2.cpp b/src/machine/ps2.cpp
+index e1e4812..5db9bb6 100644
+--- a/src/machine/ps2.cpp
++++ b/src/machine/ps2.cpp
+@@ -240,6 +240,16 @@ Ps2 make_ps2(std::span<const u8> bios, Tick lookahead, Ps2Layout layout) {
+     gif.on_gs_write = [write_gs](u8 address, u64 value) {
+         write_gs(address, static_cast<u32>(value), static_cast<u32>(value >> 32));
+     };
++    // IMAGE data, most of what the GIF sends in some scenes (70% in Gran Turismo 4's race), goes
++    // a quadword to a message, rather than a doubleword.
++    const auto write_image = m.link(&gif, &gs, [&gs](u32 w0, u32 w1, u32 w2, u32 w3) {
++        constexpr u8 reg_hwreg = 0x54;
++        gs.write_register(reg_hwreg, (u64{w1} << 32) | w0);
++        gs.write_register(reg_hwreg, (u64{w3} << 32) | w2);
++    });
++    gif.on_gs_image = [write_image](const u128& quadword) {
++        write_image(quadword.words[0], quadword.words[1], quadword.words[2], quadword.words[3]);
++    };
+     // Downloads come out of the GS by reading it, from the EE through the GIF's FIFO, or from
+     // VIF1's channel, each waiting for the GS to stand at its time.
+     const auto read_gs = [&gs, synchronize = m.synchronizer(&ee, &gs)] {

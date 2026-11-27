@@ -1,0 +1,42 @@
+diff --git a/src/sim/clock.cpp b/src/sim/clock.cpp
+index f0a76fa..b91a02b 100644
+--- a/src/sim/clock.cpp
++++ b/src/sim/clock.cpp
+@@ -2,6 +2,8 @@
+ 
+ #include "common/thread_name.h"
+ #include "sim/scheduler.h"
++#include <atomic>
++namespace { std::atomic<unsigned long> probe_steps[4], probe_segments[4], probe_ticks[4], probe_host[4], probe_short[4]; }
+ 
+ #include <algorithm>
+ #include <bit>
+@@ -60,6 +62,7 @@ Clock::Clock(Tick lookahead) : lookahead_{lookahead} {
+ }
+ 
+ Clock::~Clock() {
++    for (int d = 0; d < 4; ++d) if (probe_steps[d]) std::fprintf(stderr, "PROBE domain %d: %lu steps, %lu segments, %lu segments under 64 EE cycles, %.1f EE cycles a segment, %.0f ns a segment\n", d, probe_steps[d].load(), probe_segments[d].load(), probe_short[d].load(), double(probe_ticks[d].load()) / 16.0 / probe_segments[d].load(), double(probe_host[d].load()) / probe_segments[d].load());
+     stopping_ = true;
+     progress_.fetch_add(1);
+     progress_.notify_all();
+@@ -506,14 +509,20 @@ void Clock::step(Domain& domain, Tick safe) {
+         // Where it's safe to stop can depend on the host, so the leader may pass it, short of
+         // the next message.
+         const Tick pass = domain.index == 0 && due < next ? std::min(leader_pass_, next - due) : 0;
++        const Tick seg_from = domain.scheduler->now();
+         const Tick reached = domain.scheduler->run_until(due, pass);
+         domain.scheduler->reach(reached);
++        probe_segments[domain.index].fetch_add(1, std::memory_order_relaxed);
++        probe_ticks[domain.index].fetch_add(reached - seg_from, std::memory_order_relaxed);
++        if (reached - seg_from < 64 * 16) probe_short[domain.index].fetch_add(1, std::memory_order_relaxed);
+         if (reached >= safe) {
+             break;
+         }
+         deliver(domain, reached);
+     }
+     domain.running += host_since(started);
++    probe_steps[domain.index].fetch_add(1, std::memory_order_relaxed);
++    probe_host[domain.index].fetch_add(std::chrono::duration_cast<std::chrono::nanoseconds>(host_since(started)).count(), std::memory_order_relaxed);
+     if (tracing_) {
+         trace(domain, 's', bound, started, from, safe);
+     }

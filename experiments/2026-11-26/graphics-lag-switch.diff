@@ -1,0 +1,44 @@
+diff --git a/src/machine/machine.h b/src/machine/machine.h
+index c4aa397..04e1599 100644
+--- a/src/machine/machine.h
++++ b/src/machine/machine.h
+@@ -8,6 +8,7 @@
+ #include "sim/port.h"
+ #include "sim/scheduler.h"
+ 
++#include <cstdlib>
+ #include <algorithm>
+ #include <cassert>
+ #include <concepts>
+@@ -215,6 +216,9 @@ public:
+         // needs a lookahead's worth of EE cycles of room not to wait for a reader that keeps up.
+         if (sender != receiver) {
+             capacity = std::max<std::size_t>(capacity, machine_.window_ / ticks_per_ee_cycle);
++            if (const char* lag = std::getenv("PROBE_GFX_LAG"); lag && sender == 0 && receiver == 2) {
++                capacity = std::max<std::size_t>(capacity, std::strtoull(lag, nullptr, 0));
++            }
+         }
+ 
+         auto outbox = make_channel<T>(sender, name, capacity);
+diff --git a/src/machine/ps2.cpp b/src/machine/ps2.cpp
+index 3abe1db..5fb556c 100644
+--- a/src/machine/ps2.cpp
++++ b/src/machine/ps2.cpp
+@@ -4,6 +4,7 @@
+ #include "ee/ee_jit.h"
+ #include "vu/vu_arithmetic.h"
+ 
++#include <cstdlib>
+ #include <algorithm>
+ #include <cassert>
+ #include <memory>
+@@ -281,6 +282,9 @@ Ps2 make_ps2(std::span<const u8> bios, Tick lookahead, Ps2Layout layout) {
+         m.let_leader_pass(256 * ticks_per_ee_cycle);
+     }
+ 
++    if (const char* lag = std::getenv("PROBE_GFX_LAG"); lag && !reference) {
++        m.set_latency(&vif1, &ee, std::strtoull(lag, nullptr, 0) * ticks_per_ee_cycle);
++    }
+     Machine machine = m.build();
+     Scheduler& iop_scheduler = machine.scheduler(machine.domains() > 1 ? 1 : 0);
+     return Ps2{

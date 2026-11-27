@@ -1,0 +1,45 @@
+diff --git a/src/ee/ee_dmac.cpp b/src/ee/ee_dmac.cpp
+index d5bcba0..35bb4c1 100644
+--- a/src/ee/ee_dmac.cpp
++++ b/src/ee/ee_dmac.cpp
+@@ -1,4 +1,10 @@
+ #include "ee/ee_dmac.h"
++#include <cstdio>
++#include <cstdlib>
++namespace {
++FILE* probe_dmac_file() { static FILE* f = std::getenv("PROBE_DMAC_LOG") ? std::fopen(std::getenv("PROBE_DMAC_LOG"), "w") : nullptr; return f; }
++unsigned long long probe_dmac_count = 0;
++}
+ 
+ #include "common/bits.h"
+ #include "common/usage.h"
+@@ -588,6 +594,8 @@ void EeDmac::run(u32 index) {
+         return;
+     }
+ 
++    const u32 probe_madr = channel.madr, probe_qwc = channel.qwc;
++    unsigned long long probe_hash = 0;
+     Output<u128>* output = output_of(index);
+     const u32 mode = bits(channel.chcr, chcr_mode_high, chcr_mode_low);
+     const bool draining = mode == mode_chain && mfifo_drain() == index && rbsr_ != 0;
+@@ -640,7 +648,9 @@ void EeDmac::run(u32 index) {
+         } else if (output->full()) {
+             break;
+         } else {
+-            output->try_push(read_memory(channel.madr));
++            const u128 probe_q = read_memory(channel.madr);
++            probe_hash = (probe_hash ^ probe_q.dwords[0] ^ (probe_q.dwords[1] * 31)) * 0x100000001B3ull;
++            output->try_push(probe_q);
+         }
+ 
+         channel.madr += quadword_size;
+@@ -652,6 +662,9 @@ void EeDmac::run(u32 index) {
+         ++moved;
+     }
+ 
++    if (FILE* f = probe_dmac_file(); f && ++probe_dmac_count < 3000000) {
++        std::fprintf(f, "%llu ch%u at %llu madr %08x qwc %u moved %u hash %016llx\n", probe_dmac_count, index, (unsigned long long)scheduler_.now(), probe_madr, probe_qwc, moved, probe_hash);
++    }
+     if (moved > 0) {
+         schedule_run(index, moved * ticks_per_bus_cycle);
+     } // Otherwise the peer's FIFO is full, and room there wakes the channel.
