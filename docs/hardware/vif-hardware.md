@@ -355,3 +355,13 @@ VU0's results before the program had made them.
   to start an UNPACK, misses them by 79 but gets 292 loads wrong; the best of 672 in between, 224
   and 131. Something neither suite varies is missing, perhaps VU0 running a program while VIF0
   feeds it, as in `vif-timing`, or how a long transfer differs from a short one.
+  *Measured, 2026-11-26* (`vpu-stat-probe`'s `busy-` and `dir-` tests): neither. V4-32 at 16, 32,
+  64, 128 and 256 vectors, the channel stopping at 124, 373, 602, 990 and 1,761 cycles with VU0
+  idle and CHCR 0x100; within 10 of those with VU0 running a loop longer than the transfer;
+  within 41 with CHCR 0x101, DIR set, as `vif-timing` starts it, the 16-vector one excepted (83).
+  The console varies by up to 40 cycles from run to run (128 vectors: 949 one run, 990 the next).
+  A long transfer settles at about 6.1 cycles a quadword, about 49 a burst of 8, near the burst's
+  32-cycle latency and 8 bus cycles of data, where the model's 7.9 leaves VIF0 idle through each
+  refill's latency. The `vif-timing` suites send 3 to 24 vectors at a time, where that rate
+  hardly shows, so what the fits couldn't join is more likely in those short packets, such as
+  when a program an MSCAL starts begins against the UNPACK behind it, than in the DMA's bursts.

@@ -52,6 +52,10 @@
 #define LOWER_NOP 0x8000033Cu
 #define UPPER_NOP 0x000002FFu
 #define UPPER_E (1u << 30)
+// The lower instructions of the loop VU0 runs while VIF0 feeds it: VI1 counted down to 0.
+#define LOWER_IADDIU(it, is, imm) (0x08u << 25 | ((imm) >> 11 & 0xF) << 21 | (it) << 16 | (is) << 11 | ((imm) & 0x7FF))
+#define LOWER_ISUBIU(it, is, imm) (0x09u << 25 | ((imm) >> 11 & 0xF) << 21 | (it) << 16 | (is) << 11 | ((imm) & 0x7FF))
+#define LOWER_IBNE(it, is, offset) (0x29u << 25 | (it) << 16 | (is) << 11 | ((offset) & 0x7FF))
 
 static u32 packet[(2 + 256) * 4] __attribute__((aligned(64)));
 // The samples go in the scratchpad, so that keeping one doesn't touch the bus: in main memory,
@@ -83,6 +87,17 @@ static void load_program(u32 length) {
     }
 }
 
+// VU0's code: a loop of `passes` passes, three pairs each, then the end, at quadword 0: VU0 busy
+// about three cycles a pass.
+static void load_loop(u32 passes) {
+    const u32 lowers[] = {LOWER_IADDIU(1, 0, passes), LOWER_ISUBIU(1, 1, 1),
+                          LOWER_IBNE(0, 1, 0x7FE), LOWER_NOP, LOWER_NOP, LOWER_NOP};
+    for (u32 i = 0; i < 6; ++i) {
+        VU0_CODE[i * 2] = lowers[i];
+        VU0_CODE[i * 2 + 1] = i == 4 ? UPPER_NOP | UPPER_E : UPPER_NOP;
+    }
+}
+
 static void reset(void) {
     VIF0_FBRST = 1;
     __asm__ volatile("ctc2 %0, $28" ::"r"(0x2)); // FBRST: reset VU0
@@ -95,13 +110,18 @@ static void reset(void) {
 enum Poll { POLL_ALL, POLL_VIF };
 static u32 printf_start; // Cycles from the start until the channel's three registers were written
 
-static void run_polling(const char* name, u32 first, u32 qwc, enum Poll poll) {
+static u32 start_chcr = 0x100; // How each transfer starts its channel
+
+static void run_polling(const char* name, u32 first, u32 qwc, enum Poll poll, int busy) {
     reset();
+    if (busy) {
+        __asm__ volatile("vcallms 0"); // VU0 running its loop while VIF0 is fed
+    }
     const u32 start = count();
     if (qwc != 0) {
         D0_MADR = (u32)packet + first * 16;
         D0_QWC = qwc;
-        D0_CHCR = 0x100; // As Katamari Damacy starts it: normal mode, DIR clear
+        D0_CHCR = start_chcr; // 0x100 as Katamari Damacy starts it: normal mode, DIR clear
         printf_start = count() - start;
     } else {
         __asm__ volatile("vcallms 0");
@@ -168,12 +188,17 @@ static void time_reads(const char* name, u32 qwc, int of_vpu) {
 // Each transfer two ways: polling everything, and polling only VIF0's side.
 static void run(const char* name, u32 first, u32 qwc) {
     static char named[64];
-    run_polling(name, first, qwc, POLL_ALL);
+    run_polling(name, first, qwc, POLL_ALL, 0);
     if (qwc == 0) {
         return;
     }
     snprintf(named, sizeof named, "%s-vif", name);
-    run_polling(named, first, qwc, POLL_VIF);
+    run_polling(named, first, qwc, POLL_VIF, 0);
+}
+
+// A transfer with VU0 running a loop longer than it throughout, polling everything.
+static void run_busy(const char* name, u32 qwc) {
+    run_polling(name, 0, qwc, POLL_ALL, 1);
 }
 
 // The packet: two NOPs, STCYCL 1,1 and an UNPACK of `vectors` in `format` to address 0, the data
@@ -235,6 +260,25 @@ int main(void) {
     run("nops-1", 0, 1);
     make_nops(16);
     run("nops-16", 0, 16);
+    // V4-32 at each length with VU0 idle and with it running a loop longer than the transfer,
+    // to see whether VU0 running is what slows VIF0's unpacking (vif-hardware.md, Open).
+    run("v4-32-32", 0, make_packet(V4_32, 32, 0));
+    load_loop(2000);
+    run_busy("busy-v4-32-16", make_packet(V4_32, 16, 0));
+    run_busy("busy-v4-32-32", make_packet(V4_32, 32, 0));
+    run_busy("busy-v4-32-64", make_packet(V4_32, 64, 0));
+    run_busy("busy-v4-32-128", make_packet(V4_32, 128, 0));
+    run_busy("busy-v4-32-256", make_packet(V4_32, 256, 0));
+    // The same with DIR set, as the vif-timing suites start the channel: whether DIR clear is
+    // what makes a long transfer faster than a model of the DMA's bursts fitted to those.
+    load_program(512);
+    start_chcr = 0x101;
+    run_polling("dir-v4-32-16", 0, make_packet(V4_32, 16, 0), POLL_ALL, 0);
+    run_polling("dir-v4-32-32", 0, make_packet(V4_32, 32, 0), POLL_ALL, 0);
+    run_polling("dir-v4-32-64", 0, make_packet(V4_32, 64, 0), POLL_ALL, 0);
+    run_polling("dir-v4-32-128", 0, make_packet(V4_32, 128, 0), POLL_ALL, 0);
+    run_polling("dir-v4-32-256", 0, make_packet(V4_32, 256, 0), POLL_ALL, 0);
+    start_chcr = 0x100;
     printf("vpu_stat finished: ok\n");
     SleepThread();
     return 0;
