@@ -228,6 +228,14 @@ pace and, barely, SotC's.
   55.7% to 57.7%, GT4 58.2% to 58.9% (two rounds, one build); with the rest since stage 1,
   playable SotC 50.7%, GT4 54.1%, FFX's ruins 107.1%, the film 116.6%, Katamari 124.4%, and
   realtime SotC 57.6%, GT4 59.3%, the ruins 120.6%.
+- **VU1's own code, tried and not taken, 2026-11-27:** the MAC kept in vector form until the
+  status is written (about eight host instructions an operation fewer), and VF registers' values
+  remembered from one instruction to the next rather than stored and loaded again, each exact and
+  neither faster (diffs and numbers in `build/experiments/2026-11-27/`). Keeping the constants
+  across groups whose fallbacks can't write the registers made SotC 5% slower: the code is held
+  back by the registers the host has, not by the work around each operation, nor by results
+  going through memory. What would pay there is fewer values live at once, or an allocator that
+  spills better; the next look is at what the allocator spills in the hot regions.
 
 *Held by:* `~realtime` and `benchmark --realtime`'s scores, the census, and for 1 and 4 the capture
 replays: a chain of captured programs run both ways, the GS's writes compared. *First:* stage 1,
