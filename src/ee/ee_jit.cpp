@@ -38,6 +38,10 @@ constexpr std::size_t code_size = 256 * 1024 * 1024;
 constexpr std::size_t largest_block_code = 64 * 1024;
 
 constexpr u32 page_bits = EeInterpreter::page_bits;
+// Count and Compare, in the guest state, which a trace checks between its blocks as a link does.
+constexpr auto count_offset = static_cast<s32>(offsetof(EeState, cop0) + cop0::count * sizeof(u32));
+constexpr auto compare_offset =
+    static_cast<s32>(offsetof(EeState, cop0) + cop0::compare * sizeof(u32));
 constexpr u32 page_offset_mask = (1u << page_bits) - 1;
 constexpr u32 words_per_page = Bus::page_size / 4;
 
@@ -1272,85 +1276,140 @@ const EeJit::Block* EeJit::shorter_block(const Block& block, u64 cycles) {
 
 std::unique_ptr<EeJit::Block> EeJit::build(u32 virtual_start, u32 physical_start, u32 most) {
     ++blocks_compiled_;
-    const u8* host = bus_.host(physical_start);
 
-    // Gather the block: up to a branch and its delay slot, an instruction that may change the
-    // flow, the end of the page or the longest block.
-    std::vector<Item> items;
-    const u32 words_left = words_per_page - (physical_start & page_offset_mask) / 4;
-    const auto fetch = [&](u32 index) {
-        u32 raw;
-        std::memcpy(&raw, host + index * 4, sizeof(raw));
-        const EeInstruction in{raw};
-        const EeOp op = decode_ee(in);
-        return Item{in, op, classify(op, in, virtual_start + index * 4)};
+    // Gather a block from `from`: up to a branch and its delay slot, an instruction that may
+    // change the flow, the end of the page or the longest block.
+    struct Gathered {
+        std::vector<Item> items;
+        Costs costs;
+        End end = End::Longest;
+        u16 end_op = 0;
+    };
+    const auto gather = [&](u32 from, u32 physical, u32 longest) {
+        Gathered g;
+        const u8* host = bus_.host(physical);
+        const u32 words_left = words_per_page - (physical & page_offset_mask) / 4;
+        const auto fetch = [&](u32 index) {
+            u32 raw;
+            std::memcpy(&raw, host + index * 4, sizeof(raw));
+            const EeInstruction in{raw};
+            const EeOp op = decode_ee(in);
+            return Item{in, op, classify(op, in, from + index * 4)};
+        };
+        for (u32 i = 0; i < longest && i < words_left; ++i) {
+            const Item item = fetch(i);
+            if (item.kind == Kind::Branch) {
+                // The delay slot must be on the same page, within the length, and something a
+                // block can run there.
+                g.end = End::BranchAlone;
+                g.end_op = static_cast<u16>(item.op);
+                if (i + 1 < words_left && i + 1 < longest) {
+                    const Item delay = fetch(i + 1);
+                    if (delay.kind == Kind::Native || delay.kind == Kind::Memory ||
+                        delay.kind == Kind::Checked || delay.kind == Kind::Macro ||
+                        delay.kind == Kind::Fpu || delay.kind == Kind::Mmi ||
+                        delay.kind == Kind::Interpreted) {
+                        g.items.push_back(item);
+                        g.items.push_back(delay);
+                        g.end = End::Branch;
+                    }
+                }
+                break;
+            }
+            g.items.push_back(item);
+            if (item.kind == Kind::Last) {
+                g.end = End::Last;
+                g.end_op = static_cast<u16>(item.op);
+                break;
+            }
+            if (i + 1 == words_left) {
+                g.end = End::Page;
+            }
+        }
+        // A call out is told the cycles the block has left in eight bits, so a block that would
+        // cost more stops sooner, never between a branch and its slot.
+        g.costs = block_costs(from, g.items, unit_costs_);
+        while (!g.items.empty() && g.costs.most() > 0xFF) {
+            g.items.pop_back();
+            while (!g.items.empty() && g.items.back().kind == Kind::Branch) {
+                g.items.pop_back();
+            }
+            g.end = End::Longest;
+            g.costs = block_costs(from, g.items, unit_costs_);
+        }
+        if (g.items.empty()) {
+            g.end = End::Empty;
+        }
+        return g;
     };
 
-    End end = End::Longest;
-    u16 end_op = 0;
-    for (u32 i = 0; i < most && i < words_left; ++i) {
-        const Item item = fetch(i);
-        if (item.kind == Kind::Branch) {
-            // The delay slot must be on the same page, within the length, and something a block
-            // can run there.
-            end = End::BranchAlone;
-            end_op = static_cast<u16>(item.op);
-            if (i + 1 < words_left && i + 1 < most) {
-                const Item delay = fetch(i + 1);
-                if (delay.kind == Kind::Native || delay.kind == Kind::Memory ||
-                    delay.kind == Kind::Checked || delay.kind == Kind::Macro ||
-                    delay.kind == Kind::Fpu || delay.kind == Kind::Mmi ||
-                    delay.kind == Kind::Interpreted) {
-                    items.push_back(item);
-                    items.push_back(delay);
-                    end = End::Branch;
-                }
-            }
-            break;
-        }
-        items.push_back(item);
-        if (item.kind == Kind::Last) {
-            end = End::Last;
-            end_op = static_cast<u16>(item.op);
-            break;
-        }
-        if (i + 1 == words_left) {
-            end = End::Page;
-        }
-    }
-    // A call out is told the cycles the block has left in eight bits, so a block that would
-    // cost more stops sooner, never between a branch and its slot.
-    Costs costs = block_costs(virtual_start, items, unit_costs_);
-    while (!items.empty() && costs.most() > 0xFF) {
-        items.pop_back();
-        while (!items.empty() && items.back().kind == Kind::Branch) {
-            items.pop_back();
-        }
-        end = End::Longest;
-        costs = block_costs(virtual_start, items, unit_costs_);
-    }
-    if (items.empty()) {
-        end = End::Empty;
-    }
-
+    const Gathered head = gather(virtual_start, physical_start, most);
     auto block = std::make_unique<Block>(
-        Block{virtual_start, physical_start, static_cast<u32>(items.size()), nullptr});
-    block->cycles = items.empty() ? 0 : costs.most();
-    block->end = static_cast<u8>(end);
-    block->end_op = end_op;
+        Block{virtual_start, physical_start, static_cast<u32>(head.items.size()), nullptr});
+    block->cycles = head.items.empty() ? 0 : head.costs.most();
+    block->end = static_cast<u8>(head.end);
+    block->end_op = head.end_op;
 
-    if (!items.empty()) {
-        const ir::Block block_ir =
-            IrBuilder{vector_units_, macro_fields_}.build(virtual_start, items, costs);
+    // The words compiled, on the head's page: the head's, and any a trace takes in.
+    std::vector<std::pair<u32, u32>> spans{{physical_start, std::max<u32>(1, block->length)}};
+
+    if (!head.items.empty()) {
+        const ir::Block head_ir =
+            IrBuilder{vector_units_, macro_fields_}.build(virtual_start, head.items, head.costs);
+        ir::Block trace_ir = head_ir;
+        // A full block is the head of a trace (docs/jit-ir.md, "Traces"): where it leaves for a
+        // fixed address on its own page, through J or JAL or at the page's end or its length, the
+        // block there follows in line, after the checks a link makes there.
+        End last_end = head.end;
+        u16 last_op = head.end_op;
+        for (u32 joined = 1; most == longest_block && joined < most_trace_blocks; ++joined) {
+            const ir::Operation& exit = trace_ir.operations.back();
+            const bool fixed =
+                last_end == End::Page || last_end == End::Longest ||
+                (last_end == End::Branch &&
+                 (last_op == static_cast<u16>(EeOp::J) || last_op == static_cast<u16>(EeOp::Jal)));
+            if (!fixed || exit.op != ir::Op::Exit || exit.a != ir::none) {
+                break;
+            }
+            const auto target = static_cast<u32>(exit.imm);
+            if ((target >> page_bits) != (virtual_start >> page_bits) || target == virtual_start) {
+                break;
+            }
+            const u32 physical = (physical_start & ~page_offset_mask) | (target & page_offset_mask);
+            const Gathered next = gather(target, physical, longest_block);
+            if (next.items.empty()) {
+                break;
+            }
+            const ir::Block next_ir =
+                IrBuilder{vector_units_, macro_fields_}.build(target, next.items, next.costs);
+            const u32 counted = exit.counted;
+            trace_ir.operations.pop_back();
+            join(trace_ir, next_ir, target, counted, next.costs.most());
+            spans.emplace_back(physical, static_cast<u32>(next.items.size()));
+            last_end = next.end;
+            last_op = next.end_op;
+        }
+        const bool traced = spans.size() > 1;
+
         if (evaluate_ir_) {
             // Nothing to run, but it has to look compiled: run() evaluates it instead.
             block->code = code_.blocks_start();
-            block->ir = std::make_unique<const ir::Block>(block_ir);
-        } else if (const auto placed = ir_backend_.compile(
-                       block_ir, *ir_runtime_, code_.room(largest_block_code))) {
-            block->code = code_.place(placed->size);
-            block->linked = block->code + placed->linked_entry;
-            note_compiled_code(block->code, placed->size, "ee", virtual_start);
+            block->ir = std::make_unique<const ir::Block>(traced ? trace_ir : head_ir);
+        } else {
+            auto placed = ir_backend_.compile(traced ? trace_ir : head_ir, *ir_runtime_,
+                                              code_.room(largest_block_code));
+            if (!placed && traced) {
+                // Too big as a trace: the head alone.
+                spans.resize(1);
+                placed = ir_backend_.compile(head_ir, *ir_runtime_, code_.room(largest_block_code));
+            }
+            if (placed) {
+                block->code = code_.place(placed->size);
+                block->linked = block->code + placed->linked_entry;
+                note_compiled_code(block->code, placed->size, "ee", virtual_start);
+                traces_ += spans.size() > 1 ? 1 : 0;
+                blocks_in_traces_ += spans.size() > 1 ? spans.size() : 0;
+            }
         }
     }
 
@@ -1364,14 +1423,75 @@ std::unique_ptr<EeJit::Block> EeJit::build(u32 virtual_start, u32 physical_start
             }
         }
         CodePage& page = code_pages_[page_number];
-        const u32 first = (physical_start & page_offset_mask) / 4;
-        for (u32 i = 0; i < std::max<u32>(1, block->length); ++i) {
-            page.words[first + i] = true;
+        for (const auto& [physical, length] : spans) {
+            const u32 first = (physical & page_offset_mask) / 4;
+            for (u32 i = 0; i < length; ++i) {
+                page.words[first + i] = true;
+            }
         }
         page.virtual_starts.push_back(virtual_start);
         bus_.watch(physical_start);
     }
     return block;
+}
+
+// Appends `next`, the block at `target`, to `trace`, which left for it having counted `counted`
+// cycles: the checks a link makes (link_check, ee_link.h) in line, the trace leaving there as the
+// block before would if either fails; then the cycles carried, as a link carries them, and
+// `next`'s operations, its values renumbered.
+void EeJit::join(ir::Block& trace, const ir::Block& next, u32 target, u32 counted,
+                 u32 next_cycles) {
+    using ir::Op;
+    const auto add = [&](ir::Operation o) {
+        o.counted = counted;
+        return trace.add(o);
+    };
+    const auto constant = [&](u64 value) { return add({.op = Op::Const, .imm = value}); };
+    // The cycles carried and the next block's: Count mustn't reach Compare on any of them, and
+    // the run must have them all.
+    const ir::Value carried = add({.op = Op::Unreported});
+    const ir::Value need = add({.op = Op::Add, .a = carried, .b = constant(next_cycles)});
+    const ir::Value count = add({.op = Op::Load, .size = 4, .imm = static_cast<u64>(count_offset)});
+    const ir::Value compare =
+        add({.op = Op::Load, .size = 4, .imm = static_cast<u64>(compare_offset)});
+    const ir::Value ahead = add({.op = Op::Zext32,
+                                 .a = add({.op = Op::Sub32,
+                                           .a = add({.op = Op::Sub32, .a = compare, .b = count}),
+                                           .b = constant(1)})});
+    const ir::Value early = add({.op = Op::Ltu, .a = ahead, .b = need});
+    const ir::Value remaining =
+        add({.op = Op::LoadHost,
+             .size = 8,
+             .a = constant(reinterpret_cast<u64>(interpreter_.remaining_cycles_address()))});
+    const ir::Value short_of = add({.op = Op::Ltu, .a = remaining, .b = need});
+    add({.op = Op::ExitIf, .b = add({.op = Op::Or, .a = early, .b = short_of}), .imm = target});
+    add({.op = Op::Rebase, .imm = counted});
+
+    const auto base = static_cast<ir::Value>(trace.operations.size());
+    const auto moved = [base](ir::Value v) { return v == ir::none ? v : v + base; };
+    for (ir::Operation o : next.operations) {
+        o.a = moved(o.a);
+        o.b = moved(o.b);
+        o.c = moved(o.c);
+        ir::Args args;
+        std::array<ir::Arg, 6> list{};
+        for (std::size_t n = 0; n < o.call_args.size(); ++n) {
+            list[n] = o.call_args[n];
+            if (list[n].kind == ir::Arg::Kind::value) {
+                list[n].constant += base;
+            }
+        }
+        switch (o.call_args.size()) {
+        case 0: break;
+        case 1: o.call_args = {list[0]}; break;
+        case 2: o.call_args = {list[0], list[1]}; break;
+        case 3: o.call_args = {list[0], list[1], list[2]}; break;
+        case 4: o.call_args = {list[0], list[1], list[2], list[3]}; break;
+        case 5: o.call_args = {list[0], list[1], list[2], list[3], list[4]}; break;
+        default: o.call_args = {list[0], list[1], list[2], list[3], list[4], list[5]}; break;
+        }
+        trace.add(o);
+    }
 }
 
 bool EeJit::run_in_interpreter(EeState& state, u64 raw_and_op, u32 address, u32 pending,
@@ -1600,6 +1720,8 @@ EeJit::Fallback EeJit::fallback_reason(const EeState& state, const Block* block,
 EeEngine::Counts EeJit::counts() const {
     Counts counts = {
         {"blocks compiled", blocks_compiled_},
+        {"of them traces", traces_},
+        {"blocks the traces took in", blocks_in_traces_},
         {counting_links_ ? "blocks run" : "blocks run, but for those linked straight on",
          blocks_run_ + blocks_linked_},
         {"of them chained from the last", blocks_chained_},

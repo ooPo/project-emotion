@@ -87,6 +87,10 @@ enum class Op : u8 {
     // used after it, so nothing is held in a register there, whichever way it's reached.
     Label,
     Branch, // To the label named imm, if a is none or a != 0, else on
+    // The cycles counted through imm become reported, less themselves: what follows counts its
+    // own cycles from zero again with those carried, as a link carries them into the next block.
+    // A trace of blocks joins them with it.
+    Rebase,
 
     // Vectors: four 32-bit lanes. The float operations run in the host's float mode, which the
     // guest's JIT sets, and are given no infinities or NaNs, on which the hosts differ.

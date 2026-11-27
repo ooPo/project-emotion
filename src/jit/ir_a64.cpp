@@ -658,6 +658,10 @@ private:
             a_.bind(on);
             return true;
         }
+        case Op::Rebase:
+            move_constant(a64::w16, static_cast<u32>(o.imm));
+            a_.sub(reported.w(), reported.w(), a64::w16);
+            return true;
         case Op::Label:
             // A value held here would be wrong on the ways that branch in.
             if (!nothing_held()) {

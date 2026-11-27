@@ -166,10 +166,13 @@ private:
 
     static constexpr std::size_t recent_blocks = 4096;
     static constexpr u32 longest_block = 64;
+    // Blocks a trace takes in at most, its head among them (docs/jit-ir.md, "Traces").
+    static constexpr u32 most_trace_blocks = 8;
 
     const Block* find_block(EeState& state, bool may_compile = true);
     const Block* compile(u32 virtual_start, u32 physical_start);
     std::unique_ptr<Block> build(u32 virtual_start, u32 physical_start, u32 most);
+    void join(ir::Block& trace, const ir::Block& next, u32 target, u32 counted, u32 next_cycles);
     const Block* shorter_block(const Block& block, u64 cycles);
     void write_trampoline();
     ir::EvalContext eval_context(EeState& state);
@@ -210,6 +213,8 @@ private:
     std::array<u64, 7> fallbacks_{};
     Fallback fallback_reason(const EeState& state, const Block* block, bool cut_short) const;
     u64 blocks_compiled_ = 0;
+    u64 traces_ = 0;           // Blocks compiled as the head of a trace
+    u64 blocks_in_traces_ = 0; // And the blocks in them, heads included
     u64 blocks_run_ = 0;
     u64 blocks_chained_ = 0;
     // Whether links count the blocks they run and their instructions, which costs about 2%:

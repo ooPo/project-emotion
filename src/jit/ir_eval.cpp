@@ -192,6 +192,7 @@ public:
                 }
                 break;
             case Op::Label: break;
+            case Op::Rebase: reported_ -= static_cast<u32>(o.imm); break;
             case Op::Branch:
                 if (o.a == none || a() != 0) {
                     groups.clear();

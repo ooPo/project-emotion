@@ -292,6 +292,16 @@ again as the head of a trace, which follows its successors while they're known:
 which gain traces of each kind; every frame hash, `=1`, `=cut` and `=interp`; and the speed
 measured after each stage, kept if it pays as anything else does.
 
+**T1, built, 2026-11-27.** A block compiled whole joins, at compile time, the blocks it leaves for
+through J or JAL, its page's end or its length, on its own page, up to eight, with the link's
+checks between them in line and `Rebase` carrying the cycles (`EeJit::join`); a trace too big to
+compile is its head alone. Every test, check (`=cut` and `=interp` among them) and benchmark frame
+is the same, so it's exact; and it gains nothing alone: Tekken Tag 128.8% of real speed against
+130.5%, the rest as they were. Of Tekken Tag's 45,741 blocks compiled, 1,952 head traces, taking in
+4,434 blocks: J's and JAL's targets mostly lie on another page or begin blocks reached from
+elsewhere, and conditional branches, which T1 doesn't follow, are most of the moves. Kept as the
+ground T2 and T4 build on, as VU1's regions were for their stages.
+
 ## Stage 6, the design
 
 2026-11-24. VU0's and VU1's JIT (`src/vu/vu_jit.cpp`, 1,360 lines) writes x86-64 through the old
