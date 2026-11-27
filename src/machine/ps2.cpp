@@ -348,6 +348,7 @@ Ps2 make_realtime(std::span<const u8> bios, const RealtimeSettings& settings) {
     }
     playable.granularity = settings.licences.granularity;
     Ps2 ps2 = make_playable(bios, playable);
+    ps2.vif1.unpack_in_bulk(settings.licences.vif1_bulk_unpack);
     if (settings.licences.path1_direct) {
         Gif& gif = ps2.gif;
         ps2.vu1_core.kick_directly = [&gif](const u128& quadword) {

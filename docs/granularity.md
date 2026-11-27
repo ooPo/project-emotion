@@ -171,6 +171,13 @@ beside the unpacking itself.
    message of many writes rather than one each, in order, at one time.
 3. **VIF1's UNPACKs whole.** An UNPACK whose data is all in VIF1's FIFO is unpacked in one call,
    with VU1 caught up once before it, rather than a quadword at a time through the pump's loop.
+   *Built, 2026-11-27* (`RealtimeLicences::vif1_bulk_unpack`, `Vif::unpack_in_bulk`): an
+   UNPACK's quadwords in the FIFO taken one after another in the pump's fast path, and the DMA's
+   feed into the FIFO untimed. Realtime GT4 55.6% to 57.2%, FFX's ruins 106.9% to 109.2%, SotC
+   as it was; frames the same, SotC's within 0.000. With stages 1 and 3 the two sides are near
+   even in realtime: the EE busy 69% of the time and the graphics domain 76% in SotC, 64% and 69%
+   in GT4, 63% and 58% in the ruins, so the graphics side alone won't reach C7's ceiling; the
+   EE's own work (D10) comes next.
 4. **VU1's program to its end at MSCAL,** where nothing outside writes its memory meanwhile, which
    with VIF1 running behind the program in realtime it doesn't.
 

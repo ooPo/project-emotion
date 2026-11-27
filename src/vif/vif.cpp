@@ -187,6 +187,9 @@ void Vif::advance_feed(Tick at) {
 
 // When, from `at`, the next quadword can be taken.
 Tick Vif::feed_ready(Tick at) {
+    if (bulk_) {
+        return at;
+    }
     advance_feed(at);
     if (feed_.level > 0) {
         return at;
@@ -200,6 +203,9 @@ Tick Vif::feed_ready(Tick at) {
 
 // Takes one; its last word leaves the FIFO three cycles later, which may make room for a burst.
 void Vif::feed_take(Tick at) {
+    if (bulk_) {
+        return;
+    }
     --feed_.level;
     if (feed_.burst_left == 0 && fifo_capacity(index_) - feed_.level >= feed_burst) {
         feed_.burst_left = feed_burst;
@@ -247,6 +253,18 @@ void Vif::pump() {
             words_left_ -= 4;
             next_word_ = 4;
             moved += 3;
+            // In bulk, the rest of the UNPACK that's in the FIFO, one quadword after another.
+            while (bulk_ && words_left_ >= 4 && moved + 5 <= burst_words_ && input.size() > 0 &&
+                   !input.front_marked()) {
+                words_ = input.try_pop()->words;
+                if (std::exchange(fill_pending_, false)) {
+                    fill_ahead();
+                }
+                unpack_bytes(reinterpret_cast<const u8*>(words_.data()), sizeof(words_), 0);
+                word_index_ += 4;
+                words_left_ -= 4;
+                moved += 4;
+            }
             if (words_left_ == 0) {
                 finish_command();
             }

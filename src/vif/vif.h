@@ -67,9 +67,15 @@ public:
         catch_up_each_word_ = catch_up_each_word;
     }
 
+    // For the realtime machine (granularity.md, C7, 3): an UNPACK's quadwords already in the FIFO
+    // unpacked one after another in one go, and the DMA's feed into the FIFO not timed, a
+    // quadword ready once it's arrived.
+    void unpack_in_bulk(bool bulk) { bulk_ = bulk; }
+
 private:
     u32 burst_words_ = 32;
     bool catch_up_each_word_ = true;
+    bool bulk_ = false;
     enum class Receiving { Command, Mask, Row, Column, Program, Unpack, Direct };
 
     void schedule(Tick delay);

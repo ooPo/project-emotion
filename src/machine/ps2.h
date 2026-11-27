@@ -144,6 +144,8 @@ struct RealtimeLicences {
     Tick lookahead = 16384 * ticks_per_ee_cycle;
     // PATH1 straight into the GIF, its packet read whole at the XGKICK (granularity.md, C7, 1).
     bool path1_direct = true;
+    // VIF1's UNPACKs in bulk, the DMA's feed untimed (granularity.md, C7, 3).
+    bool vif1_bulk_unpack = true;
     // Coarser steps (granularity.md, A1): with the lookahead, SotC 45.5% to 50.5% of real speed,
     // GT4 47.3% to 55.2%, FFX's ruins 96.4% to 103.6%, the frames as before or differing by an
     // unlikeness of 0.000.
