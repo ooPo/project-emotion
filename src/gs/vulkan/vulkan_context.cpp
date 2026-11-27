@@ -6,7 +6,25 @@
 #include <string_view>
 #include <vector>
 
+#if defined(__SANITIZE_ADDRESS__)
+#include <sanitizer/lsan_interface.h>
+#endif
+
 namespace {
+
+// Drivers keep a little of what they allocate while an instance and a device are made, and are
+// unloaded by the time the leak checker looks, so it can't be told of them by name. What's
+// allocated while one of these lives isn't checked.
+struct DriverAllocations {
+#if defined(__SANITIZE_ADDRESS__)
+    DriverAllocations() { __lsan_disable(); }
+    ~DriverAllocations() { __lsan_enable(); }
+#else
+    DriverAllocations() {} // Declared so that an object of it isn't an unused variable
+#endif
+    DriverAllocations(const DriverAllocations&) = delete;
+    DriverAllocations& operator=(const DriverAllocations&) = delete;
+};
 
 int preference(const VkPhysicalDeviceProperties& properties) {
     switch (properties.deviceType) {
@@ -39,6 +57,7 @@ std::unique_ptr<VulkanContext> VulkanContext::create() {
 }
 
 std::unique_ptr<VulkanContext> VulkanContext::create(std::string_view wanted) {
+    const DriverAllocations unchecked;
     std::unique_ptr<VulkanContext> context{new VulkanContext};
 
     const char* validation = std::getenv("PS2EMU_VULKAN_VALIDATION");

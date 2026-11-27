@@ -101,6 +101,8 @@ void Gs::update_interrupt() {
     }
 }
 
+Gs::~Gs() { drawing_.reset(); }
+
 // The CSR flags that raise on_interrupt.
 u64 Gs::unmasked_sources() const {
     const u64 sources = beam_interrupts_ ? csr_flags : csr_flags & ~(csr_hsync | csr_vsync);

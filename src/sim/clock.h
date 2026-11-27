@@ -255,7 +255,8 @@ private:
         u64 messages = 0;                   // The same
 
         // Kept by the domain's own follower thread: how long it waited, by the domain that held
-        // it back.
+        // it back. A wait can end after the run that began it has, while stats() reads, so both
+        // hold waits_lock_.
         std::vector<std::chrono::nanoseconds> waited_on;
 
         // With tracing on, what it did and when: its steps, kept by whichever thread steps it,
@@ -307,5 +308,6 @@ private:
     std::optional<std::size_t> thread_count_; // Threads for followers, or one each
     std::chrono::nanoseconds held_{};         // The leader's, kept by its thread
     std::chrono::nanoseconds reading_{};
+    mutable std::mutex waits_lock_; // For every domain's waited_on
     bool started_ = false;
 };

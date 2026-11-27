@@ -47,4 +47,7 @@ private:
     const void* caller_stack_bottom_ = nullptr;
     std::size_t caller_stack_size_ = 0;
     void* fake_stack_ = nullptr;
+    // The thread sanitizer's contexts for this stack and for the one that last switched in.
+    void* context_ = nullptr;
+    void* caller_context_ = nullptr;
 };

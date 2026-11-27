@@ -319,9 +319,10 @@ public:
         }
     }
 
-    // Clock::set_latency(). In one domain, it does nothing.
+    // Clock::set_latency(). Between two devices of one domain, as in a machine of one domain or
+    // the reference's, where only the IOP stands apart, it does nothing: nothing is sent.
     void set_latency(const void* from, const void* to, Tick latency) {
-        if (!machine_.clock_) {
+        if (!machine_.clock_ || domain_of(from) == domain_of(to)) {
             return;
         }
         machine_.clock_->set_latency(*machine_.schedulers_[domain_of(from)],
@@ -379,7 +380,8 @@ public:
     Machine build();
 
     // A way for a device in follower `follower` to say whether it is quiet towards the leader: see
-    // Clock::set_quiet(), whose rules for when it may change apply. In one domain, it does nothing.
+    // Clock::set_quiet(), whose rules for when it may change apply. In one domain, or for a device
+    // in the leading one, it does nothing.
     std::function<void(bool)> quieter(const void* follower);
 
 private:

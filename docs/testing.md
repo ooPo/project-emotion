@@ -98,6 +98,32 @@ game's reference. Each result says how old its reference run is. When a change i
 reference, `--fresh` runs the references again (with `--only`, just those games'), as `check-system
 --update` records new hashes.
 
+**The sanitizers.** `asan` builds unoptimised with the address and undefined-behaviour
+sanitizers, and `tsan` with the thread sanitizer at `-O1`; `ctest --preset asan -j 6` takes about
+13 minutes and `ctest --preset tsan -j 6` about 16, the last few of each on one long test. Both
+are also debug builds as far as `assert` goes, which the release presets compile out. Under
+`asan`, undefined behaviour stops a test rather than printing a line and passing. They're worth a
+run after changes to threads, fibers, the clock, the JITs' buffers or how a device is torn down;
+the first run in three weeks, on 2026-11-27, found five faults
+([discoveries.md](discoveries.md#what-three-weeks-without-the-sanitizers-hid)).
+
+The thread sanitizer needs three things here, which the preset and the tests see to:
+
+- Its programs run through `setarch -R`, which turns off address randomization: with it on,
+  GCC 14's sanitizer crashes on startup about half the time on this kernel, before `main`. The
+  preset names `setarch -R` as CMake's emulator, so `ctest` and test discovery use it; by hand,
+  it's `setarch -R build/tsan/src/ps2emu ...`.
+- Vulkan on Mesa's software driver alone, with `VK_LOADER_DRIVERS_SELECT='*lvp*'`: Nvidia's
+  driver starts threads the sanitizer never hears of, and the sanitizer falls over in them.
+  `tests/sanitizers.cpp` sets it for the tests; set it by hand for `ps2emu`, or use
+  `--software-gs`.
+- `Fiber` tells it of each switch of stacks, as it tells the address sanitizer
+  (`src/sim/fiber.cpp`).
+
+The BIOS boots to its menu under it in about 17 minutes, at 1.3% of real speed:
+`VK_LOADER_DRIVERS_SELECT='*lvp*' setarch -R build/tsan/src/ps2emu --stats --config
+build/checks/console.cfg --bios bios/<the BIOS> 4000000000`.
+
 ## The console
 
 A networked PS2 running ps2link, at 192.168.1.251 unless a script is told otherwise, runs probe
@@ -315,5 +341,12 @@ on.
 - On the console, data a probe reads from a `host:` file sits in the data cache: `FlushCache(0)`
   before DMA reads it, or DMA reads whatever memory held before, which can be the last run's
   data, and the console looks as if it answers differently each time.
+- CTest's `ENVIRONMENT` property, given through `catch_discover_tests(... PROPERTIES ENVIRONMENT
+  "A=1;B=2")`, sets only the first variable: the list is split on its way, and the rest become a
+  property of that name. A test's environment that must hold is set in the test program
+  (`tests/sanitizers.cpp`).
+- A function that tells the thread sanitizer of a fiber switch (`__tsan_switch_to_fiber`) must be
+  inlined: the sanitizer notes each function's entry and exit against the fiber it's in, and one
+  that changed fibers leaves on a stack of calls it never entered, which underflows.
 - A change to the saved-state format, such as a new registered event or a new register, makes
   every saved state unloadable, the benchmark's included.

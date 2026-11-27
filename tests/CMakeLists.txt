@@ -12,6 +12,7 @@ endif()
 include(Catch)
 
 add_executable(ps2_tests
+    sanitizers.cpp
     app/input_script_test.cpp
     bus/bus_test.cpp
     common/bits_test.cpp

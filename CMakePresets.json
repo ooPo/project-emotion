@@ -59,7 +59,18 @@
             "inherits": "base",
             "cacheVariables": {
                 "CMAKE_BUILD_TYPE": "Debug",
-                "CMAKE_CXX_FLAGS": "-fsanitize=address,undefined -fno-omit-frame-pointer"
+                "CMAKE_CXX_FLAGS": "-fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer"
+            }
+        },
+        {
+            "name": "tsan",
+            "inherits": "base",
+            "description": "The thread sanitizer, optimized enough to run the BIOS on threads; its tests run through setarch -R, as it can't map its shadow memory where the kernel's address randomization sometimes puts things",
+            "cacheVariables": {
+                "CMAKE_CROSSCOMPILING_EMULATOR": "setarch;-R",
+                "CMAKE_BUILD_TYPE": "RelWithDebInfo",
+                "CMAKE_CXX_FLAGS_RELWITHDEBINFO": "-O1 -g",
+                "CMAKE_CXX_FLAGS": "-fsanitize=thread -fno-omit-frame-pointer"
             }
         }
     ],
@@ -69,13 +80,15 @@
         { "name": "dev", "configurePreset": "dev" },
         { "name": "profile", "configurePreset": "profile" },
         { "name": "arm64", "configurePreset": "arm64" },
-        { "name": "asan", "configurePreset": "asan" }
+        { "name": "asan", "configurePreset": "asan" },
+        { "name": "tsan", "configurePreset": "tsan" }
     ],
     "testPresets": [
         { "name": "debug", "configurePreset": "debug", "output": { "outputOnFailure": true } },
         { "name": "release", "configurePreset": "release", "output": { "outputOnFailure": true } },
         { "name": "dev", "configurePreset": "dev", "output": { "outputOnFailure": true } },
         { "name": "arm64", "configurePreset": "arm64", "output": { "outputOnFailure": true } },
-        { "name": "asan", "configurePreset": "asan", "output": { "outputOnFailure": true } }
+        { "name": "asan", "configurePreset": "asan", "output": { "outputOnFailure": true } },
+        { "name": "tsan", "configurePreset": "tsan", "output": { "outputOnFailure": true } }
     ]
 }

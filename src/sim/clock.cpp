@@ -210,6 +210,7 @@ Clock::Stats Clock::stats() const {
     Stats stats;
     stats.held = held_;
     stats.reading = reading_;
+    const std::lock_guard lock{waits_lock_};
     for (const auto& domain : domains_) {
         stats.running.push_back(domain->running);
         stats.messages.push_back(domain->messages);
@@ -643,7 +644,10 @@ void Clock::work(std::size_t thread, std::size_t count) {
             const auto started = host_now();
             wait_for_progress(seen);
             if (own != nullptr) {
-                own->waited_on[limiter] += host_since(started);
+                if (timing_) {
+                    const std::lock_guard lock{waits_lock_};
+                    own->waited_on[limiter] += host_since(started);
+                }
                 if (tracing_) {
                     const Tick at = own->time.load(std::memory_order_relaxed);
                     trace(*own, 'w', static_cast<u8>(limiter), started, at, at);

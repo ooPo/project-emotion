@@ -87,6 +87,9 @@ public:
     static constexpr u8 reg_label = 0x62;
 
     explicit Gs(Scheduler& scheduler);
+    // Stops the drawing side first: what it still has queued writes the picture and reads the
+    // rest of this, which would otherwise be gone before its thread was.
+    ~Gs();
 
     void write_register(u8 address, u64 value);
     u64 general_register(u8 address) const { return registers_[address]; }

@@ -678,8 +678,9 @@ const u8* Vif::fourth_element(std::size_t offset, std::size_t kept, u32 position
 void Vif::unpack_bytes(const u8* data, std::size_t count, u32 position) {
     std::array<u8, 48> buffer;
     const std::size_t kept = unpack_bytes_.size();
-    std::memcpy(buffer.data(), unpack_bytes_.data(), kept);
-    std::memcpy(buffer.data() + kept, data, count);
+    // Either may be empty, with no memory behind it, which memcpy mustn't be handed.
+    std::ranges::copy(unpack_bytes_, buffer.begin());
+    std::copy_n(data, count, buffer.begin() + static_cast<std::ptrdiff_t>(kept));
     const std::size_t total = kept + count;
     // The rest of the current quadword, which a filled vector looks at without taking.
     const std::size_t end = position + count;

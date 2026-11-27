@@ -60,7 +60,7 @@ Build the foundations and test them with fake devices.
 
 - [x] Project skeleton, presets and a first test
 - [x] Bit helpers and logging
-- [x] `Fiber` over Boost.Context, with ASan annotations
+- [x] `Fiber` over Boost.Context, with ASan annotations, and the thread sanitizer's since 2026-11-27
 - [x] `Process`, `wait()` and the lowest-time-first scheduler
 - [x] Event queue
 - [x] `Channel` with timestamps, blocking and backpressure

@@ -2777,6 +2777,32 @@ predicts well, while it makes the same checks, and with a trace built at every b
 code was copied into every trace that reached it. The link routine's 8% was mostly the checks,
 which a trace keeps. Details in [jit-ir.md](jit-ir.md), "T2, measured and not taken".
 
+### What three weeks without the sanitizers hid
+
+The `asan` build was last run on 2026-11-03. Run again on 2026-11-27, with a thread sanitizer
+preset beside it, the unit tests and the BIOS's boot showed five faults, none of which changed a
+result in a release build, which is why nothing else had caught them:
+
+- **The GS was torn down before its drawing thread.** Its members are destroyed in reverse, and
+  the picture and most of its state come after the drawing side, so the thread was still running
+  queued lines and draws against a GS half gone. The leak checker saw it as a picture composed
+  into a destroyed frame. `~Gs()` now stops the drawing side first.
+- **Two assertions failed in every debug build.** The reference keeps the GIF and the GS in the
+  leading domain, and the machine still set the GIF-to-GS latency and the GS's quiet flag there,
+  which the clock asserts are a follower's. Release builds compile assertions out, and what was
+  written was never read. `MachineBuilder` now leaves both alone within a domain. It means the
+  `debug` preset's tests had been failing unnoticed.
+- **A null pointer to `memcpy`** in `Vif::unpack_bytes`, of no bytes, from an empty vector. The
+  undefined-behaviour sanitizer printed it and the test passed all the same, so the preset now
+  stops on it.
+- **A follower's wait could be counted while the statistics were read.** A wait that ends as a
+  run does adds to `waited_on` after `run_until` has returned, while `--stats` copies it. Both
+  now hold a lock, the follower only when host time is being kept.
+
+The thread sanitizer found no other race in the BIOS's boot on four threads, drawing on the GPU's
+thread or the CPU's, with the same last picture from both. What it took to run at all is in
+[testing.md](testing.md#everyday-checks).
+
 ## Still unexplained
 
 Each part's open questions are kept with what's known of it:

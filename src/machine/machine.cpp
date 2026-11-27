@@ -251,11 +251,11 @@ Machine MachineBuilder::build() {
 
 std::function<void(bool)> MachineBuilder::quieter(const void* follower) {
     Clock* clock = machine_.clock_.get();
-    if (clock == nullptr) {
+    Scheduler* scheduler = machine_.schedulers_[domain_of(follower)].get();
+    // In the leading domain, as the GS is in the reference, there's no one to hold back.
+    if (clock == nullptr || scheduler == machine_.schedulers_.front().get()) {
         return [](bool) {};
     }
-    Scheduler* scheduler = machine_.schedulers_[domain_of(follower)].get();
-    assert(scheduler != machine_.schedulers_.front().get());
     return [clock, scheduler](bool quiet) { clock->set_quiet(*scheduler, quiet); };
 }
 

@@ -120,7 +120,7 @@ builds with the CPU's drawing only.
 
 The presets are `debug`, `release`, `dev` (release code without link-time optimization, for
 quick rebuilds while working; the scripts run it with `PS2EMU_BUILD=dev`), `asan` (address and
-undefined-behaviour sanitizers) and `profile` (release code without link-time optimization, so
+undefined-behaviour sanitizers), `tsan` (the thread sanitizer) and `profile` (release code without link-time optimization, so
 that `perf` attributes time to the right functions).
 
 ## Running
