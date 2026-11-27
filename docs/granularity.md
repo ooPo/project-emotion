@@ -181,6 +181,24 @@ beside the unpacking itself.
 4. **VU1's program to its end at MSCAL,** where nothing outside writes its memory meanwhile, which
    with VIF1 running behind the program in realtime it doesn't.
 
+*Where the time goes after stages 1 and 3, 2026-11-27* (`profile-scenes --emulator-args=--realtime`,
+threaded, at 5d3f1ea, the EE's traces taken out). Both sides still wait: in SotC the EE's thread
+30.5% of its time and the graphics domain's 24.5%; in GT4 42.2% and 28.0%, so graphics sets GT4's
+pace and, barely, SotC's.
+
+- **GT4's graphics thread:** VU1's compiled code 21%; the GS's writes a message each, about 12.5%
+  (`Clock::post` 8.2%, the GS register handler 2.6%, routing 1.7%); quadwords through a channel
+  into the GIF, PATH2's and PATH3's, about 14% (the channel's callback 7.0%, the GIF's pump 4.4%,
+  its attach callback 1.3%, `Gif::transfer` 1.0%); VIF 5.6%. Stage 2 is larger here than the 5%
+  it was bounded at in SotC, and the GIF's other paths are the next most.
+- **SotC's graphics thread:** VU1's compiled code 31%, VIF 16%, messages 7.8%, GIF 4.3%, VU1's
+  dispatch 4.2%.
+- **SotC's EE thread:** its compiled code only 20.4%, against the interpreter 14.8% (2.6% more for
+  the JIT) and the JIT's dispatch 10.3%: blocks call out for 50 million MFC0s, 42 million MTC0s,
+  11.4 million ERETs and as many SYSCALLs in 20 guest seconds, and after each ERET or SYSCALL the
+  next block is found and the fast pages chosen again (`choose_fast_pages` 1.5%, `remember_page`
+  1.2%, `check_link_epoch` 0.9%). This is D11's ground. GT4's EE has a tenth of the call-outs.
+
 *Held by:* `~realtime` and `benchmark --realtime`'s scores, the census, and for 1 and 4 the capture
 replays: a chain of captured programs run both ways, the GS's writes compared. *First:* stage 1,
 the largest and simplest, built crude to bound it.
