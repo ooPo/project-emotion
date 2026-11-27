@@ -290,6 +290,7 @@ TEST_CASE("VIF: DIRECT passes data to the GIF on PATH2") {
     Rig rig;
     std::vector<std::pair<u8, u64>> writes;
     rig.ps2.gif.on_gs_write = [&](u8 address, u64 value) { writes.emplace_back(address, value); };
+    rig.ps2.gif.on_gs_writes = {}; // One at a time, to the callback above
 
     rig.send(
         {nop, nop, nop, code(direct, 0, 2), 0x00008001, 0x10000000, 0xE, 0, 0x1234, 0, 0x42, 0});

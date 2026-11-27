@@ -13,6 +13,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <span>
 #include <string>
 #include <thread>
 #include <vector>
@@ -122,6 +123,9 @@ public:
     void post(Scheduler& from, Scheduler& to, u32 handler, const Arguments& arguments);
     // The same, by domain, in the order added, as a machine's links and channels know them.
     void post(u32 from, u32 to, u32 handler, const Arguments& arguments);
+    // As many posts of the same handler, one after another at the same time, the work of finding
+    // the way and the time done once.
+    void post_many(u32 from, u32 to, u32 handler, std::span<const Arguments> arguments);
 
     // A stream between domains: each item sent arrives at the sender's time, plus the latency
     // between them, through `accept`, which returns false if there's no room yet.

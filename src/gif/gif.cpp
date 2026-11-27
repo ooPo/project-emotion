@@ -152,6 +152,7 @@ void Gif::pump() {
         ++moved;
     }
 
+    send_writes();
     if (moved > 0) {
         pump_scheduled_ = true;
         scheduler_.schedule(scheduler_.now() + moved * ticks_per_bus_cycle, pump_event_);
@@ -289,9 +290,19 @@ void Gif::write_packed(u32 descriptor, const u128& quadword) {
     }
 }
 
-void Gif::write_gs(u8 address, u64 value) const {
-    if (on_gs_write) {
+void Gif::write_gs(u8 address, u64 value) {
+    if (on_gs_writes) {
+        held_writes_.push_back(
+            {address, static_cast<u32>(value), static_cast<u32>(value >> 32), 0});
+    } else if (on_gs_write) {
         on_gs_write(address, value);
+    }
+}
+
+void Gif::send_writes() {
+    if (!held_writes_.empty()) {
+        on_gs_writes(held_writes_);
+        held_writes_.clear();
     }
 }
 

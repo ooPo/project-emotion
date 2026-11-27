@@ -295,6 +295,9 @@ void VuCore::begin_kick(u32 address) {
             }
         }
         kick_active_ = kick_reading_ || !kick_unsent_.empty();
+        if (kicked_directly) {
+            kicked_directly();
+        }
     }
 }
 

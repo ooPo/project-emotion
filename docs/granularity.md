@@ -169,6 +169,16 @@ beside the unpacking itself.
    left of the chain.
 2. **The GS's writes in batches.** What one call of the parser writes goes to the GS as one
    message of many writes rather than one each, in order, at one time.
+   *Built, 2026-11-27, in every machine with the GS in a domain of its own* (`Gif::on_gs_writes`,
+   `Gif::send_writes`, `MachineBuilder::link_many`, `Clock::post_many`): not a licence, as it's
+   exact. The clock already joined a run of calls of one handler at one time into one message;
+   what each write still paid was the post itself, finding the route, reading the time and the
+   latency. The GIF now holds what it writes for the length of a call, the pump's burst or the
+   quadwords an XGKICK hands it at once, all at one time, and posts them together, so the clock
+   gets the same messages, items and sequence numbers. Frames, check-system and the tests the
+   same. GT4 50.6% to 53.0% of real speed in playable and 55.7% to 58.6% in realtime, SotC 45.9%
+   to 47.8% and 52.0% to 54.3% (two rounds each, from one build, with and without), GT4's graphics
+   domain busy 72% of the time rather than 78%; the other scenes within noise.
 3. **VIF1's UNPACKs whole.** An UNPACK whose data is all in VIF1's FIFO is unpacked in one call,
    with VU1 caught up once before it, rather than a quadword at a time through the pump's loop.
    *Built, 2026-11-27* (`RealtimeLicences::vif1_bulk_unpack`, `Vif::unpack_in_bulk`): an

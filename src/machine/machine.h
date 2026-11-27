@@ -275,6 +275,27 @@ public:
         return link_with(from, to, std::move(action), argument_types<Action>{});
     }
 
+    // A link's calls by the many, each call's arguments up to four 32-bit words, for a sender that
+    // makes many calls together at one time: what `action` would have had from as many calls of
+    // a link, from another domain. In the same domain, where the calls cost nothing to make one
+    // at a time, it's empty, and the sender calls one at a time.
+    template <class Action>
+    std::function<void(std::span<const Clock::Arguments>)>
+    link_many(const void* from, const void* to, Action action) {
+        const std::size_t sender = domain_of(from);
+        const std::size_t receiver = domain_of(to);
+        if (sender == receiver) {
+            return {};
+        }
+        add_route(sender, receiver);
+        Clock* clock = machine_.clock_.get();
+        const u32 handler =
+            clock->add_handler([action](const Clock::Arguments& arguments) { action(arguments); });
+        return [clock, sender, receiver, handler](std::span<const Clock::Arguments> calls) {
+            clock->post_many(static_cast<u32>(sender), static_cast<u32>(receiver), handler, calls);
+        };
+    }
+
     // The device as `from` should see it on a bus: itself in the same domain, or a stand-in that
     // waits for its domain to reach `from`'s time. `polled` lists registers, by address and size
     // in bytes, that software polls, which may answer from a recent read; see RemoteDevice.

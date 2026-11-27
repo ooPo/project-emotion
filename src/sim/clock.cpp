@@ -330,6 +330,36 @@ void Clock::post(u32 from, u32 to, u32 handler, const Arguments& arguments) {
     arrive(sender, receiver, Message{time, sender.index, sender.sent++, handler, 0, 1});
 }
 
+void Clock::post_many(u32 from, u32 to, u32 handler, std::span<const Arguments> arguments) {
+    if (arguments.empty()) {
+        return;
+    }
+    Domain& sender = *domains_[from];
+    const Domain& receiver = *domains_[to];
+    check_route(sender, receiver.index);
+    const auto count = static_cast<u32>(arguments.size());
+    sender.messages += count;
+    const Tick time = sender.scheduler->now() + latency(sender.index, receiver.index);
+    std::vector<u128>& items = sender.outgoing_items[receiver.index];
+    for (const Arguments& each : arguments) {
+        items.push_back(std::bit_cast<u128>(each));
+    }
+
+    // Each joins the one before, as post() would have it, the first perhaps a message already sent.
+    std::vector<Message>& outgoing = sender.outgoing[receiver.index];
+    if (!outgoing.empty()) {
+        Message& last = outgoing.back();
+        if (last.is_stream == 0 && last.target == handler && last.time == time &&
+            last.sequence + last.count == sender.sent) {
+            last.count += count;
+            sender.sent += count;
+            return;
+        }
+    }
+    arrive(sender, receiver, Message{time, sender.index, sender.sent, handler, 0, count});
+    sender.sent += count;
+}
+
 void Clock::send(u32 from, u32 stream, const u128& item) {
     Domain& sender = *domains_[from];
     const u32 receiver = stream_domains_[stream];

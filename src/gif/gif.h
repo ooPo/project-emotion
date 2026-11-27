@@ -10,12 +10,15 @@
 #include <array>
 #include <functional>
 #include <optional>
+#include <span>
+#include <vector>
 
 // Moves GIF packets from up to three paths to the GS. Paths are numbered from zero, in priority
 // order, so PATH1 is index 0 and PATH3 is index 2. A path keeps the GIF until its packet ends.
 class Gif : public IoDevice {
 public:
     void serialize(StateArchive& archive) {
+        send_writes(); // Nothing is held between calls; this is for certain
         archive(pump_scheduled_, active_path_, path3_masked_, vif_path3_masked_, paused_, tag_,
                 loops_left_, register_count_, register_index_, items_left_, end_of_packet_, format_,
                 descriptors_, q_, path3_tag_, intermittent_);
@@ -42,6 +45,14 @@ public:
     Output<u128> fifo_output; // Register writes to the FIFO, which feed PATH3
 
     std::function<void(u8 address, u64 value)> on_gs_write;
+    // The same writes, as many as one call made at one time, each its address and value's halves
+    // as {address, low, high, 0}, where the GS is another domain's and that's cheaper. Set, the
+    // GIF holds what it writes until the call that wrote it ends.
+    using GsWrite = std::array<u32, 4>;
+    std::function<void(std::span<const GsWrite>)> on_gs_writes;
+    // Sends what's held. The GIF's own calls do; a sender giving it quadwords directly does when
+    // it's given all it will at that time.
+    void send_writes();
     std::function<u64()> on_gs_read;
 
     // VIF1's MSKPATH3, which masks PATH3 alongside the GIF's own control.
@@ -66,7 +77,8 @@ private:
     void transfer(const u128& quadword);
     void read_tag(const u128& quadword);
     void write_packed(u32 descriptor, const u128& quadword);
-    void write_gs(u8 address, u64 value) const;
+    void write_gs(u8 address, u64 value);
+    std::vector<GsWrite> held_writes_;
     u32 next_descriptor();
     void finish_item();
     void reset();

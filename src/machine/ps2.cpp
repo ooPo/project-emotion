@@ -239,6 +239,10 @@ Ps2 make_ps2(std::span<const u8> bios, Tick lookahead, Ps2Layout layout) {
     gif.on_gs_write = [write_gs](u8 address, u64 value) {
         write_gs(address, static_cast<u32>(value), static_cast<u32>(value >> 32));
     };
+    // Between domains, a call's writes go together, as the same messages at less cost.
+    gif.on_gs_writes = m.link_many(&gif, &gs, [&gs](const Clock::Arguments& write) {
+        gs.write_register(static_cast<u8>(write[0]), (u64{write[2]} << 32) | write[1]);
+    });
     // Downloads come out of the GS by reading it, from the EE through the GIF's FIFO, or from
     // VIF1's channel, each waiting for the GS to stand at its time.
     const auto read_gs = [&gs, synchronize = m.synchronizer(&ee, &gs)] {
@@ -354,6 +358,7 @@ Ps2 make_realtime(std::span<const u8> bios, const RealtimeSettings& settings) {
         ps2.vu1_core.kick_directly = [&gif](const u128& quadword) {
             return gif.take_directly(Gif::path1, quadword);
         };
+        ps2.vu1_core.kicked_directly = [&gif] { gif.send_writes(); };
     }
     return ps2;
 }

@@ -336,6 +336,7 @@ TEST_CASE("VU: XGKICK sends a GIF packet from data memory to the GS") {
     Rig rig;
     std::vector<std::pair<u8, u64>> writes;
     rig.ps2.gif.on_gs_write = [&](u8 address, u64 value) { writes.emplace_back(address, value); };
+    rig.ps2.gif.on_gs_writes = {}; // One at a time, to the callback above
 
     // One loop of one A+D register, with EOP.
     const u32 data = VectorUnits::vu1_data_address + 16;

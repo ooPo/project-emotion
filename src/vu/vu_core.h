@@ -95,6 +95,8 @@ public:
     // GIF as it's read, read whole at the XGKICK, while this takes it; once it doesn't, the rest
     // goes through gif_output as before. Empty, nothing does.
     std::function<bool(const u128&)> kick_directly;
+    // Then told it's been given all it will be at that time.
+    std::function<void()> kicked_directly;
 
     void set_granularity(u32 burst_cycles, u32 kick_quadwords) {
         burst_cycles_ = burst_cycles;
