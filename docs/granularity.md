@@ -236,6 +236,16 @@ pace and, barely, SotC's.
   back by the registers the host has, not by the work around each operation, nor by results
   going through memory. What would pay there is fewer values live at once, or an allocator that
   spills better; the next look is at what the allocator spills in the hot regions.
+- **The allocator, looked at, 2026-11-27:** it counted a group's end as a call, its fallback's,
+  so anything living past a group went to a stack slot when made and was reloaded from there at
+  each use, though the fallback rarely runs. That, not the registers' number, was what made the
+  constants kept across groups cost SotC 5%. Keeping such values in registers, saved round the
+  fallback's call on its way alone (x64), took the cost away but gave nothing: with it, keeping
+  the constants and VF values across groups, and neither, all ran the same (realtime GT4 59%–60%,
+  SotC 57%–58%). So VU1's compiled code is near what this way of compiling gives: the float
+  operations, their flags and clamps, with the stores the state needs. Not committed, as it
+  gains nothing alone and the AArch64 back end would need the same; the diff is in
+  `build/experiments/2026-11-27/`.
 
 *Held by:* `~realtime` and `benchmark --realtime`'s scores, the census, and for 1 and 4 the capture
 replays: a chain of captured programs run both ways, the GS's writes compared. *First:* stage 1,
