@@ -2767,6 +2767,16 @@ cycles, and every event of VU1's after it fell between cycles, where where a ste
 mattered. On the next whole cycle, the cut and uncut frames are the same. Every event of a
 device's belongs on a cycle.
 
+### Traces of EE blocks cost more than the links they replace
+
+Joining the EE's compiled blocks into traces, with the link's checks made in line, was expected
+to save the 8% of Tekken Tag's EE thread spent in the link routine. Following fixed targets (T1)
+changed nothing, and following conditional branches as well (T2) made every scene 2% to 5% slower,
+exact all the while. What a trace saves is a call, a return and an indirect jump that the host
+predicts well, while it makes the same checks, and with a trace built at every block, each block's
+code was copied into every trace that reached it. The link routine's 8% was mostly the checks,
+which a trace keeps. Details in [jit-ir.md](jit-ir.md), "T2, measured and not taken".
+
 ## Still unexplained
 
 Each part's open questions are kept with what's known of it:

@@ -302,6 +302,31 @@ is the same, so it's exact; and it gains nothing alone: Tekken Tag 128.8% of rea
 elsewhere, and conditional branches, which T1 doesn't follow, are most of the moves. Kept as the
 ground T2 and T4 build on, as VU1's regions were for their stages.
 
+**T2, measured and not taken, 2026-11-27.** Traces followed conditional branches too: the way
+guessed static, back taken and forward not (a branch back to the trace's own start still ends it),
+swapping the branch's two exits where the guess was the target. Exact, like T1, and slower on
+every scene, the more so the more traces took in (the threaded benchmark, two rounds each):
+
+| | SotC | Tekken Tag | FFX ruins |
+|---|---|---|---|
+| No traces | 47.0–47.3% | 129.7–130.3% | 99.6–100.1% |
+| T1 | 46.7–47.3% | 129.3–130.1% | 98.8–99.8% |
+| T2, only the way not taken | 45.9–46.0% | 127.9–128.0% | 96.9–97.2% |
+| T2 | 44.7% | 125.4–127.7% | 94.4–94.9% |
+| T2, taking in only blocks not yet compiled | 45.9% | 129.1% | 98.1% |
+
+Compiling was 1% of SotC's profile, so the cost is in running: every block compiled heads a trace
+of up to eight, so a block's code is copied into each trace that reaches it (SotC: 21,901 traces
+taking in 99,795 blocks), and taking in only new blocks, which mostly stops the copying, won back
+most of the loss but not all. So the in-line checks cost about what the link routine's call did:
+what a trace saves is the call, its return and the jump, which the host predicts well, and that is
+less than the code it adds. SotC's blocks mostly end at a BNEL to their own start, which a trace
+doesn't follow, and loops need a back edge the trace doesn't have. Traces would pay only by doing
+more than the link does, as T4 would (values kept in registers across blocks), and only built at
+blocks shown to be hot rather than at every block. The diff, with the switches that measured it, is
+kept uncommitted in `build/t2-traces.diff`. T1 stays in, gaining and costing nothing, until T4 is
+tried or traces are taken out.
+
 ## Stage 6, the design
 
 2026-11-24. VU0's and VU1's JIT (`src/vu/vu_jit.cpp`, 1,360 lines) writes x86-64 through the old
