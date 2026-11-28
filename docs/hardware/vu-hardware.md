@@ -220,14 +220,46 @@ arithmetic.
 - **EEXP is near the manual's series,** 1 / (1 + E1·x + … + E6·x⁶)⁴: within 17 in the last
   place for x from 0 to 8, worst for small x, where the host's exp(−x) was thousands out past
   x = 4. Not exact yet.
-- **Divisions and roots aren't truncated.** ERCPR, ERSQRT, ERSADD and ERLENG are nearer the host's
-  correctly rounded results (ERCPR 416 of 480) than truncated ones (250), but neither: a PS2
-  rounds up remainders from 0.15 of the last place and keeps some up to 0.75, as an iterative
-  method's error would. ESQRT and ELENG are nearer truncated (379 and 365 of 480).
+- **Divisions and roots are the divider's,** the unit DIV, SQRT and RSQRT use, with its rounding
+  ("The divider", below): ERCPR gives what DIV gives for 1/x, ESQRT what SQRT gives and ERSQRT
+  what RSQRT gives, in 4,000 inputs each without one difference, and the times agree, each the
+  divider's own plus 5 cycles (ERSADD is ESADD's 11 and DIV's 7, ELENG ESADD's and SQRT's 7,
+  ERLENG ESADD's and RSQRT's 13).
 - **EATAN isn't the manual's series over its whole range.** That series, in t = (x − 1)/(x + 1),
   is only near for x near 1, where a PS2's EATAN is within a few in the last place everywhere,
   so it must reduce the argument some other way; the host's atan is nearer (and atan2 for the
   EATANxy and EATANxz).
+
+## The divider
+
+Measured on 2026-11-28 with `experiments/models/efu_ask.py`, which asks a console for DIV, SQRT,
+RSQRT or an EFU instruction over any list of inputs, 20,000 to a run. The emulator truncates
+these, as it does sums and products, and a PS2 doesn't: of random inputs, DIV differs from the
+truncated quotient in half, SQRT in a quarter and RSQRT in half (`values-div`, `values-sqrt`,
+`values-rsqrt`).
+
+- **It depends on the mantissas alone,** the same at every exponent.
+- **A quotient that's exact is given exactly,** as is anything over 1 or over itself.
+- **Otherwise it's the quotient cut to 24 fraction bits, or one more in the last of them.** Taking
+  the quotient of the mantissas, between a half and 2, to 24 bits after the point: the divider
+  gives that, cut, or that plus one, and no other width or rounding constant leaves every one of
+  20,000 results either the floor or the floor plus one (`efu-divider-width.py`). A quotient
+  below 1 uses all 24 bits, so its result is the nearer neighbour or the other; one from 1 up
+  drops the last bit, so it rounds up only from a half of its last place, and mostly from three
+  quarters. That's a divider that makes its quotient a digit at a time, with digits that can be
+  negative, and never puts right the last one: the plus one is a final remainder left negative.
+- **Which of the two is settled in the last few steps.** With N a little more than D, N = D + k,
+  the plus one comes or goes at sharp values of the divisor (`efu-divider-tails.py`): for k of 1
+  up to a divisor of 1.375, for 2 up to 1.1875, for 4 to 1.1094, for 8 to 1.0586. For 1 and 2
+  that's a digit of −1 chosen when twice the remainder is below −0.75, in units of the
+  mantissa; for 4, 8 and 16 the same test at −0.875, −0.9375 and −0.96875.
+
+A radix-2 division with digits of −1, 0 and 1, chosen by comparing twice the remainder with
+±0.75, agrees with 93% of random quotients, and no pair of thresholds does for any one divisor
+(`efu-divider-thresholds.py`: 16 to 85 misses in 500). Keeping the remainder in carry-save form,
+with the digit chosen from a few of its top bits, does no better in any arrangement tried. So the
+rule that picks a digit isn't found. SQRT's errors run from −0.92 to +0.46 of a last place, as a
+quotient's from 1 up do.
 
 ## XGKICK's pace
 
@@ -284,9 +316,11 @@ VU1 is stopped, or the menu draws nothing. Not measured on the console.
 
 ## Open
 
-- **How the EFU divides and takes roots** (ERCPR, ERSQRT, ERSADD, ERLENG, ESQRT, ELENG), whose
-  last bit no threshold explains, and **how EATAN reduces its argument**, near everywhere where
-  the manual's series is near only around 1.
+- **How the divider picks its digits** ("The divider"): DIV, SQRT and RSQRT, and with them ERCPR,
+  ERSQRT, ERSADD, ERLENG, ESQRT and ELENG, are the truncated result or one more, and which isn't
+  known. Whether the EE's FPU divides the same way hasn't been asked.
+- **How EATAN reduces its argument**, near everywhere where the manual's series is near only
+  around 1.
 - **EEXP,** within 17 in the last place, and ESIN's one result in 480.
 - **Why VU0's program shows busy for different times** by how it was started: 515, 466 or 342
   cycles.

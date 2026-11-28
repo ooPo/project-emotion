@@ -1,6 +1,6 @@
 # Accuracy status
 
-Written by `scripts/accuracy-status` on 2026-11-28, at commit `78fc872`. Don't edit it by hand: run the script again. [accuracy-testing.md](accuracy-testing.md) says how probes are made and what these numbers mean; [tests/hardware/README.md](../tests/hardware/README.md) describes each probe and its files.
+Written by `scripts/accuracy-status` on 2026-11-28, at commit `950e2c4`. Don't edit it by hand: run the script again. [accuracy-testing.md](accuracy-testing.md) says how probes are made and what these numbers mean; [tests/hardware/README.md](../tests/hardware/README.md) describes each probe and its files.
 
 Every row is a suite whose answers from a real PS2 are kept in `tests/hardware/results`, replayed through the emulator's reference (`--reference`: the EE and VUs interpreted, the EE's measured timing, exact floats, the GS drawing on the CPU) and compared value by value. "Differ" counts what the emulator gets wrong, in the suite's own unit; many are known and written up as open in the hardware docs.
 
@@ -13,12 +13,12 @@ Checked with the JIT and the Vulkan renderer on 2026-11-28: identical on every s
 | GS drawing | 112 | 52 |
 | Whole GS frames | 3 | 1 |
 | GIF | 10 | 9 |
-| VUs | 47 | 30 |
+| VUs | 50 | 30 |
 | IPU | 29 | 24 |
 | VIF | 17 | 12 |
 | IOP | 12 | 8 |
 | CPUs | 4 | 1 |
-| **All** | **234** | **137** |
+| **All** | **237** | **137** |
 
 Plus 3 probes checked by hand (below).
 
@@ -198,6 +198,7 @@ Measures Q and P latencies, flags' delays, hazards, random numbers, the EFU's re
 | `q-rsqrt` | ✓ all 16 gaps |
 | `q-sqrt` | ✓ all 16 gaps |
 | `random` | ✓ all 4 cases |
+| `values-div` | 4 of 4 cases differ (0.00% match) |
 | `values-eatan` | 4 of 4 cases differ (0.00% match) |
 | `values-eatanxy` | 4 of 4 cases differ (0.00% match) |
 | `values-eatanxz` | 4 of 4 cases differ (0.00% match) |
@@ -211,6 +212,8 @@ Measures Q and P latencies, flags' delays, hazards, random numbers, the EFU's re
 | `values-esin` | 1 of 4 cases differ (75.00% match) |
 | `values-esqrt` | 4 of 4 cases differ (0.00% match) |
 | `values-esum` | ✓ all 4 cases |
+| `values-rsqrt` | 4 of 4 cases differ (0.00% match) |
+| `values-sqrt` | 4 of 4 cases differ (0.00% match) |
 | `vu0-flags-clipping` | ✓ all 16 gaps |
 | `vu0-flags-mac` | ✓ all 16 gaps |
 | `vu0-flags-status` | ✓ all 16 gaps |

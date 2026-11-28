@@ -2850,6 +2850,24 @@ first 300,096 had differed, and every film's picture changes by a level here and
 blocked the earlier searches was looking for the transform among those with multipliers, and
 fitting whole macroblocks at once, where the two passes' errors couldn't be told apart.
 
+### The EFU's reciprocal is DIV's, and DIV isn't truncated
+
+*Measured* (2026-11-28). Looking for how the EFU rounds ERCPR, ESQRT and ERSQRT, the first thing
+asked of the console was whether they're the divider's work at all. They are: ERCPR gives DIV's
+1/x, ESQRT gives SQRT's root and ERSQRT RSQRT's, in 4,000 inputs each with no difference, and
+their times are the divider's plus 5 cycles. So the EFU's rounding was never the EFU's, and the
+emulator's own DIV, SQRT and RSQRT, which truncate as its sums and products rightly do, differ
+from a PS2's in a half, a quarter and a half of random inputs, by one in the last place. Every
+game divides.
+
+What's known of the divider ([vu-hardware.md](hardware/vu-hardware.md#the-divider)): it gives the
+quotient cut to 24 bits or one more, as a digit-by-digit division does that never corrects its
+last digit, and for quotients a little over 1 the choice turns at sharp values of the divisor
+that a threshold of −0.75 on twice the remainder explains, or one nearer −1 as the steps go on.
+A radix-2 model with that threshold matches 93% of random quotients, and nothing tried matches
+all. The emulator is unchanged: a rule that's right 93% of the time would move every game's
+numbers once now and again when the real one is found.
+
 ## Still unexplained
 
 Each part's open questions are kept with what's known of it:

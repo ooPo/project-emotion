@@ -267,6 +267,30 @@ def efu_values(name):
     see = lambda memory: [word(memory, EFU_RESULTS + i) for i in range(EFU_INPUTS)]
     return programs, see
 
+def q_values(kind):
+    """DIV, SQRT or RSQRT over 480 pairs of random inputs, four programs of 120, each result
+    stored: the divider's own rounding, which isn't the truncation the adder and multiplier
+    do, nor rounding to nearest (docs/hardware/vu-hardware.md, "The divider"). The EFU's
+    ERCPR, ESQRT and ERSQRT give the same, being the same unit."""
+    import random
+    rng = random.Random(f"q {kind}")
+    programs = []
+    for _ in range(4):
+        p = Program()
+        for i in range(EFU_INPUTS):
+            p.quadword(i, [f(rng.uniform(0.01, 1000.0)) for _ in range(4)])
+            p.pair(lq(1, 0, i))
+            p.nops(4)
+            p.pair({"div": div(1, 0, 1, 1), "sqrt": sqrt(1, 0), "rsqrt": rsqrt(1, 0, 1, 1)}[kind])
+            p.pair(WAITQ)
+            p.pair(LOWER_NOP, addq(2, 0, XYZW))
+            p.nops(4)
+            p.pair(sq(2, 0, EFU_RESULTS + i))
+        programs.append(p)
+    see = lambda memory: [word(memory, EFU_RESULTS + i) for i in range(EFU_INPUTS)]
+    return programs, see
+
+
 def flag_delay(which):
     """New flags, then `gap` empty pairs, then a test: which flags does it see?"""
     programs = []
@@ -604,6 +628,8 @@ for _name in ["q-div", "q-sqrt", "q-rsqrt", "flags-mac", "flags-status", "flags-
     SUITES[f"vu0-{_name}"] = (SUITES[_name][0], on_vu0(SUITES[_name][1]))
 for name in EFU_OPS:
     SUITES[f"values-{name}"] = ("values", lambda name=name: efu_values(name))
+for _kind in ("div", "sqrt", "rsqrt"):
+    SUITES[f"values-{_kind}"] = ("values", lambda kind=_kind: q_values(kind))
 
 
 def main():
