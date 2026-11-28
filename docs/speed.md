@@ -1,7 +1,7 @@
 # Speed
 
-Where the emulator's speed stands, what gave it, what was measured and not taken, and what's
-left to choose between. This is the current state in one place; the designs and measurements it
+Where the emulator's speed stands, what gave it, what was measured and not taken, and the plan
+from here. This is the current state in one place; the designs and measurements it
 rests on are named at the end, and nothing here is new to them.
 
 ## Where it stands
@@ -98,23 +98,73 @@ as deterministic as the other two. Two are taken:
 - **Coarser steps** for VIF1, VU1's bursts, PATH1, the GIF and the DMAC: with the lookahead,
   the table at the top.
 
-## What's left to choose between
+## The plan, agreed 2026-11-28
 
-Nothing below is planned; each is a decision about what the project wants.
+The two heavy scenes won't reach real speed in the exact machines: the bounds above say so.
+That isn't the hardware's limit. Other emulators run both games at full speed on processors
+like this one, so the cost is our design's, chiefly exact timing between the EE and VU1, and
+the question is how little of that exactness real speed needs. Both games are known as hard
+ones, which is why they're in the benchmark; six of its eight scenes already run at real speed
+or better.
 
-1. **Stop here.** The exact machines are for accuracy, six of the benchmark's eight scenes run at
-   real speed or better, and the two that don't run at half.
-2. **The EE's view of the graphics side moved apart from it**, in realtime: VIF1's DMA done on
-   the EE's side once its data is taken, and the graphics side's registers read as they stood a
-   fixed lag earlier. Bounded at perfect overlap of the two threads: Shadow of the Colossus about
-   55% rather than 45%, Gran Turismo 4 about 66% rather than 47%. The largest change to the
-   machine since its domains, and still not real time.
-3. **Coarser grain, paid by the item**, in realtime ([granularity.md](granularity.md), A2): a
-   message for each GS register written, a callback for each quadword, VIF1's and the GIF's
-   loops a word at a time. Then a bulk graphics executor (C7), whose ceiling was put at about 69%
-   for Shadow of the Colossus and 77% for Gran Turismo 4, where the EE becomes the limit.
-4. **Many small changes on both sides**, each under the 5% bar, which the rule above refuses in
-   the exact machines.
+So speed is now also an experiment, beside accuracy and not in place of it: what it takes to
+reach real time, measured and written up as the hardware is.
+
+**What each machine is for:**
+
+- **The reference: efficiency, with no shortcuts.** Everything else is held to it, so a gain
+  there can't cost accuracy, and its speed (8% to 17% of real) is what bounds the checks'
+  boots and the IPU's suites. It has had the least attention of the three.
+- **Realtime: the experiment.** Each departure from exactness is a licence with a name and
+  three numbers: what it gains, what it costs in code, and how far it moves a run from the
+  playable machine's. The table of those is the result.
+- **Playable: exact, and fed by realtime.** A licence that turns out to change nothing a game
+  can see, or that a little more work makes exact, moves down. The coarser steps for VIF1, VU1
+  and the GIF went that way already: tried as a licence, and the exact part taken.
+
+**What that needs that isn't built:**
+
+- Licences switched one at a time, where `--realtime` is one bundle, so each is measured alone
+  and with the others.
+- A stronger score for how far a run has moved. Today it's the last frame against the playable
+  machine's, which caught Gran Turismo 4's race starting 15 seconds early only because the
+  frame happened to show it. Milestones and several frames through the run, as the outcome
+  checks already hold the playable machine to the reference.
+
+**The order:**
+
+1. **Measure where a guest second goes,** in host time for each unit of guest work, and split
+   between the guest's own code and the machinery of exact timing: events, stops at block ends,
+   devices caught up. In Shadow of the Colossus the EE alone takes about 1.5 seconds of host
+   time for a second of the guest's, and how much of that is machinery isn't known. With it,
+   the same two scenes in an existing emulator on this host, as a measured mark to aim at.
+2. **Profile the reference** on a boot and an IPU suite, for costs left since it was made
+   simple. Whatever is found shortens every run of the checks.
+3. **The switch and the score** above.
+4. **Licences, in the order step 1 points to.** The two already bounded are the bulk graphics
+   executor (ceilings of about 69% and 77%) and the EE's view of the graphics side moved apart
+   from it (about 55% and 66%, as measured before the first). Neither reaches real time alone.
+
+**Directions that might be new,** none bounded yet:
+
+- **The game's poll answered early, by a fixed rule.** The games take turns because their own
+  code waits for VU1; elsewhere the wait is removed by telling the EE that VU1 has finished,
+  which makes a run depend on how the host's threads fall. VU1 given a fixed latency in guest
+  time would overlap the two sides and leave every run the same: a licence that can be stated
+  exactly.
+- **Running ahead on a guess, and going back.** The machine is a conservative parallel
+  simulation, weakest where two sides can promise each other nothing, as here. The other
+  classic kind lets each side run on and rewinds it when it guessed wrong, which would be
+  exact and overlapped. It helps only where the game's wait isn't a true dependence, and
+  rewinding an EE is dear: how often the guess would fail is the first thing to count.
+- **Two renderers on purpose.** The compute renderer that draws by the console's rules stays
+  in the reference and the playable machine; realtime could rasterise on the GPU, held to the
+  exact one frame by frame, so that what it gives up is a measured difference in pictures.
+
+**What it may come to.** Step 4 is weeks of work, and its known ceilings are under real speed
+on this host. That real time needs more than these licences, or a later processor, would be a
+finding too. Many small changes in the exact machines, each under the bar of 5%, stay refused
+there by the rule above.
 
 ## Where the detail is
 

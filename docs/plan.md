@@ -15,7 +15,8 @@ runs several times faster than the real one is behind us, and M7 to M9 stand as 
   written up for homebrew and emulator authors, in [gs-hardware.md](hardware/gs-hardware.md),
   [vu-hardware.md](hardware/vu-hardware.md) and [discoveries.md](discoveries.md).
 - **Speed and tooling** as far as they make testing iterate faster, without loosening guest
-  timing.
+  timing; and, since 2026-11-28, real time as an experiment in the realtime machine, where each
+  loosening is named, measured and written up ([speed.md](speed.md)).
 - **Playable games** in the end, reached by getting the hardware right.
 
 Since 2026-11-18 that takes three layers ([layers.md](layers.md)): the documentation, verified
@@ -111,10 +112,13 @@ the "Open" section of its page in `hardware/`.
 **Speed** ([speed.md](speed.md) has where it stands and what was bounded):
 
 - Shadow of the Colossus and Gran Turismo 4 run at about half speed, with no single lever left
-  in the exact machines. What's next there is a decision, not a task.
+  in the exact machines. Since 2026-11-28 what it takes to reach real time is an experiment of
+  its own, in the realtime machine, licence by licence ([the plan](speed.md#the-plan-agreed-2026-11-28)):
+  first, where a guest second goes, in host time, between the guest's code and exact timing.
 - Watching the picture on the GPU costs 16% while a recipe's step waits on it.
 - The display composed on the GPU and shown through a swapchain, which mostly saves CPU time.
-- The reference's own speed, 8% to 17% of real speed in games.
+- The reference's own speed, 8% to 17% of real speed in games, which bounds the checks' boots
+  and the IPU's suites: to be profiled for what's left since it was made simple.
 
 **Hosts:**
 
