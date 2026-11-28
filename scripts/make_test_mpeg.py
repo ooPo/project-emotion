@@ -173,11 +173,49 @@ def forward_dct(block):
             for v in range(8) for u in range(8)]
 
 
+def idct_sums(x, inputs, sign):
+    """A table of the IPU's inverse DCT: for each set of four inputs, their weights in output x
+    summed and then rounded to 14 bits."""
+    def weight(u):
+        return 0.5 if u == 0 else math.cos((2 * x + 1) * u * math.pi / 16) / math.sqrt(2)
+    return [math.floor(sign * sum(weight(u) for i, u in enumerate(inputs) if mask >> i & 1)
+                       * 16384 + 0.5) for mask in range(16)]
+
+
+IDCT_EVEN, IDCT_ODD = (0, 2, 4, 6), (1, 3, 5, 7)
+IDCT_TABLES = [(idct_sums(x, IDCT_EVEN, 1), idct_sums(x, IDCT_ODD, -1 if x in (1, 3) else 1))
+               for x in range(4)]
+
+
+def idct_pass(values, cut, last):
+    """One pass of it: the even inputs' sum and the odd inputs', each made a bit of the inputs at a
+    time from its table and cut to 6 fraction bits, then added and subtracted and rounded."""
+    def summed(table, inputs):
+        total = 0
+        for bit in range(16):
+            mask = sum(((values[u] >> bit) & 1) << i for i, u in enumerate(inputs))
+            total += (-table[mask] if bit == 15 else table[mask]) << bit
+        return total >> cut
+    out = [0] * 8
+    for x in range(4):
+        even, odd = summed(IDCT_TABLES[x][0], IDCT_EVEN), summed(IDCT_TABLES[x][1], IDCT_ODD)
+        plus, minus = (even - odd, even + odd) if x in (1, 3) else (even + odd, even - odd)
+        out[x] = (plus + (1 << (last - 1))) >> last
+        out[7 - x] = (minus + (1 << (last - 1))) >> last
+    return out
+
+
 def inverse_dct(frequencies):
-    rows = [[sum(frequencies[y * 8 + u] * COSINES[u][x] for u in range(8)) for x in range(8)]
-            for y in range(8)]
-    return [sum(rows[v][x] * COSINES[v][y] for v in range(8))
-            for y in range(8) for x in range(8)]
+    """As a PS2's IPU does it, so that what this predicts from is what the console will have
+    decoded, to the last bit (docs/hardware/ipu-hardware.md, "The inverse DCT"): the columns
+    first, kept in 16 bits with 4 of fraction, then the rows."""
+    columns = []
+    for u in range(8):
+        column = idct_pass([frequencies[v * 8 + u] for v in range(8)], 8, 2)
+        columns.append([max(-32768, min(32767, ((value + 65536) & 131071) - 65536))
+                        for value in column])
+    return [sample for y in range(8)
+            for sample in idct_pass([columns[u][y] for u in range(8)], 12, 7)]
 
 
 def mismatch_controlled(frequencies):

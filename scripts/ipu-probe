@@ -23,6 +23,9 @@ import concurrent.futures
 import os
 import gzip
 import importlib.util
+import inspect
+import json
+import math
 import pathlib
 import random
 import struct
@@ -73,6 +76,7 @@ class Probe:
     def __init__(self):
         self.words = bytearray(b"IPUPROB1")
         self.commands = []  # (label, command word, output quadwords, kind of output)
+        self.blocks = []    # The idct- suites' blocks of coefficients, in order
 
     def put(self, *values):
         self.words += struct.pack(f"<{len(values)}I", *values)
@@ -475,6 +479,7 @@ def run_idct_blocks(probe, label, blocks):
                         break
                 predictors[plane] = dc
                 stream.code(text)
+                probe.blocks.append([dc] + list(block[1:]))  # As decoded, for fitting
             count += 1
         run_fixed_bdecs(probe, f"{label} {start // 6}", IDCT_CONTROL, True, stream, [1] * count,
                         flat, flat)
@@ -576,6 +581,128 @@ def idct_random():
                   for place in rng.sample(range(1, 64), count)}
         blocks.append(make_idct_block(idct_in_range(rng, others, 0.25), others))
     run_idct_blocks(probe, "coefficients anywhere", blocks)
+    return probe
+
+
+IDCT_WEIGHTS = [[int(math.copysign(math.floor(abs(0.5 if u == 0 else math.cos((2 * x + 1) * u *
+                 math.pi / 16) / math.sqrt(2)) * 16384 + 0.5), math.cos((2 * x + 1) * u * math.pi /
+                 16))) for u in range(8)] for x in range(8)]
+
+
+def idct_row_edges(top):
+    """How many of a row's eight samples sit a step from rounding the other way, by the transform
+    as fitted on 2026-11-27 (docs/hardware/ipu-hardware.md), for a block with `top` as its top
+    row and nothing below. Only for choosing blocks worth asking a PS2 about: a change here
+    changes the suites below, and their kept answers with them."""
+    inputs = [8 * value for value in top]
+    count = 0
+    for x in range(4):
+        even = sum(IDCT_WEIGHTS[x][u] * inputs[u] for u in (0, 2, 4, 6)) >> 12
+        odd = sum(IDCT_WEIGHTS[x][u] * inputs[u] for u in (1, 3, 5, 7))
+        odd = -((-odd) >> 12) if x in (1, 3) else odd >> 12
+        count += sum(1 for value in (even + odd, even - odd) if (value + 66) % 128 < 4)
+    return count
+
+
+def idct_row_near(seed, places, label):
+    """The second pass on several inputs, at the edges: top rows with coefficients at some of
+    `places`, kept only when at least three samples are a step from rounding the other way,
+    with the DC, which moves every sample by an eighth, chosen to make it so."""
+    rng = random.Random(seed)
+    probe = Probe()
+    # Choosing them takes a minute, so they're kept beside the probe's other files, with the
+    # code that chose them, and made again only when that changes.
+    kept = WORK / f"{seed.replace(' ', '-')}.json"
+    chosen_by = "".join(inspect.getsource(f) for f in (idct_row_near, idct_row_edges,
+                                                       make_idct_block)) + repr(IDCT_WEIGHTS)
+    if kept.exists():
+        saved = json.loads(kept.read_text())
+        if saved["chosen_by"] == chosen_by and saved["places"] == places:
+            run_idct_blocks(probe, label, saved["blocks"])
+            return probe
+    blocks = []
+    while len(blocks) < 7500:
+        count = rng.randint(2, len(places))
+        limit = rng.choice([8, 40, 200, 600 // count])
+        others = {u: rng.choice([-1, 1]) * rng.randint(1, limit) for u in rng.sample(places, count)}
+        base = rng.randint(1024 - 60, 1024 + 60) & ~7
+        best = max(range(8), key=lambda low: idct_row_edges(
+            [make_idct_block(base + low, {(0, u): v for u, v in others.items()})[u]
+             for u in range(8)]))
+        block = make_idct_block(base + best, {(0, u): v for u, v in others.items()})
+        if idct_row_edges(block[:8]) >= 3:
+            blocks.append(block)
+    WORK.mkdir(parents=True, exist_ok=True)
+    kept.write_text(json.dumps({"chosen_by": chosen_by, "places": places, "blocks": blocks}))
+    run_idct_blocks(probe, label, blocks)
+    return probe
+
+
+def idct_row_even_near():
+    return idct_row_near("idct row even near", [2, 4, 6], "even inputs at the edges")
+
+
+def idct_row_odd_near():
+    return idct_row_near("idct row odd near", [1, 3, 5, 7], "odd inputs at the edges")
+
+
+def idct_row_mixed_near():
+    return idct_row_near("idct row mixed near", [1, 2, 3, 4, 5, 6, 7], "inputs at the edges")
+
+
+def idct_pinned(pairs, label, others_of):
+    """Blocks that pin the second pass's sum for some inputs to the last bit it keeps: each of
+    `pairs` sixteen times over, beside a DC and a second coefficient (at u of 1, whose part
+    alone is known exactly from idct-row-singles) chosen so that the first sample sits from
+    eight steps below rounding up to seven above, by the transform as fitted on 2026-11-27.
+    Where along the sixteen the sample steps is the sum. `others_of` gives a pair's top row."""
+    probe = Probe()
+    blocks = []
+    for pair in pairs:
+        row = others_of(pair)
+        inputs = [8 * row.get(u, 0) for u in range(8)]
+        fitted = sum(IDCT_WEIGHTS[0][u] * inputs[u] for u in (2, 4, 6)) >> 12
+        for step in range(-8, 8):
+            found = None
+            for extra in sorted(range(-48, 49), key=abs):
+                if extra == 0 and 1 in row:
+                    continue
+                odd = (IDCT_WEIGHTS[0][1] * 8 * extra) >> 12
+                for dc in range(1000, 1048):
+                    if (16 * dc + fitted + odd + 64 + step) % 128 == 0 and \
+                            (dc + extra + sum(row.values())) % 2 == 1:
+                        found = (dc, extra)
+                        break
+                if found:
+                    break
+            dc, extra = found
+            block = make_idct_block(dc, {(0, u): v for u, v in {**row, 1: extra}.items() if v})
+            assert block[0] == dc
+            blocks.append(block)
+    run_idct_blocks(probe, label, blocks)
+    return probe
+
+
+def idct_even_pinned():
+    """The sum the second pass makes of inputs 2 and 6, which outputs 0 and 3 use and which
+    isn't the sum of what each gives alone: one input swept across zero beside the other held."""
+    pairs = [(a2, a6) for a6 in (1, 2, 3, 5, 100, -100) for a2 in range(-39, 39)]
+    return idct_pinned(pairs, "inputs 2 and 6, pinned", lambda pair: {2: pair[0], 6: pair[1]})
+
+
+def idct_overflow():
+    """Where the first pass runs out of room: large coefficients down one column or two, whose
+    sums pass the 16 bits kept between the passes, and some the bit above."""
+    rng = random.Random("idct overflow")
+    probe = Probe()
+    blocks = []
+    while len(blocks) < 7500:
+        others = {}
+        for u in rng.sample(range(8), rng.choice([1, 1, 2])):
+            for v in rng.sample(range(1, 8), rng.randint(2, 7)):
+                others[(v, u)] = rng.choice([-1, 1]) * rng.randint(900, 2047)
+        blocks.append(make_idct_block(rng.randint(0, 2046), others))
+    run_idct_blocks(probe, "large coefficients in a column or two", blocks)
     return probe
 
 
@@ -924,6 +1051,11 @@ SUITES = {
     "idct-column-singles": idct_column_singles,
     "idct-column-random": idct_column_random,
     "idct-random": idct_random,
+    "idct-row-even-near": idct_row_even_near,
+    "idct-row-odd-near": idct_row_odd_near,
+    "idct-row-mixed-near": idct_row_mixed_near,
+    "idct-even-pinned": idct_even_pinned,
+    "idct-overflow": idct_overflow,
 }
 
 

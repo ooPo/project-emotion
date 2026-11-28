@@ -3,9 +3,7 @@
 #include "ipu/ipu_tables.h"
 
 #include <algorithm>
-#include <cmath>
 #include <memory>
-#include <numbers>
 #include <vector>
 
 namespace {
@@ -142,42 +140,111 @@ private:
     bool error_ = false;
 };
 
-// The inverse DCT, in the direct form. It's slow but plainly matches the definition.
-void inverse_dct(std::span<const s32, coefficients> input, std::span<s32, coefficients> output) {
-    static const auto basis = [] {
-        std::array<std::array<double, block_size>, block_size> table{};
+// The inverse DCT as a PS2's IPU does it, which scripts/ipu-probe's idct- suites took apart
+// (docs/hardware/ipu-hardware.md, "The inverse DCT"): the same sample for every one of five
+// million a console has given. It isn't the exact transform rounded, nor any integer transform in
+// print, but distributed arithmetic: no multiplier, only tables of sums of the weights, read a
+// bit of the inputs at a time.
+//
+// A pass turns eight inputs into eight outputs. For each output x of 0 to 3 there are two tables
+// of 16 words, one for the even inputs (0, 2, 4, 6) and one for the odd (1, 3, 5, 7). The entry
+// for a set of inputs is the sum of their weights, cos((2x + 1) u pi / 16) / sqrt(2) and a half
+// for input 0, rounded to 14 fraction bits after it's summed, which is why two inputs together
+// don't give what each gives alone; the odd tables of outputs 1 and 3 hold it negated.
+// experiments/models/ipu-idct-model.py makes them.
+constexpr u32 idct_tables = 8; // Two for each of four outputs
+constexpr u32 idct_inputs = 4;
+constexpr u32 idct_weight_bits = 14;
+// clang-format off
+constexpr std::array<std::array<s32, 1u << idct_inputs>, idct_tables> idct_sums = {{
+    {{     0,   8192,  10703,  18895,   8192,  16384,  18895,  27087,
+        4433,  12625,  15137,  23329,  12625,  20817,  23329,  31521}},
+    {{     0,  11363,   9633,  20995,   6436,  17799,  16069,  27432,
+        2260,  13623,  11893,  23256,   8697,  20059,  18329,  29692}},
+    {{     0,   8192,   4433,  12625,  -8192,      0,  -3759,   4433,
+      -10703,  -2511,  -6270,   1922, -18895, -10703, -14462,  -6270}},
+    {{     0,  -9633,   2260,  -7373,  11363,   1730,  13623,   3990,
+        6436,  -3196,   8697,   -936,  17799,   8166,  20059,  10426}},
+    {{     0,   8192,  -4433,   3759,  -8192,      0, -12625,  -4433,
+       10703,  18895,   6270,  14462,   2511,  10703,  -1922,   6270}},
+    {{     0,   6436, -11363,  -4926,   2260,   8697,  -9102,  -2666,
+        9633,  16069,  -1730,   4707,  11893,  18329,    530,   6967}},
+    {{     0,   8192, -10703,  -2511,   8192,  16384,  -2511,   5681,
+       -4433,   3759, -15137,  -6945,   3759,  11951,  -6945,   1247}},
+    {{     0,  -2260,   6436,   4176,  -9633, -11893,  -3196,  -5457,
+       11363,   9102,  17799,  15539,   1730,   -530,   8166,   5906}},
+}};
+// clang-format on
 
-        for (u32 x = 0; x < block_size; ++x) {
-            for (u32 u = 0; u < block_size; ++u) {
-                const double scale = u == 0 ? std::numbers::sqrt2 / 2 : 1.0;
+// One table's sum over four inputs, each 16 bits in two's complement: for each bit, the entry
+// for the inputs that have it set, the sign bits' entry taken away.
+s64 idct_sum(const std::array<s32, 1u << idct_inputs>& sums, std::span<const s32, idct_inputs> in) {
+    constexpr u32 input_bits = 16;
+    s64 total = 0;
 
-                table[x][u] =
-                    scale * std::cos((2 * x + 1) * u * std::numbers::pi / (2 * block_size)) / 2;
-            }
+    for (u32 bit = 0; bit < input_bits; ++bit) {
+        u32 set = 0;
+        for (u32 i = 0; i < idct_inputs; ++i) {
+            set |= ((static_cast<u32>(in[i]) >> bit) & 1) << i;
         }
-        return table;
-    }();
+        const s64 term = s64{sums[set]} << bit;
+        total += bit == input_bits - 1 ? -term : term;
+    }
+    return total;
+}
 
-    std::array<double, coefficients> rows{};
+// A pass. The even inputs' sum and the odd inputs' are each cut, toward minus infinity, to 6
+// fraction bits (`in_fraction` says how many the inputs have), and outputs x and 7 - x are their
+// sum and difference, the other way round where the odd sum was negated. That is then rounded,
+// halves up, to `out_fraction` bits; -1 halves it as well.
+void idct_pass(std::span<const s32, block_size> in, u32 in_fraction, s32 out_fraction,
+               std::span<s32, block_size> out) {
+    constexpr u32 kept_fraction = 6;
+    const u32 cut = idct_weight_bits + in_fraction - kept_fraction;
+    const u32 last = static_cast<u32>(static_cast<s32>(kept_fraction) - out_fraction);
+    const std::array<s32, idct_inputs> even = {in[0], in[2], in[4], in[6]};
+    const std::array<s32, idct_inputs> odd = {in[1], in[3], in[5], in[7]};
 
-    for (u32 y = 0; y < block_size; ++y) {
-        for (u32 x = 0; x < block_size; ++x) {
-            double sum = 0;
-            for (u32 u = 0; u < block_size; ++u) {
-                sum += basis[x][u] * input[y * block_size + u];
-            }
-            rows[y * block_size + x] = sum;
+    for (u32 x = 0; x < block_size / 2; ++x) {
+        const s64 e = idct_sum(idct_sums[x * 2], even) >> cut;
+        const s64 o = idct_sum(idct_sums[x * 2 + 1], odd) >> cut;
+        const bool negated = (x & 1) != 0;
+        const s64 half = s64{1} << (last - 1);
+
+        out[x] = static_cast<s32>(((negated ? e - o : e + o) + half) >> last);
+        out[block_size - 1 - x] = static_cast<s32>(((negated ? e + o : e - o) + half) >> last);
+    }
+}
+
+// The columns go first. What they give has 4 fraction bits, in 17 bits, which a value past them
+// wraps in, and is then held to 16: a column of large coefficients can pass either. The rows
+// follow, and give whole numbers.
+void inverse_dct(std::span<const s32, coefficients> input, std::span<s32, coefficients> output) {
+    constexpr u32 between_fraction = 4;
+    constexpr s32 between_limit = 1 << 15; // What's kept
+    constexpr s32 between_wrap = 1 << 16;  // What the sum has room for
+
+    std::array<s32, coefficients> between;
+
+    for (u32 u = 0; u < block_size; ++u) {
+        std::array<s32, block_size> column;
+        std::array<s32, block_size> result;
+
+        for (u32 v = 0; v < block_size; ++v) {
+            column[v] = input[v * block_size + u];
+        }
+        idct_pass(column, 0, between_fraction, result);
+        for (u32 y = 0; y < block_size; ++y) {
+            const s32 wrapped =
+                ((result[y] + between_wrap) & (2 * between_wrap - 1)) - between_wrap;
+            between[y * block_size + u] = std::clamp(wrapped, -between_limit, between_limit - 1);
         }
     }
 
-    for (u32 x = 0; x < block_size; ++x) {
-        for (u32 y = 0; y < block_size; ++y) {
-            double sum = 0;
-            for (u32 v = 0; v < block_size; ++v) {
-                sum += basis[y][v] * rows[v * block_size + x];
-            }
-            output[y * block_size + x] = static_cast<s32>(std::lround(sum));
-        }
+    for (u32 y = 0; y < block_size; ++y) {
+        idct_pass(std::span<const s32, block_size>{&between[y * block_size], block_size},
+                  between_fraction, -1,
+                  std::span<s32, block_size>{&output[y * block_size], block_size});
     }
 }
 

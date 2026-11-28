@@ -64,12 +64,10 @@ test for nothing to do inline, as VIF1 asks for each word. SotC's graphics work 
 
 ## 2026-11-27 (docs/hardware/ipu-hardware.md, the inverse DCT)
 
-`ipu-idct-two-rules.diff` (b090bf2): the IPU's inverse DCT with its columns first, their results
-rounded to sixteenths and held to 16 bits, and halves rounded up at the end, the sums still
-exact; and `PS2EMU_IPU_DUMP=<file>`, which writes each decoded block's coefficients for
-`experiments/models/ipu-blocks.py`. Of the BDEC suites' 300,096 samples, 7,294 differed from the
-console before and 1,694 with it. Not in the tree yet: the frames of every film change with it,
-and will again when the sums are right, which the `idct-` suites wait on a console to settle.
+`ipu-dump.diff` (the commit that put the IPU's transform in): `PS2EMU_IPU_DUMP=<file>` writes
+each decoded block's coefficients and samples, for `experiments/models/ipu-blocks.py`, which sets
+the older BDEC suites' samples beside the coefficients that made them. The `idct-` suites need
+none of it: they know their own blocks (`ipu-idct-data.py`).
 
 ## 2026-11-26 (docs/vu-programs.md, stages 3 and 4)
 
@@ -209,7 +207,7 @@ makes again.
 | `lod-*.py`, `q-*.py`, `filter-lod.py` | Level of detail: `lod-analysis.py` is the shared loader, `q-parity.py` found the 2x2 blocks, `lod-final.py` scores sample points |
 | `aa-*.py`, `aa2*.py`, `cube-diff.py` | AA1's coverage, fringe and lines, and the cube frame |
 | `efu.py` | Each EFU instruction's differences, in units in the last place |
-| `ipu-*.py` | The IPU's inverse DCT: fixed-point and distributed-arithmetic searches; since 2026-11-27 `ipu-blocks.py` (every block with the console's samples, into `build/ipu-blocks.pkl`), `ipu-residual.py`, `ipu-saturation.py`, `ipu-isolate.py` and `ipu-solve.py`, which found the first pass's 16 bits |
+| `ipu-*.py` | The IPU's inverse DCT: fixed-point and distributed-arithmetic searches; since 2026-11-27 `ipu-blocks.py` (every block with the console's samples, into `build/ipu-blocks.pkl`), `ipu-residual.py`, `ipu-saturation.py`, `ipu-isolate.py` and `ipu-solve.py`, which found the first pass's 16 bits; `ipu-idct-data.py` (the `idct-` suites' blocks and samples, into `build/ipu-idct.pkl`) and `ipu-idct-model.py`, the transform as the emulator has it, scored against every sample |
 | `vif-fit.py`, `vif-residuals.py`, `vif-fit2*.py` | The cycle model of the DMA, the FIFO and the VIF, fitted to `vif-timing` and `vpu-stat` |
 | `blrd*.py`, `tie-variants.py`, `mirror-*.py`, `anchor-*.py`, `start-*.py`, `uv-*.py` | Gouraud mirroring, flat-bottom ties, anchors, starts, U and V |
 | `gt4-ipu/` | Gran Turismo 4's IPU work replayed on the console and in the emulator; the game's data it works on stays in `build/gt4-ipu`, never here |

@@ -162,31 +162,47 @@ uses the alternate scan, decodes through PS2SDK's `libmpeg` exactly as the encod
 
 ### The inverse DCT, and samples out of range
 
-The inverse DCT gives every one of 192 single coefficients, at every position and three sizes,
-exactly as the exact transform does, rounded to nearest. Its result then wraps at 10 bits, signed,
-before it's held to −256..255, so a sample far past 255 can come out as −256, or anywhere: 1191
-gives 167. Random macroblocks now match a PS2's in 98% to 99.9% of samples.
+The IPU's inverse DCT isn't the exact transform rounded, nor any integer transform in print. It's
+distributed arithmetic: no multiplier, only small tables of sums of the weights, read a bit of
+the inputs at a time. As modelled it gives the sample a console gives for every one of 4,949,568
+(`experiments/models/ipu-idct-model.py`), the suites of random macroblocks among them.
 
-Fitted again on 2026-11-27, against every sample of the BDEC suites set beside the coefficients
-that made it (`experiments/models/ipu-blocks.py`), three things about the transform are known:
+**A pass** turns eight inputs into eight outputs, and both passes are the same circuit:
 
-- **The columns go first, and what they give is held in 16 bits.** The first pass's results are
-  kept at √2 times the plain transform's scale, so that a DC coefficient comes to half itself,
-  with 4 bits of fraction, rounded to nearest; a value past ±2048 stays at the limit. Every row of
-  samples that was far out, 952 of them, had a first-pass value past 2048/√2 in the plain
-  transform's terms, and no row that matched had one past 1350 (`ipu-saturation.py`): held so,
-  5,663 samples far from the exact transform become 8. The fraction is 4 bits and no other by
-  blocks whose coefficients are all in the first column, where the second pass only divides by 4
-  (`ipu-isolate.py`).
-- **The rows' result rounds halves up.**
-- **The sums aren't exact.** With those rules and exact sums, 1,694 samples of 300,096 still
-  differ, each by 1, at a value within 0.06 of a half. Solving for the first pass's results in
-  blocks of one or two columns (`ipu-solve.py`) puts some a few sixteenths from the exact sum, as
-  constants cut to about 13 bits would. Which constants, and where products are cut, the kept
-  suites can't say: they have 62 blocks that exercise one pass alone. The `idct-` suites do
-  nothing else, and wait for a console.
+- An input u's weight in output x is cos((2x + 1)uπ/16)/√2, and 1/2 for input 0: the plain
+  transform's weight times √2, so a DC coefficient comes out of a pass halved.
+- For each output x of 0 to 3 there are two tables of 16 words, one for the even inputs (0, 2, 4,
+  6) and one for the odd (1, 3, 5, 7). The entry for a set of inputs is the sum of their weights,
+  rounded to 14 fraction bits *after* it's summed. So inputs 2 and 6 together, in output 0, are
+  weighed by 15137/16384 where each alone has 10703 and 4433, which sum to 15136. The odd tables
+  of outputs 1 and 3 hold their sums negated.
+- A table's sum is made a bit of the inputs at a time, the inputs as 16-bit two's complement
+  numbers: for each bit, the entry for the inputs that have it set is added at that bit's weight,
+  and the sign bits' entry is taken away.
+- The even sum E and the odd sum O are each cut to 6 fraction bits, toward minus infinity.
+  Outputs x and 7 − x are E + O and E − O, the other way round for outputs 1 and 3, whose O
+  is the negated one. Because each is cut before they meet, E − O isn't the cut of the true
+  difference.
 
-`experiments/2026-11-27/ipu-idct-two-rules.diff` is the first two in the emulator.
+**The columns go first.** Their result is rounded, halves up, to 4 fraction bits. It has 17 bits
+there, which a value past them wraps in, and is then held to 16: a value past ±2048 stays at the
+limit, and one past ±4096 comes back with the other sign first. Every row of samples that had
+been far from the exact transform's is one where a column's result passes 2048.
+
+**The rows follow**, on those 16-bit values, and their result is halved and rounded, halves up, to
+a whole number. That wraps at 10 bits, signed, before it's held to −256..255, so a sample far
+past 255 can come out as −256, or anywhere: 1191 gives 167.
+
+How it was found, as the earlier searches all failed: the far samples came a row at a time, which
+gave the order of the passes and the 16 bits between them; blocks with coefficients in the top
+row alone, which the first pass only halves, gave the second pass by itself, one input at a time
+(`idct-row-singles`: every weight is its cosine rounded to 14 bits, the odd part of outputs 1 and
+3 negated, each part cut to 6 bits); and blocks chosen to sit a step from rounding the other way
+(`idct-row-even-near` and its fellows) showed what several inputs do together that each doesn't
+alone. Pinning the sum for inputs 2 and 6 to its last bit over a sweep (`idct-even-pinned`) showed
+the weight of one depending on the *sign* of the other, which is what a table read by the inputs'
+bits does. The first pass then fitted with nothing changed but its widths. The suites are in
+`scripts/ipu-probe`, and the fitting scripts in `experiments/models/ipu-*.py`.
 
 ### A macroblock with no blocks coded
 
@@ -238,29 +254,6 @@ NEXT over data, an empty NEXT, REF and REFE all deliver as the manual says.
 
 ## Open
 
-- **The last few samples.** Since 2026-11-27 the large differences are explained, by the first
-  pass's 16 bits ("The inverse DCT", above), and what's left is the sums' own precision, for the
-  `idct-` suites to settle. As it stood before: the rest differ by 1 at halves, which a PS2's
-  fixed-point transform rounds differently, or where large coefficients overflow inside the
-  transform: the `-big`
-  suites, whose levels and weights no real stream has, match 94% to 98%. Counted sample by
-  sample (2026-11-15), the BDEC and IDEC suites differ in 1,492 samples by exactly 1, either way
-  and at either sign, and in 5,901 by more, many by ±511, all far out of range. What doesn't
-  explain it: the MPEG reference decoder's integer transform (Chen–Wang, whose 10-bit clip table
-  looked like the PS2's wrap) or libmpeg2's, both worse than the exact transform and both
-  breaking `bdec-range`; and the exact transform's row results held in fixed point, 0 to 4
-  fraction bits and 12 to 22 bits wide, wrapped or saturated, none of which helps, and whose
-  width changes nothing, so nothing overflows between the passes.
-
-  Blocks of two coefficients (`bdec-pairs`, a large DC and one more coefficient at chosen
-  places; `bdec-pairs-random`, two at random places and sizes) narrow it. Out of range, two
-  coefficients wrap exactly as the emulator has it: every one of 23,296 samples matches but 195,
-  and those are off by exactly 1, each with an exact value within 0.021 of a half, either way.
-  So the large differences need more coefficients than two, and the small ones are the
-  transform's precision deciding near-halves. Separable fixed-point transforms (cosines at 10 to
-  16 bits, 0 to 8 fraction bits between the passes, rows or columns first, every rounding) do no
-  better than the exact one; summing each coefficient's contribution rounded to 7 fraction bits,
-  as distributed arithmetic would, gets 160 wrong rather than 195, closer but not it.
 - **Which BDEC errors leave the IPU busy until a reset,** and why: errors in the third and fourth
   luma blocks of a fully coded macroblock do, and one in block 1 with block 0 not coded does too,
   but one in block 1 of a fully coded macroblock doesn't. Not modelled, as Gran Turismo 4 then

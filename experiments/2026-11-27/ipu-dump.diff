@@ -1,0 +1,48 @@
+--- a/src/ipu/ipu_macroblock.cpp
++++ b/src/ipu/ipu_macroblock.cpp
+@@ -1,5 +1,9 @@
+ #include "ipu/ipu_macroblock.h"
+ 
++#include <cstdlib>
++#include <fstream>
++#include <vector>
++
+ #include "ipu/ipu_tables.h"
+ 
+ #include <algorithm>
+@@ -435,6 +439,7 @@
+ // data.
+ bool decode_blocks(Reader& reader, const IpuBlockSettings& settings, IpuDecoded& decoded) {
+     BlockDecoder decoder{reader, settings};
++    std::vector<char> dump; // Each block's index, coefficients and samples, with PS2EMU_IPU_DUMP
+ 
+     for (u32 index = 0; index < block_count; ++index) {
+         const bool chroma = index >= luma_blocks;
+@@ -461,6 +466,16 @@
+         }
+ 
+         inverse_dct(frequencies, pixels);
++        if (std::getenv("PS2EMU_IPU_DUMP") != nullptr) {
++            const u32 head[2] = {index, settings.field_dct ? 1u : 0u};
++            const auto add = [&dump](const void* data, std::size_t size) {
++                const char* bytes = static_cast<const char*>(data);
++                dump.insert(dump.end(), bytes, bytes + size);
++            };
++            add(head, sizeof(head));
++            add(frequencies.data(), sizeof(frequencies));
++            add(pixels.data(), sizeof(pixels));
++        }
+ 
+         if (chroma) {
+             place_chroma(decoded.samples, pixels, plane - 1);
+@@ -471,6 +486,10 @@
+ 
+     decoded.start_code = reader.peek(start_code_zero_bits) == 0;
+     decoded.bits = reader.position();
++    if (!reader.failed() && !dump.empty()) {
++        std::ofstream{std::getenv("PS2EMU_IPU_DUMP"), std::ios::binary | std::ios::app}.write(
++            dump.data(), static_cast<std::streamsize>(dump.size()));
++    }
+     return !reader.failed();
+ }
+ 

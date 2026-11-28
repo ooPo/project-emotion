@@ -12,7 +12,7 @@ timing were measured on a real PS2 over ps2link, and are written up in
 [IOP hardware](docs/hardware/iop-hardware.md), [SPU2 hardware](docs/hardware/spu2-hardware.md),
 [EE hardware](docs/hardware/ee-hardware.md) and [Discoveries](docs/discoveries.md). The console's
 answers are kept, and [Accuracy status](docs/accuracy-status.md) gives how closely the emulator
-matches each of the 224 suites of them (118 exactly); [Accuracy testing](docs/accuracy-testing.md) says how
+matches each of the 234 suites of them (137 exactly); [Accuracy testing](docs/accuracy-testing.md) says how
 they're chosen and taken.
 
 It's written to be read. Each chip is modelled on its own, knows only the ports it talks

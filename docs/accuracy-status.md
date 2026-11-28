@@ -1,10 +1,10 @@
 # Accuracy status
 
-Written by `scripts/accuracy-status` on 2026-11-27, at commit `d3969e2`. Don't edit it by hand: run the script again. [accuracy-testing.md](accuracy-testing.md) says how probes are made and what these numbers mean; [tests/hardware/README.md](../tests/hardware/README.md) describes each probe and its files.
+Written by `scripts/accuracy-status` on 2026-11-28, at commit `78fc872`. Don't edit it by hand: run the script again. [accuracy-testing.md](accuracy-testing.md) says how probes are made and what these numbers mean; [tests/hardware/README.md](../tests/hardware/README.md) describes each probe and its files.
 
 Every row is a suite whose answers from a real PS2 are kept in `tests/hardware/results`, replayed through the emulator's reference (`--reference`: the EE and VUs interpreted, the EE's measured timing, exact floats, the GS drawing on the CPU) and compared value by value. "Differ" counts what the emulator gets wrong, in the suite's own unit; many are known and written up as open in the hardware docs.
 
-Checked with the JIT and the Vulkan renderer on 2026-11-27: identical on every suite of work. The 6 suites that measure time are held to the playable emulator's own recorded results, as it keeps time its own way.
+Checked with the JIT and the Vulkan renderer on 2026-11-28: identical on every suite of work. The 6 suites that measure time are held to the playable emulator's own recorded results, as it keeps time its own way.
 
 ## Summary
 
@@ -14,11 +14,11 @@ Checked with the JIT and the Vulkan renderer on 2026-11-27: identical on every s
 | Whole GS frames | 3 | 1 |
 | GIF | 10 | 9 |
 | VUs | 47 | 30 |
-| IPU | 19 | 5 |
+| IPU | 29 | 24 |
 | VIF | 17 | 12 |
 | IOP | 12 | 8 |
 | CPUs | 4 | 1 |
-| **All** | **224** | **118** |
+| **All** | **234** | **137** |
 
 Plus 3 probes checked by hand (below).
 
@@ -228,24 +228,34 @@ Measures every command's registers and output, for bitstreams coded to order.
 
 | Suite | Result |
 |---|---|
-| `bdec-edges` | 4 of 438 commands differ (99.09% match) |
+| `bdec-edges` | 1 of 438 commands differ (99.77% match) |
 | `bdec-empty` | ✓ all 36 commands |
 | `bdec-error-busy` | 9 of 30 commands differ (70.00% match) |
 | `bdec-errors` | 2 of 54 commands differ (96.30% match) |
-| `bdec-intra` | 223 of 320 commands differ (30.31% match) |
-| `bdec-intra-big` | 234 of 320 commands differ (26.88% match) |
-| `bdec-mpeg1` | 11 of 16 commands differ (31.25% match) |
-| `bdec-mpeg1-non-intra` | 3 of 16 commands differ (81.25% match) |
-| `bdec-non-intra` | 41 of 80 commands differ (48.75% match) |
-| `bdec-non-intra-big` | 31 of 80 commands differ (61.25% match) |
-| `bdec-overflow` | 5 of 24 commands differ (79.17% match) |
-| `bdec-pairs` | 35 of 114 commands differ (69.30% match) |
-| `bdec-pairs-random` | 103 of 264 commands differ (60.98% match) |
+| `bdec-intra` | ✓ all 320 commands |
+| `bdec-intra-big` | ✓ all 320 commands |
+| `bdec-mpeg1` | ✓ all 16 commands |
+| `bdec-mpeg1-non-intra` | ✓ all 16 commands |
+| `bdec-non-intra` | ✓ all 80 commands |
+| `bdec-non-intra-big` | ✓ all 80 commands |
+| `bdec-overflow` | 1 of 24 commands differ (95.83% match) |
+| `bdec-pairs` | ✓ all 114 commands |
+| `bdec-pairs-random` | ✓ all 264 commands |
 | `bdec-range` | ✓ all 296 commands |
 | `chains` | 16 of 176 commands differ (90.91% match) |
 | `csc` | ✓ all 24 commands |
 | `fdec` | ✓ all 64 commands |
-| `idec` | 10 of 20 commands differ (50.00% match) |
+| `idct-column-random` | ✓ all 1,276 commands |
+| `idct-column-singles` | ✓ all 1,277 commands |
+| `idct-even-pinned` | ✓ all 1,274 commands |
+| `idct-overflow` | ✓ all 1,276 commands |
+| `idct-random` | ✓ all 1,276 commands |
+| `idct-row-even-near` | ✓ all 1,276 commands |
+| `idct-row-mixed-near` | ✓ all 1,276 commands |
+| `idct-row-odd-near` | ✓ all 1,276 commands |
+| `idct-row-random` | ✓ all 1,276 commands |
+| `idct-row-singles` | ✓ all 877 commands |
+| `idec` | ✓ all 20 commands |
 | `vdec` | ✓ all 350 commands |
 
 ## VIF

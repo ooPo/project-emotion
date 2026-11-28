@@ -2825,18 +2825,30 @@ match the console, where 3, 96 and 20 did before VU0's fix). `scripts/accuracy-s
 and `scripts/check --full` runs it; it had failed on all seven since it was written, so it told
 nothing.
 
-### The IPU's inverse DCT keeps 16 bits between its passes
+### The IPU's inverse DCT is distributed arithmetic
 
-*Measured* (the BDEC suites, 2026-11-27). The samples a PS2 gets far from the exact transform,
-"many by ±511, all far out of range", had been looked for in the transform's arithmetic, with
-every published integer transform doing worse. Setting each sample beside the coefficients that
-made it showed they come a whole row at a time, and only in rows where the column pass's result
-passes 2048/√2: the IPU does the columns first and holds what they give in 16 bits, 12 of them
-whole, saturating. With that, 5,663 far samples became 8, and the fraction between the passes
-came out as 4 bits from blocks that use the first column alone
-([ipu-hardware.md](hardware/ipu-hardware.md#the-inverse-dct-and-samples-out-of-range)). What's
-left, 1,694 samples off by 1 at halves, is the sums' precision, which needs blocks that exercise
-one pass at a time: five new suites, made and waiting for a console.
+*Measured* (the `idct-` suites, 2026-11-28). The IPU's samples had matched the exact transform in
+98% to 99.9% of places, and three weeks of trying fixed-point transforms against the rest had got
+nowhere. It came apart in a day once the questions were put to the console one at a time
+([ipu-hardware.md](hardware/ipu-hardware.md#the-inverse-dct-and-samples-out-of-range)):
+
+- The samples far out came a whole row at a time, in rows where a column's result passed 2048:
+  the columns go first, and what they give is held in 16 bits.
+- Blocks with coefficients in the top row only exercise the second pass alone. One input at a
+  time, every weight was its cosine rounded to 14 bits, with no error at all, in 329,856 samples.
+- Several inputs at once still missed by 1, rarely, and no rounding of the products explained
+  it. Blocks chosen to sit a step from rounding the other way gave enough misses to see that
+  only outputs 0 and 3 missed, and only with inputs 2 and 6 both there; and pinning that sum to
+  its last bit showed input 6's weight as 4433 or 4434 by the *sign* of input 2.
+- That's what a table read by the inputs' bits does. The circuit has no multiplier: it keeps
+  the sum of the weights for each set of inputs, rounded after summing, and adds an entry for
+  each bit of the inputs. A small negative number has all its high bits set, so beside it the
+  other input meets the entry for both, 15137, where alone it meets 10703 and 4433.
+
+With that the emulator gives the console's sample for every one of 4,949,568, where 7,294 of the
+first 300,096 had differed, and every film's picture changes by a level here and there. What had
+blocked the earlier searches was looking for the transform among those with multipliers, and
+fitting whole macroblocks at once, where the two passes' errors couldn't be told apart.
 
 ## Still unexplained
 
