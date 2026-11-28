@@ -18,6 +18,10 @@
 namespace {
 
 std::unique_ptr<VulkanContext> context_on(const char* device) {
+    // Mesa's optimiser takes three minutes over the drawing shader each time it changes, in every
+    // test that draws, and twenty seconds without; the tests draw too little for its code's
+    // speed to matter. A setting made outside is left alone.
+    setenv("GALLIVM_PERF", "nopt", 0);
     auto context = VulkanContext::create(device);
     if (!context) {
         SKIP("no Vulkan device matching \"" << device << "\"");
@@ -141,11 +145,14 @@ GsPrimitive random_primitive(std::mt19937& random, Psm frame_psm, Psm z_psm) {
 
 } // namespace
 
-TEST_CASE("the GPU draws as the software renderer does", "[vulkan]") {
-    const char* device = GENERATE("llvmpipe", "");
+namespace {
+
+// Random primitives into a frame of one format and a Z buffer of each, on one device. A test for
+// each device and frame format, so that they run side by side: as one test this took as long as
+// everything else put together.
+void draws_as_the_software_renderer(const char* device, Psm frame_psm) {
     auto context = context_on(device);
     INFO("on " << context->device_name());
-    const Psm frame_psm = GENERATE(Psm::Ct32, Psm::Ct24, Psm::Ct16, Psm::Ct16s);
     const Psm z_psm = GENERATE(Psm::Z32, Psm::Z24, Psm::Z16, Psm::Z16s);
     INFO("frame " << int(frame_psm) << " Z " << int(z_psm));
 
@@ -187,6 +194,33 @@ TEST_CASE("the GPU draws as the software renderer does", "[vulkan]") {
     }
     INFO("first difference at byte " << first_difference);
     CHECK(first_difference == read.size());
+}
+
+} // namespace
+
+TEST_CASE("the GPU draws as the software renderer does, to CT32 on Mesa", "[vulkan]") {
+    draws_as_the_software_renderer("llvmpipe", Psm::Ct32);
+}
+TEST_CASE("the GPU draws as the software renderer does, to CT24 on Mesa", "[vulkan]") {
+    draws_as_the_software_renderer("llvmpipe", Psm::Ct24);
+}
+TEST_CASE("the GPU draws as the software renderer does, to CT16 on Mesa", "[vulkan]") {
+    draws_as_the_software_renderer("llvmpipe", Psm::Ct16);
+}
+TEST_CASE("the GPU draws as the software renderer does, to CT16S on Mesa", "[vulkan]") {
+    draws_as_the_software_renderer("llvmpipe", Psm::Ct16s);
+}
+TEST_CASE("the GPU draws as the software renderer does, to CT32 on the host's GPU", "[vulkan]") {
+    draws_as_the_software_renderer("", Psm::Ct32);
+}
+TEST_CASE("the GPU draws as the software renderer does, to CT24 on the host's GPU", "[vulkan]") {
+    draws_as_the_software_renderer("", Psm::Ct24);
+}
+TEST_CASE("the GPU draws as the software renderer does, to CT16 on the host's GPU", "[vulkan]") {
+    draws_as_the_software_renderer("", Psm::Ct16);
+}
+TEST_CASE("the GPU draws as the software renderer does, to CT16S on the host's GPU", "[vulkan]") {
+    draws_as_the_software_renderer("", Psm::Ct16s);
 }
 
 namespace {
