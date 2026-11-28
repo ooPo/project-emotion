@@ -257,7 +257,8 @@ truncated quotient in half, SQRT in a quarter and RSQRT in half (`values-div`, `
 - **The EE's FPU has the same divider.** DIV.S gives what the VU's DIV gives in 20,000 pairs,
   and SQRT.S and RSQRT.S what SQRT and RSQRT give in 4,000 each, without a difference
   (`tests/hardware/fpu_div_probe.c`). The FPU answers 64,000 divisions in a few seconds, so the
-  rest of this was measured through it.
+  rest of this was measured through it. The emulator's own DIV.S differs from the console's in
+  7,688 of the same 20,000, where its VU DIV differs in about half.
 - **The final remainder runs from −0.92 to +0.91 of the divisor,** over 640,000 quotients
   (`efu-divider-extremes.py`): digits of −1, 0 and 1, two bits' worth to a step at most, since a
   radix-4 division with digits to ±2 keeps within two thirds.

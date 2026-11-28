@@ -389,6 +389,28 @@ So depth's "40 bits, truncated" is right except where a gradient lands exactly o
 boundary, which ramps do on purpose and games rarely do: one of 128 random triangles. The
 renderers still truncate.
 
+**What decides it, more closely** (2026-11-28, `experiments/models/depth-reciprocal.py`: 6,144
+small triangles with their corners on any sixteenth and Z of exactly 16 a pixel across, so that a
+gradient that falls short shows as one less over the whole triangle). Only an area with exactly
+10 significant bits can keep the full gradient: 92 of 125 such areas did, and none of 5,363
+areas with 11 to 17 significant bits, nor of 143 with 9 or fewer. Among the 10-bit ones the
+remainder at the 32nd bit decides as before, short below about 0.26 and full above 0.38, mixed
+between. All 256 odd 10-bit areas can be asked one by one, which would give the rule or at
+least the table; the console stopped answering before that was done.
+
+**Across all of Z32 the steps come out smaller still** (`experiments/models/depth-ramps-gradient.py`
+and `depth-reciprocal-bits.py`). `depth-ramps`' long ramps, with gradients of millions a pixel,
+miss in 24 of 32 bands, each a scatter of pixels one low that thickens along the row. Fitting
+each band's chain step exactly, it's the rule's, cut to 10 bits, less 0, 1 or 2 of its last
+place, and in two bands more: the gradient is a part in 2^32 or so smaller than the exact one,
+which a reciprocal of 40 bits can't be. But no reciprocal truncated at 28 to 44 significant
+bits, nor at a fixed place from 2^-44 to 2^-60, does better than the rule's 1,952 pixels (33
+bits: 1,753), and the shortfall each band needs, in units of a 32-bit reciprocal's last place,
+runs from -0.15 to 0.5 without following what truncating at 31, 32 or 33 bits would lose. So
+more than the reciprocal's width is involved, perhaps how the product of Z's difference and
+the edge is cut; ramps with one area and many Z ranges, and one Z range and many areas, would
+separate them.
+
 **With the depth test off, nothing writes Z** (`depth-tests`). TEST's ZTE of 0 passes every
 pixel, whatever ZTST says, NEVER included, but no pixel writes the Z buffer, even with ZBUF's
 mask clear. Every depth test, on and off, with Z writes masked and not, over a random Z buffer,
@@ -513,6 +535,14 @@ product on its own. It matched all 12,288 channels of rows of flat fogged sprite
 ((F * C) >> 8) + (((255 - F) * FOGCOL) >> 8) matched 2,217. On Gouraud triangles, where F also
 varies across the triangle, the remaining differences come from interpolating F, as with
 colour.
+
+On those triangles (`fog`, 2026-11-28, `experiments/models/fog-*.py`) fog steps by colour's
+blocks: with fog by the exact plane or by depth's groups of four, 1,550 and 1,517 of the suite's
+8,478 pixels differ, by colour's rule 1,016, and keeping any of colour's or fog's fraction into
+the blend does far worse. Of the 1,016, a fog value one or two away would give 488 and one colour
+channel one away 440, as many up as down and in every shape of triangle alike, so it isn't
+where the blocks start. A triangle with fog alone varying, and one with colour alone, would say
+which of the two is off; that waits for a console.
 
 ### Lines
 

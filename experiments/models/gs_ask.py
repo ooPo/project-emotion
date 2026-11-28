@@ -3,7 +3,7 @@ ask(frames) -> a list of frames of 512 x 256 pixels (RGBA words), where each fra
 (vertices, scissor), a vertex (x, y, (r, g, b)) in sixteenths of a pixel and a scissor (x0, y0,
 x1, y1). Answers are kept in build/gs-ask, so a list asked once is free to ask again. Used by
 the gouraud-*.py scripts here; scripts/gs-probe has the suites that are kept."""
-import importlib.machinery, importlib.util, sys, os, struct, pickle, hashlib, pathlib, subprocess
+import importlib.machinery, importlib.util, sys, os, struct, pickle, hashlib, pathlib, subprocess, time
 sys.dont_write_bytecode = True
 _l = importlib.machinery.SourceFileLoader("gp", "scripts/gs-probe"); _s = importlib.util.spec_from_loader("gp", _l)
 gp = importlib.util.module_from_spec(_s); _l.exec_module(gp)
@@ -11,37 +11,51 @@ _l2 = importlib.machinery.SourceFileLoader("gi", "scripts/gs-interpolation"); _s
 gi = importlib.util.module_from_spec(_s2); _l2.exec_module(gi)
 KEEP = pathlib.Path("build/gs-ask"); KEEP.mkdir(parents=True, exist_ok=True)
 PER_RUN = 6
-def commands_for(frames):
+def commands_for(frames, depth=False):
+    """With depth, a vertex's third part is its Z, and the Z buffer is what's read back."""
     c = gp.Commands()
-    gp.setup(c)
+    gp.setup(c, z_writes=depth)
     for frame in frames:
         gp.clear(c)
         for vertices, scissor in frame:
             gp.scissor(c, *scissor)
             c.reg(gp.PRIM, gp.TRIANGLE | gp.GOURAUD)
-            for x, y, rgb in vertices:
-                gp.color(c, rgb[0], rgb[1], rgb[2], 0x80)
-                gp.vertex(c, x, y)
-        c.read(gp.FRAME_PAGE, gp.PSMCT32)
+            for x, y, value in vertices:
+                if depth:
+                    gp.color(c, 0x40, 0x40, 0x40, 0x80)
+                    gp.vertex(c, x, y, value)
+                else:
+                    gp.color(c, value[0], value[1], value[2], 0x80)
+                    gp.vertex(c, x, y)
+        c.read(gp.Z_PAGE if depth else gp.FRAME_PAGE, gp.PSMZ32 if depth else gp.PSMCT32)
     return c.bytes()
-def ask(frames, emulator=False):
-    frames = [[(tuple(tuple(v) for v in verts), tuple(sc)) for verts, sc in frame] for frame in frames]
-    key = hashlib.sha1((repr(frames) + ("emu" if emulator else "")).encode()).hexdigest()[:16]
+def ask(frames, emulator=False, depth=False):
+    frames = [[(tuple((x, y, value if isinstance(value, int) else tuple(value)) for x, y, value in verts), tuple(sc)) for verts, sc in frame] for frame in frames]
+    key = hashlib.sha1((repr(frames) + ("emu" if emulator else "") + ("depth" if depth else "")).encode()).hexdigest()[:16]
     kept = KEEP / f"{key}.pkl"
     if kept.exists(): return pickle.load(open(kept, "rb"))
     out = []
     size = gp.WIDTH * gp.HEIGHT * 4
     for at in range(0, len(frames), PER_RUN):
-        blob = commands_for(frames[at:at + PER_RUN])
-        if emulator:
+        blob = commands_for(frames[at:at + PER_RUN], depth)
+        n = len(frames[at:at + PER_RUN])
+        part = KEEP / ("run-" + hashlib.sha1(blob + (b"emu" if emulator else b"")).hexdigest()[:16] + ".bin")
+        if part.exists():                       # A run answered before, as when a later one failed
+            raw = part.read_bytes()
+        elif emulator:
             raw = gp.run_in_emulator(blob, "ask")
         else:
             gp.build_probe()
-            (gp.WORK / "probe.cmd").write_bytes(blob); (gp.WORK / "probe.out").unlink(missing_ok=True)
-            r = subprocess.run([gp.ROOT / "scripts/ps2link", "--reset", "--host", "192.168.1.251", "--root", gp.WORK,
-                                "--marker", "gs_probe finished", "--timeout", "60", "gs_probe.elf"], capture_output=True, text=True)
+            for attempt in range(4):            # The console now and then misses a run
+                (gp.WORK / "probe.cmd").write_bytes(blob); (gp.WORK / "probe.out").unlink(missing_ok=True)
+                r = subprocess.run([gp.ROOT / "scripts/ps2link", "--reset", "--host", "192.168.1.251", "--root", gp.WORK,
+                                    "--marker", "gs_probe finished", "--timeout", "60", "gs_probe.elf"], capture_output=True, text=True)
+                out_file = gp.WORK / "probe.out"
+                if out_file.exists() and out_file.stat().st_size == n * size:
+                    break
+                time.sleep(3)
             raw = (gp.WORK / "probe.out").read_bytes()
-        n = len(frames[at:at + PER_RUN])
+            part.write_bytes(raw)
         assert len(raw) == n * size, (len(raw), n * size)
         out += [struct.unpack(f"<{gp.WIDTH * gp.HEIGHT}I", raw[i * size:(i + 1) * size]) for i in range(n)]
     pickle.dump(out, open(kept, "wb"))
