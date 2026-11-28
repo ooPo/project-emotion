@@ -7,7 +7,7 @@ the R5900, or programming it directly, and it's the one place this project keeps
 about the core: [discoveries.md](../discoveries.md) only tells the story of the surprises, and links
 here. The EE's DMAC, VIFs and GIF are in [vif-hardware.md](vif-hardware.md), its vector units in
 [vu-hardware.md](vu-hardware.md), and the IPU in [ipu-hardware.md](ipu-hardware.md);
-[rethinking-time.md](../rethinking-time.md) says why the core's timing matters to everything else.
+[rethinking-time.md](../history/rethinking-time.md) says why the core's timing matters to everything else.
 
 Each fact says how it's known:
 

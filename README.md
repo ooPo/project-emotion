@@ -74,21 +74,21 @@ Games' pictures aren't ours to publish, so these are all homebrew or made here, 
 [The plan](docs/plan.md) keeps what's open.
 
 The benchmark scenes (`scripts/benchmark`), on a 16-thread desktop with an RTX 4060 Ti, drawing
-on the GPU, on 2026-11-26, in the playable emulator and in realtime (`--realtime`):
+on the GPU, on 2026-11-27, in the playable emulator and in realtime (`--realtime`):
 
 | Scene | Playable | Realtime |
 |---|---|---|
-| Disgaea, the title's demo battle | 469% | 512% |
-| Sonic the Hedgehog, Green Hill Zone | 340% | 378% |
-| Tekken Tag Tournament, a fight | 119% | 123% |
-| Katamari Damacy, the first level | 113% | 117% |
-| Final Fantasy X, the blitzball film | 105% | 107% |
-| Final Fantasy X, the ruins | 95% | 97% |
-| Gran Turismo 4, a race | 47% | 48% |
-| Shadow of the Colossus, the opening | 45% | 46% |
+| Disgaea, the title's demo battle | 498% | 560% |
+| Sonic the Hedgehog, Green Hill Zone | 369% | 394% |
+| Katamari Damacy, the first level | 128% | 148% |
+| Tekken Tag Tournament, a fight | 127% | 132% |
+| Final Fantasy X, the blitzball film | 117% | 130% |
+| Final Fantasy X, the ruins | 108% | 122% |
+| Gran Turismo 4, a race | 54% | 59% |
+| Shadow of the Colossus, the opening | 51% | 58% |
 
-Speed is guest time over host time, so 100% is real speed. [Real time](docs/realtime.md) has
-what's been done towards it and what each step was worth, and where the rest has to come from.
+Speed is guest time over host time, so 100% is real speed. [Speed](docs/speed.md) has what gave
+it, what was measured and not taken, and where the rest has to come from.
 
 ## You supply the BIOS and the discs
 
@@ -127,23 +127,24 @@ that `perf` attributes time to the right functions).
 
 ```sh
 # The BIOS's menu, in a window
-build/release/src/ps2emu --window --config build/console.cfg \
+build/release/src/ps2emu --window --config build/checks/console.cfg \
     --bios bios/SCPH-39001.BIN 100000000000
 
 # A game, in the playable emulator
 build/release/src/ps2emu --window \
-    --config build/console.cfg --memcard build/card.ps2 \
+    --config build/checks/console.cfg --memcard build/card.ps2 \
     --disc "roms/discs/Katamari Damacy (USA).iso" --bios bios/SCPH-39001.BIN 1000000000000
 
 # A homebrew program, through the BIOS's kernel
 build/release/src/ps2emu --bios bios/SCPH-39001.BIN --elf roms/basic.elf --host roms 3000000000
 
 # The BIOS's menu in the reference: slow, with every measured timing
-build/release/src/ps2emu --reference --stats --config build/console.cfg \
+build/release/src/ps2emu --reference --stats --config build/checks/console.cfg \
     --bios bios/SCPH-39001.BIN 4000000000
 ```
 
-The last number is how many EE cycles to run; the EE runs at 294,912,000 a second. Without
+`scripts/check-system` makes `build/checks/console.cfg`, the console's settings with the
+first-run screens done, the first time it runs. The last number is how many EE cycles to run; the EE runs at 294,912,000 a second. Without
 `--reference`, the playable emulator runs: four domains on threads, the JITs and the GPU.
 `ps2emu` with no arguments lists every option. The useful ones:
 
@@ -212,37 +213,45 @@ stops or draws wrongly, and the traps found so far.
 
 ## Documents
 
+What the project is and how it stands:
+
 - [Three layers](docs/layers.md): the documentation, the reference and the playable emulator,
   the rules each follows, and what's open.
-- [A third machine: realtime](docs/realtime-mode.md): a looser machine for real speed, its
-  shortcuts licensed one by one and measured against the exact two, with the licences taken.
-- [Granularity](docs/granularity.md): one machine at three grains, the reference finest, realtime
-  coarsest, the playable emulator a tuned midpoint; and the ideas for getting there.
-- [Real time](docs/realtime.md): what's been done towards real speed, each step bounded first,
-  and where it stands; [VU1's programs, compiled whole](docs/vu-programs.md): the design and
-  stages of VU1's compiler.
 - [Architecture](docs/architecture.md): the design as built.
-- [Plan](docs/plan.md): the milestones, what's done and what's next, and setup in more detail.
-- [Starting over](docs/starting-over.md): the PS2 as a network of units and links, and what
-  we'd build again knowing what we know now.
-- [Discoveries](docs/discoveries.md): everything that turned out differently from expected,
-  kept as the work goes.
+- [Plan](docs/plan.md): what's built, everything still open, and setup in more detail.
+- [Speed](docs/speed.md): where it stands, what gave it, what was measured and not taken, and
+  the choices left.
 - [Testing and tooling](docs/testing.md): what holds the emulator to its references, the tools
   for the console, and how to look into a fault.
-- [Accuracy testing](docs/accuracy-testing.md): how the console's answers are chosen, taken and
-  kept, and [Accuracy status](docs/accuracy-status.md): how closely the emulator matches them.
+
+What the console does:
+
 - [GS hardware](docs/hardware/gs-hardware.md), [VU1 hardware](docs/hardware/vu-hardware.md),
   [IPU hardware](docs/hardware/ipu-hardware.md), [VIF hardware](docs/hardware/vif-hardware.md),
   [IOP hardware](docs/hardware/iop-hardware.md), [SPU2 hardware](docs/hardware/spu2-hardware.md) and
   [EE hardware](docs/hardware/ee-hardware.md): what was measured on a real PS2, for anyone writing
   for it or emulating it.
+- [Accuracy testing](docs/accuracy-testing.md): how the console's answers are chosen, taken and
+  kept, and [Accuracy status](docs/accuracy-status.md): how closely the emulator matches them.
+- [Discoveries](docs/discoveries.md): everything that turned out differently from expected,
+  kept as the work goes.
+
+Designs, each with its stages as built:
+
+- [A third machine: realtime](docs/realtime-mode.md): a looser machine for real speed, its
+  shortcuts licensed one by one and measured against the exact two, with the licences taken.
+- [Granularity](docs/granularity.md): one machine at three grains, the reference finest, realtime
+  coarsest, the playable emulator a tuned midpoint; and the ideas for getting there.
+- [The JIT's IR](docs/jit-ir.md): one intermediate form for the EE's and the VUs' compilers,
+  with x86-64 and AArch64 back ends; and [VU1's programs, compiled whole](docs/vu-programs.md).
+
+What was tried, and how it got here:
+
 - [Experiments](experiments/README.md): code tried and taken out again, as diffs with what each
   showed, and the scripts that fitted the hardware's rules to the console's answers.
-- [Decoupling](docs/decoupling.md): how the threads were taken out of lockstep, and what held
-  them back, and [Rethinking time](docs/rethinking-time.md): what the clock limits, and the
-  EE's timing, from measuring it to building it in.
-- [The graphics domain](docs/graphics-domain.md): where VIF1's, VU1's and the GIF's time goes,
-  and what each change to it was worth.
+- [History](docs/history/README.md): the milestones as they went, and the designs whose work is
+  done or that later ones replaced: the PS2 as a network, the EE running ahead, the graphics
+  domain's time, rethinking time, and the work towards real time.
 
 ## Licence
 

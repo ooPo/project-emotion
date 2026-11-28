@@ -5,7 +5,7 @@ design as built limits, whether threading is worth keeping, and a better way to 
 step. It follows [starting-over.md](starting-over.md), which led to M8's clock, and
 [decoupling.md](decoupling.md), which planned the promises below.
 
-[layers.md](layers.md) (2026-11-18) supersedes the plan below where they differ: the JIT is no
+[layers.md](../layers.md) (2026-11-18) supersedes the plan below where they differ: the JIT is no
 longer held cycle for cycle to the interpreter, and the lookahead and threads belong to the
 playable layer, not the reference, which is `--reference`, one domain, rather than one thread
 with a lookahead of 512. Its order of work is done; the promises below are still open, and
@@ -120,7 +120,7 @@ shorter lookahead is probably the nearer of the two, but that should be measured
 ## The SIF on the console
 
 `scripts/sif-probe` then timed round trips from the EE to the IOP on the console (medians, EE
-cycles; [discoveries.md](discoveries.md#how-long-the-ee-waits-for-the-iop) has them all):
+cycles; [discoveries.md](../discoveries.md#how-long-the-ee-waits-for-the-iop) has them all):
 
 | Round trip | PS2 | Emulator, 8,192 | Emulator, 512 |
 |---|---|---|---|
@@ -136,7 +136,7 @@ the SIF's latency from the software's.
 
 ## The EE on the console
 
-`scripts/ee-timing` then timed the EE's own work ([ee-hardware.md](hardware/ee-hardware.md)). It's
+`scripts/ee-timing` then timed the EE's own work ([ee-hardware.md](../hardware/ee-hardware.md)). It's
 both faster and slower than the emulator's one cycle an instruction: two a cycle where instructions
 pair and hit the caches, and far more where they wait: a data cache miss about 37 cycles, an
 uncached load 30, a register read 10 to 84, a divide 37. Which way a game's code leans decides
@@ -152,7 +152,7 @@ reach the game's program 20 seconds sooner. The caches, stores, dual issue and t
 ## Building the EE's caches into the timing
 
 `src/ee/ee_cost_model.h` showed what the rest of the EE's timing would cost games
-([ee-hardware.md](hardware/ee-hardware.md)): up to 2.3 times the cycles charged now, mostly in data
+([ee-hardware.md](../hardware/ee-hardware.md)): up to 2.3 times the cycles charged now, mostly in data
 cache
 misses, with dual issue taking back a quarter to a third. The console's mixed pairs then showed
 that misses don't block (discoveries.md), so that overstates them. The plan for building it in:
@@ -177,7 +177,7 @@ that misses don't block (discoveries.md), so that overstates them. The plan for 
   times the host time where the EE is busy: Sonic's first 70 seconds at 29% of real speed,
   against 126%. Most of that is the timing's own work for each instruction, not calling it:
   issuing and retiring a run of integer instructions in one call, when nothing could stop it
-  partway, saved nothing. [layers.md](layers.md) then let the JIT go: it charges each block a
+  partway, saved nothing. [layers.md](../layers.md) then let the JIT go: it charges each block a
   cost worked out once, as it's compiled, from the same rules, and runs as fast as before.
 - **Order, as planned:** the timing core in the interpreter; then the JIT, held to the
   interpreter cycle for cycle on tests and games; then `--timed-ee` becomes the only timing, and

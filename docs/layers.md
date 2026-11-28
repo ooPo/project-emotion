@@ -6,7 +6,7 @@ ran four times slower, and the code got harder to follow with each step. That's 
 rule that no longer fits. The rule was that every engine must match the interpreter cycle for
 cycle. This document replaces it.
 
-[architecture.md](architecture.md) has the design as built, and [rethinking-time.md](rethinking-time.md)
+[architecture.md](architecture.md) has the design as built, and [rethinking-time.md](history/rethinking-time.md)
 has the work on time that led here. [realtime-mode.md](realtime-mode.md) (2026-11-26) adds a third
 machine beside the two, looser on purpose, held to them by measuring how far it moves, and
 [granularity.md](granularity.md) how the three could be one machine at three grains. The order of work below was done the same day, and "What's
@@ -235,7 +235,7 @@ slice is the reference's limit. Within one domain, what one process does reaches
 slice late, so the reference is exact to the guest only within a slice. Closing that means
 delivering what crosses between processes at its own time, rather than shortening the slice,
 which only makes the error smaller and the reference slower. It's the reference's version of
-the promises in [rethinking-time.md](rethinking-time.md). Closed since (step 9): the EE and the
+the promises in [rethinking-time.md](history/rethinking-time.md). Closed since (step 9): the EE and the
 IOP were the only processes, and the IOP is now a domain of its own.
 
 ## Order of work

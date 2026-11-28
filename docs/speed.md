@@ -1,0 +1,133 @@
+# Speed
+
+Where the emulator's speed stands, what gave it, what was measured and not taken, and what's
+left to choose between. This is the current state in one place; the designs and measurements it
+rests on are named at the end, and nothing here is new to them.
+
+## Where it stands
+
+The benchmark's scenes (`scripts/benchmark`), threaded, drawing on the GPU, on a Ryzen 7 5700X
+with an RTX 4060 Ti, on 2026-11-27 at commit `ee7f24c`. Speed is guest time over host time, so
+100% is real speed.
+
+| Scene | Playable | Realtime |
+|---|---|---|
+| Disgaea, the title's demo battle | 498% | 560% |
+| Sonic the Hedgehog, Green Hill Zone | 369% | 394% |
+| Katamari Damacy, the first level | 128% | 148% |
+| Tekken Tag Tournament, a fight | 127% | 132% |
+| Final Fantasy X, the blitzball film | 117% | 130% |
+| Final Fantasy X, the ruins | 108% | 122% |
+| Gran Turismo 4, a race | 54% | 59% |
+| Shadow of the Colossus, the opening | 51% | 58% |
+
+Every realtime frame is the playable machine's but Shadow of the Colossus's, which differs by an
+unlikeness of 0.000 (`scripts/outcome.py`). The reference runs games at 8% to 17% of real speed,
+on one thread, and isn't meant to be fast.
+
+## The rule
+
+A change for speed in the reference or the playable machine gives the same results: the unit
+tests, the JIT against the interpreter, every probe suite, the system checks and the scenes'
+frames. It's bounded before it's built, by switching the work off or doing it crudely and wrongly
+to see the most it could save, and kept if the scene it aims at gains 5% or more, or less where
+it makes the code simpler. What's built and falls short is kept as a diff in
+[experiments/](../experiments/README.md), not in the tree. The realtime machine is where
+exactness may be traded: each departure is a named licence, weighed by its gain against its
+complexity and against how far it moves the run from the playable machine's.
+
+## What gave it
+
+In the order built, with the scenes each moved most:
+
+| Change | Gain |
+|---|---|
+| The EE JIT, then the VU JIT, both held to the interpreters by random programs | The light scenes past real speed |
+| The GS quiet while its interrupts are masked, so the EE needn't wait for it | Katamari 154% to 177%, Sonic 185% to 264% |
+| Drawing on the GPU, in compute shaders, with the same pictures as the CPU's | Katamari's frames took 70 ms on eight threads |
+| Blocks linked to each other without a call into C++ | Tekken Tag 60% to 80%, Sonic 281% to 348% |
+| GS register writes sent between domains in batches | Katamari 228% to 243%, Disgaea 186% to 203% |
+| A sprite's reads and targets taken from its vertices, not the scissor | Gran Turismo 4 from 7.7%, once drawing's backlog was counted, to 51% |
+| VU0's programs run compiled when the EE waits for them | Tekken Tag 80% to 98% |
+| SYSCALL and BREAK taken without a C++ exception | Shadow of the Colossus 26.5% to 31.9% |
+| The display reading only the lines it shows; texture reads bounded by REGION_CLAMP | Tekken Tag 68% to 112% |
+| The scheduler's events in a vector of plain data | 2% to 5% in every scene but Sonic's |
+| The IR, and MMI, COP2's moves and the rest compiled through it | Final Fantasy X 3% to 4%; AArch64 as a second back end, not a second JIT |
+| VU1's programs compiled whole, flags and the checks for Q and P only where they're seen, XGKICK at the console's pace | Shadow of the Colossus 42% to 45%, Final Fantasy X's ruins 91% to 96% |
+| Values that live past a group kept in registers | The scenes as measured on 2026-11-27, above |
+
+## What holds the two heavy scenes
+
+In Shadow of the Colossus and Gran Turismo 4 the EE and the graphics domain (VIF1, VU1 and the
+GIF) take turns, as the games' own code makes them: the EE starts a transfer and polls until VU1
+is done with it, and VU1 has nothing to do while the EE runs the game. So a run takes about the
+EE's work plus the graphics domain's while it holds the EE.
+
+- In Shadow of the Colossus the EE runs 74% of the time and is held 26%. With the graphics
+  domain's work made free it would reach about 60% of real speed: the two sides are near
+  balanced, and real time needs both about twice as fast.
+- Neither side has one large cost left. The graphics domain's work is spread over VU1's compiled
+  code, VIF1, the GIF, PATH1, messages and the scheduler. The EE's is spread over compiled code,
+  the JIT's dispatch (about 10%), calls to the interpreter and slow loads.
+- At about 7 ns of host time for each pair of VU1 instructions, VU1's code alone keeps Shadow of
+  the Colossus near real speed.
+
+## Measured and not taken
+
+| Idea | What it came to |
+|---|---|
+| The graphics domain promising when it could next interrupt the EE | Built and exact, no faster: the EE's waits moved into reads of VPU_STAT |
+| The GIF moved beside the GS | A few percent in most scenes, Shadow of the Colossus 21.5% down to 17.5% |
+| Skipping loops that wait on a timer or a status register; batching stream items | Each exact, none measurably faster |
+| Traces across blocks in the EE JIT | Built twice, exact, and no faster or slower: what a trace saves the host already predicts |
+| Values kept across a block (the stage 3 pass) | Sonic 5%, the rest nothing |
+| COP0's moves compiled | Shadow of the Colossus under 1% |
+| VU1's operands kept in host form across a region | About 1.6 s of 36.4 s left to save, for a second version of every block |
+| VU1 in longer bursts; ACC kept in a register | No difference |
+| Data moved coarsely but exactly: VIF1, PATH1 and the GIF in larger steps | 6.3% of Shadow of the Colossus's graphics work at most |
+| VU1's programs taking no guest time | Shadow of the Colossus a third slower: the EE meets the graphics side sooner and more often |
+| A lag on what the graphics side sends the EE | The games wait for those signals, so they slow by as much in guest time |
+
+## The realtime machine
+
+`--realtime` is the playable machine with licences ([realtime-mode.md](realtime-mode.md)), and is
+as deterministic as the other two. Two are taken:
+
+- **A lookahead of 16,384 EE cycles** rather than 8,192: 2% to 11%, every frame the playable
+  machine's. At 32,768 Gran Turismo 4's race began 15 seconds early, which only the frame showed.
+- **Coarser steps** for VIF1, VU1's bursts, PATH1, the GIF and the DMAC: with the lookahead,
+  the table at the top.
+
+## What's left to choose between
+
+Nothing below is planned; each is a decision about what the project wants.
+
+1. **Stop here.** The exact machines are for accuracy, six of the benchmark's eight scenes run at
+   real speed or better, and the two that don't run at half.
+2. **The EE's view of the graphics side moved apart from it**, in realtime: VIF1's DMA done on
+   the EE's side once its data is taken, and the graphics side's registers read as they stood a
+   fixed lag earlier. Bounded at perfect overlap of the two threads: Shadow of the Colossus about
+   55% rather than 45%, Gran Turismo 4 about 66% rather than 47%. The largest change to the
+   machine since its domains, and still not real time.
+3. **Coarser grain, paid by the item**, in realtime ([granularity.md](granularity.md), A2): a
+   message for each GS register written, a callback for each quadword, VIF1's and the GIF's
+   loops a word at a time. Then a bulk graphics executor (C7), whose ceiling was put at about 69%
+   for Shadow of the Colossus and 77% for Gran Turismo 4, where the EE becomes the limit.
+4. **Many small changes on both sides**, each under the 5% bar, which the rule above refuses in
+   the exact machines.
+
+## Where the detail is
+
+- [realtime-mode.md](realtime-mode.md): the realtime machine, its licences, bounds and
+  divergence.
+- [granularity.md](granularity.md): one machine at three grains, and the ideas for going
+  coarser.
+- [jit-ir.md](jit-ir.md) and [vu-programs.md](vu-programs.md): the IR and its back ends, and
+  VU1's whole-program compiler, each with its stages as built.
+- [experiments/README.md](../experiments/README.md): every change tried and taken out, as a diff
+  with what it showed.
+- [history/](history/README.md): [realtime.md](history/realtime.md), the work towards real time
+  in the exact machines, step by step; [graphics-domain.md](history/graphics-domain.md) and
+  [decoupling.md](history/decoupling.md), the graphics domain's time and the EE running ahead;
+  [milestones.md](history/milestones.md), M9's measurements as they were taken.
+- [testing.md](testing.md): the benchmark, `scripts/profile-scenes` and `scripts/profile-phases`.

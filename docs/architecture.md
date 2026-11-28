@@ -2,12 +2,12 @@
 
 This records the design decisions behind the emulator. It's an educational
 project, so clear structure comes before raw speed. See [plan.md](plan.md) for
-the build order. [layers.md](layers.md) sets the project's three layers (documentation, a
+what's built and what's open. [layers.md](layers.md) sets the project's three layers (documentation, a
 reference implementation, and a playable emulator held to it by outcomes), which this design
 follows.
 
 M8 replaced the lockstep clock of M6 and M7 with units that synchronise only through links;
-[starting-over.md](starting-over.md) explains why. The playable machine is four domains: the
+[starting-over.md](history/starting-over.md) explains why. The playable machine is four domains: the
 EE's, the IOP's, VU1 with VIF1 and the GIF, and the GS. The three followers have threads of
 their own; with `--one-thread`, the EE's thread runs them all. Either way the results are the
 same. `--reference` instead puts every device but the IOP's in the EE's domain, with the IOP's a
@@ -113,7 +113,7 @@ rules. In brief:
   bound the receiver at all.
 - A follower that can't send the leader anything until the leader changes it
   is quiet, and doesn't bound the leader: the GS, while IMR masks every
-  interrupt it raises. See [decoupling.md](decoupling.md).
+  interrupt it raises. See [decoupling.md](history/decoupling.md).
 - Any number of threads can run the followers, the leader's included, since
   which thread runs a step doesn't change what it does.
 - Waits spin briefly, then back off to sleeping.
@@ -143,7 +143,7 @@ doesn't depend on host rendering speed.
 ## M8's clock, as built
 
 M8 replaced the lockstep clock of M6 and M7 with this one; see
-[starting-over.md](starting-over.md) for why. It lives in `src/sim/clock.h`.
+[starting-over.md](history/starting-over.md) for why. It lives in `src/sim/clock.h`.
 
 **A leader and followers.** The EE's domain leads. Every other domain follows it: the GS, VU1
 with VIF1, and the IOP. Each domain publishes how far it has run, and none waits at a boundary.

@@ -1,7 +1,11 @@
 # The JIT's IR
 
 A design, 2026-11-24, for step 3 of M9's plan: an intermediate representation between decoding
-guest code and generating host code. Nothing here is built yet. It serves two ends, which Naomi
+guest code and generating host code. It's built: the EE's and the VUs' JITs both write the IR
+(`src/jit/`), with x86-64 and AArch64 back ends, the second run only under qemu so far. "Progress"
+and "Stage 6, progress" record each stage as it went; traces (stage 4) and the pass that keeps
+values across a block (stage 3) were measured and not taken. The text before them is the design
+as written. It serves two ends, which Naomi
 set: the emulator must run on AArch64, and it must get faster.
 
 ## Why, as measured

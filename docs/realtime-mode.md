@@ -1,7 +1,8 @@
 # A third machine: realtime
 
-A design, 2026-11-26. Nothing here is built yet. [layers.md](layers.md) has the documentation,
-the reference and the playable emulator; [realtime.md](realtime.md) has the work towards real
+A design, 2026-11-26, since built: `--realtime` is `make_realtime()`, with the two licences
+under "Licences taken". [layers.md](layers.md) has the documentation,
+the reference and the playable emulator; [realtime.md](history/realtime.md) has the work towards real
 speed so far, and where it stopped. This adds a third machine beside the two, looser than the
 playable one on purpose, with the other two kept as they are and used to measure how far it has
 moved from them.
@@ -10,7 +11,7 @@ moved from them.
 
 After VU1's programs were compiled whole (vu-programs.md), FFX's film, Katamari, Tekken Tag,
 Disgaea and Sonic run at real speed or faster and FFX's ruins at 96%, but SotC's opening runs at
-44.5% and GT4's race at 47%. Every lever left was bounded (realtime.md, "Where it stands"): the
+44.5% and GT4's race at 47%. Every lever left was bounded (history/realtime.md, "Where it stands"): the
 graphics domain's remaining work is spread thin, coarser data movement done exactly is worth
 about 6%, and the EE's work is spread as thinly. In SotC the EE and the graphics domain take
 turns, as the game's own code makes them: with graphics work made free, SotC would reach about

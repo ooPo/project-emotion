@@ -1,8 +1,9 @@
 # Granularity: one machine, three settings
 
-A design and a list of ideas, 2026-11-26, to be measured and built over time. Nothing here is
-built yet. [layers.md](layers.md) has the reference and the playable machine,
-[realtime-mode.md](realtime-mode.md) the realtime machine, and [realtime.md](realtime.md) the
+A design and a list of ideas, 2026-11-26, to be measured and built over time. Of it, A1
+(coarser steps) is built, as a licence of the realtime machine, and B4 was measured and closed;
+"Order of work" at the end has where each idea stands. [layers.md](layers.md) has the reference and the playable machine,
+[realtime-mode.md](realtime-mode.md) the realtime machine, and [realtime.md](history/realtime.md) the
 bounds that led here: every lever on the machines as they are was found small, because the cost
 is in how finely they model the PS2, spread over every part, not in any one of them.
 
@@ -263,7 +264,7 @@ go (realtime-mode.md, "Saved states"). *First:* none needed; it's built when the
 worth watching.
 
 **C9. The graphics domain as a pipeline.** VIF1, VU1 and the GIF as three domains on three threads,
-with the clock's queues between them. Bounded at 13% to 19% before (graphics-domain.md), when
+with the clock's queues between them. Bounded at 13% to 19% before (history/graphics-domain.md), when
 every quadword was a message; with realtime's quanta the messages are few. The same code, another
 layout, as `--one-thread` is now. *First:* after A1 and A2, the same bound again.
 

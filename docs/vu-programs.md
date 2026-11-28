@@ -1,7 +1,8 @@
 # VU1's microprograms, compiled whole
 
-A design, 2026-11-25, for the first of [realtime.md](realtime.md)'s larger changes. Nothing here
-is built yet. VU1's code is compiled a block at a time now (`src/vu/vu_jit.cpp`, through the IR):
+A design, 2026-11-25, for the first of [realtime.md](history/realtime.md)'s larger changes. Stages 1, 3
+and 4 are built and stage 2 was set aside, as the sections from "Stage 1, as built" on record;
+the text before them is the design as written, before any of it existed. VU1's code was then compiled a block at a time (`src/vu/vu_jit.cpp`, through the IR):
 a block ends at every branch and its delay slot, at XGKICK and at the E bit, and blocks are
 linked so that one goes on into the next within a burst. This compiles instead the whole of what
 a program can reach from where it starts, with what's known about it from end to end.
@@ -37,7 +38,7 @@ A block can't drop these because it can't see past its own end, and VU1's blocks
 flags kept until something reads them saved 1.1%, as nearly every pair is within four of a
 block's end, whose flags the next block may test; host form is known only from a block's start.
 Seen whole, a program shows which flags are read and where, which registers are in host form at
-each point, and where Q or P can land. What it could save, as estimated in realtime.md: about
+each point, and where Q or P can land. What it could save, as estimated in history/realtime.md: about
 1.5 s of the flags, 1.2 of the conversions, 1.5 of the checks for Q and P, and 2.5 of going in
 and out: about 7 seconds, 18% of the graphics work.
 

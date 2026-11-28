@@ -2426,7 +2426,7 @@ the core then steps. SotC's opening ends on the same frame both ways. It costs t
 feeds VU1 as it runs, since VU1's bursts are then a few cycles long: Katamari's first level went
 from 64% to 52% of real speed, FFX's ruins from 76% to 64%, GT4's race from 51% to 40% and SotC's
 opening from 34% to 20%; the rest are unchanged. Letting VU1 run long bursts again, exactly, needs
-VIF1's writes to carry their times to VU1's loads ([rethinking-time.md](rethinking-time.md)).
+VIF1's writes to carry their times to VU1's loads ([rethinking-time.md](history/rethinking-time.md)).
 
 Undone on 2026-11-18 for the JIT, which is the playable emulator's and may differ in time
 ([layers.md](layers.md)): compiled blocks run whole again, and SotC's opening may end a moment

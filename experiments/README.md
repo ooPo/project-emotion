@@ -78,7 +78,7 @@ asked for, GT4's 20 s made 15.2 MB of VU1 code for 267 regions of 4,607 blocks, 
 for 275 blocks; on one thread GT4 77.7 s without against 81.2 s with, SotC 84.4 s against 86.2 s.
 With each block of a region an entry into it, both 83.3 s / 83.4 s (SotC) and 77.9 s (GT4).
 
-## 2026-11-25 (docs/realtime.md)
+## 2026-11-25 (docs/history/realtime.md)
 
 | File | Applies to | What it is | What it showed |
 |---|---|---|---|
@@ -172,7 +172,7 @@ the state's registers in values across blocks (Sonic +5%, others flat), held for
 |---|---|
 | `logo-debug.patch` | 2026-11-17: the EE interpreter's waits, by mask (`PS2EMU_WAITS`) |
 
-## Patches (docs/plan.md, M9; docs/decoupling.md)
+## Patches (docs/history/milestones.md, M9; docs/history/decoupling.md)
 
 `patches/timer-wait-skip.patch` and `patches/repeating-pass-skip.patch`: the cheap wins of
 2026-11-13, exact and no faster. `patches/vif-expectations.patch`: built, exact, no faster.

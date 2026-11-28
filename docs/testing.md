@@ -304,7 +304,7 @@ its clock together, on the host's monotonic clock, and sorts each sample by what
 doing then, giving what each domain does while it holds the EE up (and the EE while the graphics
 domain waits on it), which is the only work that, made faster, makes a run faster. Counting what each part does, and timing
 each scheduler event with the cycle counter, has found more than reading profiles: see
-[graphics-domain.md](graphics-domain.md).
+[graphics-domain.md](history/graphics-domain.md).
 
 **Profiles to keep:** `scripts/profile-capture` records every benchmark scene in both layers, the
 reference for 6 s of guest time and the playable emulator for the scene's span, from the scenes'

@@ -2,7 +2,7 @@
 
 A design, 2026-11-25, for the playable emulator to run the heaviest scenes at the console's speed
 without giving up what it's held to. Nothing here is built yet. It starts from measurements, as
-[jit-ir.md](jit-ir.md) did, because the last round of small changes showed that guesses about
+[jit-ir.md](../jit-ir.md) did, because the last round of small changes showed that guesses about
 where the time goes were wrong more often than right.
 
 ## Where it stands
@@ -91,7 +91,7 @@ syscalls, and the FPU's and COP2's branches.
 
 ## What must stay true
 
-From [layers.md](layers.md), which already gives the playable emulator room for this:
+From [layers.md](../layers.md), which already gives the playable emulator room for this:
 
 - **The work is exact.** Registers, memory and VRAM come out as the reference's would from the
   same inputs. Fast floats stay within their bound.
@@ -301,7 +301,7 @@ So the first two, about a third of the graphics work between them, help every ga
 on VU1; for SotC they leave the graphics side short of real time on this host, where its own
 game runs VIF1 and VU1 in turn. The third is for GT4, after them.
 
-The first is designed in [vu-programs.md](vu-programs.md).
+The first is designed in [vu-programs.md](../vu-programs.md).
 
 ### 3. Data moved a transfer at a time
 

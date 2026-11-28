@@ -5,8 +5,8 @@ first speed work in M7, when the emulator ran its benchmark scenes at roughly re
 16-thread host and mostly sat waiting. It records why, and the idea that should shape what
 comes next: the PS2 is a network, and the emulator should be one too.
 
-See [architecture.md](architecture.md) for the design as built, [plan.md](plan.md) for the
-milestone that follows from this, and [discoveries.md](discoveries.md) for the measurements
+See [architecture.md](../architecture.md) for the design as built, [plan.md](../plan.md) for the
+milestone that follows from this, and [discoveries.md](../discoveries.md) for the measurements
 behind it. [rethinking-time.md](rethinking-time.md) takes the next step back, after M8 and M9.
 
 ## Where we stood
@@ -141,7 +141,7 @@ renderer that works out every register for every pixel.
 
 ## The lesson
 
-[architecture.md](architecture.md) said it from the first day: *the code should have the shape
+[architecture.md](../architecture.md) said it from the first day: *the code should have the shape
 of the hardware*, and *communication is the sync point; parts run freely between
 communications.* The principles were right. The implementation drifted from them: the shared
 clock grew into lockstep, and events grew dense, one reasonable step at a time, with nothing to
