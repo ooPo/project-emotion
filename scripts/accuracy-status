@@ -161,19 +161,30 @@ def write(results, families, fast_path_note, output):
         "",
         "## Summary",
         "",
-        "| Family | Suites kept | Matching the PS2 fully |",
-        "|---|---|---|",
+        "| Family | Suites kept | Matching the PS2 fully | | 99% or more | |",
+        "|---|--:|--:|--:|--:|--:|",
     ]
-    all_suites = all_full = 0
+
+    def share(count, of):
+        return f"{100 * count // of}%" if of else ""
+
+    totals = [0, 0, 0]
     for family in families:
         suites = saved_suites(family)
-        full = sum(1 for s in suites if (r := results.get((family, s))) and
-                   r["matching"] == r["total"])
-        all_suites += len(suites)
-        all_full += full
-        lines.append(f"| {FAMILIES[family][0]} | {len(suites)} | {full} |")
-    lines.append(f"| **All** | **{all_suites}** | **{all_full}** |")
-    lines += ["", f"Plus {len(BY_HAND)} probes checked by hand (below).", ""]
+        found = [r for s in suites if (r := results.get((family, s)))]
+        full = sum(1 for r in found if r["matching"] == r["total"])
+        # Whole numbers only, so that 99% means no more than one value in a hundred differs
+        close = sum(1 for r in found if 100 * r["matching"] >= 99 * r["total"])
+        totals = [totals[0] + len(suites), totals[1] + full, totals[2] + close]
+        lines.append(f"| {FAMILIES[family][0]} | {len(suites)} | {full} | "
+                     f"{share(full, len(suites))} | {close} | {share(close, len(suites))} |")
+    lines.append(f"| **All** | **{totals[0]}** | **{totals[1]}** | "
+                 f"**{share(totals[1], totals[0])}** | **{totals[2]}** | "
+                 f"**{share(totals[2], totals[0])}** |")
+    lines += ["", "\"99% or more\" counts the suites where at least 99 of every 100 values match, "
+              "the full matches among them. A suite's unit is its own (pixels, registers, "
+              "samples), so the share says how many suites are close, not how many values.", ""]
+    lines += [f"Plus {len(BY_HAND)} probes checked by hand (below).", ""]
 
     for family in families:
         title, what, _, _ = FAMILIES[family]

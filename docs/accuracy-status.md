@@ -1,6 +1,6 @@
 # Accuracy status
 
-Written by `scripts/accuracy-status` on 2026-11-28, at commit `b0fbac2`. Don't edit it by hand: run the script again. [accuracy-testing.md](accuracy-testing.md) says how probes are made and what these numbers mean; [tests/hardware/README.md](../tests/hardware/README.md) describes each probe and its files.
+Written by `scripts/accuracy-status` on 2026-11-28, at commit `f90d43a`. Don't edit it by hand: run the script again. [accuracy-testing.md](accuracy-testing.md) says how probes are made and what these numbers mean; [tests/hardware/README.md](../tests/hardware/README.md) describes each probe and its files.
 
 Every row is a suite whose answers from a real PS2 are kept in `tests/hardware/results`, replayed through the emulator's reference (`--reference`: the EE and VUs interpreted, the EE's measured timing, exact floats, the GS drawing on the CPU) and compared value by value. "Differ" counts what the emulator gets wrong, in the suite's own unit; many are known and written up as open in the hardware docs.
 
@@ -8,17 +8,19 @@ Checked with the JIT and the Vulkan renderer on 2026-11-28: identical on every s
 
 ## Summary
 
-| Family | Suites kept | Matching the PS2 fully |
-|---|---|---|
-| GS drawing | 141 | 92 |
-| Whole GS frames | 3 | 1 |
-| GIF | 10 | 9 |
-| VUs | 50 | 30 |
-| IPU | 29 | 24 |
-| VIF | 17 | 12 |
-| IOP | 12 | 8 |
-| CPUs | 4 | 1 |
-| **All** | **266** | **177** |
+| Family | Suites kept | Matching the PS2 fully | | 99% or more | |
+|---|--:|--:|--:|--:|--:|
+| GS drawing | 141 | 92 | 65% | 141 | 100% |
+| Whole GS frames | 3 | 1 | 33% | 3 | 100% |
+| GIF | 10 | 9 | 90% | 9 | 90% |
+| VUs | 50 | 30 | 60% | 30 | 60% |
+| IPU | 29 | 24 | 82% | 25 | 86% |
+| VIF | 17 | 12 | 70% | 12 | 70% |
+| IOP | 12 | 8 | 66% | 8 | 66% |
+| CPUs | 4 | 1 | 25% | 2 | 50% |
+| **All** | **266** | **177** | **66%** | **230** | **86%** |
+
+"99% or more" counts the suites where at least 99 of every 100 values match, the full matches among them. A suite's unit is its own (pixels, registers, samples), so the share says how many suites are close, not how many values.
 
 Plus 3 probes checked by hand (below).
 
