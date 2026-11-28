@@ -3046,6 +3046,23 @@ rounding, and "the top right pixel of a 2x2 block" was half of a block of four. 
 with settings drawn at random found, on its first run, that the fitting frames had never used
 the bilinear filters.
 
+### Bilinear filtering rounds twice, and no test texture could see it
+
+*Measured.* Bilinear filtering had been "confirmed on every pixel" since the first week of
+probes: four texels, two 4-bit weights, one shift by 8. It was confirmed with a checker
+texture, whose red varies across and green down, and with a texture of each texel's own
+coordinates, the same. For a channel that varies one way only, filtering across and then down
+with a cut between is the same number as one shift at the end. A PS2 cuts between: across
+first, to a whole number, then down. With a texture of random colours the old rule was a step
+too high in 10,808 of 16,384 sprites, so in most filtered pixels of every game
+([gs-hardware.md](hardware/gs-hardware.md#bilinear-filtering)). What gave it away was 116
+pixels of the mipmap suites, where a small level's texels blend with the marked ones beside
+them and so differ both ways.
+
+**Lesson:** a test pattern chosen to make one thing easy to read can make another impossible
+to see. Each stage of a rule needs inputs that vary in every way that stage could care about,
+and "every pixel of the suite matches" says only what the suite's texture could show.
+
 ## Still unexplained
 
 Each part's open questions are kept with what's known of it:

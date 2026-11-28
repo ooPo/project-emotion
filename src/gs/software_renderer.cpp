@@ -613,10 +613,13 @@ private:
         const Rgba c01 = texel_at(mip, xs[0], ys[1]);
         const Rgba c11 = texel_at(mip, xs[1], ys[1]);
 
+        // Across first, each row cut to a whole number, then down: with four texels that all
+        // differ, one shift at the end is a step too high in two pixels of three
+        // (experiments/models/bilinear-order.py).
         const auto filter = [&](s32 a, s32 b, s32 c, s32 d) {
-            const s32 top = a * (16 - wu) + b * wu;
-            const s32 bottom = c * (16 - wu) + d * wu;
-            return (top * (16 - wv) + bottom * wv) >> 8;
+            const s32 top = (a * (16 - wu) + b * wu) >> 4;
+            const s32 bottom = (c * (16 - wu) + d * wu) >> 4;
+            return (top * (16 - wv) + bottom * wv) >> 4;
         };
 
         return {filter(c00.r, c10.r, c01.r, c11.r), filter(c00.g, c10.g, c01.g, c11.g),

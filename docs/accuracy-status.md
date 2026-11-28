@@ -1,6 +1,6 @@
 # Accuracy status
 
-Written by `scripts/accuracy-status` on 2026-11-28, at commit `fed8fb2`. Don't edit it by hand: run the script again. [accuracy-testing.md](accuracy-testing.md) says how probes are made and what these numbers mean; [tests/hardware/README.md](../tests/hardware/README.md) describes each probe and its files.
+Written by `scripts/accuracy-status` on 2026-11-28, at commit `b0fbac2`. Don't edit it by hand: run the script again. [accuracy-testing.md](accuracy-testing.md) says how probes are made and what these numbers mean; [tests/hardware/README.md](../tests/hardware/README.md) describes each probe and its files.
 
 Every row is a suite whose answers from a real PS2 are kept in `tests/hardware/results`, replayed through the emulator's reference (`--reference`: the EE and VUs interpreted, the EE's measured timing, exact floats, the GS drawing on the CPU) and compared value by value. "Differ" counts what the emulator gets wrong, in the suite's own unit; many are known and written up as open in the hardware docs.
 
@@ -10,7 +10,7 @@ Checked with the JIT and the Vulkan renderer on 2026-11-28: identical on every s
 
 | Family | Suites kept | Matching the PS2 fully |
 |---|---|---|
-| GS drawing | 139 | 89 |
+| GS drawing | 141 | 92 |
 | Whole GS frames | 3 | 1 |
 | GIF | 10 | 9 |
 | VUs | 50 | 30 |
@@ -18,7 +18,7 @@ Checked with the JIT and the Vulkan renderer on 2026-11-28: identical on every s
 | VIF | 17 | 12 |
 | IOP | 12 | 8 |
 | CPUs | 4 | 1 |
-| **All** | **264** | **174** |
+| **All** | **266** | **177** |
 
 Plus 3 probes checked by hand (below).
 
@@ -35,6 +35,8 @@ Measures coverage, colour, depth, texturing, filtering, mipmaps, blending, fog, 
 | `bent-left-ramps-3` | 10 of 131,072 pixels differ (99.99% match) |
 | `bent-left-ramps-down` | 48 of 131,072 pixels differ (99.96% match) |
 | `bent-left-ramps-far` | ✓ all 131,072 pixels |
+| `bilinear-random-texels` | ✓ all 131,072 pixels |
+| `bilinear-random-texels-2` | 3 of 131,072 pixels differ (100.00% match) |
 | `bilinear-sprites` | ✓ all 131,072 pixels |
 | `bilinear-stq` | ✓ all 131,072 pixels |
 | `bilinear-stq-signs` | ✓ all 131,072 pixels |
@@ -95,8 +97,8 @@ Measures coverage, colour, depth, texturing, filtering, mipmaps, blending, fog, 
 | `long-sprites-whole-steps` | ✓ all 131,072 pixels |
 | `low-right-ramps` | ✓ all 131,072 pixels |
 | `low-right-ramps-down` | 386 of 131,072 pixels differ (99.71% match) |
-| `marked-bilinear-mipmaps` | 94 of 131,072 pixels differ (99.93% match) |
-| `marked-mipmaps` | 22 of 131,072 pixels differ (99.98% match) |
+| `marked-bilinear-mipmaps` | ✓ all 131,072 pixels |
+| `marked-mipmaps` | ✓ all 131,072 pixels |
 | `odd-textures` | 1,148 of 147,456 pixels differ (99.22% match) |
 | `primitive-kinds` | 15 of 131,072 pixels differ (99.99% match) |
 | `q-ramps` | ✓ all 131,072 pixels |

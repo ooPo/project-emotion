@@ -528,8 +528,18 @@ Confirmed on every pixel of the 128 small sprites:
 - Texel centres sit at half a texel, so the filter starts from `u - 0.5` and `v - 0.5`.
 - The left and top texels are those coordinates rounded down, and the weights are the four
   bits below: `wu = floor(frac(u - 0.5) * 16)`, and the same for `wv`.
-- Each channel is `((c00 * (16 - wu) + c10 * wu) * (16 - wv) + (c01 * (16 - wu) + c11 * wu) *
-  wv) >> 8`.
+- Each channel is filtered across first, each row cut to a whole number, and then down:
+  `top = (c00 * (16 - wu) + c10 * wu) >> 4`, `bottom` the same of `c01` and `c11`, and the
+  channel `(top * (16 - wv) + bottom * wv) >> 4`.
+
+The last was `>> 8` once at the end until 2026-11-28, which every suite then kept agreed with:
+their textures, the checker and the one holding each texel's own coordinates, vary one way
+only in each channel, and for those the two are the same. A texture of random colours
+(`bilinear-order.py`, `bilinear-random-texels`) tells them apart: of 16,384 sprites each at
+a U and V of its own, one shift at the end gets 5,576 and across-then-down all of them; down
+first gets 7,969, and rounding the middle step under 3,000. It was looked for because random
+triangles over the marked mipmap levels, where a level's texels are blended with the marked
+ones beside it, stayed one step off in 116 pixels.
 
 ### Texture coordinates on triangles
 
@@ -756,8 +766,8 @@ Before 2026-11-28 this was "one level per 2x2 block, from its top right pixel, l
 8 bits and the level raised by 9/256": a fit to the crossings in `q-ramps`, which stood in for
 the table's rounding and for half of each block.
 
-**Not known:** the 116 pixels of random triangles over the marked levels that are still one
-step of colour off, all where two levels or four texels are blended.
+The 116 pixels then left, each one step of colour off, were bilinear filtering's own rounding
+("Bilinear filtering"); with that, both suites match fully.
 
 ### Filters without mipmaps
 
@@ -930,8 +940,7 @@ transfer in format 0x3F, which Ōkami sends.
 - **Where the starts of the 1/Q table's lines come from,** Q's gradient where it's steep, and
   a triangle whose Q changes sign ("S, T and Q"); whether REGION_REPEAT wraps bilinear's second
   texel at 8 too.
-- **Where the level of detail's steps for L of 0 and 1 come from,** and the last step of
-  colour in 116 pixels of the random mipmap suites ("Mipmaps").
+- **Where the level of detail's steps for L of 0 and 1 come from** ("Mipmaps").
 - **Texture coordinates off by one in a few pixels,** under bilinear filtering and the region
   modes.
 - **Z, fog and texture coordinates along lines.**

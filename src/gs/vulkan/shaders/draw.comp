@@ -595,9 +595,10 @@ ivec4 sample_level(Primitive p, uint level, int u, int v, bool linear) {
     const ivec4 c10 = texel_at(p, level, xs.y, ys.x);
     const ivec4 c01 = texel_at(p, level, xs.x, ys.y);
     const ivec4 c11 = texel_at(p, level, xs.y, ys.y);
-    const ivec4 top = c00 * (16 - wu) + c10 * wu;
-    const ivec4 bottom = c01 * (16 - wu) + c11 * wu;
-    return (top * (16 - wv) + bottom * wv) >> 8;
+    // Across first, each row cut to a whole number, then down, as the software renderer does.
+    const ivec4 top = (c00 * (16 - wu) + c10 * wu) >> 4;
+    const ivec4 bottom = (c01 * (16 - wu) + c11 * wu) >> 4;
+    return (top * (16 - wv) + bottom * wv) >> 4;
 }
 
 ivec4 sample_texture(Primitive p, int u, int v, int lod) {

@@ -1,9 +1,9 @@
 basic 0xfe9f3f51eac60eab
 bigtex 0xc13a6c22b4f97066
-coverflow 0x47371f6c7a519f8d
+coverflow 0x5223a45e07157c45
 disc-cd 0x2566cd109bc4656b
 disc-cd-loaded 3309226164
 disc-dvd 0x18f0e6db88b849cb
 disc-dvd-loaded 3414281280
-disc-logo 0xdf273c8129b440a8
-menu 0xa85c087fcbdf0c25
+disc-logo 0x992856d2ea19529b
+menu 0xb2255eaaecce9039

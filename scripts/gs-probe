@@ -595,6 +595,47 @@ def stq_far_pairs(seed):
     return pairs
 
 
+def random_bilinear(seed, kind):
+    """Bilinear filtering where all four texels differ: a 64x64 texture of random colours, and
+    16,384 sprites 4 pixels by 2, each at one U and V of its own (kind "grid"), or the cells'
+    random sprites and triangles with U and V or with S, T and Q (kind "cells"). The checker and
+    coordinate textures vary one way only, which hides the order the filter rounds in
+    (experiments/models/bilinear-order.py)."""
+    random_ = random.Random(seed)
+    commands = Commands()
+    setup(commands)
+    clear(commands)
+    textured(commands, [random_.randrange(1 << 24) | (0x80 << 24) for _ in range(4096)], True)
+    if kind == "grid":
+        scissor(commands, 0, 0, WIDTH - 1, HEIGHT - 1)
+        commands.reg(PRIM, SPRITE | TEXTURED | USE_UV)
+        color(commands, 0x80, 0x80, 0x80)
+        for index in range(128 * 128):
+            x, y = (index % 128) * 4, (index // 128) * 2
+            uv = random_.randrange(64 * 16) | (random_.randrange(64 * 16) << 16)
+            for vx, vy in ((x, y), (x + 4, y + 2)):
+                commands.reg(UV, uv)
+                vertex(commands, vx * 16, vy * 16)
+    else:
+        for index, (x, y) in enumerate(cells()):
+            scissor(commands, x, y, x + CELL - 1, y + CELL - 1)
+            shape = index % 3
+            commands.reg(PRIM, (SPRITE if shape == 0 else TRIANGLE) | TEXTURED |
+                         (0 if shape == 2 else USE_UV))
+            color(commands, 0x80, 0x80, 0x80)
+            for _ in range(2 if shape == 0 else 3):
+                if shape == 2:
+                    q = random_.uniform(0.25, 4.0)
+                    s_, t_ = random_.uniform(0, 1), random_.uniform(0, 1)
+                    commands.reg(ST, as_float_bits(s_ * q) | (as_float_bits(t_ * q) << 32))
+                    commands.reg(RGBAQ, 0x80808080 | (as_float_bits(q) << 32))
+                else:
+                    commands.reg(UV, random_.randrange(64 * 16) | (random_.randrange(64 * 16) << 16))
+                vertex(commands, *point_in(random_, x, y, index % 3))
+    commands.read(FRAME_PAGE, PSMCT32)
+    return commands
+
+
 def small_texture_edges(seed):
     """Bilinear filtering at and around the edges of textures 1 to 16 texels across, with REPEAT
     and CLAMP: sprites a few texels wide, magnified, over a texture whose red is 16 times a
@@ -2573,6 +2614,8 @@ SUITES = {
     "stq-grid-lines-2": lambda: stq_grid(stq_line_pairs("stq lines 2"), True),
     "stq-grid-far": lambda: stq_grid(stq_far_pairs("stq far")),
     "stq-grid-far-nearest": lambda: stq_grid(stq_far_pairs("stq far 2"), bilinear=False),
+    "bilinear-random-texels": lambda: random_bilinear(80, "grid"),
+    "bilinear-random-texels-2": lambda: random_bilinear(81, "cells"),
     "small-texture-edges": lambda: small_texture_edges(70),
     "small-texture-edges-2": lambda: small_texture_edges(71),
     "z-step-ramps": lambda: z_step_ramps(64, False),
