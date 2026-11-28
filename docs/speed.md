@@ -2,7 +2,7 @@
 
 Where the emulator's speed stands, what gave it, what was measured and not taken, and the plan
 from here. This is the current state in one place; the designs and measurements it
-rests on are named at the end, and nothing here is new to them.
+rests on are named at the end. The plan is this page's own.
 
 ## Where it stands
 
