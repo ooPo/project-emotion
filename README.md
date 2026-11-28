@@ -171,6 +171,9 @@ TFGH push the left and right sticks.
 
 ## Testing
 
+- `scripts/check` runs what a change should pass before it's committed: the build, the unit
+  tests, the system checks and the benchmark scenes, in about 8 minutes. `--full` adds the
+  sanitizers, the AArch64 build under qemu, the game outcomes and the VU1 captures, in about 34.
 - `ctest --preset release` runs about 900 unit tests, which need no BIOS, discs or console.
 - `scripts/check-system` boots the BIOS, discs made on the fly, gsKit samples and an MPEG stream
   in the reference, and compares frames with `tests/system/hashes.txt`; the playable

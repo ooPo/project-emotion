@@ -28,6 +28,16 @@ matches each of them.
 
 ## Everyday checks
 
+**Before a commit:** `scripts/check` builds the release preset and runs the unit tests, the system
+checks and the benchmark scenes below, one after another, in about 8 minutes, and says which
+passed. `scripts/check --full` adds the slow ones, in about 34 minutes: the unit tests under both
+sanitizers and built for AArch64 under qemu, those three side by side as each ends on one long
+test, then the game outcomes and the VU1 captures. Naming stages runs just those, as in
+`scripts/check tests asan`. A stage skips when the BIOS, the discs or the AArch64 tools aren't
+there. Each stage's output is in `build/check/<stage>.log`, and the end of a failing stage's is
+printed. The everyday run is for any change to `src/`; the full one for changes to threads, fibers,
+the clock, the JITs or their back ends, and before pushing.
+
 **Builds.** Every preset compiles through ccache. `cmake --build --preset dev` is the release code
 without link-time optimisation, for working: a clean build takes under a minute, and a few seconds
 with ccache warm. `release` adds link-time optimisation and is what `scripts/benchmark` times.

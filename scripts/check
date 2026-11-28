@@ -1,0 +1,155 @@
+#!/usr/bin/env python3
+"""Runs the checks a change should pass before it's committed, and says which failed.
+
+usage: check [--full] [<stage> ...]
+
+With no arguments it runs the everyday stages, one after another:
+
+  build     builds every preset the chosen stages need
+  tests     the unit tests, in the release build
+  system    scripts/check-system: the BIOS, discs and samples, held to recorded hashes
+  scenes    scripts/benchmark: scenes from games, their last frames held to recorded hashes
+
+--full adds the slow ones. The first three run side by side, as each ends on one long test:
+
+  asan      the unit tests under the address and undefined-behaviour sanitizers
+  tsan      the unit tests under the thread sanitizer
+  arm64     the unit tests built for AArch64, under qemu
+  outcomes  scripts/outcomes: games in the playable emulator, held to the reference
+  captures  scripts/vu-captures: games' VU1 programs, compiled against interpreted
+
+Naming stages runs just those, and the builds they need. A stage skips, rather than fails, when
+what it needs isn't on this machine: the BIOS, the game discs, or the AArch64 tools. Each stage's
+output goes to build/check/<stage>.log, and the end of it is printed if the stage fails. It exits
+with an error if any stage failed.
+"""
+
+import argparse
+import concurrent.futures
+import os
+import pathlib
+import shutil
+import subprocess
+import sys
+import time
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+LOGS = ROOT / "build/check"
+CORES = os.cpu_count() or 4
+
+
+def has_bios():
+    return any((ROOT / "bios").glob("*.BIN")) or "the BIOS in bios/"
+
+
+def has_discs():
+    return has_bios() is True and any((ROOT / "roms/discs").glob("*")) or "the BIOS and roms/discs"
+
+
+def has_arm64():
+    tools = ["aarch64-linux-gnu-g++", "qemu-aarch64"]
+    return all(shutil.which(tool) for tool in tools) or "aarch64-linux-gnu-g++ and qemu-aarch64"
+
+
+def always():
+    return True
+
+
+def tests(preset, jobs):
+    return ["ctest", "--preset", preset, "-j", str(jobs)]
+
+
+# name: (in the everyday run, the presets it needs built, its command, what it needs here).
+# The stages in SIDE_BY_SIDE share the cores between them.
+SIDE_BY_SIDE = ["asan", "tsan", "arm64"]
+STAGES = {
+    "tests": (True, ["release"], tests("release", CORES), always),
+    "system": (True, ["release"], ["scripts/check-system"], has_bios),
+    "scenes": (True, ["release"], ["scripts/benchmark"], has_discs),
+    "asan": (False, ["asan"], tests("asan", CORES // 3 + 1), always),
+    "tsan": (False, ["tsan"], tests("tsan", CORES // 3 + 1), always),
+    "arm64": (False, ["arm64"], tests("arm64", CORES // 3 + 1), has_arm64),
+    "outcomes": (False, ["release"], ["scripts/outcomes"], has_discs),
+    "captures": (False, ["release", "dev"], ["scripts/vu-captures"], has_discs),
+}
+
+
+def minutes(seconds):
+    return f"{int(seconds) // 60}:{int(seconds) % 60:02}"
+
+
+def run(name, commands):
+    """Runs a stage's commands into its log, and returns whether they all passed and its time."""
+    started = time.monotonic()
+    passed = True
+    with open(LOGS / f"{name}.log", "w") as log:
+        for command in commands:
+            log.write(f"$ {' '.join(command)}\n")
+            log.flush()
+            if subprocess.run(command, cwd=ROOT, stdout=log, stderr=subprocess.STDOUT).returncode:
+                passed = False
+                break
+    return passed, time.monotonic() - started
+
+
+def report(name, passed, seconds):
+    print(f"{'pass' if passed else 'FAIL'}  {name:<9} {minutes(seconds):>6}", flush=True)
+    if not passed:
+        log = LOGS / f"{name}.log"
+        lines = log.read_text(errors="replace").splitlines()
+        print("\n".join(f"      {line}" for line in lines[-30:]))
+        print(f"      (the rest is in {log.relative_to(ROOT)})", flush=True)
+    return passed
+
+
+def main():
+    parser = argparse.ArgumentParser(usage=__doc__.split("usage: ")[1].split("\n")[0])
+    parser.add_argument("--full", action="store_true")
+    parser.add_argument("stages", nargs="*", metavar="stage")
+    options = parser.parse_args()
+    for name in options.stages:
+        if name != "build" and name not in STAGES:
+            parser.error(f"no stage is called {name}: they are build, {', '.join(STAGES)}")
+
+    chosen = [name for name, stage in STAGES.items()
+              if (name in options.stages if options.stages else stage[0] or options.full)]
+    results = {}
+    for name in list(chosen):
+        needs = STAGES[name][3]()
+        if needs is not True:
+            print(f"skip  {name:<9} needs {needs}", flush=True)
+            chosen.remove(name)
+            results[name] = None
+
+    LOGS.mkdir(parents=True, exist_ok=True)
+    presets = ["release"] if "build" in options.stages else []
+    for name in chosen:
+        presets += [preset for preset in STAGES[name][1] if preset not in presets]
+    builds = []
+    for preset in presets:
+        if not (ROOT / "build" / preset / "build.ninja").exists():
+            builds.append(["cmake", "--preset", preset])
+        builds.append(["cmake", "--build", "--preset", preset])
+    results["build"] = report("build", *run("build", builds))
+    if not results["build"]:
+        sys.exit(1)
+
+    for name in chosen:
+        if name not in SIDE_BY_SIDE:
+            results[name] = report(name, *run(name, [STAGES[name][2]]))
+        elif name not in results:
+            together = [each for each in chosen if each in SIDE_BY_SIDE]
+            with concurrent.futures.ThreadPoolExecutor(len(together)) as pool:
+                running = {pool.submit(run, each, [STAGES[each][2]]): each for each in together}
+                for done in concurrent.futures.as_completed(running):
+                    results[running[done]] = report(running[done], *done.result())
+
+    failed = [name for name, passed in results.items() if passed is False]
+    skipped = [name for name, passed in results.items() if passed is None]
+    print(f"\n{len(results) - len(failed) - len(skipped)} passed, {len(failed)} failed, "
+          f"{len(skipped)} skipped" + (f": {', '.join(failed)}" if failed else ""))
+    sys.exit(1 if failed else 0)
+
+
+if __name__ == "__main__":
+    main()
