@@ -2891,6 +2891,22 @@ gained, some from a thousand values wrong to none.
 It took an hour, where the earlier search had stopped at "some shape the suites don't have yet",
 by asking the console about one triangle with one thing varying.
 
+### AA1 never stopped blending, and a random ALPHA showed it
+
+*Measured.* AA1 without ABE had been written as its own blend, (Cs − Cd)·coverage + Cd, which
+fitted every pixel of the suite that measured it, because that suite left ALPHA at exactly that
+formula. `game-primitives` sets ALPHA at random, and its antialiased triangles came back black,
+or the frame beneath, or doubled: AA1 turns blending on with whatever ALPHA says, and puts the
+coverage where the pixel's alpha would go. The same suite gave two more: with ABE as well, an
+edge's pixel whose alpha is exactly 0x80 blends by its coverage instead, which is why opaque
+textures' edges soften and nothing else's do; and PRIM's FIX bit holds a Gouraud line at its
+first vertex's colour. The three took the suite from 2,182 pixels differing to 637, and took
+the hard outlines off Tekken Tag's street signs
+([gs-hardware.md](hardware/gs-hardware.md#antialiasing)).
+
+**Lesson:** a rule measured with one register at its usual value is a rule for that value. The
+suites built from what games set, at random, are where the rest of it shows.
+
 ## Still unexplained
 
 Each part's open questions are kept with what's known of it:

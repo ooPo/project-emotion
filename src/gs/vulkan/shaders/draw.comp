@@ -802,7 +802,17 @@ void shade(Primitive p, int x, int y, int step, int coverage, bool fringe) {
     }
 
     const bool per_pixel_off = (p.flags & PER_PIXEL_BLEND) != 0 && color.a < 0x80;
-    if ((p.flags & BLENDED) != 0 && !per_pixel_off) {
+    // AA1 with ABE: an edge's pixel whose alpha is 0x80 takes its coverage instead.
+    if ((p.flags & ANTIALIASED) != 0 && (p.flags & BLENDED) != 0 && fringe && color.a == 0x80) {
+        color.a = coverage;
+    }
+    const bool covered = (p.flags & ANTIALIASED) != 0 && (p.flags & BLENDED) == 0;
+    if (covered) {
+        // AA1 without ABE blends as ALPHA says all the same, with the coverage where the pixel's
+        // own alpha would be, and writes the coverage as alpha.
+        color.a = coverage;
+    }
+    if (covered || ((p.flags & BLENDED) != 0 && !per_pixel_off)) {
         const ivec4 d = unpack_ct32(destination);
         const int alpha = p.blend_c == 0u ? color.a : (p.blend_c == 1u ? d.a : p.blend_fix);
         ivec3 blended;
@@ -811,10 +821,6 @@ void shade(Primitive p, int x, int y, int step, int coverage, bool fringe) {
             blended[i] = ((difference * alpha) >> 7) + choose(p.blend_d, color[i], d[i]);
         }
         color.rgb = blended;
-    } else if ((p.flags & ANTIALIASED) != 0 && (p.flags & BLENDED) == 0) {
-        // AA1 without ABE blends by the coverage and writes it as alpha.
-        const ivec4 d = unpack_ct32(destination);
-        color = ivec4(((color.rgb - d.rgb) * coverage >> 7) + d.rgb, coverage);
     }
 
     if ((p.flags & DITHER) != 0) {

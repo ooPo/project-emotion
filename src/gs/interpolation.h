@@ -167,8 +167,9 @@ struct GsShading {
     // gradients through a reciprocal with 40 significant bits, truncated (any 40 or more fit as
     // well; 32 doesn't, across all of Z32's range), and pixels in groups of
     // 4 from `start`, each anchored at its third on a chain stepped by the gradient cut toward
-    // zero to 10 bits. From the anchor, the fourth pixel steps on by the gradient cut down to 4
-    // bits, the second back by it cut up, and the first back by twice it cut up. The other row
+    // zero to 10 bits. From the anchor, the gradient cut toward zero to 6 bits is what steps: the
+    // fourth pixel on by it cut down to 4 bits, the second back by it cut up, and the first back
+    // by twice it cut up (so 1/64 to 3/64 over a sixteenth don't round up). The other row
     // of a pair steps by the vertical gradient cut toward zero to 4 bits. In 2^-14 too.
     struct Depth {
         s64 base;     // The chain at pixel `start` of row 0

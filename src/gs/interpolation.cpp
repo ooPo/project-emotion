@@ -289,9 +289,11 @@ GsShading shading_of(const GsPrimitive& primitive) {
         const s128 gy_scaled = ny * reciprocal * sign;
         const s128 gx_chain = toward_zero(gx_scaled * 1024, whole); // In 1/1024ths
         const s128 gy_chain = toward_zero(gy_scaled * 1024, whole);
-        const s128 down = floor_divide(gx_scaled * 16, whole); // In 1/16ths
-        const s128 up = -floor_divide(-gx_scaled * 16, whole);
-        const s128 twice_up = -floor_divide(-gx_scaled * 32, whole);
+        // The steps inside a group come from the gradient cut toward zero to 6 bits first.
+        const s128 fine = toward_zero(gx_scaled * 64, whole); // In 1/64ths
+        const s128 down = floor_divide(fine, 4);              // In 1/16ths
+        const s128 up = -floor_divide(-fine, 4);
+        const s128 twice_up = -floor_divide(-2 * fine, 4);
         const s128 row = toward_zero(gy_scaled * 16, whole);
         depth.chain_x = static_cast<s64>(gx_chain * 16);
         depth.chain_y = static_cast<s64>(gy_chain * 16);

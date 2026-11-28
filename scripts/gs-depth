@@ -94,8 +94,10 @@ def fours(reciprocal=40):
     a reciprocal of 40 significant bits, truncated: these suites can't tell any 20 or more apart,
     but gs-probe's depth suites across all of Z32 need 40. Pixels go in groups of 4 from colour's start, each anchored at its third
     pixel on a chain worked out from the leftmost vertex with the gradients cut toward zero to 10
-    bits. From the anchor, the fourth pixel steps on by the gradient cut down to 4 bits, the
-    second steps back by it cut up, and the first steps back by twice the gradient cut up. Rows
+    bits. From the anchor the gradient cut toward zero to 6 bits is what steps (measured on ramps
+    256 pixels long over a power-of-two area, experiments/models/depth_steps.py): the fourth
+    pixel steps on by it cut down to 4 bits, the second back by it cut up, and the first back by
+    twice it cut up. Rows
     go in pairs, anchored as colour's are, the other row stepping by the vertical gradient cut
     toward zero to 4 bits; a triangle whose middle vertex is left of its long edge is worked out
     mirrored, its blocks starting from the next whole pixel above its top vertex, as colour's do."""
@@ -103,7 +105,8 @@ def fours(reciprocal=40):
         gx, gy = gradients(v, reciprocal)
         gx_chain, gy_chain = cut(gx, 10, "zero"), cut(gy, 10, "zero")
         gy_row = cut(gy, 4, "zero")
-        on = {3: cut(gx, 4, "down"), 1: -cut(gx, 4, "up"), 0: -cut(2 * gx, 4, "up"), 2: 0}
+        fine = cut(gx, 6, "zero")
+        on = {3: cut(fine, 4, "down"), 1: -cut(fine, 4, "up"), 0: -cut(2 * fine, 4, "up"), 2: 0}
         top = min(v, key=lambda p: (p[1], p[0]))
         left = min(v, key=lambda p: (p[0], p[1]))
         start = (top[0] // 16 + 1 if mirrored else -(-top[0] // 16)) // 2 * 2

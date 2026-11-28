@@ -861,15 +861,21 @@ private:
         }
 
         const bool per_pixel_off = per_pixel_blend_ && color.a < static_cast<s32>(opaque_alpha);
+        // AA1 with ABE blends with the pixel's own alpha, except that an edge's pixel whose alpha
+        // is 0x80 takes its coverage instead, to blend with and to write (game-primitives'
+        // textured cells, whose texture's alpha is 0x80).
+        if (antialiased_ && p_.blended && f.fringe && color.a == 0x80) {
+            color.a = f.coverage;
+        }
         if (p_.blended && !per_pixel_off) {
             color = blend(color, unpack_ct32(destination));
         } else if (antialiased_ && !p_.blended) {
-            // AA1 without ABE blends by the coverage, (Cs - Cd) * coverage / 128 + Cd, and writes
-            // the coverage as alpha; with ABE it blends as ALPHA says and leaves the coverage
-            // out (gs-probe's antialiased).
-            const Rgba d = unpack_ct32(destination);
-            const auto mix = [&](s32 s, s32 dd) { return ((s - dd) * f.coverage >> 7) + dd; };
-            color = Rgba{mix(color.r, d.r), mix(color.g, d.g), mix(color.b, d.b), f.coverage};
+            // AA1 without ABE blends as ALPHA says all the same, with the coverage where the
+            // pixel's own alpha would be, and writes the coverage as alpha; with ABE it blends
+            // with its own alpha and leaves the coverage out (gs-probe's antialiased, and
+            // game-primitives for ALPHA's part).
+            color.a = f.coverage;
+            color = blend(color, unpack_ct32(destination));
         }
 
         color = finish_color(color, f.x, f.y);

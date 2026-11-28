@@ -293,6 +293,17 @@ void Gs::draw_primitive() {
     primitive.scanmsk = registers_[reg_scanmsk];
 
     gs_usage::note_primitive(primitive, attributes, registers_[reg_prmodecont] != 0);
+    // With FIX, a line's colour doesn't step along it: every pixel has the first vertex's, where
+    // flat shading takes the last's (gs-probe's game-primitives). Not measured on triangles.
+    if (bit(attributes, 10) &&
+        (primitive.type == GsPrimitiveType::Line || primitive.type == GsPrimitiveType::LineStrip)) {
+        GsVertex& last = primitive.vertices[1];
+        const GsVertex& first = primitive.vertices[0];
+        last.r = first.r;
+        last.g = first.g;
+        last.b = first.b;
+        last.a = first.a;
+    }
     // Format 0x09 isn't a texture format, but a PS2 samples it as PSMCT24 (scripts/gs-probe's
     // odd-textures), and Final Fantasy X draws with it. The census keeps what was written.
     constexpr u64 tex0_psm = u64{0x3F} << 20;

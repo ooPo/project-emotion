@@ -354,6 +354,14 @@ found the rest:
 - **Steps out from the anchor, each cut to 4 bits and rounded away from it.** The fourth pixel
   steps on by the gradient cut down; the second steps back by it cut up; the first steps back by
   twice the gradient cut up, not by two steps.
+- **The gradient those steps start from is cut toward zero to 6 bits first** (2026-11-28). So a
+  gradient 1/64 to 3/64 past a sixteenth steps back by the sixteenth below, not the one above,
+  and twice it rounds up only from a half. The z- suites' small gradients rarely showed it; ramps
+  256 pixels long over an area that's a power of two, where the reciprocal is exact and the
+  chain's step is whole, bound each step to a few hundredths (`experiments/models/depth_steps.py`),
+  and every one of 256 such ramps then fits to the pixel. It took `z-invariance` to a full match,
+  `z-gouraud-triangles` from 75 pixels to 7, `z-ramps` from 264 to 35 and `depth` from 171 to
+  100.
 - **Rows and mirroring as colour's:** rows in pairs, the other row stepping by the vertical
   gradient cut toward zero to 4 bits, and a triangle whose middle vertex is left of its long edge
   worked out as its mirror image.
@@ -410,6 +418,22 @@ runs from -0.15 to 0.5 without following what truncating at 31, 32 or 33 bits wo
 more than the reciprocal's width is involved, perhaps how the product of Z's difference and
 the edge is cut; ramps with one area and many Z ranges, and one Z range and many areas, would
 separate them.
+
+**The step is made of two products, one for each half of the Z difference** (2026-11-28,
+`experiments/models/depth-halves.py`, `depth-multiplier.py`). On a ramp 250 pixels wide, where
+the exact step isn't whole, the chain's step is the exact one cut to 10 bits when the difference
+in Z is under 2^16 or a multiple of 2^16, and otherwise that or one less, half and half: it's
+floor(c · upper half) + floor(c · lower half), which fits 97% of 640 ramps where a single
+product fits half. The two halves aren't multiplied by quite the same number. For the lower
+half c falls short by a part in 2^20, as a gradient per sixteenth of a pixel truncated to 32
+bits below the point would; for the upper it was *over* by 0.9 of a part in 2^32 on the one area
+measured that closely, as the same number rounded up 8 to 12 bits further down would be. And
+whether the upper half's number is under or over is the "falls short" of above: of 88 areas
+asked, the same ones fall short through either half when the area has 10 significant bits, while
+areas of other lengths that always fell short with small Z often don't with large. Still
+unknown: how that number is rounded (it follows the remainder at the 32nd bit, under about 0.4
+falling short, but not cleanly), and how the products combine when two edges both carry a Z
+difference. The renderers still use one product, through a reciprocal of 40 bits.
 
 **With the depth test off, nothing writes Z** (`depth-tests`). TEST's ZTE of 0 passes every
 pixel, whatever ZTST says, NEVER included, but no pixel writes the Z buffer, even with ZBUF's
@@ -716,11 +740,20 @@ and fogged, the Z buffer read back too) and the PS2SDK cube frame, 2026-11-15:
 - **A line spreads across its minor axis.** For each column (or row) the line draws, every pixel
   whose centre is less than a pixel from the line across its minor axis covers 128 − 128·|d|,
   rounded down: two pixels, or one where the line passes through a centre.
-- **Without ABE, coverage is the blend.** Each pixel becomes (Cs − Cd)·coverage >> 7 + Cd,
-  exactly, and writes the coverage as its alpha: so a triangle's inside pixels keep their colour
-  and write alpha 0x80, whatever the vertex alpha.
-- **With ABE, coverage does nothing visible.** The extra pixels are drawn, and every pixel blends
-  as ALPHA says with its own alpha and writes it, as without AA1.
+- **Without ABE, AA1 blends all the same, by ALPHA, with coverage as the pixel's alpha.** With
+  ALPHA left at (Cs − Cd)·As + Cd each pixel becomes (Cs − Cd)·coverage >> 7 + Cd, which is how
+  it was first measured; but it's ALPHA's own A, B, C and D that are used, with the coverage
+  where the source's alpha would be, the destination's alpha or FIX where C names them, and
+  COLCLAMP after. So with ALPHA at (0 − Cs)·FIX + 0 a triangle's inside comes out black
+  (`game-primitives`, 2026-11-28: of 845 inside pixels in ten cells with AA1, no ABE and a
+  random ALPHA, the formula gives 806 and the source colour 9, and the rest lie where a fan's
+  triangles overlap). The coverage is written as alpha, 0x80 inside, whatever the vertex alpha.
+- **With ABE, coverage replaces an alpha of exactly 0x80 on the edges, and nothing else.** The
+  extra pixels are drawn, and every pixel blends as ALPHA says with its own alpha and writes it,
+  as without AA1; except that an edge's pixel whose alpha is 0x80, as an opaque texture's is,
+  blends with its coverage and writes that. Found on `game-primitives`' textured strips, whose
+  edges the console wrote with alphas of 0x05 to 0x7C where the texture's is 0x80; scaling every
+  alpha by the coverage, or replacing every one, makes `antialiased` six times worse.
 - **The fringe is tested against Z but doesn't write it.** The cube's faces meet along edges
   each fringes, and with the fringe writing Z the second face's fringe failed the test: 607 of
   the frame's pixels differed, and without it 61.
@@ -737,6 +770,15 @@ colour rule's known steps, inside triangles and just outside them, and the corne
 an AA1 line two pixels past its ends rather than one, since a column the diamond rule draws past
 an end spreads to the pixel beyond. Not known: how the corners and ends are decided, and whether
 a line's pixels are tested against Z.
+
+### FIX
+
+PRIM's bit 10, which the manual calls fragment value control. On a Gouraud line it holds the
+colour and alpha at the **first** vertex's for the whole line, where flat shading takes the
+last's (`game-primitives`' `LINE_STRIP IIP ABE AA1 CTXT-2 FIX`, 2026-11-28: each segment of the
+strip came back with its first vertex's alpha at every pixel; 173 pixels differing became 2).
+Not measured: FIX on triangles, and whether it holds fog, Z and texture coordinates too. Points
+and sprites draw the same with it, having nothing to step.
 
 ### Whole frames
 
