@@ -78,9 +78,6 @@ the "Open" section of its page in `hardware/`.
 
 **Accuracy, which comes first:**
 
-- The 7 suites that give different results through the JIT and the Vulkan renderer than through
-  the reference, from a fault in a fast path or from time charged differently
-  ([accuracy-status.md](accuracy-status.md)).
 - The 106 suites that don't match the console fully: 60 of the GS's drawing, 17 of the VUs', 14
   of the IPU's, and the rest.
 - The GS's Gouraud colour, fog and Z where they're still a step off, depth's reciprocal

@@ -32,7 +32,7 @@ matches each of them.
 unit tests, the system checks and the benchmark scenes below, one after another, in about 8 minutes, and says which
 passed. `scripts/check --full` adds the slow ones, in about 34 minutes: the unit tests under both
 sanitizers and built for AArch64 under qemu, those three side by side as each ends on one long
-test, then the game outcomes and the VU1 captures. Naming stages runs just those, as in
+test, then the game outcomes, the probes' suites through the fast paths and the VU1 captures. Naming stages runs just those, as in
 `scripts/check tests asan`. A stage skips when the BIOS, the discs or the AArch64 tools aren't
 there. Each stage's output is in `build/check/<stage>.log`, and the end of a failing stage's is
 printed. The `format` stage holds every C++ file under `src/` and `tests/` to `.clang-format`, as

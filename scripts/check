@@ -17,6 +17,8 @@ With no arguments it runs the everyday stages, one after another:
   tsan      the unit tests under the thread sanitizer
   arm64     the unit tests built for AArch64, under qemu
   outcomes  scripts/outcomes: games in the playable emulator, held to the reference
+  probes    scripts/accuracy-status --fast-paths: the console's kept answers through the JIT and
+            the GPU's drawing, which must give the reference's results
   captures  scripts/vu-captures: games' VU1 programs, compiled against interpreted
 
 Naming stages runs just those, and the builds they need. A stage skips, rather than fails, when
@@ -84,6 +86,8 @@ STAGES = {
     "tsan": (False, ["tsan"], tests("tsan", CORES // 3 + 1), always),
     "arm64": (False, ["arm64"], tests("arm64", CORES // 3 + 1), has_arm64),
     "outcomes": (False, ["release"], ["scripts/outcomes"], has_discs),
+    "probes": (False, ["release"], ["scripts/accuracy-status", "--fast-paths", "--output",
+                                    "build/check/accuracy-status.md"], has_bios),
     "captures": (False, ["release", "dev"], ["scripts/vu-captures"], has_discs),
 }
 

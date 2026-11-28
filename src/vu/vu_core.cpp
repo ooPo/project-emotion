@@ -401,13 +401,16 @@ std::pair<u32, bool> VuCore::run_cycles(u32 limit) {
     const u64 started = unit_.registers().cycle;
     const auto cycles_so_far = [&] { return static_cast<u32>(unit_.registers().cycle - started); };
     while (running_ && cycles_so_far() < limit) {
-        // A block runs whole, and may carry the burst past its end, which only moves where the
-        // next one starts. It can't start while a branch or the end is pending, since it has
-        // neither.
+        // VU1's block runs whole, and may carry the burst past its end, which moves where the
+        // next one starts, and lets it load what a write due inside it hasn't yet changed: the
+        // playable emulator's time, not the reference's (docs/layers.md). VU0's must fit what's
+        // left, or it's stepped, as stopping there costs VU0 nothing. A block can't start while
+        // a branch or the end is pending, since it has neither.
         if (jit_ && !branch_pending_ && !stop_after_next_) {
             const VuJit::Block* block =
                 jit_->block_at(pc_ & (code_bytes() - 1), unit_.code().bytes());
-            if (block != nullptr && block->pairs != 0) {
+            if (block != nullptr && block->pairs != 0 &&
+                (index_ == 1 || block->pairs <= limit - cycles_so_far())) {
                 const u64 ran = jit_->run(*block, this, &unit_.registers(), pc_,
                                           limit - cycles_so_far(), started + limit);
                 pc_ = static_cast<u32>(ran);

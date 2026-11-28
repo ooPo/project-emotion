@@ -2803,6 +2803,28 @@ The thread sanitizer found no other race in the BIOS's boot on four threads, dra
 thread or the CPU's, with the same last picture from both. What it took to run at all is in
 [testing.md](testing.md#everyday-checks).
 
+### A compiled VU0 block read memory VIF0 hadn't written yet
+
+*Measured* (`vif0-programs`, 2026-11-27). Of the seven suites that differed between the
+reference and the playable emulator's fast paths, one was a fault. A compiled block runs whole,
+past the end of its burst, which was decided for VU1 on 2026-11-18 as the playable emulator's
+time ([layers.md](layers.md)). The same code ran VU0's blocks, where it changed work: an UNPACK
+sent through VIF0 behind an MSCAL lands while the program runs, as Katamari Damacy sends them,
+and a block of 24 pairs of NOPs and then loads ran to its end before the write that the console,
+and the interpreter, land partway through it. The program summed the old vectors. A VU0 block now
+runs only if it fits what's left of the burst, and is stepped otherwise: every benchmark frame is
+the same and no scene is slower. The same rule for VU1 took Katamari from 125% of real speed to
+3% and Final Fantasy X's ruins from 107% to 89%, so VU1 keeps its whole blocks.
+
+The other six are suites of time, and differ because the playable emulator keeps its own:
+`ee-timing`, `sif-latency` and `vpu-stat` give the same counts with its interpreters as with its
+compilers, and the three `vif-timing` suites give the reference's counts with its interpreters
+and differ compiled only on VIF1, by VU1's whole blocks (17 of 34, 140 of 210 and 116 of 336
+match the console, where 3, 96 and 20 did before VU0's fix). `scripts/accuracy-status
+--fast-paths` now holds suites of work to the reference and those six to their recorded counts,
+and `scripts/check --full` runs it; it had failed on all seven since it was written, so it told
+nothing.
+
 ## Still unexplained
 
 Each part's open questions are kept with what's known of it:

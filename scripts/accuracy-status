@@ -10,10 +10,11 @@ reported, such as the disc suites, which need the image of the disc that was in 
 listed as not run. Takes a minute or two, the suites of each family running at once.
 
 --fast-paths runs every suite again in the playable emulator, through the JIT and the GPU's drawing
-(Vulkan), as games run, and prints each suite whose result differs from the reference's: a fault
-in a fast path, or a result that depends on time, which the playable emulator charges its own way
-(docs/layers.md). It exits with an error if any differ,
-and the page says when they were checked and what was found. gs-replay has no CPU, so for the GS
+(Vulkan), as games run. A suite of work must give the reference's result exactly, and one that
+doesn't is a fault in a fast path. A suite of time, one of TIMED below, may differ, as the
+playable emulator keeps time its own way (docs/layers.md): it's held to the count recorded there
+instead, so that a change that moves it shows. It exits with an error if either kind fails, and
+the page says when they were checked and what was found. gs-replay has no CPU, so for the GS
 suites that's the Vulkan renderer alone; vu-replay draws nothing, so for the VU suites it's the JIT
 alone.
 
@@ -66,6 +67,15 @@ FAMILIES = {
 }
 TIMING_SUITES = ["ee-timing", "iop-timing", "sif-latency", "fpu"]
 VIF_SUITES = ["vpu-stat"]  # Kept without the vif- prefix
+
+# The suites that measure when things happen, with how many of each one's tests the playable
+# emulator matches the console on. Its time isn't the reference's: the EE's blocks charge an
+# estimate, the domains meet a lookahead apart, and VU1's compiled blocks run whole, past a write
+# that VIF1 lands inside them. With the playable emulator's interpreters the VIF suites give the
+# reference's counts and the other three still differ, so none of this is a compiler's fault.
+# Change a count here only with a change that's meant to move it.
+TIMED = {("timing", "ee-timing"): 65, ("timing", "sif-latency"): 1, ("vif", "vif-timing"): 17,
+         ("vif", "vif-timing-2"): 140, ("vif", "vif-timing-3"): 116, ("vif", "vpu-stat"): 3}
 
 # Probes that print what they find and keep no answers, so nothing compares them automatically.
 BY_HAND = [
@@ -197,21 +207,30 @@ def main():
             "`scripts/accuracy-status --fast-paths` checks they give these results exactly.")
     if options.fast_paths:
         fast = run(families, FAST_PATHS, "JIT + Vulkan")
-        differing = [key for key in sorted(results)
-                     if key in fast and fast[key]["matching"] != results[key]["matching"]]
+        differing = [key for key in sorted(results) if key not in TIMED and
+                     key in fast and fast[key]["matching"] != results[key]["matching"]]
+        moved = [key for key in sorted(TIMED)
+                 if key in fast and fast[key]["matching"] != TIMED[key]]
         today = datetime.date.today().isoformat()
-        if differing:
+        timed = (f"The {len(TIMED)} suites that measure time are held to the playable emulator's "
+                 "own recorded results, as it keeps time its own way.")
+        if differing or moved:
             note = (f"Checked with the JIT and the Vulkan renderer on {today}: "
-                    f"{len(differing)} suites gave different results, from a fault in a fast path "
-                    "or from time charged differently.")
+                    f"{len(differing)} suites of work gave different results, a fault in a fast "
+                    f"path, and {len(moved)} suites of time moved from their recorded results.")
         else:
             note = (f"Checked with the JIT and the Vulkan renderer on {today}: identical on "
-                    "every suite.")
+                    f"every suite of work. {timed}")
         for family, suite in differing:
             print(f"DIFFERS {family:8} {suite:28} reference: {cell(results[(family, suite)])}; "
                   f"JIT + Vulkan: {cell(fast[(family, suite)])}")
-        if not differing:
-            print("the JIT and Vulkan give the reference's results in every suite")
+        for key in moved:
+            print(f"MOVED   {key[0]:8} {key[1]:28} recorded: {TIMED[key]} of "
+                  f"{fast[key]['total']} match; JIT + Vulkan: {fast[key]['matching']}")
+        if not differing and not moved:
+            print("the JIT and Vulkan give the reference's results in every suite of work, and "
+                  "the recorded ones in every suite of time")
+        differing += moved
 
     output = pathlib.Path(options.output) if options.output else (None if options.only else OUTPUT)
     if output is None:

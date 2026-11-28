@@ -73,9 +73,11 @@ adds per suite (how many values matched, of how many, in what unit). The page de
 reference alone, `--reference` ([layers.md](layers.md)), which the probes run by default: one
 domain, interpreted, with the EE's measured timing, exact floats and the CPU's drawing.
 `--fast-paths` runs every suite again in the playable emulator, through the JIT and the Vulkan
-renderer, and lists any whose result differs from the reference's; the page then says when that
-was checked. The playable emulator charges its own time, so a result that depends on timing may
-differ there without a fault in its work; one that doesn't is a fault in a fast path. Day to day
+renderer; the page then says when that was checked. A suite of work must give the reference's
+result, and one that doesn't is a fault in a fast path. The playable emulator keeps its own time,
+so the six suites that measure time (`ee-timing`, `sif-latency`, `vif-timing` and its two
+sequels, `vpu-stat`) are held instead to the counts recorded for them in the script, which a
+change that moves them must change too. `scripts/check --full` runs it, as `probes`. Day to day
 the unit tests and `check-system`'s `=interp` checks hold the JIT's work to the interpreter's
 exactly. The EE's timing is held to the console by `scripts/ee-timing`, and the IOP's by
 `scripts/iop-timing`.

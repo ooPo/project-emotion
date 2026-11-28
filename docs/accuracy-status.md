@@ -1,10 +1,10 @@
 # Accuracy status
 
-Written by `scripts/accuracy-status` on 2026-11-26, at commit `0c84589`. Don't edit it by hand: run the script again. [accuracy-testing.md](accuracy-testing.md) says how probes are made and what these numbers mean; [tests/hardware/README.md](../tests/hardware/README.md) describes each probe and its files.
+Written by `scripts/accuracy-status` on 2026-11-27, at commit `d3969e2`. Don't edit it by hand: run the script again. [accuracy-testing.md](accuracy-testing.md) says how probes are made and what these numbers mean; [tests/hardware/README.md](../tests/hardware/README.md) describes each probe and its files.
 
 Every row is a suite whose answers from a real PS2 are kept in `tests/hardware/results`, replayed through the emulator's reference (`--reference`: the EE and VUs interpreted, the EE's measured timing, exact floats, the GS drawing on the CPU) and compared value by value. "Differ" counts what the emulator gets wrong, in the suite's own unit; many are known and written up as open in the hardware docs.
 
-Checked with the JIT and the Vulkan renderer on 2026-11-26: 7 suites gave different results, from a fault in a fast path or from time charged differently.
+Checked with the JIT and the Vulkan renderer on 2026-11-27: identical on every suite of work. The 6 suites that measure time are held to the playable emulator's own recorded results, as it keeps time its own way.
 
 ## Summary
 
@@ -270,7 +270,7 @@ Measures UNPACK formats and modes, VIF codes, starting VU1, DMA chains, the MFIF
 | `vif-timing-3` | 150 of 336 tests differ (55.36% match) |
 | `vif0` | ✓ all 17 tests |
 | `vif0-programs` | ✓ all 10 tests |
-| `vpu-stat` | 15 of 29 tests differ (48.28% match) |
+| `vpu-stat` | 25 of 41 tests differ (39.02% match) |
 
 ## IOP
 
