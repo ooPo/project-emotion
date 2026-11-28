@@ -2825,6 +2825,19 @@ match the console, where 3, 96 and 20 did before VU0's fix). `scripts/accuracy-s
 and `scripts/check --full` runs it; it had failed on all seven since it was written, so it told
 nothing.
 
+### The IPU's inverse DCT keeps 16 bits between its passes
+
+*Measured* (the BDEC suites, 2026-11-27). The samples a PS2 gets far from the exact transform,
+"many by ±511, all far out of range", had been looked for in the transform's arithmetic, with
+every published integer transform doing worse. Setting each sample beside the coefficients that
+made it showed they come a whole row at a time, and only in rows where the column pass's result
+passes 2048/√2: the IPU does the columns first and holds what they give in 16 bits, 12 of them
+whole, saturating. With that, 5,663 far samples became 8, and the fraction between the passes
+came out as 4 bits from blocks that use the first column alone
+([ipu-hardware.md](hardware/ipu-hardware.md#the-inverse-dct-and-samples-out-of-range)). What's
+left, 1,694 samples off by 1 at halves, is the sums' precision, which needs blocks that exercise
+one pass at a time: five new suites, made and waiting for a console.
+
 ## Still unexplained
 
 Each part's open questions are kept with what's known of it:

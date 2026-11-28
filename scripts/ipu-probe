@@ -434,6 +434,151 @@ def bdec_pairs_random():
         run_fixed_bdecs(probe, f"random pairs {group}", 0, False, stream, [1] * 64, flat, flat)
     return probe
 
+# --- The inverse DCT, a pass at a time -----------------------------------------------------------
+
+IDCT_CONTROL = 3 << DCP_SHIFT  # An 11-bit DC, so a block's DC is any value from 0 to 2047
+IDCT_PER_RUN = 100             # Macroblocks a stream
+
+
+def run_idct_blocks(probe, label, blocks):
+    """Decodes blocks of chosen coefficients, six to an intra macroblock. Each block is 64
+    coefficients in raster order, [v * 8 + u], its DC from 0 to 2047 and the rest from -2047 to
+    2047: with weights of 8 and a quantiser code of 1 a coefficient is its level. A block whose
+    coefficients sum to an even number has its last one's low bit changed by the decoder
+    (mismatch control), so make_idct_block() keeps every sum odd."""
+    flat = bytes([8] * 64)
+    blocks = list(blocks)
+    blocks += [make_idct_block(1024, {})] * (-len(blocks) % 6)
+    for start in range(0, len(blocks), 6 * IDCT_PER_RUN):
+        stream = mpeg.Bits()
+        predictors = [1024, 1024, 1024]
+        count = 0
+        for at in range(start, min(start + 6 * IDCT_PER_RUN, len(blocks)), 6):
+            for index, block in enumerate(blocks[at:at + 6]):
+                plane = max(index - 3, 0)
+                pairs, run = [], 0
+                for position in mpeg.ZIGZAG[1:]:
+                    if block[position]:
+                        pairs.append((run, block[position]))
+                        run = 0
+                    else:
+                        run += 1
+                # A macroblock that starts with 8 zeros makes the one before it look for a start
+                # code (bdec_test), so its first block's DC moves by twos until it doesn't.
+                for step in range(64):
+                    dc = block[0] + (step + 1) // 2 * 2 * (1 if step % 2 else -1)
+                    coded = mpeg.Bits()
+                    put_dc(coded, 1 if plane else 0, dc - predictors[plane])
+                    put_coefficients(coded, pairs, 0, False, False)
+                    text = "".join(coded.text)
+                    if 0 <= dc <= 2047 and (index or "1" in text[:8]):
+                        break
+                predictors[plane] = dc
+                stream.code(text)
+            count += 1
+        run_fixed_bdecs(probe, f"{label} {start // 6}", IDCT_CONTROL, True, stream, [1] * count,
+                        flat, flat)
+
+
+def make_idct_block(dc, others):
+    """A block with `others`, {(v, u): value}, and a DC of `dc` or one more, whichever makes the
+    sum of its coefficients odd."""
+    block = [0] * 64
+    for (v, u), value in others.items():
+        block[v * 8 + u] = value
+    block[0] = dc
+    if sum(block) % 2 == 0:
+        block[0] += 1
+    return block
+
+
+def idct_values(rng, most=2047):
+    """Sizes to sweep a coefficient over: every small one, and others spread to the largest."""
+    sizes = list(range(1, 129)) + sorted(rng.sample(range(129, most + 1), 240))
+    return [sign * size for size in sizes for sign in (1, -1)]
+
+
+def idct_in_range(rng, others, scale):
+    """A DC that keeps most of a block's samples inside 0 to 255, given the size of the rest."""
+    reach = min(int(sum(abs(v) for v in others.values()) * scale), 900)
+    return rng.randint(1024 - 60, 1024 + 60) + rng.choice([-1, 0, 0, 1]) * rng.randint(0, 900 - reach)
+
+
+def idct_row_singles():
+    """The inverse DCT's second pass alone: one coefficient in the top row, which the first pass
+    turns into the same value down its column, so each row of samples is the second pass's work
+    on one input. Every size of it, small and large, at each place, shows the constant the pass
+    multiplies by and how it rounds."""
+    rng = random.Random("idct row singles")
+    probe = Probe()
+    blocks = [make_idct_block(idct_in_range(rng, {(0, u): value}, 0.18), {(0, u): value})
+              for u in range(1, 8) for value in idct_values(rng)]
+    run_idct_blocks(probe, "one coefficient in the top row", blocks)
+    return probe
+
+
+def idct_row_random():
+    """The second pass alone, on several inputs: two to seven coefficients in the top row."""
+    rng = random.Random("idct row random")
+    probe = Probe()
+    blocks = []
+    for n in range(7500):
+        count = 2 if n < 3000 else rng.randint(3, 7)
+        limit = rng.choice([8, 40, 200, 1400 // count])
+        others = {(0, u): rng.choice([-1, 1]) * rng.randint(1, limit)
+                  for u in rng.sample(range(1, 8), count)}
+        blocks.append(make_idct_block(idct_in_range(rng, others, 0.18), others))
+    run_idct_blocks(probe, "coefficients in the top row", blocks)
+    return probe
+
+
+def idct_column_singles():
+    """The first pass on one input: one coefficient below the top row, in the second column
+    mostly, whose second-pass weights are the largest, and in the others at fewer sizes."""
+    rng = random.Random("idct column singles")
+    probe = Probe()
+    blocks = [make_idct_block(idct_in_range(rng, {(v, 1): value}, 0.25), {(v, 1): value})
+              for v in range(1, 8) for value in idct_values(rng)]
+    for u in (0, 2, 3, 4, 5, 6, 7):
+        for v in range(1, 8):
+            for value in rng.sample(idct_values(rng), 48):
+                blocks.append(make_idct_block(idct_in_range(rng, {(v, u): value}, 0.25),
+                                              {(v, u): value}))
+    run_idct_blocks(probe, "one coefficient below the top row", blocks)
+    return probe
+
+
+def idct_column_random():
+    """The first pass on several inputs: two to eight coefficients in one column."""
+    rng = random.Random("idct column random")
+    probe = Probe()
+    blocks = []
+    for n in range(7500):
+        u = 1 if n % 2 == 0 else rng.randrange(8)
+        count = 2 if n < 3000 else rng.randint(3, 8 if u else 7)
+        limit = rng.choice([8, 40, 200, 1000 // count])
+        rows_used = rng.sample(range(0 if u else 1, 8), count)
+        others = {(v, u): rng.choice([-1, 1]) * rng.randint(1, limit) for v in rows_used}
+        blocks.append(make_idct_block(idct_in_range(rng, others, 0.25), others))
+    run_idct_blocks(probe, "coefficients in one column", blocks)
+    return probe
+
+
+def idct_random():
+    """Both passes together: two to twelve coefficients anywhere, at sizes that stay in range."""
+    rng = random.Random("idct random")
+    probe = Probe()
+    blocks = []
+    for n in range(7500):
+        count = rng.choice([2, 2, 3, 4, 6, 8, 12])
+        limit = rng.choice([8, 40, 200, 900 // count])
+        others = {divmod(place, 8): rng.choice([-1, 1]) * rng.randint(1, limit)
+                  for place in rng.sample(range(1, 64), count)}
+        blocks.append(make_idct_block(idct_in_range(rng, others, 0.25), others))
+    run_idct_blocks(probe, "coefficients anywhere", blocks)
+    return probe
+
+
 def bdec_errors():
     """An error in each block of a macroblock, to see what a PS2 sends before it, and what can
     follow a macroblock."""
@@ -774,6 +919,11 @@ SUITES = {
     "chains": chains_suite,
     "idec": idec_suite,
     "bdec-empty": bdec_empty,
+    "idct-row-singles": idct_row_singles,
+    "idct-row-random": idct_row_random,
+    "idct-column-singles": idct_column_singles,
+    "idct-column-random": idct_column_random,
+    "idct-random": idct_random,
 }
 
 
@@ -919,6 +1069,9 @@ def main():
             continue
         probe = make()
         data = probe.data()
+        if args.offline and not args.only and not (RESULTS / f"ipu-{name}.out.gz").exists():
+            print(f"skip {name}: no answers from the PS2 are kept for it yet")
+            continue
         ps2 = parse(run_on_ps2(name, data, args.host, args.offline), probe.commands)
         suites.append((name, probe, data, ps2))
     # The console's answers first, one at a time; then the emulator's, several at once.

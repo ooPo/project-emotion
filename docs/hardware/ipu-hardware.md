@@ -167,6 +167,27 @@ exactly as the exact transform does, rounded to nearest. Its result then wraps a
 before it's held to −256..255, so a sample far past 255 can come out as −256, or anywhere: 1191
 gives 167. Random macroblocks now match a PS2's in 98% to 99.9% of samples.
 
+Fitted again on 2026-11-27, against every sample of the BDEC suites set beside the coefficients
+that made it (`experiments/models/ipu-blocks.py`), three things about the transform are known:
+
+- **The columns go first, and what they give is held in 16 bits.** The first pass's results are
+  kept at √2 times the plain transform's scale, so that a DC coefficient comes to half itself,
+  with 4 bits of fraction, rounded to nearest; a value past ±2048 stays at the limit. Every row of
+  samples that was far out, 952 of them, had a first-pass value past 2048/√2 in the plain
+  transform's terms, and no row that matched had one past 1350 (`ipu-saturation.py`): held so,
+  5,663 samples far from the exact transform become 8. The fraction is 4 bits and no other by
+  blocks whose coefficients are all in the first column, where the second pass only divides by 4
+  (`ipu-isolate.py`).
+- **The rows' result rounds halves up.**
+- **The sums aren't exact.** With those rules and exact sums, 1,694 samples of 300,096 still
+  differ, each by 1, at a value within 0.06 of a half. Solving for the first pass's results in
+  blocks of one or two columns (`ipu-solve.py`) puts some a few sixteenths from the exact sum, as
+  constants cut to about 13 bits would. Which constants, and where products are cut, the kept
+  suites can't say: they have 62 blocks that exercise one pass alone. The `idct-` suites do
+  nothing else, and wait for a console.
+
+`experiments/2026-11-27/ipu-idct-two-rules.diff` is the first two in the emulator.
+
 ### A macroblock with no blocks coded
 
 The `bdec-empty` suite decodes non-intra macroblocks whose coded block pattern is 0, as Gran
@@ -217,8 +238,11 @@ NEXT over data, an empty NEXT, REF and REFE all deliver as the manual says.
 
 ## Open
 
-- **The last few samples.** The rest differ by 1 at halves, which a PS2's fixed-point transform
-  rounds differently, or where large coefficients overflow inside the transform: the `-big`
+- **The last few samples.** Since 2026-11-27 the large differences are explained, by the first
+  pass's 16 bits ("The inverse DCT", above), and what's left is the sums' own precision, for the
+  `idct-` suites to settle. As it stood before: the rest differ by 1 at halves, which a PS2's
+  fixed-point transform rounds differently, or where large coefficients overflow inside the
+  transform: the `-big`
   suites, whose levels and weights no real stream has, match 94% to 98%. Counted sample by
   sample (2026-11-15), the BDEC and IDEC suites differ in 1,492 samples by exactly 1, either way
   and at either sign, and in 5,901 by more, many by ±511, all far out of range. What doesn't
