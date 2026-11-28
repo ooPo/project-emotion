@@ -15,8 +15,8 @@
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
-#include <string_view>
 #include <format>
+#include <string_view>
 
 namespace {
 
@@ -145,7 +145,6 @@ void VuJitCalls::upper(VuCore* core, const VuUpperOp* op) {
     op->run(core->unit_, op->fields);
 }
 
-
 void VuJitCalls::finish(VuCore* core, u32 upper_destination) {
     if (core->deferred_register_ != VuCore::no_register) {
         if (upper_destination != core->deferred_register_) {
@@ -173,8 +172,8 @@ void VuCore::start(u32 address, Tick delay) {
     }
     {
         const VuRegisters& registers = unit_.registers();
-        flags_at_start_ = {.mac = registers.mac, .status = registers.status,
-                           .clipping = registers.clipping};
+        flags_at_start_ = {
+            .mac = registers.mac, .status = registers.status, .clipping = registers.clipping};
         unit_.registers().flag_history = {};
     }
 
@@ -450,9 +449,8 @@ void VuCore::catch_up_program(Tick time) {
         run_cycles(static_cast<u32>(std::max<Tick>((time - at) / ticks_per_ee_cycle, 1)));
     hold_end(!running_);
     // An end, or a stall, is taken up by the next run, which tells whoever waits for it.
-    event_ = scheduler_.schedule(std::max(at + std::max(cycles, u32{1}) * ticks_per_ee_cycle,
-                                          scheduler_.now()),
-                                 run_event_);
+    event_ = scheduler_.schedule(
+        std::max(at + std::max(cycles, u32{1}) * ticks_per_ee_cycle, scheduler_.now()), run_event_);
 }
 
 void VuCore::run() {
@@ -535,7 +533,8 @@ void VuCore::finish() {
             const VuJit::Block* block =
                 jit_->block_at(pc_ & (code_bytes() - 1), unit_.code().bytes());
             if (block != nullptr && block->pairs != 0 && block->pairs <= most_pairs - pairs) {
-                const u64 ran = jit_->run(*block, this, &unit_.registers(), pc_, most_pairs - pairs);
+                const u64 ran =
+                    jit_->run(*block, this, &unit_.registers(), pc_, most_pairs - pairs);
                 pc_ = static_cast<u32>(ran);
                 pairs += static_cast<u32>(ran >> 32) - 1;
                 continue;
@@ -565,12 +564,9 @@ bool VuCore::step() {
     // The pair waits for what it reads, then for what lands meanwhile.
     DecodedPair& decoded = decoded_[(pc_ & (code_bytes() - 1)) / instruction_size];
     if (!decoded.valid || decoded.lower != lower || decoded.upper != upper) {
-        decoded = {lower,
-                   upper,
-                   decode_vu_lower(lower),
-                   decode_vu_upper(upper),
-                   vu_access(lower, upper),
-                   true};
+        decoded = {
+            lower, upper, decode_vu_lower(lower), decode_vu_upper(upper), vu_access(lower, upper),
+            true};
     }
     if (decoded.lower_op == VuLowerOp::Xgkick && kick_active_) {
         return false;
@@ -742,8 +738,8 @@ void VuCore::run_lower(VuLowerOp op, u32 lower) {
     const u32 q_before = registers.q;
     const u32 p_before = registers.p;
     if (vu_lower_reads_flags(op)) {
-        const Flags now{.mac = registers.mac, .status = registers.status,
-                        .clipping = registers.clipping};
+        const Flags now{
+            .mac = registers.mac, .status = registers.status, .clipping = registers.clipping};
         const Flags seen = visible_flags();
         registers.mac = seen.mac;
         registers.status = seen.status;
@@ -845,6 +841,7 @@ void VuCore::execute_lower(VuLowerOp op, u32 raw) {
     const auto link = [&] { set_integer(it, (pc_ + instruction_size) / instruction_size); };
 
     using Op = VuLowerOp;
+    // clang-format off
     switch (op) {
     case Op::Lq: load(ft, registers.vi[is] + imm11); return;
     case Op::Sq: store(registers.vf[fs], registers.vi[it] + imm11); return;
@@ -882,6 +879,7 @@ void VuCore::execute_lower(VuLowerOp op, u32 raw) {
         jump(target);
         return;
     }
+    // clang-format on
     case Op::Ibeq: branch_if(registers.vi[is] == registers.vi[it]); return;
     case Op::Ibne: branch_if(registers.vi[is] != registers.vi[it]); return;
     case Op::Ibltz: branch_if(signed_vi(is) < 0); return;
@@ -891,7 +889,9 @@ void VuCore::execute_lower(VuLowerOp op, u32 raw) {
 
     case Op::Iadd: set_integer(id, registers.vi[is] + registers.vi[it]); return;
     case Op::Isub: set_integer(id, registers.vi[is] - registers.vi[it]); return;
-    case Op::Iaddi: set_integer(it, registers.vi[is] + static_cast<u32>(sign_extend<5>(id))); return;
+    case Op::Iaddi:
+        set_integer(it, registers.vi[is] + static_cast<u32>(sign_extend<5>(id)));
+        return;
     case Op::Iand: set_integer(id, registers.vi[is] & registers.vi[it]); return;
     case Op::Ior: set_integer(id, registers.vi[is] | registers.vi[it]); return;
 
@@ -937,14 +937,19 @@ void VuCore::execute_lower(VuLowerOp op, u32 raw) {
             begin_kick(registers.vi[is]);
         }
         return;
-    case Op::Waitp: return; // Which run_lower() waits for
+    case Op::Waitp:
+        return; // Which run_lower() waits for
 
     // The division unit's, WAITQ and the random numbers, which share the upper instructions'
     // decoding as macro instructions do.
-    case Op::Div: case Op::Sqrt: case Op::Rsqrt: case Op::Waitq:
-    case Op::Rnext: case Op::Rget: case Op::Rinit: case Op::Rxor:
-        execute_vu_arithmetic(unit_, raw);
-        return;
+    case Op::Div:
+    case Op::Sqrt:
+    case Op::Rsqrt:
+    case Op::Waitq:
+    case Op::Rnext:
+    case Op::Rget:
+    case Op::Rinit:
+    case Op::Rxor: execute_vu_arithmetic(unit_, raw); return;
 
     case Op::Unknown:
         if (warned_(unknown_lower_key | (bits(raw, 31, 25) << 11) | (raw & 0x7FF))) {
@@ -957,7 +962,9 @@ void VuCore::execute_lower(VuLowerOp op, u32 raw) {
 
 namespace {
 
-u32 bits_of(float value) { return std::bit_cast<u32>(value); }
+u32 bits_of(float value) {
+    return std::bit_cast<u32>(value);
+}
 
 // The sum of k[i] * t^powers[i] in PS2 arithmetic, each power by repeated multiplication and the
 // terms added from the lowest: ESIN this way matches a PS2 in 479 of 480 results (vu-probe's
@@ -979,8 +986,13 @@ u32 series(u32 t, const float* k, const int* powers, int terms) {
 constexpr float sin_k[] = {1.0f, -0.166666567325592f, 0.008333025500178f, -0.000198074136279f,
                            0.000002601886990f};
 constexpr int sin_p[] = {1, 3, 5, 7, 9};
-constexpr float exp_k[] = {1.0f, 0.249998688697815f, 0.031257584691048f, 0.002591371303424f,
-                           0.000171562001924f, 0.000005430199963f, 0.000000690600018f};
+constexpr float exp_k[] = {1.0f,
+                           0.249998688697815f,
+                           0.031257584691048f,
+                           0.002591371303424f,
+                           0.000171562001924f,
+                           0.000005430199963f,
+                           0.000000690600018f};
 constexpr int exp_p[] = {0, 1, 2, 3, 4, 5, 6};
 
 } // namespace
@@ -992,34 +1004,38 @@ void VuCore::execute_efu(VuLowerOp op, u32 raw) {
     // Sums and series in PS2 arithmetic, which rounds toward zero: ESADD and ESUM then match a
     // PS2's in every one of 480 results (scripts/vu-probe's values- suites). Divisions and roots
     // as the host rounds them, nearer than truncating to the EFU's own, whose last bit varies by
-    // no threshold found, but square roots truncated, which are nearer still; EATAN by the host too, as the manual's series is only near for
-    // arguments near 1, where a PS2's is near everywhere.
+    // no threshold found, but square roots truncated, which are nearer still; EATAN by the host
+    // too, as the manual's series is only near for arguments near 1, where a PS2's is near
+    // everywhere.
     using namespace ps2_float;
     const u32 rx = source[0], ry = source[1], rz = source[2], rw = source[3];
     const u32 field = source[bits(raw, 22, 21)];
     const u32 sum_of_squares =
-        add(add(multiply(rx, rx).value, multiply(ry, ry).value).value, multiply(rz, rz).value).value;
+        add(add(multiply(rx, rx).value, multiply(ry, ry).value).value, multiply(rz, rz).value)
+            .value;
     const float squares = std::bit_cast<float>(sum_of_squares);
     const float value = std::bit_cast<float>(field);
 
     using Op = VuLowerOp;
     u32 result = 0;
     switch (op) {
-    case Op::Esadd: result = sum_of_squares; break;                               // ESADD
-    case Op::Ersadd: result = bits_of(1.0f / squares); break;                      // ERSADD
-    case Op::Eleng: result = square_root(sum_of_squares).value; break;            // ELENG
-    case Op::Erleng: result = bits_of(1.0f / std::sqrt(squares)); break;           // ERLENG
-    case Op::Eatanxy: result = bits_of(std::atan2(std::bit_cast<float>(ry), std::bit_cast<float>(rx)));
-        break;                                                                // EATANxy
-    case Op::Eatanxz: result = bits_of(std::atan2(std::bit_cast<float>(rz), std::bit_cast<float>(rx)));
-        break;                                                                // EATANxz
+    case Op::Esadd: result = sum_of_squares; break;                      // ESADD
+    case Op::Ersadd: result = bits_of(1.0f / squares); break;            // ERSADD
+    case Op::Eleng: result = square_root(sum_of_squares).value; break;   // ELENG
+    case Op::Erleng: result = bits_of(1.0f / std::sqrt(squares)); break; // ERLENG
+    case Op::Eatanxy:
+        result = bits_of(std::atan2(std::bit_cast<float>(ry), std::bit_cast<float>(rx)));
+        break; // EATANxy
+    case Op::Eatanxz:
+        result = bits_of(std::atan2(std::bit_cast<float>(rz), std::bit_cast<float>(rx)));
+        break;                                                                      // EATANxz
     case Op::Esum: result = add(add(add(rx, ry).value, rz).value, rw).value; break; // ESUM
-    case Op::Esqrt: result = square_root(field).value; break;                     // ESQRT
-    case Op::Ersqrt: result = bits_of(1.0f / std::sqrt(value)); break;             // ERSQRT
-    case Op::Ercpr: result = bits_of(1.0f / value); break;                        // ERCPR
-    case Op::Esin: result = series(field, sin_k, sin_p, 5); break;               // ESIN
-    case Op::Eatan: result = bits_of(std::atan(value)); break;                    // EATAN
-    case Op::Eexp: {                                                             // EEXP
+    case Op::Esqrt: result = square_root(field).value; break;                       // ESQRT
+    case Op::Ersqrt: result = bits_of(1.0f / std::sqrt(value)); break;              // ERSQRT
+    case Op::Ercpr: result = bits_of(1.0f / value); break;                          // ERCPR
+    case Op::Esin: result = series(field, sin_k, sin_p, 5); break;                  // ESIN
+    case Op::Eatan: result = bits_of(std::atan(value)); break;                      // EATAN
+    case Op::Eexp: {                                                                // EEXP
         // exp(-x) as 1 / (the series for exp(x / 4))^4, within 17 in the last place of a PS2's
         // for x from 0 to 8, where the host's exp was thousands out past 4.
         const u32 e = series(field, exp_k, exp_p, 7);

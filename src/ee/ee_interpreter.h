@@ -2,10 +2,10 @@
 
 #include "bus/bus.h"
 #include "ee/ee_decoder.h"
-#include "ee/ee_timing.h"
 #include "ee/ee_engine.h"
 #include "ee/ee_mmu.h"
 #include "ee/ee_poll_skip.h"
+#include "ee/ee_timing.h"
 #include "vu/vector_unit.h"
 
 #include <array>
@@ -66,9 +66,7 @@ public:
     bool idle_polls_another_domain() const override {
         return poll_skip_ && poll_skip_->polled_remote();
     }
-    u64 idle_changes_at() const override {
-        return poll_skip_ ? poll_skip_->wake_at() : ~u64{0};
-    }
+    u64 idle_changes_at() const override { return poll_skip_ ? poll_skip_->wake_at() : ~u64{0}; }
     u64 skipped_cycles() const override { return skipped_cycles_; }
     // Starts a run whose budget is set, as run() does: nothing skipped yet. Returns whether a poll
     // loop skipped all of it at once.
@@ -156,8 +154,7 @@ private:
     // one before, and puts what it waits to issue into state.stall.
     void issue(EeState& state, u32 address, const ee_timing::Decoded& decoded);
     // Then, once it has run, records when its result is ready.
-    void retire(EeState& state, const ee_timing::Decoded& decoded, u32 address,
-                bool in_delay_slot);
+    void retire(EeState& state, const ee_timing::Decoded& decoded, u32 address, bool in_delay_slot);
 
     EeTranslation translate(EeState& state, u32 address, EeAccess access);
 

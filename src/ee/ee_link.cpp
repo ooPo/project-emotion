@@ -67,7 +67,6 @@ void link_check(Assembler& a, const EeLinkCheck& check, bool dynamic) {
     a.bind(fail);
     a.xor_(eax, eax);
     a.ret();
-
 }
 
 } // namespace

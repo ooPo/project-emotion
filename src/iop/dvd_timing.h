@@ -4,12 +4,13 @@
 #include "common/types.h"
 
 // How long a PS2's drive takes to read a DVD, from measurements of one console's drive reading a
-// single-layer disc, at the maximum spindle speed (docs/hardware/iop-hardware.md has them). The drive keeps
-// a window of 64 sectors, four ECC blocks of 16, starting at the block where a read began after a
-// seek. It fills the window as it arrives, and reads on through it at the disc's rate, which
-// grows with the radius. A read that starts in the window waits only for its sectors; as reads go
-// on through the window, it moves forward 32 sectors at a time. Any other read seeks, which takes
-// longer the farther it goes. Each read also costs the command's own time and the transfer's.
+// single-layer disc, at the maximum spindle speed (docs/hardware/iop-hardware.md has them). The
+// drive keeps a window of 64 sectors, four ECC blocks of 16, starting at the block where a read
+// began after a seek. It fills the window as it arrives, and reads on through it at the disc's
+// rate, which grows with the radius. A read that starts in the window waits only for its sectors;
+// as reads go on through the window, it moves forward 32 sectors at a time. Any other read seeks,
+// which takes longer the farther it goes. Each read also costs the command's own time and the
+// transfer's.
 //
 // What this leaves out, measured but not understood: reads that start partway into a block
 // stream at a quarter of the speed; a read that starts just past a window the last read filled

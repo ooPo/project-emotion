@@ -165,15 +165,15 @@ TEST_CASE("both back ends compile any well-formed block") {
     std::vector<u8> buffer(256 * 1024);
     u64 links = 0;
     const ir::Runtime runtime{0x228,
-                                 0x22C,
-                                 0,
-                                 0x10000,
-                                 12,
-                                 4096,
-                                 buffer.data(),
-                                 {buffer.data() + 16, buffer.data() + 32},
-                                 buffer.data() + 48,
-                                 [&] { return reinterpret_cast<u64>(&links) + 8 * links++; }};
+                              0x22C,
+                              0,
+                              0x10000,
+                              12,
+                              4096,
+                              buffer.data(),
+                              {buffer.data() + 16, buffer.data() + 32},
+                              buffer.data() + 48,
+                              [&] { return reinterpret_cast<u64>(&links) + 8 * links++; }};
     ir::X64Backend x64;
     ir::A64Backend a64;
     const u32 reach = GENERATE(6u, 16u);
@@ -220,7 +220,8 @@ ir::Block random_vector_block(std::mt19937& random) {
     std::vector<ir::Value> vectors;
     const auto add = [&](ir::Operation o) { return block.add(o); };
     const auto recent = [&](const std::vector<ir::Value>& from) {
-        return from[from.size() - 1 - pick(static_cast<u32>(std::min<std::size_t>(from.size(), 4)))];
+        return from[from.size() - 1 -
+                    pick(static_cast<u32>(std::min<std::size_t>(from.size(), 4)))];
     };
     const auto any_float = [&] { return recent(floats); };
     const auto any_vector = [&] {
@@ -235,9 +236,7 @@ ir::Block random_vector_block(std::mt19937& random) {
         switch (pick(16)) {
         case 0: floats.push_back(add({.op = Op::VLoad, .imm = pick(32) * 16})); break;
         case 1: vectors.push_back(add({.op = Op::VLoad, .imm = (32 + pick(32)) * 16})); break;
-        case 2:
-            add({.op = Op::VStore, .a = any_vector(), .imm = (32 + pick(32)) * 16});
-            break;
+        case 2: add({.op = Op::VStore, .a = any_vector(), .imm = (32 + pick(32)) * 16}); break;
         case 3: {
             const ir::Value at = add({.op = Op::StateAddr, .imm = (32 + pick(32)) * 16});
             if (pick(2) == 0) {
@@ -252,7 +251,9 @@ ir::Block random_vector_block(std::mt19937& random) {
             floats.push_back(add({.op = Op::VSplat, .a = word}));
             break;
         }
-        case 5: floats.push_back(add({.op = Op::VShuffle, .a = any_float(), .imm = pick(256)})); break;
+        case 5:
+            floats.push_back(add({.op = Op::VShuffle, .a = any_float(), .imm = pick(256)}));
+            break;
         case 6: {
             const Op op = std::array{Op::VAddF, Op::VSubF, Op::VMulF}[pick(3)];
             floats.push_back(add({.op = op, .a = any_float(), .b = any_float()}));
@@ -264,12 +265,14 @@ ir::Block random_vector_block(std::mt19937& random) {
             break;
         }
         case 8: {
-            const Op op = std::array{Op::VAnd, Op::VOr, Op::VXor, Op::VAndNot, Op::VEq32,
-                                     Op::VGt32, Op::VSub32}[pick(7)];
+            const Op op = std::array{Op::VAnd,  Op::VOr,   Op::VXor,  Op::VAndNot,
+                                     Op::VEq32, Op::VGt32, Op::VSub32}[pick(7)];
             vectors.push_back(add({.op = op, .a = any_vector(), .b = any_vector()}));
             break;
         }
-        case 9: vectors.push_back(add({.op = Op::VSar32, .a = any_vector(), .imm = pick(32)})); break;
+        case 9:
+            vectors.push_back(add({.op = Op::VSar32, .a = any_vector(), .imm = pick(32)}));
+            break;
         case 10: vectors.push_back(add({.op = Op::VToInt, .a = any_float()})); break;
         case 11: floats.push_back(add({.op = Op::VFromInt, .a = any_vector()})); break;
         case 12: {
@@ -289,7 +292,10 @@ ir::Block random_vector_block(std::mt19937& random) {
         }
         default:
             // Nothing outlives a call in a register, so the vectors live on go to their slots.
-            add({.op = Op::Call, .size = 0, .call = fn, .call_args = {{ir::Arg::Kind::constant, 1}}});
+            add({.op = Op::Call,
+                 .size = 0,
+                 .call = fn,
+                 .call_args = {{ir::Arg::Kind::constant, 1}}});
             break;
         }
     }
@@ -340,8 +346,8 @@ TEST_CASE("the host's vector operations do what the evaluator does") {
         __builtin___clear_cache(reinterpret_cast<char*>(block_code),
                                 reinterpret_cast<char*>(block_code + placed->size));
         const host_float::Mode mode{host_float::ps2_mode};
-        const ir::EvalContext context{reinterpret_cast<u8*>(evaluated.data()), nullptr, nullptr,
-                                      -1, -1, 0, 0, 12, 1};
+        const ir::EvalContext context{
+            reinterpret_cast<u8*>(evaluated.data()), nullptr, nullptr, -1, -1, 0, 0, 12, 1};
         ir::evaluate(block, context);
         enter(reinterpret_cast<u8*>(compiled.data()), nullptr, block_code);
         for (u32 n = 0; n < 512; ++n) {

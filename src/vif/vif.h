@@ -21,12 +21,11 @@ public:
     void serialize(StateArchive& archive) {
         archive(event_, words_, next_word_, receiving_, words_left_, word_index_, program_address_,
                 interrupt_after_, interrupt_stall_, interrupt_flag_, force_break_, code_error_,
-                direct_quadword_,
-                code_, mark_, mark_flag_, error_mask_, cycle_length_, write_length_, mode_, mask_,
-                itop_, itops_, top_, tops_, base_, offset_, double_buffer_, row_, column_,
-                unpack_components_, unpack_element_bits_, unpack_masked_, unpack_unsigned_,
-                unpack_address_, unpack_writes_left_, unpack_cycle_, unpack_bytes_, fill_pending_,
-                feed_);
+                direct_quadword_, code_, mark_, mark_flag_, error_mask_, cycle_length_,
+                write_length_, mode_, mask_, itop_, itops_, top_, tops_, base_, offset_,
+                double_buffer_, row_, column_, unpack_components_, unpack_element_bits_,
+                unpack_masked_, unpack_unsigned_, unpack_address_, unpack_writes_left_,
+                unpack_cycle_, unpack_bytes_, fill_pending_, feed_);
     }
 
     static constexpr u32 fifo_capacity(u32 index) { return index == 0 ? 8 : 16; }
@@ -168,8 +167,8 @@ private:
         Tick next = 0;      // When the next of them arrives
     };
     Feed feed_;
-    Tick word_time_ = 0;      // When the word in hand is taken, within the pump's burst
-    bool end_burst_ = false;  // Set by an MSCAL, so the program it starts runs first
+    Tick word_time_ = 0;     // When the word in hand is taken, within the pump's burst
+    bool end_burst_ = false; // Set by an MSCAL, so the program it starts runs first
 
     logging::FirstSeen warned_;
 };

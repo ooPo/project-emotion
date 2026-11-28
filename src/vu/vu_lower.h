@@ -6,14 +6,16 @@
 
 // A microprogram's pair: the lower instruction's word, then the upper's.
 inline constexpr u32 vu_pair_size = 8;
-inline constexpr u32 vu_upper_load_i = 1u << 31; // The lower word is I's new value, not an instruction
-inline constexpr u32 vu_upper_end = 1u << 30;    // The program ends after the next pair
-inline constexpr u32 vu_upper_nop = 0x2FF;       // In the low 11 bits
+inline constexpr u32 vu_upper_load_i = 1u
+                                       << 31; // The lower word is I's new value, not an instruction
+inline constexpr u32 vu_upper_end = 1u << 30; // The program ends after the next pair
+inline constexpr u32 vu_upper_nop = 0x2FF;    // In the low 11 bits
 // MOVE.xyzw VF0, VF0, as a whole word, which many programs fill gaps with.
 inline constexpr u32 vu_lower_nop = 0x8000033C;
 
 // Every lower instruction, as the interpreter, the hazards and the JIT all take them: one table,
 // so that an instruction is added or corrected in one place. Unknown is anything else.
+// clang-format off
 #define VU_LOWER_OPS(X)                                                                            \
     X(Lq) X(Sq) X(Ilw) X(Isw) X(Iaddiu) X(Isubiu)                                                  \
     X(Fceq) X(Fcset) X(Fcand) X(Fcor) X(Fseq) X(Fsset) X(Fsand) X(Fsor) X(Fmeq) X(Fmand) X(Fmor)   \
@@ -25,6 +27,7 @@ inline constexpr u32 vu_lower_nop = 0x8000033C;
     X(Esadd) X(Ersadd) X(Eleng) X(Erleng) X(Eatanxy) X(Eatanxz) X(Esum) X(Esqrt) X(Ersqrt)         \
     X(Ercpr) X(Waitp) X(Esin) X(Eatan) X(Eexp)                                                     \
     X(Unknown)
+// clang-format on
 
 enum class VuLowerOp : u8 {
 #define VU_LOWER_ENUM(name) name,
@@ -37,7 +40,9 @@ VuLowerOp decode_vu_lower(u32 raw);
 // Which fields of a quadword ILW and ILWR take, by their DEST (x in bit 3, w in bit 0): x, y and
 // z, their low halves ORed together, and w only when it's alone. Measured on a PS2
 // (scripts/vu-probe's integer-loads suites, docs/hardware/vu-hardware.md).
-constexpr u32 vu_integer_load_fields(u32 dest) { return dest == 1 ? 1 : dest & 0xE; }
+constexpr u32 vu_integer_load_fields(u32 dest) {
+    return dest == 1 ? 1 : dest & 0xE;
+}
 
 // Whether a pair runs its lower word as an instruction: not with the upper's I bit, and not the
 // usual NOP.
@@ -51,6 +56,7 @@ constexpr bool vu_lower_branches(VuLowerOp op) {
 
 // The flag tests and FCGET, which read the flags as they were four pairs ago.
 constexpr bool vu_lower_reads_flags(VuLowerOp op) {
+    // clang-format off
     switch (op) {
     case VuLowerOp::Fceq: case VuLowerOp::Fcand: case VuLowerOp::Fcor: case VuLowerOp::Fseq:
     case VuLowerOp::Fsand: case VuLowerOp::Fsor: case VuLowerOp::Fmeq: case VuLowerOp::Fmand:
@@ -58,6 +64,7 @@ constexpr bool vu_lower_reads_flags(VuLowerOp op) {
         return true;
     default: return false;
     }
+    // clang-format on
 }
 
 // FCSET and FSSET, which write the flags directly rather than through the arithmetic's pipeline.

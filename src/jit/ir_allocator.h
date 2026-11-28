@@ -355,7 +355,8 @@ protected:
     // `before_flags` is for a user whose fused compare reads `v` before the result is written,
     // as a select's does once it has set the flags, so that it may still take v's register.
     std::optional<Gp> steal(Value v, u32 i, bool before_flags = false) {
-        if (homes_[v].kind != Home::Kind::reg || last_use_[v] != i || uses_in(v, i, before_flags) != 1) {
+        if (homes_[v].kind != Home::Kind::reg || last_use_[v] != i ||
+            uses_in(v, i, before_flags) != 1) {
             return std::nullopt;
         }
         const u32 r = homes_[v].index;

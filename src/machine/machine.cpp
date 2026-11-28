@@ -239,7 +239,8 @@ Machine MachineBuilder::build() {
         const std::size_t count = machine_.schedulers_.size();
         for (std::size_t from = 1; from < count; ++from) {
             for (std::size_t to = 0; to < count; ++to) {
-                if (from != to && std::ranges::find(routes_, std::pair{from, to}) == routes_.end()) {
+                if (from != to &&
+                    std::ranges::find(routes_, std::pair{from, to}) == routes_.end()) {
                     clock->set_latency(*machine_.schedulers_[from], *machine_.schedulers_[to],
                                        std::numeric_limits<Tick>::max());
                 }

@@ -249,7 +249,7 @@ int run(Ps2& ps2, const Options& options, Watch& watch) {
     };
     if (!options.stop_on.empty() || !options.milestone.empty() || watch.script != nullptr) {
         logging::set_sink([&watch, line_time](logging::Level level, std::string_view tag,
-                                                std::string_view message) {
+                                              std::string_view message) {
             logging::write_to_stderr(level, tag, message);
             watch.console(tag, message, [&] { return line_time(tag); });
         });
@@ -262,12 +262,12 @@ int run(Ps2& ps2, const Options& options, Watch& watch) {
         // Each console line with the guest time it came at, such as when a disc's program
         // loaded.
         logging::set_sink([&watch, line_time](logging::Level level, std::string_view tag,
-                                                std::string_view message) {
+                                              std::string_view message) {
             logging::write_to_stderr(level, tag, message);
             watch.console(tag, message, [&] { return line_time(tag); });
             if (tag == "console" || tag == "iop console") {
-                std::println("stats: {} at {} cycles: {}", tag,
-                             line_time(tag) / ticks_per_ee_cycle, message);
+                std::println("stats: {} at {} cycles: {}", tag, line_time(tag) / ticks_per_ee_cycle,
+                             message);
                 std::fflush(stdout); // Whole, among stderr's lines in the same log
             }
         });

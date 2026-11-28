@@ -218,12 +218,12 @@ private:
         const auto va = [&] { return vectors_[o.a]; };
         const auto vb = [&] { return vectors_[o.b]; };
         const auto floats = [&](auto lane) {
-            return lanewise(va(), vb(), [&](u32 x, u32 y) {
-                return as_bits(lane(as_float(x), as_float(y)));
-            });
+            return lanewise(va(), vb(),
+                            [&](u32 x, u32 y) { return as_bits(lane(as_float(x), as_float(y))); });
         };
         const auto mask = [](bool set) { return set ? 0xFFFFFFFFu : 0u; };
         Lanes& out = vectors_[i];
+        // clang-format off
         switch (o.op) {
         case Op::VLoad: std::memcpy(out.data(), cx_.state + o.imm, 16); break;
         case Op::VStore: std::memcpy(cx_.state + o.imm, va().data(), 16); break;
@@ -295,6 +295,7 @@ private:
             out[3] = narrowed(b[2]) | narrowed(b[3]) << 16;
             break;
         }
+        // clang-format on
         case Op::VMaskNibbles: {
             const std::array<u32, 4> a = va();
             const std::array<u32, 4> b = vb();

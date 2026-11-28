@@ -784,7 +784,8 @@ TEST_CASE("a skip past the 64 bits from the stream's 32-bit word takes 32 bits f
 TEST_CASE("after a macroblock, a start code is flagged only where one is, past zero bytes") {
     BdecRig m;
     // The macroblock ends at bit 28, then zeros to the byte, a zero byte and a start code.
-    m.feed(packed_bits(std::string{flat_macroblock} + "0000 00000000 00000000 00000000 00000001 10110111"));
+    m.feed(packed_bits(std::string{flat_macroblock} +
+                       "0000 00000000 00000000 00000000 00000001 10110111"));
     m.command(op_bdec_intra);
     m.run(20000);
 

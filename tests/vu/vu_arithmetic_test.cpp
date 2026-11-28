@@ -1,7 +1,7 @@
 #include "common/host_float.h"
+#include "common/ps2_float.h"
 #include "vu/vector_unit.h"
 #include "vu/vu_arithmetic.h"
-#include "common/ps2_float.h"
 
 #include <array>
 #include <catch2/catch_test_macros.hpp>
@@ -253,10 +253,9 @@ TEST_CASE("the outer product pair gives each lane's exact result and flags") {
                (result.underflow ? bit << 8 : 0) | (result.overflow ? bit << 12 : 0);
     };
     const auto status_of = [](u32 mac, u32 sticky) {
-        const u32 current = ((mac & 0x000F) != 0 ? status_z : 0) |
-                            ((mac & 0x00F0) != 0 ? status_s : 0) |
-                            ((mac & 0x0F00) != 0 ? status_u : 0) |
-                            ((mac & 0xF000) != 0 ? status_o : 0);
+        const u32 current =
+            ((mac & 0x000F) != 0 ? status_z : 0) | ((mac & 0x00F0) != 0 ? status_s : 0) |
+            ((mac & 0x0F00) != 0 ? status_u : 0) | ((mac & 0xF000) != 0 ? status_o : 0);
         return current | ((current | sticky) << 6);
     };
     const auto outer = [&](const VuVector& start, const VuVector& a, const VuVector& b,
@@ -282,8 +281,8 @@ TEST_CASE("the outer product pair gives each lane's exact result and flags") {
     };
 
     std::mt19937 random{7};
-    constexpr std::array<u32, 8> specials = {zero, 0x80000000, one, minus_one, huge,
-                                              tiny, largest, 0xFF7FFFFF};
+    constexpr std::array<u32, 8> specials = {zero, 0x80000000, one,     minus_one,
+                                             huge, tiny,       largest, 0xFF7FFFFF};
     const auto any = [&]() -> u32 {
         const u32 roll = random() % 4;
         if (roll == 0) {

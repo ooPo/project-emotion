@@ -99,8 +99,8 @@ std::vector<u8> unwind_info(const u8* start, std::size_t size) {
 } // namespace
 
 CodeBuffer::CodeBuffer(std::size_t size) {
-    void* memory = mmap(nullptr, size, PROT_READ | PROT_WRITE | PROT_EXEC,
-                        MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    void* memory =
+        mmap(nullptr, size, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     if (memory == MAP_FAILED) {
         throw std::bad_alloc{};
     }

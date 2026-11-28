@@ -292,10 +292,9 @@ void Spu2::write_attributes(u32 core, u16 value) {
     usage::note("spu2.attributes", u64{core} << 16 | (value & 0xC0FFu), [&] {
         static constexpr const char* transfers[] = {"no-transfer", "transfer-io",
                                                     "transfer-dma-write", "transfer-dma-read"};
-        std::string text = std::format("core-{} {} {} {}", core,
-                                       bit(value, 15) ? "enabled" : "disabled",
-                                       bit(value, 14) ? "unmuted" : "muted",
-                                       transfers[bits<u32>(value, 5, 4)]);
+        std::string text =
+            std::format("core-{} {} {} {}", core, bit(value, 15) ? "enabled" : "disabled",
+                        bit(value, 14) ? "unmuted" : "muted", transfers[bits<u32>(value, 5, 4)]);
         text += bit(value, 7) ? " reverb" : "";
         text += bit(value, 6) ? " irq" : "";
         if ((value & 0xF) != 0) {
@@ -333,9 +332,8 @@ void Spu2::write_core_register(u32 core, u32 offset, u16 value) {
     case reg_key_off + 2: cores_[core].pending_key_off |= u32{value} << 16; return;
     case reg_end_flags: cores_[core].end_flags = 0; return;
     case reg_auto_dma:
-        usage::note("spu2.auto-dma", u64{core} << 16 | value, [&] {
-            return std::format("core-{} value-{:#x}", core, value);
-        });
+        usage::note("spu2.auto-dma", u64{core} << 16 | value,
+                    [&] { return std::format("core-{} value-{:#x}", core, value); });
         registers_[base / 2] = value;
         reset_auto_dma(core);
         return;
@@ -374,7 +372,8 @@ void Spu2::write_halfword(u32 offset, u16 value) {
 // A voice's output lands a position behind the mixes it goes into, as measured.
 void Spu2::capture_voice(u32 core, u32 voice, s32 sample) {
     if (voice == 1 || voice == 3) {
-        const u32 base = core * capture_core_stride + (voice == 1 ? capture_voice1 : capture_voice3);
+        const u32 base =
+            core * capture_core_stride + (voice == 1 ? capture_voice1 : capture_voice3);
         ram_[base + (samples_ + capture_halfwords - 1) % capture_halfwords] =
             static_cast<u16>(saturated(sample));
     }
@@ -392,8 +391,8 @@ void Spu2::capture(u32 core, u32 ring, s32 sample) {
 // Which registers a program polls, for the census.
 void Spu2::note_read(u32 core, u32 kind) {
     usage::note("spu2.read", u64{core} << 8 | kind, [&] {
-        static constexpr const char* names[] = {"envx", "volx", "nax", "statx", "endx",
-                                                "irq-info", "data-port"};
+        static constexpr const char* names[] = {"envx", "volx",     "nax",      "statx",
+                                                "endx", "irq-info", "data-port"};
         return std::format("core-{} {}", core, names[kind]);
     });
 }
@@ -405,8 +404,8 @@ void Spu2::note_key_on(u32 core, u32 voice) {
     const u16 pitch = core_reg(core, registers + voice_pitch);
     const bool noise = bit(voice_mask(core, reg_noise), voice);
     const bool modulated = voice > 0 && bit(voice_mask(core, reg_pitch_modulation), voice);
-    const bool wet = bit(voice_mask(core, reg_mix_wet_left) | voice_mask(core, reg_mix_wet_right),
-                         voice);
+    const bool wet =
+        bit(voice_mask(core, reg_mix_wet_left) | voice_mask(core, reg_mix_wet_right), voice);
     const u32 pitch_class = pitch < 0x1000 ? 0 : pitch == 0x1000 ? 1 : 2;
     const u64 detail = u64{core} | u64{bit(adsr1, 15)} << 1 | u64{bit(adsr2, 15)} << 2 |
                        u64{bit(adsr2, 14)} << 3 | u64{bit(adsr2, 5)} << 4 | u64{noise} << 5 |
@@ -571,7 +570,8 @@ Spu2::Sends Spu2::mix_voices(u32 core) {
 Spu2::Stereo Spu2::play_auto_dma(u32 core) {
     const u32 position = samples_ % auto_dma_size;
     const u32 base = auto_dma_base + core * auto_dma_core_stride + position;
-    const Stereo sample{static_cast<s16>(ram_[base]), static_cast<s16>(ram_[base + auto_dma_right])};
+    const Stereo sample{static_cast<s16>(ram_[base]),
+                        static_cast<s16>(ram_[base + auto_dma_right])};
 
     if (auto_dma(core) && (position + 1) % auto_dma_half == 0) {
         Core& state = cores_[core];
@@ -596,7 +596,8 @@ void Spu2::step_noise(u32 core) {
     state.noise_timer -= static_cast<s32>(step);
     if (state.noise_timer < 0) {
         const u32 level = state.noise_level;
-        const u32 parity = (bit(level, 15) ^ bit(level, 12) ^ bit(level, 11) ^ bit(level, 10) ^ 1u) & 1u;
+        const u32 parity =
+            (bit(level, 15) ^ bit(level, 12) ^ bit(level, 11) ^ bit(level, 10) ^ 1u) & 1u;
         state.noise_level = ((level << 1) | parity) & 0xFFFF;
         state.noise_timer += static_cast<s32>(0x20000u >> shift);
     }

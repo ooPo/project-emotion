@@ -8,10 +8,10 @@
 #include "jit/ir_host.h"
 #include "vu/vector_unit.h"
 
-#include <cstdlib>
 #include <array>
 #include <bitset>
 #include <cstddef>
+#include <cstdlib>
 #include <deque>
 #include <memory>
 #include <optional>
@@ -21,10 +21,10 @@
 #include <vector>
 
 // Compiles EE code a block at a time, through the IR (docs/jit-ir.md) to x86-64. The integer
-// instructions that most code is made of, and branches, become native code. The rest, such as loads, stores and the coprocessors, go
-// to the interpreter one at a time. Guest time and state stay exactly as the interpreter would
-// leave them, so the two engines give the same frames, and the interpreter can stand in wherever
-// a block can't run.
+// instructions that most code is made of, and branches, become native code. The rest, such as
+// loads, stores and the coprocessors, go to the interpreter one at a time. Guest time and state
+// stay exactly as the interpreter would leave them, so the two engines give the same frames, and
+// the interpreter can stand in wherever a block can't run.
 class EeJit final : public EeEngine {
 public:
     explicit EeJit(Bus& bus, VectorUnits* vector_units = nullptr);
@@ -137,10 +137,10 @@ public:
         u32 physical_start;
         u32 length; // Instructions, at most, including a final delay slot
         const u8* code;
-        const u8* linked = nullptr; // Where a block linked from another goes in
+        const u8* linked = nullptr;            // Where a block linked from another goes in
         std::unique_ptr<const ir::Block> ir{}; // To evaluate rather than run, for tests
-        u32 cycles = 0;             // What it charges, at most, by its costs
-        u8 end = 0;     // Why it ends: an End
+        u32 cycles = 0;                        // What it charges, at most, by its costs
+        u8 end = 0;                            // Why it ends: an End
         u16 end_op = 0; // The instruction it ends with, for a branch or one that ends blocks
 
         // The same start compiled to 1, 2, 4, 8, 16 and 32 instructions at most, made when a
@@ -196,7 +196,7 @@ private:
     u64 (*enter_)(EeState*, EeJit*, const u8*, FastPages*) = nullptr;
     const u8* exit_ = nullptr;
     std::array<const u8*, 2> link_checks_{}; // For a fixed target, and for one in R12
-    const u8* unlinked_ = nullptr; // Where the IR's exits go when their link doesn't hold
+    const u8* unlinked_ = nullptr;           // Where the IR's exits go when their link doesn't hold
 
     std::unordered_map<u32, std::unique_ptr<Block>> blocks_;
     std::deque<VuFields> macro_fields_; // Fields compiled macro instructions point at

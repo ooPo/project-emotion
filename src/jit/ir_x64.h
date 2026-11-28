@@ -26,8 +26,7 @@ public:
 
     // The block's code, written into `into`, where it runs, or nothing if it can't be compiled,
     // as when it needs more spill slots than there are or more room than `into` has.
-    std::optional<Placed> compile(const Block& block, const Runtime& runtime,
-                                  std::span<u8> into);
+    std::optional<Placed> compile(const Block& block, const Runtime& runtime, std::span<u8> into);
 
 private:
     struct Buffers;

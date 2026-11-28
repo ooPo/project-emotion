@@ -16,9 +16,9 @@ void spu_envelope_advance(s32& level, u32& wait, bool exponential, bool decrease
 
 // The envelope that shapes a voice's volume: attack, decay, sustain, then release. It is stepped
 // once per output sample, and its rates come from the voice's ADSR registers. Measured on a PS2
-// (docs/hardware/spu2-hardware.md): each phase waits a whole period before its first step, an exponential
-// decrease rounds its step down, and a release step can take the level below 0, which reads back
-// as negative for a sample before the level settles at 0.
+// (docs/hardware/spu2-hardware.md): each phase waits a whole period before its first step, an
+// exponential decrease rounds its step down, and a release step can take the level below 0, which
+// reads back as negative for a sample before the level settles at 0.
 class SpuEnvelope {
 public:
     static constexpr s32 maximum = 0x7FFF;
@@ -64,12 +64,12 @@ private:
 // One of a core's 24 voices: it decodes blocks of ADPCM from sound RAM and steps through them at
 // its own pitch. Registers stay with Spu2, which passes in what each step needs.
 //
-// As measured on a PS2 (docs/hardware/spu2-hardware.md), a voice fetches sound RAM a halfword at a time,
-// ahead of what it plays: the halfword it's decoding and three more are fetched, and its next
-// address (NAX) is the one after them, which it reads a sample later. It handles a block's flags as it fetches past the block's
-// end, so the end flag and the jump to the loop address come before the block has been heard.
-// Keyed on, it takes six samples to fetch before it plays. It never stops once keyed on: at an
-// end without repeat it's muted and goes on from the loop address.
+// As measured on a PS2 (docs/hardware/spu2-hardware.md), a voice fetches sound RAM a halfword at a
+// time, ahead of what it plays: the halfword it's decoding and three more are fetched, and its next
+// address (NAX) is the one after them, which it reads a sample later. It handles a block's flags as
+// it fetches past the block's end, so the end flag and the jump to the loop address come before the
+// block has been heard. Keyed on, it takes six samples to fetch before it plays. It never stops
+// once keyed on: at an end without repeat it's muted and goes on from the loop address.
 class SpuVoice {
 public:
     // A compressed block: 2 header bytes and 14 bytes of 4-bit samples.
@@ -140,7 +140,7 @@ private:
     u32 decoded_ = 0;  // Samples decoded
     std::array<s32, 2> history_{};
     std::array<s32, 4> recent_{}; // The last four samples decoded, oldest first
-    bool mute_ = false; // An end without repeat was fetched: silence the envelope next
+    bool mute_ = false;           // An end without repeat was fetched: silence the envelope next
     // Sound RAM is read a sample after NAX moves to it, with the block's header as it moves
     // into a block: what's read next sample, which the IRQ address watches.
     std::array<u32, 2> later_{};

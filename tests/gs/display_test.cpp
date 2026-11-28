@@ -391,9 +391,9 @@ TEST_CASE("a range of pages is every page from its first to before its end, wrap
         for (u32 end = first; end < first + VramPages::count + 9; end += 5) {
             const VramPages range = VramPages::range(first, end);
             for (u32 page = 0; page < VramPages::count; ++page) {
-                const bool inside = end - first >= VramPages::count ||
-                                    (page + VramPages::count - first) % VramPages::count <
-                                        end - first;
+                const bool inside =
+                    end - first >= VramPages::count ||
+                    (page + VramPages::count - first) % VramPages::count < end - first;
                 REQUIRE(range.pages.test(page) == inside);
             }
         }

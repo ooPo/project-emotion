@@ -95,7 +95,7 @@ private:
 
     // The GIFtag in progress.
     u128 tag_{};
-    u32 path3_tag_ = 0; // GIF_P3TAG: PATH3's last tag's NLOOP and EOP
+    u32 path3_tag_ = 0;         // GIF_P3TAG: PATH3's last tag's NLOOP and EOP
     bool intermittent_ = false; // GIF_MODE's IMT, which GIF_STAT shows (scripts/gif-probe)
     u32 loops_left_ = 0;
     u32 register_count_ = 0;

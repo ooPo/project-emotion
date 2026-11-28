@@ -41,26 +41,25 @@ void note_texture(const GsPrimitive& p) {
     const u32 cpsm = paletted(psm) ? static_cast<u32>(bits(p.tex0, 54, 51)) : 0;
     const u32 csm = paletted(psm) ? bit(p.tex0, 55) : 0;
     // TEXA's AEM, and whether TA0 or TA1 aren't the usual, matter only where alpha is expanded.
-    const bool expands = psm == 0x01 || psm == 0x02 || psm == 0x0A ||
-                         (paletted(psm) && cpsm != 0);
+    const bool expands = psm == 0x01 || psm == 0x02 || psm == 0x0A || (paletted(psm) && cpsm != 0);
     const u32 aem = expands ? bit(p.texa, 15) : 0;
 
-    usage::note("gs.texture",
-                u64{psm} | u64{tcc} << 6 | u64{tfx} << 7 | u64{cpsm} << 9 | u64{csm} << 13 |
-                    u64{aem} << 14,
-                [&] {
-                    constexpr std::array<const char*, 4> functions = {"MODULATE", "DECAL",
-                                                                      "HIGHLIGHT", "HIGHLIGHT2"};
-                    std::string text = std::format("{} {} {}", psm_name(psm), functions[tfx],
-                                                   tcc != 0 ? "RGBA" : "RGB");
-                    if (paletted(psm)) {
-                        text += std::format(" CLUT-{} CSM{}", psm_name(cpsm), csm + 1);
-                    }
-                    if (aem != 0) {
-                        text += " AEM";
-                    }
-                    return text;
-                });
+    usage::note(
+        "gs.texture",
+        u64{psm} | u64{tcc} << 6 | u64{tfx} << 7 | u64{cpsm} << 9 | u64{csm} << 13 | u64{aem} << 14,
+        [&] {
+            constexpr std::array<const char*, 4> functions = {"MODULATE", "DECAL", "HIGHLIGHT",
+                                                              "HIGHLIGHT2"};
+            std::string text =
+                std::format("{} {} {}", psm_name(psm), functions[tfx], tcc != 0 ? "RGBA" : "RGB");
+            if (paletted(psm)) {
+                text += std::format(" CLUT-{} CSM{}", psm_name(cpsm), csm + 1);
+            }
+            if (aem != 0) {
+                text += " AEM";
+            }
+            return text;
+        });
 
     const u32 lcm = bit(p.tex1, 0);
     const u32 mxl = static_cast<u32>(bits(p.tex1, 4, 2));
@@ -72,9 +71,14 @@ void note_texture(const GsPrimitive& p) {
                 u64{lcm} | u64{mxl != 0} << 1 | u64{mmag} << 2 | u64{mmin} << 3 | u64{mtba} << 6 |
                     u64{k_set} << 7 | u64{p.use_uv} << 8,
                 [&] {
-                    constexpr std::array<const char*, 8> minify = {
-                        "NEAREST", "LINEAR", "NEAREST_MIPMAP_NEAREST", "NEAREST_MIPMAP_LINEAR",
-                        "LINEAR_MIPMAP_NEAREST", "LINEAR_MIPMAP_LINEAR", "MMIN-6", "MMIN-7"};
+                    constexpr std::array<const char*, 8> minify = {"NEAREST",
+                                                                   "LINEAR",
+                                                                   "NEAREST_MIPMAP_NEAREST",
+                                                                   "NEAREST_MIPMAP_LINEAR",
+                                                                   "LINEAR_MIPMAP_NEAREST",
+                                                                   "LINEAR_MIPMAP_LINEAR",
+                                                                   "MMIN-6",
+                                                                   "MMIN-7"};
                     std::string text = std::format("{} MMAG-{} MMIN-{}", p.use_uv ? "UV" : "STQ",
                                                    mmag != 0 ? "LINEAR" : "NEAREST", minify[mmin]);
                     if (mxl != 0) {
@@ -111,8 +115,8 @@ void note_blend(const GsPrimitive& p, bool antialiased) {
                 [&] {
                     constexpr std::array<const char*, 4> colours = {"Cs", "Cd", "0", "?"};
                     constexpr std::array<const char*, 4> alphas = {"As", "Ad", "FIX", "?"};
-                    std::string text = std::format("({}-{})*{}+{}", colours[a],
-                                                   colours[b], alphas[c], colours[d]);
+                    std::string text =
+                        std::format("({}-{})*{}+{}", colours[a], colours[b], alphas[c], colours[d]);
                     if (pabe != 0) {
                         text += " PABE";
                     }
@@ -131,27 +135,26 @@ void note_test(const GsPrimitive& p) {
     const u32 datm = date != 0 ? bit(p.test, 15) : 0;
     const u32 zte = bit(p.test, 16);
     const u32 ztst = static_cast<u32>(bits(p.test, 18, 17));
-    usage::note("gs.test",
-                u64{ate} | u64{atst} << 1 | u64{afail} << 4 | u64{date} << 6 | u64{datm} << 7 |
-                    u64{zte} << 8 | u64{ztst} << 9,
-                [&] {
-                    constexpr std::array<const char*, 8> alpha_tests = {
-                        "NEVER", "ALWAYS", "LESS", "LEQUAL", "EQUAL", "GEQUAL", "GREATER",
-                        "NOTEQUAL"};
-                    constexpr std::array<const char*, 4> fails = {"KEEP", "FB_ONLY", "ZB_ONLY",
-                                                                  "RGB_ONLY"};
-                    constexpr std::array<const char*, 4> depth_tests = {"NEVER", "ALWAYS",
-                                                                        "GEQUAL", "GREATER"};
-                    std::string text;
-                    if (ate != 0) {
-                        text += std::format("alpha-{} fail-{} ", alpha_tests[atst], fails[afail]);
-                    }
-                    if (date != 0) {
-                        text += datm != 0 ? "destination-alpha-1 " : "destination-alpha-0 ";
-                    }
-                    text += std::format("depth-{}{}", depth_tests[ztst], zte != 0 ? "" : " ZTE-0");
-                    return text;
-                });
+    usage::note(
+        "gs.test",
+        u64{ate} | u64{atst} << 1 | u64{afail} << 4 | u64{date} << 6 | u64{datm} << 7 |
+            u64{zte} << 8 | u64{ztst} << 9,
+        [&] {
+            constexpr std::array<const char*, 8> alpha_tests = {
+                "NEVER", "ALWAYS", "LESS", "LEQUAL", "EQUAL", "GEQUAL", "GREATER", "NOTEQUAL"};
+            constexpr std::array<const char*, 4> fails = {"KEEP", "FB_ONLY", "ZB_ONLY", "RGB_ONLY"};
+            constexpr std::array<const char*, 4> depth_tests = {"NEVER", "ALWAYS", "GEQUAL",
+                                                                "GREATER"};
+            std::string text;
+            if (ate != 0) {
+                text += std::format("alpha-{} fail-{} ", alpha_tests[atst], fails[afail]);
+            }
+            if (date != 0) {
+                text += datm != 0 ? "destination-alpha-1 " : "destination-alpha-0 ";
+            }
+            text += std::format("depth-{}{}", depth_tests[ztst], zte != 0 ? "" : " ZTE-0");
+            return text;
+        });
 }
 
 void note_buffers(const GsPrimitive& p) {
@@ -170,9 +173,9 @@ void note_buffers(const GsPrimitive& p) {
                 [&] {
                     constexpr std::array<const char*, 3> masks = {"", " FBMSK-partial",
                                                                   " FBMSK-all"};
-                    std::string text = std::format("frame-{}{} depth-{}{}", psm_name(frame_psm),
-                                                   masks[mask_kind], psm_name(z_psm),
-                                                   zmsk != 0 ? " ZMSK" : "");
+                    std::string text =
+                        std::format("frame-{}{} depth-{}{}", psm_name(frame_psm), masks[mask_kind],
+                                    psm_name(z_psm), zmsk != 0 ? " ZMSK" : "");
                     if (fba != 0) {
                         text += " FBA";
                     }
@@ -198,8 +201,8 @@ void note_primitive(const GsPrimitive& p, u64 attributes, bool prmodecont) {
     usage::note("gs.primitive",
                 u64{type} | (attributes & 0x3F8) | u64{fix} << 10 | u64{prmodecont} << 11, [&] {
                     constexpr std::array<const char*, 8> types = {
-                        "POINT", "LINE", "LINE_STRIP", "TRIANGLE", "TRIANGLE_STRIP",
-                        "TRIANGLE_FAN", "SPRITE", "PRIM-7"};
+                        "POINT",          "LINE",         "LINE_STRIP", "TRIANGLE",
+                        "TRIANGLE_STRIP", "TRIANGLE_FAN", "SPRITE",     "PRIM-7"};
                     std::string text = types[type];
                     const auto flag = [&](bool set, const char* name) {
                         if (set) {
@@ -230,8 +233,8 @@ void note_primitive(const GsPrimitive& p, u64 attributes, bool prmodecont) {
 }
 
 void note_transfer(u32 direction, u64 bitbltbuf) {
-    const u32 psm = static_cast<u32>(direction == 1 ? bits(bitbltbuf, 29, 24)
-                                                    : bits(bitbltbuf, 61, 56));
+    const u32 psm =
+        static_cast<u32>(direction == 1 ? bits(bitbltbuf, 29, 24) : bits(bitbltbuf, 61, 56));
     const u32 source_psm = static_cast<u32>(bits(bitbltbuf, 29, 24));
     const u32 destination_psm = static_cast<u32>(bits(bitbltbuf, 61, 56));
     usage::note("gs.transfer",
@@ -249,7 +252,7 @@ void note_transfer(u32 direction, u64 bitbltbuf) {
 
 void note_privileged(u32 index, u64 value) {
     constexpr std::array<const char*, 15> names = {
-        "PMODE",    "SMODE1",   "SMODE2",  "SRFSH",   "SYNCH1",   "SYNCH2",  "SYNCV", "DISPFB1",
+        "PMODE",    "SMODE1",  "SMODE2",   "SRFSH",  "SYNCH1",  "SYNCH2",   "SYNCV",  "DISPFB1",
         "DISPLAY1", "DISPFB2", "DISPLAY2", "EXTBUF", "EXTDATA", "EXTWRITE", "BGCOLOR"};
     if (index >= names.size()) {
         return;
@@ -257,10 +260,10 @@ void note_privileged(u32 index, u64 value) {
     u64 fields = 0;
     switch (index) {
     case 0: fields = value & 0xE3; break; // EN1, EN2, MMOD, AMOD and SLBG
-    case 2: fields = value & 3; break; // INT and FFMD
+    case 2: fields = value & 3; break;    // INT and FFMD
     case 7:
     case 9: fields = bits(value, 19, 15); break; // PSM
-    case 13: fields = value & 1; break; // WRITE
+    case 13: fields = value & 1; break;          // WRITE
     default: break;
     }
     usage::note("gs.privileged", u64{index} << 32 | fields, [&] {

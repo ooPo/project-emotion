@@ -88,8 +88,7 @@ Liveness analyse(const Block& block, bool fold_addresses, bool ends_are_calls) {
                     continue;
                 }
                 const Operation& sum = ops[address];
-                if (sum.op != Op::Add || ops[sum.b].op != Op::Const ||
-                    ops[sum.a].op == Op::Const) {
+                if (sum.op != Op::Add || ops[sum.b].op != Op::Const || ops[sum.a].op == Op::Const) {
                     continue;
                 }
                 const auto displacement = static_cast<s64>(ops[sum.b].imm);

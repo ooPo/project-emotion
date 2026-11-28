@@ -1,9 +1,9 @@
 #pragma once
 
 // The EE's timing beyond a cycle an instruction: its fetch, dual issue, units' latencies, two
-// caches and bus, as scripts/ee-timing measured them on a PS2 (docs/hardware/ee-hardware.md). Both engines
-// are to charge by these rules, so that they agree cycle for cycle; for now only the interpreter
-// does, when asked to.
+// caches and bus, as scripts/ee-timing measured them on a PS2 (docs/hardware/ee-hardware.md). Both
+// engines are to charge by these rules, so that they agree cycle for cycle; for now only the
+// interpreter does, when asked to.
 //
 // The rules, for one instruction:
 //  - It issues in the same cycle as the one before when the two can pair, its operands are ready
@@ -31,19 +31,19 @@
 
 namespace ee_timing {
 
-inline constexpr u32 load_miss = 37;      // From a load missing the data cache to its value
-inline constexpr u32 page_miss = 15;      // More when it leaves RDRAM's open page
-inline constexpr u32 write_back = 18;     // More when the line it replaces is dirty
-inline constexpr u32 store_miss = 22;     // The bus, for a store's miss before any write-back
-inline constexpr u32 fetch_miss = 41;     // An instruction cache line
-inline constexpr u32 sync_p = 4;          // SYNC.P's own wait, beyond its issue
-inline constexpr u32 uncached_store = 6;  // The bus, for a store to uncached memory
+inline constexpr u32 load_miss = 37;     // From a load missing the data cache to its value
+inline constexpr u32 page_miss = 15;     // More when it leaves RDRAM's open page
+inline constexpr u32 write_back = 18;    // More when the line it replaces is dirty
+inline constexpr u32 store_miss = 22;    // The bus, for a store's miss before any write-back
+inline constexpr u32 fetch_miss = 41;    // An instruction cache line
+inline constexpr u32 sync_p = 4;         // SYNC.P's own wait, beyond its issue
+inline constexpr u32 uncached_store = 6; // The bus, for a store to uncached memory
 inline constexpr u32 accelerated_store_line = 9; // A store waits while the buffer goes out
 inline constexpr u32 accelerated_line_fill = 28; // A load's value, when the buffer fetches a line
-inline constexpr u32 multiplier_busy = 2; // MULT to the next MULT on the same pipe
-inline constexpr u32 likely_skipped = 3;  // A branch-likely that skips its slot
-inline constexpr u32 load_latency = 2;    // A load that hits, or reads the scratchpad
-inline constexpr u32 register_jump = 1;   // More fetch after JR or JALR, whose target isn't known
+inline constexpr u32 multiplier_busy = 2;        // MULT to the next MULT on the same pipe
+inline constexpr u32 likely_skipped = 3;         // A branch-likely that skips its slot
+inline constexpr u32 load_latency = 2;           // A load that hits, or reads the scratchpad
+inline constexpr u32 register_jump = 1; // More fetch after JR or JALR, whose target isn't known
 
 enum class Class : u8 { Alu, Memory, Branch, MulDiv, Fpu, Cop2, System };
 
@@ -58,7 +58,7 @@ struct Decoded {
     u8 destination = 0;
     u8 latency = 1;
     u8 hilo_latency = 0; // When it writes HI and LO, how long until they're ready
-    u8 multiplier = 0; // 1 for MULT's pipe, 2 for MULT1's
+    u8 multiplier = 0;   // 1 for MULT's pipe, 2 for MULT1's
     bool load = false;
     bool register_jump = false;
     bool sync_p = false;
@@ -78,6 +78,7 @@ inline Decoded decode(u32 raw) {
         d.latency = lat;
         d.sources = {a, b, c};
     };
+    // clang-format off
     switch (op) {
     case 0x00:
         switch (funct) {
@@ -179,6 +180,7 @@ inline Decoded decode(u32 raw) {
         break;
     default: set(Class::Alu, rt, 1, rs); break;
     }
+    // clang-format on
     if (d.destination == 0) {
         d.latency = 1;
     }
@@ -198,8 +200,8 @@ template <u32 Sets> struct Cache {
         const u32 line = address >> 6;
         const u32 set = line % Sets;
         for (u32 way = 0; way < 2; ++way) {
-            const bool chosen = by_index ? way == (address & 1)
-                                         : valid[set][way] && tags[set][way] == line / Sets;
+            const bool chosen =
+                by_index ? way == (address & 1) : valid[set][way] && tags[set][way] == line / Sets;
             if (chosen) {
                 const bool wrote = writes_back && valid[set][way] && dirty[set][way];
                 valid[set][way] = false;
@@ -375,6 +377,7 @@ struct State {
     // A CACHE instruction: `op` is its rt field, `address` its effective address. Returns what
     // it waits, for a write-back.
     u32 cache_op(u32 op, u32 address) {
+        // clang-format off
         switch (op) {
         case 0x07: icache.invalidate(address, true, false); break;  // IXIN
         case 0x0B: icache.invalidate(address, false, false); break; // IHIN
@@ -386,6 +389,7 @@ struct State {
             }
             break;
         }
+        // clang-format on
         default: break;
         }
         return 0;

@@ -31,7 +31,7 @@ void write_ram(Ps2& ps2, std::string_view path) {
         std::println("iop r{} {:#010x}", reg, ps2.iop.state().gpr[reg]);
     }
     constexpr std::array<const char*, 15> names = {
-        "pmode",   "smode1",   "smode2",  "srfsh",    "synch1",  "synch2",   "syncv",  "dispfb1",
+        "pmode",    "smode1",  "smode2",   "srfsh",  "synch1",  "synch2",   "syncv",  "dispfb1",
         "display1", "dispfb2", "display2", "extbuf", "extdata", "extwrite", "bgcolor"};
     for (u32 reg = 0; reg < names.size(); ++reg) {
         std::println("gs {} {:#018x}", names[reg], ps2.gs.privileged()[reg]);

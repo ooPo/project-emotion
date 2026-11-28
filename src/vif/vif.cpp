@@ -435,7 +435,8 @@ void Vif::finish_command() {
         interrupt_flag_ = true;
         // A PS2 stalls after any code with the interrupt bit but a MARK, which only raises the
         // interrupt and carries on.
-        interrupt_stall_ = (error_mask_ & err_mask_interrupt) == 0 && (code_ >> 24 & 0x7F) != cmd_mark;
+        interrupt_stall_ =
+            (error_mask_ & err_mask_interrupt) == 0 && (code_ >> 24 & 0x7F) != cmd_mark;
         if (on_interrupt) {
             on_interrupt();
         }
@@ -539,11 +540,12 @@ void Vif::note_unpack(u32 command, u32 immediate) const {
 
     usage::note("vif.unpack", detail, [&] {
         constexpr std::array<const char*, 16> formats = {
-            "S-32", "S-16", "S-8", "S-?",  "V2-32", "V2-16", "V2-8", "V2-?",
+            "S-32",  "S-16",  "S-8",  "S-?",  "V2-32", "V2-16", "V2-8", "V2-?",
             "V3-32", "V3-16", "V3-8", "V3-?", "V4-32", "V4-16", "V4-8", "V4-5",
         };
         constexpr std::array<const char*, 3> cycles = {"CL=WL", "CL>WL-skipping", "CL<WL-filling"};
-        constexpr std::array<const char*, 4> modes = {"", " offset-mode", " difference-mode", " mode-3"};
+        constexpr std::array<const char*, 4> modes = {"", " offset-mode", " difference-mode",
+                                                      " mode-3"};
         std::string text = std::format("VIF{} UNPACK {}", index_, formats[bits(command, 3, 0)]);
         const u32 elements = bits(command, 1, 0);
         if (elements != 0 && elements != elements_5551) {
@@ -606,11 +608,12 @@ s64 floor_div(s64 value, s64 by) {
 // A vector written without data while filling, as a PS2 writes it (scripts/vif-unpack-probe's
 // fill suite, 209 of 211 vectors): the data at the next vector's start, not taken, decoded as a V2
 // of the same element size, the element after the first only if it's in the same 64 bits of the
-// transfer, else 0, and the two again; an S format's element everywhere; V4-5's next pixel. `bytes` holds what's
-// arrived and the rest of the current quadword, `available` of them; `at` is where the next
-// vector starts, and `start` where `bytes` starts relative to the current quadword. Returns
+// transfer, else 0, and the two again; an S format's element everywhere; V4-5's next pixel. `bytes`
+// holds what's arrived and the rest of the current quadword, `available` of them; `at` is where the
+// next vector starts, and `start` where `bytes` starts relative to the current quadword. Returns
 // false, writing nothing, when that data hasn't arrived.
-bool Vif::fill_vector(const u8* bytes, std::size_t at, std::size_t available, std::ptrdiff_t start) {
+bool Vif::fill_vector(const u8* bytes, std::size_t at, std::size_t available,
+                      std::ptrdiff_t start) {
     if (unpack_element_bits_ == 5) {
         // V4-5's is the next pixel, decoded as it would be.
         if (at + 2 > available) {
@@ -668,7 +671,8 @@ const u8* Vif::fourth_element(std::size_t offset, std::size_t kept, u32 position
     if (unpack_components_ != 3) {
         return nullptr;
     }
-    const s64 third = s64{position} + static_cast<s64>(offset + 2 * element) - static_cast<s64>(kept);
+    const s64 third =
+        s64{position} + static_cast<s64>(offset + 2 * element) - static_cast<s64>(kept);
     if (third < 0 || third / 8 != (third + element) / 8) {
         return nullptr;
     }
@@ -686,7 +690,8 @@ void Vif::unpack_bytes(const u8* data, std::size_t count, u32 position) {
     const std::size_t end = position + count;
     const std::size_t ahead = end < quadword_size ? quadword_size - end : 0;
     std::memcpy(buffer.data() + total, reinterpret_cast<const u8*>(words_.data()) + end, ahead);
-    const std::ptrdiff_t start = static_cast<std::ptrdiff_t>(position) - static_cast<std::ptrdiff_t>(kept);
+    const std::ptrdiff_t start =
+        static_cast<std::ptrdiff_t>(position) - static_cast<std::ptrdiff_t>(kept);
 
     const u32 size = unpack_element_bits_ == 5 ? 2 : unpack_components_ * unpack_element_bits_ / 8;
     std::size_t used = 0;
@@ -770,11 +775,9 @@ constexpr std::array<std::array<std::array<Decoder, 4>, 2>, 3> decoders = {{
 
 // Up to `vectors` whole vectors, written as they are, as unpack_vector() and write_vector()
 // would without a mask, a mode or filling. Returns how many.
-std::size_t Vif::unpack_plain(const u8* data, std::size_t vectors, std::size_t kept,
-                              u32 position) {
+std::size_t Vif::unpack_plain(const u8* data, std::size_t vectors, std::size_t kept, u32 position) {
     const u32 size_index = unpack_element_bits_ == 32 ? 0 : unpack_element_bits_ == 16 ? 1 : 2;
-    const Decoder decode =
-        decoders[size_index][unpack_unsigned_ ? 1 : 0][unpack_components_ - 1];
+    const Decoder decode = decoders[size_index][unpack_unsigned_ ? 1 : 0][unpack_components_ - 1];
     const u32 size = unpack_components_ * unpack_element_bits_ / 8;
     const auto memory = unit_.data().bytes();
     const u32 wrap = static_cast<u32>(memory.size() - 1);
@@ -924,17 +927,15 @@ u128 Vif::read(u32 address, unsigned) {
         // A PS2's VIF holds two quadwords ahead of the one it's decoding, outside the FIFO's
         // count. Stalled after an interrupt, it reads as decoding the next code.
         const u32 queued = input.connected() ? static_cast<u32>(input.size()) : 0;
-        const u32 vps = interrupt_stall_ || code_error_ ? stat_decoding
+        const u32 vps = interrupt_stall_ || code_error_    ? stat_decoding
                         : receiving_ != Receiving::Command ? stat_waiting_for_data
                                                            : 0;
-        value.words[0] = vps |
-                         (core_.running() ? stat_vu_running : 0) | (mark_flag_ ? stat_mark : 0) |
-                         (double_buffer_ ? stat_double_buffer : 0) |
-                         (force_break_ ? stat_force_break : 0) |
-                         (interrupt_stall_ ? stat_interrupt_stall : 0) |
-                         (interrupt_flag_ ? stat_interrupt : 0) |
-                         (code_error_ ? stat_code_error : 0) |
-                         ((queued - std::min<u32>(queued, 2)) << stat_fifo_count_shift);
+        value.words[0] =
+            vps | (core_.running() ? stat_vu_running : 0) | (mark_flag_ ? stat_mark : 0) |
+            (double_buffer_ ? stat_double_buffer : 0) | (force_break_ ? stat_force_break : 0) |
+            (interrupt_stall_ ? stat_interrupt_stall : 0) | (interrupt_flag_ ? stat_interrupt : 0) |
+            (code_error_ ? stat_code_error : 0) |
+            ((queued - std::min<u32>(queued, 2)) << stat_fifo_count_shift);
         break;
     }
     case reg_err: value.words[0] = error_mask_; break;

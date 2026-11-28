@@ -41,9 +41,7 @@ public:
     bool try_push_marked(T value) { return push_item(std::move(value), false, true); }
 
     // A push from another domain's writer, which hears through on_taken when it's taken out.
-    bool try_push_remote(T value, bool marked) {
-        return push_item(std::move(value), true, marked);
-    }
+    bool try_push_remote(T value, bool marked) { return push_item(std::move(value), true, marked); }
     // The same, but telling nobody: the reader and on_data hear once, from tell_pushed(), after
     // a run of them at one time, as they would have from each, since each only waits or schedules
     // for some change.
@@ -115,7 +113,7 @@ public:
             head_ = (head_ + 1) % capacity();
             remote += item.remote ? 1 : 0;
             to.items_[(to.head_ + to.size_) % to.capacity()] = {std::move(item.value), arrived,
-                                                                 false, item.marked};
+                                                                false, item.marked};
             ++to.size_;
         }
         size_ -= count;

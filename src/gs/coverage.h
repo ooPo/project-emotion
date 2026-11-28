@@ -74,15 +74,16 @@ struct GsRectangle {
 GsRectangle sprite_rectangle(const GsPrimitive& primitive);
 
 // The pixels a line covers, as a PS2 draws them, measured with gs-probe's `lines` suites and
-// written up in docs/hardware/gs-hardware.md ("Lines"). It draws one pixel at each whole position along its
-// longer axis (y when the two are equal), the one nearest the line there, rounding halves up. That
-// pixel is drawn if the line reaches that position, or starts inside the pixel's diamond, the
-// points within half a pixel of its sample point by |dx| + |dy|; but not if the line ends inside
-// it. The diamond's right-hand edges are outside it. One line in 256 measured differs, on an edge.
+// written up in docs/hardware/gs-hardware.md ("Lines"). It draws one pixel at each whole position
+// along its longer axis (y when the two are equal), the one nearest the line there, rounding halves
+// up. That pixel is drawn if the line reaches that position, or starts inside the pixel's diamond,
+// the points within half a pixel of its sample point by |dx| + |dy|; but not if the line ends
+// inside it. The diamond's right-hand edges are outside it. One line in 256 measured differs, on an
+// edge.
 struct GsLine {
     bool x_major;
-    s32 x0, y0, x1, y1;   // The ends, in sixteenths
-    s32 first, last;      // The positions along the longer axis worth trying, in pixels
+    s32 x0, y0, x1, y1; // The ends, in sixteenths
+    s32 first, last;    // The positions along the longer axis worth trying, in pixels
 
     static GsLine of(const GsVertex& a, const GsVertex& b) {
         GsLine line{};

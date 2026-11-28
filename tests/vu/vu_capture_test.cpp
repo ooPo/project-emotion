@@ -5,9 +5,9 @@
 #include "vu/vu_capture.h"
 #include "vu/vu_core.h"
 
+#include <algorithm>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
-#include <algorithm>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
@@ -131,8 +131,8 @@ TEST_CASE("games' VU1 programs run the same compiled as interpreted") {
     const bool exact = GENERATE(true, false);
     const bool short_bursts = GENERATE(false, true);
     use_exact_vu_floats(exact);
-    INFO((exact ? "exact" : "fast") << " floats, " << (short_bursts ? "short" : "whole")
-                                    << " bursts");
+    INFO((exact ? "exact" : "fast")
+         << " floats, " << (short_bursts ? "short" : "whole") << " bursts");
     for (const auto& path : paths) {
         INFO(path.string());
         const std::optional<VuCapture> capture = read_vu_capture(path);

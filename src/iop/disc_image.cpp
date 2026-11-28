@@ -13,10 +13,10 @@ namespace {
 constexpr std::uintmax_t largest_cd = 900'000'000;
 constexpr std::array<u8, 12> sync_pattern = {0x00, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
                                              0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x00};
-constexpr std::size_t header_size = 16;    // Sync and header
-constexpr std::size_t subheader_size = 8;  // Mode 2's, twice over
+constexpr std::size_t header_size = 16;   // Sync and header
+constexpr std::size_t subheader_size = 8; // Mode 2's, twice over
 constexpr u32 frames_per_second = 75;
-constexpr u32 lead_in_frames = 150;        // Sector 0 is at 00:02:00
+constexpr u32 lead_in_frames = 150; // Sector 0 is at 00:02:00
 constexpr u32 volume_descriptor_sector = 16;
 
 constexpr u8 to_bcd(u32 value) {
@@ -62,11 +62,11 @@ void DiscImage::read_bytes(const Extent& extent, u32 sector, std::span<u8> out) 
     std::ranges::fill(out, u8{0});
     File& file = *files_[extent.file];
     file.stream.clear();
-    file.stream.seekg(static_cast<std::streamoff>(extent.offset + u64{sector - extent.first} *
-                                                                      extent.sector_size));
-    file.stream.read(reinterpret_cast<char*>(out.data()),
-                     static_cast<std::streamsize>(std::min<std::size_t>(out.size(),
-                                                                        extent.sector_size)));
+    file.stream.seekg(static_cast<std::streamoff>(extent.offset +
+                                                  u64{sector - extent.first} * extent.sector_size));
+    file.stream.read(
+        reinterpret_cast<char*>(out.data()),
+        static_cast<std::streamsize>(std::min<std::size_t>(out.size(), extent.sector_size)));
 }
 
 void DiscImage::read(u32 sector, std::span<u8> out) const {
@@ -170,7 +170,8 @@ std::expected<DiscImage, std::string> parse_cue(const std::filesystem::path& pat
             if (!rest.empty() && rest.front() == '"') {
                 const auto close = rest.find('"', 1);
                 if (close == std::string::npos) {
-                    return std::unexpected{std::format("{}: unclosed name: {}", path.string(), line)};
+                    return std::unexpected{
+                        std::format("{}: unclosed name: {}", path.string(), line)};
                 }
                 name = rest.substr(1, close - 1);
                 type = rest.substr(close + 1);
@@ -322,11 +323,12 @@ std::expected<DiscImage, std::string> DiscImage::open(const std::filesystem::pat
 
     DiscImage image;
     image.files_.push_back(file);
-    const u32 sector_size = raw ? static_cast<u32>(disc_raw_sector_size)
-                                : static_cast<u32>(disc_sector_size);
+    const u32 sector_size =
+        raw ? static_cast<u32>(disc_raw_sector_size) : static_cast<u32>(disc_sector_size);
     const auto count = static_cast<u32>((file->size + sector_size - 1) / sector_size);
     const u8 mode = raw && start[15] == 1 ? u8{1} : u8{2};
-    image.extents_.push_back({.first = 0, .count = count, .sector_size = sector_size, .mode = mode});
+    image.extents_.push_back(
+        {.first = 0, .count = count, .sector_size = sector_size, .mode = mode});
     image.layout_.sectors = count;
     image.layout_.tracks.push_back({.number = 1, .mode = raw ? mode : u8{1}, .start = 0});
     image.dvd_ = !raw && file->size > largest_cd;

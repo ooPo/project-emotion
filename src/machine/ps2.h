@@ -113,8 +113,8 @@ struct PlayableSettings {
     bool jit_ee = true;
     bool jit_vu0 = true;
     bool jit_vu1 = true;
-    bool unit_costs = false; // The EE's JIT charging a cycle an instruction, to check its work
-    bool threaded = true;    // A thread for each domain but the first; results don't depend on it
+    bool unit_costs = false;   // The EE's JIT charging a cycle an instruction, to check its work
+    bool threaded = true;      // A thread for each domain but the first; results don't depend on it
     bool exact_floats = false; // The VUs' floats as the reference does them, rather than by SIMD
     Tick lookahead = MachineBuilder::default_window;
     u64 cut_steps = 0; // A seed for cutting the domains' steps at random (Clock::cut_steps())

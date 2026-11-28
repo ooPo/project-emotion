@@ -85,7 +85,7 @@ TEST_CASE("IOP timing: a slow load's result is a cycle late for the next three i
     CHECK(timing.finish() == 3);
     CHECK(plain(timing, code + 8) == 0);
     CHECK(plain(timing, code + 12, 1u << 8) == 1); // Reads it, so waits a cycle
-    CHECK(plain(timing, code + 4, 1u << 8) == 0); // Once
+    CHECK(plain(timing, code + 4, 1u << 8) == 0);  // Once
 }
 
 TEST_CASE("IOP timing: register reads wait by device") {

@@ -119,7 +119,8 @@ int main(int argc, char** argv) {
         VectorUnit& vu1 = index == 0 ? units.vu0() : units.vu1();
         const auto load = [&](std::span<u8> memory, u32 size) {
             std::fill(memory.begin(), memory.end(), u8{0});
-            std::memcpy(memory.data(), bytes.data() + at, std::min<std::size_t>(size, memory.size()));
+            std::memcpy(memory.data(), bytes.data() + at,
+                        std::min<std::size_t>(size, memory.size()));
             at += (size + 15) & ~15u;
         };
         load(vu1.code().bytes(), header[1]);
@@ -143,7 +144,8 @@ int main(int argc, char** argv) {
         std::vector<u8> memory(16384, 0);
         const auto data = vu1.data().bytes();
         std::memcpy(memory.data(), data.data(), std::min(data.size(), memory.size()));
-        out.write(reinterpret_cast<const char*>(memory.data()), static_cast<std::streamsize>(memory.size()));
+        out.write(reinterpret_cast<const char*>(memory.data()),
+                  static_cast<std::streamsize>(memory.size()));
     }
     return 0;
 }

@@ -39,7 +39,7 @@ struct Capturer {
 };
 
 Capturer* capturer() {
-    static Capturer* const instance = [] () -> Capturer* {
+    static Capturer* const instance = []() -> Capturer* {
         const char* folder = std::getenv("PS2EMU_VU_CAPTURE");
         if (folder == nullptr) {
             return nullptr;
@@ -76,8 +76,8 @@ void capture_vu_program(VectorUnit& vu, u32 pc, u32 top, u32 itop) {
     if (!kept_start(count)) {
         return;
     }
-    const auto path = c->folder / std::format("vu1_{:04x}_{:016x}_{}.vucap", pc, c->code_hash,
-                                              count);
+    const auto path =
+        c->folder / std::format("vu1_{:04x}_{:016x}_{}.vucap", pc, c->code_hash, count);
     std::ofstream out{path, std::ios::binary};
     out.write(magic.data(), magic.size());
     put(out, pc);

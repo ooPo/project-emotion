@@ -217,8 +217,7 @@ u32 lane_mask(Lanes lanes) {
 // non-zero, which a zero result then means underflowed.
 FastFlags fast_flags(Lanes result, Lanes operands_nonzero) {
     const auto zero = reinterpret_cast<Lanes>((result & splat(0x7F800000)) == splat(0));
-    const auto over =
-        reinterpret_cast<Lanes>((result & splat(0x7FFFFFFF)) == splat(0x7F7FFFFF));
+    const auto over = reinterpret_cast<Lanes>((result & splat(0x7FFFFFFF)) == splat(0x7F7FFFFF));
     const Lanes under = zero & operands_nonzero;
     return {lane_mask(zero), lane_mask(result), lane_mask(under), lane_mask(over)};
 }
@@ -311,7 +310,6 @@ void arithmetic_fast(VectorUnit& unit, const Fields& f) {
     registers.status = (registers.status & ~status_mac_bits) | current |
                        ((current | sticky) << status_sticky_shift);
 }
-
 
 // OPMULA and OPMSUB: the cross product's halves, y*z, z*x and x*y, all three lanes at once.
 void outer_product(VectorUnit& unit, const Fields& f, bool to_accumulator) {
@@ -656,7 +654,8 @@ struct Instantiation {
 template <Operation operation, Second second, Destination destination>
 constexpr Instantiation instantiation() {
     return {&arithmetic<operation, second, destination>,
-            &arithmetic_fast<operation, second, destination>, operation, second, destination == Destination::Accumulator};
+            &arithmetic_fast<operation, second, destination>, operation, second,
+            destination == Destination::Accumulator};
 }
 
 template <Operation operation, Destination destination>

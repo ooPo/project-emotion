@@ -6,9 +6,9 @@
 #include <array>
 #include <bit>
 #include <format>
-#include <string>
 #include <ranges>
 #include <span>
+#include <string>
 
 namespace {
 
@@ -199,7 +199,8 @@ void Cdvd::insert_disc(DiscType type, DiscSectorReader reader, DiscLayout layout
 void Cdvd::start_n_command(u8 command) {
     // A read's sector size and speed matter as much as the command.
     const bool reads = command == n_read_cd || command == n_read_dvd;
-    const u32 speed = reads && n_params_.size() > read_spindle_param ? n_params_[read_spindle_param] : 0;
+    const u32 speed =
+        reads && n_params_.size() > read_spindle_param ? n_params_[read_spindle_param] : 0;
     const u32 size = reads && n_params_.size() > 10 ? n_params_[10] : 0;
     usage::note("cdvd.n-command", u64{command} | u64{speed} << 8 | u64{size} << 16, [&] {
         std::string text = std::format("N-{:#04x}", command);
@@ -225,8 +226,7 @@ void Cdvd::start_n_command(u8 command) {
         }
         Tick done = scheduler_.now() + n_command_time;
         // A seek moves the drive, so that a read there next costs only the shortest seek.
-        if (command == n_seek && disc_type_ == DiscType::Ps2Dvd &&
-            n_params_.size() >= 4) {
+        if (command == n_seek && disc_type_ == DiscType::Ps2Dvd && n_params_.size() >= 4) {
             const u32 sector = u32{n_params_[0]} | u32{n_params_[1]} << 8 |
                                u32{n_params_[2]} << 16 | u32{n_params_[3]} << 24;
             const u64 now = scheduler_.now() / ticks_per_iop_cycle;
@@ -261,9 +261,10 @@ void Cdvd::start_read(bool dvd) {
         return;
     }
     const u64 now = scheduler_.now() / ticks_per_iop_cycle;
-    const u64 ready = dvd_timing_.read(now, read_sector_number_, read_count_,
-                                       layout_.layer1_start.value_or(0));
-    scheduler_.schedule(std::max(scheduler_.now(), ready * ticks_per_iop_cycle), finish_seek_event_);
+    const u64 ready =
+        dvd_timing_.read(now, read_sector_number_, read_count_, layout_.layer1_start.value_or(0));
+    scheduler_.schedule(std::max(scheduler_.now(), ready * ticks_per_iop_cycle),
+                        finish_seek_event_);
 }
 
 void Cdvd::finish_seek() {
@@ -371,10 +372,26 @@ void Cdvd::build_toc() {
     if (disc_type_ == DiscType::Ps2Dvd) {
         read_data_.assign(dvd_toc_size, 0);
         const bool dual = layout_.layer1_start.has_value();
-        const std::array<u8, 20> fixed = {
-            u8(dual ? 0x24 : 0x04), 0x02, 0xF2, 0x00, u8(dual ? 0x41 : 0x86), u8(dual ? 0x95 : 0x72),
-            0, 0, 0, 0, 0, 0,
-            0x01, 0x02, u8(dual ? 0x21 : 0x01), u8(dual ? 0x10 : 0x00), 0x00, 0x03, 0x00, 0x00};
+        const std::array<u8, 20> fixed = {u8(dual ? 0x24 : 0x04),
+                                          0x02,
+                                          0xF2,
+                                          0x00,
+                                          u8(dual ? 0x41 : 0x86),
+                                          u8(dual ? 0x95 : 0x72),
+                                          0,
+                                          0,
+                                          0,
+                                          0,
+                                          0,
+                                          0,
+                                          0x01,
+                                          0x02,
+                                          u8(dual ? 0x21 : 0x01),
+                                          u8(dual ? 0x10 : 0x00),
+                                          0x00,
+                                          0x03,
+                                          0x00,
+                                          0x00};
         std::ranges::copy(fixed, read_data_.begin());
         const u32 last = (dual ? *layout_.layer1_start : layout_.sectors) + dvd_sector_id_base - 1;
         for (u32 i = 0; i < 4; ++i) {

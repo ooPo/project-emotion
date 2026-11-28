@@ -31,7 +31,8 @@ private:
 
 void write_file(const fs::path& path, const std::vector<u8>& bytes) {
     std::ofstream out{path, std::ios::binary};
-    out.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+    out.write(reinterpret_cast<const char*>(bytes.data()),
+              static_cast<std::streamsize>(bytes.size()));
 }
 
 // 2048 bytes, each the sector's number plus its position, so that misplaced data shows.
@@ -160,8 +161,8 @@ TEST_CASE("a cue sheet maps tracks across files, with pregaps and indexes") {
     CHECK(layout.tracks[0].start == 0);
     CHECK(layout.tracks[0].mode == 2);
     CHECK(layout.tracks[1].audio);
-    CHECK(layout.tracks[1].start == 30 + 150);        // After the data and the pregap
-    CHECK(layout.tracks[2].start == 30 + 150 + 25);   // At its INDEX 01, past INDEX 00
+    CHECK(layout.tracks[1].start == 30 + 150);      // After the data and the pregap
+    CHECK(layout.tracks[2].start == 30 + 150 + 25); // At its INDEX 01, past INDEX 00
     CHECK(layout.sectors == 30 + 150 + 60);
 
     CHECK(read(*image, 29) == data_of(29));

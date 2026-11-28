@@ -85,7 +85,7 @@ private:
                                                  x86::r8,  x86::r9,  x86::r10, x86::r11};
     // Vectors' registers; XMM14 and XMM15 are kept free for working.
     static constexpr std::array<x86::Xmm, 14> vpool{
-        x86::xmm0, x86::xmm1, x86::xmm2,  x86::xmm3,  x86::xmm4,  x86::xmm5,  x86::xmm6,
+        x86::xmm0, x86::xmm1, x86::xmm2, x86::xmm3,  x86::xmm4,  x86::xmm5,  x86::xmm6,
         x86::xmm7, x86::xmm8, x86::xmm9, x86::xmm10, x86::xmm11, x86::xmm12, x86::xmm13};
 
     // A constant address the code can reach relative to RIP, as it can data within 2 GB of it,
@@ -94,8 +94,7 @@ private:
         if (!is_constant(v)) {
             return std::nullopt;
         }
-        const auto distance =
-            static_cast<s64>(constant_of(v) - code_.baseAddress());
+        const auto distance = static_cast<s64>(constant_of(v) - code_.baseAddress());
         if (distance < -(s64{1} << 30) || distance > (s64{1} << 30)) {
             return std::nullopt;
         }
@@ -785,10 +784,8 @@ private:
             return vbinary(i, o, [&](const Vec& d, const Vec& b) { a_.cmpps(d, b, Imm(0)); });
         case Op::VNeF:
             return vbinary(i, o, [&](const Vec& d, const Vec& b) { a_.cmpps(d, b, Imm(4)); });
-        case Op::VEq32:
-            return vbinary(i, o, [&](const Vec& d, const Vec& b) { a_.pcmpeqd(d, b); });
-        case Op::VGt32:
-            return vbinary(i, o, [&](const Vec& d, const Vec& b) { a_.pcmpgtd(d, b); });
+        case Op::VEq32: return vbinary(i, o, [&](const Vec& d, const Vec& b) { a_.pcmpeqd(d, b); });
+        case Op::VGt32: return vbinary(i, o, [&](const Vec& d, const Vec& b) { a_.pcmpgtd(d, b); });
         case Op::VSub32: return vbinary(i, o, [&](const Vec& d, const Vec& b) { a_.psubd(d, b); });
         case Op::VNarrow:
             return vbinary(i, o, [&](const Vec& d, const Vec& b) { a_.packssdw(d, b); });
@@ -880,7 +877,7 @@ private:
     CodeHolder& code_;
     x86::Assembler a_;
     Label stop_;
-    Label top_; // The first operation, where a Repeat goes
+    Label top_;                 // The first operation, where a Repeat goes
     std::vector<Label> labels_; // By name, made when first named
     Label label(u64 name) {
         while (labels_.size() <= name) {
@@ -931,7 +928,7 @@ Routines assemble_function_routines_x64(std::span<u8> into) {
 }
 
 std::optional<Placed> X64Backend::compile(const Block& block, const Runtime& runtime,
-                                                      std::span<u8> into) {
+                                          std::span<u8> into) {
     return Compiler{block, runtime, buffers_->code, into.data()}.compile(into);
 }
 

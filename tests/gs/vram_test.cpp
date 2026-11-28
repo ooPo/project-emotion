@@ -234,8 +234,8 @@ TEST_CASE("a row read gives what reading each pixel gives") {
             vram.write_pixel(Psm::Ct32, 0, 16, x, y, static_cast<u32>(random()));
         }
     }
-    for (const Psm psm : {Psm::Ct32, Psm::Ct24, Psm::Ct16, Psm::Ct16s, Psm::Z32, Psm::Z16s,
-                          Psm::T8}) {
+    for (const Psm psm :
+         {Psm::Ct32, Psm::Ct24, Psm::Ct16, Psm::Ct16s, Psm::Z32, Psm::Z16s, Psm::T8}) {
         for (const u32 width : {1u, 5u, 10u}) {
             const VramView view = vram.view(psm, 96, width);
             for (const u32 y : {0u, 31u, 32u, 63u, 64u, 200u}) {

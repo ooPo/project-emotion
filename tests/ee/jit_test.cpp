@@ -8,9 +8,9 @@
 #include "vu/vector_unit.h"
 #include "vu/vu_arithmetic.h"
 
-#include <cstdlib>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
+#include <cstdlib>
 #include <cstring>
 #include <initializer_list>
 #include <memory>
@@ -119,7 +119,7 @@ void check_same(Rig& interpreted, Rig& compiled) {
 // R7 and spins, with EXL keeping further interrupts out.
 void start_with_timer(Rig& rig, u32 compare) {
     constexpr u32 kseg0 = 0x80000000;
-    constexpr u32 vector = 0x200; // The R5900's interrupt vector
+    constexpr u32 vector = 0x200;                               // The R5900's interrupt vector
     rig.bus.write<u32>(vector, i_type(0x09, 7, 7, 1));          // addiu r7, r7, 1
     rig.bus.write<u32>(vector + 4, jump(0x02, kseg0 + vector)); // j vector
     rig.bus.write<u32>(vector + 8, 0);
@@ -399,8 +399,8 @@ TEST_CASE("a compiled macro instruction waits for VU0's microprogram, as the int
     // VADD.xyzw vf3, vf1, vf2, while a microprogram started earlier is still to write vf1: the
     // instruction must wait for it to end and add what it wrote. Gran Turismo 4's road went
     // missing when the JIT added the old value instead.
-    constexpr u32 vadd = (0x12u << 26) | (1u << 25) | (0xFu << 21) | (2u << 16) | (1u << 11) |
-                         (3u << 6) | 0x28;
+    constexpr u32 vadd =
+        (0x12u << 26) | (1u << 25) | (0xFu << 21) | (2u << 16) | (1u << 11) | (3u << 6) | 0x28;
     constexpr u32 one = 0x3F800000;
     constexpr u32 two = 0x40000000;
     constexpr u32 three = 0x40400000;
@@ -412,7 +412,8 @@ TEST_CASE("a compiled macro instruction waits for VU0's microprogram, as the int
         bool running = true;
         units.busy = [&](u32 unit) { return unit == 0 && running; };
         units.finish_vu0 = [&] {
-            units.vu0().write_float(1, VuVector{two, two, two, two}); // What the microprogram writes
+            units.vu0().write_float(1,
+                                    VuVector{two, two, two, two}); // What the microprogram writes
             running = false;
         };
         units.vu0().write_float(1, VuVector{one, one, one, one});
@@ -437,16 +438,16 @@ TEST_CASE("blocks linked straight on keep the timer interrupt on the same instru
     // Compare at every point along them, in a block and between two, after a few passes have
     // linked them.
     const std::vector<u32> program = {
-        i_type(0x09, 3, 3, 1),       // addiu r3, r3, 1
-        jump(0x02, code_base + 12),  // j second
-        i_type(0x09, 6, 6, 1),       // addiu r6, r6, 1
-        i_type(0x09, 4, 4, 1),       // second: addiu r4, r4, 1
-        i_type(0x09, 4, 4, 1),       // addiu r4, r4, 1
-        jump(0x02, code_base + 28),  // j third
-        0,                           // nop
-        i_type(0x09, 5, 5, 1),       // third: addiu r5, r5, 1
-        jump(0x02, code_base),       // j start
-        0,                           // nop
+        i_type(0x09, 3, 3, 1),      // addiu r3, r3, 1
+        jump(0x02, code_base + 12), // j second
+        i_type(0x09, 6, 6, 1),      // addiu r6, r6, 1
+        i_type(0x09, 4, 4, 1),      // second: addiu r4, r4, 1
+        i_type(0x09, 4, 4, 1),      // addiu r4, r4, 1
+        jump(0x02, code_base + 28), // j third
+        0,                          // nop
+        i_type(0x09, 5, 5, 1),      // third: addiu r5, r5, 1
+        jump(0x02, code_base),      // j start
+        0,                          // nop
     };
 
     for (u32 compare = 1; compare <= 180; ++compare) {

@@ -20,13 +20,27 @@ constexpr u32 i_type(u32 opcode, u32 rs, u32 rt, u32 immediate) {
 constexpr u32 r_type(u32 funct, u32 rs, u32 rt, u32 rd) {
     return (rs << 21) | (rt << 16) | (rd << 11) | funct;
 }
-constexpr u32 addu(u32 rd, u32 rs, u32 rt) { return r_type(0x21, rs, rt, rd); }
-constexpr u32 lw(u32 rt, u32 base, u32 offset) { return i_type(0x23, base, rt, offset); }
-constexpr u32 sw(u32 rt, u32 base, u32 offset) { return i_type(0x2B, base, rt, offset); }
-constexpr u32 bne(u32 rs, u32 rt, u32 offset) { return i_type(0x05, rs, rt, offset); }
-constexpr u32 mult(u32 rd, u32 rs, u32 rt) { return r_type(0x18, rs, rt, rd); }
-constexpr u32 mult1(u32 rd, u32 rs, u32 rt) { return (0x1Cu << 26) | r_type(0x18, rs, rt, rd); }
-constexpr u32 bnel(u32 rs, u32 rt, u32 offset) { return i_type(0x15, rs, rt, offset); }
+constexpr u32 addu(u32 rd, u32 rs, u32 rt) {
+    return r_type(0x21, rs, rt, rd);
+}
+constexpr u32 lw(u32 rt, u32 base, u32 offset) {
+    return i_type(0x23, base, rt, offset);
+}
+constexpr u32 sw(u32 rt, u32 base, u32 offset) {
+    return i_type(0x2B, base, rt, offset);
+}
+constexpr u32 bne(u32 rs, u32 rt, u32 offset) {
+    return i_type(0x05, rs, rt, offset);
+}
+constexpr u32 mult(u32 rd, u32 rs, u32 rt) {
+    return r_type(0x18, rs, rt, rd);
+}
+constexpr u32 mult1(u32 rd, u32 rs, u32 rt) {
+    return (0x1Cu << 26) | r_type(0x18, rs, rt, rd);
+}
+constexpr u32 bnel(u32 rs, u32 rt, u32 offset) {
+    return i_type(0x15, rs, rt, offset);
+}
 constexpr u32 nop = 0;
 constexpr u32 spin = i_type(0x04, 0, 0, 0xFFFF); // beq $0, $0, itself
 

@@ -450,7 +450,8 @@ TEST_CASE("INT0 reaches the EE a little after the request, and clearing it drops
     ps2.intc.raise(0);
     // A PS2's core sees it a dozen or more cycles on, so a loop polling I_STAT reads it first.
     CHECK((ps2.ee.state().cop0[cop0::cause] & cop0::cause_ip2) == 0);
-    ps2.machine.run_until(ps2.machine.latest_time() + EeInterruptDelay::int0_delay + ticks_per_ee_cycle);
+    ps2.machine.run_until(ps2.machine.latest_time() + EeInterruptDelay::int0_delay +
+                          ticks_per_ee_cycle);
     CHECK((ps2.ee.state().cop0[cop0::cause] & cop0::cause_ip2) != 0);
 
     ps2.bus.write<u32>(EeIntc::stat_address, 1u);

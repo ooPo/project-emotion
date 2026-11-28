@@ -97,8 +97,8 @@ private:
         bool busy = false;
     };
     std::array<Read, reads_in_flight> reads_;
-    VulkanBuffer tables_;   // Every format's page table, one after another
-    VulkanBuffer formats_;  // Where each format's table starts, and its shape
+    VulkanBuffer tables_;  // Every format's page table, one after another
+    VulkanBuffer formats_; // Where each format's table starts, and its shape
     // Upload pixels, primitives, CLUTs, tiles and tile lists, in that order.
     std::array<Arena, 5> arenas_;
     VulkanContext::Pipeline upload_pipeline_;

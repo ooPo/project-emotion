@@ -1366,7 +1366,8 @@ TEST_CASE("IOP: a DVD's table of contents gives the end of its first layer") {
         REQUIRE(toc.size() == 2064);
         CHECK(toc[0] == (dual ? 0x24 : 0x04));
         CHECK(toc[14] == (dual ? 0x21 : 0x01));
-        const u32 last = (u32{toc[20]} << 24) | (u32{toc[21]} << 16) | (u32{toc[22]} << 8) | toc[23];
+        const u32 last =
+            (u32{toc[20]} << 24) | (u32{toc[21]} << 16) | (u32{toc[22]} << 8) | toc[23];
         CHECK(last == (dual ? 1'200'000u : 2'000'000u) + 0x30000 - 1);
     }
 }

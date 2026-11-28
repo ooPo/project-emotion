@@ -20,8 +20,8 @@ struct DiscTrack {
 
 // How a disc is laid out, for the table of contents and the sector IDs a drive reports.
 struct DiscLayout {
-    u32 sectors = 0;              // All of them, up to the lead-out
-    std::vector<DiscTrack> tracks; // From the first, in order
+    u32 sectors = 0;                 // All of them, up to the lead-out
+    std::vector<DiscTrack> tracks;   // From the first, in order
     std::optional<u32> layer1_start; // A dual-layer DVD's second layer
 };
 
@@ -47,7 +47,7 @@ public:
 
     // Where each run of sectors lives. Public for the tests, which build images in memory.
     struct Extent {
-        u32 first = 0;          // Sector number
+        u32 first = 0; // Sector number
         u32 count = 0;
         u32 file = 0;           // Index into the files, or none for a gap
         u64 offset = 0;         // Bytes into the file

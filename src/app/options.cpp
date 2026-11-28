@@ -142,13 +142,12 @@ bool quanta(Options& options, Values values) {
             continue;
         }
         constexpr std::pair<std::string_view, u32 Granularity::*> steps[] = {
-            {"vif1", &Granularity::vif1_words},
-            {"vu1", &Granularity::vu1_burst_cycles},
-            {"path1", &Granularity::path1_quadwords},
-            {"gif", &Granularity::gif_quadwords},
+            {"vif1", &Granularity::vif1_words},       {"vu1", &Granularity::vu1_burst_cycles},
+            {"path1", &Granularity::path1_quadwords}, {"gif", &Granularity::gif_quadwords},
             {"dmac", &Granularity::dmac_quadwords},
         };
-        const auto found = std::ranges::find(steps, name, [](const auto& each) { return each.first; });
+        const auto found =
+            std::ranges::find(steps, name, [](const auto& each) { return each.first; });
         u32 count = 0;
         if (found == std::end(steps) || !number(value, count) || count == 0) {
             return false;
@@ -215,8 +214,7 @@ constexpr Option table[] = {
      flag<&Options::watch_picture>},
 
     {"--stats", "", "report the speed, and where host time went", flag<&Options::stats>},
-    {"--progress", "", "print the machine's state every billion cycles",
-     flag<&Options::progress>},
+    {"--progress", "", "print the machine's state every billion cycles", flag<&Options::progress>},
     {"--trace-io", "", "log every device access", flag<&Options::trace_io>},
     {"--trace", "", "also log every instruction", flag<&Options::trace>},
     {"--stop-on", "<text>",
@@ -324,10 +322,8 @@ std::expected<Options, int> parse_options(std::span<const std::string_view> args
         given.push_back(arg);
 
         const std::size_t count = values_of(*option);
-        if (args.size() - at - 1 < count ||
-            !option->take(options, args.subspan(at + 1, count))) {
-            return std::unexpected{
-                mistake(std::format("{} takes {}", arg, option->values))};
+        if (args.size() - at - 1 < count || !option->take(options, args.subspan(at + 1, count))) {
+            return std::unexpected{mistake(std::format("{} takes {}", arg, option->values))};
         }
         at += count;
     }

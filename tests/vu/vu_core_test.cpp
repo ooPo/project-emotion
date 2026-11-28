@@ -248,7 +248,9 @@ TEST_CASE("VU: the EFU's result reaches a register through P") {
     Rig rig;
     rig.registers().vf[1] = {one, one, 0, 0};
 
-    rig.run({{esadd(1), upper_nop}, {waitp(), upper_nop}, {mfp(2), upper_nop | flag_end},
+    rig.run({{esadd(1), upper_nop},
+             {waitp(), upper_nop},
+             {mfp(2), upper_nop | flag_end},
              {lower_nop, upper_nop}});
 
     CHECK(rig.registers().vf[2][0] == two);
@@ -260,8 +262,12 @@ TEST_CASE("VU: P changes only when the EFU finishes, so MFP before then sees the
     rig.registers().p = one;
 
     // ESADD takes 11 cycles; MFP two pairs later still gets 1.0, and after WAITP, 2.0.
-    rig.run({{esadd(1), upper_nop}, {lower_nop, upper_nop}, {mfp(2), upper_nop},
-             {waitp(), upper_nop}, {mfp(3), upper_nop | flag_end}, {lower_nop, upper_nop}});
+    rig.run({{esadd(1), upper_nop},
+             {lower_nop, upper_nop},
+             {mfp(2), upper_nop},
+             {waitp(), upper_nop},
+             {mfp(3), upper_nop | flag_end},
+             {lower_nop, upper_nop}});
 
     CHECK(rig.registers().vf[2][0] == one);
     CHECK(rig.registers().vf[3][0] == two);
@@ -274,7 +280,9 @@ TEST_CASE("VU: WAITP lets go a cycle before the EFU's latency, as a PS2 does") {
 
     // ESADD takes 11 cycles. On a PS2, ESADD and WAITP take exactly 11, so the pair after WAITP
     // is the twelfth, and MFP there sees the new P: 13 cycles in all with the end's two pairs.
-    rig.run({{esadd(1), upper_nop}, {waitp(), upper_nop}, {mfp(2), upper_nop | flag_end},
+    rig.run({{esadd(1), upper_nop},
+             {waitp(), upper_nop},
+             {mfp(2), upper_nop | flag_end},
              {lower_nop, upper_nop}});
 
     CHECK(rig.registers().vf[2][0] == two);
@@ -435,7 +443,8 @@ TEST_CASE("VU: an interlocking COP2 transfer waits for VU0's microprogram to end
     }
 }
 
-TEST_CASE("VU: a program reads as running until its last pair's cycle, not its last burst's start") {
+TEST_CASE(
+    "VU: a program reads as running until its last pair's cycle, not its last burst's start") {
     // As vpu-stat-probe measured: 512 pairs started by VCALLMS keep VU0 busy for about 515
     // cycles on a PS2.
     Ps2 ps2 = make_ps2();
@@ -476,8 +485,12 @@ TEST_CASE("VU: VCALLMS starts VU0 at the EE's time, however far the EE has run a
         ps2.bus.write<u32>(program + i * 4, 0); // NOP
     }
     // VCALLMS, then a read of INTC's I_STAT, which brings the devices up to the EE, then VPU_STAT.
-    const std::array<u32, 6> tail = {vcallms_0, 0x3C051001 /* lui $5, 0x1001 */,
-                                     0x8CA4F000 /* lw $4, -0x1000($5) */, cfc2_vpu_stat, spin, 0};
+    const std::array<u32, 6> tail = {vcallms_0,
+                                     0x3C051001 /* lui $5, 0x1001 */,
+                                     0x8CA4F000 /* lw $4, -0x1000($5) */,
+                                     cfc2_vpu_stat,
+                                     spin,
+                                     0};
     for (u32 i = 0; i < tail.size(); ++i) {
         ps2.bus.write<u32>(program + (lead + i) * 4, tail[i]);
     }

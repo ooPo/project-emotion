@@ -547,7 +547,6 @@ private:
                             v(Op::VNarrow, v(Op::VAnd, zero, underflows), overflow));
         return dest == 0xF ? mac : b_.binary(Op::And, mac, b_.constant(dest * 0x1111u));
     }
-
 };
 
 } // namespace vu_ir

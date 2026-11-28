@@ -30,10 +30,10 @@ struct EeLinkCheck {
 //
 // Where each of the EE JIT's routines starts, from the buffer's start, and how much they take.
 struct EeRoutines {
-    std::size_t enter;       // Into a block: the state, the JIT, the block and the fast pages
-    std::size_t exit;        // Back out, with the cycles left unreported in RAX
+    std::size_t enter;          // Into a block: the state, the JIT, the block and the fast pages
+    std::size_t exit;           // Back out, with the cycles left unreported in RAX
     std::size_t link_checks[2]; // For an exit to a fixed target, and to one in R12
-    std::size_t unlinked;    // Where an exit goes when its link doesn't hold
+    std::size_t unlinked;       // Where an exit goes when its link doesn't hold
     std::size_t size;
 };
 

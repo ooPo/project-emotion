@@ -111,8 +111,8 @@ u32 skip_bits_of(u32 command) {
 // For the census: a command, with the options of it and of IPU_CTRL that change what it does.
 void note_command(u32 command, u32 control) {
     constexpr std::array<const char*, 16> names = {
-        "BCLR", "IDEC", "BDEC", "VDEC", "FDEC", "SETIQ", "SETVQ", "CSC",
-        "PACK", "SETTH", "0xA",  "0xB",  "0xC",  "0xD",  "0xE",   "0xF",
+        "BCLR", "IDEC",  "BDEC", "VDEC", "FDEC", "SETIQ", "SETVQ", "CSC",
+        "PACK", "SETTH", "0xA",  "0xB",  "0xC",  "0xD",   "0xE",   "0xF",
     };
     constexpr u32 decoding_control = 0x00F30000; // MP1, QST, IVF, AS and DCP
     const u32 code = command >> 28;
@@ -193,7 +193,10 @@ void note_outcome(u32 code, bool error, bool start_code) {
         return;
     }
     usage::note("ipu.outcome", u64{code} << 2 | u64{error} | u64{start_code} << 1, [&] {
-        return std::format("{} {}", code == 1 ? "IDEC" : code == 2 ? "BDEC" : "VDEC",
+        return std::format("{} {}",
+                           code == 1   ? "IDEC"
+                           : code == 2 ? "BDEC"
+                                       : "VDEC",
                            error ? "error" : "start-code");
     });
 }
@@ -604,7 +607,9 @@ bool Ipu::run_bdec() {
         } else {
             emit(std::as_bytes(samples.first(decoded->samples_before_error)));
         }
-        progress_ = decoded->error ? bdec_failed : decoded->start_code ? bdec_looking : bdec_decoded;
+        progress_ = decoded->error        ? bdec_failed
+                    : decoded->start_code ? bdec_looking
+                                          : bdec_decoded;
     }
 
     const bool flushed = flush_output();

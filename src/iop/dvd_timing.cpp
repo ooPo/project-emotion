@@ -69,8 +69,8 @@ double sector_ms(u32 sector, u32 layer_start) {
     if (layer_start != 0 && sector >= layer_start) {
         along = std::max(0.0, static_cast<double>(layer_start) - 1 - (sector - layer_start));
     }
-    const double mm = std::sqrt(inner_mm * inner_mm +
-                                (outer_mm * outer_mm - inner_mm * inner_mm) * along / layer_sectors);
+    const double mm = std::sqrt(inner_mm * inner_mm + (outer_mm * outer_mm - inner_mm * inner_mm) *
+                                                          along / layer_sectors);
     const double rate = megabytes_per_second_per_mm *
                         std::clamp(mm, least_measured_mm, most_measured_mm) * 1024 * 1024;
     return 2048 / rate * 1000;

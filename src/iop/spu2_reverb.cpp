@@ -13,10 +13,10 @@ s32 scaled(s32 sample, s32 coefficient) {
 }
 
 // The filter that halves the rate; the one that doubles it again is twice it.
-constexpr std::array<s32, 39> half_band = {
-    -1,   0, 2,     0,     -10,   0, 35, 0,     -103, 0, 266, 0,    -616, 0,
-    1332, 0, -2960, 0,     10246, 16384, 10246, 0,    -2960, 0, 1332, 0, -616,
-    0,    266, 0,   -103,  0,     35,    0,     -10,  0,    2,   0,    -1};
+constexpr std::array<s32, 39> half_band = {-1,    0, 2,     0, -10,  0, 35,    0, -103,  0,
+                                           266,   0, -616,  0, 1332, 0, -2960, 0, 10246, 16384,
+                                           10246, 0, -2960, 0, 1332, 0, -616,  0, 266,   0,
+                                           -103,  0, 35,    0, -10,  0, 2,     0, -1};
 
 // The last 39 samples, up to and including `position`'s, through the filter.
 s32 filtered(const std::array<s16, 64>& samples, u32 position, s32 scale) {

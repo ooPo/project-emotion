@@ -239,15 +239,15 @@ private:
         std::vector<std::vector<u128>> outgoing_items; // Their items and arguments, by receiver
 
         std::mutex arrivals_lock;
-        std::atomic<bool> has_arrivals{false}; // So that taking none needs no lock
-        std::vector<Message> arrivals;         // Batches handed over, not yet taken in
-        std::vector<Message> taking;           // Where arrivals go to be taken, keeping room
-        std::vector<Message> pending;          // Taken in, waiting for their time, in order
+        std::atomic<bool> has_arrivals{false};        // So that taking none needs no lock
+        std::vector<Message> arrivals;                // Batches handed over, not yet taken in
+        std::vector<Message> taking;                  // Where arrivals go to be taken, keeping room
+        std::vector<Message> pending;                 // Taken in, waiting for their time, in order
         std::vector<std::vector<u128>> arrival_items; // Items and arguments handed over, by sender
         std::vector<std::vector<u128>> taking_items;
         std::vector<ItemQueue> pending_items; // Items and arguments taken in, by sender
-        std::size_t delivered = 0;             // How many at the front of pending are done
-        Tick held_until = 0;                   // A stream item found no room, and tries again then
+        std::size_t delivered = 0;            // How many at the front of pending are done
+        Tick held_until = 0;                  // A stream item found no room, and tries again then
         u64 sent = 0;
 
         std::exception_ptr failure;

@@ -317,7 +317,6 @@ void Scheduler::fire_next_event() {
     }
 }
 
-
 void Scheduler::report_deadlock() const {
     std::string report = "deadlock: no process can run and no event is pending";
 

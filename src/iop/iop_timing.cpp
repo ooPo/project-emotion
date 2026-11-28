@@ -24,10 +24,10 @@ bool is_scratchpad(u32 physical) {
 }
 
 // Main memory's measured waits.
-constexpr u32 ram_load_wait = 6;      // Uncached, or the first word of a miss
-constexpr u32 ram_fetch_wait = 5;     // Each instruction fetched through KSEG1
-constexpr u32 instruction_miss = 4;   // A line of four instructions from main memory
-constexpr u32 line_fill_busy = 10;    // From a miss until the bus can take another access
+constexpr u32 ram_load_wait = 6;    // Uncached, or the first word of a miss
+constexpr u32 ram_fetch_wait = 5;   // Each instruction fetched through KSEG1
+constexpr u32 instruction_miss = 4; // A line of four instructions from main memory
+constexpr u32 line_fill_busy = 10;  // From a miss until the bus can take another access
 // The ROM's: a load through KSEG1 waits 33, and so does each fetch, with a cycle of its own: 33
 // an instruction. Not measured: its lines when cached, taken as its first word and a cycle for
 // each of the other three.

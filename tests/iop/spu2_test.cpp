@@ -383,10 +383,10 @@ TEST_CASE("a pitch step is capped, and pitch modulation scales it by the voice b
     CHECK(SpuVoice::pitch_step(0x1000, std::nullopt) == 0x1000);
     CHECK(SpuVoice::pitch_step(0x3FFF, std::nullopt) == 0x3FFF);
     CHECK(SpuVoice::pitch_step(0x5000, std::nullopt) == 0x4000);
-    CHECK(SpuVoice::pitch_step(0x1000, 0) == 0x1000);       // A silent voice before: unchanged
-    CHECK(SpuVoice::pitch_step(0x1000, -0x8000) == 0);      // At its lowest: stopped
-    CHECK(SpuVoice::pitch_step(0x1000, 0x7FFF) == 0x1FFF);  // At its highest: nearly double
-    CHECK(SpuVoice::pitch_step(0x3000, 0x7FFF) == 0x4000);  // And capped again after
+    CHECK(SpuVoice::pitch_step(0x1000, 0) == 0x1000);      // A silent voice before: unchanged
+    CHECK(SpuVoice::pitch_step(0x1000, -0x8000) == 0);     // At its lowest: stopped
+    CHECK(SpuVoice::pitch_step(0x1000, 0x7FFF) == 0x1FFF); // At its highest: nearly double
+    CHECK(SpuVoice::pitch_step(0x3000, 0x7FFF) == 0x4000); // And capped again after
 }
 
 TEST_CASE("a modulated voice follows the voice before it") {
@@ -673,7 +673,7 @@ TEST_CASE("the reverb is heard with its writes off, through a plain 16-bit effec
     Machine m;
     constexpr u32 work_area = 0x10000;
     m.route_everything_out();
-    m.write(reg_output_mix, 0); // Nothing but the reverb
+    m.write(reg_output_mix, 0);      // Nothing but the reverb
     m.write(reg_attributes, enable); // Reverb's writes off
     m.write(0x2E0, static_cast<u16>(work_area >> 16));
     m.write(0x2E2, 0);

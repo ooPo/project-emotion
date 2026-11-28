@@ -309,9 +309,8 @@ void GpuVram::upload(const GsUpload& upload) {
         const std::size_t position = first + start;
         // More than 2048 columns wrap within a row, so those go at most 2048 at a time.
         const std::size_t to_boundary =
-            columns <= 2048
-                ? chunk - position % chunk
-                : std::min<std::size_t>(2048, columns - position % columns);
+            columns <= 2048 ? chunk - position % chunk
+                            : std::min<std::size_t>(2048, columns - position % columns);
         const std::size_t count = std::min(to_boundary, upload.pixels.size() - start);
         const UploadConstants constants{.psm = static_cast<u32>(upload.psm),
                                         .base = upload.base,
@@ -352,8 +351,8 @@ void GpuVram::draw(std::span<const GpuPrimitive> primitive_list, std::span<const
         tile_lists_[tile].clear();
     }
     touched_tiles_.clear();
-    const bool tall = std::ranges::any_of(primitive_list,
-                                          [](const GpuPrimitive& p) { return p.z_folded != 0; });
+    const bool tall =
+        std::ranges::any_of(primitive_list, [](const GpuPrimitive& p) { return p.z_folded != 0; });
     const int row_shift = tall ? 5 : 4;
     for (u32 i = 0; i < primitive_list.size(); ++i) {
         const GpuPrimitive& p = primitive_list[i];

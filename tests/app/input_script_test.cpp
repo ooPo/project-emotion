@@ -68,8 +68,7 @@ TEST_CASE("a step names an action and what it waits for") {
 TEST_CASE("a step that doesn't read is refused, saying why") {
     for (const char* text : {"", "jump", "cross before 2", "cross after", "cross after soon",
                              "cross after memory:0x3=1", "left:300,0 for 1", "left:128,0",
-                             "cross after 1 +x", "cross after 1 2", "right for",
-                             "right for 0"}) {
+                             "cross after 1 +x", "cross after 1 2", "right for", "right for 0"}) {
         INFO(text);
         CHECK_FALSE(parse_step(text));
     }
@@ -96,7 +95,8 @@ constexpr Tick field = second / 60;
 
 TEST_CASE("a step waits for a word of RAM, from the step before, and presses once it holds") {
     Ps2 ps2 = make_ps2();
-    InputScript script{{*parse_step("wait after 0.05"), *parse_step("cross after memory:0x1000=7")}};
+    InputScript script{
+        {*parse_step("wait after 0.05"), *parse_step("cross after memory:0x1000=7")}};
 
     Tick now = 0;
     const auto run_field = [&] {
@@ -121,10 +121,12 @@ TEST_CASE("a step waits for a word of RAM, from the step before, and presses onc
     CHECK(cross_held(ps2.sio2.pad()));
 }
 
-TEST_CASE("a script carries on from its progress beside a state, with presses under way or to come") {
+TEST_CASE(
+    "a script carries on from its progress beside a state, with presses under way or to come") {
     const std::filesystem::path progress =
         std::filesystem::temp_directory_path() / "input_script_test.script";
-    const std::vector<ScriptStep> steps{*parse_step("cross after 0.1"), *parse_step("start after 5")};
+    const std::vector<ScriptStep> steps{*parse_step("cross after 0.1"),
+                                        *parse_step("start after 5")};
 
     Ps2 first = make_ps2();
     InputScript script{steps};

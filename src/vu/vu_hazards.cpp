@@ -26,6 +26,7 @@ void upper_access(VuAccess& a, u32 raw) {
 
     if (funct >= 0x3C) {
         const u32 code = raw & 0x7FF;
+        // clang-format off
         switch (code & ~3u) {
         case 0x03C: case 0x07C: case 0x0BC: case 0x0FC: case 0x1BC: // To ACC, by a broadcast
             a.read(fs, dest);
@@ -37,6 +38,8 @@ void upper_access(VuAccess& a, u32 raw) {
             return;
         default: break;
         }
+        // clang-format on
+        // clang-format off
         switch (code) {
         case 0x1FC: case 0x1FE: case 0x23C: case 0x23D: case 0x23E: case 0x23F: case 0x27C:
         case 0x27D: case 0x27E: case 0x27F: // To ACC, with Q or I
@@ -60,6 +63,7 @@ void upper_access(VuAccess& a, u32 raw) {
             return;
         default: return; // NOP, and anything unknown
         }
+        // clang-format on
     }
     if (funct < 0x1C) { // By a broadcast
         a.read(fs, dest);
@@ -67,6 +71,7 @@ void upper_access(VuAccess& a, u32 raw) {
         a.write(fd, dest);
         return;
     }
+    // clang-format off
     switch (funct) {
     case 0x28: case 0x29: case 0x2A: case 0x2B: case 0x2C: case 0x2D: case 0x2F: // From two
         a.read(fs, dest);
@@ -83,6 +88,7 @@ void upper_access(VuAccess& a, u32 raw) {
         a.write(fd, dest);
         return;
     }
+    // clang-format on
 }
 
 void lower_access(VuAccess& a, u32 raw) {
@@ -93,6 +99,7 @@ void lower_access(VuAccess& a, u32 raw) {
     const u32 ftf = bits(raw, 24, 23);
 
     using Op = VuLowerOp;
+    // clang-format off
     switch (decode_vu_lower(raw)) {
     case Op::Lq: case Op::Lqi: case Op::Lqd:
         a.read_vi(fs);
@@ -159,6 +166,7 @@ void lower_access(VuAccess& a, u32 raw) {
         return;
     default: return;
     }
+    // clang-format on
 }
 
 } // namespace

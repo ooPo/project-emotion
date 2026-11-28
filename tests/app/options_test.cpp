@@ -102,9 +102,9 @@ TEST_CASE("options: realtime's steps") {
 
 TEST_CASE("options: mistakes are refused") {
     CHECK(parse({}).error() == 2);
-    CHECK(parse({"--window"}).error() == 2);                          // No program
-    CHECK(parse({"--frobnicate", "demo.elf"}).error() == 2);          // No such option
-    CHECK(parse({"demo.elf", "--disc"}).error() == 2);                // No value
+    CHECK(parse({"--window"}).error() == 2);                 // No program
+    CHECK(parse({"--frobnicate", "demo.elf"}).error() == 2); // No such option
+    CHECK(parse({"demo.elf", "--disc"}).error() == 2);       // No value
     CHECK(parse({"--disc", "a.iso", "--disc", "b.iso", "demo.elf"}).error() == 2);
     CHECK(parse({"--lookahead", "0", "demo.elf"}).error() == 2);
     CHECK(parse({"--lookahead", "512x", "demo.elf"}).error() == 2);

@@ -87,8 +87,8 @@ void list_directory(const DiscSectorReader& read_sector, u32 first, u32 size,
                     list_directory(read_sector, start, bytes, path + "/", depth + 1, files);
                 }
             } else {
-                files.push_back({path, start,
-                                 static_cast<u32>((u64{bytes} + sector_size - 1) / sector_size)});
+                files.push_back(
+                    {path, start, static_cast<u32>((u64{bytes} + sector_size - 1) / sector_size)});
             }
         }
     }

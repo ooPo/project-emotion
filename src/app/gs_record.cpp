@@ -11,8 +11,7 @@ void record_gs(Ps2& ps2, std::string_view path, u64 frames) {
     if (path.empty()) {
         return;
     }
-    auto file =
-        std::make_shared<std::ofstream>(std::string{path}, std::ios::binary);
+    auto file = std::make_shared<std::ofstream>(std::string{path}, std::ios::binary);
     file->write("GSPROBE1", 8);
     const auto write = [&file](u8 address, u64 value) {
         const std::array<u64, 3> command{1, address, value};

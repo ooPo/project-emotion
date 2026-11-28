@@ -46,8 +46,7 @@ struct Watch {
     void milestone(std::string_view text, const std::function<Tick()>& time);
 
     // A line logged with a tag, which counts if it's from the EE's console or the IOP's.
-    void console(std::string_view tag, std::string_view message,
-                 const std::function<Tick()>& time);
+    void console(std::string_view tag, std::string_view message, const std::function<Tick()>& time);
 
     // Hears reads of the disc's files, printed with --stats and watched for --milestone-frame
     // and the script; nothing, if none of those wants them.

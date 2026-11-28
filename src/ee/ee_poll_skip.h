@@ -93,8 +93,7 @@ private:
     std::optional<EePollLoop> find(EeState& state, u32 executing);
     std::optional<u64> peek(EeState& state, u32 address, u32 bytes);
     u64 next_change(EeState& state, const std::vector<Read>& reads);
-    std::optional<EeTranslation> translate(EeState& state, u32 address, EeAccess access,
-                                           u32& hint);
+    std::optional<EeTranslation> translate(EeState& state, u32 address, EeAccess access, u32& hint);
 
     Bus& bus_;
     std::optional<ArmedLoop> loop_;

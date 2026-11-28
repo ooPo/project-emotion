@@ -4,8 +4,8 @@
 #include "vu/vector_unit.h"
 
 #include <filesystem>
-#include <type_traits>
 #include <optional>
+#include <type_traits>
 #include <vector>
 
 // VU1's programs as games run them, saved to replay through the interpreter and the JIT, which

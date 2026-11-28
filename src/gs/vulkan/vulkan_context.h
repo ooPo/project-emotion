@@ -83,8 +83,8 @@ private:
     std::array<VkCommandBuffer, slots> buffers_{};
     std::array<VkFence, slots> fences_{};
     std::array<bool, slots> running_{};
-    std::size_t next_ = 0; // The slot to record into next, in turn
-    u64 kicks_ = 0;        // Buffers started so far, which number the tickets
+    std::size_t next_ = 0;               // The slot to record into next, in turn
+    u64 kicks_ = 0;                      // Buffers started so far, which number the tickets
     std::array<u64, slots> ticket_of_{}; // Which kick each slot last ran
     bool recording_ = false;
     VkDescriptorPool descriptor_pool_ = VK_NULL_HANDLE;

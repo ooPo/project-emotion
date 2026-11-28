@@ -51,6 +51,7 @@ u32 registers_read(u32 raw) {
     const u32 rs = 1u << bits(raw, 25, 21);
     const u32 rt = 1u << bits(raw, 20, 16);
     u32 reads = 0;
+    // clang-format off
     switch (opcode) {
     case 0x00:
         switch (bits(raw, 5, 0)) {
@@ -70,6 +71,7 @@ u32 registers_read(u32 raw) {
         reads = opcode >= 0x28 ? rs | rt : rs;
         break;
     }
+    // clang-format on
     return reads & ~1u;
 }
 

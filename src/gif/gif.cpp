@@ -46,8 +46,8 @@ constexpr u8 reg_xyz3 = 0x0D;
 constexpr u8 reg_hwreg = 0x54;
 
 constexpr std::array<const char*, 16> descriptor_names = {
-    "PRIM", "RGBAQ", "ST",   "UV",    "XYZF2", "XYZ2", "TEX0_1", "TEX0_2",
-    "CLAMP_1", "CLAMP_2", "FOG", "0xB", "XYZF3", "XYZ3", "A+D", "NOP",
+    "PRIM",    "RGBAQ",   "ST",  "UV",  "XYZF2", "XYZ2", "TEX0_1", "TEX0_2",
+    "CLAMP_1", "CLAMP_2", "FOG", "0xB", "XYZF3", "XYZ3", "A+D",    "NOP",
 };
 
 // For the census: a GIFtag, on its path, and the registers it gives.
@@ -61,8 +61,8 @@ void note_tag(std::optional<u32> path, u64 low, u64 descriptors, u32 count) {
                 [&] {
                     constexpr std::array<const char*, 4> formats = {"PACKED", "REGLIST", "IMAGE",
                                                                     "IMAGE-3"};
-                    std::string text = which == 0 ? std::string{"no-path"}
-                                                  : std::format("PATH{}", which);
+                    std::string text =
+                        which == 0 ? std::string{"no-path"} : std::format("PATH{}", which);
                     text += ' ';
                     text += formats[format];
                     if (bit(low, 46) && format == 0) {
@@ -330,11 +330,10 @@ u128 Gif::read(u32 address, unsigned) {
     case gif_stat: {
         const bool connected = paths[path3].connected();
         const u32 queued = connected ? static_cast<u32>(paths[path3].size()) : 0;
-        value.words[0] = (path3_masked_ ? stat_path3_masked : 0) | (paused_ ? stat_paused : 0) |
-                         (intermittent_ ? stat_intermittent : 0) |
-                         (queued != 0 ? stat_path3_queued : 0) |
-                         (active_path_ ? stat_transferring | ((*active_path_ + 1) << 10) : 0) |
-                         (queued << 24);
+        value.words[0] =
+            (path3_masked_ ? stat_path3_masked : 0) | (paused_ ? stat_paused : 0) |
+            (intermittent_ ? stat_intermittent : 0) | (queued != 0 ? stat_path3_queued : 0) |
+            (active_path_ ? stat_transferring | ((*active_path_ + 1) << 10) : 0) | (queued << 24);
         break;
     }
     case gif_p3tag:

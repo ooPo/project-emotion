@@ -36,8 +36,8 @@ namespace {
 // program in instead.
 constexpr u32 osdsys_entry = 0x00100008;
 
-// In the playable emulator, PS2EMU_JIT can name the parts to compile, as a list of ee, vu0 and vu1, and the
-// rest are interpreted: for narrowing down which JIT a fault is in.
+// In the playable emulator, PS2EMU_JIT can name the parts to compile, as a list of ee, vu0 and vu1,
+// and the rest are interpreted: for narrowing down which JIT a fault is in.
 bool jit_part(std::string_view part) {
     const char* parts = std::getenv("PS2EMU_JIT");
     if (parts == nullptr) {
@@ -73,9 +73,8 @@ void use_gpu(Ps2& ps2, const Options& options) {
         return;
     }
     logging::info("gs", "drawing on {}", context->device_name());
-    ps2.gs.use_drawing([&context](Vram& vram) {
-        return std::make_unique<GpuDrawing>(std::move(context), vram);
-    });
+    ps2.gs.use_drawing(
+        [&context](Vram& vram) { return std::make_unique<GpuDrawing>(std::move(context), vram); });
 #else
     (void)ps2;
     logging::debug("gs", "built without Vulkan, so drawing on the CPU");
@@ -157,8 +156,7 @@ int boot_bios(const Options& options) {
     if (options.watch_picture) {
         watch.picture.emplace();
     }
-    if (!options.disc_path.empty() &&
-        !insert_disc(ps2, options.disc_path, watch.disc_reads())) {
+    if (!options.disc_path.empty() && !insert_disc(ps2, options.disc_path, watch.disc_reads())) {
         std::println(stderr, "can't open {}", options.disc_path);
         return 1;
     }
@@ -176,8 +174,7 @@ int boot_bios(const Options& options) {
         }
         // How far the script got, saved beside the state.
         if (watch.script != nullptr &&
-            !watch.script->load_progress(std::string{options.load_state_path} + ".script",
-                                         ps2)) {
+            !watch.script->load_progress(std::string{options.load_state_path} + ".script", ps2)) {
             std::println(stderr, "can't load the script's progress beside {}",
                          options.load_state_path);
             return 1;
@@ -190,10 +187,9 @@ int boot_bios(const Options& options) {
     std::optional<HostFiles> host_files;
     if (!options.host_path.empty()) {
         host_files.emplace(ps2.iop_bus, options.host_path);
-        ps2.iop.set_import_hook(
-            [&host_files](IopState& state, std::string_view module, u32 index) {
-                return host_files->handle(state, module, index);
-            });
+        ps2.iop.set_import_hook([&host_files](IopState& state, std::string_view module, u32 index) {
+            return host_files->handle(state, module, index);
+        });
     }
 
     std::vector<u8> program;

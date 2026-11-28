@@ -202,7 +202,8 @@ public:
     }
 
     // Connects two ports. Between domains, the writer's channel hands each item to the clock,
-    // which delivers it to the reader's channel at its time, and holds it until the reader takes it.
+    // which delivers it to the reader's channel at its time, and holds it until the reader takes
+    // it.
     template <class T>
     void connect(Output<T>& from, Input<T>& to, std::string name, std::size_t capacity) {
         assert(from.channel_ == nullptr && to.channel_ == nullptr);

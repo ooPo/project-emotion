@@ -114,11 +114,12 @@ Ps2 make_ps2(std::span<const u8> bios, Tick lookahead, Ps2Layout layout) {
     // The SIF's registers that software polls may answer from a recent read in the playable
     // emulator; the reference waits for the IOP each time.
     IoDevice& sif_on_ee = reference ? m.reach(&ee, sif_ee_port)
-                                    : m.reach(&ee, sif_ee_port, {{Sif::ee_base + 0x00, 4},
-                                                                 {Sif::ee_base + 0x10, 4},
-                                                                 {Sif::ee_base + 0x20, 4},
-                                                                 {Sif::ee_base + 0x30, 4},
-                                                                 {Sif::ee_base + 0x40, 4}});
+                                    : m.reach(&ee, sif_ee_port,
+                                              {{Sif::ee_base + 0x00, 4},
+                                               {Sif::ee_base + 0x10, 4},
+                                               {Sif::ee_base + 0x20, 4},
+                                               {Sif::ee_base + 0x30, 4},
+                                               {Sif::ee_base + 0x40, 4}});
     auto& system_registers = m.add<EeSystemRegisters>(intc, sif_on_ee);
 
     m.connect(dmac.gif_output, gif.paths[Gif::path3], "gif.path3", Gif::fifo_capacity);

@@ -47,8 +47,8 @@ struct Fragment {
     s32 fog;
     s32 u; // Texel coordinates in sixteenths of a texel, after any division by Q
     s32 v;
-    s32 lod; // Level of detail, in sixteenths of a level
-    s32 coverage = 128; // With AA1, how much of the pixel the primitive covers, of 128
+    s32 lod;             // Level of detail, in sixteenths of a level
+    s32 coverage = 128;  // With AA1, how much of the pixel the primitive covers, of 128
     bool fringe = false; // AA1's coverage of an edge, which doesn't write Z: a triangle's
                          // fringe, or any of a line's pixels
 };
@@ -235,8 +235,8 @@ private:
             f.u = texel_coordinate(s, exponent_s, q, exponent_q, tex_w_log2_);
             f.v = texel_coordinate(t, exponent_t, q, exponent_q, tex_h_log2_);
         }
-        f.lod = lod_matters_ ? level_of_detail(lod_q, exponent_q, lod_shift_, lod_k_, lod_fixed_)
-                             : 0;
+        f.lod =
+            lod_matters_ ? level_of_detail(lod_q, exponent_q, lod_shift_, lod_k_, lod_fixed_) : 0;
     }
 
     void draw_point() {
@@ -266,16 +266,17 @@ private:
             }
             const s32 x = (*pixel)[0];
             const s32 y = (*pixel)[1];
-            const auto mix = [&](s64 from, s64 to) { return along(from, to, start, end, s64{c} * 16); };
+            const auto mix = [&](s64 from, s64 to) {
+                return along(from, to, start, end, s64{c} * 16);
+            };
 
             Fragment f = fragment_from(b, x, y);
             f.z = static_cast<u32>(mix(a.z, b.z));
             f.fog = static_cast<s32>(shading.at(4, x, y));
             if (p_.gouraud) {
-                f.color = Rgba{static_cast<s32>(shading.at(0, x, y)),
-                               static_cast<s32>(shading.at(1, x, y)),
-                               static_cast<s32>(shading.at(2, x, y)),
-                               static_cast<s32>(shading.at(3, x, y))};
+                f.color = Rgba{
+                    static_cast<s32>(shading.at(0, x, y)), static_cast<s32>(shading.at(1, x, y)),
+                    static_cast<s32>(shading.at(2, x, y)), static_cast<s32>(shading.at(3, x, y))};
             }
             if (p_.textured) {
                 place(f, mix(scaled(a.s, exponent_s), scaled(b.s, exponent_s)), exponent_s,
@@ -454,7 +455,6 @@ private:
                 shade(f);
             }
         }
-
     }
 
     // With AA1, a triangle also draws the pixels whose centres are within one pixel outside an
@@ -464,8 +464,8 @@ private:
     // the rest at the corners. Its own pixels and these go row by row together, as the GPU's
     // do, which matters where rows share Z (z_folded()).
     void draw_antialiased(const GsTriangle& triangle, const GsShading& shading, const GsPlane& s,
-                     const GsPlane& t, const GsPlane& q, s32 exponent_s, s32 exponent_t,
-                     s32 exponent_q, Fragment f) {
+                          const GsPlane& t, const GsPlane& q, s32 exponent_s, s32 exponent_t,
+                          s32 exponent_q, Fragment f) {
         const auto& v = p_.vertices;
         const s64 area = (s64{v[1].x} - v[0].x) * (s64{v[2].y} - v[0].y) -
                          (s64{v[2].x} - v[0].x) * (s64{v[1].y} - v[0].y);
@@ -526,8 +526,8 @@ private:
                         continue;
                     }
                     beside = true;
-                    coverage = std::min(coverage, floor_div(2048 * e.major + 128 * inside,
-                                                            16 * e.major));
+                    coverage =
+                        std::min(coverage, floor_div(2048 * e.major + 128 * inside, 16 * e.major));
                 }
                 if (!beside || coverage <= 0) {
                     continue;
@@ -626,10 +626,10 @@ private:
             return std::array<s32, 2>{first, mode == 0 ? (first + 1) & (first_size - 1)
                                                        : wrap(i + 1, size, mode, minimum, maximum)};
         };
-        const auto xs = pair(iu, mip.width, mips_[0].width, clamp_mode_u_, mip.u_minimum,
-                             mip.u_maximum);
-        const auto ys = pair(iv, mip.height, mips_[0].height, clamp_mode_v_, mip.v_minimum,
-                             mip.v_maximum);
+        const auto xs =
+            pair(iu, mip.width, mips_[0].width, clamp_mode_u_, mip.u_minimum, mip.u_maximum);
+        const auto ys =
+            pair(iv, mip.height, mips_[0].height, clamp_mode_v_, mip.v_minimum, mip.v_maximum);
         const Rgba c00 = texel_at(mip, xs[0], ys[0]);
         const Rgba c10 = texel_at(mip, xs[1], ys[0]);
         const Rgba c01 = texel_at(mip, xs[0], ys[1]);

@@ -268,7 +268,8 @@ void compose_row(const Picture& picture, const Vram& vram, u32 y, GsFrame& frame
     const auto [first, end] =
         circuit1 ? covered(*circuit1, picture.left, width, screen_y) : std::pair<u32, u32>{0, 0};
     if (first < end) {
-        read_run(*circuit1, circuit_view(*circuit1, vram), first + picture.left - circuit1->screen_x,
+        read_run(*circuit1, circuit_view(*circuit1, vram),
+                 first + picture.left - circuit1->screen_x,
                  (screen_y - circuit1->screen_y) / picture.lines_per_row, end - first,
                  over.data() + first);
     }
@@ -578,8 +579,8 @@ VramPages texture_reads(const GsPrimitive& primitive) {
         }
         return rectangle_pages(static_cast<u32>(bits(primitive.tex0, 13, 0)),
                                static_cast<u32>(bits(primitive.tex0, 19, 14)),
-                               static_cast<Psm>(bits(primitive.tex0, 25, 20)), min_u, max_u,
-                               min_v, max_v);
+                               static_cast<Psm>(bits(primitive.tex0, 25, 20)), min_u, max_u, min_v,
+                               max_v);
     }
     const GsVertex& a = primitive.vertices[0];
     const GsVertex& b = primitive.vertices[1];
@@ -682,8 +683,8 @@ bool samples_own_targets(const GsPrimitive& primitive) {
     const bool top_byte_only =
         texture_psm == Psm::T8h || texture_psm == Psm::T4hl || texture_psm == Psm::T4hh;
     const auto frame_psm = static_cast<Psm>(bits(primitive.frame, 29, 24));
-    const bool frame_keeps_top = frame_psm == Psm::Ct24 ||
-                                 (frame_psm == Psm::Ct32 && bits(primitive.frame, 63, 56) == 0xFF);
+    const bool frame_keeps_top =
+        frame_psm == Psm::Ct24 || (frame_psm == Psm::Ct32 && bits(primitive.frame, 63, 56) == 0xFF);
     const bool z_keeps_top = (bits(primitive.zbuf, 27, 24) | 0x30) == static_cast<u8>(Psm::Z24);
 
     VramPages targets;

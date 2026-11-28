@@ -75,7 +75,8 @@ std::vector<float> blocks_of(const GsFrame& frame) {
         for (u32 x = 0; x < across * picture_block; ++x) {
             const u32 pixel = frame.pixels[static_cast<std::size_t>(y) * frame.width + x];
             float* block =
-                &blocks[(static_cast<std::size_t>(y / picture_block) * across + x / picture_block) * 3];
+                &blocks[(static_cast<std::size_t>(y / picture_block) * across + x / picture_block) *
+                        3];
             block[0] += static_cast<float>(pixel & 0xFF);
             block[1] += static_cast<float>((pixel >> 8) & 0xFF);
             block[2] += static_cast<float>((pixel >> 16) & 0xFF);
@@ -265,8 +266,8 @@ std::expected<ScriptStep, std::string> parse_step(std::string_view text) {
         const std::string_view rest = trigger.substr(7);
         const std::size_t equals = rest.find('=');
         const auto address = parse_number(rest.substr(0, equals));
-        const auto value = equals == std::string_view::npos ? std::nullopt
-                                                            : parse_number(rest.substr(equals + 1));
+        const auto value =
+            equals == std::string_view::npos ? std::nullopt : parse_number(rest.substr(equals + 1));
         if (!address || !value || *address % 4 != 0) {
             return fail("memory is memory:<word's address>=<value>");
         }
@@ -455,8 +456,7 @@ void InputScript::act(Ps2& ps2, const ScriptStep& step, Tick time, Tick now) con
         });
         break;
     }
-    case ScriptStep::Action::Wait:
-        break;
+    case ScriptStep::Action::Wait: break;
     }
 }
 

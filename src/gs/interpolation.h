@@ -93,10 +93,9 @@ struct GsPlane {
         }
 
         s64 value() const {
-            const s64 value =
-                plane_->exact
-                    ? plane_->first + quotient_ - (remainder_ == 0 && quotient_ > 0 ? 1 : 0)
-                    : accumulator_ >> fraction_bits;
+            const s64 value = plane_->exact ? plane_->first + quotient_ -
+                                                  (remainder_ == 0 && quotient_ > 0 ? 1 : 0)
+                                            : accumulator_ >> fraction_bits;
             return std::clamp<s64>(value, plane_->lowest, plane_->highest);
         }
 
@@ -132,9 +131,9 @@ struct GsPlane {
 GsPlane plane_of(const GsPrimitive& primitive, s64 a, s64 b, s64 c, s32 x, s32 y);
 
 // How a Gouraud triangle's colour and fog vary across it, as a PS2 does it, measured with the
-// suites in scripts/gs-probe and written up in docs/hardware/gs-hardware.md ("Gouraud colour"): exact for
-// colour ramps of every shape measured, 95% of random triangles' colour where the exact plane
-// gets 81%, and fog likewise (94% of the fog suite's values, against 92%).
+// suites in scripts/gs-probe and written up in docs/hardware/gs-hardware.md ("Gouraud colour"):
+// exact for colour ramps of every shape measured, 95% of random triangles' colour where the exact
+// plane gets 81%, and fog likewise (94% of the fog suite's values, against 92%).
 //
 // The GS works across a triangle from its long edge, the one from its top vertex to its bottom
 // one. When the middle vertex is left of that edge, everything below is worked out on the

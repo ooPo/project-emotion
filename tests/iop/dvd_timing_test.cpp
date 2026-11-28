@@ -3,8 +3,8 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
-// The times a console's drive took, in docs/hardware/iop-hardware.md, reading a single-layer DVD at its
-// maximum speed. The model's are within these bounds.
+// The times a console's drive took, in docs/hardware/iop-hardware.md, reading a single-layer DVD at
+// its maximum speed. The model's are within these bounds.
 
 namespace {
 
@@ -41,7 +41,8 @@ TEST_CASE("DVD timing: the same sector again takes the command's time") {
     CHECK(r.read(300'000, 1) == Catch::Approx(1.1).margin(0.1));
 }
 
-TEST_CASE("DVD timing: after a seek, the next three blocks are in the window, and the fourth isn't") {
+TEST_CASE(
+    "DVD timing: after a seek, the next three blocks are in the window, and the fourth isn't") {
     Reader r;
     r.read(300'000, 16);
     r.pause(200);

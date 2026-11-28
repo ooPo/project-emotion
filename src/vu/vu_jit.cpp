@@ -28,7 +28,7 @@ using ArgKind = ir::Arg::Kind;
 constexpr std::size_t code_size = 16 * 1024 * 1024;
 constexpr std::size_t largest_region_code = 256 * 1024;
 constexpr std::size_t most_region_blocks = 32;
-constexpr u32 longest_block = 64; // Pairs
+constexpr u32 longest_block = 64;        // Pairs
 constexpr std::size_t programs_kept = 8; // Blocks kept for each start, from different programs
 
 constexpr std::size_t data_page = 4096; // The frame and the constants, before the routines
@@ -175,21 +175,19 @@ private:
     // to the memory, or, in VU0's, if it's in VU1's registers' window, a group whose fallback
     // calls `windowed` with `window_args` instead.
     template <typename Direct>
-    void access(u32 base, u32 offset, Direct direct, const void* windowed,
-                ir::Args window_args) {
+    void access(u32 base, u32 offset, Direct direct, const void* windowed, ir::Args window_args) {
         const Value quadword =
             offset == 0 ? b_.vi(base) : b_.binary(Op::Add32, b_.vi(base), b_.constant(offset));
         if (vu1_window_) {
             b_.begin(windowed, window_args, true);
-            const Value into_window = b_.binary(
-                Op::Sub32, quadword, b_.constant(static_cast<u32>(vu0_window_start)));
+            const Value into_window =
+                b_.binary(Op::Sub32, quadword, b_.constant(static_cast<u32>(vu0_window_start)));
             b_.guard(b_.binary(Op::Ltu, b_.unary(Op::Zext32, into_window),
                                b_.constant(vu0_window_size)));
         }
-        const Value at = b_.binary(
-            Op::Add, b_.pointer(data_.data()),
-            b_.binary(Op::And, b_.binary(Op::Shl, quadword, b_.constant(4)),
-                      b_.constant(data_.size() - 1)));
+        const Value at = b_.binary(Op::Add, b_.pointer(data_.data()),
+                                   b_.binary(Op::And, b_.binary(Op::Shl, quadword, b_.constant(4)),
+                                             b_.constant(data_.size() - 1)));
         direct(at);
         if (vu1_window_) {
             b_.end();
@@ -212,8 +210,7 @@ private:
 
     bool load_quadword(u32 ft, u32 base, u32 offset, u32 dest, bool increment) {
         access(
-            base, offset,
-            [&](Value at) { add_copy(at, deferred_at()); },
+            base, offset, [&](Value at) { add_copy(at, deferred_at()); },
             reinterpret_cast<const void*>(&read_window_then_go),
             window(frame_.deferred.data(), base, offset));
         deferred_ = true;
@@ -252,8 +249,8 @@ private:
             if (((fields >> (3 - lane)) & 1) == 0) {
                 continue;
             }
-            const Value field =
-                b_.load_at(b_.pointer(reinterpret_cast<const u8*>(frame_.deferred.data()) + lane * 4), 2);
+            const Value field = b_.load_at(
+                b_.pointer(reinterpret_cast<const u8*>(frame_.deferred.data()) + lane * 4), 2);
             value = value == ir::none ? field : b_.binary(Op::Or, value, field);
         }
         b_.set_vi(it, value);
@@ -274,8 +271,8 @@ private:
     bool store_integer(u32 it, u32 base, u32 offset, u32 dest) {
         read_kick_first();
         ir::Args args = window(nullptr, base, offset);
-        args = {args[0], args[1], args[2], args[3], {ArgKind::constant, dest},
-                {ArgKind::constant, it}};
+        args = {
+            args[0], args[1], args[2], args[3], {ArgKind::constant, dest}, {ArgKind::constant, it}};
         access(
             base, offset,
             [&](Value at) {
@@ -293,8 +290,8 @@ private:
     bool store_quadword(u32 fs, u32 base, u32 offset, u32 dest, bool increment) {
         read_kick_first();
         ir::Args args = window(nullptr, base, offset);
-        args = {args[0], args[1], args[2], args[3], {ArgKind::constant, dest},
-                {ArgKind::constant, fs}};
+        args = {
+            args[0], args[1], args[2], args[3], {ArgKind::constant, dest}, {ArgKind::constant, fs}};
         access(
             base, offset,
             [&](Value at) {
@@ -332,8 +329,8 @@ void compile_branch(Builder& b, VuJit::Frame& frame, u32 raw, u32 offset) {
 
     const Value start = b.load_at(b.pointer(&frame.start), 4);
     const auto from_start = [&](s32 delta) {
-        return b.unary(Op::Zext32,
-                       b.binary(Op::Add32, start, b.constant(static_cast<u64>(static_cast<s64>(delta)))));
+        return b.unary(Op::Zext32, b.binary(Op::Add32, start,
+                                            b.constant(static_cast<u64>(static_cast<s64>(delta)))));
     };
     const auto link = [&] {
         if (it != 0) {
@@ -405,12 +402,14 @@ bool compile_timed(Builder& b, std::deque<VuUpperOp>& upper_ops, u32 raw, u32 ne
 
     // Which flags each test reads, at what offset into a history entry, and where it writes.
     s32 field = 0;
+    // clang-format off
     switch (op) {
     case LowerOp::Fceq: case LowerOp::Fcand: case LowerOp::Fcor: case LowerOp::Fcget: field = 16; break;
     case LowerOp::Fseq: case LowerOp::Fsand: case LowerOp::Fsor: field = 12; break;
     case LowerOp::Fmeq: case LowerOp::Fmand: case LowerOp::Fmor: field = 8; break;
     default: return false;
     }
+    // clang-format on
     const u32 it = bits(raw, 20, 16);
     const u32 is = bits(raw, 15, 11);
     const u32 imm12 = (bit(raw, 21) ? 0x800u : 0) | (raw & 0x7FF);
@@ -851,10 +850,8 @@ void VuJit::compile_pairs(Builder& b, VuLowerCompiler& lowers, u32 pc, const Sha
             Value now = b.cycle();
             for (const s32 offset : waits) {
                 const Value ready = b.load(offset, 8);
-                now = b.add({.op = Op::Select,
-                             .a = b.binary(Op::Ltu, now, ready),
-                             .b = ready,
-                             .c = now});
+                now = b.add(
+                    {.op = Op::Select, .a = b.binary(Op::Ltu, now, ready), .b = ready, .c = now});
             }
             b.set_cycle(now);
         }
@@ -935,8 +932,7 @@ void VuJit::compile_pairs(Builder& b, VuLowerCompiler& lowers, u32 pc, const Sha
         }
         if (has_lower) {
             b.call(reinterpret_cast<const void*>(&VuJitCalls::finish),
-                   {{ArgKind::jit, 0},
-                    {ArgKind::constant, VuJitCalls::upper_destination(upper)}});
+                   {{ArgKind::jit, 0}, {ArgKind::constant, VuJitCalls::upper_destination(upper)}});
         }
         if (native_lower) {
             lowers.finish(VuJitCalls::upper_destination(upper));
@@ -970,8 +966,8 @@ void VuJit::compile_pairs(Builder& b, VuLowerCompiler& lowers, u32 pc, const Sha
         b.store_at(entry, ended, 8);
         for (const auto& [from, to] :
              {std::pair{mac_offset, 8}, {status_offset, 12}, {clipping_offset, 16}}) {
-            b.store_at(b.binary(Op::Add, entry, b.constant(static_cast<u64>(to))),
-                       b.load(from, 4), 4);
+            b.store_at(b.binary(Op::Add, entry, b.constant(static_cast<u64>(to))), b.load(from, 4),
+                       4);
         }
     }
 }
@@ -990,12 +986,12 @@ void VuJit::compile_end(Builder& b, u32 index, const Shape& shape,
     Value next = ir::none;
     if (shape.branches) {
         next = b.load_at(b.pointer(&frame_->next), 4);
-        const Value again = b.binary(
-            Op::And, b.binary(Op::Eq, next, b.load_at(b.pointer(&frame_->start), 4)),
-            b.binary(Op::Xor,
-                     b.binary(Op::Ltu, b.load_at(b.pointer(&frame_->budget), 4),
-                              b.binary(Op::Add, executed, b.constant(pairs))),
-                     b.constant(1)));
+        const Value again =
+            b.binary(Op::And, b.binary(Op::Eq, next, b.load_at(b.pointer(&frame_->start), 4)),
+                     b.binary(Op::Xor,
+                              b.binary(Op::Ltu, b.load_at(b.pointer(&frame_->budget), 4),
+                                       b.binary(Op::Add, executed, b.constant(pairs))),
+                              b.constant(1)));
         b.add({.op = Op::Branch, .a = again, .imm = index});
     } else {
         next = b.unary(Op::Zext32, b.binary(Op::Add32, b.load_at(b.pointer(&frame_->start), 4),

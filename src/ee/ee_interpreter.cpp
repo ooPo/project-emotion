@@ -182,7 +182,7 @@ namespace {
 // cycle every instruction takes. Without the full timing, loads that hit or miss the data cache
 // aren't modelled: no cache is, so cached memory and the scratchpad cost nothing more. Stores,
 // HI and LO and the multipliers wait by ee_timing.h's rules either way.
-constexpr u32 register_read_wait = 9;     // INTC, the timers, the DMAC and SIF: 10 in all
+constexpr u32 register_read_wait = 9;      // INTC, the timers, the DMAC and SIF: 10 in all
 constexpr u32 gif_register_read_wait = 15; // GIF_STAT: 16
 constexpr u32 gs_register_read_wait = 83;  // The GS's CSR: 84
 constexpr u32 uncached_read_wait = 29;     // Main memory, uncached: 30
@@ -398,7 +398,7 @@ const EeInterpreter::DecodedWord& EeInterpreter::fetch(EeState& state, u32 addre
         if (decoded.empty()) {
             decoded.resize(words_per_page);
         }
-        fetch_page_ = {page,  context, state.tlb_generation, frame, cached_fetch(target),
+        fetch_page_ = {page, context,       state.tlb_generation, frame, cached_fetch(target),
                        host, decoded.data()};
     }
 
@@ -478,11 +478,14 @@ EeTranslation EeInterpreter::translate(EeState& state, u32 address, EeAccess acc
         raise(mmu_exception(translation.error(), access));
     }
 
-    known = {page, context, state.tlb_generation, translation->address & ~offset_mask,
-             translation->scratchpad, translation->cache};
+    known = {page,
+             context,
+             state.tlb_generation,
+             translation->address & ~offset_mask,
+             translation->scratchpad,
+             translation->cache};
     return *translation;
 }
-
 
 ee_timing::Memory EeInterpreter::memory_kind(const EeTranslation& target) const {
     using Kind = ee_timing::Memory;
@@ -703,6 +706,7 @@ void EeInterpreter::execute(EeState& state, EeOp op, EeInstruction in, u32 addre
     const u32 effective = static_cast<u32>(rs_value + immediate_unsigned);
 
     if (!timed_) {
+        // clang-format off
         switch (op) {
         case EeOp::Mfhi: case EeOp::Mthi: case EeOp::Mflo: case EeOp::Mtlo:
         case EeOp::Mult: case EeOp::Multu: case EeOp::Div: case EeOp::Divu:
@@ -712,6 +716,7 @@ void EeInterpreter::execute(EeState& state, EeOp op, EeInstruction in, u32 addre
             break;
         default: break;
         }
+        // clang-format on
     }
 
     switch (op) {
@@ -755,18 +760,10 @@ void EeInterpreter::execute(EeState& state, EeOp op, EeInstruction in, u32 addre
     case EeOp::Sync:
     case EeOp::Pref: break;
 
-    case EeOp::Mfhi:
-        write_gpr(state, rd, state.hi.dwords[0]);
-        break;
-    case EeOp::Mthi:
-        state.hi.dwords[0] = rs_value;
-        break;
-    case EeOp::Mflo:
-        write_gpr(state, rd, state.lo.dwords[0]);
-        break;
-    case EeOp::Mtlo:
-        state.lo.dwords[0] = rs_value;
-        break;
+    case EeOp::Mfhi: write_gpr(state, rd, state.hi.dwords[0]); break;
+    case EeOp::Mthi: state.hi.dwords[0] = rs_value; break;
+    case EeOp::Mflo: write_gpr(state, rd, state.lo.dwords[0]); break;
+    case EeOp::Mtlo: state.lo.dwords[0] = rs_value; break;
 
     case EeOp::Dsllv: write_gpr(state, rd, rt_value << (rs_value & 63)); break;
     case EeOp::Dsrlv: write_gpr(state, rd, rt_value >> (rs_value & 63)); break;
@@ -783,9 +780,7 @@ void EeInterpreter::execute(EeState& state, EeOp op, EeInstruction in, u32 addre
     case EeOp::Div:
         divide_ee_signed(state, 0, signed_word(state, rs), signed_word(state, rt));
         break;
-    case EeOp::Divu:
-        divide_ee_unsigned(state, 0, low_word(state, rs), low_word(state, rt));
-        break;
+    case EeOp::Divu: divide_ee_unsigned(state, 0, low_word(state, rs), low_word(state, rt)); break;
 
     case EeOp::Add:
         write_gpr(state, rd, add_checked<s32>(signed_word(state, rs), signed_word(state, rt)));

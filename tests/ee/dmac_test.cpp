@@ -2,8 +2,8 @@
 
 #include <algorithm>
 #include <array>
-#include <cstring>
 #include <catch2/catch_test_macros.hpp>
+#include <cstring>
 
 // These run through a whole machine, so that DMA really reaches the GS.
 
@@ -662,7 +662,8 @@ TEST_CASE("an MFIFO drain waits for the scratchpad channel, and wraps around the
     CHECK((rig.chcr() & chcr_start) == 0);
 }
 
-TEST_CASE("a DMAC register access waits for the scratchpad channel feeding the MFIFO, up to a full ring") {
+TEST_CASE("a DMAC register access waits for the scratchpad channel feeding the MFIFO, up to a full "
+          "ring") {
     // On a PS2 the access waits for it, as for any scratchpad transfer (ee_probe.c); but finished
     // past a full ring it would write over what the drain hasn't read, as Tekken Tag Tournament's
     // fighters showed by vanishing, so it stops there, one quadword short, as the source waits.

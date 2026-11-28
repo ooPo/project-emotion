@@ -257,8 +257,8 @@ Kind classify(EeOp op, EeInstruction in, u32 address) {
 
     default:
         return ee_fpu_function(op) != nullptr ? Kind::Fpu
-               : is_mmi(op)                    ? Kind::Mmi
-                                               : Kind::Interpreted;
+               : is_mmi(op)                   ? Kind::Mmi
+                                              : Kind::Interpreted;
     }
 }
 
@@ -628,9 +628,9 @@ private:
         add({.op = ir::Op::Call,
              .size = 0,
              .call = reinterpret_cast<const void*>(&call_mmi),
-             .call_args = {{ArgKind::state, 0},
-                           {ArgKind::constant,
-                            u64{item.in.raw} | (u64{static_cast<u16>(item.op)} << 32)}}});
+             .call_args = {
+                 {ArgKind::state, 0},
+                 {ArgKind::constant, u64{item.in.raw} | (u64{static_cast<u16>(item.op)} << 32)}}});
         end();
     }
 
@@ -684,8 +684,8 @@ private:
                 // With their I bit, they wait for VU0's microprogram to end.
                 guard(add({.op = ir::Op::Call,
                            .call = reinterpret_cast<const void*>(&vu0_running),
-                           .call_args = {{ir::Arg::Kind::constant,
-                                          reinterpret_cast<u64>(vector_units_)}}}));
+                           .call_args = {
+                               {ir::Arg::Kind::constant, reinterpret_cast<u64>(vector_units_)}}}));
             }
         }
         switch (item.op) {
@@ -699,10 +699,9 @@ private:
             const bool subtract = item.op == EeOp::Sub || item.op == EeOp::Dsub;
             const ir::Value a = wide ? gpr64(in.rs()) : gpr32(in.rs());
             const ir::Value b = wide ? gpr64(in.rt()) : gpr32(in.rt());
-            const ir::Value result =
-                binary(wide ? (subtract ? ir::Op::Sub : ir::Op::Add)
-                            : (subtract ? ir::Op::Sub32 : ir::Op::Add32),
-                       a, b);
+            const ir::Value result = binary(wide ? (subtract ? ir::Op::Sub : ir::Op::Add)
+                                                 : (subtract ? ir::Op::Sub32 : ir::Op::Add32),
+                                            a, b);
             const ir::Value signs = binary(ir::Op::Xor, a, b);
             const ir::Value overflow =
                 binary(ir::Op::And, subtract ? signs : unary(ir::Op::Not, signs),
@@ -718,15 +717,15 @@ private:
                 add({.op = ir::Op::Copy16,
                      .a = constant(reinterpret_cast<u64>(
                          vector_units_->vu0().registers().vf[in.rd()].data())),
-                     .b = add({.op = ir::Op::StateAddr,
-                               .imm = static_cast<u64>(gpr_offset(in.rt()))})});
+                     .b = add(
+                         {.op = ir::Op::StateAddr, .imm = static_cast<u64>(gpr_offset(in.rt()))})});
             }
             break;
         case EeOp::Qmtc2:
             if (in.rd() != 0) {
                 add({.op = ir::Op::Copy16,
-                     .a = add({.op = ir::Op::StateAddr,
-                               .imm = static_cast<u64>(gpr_offset(in.rt()))}),
+                     .a = add(
+                         {.op = ir::Op::StateAddr, .imm = static_cast<u64>(gpr_offset(in.rt()))}),
                      .b = constant(reinterpret_cast<u64>(
                          vector_units_->vu0().registers().vf[in.rd()].data()))});
             }
@@ -735,9 +734,8 @@ private:
             if (in.rt() != 0) {
                 VuRegisters& registers = vector_units_->vu0().registers();
                 const bool integer = in.rd() < 16;
-                const void* held = integer
-                                       ? static_cast<const void*>(&registers.vi[in.rd()])
-                                       : vector_units_->plain_control(in.rd(), false);
+                const void* held = integer ? static_cast<const void*>(&registers.vi[in.rd()])
+                                           : vector_units_->plain_control(in.rd(), false);
                 set_gpr(in.rt(), add({.op = ir::Op::LoadHost,
                                       .size = static_cast<u8>(integer ? 2 : 4),
                                       .sign = !integer,
@@ -748,9 +746,8 @@ private:
             if (in.rd() != 0) {
                 VuRegisters& registers = vector_units_->vu0().registers();
                 const bool integer = in.rd() < 16;
-                const void* held = integer
-                                       ? static_cast<const void*>(&registers.vi[in.rd()])
-                                       : vector_units_->plain_control(in.rd(), true);
+                const void* held = integer ? static_cast<const void*>(&registers.vi[in.rd()])
+                                           : vector_units_->plain_control(in.rd(), true);
                 add({.op = ir::Op::StoreHost,
                      .size = static_cast<u8>(integer ? 2 : 4),
                      .a = constant(reinterpret_cast<u64>(held)),
@@ -1040,8 +1037,7 @@ private:
 // and HI and LO, the interpreter's path charges as it goes. So it's an estimate, as the playable
 // emulator's timing may be (docs/layers.md). With `unit`, each instruction costs one cycle, as
 // the interpreter charges without timing, so that the two can be held to the same results.
-Costs block_costs(u32 start, std::span<const Item> items,
-                                 bool unit) {
+Costs block_costs(u32 start, std::span<const Item> items, bool unit) {
     Costs costs;
     const auto count = static_cast<u32>(items.size());
     if (unit) {
@@ -1073,7 +1069,8 @@ Costs block_costs(u32 start, std::span<const Item> items,
         const bool slot = i > 0 && items[i - 1].kind == Kind::Branch;
         timing.retire(decoded, address, stall,
                       branch ? ee_timing::Flow::Branch
-                             : slot ? ee_timing::Flow::Slot : ee_timing::Flow::Sequential);
+                      : slot ? ee_timing::Flow::Slot
+                             : ee_timing::Flow::Sequential);
         now += stall;
         costs.through.push_back(static_cast<u32>(now - begin));
     }
@@ -1137,20 +1134,20 @@ void EeJit::write_trampoline() {
         static_cast<s32>(offsetof(EeState, cop0) + cop0::count * sizeof(u32)),
         static_cast<s32>(offsetof(EeState, cop0) + cop0::compare * sizeof(u32)),
     };
-    const EeRoutines at = assemble_ee_routines(code_.all(), check,
-                                               reinterpret_cast<const void*>(&call_chain));
-    enter_ = reinterpret_cast<u64 (*)(EeState*, EeJit*, const u8*, FastPages*)>(code_.data() +
-                                                                                at.enter);
+    const EeRoutines at =
+        assemble_ee_routines(code_.all(), check, reinterpret_cast<const void*>(&call_chain));
+    enter_ =
+        reinterpret_cast<u64 (*)(EeState*, EeJit*, const u8*, FastPages*)>(code_.data() + at.enter);
     exit_ = code_.data() + at.exit;
     link_checks_ = {code_.data() + at.link_checks[0], code_.data() + at.link_checks[1]};
     unlinked_ = code_.data() + at.unlinked;
     note_compiled_code(code_.data(), at.size, "ee routines", 0);
     code_.start_blocks(at.size);
 
-    ir_runtime_.emplace(ir::Runtime{
-        pc_offset, next_pc_offset, load_table_offset, store_table_offset, page_bits,
-        static_cast<u32>(fast_page_entries), exit_, link_checks_, unlinked_,
-        [this] { return reinterpret_cast<u64>(&chain_links_.emplace_back()); }});
+    ir_runtime_.emplace(
+        ir::Runtime{pc_offset, next_pc_offset, load_table_offset, store_table_offset, page_bits,
+                    static_cast<u32>(fast_page_entries), exit_, link_checks_, unlinked_,
+                    [this] { return reinterpret_cast<u64>(&chain_links_.emplace_back()); }});
 }
 
 void EeJit::forget_recent() {
@@ -1380,8 +1377,8 @@ std::unique_ptr<EeJit::Block> EeJit::build(u32 virtual_start, u32 physical_start
             // Nothing to run, but it has to look compiled: run() evaluates it instead.
             block->code = code_.blocks_start();
             block->ir = std::make_unique<const ir::Block>(block_ir);
-        } else if (const auto placed = ir_backend_.compile(
-                       block_ir, *ir_runtime_, code_.room(largest_block_code))) {
+        } else if (const auto placed = ir_backend_.compile(block_ir, *ir_runtime_,
+                                                           code_.room(largest_block_code))) {
             block->code = code_.place(placed->size);
             block->linked = block->code + placed->linked_entry;
             note_compiled_code(block->code, placed->size, "ee", virtual_start);
@@ -1656,12 +1653,14 @@ EeEngine::Counts EeJit::counts() const {
     for (std::size_t op = 0; op < op_count; ++op) {
         const std::string_view name = ee_op_name(static_cast<EeOp>(op));
         if (called_[op] != 0) {
-            counts.emplace_back(count_names_.emplace_back(std::format("called from a block: {}", name)),
-                                called_[op]);
+            counts.emplace_back(
+                count_names_.emplace_back(std::format("called from a block: {}", name)),
+                called_[op]);
         }
         if (slow_memory_[op] != 0) {
-            counts.emplace_back(count_names_.emplace_back(std::format("slow memory access: {}", name)),
-                                slow_memory_[op]);
+            counts.emplace_back(
+                count_names_.emplace_back(std::format("slow memory access: {}", name)),
+                slow_memory_[op]);
         }
     }
     constexpr std::array<std::string_view, 6> end_names = {
@@ -1730,9 +1729,8 @@ u64 EeJit::run(EeState& state, u64 max_cycles) {
         count_end(*block);
         choose_fast_pages(state);
         check_link_epoch(state);
-        const u64 unsynced =
-            block->ir ? ir::evaluate(*block->ir, eval_context(state))
-                      : enter_(&state, this, block->code, fast_pages_);
+        const u64 unsynced = block->ir ? ir::evaluate(*block->ir, eval_context(state))
+                                       : enter_(&state, this, block->code, fast_pages_);
         interpreter_.spend(state, static_cast<u32>(unsynced));
     }
     return interpreter_.take_elapsed_cycles();

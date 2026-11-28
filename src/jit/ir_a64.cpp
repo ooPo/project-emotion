@@ -137,7 +137,6 @@ private:
         return vresult(i);
     }
 
-
     void move_constant(const Gp& dst, u64 value) {
         if (value == 0) {
             if (dst.isGpX()) {
@@ -907,7 +906,7 @@ private:
     Failed failed_;
     a64::Assembler a_;
     Label stop_;
-    Label top_; // The first operation, where a Repeat goes
+    Label top_;                 // The first operation, where a Repeat goes
     std::vector<Label> labels_; // By name, made when first named
     Label label(u64 name) {
         while (labels_.size() <= name) {
@@ -962,7 +961,7 @@ Routines assemble_function_routines_a64(std::span<u8> into) {
 }
 
 std::optional<Placed> A64Backend::compile(const Block& block, const Runtime& runtime,
-                                                      std::span<u8> into) {
+                                          std::span<u8> into) {
     return Compiler{block, runtime, buffers_->code, into.data()}.compile(into);
 }
 

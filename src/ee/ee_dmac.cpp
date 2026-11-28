@@ -73,8 +73,8 @@ constexpr std::array<const char*, EeDmac::channel_count> channel_names = {
     "VIF0", "VIF1", "GIF", "IPU-from", "IPU-to", "SIF0", "SIF1", "SIF2", "SPR-from", "SPR-to",
 };
 
-constexpr std::array<const char*, 8> tag_names = {"REFE", "CNT", "NEXT", "REF",
-                                                  "REFS", "CALL", "RET", "END"};
+constexpr std::array<const char*, 8> tag_names = {"REFE", "CNT",  "NEXT", "REF",
+                                                  "REFS", "CALL", "RET",  "END"};
 
 // For the census: a channel starting, in its mode, and whether D_CTRL ties it to the MFIFO or a
 // stall.
@@ -89,8 +89,8 @@ void note_start(u32 index, u32 chcr, u32 ctrl, bool resuming) {
     const bool stalls_source = (stall_source == 1 && index == 5) ||
                                (stall_source == 2 && index == 8) ||
                                (stall_source == 3 && index == 3);
-    const bool stalls_drain = (stall_drain == 1 && index == 1) || (stall_drain == 2 && index == 2) ||
-                              (stall_drain == 3 && index == 6);
+    const bool stalls_drain = (stall_drain == 1 && index == 1) ||
+                              (stall_drain == 2 && index == 2) || (stall_drain == 3 && index == 6);
     const u64 detail = u64{index} << 32 | mode | (chcr & 1) << 2 | (chcr & chcr_tte) |
                        (chcr & chcr_tie) | u64{resuming} << 8 | u64{mfifo_source} << 9 |
                        u64{mfifo_drain} << 10 | u64{stalls_source} << 11 | u64{stalls_drain} << 12;
@@ -614,7 +614,8 @@ void EeDmac::run(u32 index) {
                 return; // The tag stopped the channel
             }
             if (draining) {
-                // Data that follows its tag is in the ring too; data a REF tag points at needn't be.
+                // Data that follows its tag is in the ring too; data a REF tag points at needn't
+                // be.
                 const u32 id = bits(channel.chcr, 30, 28);
                 const bool referenced = id == tag_refe || id == tag_ref || id == tag_refs;
                 channel.tadr = ring(channel.tadr);
@@ -779,8 +780,9 @@ void EeDmac::write(u32 address, unsigned, u128 value) {
             constexpr std::array<const char*, 4> drains = {"", " stall-to-VIF1", " stall-to-GIF",
                                                            " stall-to-SIF1"};
             return std::format("D_CTRL{}{}{}{}{}", bit(written, 0) ? " enabled" : " disabled",
-                               bit(written, 1) ? std::format(" cycle-stealing-{}", bits(written, 10, 8))
-                                               : std::string{},
+                               bit(written, 1)
+                                   ? std::format(" cycle-stealing-{}", bits(written, 10, 8))
+                                   : std::string{},
                                mfifo[bits(written, 3, 2)], sources[bits(written, 5, 4)],
                                drains[bits(written, 7, 6)]);
         });
@@ -796,9 +798,8 @@ void EeDmac::write(u32 address, unsigned, u128 value) {
         publish_signals();
         break;
     case d_pcr:
-        usage::note("dma.control", u64{1} << 32 | (written != 0), [&] {
-            return std::string{written != 0 ? "D_PCR-set" : "D_PCR-clear"};
-        });
+        usage::note("dma.control", u64{1} << 32 | (written != 0),
+                    [&] { return std::string{written != 0 ? "D_PCR-set" : "D_PCR-clear"}; });
         pcr_ = written;
         publish_signals();
         break;

@@ -87,8 +87,7 @@ u8 Clock::bound_of(const Domain& domain, Tick safe) const {
         return bounded_by_target;
     }
     for (const auto& other : domains_) {
-        if (other.get() != &domain &&
-            bound(*other, domain) == safe) {
+        if (other.get() != &domain && bound(*other, domain) == safe) {
             return static_cast<u8>(other->index);
         }
     }
@@ -134,8 +133,8 @@ void Clock::write_trace() const {
     // Where the trace's times start on the host's steady clock, CLOCK_MONOTONIC on Linux, so
     // that samples taken on that clock, such as perf's with -k CLOCK_MONOTONIC, can be placed in
     // it.
-    const auto epoch = std::chrono::duration_cast<std::chrono::nanoseconds>(
-        trace_epoch_.time_since_epoch());
+    const auto epoch =
+        std::chrono::duration_cast<std::chrono::nanoseconds>(trace_epoch_.time_since_epoch());
     std::fprintf(file, "\n],\"otherData\":{\"steady_epoch_ns\":%lld}}\n",
                  static_cast<long long>(epoch.count()));
     std::fclose(file);
@@ -382,8 +381,7 @@ void Clock::send(u32 from, u32 stream, const u128& item) {
             return;
         }
     }
-    arrive(sender, *domains_[receiver],
-           Message{time, sender.index, sender.sent++, stream, 1, 1});
+    arrive(sender, *domains_[receiver], Message{time, sender.index, sender.sent++, stream, 1, 1});
 }
 
 // The furthest a domain can run without missing anything sent to it.

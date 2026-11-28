@@ -63,8 +63,13 @@ void GpuDrawing::submit(std::shared_ptr<const GsClutLoad> load) {
 }
 
 void GpuDrawing::submit(Task task, const VramPages& pages) {
-    enqueue({Job::Kind::task, {}, nullptr, nullptr, nullptr,
-             std::make_shared<const Task>(std::move(task)), pages});
+    enqueue({Job::Kind::task,
+             {},
+             nullptr,
+             nullptr,
+             nullptr,
+             std::make_shared<const Task>(std::move(task)),
+             pages});
 }
 
 void GpuDrawing::settle() {

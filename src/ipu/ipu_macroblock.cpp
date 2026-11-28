@@ -206,9 +206,8 @@ public:
 
         if (settings_.intra) {
             // A PS2 keeps the DC value in 12 bits, which an out-of-range difference wraps.
-            predictor = sign_extend_level(static_cast<u32>(predictor + read_dc_difference(chroma)) &
-                                              0xFFF,
-                                          12);
+            predictor = sign_extend_level(
+                static_cast<u32>(predictor + read_dc_difference(chroma)) & 0xFFF, 12);
             store(block, 0, predictor << (3 - settings_.dc_precision));
         }
 
@@ -351,7 +350,8 @@ void place_luma(IpuMacroblock& samples, std::span<const s32, coefficients> pixel
 
     for (u32 y = 0; y < block_size; ++y) {
         for (u32 x = 0; x < block_size; ++x) {
-            samples[(top + y * stride) * luma_size + left + x] = sample_of(pixels[y * block_size + x]);
+            samples[(top + y * stride) * luma_size + left + x] =
+                sample_of(pixels[y * block_size + x]);
         }
     }
 }

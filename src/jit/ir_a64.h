@@ -40,8 +40,7 @@ public:
     A64Backend(const A64Backend&) = delete;
     A64Backend& operator=(const A64Backend&) = delete;
 
-    std::optional<Placed> compile(const Block& block, const Runtime& runtime,
-                                  std::span<u8> into);
+    std::optional<Placed> compile(const Block& block, const Runtime& runtime, std::span<u8> into);
 
 private:
     struct Buffers;
