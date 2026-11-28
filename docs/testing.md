@@ -42,13 +42,24 @@ digest of the program the script runs and of the scripts and kept answers, so wr
 again on the same build takes a second, a change outside the GS leaves the GS's suites kept,
 and `scripts/gs-check` and the page share what either has run.
 
-**Before a commit:** `scripts/check` checks the formatting, builds the release preset and runs the
+**A batch of commits in one part:** each commit of the batch passes the quick check for its
+part (`scripts/check format gs` for the GS, `scripts/check format tests` otherwise) and says so,
+and the whole of `scripts/check` runs once, on the last, with any moved pictures looked at and
+recorded there. A batch is a run of commits on one rule or one part, made in one sitting. What
+that gives up: between the first and the last, the recorded hashes may be those of an earlier
+commit, so a commit in the middle can fail the scenes on pictures alone, and a fault the whole
+check finds has to be looked for across the batch. A commit that stands alone, or touches more
+than one part, takes the whole check as before.
+
+**Before a commit:** `scripts/check` checks the formatting, builds the release preset again in a tree of its own (`build/gate`) and runs the
 unit tests, the system checks and the benchmark scenes below, one after another, in about 8 minutes, and says which
 passed. `scripts/check --full` adds the slow ones, in about 34 minutes: the unit tests under both
 sanitizers and built for AArch64 under qemu, those three side by side as each ends on one long
 test, then the game outcomes, the probes' suites through the fast paths and the VU1 captures. Naming stages runs just those, as in
 `scripts/check tests asan`. A stage skips when the BIOS, the discs or the AArch64 tools aren't
-there. Each stage's output is in `build/check/<stage>.log`, and the end of a failing stage's is
+there. The checks run from their own tree so that work can go on meanwhile: once the `build`
+stage has passed, the sources and `build/release` are free to change, and what's checked is the
+tree as it was then. Each stage's output is in `build/check/<stage>.log`, and the end of a failing stage's is
 printed. The `format` stage holds every C++ file under `src/` and `tests/` to `.clang-format`, as
 clang-format 19 reads it, and skips with another version, as versions disagree; `clang-format -i`
 on the files it names puts them right. Tables that read better by hand are marked
@@ -60,7 +71,7 @@ the clock, the JITs or their back ends, and before pushing.
 without link-time optimisation, for working: a clean build takes under a minute, and a few seconds
 with ccache warm. `release` adds link-time optimisation and is what `scripts/benchmark` times.
 The scripts run `build/release`'s binaries unless `PS2EMU_BUILD` names another preset, as in
-`PS2EMU_BUILD=dev scripts/gs-probe --offline`; `benchmark` always uses `release`. Shaders are
+`PS2EMU_BUILD=dev scripts/gs-probe --offline`; `scripts/check` sets it to `gate` for its stages. Shaders are
 built into the executable from `glslc -mfmt=c`'s output; an earlier CMake script that converted
 the binary itself had come to take about 44 minutes for the drawing shader.
 

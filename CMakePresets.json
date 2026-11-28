@@ -26,6 +26,11 @@
             }
         },
         {
+            "name": "gate",
+            "inherits": "release",
+            "description": "The release build again, in a tree of its own, for scripts/check: its checks run from here, so the release tree can be rebuilt while they do"
+        },
+        {
             "name": "dev",
             "inherits": "base",
             "description": "Release code without link-time optimization, for quick rebuilds while working; benchmarks use release",
@@ -77,6 +82,7 @@
     "buildPresets": [
         { "name": "debug", "configurePreset": "debug" },
         { "name": "release", "configurePreset": "release" },
+        { "name": "gate", "configurePreset": "gate" },
         { "name": "dev", "configurePreset": "dev" },
         { "name": "profile", "configurePreset": "profile" },
         { "name": "arm64", "configurePreset": "arm64" },
@@ -86,6 +92,7 @@
     "testPresets": [
         { "name": "debug", "configurePreset": "debug", "output": { "outputOnFailure": true } },
         { "name": "release", "configurePreset": "release", "output": { "outputOnFailure": true } },
+        { "name": "gate", "configurePreset": "gate", "output": { "outputOnFailure": true } },
         { "name": "dev", "configurePreset": "dev", "output": { "outputOnFailure": true } },
         { "name": "arm64", "configurePreset": "arm64", "output": { "outputOnFailure": true } },
         { "name": "asan", "configurePreset": "asan", "output": { "outputOnFailure": true } },

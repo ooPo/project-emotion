@@ -16,13 +16,14 @@ system tests this leaves out, and docs/accuracy-status.md written again if suite
 import argparse
 import importlib.machinery
 import importlib.util
+import os
 import pathlib
 import re
 import subprocess
 import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-TESTS = ROOT / "build/release/tests/ps2_tests"
+TESTS = ROOT / "build" / os.environ.get("PS2EMU_BUILD", "release") / "tests/ps2_tests"
 SLOW_TESTS = ["gpu_vram_test"]  # The GPU against the software renderer: the suites below do that
 
 

@@ -63,7 +63,8 @@ import frames  # noqa: E402
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 WORK = pathlib.Path("build/bench")
-EMULATOR = "build/release/src/ps2emu"
+# The release build, or with PS2EMU_BUILD another preset's, as scripts/check's own tree
+EMULATOR = f"build/{os.environ.get('PS2EMU_BUILD', 'release')}/src/ps2emu"
 BIOS = "bios/SCPH-39001_BIOS_V7_USA_160.BIN"
 SETTINGS = pathlib.Path("build/checks/console.cfg")
 FORMATTED_CARD = WORK / "formatted.ps2"

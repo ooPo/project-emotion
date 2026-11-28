@@ -7,6 +7,7 @@ recorded hash stood for beside the one a check gives now, and records the new ha
 """
 
 import json
+import os
 import pathlib
 import re
 import shutil
@@ -29,23 +30,36 @@ def keep(picture, value):
             shutil.copy(picture, kept)
 
 
+def emulator(build=None):
+    """The emulator of a build tree: PS2EMU_BUILD's, or the release one."""
+    return pathlib.Path("build") / (build or os.environ.get("PS2EMU_BUILD", "release")) / "src/ps2emu"
+
+
 def note(family, name, value):
-    """Notes what a check gave just now: `family` is "scenes" or "system"."""
+    """Notes what a check gave just now, and which build of the emulator gave it: `family` is
+    "scenes" or "system"."""
     with _lock:
         STORE.mkdir(parents=True, exist_ok=True)
         path = STORE / f"latest-{family}.json"
         latest = json.loads(path.read_text()) if path.exists() else {}
-        latest[name] = {"value": value, "when": time.time()}
+        build = os.environ.get("PS2EMU_BUILD", "release")
+        built = emulator(build).stat().st_mtime_ns if emulator(build).exists() else 0
+        latest[name] = {"value": value, "when": time.time(), "build": build, "built": built}
         path.write_text(json.dumps(latest, indent=1, sort_keys=True) + "\n")
 
 
 def latest(family):
-    """name -> (value, when) for every check of a family that has run."""
+    """name -> (value, whether the build tree that gave it still holds that build) for every
+    check of a family that has run."""
     path = STORE / f"latest-{family}.json"
     if not path.exists():
         return {}
-    return {name: (entry["value"], entry["when"])
-            for name, entry in json.loads(path.read_text()).items()}
+    found = {}
+    for name, entry in json.loads(path.read_text()).items():
+        program = emulator(entry.get("build", "release"))
+        current = program.exists() and program.stat().st_mtime_ns == entry.get("built")
+        found[name] = (entry["value"], current)
+    return found
 
 
 def read_ppm(path):

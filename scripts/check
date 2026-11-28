@@ -6,8 +6,9 @@ usage: check [--full] [<stage> ...]
 With no arguments it runs the everyday stages, one after another:
 
   format    every C++ file under src/ and tests/ is as clang-format leaves it
-  build     builds every preset the chosen stages need
-  tests     the unit tests, in the release build
+  build     builds every preset the chosen stages need: for the everyday ones, the release
+            build in a tree of its own, build/gate
+  tests     the unit tests, in that build
   system    scripts/check-system: the BIOS, discs and samples, held to recorded hashes
   scenes    scripts/benchmark: scenes from games, their last frames held to recorded hashes
 
@@ -26,6 +27,10 @@ One more stage runs only when it's named, for the time between commits on the GS
   probes    scripts/accuracy-status --fast-paths: the console's kept answers through the JIT and
             the GPU's drawing, which must give the reference's results
   captures  scripts/vu-captures: games' VU1 programs, compiled against interpreted
+
+The checks' own tree is why work can go on while they run: once `build` has passed, the sources
+and the release tree are free to change, and what's being checked is the tree as it was then.
+It costs a second build of whatever changed.
 
 Naming stages runs just those, and the builds they need. A stage skips, rather than fails, when
 what it needs isn't on this machine: the BIOS, the game discs, or the AArch64 tools. Each stage's
@@ -46,6 +51,9 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 LOGS = ROOT / "build/check"
 CORES = os.cpu_count() or 4
 CLANG_FORMAT = 19  # The major version the tree is formatted with
+# The checks run a release build in a tree of their own, build/gate, so that the release tree
+# can be rebuilt while they run. Their scripts find it through PS2EMU_BUILD.
+GATE = "gate"
 
 
 def has_bios():
@@ -86,17 +94,17 @@ FORMAT = ["sh", "-c", "git ls-files -z 'src/*.cpp' 'src/*.h' 'tests/*.cpp' 'test
           "xargs -0 clang-format --dry-run --Werror"]
 STAGES = {
     "format": (True, [], FORMAT, has_clang_format),
-    "tests": (True, ["release"], tests("release", CORES), always),
-    "system": (True, ["release"], ["scripts/check-system"], has_bios),
-    "scenes": (True, ["release"], ["scripts/benchmark"], has_discs),
-    "gs": (None, ["release"], ["scripts/gs-check"], always),
+    "tests": (True, [GATE], tests(GATE, CORES), always),
+    "system": (True, [GATE], ["scripts/check-system"], has_bios),
+    "scenes": (True, [GATE], ["scripts/benchmark"], has_discs),
+    "gs": (None, [GATE], ["scripts/gs-check"], always),
     "asan": (False, ["asan"], tests("asan", CORES // 3 + 1), always),
     "tsan": (False, ["tsan"], tests("tsan", CORES // 3 + 1), always),
     "arm64": (False, ["arm64"], tests("arm64", CORES // 3 + 1), has_arm64),
-    "outcomes": (False, ["release"], ["scripts/outcomes"], has_discs),
-    "probes": (False, ["release"], ["scripts/accuracy-status", "--fast-paths", "--output",
+    "outcomes": (False, [GATE], ["scripts/outcomes"], has_discs),
+    "probes": (False, [GATE], ["scripts/accuracy-status", "--fast-paths", "--output",
                                     "build/check/accuracy-status.md"], has_bios),
-    "captures": (False, ["release", "dev"], ["scripts/vu-captures"], has_discs),
+    "captures": (False, [GATE, "dev"], ["scripts/vu-captures"], has_discs),
 }
 
 
@@ -112,7 +120,8 @@ def run(name, commands):
         for command in commands:
             log.write(f"$ {' '.join(command)}\n")
             log.flush()
-            if subprocess.run(command, cwd=ROOT, stdout=log, stderr=subprocess.STDOUT).returncode:
+            if subprocess.run(command, cwd=ROOT, stdout=log, stderr=subprocess.STDOUT,
+                              env={**os.environ, "PS2EMU_BUILD": GATE}).returncode:
                 passed = False
                 break
     return passed, time.monotonic() - started
@@ -149,7 +158,7 @@ def main():
             results[name] = None
 
     LOGS.mkdir(parents=True, exist_ok=True)
-    presets = ["release"] if "build" in options.stages else []
+    presets = [GATE] if "build" in options.stages else []
     for name in chosen:
         presets += [preset for preset in STAGES[name][1] if preset not in presets]
     builds = []

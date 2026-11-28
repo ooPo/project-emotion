@@ -8,9 +8,12 @@ a change that's meant to move pictures they fail. This says what moved: for each
 changed, how many pixels differ from the frame the recorded hash stood for and by how much, with
 the two frames and where they differ side by side in build/re-record/<name>.png to look at.
 
-It uses what the two scripts gave when they last ran, as in scripts/check, if that was since the
-emulator was built; --run runs them first, and it says which checks haven't run since.
---record then writes the new hashes into tests/system, without running anything again.
+It uses what the two scripts gave when they last ran, as in scripts/check, if the build tree
+they ran from still holds the build they ran: scripts/check's own tree, build/gate, is rebuilt
+only by scripts/check, so its results stand while work goes on in the release tree. --run runs
+them first, from the release tree or PS2EMU_BUILD's, and it says which checks have no such
+result. --record then writes the new hashes into tests/system, without running anything again;
+they are the hashes of the sources as that build had them.
 
 A frame whose recorded picture isn't kept, as none was before 2026-11-28, can only be shown as it
 is now. Values that aren't frames, as the cycle a disc's program loads at, are shown as numbers.
@@ -26,7 +29,6 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import frames  # noqa: E402, after the line above
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-EMULATOR = ROOT / "build/release/src/ps2emu"
 OUT = pathlib.Path("build/re-record")
 FAMILIES = {
     "scenes": (pathlib.Path("tests/system/scenes.txt"), ["scripts/benchmark"]),
@@ -76,9 +78,6 @@ def main():
     parser.add_argument("--only", choices=list(FAMILIES))
     options = parser.parse_args()
     families = [options.only] if options.only else list(FAMILIES)
-    if not EMULATOR.exists():
-        sys.exit("build the release preset first")
-    built = EMULATOR.stat().st_mtime
     OUT.mkdir(parents=True, exist_ok=True)
 
     changed = stale = 0
@@ -90,15 +89,15 @@ def main():
                            check=False)
         recorded = read(path)
         latest = frames.latest(family)
-        fresh = {name: value for name, (value, when) in latest.items() if when >= built}
+        fresh = {name: value for name, (value, current) in latest.items() if current}
         old = sorted(name for name in recorded if name not in fresh)
         moved = {name: value for name, value in fresh.items() if recorded.get(name) != value}
         print(f"{path}: {len(moved)} of {len(recorded)} changed" +
-              (f", {len(old)} not run since the emulator was built" if old else ""))
+              (f", {len(old)} with no result from a build that's still there" if old else ""))
         for name in sorted(moved):
             print("  " + show(name, recorded.get(name), moved[name]), flush=True)
         if old:
-            print("  not run since the build: " + ", ".join(old))
+            print("  no current result: " + ", ".join(old))
         changed += len(moved)
         stale += len(old)
         if options.record and moved:
@@ -108,7 +107,7 @@ def main():
     if changed and not options.record:
         print("\nlook at the pictures, then `scripts/re-record --record` records these")
     if stale and not options.run:
-        print("\n--run runs the checks that haven't run since the build")
+        print("\n--run runs the checks that have no current result")
     sys.exit(0)
 
 
