@@ -41,7 +41,7 @@ src/
   iop/       IOP state, engines, IOP DMA, SIF, SPU2, CDVD, SIO2
   ipu/       Image processing unit
   host/      Window, display and audio output
-  app/       Executable entry point
+  app/       The program: its options, the run loop, what it watches for and writes
 tests/       Mirrors src/; hardware/ holds the console probes and their kept answers
 scripts/     The checks, the probes' drivers, the benchmark, the census
 experiments/ Code tried and taken out again, and the scripts that fitted the hardware's rules

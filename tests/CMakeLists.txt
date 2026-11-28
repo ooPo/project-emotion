@@ -14,6 +14,7 @@ include(Catch)
 add_executable(ps2_tests
     sanitizers.cpp
     app/input_script_test.cpp
+    app/options_test.cpp
     bus/bus_test.cpp
     common/bits_test.cpp
     common/log_test.cpp

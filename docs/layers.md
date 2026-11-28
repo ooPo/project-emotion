@@ -179,7 +179,7 @@ until step 9 gave the IOP a domain of its own.
 | `ee_interpreter.*`, `ee_cost_model.h` | The cost model of c53cecd, which `ee_timing.h` has replaced, and its report at exit | About 300 lines |
 | `ee_jit.*` | Timing each compiled instruction (69c54c9, d81a800) | About 250 lines |
 | `vu_core.cpp`, `vu_jit.*` | Compiled VU code stopping where the interpreter's bursts end (9dc96e8) | Small |
-| `app/main.cpp` | `--threaded`, `--lookahead`, `--jit`, `--timed-ee`, `--exact-floats`, `--instant-disc`, `--software-gs`: each picked separately, with no name for the reference | |
+| `app/main.cpp` (now `app/options.cpp`) | `--threaded`, `--lookahead`, `--jit`, `--timed-ee`, `--exact-floats`, `--instant-disc`, `--software-gs`: each picked separately, with no name for the reference | |
 
 **The EE interpreter has three kinds of timing.** One is the waits of 7364f05, charged by
 region: register reads, uncached loads, and HI and LO. The second is `ee_timing.h`, behind

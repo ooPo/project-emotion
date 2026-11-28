@@ -1,0 +1,170 @@
+#include "app/watch.h"
+
+#include "common/log.h"
+#include "iop/disc_boot.h"
+#include "iop/disc_image.h"
+#include "machine/ps2.h"
+
+#include <algorithm>
+#include <cstdio>
+#include <iterator>
+#include <memory>
+#include <print>
+#include <span>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace {
+
+// Finds which of a disc's files a sector read belongs to.
+class DiscReads {
+public:
+    DiscReads(std::vector<DiscFile> files, const Scheduler& scheduler, FileRead file_read)
+        : files_{std::move(files)}, read_(files_.size()), scheduler_{scheduler},
+          file_read_{std::move(file_read)} {
+        std::ranges::sort(files_, {}, &DiscFile::first);
+    }
+
+    // From now: inserting the disc reads it, to find its program, before the guest does.
+    void start() { started_ = true; }
+
+    void read(u32 sector) {
+        if (!started_) {
+            return;
+        }
+        const auto after = std::ranges::upper_bound(files_, sector, {}, &DiscFile::first);
+        if (after == files_.begin()) {
+            return;
+        }
+        const auto file = std::prev(after);
+        const auto index = static_cast<std::size_t>(file - files_.begin());
+        if (sector - file->first < std::max<u32>(file->sectors, 1)) {
+            file_read_(file->path, scheduler_.now(), !read_[index]);
+            read_[index] = true;
+        }
+    }
+
+private:
+    std::vector<DiscFile> files_;
+    std::vector<bool> read_;
+    const Scheduler& scheduler_;
+    FileRead file_read_;
+    bool started_ = false;
+};
+
+constexpr u32 max_console_write = 1024;
+
+} // namespace
+
+void PictureLog::look(const GsFrame& frame, Tick now) {
+    watch.look(frame, now);
+    const bool now_still = watch.still_since() < now;
+    if (now_still != still) {
+        std::println("stats: picture at {} cycles: {}",
+                     (now_still ? watch.still_since() : now) / ticks_per_ee_cycle,
+                     now_still ? "still" : "moving");
+    }
+    if (watch.changed()) {
+        std::println("stats: picture at {} cycles: change", now / ticks_per_ee_cycle);
+    }
+    still = now_still;
+}
+
+void Watch::milestone(std::string_view text, const std::function<Tick()>& time) {
+    if (!options.milestone.empty() && milestone_seen == no_milestone &&
+        text.find(options.milestone) != std::string_view::npos) {
+        milestone_seen = time();
+    }
+}
+
+void Watch::console(std::string_view tag, std::string_view message,
+                    const std::function<Tick()>& time) {
+    if (tag != "console" && tag != "iop console") {
+        return;
+    }
+    if (script != nullptr) {
+        script->heard_line(message, time());
+    }
+    if (!options.stop_on.empty() && message.find(options.stop_on) != std::string_view::npos) {
+        stop_seen = true;
+    }
+    milestone(message, time);
+}
+
+FileRead Watch::disc_reads() {
+    if (!options.stats && options.milestone.empty() && script == nullptr) {
+        return {};
+    }
+    return [this](std::string_view path, Tick time, bool first) {
+        if (script != nullptr) {
+            script->heard_read(path, time);
+        }
+        if (!first) {
+            return;
+        }
+        if (options.stats) {
+            std::println("stats: disc at {} cycles: {}", time / ticks_per_ee_cycle, path);
+            std::fflush(stdout); // Whole, among stderr's lines in the same log
+        }
+        milestone(path, [time] { return time; });
+    };
+}
+
+bool insert_disc(Ps2& ps2, const std::filesystem::path& path, FileRead file_read) {
+    auto opened = DiscImage::open(path);
+    if (!opened) {
+        std::println(stderr, "{}", opened.error());
+        return false;
+    }
+    auto image = std::make_shared<const DiscImage>(std::move(*opened));
+    std::shared_ptr<DiscReads> reads;
+    if (file_read) {
+        // The drive is the IOP's, so its domain's time is a read's.
+        const Scheduler& scheduler = ps2.machine.scheduler(ps2.machine.domains() > 1 ? 1 : 0);
+        reads = std::make_shared<DiscReads>(
+            list_disc_files([&image](u32 sector, std::span<u8> out) { image->read(sector, out); }),
+            scheduler, std::move(file_read));
+    }
+    ps2.cdvd.insert_disc(
+        image->dvd() ? Cdvd::DiscType::Ps2Dvd : Cdvd::DiscType::Ps2Cd,
+        [image, reads](u32 sector, std::span<u8> out) {
+            if (reads) {
+                reads->read(sector);
+            }
+            image->read(sector, out);
+        },
+        image->layout(),
+        [image, reads](u32 sector, std::span<u8> out) {
+            if (reads) {
+                reads->read(sector);
+            }
+            image->read_raw(sector, out);
+        });
+    if (reads) {
+        reads->start();
+    }
+    return true;
+}
+
+void capture_iop_console(Ps2& ps2) {
+    ps2.iop.watch({0x12C48, 0x1420C, 0x1430C},
+                  [&ps2, line = std::string{}](const IopState& state) mutable {
+                      // Other code can land at these addresses once modules move around.
+                      if (state.gpr[6] > max_console_write) {
+                          return;
+                      }
+                      for (u32 i = 0; i < state.gpr[6]; ++i) {
+                          const char c = static_cast<char>(ps2.iop_bus.read<u8>(state.gpr[5] + i));
+                          if (c == '\r') {
+                              continue;
+                          }
+                          if (c != '\n') {
+                              line.push_back(c);
+                              continue;
+                          }
+                          logging::info("iop console", "{}", line);
+                          line.clear();
+                      }
+                  });
+}

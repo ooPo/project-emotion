@@ -329,8 +329,16 @@ records no benchmark results.
 what it showed and where its numbers are written up, so a measurement can be repeated or built
 on.
 
+Every switch the emulator and its tests read from the environment; `PS2EMU_BUILD` is the
+scripts' own, above.
+
 | Variable | Does |
 |---|---|
+| `PS2EMU_DET_LOG=<prefix>` | Keeps rolling hashes of what each domain receives, to find where two runs part |
+| `PS2EMU_DET_WIN_LO=<tick>`, `PS2EMU_DET_WIN_HI=<tick>` | With it, logs every note between two times |
+| `PS2EMU_JIT_COUNTS=1` | Counts the links the EE JIT's blocks run, for `--stats` |
+| `PS2EMU_VU_CAPTURE=<folder>` | Saves VU1's programs as they start, for `scripts/vu-captures` |
+| `PS2EMU_VU_CAPTURES=<folder>` | Gives the replay test captures to run; without it the test skips |
 | `PS2EMU_CLOCK_TRACE=<file>` | Writes the threads' timeline |
 | `PS2EMU_JIT=<parts>` | Compiles only the parts listed, of `ee`, `vu0` and `vu1`, to find which JIT a fault is in |
 | `PS2EMU_GS_THREADS=<n>` | Sets the CPU's drawing threads |
