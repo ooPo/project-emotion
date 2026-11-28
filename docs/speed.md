@@ -72,6 +72,57 @@ EE's work plus the graphics domain's while it holds the EE.
 - At about 7 ns of host time for each pair of VU1 instructions, VU1's code alone keeps Shadow of
   the Colossus near real speed.
 
+## Where a guest second goes
+
+Step 1 of the plan below, measured on 2026-11-28 at `f45c28c` with `scripts/profile-scenes
+--layout one`: the whole machine on one thread, so that its parts add up, drawing on the GPU's
+own thread beside it. Host seconds for each second of the guest's:
+
+| | Shadow of the Colossus | Gran Turismo 4 |
+|---|---|---|
+| **The machine's thread, all told** | **3.89** | **3.49** |
+| The EE's domain | 1.36 | 1.06 |
+| The graphics domain (VIF1, VU1, the GIF) | 1.79 | 1.45 |
+| The GS's domain | 0.55 | 0.76 |
+| The IOP's | 0.15 | 0.18 |
+
+And the same thread's time by what it's doing, from the profile:
+
+| | Shadow of the Colossus | Gran Turismo 4 |
+|---|---|---|
+| **The guest's own code:** the EE's compiled blocks | 7.8% | 5.9% |
+| VU1's compiled blocks, and the VUs' arithmetic | 15.9% | 15.2% |
+| **Getting to it and out of it:** the JITs' dispatch and routines | 14.3% | 11.2% |
+| Instructions handed to the interpreter | 8.8% | 3.2% |
+| **The parts between:** VIF1, the GIF, the DMAC and the rest | 15.8% | 13.8% |
+| The GS's registers, transfers and display | 8.1% | 12.1% |
+| The IOP and its devices | 3.3% | 4.3% |
+| **Keeping time:** messages between domains | 6.0% | 11.2% |
+| The scheduler, fibers, events and waiting | 6.0% | 5.9% |
+| Allocation, libraries, the kernel and what's unsorted | 13.5% | 16.4% |
+
+What that says:
+
+- **The compiled code is not what's slow.** The EE's blocks take 1.1 ns for each guest
+  instruction in Shadow of the Colossus (5.4 billion of them in 20 seconds) and 2.1 ns in Gran
+  Turismo 4: about five to ten of the host's cycles. But the EE's domain as a whole takes 5 ns
+  and 10.6 ns an instruction. Under a quarter of the machine's time, 24% and 21%, is the
+  guest's own code, the EE's and VU1's together.
+- **The rest is paid by the item.** Shadow of the Colossus hands 200 million instructions to the
+  interpreter in those 20 seconds, 134 million of them loads of a DMAC or VIF register that the
+  game polls, and enters 220 million blocks through the dispatcher. Gran Turismo 4 sends 919
+  million messages between domains, 46 million for each second of the guest's, most of them
+  GS register writes on their way from the GIF, at about 8 ns each.
+- **Nothing would double it alone.** With every message, the scheduler and all waiting free,
+  the two scenes would take 12% and 17% less. The cost is spread over how finely every part is
+  stepped, which is what [granularity.md](granularity.md) is about, and which a realtime licence
+  can change where the exact machines can't.
+- **Threads cost a half more work.** The same scene on four threads spends 112 seconds of
+  processor time where one thread spends 78, for a run that takes half as long by the clock.
+
+The mark to aim at, the same scenes in another emulator on this host, isn't measured: none is
+installed here.
+
 ## Measured and not taken
 
 | Idea | What it came to |
@@ -133,7 +184,7 @@ reach real time, measured and written up as the hardware is.
 
 **The order:**
 
-1. **Measure where a guest second goes,** in host time for each unit of guest work, and split
+1. *Done, but for the mark: see "Where a guest second goes" above.* **Measure where a guest second goes,** in host time for each unit of guest work, and split
    between the guest's own code and the machinery of exact timing: events, stops at block ends,
    devices caught up. In Shadow of the Colossus the EE alone takes about 1.5 seconds of host
    time for a second of the guest's, and how much of that is machinery isn't known. With it,
