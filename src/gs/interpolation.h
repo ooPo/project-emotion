@@ -146,7 +146,9 @@ GsPlane plane_of(const GsPrimitive& primitive, s64 a, s64 b, s64 c, s32 x, s32 y
 // gradients cut to 10 bits below the point, on the pair's top row when that vertex is the top
 // one and on its bottom row otherwise; blocks along a pair step by 8 of those. Inside a block,
 // pixels step from the anchor by the gradients cut to 4 bits. A value is rounded down and kept
-// within the vertices' range.
+// within the vertices' range. On a textured or fogged triangle the blocks are 4 wide, anchored
+// at their third pixel all the same (experiments/models/fog-blocks.py): the GS draws 8 such
+// pixels a cycle where it draws 16 plain ones.
 //
 // Everything is an integer with `fraction_bits` below the point, so every renderer gives the
 // same values: the GPU's shader evaluates these same numbers.
@@ -194,10 +196,10 @@ struct GsShading {
         s64 highest;
     };
 
-    s32 start;      // Where blocks start along a pair, in the possibly mirrored pixels
-    s32 mirrored;   // The middle vertex is left of the long edge
-    s32 bottom_row; // Anchors are on a pair's bottom row
-    s32 padding;
+    s32 start;           // Where blocks start along a pair, in the possibly mirrored pixels
+    s32 mirrored;        // The middle vertex is left of the long edge
+    s32 bottom_row;      // Anchors are on a pair's bottom row
+    s32 block_shift;     // Blocks are 8 pixels wide (3), or 4 (2) on a textured or fogged triangle
     Channel channels[5]; // Red, green, blue, alpha and fog
     Depth depth;
     Coordinate coordinates[2]; // U and V
@@ -207,9 +209,10 @@ struct GsShading {
         const s32 column = mirrored != 0 ? 1 - x : x;
         const s32 row = (y & ~1) + bottom_row;
         const s32 from_start = column - start;
-        const s64 block = from_start >> 3; // Rounding down, for pixels left of `start` too
-        const s64 inside = from_start & 7;
-        const s64 value = c.base + c.block_y * row + 8 * block * c.block_x +
+        // Rounding down, for pixels left of `start` too
+        const s64 block = from_start >> block_shift;
+        const s64 inside = from_start & ((1 << block_shift) - 1);
+        const s64 value = c.base + c.block_y * row + (block << block_shift) * c.block_x +
                           (inside - 2) * c.pixel_x + s64{y - row} * c.pixel_y;
         return std::clamp<s64>(value >> fraction_bits, c.lowest, c.highest);
     }
@@ -271,12 +274,14 @@ s32 level_of_detail(s64 q, s32 q_exponent, u32 l, s32 k, bool fixed);
 s64 along(s64 from, s64 to, s64 start, s64 end, s64 position);
 
 // U across a sprite and V down it, as a PS2 steps them (docs/hardware/gs-hardware.md, "Texture
-// coordinates on sprites"): from the first vertex, by the change times a reciprocal of the span,
-// in sixteenths, truncated toward zero with 28 bits below the point, then rounded down. So a
-// coordinate that would land exactly on a texel boundary falls just short of it. Every pixel of
-// gs-probe's small sprites matches, nearest and bilinear, where the exact quotient missed 575;
-// large ones miss 1,992 of 164,669, where it missed 5,080: something more comes in as they grow.
-inline constexpr u32 sprite_reciprocal_bits = 28;
+// coordinates on sprites"): a gradient for each sixteenth of a pixel, the change times a
+// reciprocal of the span, cut toward zero to 15 bits below the point (11 for a pixel), then from
+// the first vertex by that gradient, rounded down. The reciprocal is interpolated in a straight
+// line from the centre of the span's bucket, the span with everything below its top 9 bits
+// replaced by a half: 1/c - (w - c)/c^2, which falls short of 1/w by (w - c)^2/c^3, nothing at
+// the centre and most at a bucket's ends. A power of two's is exact. Measured on the console
+// with bilinear sprites hundreds of pixels wide (experiments/models/sprite_steps.py); every
+// pixel of gs-probe's sprites matches, small and large, nearest and bilinear.
 s64 sprite_along(s64 from, s64 to, s64 start, s64 end, s64 position);
 
 // along() from one pixel to the next, by a quotient and a remainder rather than a division

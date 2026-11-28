@@ -60,7 +60,7 @@ struct Shading {
     int start;
     int mirrored;
     int bottom_row;
-    int padding;
+    int block_shift;
     ShadeChannel channels[5];
     ShadeDepth depth;
     ShadeCoordinate coordinates[2];
@@ -272,9 +272,10 @@ int shade_at(Primitive p, int channel, int x, int y) {
     const int column = p.shading.mirrored != 0 ? 1 - x : x;
     const int row = (y & ~1) + p.shading.bottom_row;
     const int from_start = column - p.shading.start;
-    const int64_t block = int64_t(from_start >> 3);
-    const int64_t inside = int64_t(from_start & 7);
-    const int64_t value = c.base + c.block_y * int64_t(row) + 8 * block * c.block_x +
+    const int64_t block = int64_t(from_start >> p.shading.block_shift);
+    const int64_t inside = int64_t(from_start & ((1 << p.shading.block_shift) - 1));
+    const int64_t value = c.base + c.block_y * int64_t(row) +
+                          (block << p.shading.block_shift) * c.block_x +
                           (inside - 2) * c.pixel_x + int64_t(y - row) * c.pixel_y;
     return int(clamp(value >> 14, c.lowest, c.highest));
 }
@@ -316,16 +317,34 @@ int64_t along(int64_t from, int64_t to, int64_t start, int64_t end, int64_t posi
     return end == start ? from : from + floor_divide((to - from) * (position - start), end - start);
 }
 
-// U and V on a sprite, as sprite_along() in gs/interpolation.cpp: through a reciprocal of the
-// span truncated toward zero with 28 bits below the point. The product stays below 2^59.
+// U and V on a sprite, as sprite_along() in gs/interpolation.cpp: a gradient for each sixteenth
+// of a pixel, through a reciprocal of the span interpolated from the centre of its bucket, cut
+// toward zero to 15 bits, and stepped from the first vertex. The change is under 2^14 and the
+// rest of the numerator under 2^34, so it stays below 2^48, and the gradient's product with the
+// distance below 2^46.
 int64_t sprite_along(int64_t from, int64_t to, int64_t start, int64_t end, int64_t position) {
     if (end == start) {
         return from;
     }
     const int64_t span = end - start;
-    const int64_t magnitude = (int64_t(1) << 28) / (span < 0 ? -span : span);
-    const int64_t reciprocal = span < 0 ? -magnitude : magnitude;
-    return from + floor_divide((to - from) * (position - start) * reciprocal, int64_t(1) << 28);
+    const int64_t width = span < 0 ? -span : span;
+    const int low = findMSB(uint(width)) + 1 - 9;
+    int halving = 0;
+    int64_t centre = width;
+    if ((width & (width - 1)) != 0) {
+        if (low > 0) {
+            centre = ((width >> low) << low) + (int64_t(1) << (low - 1));
+        } else {
+            halving = 1 - low;
+            centre = (width << halving) + 1;
+        }
+    }
+    const int64_t numerator =
+        (to - from) * (span < 0 ? -1 : 1) * (2 * centre - (width << halving));
+    const int64_t scaled = numerator << (15 + halving);
+    const int64_t square = centre * centre;
+    const int64_t gradient = scaled >= 0 ? scaled / square : -(-scaled / square);
+    return from + floor_divide(gradient * (position - start), int64_t(1) << 15);
 }
 
 const int FARTHEST = 1 << 24;

@@ -37,6 +37,31 @@ s128 floor_divide(s128 dividend, s128 divisor) {
     return (dividend % divisor != 0 && dividend < 0) ? quotient - 1 : quotient;
 }
 
+// The reciprocal the GS multiplies a texture coordinate's change by, as numerator / denominator:
+// interpolated in a straight line from the centre of the value's bucket, the value with
+// everything below its top 9 bits replaced by a half, 1/c - (w - c)/c^2. It falls short of 1/w
+// by (w - c)^2/c^3: nothing at the centre, most at a bucket's ends. A power of two's is exact.
+// Measured on sprites' widths (experiments/models/sprite_steps.py).
+struct Reciprocal {
+    s128 numerator;
+    s128 denominator;
+};
+
+Reciprocal interpolated_reciprocal(u64 value) {
+    const int low = static_cast<int>(std::bit_width(value)) - 9;
+    unsigned halving = 0; // The centre is centre / 2^halving: a fraction above a short value
+    s128 centre = value;
+    if (!std::has_single_bit(value)) {
+        if (low > 0) {
+            centre = ((value >> low) << low) + (u64{1} << (low - 1));
+        } else {
+            halving = static_cast<unsigned>(1 - low);
+            centre = (value << halving) + 1;
+        }
+    }
+    return {(2 * centre - (s128{value} << halving)) << halving, centre * centre};
+}
+
 s64 held_to(s128 value, s128 limit) {
     return static_cast<s64>(std::clamp(value, -limit, limit));
 }
@@ -221,6 +246,7 @@ GsShading shading_of(const GsPrimitive& primitive) {
     }
     shading.start = floor_div(first_column, 2) * 2;
     shading.bottom_row = left_index == top_index ? 0 : 1;
+    shading.block_shift = primitive.textured || primitive.fogged ? 2 : 3;
 
     const Corner& v0 = corners[0];
     const Corner& v1 = corners[1];
@@ -324,13 +350,14 @@ GsShading shading_of(const GsPrimitive& primitive) {
         if (det == 0) {
             continue;
         }
-        const s128 whole = fine_whole;
-        const s128 reciprocal = fine_reciprocal;
+        const Reciprocal reciprocal = interpolated_reciprocal(static_cast<u64>(area));
         const s128 nx = 16 * (s128{b - a} * (s64{v2.y} - v0.y) - s128{e - a} * (s64{v1.y} - v0.y));
         const s128 ny = 16 * (s128{e - a} * (s64{v1.x} - v0.x) - s128{b - a} * (s64{v2.x} - v0.x));
         // Per pixel, cut toward zero to 11 bits below the point, in 2^-11 sixteenths.
-        const s128 gx = toward_zero(nx * reciprocal * sign * 2048, whole);
-        const s128 gy = toward_zero(ny * reciprocal * sign * 2048, whole);
+        const s128 gx =
+            toward_zero(nx * reciprocal.numerator * sign * 2048, reciprocal.denominator);
+        const s128 gy =
+            toward_zero(ny * reciprocal.numerator * sign * 2048, reciprocal.denominator);
         // In 2^-15: a 2^-11 per pixel is 16 per pixel, and the vertex is in sixteenths of one.
         coordinate.step_x = static_cast<s64>(gx * 16);
         coordinate.step_y = static_cast<s64>(gy * 16);
@@ -357,6 +384,7 @@ GsShading line_shading_of(const GsPrimitive& primitive) {
     shading.start = floor_div(-floor_div(-start_x, 16), 2) * 2;
     // Down a column, pairs of rows are anchored at their first in the line's direction.
     shading.bottom_row = !x_major && along_major < 0 ? 1 : 0;
+    shading.block_shift = 3; // Not measured on textured or fogged lines
 
     u32 bits = 0;
     while (length != 0 && (s64{1} << bits) <= length) {
@@ -509,12 +537,12 @@ s64 sprite_along(s64 from, s64 to, s64 start, s64 end, s64 position) {
     if (end == start) {
         return from;
     }
-    const s128 reciprocal = (s128{1} << sprite_reciprocal_bits) / (end - start); // Toward zero
-    constexpr u32 bits = sprite_reciprocal_bits;
-    const s128 product = s128{to - from} * (position - start) * reciprocal;
-    const s128 whole = s128{1} << bits;
-    const s128 down = product >= 0 ? product / whole : -((-product + whole - 1) / whole);
-    return from + static_cast<s64>(down);
+    const s64 span = end - start;
+    const Reciprocal reciprocal =
+        interpolated_reciprocal(static_cast<u64>(span < 0 ? -span : span));
+    const s128 scaled = s128{to - from} * (span < 0 ? -1 : 1) * reciprocal.numerator * 32768;
+    const s128 gradient = toward_zero(scaled, reciprocal.denominator);
+    return from + static_cast<s64>(floor_divide(gradient * (position - start), s128{1} << 15));
 }
 
 GsStepper::GsStepper(s64 from, s64 to, s64 start, s64 end, s64 first) : from_{from} {

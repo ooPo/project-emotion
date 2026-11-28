@@ -178,6 +178,17 @@ measure it far more finely than steep ones. Suites of them (`shallow-ramps`, `ve
 `slanted-ramps` and others in `scripts/gs-probe`) give this, which matches every value of every
 ramp suite but a handful in ten thousand (`scripts/gs-interpolation` scores it):
 
+- **Blocks of 4 by 2 on a textured or fogged triangle** (2026-11-28). Everything below is as
+  measured on plain triangles, in blocks of 8. With TME or FGE set the blocks are 4 wide,
+  anchored at their third pixel all the same, which is the GS drawing 8 textured pixels a cycle
+  where it draws 16 plain ones. It was found from fog: the same Gouraud triangles drawn with
+  fog off, and with fog of 255 at every corner toward white, which leaves a whole colour as it
+  is, differ in 5% of pixels, all in the second half of a block of 8
+  (`experiments/models/fog-ramps.py`, `fog-blocks.py`). Blocks of 4 fit 99.93% of those
+  triangles, of the ones with fog alone varying, and of the same ones modulated by a flat
+  texture, where blocks of 8 fit 94%. Fog itself steps by the same rule as a fifth channel.
+  `fog` went from 1,016 pixels differing to 12, `texture-functions` from 439 to 2 and
+  `game-primitives-2` from 450 to 35. Not measured: lines.
 - **Blocks of 8 by 2.** Rows go in pairs, from an even row. Along every pair, blocks start at
   the same place, set by the leftmost vertex's x: the first column of pixels right of it, down
   to an even one, or the vertex's own column when it's on one and the triangle covers a pixel
@@ -450,39 +461,49 @@ Gran Turismo 4 draws into PSMZ24 frames.
 
 ### Texture coordinates on sprites
 
-Partly solved. For sprites up to 32 pixels across, this rule gave the same texel as the hardware
-for every pixel of 128 random sprites with nearest sampling (12,346 pixels), and the same
-filtered colour for every pixel of 128 with bilinear filtering (11,102):
+Solved, 2026-11-28: every pixel of the four sprite suites, small and large, nearest and bilinear,
+and of 1,300 sprites asked of the console one question at a time.
 
 - U and V step from the sprite's **first vertex**, the one sent first, not the top-left one.
-- The gradient is the change in U, in sixteenths of a texel, times the reciprocal of the
-  sprite's width in sixteenths of a pixel, and the same for V and its height. **The reciprocal
-  is truncated toward zero.** So the gradient is a hair smaller than the exact one, unless the
-  width is a power of two, and a coordinate that would land exactly on a texel boundary lands
-  just short of it, toward the first vertex.
-- The texel is the coordinate rounded down.
+- **A gradient, then steps.** The gradient for each sixteenth of a pixel is the change in U, in
+  sixteenths of a texel, times a reciprocal of the width in sixteenths of a pixel, **cut toward
+  zero to 15 bits below the point** (11 for a whole pixel, as on triangles). A pixel's U is the
+  first vertex's plus that gradient times its distance, rounded down, and the texel is that
+  rounded down. V and the height go the same way.
+- **The reciprocal is interpolated, in a straight line, from the centre of a bucket.** Take the
+  width's top 9 bits and replace everything below them with a half: that's the centre c, 4104
+  for any width from 4096 to 4111, and w + 1/2 for a width of 9 bits itself. The reciprocal is
+  1/c - (w - c)/c^2, the tangent to 1/w at c, so it falls short of 1/w by (w - c)^2/c^3:
+  nothing at the centre, and most at a bucket's two ends, a part in 2^18 at worst. **A power
+  of two's reciprocal is exact.**
 
-The exact quotient instead chooses the wrong texel 21 times in those sprites, all where the
-coordinate is exactly a whole number of texels.
+So the gradient is a hair smaller than the exact one unless the width is a power of two or a
+bucket's centre, and a coordinate that would land exactly on a texel boundary lands just short of
+it, toward the first vertex; across hundreds of pixels it's a sixteenth of a texel or two short.
 
-**Large sprites don't follow it exactly.** Sprites as wide as a 512-pixel frame, or 128 rows
-tall, over ranges of up to 1,024 texels, land on the exact quotient's texel in all but 181 of
-85,364 pixels, and the misses again fall just short of a boundary in the direction of travel.
-But no single precision for the reciprocal fits both sizes: keeping 28 bits below the point
-fits every small sprite and all but 70 large ones, and every other precision tried, fixed or
-floating, from 14 to 32 bits, does worse. With bilinear filtering, large sprites miss more,
-1,922 of 79,305 pixels at best. Something else, perhaps the 8-pixel blocks that triangles use,
-comes in as sprites grow.
+**How it was found.** The first rule, one product through a reciprocal truncated at 28 bits,
+fitted every small sprite and left 70 pixels of `large-sprites` and 1,922 of
+`large-bilinear-sprites`. Their misses lay just short of a texel boundary hundreds of pixels
+along, by more than any reciprocal of that precision loses: a gradient cut to 15 bits fitted
+both nearest suites, and left 431 bilinear pixels. Then the console was asked directly
+(`experiments/models/sprite_steps.py`): sprites two rows tall and up to 500 pixels wide over the
+checker texture with bilinear filtering, where red is the weight of the texel to the right, so U
+shows to a sixteenth of a texel at every pixel and the gradient can be bounded to a few
+hundredths of its last place. On random sprites the gradient was the exact one cut to 15 bits in
+124 of 128, and one lower in the 4 whose exact gradient was only just above a whole number: a
+reciprocal a little short. Sprites built to sit just above a whole number, 32 to a width, then
+bracket how short for each width (`sprite-reciprocal-by-width.py`): nothing at 5000, 7000 and
+4104, 3 or 4 parts in 2^32 at 4097 and 4112. Sweeping consecutive widths drew it: a parabola
+that repeats every 16 from 4096, every 8 from 2048 and every 4 from 1024, zero in the middle of
+each. That's the error of a tangent line. Widths of 9 bits and fewer showed the centre is a half
+above them, and 1024 that a power of two is exact.
 
-**In the renderers,** since 2026-11-14: `sprite_along()` in `src/gs/interpolation.cpp`, and the
-GPU's shader, step U and V on sprites by the 28-bit truncated reciprocal, which every suite
-prefers to the exact quotient they had used: `texture-sprites` and `bilinear-sprites` went from
-21 and 554 pixels differing from the console to none, `large-sprites` from 181 to 70 and
-`large-bilinear-sprites` from 4,899 to 1,922. A sprite that maps a texture one texel to a pixel,
-over a size that isn't a power of two, now lands just short of every texel and shows the one
-before: PS2SDK's `bigtex` sample moved down a row. That follows from the rule as measured, but a
-recording of it through `scripts/gs-frame` would confirm it. S and T on sprites still divide
-exactly, as they haven't been measured.
+**In the renderers:** `sprite_along()` and `interpolated_reciprocal()` in
+`src/gs/interpolation.cpp`, and the GPU's shader. `large-sprites`, `large-bilinear-sprites` and
+`region-repeat` went from 70, 1,922 and 7 pixels differing to none. A sprite that maps a texture
+one texel to a pixel, over a size that isn't a power of two, lands just short of every texel and
+shows the one before, as PS2SDK's `bigtex` sample does. S and T on sprites still divide exactly,
+as they haven't been measured.
 
 ### Bilinear filtering
 
@@ -500,8 +521,11 @@ Confirmed on every pixel of the 128 small sprites:
 texels across 416 pixels, in shallow-ramps' bands, over the coordinate texture:
 
 - **U and V** step as a plain plane from the leftmost vertex of the triangle, mirrored as colour's
-  is when the middle vertex is left of the long edge, with gradients through depth's 40-bit
-  truncated reciprocal, cut toward zero to 11 bits below the point in sixteenths of a texel. No
+  is when the middle vertex is left of the long edge, with gradients through the reciprocal of
+  the doubled area that sprites take of their width (above: interpolated from the centre of the
+  area's bucket; `bilinear-uv` went from 21 pixels differing to 1 with it, and `region-clamp`
+  to none, where a 40-bit truncated reciprocal had stood), cut toward zero to 11 bits below the
+  point in sixteenths of a texel. No
   blocks: every pixel of `uv-ramps` and `texture-uv` matches so, where 12 bits or more, or the
   exact plane, miss hundreds, and `bilinear-uv` goes from 80 pixels differing to 22.
 - **S and T,** with Q of 1, fall just short of a whole texel where the exact plane lands on one,
@@ -560,13 +584,10 @@ product on its own. It matched all 12,288 channels of rows of flat fogged sprite
 varies across the triangle, the remaining differences come from interpolating F, as with
 colour.
 
-On those triangles (`fog`, 2026-11-28, `experiments/models/fog-*.py`) fog steps by colour's
-blocks: with fog by the exact plane or by depth's groups of four, 1,550 and 1,517 of the suite's
-8,478 pixels differ, by colour's rule 1,016, and keeping any of colour's or fog's fraction into
-the blend does far worse. Of the 1,016, a fog value one or two away would give 488 and one colour
-channel one away 440, as many up as down and in every shape of triangle alike, so it isn't
-where the blocks start. A triangle with fog alone varying, and one with colour alone, would say
-which of the two is off; that waits for a console.
+On those triangles the misses were never fog's arithmetic: a fogged triangle steps colour and
+fog in blocks of 4, not 8 ("Gouraud colour" above), and with that `fog` matches all but 12 of
+131,072 pixels. Keeping any of colour's or fog's fraction into the blend does far worse
+(`experiments/models/fog-fraction.py`): both are whole numbers by then.
 
 ### Lines
 
@@ -817,11 +838,12 @@ transfer in format 0x3F, which Ōkami sends.
 
 ## Open
 
-- **Gouraud colour's remaining steps:** 4% of random triangles' values still differ by one, and
-  fog's the same way.
+- **Gouraud colour's remaining steps:** 0.07% of random triangles' values still differ by one,
+  plain, textured or fogged.
 - **How the GS finds depth's reciprocal:** by the area's bits alone, it sometimes errs high at
   about the 32nd bit, never for areas of 9 significant bits or fewer (`z-reciprocal-sweep`).
-- **What large sprites do beyond the truncated reciprocal,** and S and T on sprites.
+- **S and T on sprites,** and whether Q, depth and colour take the interpolated reciprocal too:
+  depth's lower half looks as if it does.
 - **The level of detail on steep triangles,** which fits no one sample point in its 2x2 block,
   the triangles off by whole levels, and L of 3's extra lag.
 - **Texture coordinates off by one in a few pixels,** under bilinear filtering and the region

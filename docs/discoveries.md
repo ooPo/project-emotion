@@ -2907,6 +2907,39 @@ the hard outlines off Tekken Tag's street signs
 **Lesson:** a rule measured with one register at its usual value is a rule for that value. The
 suites built from what games set, at random, are where the rest of it shows.
 
+### Fog was never wrong: fogged triangles are drawn in blocks of 4
+
+*Measured.* Fog's suite missed 1,016 pixels by one step, half of which a fog value one away
+would have fixed and half a colour one away, and no rule for fog explained it. Drawing the same
+Gouraud triangles twice, with fog off and with fog held at 255 toward white, which changes no
+whole colour, showed the console's colour itself moving in 5% of pixels: only in the second
+half of each block of 8. A textured or fogged triangle steps its colour in blocks of 4 pixels,
+half a plain one's, as the GS draws half as many of those pixels a cycle. `fog` went to 12
+pixels and `texture-functions` to 2
+([gs-hardware.md](hardware/gs-hardware.md#gouraud-colour)).
+
+**Lesson:** when two things are measured together and neither can be made to fit, hold one of
+them still. The suite that varied fog and colour at once had been unanswerable for two weeks,
+and the pair that varied one each answered in a run.
+
+### The GS's reciprocal is a tangent line from a table
+
+*Measured.* Sprites' texture coordinates fitted a reciprocal truncated at 28 bits when the
+sprites were small, and nothing when they were large. Bilinear filtering over a checker texture
+gives U to a sixteenth of a texel at every pixel, so a sprite 500 pixels wide bounds its own
+gradient to a few hundredths of its last place; sprites built to sit just above a whole gradient
+then bracketed how far the reciprocal falls short, width by width. It came out as a parabola
+repeating every 16 widths from 4096, zero in the middle of each: the error of a straight line
+laid against 1/w at the centre of a bucket chosen by the width's top 9 bits. Both large sprite
+suites went from 1,992 pixels differing to none, and the same reciprocal, taken of a triangle's
+area, cleared most of what U and V still missed there. It also explains what depth's suites had
+shown for two weeks without a rule: only areas of exactly 10 significant bits ever kept their
+full gradient, because those are the centres
+([gs-hardware.md](hardware/gs-hardware.md#texture-coordinates-on-sprites)).
+
+**Lesson:** an error that fits no precision may not be a truncation at all. Bracketing it one
+input at a time, and then sweeping that input, drew the function before anyone had to guess it.
+
 ## Still unexplained
 
 Each part's open questions are kept with what's known of it:

@@ -143,14 +143,15 @@ def middle_on_left(v):
             (bottom[1] - top[1]) * (middle[0] - top[0])) > 0
 
 
-def block_rule(v, channel, mirrored=False):
+def block_rule(v, channel, mirrored=False, width=8):
     """The rule for a triangle whose middle vertex is right of its long edge, as value(x, y).
     Pixels go in blocks 8 wide and 2 tall: rows in pairs from an even row, and along every pair
     from the same place, the top vertex's x up to a whole pixel and then down to an even one.
     Each block's value is anchored 2 pixels in, worked out from the leftmost vertex with the
     gradients cut to 10 bits below the point, on the pair's top row when that vertex is the top
     one and on its bottom row otherwise; blocks along a pair step by 8 of those. Inside a block,
-    pixels step from the anchor by the gradients cut to 4 bits."""
+    pixels step from the anchor by the gradients cut to 4 bits. On a textured or fogged triangle
+    the blocks are 4 wide (`width`), as experiments/models/fog-blocks.py measured."""
     gx, gy = measured_gradients(v, channel)
     gx_block, gy_block = toward_zero(gx, 10), toward_zero(gy, 10)
     gx_pixel, gy_pixel = toward_zero(gx, 4), toward_zero(gy, 4)
@@ -168,10 +169,10 @@ def block_rule(v, channel, mirrored=False):
     start = first // 2 * 2
     def value(x, y):
         row = y // 2 * 2 + (0 if left is top else 1)
-        block, inside = divmod(x - start, 8)
+        block, inside = divmod(x - start, width)
         anchor = (left[2][channel] + gx_block * (start + 2 - Fraction(left[0], 16)) +
                   gy_block * (row - Fraction(left[1], 16)))
-        return (anchor + 8 * block * gx_block + (inside - 2) * gx_pixel +
+        return (anchor + width * block * gx_block + (inside - 2) * gx_pixel +
                 (y - row) * gy_pixel)
     return value
 

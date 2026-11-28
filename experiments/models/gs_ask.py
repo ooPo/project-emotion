@@ -11,17 +11,28 @@ _l2 = importlib.machinery.SourceFileLoader("gi", "scripts/gs-interpolation"); _s
 gi = importlib.util.module_from_spec(_s2); _l2.exec_module(gi)
 KEEP = pathlib.Path("build/gs-ask"); KEEP.mkdir(parents=True, exist_ok=True)
 PER_RUN = 6
-def commands_for(frames, depth=False):
-    """With depth, a vertex's third part is its Z, and the Z buffer is what's read back."""
+def commands_for(frames, depth=False, fog=None, textured=False):
+    """With depth, a vertex's third part is its Z, and the Z buffer is what's read back. With fog,
+    a colour to fog toward, a vertex's third part is (r, g, b, fog). Textured, every triangle
+    is modulated by a texture of 0x80 throughout, which leaves its colour as it is."""
     c = gp.Commands()
     gp.setup(c, z_writes=depth)
+    if textured:
+        gp.upload(c, gp.TEXTURE_PAGE * 32, 1, gp.PSMCT32, 64, 64, [0x80808080] * 4096)
+        c.reg(gp.TEX0_1, (gp.TEXTURE_PAGE * 32) | (1 << 14) | (gp.PSMCT32 << 20) | (6 << 26) | (6 << 30) | (1 << 34))
+        c.reg(gp.TEX1_1, 1); c.reg(gp.CLAMP_1, 0)
     for frame in frames:
         gp.clear(c)
         for vertices, scissor in frame:
             gp.scissor(c, *scissor)
-            c.reg(gp.PRIM, gp.TRIANGLE | gp.GOURAUD)
+            c.reg(gp.PRIM, gp.TRIANGLE | gp.GOURAUD | (gp.FOGGED if fog is not None else 0) | ((gp.TEXTURED | gp.USE_UV) if textured else 0))
+            if fog is not None: c.reg(gp.FOGCOL, fog)
             for x, y, value in vertices:
-                if depth:
+                if textured: c.reg(gp.UV, 0)
+                if fog is not None:
+                    gp.color(c, value[0], value[1], value[2], 0x80)
+                    c.reg(gp.XYZF2, x | (y << 16) | (value[3] << 56))
+                elif depth:
                     gp.color(c, 0x40, 0x40, 0x40, 0x80)
                     gp.vertex(c, x, y, value)
                 else:
@@ -29,15 +40,15 @@ def commands_for(frames, depth=False):
                     gp.vertex(c, x, y)
         c.read(gp.Z_PAGE if depth else gp.FRAME_PAGE, gp.PSMZ32 if depth else gp.PSMCT32)
     return c.bytes()
-def ask(frames, emulator=False, depth=False):
+def ask(frames, emulator=False, depth=False, fog=None, textured=False):
     frames = [[(tuple((x, y, value if isinstance(value, int) else tuple(value)) for x, y, value in verts), tuple(sc)) for verts, sc in frame] for frame in frames]
-    key = hashlib.sha1((repr(frames) + ("emu" if emulator else "") + ("depth" if depth else "")).encode()).hexdigest()[:16]
+    key = hashlib.sha1((repr(frames) + ("emu" if emulator else "") + ("depth" if depth else "") + ("" if fog is None else "fog%x" % fog) + ("tex" if textured else "")).encode()).hexdigest()[:16]
     kept = KEEP / f"{key}.pkl"
     if kept.exists(): return pickle.load(open(kept, "rb"))
     out = []
     size = gp.WIDTH * gp.HEIGHT * 4
     for at in range(0, len(frames), PER_RUN):
-        blob = commands_for(frames[at:at + PER_RUN], depth)
+        blob = commands_for(frames[at:at + PER_RUN], depth, fog, textured)
         n = len(frames[at:at + PER_RUN])
         part = KEEP / ("run-" + hashlib.sha1(blob + (b"emu" if emulator else b"")).hexdigest()[:16] + ".bin")
         if part.exists():                       # A run answered before, as when a later one failed
