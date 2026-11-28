@@ -71,13 +71,13 @@ def main():
     passed = unit_tests()
     # The tables published in docs/hardware/tables are the source's, and the program beside
     # them still gives what the console drew.
-    for command in (["scripts/hardware-tables", "--check"],
+    for command in (["scripts/hardware-tables", "--check"], ["scripts/hardware-index", "--check"],
                     [sys.executable, "docs/hardware/tables/gs_texturing.py", "--check"]):
         done = subprocess.run(command, cwd=ROOT, capture_output=True, text=True)
         if done.returncode:
             print((done.stdout + done.stderr).strip())
             passed = False
-    print("docs/hardware/tables: " + ("in step with the source and the console's answers"
+    print("docs/hardware: " + ("its tables and index in step, and the tables' program as the console drew"
                                       if passed else "see above"), flush=True)
     status = status_script()
     families = ["gs", "gs-frame"]

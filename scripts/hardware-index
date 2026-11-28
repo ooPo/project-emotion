@@ -1,0 +1,89 @@
+#!/usr/bin/env python3
+"""Writes docs/hardware/findings.md: every finding of the hardware pages, a line each.
+
+usage: hardware-index [--check]
+
+A finding is a sentence a page leads a paragraph or a list item with in bold, under the section
+it's in; what a page keeps under "How it's measured", "In the emulator" and "Open" isn't one. The
+index is made from the pages, so it can't say what they don't. --check writes nothing and fails
+if the file is behind them: scripts/gs-check runs it.
+"""
+
+import argparse
+import pathlib
+import re
+import sys
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+PAGES = ROOT / "docs/hardware"
+OUT = PAGES / "findings.md"
+ORDER = ["ee", "vu", "vif", "gs", "ipu", "iop", "spu2"]
+SKIP = re.compile(r"^(How it's measured|The console, and how it's measured|In the emulator|Open|"
+                  r"What games use)$")
+
+
+def slug(heading):
+    text = re.sub(r"[^a-z0-9 _-]", "", heading.replace("`", "").lower())
+    return text.replace(" ", "-")
+
+
+def findings(page):
+    """(section, its slug, [finding, ...]) for each section of a page that has any."""
+    text = page.read_text()
+    title = re.match(r"# (.+)", text).group(1)
+    out, top, section, skipping = [], None, None, False
+    for line in text.split("\n"):
+        heading = re.match(r"^(#{2,4}) (.+)$", line)
+        if heading:
+            if len(heading.group(1)) == 2:
+                top = heading.group(2)
+                skipping = bool(SKIP.match(top))
+            section = heading.group(2)
+            if not skipping:
+                out.append((section, slug(section), []))
+            continue
+        if skipping or not out:
+            continue
+        lead = re.match(r"^(?:- )?\*\*(.+?)\*\*", line)
+        if lead and not line.startswith("**Not known") and len(lead.group(1)) > 4:
+            out[-1][2].append(lead.group(1).rstrip(".,:"))
+    return title, [entry for entry in out if entry[2]]
+
+
+def page_text():
+    lines = ["# Findings", "",
+             "Every finding of the hardware pages, a line each, under the section that has it. "
+             "Written by `scripts/hardware-index` from the pages themselves: don't edit it by hand. "
+             "What isn't understood is in each page's \"Open\" list, and which findings were "
+             "looked for elsewhere is in [README.md](README.md#what-was-looked-for-elsewhere).", ""]
+    total = 0
+    for name in ORDER:
+        page = PAGES / f"{name}-hardware.md"
+        title, sections = findings(page)
+        count = sum(len(found) for _, _, found in sections)
+        total += count
+        lines += [f"## {title}", "", f"[{page.name}]({page.name}), {count} findings.", ""]
+        for section, anchor, found in sections:
+            lines.append(f"**[{section}]({page.name}#{anchor})**")
+            lines += [f"- {finding}" for finding in found]
+            lines.append("")
+    lines.insert(4, f"{total} findings in all.")
+    lines.insert(5, "")
+    return "\n".join(lines).rstrip("\n") + "\n"
+
+
+def main():
+    parser = argparse.ArgumentParser(usage=__doc__.split("usage: ")[1].split("\n")[0])
+    parser.add_argument("--check", action="store_true")
+    options = parser.parse_args()
+    text = page_text()
+    if options.check:
+        if not OUT.exists() or OUT.read_text() != text:
+            sys.exit("docs/hardware/findings.md is behind the pages: run scripts/hardware-index")
+    else:
+        OUT.write_text(text)
+        print(f"wrote {OUT.relative_to(ROOT)}")
+
+
+if __name__ == "__main__":
+    main()

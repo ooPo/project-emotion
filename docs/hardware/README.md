@@ -15,6 +15,7 @@ list, and names the script that repeats each measurement; the console's raw answ
 | [iop-hardware.md](iop-hardware.md) | The IOP, the SIF, SIO2 and the CDVD |
 | [spu2-hardware.md](spu2-hardware.md) | The SPU2 |
 | [tables](tables) | Tables read off the console, as data, and a program that computes from them |
+| [findings.md](findings.md) | Every finding of these pages, a line each, with a link |
 
 ## The console
 
@@ -36,6 +37,41 @@ run both again before trusting answers from another console. Read on 2026-11-28.
 
 The emulator boots another model's BIOS, a SCPH-39001's (v1.60), so what's *observed* of the
 BIOS on the emulator is that one's, and what's *measured* is the SCPH-30001's.
+
+## What was looked for elsewhere
+
+Whether a finding is new is a claim about everything else, and only a little of that was read.
+On 2026-11-28 the GS's headline findings were set beside three things: the scanline code of
+PCSX2's software renderer (`GSDrawScanline.cpp`), the author's account of paraLLEl-GS (a
+Vulkan compute renderer for the GS, July 2024), and the two public collections of PS2 hardware
+tests, PCSX2's HardwareTests and ps2autotests. Not read: PCSX2's vector helpers and its
+rasteriser's set-up, any other emulator's source, and the community's wikis beyond what a search
+turned up. So "not found" below means not in those, and nothing more.
+
+**No public test of the GS's drawing arithmetic was found.** PCSX2's HardwareTests has five
+tests, none of drawing; ps2autotests' GS folder tests signals and labels. paraLLEl-GS's author
+writes that he knows of no bit-exact description of the GS's stepping, and doubts that PCSX2's
+software renderer is exact to the hardware.
+
+| Finding | Elsewhere |
+|---|---|
+| Pixels sampled at whole coordinates, top-left rule | Known: paraLLEl-GS's account says both |
+| ST keeps 24 bits of each float | Known: the manual, and paraLLEl-GS's account |
+| Bilinear filtering: 4-bit weights, across and then down | Already in PCSX2, which filters across and then down with 4-bit weights. Whether its rounding between the two is ours wasn't read |
+| AA1 with ABE: coverage replaces an alpha of exactly 0x80 | Already in PCSX2, which replaces only alphas equal to 0x80; and its edge pass writes no Z |
+| 1/Q from a table of 128 lines; S, T and Q on one exponent, cut to 15 bits | Not found. PCSX2 divides floats |
+| A coordinate held at ±2,048 texels; S over a Q of zero | Not found |
+| The level of detail from a table by the top 7 bits of Q's mantissa, once for 4 pixels by 2 | Not found. PCSX2 takes a logarithm for each pixel |
+| Bilinear's second texel wrapping at 8 on smaller textures | Not found. PCSX2 wraps every size alike |
+| Gouraud colour in blocks, through an 8-bit reciprocal | Not found. PCSX2 steps colour evenly |
+| Depth's groups of 4, its halves, and the setup reciprocal's tangent line | Not found. PCSX2 steps Z in 64 bits |
+| Fog weighing FOGCOL by 256 − F, rounded once | Not settled: PCSX2's blend is in a helper that wasn't read |
+| A line's pixels by the diamond rule | Not settled: paraLLEl-GS's account says lines are Bresenham's, without the ends |
+| AA1 without ABE blending by ALPHA; a line's coverage of 127 | Not found |
+| A PSMCT16 frame folding a 24-bit Z buffer | Not looked for |
+
+The other parts' findings (the EE's, the VUs', the VIFs', the IPU's, the IOP's and the SPU2's)
+weren't looked for elsewhere at all.
 
 ## The tables
 
