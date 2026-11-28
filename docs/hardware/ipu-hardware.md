@@ -62,12 +62,6 @@ What the manual and other decoders settle, before any measuring:
   blocks for motion compensation through DMA channel 9, into the scratchpad. *Observed.* B
   pictures haven't run.
 
-*In the emulator,* a command runs to completion when its data is there, and otherwise stays busy
-and resumes as it arrives, drawing bits from its input only as it needs them, so channel 4
-stalls when the FIFO is full. A macroblock's length isn't known in advance, so BDEC decodes from
-a copy of the read position, starts again with more data if it runs out, and commits its bits
-and DC predictors only once it has decoded whole.
-
 ## What's the same as the manual says
 
 - **VDEC** decodes every code of every table, for every picture type, in MPEG-1 and MPEG-2,
@@ -116,7 +110,7 @@ A code no table has, a forbidden escape level of 0, or an MPEG-1 DC size past 8 
 command with ECD, before the code. The IPU sends the luma once all four of its blocks are decoded,
 and the chroma after both of its blocks, so an error in chroma still sends the luma's 32
 quadwords, and one in luma sends nothing. The program has to see ECD, since the output it waits
-for never comes. IPU_CMD reads 0x00010000 after an error, as the emulator gives it.
+for never comes. IPU_CMD reads 0x00010000 after an error.
 
 After an error in the first or second luma block, IPU_CTRL shows the IPU idle about 510 cycles
 after the command was written. **After one in the third or fourth, it stays busy until the IPU is
@@ -124,8 +118,7 @@ reset** (`bdec-error-busy`, timing IPU_CTRL with Count up to 2 million cycles): 
 taking output or not, and after a BCLR or a VDEC, which leaves it busy with ECD set; a reset
 clears it, and a BCLR after that is done in 28 cycles. Which errors do this isn't only a matter
 of the block: replaying Gran Turismo 4's own commands and stream on a console, an error in block
-1, with block 0 not coded, left the IPU busy for good too. The emulator doesn't model it, as
-modelled by block, GT4 stalls waiting for the IPU (below).
+1, with block 0 not coded, left the IPU busy for good too.
 
 ### A block whose coefficients run past the 64th
 
@@ -134,15 +127,13 @@ the block's end, or to a code no table has, and the macroblock decodes, dropping
 end (`bdec-overflow`: blocks one, two, eleven and sixty-five past, each ending properly, decode
 without ECD, and as the coefficients within the block alone give, but for two samples off by one
 in four of them, perhaps the mismatch control counting what was dropped, and a block 65 past,
-where a PS2 puts something in the next block, by no rule found). The emulator had called it an
-error, and stopped there. Gran Turismo 4 runs BDECs on through the padding after its menu films'
+where a PS2 puts something in the next block, by no rule found). Gran Turismo 4 runs BDECs on through the padding after its menu films'
 pictures, where it matters: there a PS2 reads 109 bits further before it meets its error.
 
 ### CBP clears as a command starts
 
 IPU_CTRL's CBP, which BDEC and IDEC set, reads 0 again once any other command starts: replaying
-Gran Turismo 4's commands on a console, its FDECs and VDECs after a BDEC show 0 there, where the
-emulator had kept the BDEC's until the next.
+Gran Turismo 4's commands on a console, its FDECs and VDECs after a BDEC show 0 there.
 
 ### A DC value out of range wraps at 12 bits
 
@@ -155,9 +146,7 @@ well-formed stream never gets there.
 
 A coefficient's weight is the matrix's entry for its place in the block, the matrix being loaded
 in zigzag order, as the standard has it, whatever scan the coefficients come in. With the zigzag
-scan that's the same as the entry for its place in the scan, which the emulator had used for
-both; with the alternate scan it isn't, and the emulator's alternate-scan blocks were wrong
-wherever the weights weren't flat. Now picture 3 of `scripts/make_test_mpeg.py`'s stream, which
+scan that's the same as the entry for its place in the scan; with the alternate scan it isn't. Now picture 3 of `scripts/make_test_mpeg.py`'s stream, which
 uses the alternate scan, decodes through PS2SDK's `libmpeg` exactly as the encoder made it.
 
 ### The inverse DCT, and samples out of range
@@ -213,20 +202,16 @@ start code instead. In MPEG-2, with Gran Turismo 4's settings or plainer ones, D
 field DCT or not, every one matches: 9 bits read, a CBP of 0, nothing coded.
 
 - **MPEG-1 has no code for a pattern of 0, and a PS2 takes it as an error:** ECD set, no bits
-  read, a CBP of 0, and BDEC not finishing. The emulator had decoded it as an empty macroblock;
-  now it gives the error.
+  read, a CBP of 0, and BDEC not finishing.
 
 ### IDEC
 
 The `idec` suite decodes slices of intra macroblocks with IDEC, straight to pixels, as Gran
 Turismo 4 does (RGB32, the nonlinear quantiser, intra VLC table 1, DC precision 2), and with
-each of IDEC's own options. A PS2 reads the slice as the manual has it, and as the emulator
-did: the first macroblock without an address increment, each after with a 1, a type of 1, or
-01 with a new quantiser, the DCT type when DTD asks, and an increment of 0 an error that ends
-the slice where the emulator ends it. RGB16, dithering and the signed offset come out as CSC's.
+each of IDEC's own options. A PS2 reads the slice as the manual has it: the first macroblock without an address increment, each after with a 1, a type of 1, or
+01 with a new quantiser, the DCT type when DTD asks, and an increment of 0 an error that ends the slice. RGB16, dithering and the signed offset come out as CSC's.
 
-- **After IDEC, IPU_CTRL's CBP is 0x3F,** every block coded, as after an intra BDEC; the
-  emulator had left it 0.
+- **After IDEC, IPU_CTRL's CBP is 0x3F,** every block coded, as after an intra BDEC.
 - **A few pixels differ,** in 10 of 10 slices: most by 1 or 2, some by more, gathered in a
   macroblock or two of a slice. That's the inverse DCT's last samples, as in the BDEC suites,
   which differ in about as many macroblocks; it isn't shown pixel by pixel.
@@ -242,15 +227,28 @@ NEXT over data, an empty NEXT, REF and REFE all deliver as the manual says.
 
 - **Stopped and started again partway through a tag, the channel goes on to the next tag,**
   even with CHCR written as 0x105 or 0x104, its TAG field 0, which as a tag would be REFE and
-  end it. So a PS2 keeps what the last tag said, and doesn't take it back from CHCR. The
-  emulator had read the end from CHCR, and stopped there; it now keeps it. The direction bit
+  end it. So a PS2 keeps what the last tag said, and doesn't take it back from CHCR. The direction bit
   makes no difference.
 - **A CALL delivers nothing:** with a CALL as the chain's first tag, nothing reaches the IPU,
   and the first FDEC waits for ever. The manual has CALL and RET only on VIF0, VIF1 and the
-  GIF, which have an address stack. The emulator follows the CALL; what the channel's registers
-  hold after isn't measured, so it's left so. No game measured sends one there.
+  GIF, which have an address stack. No game measured sends one there.
 - How much the chain has fed when a command runs isn't known to the probe, so the stream's
   position isn't compared for these, only what FDEC shows.
+
+## In the emulator
+
+What the emulator does with what's above, kept apart from it: none of this is the console's.
+How closely it matches each suite is in [accuracy-status.md](../accuracy-status.md).
+
+**The manual, the tables and real software.** A command runs to completion when its data is there, and otherwise stays busy
+and resumes as it arrives, drawing bits from its input only as it needs them, so channel 4
+stalls when the FIFO is full. A macroblock's length isn't known in advance, so BDEC decodes from
+a copy of the read position, starts again with more data if it runs out, and commits its bits
+and DC predictors only once it has decoded whole.
+
+**An error sends what was decoded before it, by plane.** The emulator doesn't model the IPU staying busy after such an error: modelled by block, Gran Turismo 4 stalls waiting for the IPU (see Open).
+
+**Channel 4 in chain mode, and resuming it.** The emulator follows a CALL tag on channel 4; what the channel's registers hold after isn't measured, so it's left so.
 
 ## Open
 

@@ -20,8 +20,7 @@ Each fact says how it's known:
 ## How it's measured
 
 Two probes run on the console through ps2link, from `tests/hardware`. Everything measured here
-was measured on one console, a SCPH-30001 ([which one, exactly](README.md#the-console)); this page
-said a SCPH-39001 until 2026-11-28, which is the model whose BIOS the emulator boots:
+was measured on one console, a SCPH-30001 ([which one, exactly](README.md#the-console)), not the SCPH-39001 whose BIOS the emulator boots:
 
 - **`scripts/ee-timing`** (`ee_timing.c`) times loops of instructions with Count. Its answers are
   in `tests/hardware/results/ee-timing.out.gz`, `--offline` compares the reference with them, and
@@ -32,8 +31,7 @@ said a SCPH-39001 until 2026-11-28, which is the model whose BIOS the emulator b
 
 ## Identity and reset
 
-- **PRId and FCR0 both read `0x2E20`.** *Measured.* The emulator had a placeholder of `0x2E30`
-  for FCR0.
+- **PRId and FCR0 both read `0x2E20`.** *Measured.*
 - **One ROM boots both CPUs,** which read PRId first to find out which they are (*observed*; see
   [iop-hardware.md](iop-hardware.md#the-core)).
 - **The reset state runs a program from `kuseg` with an empty TLB.** *Manual.* `kuseg` is
@@ -89,7 +87,7 @@ The FPU isn't IEEE 754:
 - **The BIOS's first stack is in the scratchpad.** *Observed.* The kernel maps it with TLB entry
   0 and runs on `0x70003FF0` before main memory is set up.
 - **The EE's accesses to a DMAC register wait for a scratchpad transfer to finish.** *Measured.*
-  See [vif-hardware.md](vif-hardware.md); the emulator doesn't charge the wait yet.
+  See [vif-hardware.md](vif-hardware.md).
 
 ## Interrupts
 
@@ -105,12 +103,6 @@ The FPU isn't IEEE 754:
   of 64 rounds on the console, though the handler, which clears it, runs each time. Clearing or
   masking a request takes effect at once. Games depend on it: Jak and Daxter: The Lost Frontier
   waits for VBLANK start this way.
-
-*In the emulator,* INT0 reaches the core 12 cycles after the INTC raises it, the shortest
-measured, and INT1 5; each drops at once when its request is cleared or masked
-(`src/ee/ee_interrupt_delay.h`). The probe's polls then see 64 of 64, as on the console. That
-INT1's way is so much shorter than INT0's while the polls behave alike suggests the console's
-slow uncached loads play a part.
 
 ## Count, and the clock
 
@@ -135,8 +127,7 @@ The BIOS writes and reads registers ps2tek doesn't document:
 - **`0x1A000000` to `0x1A000010`.** *Observed, recalled.* The kernel writes `0x1A000006`,
   `0x1A000002`, `0x1A000010` and `0x1A000000`, then loops until `0x1A000006` reads nonzero. The
   emulator cycles it through 0, 1 and 2, as PCSX2 is remembered to; what the block is isn't known.
-- **The rest, as the console reads them after the BIOS and ps2link.** *Measured.* What they do is
-  unknown; the emulator reads them as zero, which the BIOS tolerates.
+- **The rest, as the console reads them after the BIOS and ps2link.** *Measured.* What they do is unknown.
 
   | Address | Value |
   |---|---|
@@ -157,8 +148,7 @@ The BIOS writes and reads registers ps2tek doesn't document:
 
 ## How long its work takes
 
-*Measured* with `scripts/ee-timing` (`tests/hardware/ee_timing.c`) on the SCPH-30001, 2026-11-17;
-the store misses later that day, and the mixed pairs below on 2026-11-18.
+*Measured* with `scripts/ee-timing` (`tests/hardware/ee_timing.c`) on the SCPH-30001.
 Each test is a loop of one instruction written 16 times, 4,096 in all, timed with Count, the
 fastest of 8 runs. The loop's own three instructions add a cycle or more a round, which the PS2
 column includes. These first loops each start in the doubleword after a SYNC.P, which is fetched
@@ -241,7 +231,18 @@ So the EE is both faster and slower than one instruction a cycle. Code that hits
 pairs its instructions goes at two a cycle. Everything that waits on a result, a miss, an
 uncached access or a register costs several times to many times more: a miss about 37 cycles, a
 register 10 to 84.
-## What the emulator charges
+## In the emulator
+
+What the emulator does with what's above, kept apart from it: none of this is the console's.
+How closely it matches each suite is in [accuracy-status.md](../accuracy-status.md).
+
+**Interrupts.** INT0 reaches the core 12 cycles after the INTC raises it, the shortest
+measured, and INT1 5; each drops at once when its request is cleared or masked
+(`src/ee/ee_interrupt_delay.h`). The probe's polls then see 64 of 64, as on the console. That
+INT1's way is so much shorter than INT0's while the polls behave alike suggests the console's
+slow uncached loads play a part.
+
+### What the emulator charges
 
 **The reference** charges everything above through the interpreter, by `src/ee/ee_timing.h`:
 
@@ -306,46 +307,7 @@ untimed. An exact timed JIT was built first (69c54c9, d81a800), held to the inte
 instruction for instruction, and ran at a quarter of the speed. `--unit-costs` charges a cycle
 an instruction instead, for checking the JIT's work against the interpreter's.
 
-## What the rest would cost games
-
-*Modelled,* before the reference had its timing. This was measured with
-`src/ee/ee_cost_model.h`, an instrument that the timing didn't use,
-removed on 2026-11-18 once `ee_timing.h` had replaced it (it's in the history before then, with
-`scripts/ee-cost-model`). It came before the mixed pairs above: it makes every wait block, so
-its misses cost games more than the console's do, which carry on past them. The figures below
-overstate misses for that reason; measuring scenes again with the timed interpreter, as the
-reference runs, is open. It sends the instructions
-the interpreter runs through what the tables above describe: a 16 KB instruction cache and an 8 KB
-data cache, both two-way with 64-byte lines; RDRAM's open page; and an in-order scoreboard that
-issues two instructions a cycle where they don't depend on each other, with the measured
-latencies, a bubble after a jump (two after JR and JALR), and the waits the emulator already
-charges. `scripts/ee-cost-model check` held it to `ee_timing`: it comes within 15% of the console
-on every test but the uncached-accelerated ones, including dual issue (0.59 against 0.56),
-calls (1.30 against 1.28), code that misses the instruction cache (3.07 against 3.06), and store
-misses, which fill their line and wait as load misses do, with a dirty line's write-back on top.
-It follows CACHE instructions, so FlushCache empties it as it does the console's.
-
-Over each benchmark scene (20 seconds of the game, run through the interpreter), against the
-EE's busy cycles as charged now (one an instruction and the measured waits, without the idle
-loops the emulator skips):
-
-| Scene | Now | Model | Ratio | Dual issue | Dependencies | Jumps | I-cache misses | D-cache misses, loads and stores |
-|---|---|---|---|---|---|---|---|---|
-| Sonic | 2.45 G | 2.40 G | 0.98 | -36% | +5% | +8% | +7% | +9% |
-| TTT, a fight | 8.51 G | 10.20 G | 1.20 | -26% | +14% | +21% | +2% | +3% |
-| FFX, the film | 2.04 G | 2.51 G | 1.23 | -35% | +4% | +7% | +3% | +44% |
-| SotC, the opening | 5.87 G | 7.61 G | 1.30 | -23% | +8% | +12% | +7% | +20% |
-| FFX, the ruins | 2.52 G | 4.27 G | 1.70 | -29% | +13% | +10% | +6% | +74% |
-| GT4, a race | 1.74 G | 3.58 G | 2.06 | -29% | +18% | +11% | +51% | +56% |
-| Katamari, the first level | 0.82 G | 1.80 G | 2.19 | -25% | +23% | +10% | +10% | +108% |
-| Disgaea, a battle | 1.24 G | 2.80 G | 2.26 | -24% | +13% | +9% | +18% | +128% |
-
-So games' EE code mostly runs too fast here: six of the eight would take a fifth to more than
-twice as many cycles on the console. Data cache misses cost most, stores' as much as loads' in
-Katamari and Disgaea, and GT4's code misses the instruction cache as much again; dual issue takes
-back a quarter to a third everywhere, so it has to come with them. Katamari, GT4, FFX and Disgaea
-idle for most of each frame, so on the console their EE would finish its work later, not drop
-frames; SotC and TTT spin rather than idle, so their figures say little about frame time.
+**Registers no manual names.** The emulator reads the unnamed registers as zero, which the BIOS tolerates.
 
 ## Open
 
@@ -357,5 +319,5 @@ frames; SotC and TTT spin rather than idle, so their figures say little about fr
 - **How long the EE waits on a scratchpad transfer** when it touches the DMAC, not charged.
 - **The JIT's timing,** short of the reference's: misses, pairing across blocks, stores to uncached-accelerated memory, uncharged in compiled code, and
   loads of it, which the untimed path charges by a rule of its own.
-- **Games' EE work measured again with the reference's timing,** in place of the cost model's
-  estimates above.
+- **Games' EE work measured with the reference's timing.** An earlier instrument's estimates are
+  in [history/ee-cost-model.md](../history/ee-cost-model.md).

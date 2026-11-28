@@ -65,8 +65,7 @@ rounds are reported to within a fraction of a cycle.
 
 *Manual.* A pair's upper and lower instructions run in parallel: each reads registers as they
 were before the pair, and when both write one register, the upper's result wins. Beside a DIV,
-the upper instruction still reads the old Q. An interpreter has to fake that: the emulator holds
-the lower instruction's float result back until the upper has written.
+the upper instruction still reads the old Q. An interpreter has to fake that, holding the lower instruction's float result back until the upper has written.
 
 ## Arithmetic
 
@@ -95,7 +94,7 @@ pair is a cycle when nothing stalls.
 | EATAN, EATANxy, EATANxz | 54 | 53 |
 
 Q is read here by ADDq in the upper instruction, and P by MFP. These agree with the tables other
-emulators use, which until now had nothing behind them in this project but those tables.
+emulators use, which had nothing behind them here but those tables.
 
 **Flags.** The MAC flags, the status flags and the clipping flags written by an instruction are
 seen by FMAND, FSAND and FCGET from a gap of 3 on: four cycles after it. With a gap of 0, 1 or 2,
@@ -174,9 +173,9 @@ integer unit's results, except a load's: ILW's takes four cycles like LQ's.
 VCALLMSR, and polled through VPU_STAT's bit 0. *Measured:*
 
 - **Q's latencies, the flags' four-cycle delay, the random numbers, and the stalls of a dependent
-  chain, a load and a store are VU1's,** and the emulator's.
+  chain, a load and a store are VU1's.**
 - **VU0 has no EFU:** ERCPR, ESADD, ESIN and EATAN take no time there, and WAITP and MFP don't
-  wait for them. The emulator runs them on VU0 as on VU1; what P holds after one isn't measured.
+  wait for them. What P holds after one isn't measured.
 - **Some programs take about 46 cycles longer on VU0,** in all: a round of one ADD to a register
   nothing reads, or of MADDA, and the two-pair rounds that stall in `hazards-more`, come out
   about 1.44 cycles a round slower over 32 rounds, while a dependent chain, two independent ADDs,
@@ -196,17 +195,14 @@ pattern of addresses and over random fields):
   gives the same as into any other, so one field's load doesn't move the next's address.
 - ILW and ILWR do the same.
 
-The emulator had kept the last field named, and for ILWR read the address again for each field.
-
 ## Random numbers
 
-RINIT, then RNEXT after RNEXT, from four seeds, give the same 23-bit sequences on the console as
-the emulator's generator: R shifts left by one, taking in bit 4 exclusive-or bit 22. Those taps
+RINIT, then RNEXT after RNEXT, from four seeds, give 23-bit sequences on the console that this generator gives too: R shifts left by one, taking in bit 4 exclusive-or bit 22. Those taps
 had come from memory of another emulator; they're confirmed.
 
 ## The EFU's results
 
-Measured with `vu-probe`'s `values-` suites (2026-11-15): each EFU instruction over 480 inputs
+Measured with `vu-probe`'s `values-` suites: each EFU instruction over 480 inputs
 across its range, every result stored. The EFU had been modelled with the host's IEEE
 arithmetic.
 
@@ -232,9 +228,8 @@ arithmetic.
 
 ## The divider
 
-Measured on 2026-11-28 with `experiments/models/efu_ask.py`, which asks a console for DIV, SQRT,
-RSQRT or an EFU instruction over any list of inputs, 20,000 to a run. The emulator truncates
-these, as it does sums and products, and a PS2 doesn't: of random inputs, DIV differs from the
+Measured with `experiments/models/efu_ask.py`, which asks a console for DIV, SQRT,
+RSQRT or an EFU instruction over any list of inputs, 20,000 to a run. A PS2 doesn't truncate these, as it does sums and products: of random inputs, DIV differs from the
 truncated quotient in half, SQRT in a quarter and RSQRT in half (`values-div`, `values-sqrt`,
 `values-rsqrt`).
 
@@ -284,27 +279,26 @@ of a last place, as a quotient's from 1 up do.
 
 ## XGKICK's pace
 
-*Measured* by vu-probe's `xgkick-pace` (2026-11-25), with the GIF reset and idle. VU1 kicks a
+*Measured* by vu-probe's `xgkick-pace`, with the GIF reset and idle. VU1 kicks a
 PACKED packet of 31 A+D writes to the GS's LABEL, the kth setting bit k of LBLID alone, and then,
 m cycles after the XGKICK's pair, writes over the kth at m + k, one SQ a pair, with one that
 clears its bit. SIGLBLID afterwards says which PATH1 read first. For every m from 0 to 80, the
 kth was read in time from m = 3 + 2k on: counting from the XGKICK's cycle x, PATH1 reads the kth
 quadword after the tag at x + 3 + 3k, one quadword every three of VU1's cycles, and a write in
 the same cycle comes first. Its packet's data is read as PATH1 goes, not when the XGKICK runs, so
-a program may reuse what's been sent already, and only that.
-
-The emulator sent 8 quadwords at the start of each burst of VU1's, from memory as it was then,
-so a program writing over its packet sent what the bursts made of it: here, none of the 31 in
-time, at any m to 80. It now reads at this pace (`VuCore::read_kick`), by VU1's cycles while the
-program runs and by time once VU1 stops or waits on a second XGKICK, and matches all 81 rounds
-with either engine. What it has read still goes to the GIF as before, 8 quadwords a burst.
+a program may reuse what's been sent already, and only that. What it has read still goes to the GIF as before, 8 quadwords a burst.
 
 A packet without EOP goes on round data memory until one ends: the BIOS's first kick, at 0x12, is
 a tag of NLOOP 2 with EOP clear followed by zeroes, and ends only in what its next program writes,
 hundreds of thousands of cycles later. Read at its pace, PATH1 must keep reading by time while
 VU1 is stopped, or the menu draws nothing. Not measured on the console.
 
-## What the emulator does with this
+## In the emulator
+
+What the emulator does with what's above, kept apart from it: none of this is the console's.
+How closely it matches each suite is in [accuracy-status.md](../accuracy-status.md).
+
+### What the emulator does with this
 
 - Q and P latencies, the flags' four-cycle delay and WAITQ are modelled as measured; WAITP, and a
   new EFU instruction waiting for the last, let go a cycle before the latency.
@@ -334,6 +328,8 @@ VU1 is stopped, or the menu draws nothing. Not measured on the console.
 - **Bursts and VIF1.** The reference's interpreter stops a burst where VIF1's next write is due,
   so a program's loads see memory as it was then. The playable emulator's JIT runs a block
   whole, past that point, and may differ in time.
+
+**VU0.** The emulator runs the EFU's instructions on VU0 as on VU1.
 
 ## Open
 

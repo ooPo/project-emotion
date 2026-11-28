@@ -3,8 +3,7 @@
 What a PlayStation 2's SPU2 does: its voices, from key on through the envelope, the reading of
 sound RAM and the decoding; how a core mixes its voices and input; its reverb; its IRQ; AutoDMA;
 and what the BIOS's drivers wait for. It's written for anyone emulating the SPU2, or driving it
-directly, who needs more than the PlayStation's documentation, which the emulator had followed,
-and it's the one place this project keeps what it knows about the SPU2:
+directly, who needs more than the PlayStation's documentation, and it's the one place this project keeps what it knows about the SPU2:
 [discoveries.md](../discoveries.md) only tells the story of the surprises, and links here.
 
 Each fact says how it's known:
@@ -14,8 +13,8 @@ Each fact says how it's known:
 - **Unmeasured:** taken from psx-spx's description of the PlayStation's SPU, which the SPU2's
   voices descend from, and not yet checked on a PS2.
 
-Everything not marked otherwise is measured. Where the emulator had something else, it says so;
-all of those are fixed.
+Everything not marked otherwise is measured. What the emulator does with each of these is kept apart, at the end, under
+["In the emulator"](#in-the-emulator).
 
 ## The console, and how it's measured
 
@@ -37,8 +36,7 @@ with interrupts off. Each reading has its time. The console's readings drift a l
 interval, as the loop can't always keep up; the emulator's IOP runs in slices and sometimes
 reads two samples apart. So the comparison lines the two runs up in time, and lets a reading
 match the other side's within a sample and a half, or for a changing register fall between
-them. Sound RAM read back is compared as the sections below say. Against the emulator as it was
-before the first of these measurements, 20 of the 37 tests the suite had then differed. Now it
+them. Sound RAM read back is compared as the sections below say. Now it
 has 71, and all of them match.
 
 ### Setting the SPU2 up
@@ -70,10 +68,6 @@ whose `SPU:T/O` messages say when a wait gave up:
 - **Before a transfer, it waits for `STATX` bit 10 to clear,** in one place with no timeout.
 - **In its DMA callback, it waits for `STATX` bit 7 to rise.**
 
-*In the emulator,* `STATX` is zero after enabling, loses bit 7 when the attributes pick a
-transfer mode, and gains it when the DMA channel finishes. Port transfers finish at once, so bit
-10 stays clear. Both cores' `STATX` at rest match the console.
-
 The attributes' bits, as far as they're known:
 
 | Bit | What |
@@ -88,7 +82,7 @@ The attributes' bits, as far as they're known:
 
 ### The envelope
 
-The rates are the PlayStation's, as the emulator had them: every linear attack rate from 0x00 to
+The rates are the PlayStation's: every linear attack rate from 0x00 to
 0x33 steps by 7, 6, 5 or 4, shifted by 11 less the rate's shift, every sample, as documented; the
 slower rates wait 2 to the shift less 11 samples between steps. Decay always falls
 exponentially, with its shift straight from ADSR1's 4 bits. Sustain and release, linear and
@@ -99,8 +93,7 @@ exponential, increase and decrease, at the rates measured. Around them:
   takes -8192. Every exponential decrease measured, decay, sustain and release, fits this.
 - **Each phase waits a whole period before its first step.** A rate that steps every 2 samples
   first steps on the second sample of its phase, not the first; a slow rate, such as 0x7C or
-  0x7F, doesn't move at all in the 200 samples watched. The emulator had stepped at once on
-  entering a phase.
+  0x7F, doesn't move at all in the 200 samples watched.
 - **An exponential attack past 0x6000 slows as two more of shift,** not as four times the wait:
   at rate 0x10 it climbs 0xE0 every sample, not 0x380 every fourth. The two are the same at
   shifts of 11 and more.
@@ -124,7 +117,7 @@ samples, at 0x2000 every 2, at 0x800 every 8.
 
 - **NAX is where the voice fetches next,** a halfword at a time, four halfwords ahead of the one
   it's decoding, and it never shows a header: from a block's last halfword it goes straight to
-  the next block's first. The emulator had shown the address of the block being played.
+  the next block's first.
 - **The voice reads a halfword a sample after NAX moves to it,** as the IRQ shows (see
   [the IRQ](#the-irq)), and a block's header with its first halfword.
 - **A block's flags take effect as the voice fetches past its end,** about 16 samples before it
@@ -134,9 +127,7 @@ samples, at 0x2000 every 2, at 0x800 every 8.
   end flag set.
 - **A voice never stops.** Released to 0, or muted at an end, a voice goes on reading and
   stepping through sound RAM, setting its end flag each time it passes an end, and could raise
-  an IRQ. Even voices no one has keyed on since a reset run. The emulator had stopped a voice
-  whose envelope reached 0; now all 48 decode every sample, as the fetching, which the end flags
-  and IRQs follow, can't be skipped.
+  an IRQ. Even voices no one has keyed on since a reset run.
 
 ### Decoding
 
@@ -156,25 +147,6 @@ in the ring.
   three of them the same four samples at position 0. An entry or two of the Gaussian table may
   differ by one from psx-spx's.
 
-### What the emulator takes from the PlayStation, unmeasured
-
-No game measured uses these but pitch modulation, seen four times, so they're psx-spx's:
-
-- **Pitch** past 0x3FFF becomes 0x4000. With PMON, the previous voice's output, plus 0x8000,
-  scales the step, with psx-spx's sign glitch for pitches past 0x7FFF. Voice 0 can't be
-  modulated. *Measured* against this once, by `spu-games`' modulated test: voice 1 at pitch
-  0x0C00 reading silence, keyed on with voice 0 playing a square wave at 0x1000. The rates come
-  out right, a halfword about every 3 samples while voice 0 is high and about 29 samples while
-  it's low, every 112 samples, but the emulator's slow stretches fall a few samples off where
-  voice 1 is reading: 75 of 397 readings differ. Perhaps the modulation uses voice 0's output a
-  sample late or early; not modelled yet.
-- **Noise** is one 16-bit shift register a core, clocked by the attributes' shift and step, and a
-  voice in NON plays it in place of its samples while still stepping through them, so its end
-  flags and address carry on.
-- **Volume sweeps**, for voices and the master volume, step as an envelope does, from wherever the
-  volume was, whether the voice plays or not, and a voice's current volume reads back at offsets
-  0xC and 0xE.
-
 ## What the SPU2 writes to sound RAM
 
 The probe reads sound RAM back through core 0's DMA channel, as libsd does. Each sample, both
@@ -191,7 +163,7 @@ same position, which advances one each sample:
 
 A voice's sample lands a position behind the mixes it goes into. The mixes are written whatever
 the output mix and the attributes say, and the wet ones whether reverb is on or not. These are
-where PCSX2 puts them; the emulator had written none of them. Reading a ring in time matters:
+where PCSX2 puts them. Reading a ring in time matters:
 read after the sample has left it, an empty ring matches an emulator that writes nothing.
 
 ## Mixing
@@ -205,8 +177,7 @@ read after the sample has left it, an empty ring matches an emulator that writes
 - **A core plays its input buffer even without AutoDMA,** at 0x2000 for core 0, left then right
   0x200 halfwords on, at the rings' position, without clearing what it played.
 - **Volumes round down:** a sample is multiplied by the volume and shifted right by 15. A voice's
-  and the master volumes are their register shifted left by one, the input volume as it is. The
-  emulator had divided, rounding toward zero.
+  and the master volumes are their register shifted left by one, the input volume as it is.
 
 ## Reverb
 
@@ -219,9 +190,7 @@ The suite feeds a short burst from voice 1 into core 0's wet mix alone, through 
 in a small work area, first as plain delays, then with each path added alone (each all-pass
 filter, the wall's feedback, a reflection below unity, the crossed "diff" lines, all four comb
 taps), then everything together, and compares core 0's output, lined up on the burst in the wet
-mix's ring. The emulator's reverb had come from the PlayStation's, with plain averaging for the
-change of rate and the effect volume shifted as a voice's is, which made 0x7FFF -2 and the reverb
-nearly silent; PCSX2's is far closer. What a PS2 does:
+mix's ring. What a PS2 does:
 
 - **Each side runs at half rate, on alternate samples: the right on even ones, the left on odd
   ones.** The delay lines' cursor moves on at each odd sample, between the right side's step and
@@ -252,8 +221,7 @@ IOP's interrupt for the SPU2 masked (see [the probe and the network](#the-probe-
   then: NAX moves on every 4 samples at pitch 0x1000, and the flag sets a sample after it
   reaches the address. Moving into a block, NAX skips the header, and the header is read with
   the block's first halfword. Keyed on, a voice reads the header and the first halfword at
-  once. The emulator had raised it as each halfword was taken into the decoder, three samples
-  later, and the header with the previous block's last halfword.
+  once.
 - **Any voice raises it,** released or muted, as voices never stop, and either core's IRQ
   address watches both cores' voices: core 1's flag is bit 3, core 0's bit 2.
 - **A data port write raises it at the address written and the one after,** where the
@@ -278,11 +246,10 @@ core 1's master volume stays 0. Both cores behave the same.
 - **A block goes in each time the core finishes playing half its buffer,** every 256 samples
   (5.33 ms), into the half just played: left samples at 0x2000 or 0x2100, right at 0x2200 or
   0x2300. None is taken up front: the first waits for the next half's end, 0.7 to 4.2 ms after
-  the start. The emulator took two at once.
+  the start.
 - **The core plays from the same position as without AutoDMA**, the rings' position, which runs
-  on whatever AutoDMA does; the emulator reset it when AutoDMA was written.
-- **What's played stays in the buffer.** The emulator zeroed each sample as it played it, so
-  that an underrun would be silent; on a PS2 the old block plays again.
+  on whatever AutoDMA does.
+- **What's played stays in the buffer.**
 - **With the transfer address left at 0x2400**, before the probe set it as libsd does, each
   block landed 32 halfwords early, its first 32 left samples at the end of the other half's right
   side. Measured once, not modelled: libsd always sets it to 0.
@@ -303,6 +270,34 @@ was seen four times. Core 1's attributes always have bit 0 set.
 
 The BIOS's menu, *observed*, plays on core 1, keying on voices across both halves of `KON`, and
 its effect volume climbs from 0 to 0x13D2 over a second, so part of its swell is the reverb.
+
+## In the emulator
+
+What the emulator does with what's above, kept apart from it: none of this is the console's.
+How closely it matches each suite is in [accuracy-status.md](../accuracy-status.md).
+
+**Status and attributes.** `STATX` is zero after enabling, loses bit 7 when the attributes pick a
+transfer mode, and gains it when the DMA channel finishes. Port transfers finish at once, so bit
+10 stays clear. Both cores' `STATX` at rest match the console.
+
+### What the emulator takes from the PlayStation, unmeasured
+
+No game measured uses these but pitch modulation, seen four times, so they're psx-spx's:
+
+- **Pitch** past 0x3FFF becomes 0x4000. With PMON, the previous voice's output, plus 0x8000,
+  scales the step, with psx-spx's sign glitch for pitches past 0x7FFF. Voice 0 can't be
+  modulated. *Measured* against this once, by `spu-games`' modulated test: voice 1 at pitch
+  0x0C00 reading silence, keyed on with voice 0 playing a square wave at 0x1000. The rates come
+  out right, a halfword about every 3 samples while voice 0 is high and about 29 samples while
+  it's low, every 112 samples, but the emulator's slow stretches fall a few samples off where
+  voice 1 is reading: 75 of 397 readings differ. Perhaps the modulation uses voice 0's output a
+  sample late or early; not modelled yet.
+- **Noise** is one 16-bit shift register a core, clocked by the attributes' shift and step, and a
+  voice in NON plays it in place of its samples while still stepping through them, so its end
+  flags and address carry on.
+- **Volume sweeps**, for voices and the master volume, step as an envelope does, from wherever the
+  volume was, whether the voice plays or not, and a voice's current volume reads back at offsets
+  0xC and 0xE.
 
 ## Open
 

@@ -16,7 +16,8 @@ Each fact says how it's known:
 - **Unverified:** taken from memory of other emulators, and good enough for the BIOS and games so
   far.
 
-Where the emulator does something other than the console, or something worth knowing, it says so.
+What the emulator does with each of these is kept apart, at the end, under
+["In the emulator"](#in-the-emulator).
 
 ## The console, and how it's measured
 
@@ -104,13 +105,6 @@ What that says:
   after 6, but another load, even from the same line, waits for the whole line.
 - **The ROM is slow uncached:** 33 cycles a load or a fetch through KSEG1, where the IOP boots.
 
-*In the emulator,* `src/iop/iop_timing.h` charges all of this in both machines, and
-`scripts/iop-timing` gives the console's figures to within 10% everywhere but one: a miss followed
-only by work that doesn't need it, 2.53 an instruction against 2.26, as the fill's 10 cycles are
-fitted to the chains of loads, which run within 2%. Taken without measuring: both caches
-direct-mapped, the instruction cache's lines 16 bytes as the data cache's are, the ROM's lines
-when they're cached, and stores to registers as main memory's.
-
 Because the IOP boots from the ROM through KSEG1, its boot takes the console's time, and
 everything after it starts later than when every instruction cost a cycle: the BIOS menu reaches
 `rom1:DVDID` 1.5 s in where it had taken 0.7 s, and the disc boots load their programs 1.65 s
@@ -148,18 +142,6 @@ later.
 Before the core's timing was modelled these were 15% to 30% short, and no latency between the CPUs
 fitted them: what had looked like the SIF's latency was mostly the IOP's speed.
 
-*In the reference,* what the IOP sends the EE arrives a fixed latency late, 512 EE cycles. These
-round trips can't measure it: from 8 cycles to 1,024 the SIF command takes 6,006 cycles and an RPC
-18,912 to 19,208, and only from about 2,048 do they grow (10,845 and 19,024 at 2,048; 15,411 and
-37,828 at 8,192). The IOP may run up to the latency behind the EE, so a reply it sends while
-behind reaches the EE about when the EE gets there, however long the latency is, as long as the
-EE doesn't need it sooner. The mailbox goes through the registers, which the EE reads with the
-IOP at its own time, and doesn't depend on it at all. So what's left, the command 5% and an RPC
-4% slower here than on the console, lies in the two CPUs' software and timing, not the SIF. And
-512 stays: below it the reference slows (1.5 billion cycles of the BIOS menu took 23 s at 512,
-29 s at 128 and 51 s at 32, with the same picture), and above it the round trips begin to
-stretch.
-
 ## Watching the IOP's software
 
 Two ways of seeing what the IOP's modules do, which the emulator uses:
@@ -178,12 +160,10 @@ Two ways of seeing what the IOP's modules do, which the emulator uses:
 
 - **A channel's `BCR` can be written as two halfwords.** *Observed.* CLEARSPU writes the block
   size and count separately, so a register that kept only the last write saw `0x00300000`, a
-  12 MB transfer. The emulator merges partial writes into a channel's registers, but not into the
-  global ones, as `DICR`'s flags clear on a write of 1.
+  12 MB transfer.
 - **There's a register block one past the twelve channels, at `0x1F801560`.** *Observed.* Sega
   Genesis Collection's own SIFMAN reads it before starting SIF0, and skips the transfer unless it
-  reads 0; the BIOS's doesn't. ps2tek doesn't describe it. The emulator reads it as 0 and ignores
-  writes.
+  reads 0; the BIOS's doesn't. ps2tek doesn't describe it.
 - **Channels with nothing behind them still have to finish.** *In the emulator,* a channel with no
   device behind it finishes after the time its `BCR` implies, without moving data, and warns once.
 
@@ -198,8 +178,7 @@ their replies.
 - **The status must be there as soon as the start bit is set.** *Observed.* SIO2MAN writes the
   start, reads `RECV1`, `RECV2` and `RECV3` straight away, and handles the interrupt after. Status
   given only at the end of a transfer reads as zero, "everything answered", and MTAPMAN then
-  believes in a multitap with no slots. The emulator works out the results on the start write and
-  only delays the interrupt. How long a console takes isn't known, only that the BIOS depends on
+  believes in a multitap with no slots. How long a console takes isn't known, only that the BIOS depends on
   this.
 - **The queue stops at the first empty slot.** *Observed.* SIO2MAN doesn't clear the queue, so
   running all 16 slots reruns stale commands from longer transfers.
@@ -232,12 +211,12 @@ it was in to digital mode, through config mode's queries, to analog with pressur
 commands outside config mode and commands no driver sends, reads a port with no pad, and puts the
 pad back in digital mode.
 
-Every reply in config mode is as the emulator had it: the model (0x45, a DualShock 2, saying
+Every reply in config mode is as other emulators have it: the model (0x45, a DualShock 2, saying
 whether it's analog), the act and comb tables (0x46 and 0x47), the modes (0x4C), the mask (0x41),
 setting the mode (0x44), mapping the motors (0x4D, six 0xFF), enabling pressures (0x4F), and the
 pressure buttons' VREF (0x40, `00 00 02 00 00 5A`). The last two were from documentation, for
 Gran Turismo 4's pad driver. So are reads in digital, analog and pressure modes, with the
-pressures of untouched buttons all 0. What the emulator had otherwise:
+pressures of untouched buttons all 0. What they don't have:
 
 #### How many bytes the pad answers
 
@@ -245,12 +224,11 @@ A pad answers as many bytes as its reply has, and no more: 5 for a read in digit
 analog mode, 21 with pressures, and 9 for anything in config mode. Past them, the line rests at
 0xFF. A transfer longer than the reply sets the command's bit in `RECV1`, as a missing device does
 (0x1D100 for the first command), so `RECV1` reads 0x1100 only when every command was answered in
-full. The emulator had answered every byte, with 0 past the reply, and never flagged a short one.
+full.
 
 #### Config commands outside config mode
 
 Outside config mode, a config command gets the pad's mode byte back and nothing more: `FF 41 FF`.
-The emulator had answered with config mode's byte, 0xF3, and 0x5A.
 
 #### Commands no driver sends
 
@@ -288,16 +266,12 @@ then any data and its checksum, an XOR, then the terminator: a probe is 4 bytes,
 read address 9, a read 6 more than its data. A reply ending in 0x66 is an error (*observed* in
 MCMAN). Asking for the terminator answers `FF FF 2B term term`, and setting it ends with the new
 one. The specs are 512-byte pages, 16 to a block, 16384 pages.
-
-The emulator had answered 0 while the command went out, lost the terminator request's acknowledge
-under the terminator, and ended a set with the old one; all three are fixed, and the rest matched.
 Its replies were first read out of SECRMAN and MCMAN in the ROM, where the acknowledge's place
 differed from memory.
 
 **MagicGate** is stubbed. *Observed.* Each of MCMAN's `0xF0` authentication steps has its own
 shape: steps 1, 2, 4, 0xF, 0x11 and 0x13 send data, 6, 7 and 0xB take data, and the rest only
-acknowledge. SECRMAN asks the drive to verify the card with S commands `0x80` to `0x8F` and tests
-only the first result byte, so the emulator answers all of them with zeros and any card passes.
+acknowledge. SECRMAN asks the drive to verify the card with S commands `0x80` to `0x8F` and tests only the first result byte.
 Software that wants a real signature won't get one. None of it is probed: it would talk to the
 console's card, and it's copy protection.
 
@@ -315,8 +289,7 @@ type at `0x1F40200F` from the EE.
 CDVDMAN does, with interrupts off: the controller's version (0x03 with 0x00), the clock (0x08), the
 model (0x17), the question about DVDs CDVDMAN asks at boot (0x15), and the console's settings,
 opened for reading, a block read and closed (0x40, 0x41, 0x43). Every command finishes, with the
-status register's bits before and after and the number of result bytes as the emulator gives
-them.
+status register's bits before and after and the number of result bytes.
 
 The values are the console's own, and this one is another model than the emulator's BIOS, so they
 aren't compared: its controller is version 1.2.4 (`01 02 04 00`), against the emulator's
@@ -347,8 +320,7 @@ What it was waiting for is boot certification: S command 0x1A, with four bytes f
 `rom0:ROMVER`, the version's two numbers and the region and type letters (1, 10, `A`, `C` here).
 The browser sends it at power-on; booting into ps2link skipped it. After it the N status reads
 0x4A, ready, and stays so until the console is turned off. The command answers 0 on this console,
-though it worked; the emulator answers 1, and doesn't require it before reads, as the browser
-certifies at boot anyway. The disc suite certifies first, so it works however the console was
+though it worked. The disc suite certifies first, so it works however the console was
 started.
 
 ### Booting a disc
@@ -356,8 +328,7 @@ started.
 - **A disc's key spells out its boot program.** *Observed.* OSDSYS reads the disc key twice, in
   modes 75 and 3075, and rejects a key whose first five bytes are zero or differ between reads. It
   then rebuilds a name such as `SLUS_123.45` from the key's bits, to compare with `BOOT2` in
-  `SYSTEM.CNF`. A disc image has no key, so the emulator works it out from that file, as the drive
-  does when a disc goes in. The program's name has to have that form, so a disc can't boot
+  `SYSTEM.CNF`. The program's name has to have that form, so a disc can't boot
   `MYGAME.ELF`. The comparison with `SYSTEM.CNF` is inferred from the routine beside the key
   check, and hasn't been tried with a mismatch.
 - **The drive decodes the PS2 logo as it reads it.** *Observed.* A disc's first 12 sectors hold
@@ -365,7 +336,7 @@ started.
   before reading them, and the drive hands back the sectors decoded: with bit 0 set, each byte
   XORed with that key byte, and with bit 1, then rotated right by bits 4 to 6. The bits are
   PCSX2's; the logo needs only the XOR. Whether the drive decodes a DVD sector's header as well as
-  its data hasn't been tried; the emulator decodes the data alone.
+  its data hasn't been tried.
 - **On a DVD, the path table is at sector 257.** *Observed.* CDVDMAN ignores the path table's
   location in the volume descriptor. A homemade image without one there falls back to the menu,
   though the same files boot as a CD.
@@ -438,9 +409,8 @@ and the first and last sectors' 12-byte headers and 4-byte EDCs, which hold none
   Reed-Solomon check over GF(2^8) (field polynomial x^8 + x^4 + x^3 + x^2 + 1, code (x + 1)(x +
   a)), then six bytes of copyright management, all 0. After the 2048 bytes of data comes the
   EDC, a CRC over everything before it, with the polynomial x^32 + x^31 + x^4 + 1, from 0, most
-  significant bit first. Every header and EDC read matches these. The emulator had PCSX2's
-  flags byte of 0x20, and zeros for the IED and the EDC. 0x20 is the flag for a reflectivity of
-  40% or less, which a dual-layer disc has, so the emulator keeps it for those, unmeasured.
+  significant bit first. Every header and EDC read matches these. 0x20 is the flag for a reflectivity of
+  40% or less, which a dual-layer disc has.
 - **Streaming pauses every 64 sectors, by the speed byte.** Runs of 16-sector reads in order
   after a one-sector seek take about 1.7 ms each, except the first, 5 to 10 ms, as the window
   fills, and every fourth from the third: the read of sectors 48 to 63 past the seek, then 112
@@ -452,11 +422,10 @@ and the first and last sectors' 12-byte headers and 4-byte EDCs, which hold none
   | 0x83 | 38, then 14 to 17 | 31, then 5.5 | 30, then none |
 
   At 0x83 that's 7 MB/s near the inside and 12 in the middle, and streaming outruns the reads
-  further out. At 0x02 it's slower farther out: 6.5, 4.2 and 3 MB/s. The emulator streams these
-  at 2 ms a read.
+  further out. At 0x02 it's slower farther out: 6.5, 4.2 and 3 MB/s.
 - **64-sector reads are slower than at the BIOS's speed:** after a seek of 2,048 sectors back,
   117 to 120 ms at the inside and 127 to 130 in the middle, at both speeds, and the next 64 in
-  69 to 75 ms, where 0x06 took 57. The emulator gives 86 and 59.
+  69 to 75 ms, where 0x06 took 57.
 - **Changing speed costs a seek:** 100 ms to 0x02 and 205 ms to 0x83 here. Seeks themselves
   take about what they did with 0x06.
 
@@ -468,20 +437,44 @@ through CDVDMAN, with the drive's status before and after.
 
 - **A DVD's table of contents is PCSX2's layout, with an EDC.** Of its 2064 bytes, the first
   2060 match PCSX2's, the physical format information with the first layer's last sector, and
-  the last four are an EDC over them, as a sector's is. The emulator had 0 there. It takes 1.5 to
+  the last four are an EDC over them, as a sector's is. It takes 1.5 to
   1.7 s when the drive has to spin up first, and 144 ms when it doesn't. A CD's table, in the
   emulator, is PCSX2's too, unmeasured: first and last tracks and the lead-out, then each track's
   type (0x41 for mode 1, 0x61 for mode 2, 0x01 for audio) and start, in BCD minutes, seconds and
   frames from 00:02:00, track n at byte 10n + 30.
 - **A seek on its own takes 45 ms less than a read's,** and 8.5 ms at least: 8.5 ms for 15
   sectors, 23 for 983, 126 for 300,000. The drive is left there with nothing read, so the read
-  that follows still takes 50 to 70 ms, the shortest seek. The emulator had seeks done at once,
-  and the drive not moved.
+  that follows still takes 50 to 70 ms, the shortest seek.
 - **A pause takes 2 to 3 ms when the drive is already paused.** Status 0x0A after.
 - **A stop takes 890 ms and leaves the drive status at 0.** What comes next spins the drive up:
   a pause 1.5 s, a table of contents 1.5 s. A read of the last sector read before the stop,
-  though, comes back in 1.3 ms. A standby from paused takes 300 ms. The emulator keeps the status
-  at 0x0A and doesn't stop; no game measured sends a stop or a standby, so it's left so.
+  though, comes back in 1.3 ms. A standby from paused takes 300 ms.
+
+### Disc images
+
+## In the emulator
+
+What the emulator does with what's above, kept apart from it: none of this is the console's.
+How closely it matches each suite is in [accuracy-status.md](../accuracy-status.md).
+
+**The core's timing.** `src/iop/iop_timing.h` charges all of this in both machines, and
+`scripts/iop-timing` gives the console's figures to within 10% everywhere but one: a miss followed
+only by work that doesn't need it, 2.53 an instruction against 2.26, as the fill's 10 cycles are
+fitted to the chains of loads, which run within 2%. Taken without measuring: both caches
+direct-mapped, the instruction cache's lines 16 bytes as the data cache's are, the ROM's lines
+when they're cached, and stores to registers as main memory's.
+
+**Round trips from the EE.** In the reference, what the IOP sends the EE arrives a fixed latency late, 512 EE cycles. These
+round trips can't measure it: from 8 cycles to 1,024 the SIF command takes 6,006 cycles and an RPC
+18,912 to 19,208, and only from about 2,048 do they grow (10,845 and 19,024 at 2,048; 15,411 and
+37,828 at 8,192). The IOP may run up to the latency behind the EE, so a reply it sends while
+behind reaches the EE about when the EE gets there, however long the latency is, as long as the
+EE doesn't need it sooner. The mailbox goes through the registers, which the EE reads with the
+IOP at its own time, and doesn't depend on it at all. So what's left, the command 5% and an RPC
+4% slower here than on the console, lies in the two CPUs' software and timing, not the SIF. And
+512 stays: below it the reference slows (1.5 billion cycles of the BIOS menu took 23 s at 512,
+29 s at 128 and 51 s at 32, with the same picture), and above it the round trips begin to
+stretch.
 
 ### How the emulator times a DVD's reads
 
@@ -508,9 +501,7 @@ The disc suite scores each read's time: 84 of its 108 are within a quarter of th
 With these times a game loads as late as on a console, and input that was timed against a fixed
 read time lands on other screens: the game recipes wait for what the game does instead.
 
-### Disc images
-
-*In the emulator,* `--disc` takes an `.iso` of 2048-byte sectors, a `.bin` of raw 2352-byte ones,
+**Disc images.** `--disc` takes an `.iso` of 2048-byte sectors, a `.bin` of raw 2352-byte ones,
 found by the sync pattern at its start, or a `.cue` sheet over one or more `.bin` files, with
 tracks in modes 1 and 2, audio, pregaps the files leave out, and INDEX 00 before INDEX 01. A CD
 read can ask for 2328 bytes a sector, from the data on, or 2340, from the header; for an image
@@ -518,6 +509,24 @@ with only the data, the sync, header and form 1 subheader are made up around it.
 image holds both layers in turn: the first layer's volume descriptor gives its size, and the
 second starts with a volume descriptor of its own, as PCSX2 finds it. Reads from the second layer
 report layer 1 and number its sectors from 0x30000 again.
+
+**DMA.** The emulator merges partial writes into a channel's registers, but not into the global ones, as `DICR`'s flags clear on a write of 1.
+
+**DMA.** The emulator reads the register ps2tek doesn't describe as 0 and ignores writes to it.
+
+**SIO2.** The emulator works out a transfer's results on the start write and only delays the interrupt.
+
+**Boot certification.** The emulator answers 1 to boot certification, and doesn't require it before reads, as the browser certifies at boot anyway.
+
+**Booting a disc.** The emulator decodes a DVD sector's data alone, not its header.
+
+**The table of contents, and the drive's other commands.** After a stop or a standby the emulator keeps the status at 0x0A and doesn't stop; no game measured sends either, so it's left so.
+
+**The memory card.** SECRMAN's S commands `0x80` to `0x8F`, which verify a card, are all answered with zeros, so any card passes.
+
+**Booting a disc.** A disc image has no key, so the emulator works it out from `SYSTEM.CNF`, as the drive does when a disc goes in.
+
+**Reading as a game does.** The emulator keeps PCSX2's flags byte of 0x20 for dual-layer discs, unmeasured.
 
 ## Open
 
