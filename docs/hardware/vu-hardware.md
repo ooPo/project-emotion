@@ -254,12 +254,32 @@ truncated quotient in half, SQRT in a quarter and RSQRT in half (`values-div`, `
   that's a digit of −1 chosen when twice the remainder is below −0.75, in units of the
   mantissa; for 4, 8 and 16 the same test at −0.875, −0.9375 and −0.96875.
 
-A radix-2 division with digits of −1, 0 and 1, chosen by comparing twice the remainder with
-±0.75, agrees with 93% of random quotients, and no pair of thresholds does for any one divisor
-(`efu-divider-thresholds.py`: 16 to 85 misses in 500). Keeping the remainder in carry-save form,
-with the digit chosen from a few of its top bits, does no better in any arrangement tried. So the
-rule that picks a digit isn't found. SQRT's errors run from −0.92 to +0.46 of a last place, as a
-quotient's from 1 up do.
+- **The EE's FPU has the same divider.** DIV.S gives what the VU's DIV gives in 20,000 pairs,
+  and SQRT.S and RSQRT.S what SQRT and RSQRT give in 4,000 each, without a difference
+  (`tests/hardware/fpu_div_probe.c`). The FPU answers 64,000 divisions in a few seconds, so the
+  rest of this was measured through it.
+- **The final remainder runs from −0.92 to +0.91 of the divisor,** over 640,000 quotients
+  (`efu-divider-extremes.py`): digits of −1, 0 and 1, two bits' worth to a step at most, since a
+  radix-4 division with digits to ±2 keeps within two thirds.
+- **Its choice isn't a function of the remainder and the divisor.** No thresholds fit one
+  divisor, in radix 2 (`efu-divider-thresholds.py`: 16 to 85 misses in 500) or radix 4 with six
+  (`efu-divider-radix4.py`: 47 to 113 in 1,500). Something the remainder's value doesn't hold
+  decides the close ones, as the split of a remainder kept in carry-save form would.
+- **Dividing by 1.5 shows it.** A quotient there ends a third or two thirds of a last place past
+  its floor, and the divider gives the nearer in all but 1,172 of 320,000, each a third rounded
+  up. Every one of those has no two zeros together in the quotient's last 15 bits or more, and
+  none of 53,000 with a shorter such run is one (`efu-divider-by-1.5-runs.py`): the divider is
+  carrying something along for about 14 steps. A radix-2 division in carry-save form, its digit
+  from the top bits of the sum and carry words each cut to 2 fraction bits, +1 from an estimate
+  of 0.75 and −1 below −1, makes exceptions from exactly 15 bits on as well
+  (`efu-divider-carry-save.py`), and every one a PS2 makes, but 2.6 times too many: a PS2 makes
+  fewer the more zeros the run has.
+
+So the divider is a radix-2 SRT kept in carry-save form, or near it, and one detail of how its
+carries settle isn't found: adding the divisor back seems to disturb them, where in the model
+only subtracting does. The simplest model, exact comparisons with ±0.75, agrees with 93% of
+random quotients, and the carry-save ones with no more. SQRT's errors run from −0.92 to +0.46
+of a last place, as a quotient's from 1 up do.
 
 ## XGKICK's pace
 
@@ -317,8 +337,9 @@ VU1 is stopped, or the menu draws nothing. Not measured on the console.
 ## Open
 
 - **How the divider picks its digits** ("The divider"): DIV, SQRT and RSQRT, and with them ERCPR,
-  ERSQRT, ERSADD, ERLENG, ESQRT and ELENG, are the truncated result or one more, and which isn't
-  known. Whether the EE's FPU divides the same way hasn't been asked.
+  ERSQRT, ERSADD, ERLENG, ESQRT and ELENG, and the EE FPU's DIV.S, SQRT.S and RSQRT.S, are the
+  truncated result or one more, and which isn't known past a carry-save model that makes a
+  PS2's exceptions and others besides.
 - **How EATAN reduces its argument**, near everywhere where the manual's series is near only
   around 1.
 - **EEXP,** within 17 in the last place, and ESIN's one result in 480.

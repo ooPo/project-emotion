@@ -77,3 +77,28 @@ def ask_q(kind, inputs, emulator=False):
             out += [vp.word(memory, PER + i) for i in range(len(c))]
     pickle.dump(out, open(kept, "wb"))
     return out
+def ask_fpu(kind, pairs):
+    """The EE FPU's DIV.S (a / b), SQRT.S (root of b) or RSQRT.S (a over the root of b) on the console,
+    through tests/hardware/fpu_div_probe.c: pairs of words in, a list of result words out."""
+    import subprocess
+    pairs = [tuple(p) for p in pairs]
+    key = hashlib.sha1(("fpu" + kind + repr(pairs)).encode()).hexdigest()[:16]
+    kept = KEEP / f"fpu-{kind}-{key}.pkl"
+    if kept.exists(): return pickle.load(open(kept, "rb"))
+    work = pathlib.Path("build/fpudiv"); work.mkdir(parents=True, exist_ok=True)
+    elf = work / "fpu_div_probe.elf"; src = pathlib.Path("tests/hardware/fpu_div_probe.c")
+    if not elf.exists() or elf.stat().st_mtime < src.stat().st_mtime:
+        subprocess.run(["scripts/ps2dev", "sh", "-c",
+                        "mips64r5900el-ps2-elf-gcc -O2 -G0 -Wall -D_EE -I$PS2SDK/ee/include -I$PS2SDK/common/include "
+                        "-T$PS2SDK/ee/startup/linkfile -L$PS2SDK/ee/lib -Wl,-zmax-page-size=128 "
+                        "tests/hardware/fpu_div_probe.c -o build/fpudiv/fpu_div_probe.elf -lkernel"], check=True)
+    code = {"div": 0, "sqrt": 1, "rsqrt": 2}[kind]
+    (work / "fpu.in").write_bytes(struct.pack("<I", len(pairs)) + b"".join(struct.pack("<3I", code, a, b) for a, b in pairs))
+    (work / "fpu.out").unlink(missing_ok=True)
+    r = subprocess.run(["scripts/ps2link", "--reset", "--host", "192.168.1.251", "--root", str(work), "--marker",
+                        "fpu_div_probe finished", "--timeout", "60", "fpu_div_probe.elf"], capture_output=True, text=True)
+    raw = (work / "fpu.out").read_bytes()
+    out = list(struct.unpack(f"<{len(raw) // 4}I", raw))
+    assert len(out) == len(pairs), (r.stdout[-300:], r.stderr[-300:])
+    pickle.dump(out, open(kept, "wb"))
+    return out

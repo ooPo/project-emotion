@@ -2868,6 +2868,13 @@ A radix-2 model with that threshold matches 93% of random quotients, and nothing
 all. The emulator is unchanged: a rule that's right 93% of the time would move every game's
 numbers once now and again when the real one is found.
 
+The EE's FPU turned out to have the same divider, result for result, which made asking quick, and
+dividing by 1.5 gave the clearest sight of it: the divider gives the nearer neighbour but for
+one case in 270, and each of those has a quotient whose last 15 bits or more hold no two zeros
+together. A radix-2 division kept in carry-save form does the same from the same length, makes
+every exception a PS2 makes, and 2.6 times as many again. So the kind of divider is known and
+one detail of it isn't.
+
 ## Still unexplained
 
 Each part's open questions are kept with what's known of it:
