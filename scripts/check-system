@@ -11,8 +11,9 @@ is missing: a ROM from roms/, or the toolchain.
 
 The reference (--reference, docs/layers.md) is what's held to recorded hashes, in
 tests/system/hashes.txt: one thread, interpreted, with every timing measured on a PS2, exact
-floats and the software GS. --update records its current ones after a change that's meant to
-alter them. Its checks are the BIOS menu, a CD and a DVD booting, raw sectors through a cue sheet,
+floats and the software GS. After a change that's meant to alter them, scripts/re-record shows
+how each frame changed, from the pictures kept in build/frames, and records the new hashes;
+--update records them without looking. Its checks are the BIOS menu, a CD and a DVD booting, raw sectors through a cue sheet,
 which must read as the plain image does, the PS2 logo shown from a disc's own (disc-logo), a state
 saved partway and resumed, the samples and the MPEG player's pictures. disc-logo-play is held to
 the reference's logo hash, as the frame is the same.
@@ -56,6 +57,7 @@ import time
 
 sys.dont_write_bytecode = True
 import outcome  # noqa: E402, after the line above
+import frames  # noqa: E402
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 BUILD = os.environ.get("PS2EMU_BUILD", "release")  # Which preset's build to run
@@ -114,13 +116,23 @@ def run_emulator(*arguments, log):
     """Runs the emulator, and returns its output with the frame's hash."""
     # The reference chooses its own engines; see docs/layers.md.
     engine = [] if "--reference" in arguments else ENGINE
+    # The last frame is always written, and kept under its hash for scripts/re-record.
+    arguments = [str(argument) for argument in arguments]
+    if "--dump-frame" in arguments:
+        picture = pathlib.Path(arguments[arguments.index("--dump-frame") + 1])
+    else:
+        picture = pathlib.Path(log).with_name(pathlib.Path(log).stem + "-last.ppm")
+        arguments = ["--dump-frame", str(picture), *arguments]
+    picture.unlink(missing_ok=True)
     with open(log, "wb") as file:
-        subprocess.run([EMULATOR, *engine, *map(str, arguments)], stdout=file,
+        subprocess.run([EMULATOR, *engine, *arguments], stdout=file,
                        stderr=subprocess.STDOUT, check=False)
     text = pathlib.Path(log).read_text(errors="replace")
     if "stopped:" in text:
         raise Failure(re.search(r"stopped:.*", text).group())
     found = re.search(r"^frame \d+x\d+ hash (0x[0-9a-f]+)", text, re.MULTILINE)
+    if found:
+        frames.keep(picture, found.group(1))
     return text, found.group(1) if found else None
 
 
@@ -131,6 +143,7 @@ def need_settings():
 
 def check_hash(name, value, expected, actual, what="frame hash"):
     actual[name] = value
+    frames.note("system", name, value)
     if name not in expected:
         raise Skip(f"{value}, which isn't recorded yet")
     if expected[name] != value:

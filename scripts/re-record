@@ -1,0 +1,116 @@
+#!/usr/bin/env python3
+"""Shows how the frames behind changed hashes changed, and records the new hashes.
+
+usage: re-record [--record] [--run] [--only scenes|system]
+
+scripts/benchmark and scripts/check-system hold frames to the hashes in tests/system, and after
+a change that's meant to move pictures they fail. This says what moved: for each hash that
+changed, how many pixels differ from the frame the recorded hash stood for and by how much, with
+the two frames and where they differ side by side in build/re-record/<name>.png to look at.
+
+It uses what the two scripts gave when they last ran, as in scripts/check, if that was since the
+emulator was built; --run runs them first, and it says which checks haven't run since.
+--record then writes the new hashes into tests/system, without running anything again.
+
+A frame whose recorded picture isn't kept, as none was before 2026-11-28, can only be shown as it
+is now. Values that aren't frames, as the cycle a disc's program loads at, are shown as numbers.
+"""
+
+import argparse
+import pathlib
+import subprocess
+import sys
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+import frames  # noqa: E402, after the line above
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+EMULATOR = ROOT / "build/release/src/ps2emu"
+OUT = pathlib.Path("build/re-record")
+FAMILIES = {
+    "scenes": (pathlib.Path("tests/system/scenes.txt"), ["scripts/benchmark"]),
+    "system": (pathlib.Path("tests/system/hashes.txt"), ["scripts/check-system"]),
+}
+
+
+def read(path):
+    if not path.exists():
+        return {}
+    return dict(line.split() for line in path.read_text().splitlines() if line.strip())
+
+
+def write(path, values):
+    path.write_text("".join(f"{name} {values[name]}\n" for name in sorted(values)))
+
+
+def show(name, old, new):
+    """One changed value, as a line, with its picture written if it's a frame."""
+    if not new.startswith("0x"):
+        return f"{name}: {old} became {new}"
+    after = frames.kept(new)
+    before = frames.kept(old) if old else None
+    if after is None:
+        return f"{name}: {old} became {new}; its picture wasn't kept"
+    picture = OUT / f"{name}.png"
+    if before is None:
+        frames.side_by_side(picture, [after])
+        what = "a new check" if old is None else "the recorded frame's picture isn't kept"
+        return f"{name}: {what}; as it is now in {picture}"
+    found = frames.differences(before, after)
+    if found is None:
+        frames.side_by_side(picture, [after])
+        return (f"{name}: the frame was {before[0]}x{before[1]} and is {after[0]}x{after[1]}; "
+                f"as it is now in {picture}")
+    differing, worst, sizes, where = found
+    frames.side_by_side(picture, [before, after, (after[0], after[1], where)])
+    return (f"{name}: {differing:,} of {after[0] * after[1]:,} pixels differ, the worst by {worst}: "
+            f"{sizes[0]:,} by 1, {sizes[1]:,} by 2 to 4, {sizes[2]:,} by 5 to 16, {sizes[3]:,} by "
+            f"more; before, after and where in {picture}")
+
+
+def main():
+    parser = argparse.ArgumentParser(usage=__doc__.split("usage: ")[1].split("\n")[0])
+    parser.add_argument("--record", action="store_true")
+    parser.add_argument("--run", action="store_true")
+    parser.add_argument("--only", choices=list(FAMILIES))
+    options = parser.parse_args()
+    families = [options.only] if options.only else list(FAMILIES)
+    if not EMULATOR.exists():
+        sys.exit("build the release preset first")
+    built = EMULATOR.stat().st_mtime
+    OUT.mkdir(parents=True, exist_ok=True)
+
+    changed = stale = 0
+    for family in families:
+        path, command = FAMILIES[family]
+        if options.run:
+            print(f"running {command[0]}...", flush=True)
+            subprocess.run([sys.executable, "-B", *command], cwd=ROOT, stdout=subprocess.DEVNULL,
+                           check=False)
+        recorded = read(path)
+        latest = frames.latest(family)
+        fresh = {name: value for name, (value, when) in latest.items() if when >= built}
+        old = sorted(name for name in recorded if name not in fresh)
+        moved = {name: value for name, value in fresh.items() if recorded.get(name) != value}
+        print(f"{path}: {len(moved)} of {len(recorded)} changed" +
+              (f", {len(old)} not run since the emulator was built" if old else ""))
+        for name in sorted(moved):
+            print("  " + show(name, recorded.get(name), moved[name]), flush=True)
+        if old:
+            print("  not run since the build: " + ", ".join(old))
+        changed += len(moved)
+        stale += len(old)
+        if options.record and moved:
+            write(path, {**recorded, **moved})
+            print(f"  recorded {len(moved)} in {path}")
+
+    if changed and not options.record:
+        print("\nlook at the pictures, then `scripts/re-record --record` records these")
+    if stale and not options.run:
+        print("\n--run runs the checks that haven't run since the build")
+    sys.exit(0)
+
+
+if __name__ == "__main__":
+    main()

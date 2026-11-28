@@ -66,6 +66,16 @@ the interpreter and the JIT and compare everything, the VU's down to its cycle c
 passes too easily, a deliberate mistake in the code it covers should make it fail, and if it
 doesn't, the generator needs widening.
 
+**When pictures are meant to change:** `scripts/re-record`. The system checks and the scenes
+hold frames to hashes, which say that a picture changed and nothing of how. Both scripts keep
+every frame they hash in `build/frames`, under its hash, so after a `scripts/check` that failed
+on pictures, `scripts/re-record` says for each changed hash how many pixels differ from the
+frame the recorded hash stood for, and by how much, and writes the two frames and where they
+differ side by side to `build/re-record/<name>.png`. Look at those; `scripts/re-record --record`
+then writes the new hashes, without running anything again. It uses the checks' last runs if
+they were since the emulator was built, and `--run` runs them first. `--update` on either script
+still records blind.
+
 **System checks:** `scripts/check-system`, needing the BIOS in `bios/`. In the reference, it
 boots the BIOS to its menu and checks its sound, boots CD and DVD images it makes on the fly
 (`scripts/make_test_disc.py`), runs gsKit samples and a `libmpeg` stream it makes

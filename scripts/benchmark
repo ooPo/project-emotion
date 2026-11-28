@@ -20,8 +20,9 @@ as drawing that fell behind once did, unseen, until the run ended.
 Each run also checks what the game did in guest time: the pictures it showed per second, which
 host speed can't show, and its last frame, which must match the hash recorded for the scene in
 tests/system/scenes.txt with any number of threads. The frame is saved as frame.png beside the
-run's log. --update records new hashes, after a change that's meant to alter them; check the
-frames by eye first.
+run's log, and kept under its hash in build/frames, so that after a change that's meant to
+alter frames scripts/re-record can show how each changed and record the new hashes. --update
+records them without looking.
 
 --realtime runs the realtime machine (docs/realtime-mode.md) from the same states, its logs and
 frames in a realtime folder in each scene's, and its rows marked +realtime in the engine column.
@@ -58,6 +59,7 @@ from dataclasses import dataclass
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import outcome  # noqa: E402, after the line above
+import frames  # noqa: E402
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 WORK = pathlib.Path("build/bench")
@@ -372,6 +374,10 @@ def main():
                     verdict = "CHANGED"
                     changed = True
                 recorded[benchmark.name] = r["hash"]
+                if not options.realtime and not options.lookahead:
+                    # For scripts/re-record: the picture, and what the scene gave
+                    frames.keep(files_for(benchmark, layout)[0] / "frame.ppm", r["hash"])
+                    frames.note("scenes", benchmark.name, r["hash"])
                 print(f"{benchmark.name:22}{layout:10}{r['seconds']:7.1f}s{r['speed']:7.1f}%"
                       f"{r['pictures']:8.1f}{ee:5.0f}%{running.get('IOP', 0.0):5.0f}%"
                       f"{running.get('graphics', 0.0):5.0f}%{running.get('GS', 0.0):5.0f}%"
