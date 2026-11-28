@@ -36,6 +36,12 @@ got worse or are new, and fails if one got worse or the renderers disagree. It l
 system checks and the scenes, which only say that pictures moved, so a commit still wants the
 whole of `scripts/check`, and the status page written again if suites moved.
 
+**The status page:** `scripts/accuracy-status --fast-paths` takes four minutes from nothing,
+half of it the IPU's suites. It keeps each script's results in `build/accuracy-status` under a
+digest of the program the script runs and of the scripts and kept answers, so writing the page
+again on the same build takes a second, a change outside the GS leaves the GS's suites kept,
+and `scripts/gs-check` and the page share what either has run.
+
 **Before a commit:** `scripts/check` checks the formatting, builds the release preset and runs the
 unit tests, the system checks and the benchmark scenes below, one after another, in about 8 minutes, and says which
 passed. `scripts/check --full` adds the slow ones, in about 34 minutes: the unit tests under both

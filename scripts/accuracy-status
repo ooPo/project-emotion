@@ -1,13 +1,19 @@
 #!/usr/bin/env python3
 """Writes docs/accuracy-status.md: every saved hardware probe, and how closely the emulator matches.
 
-usage: accuracy-status [--fast-paths] [--only <family>] [--output <file>]
+usage: accuracy-status [--fast-paths] [--fresh] [--only <family>] [--output <file>]
 
 Runs every probe script offline, against the PS2's answers kept in tests/hardware/results, through
 the reference (--reference: one thread, interpreted, with the EE's measured timing, exact floats
 and the GS drawing on the CPU), and collects the result each suite reports (the scripts' --report). Any saved result no script
 reported, such as the disc suites, which need the image of the disc that was in the console, is
-listed as not run. Takes a minute or two, the suites of each family running at once.
+listed as not run. Takes two minutes, and four with --fast-paths, half of it the IPU's suites.
+
+A script's results are kept in build/accuracy-status, under a digest of all they come from: the
+program it runs, as built, everything in scripts and tests/hardware, and the BIOS. While none of
+those changes the results are used again, so writing the page a second time on the same build
+takes a second, and a change that leaves gs-replay or vu-replay as it was leaves the GS's or
+the VUs' suites kept. --fresh runs everything all the same.
 
 --fast-paths runs every suite again in the playable emulator, through the JIT and the GPU's drawing
 (Vulkan), as games run. A suite of work must give the reference's result exactly, and one that
@@ -24,7 +30,9 @@ alone.
 
 import argparse
 import datetime
+import hashlib
 import json
+import os
 import pathlib
 import subprocess
 import sys
@@ -86,21 +94,73 @@ BY_HAND = [
 ]
 
 
+CACHE = ROOT / "build/accuracy-status"
+BUILD = os.environ.get("PS2EMU_BUILD", "release")  # The preset the probes' scripts run
+FRESH = False  # With --fresh, nothing kept is used
+
+
+# The scripts that run a replay tool, not the whole emulator: a change elsewhere in the emulator
+# leaves the tool, and so their results, as they were.
+TOOLS = {"gs-probe": "gs-replay", "gs-frame": "gs-replay", "vu-probe": "vu-replay"}
+
+
+def inputs(tool):
+    """A digest of everything a script's results come from: the program it runs, as built, the
+    scripts, the probes and the console's kept answers, and the BIOS. A result kept under it
+    stands until one of them changes."""
+    digest = hashlib.sha256(BUILD.encode())
+    files = [ROOT / "build" / BUILD / "src" / tool]
+    for folder in ("scripts", "tests/hardware"):
+        files += sorted(path for path in (ROOT / folder).rglob("*")
+                        if path.is_file() and "__pycache__" not in path.parts)
+    for path in files:
+        digest.update(str(path.relative_to(ROOT)).encode())
+        if path.exists():
+            with open(path, "rb") as file:
+                while block := file.read(1 << 20):
+                    digest.update(block)
+    for path in sorted((ROOT / "bios").glob("*")):
+        digest.update(f"{path.name} {path.stat().st_size} {path.stat().st_mtime_ns}".encode())
+    return digest.hexdigest()[:16]
+
+
 def run(families, flags, label):
-    """Every suite's reported result, through the emulator run with `flags`."""
-    results = {}
-    with tempfile.TemporaryDirectory() as folder:
-        for family in families:
-            print(f"{family}, {label}...", flush=True)
-            report = pathlib.Path(folder) / f"{family}.jsonl"
-            for command in FAMILIES[family][2]:
+    """Every suite's reported result, through the emulator run with `flags`. A script's results
+    are kept in build/accuracy-status and used again while nothing they come from has changed."""
+    CACHE.mkdir(parents=True, exist_ok=True)
+    stamps = {tool: inputs(tool) for tool in ("ps2emu", *set(TOOLS.values()))}
+    for stale in CACHE.glob("*.jsonl"):
+        if stale.name.split("-")[0] not in stamps.values():
+            stale.unlink()
+
+    def one(command):
+        script = pathlib.Path(command[0]).name
+        slug = "-".join([script, *command[1:], *(f.strip("-") for f in flags)])
+        kept = CACHE / f"{stamps[TOOLS.get(script, 'ps2emu')]}-{slug}.jsonl"
+        if FRESH or not kept.exists():
+            with tempfile.TemporaryDirectory() as folder:
+                report = pathlib.Path(folder) / "report.jsonl"
                 subprocess.run([sys.executable, "-B", ROOT / command[0], *command[1:], "--offline",
                                 *flags, "--report", report], cwd=ROOT,
                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
-            if report.exists():
-                for line in report.read_text().splitlines():
-                    r = json.loads(line)
-                    results[(family, r["suite"])] = r
+                if not report.exists():
+                    return [], False
+                kept.write_text(report.read_text())
+            return kept.read_text().splitlines(), False
+        return kept.read_text().splitlines(), True
+
+    commands = [(family, command) for family in families for command in FAMILIES[family][2]]
+    # One at a time: the IPU's suites take every core as it is, and some scripts share files.
+    answers = [one(command) for _, command in commands]
+    results = {}
+    reused = 0
+    for (family, _), (lines, was_kept) in zip(commands, answers):
+        reused += was_kept
+        for line in lines:
+            r = json.loads(line)
+            results[(family, r["suite"])] = r
+    print(f"{label}: {len(commands) - reused} scripts run, {reused} with results kept from the "
+          "same build", flush=True)
     return results
 
 
@@ -207,9 +267,13 @@ def main():
     parser.add_argument("--fast-paths", action="store_true",
                         help="also check the JIT and Vulkan give the reference's results")
     parser.add_argument("--only", choices=list(FAMILIES))
+    parser.add_argument("--fresh", action="store_true",
+                        help="run every script, using no results kept from the same build")
     parser.add_argument("--output")
     options = parser.parse_args()
     families = [options.only] if options.only else list(FAMILIES)
+    global FRESH
+    FRESH = options.fresh
 
     results = run(families, REFERENCE, "reference")
 
