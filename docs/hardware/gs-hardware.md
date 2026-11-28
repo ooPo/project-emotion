@@ -887,6 +887,26 @@ an AA1 line two pixels past its ends rather than one, since a column the diamond
 an end spreads to the pixel beyond. Not known: how the corners and ends are decided, and whether
 a line's pixels are tested against Z.
 
+**A line's coverage isn't quite 128 less the distance** (2026-11-28, `aa_ends.py`,
+`aa-coverage.py`: frames of 512 flat AA1 lines without ABE over a cleared frame, where the
+alpha written is each pixel's coverage). Measured, and not yet a rule:
+
+- **A line along a row's centre covers 127 of its pixels,** not 128, and nothing of the rows
+  beside it.
+- **A level line f sixteenths below a row's centre** covers 127 − 8f of that row and 8f − 1
+  of the next, 126 between them, where 128 − 128·d gives 128 − 8f and 8f. From f of 8 up, the
+  first is one more on about half the lines, by the line and not by the pixel; neither its
+  length nor where its ends fall in their pixels says which.
+- **On lines at any slope** the two pixels of a column come to 127 in 3,035 of 3,284 columns,
+  126 in 152 and 128 in 97. 127 less the distance in 128ths, cut down, gives 6,310 of 6,572
+  pixels, and 128 less it 6,178; the distance through the reciprocal the GS takes of a line's
+  length, at any precision, gives 6,164. What's left is one step either way.
+- **At the ends,** 43 pixels of 512 lines differ by more than a step.
+
+Taking 127 less the distance in the renderers puts the level lines right (370 of 512 lines
+whole, from 11) but `antialiased-2`, whose lines are blended, Gouraud and fogged, goes from 675
+pixels differing to 733, so it isn't in: the rule that fits both isn't found.
+
 ### FIX
 
 PRIM's bit 10, which the manual calls fragment value control. On a Gouraud line it holds the
@@ -944,8 +964,9 @@ transfer in format 0x3F, which Ōkami sends.
 - **Texture coordinates off by one in a few pixels,** under bilinear filtering and the region
   modes.
 - **Z, fog and texture coordinates along lines.**
-- **How AA1 decides a triangle's corners and a line's ends,** and whether an AA1 line's pixels are
-  tested against Z.
+- **How AA1 works a line's coverage out to its last step, and decides a triangle's corners and a
+  line's ends** ("Antialiasing" has what the line grids measured); whether an AA1 line's pixels
+  are tested against Z.
 - **What a transfer in format 0x3F writes,** and where.
 - **Why a read back stops working after sprites drawn past the window's right edge.**
 - **PAL's and 240p's timing,** untested.
