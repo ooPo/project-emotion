@@ -52,7 +52,7 @@ check finds has to be looked for across the batch. A commit that stands alone, o
 than one part, takes the whole check as before.
 
 **Before a commit:** `scripts/check` checks the formatting, builds the release preset again in a tree of its own (`build/gate`) and runs the
-unit tests, the system checks and the benchmark scenes below, one after another, in about 8 minutes, and says which
+unit tests, the system checks and the benchmark scenes below, one after another, in about 7 minutes, and says which
 passed. `scripts/check --full` adds the slow ones, in about 34 minutes: the unit tests under both
 sanitizers and built for AArch64 under qemu, those three side by side as each ends on one long
 test, then the game outcomes, the probes' suites through the fast paths and the VU1 captures. Naming stages runs just those, as in
@@ -67,7 +67,12 @@ on the files it names puts them right. Tables that read better by hand are marke
 which `git config blame.ignoreRevsFile .git-blame-ignore-revs` makes `git blame` skip. The everyday run is for any change to `src/`; the full one for changes to threads, fibers,
 the clock, the JITs or their back ends, and before pushing.
 
-**Builds.** Every preset compiles through ccache. `cmake --build --preset dev` is the release code
+**Builds.** After a change to one file, `release` takes 21 seconds, 16 of them linking
+`ps2_tests`, every test with the whole emulator, optimised together. A program alone is much
+less: `cmake --build --preset release --target gs-replay ps2_gs_tests` takes under 3 seconds
+after a change to the GS, whose tests are a program of their own for that reason, and
+`--target ps2emu` takes 5. `scripts/check` builds only the programs its stages run. Every preset compiles through ccache, whose limit is best raised from its 5 GiB (`ccache -M 30G`):
+the trees here fill that, and it then forgets what the next build wants. `cmake --build --preset dev` is the release code
 without link-time optimisation, for working: a clean build takes under a minute, and a few seconds
 with ccache warm. `release` adds link-time optimisation and is what `scripts/benchmark` times.
 The scripts run `build/release`'s binaries unless `PS2EMU_BUILD` names another preset, as in
@@ -75,7 +80,7 @@ The scripts run `build/release`'s binaries unless `PS2EMU_BUILD` names another p
 built into the executable from `glslc -mfmt=c`'s output; an earlier CMake script that converted
 the binary itself had come to take about 44 minutes for the drawing shader.
 
-**Unit tests:** `ctest --preset release`, about 900 Catch2 tests mirroring `src/`, in about two
+**Unit tests:** `ctest --preset release`, about 900 Catch2 tests mirroring `src/`, in two programs (`ps2_gs_tests` for the GS, `ps2_tests` for the rest), in about two
 minutes. They need no BIOS, discs or console. Guest programs they run are homebrew, committed as
 ELFs in `tests/ee/programs` and rebuilt by `scripts/build-test-programs`; the EE decoder's test
 vectors come from `scripts/gen-decoder-vectors`. Differential tests run random programs through
@@ -120,7 +125,7 @@ instruction against the interpreter (`=interp`). Its own snapshot must resume ex
 
 Don't rebuild while it runs: it starts the emulator again for each check.
 
-**Benchmark scenes:** `scripts/benchmark`, a few minutes, in the playable emulator (`--interpreter` for the interpreters). Each scene is a moment in a game
+**Benchmark scenes:** `scripts/benchmark`, a few minutes, in the playable emulator (`--interpreter` for the interpreters). `scripts/check` runs it with `--side-by-side`, all the scenes at once for their frames alone, in a minute and a half: the frames must be the same however loaded the host is, and the speeds it then prints mean nothing. Each scene is a moment in a game
 from `roms/discs`, reached from a formatted memory card by its recipe in `scripts/games.toml` and
 saved as a state in `build/bench`, then run for a fixed span. It reports the speed and where each
 thread's host time went, and holds each scene's last frame to `tests/system/scenes.txt`. A change to

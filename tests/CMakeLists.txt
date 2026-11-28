@@ -39,14 +39,7 @@ add_executable(ps2_tests
     ee/programs_test.cpp
     ee/system_registers_test.cpp
     ee/timers_test.cpp
-    gs/coverage_test.cpp
-    gs/display_test.cpp
-    gs/draw_thread_test.cpp
     gs/gif_test.cpp
-    gs/gs_test.cpp
-    gs/interpolation_test.cpp
-    gs/rasterizer_test.cpp
-    gs/vram_test.cpp
     iop/disc_boot_test.cpp
     iop/disc_image_test.cpp
     iop/dvd_timing_test.cpp
@@ -76,8 +69,25 @@ target_link_libraries(ps2_tests PRIVATE ps2_app ps2_common ps2_machine ps2_warni
 target_compile_definitions(ps2_tests PRIVATE
     PS2_TEST_PROGRAM_DIR="${CMAKE_CURRENT_SOURCE_DIR}/ee/programs"
 )
-if(TARGET ps2_gs_vulkan)
-    target_sources(ps2_tests PRIVATE gs/gpu_vram_test.cpp)
-    target_link_libraries(ps2_tests PRIVATE ps2_gs_vulkan)
-endif()
 catch_discover_tests(ps2_tests)
+
+# The GS's tests are a program of their own, as the GS is a library of its own: linking it takes
+# 2 seconds where linking every test with the whole emulator takes 16, which a change to the GS
+# otherwise waits for each time (scripts/gs-check). gs/gif_test.cpp builds a machine, so it stays
+# with the rest.
+add_executable(ps2_gs_tests
+    sanitizers.cpp
+    gs/coverage_test.cpp
+    gs/display_test.cpp
+    gs/draw_thread_test.cpp
+    gs/gs_test.cpp
+    gs/interpolation_test.cpp
+    gs/rasterizer_test.cpp
+    gs/vram_test.cpp
+)
+target_link_libraries(ps2_gs_tests PRIVATE ps2_gs ps2_warnings Catch2::Catch2WithMain)
+if(TARGET ps2_gs_vulkan)
+    target_sources(ps2_gs_tests PRIVATE gs/gpu_vram_test.cpp)
+    target_link_libraries(ps2_gs_tests PRIVATE ps2_gs_vulkan)
+endif()
+catch_discover_tests(ps2_gs_tests)

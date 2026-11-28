@@ -3,13 +3,13 @@
 
 usage: gs-check [--no-vulkan]
 
-Runs the GS's unit tests, then every GS suite of a PS2's kept answers through the software
+Runs the GS's unit tests (the ps2_gs_tests program), then every GS suite of a PS2's kept answers through the software
 renderer and through the Vulkan one, and sets each suite beside what docs/accuracy-status.md
 last recorded for it. It prints the suites that got better, got worse or are new, and exits
 with an error if any got worse, if the two renderers disagree, or if a unit test fails.
 
-It builds nothing: build the release preset first, or run it as `scripts/check format gs`, which
-does. It's for the time between commits. A commit still wants scripts/check, whose scenes and
+It builds nothing: build gs-replay and ps2_gs_tests first, in seconds, or run it as
+`scripts/check format gs`, which does. It's for the time between commits. A commit still wants scripts/check, whose scenes and
 system tests this leaves out, and docs/accuracy-status.md written again if suites moved.
 """
 
@@ -23,7 +23,7 @@ import subprocess
 import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-TESTS = ROOT / "build" / os.environ.get("PS2EMU_BUILD", "release") / "tests/ps2_tests"
+TESTS = ROOT / "build" / os.environ.get("PS2EMU_BUILD", "release") / "tests/ps2_gs_tests"
 SLOW_TESTS = ["gpu_vram_test"]  # The GPU against the software renderer: the suites below do that
 
 
@@ -49,12 +49,12 @@ def recorded(page):
 
 
 def unit_tests():
-    files = sorted(path.stem for path in (ROOT / "tests/gs").glob("*_test.cpp")
-                   if path.stem not in SLOW_TESTS)
-    done = subprocess.run([TESTS, "-#", ",".join(f"[#{name}]" for name in files)],
+    """The GS's own test program, less the tests named in SLOW_TESTS, which -# lets be named by
+    their files."""
+    done = subprocess.run([TESTS, "-#", ",".join(f"~[#{name}]" for name in SLOW_TESTS)],
                           capture_output=True, text=True)
     last = (done.stdout.strip().splitlines() or ["no output"])[-1]
-    print(f"unit tests in tests/gs: {last}", flush=True)
+    print(f"the GS's unit tests: {last}", flush=True)
     if done.returncode:
         print(done.stdout[-3000:])
     return done.returncode == 0
@@ -66,7 +66,7 @@ def main():
                         help="the software renderer alone, which takes ten seconds")
     options = parser.parse_args()
     if not TESTS.exists():
-        sys.exit("build the release preset first: cmake --build --preset release")
+        sys.exit("build it first: cmake --build --preset release --target gs-replay ps2_gs_tests")
 
     passed = unit_tests()
     status = status_script()

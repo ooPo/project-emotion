@@ -2,7 +2,7 @@
 """Measures how fast the emulator runs real games, and where its host time goes.
 
 usage: benchmark [--only <text>] [--layout one|threaded|cut|both] [--interpreter] [--software-gs] [--jobs <n>]
-                 [--lookahead <cycles>] [--realtime] [--update]
+                 [--lookahead <cycles>] [--realtime] [--update] [--side-by-side]
 
 Each benchmark is a scene in a game from roms/discs/, started from one of scripts/play's
 checkpoints, which its recipe in scripts/games.toml reaches from boot with a freshly formatted
@@ -39,7 +39,10 @@ so its frames are held to the same hashes. It takes the timing of a one-thread r
 --lookahead runs with a different lookahead, as a probe: a scene whose pictures per second or
 frame change with it depends on how promptly the domains hear from each other.
 
-Runs time the host, so they go one at a time, with nothing else heavy running.
+Runs time the host, so they go one at a time, with nothing else heavy running. --side-by-side
+runs the scenes all at once instead, for scripts/check, which wants their frames and not their
+speeds: the frames must be the same however the host is loaded, the times it prints mean nothing,
+and nothing is added to results.csv.
 """
 
 import argparse
@@ -54,6 +57,7 @@ import re
 import shutil
 import subprocess
 import sys
+import threading
 import time
 from dataclasses import dataclass
 
@@ -146,8 +150,9 @@ BENCHMARKS = [
 ]
 
 
-# The last run's whole time, from starting the process to its end, and its peak memory.
-last_run = {"whole_seconds": 0.0, "peak_megabytes": 0.0}
+# The last run's whole time, from starting the process to its end, and its peak memory: each
+# thread's own, as --side-by-side runs several at once.
+last_run = threading.local()
 
 
 def emulate(arguments, log):
@@ -159,8 +164,8 @@ def emulate(arguments, log):
                                    stdout=file, stderr=subprocess.STDOUT)
         _, _, usage = os.wait4(process.pid, 0)
         process.returncode = 0  # Reaped here, so Popen mustn't wait for it
-        last_run["whole_seconds"] = time.monotonic() - started
-        last_run["peak_megabytes"] = usage.ru_maxrss / 1024  # Linux gives kilobytes
+        last_run.whole_seconds = time.monotonic() - started
+        last_run.peak_megabytes = usage.ru_maxrss / 1024  # Linux gives kilobytes
     text = pathlib.Path(log).read_text(errors="replace")
     if "stopped:" in text:
         sys.exit(f"{log}: {re.search(r'stopped:.*', text).group()}")
@@ -265,7 +270,8 @@ def measure(benchmark, layout, jit, lookahead, realtime=False):
         write_png(frame, out / "frame.png")
 
     result = {"seconds": None, "speed": None, "hash": "none", "running": {}, "drawing wait": 0.0,
-              "drawing": 0.0, "pictures": 0.0, **last_run}
+              "drawing": 0.0, "pictures": 0.0, "whole_seconds": last_run.whole_seconds,
+              "peak_megabytes": last_run.peak_megabytes}
     for line in text.splitlines():
         if found := re.match(r"stats: \d+ cycles in ([\d.]+) s, ([\d.]+)% of real speed", line):
             result["seconds"], result["speed"] = float(found[1]), float(found[2])
@@ -301,6 +307,8 @@ def main():
     parser.add_argument("--lookahead", help="the clock's lookahead, in EE cycles")
     parser.add_argument("--realtime", action="store_true", help="run the realtime machine")
     parser.add_argument("--update", action="store_true", help="record the frames' hashes")
+    parser.add_argument("--side-by-side", action="store_true",
+                        help="run the scenes at once, for their frames alone")
     options = parser.parse_args()
 
     os.chdir(ROOT)
@@ -355,10 +363,18 @@ def main():
         writer = csv.writer(file)
         if new_file:
             writer.writerow(RESULT_COLUMNS)
+        together = {}
+        if options.side_by_side:
+            pairs = [(benchmark, layout) for benchmark in chosen for layout in layouts]
+            with concurrent.futures.ThreadPoolExecutor(len(pairs)) as pool:
+                runs = pool.map(lambda pair: measure(*pair, not options.interpreter,
+                                                     options.lookahead, options.realtime), pairs)
+                together = {(b.name, layout): r for (b, layout), r in zip(pairs, runs)}
         for benchmark in chosen:
             for layout in layouts:
-                r = measure(benchmark, layout, not options.interpreter, options.lookahead,
-                            options.realtime)
+                r = together.get((benchmark.name, layout)) or measure(
+                    benchmark, layout, not options.interpreter, options.lookahead,
+                    options.realtime)
                 running = r["running"]
                 ee = running.get("EE", running.get("machine", 0.0))
                 if benchmark.name not in expected:
@@ -385,6 +401,8 @@ def main():
                       f"{r['drawing wait']:10.1f}s{r['drawing']:8.0f}%"
                       f"{r['whole_seconds']:7.1f}s{r['peak_megabytes']:7.0f}MB  {r['hash'][2:10]} "
                       f"{verdict}", flush=True)
+                if options.side_by_side:
+                    continue  # Its times are of a crowded host: not warned of, and not kept
                 if r["whole_seconds"] > r["seconds"] * (1 + SLACK_FRACTION) + SLACK_SECONDS:
                     warnings.append(f"{benchmark.name}: the process took {r['whole_seconds']:.0f} s "
                                     f"for a run of {r['seconds']:.0f} s")

@@ -6,8 +6,8 @@ usage: check [--full] [<stage> ...]
 With no arguments it runs the everyday stages, one after another:
 
   format    every C++ file under src/ and tests/ is as clang-format leaves it
-  build     builds every preset the chosen stages need: for the everyday ones, the release
-            build in a tree of its own, build/gate
+  build     builds what the chosen stages run: for the everyday ones, the release build in a
+            tree of its own, build/gate, and of that only the programs the stages named use
   tests     the unit tests, in that build
   system    scripts/check-system: the BIOS, discs and samples, held to recorded hashes
   scenes    scripts/benchmark: scenes from games, their last frames held to recorded hashes
@@ -86,8 +86,8 @@ def tests(preset, jobs):
     return ["ctest", "--preset", preset, "-j", str(jobs)]
 
 
-# name: (in the everyday run, or None for only when named; the presets it needs built; its
-# command; what it needs here).
+# name: (in the everyday run, or None for only when named; the presets it needs built, each
+# whole or as preset:program,program; its command; what it needs here).
 # The stages in SIDE_BY_SIDE share the cores between them.
 SIDE_BY_SIDE = ["asan", "tsan", "arm64"]
 FORMAT = ["sh", "-c", "git ls-files -z 'src/*.cpp' 'src/*.h' 'tests/*.cpp' 'tests/*.h' | "
@@ -95,16 +95,16 @@ FORMAT = ["sh", "-c", "git ls-files -z 'src/*.cpp' 'src/*.h' 'tests/*.cpp' 'test
 STAGES = {
     "format": (True, [], FORMAT, has_clang_format),
     "tests": (True, [GATE], tests(GATE, CORES), always),
-    "system": (True, [GATE], ["scripts/check-system"], has_bios),
-    "scenes": (True, [GATE], ["scripts/benchmark"], has_discs),
-    "gs": (None, [GATE], ["scripts/gs-check"], always),
+    "system": (True, [f"{GATE}:ps2emu"], ["scripts/check-system"], has_bios),
+    "scenes": (True, [f"{GATE}:ps2emu"], ["scripts/benchmark", "--side-by-side"], has_discs),
+    "gs": (None, [f"{GATE}:gs-replay,ps2_gs_tests"], ["scripts/gs-check"], always),
     "asan": (False, ["asan"], tests("asan", CORES // 3 + 1), always),
     "tsan": (False, ["tsan"], tests("tsan", CORES // 3 + 1), always),
     "arm64": (False, ["arm64"], tests("arm64", CORES // 3 + 1), has_arm64),
-    "outcomes": (False, [GATE], ["scripts/outcomes"], has_discs),
-    "probes": (False, [GATE], ["scripts/accuracy-status", "--fast-paths", "--output",
+    "outcomes": (False, [f"{GATE}:ps2emu"], ["scripts/outcomes"], has_discs),
+    "probes": (False, [f"{GATE}:ps2emu,gs-replay,vu-replay"], ["scripts/accuracy-status", "--fast-paths", "--output",
                                     "build/check/accuracy-status.md"], has_bios),
-    "captures": (False, [GATE, "dev"], ["scripts/vu-captures"], has_discs),
+    "captures": (False, [f"{GATE}:ps2emu", "dev"], ["scripts/vu-captures"], has_discs),
 }
 
 
@@ -158,14 +158,21 @@ def main():
             results[name] = None
 
     LOGS.mkdir(parents=True, exist_ok=True)
-    presets = [GATE] if "build" in options.stages else []
+    # What to build: each preset the stages name, whole, or just the programs they run.
+    wanted = {GATE: None} if "build" in options.stages else {}
     for name in chosen:
-        presets += [preset for preset in STAGES[name][1] if preset not in presets]
+        for need in STAGES[name][1]:
+            preset, _, targets = need.partition(":")
+            if not targets or wanted.get(preset, set()) is None:
+                wanted[preset] = None
+            else:
+                wanted[preset] = wanted.get(preset, set()) | set(targets.split(","))
     builds = []
-    for preset in presets:
+    for preset, targets in wanted.items():
         if not (ROOT / "build" / preset / "build.ninja").exists():
             builds.append(["cmake", "--preset", preset])
-        builds.append(["cmake", "--build", "--preset", preset])
+        builds.append(["cmake", "--build", "--preset", preset,
+                       *(["--target", *sorted(targets)] if targets else [])])
     results["build"] = report("build", *run("build", builds))
     if not results["build"]:
         sys.exit(1)
