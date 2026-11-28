@@ -1,0 +1,111 @@
+#!/usr/bin/env python3
+"""The quick check for work on the GS: a minute, where scripts/check takes ten.
+
+usage: gs-check [--no-vulkan]
+
+Runs the GS's unit tests, then every GS suite of a PS2's kept answers through the software
+renderer and through the Vulkan one, and sets each suite beside what docs/accuracy-status.md
+last recorded for it. It prints the suites that got better, got worse or are new, and exits
+with an error if any got worse, if the two renderers disagree, or if a unit test fails.
+
+It builds nothing: build the release preset first, or run it as `scripts/check format gs`, which
+does. It's for the time between commits. A commit still wants scripts/check, whose scenes and
+system tests this leaves out, and docs/accuracy-status.md written again if suites moved.
+"""
+
+import argparse
+import importlib.machinery
+import importlib.util
+import pathlib
+import re
+import subprocess
+import sys
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+TESTS = ROOT / "build/release/tests/ps2_tests"
+SLOW_TESTS = ["gpu_vram_test"]  # The GPU against the software renderer: the suites below do that
+
+
+def status_script():
+    """scripts/accuracy-status as a module, for the families it knows and how it runs them."""
+    loader = importlib.machinery.SourceFileLoader("accuracy_status",
+                                                  str(ROOT / "scripts/accuracy-status"))
+    spec = importlib.util.spec_from_loader("accuracy_status", loader)
+    module = importlib.util.module_from_spec(spec)
+    loader.exec_module(module)
+    return module
+
+
+def recorded(page):
+    """suite -> how many of its values differed when the status page was last written."""
+    counts = {}
+    for name, result in re.findall(r"^\| `([^`]+)` \| (.+) \|$", page, re.MULTILINE):
+        if result.startswith("✓"):
+            counts[name] = 0
+        elif match := re.match(r"([\d,]+) of ", result):
+            counts[name] = int(match.group(1).replace(",", ""))
+    return counts
+
+
+def unit_tests():
+    files = sorted(path.stem for path in (ROOT / "tests/gs").glob("*_test.cpp")
+                   if path.stem not in SLOW_TESTS)
+    done = subprocess.run([TESTS, "-#", ",".join(f"[#{name}]" for name in files)],
+                          capture_output=True, text=True)
+    last = (done.stdout.strip().splitlines() or ["no output"])[-1]
+    print(f"unit tests in tests/gs: {last}", flush=True)
+    if done.returncode:
+        print(done.stdout[-3000:])
+    return done.returncode == 0
+
+
+def main():
+    parser = argparse.ArgumentParser(usage=__doc__.split("usage: ")[1].split("\n")[0])
+    parser.add_argument("--no-vulkan", action="store_true",
+                        help="the software renderer alone, which takes ten seconds")
+    options = parser.parse_args()
+    if not TESTS.exists():
+        sys.exit("build the release preset first: cmake --build --preset release")
+
+    passed = unit_tests()
+    status = status_script()
+    families = ["gs", "gs-frame"]
+    before = recorded(status.OUTPUT.read_text())
+    reference = status.run(families, status.REFERENCE, "software renderer")
+
+    better, worse, new = [], [], []
+    for (family, suite), result in sorted(reference.items()):
+        differ = result["total"] - result["matching"]
+        if suite not in before:
+            new.append(f"{suite}: {status.cell(result)}")
+        elif differ != before[suite]:
+            line = f"{suite}: {before[suite]:,} {result['unit']} differed, now {differ:,}"
+            (better if differ < before[suite] else worse).append(line)
+    missing = [suite for family in families for suite in status.saved_suites(family)
+               if (family, suite) not in reference]
+
+    disagree = []
+    if not options.no_vulkan:
+        vulkan = status.run(families, ["--vulkan"], "Vulkan renderer")
+        disagree = [f"{suite}: the software renderer {status.cell(reference[key])}; "
+                    f"Vulkan {status.cell(vulkan.get(key))}"
+                    for key in sorted(reference) for suite in [key[1]]
+                    if vulkan.get(key, {}).get("matching") != reference[key]["matching"]]
+
+    full = sum(1 for r in reference.values() if r["matching"] == r["total"])
+    print(f"\n{full} of {len(reference)} suites match the PS2 fully "
+          f"({sum(1 for s in before if before[s] == 0 and any(k[1] == s for k in reference))} "
+          "when docs/accuracy-status.md was written)")
+    for title, lines in (("better", better), ("WORSE", worse), ("new", new),
+                         ("DIDN'T RUN", missing), ("THE RENDERERS DISAGREE", disagree)):
+        if lines:
+            print(f"\n{title}:")
+            print("\n".join(f"  {line}" for line in lines))
+    if not (better or worse or new or missing or disagree):
+        print("every suite as recorded" + ("" if options.no_vulkan else
+                                           ", and the same through Vulkan"))
+    sys.exit(0 if passed and not (worse or missing or disagree) else 1)
+
+
+if __name__ == "__main__":
+    main()

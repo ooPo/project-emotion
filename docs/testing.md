@@ -28,6 +28,14 @@ matches each of them.
 
 ## Everyday checks
 
+**Between commits, on the GS:** `scripts/check format gs` takes a minute. Its `gs` stage is
+`scripts/gs-check`: the unit tests in `tests/gs`, then every GS suite of a PS2's kept answers
+through the software renderer and the Vulkan one, each set beside what
+[accuracy-status.md](accuracy-status.md) last recorded. It prints the suites that got better,
+got worse or are new, and fails if one got worse or the renderers disagree. It leaves out the
+system checks and the scenes, which only say that pictures moved, so a commit still wants the
+whole of `scripts/check`, and the status page written again if suites moved.
+
 **Before a commit:** `scripts/check` checks the formatting, builds the release preset and runs the
 unit tests, the system checks and the benchmark scenes below, one after another, in about 8 minutes, and says which
 passed. `scripts/check --full` adds the slow ones, in about 34 minutes: the unit tests under both

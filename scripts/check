@@ -11,6 +11,12 @@ With no arguments it runs the everyday stages, one after another:
   system    scripts/check-system: the BIOS, discs and samples, held to recorded hashes
   scenes    scripts/benchmark: scenes from games, their last frames held to recorded hashes
 
+One more stage runs only when it's named, for the time between commits on the GS:
+
+  gs        scripts/gs-check: the GS's unit tests and its suites of a PS2's kept answers, on both
+            renderers, set beside what docs/accuracy-status.md records. `check format gs` takes a
+            minute
+
 --full adds the slow ones. The first three run side by side, as each ends on one long test:
 
   asan      the unit tests under the address and undefined-behaviour sanitizers
@@ -72,7 +78,8 @@ def tests(preset, jobs):
     return ["ctest", "--preset", preset, "-j", str(jobs)]
 
 
-# name: (in the everyday run, the presets it needs built, its command, what it needs here).
+# name: (in the everyday run, or None for only when named; the presets it needs built; its
+# command; what it needs here).
 # The stages in SIDE_BY_SIDE share the cores between them.
 SIDE_BY_SIDE = ["asan", "tsan", "arm64"]
 FORMAT = ["sh", "-c", "git ls-files -z 'src/*.cpp' 'src/*.h' 'tests/*.cpp' 'tests/*.h' | "
@@ -82,6 +89,7 @@ STAGES = {
     "tests": (True, ["release"], tests("release", CORES), always),
     "system": (True, ["release"], ["scripts/check-system"], has_bios),
     "scenes": (True, ["release"], ["scripts/benchmark"], has_discs),
+    "gs": (None, ["release"], ["scripts/gs-check"], always),
     "asan": (False, ["asan"], tests("asan", CORES // 3 + 1), always),
     "tsan": (False, ["tsan"], tests("tsan", CORES // 3 + 1), always),
     "arm64": (False, ["arm64"], tests("arm64", CORES // 3 + 1), has_arm64),
@@ -130,7 +138,8 @@ def main():
             parser.error(f"no stage is called {name}: they are build, {', '.join(STAGES)}")
 
     chosen = [name for name, stage in STAGES.items()
-              if (name in options.stages if options.stages else stage[0] or options.full)]
+              if (name in options.stages if options.stages else
+                  stage[0] or (options.full and stage[0] is not None))]
     results = {}
     for name in list(chosen):
         needs = STAGES[name][3]()
