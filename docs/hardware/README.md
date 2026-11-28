@@ -10,7 +10,7 @@ list, and names the script that repeats each measurement; the console's raw answ
 | [ee-hardware.md](ee-hardware.md) | The EE core, its FPU, interrupts and timing |
 | [vu-hardware.md](vu-hardware.md) | The vector units |
 | [vif-hardware.md](vif-hardware.md) | The VIFs, the GIF and DMA |
-| [gs-hardware.md](gs-hardware.md) | The GS: which pixels are drawn, and with what |
+| [gs-hardware.md](gs-hardware.md) | The GS: which pixels are drawn, and with what. Each rule once, as it stands; how they were found is in [history/gs-notebook.md](../history/gs-notebook.md) |
 | [ipu-hardware.md](ipu-hardware.md) | The IPU |
 | [iop-hardware.md](iop-hardware.md) | The IOP, the SIF, SIO2 and the CDVD |
 | [spu2-hardware.md](spu2-hardware.md) | The SPU2 |

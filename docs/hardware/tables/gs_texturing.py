@@ -11,8 +11,8 @@ beside it. Nothing here is the emulator's code.
 Run with --check, from the repository, it holds itself to the console's kept answers in
 tests/hardware/results: 114,688 sprites of seven suites, each as the console drew it.
 
-docs/hardware/gs-hardware.md says how each rule was measured, and docs/hardware/README.md which
-console they were measured on: one, so far. Coordinates are in sixteenths of a texel throughout.
+docs/hardware/gs-hardware.md states each rule and names the suites that hold it, and
+docs/hardware/README.md says which console they were measured on: one, so far. Coordinates are in sixteenths of a texel throughout.
 """
 
 import csv
