@@ -1,7 +1,8 @@
 """The GS's S / Q for thousands of chosen pairs at a time: a frame of sprites 4 pixels wide and
 2 tall, 16,384 of them, each with one S, T and Q throughout, over the checker texture with
 bilinear filtering, so that red at a sprite's pixel shows U to a sixteenth of a texel, modulo
-two texels. ask(pairs) -> for each (s, q), floats, the red drawn."""
+two texels. ask(pairs) -> for each (s, q), floats, the red drawn; wide=True draws over a texture
+1,024 texels wide instead of 64."""
 import sys, struct, hashlib, subprocess, time
 from fractions import Fraction
 from math import floor
@@ -11,8 +12,11 @@ from sprite_steps import red_of
 PER = 128 * 128
 def f32(x): return struct.unpack("<f", struct.pack("<f", x))[0]
 def bits(x): return struct.unpack("<I", struct.pack("<f", x))[0]
-def commands_for(pairs):
+def commands_for(pairs, wide=False):
     c = gp.Commands(); gp.setup(c); gp.clear(c); gp.textured(c, gp.checker_texture(), True)
+    if wide:        # 1,024 texels by 2, so that U shows S / Q sixteen times as finely
+        gp.upload(c, gp.TEXTURE_PAGE * 32, 16, gp.PSMCT32, 1024, 2, [(0xFF if u & 1 else 0) | (0x80 << 24) for v in range(2) for u in range(1024)])
+        c.reg(gp.TEX0_1, (gp.TEXTURE_PAGE * 32) | (16 << 14) | (gp.PSMCT32 << 20) | (10 << 26) | (1 << 30) | (1 << 34) | (1 << 35))
     gp.scissor(c, 0, 0, gp.WIDTH - 1, gp.HEIGHT - 1)
     c.reg(gp.PRIM, gp.SPRITE | gp.TEXTURED)
     for i, (s, q) in enumerate(pairs):
@@ -21,10 +25,10 @@ def commands_for(pairs):
         for vx, vy in ((x, y), (x + 4, y + 2)):
             c.reg(gp.RGBAQ, 0x80808080 | (bits(q) << 32)); c.reg(gp.ST, bits(s) | (t << 32)); gp.vertex(c, vx * 16, vy * 16)
     c.read(gp.FRAME_PAGE, gp.PSMCT32); return c.bytes()
-def ask(pairs, emulator=False):
+def ask(pairs, emulator=False, wide=False):
     out = []
     for at in range(0, len(pairs), PER):
-        part = pairs[at:at + PER]; blob = commands_for(part)
+        part = pairs[at:at + PER]; blob = commands_for(part, wide)
         kept = KEEP / ("stq-" + hashlib.sha1(blob).hexdigest()[:16] + ".bin")
         if emulator: raw = gp.run_in_emulator(blob, "stq")
         else:

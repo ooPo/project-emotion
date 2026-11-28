@@ -2979,6 +2979,70 @@ pixels, by a step or two each
 sixteen thousand answers about a function of two inputs. Ramps are for gradients; grids are
 for arithmetic.
 
+### The table behind 1/Q holds lines, and a wider texture read them
+
+*Measured.* The first reading of the GS's reciprocal table took each entry to be one number and
+the line to the next to be drawn between two of them, and left 154 of 16,000 pairs wrong with
+one slope seen that wasn't its entries' difference. The pairs couldn't say more: over a 64-texel
+texture a sixteenth of a texel is 32 units of the reciprocal. Over a texture 1,024 texels wide
+it's 2 to 4, at any of Q's 15 bits, and four frames gave 128 places along each of the 128 lines.
+Each line is a start and a fall of its own, in halves of the reciprocal's last place, and the
+falls are the exact ones rounded; no line starts where the one before ends. Random pairs then
+matched 32,768 of 32,768, and with the division exact the ramps of Q gave up the rest the same
+afternoon: S, T and Q are held two bits finer between vertices than at them, the reciprocal
+takes 16 bits of Q, and negative values are cut as two's complement cuts
+([gs-hardware.md](hardware/gs-hardware.md#s-t-and-q)). Random triangles with S, T and Q, plain
+or bilinear, with any signs, now match the console on every pixel.
+
+**Lesson:** when a probe can't resolve a value, change what a step of the output is worth
+before taking more samples. Sixteen times the texture's width did what sixteen times the samples
+couldn't.
+
+### A texture under 8 texels across doesn't wrap its filter
+
+*Measured, by accident.* The wide texture's frames came back at half the red the emulator drew.
+The texture was 2 rows tall and V sat between them, so bilinear filtering read row 1 and then
+"row 2", which the emulator wrapped to row 0 and a PS2 didn't: with REPEAT, the second texel of
+a pair is wrapped at 8 texels where the texture is smaller than that, so textures 1, 2 and 4
+texels across blend their last texel with the one beside it in memory
+([gs-hardware.md](hardware/gs-hardware.md#mipmaps)). Katamari Damacy's first level changed in
+175 pixels with it. The same day it turned out to be the whole of an older finding, that
+bilinear filtering "past level 0" reads past a level's edge: that had been written as the second
+texel wrapping at level 0's size, from the small levels of a 64-texel texture, and a sprite at
+the edges of levels 1 to 3 showed those wrap properly. It's levels under 8 texels, whichever
+level they are.
+
+**Lesson:** a probe's oddity that "doesn't matter for this measurement" is the hardware saying
+something. The half red was decoded around for an hour before it was asked about.
+
+### S / Q has an end, and a Q of zero goes there
+
+*Measured.* The same sprites with S 32 times Q all came back one colour: a coordinate of 2,048
+texels or more isn't wrapped into the texture, it's held at the last sixteenth below 2,048, and
+bilinear filtering doesn't take its half texel off that. Minus 2,048 is the other end. A Q of
+zero sends any S but zero to the end its sign says, minus zero to the other one, where the
+emulator had divided by one ([gs-hardware.md](hardware/gs-hardware.md#s-t-and-q)).
+
+### The level of detail is a table of 128 steps, taken once a block
+
+*Measured.* The level of detail had been fitted, two weeks before, as K − log2|Q| · 2^L with the
+logarithm cut to 8 bits, raised by 9/256 and taken at the top right of each 2x2 block: three
+fudges that got ramps of Q to 696 pixels off and left "L of 3 lags more" and "some triangles
+are off by whole levels" unexplained. Once S / Q was exact, a frame of sprites with one Q each,
+blending two marked levels, showed the level of detail itself for every 15-bit Q: it changes
+only at each 1/128 of the mantissa, by a fixed step off K that doesn't depend on K or on Q's
+exponent. For L of 3 the 128 steps are the logarithm rounded to 7 bits; for L of 0 and 1 they
+are tables of their own that no rounding of it gives. And ramps of Q across triangles, with the
+same blend, showed every step of the level at one x in four: a triangle's level is worked out
+once for each block of 4 pixels by 2 rows, the blocks colour steps in, at the block's second
+pixel ([gs-hardware.md](hardware/gs-hardware.md#mipmaps)). Ramps of Q went from 696 pixels
+differing to 4.
+
+**Lesson:** each fudge in a fit is a mechanism not yet found. "Raised by 9/256" was a table's
+rounding, and "the top right pixel of a 2x2 block" was half of a block of four. And a suite
+with settings drawn at random found, on its first run, that the fitting frames had never used
+the bilinear filters.
+
 ## Still unexplained
 
 Each part's open questions are kept with what's known of it:

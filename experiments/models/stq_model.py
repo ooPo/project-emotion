@@ -1,9 +1,8 @@
 """The GS's division of S by Q as far as it's been read off the console (stq_grid.py,
 q-table.py): S, T and Q are held as 15-bit whole numbers at one shared exponent, the largest's;
-1/Q is a straight line between the entries of a 128-entry table of 16-bit reciprocals, one for
-each 1/128 of Q's mantissa; and U is S times that, rounded down. texel(s, q, exponent, ...) takes
-the 15-bit whole numbers. The table is the console's, entry by entry; eight entries had two
-values that fitted every sample, and take the one nearer 2^16 / (1 + i/128)."""
+1/Q is taken from one of 128 lines, one for each 1/128 of Q's mantissa; and U is S times that,
+rounded down. texel(s15, q15) takes the 15-bit whole numbers. The lines are the console's, each
+pinned by 128 places along it (q-lines.py)."""
 from fractions import Fraction
 from math import floor
 # 2^16 over each 1/128 of Q's mantissa from 1 to 2, as q-table.py read them off the console.
@@ -22,18 +21,40 @@ TABLE = [
     35246, 35098, 34953, 34807, 34663, 34521, 34379, 34239, 34100, 33962,
     33825, 33689, 33554, 33420, 33288, 33156, 33026, 32896, 32768,
 ]
-UNPINNED = [0, 16, 28, 32, 48, 96, 107, 120]      # entries with two values that fitted every sample
-def reciprocal(q15, product="up", fraction_bits=7):
+# The lines the table really holds, as q-lines.py read them: each entry's start in 17 bits, in
+# halves, and its fall across the entry in 8. TABLE above is where each line starts, to 16 bits.
+LINES = [
+    (131073, 254), (130056, 250), (129055, 246), (128072, 243), (127100, 239), (126144, 235),
+    (125204, 232), (124275, 228), (123362, 225), (122462, 222), (121575, 219), (120701, 216),
+    (119837, 212), (118987, 209), (118151, 207), (117324, 204), (116509, 201), (115705, 198),
+    (114914, 196), (114131, 193), (113359, 190), (112600, 188), (111848, 185), (111108, 183),
+    (110376, 180), (109655, 178), (108944, 176), (108240, 173), (107546, 171), (106862, 169),
+    (106185, 167), (105518, 165), (104859, 163), (104207, 161), (103564, 159), (102928, 157),
+    (102301, 155), (101681, 153), (101068, 151), (100464, 150), (99866, 148), (99274, 146),
+    (98690, 144), (98114, 143), (97543, 141), (96978, 139), (96422, 138), (95870, 136),
+    (95327, 135), (94787, 133), (94256, 132), (93728, 130), (93208, 129), (92692, 127),
+    (92183, 126), (91681, 125), (91181, 123), (90689, 122), (90202, 121), (89718, 119),
+    (89241, 118), (88770, 117), (88303, 116), (87839, 114), (87382, 113), (86929, 112),
+    (86482, 111), (86038, 110), (85600, 109), (85165, 108), (84733, 106), (84308, 105),
+    (83886, 104), (83469, 103), (83056, 102), (82647, 101), (82242, 100), (81840, 99),
+    (81443, 98), (81050, 97), (80660, 96), (80276, 96), (79893, 95), (79514, 94),
+    (79139, 93), (78767, 92), (78399, 91), (78034, 90), (77674, 90), (77316, 89),
+    (76961, 88), (76609, 87), (76261, 86), (75915, 85), (75575, 85), (75235, 84),
+    (74899, 83), (74565, 82), (74237, 82), (73909, 81), (73585, 80), (73265, 80),
+    (72945, 79), (72629, 78), (72317, 78), (72006, 77), (71698, 76), (71394, 76),
+    (71091, 75), (70790, 74), (70494, 74), (70198, 73), (69907, 73), (69616, 72),
+    (69328, 71), (69043, 71), (68760, 70), (68480, 70), (68201, 69), (67926, 69),
+    (67651, 68), (67379, 67), (67110, 67), (66842, 66), (66578, 66), (66314, 65),
+    (66053, 65), (65793, 64),
+]
+def reciprocal(q15):
     """(r, shift): 1/q15 is r / 2^16 * 2^shift / 2^14, for a whole number q15 under 2^15."""
     shift = 15 - q15.bit_length(); m = q15 << shift
-    i = (m >> 7) & 127; f = m & 127
-    f = f >> (7 - fraction_bits) << (7 - fraction_bits)
-    p = (TABLE[i] - TABLE[i + 1]) * f
-    p = -(-p // 128) if product == "up" else p // 128 if product == "down" else (p + 64) // 128
-    return TABLE[i] - p, shift
-def texel(s15, q15, size_log2=6, product="up", fraction_bits=7):
+    start, fall = LINES[(m >> 7) & 127]
+    return (start * 32 - fall * (m & 127) - 1) >> 6, shift
+def texel(s15, q15, size_log2=6):
     """U in sixteenths of a texel: floor(s15 / q15 * 2^(size_log2 + 4)) as the console has it."""
     if q15 == 0: return 0
-    r, shift = reciprocal(q15, product, fraction_bits)
+    r, shift = reciprocal(q15)
     value = s15 * r; down = 30 - shift - size_log2 - 4
     return value >> down if down >= 0 else value << -down

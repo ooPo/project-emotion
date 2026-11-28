@@ -1,6 +1,6 @@
 # Accuracy status
 
-Written by `scripts/accuracy-status` on 2026-11-28, at commit `49d462b`. Don't edit it by hand: run the script again. [accuracy-testing.md](accuracy-testing.md) says how probes are made and what these numbers mean; [tests/hardware/README.md](../tests/hardware/README.md) describes each probe and its files.
+Written by `scripts/accuracy-status` on 2026-11-28, at commit `b7aa8ae`. Don't edit it by hand: run the script again. [accuracy-testing.md](accuracy-testing.md) says how probes are made and what these numbers mean; [tests/hardware/README.md](../tests/hardware/README.md) describes each probe and its files.
 
 Every row is a suite whose answers from a real PS2 are kept in `tests/hardware/results`, replayed through the emulator's reference (`--reference`: the EE and VUs interpreted, the EE's measured timing, exact floats, the GS drawing on the CPU) and compared value by value. "Differ" counts what the emulator gets wrong, in the suite's own unit; many are known and written up as open in the hardware docs.
 
@@ -10,7 +10,7 @@ Checked with the JIT and the Vulkan renderer on 2026-11-28: identical on every s
 
 | Family | Suites kept | Matching the PS2 fully |
 |---|---|---|
-| GS drawing | 125 | 68 |
+| GS drawing | 137 | 83 |
 | Whole GS frames | 3 | 1 |
 | GIF | 10 | 9 |
 | VUs | 50 | 30 |
@@ -18,7 +18,7 @@ Checked with the JIT and the Vulkan renderer on 2026-11-28: identical on every s
 | VIF | 17 | 12 |
 | IOP | 12 | 8 |
 | CPUs | 4 | 1 |
-| **All** | **250** | **153** |
+| **All** | **262** | **168** |
 
 Plus 3 probes checked by hand (below).
 
@@ -36,7 +36,8 @@ Measures coverage, colour, depth, texturing, filtering, mipmaps, blending, fog, 
 | `bent-left-ramps-down` | 48 of 131,072 pixels differ (99.96% match) |
 | `bent-left-ramps-far` | ✓ all 131,072 pixels |
 | `bilinear-sprites` | ✓ all 131,072 pixels |
-| `bilinear-stq` | 331 of 131,072 pixels differ (99.75% match) |
+| `bilinear-stq` | ✓ all 131,072 pixels |
+| `bilinear-stq-signs` | ✓ all 131,072 pixels |
 | `bilinear-uv` | 1 of 131,072 pixels differ (100.00% match) |
 | `blend-fix` | ✓ all 131,072 pixels |
 | `blending` | ✓ all 131,072 pixels |
@@ -61,12 +62,12 @@ Measures coverage, colour, depth, texturing, filtering, mipmaps, blending, fog, 
 | `frame-masks` | ✓ all 131,072 pixels |
 | `game-buffers` | ✓ all 131,072 pixels |
 | `game-buffers-2` | ✓ all 131,072 pixels |
-| `game-filters` | 437 of 131,072 pixels differ (99.67% match) |
-| `game-filters-2` | 27 of 131,072 pixels differ (99.98% match) |
+| `game-filters` | 84 of 131,072 pixels differ (99.94% match) |
+| `game-filters-2` | ✓ all 131,072 pixels |
 | `game-leftovers` | ✓ all 155,648 pixels |
 | `game-leftovers-2` | ✓ all 135,168 pixels |
-| `game-primitives` | 473 of 131,072 pixels differ (99.64% match) |
-| `game-primitives-2` | 13 of 131,072 pixels differ (99.99% match) |
+| `game-primitives` | 472 of 131,072 pixels differ (99.64% match) |
+| `game-primitives-2` | 12 of 131,072 pixels differ (99.99% match) |
 | `game-tests` | ✓ all 262,144 pixels |
 | `game-tests-2` | ✓ all 262,144 pixels |
 | `game-tests-3` | ✓ all 262,144 pixels |
@@ -82,17 +83,21 @@ Measures coverage, colour, depth, texturing, filtering, mipmaps, blending, fog, 
 | `left-slanted-ramps-far` | ✓ all 131,072 pixels |
 | `lines` | ✓ all 131,072 pixels |
 | `lines-2` | 1 of 131,072 pixels differ (100.00% match) |
+| `lod-grid` | ✓ all 131,072 pixels |
+| `lod-grid-2` | ✓ all 131,072 pixels |
+| `lod-ramps` | 1 of 131,072 pixels differ (100.00% match) |
+| `lod-ramps-down` | 8 of 131,072 pixels differ (99.99% match) |
 | `long-sprites` | ✓ all 131,072 pixels |
 | `long-sprites-st` | ✓ all 131,072 pixels |
 | `long-sprites-st-whole-steps` | ✓ all 131,072 pixels |
 | `long-sprites-whole-steps` | ✓ all 131,072 pixels |
 | `low-right-ramps` | ✓ all 131,072 pixels |
 | `low-right-ramps-down` | 386 of 131,072 pixels differ (99.71% match) |
-| `marked-bilinear-mipmaps` | 959 of 131,072 pixels differ (99.27% match) |
-| `marked-mipmaps` | 845 of 131,072 pixels differ (99.36% match) |
+| `marked-bilinear-mipmaps` | 272 of 131,072 pixels differ (99.79% match) |
+| `marked-mipmaps` | 328 of 131,072 pixels differ (99.75% match) |
 | `odd-textures` | 1,148 of 147,456 pixels differ (99.22% match) |
 | `primitive-kinds` | 15 of 131,072 pixels differ (99.99% match) |
-| `q-ramps` | 696 of 131,072 pixels differ (99.47% match) |
+| `q-ramps` | 4 of 131,072 pixels differ (100.00% match) |
 | `ramps` | 6 of 131,072 pixels differ (100.00% match) |
 | `reciprocal-sweep` | 112 of 131,072 pixels differ (99.91% match) |
 | `reciprocal-sweep-2` | 72 of 131,072 pixels differ (99.95% match) |
@@ -108,18 +113,25 @@ Measures coverage, colour, depth, texturing, filtering, mipmaps, blending, fog, 
 | `slanted-ramps-up-1` | 32 of 131,072 pixels differ (99.98% match) |
 | `slanted-ramps-up-4` | 49 of 131,072 pixels differ (99.96% match) |
 | `slanted-vertical-ramps` | 54 of 131,072 pixels differ (99.96% match) |
+| `small-texture-edges` | ✓ all 131,072 pixels |
+| `small-texture-edges-2` | ✓ all 131,072 pixels |
 | `sprites` | ✓ all 131,072 pixels |
-| `st-q-ramps` | 4,462 of 131,072 pixels differ (96.60% match) |
-| `st-q-ramps-floats` | 3,815 of 131,072 pixels differ (97.09% match) |
+| `st-q-ramps` | ✓ all 131,072 pixels |
+| `st-q-ramps-floats` | 2 of 131,072 pixels differ (100.00% match) |
 | `st-ramps` | ✓ all 131,072 pixels |
 | `st-triangle-ramps` | ✓ all 131,072 pixels |
 | `steep-gouraud-lines` | 14 of 131,072 pixels differ (99.99% match) |
-| `stq-grid` | 1,232 of 131,072 pixels differ (99.06% match) |
+| `stq-grid` | ✓ all 131,072 pixels |
 | `stq-grid-entries` | ✓ all 131,072 pixels |
+| `stq-grid-far` | ✓ all 131,072 pixels |
+| `stq-grid-far-nearest` | ✓ all 131,072 pixels |
+| `stq-grid-lines` | ✓ all 131,072 pixels |
+| `stq-grid-lines-2` | ✓ all 131,072 pixels |
 | `texture-formats` | ✓ all 131,072 pixels |
 | `texture-functions` | 2 of 131,072 pixels differ (100.00% match) |
 | `texture-sprites` | ✓ all 131,072 pixels |
-| `texture-stq` | 20 of 131,072 pixels differ (99.98% match) |
+| `texture-stq` | ✓ all 131,072 pixels |
+| `texture-stq-signs` | ✓ all 131,072 pixels |
 | `texture-uv` | ✓ all 131,072 pixels |
 | `unit-ramps` | ✓ all 131,072 pixels |
 | `unit-sprites` | ✓ all 131,072 pixels |

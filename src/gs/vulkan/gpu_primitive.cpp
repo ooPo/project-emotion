@@ -148,7 +148,10 @@ std::optional<GpuPrimitive> gpu_primitive_of(const GsPrimitive& p, u32 clut_inde
         // S, T and Q are held at one exponent, each cut to 15 bits (stq_exponent()).
         const s32 exponent = point ? stq_exponent(b) : stq_exponent(a, b);
         g.exponent_s = g.exponent_t = g.exponent_q = exponent;
-        const auto held = [exponent](u32 value) { return scaled_coordinate(value, exponent); };
+        // A line's second vertex stands for both in Q's sign, as a sprite's does; unmeasured.
+        const auto held = [exponent, q = b.q](u32 value) {
+            return scaled_coordinate(value, exponent, q);
+        };
         g.planes[0] = ends(a.z, b.z);
         g.planes[1] = ends(a.r, b.r);
         g.planes[2] = ends(a.g, b.g);
@@ -181,17 +184,17 @@ std::optional<GpuPrimitive> gpu_primitive_of(const GsPrimitive& p, u32 clut_inde
         g.sprite_y1 = b.y;
         const s32 exponent = sprite_stq_exponent(a, b);
         g.exponent_s = g.exponent_t = g.exponent_q = exponent;
-        g.sprite_s[0] = scaled_coordinate(a.s, exponent);
+        g.sprite_s[0] = scaled_coordinate(a.s, exponent, b.q);
         g.sprite_s[1] =
-            sprite_st_gradient(g.sprite_s[0], scaled_coordinate(b.s, exponent), a.x, b.x);
-        g.sprite_t[0] = scaled_coordinate(a.t, exponent);
+            sprite_st_gradient(g.sprite_s[0], scaled_coordinate(b.s, exponent, b.q), a.x, b.x);
+        g.sprite_t[0] = scaled_coordinate(a.t, exponent, b.q);
         g.sprite_t[1] =
-            sprite_st_gradient(g.sprite_t[0], scaled_coordinate(b.t, exponent), a.y, b.y);
+            sprite_st_gradient(g.sprite_t[0], scaled_coordinate(b.t, exponent, b.q), a.y, b.y);
         g.sprite_u[0] = a.u;
         g.sprite_u[1] = sprite_gradient(a.u, b.u, a.x, b.x);
         g.sprite_v[0] = a.v;
         g.sprite_v[1] = sprite_gradient(a.v, b.v, a.y, b.y);
-        g.sprite_q = scaled_coordinate(b.q, exponent);
+        g.sprite_q = scaled_coordinate(b.q, exponent, b.q);
         return g;
     }
     default: break;

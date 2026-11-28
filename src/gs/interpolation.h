@@ -234,6 +234,18 @@ struct GsShading {
         return std::clamp<s64>(value >> fraction_bits, depth.lowest, depth.highest);
     }
 
+    // The Q a pixel's level of detail comes from: a PS2 works the level out once for each 4
+    // pixels by 2 rows, the blocks colour and depth go in, from Q at the block's second pixel on
+    // its upper row (experiments/models/lod_ramps.py: every step of the level across 128 ramps
+    // is at a block's first pixel, and gs-probe's q-ramps go from 496 pixels differing to 4).
+    s64 level_of_detail_q_at(s32 x, s32 y) const {
+        const Coordinate& c = coordinates[4];
+        const s32 column = mirrored != 0 ? 1 - x : x;
+        const s32 second = start + ((column - start) & ~3) + 1;
+        const s64 value = c.base + c.step_x * second + c.step_y * (y & ~1);
+        return std::clamp<s64>(value >> Coordinate::fraction_bits, c.lowest, c.highest);
+    }
+
     // U or V, in sixteenths of a texel: every pixel of uv-ramps and texture-uv. Or S or T.
     s64 coordinate_at(u32 which, s32 x, s32 y) const {
         const Coordinate& c = coordinates[which];
@@ -268,22 +280,47 @@ s32 stq_exponent(const GsVertex& a, const GsVertex& b, const GsVertex& c);
 s32 sprite_stq_exponent(const GsVertex& a, const GsVertex& b);
 s64 scaled(u32 float_bits, s32 exponent);
 
-// S, T or Q as the GS holds it: scaled(), cut toward zero to 15 bits from the first bit of the
+// S, T or Q as the GS holds it at a vertex: scaled(), cut to 15 bits from the first bit of the
 // largest of the values it's held with (stq_exponent()). Sprites whose S values were any floats
 // came back so (experiments/models/sprite-st-floats.py): 255 of 256, where the whole float fits 3.
-s64 scaled_coordinate(u32 float_bits, s32 exponent);
+// `q_bits` is the vertex's Q, or a sprite's second vertex's: where that's negative the value is
+// negated, which leaves Q positive; and the cut is toward minus infinity, as it is in two's
+// complement (experiments/models/stq-negative.py: all 16,384 pairs of a grid with every mix of
+// signs).
+s64 scaled_coordinate(u32 float_bits, s32 exponent, u32 q_bits);
 
-// A texel coordinate, in sixteenths of a texel, from S or T over Q, both scaled as above, for a
-// texture 2^size_log2 texels across: floor(S / Q * 2^size_log2 * 16), by integer division, so it
-// comes out the same on any GPU. Q of zero divides as one. Far out of range, the coordinate is
-// held to 2^24 sixteenths either way.
+// A texel coordinate, in sixteenths of a texel, from S or T over Q, both between vertices and
+// scaled as above, for a texture 2^size_log2 texels across: S times a reciprocal of Q from the
+// GS's table, in integers, so it comes out the same on any GPU. A PS2
+// holds the coordinate to 16 bits: one of 2,048 texels or more comes back as
+// coordinate_past_range, and one of -2,048 or less as -coordinate_past_range, which
+// nearest_coordinate() and filter_coordinate() below read as the GS does. So does any S but
+// zero over a Q of zero (experiments/models/far-coordinates.py, zero-q.py).
+constexpr s32 coordinate_past_range = 1 << 15;
 s32 texel_coordinate(s64 s, s64 q, u32 size_log2);
 
-// The level of detail, in sixteenths of a level, rounded down, as TEX1 gives it: K - log2|Q| *
-// 2^L, with log2|Q| cut down to 8 bits below the point and the level raised by 9/256, as
-// gs-probe's q-ramps cross levels. K is TEX1's 12-bit field, sixteenths already. With LCM set,
-// it's K alone. A triangle passes the Q of the top right pixel of each 2x2 block, as a PS2
-// changes level only at even columns and rows (docs/hardware/gs-hardware.md, "Mipmaps").
+// The coordinate a level's nearest texel is read at, and the one bilinear filtering starts from,
+// half a texel back, both in sixteenths of the level's texels. Past the range the first is the
+// last texel in it; the second is the range's very end, with no half taken off. Past level 0
+// that's a guess: only level 0 is measured.
+constexpr s32 nearest_coordinate(s32 coordinate, u32 level) {
+    return (coordinate >= coordinate_past_range ? coordinate_past_range - 1 : coordinate) >> level;
+}
+constexpr s32 filter_coordinate(s32 coordinate, u32 level) {
+    if (coordinate >= coordinate_past_range) {
+        return (coordinate_past_range - 1) >> level;
+    }
+    if (coordinate <= -coordinate_past_range) {
+        return -(coordinate_past_range >> level);
+    }
+    return (coordinate >> level) - 8;
+}
+
+// The level of detail, in sixteenths of a level, as TEX1 gives it: K, less 2^L levels for each
+// doubling of |Q|, less a step the GS has for each 1/128 of Q's mantissa, which is near
+// 2^L log2 of it (lod_steps in interpolation.cpp, read off a PS2). K is TEX1's 12-bit field,
+// sixteenths already. With LCM set, it's K alone. A triangle passes
+// GsShading::level_of_detail_q_at()'s Q (docs/hardware/gs-hardware.md, "Mipmaps").
 s32 level_of_detail(s64 q, s32 q_exponent, u32 l, s32 k, bool fixed);
 
 // The value at `position` along a line from `from` at `start` to `to` at `end`, rounded down,

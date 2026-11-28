@@ -317,10 +317,16 @@ def texture_suite(seed, kind, bilinear):
                 commands.reg(UV, random_.randrange(64 * 16) | (random_.randrange(64 * 16) << 16))
                 vertex(commands, *point_in(random_, x, y, index % 3))
         else:
+            # "stq-signs" has S and T either side of zero, and Q negative on one triangle in four
+            # (on all three vertices: a Q that changes sign crosses a division by zero).
+            signs = kind == "stq-signs"
+            flip = -1 if signs and random_.randrange(4) == 0 else 1
             commands.reg(PRIM, TRIANGLE | TEXTURED)
             for _ in range(3):
-                q = random_.uniform(0.25, 4.0)
+                q = random_.uniform(0.25, 4.0) * flip
                 s_, t_ = random_.uniform(0, 1), random_.uniform(0, 1)
+                if signs:
+                    s_, t_ = s_ * 2 - 1.25, t_ * 2 - 0.75
                 commands.reg(ST, as_float_bits(s_ * q) | (as_float_bits(t_ * q) << 32))
                 commands.reg(RGBAQ, 0x80808080 | (as_float_bits(q) << 32))
                 vertex(commands, *point_in(random_, x, y, index % 3))
@@ -512,19 +518,28 @@ def st_q_ramps(few_bits):
     return commands
 
 
-def stq_grid(pairs):
+def stq_grid(pairs, wide=False, bilinear=True):
     """The GS's S / Q for 16,384 pairs: sprites 4 pixels wide and 2 tall, each with one S, T and
     Q throughout, over the checker texture with bilinear filtering
-    (experiments/models/stq_grid.py)."""
+    (experiments/models/stq_grid.py). `wide` makes the texture 1,024 texels by 2, which shows
+    S / Q sixteen times as finely. Without `bilinear` the texture is the one whose red is each
+    texel's column, read unfiltered."""
     commands = Commands()
     setup(commands)
     clear(commands)
-    textured(commands, checker_texture(), True)
+    textured(commands, checker_texture() if bilinear else coordinate_texture(), bilinear)
+    if wide:
+        upload(commands, TEXTURE_PAGE * 32, 16, PSMCT32, 1024, 2,
+               [(0xFF if u & 1 else 0) | (0x80 << 24) for v in range(2) for u in range(1024)])
+        commands.reg(TEX0_1, (TEXTURE_PAGE * 32) | (16 << 14) | (PSMCT32 << 20) | (10 << 26) |
+                     (1 << 30) | (1 << 34) | (1 << 35))
     scissor(commands, 0, 0, WIDTH - 1, HEIGHT - 1)
     commands.reg(PRIM, SPRITE | TEXTURED)
     for index, (s, q) in enumerate(pairs):
         x, y = (index % 128) * 4, (index // 128) * 2
-        t = float_bits_of(as_float(8 / 1024 * q))
+        # V in the middle of the first row, or between the wide texture's two, well clear of
+        # the row of memory below it, which a V just under the first row's middle would read
+        t = float_bits_of(as_float((1 / 2 if wide else 8 / 1024) * q))
         for vx, vy in ((x, y), (x + 4, y + 2)):
             commands.reg(RGBAQ, 0x80808080 | (float_bits_of(q) << 32))
             commands.reg(ST, float_bits_of(s) | (t << 32))
@@ -541,6 +556,78 @@ def stq_pairs():
         pairs += [(as_float(random_.randrange(1, 1 << 15) / 2048), as_float(q))
                   for _ in range(1600)]
     return pairs[:128 * 128]
+
+
+def stq_line_pairs(seed):
+    """Q with any 15 bits and any of five exponents, against an S a half to one times it: over
+    the wide texture, a sixteenth of a texel is 2 to 4 units of the GS's 16-bit reciprocal, at
+    any place along any line of its table (experiments/models/q-lines.py)."""
+    random_ = random.Random(seed)
+    pairs = []
+    for _ in range(128 * 128):
+        q15 = random_.randrange(1 << 14, 1 << 15)
+        s15 = random_.randrange(q15 * 5 // 8, q15)
+        scale = 2.0 ** random_.randrange(-16, -11)
+        pairs.append((as_float(s15 * scale), as_float(q15 * scale)))
+    return pairs
+
+
+def stq_far_pairs(seed):
+    """S / Q around and past the 2,048 texels either way that the GS's coordinate holds, far
+    past, and over a Q of zero, of minus zero and too small to keep a bit beside S
+    (experiments/models/far-coordinates.py, zero-q.py)."""
+    random_ = random.Random(seed)
+    pairs = []
+    for _ in range(128 * 128):
+        kind = random_.randrange(8)
+        q = random_.uniform(0.5, 4.0) * random_.choice((1, 1, 1, -1))
+        if kind < 4:
+            texels = random_.uniform(2040, 2056)
+        elif kind < 6:
+            texels = 2.0 ** random_.uniform(9, 30)
+        else:
+            texels = random_.uniform(0, 64)
+        s = texels / 64 * abs(q) * random_.choice((1, -1))
+        if kind == 7:
+            q = random_.choice((0.0, -0.0, 1e-30, -1e-30, q * 2.0 ** -random_.randrange(12, 20)))
+            s = random_.choice((s, s, 0.0))
+        pairs.append((as_float(s), as_float(q)))
+    return pairs
+
+
+def small_texture_edges(seed):
+    """Bilinear filtering at and around the edges of textures 1 to 16 texels across, with REPEAT
+    and CLAMP: sprites a few texels wide, magnified, over a texture whose red is 16 times a
+    texel's column and green 16 times its row, lying in memory whose other texels are blue
+    (experiments/models/small-wrap.py)."""
+    random_ = random.Random(seed)
+    commands = Commands()
+    setup(commands)
+    clear(commands)
+
+    def texel(u, v):
+        outside = u >= 16 or v >= 16
+        return ((0 if outside else u * 16) | ((0 if outside else v * 16) << 8) |
+                ((0xFF if outside else 0) << 16) | (0x80 << 24))
+
+    textured(commands, [texel(u, v) for v in range(64) for u in range(64)], True)
+    commands.reg(PRIM, SPRITE | TEXTURED | USE_UV)
+    color(commands, 0x80, 0x80, 0x80)
+    for index, (x, y) in enumerate(cells()):
+        width_log2, height_log2 = random_.randrange(5), random_.randrange(5)
+        commands.reg(TEX0_1, (TEXTURE_PAGE * 32) | (1 << 14) | (PSMCT32 << 20) |
+                     (width_log2 << 26) | (height_log2 << 30) | (1 << 34) | (1 << 35))
+        commands.reg(CLAMP_1, random_.choice((0, 0, 0, 1, 4, 5)))
+        scissor(commands, x, y, x + CELL - 1, y + CELL - 1)
+        # About four texels across the cell each way, starting within a texel of an edge.
+        u0 = random_.choice((0, 16 << width_log2)) + random_.randrange(-24, 24) + 64
+        v0 = random_.choice((0, 16 << height_log2)) + random_.randrange(-24, 24) + 64
+        commands.reg(UV, u0 | (v0 << 16))
+        vertex(commands, x * 16, y * 16)
+        commands.reg(UV, (u0 + random_.randrange(32, 80)) | ((v0 + random_.randrange(32, 80)) << 16))
+        vertex(commands, (x + CELL) * 16, (y + CELL) * 16)
+    commands.read(FRAME_PAGE, PSMCT32)
+    return commands
 
 
 def stq_entry_pairs():
@@ -1578,6 +1665,79 @@ def q_ramps(length):
     return commands
 
 
+def lod_grid(seed):
+    """The level of detail as a function of Q, K and L: 128 rows of 128 sprites 4 pixels wide and
+    2 tall over the marked levels, each row with a minifying filter, an L, a K and an exponent of
+    Q of its own, and each sprite a Q of its own, drawn with any 15 bits, so that with the
+    filters that blend levels blue is the level of detail in sixteenths
+    (experiments/models/lod_grid.py, lod_k.py)."""
+    random_ = random.Random(seed)
+    commands = Commands()
+    setup(commands)
+    clear(commands)
+    marked_levels(commands)
+    commands.reg(CLAMP_1, 0)
+    scissor(commands, 0, 0, WIDTH - 1, HEIGHT - 1)
+    for row in range(128):
+        l = random_.randrange(4)
+        exponent = random_.randrange(-6, 7)
+        # K puts the levels the 7 levels hold somewhere in the octave of Q the row draws
+        k = (16 << l) * exponent + random_.randrange(0, (16 << l) + 96)
+        commands.reg(TEX1_1, (6 << 2) | (random_.choice((2, 3, 3, 4, 5)) << 6) | (l << 19) |
+                     ((max(-2048, min(2047, k)) & 0xFFF) << 32))
+        commands.reg(PRIM, SPRITE | TEXTURED)
+        for column in range(128):
+            q = as_float(random_.randrange(1 << 14, 1 << 15) * 2.0 ** (exponent - 14))
+            texel = as_float_bits(0.0078125 * q)  # Half a texel of the smallest level
+            for vx, vy in ((column * 4, row * 2), (column * 4 + 4, row * 2 + 2)):
+                commands.reg(RGBAQ, 0x80808080 | (as_float_bits(q) << 32))
+                commands.reg(ST, texel | (texel << 32))
+                vertex(commands, vx * 16, vy * 16)
+    commands.read(FRAME_PAGE, PSMCT32)
+    return commands
+
+
+def lod_ramps(seed, down):
+    """Where a triangle takes the Q its level of detail comes from: triangles hundreds of pixels
+    long through a scissor 2 rows high, or with `down` 4 columns wide, Q one float at one end and
+    another at the other, over the marked levels with a filter that blends levels and L of 3,
+    so that each pixel's blue says which 1/128 of its mantissa the Q behind it was in
+    (experiments/models/lod_ramps.py, lod_columns.py)."""
+    random_ = random.Random(seed)
+    commands = Commands()
+    setup(commands)
+    clear(commands)
+    marked_levels(commands)
+    commands.reg(CLAMP_1, 0)
+    for band in range(128):
+        q0 = random_.uniform(1.0, 1.6)
+        q1 = q0 * random_.uniform(1.05, 1.25)
+        if band & 1:
+            q0, q1 = q1, q0
+        k = 96 + random_.randrange(16)
+        commands.reg(TEX1_1, (6 << 2) | (3 << 6) | (3 << 19) | (k << 32))
+        commands.reg(PRIM, TRIANGLE | TEXTURED)
+        if down:
+            x, y0, length = band * 4, random_.randrange(0, 64), random_.randrange(3000, 3900)
+            scissor(commands, x, 0, x + 3, HEIGHT - 1)
+            left = max(x * 16 - 64 - random_.choice((0, 3, 8, 13)), 0)
+            corners = [(left, y0, q0), (left + 16000, y0, q0), (left, y0 + length, q1)]
+        else:
+            y, x0, length = band * 2, random_.randrange(0, 64), random_.randrange(2500, 8000)
+            scissor(commands, 0, y, WIDTH - 1, y + 1)
+            height = random_.choice([64, 128, 224])
+            corners = [(x0, y * 16, q0), (x0 + length, y * 16, q1), (x0, y * 16 + height, q0)]
+        if band % 3 == 2:
+            corners = corners[2:] + corners[:2]
+        for vx, vy, q in corners:
+            texel = as_float_bits(as_float(0.0078125 * as_float(q)))
+            commands.reg(RGBAQ, 0x80808080 | (as_float_bits(q) << 32))
+            commands.reg(ST, texel | (texel << 32))
+            vertex(commands, vx, vy)
+    commands.read(FRAME_PAGE, PSMCT32)
+    return commands
+
+
 def unit_sprites(seed):
     """Sprites mapping a texel to a pixel, over the coordinate texture, at sizes that aren't
     powers of two and some that are, from whole texels and, in every fourth cell, half a texel
@@ -2358,6 +2518,8 @@ SUITES = {
     "bilinear-sprites": lambda: texture_suite(11, "sprite", True),
     "bilinear-uv": lambda: texture_suite(12, "uv", True),
     "bilinear-stq": lambda: texture_suite(13, "stq", True),
+    "texture-stq-signs": lambda: texture_suite(72, "stq-signs", False),
+    "bilinear-stq-signs": lambda: texture_suite(73, "stq-signs", True),
     "large-sprites": lambda: large_sprites(14, False),
     "large-bilinear-sprites": lambda: large_sprites(15, True),
     "long-sprites": lambda: long_sprites(60, False, False),
@@ -2369,6 +2531,12 @@ SUITES = {
     "st-q-ramps-floats": lambda: st_q_ramps(False),
     "stq-grid": lambda: stq_grid(stq_pairs()),
     "stq-grid-entries": lambda: stq_grid(stq_entry_pairs()),
+    "stq-grid-lines": lambda: stq_grid(stq_line_pairs("stq lines"), True),
+    "stq-grid-lines-2": lambda: stq_grid(stq_line_pairs("stq lines 2"), True),
+    "stq-grid-far": lambda: stq_grid(stq_far_pairs("stq far")),
+    "stq-grid-far-nearest": lambda: stq_grid(stq_far_pairs("stq far 2"), bilinear=False),
+    "small-texture-edges": lambda: small_texture_edges(70),
+    "small-texture-edges-2": lambda: small_texture_edges(71),
     "z-step-ramps": lambda: z_step_ramps(64, False),
     "z-step-ramps-2": lambda: z_step_ramps(65, False),
     "z-two-edge-ramps": lambda: z_step_ramps(66, True),
@@ -2426,6 +2594,10 @@ SUITES = {
     "texture-functions": lambda: texture_functions(35),
     "uv-ramps": lambda: coordinate_ramps(13, 416, "uv"),
     "st-ramps": lambda: coordinate_ramps(13, 416, "st"),
+    "lod-grid": lambda: lod_grid(74),
+    "lod-grid-2": lambda: lod_grid(75),
+    "lod-ramps": lambda: lod_ramps(76, False),
+    "lod-ramps-down": lambda: lod_ramps(77, True),
     "q-ramps": lambda: q_ramps(416),
     "unit-sprites": lambda: unit_sprites(44),
     "bottom-left-ramps": bottom_left_ramps,

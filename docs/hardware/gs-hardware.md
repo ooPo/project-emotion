@@ -546,38 +546,66 @@ texels across 416 pixels, in shallow-ramps' bands, over the coordinate texture:
   exact plane, miss hundreds, and `bilinear-uv` goes from 80 pixels differing to 22.
 - **S and T,** with Q of 1, fall just short of a whole texel where the exact plane lands on one,
   away from the first vertex, as a truncated reciprocal makes them: every pixel of `st-ramps`.
-  Where Q varies too (`texture-stq`, `bilinear-stq`) the misses are as before.
+  Where Q varies too, "S, T and Q" below has the rest.
 
 ### S, T and Q
 
 **Measured 2026-11-28,** with long ramps as for sprites (`st_ramps.py`, `q_ramps.py`), and with
-frames of 16,384 sprites 4 pixels wide, each with one S and one Q of its own
-(`stq_grid.py`, `q-table.py`), which give the GS's S / Q for thousands of chosen pairs a run:
+frames of 16,384 sprites 4 pixels wide, each with one S and one Q of its own (`stq_grid.py`),
+which give the GS's S / Q for thousands of chosen pairs a run. The GS doesn't divide. All of
+this is the console's to the last bit on every kept suite that draws with S, T and Q at a fixed
+level of detail: the grids, the ramps, and random triangles with every mix of signs.
 
 - **One exponent for all three.** A primitive's S, T and Q are held as fixed-point numbers at
-  the exponent of the largest of them (a sprite's Q being its second vertex's), each cut toward
-  zero to 15 bits from there. So a Q of 1.7 keeps 12 of its bits beside an S of 8 or more and 13
-  beside one of 4: that alone took the pairs with long mantissas from one in two right to 97%.
-- **S and T across a triangle** step as on a sprite, through the reciprocal of the doubled area:
-  every pixel of 128 ramps. Q is taken to step the same way; that isn't measured on its own.
-- **1/Q is a straight line through a table.** At each pixel Q's own top 15 bits are used: the
-  first is its mantissa's 1, the next 7 choose one of 128 entries, and the last 7 a place along
-  the line from that entry to the next. An entry is 2^16 over its place, 1 + i/128, to 16 bits.
-  The 128 entries were read off the console one at a time, with 128 values of S against each:
-  94 are the reciprocal rounded down, 18 one more and 8 one less, by no rule found, and 8 had
-  two values that fitted every sample (entries 0, 16, 28, 32, 48, 96, 107 and 120), which wait
-  for more samples. `reciprocal_entries` in `src/gs/interpolation.cpp` has them.
-- **U is S's 15 bits times that, rounded down,** and V the same with T.
+  the exponent of the largest of them (a sprite's Q being its second vertex's), each cut to 15
+  bits from there. So a Q of 1.7 keeps 12 of its bits beside an S of 8 or more and 13 beside one
+  of 4.
+- **Q is made positive.** Where a vertex's Q is negative, minus zero included, its S, T and Q are
+  negated. A negative S or T is then cut to its 15 bits toward minus infinity, as two's
+  complement cuts (`stq-negative.py`: all 16,384 pairs of a grid with every mix of signs, where
+  cutting toward zero gets 263 of the 4,096 with S alone negative).
+- **Across a triangle** each steps as on a sprite, through the reciprocal of the doubled area,
+  the gradient for a sixteenth of a pixel cut toward zero to 4 units of that fixed point. Between
+  vertices each is held two bits finer than at one, to 17 bits from the exponent's first; a
+  negative S is cut to those toward minus infinity too.
+- **1/Q is a line from a table.** The top 16 bits of Q, counted from its own first, are used:
+  the first is its mantissa's 1, the next 7 choose one of 128 lines, and the last 8 a place
+  along it. A line is a start, 17 bits in halves of the reciprocal's last place, and a fall
+  across its 1/128, 8 bits in the same halves: the reciprocal is
+  `(64 * start - fall * place - 1) >> 7`, 16 bits (17 for a mantissa of exactly 1).
+  `reciprocal_lines` in `src/gs/interpolation.cpp` has the 128 lines as read off the console.
+  The falls are the exact reciprocal's fall to the nearest half; the starts sit up to 2 halves
+  above the exact reciprocal and up to 1 below, by no rule found, and aren't where the line
+  before ends.
+- **U is S times that, cut toward zero,** and V the same with T: the top 15 bits of S, counted
+  from its own first, times the reciprocal, shifted down. A negative S goes in as its size and
+  the sign is put back after.
+- **The coordinate has 16 bits.** An S / Q of 2,048 texels or more, or of -2,048 or less, isn't
+  wrapped: nearest reads texel 2,047 or -2,048, and bilinear filtering starts from 2,047 15/16
+  or -2,048 exactly, with no half texel taken off. Any S but zero over a Q of zero, or over one
+  too small to keep a bit beside it, goes to the end its sign says; zero over zero is zero
+  (`far-coordinates.py`, `zero-q.py`; `stq-grid-far`, `stq-grid-far-nearest`).
 
-With the entries' difference as the line's slope, cut down, this gives the console's U for
-15,846 of 16,000 pairs (dividing exactly gives 14,500) and 96% of the pixels of 512 ramps of Q
-(exactly: 91% where the values have few bits and 69% where they're any floats).
+**How the table was read.** An S / Q near 1 over the 64-texel texture shows the reciprocal only
+to 32 of its units a sixteenth of a texel, so the first reading, 128 values of S against each
+entry, left 8 entries with two candidates and gave no slopes. Two changes made a sixteenth 2 to 4
+units: S 16 times Q, which leaves Q 11 bits (`q-slopes.py`: the slopes weren't the entries'
+differences, and no one rounding of them fitted), and then a texture 1,024 texels wide, which
+gives the same at all 15 bits of Q (`q-lines.py`: 128 places along each line, 4 values of S at
+each, 65,536 pairs). Every line then had one start and one fall that fitted all its places.
+`stq-grid-lines` and `stq-grid-lines-2` are 32,768 more pairs, Q's 15 bits and the exponent
+drawn at random, and matched when first run.
 
-**Not known:** the line's slope where it isn't the entries' difference. One entry seen with two
-places along it needs a slope of 178 where its entries differ by 177, so the slopes look to be
-a table of their own; each needs a few values of Q between its entries, which the grid gives in
-a run or two. The console stopped answering before that. Also Q's own gradient, negative
-values, and how much of S's and Q's interpolated value the division takes beyond 15 bits.
+**How Q's 17 bits were found.** With the division exact, each pixel of a ramp of Q
+(`st-q-ramps`) says which mantissas Q can have had there (`q-gradient.py`). The pixels where
+Q's first bit was two below the exponent's all fitted; where it was higher, U came out a
+sixteenth low at one pixel in fifty, and where it was lower, high at one in eight. That's what a
+value held on a fixed grid does when its top 15 bits are taken: Q on a grid two bits finer than
+the vertices', with 16 bits taken, fitted 82,637 of 82,642 pixels. V, which the same ramps hold
+at half a texel exactly, then said T is held as finely.
+
+**Not known:** Q's gradient where it's steep (2 pixels of `st-q-ramps-floats`); what a
+triangle whose Q changes sign draws; the end of the range past level 0.
 
 ### Alpha blending
 
@@ -664,56 +692,58 @@ Measured with `marked-mipmaps` and `marked-bilinear-mipmaps`: textured triangles
 levels, each in a 64x64 area of its own whose texels outside the level are marked (red and green
 of 255), with every minifying filter, the level fixed by K or worked out from Q.
 
-**Bilinear filtering past level 0 reads past the level's edge.** With REPEAT, the second texel of
-each bilinear pair is the first, wrapped at the level's size, plus one, wrapped at level 0's size.
-At level 0 that's an ordinary wrap; at a smaller level, the texel after the last one is the one
-just outside the level in memory, not its first, so a texture's small levels blend with whatever
-lies beside them in VRAM. CLAMP doesn't do this. With the level fixed, every pixel that reads
-outside a level does so on the emulator too.
+**Bilinear filtering of a level under 8 texels across reads past its edge** (2026-11-28,
+`small-wrap.py`, `mip-wrap.py`; `small-texture-edges`). With REPEAT, the second texel of each
+bilinear pair is the first, wrapped at the level's size, plus one, wrapped at 8 texels where
+the level is smaller than that. So a texture 1, 2 or 4 texels wide or tall, or a level that
+size of a larger one, blends its last column or row with the one just past it in memory, not
+with its first, and a level 1 texel wide filters texel 0 with the texel beside it everywhere.
+Levels 8 across and more wrap as they should, and CLAMP is as it should be at every size.
 
-**The level of detail** is K − log2|Q| · 2^L, as the manual says, 2^L measured for L of 1, 2 and
-3. Worked out exactly, the levels it chooses match a PS2's for 85% of pixels; the remaining ones
-differ by a level either way, most likely from how Q is interpolated across the triangle, which
-isn't measured yet. The emulator had used Q's exponent and 4 bits of its mantissa, which got 75%,
-and now works the logarithm out to 10 bits.
+It was first written here, on 2026-11-14, as the second texel wrapping at level 0's size, from
+the marked levels' small ones; a sprite at the edges of levels 1 to 3 of a 64-texel texture
+showed those wrap properly. And the small textures were found by accident: a texture 1,024
+texels by 2, drawn with V on the line between its rows, came back at half its red.
 
-Looked at again, 2026-11-14, through the suite's own markings: with nearest filtering on one
-level (MMIN 2), each pixel's blue says which level the console read, so each pixel's exact level
-of detail could be set beside the level chosen:
+**The level of detail, solved for sprites 2026-11-28.** With Q exact (see "S, T and Q"), frames
+of 16,384 sprites, each with one Q, over the marked levels with MMIN of 3, which blends two
+levels by the level of detail's fraction, give the level of detail itself in sixteenths for
+every 15-bit mantissa of Q (`lod_grid.py`), and then for 64 values of K against each
+(`lod_k.py`):
 
-- **Rounded to the nearest level,** as the renderers do: 94% of those pixels, where rounding
-  down gets 76%. The misses fall evenly over every fraction of the level, so no threshold is off.
-- **Not the logarithm's precision:** log2|Q| cut to 3 to 8 bits, or as exponent and linear
-  mantissa, all reach 89% to 94%.
-- **Not how Q is interpolated,** as had been supposed: Q by depth's rule or by colour's, at any
-  scale, moves the suites by a handful of pixels.
-- **Rows go in pairs, and perhaps columns too.** In the worst triangle the console's levels are
-  the same in each pair of rows; worked out once per 2x2 block, from the block's top right
-  pixel, 87.4% of pixels match rather than 85.5%.
-- **The level of detail rounds up to a sixteenth** (`q-ramps`, 2026-11-14: Q doubling across
-  bands over the marked levels, with every L): the console changes level later than the exact
-  value says, by up to a sixteenth of a level whatever L is, so the log term is rounded down
-  before it's taken from K. The renderers do so now: `q-ramps` from 2,908 pixels differing to
-  1,576, and `marked-mipmaps` from 1,006 to 921. How far past the exact value each crossing
-  falls still varies, from none to about a sixteenth and a half, by no rule found yet.
-- **Some triangles are off by whole levels.** All the remaining misses are where Q decides the
-  level, and a few triangles hold most of them, off by 1 to 2 levels one way, the console's level
-  climbing faster across them than log2|Q| does. What does that isn't known; suites with Q varying
-  one way at a time, as the colour and depth ramps vary, would show it.
-- **One level per 2x2 block** (2026-11-14). Every place a triangle's level changes, in `q-ramps`,
-  `marked-mipmaps`, `marked-bilinear-mipmaps` and `game-filters` (611 changes between
-  neighbours), is at an even column or an even row: a PS2 works the level of detail out once for
-  each 2x2 block of the screen. That is why the crossings looked to fall past the exact value by
-  no rule: a band starting on an odd pixel crossed 3 pixels away from one starting on an even
-  one, at the same Q. In level terms the lag is constant, about 0.6 of a sixteenth whatever L is,
-  where in pixels it ran from 1 to 24.
-- **Taken at the block's top right pixel, log2|Q| cut down to 8 bits, the level 9/256 higher.**
-  That fits `q-ramps` best (696 pixels differing rather than 1,576) and `marked-mipmaps` too (87
-  of 667 nearest-level pixels rather than 96), and leaves random triangles' level misses where
-  they were across the three random suites (485 of 4,889 rather than 482); the block's top left
-  pixel suits those slightly better (465) and `q-ramps` worse (860), with no single point best
-  for both. Both renderers do this now (`level_of_detail()`, the block's Q from GsPlane::at()).
-  L of 3 lags more than the rest, about a sixteenth, which nothing here explains.
+- **Only Q's exponent and the top 7 bits of its mantissa count.** All 128 values of Q in each
+  1/128 of the mantissa draw the same level.
+- **It is K, less 2^L levels for each doubling of Q, less a step for the mantissa's 1/128,** in
+  sixteenths of a level, with nothing else: the same step at every K and every exponent tried
+  (-2, 0, 1 and 3; 46,000 sprites).
+- **The steps are a table for each L.** L of 3's are 128 log2 of the mantissa to the nearest
+  whole number, all 128 of them. L of 2's are half that, rounded up. L of 1's and L of 0's are
+  near a quarter and an eighth of it, but aren't any rounding of it, nor of one finer value
+  behind all four, and both dip by one at entry 115 of 128, between neighbours that agree. The
+  renderers hold the 512 steps as read (`lod_steps` in `src/gs/interpolation.cpp`).
+- **The level is the level of detail rounded to the nearest,** for the filters that take one
+  level (MMIN 2 and 4): every sprite of five frames.
+
+`lod-grid` and `lod-grid-2`, 32,768 sprites with the filter, L, K and Q's exponent drawn at
+random, matched when first run with the edge rule above in.
+
+**A triangle's level of detail is worked out once for each 4 pixels by 2 rows,** the blocks
+its colour and depth step in, from Q at the block's second pixel on its upper row
+(`lod_ramps.py`, `lod_columns.py`; `lod-ramps`, `lod-ramps-down`). Across 128 ramps of Q the
+level steps only at one x in four, the block's first, and the pixel where Q itself crosses
+into the next 1/128 is one before that to two after, evenly. Down the screen the same, in
+pairs of rows. With that, `q-ramps` went from 496 pixels differing to 4, `marked-mipmaps`
+from 777 to 328 and `game-filters` from 397 to 84.
+
+Before 2026-11-28 this was "one level per 2x2 block, from its top right pixel, log2|Q| cut to
+8 bits and the level raised by 9/256": a fit to the crossings in `q-ramps`, which stood in for
+the table's rounding and for half of each block.
+
+**Not known:** what a block takes where its second pixel or its upper row is outside the
+triangle. Random triangles' remaining misses (`marked-mipmaps`, `marked-bilinear-mipmaps`)
+are at their edges: the first pixels of a row and the top row of a triangle that starts on an
+odd one, where the console's level is neither Q's at the block's own point, held to the
+vertices' range or not, nor quite Q's at the pixel.
 
 ### Filters without mipmaps
 
@@ -883,10 +913,11 @@ transfer in format 0x3F, which Ōkami sends.
   plain, textured or fogged.
 - **How depth's 32-bit reciprocal rounds** where it's within a tenth of a half, and the
   interpolation's own arithmetic, which the 256 entries' under-or-over stands in for.
-- **The slopes of the table behind 1/Q,** eight of its entries, and Q's own gradient ("S, T
-  and Q"); whether colour takes the interpolated reciprocal too.
-- **The level of detail on steep triangles,** which fits no one sample point in its 2x2 block,
-  the triangles off by whole levels, and L of 3's extra lag.
+- **Where the starts of the 1/Q table's lines come from,** Q's gradient where it's steep, and
+  a triangle whose Q changes sign ("S, T and Q"); whether REGION_REPEAT wraps bilinear's second
+  texel at 8 too.
+- **The level of detail at a triangle's edges,** where a block's own point is outside it, and
+  where the steps for L of 0 and 1 come from ("Mipmaps").
 - **Texture coordinates off by one in a few pixels,** under bilinear filtering and the region
   modes.
 - **Z, fog and texture coordinates along lines.**

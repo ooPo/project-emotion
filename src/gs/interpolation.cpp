@@ -415,9 +415,9 @@ GsShading shading_of(const GsPrimitive& primitive) {
             switch (which) {
             case 0: return s64{vertex.u};
             case 1: return s64{vertex.v};
-            case 2: return scaled_coordinate(vertex.s, exponent);
-            case 3: return scaled_coordinate(vertex.t, exponent);
-            default: return scaled_coordinate(vertex.q, exponent);
+            case 2: return scaled_coordinate(vertex.s, exponent, vertex.q);
+            case 3: return scaled_coordinate(vertex.t, exponent, vertex.q);
+            default: return scaled_coordinate(vertex.q, exponent, vertex.q);
             }
         };
         const s64 a = value_of(primitive.vertices[0]);
@@ -536,8 +536,6 @@ s32 highest_bit(u64 value) {
     return position;
 }
 
-constexpr s32 farthest_coordinate = 1 << 24;
-
 } // namespace
 
 s32 common_exponent(u32 a, u32 b, u32 c) {
@@ -580,33 +578,38 @@ s64 scaled(u32 float_bits, s32 exponent) {
     return (float_bits >> 31) != 0 ? -magnitude : magnitude;
 }
 
-s64 scaled_coordinate(u32 float_bits, s32 exponent) {
+s64 scaled_coordinate(u32 float_bits, s32 exponent, u32 q_bits) {
     const s64 value = scaled(float_bits, exponent);
     constexpr s64 kept = ~s64{0xFFFF}; // The first bit is bit 30, so 15 bits end at bit 16
-    return value >= 0 ? value & kept : -(-value & kept);
+    return ((q_bits >> 31) != 0 ? -value : value) & kept;
 }
 
-// The entries of the table the GS finds 1/Q in, one for each 1/128 of Q's mantissa from 1 to 2,
-// each 2^16 over that to 16 bits, as the console has them: read off a PS2 entry by entry, with
-// 128 values of S against each (experiments/models/q-table.py). They're within one of 2^16 / m,
-// above or below by no rule found. Eight (0, 16, 28, 32, 48, 96, 107 and 120) had two values
-// that fitted every sample, and have the one nearer 2^16 / m. Entry 0 is 2^16, kept here less
-// one to fit, and put right by reciprocal_of().
-constexpr std::array<u16, 129> reciprocal_entries = {
-    65535, 65027, 64527, 64035, 63549, 63071, 62601, 62137, 61680, 61230, 60787, 60350, 59918,
-    59493, 59075, 58661, 58254, 57852, 57456, 57065, 56679, 56299, 55923, 55553, 55187, 54827,
-    54471, 54119, 53772, 53430, 53092, 52758, 52429, 52103, 51781, 51463, 51150, 50840, 50533,
-    50231, 49932, 49636, 49344, 49056, 48771, 48488, 48210, 47934, 47663, 47393, 47127, 46863,
-    46603, 46345, 46091, 45840, 45590, 45344, 45100, 44858, 44620, 44384, 44151, 43919, 43690,
-    43464, 43240, 43018, 42799, 42582, 42366, 42153, 41942, 41734, 41527, 41323, 41120, 40919,
-    40721, 40524, 40329, 40137, 39946, 39756, 39569, 39383, 39199, 39016, 38836, 38657, 38480,
-    38304, 38130, 37957, 37787, 37617, 37449, 37282, 37118, 36954, 36792, 36632, 36472, 36314,
-    36158, 36002, 35848, 35696, 35545, 35394, 35246, 35098, 34953, 34807, 34663, 34521, 34379,
-    34239, 34100, 33962, 33825, 33689, 33554, 33420, 33288, 33156, 33026, 32896, 32768};
+// The GS's table behind 1/Q, read off a PS2 (experiments/models/q-lines.py): for each 1/128 of
+// Q's mantissa from 1 to 2, a line that 2^16 over the mantissa is taken from. Each entry is the
+// line's start in 17 bits, in halves, above its fall over the entry's width in 8 bits, also in
+// halves. Neither is quite the exact reciprocal's: the starts sit up to 2 halves above it, and
+// the last entry's fall of 64 takes its line to 32768 exactly.
+constexpr std::array<u32, 128> reciprocal_lines = {
+    0x20001FE, 0x1FC08FA, 0x1F81FF6, 0x1F448F3, 0x1F07CEF, 0x1ECC0EB, 0x1E914E8, 0x1E573E4,
+    0x1E1E2E1, 0x1DE5EDE, 0x1DAE7DB, 0x1D77DD8, 0x1D41DD4, 0x1D0CBD1, 0x1CD87CF, 0x1CA4CCC,
+    0x1C71DC9, 0x1C3F9C6, 0x1C0E2C4, 0x1BDD3C1, 0x1BACFBE, 0x1B7D8BC, 0x1B4E8B9, 0x1B204B7,
+    0x1AF28B4, 0x1AC57B2, 0x1A990B0, 0x1A6D0AD, 0x1A41AAB, 0x1A16EA9, 0x19EC9A7, 0x19C2EA5,
+    0x1999BA3, 0x1970FA1, 0x1948C9F, 0x192109D, 0x18F9D9B, 0x18D3199, 0x18ACC97, 0x1887096,
+    0x1861A94, 0x183CA92, 0x1818290, 0x17F428F, 0x17D078D, 0x17AD28B, 0x178A68A, 0x1767E88,
+    0x1745F87, 0x1724385, 0x1703084, 0x16E2082, 0x16C1881, 0x16A147F, 0x168177E, 0x166217D,
+    0x1642D7B, 0x162417A, 0x1605A79, 0x15E7677, 0x15C9976, 0x15AC275, 0x158EF74, 0x1571F72,
+    0x1555671, 0x1539170, 0x151D26F, 0x150166E, 0x14E606D, 0x14CAD6C, 0x14AFD6A, 0x1495469,
+    0x147AE68, 0x1460D67, 0x1447066, 0x142D765, 0x1414264, 0x13FB063, 0x13E2362, 0x13C9A61,
+    0x13B1460, 0x1399460, 0x138155F, 0x1369A5E, 0x135235D, 0x133AF5C, 0x1323F5B, 0x130D25A,
+    0x12F6A5A, 0x12E0459, 0x12CA158, 0x12B4157, 0x129E556, 0x1288B55, 0x1273755, 0x125E354,
+    0x1249353, 0x1234552, 0x121FD52, 0x120B551, 0x11F7150, 0x11E3150, 0x11CF14F, 0x11BB54E,
+    0x11A7D4E, 0x119464D, 0x118124C, 0x116E24C, 0x115B34B, 0x114864A, 0x1135E4A, 0x1123649,
+    0x1111349, 0x10FF048, 0x10ED047, 0x10DB347, 0x10C9846, 0x10B8046, 0x10A6945, 0x1095645,
+    0x1084344, 0x1073343, 0x1062643, 0x1051A42, 0x1041242, 0x1030A41, 0x1020541, 0x1010140};
 
 // 2^16 over the mantissa of `value`, a positive number under 2^31, and how far its first bit is
-// below bit 30: its top 15 bits choose an entry by 7 of them and a place along the straight line
-// to the next entry by the last 7, the line's step cut down.
+// below bit 30: its top 16 bits choose a line by 7 of them and a place along it by the last 8.
+// A value at a vertex has 15 bits, so there the last is clear.
 struct MantissaReciprocal {
     s64 value;
     s32 shift;
@@ -614,39 +617,68 @@ struct MantissaReciprocal {
 
 MantissaReciprocal reciprocal_of(s64 value) {
     const s32 top = static_cast<s32>(std::bit_width(static_cast<u64>(value)));
-    const s64 mantissa = top >= 15 ? value >> (top - 15) : value << (15 - top);
-    const auto entry = [](s64 index) {
-        return index == 0 ? s64{65536} : s64{reciprocal_entries[static_cast<std::size_t>(index)]};
-    };
-    const s64 index = (mantissa >> 7) & 127;
-    const s64 along = mantissa & 127;
-    return {entry(index) - (((entry(index) - entry(index + 1)) * along) >> 7), 31 - top};
+    const s64 mantissa = top >= 16 ? value >> (top - 16) : value << (16 - top);
+    const u32 line = reciprocal_lines[static_cast<std::size_t>((mantissa >> 8) & 127)];
+    const s64 start = line >> 8;
+    const s64 fall = line & 0xFF;
+    return {(start * 64 - fall * (mantissa & 255) - 1) >> 7, 31 - top};
 }
 
 // floor(s / q * 2^(size_log2 + 4)) as the GS works it out, for S and Q held at one exponent:
-// S's top 15 bits from there, times the reciprocal of Q's own top 15 bits, rounded down
-// (stq_grid.py, q_ramps.py: 99% of 16,000 pairs and 96% of the pixels of 512 ramps of Q, where
-// dividing exactly gets 91% and 80%; what's left is the line's slope, which isn't always the
-// entries' difference).
+// S times the reciprocal of Q, rounded down. Between vertices each is held to 17 bits from the
+// exponent's first, two more than at a vertex; the product takes the top 15 of S's own, and the
+// reciprocal the top 16 of Q's own (stq_grid.py, q-lines.py, q-gradient.py).
 s32 texel_coordinate(s64 s, s64 q, u32 size_log2) {
-    if (q == 0) {
-        q = s64{1} << 30;
-    }
     const bool negative = (s < 0) != (q < 0);
-    const s64 size = (s < 0 ? -s : s) >> 16;
-    const MantissaReciprocal reciprocal = reciprocal_of(q < 0 ? -q : q);
-    const s64 product = size * reciprocal.value; // Under 2^32
-    const s32 down = 30 - reciprocal.shift - static_cast<s32>(size_log2) - 4;
+    constexpr s32 held = 14; // The last of the 17 bits each is held to
+    const s64 divisor = (q < 0 ? -q : q) >> held << held;
+    if (divisor == 0) {
+        // Nothing is left of Q, or it was zero: S's sign alone says which end of the range
+        // (experiments/models/zero-q.py).
+        return s == 0 ? 0 : negative ? -coordinate_past_range : coordinate_past_range;
+    }
+    // A negative S is cut down to its 17 bits, as two's complement is; its size's 15 toward zero.
+    s64 size = s < 0 ? -(s >> held) : s >> held;
+    const s32 width = static_cast<s32>(std::bit_width(static_cast<u64>(size)));
+    if (width > 15) {
+        size = size >> (width - 15) << (width - 15);
+    }
+    const MantissaReciprocal reciprocal = reciprocal_of(divisor);
+    const s64 product = size * reciprocal.value; // Under 2^34
+    const s32 down = 32 - reciprocal.shift - static_cast<s32>(size_log2) - 4;
     s64 result = 0;
     if (down >= 0) {
-        result = negative ? -((product + (s64{1} << down) - 1) >> down) : product >> down;
+        result = negative ? -(product >> down) : product >> down;
     } else if (down > -24) {
         result = negative ? -(product << -down) : product << -down;
     } else {
-        result = product == 0 ? 0 : (negative ? -farthest_coordinate : farthest_coordinate);
+        result = product == 0 ? 0 : (negative ? -coordinate_past_range : coordinate_past_range);
     }
-    return static_cast<s32>(std::clamp<s64>(result, -farthest_coordinate, farthest_coordinate));
+    return static_cast<s32>(std::clamp<s64>(result, -coordinate_past_range, coordinate_past_range));
 }
+
+// What the level of detail falls by across an octave of Q, in sixteenths of a level, for each
+// 1/128 of Q's mantissa: one byte for each L, L of 0 lowest. Read off a PS2, each at 64 values
+// of K and four exponents of Q (experiments/models/lod_grid.py, lod_k.py). L of 3's is
+// 128 log2 of the mantissa, to the nearest; L of 2's is half that, rounded up; L of 1's and 0's
+// are near a quarter and an eighth, by no rule found, and both dip at entry 115.
+constexpr std::array<u32, 128> lod_steps = {
+    0x00000000, 0x01010000, 0x03020100, 0x04020100, 0x06030201, 0x07040201, 0x08040201, 0x0A050201,
+    0x0B060301, 0x0D070302, 0x0E070402, 0x0F080402, 0x11090402, 0x12090402, 0x130A0502, 0x140A0502,
+    0x160B0603, 0x170C0603, 0x180C0603, 0x1A0D0603, 0x1B0E0703, 0x1C0E0703, 0x1D0F0703, 0x1F100804,
+    0x20100804, 0x21110804, 0x22110904, 0x23120904, 0x25130905, 0x26130905, 0x27140A05, 0x28140A05,
+    0x29150A05, 0x2A150A05, 0x2C160B05, 0x2D170B05, 0x2E170C06, 0x2F180C06, 0x30180C06, 0x31190C06,
+    0x32190D06, 0x331A0D06, 0x341A0D06, 0x351B0D06, 0x371C0E07, 0x381C0E07, 0x391D0E07, 0x3A1D0E07,
+    0x3B1E0F07, 0x3C1E0F07, 0x3D1F0F07, 0x3E1F0F07, 0x3F201008, 0x40201008, 0x41211008, 0x42211008,
+    0x43221108, 0x44221108, 0x45231108, 0x46231108, 0x47241209, 0x48241209, 0x49251209, 0x4A251209,
+    0x4B261309, 0x4C261309, 0x4D271309, 0x4E271309, 0x4F28140A, 0x5028140A, 0x5129140A, 0x5129140A,
+    0x5229150A, 0x532A150A, 0x542A150A, 0x552B150A, 0x562B160B, 0x572C160B, 0x582C160B, 0x592D160B,
+    0x5A2D170B, 0x5B2E170B, 0x5B2E170B, 0x5C2E170B, 0x5D2F170C, 0x5E2F170C, 0x5F30180C, 0x6030180C,
+    0x6131180C, 0x6131180C, 0x6231190C, 0x6332190C, 0x6432190D, 0x6533190D, 0x66331A0D, 0x67341A0D,
+    0x67341A0D, 0x68341A0D, 0x69351A0D, 0x6A351A0D, 0x6B361B0D, 0x6B361B0D, 0x6C361B0D, 0x6D371B0D,
+    0x6E371C0E, 0x6F381C0E, 0x6F381C0E, 0x70381C0E, 0x71391C0E, 0x72391C0E, 0x733A1D0E, 0x733A1D0E,
+    0x743A1D0F, 0x753B1D0F, 0x763B1E0F, 0x763B1D0E, 0x773C1E0F, 0x783C1E0F, 0x793D1E0F, 0x793D1E0F,
+    0x7A3D1F0F, 0x7B3E1F0F, 0x7C3E1F0F, 0x7C3E1F0F, 0x7D3F1F10, 0x7E3F1F10, 0x7F402010, 0x7F402010};
 
 s32 level_of_detail(s64 q, s32 q_exponent, u32 l, s32 k, bool fixed) {
     if (fixed) {
@@ -656,24 +688,12 @@ s32 level_of_detail(s64 q, s32 q_exponent, u32 l, s32 k, bool fixed) {
     if (magnitude == 0) {
         return 1 << 20; // As small as Q gets: the smallest level there is
     }
-    // log2|Q| to 10 bits below the point, bit by bit: squaring the mantissa, held in [1, 2) with
-    // 30 fraction bits, doubles its logarithm, and a square of 2 or more gives the next bit.
+    // K less 2^L levels for each doubling of Q, less the step for the top 7 bits of its mantissa.
     const s32 top = highest_bit(magnitude);
-    u64 mantissa = top >= 30 ? magnitude >> (top - 30) : magnitude << (30 - top);
-    s64 log2_q = s64{top + q_exponent - 30} << 10;
-    for (s32 bit = 9; bit >= 0; --bit) {
-        mantissa = (mantissa * mantissa) >> 30;
-        if (mantissa >= (u64{2} << 30)) {
-            mantissa >>= 1;
-            log2_q |= s64{1} << bit;
-        }
-    }
-    // K - log2|Q| * 2^L, with log2|Q| cut down to 8 bits below the point and the level raised
-    // by 9/256: gs-probe's q-ramps cross levels later than the exact value, by about 0.6 of a
-    // sixteenth, more where L is 3. In 1/256ths of a level, rounded down to sixteenths, which
-    // rounds to a level as the exact value would.
-    const s64 lod = 16 * s64{k} - ((log2_q >> 2) << l) + 9;
-    const s64 sixteenths = lod >= 0 ? lod / 16 : -((-lod + 15) / 16);
+    const u64 mantissa = top >= 7 ? magnitude >> (top - 7) : magnitude << (7 - top);
+    const s64 step = (lod_steps[mantissa & 127] >> (8 * l)) & 0xFF;
+    const s64 octaves = s64{top} + q_exponent - 30;
+    const s64 sixteenths = s64{k} - octaves * (s64{16} << l) - step;
     return static_cast<s32>(std::clamp<s64>(sixteenths, -(1 << 20), 1 << 20));
 }
 

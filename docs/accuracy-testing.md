@@ -53,7 +53,7 @@ The console's answers are rarely just "pass" or "fail"; they're data to fit a ru
 analysis scripts (`scripts/gs-interpolation`, `scripts/gs-depth`) score candidate rules against
 every suite's answers, so a guess is held to all of them at once. That's how, for example, AA1's
 coverage turned out to be a distance across the edge's minor axis rather than an area, and the
-level of detail to be chosen once per 2x2 block. The rule then goes into both renderers and is
+level of detail to be chosen once per block of 4 pixels by 2. The rule then goes into both renderers and is
 written up in the hardware docs ([gs-hardware.md](hardware/gs-hardware.md) and the others), with
 what measured it and what it doesn't explain yet. Findings that surprised us go in
 [discoveries.md](discoveries.md).

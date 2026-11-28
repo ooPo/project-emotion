@@ -67,7 +67,7 @@ All are built as far as the table says; what each left undone is under "Open" be
 | M7 | Speed and extensions | The EE JIT, held to the interpreter by differential tests |
 | M8 | The PS2 as a network | Units on their own clocks that meet only at links, in place of a global clock ([history/starting-over.md](history/starting-over.md)) |
 | M9 | Several times real speed | The VU JIT, the Vulkan GS, linked blocks, the IR and its AArch64 back end, VU1's programs compiled whole, the realtime machine ([speed.md](speed.md)) |
-| M10 | Held to the hardware | Probes for the GS, GIF, VIF, VUs, IPU, IOP, SPU2 and the CPUs' timing, 250 suites of the console's answers kept, 153 matched fully ([accuracy-status.md](accuracy-status.md)) |
+| M10 | Held to the hardware | Probes for the GS, GIF, VIF, VUs, IPU, IOP, SPU2 and the CPUs' timing, 262 suites of the console's answers kept, 168 matched fully ([accuracy-status.md](accuracy-status.md)) |
 | M11 | Three layers | The reference, the playable emulator held to it by outcomes, and the EE's measured timing ([layers.md](layers.md)) |
 
 ## Open
@@ -78,12 +78,11 @@ the "Open" section of its page in `hardware/`.
 
 **Accuracy, which comes first:**
 
-- The 97 suites that don't match the console fully: 57 of the GS's drawing, 20 of the VUs', 5
+- The 94 suites that don't match the console fully: 54 of the GS's drawing, 20 of the VUs', 5
   of the IPU's, and the rest.
-- The GS's table behind 1/Q: the slopes between its entries, eight entries, and Q's own
-  gradient (`stq-grid`, `st-q-ramps`); the level of detail on steep triangles and at L of 3;
-  antialiasing's corners and ends; how depth's 32-bit reciprocal rounds near a half
-  (`depth-ramps`); Gouraud colour's last steps on ramps.
+- The GS's level of detail at a triangle's edges (`marked-mipmaps`); antialiasing's corners and
+  ends; how depth's 32-bit reciprocal rounds near a half (`depth-ramps`); Gouraud colour's last
+  steps on ramps. S / Q and the level of detail of a sprite are the console's since 2026-11-28.
 - The VU's divider, which DIV, SQRT, RSQRT and the EFU's divisions and roots all are: a PS2's
   isn't truncated, and the emulator's differs in the last place of half of all quotients
   ([vu-hardware.md](hardware/vu-hardware.md#the-divider)); the EFU's EATAN and EEXP to the last bit; the shared pipeline model, and VU stalls

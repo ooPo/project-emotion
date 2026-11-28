@@ -212,14 +212,14 @@ private:
         Fragment f{x, y, v.z, Rgba{v.r, v.g, v.b, v.a}, v.fog, 0, 0, 0};
         if (p_.textured) {
             const s32 exponent = stq_exponent(v);
-            place(f, scaled_coordinate(v.s, exponent), scaled_coordinate(v.t, exponent),
-                  scaled_coordinate(v.q, exponent), exponent, s64{v.u}, s64{v.v});
+            place(f, scaled_coordinate(v.s, exponent, v.q), scaled_coordinate(v.t, exponent, v.q),
+                  scaled_coordinate(v.q, exponent, v.q), exponent, s64{v.u}, s64{v.v});
         }
         return f;
     }
 
     // Sets a fragment's texel position and level of detail from S, T and Q, scaled, or from U and
-    // V, in sixteenths; the level from lod_q, which a triangle takes once per 2x2 block.
+    // V, in sixteenths; the level from lod_q, which a triangle takes once per block of pixels.
     // S, T and Q are all held at one exponent (stq_exponent()).
     void place(Fragment& f, s64 s, s64 t, s64 q, s32 exponent, s64 u, s64 v) const {
         place(f, s, t, q, q, exponent, u, v);
@@ -252,7 +252,10 @@ private:
         const s32 end = line.major_end();
 
         const s32 exponent = stq_exponent(a, b);
-        const auto held = [exponent](u32 value) { return scaled_coordinate(value, exponent); };
+        // A line's second vertex stands for both in Q's sign, as a sprite's does; unmeasured.
+        const auto held = [exponent, q = b.q](u32 value) {
+            return scaled_coordinate(value, exponent, q);
+        };
 
         for (s32 c = line.first; c <= line.last; ++c) {
             const auto pixel = line.pixel(c);
@@ -337,10 +340,11 @@ private:
         Fragment f = fragment_from(b, 0, 0);
         const bool textured = p_.textured;
         const s32 exponent = sprite_stq_exponent(a, b);
-        const s64 q = scaled_coordinate(b.q, exponent);
+        const s64 q = scaled_coordinate(b.q, exponent, b.q);
         // S and U step across by gradients worked out once (sprite_st_along(), sprite_along()).
-        const s64 first_s = scaled_coordinate(a.s, exponent);
-        const s64 step_s = sprite_st_gradient(first_s, scaled_coordinate(b.s, exponent), a.x, b.x);
+        const s64 first_s = scaled_coordinate(a.s, exponent, b.q);
+        const s64 step_s =
+            sprite_st_gradient(first_s, scaled_coordinate(b.s, exponent, b.q), a.x, b.x);
         const s64 first_u = a.u;
         const s64 step_u = sprite_gradient(a.u, b.u, a.x, b.x);
 
@@ -349,9 +353,9 @@ private:
                 continue;
             }
             f.y = y;
-            const s64 t =
-                sprite_st_along(scaled_coordinate(a.t, exponent), scaled_coordinate(b.t, exponent),
-                                a.y, b.y, s64{y} * subpixels);
+            const s64 t = sprite_st_along(scaled_coordinate(a.t, exponent, b.q),
+                                          scaled_coordinate(b.t, exponent, b.q), a.y, b.y,
+                                          s64{y} * subpixels);
             const s64 v = sprite_along(a.v, b.v, a.y, b.y, s64{y} * subpixels);
             for (s32 x = rectangle.columns.first; x <= rectangle.columns.last; ++x) {
                 f.x = x;
@@ -409,10 +413,7 @@ private:
                     f.fog = static_cast<s32>(shading.at(4, x, y));
                 }
                 if (textured) {
-                    // The level of detail comes from Q at the top right pixel of the pixel's 2x2
-                    // block: a PS2 changes level only at even columns and rows (gs-probe's
-                    // q-ramps and marked-mipmaps).
-                    const s64 lod_q = lod_matters_ ? shading.coordinate_at(4, x | 1, y & ~1) : 0;
+                    const s64 lod_q = lod_matters_ ? shading.level_of_detail_q_at(x, y) : 0;
                     place(f, shading.coordinate_at(2, x, y), shading.coordinate_at(3, x, y),
                           shading.coordinate_at(4, x, y), lod_q, exponent,
                           shading.coordinate_at(0, x, y), shading.coordinate_at(1, x, y));
@@ -515,7 +516,7 @@ private:
                 if (p_.textured) {
                     place(f, shading.coordinate_at(2, x, y), shading.coordinate_at(3, x, y),
                           shading.coordinate_at(4, x, y),
-                          lod_matters_ ? shading.coordinate_at(4, x | 1, y & ~1) : 0, exponent,
+                          lod_matters_ ? shading.level_of_detail_q_at(x, y) : 0, exponent,
                           shading.coordinate_at(0, x, y), shading.coordinate_at(1, x, y));
                 }
                 f.coverage = static_cast<s32>(coverage);
@@ -576,31 +577,27 @@ private:
     // the four bits below the texel.
     Rgba sample_level(u32 level, s32 u, s32 v, bool linear) const {
         const Mip& mip = mips_[level];
-        const s32 level_u = u >> level;
-        const s32 level_v = v >> level;
-
         if (!linear) {
-            return texel(mip, level_u >> 4, level_v >> 4);
+            return texel(mip, nearest_coordinate(u, level) >> 4, nearest_coordinate(v, level) >> 4);
         }
 
-        const s32 fu = level_u - 8;
-        const s32 fv = level_v - 8;
+        const s32 fu = filter_coordinate(u, level);
+        const s32 fv = filter_coordinate(v, level);
         const s32 iu = fu >> 4;
         const s32 iv = fv >> 4;
         const s32 wu = fu & 15;
         const s32 wv = fv & 15;
 
-        // With REPEAT, a PS2 wraps the second texel at level 0's size, not the level's, so at a
-        // smaller level it can read just past the level's edge (docs/hardware/gs-hardware.md).
-        const auto pair = [](s32 i, s32 size, s32 first_size, u32 mode, s32 minimum, s32 maximum) {
+        // With REPEAT, a PS2 wraps the second texel at 8 texels where the level is smaller than
+        // that: a texture, or a level of one, 1, 2 or 4 texels across reads just past its edge
+        // (docs/hardware/gs-hardware.md, "Mipmaps").
+        const auto pair = [](s32 i, s32 size, u32 mode, s32 minimum, s32 maximum) {
             const s32 first = wrap(i, size, mode, minimum, maximum);
-            return std::array<s32, 2>{first, mode == 0 ? (first + 1) & (first_size - 1)
+            return std::array<s32, 2>{first, mode == 0 ? (first + 1) & (std::max(size, 8) - 1)
                                                        : wrap(i + 1, size, mode, minimum, maximum)};
         };
-        const auto xs =
-            pair(iu, mip.width, mips_[0].width, clamp_mode_u_, mip.u_minimum, mip.u_maximum);
-        const auto ys =
-            pair(iv, mip.height, mips_[0].height, clamp_mode_v_, mip.v_minimum, mip.v_maximum);
+        const auto xs = pair(iu, mip.width, clamp_mode_u_, mip.u_minimum, mip.u_maximum);
+        const auto ys = pair(iv, mip.height, clamp_mode_v_, mip.v_minimum, mip.v_maximum);
         const Rgba c00 = texel_at(mip, xs[0], ys[0]);
         const Rgba c10 = texel_at(mip, xs[1], ys[0]);
         const Rgba c01 = texel_at(mip, xs[0], ys[1]);
