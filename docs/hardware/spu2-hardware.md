@@ -19,7 +19,7 @@ all of those are fixed.
 
 ## The console, and how it's measured
 
-Everything measured here was measured on one console, a networked PS2 running ps2link, by the IOP
+Everything measured here was measured on one console, a SCPH-30001 ([which one, exactly](README.md#the-console)), a networked PS2 running ps2link, by the IOP
 probe (see [iop-hardware.md](iop-hardware.md#the-console-and-how-its-measured)). The data is in
 `tests/hardware/results`, as `iop-spu.in.gz` and `iop-spu.out.gz`, and
 `scripts/iop-probe --only spu` repeats every measurement, as `--only irq`, `--only autodma` and

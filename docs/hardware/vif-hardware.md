@@ -21,7 +21,7 @@ Where the emulator had something else, it says so; all of those are fixed unless
 
 ## How it's measured
 
-Everything measured here was measured on one console, a networked PS2 running ps2link. The data
+Everything measured here was measured on one console, a SCPH-30001 ([which one, exactly](README.md#the-console)), a networked PS2 running ps2link. The data
 is in `tests/hardware/results`, and each script repeats its measurements, with `--offline` to
 compare the emulator with the saved answers.
 

@@ -1,0 +1,85 @@
+#!/usr/bin/env python3
+"""Writes the tables measured on a PS2 as data files, in docs/hardware/tables.
+
+usage: hardware-tables [--check]
+
+The emulator holds each table as an array in its source, which is no use to anyone who isn't
+reading that source. This writes them as CSV, one row an entry, with a header of what each
+column is, beside docs/hardware/tables/gs_texturing.py, which computes from them. --check
+writes nothing and fails if a file isn't what the source would give, so the two can't drift:
+scripts/gs-check runs it.
+"""
+
+import argparse
+import pathlib
+import re
+import sys
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+SOURCE = ROOT / "src/gs/interpolation.cpp"
+OUT = ROOT / "docs/hardware/tables"
+
+
+def array(text, name):
+    """The numbers of a constexpr std::array in the source."""
+    found = re.search(rf"\b{name}\s*=\s*\{{(.*?)\}};", text, re.DOTALL)
+    if not found:
+        sys.exit(f"{SOURCE}: no array called {name}")
+    return [int(number, 0) for number in re.findall(r"0x[0-9A-Fa-f]+|\d+", found.group(1))]
+
+
+def tables():
+    text = SOURCE.read_text()
+    lines = array(text, "reciprocal_lines")
+    steps = array(text, "lod_steps")
+    under = array(text, "entries_under")
+    files = {}
+    files["gs-reciprocal-lines.csv"] = (
+        "# The GS's table behind 1/Q: a line for each 1/128 of Q's mantissa from 1 to 2.\n"
+        "# reciprocal = (64 * start - fall * place - 1) >> 7, place being the 8 bits of the\n"
+        "# mantissa after the 7 that choose the entry; it is 2^16 over the mantissa.\n"
+        "# Measured on one console: see docs/hardware/README.md and gs-hardware.md, 'S, T and Q'.\n"
+        "entry,start,fall\n" +
+        "".join(f"{i},{value >> 8},{value & 0xFF}\n" for i, value in enumerate(lines)))
+    files["gs-level-of-detail-steps.csv"] = (
+        "# What the GS's level of detail falls by across an octave of Q, in sixteenths of a\n"
+        "# level, for each 1/128 of Q's mantissa from 1 to 2, at each L of TEX1.\n"
+        "# level of detail = K - (16 << L) * exponent of Q - step, K in sixteenths.\n"
+        "# Measured on one console: see docs/hardware/README.md and gs-hardware.md, 'Mipmaps'.\n"
+        "entry,L0,L1,L2,L3\n" +
+        "".join(f"{i}," + ",".join(str((value >> (8 * l)) & 0xFF) for l in range(4)) + "\n"
+                for i, value in enumerate(steps)))
+    files["gs-setup-reciprocal.csv"] = (
+        "# The GS's reciprocal of a sprite's width, a line's length or a triangle's doubled area,\n"
+        "# which its gradients are multiplied by: a tangent line from the centre c of the value's\n"
+        "# bucket, R = (2c - w) / c^2, the bucket being the value's top 9 bits. The table entry\n"
+        "# behind a centre is 1/c to 32 significant bits; `under` is 1 where the console's entry\n"
+        "# is just under 1/c, and 0 where it is at or over. centre_top_10_bits is the centre's\n"
+        "# first ten bits, always odd.\n"
+        "# Measured on one console: see docs/hardware/README.md and gs-hardware.md, 'Depth'.\n"
+        "centre_top_10_bits,under\n" +
+        "".join(f"{513 + 2 * i},{under[i // 32] >> (i % 32) & 1}\n" for i in range(256)))
+    return files
+
+
+def main():
+    parser = argparse.ArgumentParser(usage=__doc__.split("usage: ")[1].split("\n")[0])
+    parser.add_argument("--check", action="store_true")
+    options = parser.parse_args()
+    stale = []
+    for name, content in tables().items():
+        path = OUT / name
+        if options.check:
+            if not path.exists() or path.read_text() != content:
+                stale.append(name)
+        else:
+            OUT.mkdir(parents=True, exist_ok=True)
+            path.write_text(content)
+            print(f"wrote {path.relative_to(ROOT)}")
+    if stale:
+        sys.exit(f"docs/hardware/tables is behind the source ({', '.join(stale)}): "
+                 "run scripts/hardware-tables")
+
+
+if __name__ == "__main__":
+    main()

@@ -12,8 +12,9 @@ does where the manuals stop. Since November 2026 that comes first: the earlier a
 runs several times faster than the real one is behind us, and M7 to M9 stand as they ended.
 
 - **Accuracy**, measured on a PS2 through ps2link wherever a behaviour can be measured, and
-  written up for homebrew and emulator authors, in [gs-hardware.md](hardware/gs-hardware.md),
-  [vu-hardware.md](hardware/vu-hardware.md) and [discoveries.md](discoveries.md).
+  written up for homebrew and emulator authors, in [hardware/](hardware/README.md), a page for
+  each part with the console it was measured on and its tables as data, and
+  [discoveries.md](discoveries.md).
 - **Speed and tooling** as far as they make testing iterate faster, without loosening guest
   timing; and, since 2026-11-28, real time as an experiment in the realtime machine, where each
   loosening is named, measured and written up ([speed.md](speed.md)).
@@ -68,7 +69,7 @@ All are built as far as the table says; what each left undone is under "Open" be
 | M7 | Speed and extensions | The EE JIT, held to the interpreter by differential tests |
 | M8 | The PS2 as a network | Units on their own clocks that meet only at links, in place of a global clock ([history/starting-over.md](history/starting-over.md)) |
 | M9 | Several times real speed | The VU JIT, the Vulkan GS, linked blocks, the IR and its AArch64 back end, VU1's programs compiled whole, the realtime machine ([speed.md](speed.md)) |
-| M10 | Held to the hardware | Probes for the GS, GIF, VIF, VUs, IPU, IOP, SPU2 and the CPUs' timing, 266 suites of the console's answers kept, 177 matched fully ([accuracy-status.md](accuracy-status.md)) |
+| M10 | Held to the hardware | Probes for the GS, GIF, VIF, VUs, IPU, IOP, SPU2 and the CPUs' timing, 267 suites of the console's answers kept, 178 matched fully ([accuracy-status.md](accuracy-status.md)) |
 | M11 | Three layers | The reference, the playable emulator held to it by outcomes, and the EE's measured timing ([layers.md](layers.md)) |
 
 ## Open

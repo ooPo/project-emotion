@@ -1,0 +1,15 @@
+#!/bin/sh
+# Builds tests/hardware/console_id.c, runs it on a PS2 through ps2link, and prints what it reads:
+# the EE's and FPU's revision numbers, the GS's revision and ID, and the BIOS's version, which say
+# which console every kept answer came from (docs/hardware/README.md). Then the model's name,
+# from the drive controller, through scripts/iop-probe.
+# usage: console-id [host]
+set -eu
+root=$(cd "$(dirname "$0")/.." && pwd)
+mkdir -p "$root/build/consoleid"
+cd "$root"
+scripts/ps2dev sh -c "mips64r5900el-ps2-elf-gcc -O2 -G0 -Wall -D_EE -I\$PS2SDK/ee/include \
+    -I\$PS2SDK/common/include -T\$PS2SDK/ee/startup/linkfile -L\$PS2SDK/ee/lib \
+    -Wl,-zmax-page-size=128 tests/hardware/console_id.c -o build/consoleid/console_id.elf -lkernel"
+scripts/ps2link --reset --host "${1:-192.168.1.251}" --root build/consoleid \
+    --marker "console_id finished" --timeout 30 console_id.elf | grep "console_id"

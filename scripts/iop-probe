@@ -269,6 +269,16 @@ def blank_card_data(tests, output):
     return bytes(out)
 
 
+def drive_model_suite():
+    """The console's model name, which the drive controller holds in two halves of 8 bytes: S
+    command 0x17 with the half's offset. It's read only, and says which console every answer
+    kept here came from (docs/hardware/README.md)."""
+    t = Tests()
+    t.s_command("model, first half", 0x17, 0x00)
+    t.s_command("model, second half", 0x17, 0x08)
+    return t
+
+
 def drive_suite():
     """CDVD S commands that only read: the drive controller's version, the clock, the model, the
     one CDVDMAN sends at boot to ask about DVDs, and the console's settings, opened for reading,
@@ -1158,7 +1168,7 @@ def pad_lengths_suite():
     return t
 
 
-SUITES = {"pad-lengths": pad_lengths_suite, "spu-games": spu_games_suite, "pad": pad_suite, "card": card_suite, "drive": drive_suite, "disc": disc_suite,
+SUITES = {"pad-lengths": pad_lengths_suite, "spu-games": spu_games_suite, "pad": pad_suite, "card": card_suite, "drive": drive_suite, "drive-model": drive_model_suite, "disc": disc_suite,
           "dvd": dvd_suite, "toc": toc_suite, "spu": spu_suite,
           "irq": irq_suite, "autodma": autodma_suite, "core1": core1_suite}
 SANITIZE = {"card": blank_card_data}

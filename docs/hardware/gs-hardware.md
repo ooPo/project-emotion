@@ -21,7 +21,7 @@ Both of the emulator's renderers, the software one and the GPU's, draw by the ru
 here, and agree with each other in every pixel; where they still differ from the console, the
 section says so.
 
-Everything here was measured on one console, a networked PS2 running ps2link, unless it says
+Everything here was measured on one console, a SCPH-30001 ([which one, exactly](README.md#the-console)), a networked PS2 running ps2link, unless it says
 otherwise. The data is in `tests/hardware/results`, and `scripts/gs-probe` repeats every
 measurement.
 
@@ -570,6 +570,10 @@ level of detail: the grids, the ramps, and random triangles with every mix of si
   the exponent of the largest of them (a sprite's Q being its second vertex's), each cut to 15
   bits from there. So a Q of 1.7 keeps 12 of its bits beside an S of 8 or more and 13 beside one
   of 4.
+- **The last 8 bits of S's and T's mantissas are gone first.** The ST register keeps 24 bits
+  of each float, as the manual says. It shows with a negative S, whose cut toward minus
+  infinity those bits would otherwise take one further (`stq-grid-far`: 914 of 16,384 sprites
+  differ if they're kept).
 - **Q is made positive.** Where a vertex's Q is negative, minus zero included, its S, T and Q are
   negated. A negative S or T is then cut to its 15 bits toward minus infinity, as two's
   complement cuts (`stq-negative.py`: all 16,384 pairs of a grid with every mix of signs, where
@@ -583,7 +587,9 @@ level of detail: the grids, the ramps, and random triangles with every mix of si
   along it. A line is a start, 17 bits in halves of the reciprocal's last place, and a fall
   across its 1/128, 8 bits in the same halves: the reciprocal is
   `(64 * start - fall * place - 1) >> 7`, 16 bits (17 for a mantissa of exactly 1).
-  `reciprocal_lines` in `src/gs/interpolation.cpp` has the 128 lines as read off the console.
+  [tables/gs-reciprocal-lines.csv](tables/gs-reciprocal-lines.csv) has the 128 lines as read off
+  the console, and [tables/gs_texturing.py](tables/gs_texturing.py) all of this section as a
+  program, held to the console's answers.
   The falls are the exact reciprocal's fall to the nearest half; the starts sit up to 2 halves
   above the exact reciprocal and up to 1 below, by no rule found, and aren't where the line
   before ends.
@@ -730,7 +736,7 @@ every 15-bit mantissa of Q (`lod_grid.py`), and then for 64 values of K against 
   whole number, all 128 of them. L of 2's are half that, rounded up. L of 1's and L of 0's are
   near a quarter and an eighth of it, but aren't any rounding of it, nor of one finer value
   behind all four, and both dip by one at entry 115 of 128, between neighbours that agree. The
-  renderers hold the 512 steps as read (`lod_steps` in `src/gs/interpolation.cpp`).
+  512 steps as read are in [tables/gs-level-of-detail-steps.csv](tables/gs-level-of-detail-steps.csv).
 - **The level is the level of detail rounded to the nearest,** for the filters that take one
   level (MMIN 2 and 4): every sprite of five frames.
 

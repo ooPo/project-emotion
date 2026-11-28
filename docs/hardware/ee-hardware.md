@@ -19,7 +19,9 @@ Each fact says how it's known:
 
 ## How it's measured
 
-Two probes run on the console through ps2link, from `tests/hardware`, on a SCPH-39001:
+Two probes run on the console through ps2link, from `tests/hardware`. Everything measured here
+was measured on one console, a SCPH-30001 ([which one, exactly](README.md#the-console)); this page
+said a SCPH-39001 until 2026-11-28, which is the model whose BIOS the emulator boots:
 
 - **`scripts/ee-timing`** (`ee_timing.c`) times loops of instructions with Count. Its answers are
   in `tests/hardware/results/ee-timing.out.gz`, `--offline` compares the reference with them, and
@@ -155,7 +157,7 @@ The BIOS writes and reads registers ps2tek doesn't document:
 
 ## How long its work takes
 
-*Measured* with `scripts/ee-timing` (`tests/hardware/ee_timing.c`) on a SCPH-39001, 2026-11-17;
+*Measured* with `scripts/ee-timing` (`tests/hardware/ee_timing.c`) on the SCPH-30001, 2026-11-17;
 the store misses later that day, and the mixed pairs below on 2026-11-18.
 Each test is a loop of one instruction written 16 times, 4,096 in all, timed with Count, the
 fastest of 8 runs. The loop's own three instructions add a cycle or more a round, which the PS2

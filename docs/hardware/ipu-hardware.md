@@ -16,7 +16,7 @@ Each fact says how it's known:
 - **ps2tek:** stated in [ps2tek](https://psi-rockin.github.io/ps2tek/).
 - **Observed:** in what software does on the emulator, or in other decoders' tables.
 
-Everything here was measured on one console, a networked PS2 running ps2link. The data is in
+Everything here was measured on one console, a SCPH-30001 ([which one, exactly](README.md#the-console)), a networked PS2 running ps2link. The data is in
 `tests/hardware/results`, as `ipu-*.in.gz` and `ipu-*.out.gz`, and `scripts/ipu-probe` repeats
 every measurement; `--offline` compares the emulator with the saved answers.
 

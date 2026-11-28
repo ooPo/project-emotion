@@ -20,7 +20,7 @@ Where the emulator does something other than the console, or something worth kno
 
 ## The console, and how it's measured
 
-Everything measured here was measured on one console, a networked PS2 running ps2link, with an
+Everything measured here was measured on one console, a SCPH-30001 ([which one, exactly](README.md#the-console)), a networked PS2 running ps2link, with an
 official DualShock 2 in the first port, untouched, a formatted 8 MB memory card in the first slot,
 and a single-layer PS2 DVD in the drive, a demo of Final Fantasy XII of 604,880 sectors. Its BIOS
 is v1.10 for America (`rom0:ROMVER` reads `0110AC20000727`).
@@ -320,7 +320,8 @@ them.
 
 The values are the console's own, and this one is another model than the emulator's BIOS, so they
 aren't compared: its controller is version 1.2.4 (`01 02 04 00`), against the emulator's
-`03 06 02 00`; its model is `SCPH-300`, where the emulator answers zeros; and it answers 0 to
+`03 06 02 00`; its model is `SCPH-30001`, in two halves of 8 bytes by the command's one
+parameter (`drive-model`), where the emulator answers zeros; and it answers 0 to
 0x15, the emulator 5. The clock and the settings differ by their nature.
 
 Two more every game sends match exactly, results included: 0x05, which clears the sticky status

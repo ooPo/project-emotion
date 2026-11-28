@@ -19,7 +19,7 @@ suites), which time the same but for two things: see [VU0](#vu0).
 
 ## How it's measured
 
-Everything here was measured on one console, a networked PS2 running ps2link. The data is in
+Everything here was measured on one console, a SCPH-30001 ([which one, exactly](README.md#the-console)), a networked PS2 running ps2link. The data is in
 `tests/hardware/results`, as `vu-*.cmd.gz` and `vu-*.out.gz`, and `scripts/vu-probe` repeats every
 measurement; `--offline` compares the emulator with the saved answers.
 
