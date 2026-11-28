@@ -90,9 +90,10 @@ def cut(value, bits, rounding):
 
 
 def fours(reciprocal=40):
-    """The rule as measured so far, which the renderers use (GsShading::Depth). Gradients through
-    a reciprocal of 40 significant bits, truncated: these suites can't tell any 20 or more apart,
-    but gs-probe's depth suites across all of Z32 need 40. Pixels go in groups of 4 from colour's start, each anchored at its third
+    """The rule as it stood until 2026-11-28, kept for scoring: the renderers' gradients are now
+    experiments/models/depth-products.py's step_x(), measured ramp by ramp on the console, where
+    this has a reciprocal of 40 significant bits, truncated. The stepping is the renderers'
+    (GsShading::Depth). Pixels go in groups of 4 from colour's start, each anchored at its third
     pixel on a chain worked out from the leftmost vertex with the gradients cut toward zero to 10
     bits. From the anchor the gradient cut toward zero to 6 bits is what steps (measured on ramps
     256 pixels long over a power-of-two area, experiments/models/depth_steps.py): the fourth

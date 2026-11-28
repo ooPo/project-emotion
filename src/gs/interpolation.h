@@ -165,14 +165,16 @@ struct GsShading {
         s64 highest;
     };
 
-    // Depth, measured with gs-probe's depth suites (scripts/gs-depth): the same geometry, but
-    // gradients through a reciprocal with 40 significant bits, truncated (any 40 or more fit as
-    // well; 32 doesn't, across all of Z32's range), and pixels in groups of
-    // 4 from `start`, each anchored at its third on a chain stepped by the gradient cut toward
-    // zero to 10 bits. From the anchor, the gradient cut toward zero to 6 bits is what steps: the
-    // fourth pixel on by it cut down to 4 bits, the second back by it cut up, and the first back
-    // by twice it cut up (so 1/64 to 3/64 over a sixteenth don't round up). The other row
-    // of a pair steps by the vertical gradient cut toward zero to 4 bits. In 2^-14 too.
+    // Depth, measured with gs-probe's depth suites (scripts/gs-depth) and on the console ramp by
+    // ramp (docs/hardware/gs-hardware.md, "Depth"): the same geometry, but pixels in groups of 4
+    // from `start`, each anchored at its third on a chain. The chain's step is the gradient cut
+    // toward zero to 10 bits: of Z differences taken from the vertex with the least Z, in one
+    // product through the reciprocal U and V use when both are under 2^16, and otherwise in two,
+    // the differences' upper halves and their lower, each through a reciprocal of 32
+    // significant bits and each cut. From the anchor, the gradient cut toward zero to 6 bits is
+    // what steps: the fourth pixel on by it cut down to 4 bits, the second back by it cut up, and
+    // the first back by twice it cut up (so 1/64 to 3/64 over a sixteenth don't round up). The
+    // other row of a pair steps by the vertical gradient cut toward zero to 4 bits. In 2^-14 too.
     struct Depth {
         s64 base;     // The chain at pixel `start` of row 0
         s64 chain_x;  // Per pixel along the chain
@@ -183,10 +185,11 @@ struct GsShading {
         s64 highest;
     };
 
-    // U and V on a triangle, measured with gs-probe's uv-ramps: through depth's reciprocal, the
-    // gradients cut toward zero to 11 bits below the point, in sixteenths of a texel, and a plain
-    // plane from the leftmost vertex of the possibly mirrored triangle, without blocks. In 2^-15
-    // sixteenths of a texel.
+    // U and V on a triangle, measured with gs-probe's uv-ramps: through the reciprocal of the
+    // doubled area that sprites take of their width (sprite_along() below), the gradients cut
+    // toward zero to 11 bits below the point, in sixteenths of a texel, and a plain plane from the
+    // leftmost vertex of the possibly mirrored triangle, without blocks. In 2^-15 sixteenths of a
+    // texel.
     struct Coordinate {
         static constexpr unsigned fraction_bits = 15;
         s64 base;   // At column 0, row 0

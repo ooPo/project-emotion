@@ -11,6 +11,7 @@
 namespace {
 
 __extension__ typedef __int128 s128;
+__extension__ typedef unsigned __int128 u128;
 
 // The bits a positive value needs: the least n with 2^n above it.
 u32 bit_length(s128 value) {
@@ -35,31 +36,6 @@ s128 floor_divide(s128 dividend, s128 divisor) {
     }
     const s128 quotient = dividend / divisor;
     return (dividend % divisor != 0 && dividend < 0) ? quotient - 1 : quotient;
-}
-
-// The reciprocal the GS multiplies a texture coordinate's change by, as numerator / denominator:
-// interpolated in a straight line from the centre of the value's bucket, the value with
-// everything below its top 9 bits replaced by a half, 1/c - (w - c)/c^2. It falls short of 1/w
-// by (w - c)^2/c^3: nothing at the centre, most at a bucket's ends. A power of two's is exact.
-// Measured on sprites' widths (experiments/models/sprite_steps.py).
-struct Reciprocal {
-    s128 numerator;
-    s128 denominator;
-};
-
-Reciprocal interpolated_reciprocal(u64 value) {
-    const int low = static_cast<int>(std::bit_width(value)) - 9;
-    unsigned halving = 0; // The centre is centre / 2^halving: a fraction above a short value
-    s128 centre = value;
-    if (!std::has_single_bit(value)) {
-        if (low > 0) {
-            centre = ((value >> low) << low) + (u64{1} << (low - 1));
-        } else {
-            halving = static_cast<unsigned>(1 - low);
-            centre = (value << halving) + 1;
-        }
-    }
-    return {(2 * centre - (s128{value} << halving)) << halving, centre * centre};
 }
 
 s64 held_to(s128 value, s128 limit) {
@@ -135,6 +111,72 @@ s128 toward_zero(s128 dividend, s128 divisor) {
         return dividend >= 0 ? dividend >> *shift : -((-dividend) >> *shift);
     }
     return dividend / divisor;
+}
+
+// The reciprocal the GS multiplies a texture coordinate's change, or a small difference in Z, by,
+// as numerator / denominator: interpolated in a straight line from the centre of the value's
+// bucket, the value with everything below its top 9 bits replaced by a half, 1/c - (w - c)/c^2.
+// It falls short of 1/w by (w - c)^2/c^3: nothing at the centre, most at a bucket's ends. A
+// power of two's is exact. Measured on sprites' widths (experiments/models/sprite_steps.py).
+struct Reciprocal {
+    s128 numerator;
+    s128 denominator;
+    u64 centre; // When it's a whole number of 10 bits or more, and otherwise 0
+};
+
+Reciprocal interpolated_reciprocal(u64 value) {
+    const int low = static_cast<int>(std::bit_width(value)) - 9;
+    unsigned halving = 0; // The centre is centre / 2^halving: a fraction above a short value
+    s128 centre = value;
+    u64 whole_centre = 0;
+    if (!std::has_single_bit(value)) {
+        if (low > 0) {
+            whole_centre = ((value >> low) << low) + (u64{1} << (low - 1));
+            centre = whole_centre;
+        } else {
+            halving = static_cast<unsigned>(1 - low);
+            centre = (value << halving) + 1;
+        }
+    }
+    return {(2 * centre - (s128{value} << halving)) << halving, centre * centre, whole_centre};
+}
+
+// Whether the table's entry for a centre is just under its reciprocal, by the centre's 10
+// significant bits: the entry is 1/c to 32 significant bits, and 99 of the 256 came out under,
+// the others at or over. Asked of a PS2 one centre at a time, with triangles whose Z rises by
+// exactly 16 a pixel, which step by one less across the whole triangle if the reciprocal is
+// under (experiments/models/depth-ten-bit.py). Bit i of word j is the centre whose top 10 bits
+// are 513 + 2 * (32 * j + i).
+constexpr std::array<u32, 8> entries_under = {0x11312D8B, 0x401812BA, 0xD80175A1, 0x6CA50A50,
+                                              0x9B136498, 0xC410A8DB, 0x45191802, 0xE15D0FA0};
+
+// A number times the interpolated reciprocal of `value`, cut toward zero. Where the table's
+// entry for the centre is under, the product is less by the number times what the entry lost,
+// which takes a product that would be whole, or nearly, one lower.
+s128 through_reciprocal(s128 number, u64 value) {
+    const Reciprocal reciprocal = interpolated_reciprocal(value);
+    const s128 product = number * reciprocal.numerator;
+    const s128 cut = toward_zero(product, reciprocal.denominator);
+    const u64 centre = reciprocal.centre;
+    if (centre == 0 || cut == 0 || std::bit_width(centre) > 32) {
+        return cut;
+    }
+    const u32 entry = (static_cast<u32>(centre >> (std::bit_width(centre) - 10)) - 513) / 2;
+    if ((entries_under[entry / 32] >> (entry % 32) & 1) == 0) {
+        return cut;
+    }
+    // The entry is floor(2^places / c) / 2^places, less than 1/c by lost / (c * 2^places). The
+    // product is less by |number| * that, which is under one; it drops a whole step if the
+    // part cut off, remainder / c^2, is smaller.
+    const unsigned places = 31 + static_cast<unsigned>(std::bit_width(centre));
+    const u128 lost = (u128{1} << places) % centre;
+    const u128 magnitude = static_cast<u128>(product < 0 ? -product : product);
+    const u128 remainder = magnitude % static_cast<u128>(reciprocal.denominator);
+    const u128 size = static_cast<u128>(number < 0 ? -number : number);
+    if ((remainder << places) < size * lost * centre) {
+        return cut > 0 ? cut - 1 : cut + 1;
+    }
+    return cut;
 }
 
 s32 floor_div(s32 value, s32 divisor) {
@@ -255,16 +297,13 @@ GsShading shading_of(const GsPrimitive& primitive) {
         s128{s64{v1.x} - v0.x} * (s64{v2.y} - v0.y) - s128{s64{v2.x} - v0.x} * (s64{v1.y} - v0.y);
     const Corner& left = corners[left_index];
     // The gradients, per pixel, are 16 nx / det and 16 ny / det. The GS divides through a
-    // reciprocal of |det| with 8 significant bits, truncated, for colour and fog, and with 40
-    // for depth and U and V.
+    // reciprocal of |det| with 8 significant bits, truncated, for colour and fog; depth and U
+    // and V have their own below.
     const s128 area = det < 0 ? -det : det;
     const s128 sign = det < 0 ? -1 : 1;
     const u32 area_bits = det != 0 ? bit_length(area) : 0;
     const u32 colour_shift = 7 + area_bits;
     const s128 colour_reciprocal = det != 0 ? (s128{1} << colour_shift) / area : 0;
-    const u32 fine_shift = 39 + area_bits; // The product stays below 2^110
-    const s128 fine_whole = s128{1} << fine_shift;
-    const s128 fine_reciprocal = det != 0 ? fine_whole / area : 0;
     for (u32 channel = 0; channel < 5; ++channel) {
         GsShading::Channel& c = shading.channels[channel];
         const s64 a = v0.values[channel];
@@ -305,22 +344,51 @@ GsShading shading_of(const GsPrimitive& primitive) {
     depth.highest = std::max({z0, z1, z2});
     depth.base = z_left << GsShading::fraction_bits;
     if (det != 0) {
-        const s128 whole = fine_whole;
-        const s128 reciprocal = fine_reciprocal;
-        const s128 nx =
-            16 * (s128{z1 - z0} * (s64{v2.y} - v0.y) - s128{z2 - z0} * (s64{v1.y} - v0.y));
-        const s128 ny =
-            16 * (s128{z2 - z0} * (s64{v1.x} - v0.x) - s128{z1 - z0} * (s64{v2.x} - v0.x));
-        const s128 gx_scaled = nx * reciprocal * sign; // The gradient times 2^shift
-        const s128 gy_scaled = ny * reciprocal * sign;
-        const s128 gx_chain = toward_zero(gx_scaled * 1024, whole); // In 1/1024ths
-        const s128 gy_chain = toward_zero(gy_scaled * 1024, whole);
-        // The steps inside a group come from the gradient cut toward zero to 6 bits first.
-        const s128 fine = toward_zero(gx_scaled * 64, whole); // In 1/64ths
-        const s128 down = floor_divide(fine, 4);              // In 1/16ths
+        // Differences in Z are taken from the vertex with the least, so none is negative. With
+        // both under 2^16, their combination with the edges goes through the reciprocal U and
+        // V use, in one product. Otherwise the differences' upper halves combine with the edges,
+        // and their lower halves, and each combination goes through a reciprocal of 32
+        // significant bits, rounded. Every product is cut toward zero to 10 bits: the chain's
+        // step (experiments/models/depth-products.py).
+        const s64 zs[3] = {z0, z1, z2};
+        const u32 o = static_cast<u32>(std::min_element(zs, zs + 3) - zs);
+        const u32 p = o == 0 ? 1 : 0;
+        const u32 q = o == 2 ? 1 : 2;
+        const s64 across_p = s64{corners[p].x} - corners[o].x;
+        const s64 across_q = s64{corners[q].x} - corners[o].x;
+        const s64 down_p = s64{corners[p].y} - corners[o].y;
+        const s64 down_q = s64{corners[q].y} - corners[o].y;
+        const s128 turn = s128{across_p} * down_q - s128{across_q} * down_p; // det, or minus it
+        const s128 way = turn < 0 ? -1 : 1;
+        const s64 dp = zs[p] - zs[o];
+        const s64 dq = zs[q] - zs[o];
+        s128 gx_chain = 0; // In 1/1024ths a pixel
+        s128 gy_chain = 0;
+        if (dp < 0x10000 && dq < 0x10000) {
+            const s128 scale = 16384 * way;
+            const u64 size = static_cast<u64>(area);
+            gx_chain = through_reciprocal((s128{dp} * down_q - s128{dq} * down_p) * scale, size);
+            gy_chain =
+                through_reciprocal((s128{dq} * across_p - s128{dp} * across_q) * scale, size);
+        } else {
+            const u32 shift = 31 + area_bits;
+            const s128 whole = s128{1} << shift;
+            const s128 scale = ((whole + area / 2) / area) * 16384 * way; // To the nearest
+            const s64 hp = dp & ~s64{0xFFFF};
+            const s64 hq = dq & ~s64{0xFFFF};
+            const s64 lp = dp & 0xFFFF;
+            const s64 lq = dq & 0xFFFF;
+            gx_chain = toward_zero((s128{hp} * down_q - s128{hq} * down_p) * scale, whole) +
+                       toward_zero((s128{lp} * down_q - s128{lq} * down_p) * scale, whole);
+            gy_chain = toward_zero((s128{hq} * across_p - s128{hp} * across_q) * scale, whole) +
+                       toward_zero((s128{lq} * across_p - s128{lp} * across_q) * scale, whole);
+        }
+        // The steps inside a group come from the chain's step cut toward zero to 6 bits.
+        const s128 fine = toward_zero(gx_chain, 16); // In 1/64ths
+        const s128 down = floor_divide(fine, 4);     // In 1/16ths
         const s128 up = -floor_divide(-fine, 4);
         const s128 twice_up = -floor_divide(-2 * fine, 4);
-        const s128 row = toward_zero(gy_scaled * 16, whole);
+        const s128 row = toward_zero(gy_chain, 64);
         depth.chain_x = static_cast<s64>(gx_chain * 16);
         depth.chain_y = static_cast<s64>(gy_chain * 16);
         depth.base =
@@ -350,14 +418,11 @@ GsShading shading_of(const GsPrimitive& primitive) {
         if (det == 0) {
             continue;
         }
-        const Reciprocal reciprocal = interpolated_reciprocal(static_cast<u64>(area));
         const s128 nx = 16 * (s128{b - a} * (s64{v2.y} - v0.y) - s128{e - a} * (s64{v1.y} - v0.y));
         const s128 ny = 16 * (s128{e - a} * (s64{v1.x} - v0.x) - s128{b - a} * (s64{v2.x} - v0.x));
         // Per pixel, cut toward zero to 11 bits below the point, in 2^-11 sixteenths.
-        const s128 gx =
-            toward_zero(nx * reciprocal.numerator * sign * 2048, reciprocal.denominator);
-        const s128 gy =
-            toward_zero(ny * reciprocal.numerator * sign * 2048, reciprocal.denominator);
+        const s128 gx = through_reciprocal(nx * sign * 2048, static_cast<u64>(area));
+        const s128 gy = through_reciprocal(ny * sign * 2048, static_cast<u64>(area));
         // In 2^-15: a 2^-11 per pixel is 16 per pixel, and the vertex is in sixteenths of one.
         coordinate.step_x = static_cast<s64>(gx * 16);
         coordinate.step_y = static_cast<s64>(gy * 16);
@@ -538,10 +603,8 @@ s64 sprite_along(s64 from, s64 to, s64 start, s64 end, s64 position) {
         return from;
     }
     const s64 span = end - start;
-    const Reciprocal reciprocal =
-        interpolated_reciprocal(static_cast<u64>(span < 0 ? -span : span));
-    const s128 scaled = s128{to - from} * (span < 0 ? -1 : 1) * reciprocal.numerator * 32768;
-    const s128 gradient = toward_zero(scaled, reciprocal.denominator);
+    const s128 gradient = through_reciprocal(s128{to - from} * (span < 0 ? -32768 : 32768),
+                                             static_cast<u64>(span < 0 ? -span : span));
     return from + static_cast<s64>(floor_divide(gradient * (position - start), s128{1} << 15));
 }
 

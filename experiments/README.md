@@ -208,6 +208,7 @@ makes again.
 | `aa-*.py`, `aa2*.py`, `cube-diff.py` | AA1's coverage, fringe and lines, and the cube frame |
 | `efu.py` | Each EFU instruction's differences, in units in the last place |
 | `gs-diff.py`, `gs-cell.py`, `aa1-blend.py` | Where a gs-probe suite differs from the console's answers, by cell and one cell close up; and what AA1 without ABE writes inside a triangle, which is ALPHA's formula with the coverage as alpha (2026-11-28) |
+| `depth-multiplier-sweep.py`, `depth-two-edges.py`, `depth-products.py` | Depth's gradient put together, 2026-11-28: each half's multiplier over 32 consecutive areas, triangles with a Z difference on each edge, and the candidate rules scored on all 1,365 ramps; `step_x()` in the last is the rule |
 | `depth_steps.py`, `depth-ten-bit.py`, `depth-halves.py`, `depth-multiplier.py` | Depth's step read to its last place from long ramps on the console, 2026-11-28: the six-bit cut before the in-group steps, all 256 ten-bit areas' reciprocals, the two halves of the Z difference, and each area's multiplier being under or over |
 | `fog-alone.py`, `fog-ramps.py`, `fog-blocks.py`, `fog-fraction.py` | Fog and colour each on their own on the console, 2026-11-28: a fogged or textured triangle steps colour in blocks of 4 |
 | `sprite-uv.py`, `sprite_steps.py`, `sprite-reciprocal.py`, `sprite-reciprocal-by-width.py` | Sprites' U and V, 2026-11-28: the kept suites scored by each rule, the gradient read from long bilinear sprites, and the reciprocal's shortfall bracketed width by width, which is a tangent line's |

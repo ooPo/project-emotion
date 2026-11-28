@@ -2940,6 +2940,24 @@ full gradient, because those are the centres
 **Lesson:** an error that fits no precision may not be a truncation at all. Bracketing it one
 input at a time, and then sweeping that input, drew the function before anyone had to guess it.
 
+### Depth's gradient is two products, from the lowest vertex
+
+*Measured.* Once sprites had shown the reciprocal, depth's long-standing residue came apart in
+an afternoon of single questions. A Z difference under 2^16 goes through that same tangent-line
+reciprocal in one product. A larger one is split into 16-bit halves, each multiplied by a better
+reciprocal, of 32 significant bits, and each cut on its own, so the step can come out one under
+what a single cut would give. With a difference on each edge, the halves combine with the edges
+first; and the differences are taken from whichever vertex has the least Z, which a kind of
+triangle that fitted nothing else gave away, since it's what keeps them unsigned. The table's
+256 entries, each just under its reciprocal or not, had been asked for that morning. The three
+suites built to chase the reciprocal went from 7,016 pixels differing to none, and the ramps
+across all of Z32 from 1,938 to 142
+([gs-hardware.md](hardware/gs-hardware.md#depth)).
+
+**Lesson:** ramps over a power-of-two area, where the reciprocal is exact and the step whole,
+took every unknown but one out of the picture, and each later probe changed one thing from
+there. The kept suites, random by design, could score a rule but never suggest one.
+
 ## Still unexplained
 
 Each part's open questions are kept with what's known of it:

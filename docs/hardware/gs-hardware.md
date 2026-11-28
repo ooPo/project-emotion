@@ -356,9 +356,9 @@ against every depth suite, the misses on half-step ramps showed where they were:
 first pair's odd pixel of every 4, always one high. Bounding each pixel's step from the answers
 found the rest:
 
-- **Gradients through a reciprocal with 40 significant bits, truncated.** Small values can't tell
-  20 bits or more apart, but ramps across all of Z32 need 40; and the truncation is what makes a
-  gradient of 1/32 a pixel step by 31/1024.
+- **Gradients through a reciprocal that usually falls a little short,** which is what makes a
+  gradient of 1/32 a pixel step by 31/1024. It was taken for 40 significant bits, truncated,
+  until 2026-11-28; "The gradients" below has what it is.
 - **Groups of 4, anchored at their third pixel.** From colour's start, every 4 pixels make a
   group, whose third pixel is on a chain worked out from the leftmost vertex with the gradients
   cut toward zero to 10 bits, as colour's anchors are.
@@ -383,68 +383,63 @@ misses (`depth` 333 to 212, `depth-ramps` 3,776 to 1,952). Both renderers use it
 (`GsShading::Depth`). What's left is the same kind of triangle colour's rule misses, mostly
 those whose leftmost vertex isn't the top one.
 
-**The reciprocal doesn't always fall short** (2026-11-14). Two bands of `z-bottom-left-ramps`, a
-gradient of exactly 1/32 a pixel, step by 32/1024 where every other band and suite steps by
-31/1024; the band that looked like a third was only missing colour's mirrored block start, which
-`scripts/gs-depth` lacked and the renderers have. `z-reciprocal-sweep` and `-2` draw 128 such
-ramps, 4 rows tall, in shapes and places chosen so their areas differ finely, and every ramp fits
-one of the two steps exactly (but 6 near it); the same ramps in colour match colour's rule at
-99.9%, its 8-bit reciprocal always short. What decides depth's:
+**The gradients, solved 2026-11-28.** What the rule above calls "a reciprocal with 40
+significant bits, truncated" is this, which fits every one of 1,365 ramps asked of the console
+for it, and `z-bottom-left-ramps`, `z-reciprocal-sweep` and `-2` to the pixel:
 
-- **Only the area.** Every set of triangles sharing an area, among very different shapes and
-  places, agrees, and an area eight times another agrees with it: it depends on the area's
-  significant bits.
-- **About the 32nd bit.** Truncated at 32 significant bits, the reciprocal leaves a remainder:
-  below about 0.3 of a unit the gradient falls short, above about 0.36 it doesn't, with a few on
-  each side in between. A reciprocal truncated or rounded at any precision, with or without the
-  area or numerator cut first, an offset before truncating, or one or two Newton–Raphson steps
-  from a table with truncated products, fits 89 of the 100 areas at best.
-- **Areas with 9 significant bits or fewer always fall short**, even where the remainder is 0.9;
-  only those with 10 or more (all these suites' have at most 10) can step by the full gradient.
-  As if 1/area were found with a small positive error, from products that lose bits only when
-  the area has enough of them, and then truncated to 32 bits.
+- **Differences in Z are taken from the vertex with the least Z,** so neither is negative. Each
+  combines with the other vertex's edge as usual: across, dp · yq − dq · yp over the doubled
+  area, the y's being the edges' heights from that vertex.
+- **Both differences under 2^16: one product.** Their combination goes through the reciprocal
+  of the doubled area that texture coordinates use ("Texture coordinates on sprites" below: a
+  tangent line from the centre of the area's bucket), and is cut toward zero to 10 bits. That's
+  the chain's step.
+- **Either difference 2^16 or more: two products.** The differences' upper halves combine with
+  the edges, and their lower halves separately; each combination is multiplied by a reciprocal
+  of the area of 32 significant bits, rounded, and cut toward zero to 10 bits, and the step is
+  the two cut products added. So it can be one less than the exact gradient cut once, and, where
+  the two combinations have opposite signs, one more.
+- **The reciprocal's table.** The tangent line starts from an entry for the bucket's centre,
+  1/c to 32 significant bits, and for 99 of the 256 centres the entry is just under 1/c, for
+  the rest at or over it. An area that is its bucket's centre (one whose odd part has exactly 10
+  significant bits) therefore keeps a gradient that comes out whole only if its entry isn't
+  under; any other area loses a parabola's worth and never does. `entries_under` in
+  `src/gs/interpolation.cpp` holds the 256 answers.
 
-So depth's "40 bits, truncated" is right except where a gradient lands exactly on a cut
-boundary, which ramps do on purpose and games rarely do: one of 128 random triangles. The
-renderers still truncate.
+**How it came apart.** For two weeks the suites showed a gradient of exactly 1/32 a pixel
+stepping by 32/1024 for some areas and 31/1024 for others, by "about the 32nd bit" of the
+reciprocal but by no rounding, and the long ramps across all of Z32 falling short by 0, 1 or 2
+of the step's last place whatever width the reciprocal was given. Each part needed its own
+question:
 
-**What decides it, more closely** (2026-11-28, `experiments/models/depth-reciprocal.py`: 6,144
-small triangles with their corners on any sixteenth and Z of exactly 16 a pixel across, so that a
-gradient that falls short shows as one less over the whole triangle). Only an area with exactly
-10 significant bits can keep the full gradient: 92 of 125 such areas did, and none of 5,363
-areas with 11 to 17 significant bits, nor of 143 with 9 or fewer. Among the 10-bit ones the
-remainder at the 32nd bit decides as before, short below about 0.26 and full above 0.38, mixed
-between. All 256 odd 10-bit areas can be asked one by one, which would give the rule or at
-least the table; the console stopped answering before that was done.
+- *Which areas* (`depth-reciprocal.py`, `depth-ten-bit.py`): 6,144 small triangles with Z of
+  exactly 16 a pixel showed only areas with exactly 10 significant bits ever keeping the full
+  gradient, and all 256 of those asked one by one answered the same whatever the triangle's
+  shape.
+- *The step itself* (`depth_steps.py`): a ramp 256 pixels wide over a power-of-two area has an
+  exact reciprocal and a whole step, so every pixel's rounding bounds the steps inside a group
+  to a few hundredths; and over other areas the chain's step can be read to its last place.
+- *Halves* (`depth-halves.py`): with one shape and many Z differences the step was the exact
+  one cut when the difference was under 2^16 or a multiple of it, and otherwise that or one
+  less: two cuts. The lower half alone was short by a part in 2^20, the upper over by a part
+  in 2^32.
+- *Area by area* (`depth-multiplier-sweep.py`): across 32 consecutive widths the lower half's
+  shortfall followed the tangent line's parabola, measured on sprites the same day, and the
+  upper's stayed within a part in 2^32 either way: 1/area rounded at 32 significant bits in 29
+  of 32, the others rounding the other way from within a tenth of a half.
+- *The lower half beside an upper* turned out to go through the upper's reciprocal, not its
+  own: with that, all 1,019 single-edge ramps fit, at three heights and four widths.
+- *Two edges* (`depth-two-edges.py`, `depth-products.py`): triangles with a Z difference on
+  each edge fit differences taken from the first vertex in all but one kind, where they fit
+  those from the last; both are the vertex with the least Z. And the halves combine with the
+  edges before they're multiplied, not after.
 
-**Across all of Z32 the steps come out smaller still** (`experiments/models/depth-ramps-gradient.py`
-and `depth-reciprocal-bits.py`). `depth-ramps`' long ramps, with gradients of millions a pixel,
-miss in 24 of 32 bands, each a scatter of pixels one low that thickens along the row. Fitting
-each band's chain step exactly, it's the rule's, cut to 10 bits, less 0, 1 or 2 of its last
-place, and in two bands more: the gradient is a part in 2^32 or so smaller than the exact one,
-which a reciprocal of 40 bits can't be. But no reciprocal truncated at 28 to 44 significant
-bits, nor at a fixed place from 2^-44 to 2^-60, does better than the rule's 1,952 pixels (33
-bits: 1,753), and the shortfall each band needs, in units of a 32-bit reciprocal's last place,
-runs from -0.15 to 0.5 without following what truncating at 31, 32 or 33 bits would lose. So
-more than the reciprocal's width is involved, perhaps how the product of Z's difference and
-the edge is cut; ramps with one area and many Z ranges, and one Z range and many areas, would
-separate them.
+`depth-ramps` went from 1,938 pixels differing to 142 and `depth` from 100 to 31; with the
+table, the three sweep suites from 7,016 to none.
 
-**The step is made of two products, one for each half of the Z difference** (2026-11-28,
-`experiments/models/depth-halves.py`, `depth-multiplier.py`). On a ramp 250 pixels wide, where
-the exact step isn't whole, the chain's step is the exact one cut to 10 bits when the difference
-in Z is under 2^16 or a multiple of 2^16, and otherwise that or one less, half and half: it's
-floor(c · upper half) + floor(c · lower half), which fits 97% of 640 ramps where a single
-product fits half. The two halves aren't multiplied by quite the same number. For the lower
-half c falls short by a part in 2^20, as a gradient per sixteenth of a pixel truncated to 32
-bits below the point would; for the upper it was *over* by 0.9 of a part in 2^32 on the one area
-measured that closely, as the same number rounded up 8 to 12 bits further down would be. And
-whether the upper half's number is under or over is the "falls short" of above: of 88 areas
-asked, the same ones fall short through either half when the area has 10 significant bits, while
-areas of other lengths that always fell short with small Z often don't with large. Still
-unknown: how that number is rounded (it follows the remainder at the 32nd bit, under about 0.4
-falling short, but not cleanly), and how the products combine when two edges both carry a Z
-difference. The renderers still use one product, through a reciprocal of 40 bits.
+**Not known yet:** the upper reciprocal's rounding where it lands within a tenth of a half,
+which is what `depth-ramps` still shows; and whether colour's 8-bit reciprocal is this table's
+entry cut short.
 
 **With the depth test off, nothing writes Z** (`depth-tests`). TEST's ZTE of 0 passes every
 pixel, whatever ZTST says, NEVER included, but no pixel writes the Z buffer, even with ZBUF's
@@ -840,10 +835,9 @@ transfer in format 0x3F, which Ōkami sends.
 
 - **Gouraud colour's remaining steps:** 0.07% of random triangles' values still differ by one,
   plain, textured or fogged.
-- **How the GS finds depth's reciprocal:** by the area's bits alone, it sometimes errs high at
-  about the 32nd bit, never for areas of 9 significant bits or fewer (`z-reciprocal-sweep`).
-- **S and T on sprites,** and whether Q, depth and colour take the interpolated reciprocal too:
-  depth's lower half looks as if it does.
+- **How depth's 32-bit reciprocal rounds** where it's within a tenth of a half, and the
+  interpolation's own arithmetic, which the 256 entries' under-or-over stands in for.
+- **S and T on sprites,** and whether Q and colour take the interpolated reciprocal too.
 - **The level of detail on steep triangles,** which fits no one sample point in its 2x2 block,
   the triangles off by whole levels, and L of 3's extra lag.
 - **Texture coordinates off by one in a few pixels,** under bilinear filtering and the region
