@@ -28,14 +28,18 @@ matches each of them.
 
 ## Everyday checks
 
-**Before a commit:** `scripts/check` builds the release preset and runs the unit tests, the system
-checks and the benchmark scenes below, one after another, in about 8 minutes, and says which
+**Before a commit:** `scripts/check` checks the formatting, builds the release preset and runs the
+unit tests, the system checks and the benchmark scenes below, one after another, in about 8 minutes, and says which
 passed. `scripts/check --full` adds the slow ones, in about 34 minutes: the unit tests under both
 sanitizers and built for AArch64 under qemu, those three side by side as each ends on one long
 test, then the game outcomes and the VU1 captures. Naming stages runs just those, as in
 `scripts/check tests asan`. A stage skips when the BIOS, the discs or the AArch64 tools aren't
 there. Each stage's output is in `build/check/<stage>.log`, and the end of a failing stage's is
-printed. The everyday run is for any change to `src/`; the full one for changes to threads, fibers,
+printed. The `format` stage holds every C++ file under `src/` and `tests/` to `.clang-format`, as
+clang-format 19 reads it, and skips with another version, as versions disagree; `clang-format -i`
+on the files it names puts them right. Tables that read better by hand are marked
+`// clang-format off`. The commit that formatted the tree is listed in `.git-blame-ignore-revs`,
+which `git config blame.ignoreRevsFile .git-blame-ignore-revs` makes `git blame` skip. The everyday run is for any change to `src/`; the full one for changes to threads, fibers,
 the clock, the JITs or their back ends, and before pushing.
 
 **Builds.** Every preset compiles through ccache. `cmake --build --preset dev` is the release code

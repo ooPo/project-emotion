@@ -5,6 +5,7 @@ usage: check [--full] [<stage> ...]
 
 With no arguments it runs the everyday stages, one after another:
 
+  format    every C++ file under src/ and tests/ is as clang-format leaves it
   build     builds every preset the chosen stages need
   tests     the unit tests, in the release build
   system    scripts/check-system: the BIOS, discs and samples, held to recorded hashes
@@ -36,6 +37,7 @@ import time
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 LOGS = ROOT / "build/check"
 CORES = os.cpu_count() or 4
+CLANG_FORMAT = 19  # The major version the tree is formatted with
 
 
 def has_bios():
@@ -51,6 +53,15 @@ def has_arm64():
     return all(shutil.which(tool) for tool in tools) or "aarch64-linux-gnu-g++ and qemu-aarch64"
 
 
+def has_clang_format():
+    """clang-format's results change between versions, so only the one the tree was formatted
+    with can judge it."""
+    if not shutil.which("clang-format"):
+        return f"clang-format {CLANG_FORMAT}"
+    version = subprocess.run(["clang-format", "--version"], capture_output=True, text=True).stdout
+    return f" {CLANG_FORMAT}." in version or f"clang-format {CLANG_FORMAT}, not {version.strip()}"
+
+
 def always():
     return True
 
@@ -62,7 +73,10 @@ def tests(preset, jobs):
 # name: (in the everyday run, the presets it needs built, its command, what it needs here).
 # The stages in SIDE_BY_SIDE share the cores between them.
 SIDE_BY_SIDE = ["asan", "tsan", "arm64"]
+FORMAT = ["sh", "-c", "git ls-files -z 'src/*.cpp' 'src/*.h' 'tests/*.cpp' 'tests/*.h' | "
+          "xargs -0 clang-format --dry-run --Werror"]
 STAGES = {
+    "format": (True, [], FORMAT, has_clang_format),
     "tests": (True, ["release"], tests("release", CORES), always),
     "system": (True, ["release"], ["scripts/check-system"], has_bios),
     "scenes": (True, ["release"], ["scripts/benchmark"], has_discs),
