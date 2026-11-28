@@ -732,18 +732,32 @@ its colour and depth step in, from Q at the block's second pixel on its upper ro
 (`lod_ramps.py`, `lod_columns.py`; `lod-ramps`, `lod-ramps-down`). Across 128 ramps of Q the
 level steps only at one x in four, the block's first, and the pixel where Q itself crosses
 into the next 1/128 is one before that to two after, evenly. Down the screen the same, in
-pairs of rows. With that, `q-ramps` went from 496 pixels differing to 4, `marked-mipmaps`
-from 777 to 328 and `game-filters` from 397 to 84.
+pairs of rows.
+
+**Where the triangle doesn't draw that pixel, it's another that it does draw**
+(`lod_edges.py`; `lod-edges`, `lod-edges-down`). Triangles whose Q rises exactly 1/128 of its
+mantissa a pixel (vertices on whole pixels, a doubled area that's a power of two, so the GS's
+plane for Q is exact) make each pixel's level of detail name the pixel its Q was taken at:
+
+- **The column** is the block's second, or the nearest to it that the triangle draws in either
+  of the block's rows. So a row that starts in a block's third pixel takes Q there, and a block
+  whose first pixel alone is drawn, at the end of a row, takes it at that pixel.
+- **The row** is the upper one if the triangle draws that column there, and otherwise the
+  lower. A triangle whose first row is an odd one takes that row's Q for it.
+
+Every pixel of 60 such triangles, with slanted edges both ways, flat tops and flat bottoms,
+across and turned a quarter. Both renderers take the point so
+(`GsShading::level_of_detail_q_at()`).
+
+With the block and its point, `q-ramps` went from 496 pixels differing to none, `game-filters`
+from 397 to none, `marked-mipmaps` from 777 to 22 and `marked-bilinear-mipmaps` from 883 to 94.
 
 Before 2026-11-28 this was "one level per 2x2 block, from its top right pixel, log2|Q| cut to
 8 bits and the level raised by 9/256": a fit to the crossings in `q-ramps`, which stood in for
 the table's rounding and for half of each block.
 
-**Not known:** what a block takes where its second pixel or its upper row is outside the
-triangle. Random triangles' remaining misses (`marked-mipmaps`, `marked-bilinear-mipmaps`)
-are at their edges: the first pixels of a row and the top row of a triangle that starts on an
-odd one, where the console's level is neither Q's at the block's own point, held to the
-vertices' range or not, nor quite Q's at the pixel.
+**Not known:** the 116 pixels of random triangles over the marked levels that are still one
+step of colour off, all where two levels or four texels are blended.
 
 ### Filters without mipmaps
 
@@ -916,8 +930,8 @@ transfer in format 0x3F, which Ōkami sends.
 - **Where the starts of the 1/Q table's lines come from,** Q's gradient where it's steep, and
   a triangle whose Q changes sign ("S, T and Q"); whether REGION_REPEAT wraps bilinear's second
   texel at 8 too.
-- **The level of detail at a triangle's edges,** where a block's own point is outside it, and
-  where the steps for L of 0 and 1 come from ("Mipmaps").
+- **Where the level of detail's steps for L of 0 and 1 come from,** and the last step of
+  colour in 116 pixels of the random mipmap suites ("Mipmaps").
 - **Texture coordinates off by one in a few pixels,** under bilinear filtering and the region
   modes.
 - **Z, fog and texture coordinates along lines.**

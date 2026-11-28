@@ -1738,6 +1738,44 @@ def lod_ramps(seed, down):
     return commands
 
 
+def lod_edges(seed, down):
+    """Where a triangle's level of detail takes its Q at the triangle's edges: triangles 64
+    pixels along a flat edge and 16 the other way, on whole pixels, so that the doubled area is
+    a power of two and the GS's plane for Q exact, with Q rising 1/128 of its mantissa a pixel
+    along; over the marked levels, blended, with L of 3, each pixel's blue names the pixel its Q
+    was taken at (experiments/models/lod_edges.py). With `down`, turned a quarter."""
+    random_ = random.Random(seed)
+    commands = Commands()
+    setup(commands)
+    clear(commands)
+    marked_levels(commands)
+    commands.reg(CLAMP_1, 0)
+    scissor(commands, 0, 0, WIDTH - 1, HEIGHT - 1)
+    commands.reg(TEX1_1, (6 << 2) | (3 << 6) | (3 << 19) | (100 << 32))
+    across, rows = (14, 3) if down else (4, 8)
+    for index in range(across * rows):
+        third = random_.randrange(0, 65)
+        if down:
+            x0 = 4 + (index % across) * 36 + random_.randrange(4)
+            y0 = 4 + (index // across) * 80 + random_.randrange(8)
+        else:
+            x0 = 2 + (index % across) * 126 + random_.randrange(8)
+            y0 = 2 + (index // across) * 30 + random_.randrange(4)
+        flat = random_.randrange(2) * 16  # The flat edge first, or last
+        corners = [(0, flat), (64, flat), (third, 16 - flat)]
+        random_.shuffle(corners)
+        commands.reg(PRIM, TRIANGLE | TEXTURED)
+        for along, other in corners:
+            q = as_float((16384 + 128 * along + 64) / 16384)
+            texel = as_float_bits(as_float(0.0078125 * q))
+            commands.reg(RGBAQ, 0x80808080 | (as_float_bits(q) << 32))
+            commands.reg(ST, texel | (texel << 32))
+            vertex(commands, *(((x0 + other) * 16, (y0 + along) * 16) if down else
+                               ((x0 + along) * 16, (y0 + other) * 16)))
+    commands.read(FRAME_PAGE, PSMCT32)
+    return commands
+
+
 def unit_sprites(seed):
     """Sprites mapping a texel to a pixel, over the coordinate texture, at sizes that aren't
     powers of two and some that are, from whole texels and, in every fourth cell, half a texel
@@ -2596,6 +2634,8 @@ SUITES = {
     "st-ramps": lambda: coordinate_ramps(13, 416, "st"),
     "lod-grid": lambda: lod_grid(74),
     "lod-grid-2": lambda: lod_grid(75),
+    "lod-edges": lambda: lod_edges(78, False),
+    "lod-edges-down": lambda: lod_edges(79, True),
     "lod-ramps": lambda: lod_ramps(76, False),
     "lod-ramps-down": lambda: lod_ramps(77, True),
     "q-ramps": lambda: q_ramps(416),

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "common/types.h"
+#include "gs/coverage.h"
 #include "gs/gs_renderer.h"
 
 #include <algorithm>
@@ -235,14 +236,35 @@ struct GsShading {
     }
 
     // The Q a pixel's level of detail comes from: a PS2 works the level out once for each 4
-    // pixels by 2 rows, the blocks colour and depth go in, from Q at the block's second pixel on
-    // its upper row (experiments/models/lod_ramps.py: every step of the level across 128 ramps
-    // is at a block's first pixel, and gs-probe's q-ramps go from 496 pixels differing to 4).
-    s64 level_of_detail_q_at(s32 x, s32 y) const {
+    // pixels by 2 rows, the blocks colour and depth go in, from Q at one pixel of the block that
+    // the triangle draws. That's the block's second pixel on its upper row where it's drawn.
+    // Where it isn't, the column is the nearest to the second that the triangle draws in either
+    // row, and the row is the lower one if the upper isn't drawn there
+    // (experiments/models/lod_ramps.py, lod_edges.py). `upper` and `lower` are what the triangle
+    // draws of the pixel's pair of rows.
+    s64 level_of_detail_q_at(s32 x, s32 y, GsSpan upper, GsSpan lower) const {
         const Coordinate& c = coordinates[4];
         const s32 column = mirrored != 0 ? 1 - x : x;
-        const s32 second = start + ((column - start) & ~3) + 1;
-        const s64 value = c.base + c.step_x * second + c.step_y * (y & ~1);
+        const s32 first = start + ((column - start) & ~3);
+        // The block's four pixels run from `low`; mirrored, its second column is its third pixel.
+        const s32 low = mirrored != 0 ? 1 - (first + 3) : first;
+        s32 at = mirrored != 0 ? low + 2 : low + 1;
+        s32 leftmost = low + 4;
+        s32 rightmost = low - 1;
+        for (const GsSpan& span : {upper, lower}) {
+            if (!span.empty() && span.first <= low + 3 && span.last >= low) {
+                leftmost = std::min(leftmost, std::max(span.first, low));
+                rightmost = std::max(rightmost, std::min(span.last, low + 3));
+            }
+        }
+        s32 row = y & ~1;
+        if (leftmost <= rightmost) {
+            at = std::clamp(at, leftmost, rightmost);
+            if (upper.empty() || at < upper.first || at > upper.last) {
+                row += 1;
+            }
+        }
+        const s64 value = c.base + c.step_x * (mirrored != 0 ? 1 - at : at) + c.step_y * row;
         return std::clamp<s64>(value >> Coordinate::fraction_bits, c.lowest, c.highest);
     }
 

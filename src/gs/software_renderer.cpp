@@ -406,6 +406,12 @@ private:
                 continue;
             }
             f.y = y;
+            // What's drawn of the row's pair, which says where the level of detail is taken.
+            const bool leveled = textured && lod_matters_;
+            const GsSpan upper =
+                leveled ? ((y & 1) == 0 ? span : triangle->drawn_row(y - 1)) : span;
+            const GsSpan lower =
+                leveled ? ((y & 1) != 0 ? span : triangle->drawn_row(y + 1)) : span;
             for (s32 x = span.first; x <= span.last; ++x) {
                 f.x = x;
                 f.z = static_cast<u32>(shading.depth_at(x, y));
@@ -413,7 +419,8 @@ private:
                     f.fog = static_cast<s32>(shading.at(4, x, y));
                 }
                 if (textured) {
-                    const s64 lod_q = lod_matters_ ? shading.level_of_detail_q_at(x, y) : 0;
+                    const s64 lod_q =
+                        lod_matters_ ? shading.level_of_detail_q_at(x, y, upper, lower) : 0;
                     place(f, shading.coordinate_at(2, x, y), shading.coordinate_at(3, x, y),
                           shading.coordinate_at(4, x, y), lod_q, exponent,
                           shading.coordinate_at(0, x, y), shading.coordinate_at(1, x, y));
@@ -516,8 +523,11 @@ private:
                 if (p_.textured) {
                     place(f, shading.coordinate_at(2, x, y), shading.coordinate_at(3, x, y),
                           shading.coordinate_at(4, x, y),
-                          lod_matters_ ? shading.level_of_detail_q_at(x, y) : 0, exponent,
-                          shading.coordinate_at(0, x, y), shading.coordinate_at(1, x, y));
+                          lod_matters_
+                              ? shading.level_of_detail_q_at(x, y, triangle.drawn_row(y & ~1),
+                                                             triangle.drawn_row(y | 1))
+                              : 0,
+                          exponent, shading.coordinate_at(0, x, y), shading.coordinate_at(1, x, y));
                 }
                 f.coverage = static_cast<s32>(coverage);
                 f.fringe = !own;

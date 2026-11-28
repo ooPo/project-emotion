@@ -3035,8 +3035,11 @@ exponent. For L of 3 the 128 steps are the logarithm rounded to 7 bits; for L of
 are tables of their own that no rounding of it gives. And ramps of Q across triangles, with the
 same blend, showed every step of the level at one x in four: a triangle's level is worked out
 once for each block of 4 pixels by 2 rows, the blocks colour steps in, at the block's second
-pixel ([gs-hardware.md](hardware/gs-hardware.md#mipmaps)). Ramps of Q went from 696 pixels
-differing to 4.
+pixel, or where the triangle doesn't draw that pixel, at the nearest one it does
+([gs-hardware.md](hardware/gs-hardware.md#mipmaps)). The last part came from triangles built
+so that the GS's plane for Q is exact and rises one table entry a pixel: each pixel's level
+then names the pixel its Q came from, and the rule could be read off a printout. Ramps of Q
+went from 696 pixels differing to none, and the random triangles over mipmaps from 777 to 22.
 
 **Lesson:** each fudge in a fit is a mechanism not yet found. "Raised by 9/256" was a table's
 rounding, and "the top right pixel of a 2x2 block" was half of a block of four. And a suite

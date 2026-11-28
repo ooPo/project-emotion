@@ -34,6 +34,10 @@ public:
     // The pixels it covers on row `y`.
     GsSpan row(s32 y) const;
 
+    // The same, but nothing for a row the triangle doesn't draw: one above or below it, or
+    // outside the scissor.
+    GsSpan drawn_row(s32 y) const { return y < first_y_ || y > last_y_ ? GsSpan{0, -1} : row(y); }
+
     // How far inside each edge pixel `x` of row `y` is, falling by `step(edge)` for each pixel to
     // the right. Edges run from vertex a to b, b to c, and c to a.
     s64 inside(u32 edge, s32 x, s32 y) const;

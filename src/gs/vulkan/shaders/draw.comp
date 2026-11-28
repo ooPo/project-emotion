@@ -301,13 +301,46 @@ int64_t coordinate_at(Primitive p, int which, int x, int y) {
     return clamp(value >> 15, c.lowest, c.highest);
 }
 
+// Whether a triangle draws a pixel: inside its edges and its bounds, as draw_at() tests.
+bool triangle_draws(Primitive p, int x, int y) {
+    if (x < p.first_x || x > p.last_x || y < p.first_y || y > p.last_y) {
+        return false;
+    }
+    for (int edge = 0; edge < 3; ++edge) {
+        if (edge_function(p, edge, x, y) < int64_t(p.least[edge])) {
+            return false;
+        }
+    }
+    return true;
+}
+
 // GsShading::level_of_detail_q_at(): Q at the second pixel of the pixel's block of 4, on the
-// upper row of its pair.
+// upper row of its pair, or where the triangle doesn't draw that, at the nearest column it
+// draws in either row, on the lower row if it doesn't draw the upper there.
 int64_t level_of_detail_q_at(Primitive p, int x, int y) {
     const ShadeCoordinate c = p.shading.coordinates[4];
-    const int column = p.shading.mirrored != 0 ? 1 - x : x;
-    const int second = p.shading.start + ((column - p.shading.start) & ~3) + 1;
-    const int64_t value = c.base + c.step_x * int64_t(second) + c.step_y * int64_t(y & ~1);
+    const bool mirrored = p.shading.mirrored != 0;
+    const int column = mirrored ? 1 - x : x;
+    const int first = p.shading.start + ((column - p.shading.start) & ~3);
+    const int low = mirrored ? 1 - (first + 3) : first;
+    int at = mirrored ? low + 2 : low + 1;
+    int row = y & ~1;
+    int leftmost = low + 4;
+    int rightmost = low - 1;
+    for (int i = 0; i < 4; ++i) {
+        if (triangle_draws(p, low + i, row) || triangle_draws(p, low + i, row + 1)) {
+            leftmost = min(leftmost, low + i);
+            rightmost = max(rightmost, low + i);
+        }
+    }
+    if (leftmost <= rightmost) {
+        at = clamp(at, leftmost, rightmost);
+        if (!triangle_draws(p, at, row)) {
+            row += 1;
+        }
+    }
+    const int64_t value =
+        c.base + c.step_x * int64_t(mirrored ? 1 - at : at) + c.step_y * int64_t(row);
     return clamp(value >> 15, c.lowest, c.highest);
 }
 
