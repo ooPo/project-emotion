@@ -344,16 +344,17 @@ GsShading shading_of(const GsPrimitive& primitive) {
     depth.highest = std::max({z0, z1, z2});
     depth.base = z_left << GsShading::fraction_bits;
     if (det != 0) {
-        // Differences in Z are taken from the vertex with the least, so none is negative. With
-        // both under 2^16, their combination with the edges goes through the reciprocal U and
-        // V use, in one product. Otherwise the differences' upper halves combine with the edges,
-        // and their lower halves, and each combination goes through a reciprocal of 32
-        // significant bits, rounded. Every product is cut toward zero to 10 bits: the chain's
-        // step (experiments/models/depth-products.py).
+        // Differences in Z are taken from the third vertex, the one that sets the triangle
+        // drawing. With both under 2^16 in size, their combination with the edges goes through
+        // the reciprocal U and V use, in one product. Otherwise the halves of the differences'
+        // sizes, upper and lower, each combine with the edges, and each combination goes through
+        // a reciprocal of 32 significant bits, rounded. Every product is cut toward zero to 10
+        // bits: the chain's step (experiments/models/depth-products.py, and gs-probe's
+        // z-step-ramps and z-two-edge-ramps).
         const s64 zs[3] = {z0, z1, z2};
-        const u32 o = static_cast<u32>(std::min_element(zs, zs + 3) - zs);
-        const u32 p = o == 0 ? 1 : 0;
-        const u32 q = o == 2 ? 1 : 2;
+        constexpr u32 o = 2;
+        constexpr u32 p = 0;
+        constexpr u32 q = 1;
         const s64 across_p = s64{corners[p].x} - corners[o].x;
         const s64 across_q = s64{corners[q].x} - corners[o].x;
         const s64 down_p = s64{corners[p].y} - corners[o].y;
@@ -362,9 +363,11 @@ GsShading shading_of(const GsPrimitive& primitive) {
         const s128 way = turn < 0 ? -1 : 1;
         const s64 dp = zs[p] - zs[o];
         const s64 dq = zs[q] - zs[o];
+        const s64 size_p = dp < 0 ? -dp : dp;
+        const s64 size_q = dq < 0 ? -dq : dq;
         s128 gx_chain = 0; // In 1/1024ths a pixel
         s128 gy_chain = 0;
-        if (dp < 0x10000 && dq < 0x10000) {
+        if (size_p < 0x10000 && size_q < 0x10000) {
             const s128 scale = 16384 * way;
             const u64 size = static_cast<u64>(area);
             gx_chain = through_reciprocal((s128{dp} * down_q - s128{dq} * down_p) * scale, size);
@@ -374,10 +377,11 @@ GsShading shading_of(const GsPrimitive& primitive) {
             const u32 shift = 31 + area_bits;
             const s128 whole = s128{1} << shift;
             const s128 scale = ((whole + area / 2) / area) * 16384 * way; // To the nearest
-            const s64 hp = dp & ~s64{0xFFFF};
-            const s64 hq = dq & ~s64{0xFFFF};
-            const s64 lp = dp & 0xFFFF;
-            const s64 lq = dq & 0xFFFF;
+            // Halves of the differences' sizes, with their signs put back.
+            const s64 hp = (size_p & ~s64{0xFFFF}) * (dp < 0 ? -1 : 1);
+            const s64 hq = (size_q & ~s64{0xFFFF}) * (dq < 0 ? -1 : 1);
+            const s64 lp = (size_p & 0xFFFF) * (dp < 0 ? -1 : 1);
+            const s64 lq = (size_q & 0xFFFF) * (dq < 0 ? -1 : 1);
             gx_chain = toward_zero((s128{hp} * down_q - s128{hq} * down_p) * scale, whole) +
                        toward_zero((s128{lp} * down_q - s128{lq} * down_p) * scale, whole);
             gy_chain = toward_zero((s128{hq} * across_p - s128{hp} * across_q) * scale, whole) +
@@ -598,14 +602,32 @@ s64 along(s64 from, s64 to, s64 start, s64 end, s64 position) {
     return from + floor_divide_64((to - from) * (position - start), end - start);
 }
 
-s64 sprite_along(s64 from, s64 to, s64 start, s64 end, s64 position) {
+s64 sprite_gradient(s64 from, s64 to, s64 start, s64 end) {
     if (end == start) {
-        return from;
+        return 0;
     }
     const s64 span = end - start;
-    const s128 gradient = through_reciprocal(s128{to - from} * (span < 0 ? -32768 : 32768),
-                                             static_cast<u64>(span < 0 ? -span : span));
+    return static_cast<s64>(through_reciprocal(s128{to - from} * (span < 0 ? -32768 : 32768),
+                                               static_cast<u64>(span < 0 ? -span : span)));
+}
+
+s64 sprite_along(s64 from, s64 to, s64 start, s64 end, s64 position) {
+    const s128 gradient = sprite_gradient(from, to, start, end);
     return from + static_cast<s64>(floor_divide(gradient * (position - start), s128{1} << 15));
+}
+
+s64 sprite_st_gradient(s64 from, s64 to, s64 start, s64 end) {
+    if (end == start) {
+        return 0;
+    }
+    const s64 span = end - start;
+    const s128 gradient = through_reciprocal(s128{to - from} * (span < 0 ? -1 : 1),
+                                             static_cast<u64>(span < 0 ? -span : span));
+    return static_cast<s64>(gradient / 4 * 4); // Toward zero
+}
+
+s64 sprite_st_along(s64 from, s64 to, s64 start, s64 end, s64 position) {
+    return from + sprite_st_gradient(from, to, start, end) * (position - start);
 }
 
 GsStepper::GsStepper(s64 from, s64 to, s64 start, s64 end, s64 first) : from_{from} {

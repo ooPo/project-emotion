@@ -9,22 +9,28 @@ from math import floor
 sys.path.insert(0, "experiments/models")
 from gs_ask import gp, KEEP
 ROWS = 128
-def commands_for(sprites):
+def commands_for(sprites, st=False):
     c = gp.Commands(); gp.setup(c); gp.clear(c)
     gp.textured(c, gp.checker_texture(), True)
     for i, (x0, x1, u0, u1) in enumerate(sprites):
         y = (i % ROWS) * 2
         gp.scissor(c, 0, y, gp.WIDTH - 1, y + 1)
+        if st:      # S and T as floats, U / 1024 and V / 1024 for the 64-texel texture, with Q of 1
+            c.reg(gp.PRIM, gp.SPRITE | gp.TEXTURED)
+            for x, u, yy in ((x0, u0, y * 16), (x1, u1, y * 16 + 32)):
+                c.reg(gp.RGBAQ, 0x80808080 | (gp.as_float_bits(1.0) << 32))
+                c.reg(gp.ST, gp.as_float_bits(u / 1024) | (gp.as_float_bits(8 / 1024) << 32)); gp.vertex(c, x, yy)
+            continue
         c.reg(gp.PRIM, gp.SPRITE | gp.TEXTURED | gp.USE_UV)
         gp.color(c, 0x80, 0x80, 0x80)
         c.reg(gp.UV, u0 | (8 << 16)); gp.vertex(c, x0, y * 16)
         c.reg(gp.UV, u1 | (8 << 16)); gp.vertex(c, x1, y * 16 + 32)
     c.read(gp.FRAME_PAGE, gp.PSMCT32)
     return c.bytes()
-def ask(sprites):
+def ask(sprites, st=False):
     out = []
     for at in range(0, len(sprites), ROWS):
-        blob = commands_for(sprites[at:at + ROWS])
+        blob = commands_for(sprites[at:at + ROWS], st)
         kept = KEEP / ("sprites-" + hashlib.sha1(blob).hexdigest()[:16] + ".bin")
         if not kept.exists():
             gp.build_probe()

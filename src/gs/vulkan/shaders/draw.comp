@@ -317,33 +317,9 @@ int64_t along(int64_t from, int64_t to, int64_t start, int64_t end, int64_t posi
     return end == start ? from : from + floor_divide((to - from) * (position - start), end - start);
 }
 
-// U and V on a sprite, as sprite_along() in gs/interpolation.cpp: a gradient for each sixteenth
-// of a pixel, through a reciprocal of the span interpolated from the centre of its bucket, cut
-// toward zero to 15 bits, and stepped from the first vertex. The change is under 2^14 and the
-// rest of the numerator under 2^34, so it stays below 2^48, and the gradient's product with the
-// distance below 2^46.
-int64_t sprite_along(int64_t from, int64_t to, int64_t start, int64_t end, int64_t position) {
-    if (end == start) {
-        return from;
-    }
-    const int64_t span = end - start;
-    const int64_t width = span < 0 ? -span : span;
-    const int low = findMSB(uint(width)) + 1 - 9;
-    int halving = 0;
-    int64_t centre = width;
-    if ((width & (width - 1)) != 0) {
-        if (low > 0) {
-            centre = ((width >> low) << low) + (int64_t(1) << (low - 1));
-        } else {
-            halving = 1 - low;
-            centre = (width << halving) + 1;
-        }
-    }
-    const int64_t numerator =
-        (to - from) * (span < 0 ? -1 : 1) * (2 * centre - (width << halving));
-    const int64_t scaled = numerator << (15 + halving);
-    const int64_t square = centre * centre;
-    const int64_t gradient = scaled >= 0 ? scaled / square : -(-scaled / square);
+// U or V on a sprite, as sprite_along() in gs/interpolation.cpp: from the first vertex's by the
+// gradient the CPU worked out, which is times 2^15, rounded down.
+int64_t sprite_along(int64_t from, int64_t gradient, int64_t start, int64_t position) {
     return from + floor_divide(gradient * (position - start), int64_t(1) << 15);
 }
 
@@ -704,11 +680,12 @@ Fragment fragment_of(Primitive p, int x, int y, int step) {
     } else if (p.kind == SPRITE) {
         if (p.textured != 0) {
             const int64_t px = int64_t(x) * 16, py = int64_t(y) * 16;
-            f.texel = place(p, along(p.sprite_s[0], p.sprite_s[1], p.sprite_x0, p.sprite_x1, px),
-                            along(p.sprite_t[0], p.sprite_t[1], p.sprite_y0, p.sprite_y1, py),
+            // S and T step by whole gradients, as sprite_st_along() has them.
+            f.texel = place(p, p.sprite_s[0] + p.sprite_s[1] * (px - int64_t(p.sprite_x0)),
+                            p.sprite_t[0] + p.sprite_t[1] * (py - int64_t(p.sprite_y0)),
                             p.sprite_q, p.sprite_q,
-                            sprite_along(p.sprite_u[0], p.sprite_u[1], p.sprite_x0, p.sprite_x1, px),
-                            sprite_along(p.sprite_v[0], p.sprite_v[1], p.sprite_y0, p.sprite_y1, py));
+                            sprite_along(p.sprite_u[0], p.sprite_u[1], p.sprite_x0, px),
+                            sprite_along(p.sprite_v[0], p.sprite_v[1], p.sprite_y0, py));
         }
     } else {
         // A line's colour and fog vary as the GS's shading does, and its other values run from

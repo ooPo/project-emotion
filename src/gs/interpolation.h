@@ -168,7 +168,7 @@ struct GsShading {
     // Depth, measured with gs-probe's depth suites (scripts/gs-depth) and on the console ramp by
     // ramp (docs/hardware/gs-hardware.md, "Depth"): the same geometry, but pixels in groups of 4
     // from `start`, each anchored at its third on a chain. The chain's step is the gradient cut
-    // toward zero to 10 bits: of Z differences taken from the vertex with the least Z, in one
+    // toward zero to 10 bits: of Z differences taken from the third vertex, in one
     // product through the reciprocal U and V use when both are under 2^16, and otherwise in two,
     // the differences' upper halves and their lower, each through a reciprocal of 32
     // significant bits and each cut. From the anchor, the gradient cut toward zero to 6 bits is
@@ -285,7 +285,16 @@ s64 along(s64 from, s64 to, s64 start, s64 end, s64 position);
 // the centre and most at a bucket's ends. A power of two's is exact. Measured on the console
 // with bilinear sprites hundreds of pixels wide (experiments/models/sprite_steps.py); every
 // pixel of gs-probe's sprites matches, small and large, nearest and bilinear.
+s64 sprite_gradient(s64 from, s64 to, s64 start, s64 end); // Times 2^15
 s64 sprite_along(s64 from, s64 to, s64 start, s64 end, s64 position);
+
+// S across a sprite and T down it, as scaled() has them: by the same gradient through the same
+// reciprocal, cut toward zero where the larger of the two values' float has half its last bit
+// for a whole pixel, which is 4 of scaled()'s units for a sixteenth. Every one of 512 sprites
+// asked of the console for it (experiments/models/sprite-st.py), where dividing exactly, as
+// this did until 2026-11-28, fitted one in five.
+s64 sprite_st_gradient(s64 from, s64 to, s64 start, s64 end);
+s64 sprite_st_along(s64 from, s64 to, s64 start, s64 end, s64 position);
 
 // along() from one pixel to the next, by a quotient and a remainder rather than a division
 // each time: the same values, rounded down, for `position` at `first` sixteenths and then 16

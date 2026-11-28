@@ -347,23 +347,26 @@ private:
         const s32 exponent_t = common_exponent(a.t, b.t, b.t);
         const s32 exponent_q = common_exponent(b.q, b.q, b.q);
         const s64 q = scaled(b.q, exponent_q);
+        // S and U step across by gradients worked out once (sprite_st_along(), sprite_along()).
+        const s64 first_s = scaled(a.s, exponent_s);
+        const s64 step_s = sprite_st_gradient(first_s, scaled(b.s, exponent_s), a.x, b.x);
+        const s64 first_u = a.u;
+        const s64 step_u = sprite_gradient(a.u, b.u, a.x, b.x);
 
         for (s32 y = rectangle.rows.first; y <= rectangle.rows.last; ++y) {
             if (!band_.owns(y)) {
                 continue;
             }
             f.y = y;
-            const s64 t = along(scaled(a.t, exponent_t), scaled(b.t, exponent_t), a.y, b.y,
-                                s64{y} * subpixels);
+            const s64 t = sprite_st_along(scaled(a.t, exponent_t), scaled(b.t, exponent_t), a.y,
+                                          b.y, s64{y} * subpixels);
             const s64 v = sprite_along(a.v, b.v, a.y, b.y, s64{y} * subpixels);
-            const s64 first = s64{rectangle.columns.first} * subpixels;
-            GsStepper s(scaled(a.s, exponent_s), scaled(b.s, exponent_s), a.x, b.x, first);
             for (s32 x = rectangle.columns.first; x <= rectangle.columns.last; ++x) {
                 f.x = x;
                 if (textured) {
-                    place(f, s.value(), exponent_s, t, exponent_t, q, exponent_q,
-                          sprite_along(a.u, b.u, a.x, b.x, s64{x} * subpixels), v);
-                    s.step();
+                    place(f, first_s + step_s * (s64{x} * subpixels - a.x), exponent_s, t,
+                          exponent_t, q, exponent_q,
+                          first_u + ((step_u * (s64{x} * subpixels - a.x)) >> 15), v);
                 }
                 shade(f);
             }

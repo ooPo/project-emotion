@@ -119,7 +119,8 @@ struct GpuPrimitive {
     s32 sprite_y0;
     s32 sprite_y1;
     s32 padding_2;
-    s64 sprite_s[2]; // S, T, U and V at its first and second vertices, and its Q
+    s64 sprite_s[2]; // S, T, U and V: the first vertex's, and the gradient for a sixteenth of a
+                     // pixel (U's and V's times 2^15), from gs/interpolation.h; and its Q
     s64 sprite_t[2];
     s64 sprite_u[2];
     s64 sprite_v[2];

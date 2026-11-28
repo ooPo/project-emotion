@@ -385,17 +385,19 @@ those whose leftmost vertex isn't the top one.
 
 **The gradients, solved 2026-11-28.** What the rule above calls "a reciprocal with 40
 significant bits, truncated" is this, which fits every one of 1,365 ramps asked of the console
-for it, and `z-bottom-left-ramps`, `z-reciprocal-sweep` and `-2` to the pixel:
+for it, `z-bottom-left-ramps`, `z-reciprocal-sweep` and `-2` to the pixel, and all but a ramp or
+two of the suites kept to hold it (`z-step-ramps`, `z-two-edge-ramps` and their seconds):
 
-- **Differences in Z are taken from the vertex with the least Z,** so neither is negative. Each
-  combines with the other vertex's edge as usual: across, dp · yq − dq · yp over the doubled
-  area, the y's being the edges' heights from that vertex.
-- **Both differences under 2^16: one product.** Their combination goes through the reciprocal
+- **Differences in Z are taken from the triangle's third vertex,** the one that sets it
+  drawing. Each combines with the other vertex's edge as usual: across, dp · yq − dq · yp over
+  the doubled area, the y's being the edges' heights from that vertex. A difference's sign is
+  kept apart from its size: halves are of sizes, and every cut is toward zero.
+- **Both differences under 2^16 in size: one product.** Their combination goes through the reciprocal
   of the doubled area that texture coordinates use ("Texture coordinates on sprites" below: a
   tangent line from the centre of the area's bucket), and is cut toward zero to 10 bits. That's
   the chain's step.
-- **Either difference 2^16 or more: two products.** The differences' upper halves combine with
-  the edges, and their lower halves separately; each combination is multiplied by a reciprocal
+- **Either difference 2^16 or more: two products.** The upper halves of the differences' sizes
+  combine with the edges, and the lower halves separately; each combination is multiplied by a reciprocal
   of the area of 32 significant bits, rounded, and cut toward zero to 10 bits, and the step is
   the two cut products added. So it can be one less than the exact gradient cut once, and, where
   the two combinations have opposite signs, one more.
@@ -431,10 +433,14 @@ question:
   own: with that, all 1,019 single-edge ramps fit, at three heights and four widths.
 - *Two edges* (`depth-two-edges.py`, `depth-products.py`): triangles with a Z difference on
   each edge fit differences taken from the first vertex in all but one kind, where they fit
-  those from the last; both are the vertex with the least Z. And the halves combine with the
-  edges before they're multiplied, not after.
+  those from the last, and the halves combine with the edges before they're multiplied, not
+  after. Both kinds' vertices had the least Z, which was taken for the rule, and wasn't: the
+  probes kept as suites drew kinds the first ones hadn't, a large difference beside a small one
+  of the same sign, and a quarter of them missed. Every choice of vertex scored against the
+  suites gave the third, 246 ramps of 252 against 196, and gs-probe's random triangles agreed
+  (`depth` 31 pixels to 15).
 
-`depth-ramps` went from 1,938 pixels differing to 142 and `depth` from 100 to 31; with the
+`depth-ramps` went from 1,938 pixels differing to 142 and `depth` from 100 to 15; with the
 table, the three sweep suites from 7,016 to none.
 
 **Not known yet:** the upper reciprocal's rounding where it lands within a tenth of a half,
@@ -493,12 +499,22 @@ that repeats every 16 from 4096, every 8 from 2048 and every 4 from 1024, zero i
 each. That's the error of a tangent line. Widths of 9 bits and fewer showed the centre is a half
 above them, and 1024 that a power of two is exact.
 
-**In the renderers:** `sprite_along()` and `interpolated_reciprocal()` in
-`src/gs/interpolation.cpp`, and the GPU's shader. `large-sprites`, `large-bilinear-sprites` and
-`region-repeat` went from 70, 1,922 and 7 pixels differing to none. A sprite that maps a texture
+**S and T on sprites** step the same way, measured with the same sprites given S and T as
+floats with Q of 1 (`experiments/models/sprite-st.py`, 2026-11-28): the same gradient through
+the same reciprocal, but cut toward zero at a place that depends on the coordinates' size. Take
+the larger of the two S values; the gradient for a whole pixel keeps down to half the last bit
+of that value's 24-bit float, and for a sixteenth of a pixel four places more. So where U's
+gradient always has 15 bits below the point in sixteenths of a texel, S's has 15 when the larger
+S is 8 to 16 texture widths, 16 when it's 4 to 8, and so on. All 640 sprites asked fit; dividing
+exactly, as the emulator did, fitted one in five.
+
+**In the renderers:** `sprite_along()`, `sprite_st_along()` and `through_reciprocal()` in
+`src/gs/interpolation.cpp`; the GPU's shader is handed each sprite's gradients.
+`large-sprites`, `large-bilinear-sprites` and `region-repeat` went from 70, 1,922 and 7 pixels
+differing to none, and four suites of long sprites are kept to hold the rule (`long-sprites`
+and its neighbours: one S sprite of 512 differs, in one column). A sprite that maps a texture
 one texel to a pixel, over a size that isn't a power of two, lands just short of every texel and
-shows the one before, as PS2SDK's `bigtex` sample does. S and T on sprites still divide exactly,
-as they haven't been measured.
+shows the one before, as PS2SDK's `bigtex` sample does.
 
 ### Bilinear filtering
 
@@ -837,7 +853,8 @@ transfer in format 0x3F, which Ōkami sends.
   plain, textured or fogged.
 - **How depth's 32-bit reciprocal rounds** where it's within a tenth of a half, and the
   interpolation's own arithmetic, which the 256 entries' under-or-over stands in for.
-- **S and T on sprites,** and whether Q and colour take the interpolated reciprocal too.
+- **S, T and Q on triangles,** which still divide exactly, and whether colour takes the
+  interpolated reciprocal too.
 - **The level of detail on steep triangles,** which fits no one sample point in its 2x2 block,
   the triangles off by whole levels, and L of 3's extra lag.
 - **Texture coordinates off by one in a few pixels,** under bilinear filtering and the region

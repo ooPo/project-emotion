@@ -359,6 +359,89 @@ def large_sprites(seed, bilinear):
     return commands
 
 
+def long_sprites(seed, st, whole_steps):
+    """Sprites two rows tall and up to 500 pixels wide over the checker texture with bilinear
+    filtering, where red is the weight of the texel to the right, so U shows to a sixteenth of a
+    texel at every pixel and the gradient it steps by to a fraction of its last place. With
+    `whole_steps`, each sprite's exact gradient times 2^15 is a little above a whole number, so
+    that the reciprocal's shortfall for its width takes it one lower or doesn't. With `st`, the
+    coordinates are S and T, U / 1024 and V / 1024 as floats, with Q of 1. Sprites run either
+    way, U rising and falling (experiments/models/sprite_steps.py and its neighbours, which
+    found the rule)."""
+    random_ = random.Random(seed)
+    commands = Commands()
+    setup(commands)
+    clear(commands)
+    textured(commands, checker_texture(), True)
+    for row in range(HEIGHT // 2):
+        while True:
+            width = random_.randrange(2000, 8100)
+            change = random_.randrange(64, min(2 * width, 12000))
+            if not whole_steps or 0 < change * 32768 % width * 12 < width:
+                break
+        x0 = random_.randrange(0, 48)
+        u0 = random_.randrange(0, 4000)
+        ends = [(x0, u0), (x0 + width, u0 + change)]
+        kind = random_.randrange(4)
+        if kind & 1:
+            ends = [(ends[1][0], ends[0][1]), (ends[0][0], ends[1][1])]
+        if kind & 2:
+            ends = [(ends[0][0], ends[1][1]), (ends[1][0], ends[0][1])]
+        scissor(commands, 0, row * 2, WIDTH - 1, row * 2 + 1)
+        commands.reg(PRIM, SPRITE | TEXTURED | (0 if st else USE_UV))
+        color(commands, 0x80, 0x80, 0x80)
+        for index, (x, u) in enumerate(ends):
+            if st:
+                commands.reg(RGBAQ, 0x80808080 | (as_float_bits(1.0) << 32))
+                commands.reg(ST, as_float_bits(u / 1024) | (as_float_bits(8 / 1024) << 32))
+            else:
+                commands.reg(UV, u | (8 << 16))
+            vertex(commands, x, row * 32 + 32 * index)
+    commands.read(FRAME_PAGE, PSMCT32)
+    return commands
+
+
+def z_step_ramps(seed, two_edges):
+    """Ramps that show the step depth's chain takes to its last place: right triangles 200 to
+    256 pixels wide, drawn through a scissor 4 rows high, their Z differences from 2^8 to 2^31,
+    under 2^16, multiples of 2^16 and neither, over areas that are powers of two and not. With
+    `two_edges`, the top edge slants and the bottom left corner has a Z of its own, of either
+    sign, so that both edges carry a difference (experiments/models/depth_steps.py,
+    depth-halves.py and depth-two-edges.py, which found the rule)."""
+    random_ = random.Random(seed)
+    commands = Commands()
+    setup(commands, z_writes=True)
+    clear(commands)
+    for index in range(HEIGHT // 4 * 2):
+        cx, cy = index % 2 * 256, index // 2 * 4
+        if two_edges and cy < 4:
+            continue  # Its top corner would be above the frame
+        width = random_.choice([4096, 4000, 3200, 3840, 4095, 4001, 4004, 3996])
+        height = random_.choice([128, 224, 96]) if not two_edges else 128
+        kind = index % 4
+        low = random_.randrange(1 << 8, 1 << 16)
+        high = random_.randrange(1, 1 << random_.randrange(1, 15)) << 16
+        change = [low, high, high + low, random_.getrandbits(random_.randrange(8, 32)) + 1][kind]
+        x0, y0 = cx * 16 + 8, cy * 16
+        scissor(commands, cx, cy, cx + 255, cy + 3)
+        commands.reg(PRIM, TRIANGLE)
+        color(commands, 0xFF, 0xFF, 0xFF)
+        if two_edges:
+            slant = random_.choice([16, 32, 48])
+            z0 = 1 << 31
+            first = change if random_.randrange(4) else -change
+            second = random_.choice([-1, 1]) * random_.randrange(1 << 8, 1 << random_.choice([16, 16, 24]))
+            corners = [(x0, y0 - 48, z0), (x0 + width, y0 - 48 + slant, z0 + first),
+                       (x0, y0 + 80, z0 + second)]
+        else:
+            z0 = random_.randrange(1 << 20)
+            corners = [(x0, y0, z0), (x0 + width, y0, z0 + change), (x0, y0 + height, z0)]
+        for x, y, z in corners:
+            vertex(commands, x, y, z)
+    commands.read(Z_PAGE, PSMZ32)
+    return commands
+
+
 def random_background(commands, random_, page, psm=PSMCT32, height=HEIGHT):
     """Fills a buffer with random pixels, alpha included."""
     pixels = [random_.getrandbits(32) for _ in range(WIDTH * height)]
@@ -2164,6 +2247,14 @@ SUITES = {
     "bilinear-stq": lambda: texture_suite(13, "stq", True),
     "large-sprites": lambda: large_sprites(14, False),
     "large-bilinear-sprites": lambda: large_sprites(15, True),
+    "long-sprites": lambda: long_sprites(60, False, False),
+    "long-sprites-whole-steps": lambda: long_sprites(61, False, True),
+    "long-sprites-st": lambda: long_sprites(62, True, False),
+    "long-sprites-st-whole-steps": lambda: long_sprites(63, True, True),
+    "z-step-ramps": lambda: z_step_ramps(64, False),
+    "z-step-ramps-2": lambda: z_step_ramps(65, False),
+    "z-two-edge-ramps": lambda: z_step_ramps(66, True),
+    "z-two-edge-ramps-2": lambda: z_step_ramps(67, True),
     "blending": lambda: blending(16),
     "fog": lambda: fog(17),
     "alpha-tests": lambda: alpha_tests(18),

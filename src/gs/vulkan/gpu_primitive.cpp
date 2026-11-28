@@ -182,13 +182,13 @@ std::optional<GpuPrimitive> gpu_primitive_of(const GsPrimitive& p, u32 clut_inde
         g.exponent_t = common_exponent(a.t, b.t, b.t);
         g.exponent_q = common_exponent(b.q, b.q, b.q);
         g.sprite_s[0] = scaled(a.s, g.exponent_s);
-        g.sprite_s[1] = scaled(b.s, g.exponent_s);
+        g.sprite_s[1] = sprite_st_gradient(g.sprite_s[0], scaled(b.s, g.exponent_s), a.x, b.x);
         g.sprite_t[0] = scaled(a.t, g.exponent_t);
-        g.sprite_t[1] = scaled(b.t, g.exponent_t);
+        g.sprite_t[1] = sprite_st_gradient(g.sprite_t[0], scaled(b.t, g.exponent_t), a.y, b.y);
         g.sprite_u[0] = a.u;
-        g.sprite_u[1] = b.u;
+        g.sprite_u[1] = sprite_gradient(a.u, b.u, a.x, b.x);
         g.sprite_v[0] = a.v;
-        g.sprite_v[1] = b.v;
+        g.sprite_v[1] = sprite_gradient(a.v, b.v, a.y, b.y);
         g.sprite_q = scaled(b.q, g.exponent_q);
         return g;
     }

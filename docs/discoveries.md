@@ -2947,8 +2947,10 @@ an afternoon of single questions. A Z difference under 2^16 goes through that sa
 reciprocal in one product. A larger one is split into 16-bit halves, each multiplied by a better
 reciprocal, of 32 significant bits, and each cut on its own, so the step can come out one under
 what a single cut would give. With a difference on each edge, the halves combine with the edges
-first; and the differences are taken from whichever vertex has the least Z, which a kind of
-triangle that fitted nothing else gave away, since it's what keeps them unsigned. The table's
+first; and the differences are taken from the triangle's third vertex. That last was first
+written down as "the vertex with the least Z", which the probes fitted exactly, all 346 of them,
+because the kinds drawn happened to put the least Z there. Keeping the probes as suites with
+their differences' signs and sizes drawn at random showed it within the hour. The table's
 256 entries, each just under its reciprocal or not, had been asked for that morning. The three
 suites built to chase the reciprocal went from 7,016 pixels differing to none, and the ramps
 across all of Z32 from 1,938 to 142
@@ -2956,7 +2958,8 @@ across all of Z32 from 1,938 to 142
 
 **Lesson:** ramps over a power-of-two area, where the reciprocal is exact and the step whole,
 took every unknown but one out of the picture, and each later probe changed one thing from
-there. The kept suites, random by design, could score a rule but never suggest one.
+there. The kept suites, random by design, could score a rule but never suggest one; and a rule
+from hand-picked kinds isn't measured until random ones have had a go at it.
 
 ## Still unexplained
 
