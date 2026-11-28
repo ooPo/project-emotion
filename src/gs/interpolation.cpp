@@ -405,11 +405,20 @@ GsShading shading_of(const GsPrimitive& primitive) {
         depth.row = static_cast<s64>(row * 1024);
     }
 
-    // U and V, by their own rule (GsShading::Coordinate), through the same reciprocal.
-    for (u32 which = 0; which < 2; ++which) {
+    // U and V, by their own rule (GsShading::Coordinate), through the same reciprocal; then S
+    // and T, which step the same way with their gradients cut elsewhere.
+    const s32 exponent =
+        stq_exponent(primitive.vertices[0], primitive.vertices[1], primitive.vertices[2]);
+    for (u32 which = 0; which < 5; ++which) {
         GsShading::Coordinate& coordinate = shading.coordinates[which];
-        const auto value_of = [which](const GsVertex& vertex) {
-            return s64{which == 0 ? vertex.u : vertex.v};
+        const auto value_of = [which, exponent](const GsVertex& vertex) {
+            switch (which) {
+            case 0: return s64{vertex.u};
+            case 1: return s64{vertex.v};
+            case 2: return scaled_coordinate(vertex.s, exponent);
+            case 3: return scaled_coordinate(vertex.t, exponent);
+            default: return scaled_coordinate(vertex.q, exponent);
+            }
         };
         const s64 a = value_of(primitive.vertices[0]);
         const s64 b = value_of(primitive.vertices[1]);
@@ -419,18 +428,31 @@ GsShading shading_of(const GsPrimitive& primitive) {
         coordinate.lowest = std::min({a, b, e});
         coordinate.highest = std::max({a, b, e});
         coordinate.base = from << bits;
+        coordinate.step_x = 0;
+        coordinate.step_y = 0;
         if (det == 0) {
             continue;
         }
-        const s128 nx = 16 * (s128{b - a} * (s64{v2.y} - v0.y) - s128{e - a} * (s64{v1.y} - v0.y));
-        const s128 ny = 16 * (s128{e - a} * (s64{v1.x} - v0.x) - s128{b - a} * (s64{v2.x} - v0.x));
-        // Per pixel, cut toward zero to 11 bits below the point, in 2^-11 sixteenths.
-        const s128 gx = through_reciprocal(nx * sign * 2048, static_cast<u64>(area));
-        const s128 gy = through_reciprocal(ny * sign * 2048, static_cast<u64>(area));
-        // In 2^-15: a 2^-11 per pixel is 16 per pixel, and the vertex is in sixteenths of one.
-        coordinate.step_x = static_cast<s64>(gx * 16);
-        coordinate.step_y = static_cast<s64>(gy * 16);
-        coordinate.base = static_cast<s64>((s128{from} << bits) - gx * left.x - gy * left.y);
+        const s128 nx = s128{b - a} * (s64{v2.y} - v0.y) - s128{e - a} * (s64{v1.y} - v0.y);
+        const s128 ny = s128{e - a} * (s64{v1.x} - v0.x) - s128{b - a} * (s64{v2.x} - v0.x);
+        if (which < 2) {
+            // Per pixel, cut toward zero to 11 bits below the point, in 2^-11 sixteenths.
+            const s128 gx = through_reciprocal(nx * sign * (16 * 2048), static_cast<u64>(area));
+            const s128 gy = through_reciprocal(ny * sign * (16 * 2048), static_cast<u64>(area));
+            // In 2^-15: a 2^-11 per pixel is 16 per pixel, and the vertex is in sixteenths.
+            coordinate.step_x = static_cast<s64>(gx * 16);
+            coordinate.step_y = static_cast<s64>(gy * 16);
+            coordinate.base = static_cast<s64>((s128{from} << bits) - gx * left.x - gy * left.y);
+        } else {
+            // For a sixteenth of a pixel, cut toward zero to 4 of scaled()'s units: half the
+            // last bit of the largest value's float for a whole pixel (st_ramps.py, and
+            // sprite_st_gradient() below, where it was measured).
+            const s128 gx = through_reciprocal(nx * sign, static_cast<u64>(area)) / 4 * 4;
+            const s128 gy = through_reciprocal(ny * sign, static_cast<u64>(area)) / 4 * 4;
+            coordinate.step_x = static_cast<s64>((gx * 16) << bits);
+            coordinate.step_y = static_cast<s64>((gy * 16) << bits);
+            coordinate.base = static_cast<s64>((s128{from} - gx * left.x - gy * left.y) << bits);
+        }
     }
     return shading;
 }
@@ -530,6 +552,22 @@ s32 common_exponent(u32 a, u32 b, u32 c) {
     return any ? exponent : 0;
 }
 
+s32 stq_exponent(const GsVertex& a) {
+    return common_exponent(a.s, a.t, a.q);
+}
+
+s32 stq_exponent(const GsVertex& a, const GsVertex& b) {
+    return std::max(stq_exponent(a), stq_exponent(b));
+}
+
+s32 stq_exponent(const GsVertex& a, const GsVertex& b, const GsVertex& c) {
+    return std::max({stq_exponent(a), stq_exponent(b), stq_exponent(c)});
+}
+
+s32 sprite_stq_exponent(const GsVertex& a, const GsVertex& b) {
+    return std::max(common_exponent(a.s, a.t, b.q), common_exponent(b.s, b.t, b.q));
+}
+
 s64 scaled(u32 float_bits, s32 exponent) {
     if (is_zero(float_bits)) {
         return 0;
@@ -542,26 +580,70 @@ s64 scaled(u32 float_bits, s32 exponent) {
     return (float_bits >> 31) != 0 ? -magnitude : magnitude;
 }
 
-s32 texel_coordinate(s64 s, s32 s_exponent, s64 q, s32 q_exponent, u32 size_log2) {
+s64 scaled_coordinate(u32 float_bits, s32 exponent) {
+    const s64 value = scaled(float_bits, exponent);
+    constexpr s64 kept = ~s64{0xFFFF}; // The first bit is bit 30, so 15 bits end at bit 16
+    return value >= 0 ? value & kept : -(-value & kept);
+}
+
+// The entries of the table the GS finds 1/Q in, one for each 1/128 of Q's mantissa from 1 to 2,
+// each 2^16 over that to 16 bits, as the console has them: read off a PS2 entry by entry, with
+// 128 values of S against each (experiments/models/q-table.py). They're within one of 2^16 / m,
+// above or below by no rule found. Eight (0, 16, 28, 32, 48, 96, 107 and 120) had two values
+// that fitted every sample, and have the one nearer 2^16 / m. Entry 0 is 2^16, kept here less
+// one to fit, and put right by reciprocal_of().
+constexpr std::array<u16, 129> reciprocal_entries = {
+    65535, 65027, 64527, 64035, 63549, 63071, 62601, 62137, 61680, 61230, 60787, 60350, 59918,
+    59493, 59075, 58661, 58254, 57852, 57456, 57065, 56679, 56299, 55923, 55553, 55187, 54827,
+    54471, 54119, 53772, 53430, 53092, 52758, 52429, 52103, 51781, 51463, 51150, 50840, 50533,
+    50231, 49932, 49636, 49344, 49056, 48771, 48488, 48210, 47934, 47663, 47393, 47127, 46863,
+    46603, 46345, 46091, 45840, 45590, 45344, 45100, 44858, 44620, 44384, 44151, 43919, 43690,
+    43464, 43240, 43018, 42799, 42582, 42366, 42153, 41942, 41734, 41527, 41323, 41120, 40919,
+    40721, 40524, 40329, 40137, 39946, 39756, 39569, 39383, 39199, 39016, 38836, 38657, 38480,
+    38304, 38130, 37957, 37787, 37617, 37449, 37282, 37118, 36954, 36792, 36632, 36472, 36314,
+    36158, 36002, 35848, 35696, 35545, 35394, 35246, 35098, 34953, 34807, 34663, 34521, 34379,
+    34239, 34100, 33962, 33825, 33689, 33554, 33420, 33288, 33156, 33026, 32896, 32768};
+
+// 2^16 over the mantissa of `value`, a positive number under 2^31, and how far its first bit is
+// below bit 30: its top 15 bits choose an entry by 7 of them and a place along the straight line
+// to the next entry by the last 7, the line's step cut down.
+struct MantissaReciprocal {
+    s64 value;
+    s32 shift;
+};
+
+MantissaReciprocal reciprocal_of(s64 value) {
+    const s32 top = static_cast<s32>(std::bit_width(static_cast<u64>(value)));
+    const s64 mantissa = top >= 15 ? value >> (top - 15) : value << (15 - top);
+    const auto entry = [](s64 index) {
+        return index == 0 ? s64{65536} : s64{reciprocal_entries[static_cast<std::size_t>(index)]};
+    };
+    const s64 index = (mantissa >> 7) & 127;
+    const s64 along = mantissa & 127;
+    return {entry(index) - (((entry(index) - entry(index + 1)) * along) >> 7), 31 - top};
+}
+
+// floor(s / q * 2^(size_log2 + 4)) as the GS works it out, for S and Q held at one exponent:
+// S's top 15 bits from there, times the reciprocal of Q's own top 15 bits, rounded down
+// (stq_grid.py, q_ramps.py: 99% of 16,000 pairs and 96% of the pixels of 512 ramps of Q, where
+// dividing exactly gets 91% and 80%; what's left is the line's slope, which isn't always the
+// entries' difference).
+s32 texel_coordinate(s64 s, s64 q, u32 size_log2) {
     if (q == 0) {
         q = s64{1} << 30;
-        q_exponent = 0;
     }
-    // floor(s * 2^(s_exponent - 30) / (q * 2^(q_exponent - 30)) * 2^(size_log2 + 4))
-    const s32 shift = s_exponent - q_exponent + static_cast<s32>(size_log2) + 4;
     const bool negative = (s < 0) != (q < 0);
+    const s64 size = (s < 0 ? -s : s) >> 16;
+    const MantissaReciprocal reciprocal = reciprocal_of(q < 0 ? -q : q);
+    const s64 product = size * reciprocal.value; // Under 2^32
+    const s32 down = 30 - reciprocal.shift - static_cast<s32>(size_log2) - 4;
     s64 result = 0;
-    if (s == 0) {
-        result = 0;
-    } else if (shift > 31) {
-        result = negative ? -farthest_coordinate : farthest_coordinate;
-    } else if (shift >= 0) {
-        result = floor_divide_64(s << shift, q);
-    } else if (shift <= -31) {
-        // Both are under 2^31, so the quotient is less than one either way.
-        result = negative ? -1 : 0;
+    if (down >= 0) {
+        result = negative ? -((product + (s64{1} << down) - 1) >> down) : product >> down;
+    } else if (down > -24) {
+        result = negative ? -(product << -down) : product << -down;
     } else {
-        result = floor_divide_64(s, q * (s64{1} << -shift));
+        result = product == 0 ? 0 : (negative ? -farthest_coordinate : farthest_coordinate);
     }
     return static_cast<s32>(std::clamp<s64>(result, -farthest_coordinate, farthest_coordinate));
 }

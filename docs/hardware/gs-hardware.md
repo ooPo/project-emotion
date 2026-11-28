@@ -500,13 +500,18 @@ each. That's the error of a tangent line. Widths of 9 bits and fewer showed the 
 above them, and 1024 that a power of two is exact.
 
 **S and T on sprites** step the same way, measured with the same sprites given S and T as
-floats with Q of 1 (`experiments/models/sprite-st.py`, 2026-11-28): the same gradient through
-the same reciprocal, but cut toward zero at a place that depends on the coordinates' size. Take
-the larger of the two S values; the gradient for a whole pixel keeps down to half the last bit
-of that value's 24-bit float, and for a sixteenth of a pixel four places more. So where U's
-gradient always has 15 bits below the point in sixteenths of a texel, S's has 15 when the larger
-S is 8 to 16 texture widths, 16 when it's 4 to 8, and so on. All 640 sprites asked fit; dividing
-exactly, as the emulator did, fitted one in five.
+floats with Q of 1 (`experiments/models/sprite-st.py`, `sprite-st-floats.py`, 2026-11-28):
+
+- **Each value is cut to 15 bits** from the first bit of the largest value it's held with
+  ("S, T and Q" below says which those are). Sprites whose S values were any floats came back
+  as if their S had been truncated so, 256 of 256, where the whole float fits 3.
+- **The same gradient through the same reciprocal,** cut toward zero at a place that depends on
+  that largest value: for a whole pixel, down to half the last bit of its 24-bit float, and for
+  a sixteenth of a pixel four places more. So where U's gradient always has 15 bits below the
+  point in sixteenths of a texel, S's has 15 when the larger S is 8 to 16 texture widths, 16
+  when it's 4 to 8, and so on.
+
+All 768 sprites asked fit; dividing exactly, as the emulator did, fitted one in five.
 
 **In the renderers:** `sprite_along()`, `sprite_st_along()` and `through_reciprocal()` in
 `src/gs/interpolation.cpp`; the GPU's shader is handed each sprite's gradients.
@@ -543,11 +548,36 @@ texels across 416 pixels, in shallow-ramps' bands, over the coordinate texture:
   away from the first vertex, as a truncated reciprocal makes them: every pixel of `st-ramps`.
   Where Q varies too (`texture-stq`, `bilinear-stq`) the misses are as before.
 
-Nearly the exact plane, rounded down. With U and V, 5 of 16,856 coordinates in 128 random
-triangles took the texel below; with S, T and Q, 24 of 18,084, where the exact value lay just
-above a whole number, by at most 0.0024 of a texel. Truncating S, T and Q's mantissas to 14 to
-23 bits, before or after dividing, doesn't account for them, so they come from interpolating S,
-T and Q, as with colour.
+### S, T and Q
+
+**Measured 2026-11-28,** with long ramps as for sprites (`st_ramps.py`, `q_ramps.py`), and with
+frames of 16,384 sprites 4 pixels wide, each with one S and one Q of its own
+(`stq_grid.py`, `q-table.py`), which give the GS's S / Q for thousands of chosen pairs a run:
+
+- **One exponent for all three.** A primitive's S, T and Q are held as fixed-point numbers at
+  the exponent of the largest of them (a sprite's Q being its second vertex's), each cut toward
+  zero to 15 bits from there. So a Q of 1.7 keeps 12 of its bits beside an S of 8 or more and 13
+  beside one of 4: that alone took the pairs with long mantissas from one in two right to 97%.
+- **S and T across a triangle** step as on a sprite, through the reciprocal of the doubled area:
+  every pixel of 128 ramps. Q is taken to step the same way; that isn't measured on its own.
+- **1/Q is a straight line through a table.** At each pixel Q's own top 15 bits are used: the
+  first is its mantissa's 1, the next 7 choose one of 128 entries, and the last 7 a place along
+  the line from that entry to the next. An entry is 2^16 over its place, 1 + i/128, to 16 bits.
+  The 128 entries were read off the console one at a time, with 128 values of S against each:
+  94 are the reciprocal rounded down, 18 one more and 8 one less, by no rule found, and 8 had
+  two values that fitted every sample (entries 0, 16, 28, 32, 48, 96, 107 and 120), which wait
+  for more samples. `reciprocal_entries` in `src/gs/interpolation.cpp` has them.
+- **U is S's 15 bits times that, rounded down,** and V the same with T.
+
+With the entries' difference as the line's slope, cut down, this gives the console's U for
+15,846 of 16,000 pairs (dividing exactly gives 14,500) and 96% of the pixels of 512 ramps of Q
+(exactly: 91% where the values have few bits and 69% where they're any floats).
+
+**Not known:** the line's slope where it isn't the entries' difference. One entry seen with two
+places along it needs a slope of 178 where its entries differ by 177, so the slopes look to be
+a table of their own; each needs a few values of Q between its entries, which the grid gives in
+a run or two. The console stopped answering before that. Also Q's own gradient, negative
+values, and how much of S's and Q's interpolated value the division takes beyond 15 bits.
 
 ### Alpha blending
 
@@ -853,8 +883,8 @@ transfer in format 0x3F, which Ōkami sends.
   plain, textured or fogged.
 - **How depth's 32-bit reciprocal rounds** where it's within a tenth of a half, and the
   interpolation's own arithmetic, which the 256 entries' under-or-over stands in for.
-- **S, T and Q on triangles,** which still divide exactly, and whether colour takes the
-  interpolated reciprocal too.
+- **The slopes of the table behind 1/Q,** eight of its entries, and Q's own gradient ("S, T
+  and Q"); whether colour takes the interpolated reciprocal too.
 - **The level of detail on steep triangles,** which fits no one sample point in its 2x2 block,
   the triangles off by whole levels, and L of 3's extra lag.
 - **Texture coordinates off by one in a few pixels,** under bilinear filtering and the region

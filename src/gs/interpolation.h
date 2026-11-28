@@ -205,7 +205,7 @@ struct GsShading {
     s32 block_shift;     // Blocks are 8 pixels wide (3), or 4 (2) on a textured or fogged triangle
     Channel channels[5]; // Red, green, blue, alpha and fog
     Depth depth;
-    Coordinate coordinates[2]; // U and V
+    Coordinate coordinates[5]; // U and V, then S, T and Q as scaled_coordinate() has them
 
     s64 at(u32 channel, s32 x, s32 y) const {
         const Channel& c = channels[channel];
@@ -234,7 +234,7 @@ struct GsShading {
         return std::clamp<s64>(value >> fraction_bits, depth.lowest, depth.highest);
     }
 
-    // U or V, in sixteenths of a texel: every pixel of uv-ramps and texture-uv.
+    // U or V, in sixteenths of a texel: every pixel of uv-ramps and texture-uv. Or S or T.
     s64 coordinate_at(u32 which, s32 x, s32 y) const {
         const Coordinate& c = coordinates[which];
         const s32 column = mirrored != 0 ? 1 - x : x;
@@ -257,13 +257,27 @@ GsShading line_shading_of(const GsPrimitive& primitive);
 // that scale, `value * 2^(exponent - 30)`. Those integers then vary by planes like any other
 // value. PS2 floats have no infinities or denormals: exponent 0 reads as zero.
 s32 common_exponent(u32 a, u32 b, u32 c);
+
+// The one exponent a primitive's S, T and Q are all held at: the largest any of them has. A
+// sprite takes its Q from its second vertex alone. Measured with a frame of 16,384 small sprites,
+// each with its own S and Q (experiments/models/stq_grid.py): a Q of 1.7 keeps 12 of its bits
+// beside an S of 8 or more, and 13 beside one of 4.
+s32 stq_exponent(const GsVertex& a);
+s32 stq_exponent(const GsVertex& a, const GsVertex& b);
+s32 stq_exponent(const GsVertex& a, const GsVertex& b, const GsVertex& c);
+s32 sprite_stq_exponent(const GsVertex& a, const GsVertex& b);
 s64 scaled(u32 float_bits, s32 exponent);
+
+// S, T or Q as the GS holds it: scaled(), cut toward zero to 15 bits from the first bit of the
+// largest of the values it's held with (stq_exponent()). Sprites whose S values were any floats
+// came back so (experiments/models/sprite-st-floats.py): 255 of 256, where the whole float fits 3.
+s64 scaled_coordinate(u32 float_bits, s32 exponent);
 
 // A texel coordinate, in sixteenths of a texel, from S or T over Q, both scaled as above, for a
 // texture 2^size_log2 texels across: floor(S / Q * 2^size_log2 * 16), by integer division, so it
 // comes out the same on any GPU. Q of zero divides as one. Far out of range, the coordinate is
 // held to 2^24 sixteenths either way.
-s32 texel_coordinate(s64 s, s32 s_exponent, s64 q, s32 q_exponent, u32 size_log2);
+s32 texel_coordinate(s64 s, s64 q, u32 size_log2);
 
 // The level of detail, in sixteenths of a level, rounded down, as TEX1 gives it: K - log2|Q| *
 // 2^L, with log2|Q| cut down to 8 bits below the point and the level raised by 9/256, as

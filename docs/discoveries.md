@@ -2961,6 +2961,24 @@ took every unknown but one out of the picture, and each later probe changed one 
 there. The kept suites, random by design, could score a rule but never suggest one; and a rule
 from hand-picked kinds isn't measured until random ones have had a go at it.
 
+### S, T and Q share an exponent, and the GS doesn't divide
+
+*Measured.* Texture coordinates given as S, T and Q had been interpolated as planes of whole
+floats and divided exactly, and missed a pixel here and there for no reason found. Two probes
+took it apart. Long bilinear ramps of S alone gave its gradient, and with S values that were
+any floats, that each is first cut to 15 bits. Then a frame of 16,384 four-pixel sprites, each
+with one S and one Q, gave the quotient itself for thousands of pairs a run: a Q with a long
+mantissa came back as if it had 12 bits beside a large S and 13 beside a smaller one, because S,
+T and Q are all held at the largest one's exponent; and what's left is no division at all but
+S times a reciprocal of Q read from a 128-entry table with a straight line between entries.
+The entries were asked for one by one. The same day's Gran Turismo 4 frame moved in 64,000
+pixels, by a step or two each
+([gs-hardware.md](hardware/gs-hardware.md#s-t-and-q)).
+
+**Lesson:** a grid of tiny primitives, each with constants of its own, turns one frame into
+sixteen thousand answers about a function of two inputs. Ramps are for gradients; grids are
+for arithmetic.
+
 ## Still unexplained
 
 Each part's open questions are kept with what's known of it:

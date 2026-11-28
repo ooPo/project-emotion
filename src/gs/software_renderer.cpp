@@ -211,32 +211,28 @@ private:
     Fragment fragment_from(const GsVertex& v, s32 x, s32 y) const {
         Fragment f{x, y, v.z, Rgba{v.r, v.g, v.b, v.a}, v.fog, 0, 0, 0};
         if (p_.textured) {
-            const s32 exponent_s = common_exponent(v.s, v.s, v.s);
-            const s32 exponent_t = common_exponent(v.t, v.t, v.t);
-            const s32 exponent_q = common_exponent(v.q, v.q, v.q);
-            place(f, scaled(v.s, exponent_s), exponent_s, scaled(v.t, exponent_t), exponent_t,
-                  scaled(v.q, exponent_q), exponent_q, s64{v.u}, s64{v.v});
+            const s32 exponent = stq_exponent(v);
+            place(f, scaled_coordinate(v.s, exponent), scaled_coordinate(v.t, exponent),
+                  scaled_coordinate(v.q, exponent), exponent, s64{v.u}, s64{v.v});
         }
         return f;
     }
 
     // Sets a fragment's texel position and level of detail from S, T and Q, scaled, or from U and
     // V, in sixteenths; the level from lod_q, which a triangle takes once per 2x2 block.
-    void place(Fragment& f, s64 s, s32 exponent_s, s64 t, s32 exponent_t, s64 q, s32 exponent_q,
-               s64 u, s64 v) const {
-        place(f, s, exponent_s, t, exponent_t, q, q, exponent_q, u, v);
+    // S, T and Q are all held at one exponent (stq_exponent()).
+    void place(Fragment& f, s64 s, s64 t, s64 q, s32 exponent, s64 u, s64 v) const {
+        place(f, s, t, q, q, exponent, u, v);
     }
-    void place(Fragment& f, s64 s, s32 exponent_s, s64 t, s32 exponent_t, s64 q, s64 lod_q,
-               s32 exponent_q, s64 u, s64 v) const {
+    void place(Fragment& f, s64 s, s64 t, s64 q, s64 lod_q, s32 exponent, s64 u, s64 v) const {
         if (p_.use_uv) {
             f.u = static_cast<s32>(u);
             f.v = static_cast<s32>(v);
         } else {
-            f.u = texel_coordinate(s, exponent_s, q, exponent_q, tex_w_log2_);
-            f.v = texel_coordinate(t, exponent_t, q, exponent_q, tex_h_log2_);
+            f.u = texel_coordinate(s, q, tex_w_log2_);
+            f.v = texel_coordinate(t, q, tex_h_log2_);
         }
-        f.lod =
-            lod_matters_ ? level_of_detail(lod_q, exponent_q, lod_shift_, lod_k_, lod_fixed_) : 0;
+        f.lod = lod_matters_ ? level_of_detail(lod_q, exponent, lod_shift_, lod_k_, lod_fixed_) : 0;
     }
 
     void draw_point() {
@@ -255,9 +251,8 @@ private:
         const s32 start = line.major_start();
         const s32 end = line.major_end();
 
-        const s32 exponent_s = common_exponent(a.s, b.s, b.s);
-        const s32 exponent_t = common_exponent(a.t, b.t, b.t);
-        const s32 exponent_q = common_exponent(a.q, b.q, b.q);
+        const s32 exponent = stq_exponent(a, b);
+        const auto held = [exponent](u32 value) { return scaled_coordinate(value, exponent); };
 
         for (s32 c = line.first; c <= line.last; ++c) {
             const auto pixel = line.pixel(c);
@@ -279,10 +274,8 @@ private:
                     static_cast<s32>(shading.at(2, x, y)), static_cast<s32>(shading.at(3, x, y))};
             }
             if (p_.textured) {
-                place(f, mix(scaled(a.s, exponent_s), scaled(b.s, exponent_s)), exponent_s,
-                      mix(scaled(a.t, exponent_t), scaled(b.t, exponent_t)), exponent_t,
-                      mix(scaled(a.q, exponent_q), scaled(b.q, exponent_q)), exponent_q,
-                      mix(a.u, b.u), mix(a.v, b.v));
+                place(f, mix(held(a.s), held(b.s)), mix(held(a.t), held(b.t)),
+                      mix(held(a.q), held(b.q)), exponent, mix(a.u, b.u), mix(a.v, b.v));
             }
             if (!antialiased(p_)) {
                 shade(f);
@@ -343,13 +336,11 @@ private:
 
         Fragment f = fragment_from(b, 0, 0);
         const bool textured = p_.textured;
-        const s32 exponent_s = common_exponent(a.s, b.s, b.s);
-        const s32 exponent_t = common_exponent(a.t, b.t, b.t);
-        const s32 exponent_q = common_exponent(b.q, b.q, b.q);
-        const s64 q = scaled(b.q, exponent_q);
+        const s32 exponent = sprite_stq_exponent(a, b);
+        const s64 q = scaled_coordinate(b.q, exponent);
         // S and U step across by gradients worked out once (sprite_st_along(), sprite_along()).
-        const s64 first_s = scaled(a.s, exponent_s);
-        const s64 step_s = sprite_st_gradient(first_s, scaled(b.s, exponent_s), a.x, b.x);
+        const s64 first_s = scaled_coordinate(a.s, exponent);
+        const s64 step_s = sprite_st_gradient(first_s, scaled_coordinate(b.s, exponent), a.x, b.x);
         const s64 first_u = a.u;
         const s64 step_u = sprite_gradient(a.u, b.u, a.x, b.x);
 
@@ -358,14 +349,14 @@ private:
                 continue;
             }
             f.y = y;
-            const s64 t = sprite_st_along(scaled(a.t, exponent_t), scaled(b.t, exponent_t), a.y,
-                                          b.y, s64{y} * subpixels);
+            const s64 t =
+                sprite_st_along(scaled_coordinate(a.t, exponent), scaled_coordinate(b.t, exponent),
+                                a.y, b.y, s64{y} * subpixels);
             const s64 v = sprite_along(a.v, b.v, a.y, b.y, s64{y} * subpixels);
             for (s32 x = rectangle.columns.first; x <= rectangle.columns.last; ++x) {
                 f.x = x;
                 if (textured) {
-                    place(f, first_s + step_s * (s64{x} * subpixels - a.x), exponent_s, t,
-                          exponent_t, q, exponent_q,
+                    place(f, first_s + step_s * (s64{x} * subpixels - a.x), t, q, exponent,
                           first_u + ((step_u * (s64{x} * subpixels - a.x)) >> 15), v);
                 }
                 shade(f);
@@ -384,23 +375,11 @@ private:
         const GsVertex& v0 = p_.vertices[0];
         const GsVertex& v1 = p_.vertices[1];
         const GsVertex& v2 = p_.vertices[2];
-        const s32 origin_x = triangle->first_column();
-        const s32 origin_y = triangle->first_row();
-        const auto plane = [&](auto field) {
-            return plane_of(p_, field(v0), field(v1), field(v2), origin_x, origin_y);
-        };
         // Colour, fog and depth vary as the GS's own shading does, not by a plane.
         const GsShading shading = shading_of(p_);
 
-        const s32 exponent_s = common_exponent(v0.s, v1.s, v2.s);
-        const s32 exponent_t = common_exponent(v0.t, v1.t, v2.t);
-        const s32 exponent_q = common_exponent(v0.q, v1.q, v2.q);
-        const GsPlane s =
-            plane([&](const GsVertex& vertex) { return scaled(vertex.s, exponent_s); });
-        const GsPlane t =
-            plane([&](const GsVertex& vertex) { return scaled(vertex.t, exponent_t); });
-        const GsPlane q =
-            plane([&](const GsVertex& vertex) { return scaled(vertex.q, exponent_q); });
+        // S, T and Q step as the shading has them: coordinates 2, 3 and 4.
+        const s32 exponent = stq_exponent(v0, v1, v2);
 
         const bool textured = p_.textured;
         const bool fogged = p_.fogged;
@@ -410,7 +389,7 @@ private:
         Fragment f = fragment_from(v2, 0, 0);
 
         if (antialiased(p_)) {
-            draw_antialiased(*triangle, shading, s, t, q, exponent_s, exponent_t, exponent_q, f);
+            draw_antialiased(*triangle, shading, exponent, f);
             return;
         }
 
@@ -423,14 +402,6 @@ private:
                 continue;
             }
             f.y = y;
-            // Only the values the primitive uses step along the row.
-            const s32 x0 = span.first;
-            std::optional<GsPlane::Row> s_row, t_row, q_row;
-            if (textured) {
-                s_row.emplace(s, x0, y);
-                t_row.emplace(t, x0, y);
-                q_row.emplace(q, x0, y);
-            }
             for (s32 x = span.first; x <= span.last; ++x) {
                 f.x = x;
                 f.z = static_cast<u32>(shading.depth_at(x, y));
@@ -441,13 +412,10 @@ private:
                     // The level of detail comes from Q at the top right pixel of the pixel's 2x2
                     // block: a PS2 changes level only at even columns and rows (gs-probe's
                     // q-ramps and marked-mipmaps).
-                    const s64 lod_q = lod_matters_ ? q.at(x | 1, y & ~1) : 0;
-                    place(f, s_row->value(), exponent_s, t_row->value(), exponent_t, q_row->value(),
-                          lod_q, exponent_q, shading.coordinate_at(0, x, y),
-                          shading.coordinate_at(1, x, y));
-                    for (GsPlane::Row* row : {&*s_row, &*t_row, &*q_row}) {
-                        row->step();
-                    }
+                    const s64 lod_q = lod_matters_ ? shading.coordinate_at(4, x | 1, y & ~1) : 0;
+                    place(f, shading.coordinate_at(2, x, y), shading.coordinate_at(3, x, y),
+                          shading.coordinate_at(4, x, y), lod_q, exponent,
+                          shading.coordinate_at(0, x, y), shading.coordinate_at(1, x, y));
                 }
                 if (gouraud) {
                     f.color = Rgba{static_cast<s32>(shading.at(0, x, y)),
@@ -466,9 +434,8 @@ private:
     // it's furthest outside. Measured with gs-probe's antialiased: 95% of those pixels exactly,
     // the rest at the corners. Its own pixels and these go row by row together, as the GPU's
     // do, which matters where rows share Z (z_folded()).
-    void draw_antialiased(const GsTriangle& triangle, const GsShading& shading, const GsPlane& s,
-                          const GsPlane& t, const GsPlane& q, s32 exponent_s, s32 exponent_t,
-                          s32 exponent_q, Fragment f) {
+    void draw_antialiased(const GsTriangle& triangle, const GsShading& shading, s32 exponent,
+                          Fragment f) {
         const auto& v = p_.vertices;
         const s64 area = (s64{v[1].x} - v[0].x) * (s64{v[2].y} - v[0].y) -
                          (s64{v[2].x} - v[0].x) * (s64{v[1].y} - v[0].y);
@@ -546,8 +513,9 @@ private:
                                    static_cast<s32>(shading.at(3, x, y))};
                 }
                 if (p_.textured) {
-                    place(f, s.at(x, y), exponent_s, t.at(x, y), exponent_t, q.at(x, y),
-                          lod_matters_ ? q.at(x | 1, y & ~1) : 0, exponent_q,
+                    place(f, shading.coordinate_at(2, x, y), shading.coordinate_at(3, x, y),
+                          shading.coordinate_at(4, x, y),
+                          lod_matters_ ? shading.coordinate_at(4, x | 1, y & ~1) : 0, exponent,
                           shading.coordinate_at(0, x, y), shading.coordinate_at(1, x, y));
                 }
                 f.coverage = static_cast<s32>(coverage);

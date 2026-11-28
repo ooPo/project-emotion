@@ -145,17 +145,18 @@ std::optional<GpuPrimitive> gpu_primitive_of(const GsPrimitive& p, u32 clut_inde
         }
         g.color = color_of(b);
         g.z = b.z;
-        g.exponent_s = common_exponent(a.s, b.s, b.s);
-        g.exponent_t = common_exponent(a.t, b.t, b.t);
-        g.exponent_q = common_exponent(a.q, b.q, b.q);
+        // S, T and Q are held at one exponent, each cut to 15 bits (stq_exponent()).
+        const s32 exponent = point ? stq_exponent(b) : stq_exponent(a, b);
+        g.exponent_s = g.exponent_t = g.exponent_q = exponent;
+        const auto held = [exponent](u32 value) { return scaled_coordinate(value, exponent); };
         g.planes[0] = ends(a.z, b.z);
         g.planes[1] = ends(a.r, b.r);
         g.planes[2] = ends(a.g, b.g);
         g.planes[3] = ends(a.b, b.b);
         g.planes[4] = ends(a.a, b.a);
-        g.planes[5] = ends(scaled(a.s, g.exponent_s), scaled(b.s, g.exponent_s));
-        g.planes[6] = ends(scaled(a.t, g.exponent_t), scaled(b.t, g.exponent_t));
-        g.planes[7] = ends(scaled(a.q, g.exponent_q), scaled(b.q, g.exponent_q));
+        g.planes[5] = ends(held(a.s), held(b.s));
+        g.planes[6] = ends(held(a.t), held(b.t));
+        g.planes[7] = ends(held(a.q), held(b.q));
         g.planes[8] = ends(a.u, b.u);
         g.planes[9] = ends(a.v, b.v);
         g.planes[10] = ends(a.fog, b.fog);
@@ -178,18 +179,19 @@ std::optional<GpuPrimitive> gpu_primitive_of(const GsPrimitive& p, u32 clut_inde
         g.sprite_x1 = b.x;
         g.sprite_y0 = a.y;
         g.sprite_y1 = b.y;
-        g.exponent_s = common_exponent(a.s, b.s, b.s);
-        g.exponent_t = common_exponent(a.t, b.t, b.t);
-        g.exponent_q = common_exponent(b.q, b.q, b.q);
-        g.sprite_s[0] = scaled(a.s, g.exponent_s);
-        g.sprite_s[1] = sprite_st_gradient(g.sprite_s[0], scaled(b.s, g.exponent_s), a.x, b.x);
-        g.sprite_t[0] = scaled(a.t, g.exponent_t);
-        g.sprite_t[1] = sprite_st_gradient(g.sprite_t[0], scaled(b.t, g.exponent_t), a.y, b.y);
+        const s32 exponent = sprite_stq_exponent(a, b);
+        g.exponent_s = g.exponent_t = g.exponent_q = exponent;
+        g.sprite_s[0] = scaled_coordinate(a.s, exponent);
+        g.sprite_s[1] =
+            sprite_st_gradient(g.sprite_s[0], scaled_coordinate(b.s, exponent), a.x, b.x);
+        g.sprite_t[0] = scaled_coordinate(a.t, exponent);
+        g.sprite_t[1] =
+            sprite_st_gradient(g.sprite_t[0], scaled_coordinate(b.t, exponent), a.y, b.y);
         g.sprite_u[0] = a.u;
         g.sprite_u[1] = sprite_gradient(a.u, b.u, a.x, b.x);
         g.sprite_v[0] = a.v;
         g.sprite_v[1] = sprite_gradient(a.v, b.v, a.y, b.y);
-        g.sprite_q = scaled(b.q, g.exponent_q);
+        g.sprite_q = scaled_coordinate(b.q, exponent);
         return g;
     }
     default: break;
@@ -241,28 +243,8 @@ std::optional<GpuPrimitive> gpu_primitive_of(const GsPrimitive& p, u32 clut_inde
     const GsVertex& v1 = p.vertices[1];
     const GsVertex& c = p.vertices[2];
     g.color = color_of(c);
-    const auto plane = [&](auto field) {
-        const GsPlane made = plane_of(p, field(v0), field(v1), field(c), g.origin_x, g.origin_y);
-        g.exact = made.exact ? 1 : 0;
-        if (made.exact) {
-            g.area = made.area;
-            std::copy(std::begin(made.second_edge), std::end(made.second_edge), g.second_edge);
-            std::copy(std::begin(made.third_edge), std::end(made.third_edge), g.third_edge);
-            return GpuPlane{made.first, made.second_difference, made.third_difference, made.lowest,
-                            made.highest};
-        }
-        return GpuPlane{made.origin, made.step_x, made.step_y, made.lowest, made.highest};
-    };
-    // A triangle's colour, fog and depth come from its shading; only its texture coordinates
-    // come from planes, which the shader reads only for a textured one.
-    if (p.textured) {
-        g.exponent_s = common_exponent(v0.s, v1.s, c.s);
-        g.exponent_t = common_exponent(v0.t, v1.t, c.t);
-        g.exponent_q = common_exponent(v0.q, v1.q, c.q);
-        g.planes[5] = plane([&](const GsVertex& v) { return scaled(v.s, g.exponent_s); });
-        g.planes[6] = plane([&](const GsVertex& v) { return scaled(v.t, g.exponent_t); });
-        g.planes[7] = plane([&](const GsVertex& v) { return scaled(v.q, g.exponent_q); });
-    }
+    // A triangle's colour, fog, depth and texture coordinates all come from its shading.
+    g.exponent_s = g.exponent_t = g.exponent_q = stq_exponent(v0, v1, c);
     g.shading = shading_of(p);
     return g;
 }

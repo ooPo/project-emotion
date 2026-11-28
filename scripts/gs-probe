@@ -442,6 +442,119 @@ def z_step_ramps(seed, two_edges):
     return commands
 
 
+def as_float(value):
+    """The single-precision float nearest a number, as Python holds it."""
+    return struct.unpack("<f", struct.pack("<f", value))[0]
+
+
+def float_bits_of(value):
+    return struct.unpack("<I", struct.pack("<f", value))[0]
+
+
+def st_triangle_ramps():
+    """S alone across a triangle: right triangles up to 500 pixels wide through a scissor 2 rows
+    high, over the checker texture with bilinear filtering, S whole sixteenths of a texel at the
+    corners and Q of 1 (experiments/models/st_ramps.py)."""
+    random_ = random.Random("st ramps")
+    commands = Commands()
+    setup(commands)
+    clear(commands)
+    textured(commands, checker_texture(), True)
+    ramps = []
+    for _ in range(HEIGHT // 2):
+        width = random_.randrange(3000, 8000)
+        x0 = random_.randrange(0, 64)
+        u0 = random_.randrange(100, 4000)
+        change = random_.randrange(500, min(2 * width, 12000))
+        ramps.append((x0, width, random_.choice([64, 128, 160, 224]), u0, u0 + change, u0))
+    for row, (x0, width, height, u0, u1, u2) in enumerate(ramps):
+        y = row * 2
+        scissor(commands, 0, y, WIDTH - 1, y + 1)
+        commands.reg(PRIM, TRIANGLE | TEXTURED)
+        for x, vy, u in ((x0, y * 16, u0), (x0 + width, y * 16, u1), (x0, y * 16 + height, u2)):
+            commands.reg(RGBAQ, 0x80808080 | (as_float_bits(1.0) << 32))
+            commands.reg(ST, as_float_bits(u / 1024) | (as_float_bits(8 / 1024) << 32))
+            vertex(commands, x, vy)
+    commands.read(FRAME_PAGE, PSMCT32)
+    return commands
+
+
+def st_q_ramps(few_bits):
+    """Q alone across a triangle: the same ramps with S one float at every corner and Q one
+    float at the left corners and another at the right, so that U = S / Q shows Q at every
+    pixel; with `few_bits`, values of a few bits each, and otherwise any floats
+    (experiments/models/q_ramps.py)."""
+    random_ = random.Random("q ramps")
+    commands = Commands()
+    setup(commands)
+    clear(commands)
+    textured(commands, checker_texture(), True)
+    for row in range(HEIGHT // 2):
+        width = random_.randrange(2500, 8000)
+        x0 = random_.randrange(0, 64)
+        if few_bits:
+            s = as_float(random_.randrange(2, 12) / 2)
+            q0 = as_float(random_.randrange(128, 512) / 256)
+            q1 = as_float(random_.randrange(128, 512) / 256)
+        else:
+            s = as_float(random_.uniform(1.0, 6.0))
+            q0 = as_float(random_.uniform(0.5, 2.0))
+            q1 = as_float(random_.uniform(0.5, 2.0))
+        height = random_.choice([64, 128, 224])
+        y = row * 2
+        scissor(commands, 0, y, WIDTH - 1, y + 1)
+        commands.reg(PRIM, TRIANGLE | TEXTURED)
+        for x, vy, q in ((x0, y * 16, q0), (x0 + width, y * 16, q1), (x0, y * 16 + height, q0)):
+            commands.reg(RGBAQ, 0x80808080 | (float_bits_of(q) << 32))
+            commands.reg(ST, float_bits_of(s) | (float_bits_of(as_float(8 / 1024 * q)) << 32))
+            vertex(commands, x, vy)
+    commands.read(FRAME_PAGE, PSMCT32)
+    return commands
+
+
+def stq_grid(pairs):
+    """The GS's S / Q for 16,384 pairs: sprites 4 pixels wide and 2 tall, each with one S, T and
+    Q throughout, over the checker texture with bilinear filtering
+    (experiments/models/stq_grid.py)."""
+    commands = Commands()
+    setup(commands)
+    clear(commands)
+    textured(commands, checker_texture(), True)
+    scissor(commands, 0, 0, WIDTH - 1, HEIGHT - 1)
+    commands.reg(PRIM, SPRITE | TEXTURED)
+    for index, (s, q) in enumerate(pairs):
+        x, y = (index % 128) * 4, (index // 128) * 2
+        t = float_bits_of(as_float(8 / 1024 * q))
+        for vx, vy in ((x, y), (x + 4, y + 2)):
+            commands.reg(RGBAQ, 0x80808080 | (float_bits_of(q) << 32))
+            commands.reg(ST, float_bits_of(s) | (t << 32))
+            vertex(commands, vx * 16, vy * 16)
+    commands.read(FRAME_PAGE, PSMCT32)
+    return commands
+
+
+def stq_pairs():
+    """Ten values of Q, of few bits and of many, each against 1,600 values of S up to 16."""
+    random_ = random.Random("stq grid")
+    pairs = []
+    for q in (1.0, 1.25, 1.5, 1.75, 3.0, 1.0 + 1 / 256, 1.0 + 1 / 512, 1.7, 0.7, 1.9999):
+        pairs += [(as_float(random_.randrange(1, 1 << 15) / 2048), as_float(q))
+                  for _ in range(1600)]
+    return pairs[:128 * 128]
+
+
+def stq_entry_pairs():
+    """Each of the 128 places Q's mantissa sits on an entry of the GS's table of 1/Q, against
+    128 values of S (experiments/models/q-table.py)."""
+    random_ = random.Random("q table")
+    pairs = []
+    for entry in range(128):
+        q = as_float(1 + entry / 128)
+        pairs += [(as_float(random_.randrange(1 << 13, 1 << 15) / 16384 * 1.999), q)
+                  for _ in range(128)]
+    return pairs
+
+
 def random_background(commands, random_, page, psm=PSMCT32, height=HEIGHT):
     """Fills a buffer with random pixels, alpha included."""
     pixels = [random_.getrandbits(32) for _ in range(WIDTH * height)]
@@ -2251,6 +2364,11 @@ SUITES = {
     "long-sprites-whole-steps": lambda: long_sprites(61, False, True),
     "long-sprites-st": lambda: long_sprites(62, True, False),
     "long-sprites-st-whole-steps": lambda: long_sprites(63, True, True),
+    "st-triangle-ramps": st_triangle_ramps,
+    "st-q-ramps": lambda: st_q_ramps(True),
+    "st-q-ramps-floats": lambda: st_q_ramps(False),
+    "stq-grid": lambda: stq_grid(stq_pairs()),
+    "stq-grid-entries": lambda: stq_grid(stq_entry_pairs()),
     "z-step-ramps": lambda: z_step_ramps(64, False),
     "z-step-ramps-2": lambda: z_step_ramps(65, False),
     "z-two-edge-ramps": lambda: z_step_ramps(66, True),

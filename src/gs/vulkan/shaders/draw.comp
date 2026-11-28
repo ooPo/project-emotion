@@ -63,7 +63,7 @@ struct Shading {
     int block_shift;
     ShadeChannel channels[5];
     ShadeDepth depth;
-    ShadeCoordinate coordinates[2];
+    ShadeCoordinate coordinates[5];
 };
 
 struct Primitive {
@@ -325,24 +325,46 @@ int64_t sprite_along(int64_t from, int64_t gradient, int64_t start, int64_t posi
 
 const int FARTHEST = 1 << 24;
 
-int texel_coordinate(int64_t s, int s_exponent, int64_t q, int q_exponent, uint size_log2) {
+// The GS's table of 1/Q, as reciprocal_entries in gs/interpolation.cpp has it: 2^16 over each
+// 1/128 of Q's mantissa from 1 to 2, read off a PS2.
+const int RECIPROCAL_ENTRIES[129] = int[129](
+    65536, 65027, 64527, 64035, 63549, 63071, 62601, 62137, 61680, 61230, 60787, 60350,
+    59918, 59493, 59075, 58661, 58254, 57852, 57456, 57065, 56679, 56299, 55923, 55553,
+    55187, 54827, 54471, 54119, 53772, 53430, 53092, 52758, 52429, 52103, 51781, 51463,
+    51150, 50840, 50533, 50231, 49932, 49636, 49344, 49056, 48771, 48488, 48210, 47934,
+    47663, 47393, 47127, 46863, 46603, 46345, 46091, 45840, 45590, 45344, 45100, 44858,
+    44620, 44384, 44151, 43919, 43690, 43464, 43240, 43018, 42799, 42582, 42366, 42153,
+    41942, 41734, 41527, 41323, 41120, 40919, 40721, 40524, 40329, 40137, 39946, 39756,
+    39569, 39383, 39199, 39016, 38836, 38657, 38480, 38304, 38130, 37957, 37787, 37617,
+    37449, 37282, 37118, 36954, 36792, 36632, 36472, 36314, 36158, 36002, 35848, 35696,
+    35545, 35394, 35246, 35098, 34953, 34807, 34663, 34521, 34379, 34239, 34100, 33962,
+    33825, 33689, 33554, 33420, 33288, 33156, 33026, 32896, 32768);
+
+// texel_coordinate() in gs/interpolation.cpp: S's top 15 bits at the exponent it shares with Q,
+// times the reciprocal of Q's own top 15 bits from the table, rounded down.
+int texel_coordinate(int64_t s, int64_t q, uint size_log2) {
     if (q == 0) {
         q = int64_t(1) << 30;
-        q_exponent = 0;
     }
-    const int shift = s_exponent - q_exponent + int(size_log2) + 4;
     const bool negative = (s < 0) != (q < 0);
+    const int64_t size = (s < 0 ? -s : s) >> 16;
+    const int64_t divisor = q < 0 ? -q : q;
+    const int top = findMSB(uint(divisor)) + 1;
+    const int64_t mantissa = top >= 15 ? divisor >> (top - 15) : divisor << (15 - top);
+    const int index = int((mantissa >> 7) & 127);
+    const int64_t along = mantissa & 127;
+    const int64_t entry = int64_t(RECIPROCAL_ENTRIES[index]);
+    const int64_t reciprocal =
+        entry - (((entry - int64_t(RECIPROCAL_ENTRIES[index + 1])) * along) >> 7);
+    const int64_t product = size * reciprocal;
+    const int down = 30 - (31 - top) - int(size_log2) - 4;
     int64_t result;
-    if (s == 0) {
-        result = 0;
-    } else if (shift > 31) {
-        result = negative ? -FARTHEST : FARTHEST;
-    } else if (shift >= 0) {
-        result = floor_divide(s << shift, q);
-    } else if (shift <= -31) {
-        result = negative ? -1 : 0;
+    if (down >= 0) {
+        result = negative ? -((product + (int64_t(1) << down) - 1) >> down) : product >> down;
+    } else if (down > -24) {
+        result = negative ? -(product << -down) : product << -down;
     } else {
-        result = floor_divide(s, q * (int64_t(1) << -shift));
+        result = product == 0 ? int64_t(0) : (negative ? int64_t(-FARTHEST) : int64_t(FARTHEST));
     }
     return int(clamp(result, int64_t(-FARTHEST), int64_t(FARTHEST)));
 }
@@ -543,8 +565,8 @@ ivec3 place(Primitive p, int64_t s, int64_t t, int64_t q, int64_t lod_q, int64_t
         result.x = int(u);
         result.y = int(v);
     } else {
-        result.x = texel_coordinate(s, p.exponent_s, q, p.exponent_q, p.tex_w_log2);
-        result.y = texel_coordinate(t, p.exponent_t, q, p.exponent_q, p.tex_h_log2);
+        result.x = texel_coordinate(s, q, p.tex_w_log2);
+        result.y = texel_coordinate(t, q, p.tex_h_log2);
     }
     result.z = p.lod_matters != 0u
                    ? level_of_detail(lod_q, p.exponent_q, p.lod_shift, p.lod_k, p.lod_fixed != 0u)
@@ -673,8 +695,9 @@ Fragment fragment_of(Primitive p, int x, int y, int step) {
         }
         if (p.textured != 0) {
             // The level of detail comes from Q at the top right pixel of the pixel's 2x2 block.
-            f.texel = place(p, plane_at(p.planes[5], p, x, y), plane_at(p.planes[6], p, x, y),
-                            plane_at(p.planes[7], p, x, y), plane_at(p.planes[7], p, x | 1, y & ~1),
+            // S, T and Q step as the shading has them, coordinates 2, 3 and 4.
+            f.texel = place(p, coordinate_at(p, 2, x, y), coordinate_at(p, 3, x, y),
+                            coordinate_at(p, 4, x, y), coordinate_at(p, 4, x | 1, y & ~1),
                             coordinate_at(p, 0, x, y), coordinate_at(p, 1, x, y));
         }
     } else if (p.kind == SPRITE) {
