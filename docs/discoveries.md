@@ -2405,7 +2405,7 @@ show while a program VIF0 started runs, still read differently
 *Modelled* with a cost model held to every `ee-timing` test: six of eight benchmark scenes would
 take 1.2 to 2.3 times the EE cycles the emulator charged, mostly in data cache misses; Sonic's
 tight cached code came out slightly faster on the console, its pairs outweighing its misses
-([ee-hardware.md](history/ee-cost-model.md)).
+([history/ee-cost-model.md](history/ee-cost-model.md)).
 
 ### Compiled VU1 code ran past where its bursts ended
 
