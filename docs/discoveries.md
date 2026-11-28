@@ -2875,6 +2875,22 @@ together. A radix-2 division kept in carry-save form does the same from the same
 every exception a PS2 makes, and 2.6 times as many again. So the kind of divider is known and
 one detail of it isn't.
 
+### Gouraud's blocks start at the leftmost vertex
+
+*Measured* (2026-11-28). The rule for Gouraud colour, blocks of 8 by 2 pixels stepped from an
+anchor, matched every ramp suite and 96.6% of random triangles, and the misses had been taken for
+something in how the anchor moves down a leaning edge. They were simpler. One failing triangle,
+drawn again with its colours changing down the screen only, came out exact; changing across only,
+a third of it was wrong, with the console's blocks 2 pixels left of the rule's. The rule started
+its blocks at the top vertex's column, and the console starts them at the leftmost vertex's
+([gs-hardware.md](hardware/gs-hardware.md#gouraud-colour)). No ramp suite could have shown it:
+their left edges all move by a multiple of 8 pixels between the two vertices, which is the
+blocks' own width, so both give the same blocks. Random triangles match 99.93% now, and 13 suites
+gained, some from a thousand values wrong to none.
+
+It took an hour, where the earlier search had stopped at "some shape the suites don't have yet",
+by asking the console about one triangle with one thing varying.
+
 ## Still unexplained
 
 Each part's open questions are kept with what's known of it:

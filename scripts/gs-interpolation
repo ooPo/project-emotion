@@ -156,8 +156,16 @@ def block_rule(v, channel, mirrored=False):
     gx_pixel, gy_pixel = toward_zero(gx, 4), toward_zero(gy, 4)
     top = min(v, key=lambda p: (p[1], p[0]))
     left = min(v, key=lambda p: (p[0], p[1]))
-    # Mirrored, the next whole pixel above even from a whole one (bottom-left-ramps).
-    start = (top[0] // 16 + 1 if mirrored else -(-top[0] // 16)) // 2 * 2
+    # The first column of pixels right of the leftmost vertex, down to an even one
+    # (experiments/models/gouraud-grid.py), or that vertex's own column when it's on one and the
+    # triangle covers a pixel of it: with an upright left edge down it, or a flat top starting
+    # there. Mirrored, a column is the next one's, and its edge a right edge, which covers nothing.
+    first = left[0] // 16 + 1
+    if left[0] % 16 == 0 and not mirrored:
+        everything = (0, 0, 4095, 4095)
+        if any(left[0] // 16 in xs for xs in covered(v, everything).values()):
+            first = left[0] // 16
+    start = first // 2 * 2
     def value(x, y):
         row = y // 2 * 2 + (0 if left is top else 1)
         block, inside = divmod(x - start, 8)

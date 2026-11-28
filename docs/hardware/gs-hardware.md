@@ -179,10 +179,13 @@ measure it far more finely than steep ones. Suites of them (`shallow-ramps`, `ve
 ramp suite but a handful in ten thousand (`scripts/gs-interpolation` scores it):
 
 - **Blocks of 8 by 2.** Rows go in pairs, from an even row. Along every pair, blocks start at
-  the same place, set by the top vertex's x: up to a whole pixel and then down to an even one.
-  Not at multiples of 8 on screen, which only looked so because the first ramps all started near
-  x = 16; and not at each pair's own first pixel, which ramps with a left edge sloping down to
-  the right can't tell apart, since their rows move 8 pixels a pair.
+  the same place, set by the leftmost vertex's x: the first column of pixels right of it, down
+  to an even one, or the vertex's own column when it's on one and the triangle covers a pixel
+  of it, as it does with an upright left edge down from there or a flat top starting there
+  ("Where blocks start", below). Not at multiples of 8 on screen, which only looked so because
+  the first ramps all started near x = 16; and not at each pair's own first pixel, which ramps
+  with a left edge sloping down to the right can't tell apart, since their rows move 8 pixels a
+  pair.
 - **Gradients through an 8-bit reciprocal.** The change per pixel is the exact one times a
   reciprocal of the doubled area, `(x1 - x0)(y2 - y0) - (x2 - x0)(y1 - y0)` in sixteenths, with
   8 significant bits, truncated: so it falls short by up to 1/128 of itself. This fits every one
@@ -235,6 +238,26 @@ right would, breaks every flat-topped ramp suite. Random triangles' colour went 
 fog, dithering and the 24-bit frame suites gaining too. The same shapes with values changing only
 down the screen (`bottom-left-ramps-vertical`) matched throughout, as their x gradient is zero.
 
+**Where blocks start is the leftmost vertex's doing, not the top one's** (2026-11-28). The rule
+had the blocks start from the top vertex's x, and random triangles matched 96.6%: those whose
+leftmost vertex is the top one 99% and more, those whose leftmost is the bottom one 92%. Every
+ramp suite agreed with the top vertex because their left edges all move by a multiple of 8
+pixels from top to bottom, so either vertex gives the same blocks. Taking one failing triangle
+and drawing it with planes that change one way only settled which half was wrong: every plane
+changing down the screen came out exact, and one changing a level a pixel across had 84 of its
+250 values wrong, the console's blocks sitting 2 pixels left of the rule's. Then 64 triangles
+whose long left edge leans left by 0 to 31 pixels in 24 rows, coloured by x exactly, each fitted
+for the block start that suits it (`experiments/models/gouraud-grid.py`): the start never moves
+with the top vertex, and is the leftmost vertex's column, the one after it when that vertex is
+a bottom one on a whole pixel. The last cases were top vertices on whole pixels: their own
+column when the triangle covers a pixel of it, the next when it doesn't.
+
+With that, random triangles' colour matches 99.93% (`gouraud-triangles` misses 24 values where it
+missed 996), `invariance` every value where it missed 1,048, and the suites that draw Gouraud
+triangles among other things gained as much: `context-2` 1,048 to 17, `frame-24` 995 to 46,
+`primitive-kinds` 630 to 15, `dithering` 110 to 3. Depth, which starts its own steps at the same
+place, gained too (`z-gouraud-triangles` 140 to 75, `z-invariance` 208 to 128).
+
 **In the renderers.** `GsShading` in `src/gs/interpolation.h` does all of this in integers, and
 both the software renderer and the GPU's shader shade Gouraud colour with it: `gs-probe`'s
 random Gouraud triangles went from 4,775 values differing from the console to 1,299, dithering
@@ -270,9 +293,10 @@ the gap between the vertical gradient and its 4-bit cut higher or lower, whateve
 size: which is where anchoring on the pair's bottom row puts it. Every one of those suites
 matches 99.6% or more that way.
 
-Random triangles still match only 95–96%: those whose leftmost vertex is the top one 99–100%,
-those whose leftmost vertex is the bottom one 92–98%, so some shape of those the suites don't
-have yet still differs. Taking the anchor row from the vertex's row parity doesn't help.
+Random triangles then matched only 95–96%: those whose leftmost vertex is the top one 99–100%,
+those whose leftmost vertex is the bottom one 92–98%. It wasn't the anchor: the blocks themselves
+started in the wrong place for those ("Where blocks start is the leftmost vertex's doing",
+above), and with that put right 99.93% match.
 
 ### Depth
 

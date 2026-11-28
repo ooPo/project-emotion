@@ -67,7 +67,7 @@ All are built as far as the table says; what each left undone is under "Open" be
 | M7 | Speed and extensions | The EE JIT, held to the interpreter by differential tests |
 | M8 | The PS2 as a network | Units on their own clocks that meet only at links, in place of a global clock ([history/starting-over.md](history/starting-over.md)) |
 | M9 | Several times real speed | The VU JIT, the Vulkan GS, linked blocks, the IR and its AArch64 back end, VU1's programs compiled whole, the realtime machine ([speed.md](speed.md)) |
-| M10 | Held to the hardware | Probes for the GS, GIF, VIF, VUs, IPU, IOP, SPU2 and the CPUs' timing, 237 suites of the console's answers kept, 137 matched fully ([accuracy-status.md](accuracy-status.md)) |
+| M10 | Held to the hardware | Probes for the GS, GIF, VIF, VUs, IPU, IOP, SPU2 and the CPUs' timing, 237 suites of the console's answers kept, 139 matched fully ([accuracy-status.md](accuracy-status.md)) |
 | M11 | Three layers | The reference, the playable emulator held to it by outcomes, and the EE's measured timing ([layers.md](layers.md)) |
 
 ## Open
@@ -78,7 +78,7 @@ the "Open" section of its page in `hardware/`.
 
 **Accuracy, which comes first:**
 
-- The 100 suites that don't match the console fully: 60 of the GS's drawing, 20 of the VUs', 5
+- The 98 suites that don't match the console fully: 58 of the GS's drawing, 20 of the VUs', 5
   of the IPU's, and the rest.
 - The GS's Gouraud colour, fog and Z where they're still a step off, depth's reciprocal
   (`z-reciprocal-sweep`), and the level of detail on steep triangles and at L of 3; Q itself, and

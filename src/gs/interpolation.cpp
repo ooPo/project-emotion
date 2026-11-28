@@ -1,5 +1,7 @@
 #include "gs/interpolation.h"
 
+#include "gs/coverage.h"
+
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -116,6 +118,48 @@ s32 floor_div(s32 value, s32 divisor) {
 
 } // namespace
 
+namespace {
+
+// Whether a triangle covers any pixel of the column its leftmost vertex is on, whatever the
+// scissor: only where that vertex's row or an upright edge down from it can.
+bool covers_column(const GsPrimitive& primitive, s32 column) {
+    constexpr u64 everywhere = u64{2047} << 16 | u64{2047} << 48;
+    GsPrimitive whole = primitive;
+    whole.scissor = everywhere;
+    const std::optional<GsTriangle> triangle = GsTriangle::of(whole);
+    if (!triangle) {
+        return false;
+    }
+    s32 top = primitive.vertices[0].y;
+    s32 bottom = top;
+    for (const GsVertex& v : primitive.vertices) {
+        if (v.x == column * 16) {
+            top = std::min(top, v.y);
+            bottom = std::max(bottom, v.y);
+        }
+    }
+    for (const GsVertex& v : primitive.vertices) {
+        if (v.x != column * 16) {
+            continue;
+        }
+        // The rows at the ends of what's on the column, and one inside it: a left edge covers
+        // every row between its ends, so one tells for all.
+        for (const s32 y : {-floor_div(-top, 16), -floor_div(-top, 16) + 1, floor_div(bottom, 16),
+                            floor_div(v.y, 16)}) {
+            if (y * 16 < top || y * 16 > bottom) {
+                continue;
+            }
+            const GsSpan span = triangle->row(y);
+            if (!span.empty() && span.first == column) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+} // namespace
+
 GsShading shading_of(const GsPrimitive& primitive) {
     GsShading shading{};
     struct Corner {
@@ -162,12 +206,20 @@ GsShading shading_of(const GsPrimitive& primitive) {
             left_index = i;
         }
     }
-    // Up to a whole pixel, then down to an even one. Mirrored, the next whole pixel above even
-    // from a whole one: in the triangle's own pixels, down to a whole pixel, short of it if it's
-    // whole, as gs-probe's bottom-left-ramps and bent-left ramps show.
-    const s32 top_column = shading.mirrored != 0 ? floor_div(corners[top_index].x, 16) + 1
-                                                 : -floor_div(-corners[top_index].x, 16);
-    shading.start = floor_div(top_column, 2) * 2;
+    // Blocks start at the first column of pixels right of the leftmost vertex, down to an even
+    // one, or at that vertex's own column when it's on one and the triangle covers a pixel of it,
+    // as with an upright left edge or a flat top that starts there. Mirrored, it's always the
+    // next: the column's edge is a right edge there, which covers nothing. It had been taken
+    // from the top vertex, which every ramp suite agreed with, their edges all moving by
+    // multiples of 8 pixels; triangles whose left edge leans gently left showed otherwise
+    // (experiments/models/gouraud-grid.py).
+    const Corner& leftmost = corners[left_index];
+    s32 first_column = floor_div(leftmost.x, 16) + 1;
+    if (shading.mirrored == 0 && leftmost.x % 16 == 0 &&
+        covers_column(primitive, leftmost.x / 16)) {
+        first_column = leftmost.x / 16;
+    }
+    shading.start = floor_div(first_column, 2) * 2;
     shading.bottom_row = left_index == top_index ? 0 : 1;
 
     const Corner& v0 = corners[0];
