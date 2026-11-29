@@ -1,5 +1,6 @@
 #pragma once
 
+#include "common/host_time.h"
 #include "common/state_archive.h"
 #include "common/types.h"
 #include "sim/scheduler.h"
@@ -169,12 +170,13 @@ private:
     bool tracing_ = false;
     bool timing_ = false; // Host time goes into the stats; always while tracing
 
-    // The host's time, while timing, and how long since `started` was taken.
+    // The host's time, while timing, and how long since `started` was taken: read at every step
+    // of every domain, so by HostTime, which is cheap.
     std::chrono::steady_clock::time_point host_now() const {
-        return timing_ ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
+        return timing_ ? HostTime::now() : std::chrono::steady_clock::time_point{};
     }
     std::chrono::nanoseconds host_since(std::chrono::steady_clock::time_point started) const {
-        return timing_ ? std::chrono::steady_clock::now() - started : std::chrono::nanoseconds{};
+        return timing_ ? HostTime::now() - started : std::chrono::nanoseconds{};
     }
     std::string trace_path_;
     std::chrono::steady_clock::time_point trace_epoch_;

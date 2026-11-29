@@ -136,15 +136,25 @@ cycles, under `perf`.
 - **The EE's interpreter is three quarters of the thread,** and its timing is more of that
   than its work: issuing, fetching and retiring each instruction by the measured rules take
   34% of the thread, executing it 13%, and stepping to it 15%.
-- **Reading the host's clock takes 6%,** for the time `--stats` reports each domain running
-  and waiting, read at every step.
-- **Runs side by side hold each other up.** One boot takes 23 seconds, four at once 30 each,
-  eight 51 and sixteen 101, on eight cores: about four cores' worth however many run, with one
-  drawing thread each or eight. That's what bounds the checks' system stage. The interpreter
-  contending for the cache is the likely cause, and isn't measured.
+- **Reading the host's clock took 6%,** for the time `--stats` reports each domain running
+  and waiting, read at every step. It's now read from the processor's cycle counter
+  (`common/host_time.h`), and a boot takes 22.0 seconds where it took 22.9.
+- **Runs side by side hold each other up, and it's cores, not the cache.** One boot takes 23
+  seconds, four at once 30 each, eight 51 and sixteen 101, on eight cores. A boot alone keeps
+  2.8 cores busy: one interpreting, and nearly two drawing, as the software renderer draws the
+  menu's 60 pictures a second in bands on threads of its own. Eight of them want 23 cores of
+  the host's 8, each with two threads. Among eight, a boot runs the same 860 billion
+  instructions in 46% more cycles, 2.3 to a cycle where alone it runs 3.4, which is what two
+  threads sharing a core cost; its cache misses rise from 134 to 215 million, too few to matter
+  beside that. Giving each run one drawing thread doesn't help: drawing then holds the
+  interpreter up.
 
-Not done: an IPU suite under the profiler; the clock's 6%; whether the interpreter's timing can
-be had for less.
+So what bounds the checks' system stage is the processor time the reference takes, and the
+software renderer takes two thirds of it in a boot: of a drawing thread's time, reading texels
+is 27%, sampling a level 19% and the band's own loop 28%.
+
+Not done: an IPU suite under the profiler; whether the interpreter's timing, or the software
+renderer's reading of texels, can be had for less.
 
 ## Measured and not taken
 
