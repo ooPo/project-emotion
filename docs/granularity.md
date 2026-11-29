@@ -335,6 +335,87 @@ seconds). For each VU1 program:
   ceiling above gives, which is 57% of real speed to about 75%; GT4's gain depends on the
   GIF's other paths, which are stage 5 if they're anything.
 
+**Stage 4's design, 2026-11-28: a span.** Not yet built.
+
+*What it is.* VIF1's pump already runs ahead of the scheduler's time inside one event: it takes
+up to 512 words, a cycle each, keeping the time it has reached in `word_time_`, and schedules
+itself again where it stopped. A span is that, carried across programs. The pump keeps a
+cursor, the guest time VIF1 has reached, and goes on while the cursor is within the span's
+length of the event's time, where today it returns at each MSCAL and each wait:
+
+1. *A code,* as now, at the cursor, which moves on a cycle a word.
+2. *MSCAL, MSCALF and MSCNT.* The program runs to its end there and then, in the same call,
+   from the cursor plus the three cycles a start takes, by what `VuCore::run()` does for a
+   burst (`run_cycles`, with PATH1's packets straight into the GIF as stage 1 has them). VU1
+   is left as a burst that ended its program leaves it today: `ending_`, still reading as
+   running, with the guest time its program ends at. No event is scheduled for that end
+   while the span goes on.
+3. *A code that waits for the program* (the next MSCAL, FLUSH, FLUSHE, MPG): if the program's
+   end is known and later than the cursor, the cursor moves to it, VU1 is made idle as its
+   end's event would make it, and the code runs. No wait, no waking.
+4. *The span's end.* The cursor has passed the span's length, or the loop met something only
+   the other path does. The pump schedules itself at the cursor, and VU1's end, if it's still
+   to come, gets the event it would have had. From there everything is as it is today.
+
+*What ends a span early,* each falling back to today's path at the cursor: VIF1 stalled (a
+code with the interrupt bit, STOP, an error); its FIFO empty, or the feed not due; DIRECT and
+DIRECTHL, which are PATH2's and need the GIF's choice of path; a program that doesn't end
+within its burst, or stalls on an XGKICK the GIF can't take straight; a write to VU1's memory
+from the EE due inside the program (`next_write`). In SotC those are 2 programs in 100 by the
+counts above, but for DIRECT, which may be the "something else" VIF1 waits for 0.31 times a
+program: if so, PATH2 straight into the GIF while it's idle is stage 4b, and is counted first.
+
+*What it keeps.* Every guest time VIF1 and VU1 compute: when each code is read, when each
+program starts and ends, how long VIF1 waits for it. A chain takes the cycles it takes today,
+so the transfer's end, which SotC spins on, comes when it did, give or take the span.
+
+*What it gives up,* which is the licence: order within a span. Everything a span does is done
+at its event's time as far as the rest of the machine can tell.
+
+- What it sends is stamped with the event's time: the GS's writes arrive up to a span early,
+  as a burst's do now by up to a burst, and VIF1 takes quadwords from its FIFO up to a span
+  early, so the DMAC may end a transfer that much sooner.
+- What's sent to it lands after the whole span: a register the EE reads sees VIF1 and VU1 up
+  to a span ahead (SotC reads them three times a frame), and data arriving in a span's guest
+  time is found when the span is over, at the time it came.
+- VIF1's UNPACKs land after the whole of the program before them, where a console interleaves
+  them. Realtime's steps already do this within a VIF1 event; games double-buffer for it.
+
+So the span's length is the licence's one number, like the lookahead's: `RealtimeLicences::
+vif1_span_cycles`, none in the other machines, `span` to `--licences`. The lookahead is 16,384
+cycles and VU1's burst 4,096; the first try is 4,096, about ten of SotC's programs, and then
+a sweep, as the lookahead had.
+
+*Why not a process,* as the EE is one: a fiber's switch for each time it yields, and the
+graphics domain has none today. The pump's event already has the form; what changes is where
+it stops.
+
+*Determinism and states.* A span starts at an event and ends by guest state alone, so runs
+repeat. Between events the state is today's, with VU1's held end; nothing new is saved but
+that a span is on.
+
+*Held by:*
+
+- **A test that runs chains both ways** in one domain, with and without spans: VU1's memory
+  and registers, the GS's writes in order, and the guest time the chain ends at, all the
+  same. Made from the kinds of chain the counts show (UNPACKs and a program; a program that
+  outlasts its burst; a stall; DIRECT between programs; an empty FIFO in the middle).
+- **`benchmark --each-licence`** with `span` in the list, for its gain alone and with the
+  rest, and the frames each second.
+- **The transfer-times probe** (`experiments/2026-11-28`): each frame's transfer with spans
+  against without, which should differ by no more than a span.
+- **`~realtime`** in the checks, as for every licence.
+
+*Order:* (a) VU1's whole-program run split out of `run()`, exact, with the tests as they are;
+(b) the cursor in VIF1's pump, exact with a span of nothing; (c) the span, behind the licence;
+(d) measured on SotC: events a program, the graphics side's seconds, the score, the sweep;
+(e) 4b, if DIRECT is what's left; (f) GT4's part, PATH1's pace and a second XGKICK inside the
+span, only if (d) says the form pays.
+
+*What it should give,* from the ceiling above: in SotC the graphics side's 25.5 seconds toward
+17, the run from 57% of real speed toward 75%. If (d) shows under a third of that, the cost
+isn't the events and the span is taken out again.
+
 *Held by:* `~realtime` and `benchmark --realtime`'s scores, the census, and for 1 and 4 the capture
 replays: a chain of captured programs run both ways, the GS's writes compared. *First:* stage 1,
 the largest and simplest, built crude to bound it.

@@ -115,11 +115,13 @@ the "Open" section of its page in `hardware/`.
 - Shadow of the Colossus and Gran Turismo 4 run at about half speed, with no single lever left
   in the exact machines. Since 2026-11-28 what it takes to reach real time is an experiment of
   its own, in the realtime machine, licence by licence ([the plan](speed.md#the-plan-agreed-2026-11-28)):
-  first, where a guest second goes, in host time, between the guest's code and exact timing.
+  steps 1 to 3 are done; next is the bulk graphics executor's last stage, VIF1 and VU1 run in
+  spans, designed in [granularity.md](granularity.md), C7, and not yet built.
 - Watching the picture on the GPU costs 16% while a recipe's step waits on it.
 - The display composed on the GPU and shown through a swapchain, which mostly saves CPU time.
 - The reference's own speed, 8% to 17% of real speed in games, which bounds the checks' boots
-  and the IPU's suites: to be profiled for what's left since it was made simple.
+  and the IPU's suites. Profiled on 2026-11-28: near what a simple machine can do; what's left
+  is a cache of textures or of timings, each a second path ([speed.md](speed.md)).
 
 **Hosts:**
 
