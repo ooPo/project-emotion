@@ -294,6 +294,12 @@ private:
     Tick bound(const Domain& from, const Domain& to) const;
     void check_route(const Domain& sender, u32 receiver) const;
     void arrive(Domain& from, const Domain& to, const Message& message);
+
+public:
+    // A run of items to one stream at one time, as send() of each in turn.
+    void send_run(u32 from, u32 stream, std::span<const u128> items);
+
+private:
     void hand_over(Domain& from);
     void compact(Domain& domain, bool always);
     Tick safe_time(const Domain& domain) const;

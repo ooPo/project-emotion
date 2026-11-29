@@ -635,6 +635,27 @@ void EeDmac::run(u32 index) {
             return;
         }
 
+        // A run of quadwords from main memory goes to the channel together: the same quadwords
+        // at the same time as one by one, without the trip for each.
+        if (output != nullptr && !draining && (channel.madr & memory_scratchpad) == 0) {
+            const u32 address = channel.madr & 0x7FFFFFF0;
+            const u32 run = static_cast<u32>(std::min<std::size_t>(
+                std::min(burst_quadwords_ - moved, channel.qwc), output->room()));
+            const u8* first = run >= 2 ? bus_.host(address) : nullptr;
+            const u8* last =
+                first != nullptr ? bus_.host(address + (run - 1) * quadword_size) : nullptr;
+            if (last != nullptr && last == first + std::size_t{run - 1} * quadword_size) {
+                std::array<u128, 128> quadwords;
+                const u32 count = std::min<u32>(run, static_cast<u32>(quadwords.size()));
+                std::memcpy(quadwords.data(), first, std::size_t{count} * quadword_size);
+                output->push_run(std::span<const u128>{quadwords.data(), count});
+                channel.madr += count * quadword_size;
+                channel.qwc -= count;
+                moved += count;
+                continue;
+            }
+        }
+
         if (output == nullptr) {
             write_memory(memory_scratchpad | channel.sadr, read_memory(channel.madr));
             channel.sadr = (channel.sadr + quadword_size) & scratchpad_mask;

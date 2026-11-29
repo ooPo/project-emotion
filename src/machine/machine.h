@@ -266,6 +266,10 @@ public:
                 clock->send(writer, outbox->newest_marked() ? marked_stream : stream,
                             outbox->newest());
             });
+            // A run of unmarked items goes to the clock as one.
+            outbox->set_on_run([clock, writer, stream](std::span<const u128> items) {
+                clock->send_run(writer, stream, items);
+            });
         }
     }
 

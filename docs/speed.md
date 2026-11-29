@@ -133,9 +133,11 @@ marked:
 | FFX's ruins | 0.81 | 0.54* | 0.41 | 0.23 | 0.13 | 0.23 | 0.14 |
 | Gran Turismo 4 | 1.76 | 1.10* | 1.03 | 0.78 | 0.47 | 0.86 | 0.15 |
 | the same, the GS quiet but for its writes | 1.65 | 1.12* | 1.03 | 0.83 | 0.47 | 0.87 | 0.15 |
+| and DMA bursts sent as runs | 1.47 | 0.91 | 1.03* | 0.80 | 0.47 | 0.86 | 0.15 |
 | Shadow of the Colossus | 1.47 | 0.85 | 1.22* | 0.52 | 0.64 | 0.87 | 0.12 |
 | the same, UNPACKs done whole | 1.40 | 0.85 | 1.12* | 0.53 | 0.63 | 0.86 | 0.12 |
 | and the GS quiet but for its writes | 1.37 | 0.84 | 1.14* | 0.53 | 0.62 | 0.87 | 0.11 |
+| and DMA bursts sent as runs | 1.33 | 0.71 | 1.13* | 0.54 | 0.62 | 0.88 | 0.12 |
 | Tekken Tag | 0.73 | 0.69* | 0.13 | 0.23 | 0.26 | 0.40 | 0.11 |
 
 Before that, at `8407059`, drawing was one stage and the longest in both heavy scenes: 1.17 in
@@ -147,12 +149,11 @@ graphics side 1.29*, the GS 0.79 and drawing 1.18; Shadow of the Colossus 2.00, 
 
 What it says:
 
-- **Two stages are over 1.00 in each heavy scene now, where three were.** Gran Turismo 4
-  wants 9% off the EE and 3% off the graphics side; Shadow of the Colossus 18% off the
-  graphics side, with everything else under.
-- **And each run is well over its longest stage,** 1.76 against 1.10 and 1.47 against 1.22:
+- **One stage is over 1.00 in each heavy scene now, where three were: the graphics side,** at
+  1.03 in Gran Turismo 4 and 1.13 in Shadow of the Colossus.
+- **And each run is well over its longest stage,** 1.47 against 1.03 and 1.33 against 1.13:
   the stages take turns. That's the other half, where they meet
-  ([overlap.md](overlap.md)), and in Gran Turismo 4 it's now most of what's left.
+  ([overlap.md](overlap.md)), and in Gran Turismo 4 it's most of what's left.
 - **The bar is by stage** ("The rules", above).
 
 ### The EE held by a GS that had nothing to say
@@ -233,6 +234,37 @@ promised beforehand.
 That closes the exact way for Gran Turismo 4's remaining holds. What's left to it is the
 guess, each stop taken to come where it did the frame before ([overlap.md](overlap.md),
 "Gran Turismo 4"), or its stages' own cost, the EE's first, at 1.12.
+
+### The EE's stage in Gran Turismo 4: a trip for each quadword
+
+Profiled on 2026-11-29, as that scene's longest stage, at 1.12. Of the EE's thread at work: its
+compiled code a quarter; **messages between domains a seventh**; the JIT's dispatch a seventh;
+instructions handed to the interpreter a ninth, 17 million of them the FPU's branches and 12
+million unaligned loads and stores; the DMAC and its neighbours a twelfth.
+
+The messages are the DMAC's. In 20 seconds the EE sends 295 million, nearly all quadwords on
+their way to the GIF and VIF1: Gran Turismo 4 sends about 3 megabytes of textures a frame
+through PATH3. Each went from the DMAC's loop into its channel and from there to the clock
+by a call of its own, with the route and the time looked up again for each.
+
+A burst of a transfer now goes together (`Channel::push_run`, `Clock::send_run`): up to a
+burst's quadwords, read from main memory in one piece, pushed at one time and handed to the
+clock as one run. The clock gets the same items in the same messages at the same times, so
+it's exact, in every machine with domains: every frame and check is as it was.
+
+| Realtime | The EE before | After | The run before | After |
+|---|---|---|---|---|
+| Gran Turismo 4 | 1.12 | 0.91 | 1.65 | 1.47, 67.4% of real speed |
+| Shadow of the Colossus | 0.84 | 0.71 | 1.36 | 1.33, 75.1% |
+| Katamari | 0.24 | 0.19 | 0.67 | 0.63 |
+
+The EE's stage is a fifth shorter in Gran Turismo 4 and under 1.00 for the first time, and the
+run 12% faster; in the playable machine it goes from 1.84 to 1.66. The graphics side is now
+that scene's longest stage, at 1.03.
+
+What's left on the EE's list there, each exact and none tried: the FPU's branches compiled
+and not handed to the interpreter; the unaligned loads and stores likewise; and the same trip
+for each quadword on the other side, where the graphics domain takes them in.
 
 ### The thread that draws
 

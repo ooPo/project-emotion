@@ -410,6 +410,34 @@ void Clock::send(u32 from, u32 stream, const u128& item) {
     arrive(sender, *domains_[receiver], Message{time, sender.index, sender.sent++, stream, 1, 1});
 }
 
+void Clock::send_run(u32 from, u32 stream, std::span<const u128> items) {
+    if (items.empty()) {
+        return;
+    }
+    Domain& sender = *domains_[from];
+    const u32 receiver = stream_domains_[stream];
+    check_route(sender, receiver);
+    const auto count = static_cast<u32>(items.size());
+    sender.messages += count;
+    const Tick time = sender.scheduler->now() + latency(sender.index, receiver);
+    std::vector<u128>& sent = sender.outgoing_items[receiver];
+    sent.insert(sent.end(), items.begin(), items.end());
+
+    // After items to the same stream at the same time, they join that message, as each would.
+    std::vector<Message>& outgoing = sender.outgoing[receiver];
+    if (!outgoing.empty()) {
+        Message& last = outgoing.back();
+        if (last.is_stream != 0 && last.target == stream && last.time == time &&
+            last.sequence + last.count == sender.sent) {
+            last.count += count;
+            sender.sent += count;
+            return;
+        }
+    }
+    arrive(sender, *domains_[receiver], Message{time, sender.index, sender.sent, stream, 1, count});
+    sender.sent += count;
+}
+
 // The furthest a domain can run without missing anything sent to it.
 Tick Clock::safe_time(const Domain& domain) const {
     Tick safe = target_.load(std::memory_order_acquire);

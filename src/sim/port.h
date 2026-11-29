@@ -18,6 +18,8 @@ public:
     void push(T value) { channel().push(std::move(value)); }
     bool try_push(T value) { return channel().try_push(std::move(value)); }
     bool try_push_marked(T value) { return channel().try_push_marked(std::move(value)); }
+    std::size_t room() const { return channel().room(); }
+    void push_run(std::span<const T> values) { channel().push_run(values); }
     std::size_t try_push(std::span<const T> values) { return channel().try_push(values); }
     bool full() const { return channel().full(); }
     bool connected() const { return channel_ != nullptr; }

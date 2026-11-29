@@ -153,6 +153,37 @@ public:
         return accepted;
     }
 
+    std::size_t room() const { return capacity() - size_; }
+
+    // A run of items at one time, all of which must fit, as try_push() of each in turn: with
+    // set_on_run(), whoever listens hears of them once, together.
+    void push_run(std::span<const T> values) {
+        assert(values.size() <= room());
+        const Tick now = scheduler_.now();
+        for (const T& value : values) {
+            items_[(head_ + size_) % capacity()] = {value, now, false, false};
+            ++size_;
+        }
+        if (values.empty()) {
+            return;
+        }
+        if (reader_ != nullptr) {
+            std::exchange(reader_, nullptr)->wake(now);
+        }
+        if (on_run_) {
+            on_run_(values);
+        } else if (on_data_) {
+            for (std::size_t i = 0; i < values.size(); ++i) {
+                on_data_();
+            }
+        }
+    }
+    // Called after push_run(), in place of on_data's call for each item, where that only needs
+    // the items themselves.
+    void set_on_run(std::function<void(std::span<const T>)> callback) {
+        on_run_ = std::move(callback);
+    }
+
     // Everything, exactly, for a state that loads into the same layout of domains.
     void serialize(StateArchive& archive) {
         check_unblocked();
@@ -299,5 +330,6 @@ private:
     Process* writer_ = nullptr;
     std::function<void()> on_data_;
     std::function<void()> on_room_;
+    std::function<void(std::span<const T>)> on_run_;
     std::function<void(std::size_t)> on_taken_;
 };
