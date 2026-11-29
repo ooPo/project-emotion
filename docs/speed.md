@@ -85,6 +85,53 @@ nothing until the graphics side's work is under 16 seconds.
 - At about 7 ns of host time for each pair of VU1 instructions, VU1's code alone keeps Shadow of
   the Colossus near real speed.
 
+## Stages
+
+Since 2026-11-29 a change is weighed by what it takes off its own stage as well as by what it
+takes off the run that day. Naomi's point, after a day of bounds that came in under their
+estimates: no one part was the hot spot when this began, so the two sides have to come down
+together, and lowering one shows its worth when the other is lowered. A stage that isn't the
+longest shows nothing in the run until the longest is shorter. That day the EE's own work in
+Shadow of the Colossus was halved for 5% of the run, and an exact change that took a tenth
+off the graphics side was turned down as "4%".
+
+`scripts/benchmark` prints the stages after its runs and keeps them in `results.csv`: the host
+seconds each thread works for a second of the guest's, apart from its waits for the others.
+A run can't take less than its longest stage, and takes the sum of those that take turns. Real
+time wants every stage under 1.00 and the stages working at once.
+
+The realtime machine, at `8407059`, the longest stage marked:
+
+| Scene | The run | EE | Graphics side | GS's registers | Drawing | IOP |
+|---|---|---|---|---|---|---|
+| Katamari | 0.66 | 0.24 | 0.51* | 0.08 | 0.28 | 0.10 |
+| Disgaea | 0.18 | 0.08 | 0.02 | 0.05 | 0.12* | 0.12 |
+| Sonic | 0.26 | 0.18* | 0.02 | 0.05 | 0.08 | 0.11 |
+| FFX's film | 0.77 | 0.57* | 0.29 | 0.22 | 0.35 | 0.13 |
+| FFX's ruins | 0.80 | 0.52* | 0.41 | 0.23 | 0.35 | 0.14 |
+| Gran Turismo 4 | 1.69 | 1.08 | 1.02 | 0.72 | 1.17* | 0.15 |
+| Shadow of the Colossus | 1.59 | 0.86 | 1.27 | 0.46 | 1.31* | 0.12 |
+| Tekken Tag | 0.74 | 0.69* | 0.13 | 0.21 | 0.52 | 0.11 |
+
+And the playable machine's two heavy scenes: Gran Turismo 4 1.89, with the EE 1.08, the
+graphics side 1.29*, the GS 0.79 and drawing 1.18; Shadow of the Colossus 2.00, with 1.36,
+1.62*, 0.53 and 1.14.
+
+What it says:
+
+- **In both heavy scenes the longest stage is now the thread that draws,** which had never been
+  looked at: it was beside the graphics side and under it until the spans and the EE's waiting
+  came down.
+- **Three stages are over 1.00 in each.** Gran Turismo 4 wants 8% off the EE, 2% off the
+  graphics side and 15% off drawing; Shadow of the Colossus 21% off the graphics side and 24%
+  off drawing, with the EE already under.
+- **And the run is well over the longest stage in both,** 1.69 against 1.17 and 1.59 against
+  1.31: the stages take turns. That's the other half, where they meet
+  ([overlap.md](overlap.md)).
+- **The bar by stage.** A change that's exact, or that makes the code simpler, is worth having
+  for 5% of its own stage where that stage is over 1.00 or the longest. One that adds a
+  mechanism is still weighed by the run.
+
 ## Where a guest second goes
 
 Step 1 of the plan below, measured on 2026-11-28 at `f45c28c` with `scripts/profile-scenes

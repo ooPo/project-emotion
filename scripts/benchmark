@@ -53,6 +53,15 @@ so its frames are held to the same hashes. It takes the timing of a one-thread r
 --lookahead runs with a different lookahead, as a probe: a scene whose pictures per second or
 frame change with it depends on how promptly the domains hear from each other.
 
+After the runs comes a table of stages: for each scene, the host seconds each of the EE, the
+graphics side (VIF1, VU1 and the GIF), the GS's registers, the thread that draws, and the IOP
+works for a second of the guest's, apart from its waits for the others. The EE's is less what it
+spends at a read of another domain, waiting for it; the GS's less what it waits for drawing. A
+run can't take less than its longest stage, marked, and takes the sum of those that take turns:
+a change is worth what it takes off its own stage as well as what it takes off the run that
+day, since a stage that isn't the longest shows nothing until the longest is shorter
+(docs/speed.md, "Stages"). The same figures go in results.csv.
+
 Runs time the host, so they go one at a time, with nothing else heavy running. --side-by-side
 runs the scenes all at once instead, for scripts/check, which wants their frames and not their
 speeds: the frames must be the same however the host is loaded, the times it prints mean nothing,
@@ -89,7 +98,8 @@ FORMATTED_CARD = WORK / "formatted.ps2"
 RESULTS = WORK / "results.csv"
 RESULT_COLUMNS = ["when", "commit", "benchmark", "layout", "engine", "lookahead", "seconds", "speed",
                   "pictures_per_second", "ee", "iop", "graphics", "gs", "drawing_wait", "drawing",
-                  "hash", "whole_seconds", "peak_megabytes", "licences", "unlikeness"]
+                  "hash", "whole_seconds", "peak_megabytes", "licences", "unlikeness",
+                  "guest_seconds", "ee_own", "iop_own", "graphics_own", "gs_own", "drawing_work"]
 
 # A run whose process takes this much longer than the time it reports, or holds this much memory,
 # is doing work the speed doesn't show, as drawing that fell behind once did, unseen.
@@ -317,11 +327,21 @@ def measure(benchmark, layout, jit, lookahead, realtime=False, licences=None):
 
     result = {"seconds": None, "speed": None, "hash": "none", "running": {}, "drawing wait": 0.0,
               "drawing": 0.0, "pictures": 0.0, "whole_seconds": last_run.whole_seconds,
-              "peak_megabytes": last_run.peak_megabytes}
+              "peak_megabytes": last_run.peak_megabytes, "guest_seconds": 0.0, "stages": {}}
+    reads_waiting = 0.0
     for line in text.splitlines():
-        if found := re.match(r"stats: \d+ cycles in ([\d.]+) s, ([\d.]+)% of real speed", line):
-            result["seconds"], result["speed"] = float(found[1]), float(found[2])
-        elif found := re.match(r"stats: (\w+) +running +[\d.]+ s +([\d.]+)%", line):
+        if found := re.match(r"stats: (\d+) cycles in ([\d.]+) s, ([\d.]+)% of real speed", line):
+            result["seconds"], result["speed"] = float(found[2]), float(found[3])
+            result["guest_seconds"] = int(found[1]) / CYCLES_PER_SECOND
+        elif found := re.match(r"stats: (\w+) +running +([\d.]+) s ", line):
+            result["stages"][found[1]] = float(found[2])
+            if waited := re.search(r"of its running ([\d.]+) s waiting for drawing", line):
+                result["stages"][found[1]] -= float(waited[1])
+        elif found := re.match(r"stats: EE reads +([\d.]+) s waiting", line):
+            reads_waiting = float(found[1])
+        elif found := re.match(r"stats: drawing +\d+ threads, ([\d.]+) s of work", line):
+            result["stages"]["drawing"] = float(found[1])
+        if found := re.match(r"stats: (\w+) +running +[\d.]+ s +([\d.]+)%", line):
             result["running"][found[1]] = float(found[2])
             if waited := re.search(r"of its running ([\d.]+) s waiting for drawing", line):
                 result["drawing wait"] = float(waited[1])
@@ -333,7 +353,33 @@ def measure(benchmark, layout, jit, lookahead, realtime=False, licences=None):
             result["hash"] = found[1]
     if result["seconds"] is None:
         sys.exit(f"{folder / 'run.log'}: no stats")
+    # The EE's own work: what it spends waiting for another domain at a read is in its running.
+    if "EE" in result["stages"]:
+        result["stages"]["EE"] = max(0.0, result["stages"]["EE"] - reads_waiting)
     return result
+
+
+STAGES = ["EE", "graphics", "GS", "drawing", "IOP"]
+
+
+def print_stages(rows):
+    """Each run's stages: the host seconds each thread works for a second of the guest's, apart
+    from its waits for the others. A run can't take less than its longest stage, and takes their
+    sum where they take turns; under 1.00 is faster than the console."""
+    rows = [row for row in rows if "graphics" in row[3]["stages"] and row[3]["guest_seconds"] > 0]
+    if not rows:
+        return
+    print()
+    print("stages: host seconds each works for a second of the guest's; * the longest")
+    print(f"{'benchmark':22}{'licences':12}{'run':>7}" + "".join(f"{stage:>10}" for stage in STAGES)
+          + f"{'sum':>8}")
+    for name, _, licences, r in rows:
+        guest = r["guest_seconds"]
+        work = {stage: r["stages"].get(stage, 0.0) / guest for stage in STAGES}
+        longest = max(STAGES, key=work.get)
+        cells = "".join(f"{work[stage]:9.2f}{'*' if stage == longest else ' '}" for stage in STAGES)
+        print(f"{name:22}{(licences or ''):12.12}{r['seconds'] / guest:7.2f}{cells}"
+              f"{sum(work.values()):8.2f}")
 
 
 def commit():
@@ -433,6 +479,7 @@ def main():
                                                      options.lookahead, options.realtime), pairs)
                 together = {(b.name, layout): r for (b, layout), r in zip(pairs, runs)}
         summary = {}  # Each scene's speed, pictures and score with each set
+        stage_rows = []  # Each run's stages, for the table at the end
         for licences in sets:
             if options.each_licence:
                 print(f"licences: {licences}", flush=True)
@@ -455,6 +502,7 @@ def main():
                         changed = True
                     if scored:
                         verdict += f"; {scored[0]}"
+                    stage_rows.append((benchmark.name, layout, licences, r))
                     scene = benchmark.name + ("" if len(layouts) == 1 else f" {layout}")
                     summary.setdefault(scene, {})[licences] = (r["speed"], r["pictures"], scored)
                     recorded[benchmark.name] = r["hash"]
@@ -482,7 +530,12 @@ def main():
                                      r["hash"], round(r["whole_seconds"], 1),
                                      round(r["peak_megabytes"]),
                                      (licences or "all") if options.realtime else "",
-                                     round(scored[1], 4) if scored else ""])
+                                     round(scored[1], 4) if scored else "",
+                                     round(r["guest_seconds"], 3),
+                                     *(round(r["stages"].get(stage, 0.0), 2)
+                                       for stage in ("EE", "IOP", "graphics", "GS", "drawing"))])
+
+    print_stages(stage_rows)
 
     if options.each_licence:
         # Each set's speed, its gain over none's, which is the playable machine, and its worst
