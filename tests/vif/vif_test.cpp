@@ -462,3 +462,98 @@ TEST_CASE("VIF: VPU_STAT's bit 7 shows VIF0 working, until VU0's busy bit takes 
     CHECK_FALSE(gap);
     CHECK(stat() == 0);
 }
+
+// A span (docs/granularity.md, C7, stage 4) runs each program at its MSCAL and goes on in the same
+// event. What VIF1 and VU1 leave behind, and the cycle the last program ends at, are as they are
+// an event at a time.
+TEST_CASE("VIF: a span leaves what an event at a time does, and ends when it does") {
+    constexpr u32 programs = 5;
+    constexpr u32 iaddiu_vi1_vi1_1 = (0x08u << 25) | (1u << 16) | (1u << 11) | 1;
+
+    struct Outcome {
+        u32 counted;
+        std::vector<u32> data;
+        u32 tops;
+        u32 mark;
+        u32 ended_at;
+        bool operator==(const Outcome&) const = default;
+    };
+    const auto run = [&](u32 span_cycles, u32 idle_pairs) {
+        Rig rig;
+        // Realtime's steps, which a span is a licence beside: VU1 caught up once an event.
+        const Granularity steps = RealtimeLicences{}.granularity;
+        rig.ps2.vif1.set_granularity(steps.vif1_words, steps.vu1_catch_up_each_word);
+        rig.ps2.vu1_core.set_granularity(steps.vu1_burst_cycles, steps.path1_quadwords);
+        rig.ps2.vif1.unpack_in_bulk(true);
+        rig.ps2.vif1.set_span(span_cycles);
+        rig.send({code(base, 0, 0x10), code(offset, 0, 0x20)});
+        // A program that counts in VI1, after some pairs of nothing, so that it takes a while.
+        u32 at = VectorUnits::vu1_code_address;
+        for (u32 pair = 0; pair < idle_pairs; ++pair, at += 8) {
+            rig.ps2.bus.write<u32>(at, lower_nop);
+            rig.ps2.bus.write<u32>(at + 4, upper_nop);
+        }
+        rig.ps2.bus.write<u32>(at, iaddiu_vi1_vi1_1);
+        rig.ps2.bus.write<u32>(at + 4, upper_nop | flag_end);
+        rig.ps2.bus.write<u32>(at + 8, lower_nop);
+        rig.ps2.bus.write<u32>(at + 12, upper_nop);
+
+        // The whole list in the FIFO at once: data unpacked at TOPS and a program run, five
+        // times, then a MARK.
+        for (u32 program = 0; program < programs; ++program) {
+            u128 first;
+            first.words = {code(stcycl, 0, 0x0101), code(unpack_v4_32, 1, use_tops), 100 + program,
+                           200 + program};
+            u128 second;
+            second.words = {300 + program, 400 + program, code(mscal, 0, 0), nop};
+            rig.ps2.vif1.write(vif1_fifo, 16, first);
+            rig.ps2.vif1.write(vif1_fifo, 16, second);
+        }
+        u128 last;
+        // A MARK, which doesn't wait for the program: nothing after the last MSCAL takes its
+        // end up, so that it ends by its event, when it would have.
+        last.words = {code(mark, 0, 0x1234), nop, nop, nop};
+        rig.ps2.vif1.write(vif1_fifo, 16, last);
+
+        u32 ended_at = 0;
+        for (u32 cycle = 1; cycle <= 4'000; ++cycle) {
+            rig.now += ticks_per_ee_cycle;
+            rig.ps2.machine.run_until(rig.now);
+            if (rig.ps2.vu1_core.running()) {
+                ended_at = cycle + 1;
+            }
+        }
+        Outcome outcome{.counted = rig.ps2.vector_units.vu1().registers().vi[1],
+                        .data = {},
+                        .tops = rig.ps2.vif1.read(vif1_tops, 4).words[0],
+                        .mark = rig.ps2.vif1.read(vif1_mark, 4).words[0],
+                        .ended_at = ended_at};
+        for (u32 quadword : {0x10u, 0x30u}) {
+            for (u32 lane = 0; lane < 4; ++lane) {
+                outcome.data.push_back(rig.data(quadword, lane));
+            }
+        }
+        return outcome;
+    };
+
+    for (const u32 idle_pairs : {1u, 40u, 300u}) {
+        CAPTURE(idle_pairs);
+        const Outcome stepped = run(0, idle_pairs);
+        CHECK(stepped.counted == programs);
+        CHECK(stepped.mark == 0x1234);
+        CHECK(stepped.ended_at > idle_pairs * programs);
+        CHECK(run(4096, idle_pairs) == stepped);
+        CHECK(run(64, idle_pairs) == stepped); // A span shorter than a program
+    }
+
+    // A program over before VIF1 has read as far as the next MSCAL: an event at a time, the
+    // pump has run ahead to that MSCAL, found the program still running, and is woken at its
+    // end, before the time the MSCAL's word was read at. A span starts the next at that word's
+    // time, which is later. Everything else is the same.
+    const Outcome stepped = run(0, 0);
+    Outcome spanned = run(4096, 0);
+    CHECK(spanned.ended_at > stepped.ended_at);
+    CHECK(spanned.ended_at <= stepped.ended_at + programs);
+    spanned.ended_at = stepped.ended_at;
+    CHECK(spanned == stepped);
+}

@@ -103,6 +103,14 @@ public:
         burst_kick_quadwords_ = kick_quadwords;
     }
 
+    // For a span of its VIF's: see vu_core.cpp.
+    std::optional<Tick> start_whole(u32 address, Tick at);
+    bool can_start_whole() const { return !running_ && !event_ && !kick_active_ && !held_end_; }
+    u32 resume_address() const;
+    std::optional<Tick> held_end() const { return held_end_; }
+    void end_held();
+    void schedule_held_end();
+
     // Whether PATH1 still has data to send from an XGKICK.
     bool kicking() const { return kick_active_; }
 
@@ -123,6 +131,11 @@ private:
     static constexpr u32 no_register = 32;
 
     void schedule(Tick delay);
+    void schedule_at(Tick time);
+    void begin_program(u32 address);
+    bool run_burst(Tick at, u32 limit);
+    bool holding_ends_ = false;
+    std::optional<Tick> held_end_; // Only within a span, so not saved
     void watch_for_room();
     void run();
     void hold_end(bool ended);

@@ -163,9 +163,17 @@ bool Gif::take_directly(u32 path, const u128& quadword) {
     if (paused_ || (active_path_ && *active_path_ != path) || !paths[path].empty()) {
         return false;
     }
-    // Idle, PATH1 comes before the others, as choose_path() would have it.
-    if (!active_path_ && path != path1) {
-        return false;
+    // Idle, a path with anything waiting comes before those after it, as choose_path() would
+    // have it, and PATH3 isn't taken so.
+    if (!active_path_) {
+        if (path == path3) {
+            return false;
+        }
+        for (u32 before = 0; before < path; ++before) {
+            if (paths[before].connected() && !paths[before].empty()) {
+                return false;
+            }
+        }
     }
     active_path_ = path;
     transfer(quadword);

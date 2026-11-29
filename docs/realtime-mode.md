@@ -128,6 +128,11 @@ What it says:
 - **So the worst frame alone isn't the score to judge by.** A worst of 0.05 with a mean under
   0.005 is a moment inside one frame; a mean that rises is the game doing something else.
 
+**The span, 2026-11-28** (`--licences ...,span`, granularity.md, C7, stage 4; not taken by
+`--realtime` alone yet): VIF1 and VU1 run across programs in one event, each program whole at
+its MSCAL. With the other four: SotC 57.4% to 60.7%, FFX's ruins 121.8% to 126.6%, GT4 as it
+was; frames within 0.000 of the playable machine's in SotC, and the same in the other two.
+
 ## Bounds taken
 
 **VU1's programs taking no guest time** (`experiments/2026-11-26/vu1-instant-switch.diff`:

@@ -101,6 +101,12 @@ TEST_CASE("options: realtime's licences") {
 
     CHECK(parse({"--licences", "steps", "demo.elf"}).error() == 1); // Without --realtime
     CHECK(parse({"--realtime", "--licences", "speed", "demo.elf"}).error() == 2);
+    CHECK(parse({"--realtime", "--licences", "span", "demo.elf"})->licences->vif1_span_cycles ==
+          RealtimeLicences::span_cycles);
+    CHECK(
+        parse({"--realtime", "--licences", "span=8192", "demo.elf"})->licences->vif1_span_cycles ==
+        8192);
+    CHECK(parse({"--realtime", "--licences", "span=", "demo.elf"}).error() == 2);
 }
 
 TEST_CASE("options: realtime's steps") {

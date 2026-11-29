@@ -335,7 +335,46 @@ seconds). For each VU1 program:
   ceiling above gives, which is 57% of real speed to about 75%; GT4's gain depends on the
   GIF's other paths, which are stage 5 if they're anything.
 
-**Stage 4's design, 2026-11-28: a span.** Not yet built.
+**Stage 4 built and measured, 2026-11-28: a twentieth, not a third.** The span below is in
+(`Vif::set_span`, `VuCore::start_whole`, `RealtimeLicences::vif1_span_cycles`), with 4b, PATH2
+straight into the GIF inside a span, which the first try showed it needs: DIRECT's retries
+were most of the pump's wakings left. It's a licence that `--licences span` takes and
+`--realtime` alone doesn't, until it's decided.
+
+| Realtime, of real speed | Without | Span 1,024 | Span 4,096 | Span 16,384 |
+|---|---|---|---|---|
+| SotC | 57.1% to 57.6% | 60.8% | 60.3% to 61.0% | 44.0% |
+| GT4 | 59.1% | | 58.7% | |
+| FFX's ruins | 121.8% | | 126.6% | |
+
+- **It does what it was built to:** in SotC VIF1's pump is woken 4.6 million times in 20
+  seconds where it was 22.4 million, 98.7% of programs run whole at their MSCAL, and the
+  scheduler's share of the graphics thread falls from 4.0% to 2.5%. Frames differ from the
+  playable machine's by 0.000 at most, as before; the ruins' worst frame is closer (0.008
+  where it was 0.047).
+- **And it's worth 6% in SotC, 4% in the ruins and nothing in GT4,** where the estimate was
+  30%. The graphics side's 25.9 seconds became 23.6, not 17. So the ceiling above was wrong
+  in what it called dropped: VIF1's 17% of the thread is still 17% with the events gone. It's
+  the work for each code and each word, the pump's loop, an UNPACK set up for five vectors, a
+  kick begun for 22 quadwords, which a loop does as an event did. An event costs about 70
+  nanoseconds here, not 300.
+- **A span as long as the lookahead is far slower** (44%), which isn't explained; at 1,024
+  cycles it gives what it gives at 4,096.
+- **One time does differ,** which the test found: a program over before VIF1 has read as far
+  as the next MSCAL. An event at a time, realtime's pump has run ahead to that MSCAL, found
+  the program still running, and is woken at its end, before the time the MSCAL's word was
+  read at; a span starts the next at the word's time. The span's is the truer, and the two
+  agree for any program longer than the words before the next, as SotC's and GT4's are.
+
+By the rule the design set, under a third of the estimate, it comes out again; by the rule
+for licences (realtime-mode.md), 6% for about 150 lines and no divergence seen is worth
+having. Which, is to be decided. Either way the finding stands: **what's left of the graphics
+side's cost is its own work at the grain the games use it,** 8.5 million programs of 391
+cycles, and the next thing that would take a real part of it is doing that work in fewer,
+larger pieces: UNPACKs compiled by shape (B5), a program and its codes recognised as one
+repeated thing.
+
+**Stage 4's design, 2026-11-28: a span.**
 
 *What it is.* VIF1's pump already runs ahead of the scheduler's time inside one event: it takes
 up to 512 words, a cycle each, keeping the time it has reached in `word_time_`, and schedules
@@ -414,7 +453,7 @@ span, only if (d) says the form pays.
 
 *What it should give,* from the ceiling above: in SotC the graphics side's 25.5 seconds toward
 17, the run from 57% of real speed toward 75%. If (d) shows under a third of that, the cost
-isn't the events and the span is taken out again.
+isn't the events and the span is taken out again. *(It showed a fifth: above.)*
 
 *Held by:* `~realtime` and `benchmark --realtime`'s scores, the census, and for 1 and 4 the capture
 replays: a chain of captured programs run both ways, the GS's writes compared. *First:* stage 1,

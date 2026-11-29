@@ -148,6 +148,10 @@ struct RealtimeLicences {
     bool path1_direct = true;
     // VIF1's UNPACKs in bulk, the DMA's feed untimed (granularity.md, C7, 3).
     bool vif1_bulk_unpack = true;
+    // VIF1 and VU1 in spans (granularity.md, C7, stage 4), of this many cycles: none until
+    // it's measured. --licences span takes span_cycles, or span=<cycles>.
+    static constexpr u32 span_cycles = 4096;
+    u32 vif1_span_cycles = 0;
     // Coarser steps (granularity.md, A1): with the lookahead, SotC 45.5% to 50.5% of real speed,
     // GT4 47.3% to 55.2%, FFX's ruins 96.4% to 103.6%, the frames as before or differing by an
     // unlikeness of 0.000.

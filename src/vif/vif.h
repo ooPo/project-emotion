@@ -71,7 +71,17 @@ public:
     // quadword ready once it's arrived.
     void unpack_in_bulk(bool bulk) { bulk_ = bulk; }
 
+    // For the realtime machine (granularity.md, C7, stage 4): the pump goes on across programs
+    // for this many cycles, each program run to its end at its MSCAL. None: an event for each.
+    void set_span(u32 cycles) { span_cycles_ = cycles; }
+    // In a span, PATH2's quadwords go straight to the GIF while this takes them, and it's told
+    // once they've all been given.
+    std::function<bool(const u128&)> direct_to_gif;
+    std::function<void()> direct_sent;
+
 private:
+    u32 span_cycles_ = 0;
+    bool direct_unsent_ = false; // Within a pump only
     u32 burst_words_ = 32;
     bool catch_up_each_word_ = true;
     bool bulk_ = false;

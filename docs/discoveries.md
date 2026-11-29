@@ -3109,6 +3109,20 @@ waits for is the time the graphics side reaches a point, and only its work gives
 **Lesson:** count what a wait is for before bounding its removal. "The game polls" described
 two different programs, and the count took minutes.
 
+### The events between VU1's programs weren't what they cost
+
+*Observed.* Shadow of the Colossus runs 8.5 million VU1 programs in 20 seconds, and the
+graphics side spends 3 microseconds on each, 1.2 of them outside VU1's code, unpacking and
+the GIF's packets; the scheduler fired 4.6 events a program. A loop that runs a program at
+its MSCAL and goes on to the next code in the same event took four fifths of those events
+away, and the graphics side's time fell by a tenth, not the two fifths the profile's sorting
+had promised. What had been sorted as machinery, VIF1's pump and codes, is work done for each
+code and word whichever way it's reached ([granularity.md](granularity.md), C7, stage 4).
+
+**Lesson:** a profile sorted into "kept" and "dropped" is a guess about which is which. The
+cheapest test of the guess would have been the count that came after: events a program,
+times what an event costs, which was 0.3 microseconds of the 1.2.
+
 ## Still unexplained
 
 Each part's open questions are kept with what's known of it:

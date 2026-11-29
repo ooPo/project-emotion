@@ -216,10 +216,38 @@ void Vif::feed_take(Tick at) {
 void Vif::pump() {
     event_.reset();
     const Tick began = scheduler_.now();
+    // In a span (docs/granularity.md, C7, stage 4) the pump goes on across programs, for the
+    // span's cycles rather than a burst's words; a program's end it holds gets its event
+    // however the pump is left.
+    const u32 limit = span_cycles_ != 0 ? span_cycles_ : burst_words_;
+    struct HeldEnd {
+        Vif& vif;
+        ~HeldEnd() {
+            vif.core_.schedule_held_end();
+            if (std::exchange(vif.direct_unsent_, false) && vif.direct_sent) {
+                vif.direct_sent();
+            }
+        }
+    } held_end{*this};
 
-    for (u32 moved = 0; moved < burst_words_; ++moved) {
-        if (stalled()) {
+    u32 moved = 0;
+    // A span left with its time ahead of the scheduler's comes back at that time and no sooner,
+    // whatever else would wake it: VIF1 has been busy until then.
+    const auto leave = [&] {
+        if (span_cycles_ == 0 || moved == 0) {
             return;
+        }
+        const Tick reached = began + moved * ticks_per_ee_cycle;
+        if (!event_ || event_->time < reached) {
+            if (event_) {
+                scheduler_.cancel(*event_);
+            }
+            event_ = scheduler_.schedule(reached, pump_event_);
+        }
+    };
+    for (; moved < limit; ++moved) {
+        if (stalled()) {
+            return leave();
         }
         word_time_ = began + moved * ticks_per_ee_cycle;
         if (catch_up_each_word_ || moved == 0) {
@@ -228,7 +256,7 @@ void Vif::pump() {
 
         if (next_word_ == 4) {
             if (!input.connected() || input.size() == 0) {
-                return; // The next quadword to arrive wakes this.
+                return leave(); // The next quadword to arrive wakes this.
             }
             const Tick ready = feed_ready(word_time_);
             if (ready > word_time_) {
@@ -247,14 +275,14 @@ void Vif::pump() {
 
         // A whole quadword of an unpack goes at once, when the burst has room for all of it.
         if (next_word_ == 0 && receiving_ == Receiving::Unpack && words_left_ >= 4 &&
-            moved + 4 <= burst_words_) {
+            moved + 4 <= limit) {
             unpack_bytes(reinterpret_cast<const u8*>(words_.data()), sizeof(words_), 0);
             word_index_ += 4;
             words_left_ -= 4;
             next_word_ = 4;
             moved += 3;
             // In bulk, the rest of the UNPACK that's in the FIFO, one quadword after another.
-            while (bulk_ && words_left_ >= 4 && moved + 5 <= burst_words_ && input.size() > 0 &&
+            while (bulk_ && words_left_ >= 4 && moved + 5 <= limit && input.size() > 0 &&
                    !input.front_marked()) {
                 words_ = input.try_pop()->words;
                 if (std::exchange(fill_pending_, false)) {
@@ -272,7 +300,12 @@ void Vif::pump() {
         }
 
         if (!process(words_[next_word_])) {
-            return; // Whatever it's waiting for wakes this, or a retry does.
+            return leave(); // Whatever it's waiting for wakes this, or a retry does.
+        }
+        // A wait for a program's held end moved the time on to it.
+        if (const Tick planned = began + moved * ticks_per_ee_cycle; word_time_ > planned) {
+            moved = static_cast<u32>((word_time_ - began + ticks_per_ee_cycle - 1) /
+                                     ticks_per_ee_cycle);
         }
         ++next_word_;
         if (std::exchange(end_burst_, false)) {
@@ -281,7 +314,7 @@ void Vif::pump() {
         }
     }
 
-    schedule(burst_words_ * ticks_per_ee_cycle);
+    schedule(moved * ticks_per_ee_cycle);
 }
 
 bool Vif::process(u32 word) {
@@ -312,7 +345,14 @@ void Vif::start_core(std::optional<u32> address) {
     core_.set_tops(top_, itop_);
 
     const Tick delay = word_time_ - scheduler_.now() + program_start_delay;
-    if (address) {
+    // In a span the program runs here and now; if it ends in its burst, the pump goes on.
+    if (span_cycles_ != 0 && core_.can_start_whole() &&
+        core_.start_whole(address ? *address : core_.resume_address(), scheduler_.now() + delay)) {
+        return;
+    }
+    if (core_.running()) {
+        // Begun in a span, and going on by its own events.
+    } else if (address) {
         core_.start(*address, delay);
     } else {
         core_.resume(delay);
@@ -331,6 +371,14 @@ bool Vif::execute(u32 word) {
     const bool waits_for_path1 =
         command == cmd_flush || command == cmd_flusha || command == cmd_mscalf;
 
+    // In a span, a program's held end is taken up here: the time moves on to when its event
+    // would have woken this.
+    if (waits_for_program) {
+        if (const std::optional<Tick> end = core_.held_end()) {
+            word_time_ = std::max(word_time_, *end + ticks_per_bus_cycle);
+            core_.end_held();
+        }
+    }
     if ((waits_for_program && core_.running()) || (waits_for_path1 && core_.kicking())) {
         return false; // The core wakes this when it's idle.
     }
@@ -471,7 +519,12 @@ bool Vif::receive_direct(u32 word) {
 
     direct_quadword_.words[lane] = word;
     if (lane == 3 && gif_output.connected()) {
-        gif_output.try_push(direct_quadword_);
+        // In a span, straight into the GIF while it takes PATH2 so, as stage 1 has PATH1.
+        if (span_cycles_ != 0 && direct_to_gif && direct_to_gif(direct_quadword_)) {
+            direct_unsent_ = true;
+        } else {
+            gif_output.try_push(direct_quadword_);
+        }
     }
 
     ++word_index_;

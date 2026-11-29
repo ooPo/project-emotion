@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cassert>
+#include <charconv>
 #include <memory>
 
 namespace {
@@ -355,6 +356,7 @@ std::optional<RealtimeLicences> licences_named(std::string_view list) {
     RealtimeLicences taken{.lookahead = MachineBuilder::default_window,
                            .path1_direct = false,
                            .vif1_bulk_unpack = false,
+                           .vif1_span_cycles = 0,
                            .granularity = PlayableSettings{}.granularity};
     if (list == "none") {
         return taken;
@@ -371,6 +373,17 @@ std::optional<RealtimeLicences> licences_named(std::string_view list) {
             taken.vif1_bulk_unpack = true;
         } else if (name == "steps") {
             taken.granularity = all.granularity;
+        } else if (name == "span") {
+            taken.vif1_span_cycles = RealtimeLicences::span_cycles;
+        } else if (name.starts_with("span=")) {
+            u32 cycles = 0;
+            const std::string_view digits = name.substr(5);
+            const auto [end, error] =
+                std::from_chars(digits.data(), digits.data() + digits.size(), cycles);
+            if (error != std::errc{} || end != digits.data() + digits.size() || cycles == 0) {
+                return std::nullopt;
+            }
+            taken.vif1_span_cycles = cycles;
         } else {
             return std::nullopt;
         }
@@ -386,6 +399,14 @@ Ps2 make_realtime(std::span<const u8> bios, const RealtimeSettings& settings) {
     playable.granularity = settings.licences.granularity;
     Ps2 ps2 = make_playable(bios, playable);
     ps2.vif1.unpack_in_bulk(settings.licences.vif1_bulk_unpack);
+    ps2.vif1.set_span(settings.licences.vif1_span_cycles);
+    if (settings.licences.vif1_span_cycles != 0) {
+        Gif& gif = ps2.gif;
+        ps2.vif1.direct_to_gif = [&gif](const u128& quadword) {
+            return gif.take_directly(Gif::path2, quadword);
+        };
+        ps2.vif1.direct_sent = [&gif] { gif.send_writes(); };
+    }
     if (settings.licences.path1_direct) {
         Gif& gif = ps2.gif;
         ps2.vu1_core.kick_directly = [&gif](const u128& quadword) {

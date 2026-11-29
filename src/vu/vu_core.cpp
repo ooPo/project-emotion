@@ -12,6 +12,7 @@
 
 #include <algorithm>
 #include <bit>
+#include <cassert>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
@@ -159,17 +160,28 @@ u32 VuJitCalls::upper_destination(u32 upper) {
 }
 
 void VuCore::schedule(Tick delay) {
+    schedule_at(scheduler_.now() + delay);
+}
+
+void VuCore::schedule_at(Tick time) {
     // One run pending at a time: a GIF making room during a run may have asked for one already.
     if (event_) {
         scheduler_.cancel(*event_);
     }
-    event_ = scheduler_.schedule(scheduler_.now() + delay, run_event_);
+    event_ = scheduler_.schedule(std::max(time, scheduler_.now()), run_event_);
 }
 
 void VuCore::start(u32 address, Tick delay) {
     if (running_) {
         return;
     }
+    begin_program(address);
+    if (!event_) {
+        schedule(delay);
+    }
+}
+
+void VuCore::begin_program(u32 address) {
     {
         const VuRegisters& registers = unit_.registers();
         flags_at_start_ = {
@@ -184,10 +196,10 @@ void VuCore::start(u32 address, Tick delay) {
     if (index_ == 1) {
         capture_vu_program(unit_, address, top_, itop_);
     }
+}
 
-    if (!event_) {
-        schedule(delay);
-    }
+u32 VuCore::resume_address() const {
+    return unit_.registers().tpc * instruction_size;
 }
 
 void VuCore::resume(Tick delay) {
@@ -457,33 +469,41 @@ void VuCore::catch_up_program(Tick time) {
 }
 
 void VuCore::run() {
+    event_.reset();
+    const Tick now = scheduler_.now();
+    // A burst runs no further than the next write to its memory that's due, so that what it
+    // loads after then sees it.
+    u32 limit = burst_cycles_;
+    if (next_write) {
+        if (const std::optional<Tick> due = next_write(); due && *due > now) {
+            limit = std::clamp<u32>(static_cast<u32>((*due - now) / ticks_per_ee_cycle), 1, limit);
+        }
+    }
+    if (run_burst(now, limit) && on_idle) {
+        on_idle();
+    }
+}
+
+// A burst of up to `limit` cycles at `at`, which is the scheduler's time or, in a span, ahead of
+// it. Schedules what comes next, and returns whether nothing does: stopped, with PATH1 done.
+bool VuCore::run_burst(Tick at, u32 limit) {
     // Fast float arithmetic rounds as the PS2 does only in the host mode set for it.
     std::optional<host_float::Ps2Rounding> rounding;
     if (!exact_vu_floats()) {
         rounding.emplace();
     }
-    event_.reset();
-    burst_tick_ = scheduler_.now();
+    burst_tick_ = at;
     burst_cycle_ = unit_.registers().cycle;
     if (std::exchange(ending_, false)) {
         running_ = false; // The end of the burst its program ended in
     }
     pump_kick();
 
-    // A burst runs no further than the next write to its memory that's due, so that what it
-    // loads after then sees it.
-    u32 limit = burst_cycles_;
-    if (next_write) {
-        if (const std::optional<Tick> due = next_write(); due && *due > scheduler_.now()) {
-            limit = std::clamp<u32>(
-                static_cast<u32>((*due - scheduler_.now()) / ticks_per_ee_cycle), 1, limit);
-        }
-    }
     const bool was_running = running_;
     const auto [cycles, stalled] = run_cycles(limit);
     hold_end(was_running && !running_ && cycles > 1);
     if (!running_ || ending_ || stalled) {
-        kick_by_time(scheduler_.now() + Tick{cycles} * ticks_per_ee_cycle);
+        kick_by_time(at + Tick{cycles} * ticks_per_ee_cycle);
     }
 
     // Stopped, or stalled on an XGKICK, with PATH1 full, it has nothing to do until the GIF
@@ -491,7 +511,7 @@ void VuCore::run() {
     const bool waiting_for_room =
         kick_active_ && gif_output.connected() && gif_output.full() && (!running_ || stalled);
     if (waiting_for_room) {
-        return;
+        return false;
     }
     if ((!running_ || stalled) && kick_by_time_ && kick_reading_ && kick_unsent_.empty()) {
         // Stopped or waiting, with PATH1 still reading: on when a burst's worth has come due, or
@@ -501,11 +521,55 @@ void VuCore::run() {
         // The cycle after it's due, as every event of VU1's falls on a cycle.
         const Tick read_at = kick_due_ + (next - 1) * kick_quadword_ticks;
         const Tick due = read_at - read_at % ticks_per_ee_cycle + ticks_per_ee_cycle;
-        schedule(std::max<Tick>(ticks_per_ee_cycle, due - std::min(due, scheduler_.now())));
-    } else if (running_ || kick_active_) {
-        schedule(std::max(cycles, u32{1}) * ticks_per_ee_cycle);
-    } else if (on_idle) {
-        on_idle();
+        schedule_at(at + std::max<Tick>(ticks_per_ee_cycle, due - std::min(due, at)));
+        return false;
+    }
+    if (running_ || kick_active_) {
+        const Tick next = at + std::max(cycles, u32{1}) * ticks_per_ee_cycle;
+        // In a span, a program that ended in its burst, with PATH1 done, has no event for its
+        // end: whoever ran it takes the end up (end_held()) or gives it its event
+        // (schedule_held_end()).
+        if (holding_ends_ && ending_ && !stalled && !kick_active_) {
+            held_end_ = next;
+            return false;
+        }
+        schedule_at(next);
+        return false;
+    }
+    return true;
+}
+
+// For a span of its VIF's (docs/granularity.md, C7, stage 4): starts a program and runs its
+// first burst there and then, as the event start() schedules would at `at`. Returns when the
+// program ended, if it did so in that burst with PATH1 done; its end is then held, with no
+// event. Otherwise nothing: it goes on by events, as after start().
+std::optional<Tick> VuCore::start_whole(u32 address, Tick at) {
+    assert(!running_ && !event_ && !kick_active_ && !held_end_);
+    begin_program(address);
+    holding_ends_ = true;
+    const bool idle = run_burst(at, burst_cycles_);
+    holding_ends_ = false;
+    if (idle) {
+        // It ended within a cycle: held all the same, as it reads as running until `at`.
+        running_ = true;
+        ending_ = true;
+        held_end_ = at;
+    }
+    return held_end_;
+}
+
+// The held end's time has come, for whoever held it: the program has stopped.
+void VuCore::end_held() {
+    assert(held_end_ && ending_);
+    held_end_.reset();
+    ending_ = false;
+    running_ = false;
+}
+
+// The held end gets the event it would have had, where the span is over before it.
+void VuCore::schedule_held_end() {
+    if (held_end_) {
+        schedule_at(*std::exchange(held_end_, std::nullopt));
     }
 }
 
