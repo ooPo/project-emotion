@@ -22,6 +22,10 @@ and 2, and at each of VIF1's and the GS's interrupts, as `probe:` lines.
 `experiments/models/transfer_lengths.py <run.log>` reads them: each frame's transfer against
 the frame before's. The figures are in realtime-mode.md, "A time guessed from the frame before".
 
+`graphics-loop-probe.diff` (on 09a0f2c): VIF1's codes by kind, why its pump stops each time it
+does, VU1's run events by how they ended, XGKICKs and the GIF's pump, as `probe:` lines. The
+counts for each VU1 program are in granularity.md, C7, "Stage 4, counted".
+
 ## 2026-11-27 (docs/jit-ir.md, traces)
 
 `vu-mac-deferred.diff` (on 9cec914): VU arithmetic's MAC kept as two narrowed vectors, the sticky

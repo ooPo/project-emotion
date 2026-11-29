@@ -1,0 +1,208 @@
+diff --git a/src/common/probe_counts.h b/src/common/probe_counts.h
+new file mode 100644
+index 0000000..adac0b5
+--- /dev/null
++++ b/src/common/probe_counts.h
+@@ -0,0 +1,20 @@
++#pragma once
++// A probe, not for keeping: named counters, printed when the program ends.
++#include "common/types.h"
++
++#include <cstdio>
++
++struct ProbeCounter {
++    const char* name;
++    u64 count = 0;
++    explicit ProbeCounter(const char* text) : name{text} {}
++    ~ProbeCounter() {
++        std::fprintf(stderr, "probe: %12llu %s\n", static_cast<unsigned long long>(count), name);
++    }
++};
++#define PROBE_ADD(text, amount)                                                                    \
++    do {                                                                                           \
++        static ProbeCounter probe_counter{text};                                                   \
++        probe_counter.count += (amount);                                                           \
++    } while (false)
++#define PROBE(text) PROBE_ADD(text, 1)
+diff --git a/src/gif/gif.cpp b/src/gif/gif.cpp
+index 7e2a89b..197bc25 100644
+--- a/src/gif/gif.cpp
++++ b/src/gif/gif.cpp
+@@ -1,3 +1,4 @@
++#include "common/probe_counts.h"
+ #include "gif/gif.h"
+ 
+ #include "common/bits.h"
+@@ -133,6 +134,7 @@ std::optional<u32> Gif::choose_path() const {
+ 
+ // Moves a burst of quadwords, at one per bus cycle.
+ void Gif::pump() {
++    PROBE("gif pump: calls");
+     pump_scheduled_ = false;
+ 
+     if (paused_) {
+@@ -160,6 +162,7 @@ void Gif::pump() {
+ }
+ 
+ bool Gif::take_directly(u32 path, const u128& quadword) {
++    PROBE("gif: quadwords taken straight from VU1");
+     if (paused_ || (active_path_ && *active_path_ != path) || !paths[path].empty()) {
+         return false;
+     }
+diff --git a/src/vif/vif.cpp b/src/vif/vif.cpp
+index 3eaa10c..80ef6bf 100644
+--- a/src/vif/vif.cpp
++++ b/src/vif/vif.cpp
+@@ -1,3 +1,4 @@
++#include "common/probe_counts.h"
+ #include "vif/vif.h"
+ 
+ #include "common/bits.h"
+@@ -216,9 +217,16 @@ void Vif::feed_take(Tick at) {
+ void Vif::pump() {
+     event_.reset();
+     const Tick began = scheduler_.now();
++    const bool probed = index_ == 1;
++    if (probed) {
++        PROBE("vif1 pump: calls");
++    }
+ 
+     for (u32 moved = 0; moved < burst_words_; ++moved) {
+         if (stalled()) {
++            if (probed) {
++                PROBE("vif1 pump left: stalled");
++            }
+             return;
+         }
+         word_time_ = began + moved * ticks_per_ee_cycle;
+@@ -228,10 +236,16 @@ void Vif::pump() {
+ 
+         if (next_word_ == 4) {
+             if (!input.connected() || input.size() == 0) {
++                if (probed) {
++                    PROBE("vif1 pump left: its FIFO empty");
++                }
+                 return; // The next quadword to arrive wakes this.
+             }
+             const Tick ready = feed_ready(word_time_);
+             if (ready > word_time_) {
++                if (probed) {
++                    PROBE("vif1 pump left: the feed not due");
++                }
+                 event_ = scheduler_.schedule(ready, pump_event_);
+                 return;
+             }
+@@ -272,15 +286,30 @@ void Vif::pump() {
+         }
+ 
+         if (!process(words_[next_word_])) {
++            if (probed) {
++                if (core_.running()) {
++                    PROBE("vif1 pump left: waiting, VU1 running");
++                } else if (core_.kicking()) {
++                    PROBE("vif1 pump left: waiting, PATH1 sending");
++                } else {
++                    PROBE("vif1 pump left: waiting for something else");
++                }
++            }
+             return; // Whatever it's waiting for wakes this, or a retry does.
+         }
+         ++next_word_;
+         if (std::exchange(end_burst_, false)) {
++            if (probed) {
++                PROBE("vif1 pump left: a program started");
++            }
+             schedule((moved + 1) * ticks_per_ee_cycle);
+             return;
+         }
+     }
+ 
++    if (probed) {
++        PROBE("vif1 pump left: its burst used up");
++    }
+     schedule(burst_words_ * ticks_per_ee_cycle);
+ }
+ 
+@@ -334,6 +363,23 @@ bool Vif::execute(u32 word) {
+     if ((waits_for_program && core_.running()) || (waits_for_path1 && core_.kicking())) {
+         return false; // The core wakes this when it's idle.
+     }
++    if (index_ == 1) {
++        if (command >= cmd_unpack) {
++            PROBE("vif1 code: UNPACK");
++            PROBE_ADD("vif1 code: UNPACK's vectors", number == 0 ? 256 : number);
++        } else if (command == cmd_mscal || command == cmd_mscalf || command == cmd_mscnt) {
++            PROBE("vif1 code: MSCAL, MSCALF or MSCNT");
++        } else if (command == cmd_flush || command == cmd_flushe || command == cmd_flusha) {
++            PROBE("vif1 code: FLUSH, FLUSHE or FLUSHA");
++        } else if (command == 0) {
++            PROBE("vif1 code: NOP");
++        } else {
++            PROBE("vif1 code: another");
++        }
++        if ((word & 0x80000000) != 0) {
++            PROBE("vif1 code: with the interrupt bit");
++        }
++    }
+ 
+     if (command < cmd_unpack) {
+         note_code(index_, word);
+diff --git a/src/vu/vu_core.cpp b/src/vu/vu_core.cpp
+index d17048f..2db56b9 100644
+--- a/src/vu/vu_core.cpp
++++ b/src/vu/vu_core.cpp
+@@ -1,3 +1,4 @@
++#include "common/probe_counts.h"
+ #include "vu/vu_core.h"
+ 
+ #include "vu/vu_capture.h"
+@@ -167,6 +168,9 @@ void VuCore::schedule(Tick delay) {
+ }
+ 
+ void VuCore::start(u32 address, Tick delay) {
++    if (gif_output.connected()) {
++        PROBE("vu1 program started");
++    }
+     if (running_) {
+         return;
+     }
+@@ -271,6 +275,7 @@ void VuCore::watch_for_room() {
+ }
+ 
+ void VuCore::begin_kick(u32 address) {
++    PROBE("vu1 XGKICK");
+     watch_for_room();
+     kick_active_ = true;
+     kick_last_packet_ = false;
+@@ -438,6 +443,9 @@ void VuCore::catch_up_program(Tick time) {
+     if (!running_ || ending_ || !event_ || event_->time >= time) {
+         return;
+     }
++    if (gif_output.connected()) {
++        PROBE("vu1 caught up by VIF1, running");
++    }
+     const Tick at = event_->time;
+     burst_tick_ = at;
+     burst_cycle_ = unit_.registers().cycle;
+@@ -481,6 +489,21 @@ void VuCore::run() {
+     }
+     const bool was_running = running_;
+     const auto [cycles, stalled] = run_cycles(limit);
++    if (gif_output.connected()) {
++        PROBE("vu1 run event: calls");
++        PROBE_ADD("vu1 run event: cycles", cycles);
++        if (!was_running) {
++            PROBE("vu1 run event: no program running");
++        } else if (!running_ || ending_) {
++            PROBE("vu1 run event: the program ended in it");
++        } else if (stalled) {
++            PROBE("vu1 run event: stalled on XGKICK");
++        } else if (limit < burst_cycles_) {
++            PROBE("vu1 run event: cut at a write to its memory");
++        } else {
++            PROBE("vu1 run event: the burst used up");
++        }
++    }
+     hold_end(was_running && !running_ && cycles > 1);
+     if (!running_ || ending_ || stalled) {
+         kick_by_time(scheduler_.now() + Tick{cycles} * ticks_per_ee_cycle);

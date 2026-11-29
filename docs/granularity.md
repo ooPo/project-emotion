@@ -298,6 +298,43 @@ them up; what it gives up is where, within a program's cycles, another domain's 
 lands. *First:* count how many of the programs and codes such a loop would take without
 leaving, and what the leaving costs; then the design.
 
+**Stage 4, counted** (`experiments/2026-11-28/graphics-loop-probe.diff`; realtime, 20 guest
+seconds). For each VU1 program:
+
+| | SotC | GT4 |
+|---|---|---|
+| Programs | 8.54 million | 1.11 million |
+| Its cycles | 391 | 1,268 |
+| VIF1's codes before it | 7.6 | 16.7 |
+| of them UNPACKs, and their vectors | 4.0, 23 | 6.4, 148 |
+| XGKICKs, and quadwords straight to the GIF | 1.2, 22 | 1.7, 113 |
+| **Events:** VIF1's pump woken | 2.6 | 3.1 |
+| VU1's run event | 2.0 | 4.4 |
+| The GIF's pump | 0.35 | 6.0 |
+| **Why VIF1's pump stopped:** a program started | 1.00 | 1.00 |
+| Waiting for VU1 to end | 1.29 | 1.57 |
+| Stalled, by a code with the interrupt bit | none | 0.47 |
+| Waiting for something else | 0.31 | 0.06 |
+| Its FIFO empty | 0.002 | 0.001 |
+| Its burst used up | 0.016 | 0.007 |
+| **How VU1's run events ended:** the program ended in it | 1.00 | 1.00 |
+| With no program running | 1.00 | 2.83 |
+| Stalled on an XGKICK | none | 0.60 |
+| The burst used up, or cut at a write to its memory | 0.020 | 0.013 |
+
+- **In SotC the loop would take 98 programs in 100 without leaving.** Every program ends in
+  the first event that runs it, VIF1's FIFO is empty 21 times a frame of 10,000 programs, and
+  nothing stalls. For that the scheduler now fires 4.6 events a program, each finding its
+  place again, to run seven codes and 391 cycles: the 1.2 microseconds between programs.
+- **GT4's programs are bigger and its events are the GIF's.** Six wakings of the GIF's pump a
+  program are PATH2's and PATH3's quadwords, which the loop doesn't touch; 0.6 of a program
+  stalls on a second XGKICK while the first is still being read, and 2.8 of VU1's events run
+  no program, which is PATH1 reading at its pace. The loop would need PATH1's pace inside it,
+  and would leave for the 81 interrupts a frame.
+- **So it's worth designing, for SotC first.** There it can take most of the 10 seconds the
+  ceiling above gives, which is 57% of real speed to about 75%; GT4's gain depends on the
+  GIF's other paths, which are stage 5 if they're anything.
+
 *Held by:* `~realtime` and `benchmark --realtime`'s scores, the census, and for 1 and 4 the capture
 replays: a chain of captured programs run both ways, the GS's writes compared. *First:* stage 1,
 the largest and simplest, built crude to bound it.
