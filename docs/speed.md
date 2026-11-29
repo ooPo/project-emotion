@@ -25,16 +25,37 @@ Every realtime frame is the playable machine's but Shadow of the Colossus's, whi
 unlikeness of 0.000 (`scripts/outcome.py`). The reference runs games at 8% to 17% of real speed,
 on one thread, and isn't meant to be fast.
 
-## The rule
+## The rules
 
-A change for speed in the reference or the playable machine gives the same results: the unit
-tests, the JIT against the interpreter, every probe suite, the system checks and the scenes'
-frames. It's bounded before it's built, by switching the work off or doing it crudely and wrongly
-to see the most it could save, and kept if the scene it aims at gains 5% or more, or less where
-it makes the code simpler. What's built and falls short is kept as a diff in
-[experiments/](../experiments/README.md), not in the tree. The realtime machine is where
-exactness may be traded: each departure is a named licence, weighed by its gain against its
-complexity and against how far it moves the run from the playable machine's.
+Rewritten on 2026-11-29, with Naomi, after the profiles had been flat for a fortnight and three
+estimates in a day had come in high.
+
+**The target.** In the two heavy scenes, every stage under 1.00 host seconds for a second of
+the guest's, and the stages working at once ("Stages", below). A change is weighed by how much
+of what's left of that it covers, and the work on a scene is done when it's there.
+
+**The exact machines give the same results.** A change for speed in the reference or the
+playable machine leaves the unit tests, the JIT against the interpreter, every probe suite, the
+system checks and the scenes' frames as they were. Nothing is traded there.
+
+**A bound is the work switched off, or done crudely.** A change is bounded before it's built,
+to see the most it could save. Time sorted from a profile into what a change would keep and
+what it would drop is an estimate, and is called one: three of those were two to five times
+too high.
+
+**The bar is 5% of the change's own stage,** where that stage is over 1.00 or the scene's
+longest, and less where the change makes the code simpler. Changes that share one mechanism
+are counted together. The run's own gain is still measured and written down beside it; a
+stage that isn't the longest shows nothing in the run until the longest is shorter.
+
+**What falls short comes out, and is kept as a diff** in
+[experiments/](../experiments/README.md), with one exception: an exact change, small, that
+lowers its stage and not yet the run stays in, as it's waiting for the other stage. One that
+adds a mechanism and lowers no stage comes out.
+
+**The realtime machine is where exactness may be traded.** Each departure is a named licence,
+weighed by its gain, by stage and by run, against its complexity and against how far it moves
+the run from the playable machine's ([realtime-mode.md](realtime-mode.md)).
 
 ## What gave it
 
@@ -128,9 +149,7 @@ What it says:
 - **And the run is well over the longest stage in both,** 1.69 against 1.17 and 1.59 against
   1.31: the stages take turns. That's the other half, where they meet
   ([overlap.md](overlap.md)).
-- **The bar by stage.** A change that's exact, or that makes the code simpler, is worth having
-  for 5% of its own stage where that stage is over 1.00 or the longest. One that adds a
-  mechanism is still weighed by the run.
+- **The bar is by stage** ("The rules", above).
 
 ## Where a guest second goes
 

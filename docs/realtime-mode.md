@@ -52,8 +52,9 @@ written down here, switched on in `make_realtime()` and nowhere else, and each w
   census's games.
 
 **What a licence must give** is weighed three ways: its gain, against the complexity it adds or
-takes away, and against how far it moves the run from the playable machine's. In the exact
-machines the bar is 5%, or less where a change makes the code simpler. In realtime it's lower, as
+takes away, and against how far it moves the run from the playable machine's. The gain is
+stated by stage as well as by run (speed.md, "The rules"). In the exact
+machines the bar is 5% of the change's own stage, or less where a change makes the code simpler. In realtime it's lower, as
 speed is what the machine is for: a licence that's a setting or a few lines, and whose divergence
 is next to none, is worth a gain of a few percent; one that adds a mechanism, or changes what a
 game does, must give much more. Candidates, by what's known of them:
