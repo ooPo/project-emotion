@@ -160,6 +160,27 @@ then runs.
   is the cheapest part alone: the commonest shape in SotC done by hand, 17% of programs,
   measured before anything general is built.
 
+*Done by hand, 2026-11-28, and left there*
+(`experiments/2026-11-28/sotc-shapes-by-hand.diff`). SotC's commonest shapes are one family, a
+vertex list: a V4-32 header at TOPS, n positions and perhaps n normals as V3-32, n texture
+coordinates as V2-16 with the row added, n colours as unsigned V4-8, then MSCNT, with n from 3
+up. Recognised by its code words in the FIFO and unpacked from it in one call, with VIF1 left
+as the codes one by one leave it:
+
+- **It takes 74% of programs' codes,** 6.36 million of 8.54 million, and every frame is the
+  same to the bit as without it.
+- **It gives 4%:** 59.8% of real speed to 62.2%, the graphics side's 24.4 seconds to 22.1. So
+  VIF1's work for those programs was about 4 seconds and doing it whole saves a little over
+  half; for every shape, perhaps 3 seconds and 5% to 6%, not the 10% to 12% estimated.
+- **Two cheaper things gave less.** The rest of a quadword unpacked in one call where it now
+  goes a word at a time: under 1%, and it changes the playable machine's frame.
+- **So it isn't built.** Done generally it's a recorder and a plan for each shape, a second
+  way through every UNPACK that must leave VIF1's state as the first does, for about 5% in
+  the two games with few shapes and little in GT4. What's left of the graphics side's cost in
+  SotC, with VIF1's part bounded at 3 seconds of 24, is VU1's own code (a third of the
+  thread), the GIF's packets and the GS's writes; and under all of it the floor the EE sets
+  (above).
+
 ### C. A second path, held to the first as the JIT is to the interpreter
 
 **C7. A bulk graphics executor.** In realtime, VIF1, VU1 and PATH1 take a DMA chain and run it

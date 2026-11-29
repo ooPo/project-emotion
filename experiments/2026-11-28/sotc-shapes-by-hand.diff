@@ -1,0 +1,230 @@
+diff --git a/src/sim/channel.h b/src/sim/channel.h
+index d1495bf..841f54d 100644
+--- a/src/sim/channel.h
++++ b/src/sim/channel.h
+@@ -78,6 +78,9 @@ public:
+ 
+     // Whether the next item to be taken was marked.
+     bool front_marked() const { return !empty() && items_[head_].marked; }
++    // An experiment's: the item `ahead` of the front, without taking it, and whether it's marked.
++    const T& peek(std::size_t ahead) const { return items_[(head_ + ahead) % capacity()].value; }
++    bool peek_marked(std::size_t ahead) const { return items_[(head_ + ahead) % capacity()].marked; }
+ 
+     // Takes `count` items off the front unread, as a writer's own record of what it sent does
+     // once the reader has taken them.
+diff --git a/src/sim/port.h b/src/sim/port.h
+index b11ae0e..14cce20 100644
+--- a/src/sim/port.h
++++ b/src/sim/port.h
+@@ -40,6 +40,8 @@ public:
+     std::optional<T> try_pop() { return channel().try_pop(); }
+     bool empty() const { return channel().empty(); }
+     bool front_marked() const { return channel().front_marked(); }
++    const T& peek(std::size_t ahead) const { return channel().peek(ahead); }
++    bool peek_marked(std::size_t ahead) const { return channel().peek_marked(ahead); }
+     std::size_t size() const { return channel().size(); }
+     bool connected() const { return channel_ != nullptr; }
+     void set_on_data(std::function<void()> callback) { channel().set_on_data(std::move(callback)); }
+diff --git a/src/vif/vif.cpp b/src/vif/vif.cpp
+index fe43b11..19c84e1 100644
+--- a/src/vif/vif.cpp
++++ b/src/vif/vif.cpp
+@@ -1,3 +1,5 @@
++#include <cstdio>
++#include <cstdlib>
+ #include "vif/vif.h"
+ 
+ #include "common/bits.h"
+@@ -159,6 +161,19 @@ void Vif::attach() {
+     };
+ }
+ 
++namespace {
++const bool shapes_on = std::getenv("PS2EMU_SHAPES") != nullptr;
++struct ShapesTaken {
++    u64 count = 0;
++    ~ShapesTaken() {
++        if (count != 0) {
++            std::fprintf(stderr, "probe: %llu shapes taken whole\n", (unsigned long long)count);
++        }
++    }
++    void operator++() { ++count; }
++} shapes_taken;
++} // namespace
++
+ void Vif::schedule(Tick delay) {
+     event_ = scheduler_.schedule(scheduler_.now() + delay, pump_event_);
+ }
+@@ -299,6 +314,15 @@ void Vif::pump() {
+             continue;
+         }
+ 
++        // An experiment (granularity.md, B6): Shadow of the Colossus's commonest shapes, a
++        // vertex list's four or five UNPACKs, done whole.
++        if (shapes_on && span_cycles_ != 0 && receiving_ == Receiving::Command && next_word_ < 4 &&
++            words_[next_word_] == 0x6C018000 && !fill_pending_) {
++            if (const u32 taken = try_shape(limit - moved)) {
++                moved += taken - 1;
++                continue;
++            }
++        }
+         if (!process(words_[next_word_])) {
+             return leave(); // Whatever it's waiting for wakes this, or a retry does.
+         }
+@@ -317,6 +341,144 @@ void Vif::pump() {
+     schedule(moved * ticks_per_ee_cycle);
+ }
+ 
++// The codes 6C018000 (a V4-32 at TOPS), 68nn8001 and perhaps 68nn8002 (n V3-32s), 05000001,
++// 65nn800k (n V2-16s, the row added), 05000000, 6Enn C00k+1 (n unsigned V4-8s), all there in the
++// FIFO: unpacked straight from it, leaving VIF1 as the codes one by one would. Returns the
++// words taken, or 0 for anything else.
++u32 Vif::try_shape(u32 room) {
++    constexpr u32 most_vectors = 32;
++    std::array<u32, 6 + 2 * (1 + 3 * most_vectors) + 2 * (2 + most_vectors) + 4> stream;
++    if (write_length_ == 0 || write_length_ > cycle_length_) {
++        return 0;
++    }
++    // What's there: the rest of this quadword, and those behind it up to a DMA tag.
++    u32 available = 4 - next_word_;
++    for (u32 lane = next_word_; lane < 4; ++lane) {
++        stream[lane - next_word_] = words_[lane];
++    }
++    std::size_t peeked = 0;
++    const auto more = [&] {
++        if (peeked >= input.size() || input.peek_marked(peeked) || available + 4 > stream.size()) {
++            return false;
++        }
++        const u128& quadword = input.peek(peeked++);
++        std::memcpy(stream.data() + available, quadword.words.data(), 16);
++        available += 4;
++        return true;
++    };
++    const auto have = [&](u32 words) {
++        while (available < words) {
++            if (!more()) {
++                return false;
++            }
++        }
++        return true;
++    };
++
++    if (!have(7)) {
++        return 0;
++    }
++    const u32 first = stream[5];
++    const u32 n = (first >> 16) & 0xFF;
++    if ((first & 0xFF00FFFF) != 0x68008001 || n == 0 || n > most_vectors) {
++        return 0;
++    }
++    u32 at = 5 + 1 + 3 * n;
++    if (!have(at + 1)) {
++        return 0;
++    }
++    const bool second = stream[at] == (0x68008002 | n << 16);
++    const u32 normals = at;
++    if (second) {
++        at += 1 + 3 * n;
++    }
++    const u32 k = second ? 3 : 2;
++    const u32 total = at + 1 + (1 + n) + 1 + (1 + n);
++    if (total > room || !have(total + 1)) {
++        return 0;
++    }
++    const u32 texels = at + 1;
++    const u32 colours = texels + 1 + n + 1;
++    if (stream[at] != 0x05000001 || stream[texels] != (0x65008000 | n << 16 | k) ||
++        stream[texels + 1 + n] != 0x05000000 ||
++        stream[colours] != (0x6E00C000 | n << 16 | (k + 1))) {
++        return 0;
++    }
++
++    const auto memory = unit_.data().bytes();
++    const u32 wrap = static_cast<u32>(memory.size() - 1);
++    const u32 skip = cycle_length_ - write_length_;
++    u32 address = 0;
++    u32 cycle = 0;
++    const auto begin = [&](u32 immediate) {
++        address = (immediate & ten_bits) + tops_;
++        cycle = 0;
++    };
++    const auto write = [&](const std::array<u32, 4>& fields) {
++        std::memcpy(memory.data() + (address * quadword_size & wrap), fields.data(), 16);
++        if (++cycle == write_length_) {
++            address += skip;
++            cycle = 0;
++        }
++        ++address;
++    };
++    // A V3-32's fourth field is the next word, where its third is in the same 64 bits.
++    const auto threes = [&](u32 code_at) {
++        begin(stream[code_at]);
++        for (u32 i = 0; i < n; ++i) {
++            const u32 from = code_at + 1 + 3 * i;
++            const bool together = (next_word_ + from + 2) % 2 == 0;
++            write({stream[from], stream[from + 1], stream[from + 2],
++                   together ? stream[from + 3] : 0});
++        }
++    };
++
++    begin(stream[0]);
++    write({stream[1], stream[2], stream[3], stream[4]});
++    threes(5);
++    if (second) {
++        threes(normals);
++    }
++    begin(stream[texels]);
++    for (u32 i = 0; i < n; ++i) {
++        const u32 word = stream[texels + 1 + i];
++        const u32 x = static_cast<u32>(static_cast<s32>(static_cast<s16>(word & 0xFFFF)));
++        const u32 y = static_cast<u32>(static_cast<s32>(static_cast<s16>(word >> 16)));
++        write({x + row_[0], y + row_[1], x + row_[2], y + row_[3]});
++    }
++    begin(stream[colours]);
++    for (u32 i = 0; i < n; ++i) {
++        const u32 word = stream[colours + 1 + i];
++        write({word & 0xFF, (word >> 8) & 0xFF, (word >> 16) & 0xFF, word >> 24});
++    }
++
++    // VIF1 as the last of them leaves it.
++    mode_ = 0;
++    code_ = stream[colours];
++    receiving_ = Receiving::Command;
++    unpack_components_ = 4;
++    unpack_element_bits_ = 8;
++    unpack_masked_ = false;
++    unpack_unsigned_ = true;
++    unpack_address_ = address;
++    unpack_cycle_ = cycle;
++    unpack_writes_left_ = 0;
++    unpack_bytes_.clear();
++    words_left_ = 0;
++    word_index_ = n;
++    interrupt_after_ = false;
++
++    // And the stream after them: the quadwords they were in are taken.
++    u32 lane = next_word_ + total;
++    while (lane > 4 || (lane == 4 && false)) {
++        words_ = input.try_pop()->words;
++        lane -= 4;
++    }
++    next_word_ = lane;
++    ++shapes_taken;
++    return total;
++}
++
+ bool Vif::process(u32 word) {
+     switch (receiving_) {
+     case Receiving::Command: return execute(word);
+diff --git a/src/vif/vif.h b/src/vif/vif.h
+index 89bb799..61b9685 100644
+--- a/src/vif/vif.h
++++ b/src/vif/vif.h
+@@ -111,6 +111,7 @@ private:
+     bool stalled() const { return interrupt_stall_ || force_break_ || code_error_; }
+ 
+     void start_core(std::optional<u32> address);
++    u32 try_shape(u32 room);
+     void advance_feed(Tick at);
+     Tick feed_ready(Tick at);
+     void feed_take(Tick at);

@@ -213,6 +213,7 @@ agree with the first: realtime's kind of work, not the reference's.
 | VU1's operands kept in host form across a region | About 1.6 s of 36.4 s left to save, for a second version of every block |
 | VU1 in longer bursts; ACC kept in a register | No difference |
 | Data moved coarsely but exactly: VIF1, PATH1 and the GIF in larger steps | 6.3% of Shadow of the Colossus's graphics work at most |
+| VIF1's codes before a program recognised by shape and unpacked whole | By hand for Shadow of the Colossus's commonest family: exact, 74% of programs, 4% |
 | VU1's programs taking no guest time | Shadow of the Colossus a third slower: the EE meets the graphics side sooner and more often |
 | A lag on what the graphics side sends the EE | The games wait for those signals, so they slow by as much in guest time |
 

@@ -29,6 +29,12 @@ counts for each VU1 program are in granularity.md, C7, "Stage 4, counted".
 `code-shapes-probe.diff` (on 531eaa4): the VIF codes VIF1 runs up to each MSCAL, MSCALF or
 MSCNT, hashed without their data, and how often each such shape comes: granularity.md, B6.
 
+`sotc-shapes-by-hand.diff` (on 1820125, `PS2EMU_SHAPES=1`, realtime): SotC's commonest family
+of shapes, a vertex list's four or five UNPACKs before an MSCNT, recognised by its code words
+and unpacked straight from the FIFO in one call. Takes 6.36 million of 8.54 million programs'
+codes; the frames are the same to the bit; 59.8% to 62.2% of real speed (two rounds each, one
+build), the graphics side's 24.4 seconds to 22.1. Not built generally: granularity.md, B6.
+
 ## 2026-11-27 (docs/jit-ir.md, traces)
 
 `vu-mac-deferred.diff` (on 9cec914): VU arithmetic's MAC kept as two narrowed vectors, the sticky
