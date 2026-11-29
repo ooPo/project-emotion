@@ -17,6 +17,11 @@ starts and ends, INTC's raises by line, remote reads and writes by address, the 
 its flags, VIF1's interrupt. The two heavy scenes, realtime, 20 guest seconds: the tables in
 realtime-mode.md.
 
+`transfer-times-probe.diff` (on 946acdf): the EE's time at each start and end of DMA channels 1
+and 2, and at each of VIF1's and the GS's interrupts, as `probe:` lines.
+`experiments/models/transfer_lengths.py <run.log>` reads them: each frame's transfer against
+the frame before's. The figures are in realtime-mode.md, "A time guessed from the frame before".
+
 ## 2026-11-27 (docs/jit-ir.md, traces)
 
 `vu-mac-deferred.diff` (on 9cec914): VU arithmetic's MAC kept as two narrowed vectors, the sticky

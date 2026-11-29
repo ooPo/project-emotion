@@ -286,6 +286,40 @@ time only the graphics side's work yields. What could:
   serial, SotC reaches real speed only if the graphics side's 25.5 seconds become 10.6, which
   is 2.4 times; overlapped by a frame, 1.3 times would do.
 
+**A time guessed from the frame before: how wrong it would be**
+(`experiments/2026-11-28/transfer-times-probe.diff`, `experiments/models/transfer_lengths.py`;
+realtime, 20 guest seconds; EE cycles, of which a field is 4,915,200):
+
+| | SotC | GT4 |
+|---|---|---|
+| Transfers to VIF1 | 832 | 1,198 |
+| A transfer's length, on average | 3.71 million, 0.75 of a field | 2.09 million, 0.43 |
+| From one start to the next | 1.44 fields | 1.00 |
+| Its length against the one before: median | 12,600 (0.33%) | 6,700 (0.37%) |
+| 9 in 10 within | 42,500 (1.2%) | 82,000 (2.7%) |
+| 99 in 100 within | 84,800 | 185,000 |
+| The worst | 1.86 million | 389,000 |
+| VIF1's interrupts in a transfer | none | 29 to 85 |
+| Frames with as many as the one before | | 927 of 1,197 |
+| An interrupt's gap from the last, against the frame before's: median | | 0 |
+| 9 in 10 within | | 780 |
+| 99 in 100 within | | 7,750 |
+
+- **A frame is very like the one before.** Half the time the guess for the list's end would be
+  within a third of a percent, 13,000 cycles, which is less than the lookahead the realtime
+  machine already runs with (16,384). GT4's marks repeat better still: the gap from one of
+  VIF1's interrupts to the next is the same to the cycle as a frame before in more than half
+  of them, since the same program runs on the same amount of data.
+- **The tail is where it would show.** One frame in a hundred is out by 85,000 cycles in SotC,
+  about a fiftieth of a field, and the worst, where the scene changes, by a third of a field.
+  GT4 has a different number of marks from the frame before in 270 frames of 1,197, and for
+  those there's no guess to make from position alone.
+- **SotC's frames are one field or two, 1.44 on average,** so the game is already missing
+  vblanks by a margin that the transfer's length decides. A guess a fiftieth of a field out
+  will sometimes move a frame from one side of a vblank to the other, which changes that
+  frame's length by a whole field. How often is the next thing to count, and it's the
+  divergence this licence would have.
+
 ## Beyond settings
 
 Every licence so far is a setting on the playable machine, and settings can only turn its fine
