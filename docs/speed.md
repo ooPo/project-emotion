@@ -186,6 +186,36 @@ in five, and be heard at the same times with the promise as without, twenty runs
 The EE is still held 9 seconds in Gran Turismo 4, now all but one of them behind the graphics
 side: that's the 81 stops a frame, where VIF1 may interrupt at any cycle.
 
+### What still holds Gran Turismo 4's EE
+
+Counted on 2026-11-29, with two lines of logging in the clock that aren't kept: each time the
+leader is held, behind whom, at what guest time and for how long; and each message the
+graphics side sends it, with its time.
+
+The EE is held 8.0 seconds in 20 behind the graphics side. In those 20 seconds the graphics
+side sends it 385,000 messages: 97,700 are VIF1's interrupts, the game's 81 stops a frame, and
+288,000 are VIF1 and the GIF saying how much they've taken of what the DMAC sent them, so that
+it knows it has room.
+
+| Of the 8.0 seconds held, the time when | Nothing at all was coming | No interrupt was coming |
+|---|---|---|
+| for more than 4,096 cycles | 5.6 s | 7.5 s |
+| for more than the lookahead, 16,384 | 1.7 s | 6.1 s |
+| for more than 65,536 | none | 2.9 s |
+
+- **What the EE is waiting out is mostly not the interrupts.** For 6.7 of the 8.0 seconds the
+  next thing to come was a word about what had been taken, not an interrupt.
+- **So a promise about VIF1's interrupts alone, as the GS now makes about its own, is worth
+  1.7 seconds at the most,** a twentieth of the run. It would be exact: VIF1 interrupts only
+  at a code with the interrupt bit, and whether one is in what it holds can be known.
+- **With the words about room gone as well, 6.1 seconds,** nearly a fifth of the run. Those
+  can't simply go: the DMAC's channel is the EE's, a list is three or four times what the
+  queue to VIF1 holds, and when the channel ends is something a game can see. In the realtime
+  machine the list could be queued whole, as [overlap.md](overlap.md) has it for Shadow of the
+  Colossus, with the channel's end told by rule; Gran Turismo 4 reads that channel's CHCR
+  twice a frame, where Shadow of the Colossus reads it 116,000 times, so it has less to lose
+  by it. That and the promise together are the next thing to bound.
+
 ### The thread that draws
 
 Looked at on 2026-11-29, as the longest stage in both heavy scenes. It's the GPU renderer's
