@@ -57,6 +57,21 @@ public:
         ++size_;
         return true;
     }
+    // As many of a run from another domain's writer as fit, in order, as that would take each
+    // in turn. Returns how many.
+    std::size_t push_remote_run_quietly(std::span<const T> values, bool marked) {
+        const std::size_t count = std::min(values.size(), room());
+        const Tick now = scheduler_.now();
+        std::size_t at = head_ + size_;
+        for (std::size_t i = 0; i < count; ++i, ++at) {
+            if (at >= capacity()) {
+                at -= capacity();
+            }
+            items_[at] = {values[i], now, true, marked};
+        }
+        size_ += count;
+        return count;
+    }
     void tell_pushed() {
         if (reader_ != nullptr) {
             std::exchange(reader_, nullptr)->wake(scheduler_.now());

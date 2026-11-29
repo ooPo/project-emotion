@@ -266,7 +266,14 @@ u32 Clock::add_stream(Scheduler& to, std::function<bool(const u128&)> accept,
     stream_domains_.push_back(domain_of(to).index);
     streams_.push_back(std::move(accept));
     streams_accepted_.push_back(std::move(accepted));
+    streams_run_.emplace_back();
     return static_cast<u32>(streams_.size() - 1);
+}
+
+void Clock::set_stream_run(u32 stream,
+                           std::function<std::size_t(std::span<const u128>)> accept_run) {
+    assert(!started_);
+    streams_run_[stream] = std::move(accept_run);
 }
 
 void Clock::arrive(Domain& from, const Domain& to, const Message& message) {
@@ -523,6 +530,19 @@ void Clock::deliver(Domain& domain, Tick now) {
             ItemQueue& items = domain.pending_items[sender];
             const auto& accept = streams_[target];
             bool any = false;
+            // A stream that can takes the message's items in one go, as many as it has room
+            // for; they're together in the queue.
+            if (const auto& accept_run = streams_run_[target];
+                accept_run && !det_log::on && current().count > 1) {
+                const std::size_t taken = accept_run(
+                    std::span<const u128>{items.items.data() + items.head, current().count});
+                if (taken > 0) {
+                    any = true;
+                    items.pop(taken);
+                    current().count -= static_cast<u32>(taken);
+                    current().sequence += taken;
+                }
+            }
             while (current().count > 0 && accept(items.front())) {
                 any = true;
                 det_log::note(static_cast<det_log::Stream>(det_log::delivered_0 + domain.index),

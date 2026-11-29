@@ -134,10 +134,12 @@ marked:
 | Gran Turismo 4 | 1.76 | 1.10* | 1.03 | 0.78 | 0.47 | 0.86 | 0.15 |
 | the same, the GS quiet but for its writes | 1.65 | 1.12* | 1.03 | 0.83 | 0.47 | 0.87 | 0.15 |
 | and DMA bursts sent as runs | 1.47 | 0.91 | 1.03* | 0.80 | 0.47 | 0.86 | 0.15 |
+| and taken in as runs | 1.44 | 0.88 | 0.99* | 0.79 | 0.47 | 0.86 | 0.15 |
 | Shadow of the Colossus | 1.47 | 0.85 | 1.22* | 0.52 | 0.64 | 0.87 | 0.12 |
 | the same, UNPACKs done whole | 1.40 | 0.85 | 1.12* | 0.53 | 0.63 | 0.86 | 0.12 |
 | and the GS quiet but for its writes | 1.37 | 0.84 | 1.14* | 0.53 | 0.62 | 0.87 | 0.11 |
 | and DMA bursts sent as runs | 1.33 | 0.71 | 1.13* | 0.54 | 0.62 | 0.88 | 0.12 |
+| and taken in as runs | 1.31 | 0.70 | 1.10* | 0.53 | 0.63 | 0.92 | 0.12 |
 | Tekken Tag | 0.73 | 0.69* | 0.13 | 0.23 | 0.26 | 0.40 | 0.11 |
 
 Before that, at `8407059`, drawing was one stage and the longest in both heavy scenes: 1.17 in
@@ -149,11 +151,11 @@ graphics side 1.29*, the GS 0.79 and drawing 1.18; Shadow of the Colossus 2.00, 
 
 What it says:
 
-- **One stage is over 1.00 in each heavy scene now, where three were: the graphics side,** at
-  1.03 in Gran Turismo 4 and 1.13 in Shadow of the Colossus.
-- **And each run is well over its longest stage,** 1.47 against 1.03 and 1.33 against 1.13:
+- **Every stage of Gran Turismo 4 is under 1.00 now, and one of Shadow of the Colossus's is
+  over: the graphics side, at 1.10.** Three were over in each on 2026-11-29's morning.
+- **And each run is well over its longest stage,** 1.44 against 0.99 and 1.31 against 1.10:
   the stages take turns. That's the other half, where they meet
-  ([overlap.md](overlap.md)), and in Gran Turismo 4 it's most of what's left.
+  ([overlap.md](overlap.md)), and in Gran Turismo 4 it's now all of what's left.
 - **The bar is by stage** ("The rules", above).
 
 ### The EE held by a GS that had nothing to say
@@ -262,9 +264,16 @@ The EE's stage is a fifth shorter in Gran Turismo 4 and under 1.00 for the first
 run 12% faster; in the playable machine it goes from 1.84 to 1.66. The graphics side is now
 that scene's longest stage, at 1.03.
 
+**And taken in as a run on the other side** (`Clock::set_stream_run`,
+`Channel::push_remote_run_quietly`): the clock hands a message's quadwords to the reader's
+channel in one go, as many as it has room for, where it asked the channel about each. Exact
+again. The graphics side goes from 1.03 to 0.99 in Gran Turismo 4, under 1.00, and from 1.13
+to 1.10 in Shadow of the Colossus; the runs from 1.47 to 1.44 and 1.33 to 1.31. With that
+every stage of Gran Turismo 4 is under 1.00, and what's left of its run, 1.44, is its stages
+taking turns.
+
 What's left on the EE's list there, each exact and none tried: the FPU's branches compiled
-and not handed to the interpreter; the unaligned loads and stores likewise; and the same trip
-for each quadword on the other side, where the graphics domain takes them in.
+and not handed to the interpreter, and the unaligned loads and stores likewise.
 
 ### The thread that draws
 

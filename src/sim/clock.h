@@ -222,6 +222,14 @@ private:
         std::vector<u128> items;
         std::size_t head = 0;
 
+        void pop(std::size_t count) {
+            head += count;
+            if (head == items.size()) {
+                items.clear();
+                head = 0;
+            }
+        }
+
         const u128& front() const { return items[head]; }
         void pop() {
             if (++head == items.size()) {
@@ -296,6 +304,9 @@ private:
     void arrive(Domain& from, const Domain& to, const Message& message);
 
 public:
+    // A way for a stream to take a run of items at once, as many as it has room for, in place
+    // of its accept for each. Before the first run.
+    void set_stream_run(u32 stream, std::function<std::size_t(std::span<const u128>)> accept_run);
     // A run of items to one stream at one time, as send() of each in turn.
     void send_run(u32 from, u32 stream, std::span<const u128> items);
 
@@ -323,6 +334,7 @@ private:
     std::vector<Handler> handlers_;
     std::vector<std::function<bool(const u128&)>> streams_;
     std::vector<std::function<void()>> streams_accepted_;
+    std::vector<std::function<std::size_t(std::span<const u128>)>> streams_run_;
     std::vector<u32> stream_domains_; // Each stream's reader's domain
 
     // Every publish and every new target bumps progress, which waiting threads watch.

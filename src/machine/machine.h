@@ -250,6 +250,9 @@ public:
                     return inbox->try_push_remote_quietly(item, false);
                 },
                 tell);
+            clock->set_stream_run(stream, [inbox = to.channel_](std::span<const u128> items) {
+                return inbox->push_remote_run_quietly(items, false);
+            });
             const u32 marked_stream = clock->add_stream(
                 *machine_.schedulers_[receiver],
                 [inbox = to.channel_](const u128& item) {
