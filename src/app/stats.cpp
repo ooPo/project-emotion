@@ -47,6 +47,10 @@ void print_stats(const Ps2& ps2, Tick guest, std::chrono::nanoseconds wall) {
     const double drawn = seconds(drawing.drawing);
     std::println("stats: drawing   {} threads, {:.2f} s of work, {:.1f}% of each thread",
                  drawing.threads, drawn, share(drawn / drawing.threads));
+    if (drawing.preparing.count() != 0) {
+        std::println("stats: preparing {:.2f} s of work, {:.1f}% of its thread",
+                     seconds(drawing.preparing), share(seconds(drawing.preparing)));
+    }
 
     if (clock) {
         // Why the EE's domain waited: held back by a follower too far behind, counted by the one

@@ -54,7 +54,8 @@ so its frames are held to the same hashes. It takes the timing of a one-thread r
 frame change with it depends on how promptly the domains hear from each other.
 
 After the runs comes a table of stages: for each scene, the host seconds each of the EE, the
-graphics side (VIF1, VU1 and the GIF), the GS's registers, the thread that draws, and the IOP
+graphics side (VIF1, VU1 and the GIF), the GS's registers, the threads that make draws ready
+and that draw them, and the IOP
 works for a second of the guest's, apart from its waits for the others. The EE's is less what it
 spends at a read of another domain, waiting for it; the GS's less what it waits for drawing. A
 run can't take less than its longest stage, marked, and takes the sum of those that take turns:
@@ -99,7 +100,8 @@ RESULTS = WORK / "results.csv"
 RESULT_COLUMNS = ["when", "commit", "benchmark", "layout", "engine", "lookahead", "seconds", "speed",
                   "pictures_per_second", "ee", "iop", "graphics", "gs", "drawing_wait", "drawing",
                   "hash", "whole_seconds", "peak_megabytes", "licences", "unlikeness",
-                  "guest_seconds", "ee_own", "iop_own", "graphics_own", "gs_own", "drawing_work"]
+                  "guest_seconds", "ee_own", "iop_own", "graphics_own", "gs_own", "drawing_work",
+                  "preparing_work"]
 
 # A run whose process takes this much longer than the time it reports, or holds this much memory,
 # is doing work the speed doesn't show, as drawing that fell behind once did, unseen.
@@ -341,6 +343,8 @@ def measure(benchmark, layout, jit, lookahead, realtime=False, licences=None):
             reads_waiting = float(found[1])
         elif found := re.match(r"stats: drawing +\d+ threads, ([\d.]+) s of work", line):
             result["stages"]["drawing"] = float(found[1])
+        elif found := re.match(r"stats: preparing +([\d.]+) s of work", line):
+            result["stages"]["prepare"] = float(found[1])
         if found := re.match(r"stats: (\w+) +running +[\d.]+ s +([\d.]+)%", line):
             result["running"][found[1]] = float(found[2])
             if waited := re.search(r"of its running ([\d.]+) s waiting for drawing", line):
@@ -359,7 +363,7 @@ def measure(benchmark, layout, jit, lookahead, realtime=False, licences=None):
     return result
 
 
-STAGES = ["EE", "graphics", "GS", "drawing", "IOP"]
+STAGES = ["EE", "graphics", "GS", "prepare", "drawing", "IOP"]
 
 
 def print_stages(rows):
@@ -533,7 +537,8 @@ def main():
                                      round(scored[1], 4) if scored else "",
                                      round(r["guest_seconds"], 3),
                                      *(round(r["stages"].get(stage, 0.0), 2)
-                                       for stage in ("EE", "IOP", "graphics", "GS", "drawing"))])
+                                       for stage in ("EE", "IOP", "graphics", "GS", "drawing",
+                                                     "prepare"))])
 
     print_stages(stage_rows)
 

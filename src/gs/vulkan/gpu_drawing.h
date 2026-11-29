@@ -61,13 +61,23 @@ private:
         std::shared_ptr<const GsClutLoad> clut_load;
         std::shared_ptr<const Task> task{};
         VramPages pages{};
+        // Where in the run of jobs it came with the preparing thread left the draw as the GPU
+        // takes it, or none for one the CPU draws. Kept beside the jobs, not in them, so that a
+        // job stays small for the GS's thread to hand over.
+        u32 prepared = not_prepared;
+        static constexpr u32 not_prepared = ~u32{0};
     };
 
     void enqueue(Job job);
     void run(const std::stop_token& stop);
+    // The preparing thread: everything the GS submits passes through it in order, and it makes
+    // each draw ready for the shader, which is most of what drawing costs the CPU, so that the
+    // drawing thread is left the batches and the GPU. Nothing waits on it but that thread.
+    void prepare(const std::stop_token& stop);
 
     // On the drawing thread.
-    void draw(const GsPrimitive& primitive, const std::shared_ptr<const GsClut>& clut);
+    void draw(const GsPrimitive& primitive, const std::shared_ptr<const GsClut>& clut,
+              const GpuPrimitive* prepared);
     void upload(const GsUpload& upload);
     void load_clut(const GsClutLoad& load);
     void bring_everything_back();
@@ -129,8 +139,18 @@ private:
     std::condition_variable_any work_ready_;
     std::condition_variable done_;
     std::vector<Job> queue_;
-    std::size_t submitted_ = 0; // Only the GS's thread uses this.
-    std::size_t completed_ = 0;
+    std::vector<GpuPrimitive> queue_prepared_; // What queue_'s draws index, under mutex_ too
+    // What the GS's thread and the preparing thread share has lines of the cache to itself, away
+    // from what the drawing thread writes.
+    alignas(64) std::mutex prepare_mutex_;
+    std::condition_variable_any prepare_ready_;
+    std::vector<Job> to_prepare_;
+    std::atomic<std::size_t> waiting_to_prepare_{0}; // to_prepare_'s size, to look at unlocked
+    bool preparer_busy_ = false;    // It has jobs it hasn't passed on yet; under prepare_mutex_
+    bool preparer_asleep_ = false;  // Under prepare_mutex_
+    std::atomic<s64> preparing_{0}; // Nanoseconds the preparing thread has worked
+    alignas(64) std::size_t submitted_ = 0;              // Only the GS's thread uses this.
+    alignas(64) std::atomic<std::size_t> completed_ = 0; // Changed under mutex_; the GS's looks
 
     // Tasks set aside until the pages they read come back from the GPU, so that this thread goes
     // on drawing meanwhile, and the copies they read. A copy holds the pages that were on the
@@ -155,5 +175,6 @@ private:
     std::atomic<std::chrono::nanoseconds::rep> drawing_{0};
     std::chrono::nanoseconds waiting_{}; // Only the GS's thread uses this.
 
-    std::jthread thread_; // Declared last, so that it stops before anything it uses goes away
+    std::jthread thread_; // Declared last, so that they stop before anything they use goes away
+    std::jthread preparer_;
 };

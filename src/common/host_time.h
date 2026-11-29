@@ -50,3 +50,13 @@ private:
     }
 #endif
 };
+
+// A moment's pause for a thread that's looking again for something another is about to give
+// it, which is cheaper for both than sleeping and being woken.
+inline void relax_cpu() {
+#if defined(__x86_64__) || defined(__i386__)
+    __builtin_ia32_pause();
+#elif defined(__aarch64__)
+    asm volatile("yield");
+#endif
+}

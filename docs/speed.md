@@ -121,18 +121,22 @@ seconds each thread works for a second of the guest's, apart from its waits for 
 A run can't take less than its longest stage, and takes the sum of those that take turns. Real
 time wants every stage under 1.00 and the stages working at once.
 
-The realtime machine, at `8407059`, the longest stage marked:
+The realtime machine, at the commit that gave drawing a second thread, the longest stage
+marked:
 
-| Scene | The run | EE | Graphics side | GS's registers | Drawing | IOP |
-|---|---|---|---|---|---|---|
-| Katamari | 0.66 | 0.24 | 0.51* | 0.08 | 0.28 | 0.10 |
-| Disgaea | 0.18 | 0.08 | 0.02 | 0.05 | 0.12* | 0.12 |
-| Sonic | 0.26 | 0.18* | 0.02 | 0.05 | 0.08 | 0.11 |
-| FFX's film | 0.77 | 0.57* | 0.29 | 0.22 | 0.35 | 0.13 |
-| FFX's ruins | 0.80 | 0.52* | 0.41 | 0.23 | 0.35 | 0.14 |
-| Gran Turismo 4 | 1.69 | 1.08 | 1.02 | 0.72 | 1.17* | 0.15 |
-| Shadow of the Colossus | 1.59 | 0.86 | 1.27 | 0.46 | 1.31* | 0.12 |
-| Tekken Tag | 0.74 | 0.69* | 0.13 | 0.21 | 0.52 | 0.11 |
+| Scene | The run | EE | Graphics side | GS's registers | Making draws ready | Drawing | IOP |
+|---|---|---|---|---|---|---|---|
+| Katamari | 0.66 | 0.24 | 0.51* | 0.08 | 0.05 | 0.25 | 0.10 |
+| Disgaea | 0.19 | 0.08 | 0.02 | 0.06 | 0.04 | 0.09 | 0.12* |
+| Sonic | 0.26 | 0.19* | 0.02 | 0.04 | 0.00 | 0.08 | 0.11 |
+| FFX's film | 0.78 | 0.58* | 0.29 | 0.23 | 0.12 | 0.24 | 0.13 |
+| FFX's ruins | 0.81 | 0.54* | 0.41 | 0.23 | 0.13 | 0.23 | 0.14 |
+| Gran Turismo 4 | 1.76 | 1.10* | 1.03 | 0.78 | 0.47 | 0.86 | 0.15 |
+| Shadow of the Colossus | 1.47 | 0.85 | 1.22* | 0.52 | 0.64 | 0.87 | 0.12 |
+| Tekken Tag | 0.73 | 0.69* | 0.13 | 0.23 | 0.26 | 0.40 | 0.11 |
+
+Before that, at `8407059`, drawing was one stage and the longest in both heavy scenes: 1.17 in
+Gran Turismo 4, whose run was 1.69, and 1.31 in Shadow of the Colossus, whose run was 1.59.
 
 And the playable machine's two heavy scenes: Gran Turismo 4 1.89, with the EE 1.08, the
 graphics side 1.29*, the GS 0.79 and drawing 1.18; Shadow of the Colossus 2.00, with 1.36,
@@ -140,15 +144,12 @@ graphics side 1.29*, the GS 0.79 and drawing 1.18; Shadow of the Colossus 2.00, 
 
 What it says:
 
-- **In both heavy scenes the longest stage is now the thread that draws,** which had never been
-  looked at: it was beside the graphics side and under it until the spans and the EE's waiting
-  came down.
-- **Three stages are over 1.00 in each.** Gran Turismo 4 wants 8% off the EE, 2% off the
-  graphics side and 15% off drawing; Shadow of the Colossus 21% off the graphics side and 24%
-  off drawing, with the EE already under.
-- **And the run is well over the longest stage in both,** 1.69 against 1.17 and 1.59 against
-  1.31: the stages take turns. That's the other half, where they meet
-  ([overlap.md](overlap.md)).
+- **Two stages are over 1.00 in each heavy scene now, where three were.** Gran Turismo 4
+  wants 9% off the EE and 3% off the graphics side; Shadow of the Colossus 18% off the
+  graphics side, with everything else under.
+- **And each run is well over its longest stage,** 1.76 against 1.10 and 1.47 against 1.22:
+  the stages take turns. That's the other half, where they meet
+  ([overlap.md](overlap.md)), and in Gran Turismo 4 it's now most of what's left.
 - **The bar is by stage** ("The rules", above).
 
 ### The thread that draws
@@ -179,7 +180,34 @@ into batches and hands them to the GPU.
 
 So the stage is the right size for two, and the second half wants a thread that nothing waits
 on: draws made ready on a thread of their own between the GS and the GPU's, or the gradients
-made cheaper where their values fit in 64 bits. Neither is tried.
+made cheaper where their values fit in 64 bits.
+
+**Built, 2026-11-29: a thread that makes draws ready** (`GpuDrawing::prepare`). Everything the
+GS submits passes through it in order; it makes each draw into what the shader takes and
+hands them on, 64 at a time, to the drawing thread, which is left the batches and the GPU.
+Exact: every frame and check is as it was. In the realtime machine:
+
+| | Drawing before | Making ready | Drawing | The GS's registers | The run |
+|---|---|---|---|---|---|
+| Shadow of the Colossus | 1.31 | 0.64 | 0.87 | 0.46 to 0.52 | 1.59 to 1.47 |
+| Gran Turismo 4 | 1.17 | 0.47 | 0.86 | 0.72 to 0.78 | 1.69 to 1.76 |
+| Tekken Tag | 0.52 | 0.26 | 0.40 | 0.21 to 0.23 | 0.74 to 0.73 |
+
+- **Drawing is under 1.00 in both heavy scenes,** and no longer the longest stage of either:
+  that's now the graphics side in Shadow of the Colossus (1.22) and the EE in Gran Turismo 4
+  (1.10).
+- **Shadow of the Colossus is 8% faster, 68% of real speed; Gran Turismo 4 is 4% slower.** The
+  two halves together are more than the one was (1.51 for 1.31, and 1.33 for 1.17), for the
+  handing on, and the GS's own stage is up by 0.06 in both. Where drawing held the run up, as
+  in Shadow of the Colossus, that's well spent; in Gran Turismo 4, whose run is held by how
+  its stages take turns and not by drawing, it's a cost until that's dealt with. The other
+  scenes are within 1%.
+- **Three things it needed, each found by a scene getting slower.** A draw as the shader takes
+  it is kept beside the queue's jobs, not in them, or the GS's thread pays for handing over
+  jobs five times the size. The GS's thread looks at how much is in flight without taking the
+  drawing thread's lock. And what isn't a draw goes straight to the drawing thread when the
+  preparing thread has nothing in hand: a wait for drawing to finish otherwise wakes two
+  sleeping threads in turn, which cost Tekken Tag, whose EE waits so 13,000 times, 8%.
 
 ## Where a guest second goes
 

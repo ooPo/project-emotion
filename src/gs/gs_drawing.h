@@ -85,6 +85,8 @@ public:
         std::chrono::nanoseconds drawing{};
         std::chrono::nanoseconds waiting{};
         u32 threads = 1;
+        // Making draws ready for the GPU, where that has a thread of its own.
+        std::chrono::nanoseconds preparing{};
     };
     virtual HostTime host_time() const = 0;
 };

@@ -29,11 +29,7 @@ constexpr Tick waiting_for_room = std::numeric_limits<Tick>::max() - 1;
 constexpr int spins_before_sleeping = 1 << 14;
 
 void relax() {
-#if defined(__x86_64__) || defined(__i386__)
-    __builtin_ia32_pause();
-#elif defined(__aarch64__)
-    asm volatile("yield");
-#endif
+    relax_cpu();
 }
 
 bool before(const auto& a, const auto& b) {

@@ -26,9 +26,16 @@ GpuDrawing::GpuDrawing(std::unique_ptr<VulkanContext> context, Vram& vram)
         name_this_thread("gpu");
         run(stop);
     }};
+    preparer_ = std::jthread{[this](const std::stop_token& stop) {
+        name_this_thread("gpu prepare");
+        prepare(stop);
+    }};
 }
 
 GpuDrawing::~GpuDrawing() {
+    preparer_.request_stop();
+    prepare_ready_.notify_all();
+    preparer_.join();
     thread_.request_stop();
     work_ready_.notify_all();
     thread_.join();
@@ -38,17 +45,100 @@ GpuDrawing::~GpuDrawing() {
 
 // Waits first while too much is in flight, as GsDrawing says.
 void GpuDrawing::enqueue(Job job) {
-    {
+    // Looked at without the lock, which the other two threads hold in turn: the count only
+    // rises, so at worst this waits where it needn't quite have.
+    if (submitted_ - completed_.load(std::memory_order_acquire) >= most_in_flight) {
         std::unique_lock lock{mutex_};
-        if (submitted_ - completed_ >= most_in_flight) {
-            const auto started = ::HostTime::now();
-            done_.wait(lock, [this] { return submitted_ - completed_ < most_in_flight; });
-            waiting_ += ::HostTime::now() - started;
+        const auto started = ::HostTime::now();
+        done_.wait(lock, [this] { return submitted_ - completed_ < most_in_flight; });
+        waiting_ += ::HostTime::now() - started;
+    }
+    // Anything but a draw goes straight to the drawing thread when the preparing thread has
+    // nothing in hand, as everything before it has then gone on: a wait for drawing to finish
+    // would otherwise wake two sleeping threads in turn where it used to wake one.
+    // The preparing thread is woken only if it's asleep, which it puts off for a moment after
+    // its last job: a wake for every draw cost the GS's thread more than handing the draw over.
+    bool wake = false;
+    bool direct = false;
+    {
+        const std::lock_guard lock{prepare_mutex_};
+        direct = job.kind != Job::Kind::draw && to_prepare_.empty() && !preparer_busy_;
+        if (!direct) {
+            to_prepare_.push_back(std::move(job));
+            waiting_to_prepare_.store(to_prepare_.size(), std::memory_order_release);
+            wake = preparer_asleep_;
         }
-        queue_.push_back(std::move(job));
     }
     ++submitted_;
-    work_ready_.notify_one();
+    if (direct) {
+        {
+            const std::lock_guard lock{mutex_};
+            queue_.push_back(std::move(job));
+        }
+        work_ready_.notify_one();
+    } else if (wake) {
+        prepare_ready_.notify_one();
+    }
+}
+
+// Draws go on a few at a time, so that the drawing thread isn't kept waiting for a long run of
+// them to be ready.
+void GpuDrawing::prepare(const std::stop_token& stop) {
+    constexpr std::size_t at_a_time = 64;
+    std::vector<Job> jobs;
+    std::vector<GpuPrimitive> ready;
+    for (;;) {
+        // More usually comes within microseconds, so it looks for a moment before sleeping.
+        constexpr int looks_before_sleeping = 4096;
+        for (int look = 0; look < looks_before_sleeping &&
+                           waiting_to_prepare_.load(std::memory_order_acquire) == 0;
+             ++look) {
+            relax_cpu();
+        }
+        {
+            std::unique_lock lock{prepare_mutex_};
+            preparer_asleep_ = true;
+            const bool woken =
+                prepare_ready_.wait(lock, stop, [this] { return !to_prepare_.empty(); });
+            preparer_asleep_ = false;
+            if (!woken) {
+                return;
+            }
+            std::swap(jobs, to_prepare_);
+            waiting_to_prepare_.store(0, std::memory_order_release);
+            preparer_busy_ = true;
+        }
+        for (std::size_t from = 0; from < jobs.size(); from += at_a_time) {
+            const std::size_t to = std::min(jobs.size(), from + at_a_time);
+            const auto started = ::HostTime::now();
+            ready.clear();
+            for (std::size_t i = from; i < to; ++i) {
+                Job& job = jobs[i];
+                if (job.kind == Job::Kind::draw && !targets_alias(job.primitive)) {
+                    job.prepared = static_cast<u32>(ready.size());
+                    ready.push_back(*gpu_primitive_of(job.primitive, 0));
+                }
+            }
+            preparing_.fetch_add((::HostTime::now() - started).count(), std::memory_order_relaxed);
+            {
+                const std::lock_guard lock{mutex_};
+                const auto base = static_cast<u32>(queue_prepared_.size());
+                queue_prepared_.insert(queue_prepared_.end(), ready.begin(), ready.end());
+                for (std::size_t i = from; i < to; ++i) {
+                    if (jobs[i].prepared != Job::not_prepared) {
+                        jobs[i].prepared += base;
+                    }
+                    queue_.push_back(std::move(jobs[i]));
+                }
+            }
+            work_ready_.notify_one();
+        }
+        jobs.clear();
+        {
+            const std::lock_guard lock{prepare_mutex_};
+            preparer_busy_ = false;
+        }
+    }
 }
 
 void GpuDrawing::submit(const GsPrimitive& primitive, std::shared_ptr<const GsClut> clut) {
@@ -105,7 +195,8 @@ bool GpuDrawing::idle() const {
 }
 
 GsDrawing::HostTime GpuDrawing::host_time() const {
-    return {std::chrono::nanoseconds{drawing_.load(std::memory_order_relaxed)}, waiting_, 1};
+    return {std::chrono::nanoseconds{drawing_.load(std::memory_order_relaxed)}, waiting_, 1,
+            std::chrono::nanoseconds{preparing_.load(std::memory_order_relaxed)}};
 }
 
 // --- The drawing thread ---
@@ -113,6 +204,7 @@ GsDrawing::HostTime GpuDrawing::host_time() const {
 // Takes everything waiting at once, so that a busy GS doesn't lock for every primitive.
 void GpuDrawing::run(const std::stop_token& stop) {
     std::vector<Job> jobs;
+    std::vector<GpuPrimitive> prepared;
     for (;;) {
         {
             std::unique_lock lock{mutex_};
@@ -140,13 +232,17 @@ void GpuDrawing::run(const std::stop_token& stop) {
                 continue;
             }
             std::swap(jobs, queue_);
+            std::swap(prepared, queue_prepared_);
         }
         const auto started = ::HostTime::now();
         std::size_t done = 0;
         for (const Job& job : jobs) {
             ++done;
             switch (job.kind) {
-            case Job::Kind::draw: draw(job.primitive, job.clut); break;
+            case Job::Kind::draw:
+                draw(job.primitive, job.clut,
+                     job.prepared != Job::not_prepared ? &prepared[job.prepared] : nullptr);
+                break;
             case Job::Kind::upload: upload(*job.upload); break;
             case Job::Kind::clut_load: load_clut(*job.clut_load); break;
             case Job::Kind::finish: bring_everything_back(); break;
@@ -165,6 +261,7 @@ void GpuDrawing::run(const std::stop_token& stop) {
         }
         done_.notify_all();
         jobs.clear();
+        prepared.clear();
     }
 }
 
@@ -336,7 +433,8 @@ void GpuDrawing::bring_everything_back() {
     cpu_owns_.store(true, std::memory_order_release);
 }
 
-void GpuDrawing::draw(const GsPrimitive& primitive, const std::shared_ptr<const GsClut>& clut) {
+void GpuDrawing::draw(const GsPrimitive& primitive, const std::shared_ptr<const GsClut>& clut,
+                      const GpuPrimitive* prepared) {
     if (needs_cpu(primitive)) {
         bring_everything_back();
         software_.draw(primitive, vram_, *clut);
@@ -354,7 +452,7 @@ void GpuDrawing::draw(const GsPrimitive& primitive, const std::shared_ptr<const 
     if (reads.overlaps(targets) && samples_own_targets(primitive)) {
         flush();
         gpu_.snapshot(reads);
-        GpuPrimitive alone = *gpu_primitive_of(primitive, 0);
+        GpuPrimitive alone = *prepared;
         alone.flags |= GpuPrimitive::textures_from_snapshot;
         const GsClut copy = *clut;
         const auto found = on_gpu_cluts_.find(clut.get());
@@ -375,7 +473,8 @@ void GpuDrawing::draw(const GsPrimitive& primitive, const std::shared_ptr<const 
         flush();
     }
 
-    batch_.push_back(*gpu_primitive_of(primitive, batch_clut(clut)));
+    batch_.push_back(*prepared);
+    batch_.back().clut_index = batch_clut(clut);
     batch_primitives_.push_back(primitive);
     drawn_pages_.add(targets);
     read_pages_.add(reads);
