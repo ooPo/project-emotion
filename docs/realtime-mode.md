@@ -89,7 +89,7 @@ from the start, each realtime run against the playable machine's run of the same
 Each licence's divergence goes in a table here, by scene and game, as its bound and gain do.
 
 **As built, 2026-11-28.** `ps2emu --realtime --licences <names>` takes only the licences named
-(`lookahead`, `path1`, `unpack`, `steps`; `all`; `none`, which is the playable machine exactly,
+(`lookahead`, `path1`, `unpack`, `steps`, and since then `span`; `all`; `none`, which is the playable machine exactly,
 and is checked to be). `scripts/benchmark --licences` runs the scenes so, and `--each-licence`
 runs them with none, each alone, all but each, and all, and prints the table below. Every run of
 the benchmark writes a frame each second of the scene (`--frames`), and a realtime run is scored
@@ -128,8 +128,8 @@ What it says:
 - **So the worst frame alone isn't the score to judge by.** A worst of 0.05 with a mean under
   0.005 is a moment inside one frame; a mean that rises is the game doing something else.
 
-**The span, 2026-11-28** (`--licences ...,span`, granularity.md, C7, stage 4; not taken by
-`--realtime` alone yet): VIF1 and VU1 run across programs in one event, each program whole at
+**The span, 2026-11-28** (`RealtimeLicences::vif1_span_cycles`, 1,024 cycles; granularity.md,
+C7, stage 4): VIF1 and VU1 run across programs in one event, each program whole at
 its MSCAL. With the other four: SotC 57.4% to 60.7%, FFX's ruins 121.8% to 126.6%, GT4 as it
 was; frames within 0.000 of the playable machine's in SotC, and the same in the other two.
 

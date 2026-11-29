@@ -338,8 +338,7 @@ seconds). For each VU1 program:
 **Stage 4 built and measured, 2026-11-28: a twentieth, not a third.** The span below is in
 (`Vif::set_span`, `VuCore::start_whole`, `RealtimeLicences::vif1_span_cycles`), with 4b, PATH2
 straight into the GIF inside a span, which the first try showed it needs: DIRECT's retries
-were most of the pump's wakings left. It's a licence that `--licences span` takes and
-`--realtime` alone doesn't, until it's decided.
+were most of the pump's wakings left. It's a licence of realtime's, at 1,024 cycles, kept on 2026-11-28 (below).
 
 | Realtime, of real speed | Without | Span 1,024 | Span 4,096 | Span 16,384 |
 |---|---|---|---|---|
@@ -366,9 +365,10 @@ were most of the pump's wakings left. It's a licence that `--licences span` take
   read at; a span starts the next at the word's time. The span's is the truer, and the two
   agree for any program longer than the words before the next, as SotC's and GT4's are.
 
-By the rule the design set, under a third of the estimate, it comes out again; by the rule
-for licences (realtime-mode.md), 6% for about 150 lines and no divergence seen is worth
-having. Which, is to be decided. Either way the finding stands: **what's left of the graphics
+By the rule the design set, under a third of the estimate, it would have come out again; by
+the rule for licences (realtime-mode.md), 6% for about 150 lines and no divergence seen is
+worth having, and Naomi kept it: few lines, no divergence, worth its cost. At 1,024 cycles,
+which gives what 4,096 does with less put out of order. The finding stands either way: **what's left of the graphics
 side's cost is its own work at the grain the games use it,** 8.5 million programs of 391
 cycles, and the next thing that would take a real part of it is doing that work in fewer,
 larger pieces: UNPACKs compiled by shape (B5), a program and its codes recognised as one

@@ -210,12 +210,16 @@ agree with the first: realtime's kind of work, not the reference's.
 ## The realtime machine
 
 `--realtime` is the playable machine with licences ([realtime-mode.md](realtime-mode.md)), and is
-as deterministic as the other two. Two are taken:
+as deterministic as the other two. Five are taken, each switched alone by `--licences`
+(realtime-mode.md has each one's gain and what it moves):
 
 - **A lookahead of 16,384 EE cycles** rather than 8,192: 2% to 11%, every frame the playable
   machine's. At 32,768 Gran Turismo 4's race began 15 seconds early, which only the frame showed.
 - **Coarser steps** for VIF1, VU1's bursts, PATH1, the GIF and the DMAC: with the lookahead,
   the table at the top.
+- **PATH1 straight into the GIF,** and **VIF1's UNPACKs in bulk:** 3% to 6% each.
+- **VIF1 and VU1 in spans** of 1,024 cycles, since 2026-11-28: 6% in Shadow of the Colossus,
+  4% in Final Fantasy X's ruins, nothing in Gran Turismo 4.
 
 ## The plan, agreed 2026-11-28
 
