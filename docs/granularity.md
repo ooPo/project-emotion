@@ -357,8 +357,41 @@ were most of the pump's wakings left. It's a licence of realtime's, at 1,024 cyc
   the work for each code and each word, the pump's loop, an UNPACK set up for five vectors, a
   kick begun for 22 quadwords, which a loop does as an event did. An event costs about 70
   nanoseconds here, not 300.
-- **A span as long as the lookahead is far slower** (44%), which isn't explained; at 1,024
-  cycles it gives what it gives at 4,096.
+- **A span as long as the lookahead is far slower** (44%); at 1,024 cycles it gives what it
+  gives at 4,096. Explained the same day, below: the two sides stop working at once.
+
+**Why a long span is slow, 2026-11-28.** SotC, realtime, 20 guest seconds, by the span's
+length, with the lookahead at 16,384 cycles:
+
+| Span | The run | The EE running | held | Graphics running | waiting for the EE |
+|---|---|---|---|---|---|
+| 256 | 33.0 s | 25.0 s | 7.5 s | 24.2 s | 8.2 s |
+| 1,024 | 33.0 s | 25.2 s | 7.3 s | 23.9 s | 8.5 s |
+| 4,096 | 33.5 s | 25.4 s | 7.6 s | 24.2 s | 8.8 s |
+| 8,192 | 35.0 s | 25.3 s | 9.3 s | 23.6 s | 11.3 s |
+| 12,288 | 37.9 s | 25.3 s | 12.2 s | 24.4 s | 13.5 s |
+| 16,384 | 45.6 s | 25.1 s | 20.1 s | 23.3 s | 21.7 s |
+| 32,768 | 50.3 s | 25.3 s | 24.7 s | 23.9 s | 26.4 s |
+| 4,096, the lookahead 65,536 | 32.0 s | 25.1 s | 6.7 s | 23.7 s | 8.1 s |
+
+- **Neither side does more work; they stop doing it at once.** Each thread runs as long
+  whatever the span. What grows is each waiting for the other, and it's the span against the
+  lookahead that decides it: 4,096 under a lookahead of 65,536 is as fast as any.
+- **The EE's spinning is work, 16 seconds of it.** While the graphics side draws a frame the
+  EE reads channel 1's CHCR 116,000 times, and each read costs the host what any guest code
+  does. A span does its cycles' work at the time it starts. The EE may run a lookahead past
+  that and is then held; when the span's work is done, the graphics side's next event is a
+  span on, and it can't fire until the EE has spun its way there. With the span under the
+  lookahead the EE always has room to spin while the graphics side works; at the lookahead
+  and past it they take turns.
+- **So SotC's run is the EE's own work, and then the longer of the graphics side's work and
+  the EE's spinning:** 9.4 + max(23.9, 16) = 33.3 seconds, which is what's measured, and at a
+  span of 32,768, 9.4 + 23.9 + 17 = 50.3, which is too.
+- **Which puts a floor under everything on the graphics side.** However fast it gets, the run
+  takes 9.4 + 16 = 25.4 seconds for 20 of the guest's, 79% of real speed, until the spinning
+  costs less. The poll skip that the EE has doesn't take this loop (`poll loops skipped 0` in
+  `--stats`); when it was tried it gave nothing, because the graphics side was the longer.
+  It isn't yet, but it's 8 seconds away, and anything that takes those makes the skip matter.
 - **One time does differ,** which the test found: a program over before VIF1 has read as far
   as the next MSCAL. An event at a time, realtime's pump has run ahead to that MSCAL, found
   the program still running, and is woken at its end, before the time the MSCAL's word was

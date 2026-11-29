@@ -3123,6 +3123,21 @@ code and word whichever way it's reached ([granularity.md](granularity.md), C7, 
 cheapest test of the guess would have been the count that came after: events a program,
 times what an event costs, which was 0.3 microseconds of the 1.2.
 
+### A wait that spins is work, and it only hides while something longer runs beside it
+
+*Observed.* VIF1 and VU1 run in spans of 16,384 cycles made Shadow of the Colossus a quarter
+slower, where 1,024 made it 6% faster, with each thread doing the same work in both. The game
+spins on a DMA channel's CHCR while its frame is drawn, 116,000 reads a frame, and that
+spinning costs the host 16 seconds in 20 of the guest's. It had never shown, because the
+graphics side's 24 seconds run beside it. A span as long as the lookahead does its work at
+the time it starts, the EE is held a lookahead past that, and when the span is done the EE
+must spin on to its end before the graphics side may go on: the two take turns, and the 16
+seconds are added where they had been hidden ([granularity.md](granularity.md), "Why a long
+span is slow").
+
+**Lesson:** a cost that overlaps a larger one reads as free until the larger shrinks or the
+overlap goes. Before making one side of a pair faster, find what the other side costs alone.
+
 ## Still unexplained
 
 Each part's open questions are kept with what's known of it:
