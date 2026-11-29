@@ -35,7 +35,8 @@ public:
     bool start_run(EeInterpreter& interpreter, EeState& state, bool may_skip);
     // Before each instruction: a loop is only armed while it's running.
     void fetched(u32 address) {
-        if (loop_ && (address < loop_->start || address > loop_->branch + 4)) {
+        if (loop_ && (address < loop_->start || address > loop_->branch + 4) &&
+            (address < callee_start_ || address > callee_end_)) {
             loop_.reset();
         }
     }
@@ -60,6 +61,10 @@ public:
     // at a timer's next tick, in ticks, or IoDevice::never: the EE wakes by then.
     u64 wake_at() const { return wake_at_; }
     void watch_remote_reads(EeEngine::ReadCount count) { remote_reads_ = std::move(count); }
+    // The realtime machine's licence: loops that ask through a call (find_ee_call_poll_loop)
+    // are skipped too. Where such a loop leaves depends on where a pass was when the wait
+    // ended, by a few cycles, which the playable machine's frames show.
+    void follow_calls(bool follow) { follow_calls_ = follow; }
 
     // A pass can span runs, so the armed loop goes into saved states.
     void serialize(StateArchive& archive);
@@ -97,6 +102,11 @@ private:
 
     Bus& bus_;
     std::optional<ArmedLoop> loop_;
+    // The routine an armed loop calls, if it waits through a call; not saved, so a loop armed
+    // when a state was taken is dropped at the call and found again on its next pass.
+    bool follow_calls_ = false;
+    u32 callee_start_ = 1;
+    u32 callee_end_ = 0;
     std::vector<Read> reads_;
     std::optional<KnownPoll> known_;
     EeEngine::ReadCount remote_reads_;

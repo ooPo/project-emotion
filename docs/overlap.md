@@ -251,6 +251,9 @@ EE's idle, the graphics side's hold behind the EE, the GS behind the graphics si
 run can't be shorter than the longest stage, about 24 seconds, 83%, and each step towards it
 is a relaxation with its own rule to state and check.
 
+*Built the same day, as two licences of realtime's that find their loops by shape and not by
+address (realtime-mode.md, "The EE's waiting made cheap"): SotC 60.0% to 63.8%.*
+
 What's cheap and stands alone is the first row but one: **the two skips, 5%, with no change to
 how the machine keeps time.** The wait on CHCR needs the poll skip to follow a call; the idle
 thread needs a turn shown to leave the machine as it found it, or a licence not to run it.

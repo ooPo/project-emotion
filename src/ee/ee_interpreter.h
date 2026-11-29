@@ -5,6 +5,7 @@
 #include "ee/ee_engine.h"
 #include "ee/ee_mmu.h"
 #include "ee/ee_poll_skip.h"
+#include "ee/ee_spinning_thread.h"
 #include "ee/ee_timing.h"
 #include "vu/vector_unit.h"
 
@@ -53,7 +54,17 @@ public:
         if (poll_skip_ && remote_reads_) {
             poll_skip_->watch_remote_reads(remote_reads_);
         }
+        if (poll_skip_) {
+            poll_skip_->follow_calls(follow_call_polls_);
+        }
     }
+    void follow_call_polls(bool follow) override {
+        follow_call_polls_ = follow;
+        if (poll_skip_) {
+            poll_skip_->follow_calls(follow);
+        }
+    }
+    void skip_spinning_threads(bool skip) override { skip_spinning_ = skip; }
 
     u64 run(EeState& state, u64 max_cycles) override;
     bool ended_idle() const override { return ended_idle_; }
@@ -135,7 +146,8 @@ public:
     }
 
     Counts counts() const override {
-        Counts counts{{"idle loops skipped", idle_skips_}};
+        Counts counts{{"idle loops skipped", idle_skips_},
+                      {"spinning threads stopped", spinning_stops_}};
         if (poll_skip_) {
             std::ranges::copy(poll_skip_->counts(), std::back_inserter(counts));
         }
@@ -212,6 +224,11 @@ private:
     ReadCount remote_reads_;
     u64 skipped_cycles_ = 0;
     u64 idle_skips_ = 0;
+    bool follow_call_polls_ = false;
+    bool skip_spinning_ = false;
+    EeSpinningThread spinning_; // Not saved: after a load, a thread is seen to spin afresh
+    u64 spinning_stops_ = 0;
+    bool stop_spinning_thread(EeState& state, EeOp op, u32 address, bool in_delay_slot);
     u32 executing_ = 0; // The address of the running instruction
     u32 data_tlb_hint_ = 0;
 

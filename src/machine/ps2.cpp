@@ -357,6 +357,8 @@ std::optional<RealtimeLicences> licences_named(std::string_view list) {
                            .path1_direct = false,
                            .vif1_bulk_unpack = false,
                            .vif1_span_cycles = 0,
+                           .call_polls = false,
+                           .spinning_threads = false,
                            .granularity = PlayableSettings{}.granularity};
     if (list == "none") {
         return taken;
@@ -373,6 +375,10 @@ std::optional<RealtimeLicences> licences_named(std::string_view list) {
             taken.vif1_bulk_unpack = true;
         } else if (name == "steps") {
             taken.granularity = all.granularity;
+        } else if (name == "polls") {
+            taken.call_polls = true;
+        } else if (name == "idle") {
+            taken.spinning_threads = true;
         } else if (name == "span") {
             taken.vif1_span_cycles = RealtimeLicences::span_cycles;
         } else if (name.starts_with("span=")) {
@@ -400,6 +406,8 @@ Ps2 make_realtime(std::span<const u8> bios, const RealtimeSettings& settings) {
     Ps2 ps2 = make_playable(bios, playable);
     ps2.vif1.unpack_in_bulk(settings.licences.vif1_bulk_unpack);
     ps2.vif1.set_span(settings.licences.vif1_span_cycles);
+    ps2.ee.next_engine().follow_call_polls(settings.licences.call_polls);
+    ps2.ee.next_engine().skip_spinning_threads(settings.licences.spinning_threads);
     if (settings.licences.vif1_span_cycles != 0) {
         Gif& gif = ps2.gif;
         ps2.vif1.direct_to_gif = [&gif](const u128& quadword) {

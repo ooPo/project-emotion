@@ -2607,7 +2607,9 @@ each turn here runs the BIOS's exception handler three times and changes kernel 
 put back by the end of the turn, so a skip would have to show that a whole turn leaves memory as
 it was, but for the counter. And the scene is held up by the graphics side, not the EE, so the
 spinning costs host time the EE would only spend waiting. It's worth another look if the EE
-becomes what limits this game. The game's code was disassembled from a memory dump, kept out of
+becomes what limits this game. *(It did, a week on: with the graphics side's hold on the EE
+taken away, the loop's cost was what set the pace, and the realtime machine now leaves such a
+thread unrun: [realtime-mode.md](realtime-mode.md), "The EE's waiting made cheap".)* The game's code was disassembled from a memory dump, kept out of
 the repository and deleted after.
 
 ### Tekken Tag's JIT dispatch was a loop waiting on a timer

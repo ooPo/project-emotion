@@ -24,6 +24,8 @@ public:
     EeState& state() { return state_; }
 
     const EeEngine& engine() const { return *engine_; }
+    // The engine that will run next: the one set_engine() was given, if it hasn't taken over.
+    EeEngine& next_engine() { return next_engine_ ? *next_engine_ : *engine_; }
 
     // Takes effect at the next run, because the EE may be suspended inside the current engine.
     // The new engine continues from the same state.

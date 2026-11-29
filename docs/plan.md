@@ -115,9 +115,10 @@ the "Open" section of its page in `hardware/`.
 - Shadow of the Colossus and Gran Turismo 4 run at about half speed, with no single lever left
   in the exact machines. Since 2026-11-28 what it takes to reach real time is an experiment of
   its own, in the realtime machine, licence by licence ([the plan](speed.md#the-plan-agreed-2026-11-28)):
-  steps 1 to 3 are done, and VIF1 and VU1 run in spans; next is the EE a frame ahead of the
-  graphics side in Shadow of the Colossus, designed in [overlap.md](overlap.md) and not yet
-  built.
+  steps 1 to 3 are done, VIF1 and VU1 run in spans, and the EE's waiting is cheap. The EE a
+  frame ahead of the graphics side in Shadow of the Colossus is designed and bounded in
+  [overlap.md](overlap.md): its frame is four stages of a length, and each relaxation between
+  two of them uncovers the next.
 - Watching the picture on the GPU costs 16% while a recipe's step waits on it.
 - The display composed on the GPU and shown through a swapchain, which mostly saves CPU time.
 - The reference's own speed, 8% to 17% of real speed in games, which bounds the checks' boots

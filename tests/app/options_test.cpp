@@ -107,6 +107,11 @@ TEST_CASE("options: realtime's licences") {
         parse({"--realtime", "--licences", "span=8192", "demo.elf"})->licences->vif1_span_cycles ==
         8192);
     CHECK(parse({"--realtime", "--licences", "span=", "demo.elf"}).error() == 2);
+    const Options waits = *parse({"--realtime", "--licences", "polls,idle", "demo.elf"});
+    CHECK(waits.licences->call_polls);
+    CHECK(waits.licences->spinning_threads);
+    CHECK(!none.licences->call_polls);
+    CHECK(!none.licences->spinning_threads);
 }
 
 TEST_CASE("options: realtime's steps") {

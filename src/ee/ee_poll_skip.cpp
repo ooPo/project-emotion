@@ -72,13 +72,28 @@ void EePollSkip::read_status(EeState& state, u32 executing) {
         return;
     }
 
-    const auto loop = find(state, executing);
+    auto loop = find(state, executing);
+    if (!loop && follow_calls_) {
+        // Or a loop that asks through a call, which returns to the branch that closes it.
+        loop = find_ee_call_poll_loop(executing, state.gpr[31].words[0], [&](u32 address) {
+            const auto translation = translate(state, address, EeAccess::Fetch, fetch_hint_);
+            const u8* host =
+                translation && !translation->scratchpad ? bus_.host(translation->address) : nullptr;
+            std::optional<u32> word;
+            if (host != nullptr) {
+                word.emplace();
+                std::memcpy(&*word, host, sizeof(u32));
+            }
+            return word;
+        });
+    }
     if (!loop) {
         no_loop_at_ = executing;
         return;
     }
     const auto stable = [&](const EePollLoop::Load& load) {
-        const u32 address = state.gpr[load.base].words[0] + static_cast<u32>(load.offset);
+        const u32 address =
+            load.address.value_or(state.gpr[load.base].words[0] + static_cast<u32>(load.offset));
         const auto translation = translate(state, address, EeAccess::Load, data_hint_);
         return translation && (translation->scratchpad || bus_.host(translation->address) ||
                                pollable_register(translation->address));
@@ -86,6 +101,8 @@ void EePollSkip::read_status(EeState& state, u32 executing) {
 
     if (std::ranges::all_of(loop->loads, stable)) {
         loop_ = ArmedLoop{loop->start, loop->branch, loop->loads.size()};
+        callee_start_ = loop->callee_end != 0 ? loop->callee_start : 1;
+        callee_end_ = loop->callee_end;
         reads_.clear();
         reads_at_arm_ = remote_reads_ ? remote_reads_() : 0;
     }
@@ -212,6 +229,10 @@ void EePollSkip::serialize(StateArchive& archive) {
     ArmedLoop loop = loop_.value_or(ArmedLoop{});
     archive(armed, loop.start, loop.branch, loop.loads, reads_, reads_at_arm_);
     loop_ = armed ? std::optional{loop} : std::nullopt;
+    if (archive.loading()) {
+        callee_start_ = 1;
+        callee_end_ = 0;
+    }
 }
 
 void EePollSkip::serialize_none(StateArchive& archive) {

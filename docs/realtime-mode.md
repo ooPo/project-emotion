@@ -89,7 +89,8 @@ from the start, each realtime run against the playable machine's run of the same
 Each licence's divergence goes in a table here, by scene and game, as its bound and gain do.
 
 **As built, 2026-11-28.** `ps2emu --realtime --licences <names>` takes only the licences named
-(`lookahead`, `path1`, `unpack`, `steps`, and since then `span`; `all`; `none`, which is the playable machine exactly,
+(`lookahead`, `path1`, `unpack`, `steps`, and since then `span`, `polls` and `idle`; `all`;
+`none`, which is the playable machine exactly,
 and is checked to be). `scripts/benchmark --licences` runs the scenes so, and `--each-licence`
 runs them with none, each alone, all but each, and all, and prints the table below. Every run of
 the benchmark writes a frame each second of the scene (`--frames`), and a realtime run is scored
@@ -132,6 +133,29 @@ What it says:
 C7, stage 4): VIF1 and VU1 run across programs in one event, each program whole at
 its MSCAL. With the other four: SotC 57.4% to 60.7%, FFX's ruins 121.8% to 126.6%, GT4 as it
 was; frames within 0.000 of the playable machine's in SotC, and the same in the other two.
+
+**The EE's waiting made cheap, 2026-11-29** (`RealtimeLicences::call_polls` and
+`spinning_threads`; `polls` and `idle` to `--licences`; overlap.md has how they were found).
+
+- **Poll loops that ask through a call** (`find_ee_call_poll_loop`). The playable machine skips
+  a loop that only reads a status register until something can change it. Realtime also skips
+  one whose read is in a short routine it calls: a routine with no calls or stores of its
+  own, that only loads, does integer arithmetic and branches forward, and returns to a branch
+  that goes back to the call. It's a licence and not the playable machine's because where
+  such a loop leaves depends, by a few cycles, on where a pass was when the wait ended, and
+  the playable machine's frame of SotC shows it.
+- **A thread that only spins on system calls isn't run** (`EeSpinningThread`). A thread making
+  the same system calls from the same places with every general register the same, four
+  turns running, all of them GetThreadId, WaitSema, PollSema or SignalSema, with no interrupt
+  taken meanwhile, is stopped at its next call until an interrupt, and then run until it's
+  seen to spin again. What it gives up: anything such a thread counts in memory, as SotC's
+  idle thread counts its turns to read the clock every millionth.
+
+With the other five, SotC: with neither 60.0% of real speed; `polls` alone 59.6%, 2 million
+loops skipped, worst frame 0.006; `idle` alone 63.1%, the game's system calls 11 million to
+1.2 million, worst frame 0.001; both 63.8%, worst frame 0.001. The other seven scenes as they
+were: no thread is found spinning in any, and their frames are as before. The outcomes in
+`check-system` are the playable machine's.
 
 ## Bounds taken
 

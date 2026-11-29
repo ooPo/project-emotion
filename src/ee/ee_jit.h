@@ -57,6 +57,8 @@ public:
     }
     void forget_code() override;
     bool ended_idle() const override { return interpreter_.ended_idle(); }
+    void follow_call_polls(bool follow) override { interpreter_.follow_call_polls(follow); }
+    void skip_spinning_threads(bool skip) override { interpreter_.skip_spinning_threads(skip); }
     void watch_remote_reads(ReadCount count) override {
         interpreter_.watch_remote_reads(std::move(count));
     }

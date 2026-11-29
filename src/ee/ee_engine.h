@@ -64,6 +64,11 @@ public:
     // way. A run can stop anywhere, so this goes into saved states.
     virtual void serialize(StateArchive&) {}
 
+    // The realtime machine's licences (docs/realtime-mode.md): poll loops that ask through a
+    // call skipped as others are, and a thread that only spins on system calls not run.
+    virtual void follow_call_polls(bool) {}
+    virtual void skip_spinning_threads(bool) {}
+
     // Counts of what it did, by name, for reporting how the time went.
     using Counts = std::vector<std::pair<std::string_view, u64>>;
     virtual Counts counts() const { return {}; }

@@ -220,7 +220,7 @@ agree with the first: realtime's kind of work, not the reference's.
 ## The realtime machine
 
 `--realtime` is the playable machine with licences ([realtime-mode.md](realtime-mode.md)), and is
-as deterministic as the other two. Five are taken, each switched alone by `--licences`
+as deterministic as the other two. Seven are taken, each switched alone by `--licences`
 (realtime-mode.md has each one's gain and what it moves):
 
 - **A lookahead of 16,384 EE cycles** rather than 8,192: 2% to 11%, every frame the playable
@@ -230,6 +230,9 @@ as deterministic as the other two. Five are taken, each switched alone by `--lic
 - **PATH1 straight into the GIF,** and **VIF1's UNPACKs in bulk:** 3% to 6% each.
 - **VIF1 and VU1 in spans** of 1,024 cycles, since 2026-11-28: 6% in Shadow of the Colossus,
   4% in Final Fantasy X's ruins, nothing in Gran Turismo 4.
+- **The EE's waiting made cheap,** since 2026-11-29: poll loops that ask through a call
+  skipped, and a thread that only spins on system calls not run. 5% in Shadow of the
+  Colossus, which is the only scene with such a thread.
 
 ## The plan, agreed 2026-11-28
 

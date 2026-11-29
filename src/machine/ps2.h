@@ -154,6 +154,11 @@ struct RealtimeLicences {
     // --licences span=<cycles> takes another length.
     static constexpr u32 span_cycles = 1024;
     u32 vif1_span_cycles = span_cycles;
+    // The EE's waiting made cheap (overlap.md): poll loops that ask through a call skipped as
+    // the playable machine skips plain ones, and a thread that only spins on system calls not
+    // run. Together, SotC 60.6% to about 63.5% of real speed.
+    bool call_polls = true;
+    bool spinning_threads = true;
     // Coarser steps (granularity.md, A1): with the lookahead, SotC 45.5% to 50.5% of real speed,
     // GT4 47.3% to 55.2%, FFX's ruins 96.4% to 103.6%, the frames as before or differing by an
     // unlikeness of 0.000.

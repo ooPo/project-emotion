@@ -205,8 +205,29 @@ void EeInterpreter::spend(EeState& state, u32 cycles) {
     advance_ee_cycles(state, cycles);
 }
 
+// The realtime machine's licence: a system call from a thread that has been spinning isn't
+// made, and the run ends idle with the EE left at the call, to come to it again after whatever
+// interrupts it.
+bool EeInterpreter::stop_spinning_thread(EeState& state, EeOp op, u32 address, bool in_delay_slot) {
+    if (!skip_spinning_ || op != EeOp::Syscall || in_delay_slot || trace_hook_) {
+        return false;
+    }
+    if (!spinning_.about_to_call(state, address)) {
+        return false;
+    }
+    spinning_.not_made();
+    state.pc = address;
+    state.next_pc = address + 4;
+    skip_rest(0);
+    ++spinning_stops_;
+    return true;
+}
+
 bool EeInterpreter::execute_fetched(EeState& state, EeOp op, EeInstruction in, u32 address,
                                     bool in_delay_slot) {
+    if (stop_spinning_thread(state, op, address, in_delay_slot)) {
+        return false;
+    }
     if (raises_always(op)) {
         executing_ = address;
         if (timed_) {
@@ -326,6 +347,7 @@ void EeInterpreter::step(EeState& state) {
             spend(state, 1);
             state.timing.exception();
         }
+        spinning_.interrupted();
         take_ee_exception(state, EeException::Interrupt, address, in_delay_slot);
         return;
     }
@@ -352,6 +374,9 @@ void EeInterpreter::step(EeState& state) {
         state.pc = state.next_pc;
         state.next_pc += 4;
 
+        if (stop_spinning_thread(state, op, address, in_delay_slot)) {
+            return;
+        }
         if (raises_always(op)) {
             executing_ = address;
             if (timed_) {
