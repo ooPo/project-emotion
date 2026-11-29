@@ -270,6 +270,41 @@ public:
         return std::move(item.value);
     }
 
+    // Up to `most` items off the front at once, into `out`, as try_pop() of each in turn would
+    // take them: what's told of them is told at the same counts. Not for a reader that's a
+    // process. Returns how many.
+    std::size_t pop_run(T* out, std::size_t most) {
+        assert(!scheduler_.has_current());
+        const std::size_t count = std::min(most, size_);
+        if (count == 0) {
+            return 0;
+        }
+        std::size_t remote = 0;
+        std::size_t local_after = 0; // Local items after the last remote one need no telling
+        for (std::size_t i = 0; i < count; ++i) {
+            Item& item = items_[head_];
+            head_ = (head_ + 1) % capacity();
+            out[i] = std::move(item.value);
+            remote += item.remote ? 1 : 0;
+            local_after = item.remote ? 0 : local_after + 1;
+        }
+        size_ -= count;
+        if (writer_ != nullptr) {
+            std::exchange(writer_, nullptr)->wake(scheduler_.now());
+        }
+        if (on_room_) {
+            on_room_();
+        }
+        // What's been taken is told of at each threshold it reaches, as one item at a time would.
+        const std::size_t threshold = std::max<std::size_t>(capacity() / 8, 1);
+        while (remote > 0) {
+            const std::size_t step = std::min(remote, threshold - std::min(untold_, threshold - 1));
+            note_taken(step);
+            remote -= step;
+        }
+        return count;
+    }
+
     void push(T value) {
         Process& self = scheduler_.current();
 

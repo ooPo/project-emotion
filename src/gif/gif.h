@@ -60,6 +60,9 @@ public:
     // GIF holds what it writes until the call that wrote it ends.
     using GsWrite = std::array<u32, 4>;
     std::function<void(std::span<const GsWrite>)> on_gs_writes;
+    // An IMAGE packet's quadwords, each of which is its two halves written to HWREG in turn,
+    // for a GS in another domain to take as a run. Empty, they go as writes.
+    std::function<void(std::span<const u128>)> on_gs_image;
     // Sends what's held. The GIF's own calls do; a sender giving it quadwords directly does when
     // it's given all it will at that time.
     void send_writes();

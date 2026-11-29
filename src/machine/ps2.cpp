@@ -245,6 +245,17 @@ Ps2 make_ps2(std::span<const u8> bios, Tick lookahead, Ps2Layout layout) {
     gif.on_gs_writes = m.link_many(&gif, &gs, [&gs](const Clock::Arguments& write) {
         gs.write_register(static_cast<u8>(write[0]), (u64{write[2]} << 32) | write[1]);
     });
+    // And an IMAGE packet's quadwords go as themselves, half as many items as their writes.
+    if (auto post = m.link_many(&gif, &gs, [&gs](const Clock::Arguments& quadword) {
+            gs.write_register(Gs::reg_hwreg, (u64{quadword[1]} << 32) | quadword[0]);
+            gs.write_register(Gs::reg_hwreg, (u64{quadword[3]} << 32) | quadword[2]);
+        })) {
+        static_assert(sizeof(Clock::Arguments) == sizeof(u128));
+        gif.on_gs_image = [post](std::span<const u128> quadwords) {
+            post(std::span<const Clock::Arguments>{
+                reinterpret_cast<const Clock::Arguments*>(quadwords.data()), quadwords.size()});
+        };
+    }
     // Downloads come out of the GS by reading it, from the EE through the GIF's FIFO, or from
     // VIF1's channel, each waiting for the GS to stand at its time.
     const auto read_gs = [&gs, synchronize = m.synchronizer(&ee, &gs)] {

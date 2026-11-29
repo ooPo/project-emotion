@@ -40,6 +40,7 @@ template <class T> class Input {
 public:
     T pop() { return channel().pop(); }
     std::optional<T> try_pop() { return channel().try_pop(); }
+    std::size_t pop_run(T* out, std::size_t most) { return channel().pop_run(out, most); }
     bool empty() const { return channel().empty(); }
     bool front_marked() const { return channel().front_marked(); }
     const T& peek(std::size_t ahead) const { return channel().peek(ahead); }

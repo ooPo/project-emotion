@@ -308,3 +308,69 @@ TEST_CASE("a channel keeps each item's mark") {
     CHECK(to.try_pop() == 2);
     CHECK(!to.front_marked());
 }
+
+// A run pushed or popped at once is what the items one by one are: the same items, in order,
+// and for items from another domain's writer, the same words of what's been taken, at the
+// same counts.
+TEST_CASE("a run pushed or popped leaves what its items one by one do") {
+    struct Outcome {
+        std::vector<int> popped;
+        std::vector<std::size_t> told;
+        int rooms = 0;
+        bool operator==(const Outcome& other) const {
+            return popped == other.popped && told == other.told;
+        }
+    };
+    const auto run = [](bool in_runs, int from_another_domain) {
+        Scheduler scheduler;
+        Channel<int> channel{scheduler, "pipe", 16};
+        Outcome outcome;
+        channel.set_on_taken([&](std::size_t count) { outcome.told.push_back(count); });
+        channel.set_on_room([&] { ++outcome.rooms; });
+        int next = 0;
+        // Fill and drain it several times over, in pieces of 1 to 7.
+        for (int round = 0; round < 40; ++round) {
+            const std::size_t pushed = 1 + static_cast<std::size_t>(round * 5 % 7);
+            if (in_runs && from_another_domain == 0 && pushed <= channel.room()) {
+                std::array<int, 8> values;
+                for (std::size_t i = 0; i < pushed; ++i) {
+                    values[i] = next++;
+                }
+                channel.push_run(std::span<const int>{values.data(), pushed});
+            } else {
+                for (std::size_t i = 0; i < pushed && !channel.full(); ++i) {
+                    // Every third from the other domain, or all, or none.
+                    const bool remote =
+                        from_another_domain == 2 || (from_another_domain == 1 && next % 3 == 0);
+                    if (remote) {
+                        channel.try_push_remote(next++, false);
+                    } else {
+                        channel.try_push(next++);
+                    }
+                }
+            }
+            const std::size_t wanted = 1 + static_cast<std::size_t>(round * 3 % 6);
+            if (in_runs) {
+                std::array<int, 8> taken;
+                const std::size_t count = channel.pop_run(taken.data(), wanted);
+                outcome.popped.insert(outcome.popped.end(), taken.begin(), taken.begin() + count);
+            } else {
+                for (std::size_t i = 0; i < wanted && !channel.empty(); ++i) {
+                    outcome.popped.push_back(*channel.try_pop());
+                }
+            }
+        }
+        return outcome;
+    };
+
+    for (const int from_another_domain : {0, 1, 2}) {
+        CAPTURE(from_another_domain);
+        const Outcome one_by_one = run(false, from_another_domain);
+        const Outcome in_runs = run(true, from_another_domain);
+        CHECK(in_runs == one_by_one);
+        CHECK(one_by_one.popped.size() > 60);
+        CHECK(in_runs.rooms > 0);
+        CHECK(in_runs.rooms < one_by_one.rooms); // Told of room once a run
+    }
+    CHECK(run(false, 2).told.size() > 10); // Words of what was taken did go
+}

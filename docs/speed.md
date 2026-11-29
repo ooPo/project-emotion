@@ -136,6 +136,7 @@ marked:
 | and DMA bursts sent as runs | 1.47 | 0.91 | 1.03* | 0.80 | 0.47 | 0.86 | 0.15 |
 | and taken in as runs | 1.44 | 0.88 | 0.99* | 0.79 | 0.47 | 0.86 | 0.15 |
 | and VU1's outer products the fast way | 1.38 | 0.88 | 0.92* | 0.81 | 0.47 | 0.87 | 0.15 |
+| and image data in runs | 1.36 | 0.88* | 0.80 | 0.77 | 0.46 | 0.86 | 0.15 |
 | Shadow of the Colossus | 1.47 | 0.85 | 1.22* | 0.52 | 0.64 | 0.87 | 0.12 |
 | the same, UNPACKs done whole | 1.40 | 0.85 | 1.12* | 0.53 | 0.63 | 0.86 | 0.12 |
 | and the GS quiet but for its writes | 1.37 | 0.84 | 1.14* | 0.53 | 0.62 | 0.87 | 0.11 |
@@ -327,6 +328,39 @@ taking turns.
 
 What's left on the EE's list there, each exact and none tried: the FPU's branches compiled
 and not handed to the interpreter, and the unaligned loads and stores likewise.
+
+### The GIF's image data, a quadword at a time
+
+Counted on 2026-11-29: what the GIF takes in 20 guest seconds, by path and by format.
+
+| Quadwords | Gran Turismo 4 | Shadow of the Colossus | FFX's ruins |
+|---|---|---|---|
+| PATH1, PACKED and REGLIST | 167 million | 182 million | 53 million |
+| PATH2 IMAGE | 0.1 million | 39 million | 23 million |
+| PATH3 IMAGE | 221 million | none | 40 million |
+| Everything else | 4 million | 15 million | 5 million |
+
+More than half of what Gran Turismo 4's GIF takes is image data on PATH3: 184,000 quadwords
+a frame, 2.9 megabytes of textures sent again each frame. Each was popped from the GIF's
+channel by itself, with a word about room and a count of what had been taken, and became two
+writes of HWREG for the GS, 32 bytes of message for 16 of data.
+
+An IMAGE packet's data now goes as runs (`Channel::pop_run`, `Gif::on_gs_image`): up to a
+burst's quadwords off the channel at once, told of at the same counts as one by one, and sent
+to the GS as the quadwords they are, which it takes as the same two writes each. Exact, in
+every machine with domains: a test has runs pushed and popped leave the same items and the
+same words of what was taken as single ones, and every frame and check is as it was.
+
+| Realtime | The graphics side before | After | The GS's registers | The run |
+|---|---|---|---|---|
+| Gran Turismo 4 | 0.92 | 0.80 | 0.79 to 0.77 | 1.39 to 1.36 |
+| FFX's ruins | 0.35 | 0.32 | 0.24 | 0.73 to 0.71 |
+| Shadow of the Colossus | 1.12 | 1.10 | 0.54 to 0.53 | 1.32 to 1.31 |
+
+An eighth off Gran Turismo 4's graphics side, and 2% off its run: the image data isn't much of
+what holds the EE. Its EE is now its longest stage, at 0.88. Not done: PATH2's image data,
+which in a span goes straight from VIF1 to the GIF a quadword at a time, and is all of Shadow
+of the Colossus's.
 
 ### The thread that draws
 

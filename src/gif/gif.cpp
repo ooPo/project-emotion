@@ -148,6 +148,23 @@ void Gif::pump() {
             break;
         }
 
+        // An IMAGE packet's data goes on as a run: a quadword of it is two writes of HWREG
+        // and nothing else.
+        if (on_gs_image && active_path_ == path && format_ == Format::Image && items_left_ > 1) {
+            std::array<u128, 128> run;
+            const std::size_t most =
+                std::min<std::size_t>({run.size(), items_left_, burst_quadwords_ - moved});
+            const std::size_t taken = paths[*path].pop_run(run.data(), most);
+            send_writes(); // What was written before it goes first
+            on_gs_image(std::span<const u128>{run.data(), taken});
+            items_left_ -= static_cast<u32>(taken);
+            if (items_left_ == 0 && end_of_packet_) {
+                active_path_.reset();
+            }
+            moved += static_cast<u32>(taken);
+            continue;
+        }
+
         active_path_ = path;
         transfer(*paths[*path].try_pop());
         ++moved;
