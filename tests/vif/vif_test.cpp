@@ -557,3 +557,96 @@ TEST_CASE("VIF: a span leaves what an event at a time does, and ends when it doe
     spanned.ended_at = stepped.ended_at;
     CHECK(spanned == stepped);
 }
+
+// In a span an UNPACK whose data has all arrived is done in one piece (Vif::unpack_whole). It
+// leaves VU1's memory and VIF1 as the words one by one do, for every plain format, wherever in
+// a quadword it starts, with the row added or not, and with a cycle that skips.
+TEST_CASE("VIF: an UNPACK done whole leaves what its words one by one do") {
+    constexpr u32 vif1_code = 0x10003C80;
+    constexpr u32 vif1_num = 0x10003C60;
+    constexpr u32 stmod_code = 0x05;
+    constexpr u32 strow_code = 0x30;
+
+    struct Outcome {
+        std::vector<u32> memory;
+        u32 code;
+        u32 num;
+        std::array<u32, 4> row;
+        bool operator==(const Outcome&) const = default;
+    };
+    const auto run = [&](u32 span_cycles, const std::vector<u32>& words) {
+        Rig rig;
+        const Granularity steps = RealtimeLicences{}.granularity;
+        rig.ps2.vif1.set_granularity(steps.vif1_words, steps.vu1_catch_up_each_word);
+        rig.ps2.vif1.unpack_in_bulk(true);
+        rig.ps2.vif1.set_span(span_cycles);
+        // Twelve quadwords at a time, so that some UNPACKs have all their data there and some
+        // are cut across two arrivals.
+        for (std::size_t at = 0; at < words.size(); at += 48) {
+            for (std::size_t i = at; i < std::min(words.size(), at + 48); i += 4) {
+                u128 quadword;
+                quadword.words = {words[i], words[i + 1], words[i + 2], words[i + 3]};
+                rig.ps2.vif1.write(vif1_fifo, 16, quadword);
+            }
+            rig.run();
+        }
+        Outcome outcome{{},
+                        rig.ps2.vif1.read(vif1_code, 4).words[0],
+                        rig.ps2.vif1.read(vif1_num, 4).words[0],
+                        {}};
+        for (u32 quadword = 0; quadword < 0x180; ++quadword) {
+            for (u32 lane = 0; lane < 4; ++lane) {
+                outcome.memory.push_back(rig.data(quadword, lane));
+            }
+        }
+        for (u32 lane = 0; lane < 4; ++lane) {
+            outcome.row[lane] = rig.ps2.vif1.read(vif1_row + lane * 0x10, 4).words[0];
+        }
+        return outcome;
+    };
+
+    u32 seed = 0x2545F491;
+    const auto random = [&] {
+        seed ^= seed << 13;
+        seed ^= seed >> 17;
+        seed ^= seed << 5;
+        return seed;
+    };
+    u32 lists = 0;
+    for (const u32 cycle : {0x0101u, 0x0104u, 0x0202u, 0x0201u}) { // The last fills
+        for (const u32 mode : {0u, 1u, 2u}) {
+            std::vector<u32> words = {
+                code(strow_code, 0, 0),   0x1000, 0x2000, 0x3000, 0x4000, code(stcycl, 0, cycle),
+                code(stmod_code, 0, mode)};
+            u32 address = 0;
+            // Every format but the masked ones, signed and not, with some V4-5s and masked
+            // ones among them, which go the usual way.
+            for (u32 format = 0x60; format <= 0x6F; ++format) {
+                for (const u32 flags : {0u, zero_extend}) {
+                    const u32 command = random() % 8 == 0 ? format | masked : format;
+                    const u32 count = 1 + random() % 9;
+                    const u32 components = ((format >> 2) & 3) + 1;
+                    const u32 bits_each = std::array<u32, 4>{32, 16, 8, 5}[format & 3];
+                    const u32 bits_all = (format & 3) == 3 ? 16 : components * bits_each;
+                    words.push_back(code(command, count, address | flags));
+                    for (u32 i = 0; i < (count * bits_all + 31) / 32; ++i) {
+                        words.push_back(random());
+                    }
+                    address += count * 4;
+                    // And somewhere else in the next quadword.
+                    for (u32 i = random() % 3; i > 0; --i) {
+                        words.push_back(nop);
+                    }
+                }
+            }
+            while (words.size() % 4 != 0) {
+                words.push_back(nop);
+            }
+            CAPTURE(cycle, mode);
+            const Outcome stepped = run(0, words);
+            CHECK(run(4096, words) == stepped);
+            ++lists;
+        }
+    }
+    CHECK(lists == 12);
+}

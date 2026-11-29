@@ -40,6 +40,8 @@ public:
     std::optional<T> try_pop() { return channel().try_pop(); }
     bool empty() const { return channel().empty(); }
     bool front_marked() const { return channel().front_marked(); }
+    const T& peek(std::size_t ahead) const { return channel().peek(ahead); }
+    bool peek_marked(std::size_t ahead) const { return channel().peek_marked(ahead); }
     std::size_t size() const { return channel().size(); }
     bool connected() const { return channel_ != nullptr; }
     void set_on_data(std::function<void()> callback) { channel().set_on_data(std::move(callback)); }

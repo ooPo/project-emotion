@@ -78,6 +78,16 @@ public:
 
     // Whether the next item to be taken was marked.
     bool front_marked() const { return !empty() && items_[head_].marked; }
+    // The item `ahead` of the front, which must be there, without taking it, and whether it was
+    // marked.
+    const T& peek(std::size_t ahead) const {
+        assert(ahead < size_);
+        return items_[(head_ + ahead) % capacity()].value;
+    }
+    bool peek_marked(std::size_t ahead) const {
+        assert(ahead < size_);
+        return items_[(head_ + ahead) % capacity()].marked;
+    }
 
     // Takes `count` items off the front unread, as a writer's own record of what it sent does
     // once the reader has taken them.

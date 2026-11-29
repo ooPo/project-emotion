@@ -82,6 +82,7 @@ public:
 private:
     u32 span_cycles_ = 0;
     bool direct_unsent_ = false; // Within a pump only
+    std::vector<u32> whole_;     // An UNPACK's code and data in one run, for unpack_whole()
     u32 burst_words_ = 32;
     bool catch_up_each_word_ = true;
     bool bulk_ = false;
@@ -111,6 +112,7 @@ private:
     bool stalled() const { return interrupt_stall_ || force_break_ || code_error_; }
 
     void start_core(std::optional<u32> address);
+    u32 unpack_whole(u32 room);
     void advance_feed(Tick at);
     Tick feed_ready(Tick at);
     void feed_take(Tick at);

@@ -299,6 +299,14 @@ void Vif::pump() {
             continue;
         }
 
+        // In a span, an UNPACK whose data is all here goes in one piece.
+        if (span_cycles_ != 0 && receiving_ == Receiving::Command && next_word_ < 4 &&
+            (words_[next_word_] >> 24 & 0x7F) >= cmd_unpack && !fill_pending_) {
+            if (const u32 taken = unpack_whole(limit - moved)) {
+                moved += taken - 1;
+                continue;
+            }
+        }
         if (!process(words_[next_word_])) {
             return leave(); // Whatever it's waiting for wakes this, or a retry does.
         }
@@ -850,6 +858,108 @@ std::size_t Vif::unpack_plain(const u8* data, std::size_t vectors, std::size_t k
     }
     unpack_writes_left_ -= static_cast<u32>(count);
     return count;
+}
+
+// An UNPACK done in one piece, for a span (docs/granularity.md, B6): its code is the word in
+// hand, and if all its data is in the FIFO behind it, with no DMA tag between, every vector is
+// decoded and written straight from there, and VIF1 is left as the words one by one would
+// leave it. Only the plain kinds, which are nearly all of them: no mask, nothing to fill, not
+// V4-5, the data written as it is or with the row added, and no interrupt after. Returns the
+// words taken, code and data, or 0 for anything else, which goes the usual way.
+u32 Vif::unpack_whole(u32 room) {
+    constexpr std::array<u32, 4> element_bits = {32, 16, 8, 5};
+    const u32 word = words_[next_word_];
+    const u32 command = bits(word, 30, 24);
+    const u32 number = bits(word, 23, 16);
+    const u32 immediate = bits(word, 15, 0);
+    const u32 writes = number != 0 ? number : 256;
+    const u32 elements = bits(command, 1, 0);
+    const u32 components = bits(command, 3, 2) + 1;
+    if (bit(word, 31) || bit(command, 4) || elements == elements_5551 ||
+        (mode_ != 0 && mode_ != mode_offset) || write_length_ == 0 ||
+        write_length_ > cycle_length_) {
+        return 0;
+    }
+    const u32 element = element_bits[elements] / 8;
+    const u32 size = components * element;
+    const u32 data_words = (writes * size * 8 + 31) / 32;
+    const u32 total = 1 + data_words;
+    if (total > room) {
+        return 0;
+    }
+
+    // The code, its data, and the rest of the quadword the data ends in, which a V3's fourth
+    // field may look at: all of it must have arrived.
+    const u32 lanes = next_word_ + total;
+    const u32 more = (lanes + 3) / 4 - 1; // Quadwords behind the one in hand
+    if (more > input.size()) {
+        return 0;
+    }
+    for (u32 ahead = 0; ahead < more; ++ahead) {
+        if (input.peek_marked(ahead)) {
+            return 0;
+        }
+    }
+    whole_.resize(std::size_t{more + 1} * 4);
+    std::memcpy(whole_.data(), words_.data(), sizeof(words_));
+    for (u32 ahead = 0; ahead < more; ++ahead) {
+        std::memcpy(whole_.data() + std::size_t{ahead + 1} * 4, input.peek(ahead).words.data(),
+                    quadword_size);
+    }
+
+    // As execute() begins any code.
+    code_ = word;
+    interrupt_after_ = false;
+    words_left_ = 0;
+    word_index_ = 0;
+    begin_unpack(command, number, immediate);
+
+    const u32 size_index = element == 4 ? 0 : element == 2 ? 1 : 2;
+    const Decoder decode = decoders[size_index][unpack_unsigned_ ? 1 : 0][components - 1];
+    const auto memory = unit_.data().bytes();
+    const u32 wrap = static_cast<u32>(memory.size() - 1);
+    const u32 skip = cycle_length_ - write_length_;
+    const u8* bytes = reinterpret_cast<const u8*>(whole_.data());
+    const u32 first = (next_word_ + 1) * 4; // Where the data starts, in bytes from the quadword's
+    std::array<u32, 4> fields;
+    for (u32 i = 0; i < writes; ++i) {
+        const u32 at = first + i * size;
+        // A V2's fourth field is its second, and a V3's the element after its third, where
+        // the two are in the same 64 bits of the transfer; nothing otherwise.
+        const u8* fourth = nullptr;
+        if (components == 2 && at / 8 == (at + element) / 8) {
+            fourth = bytes;
+        } else if (components == 3) {
+            const u32 third = at + 2 * element;
+            if (third / 8 == (third + element) / 8) {
+                fourth = bytes + third + element;
+            }
+        }
+        decode(bytes + at, fields, fourth);
+        if (mode_ == mode_offset) {
+            for (u32 field = 0; field < 4; ++field) {
+                fields[field] += row_[field];
+            }
+        }
+        std::memcpy(memory.data() + (unpack_address_ * quadword_size & wrap), fields.data(), 16);
+        ++unpack_cycle_;
+        if (unpack_cycle_ == write_length_) {
+            unpack_address_ += skip;
+            unpack_cycle_ = 0;
+        }
+        ++unpack_address_;
+    }
+    unpack_writes_left_ = 0;
+    word_index_ = data_words;
+    words_left_ = 0;
+    finish_command();
+
+    // The quadwords it was in are taken, and the one it ends in is in hand.
+    for (u32 ahead = 0; ahead < more; ++ahead) {
+        words_ = input.try_pop()->words;
+    }
+    next_word_ = lanes - more * 4;
+    return total;
 }
 
 void Vif::unpack_vector(const u8* source, const u8* fourth) {

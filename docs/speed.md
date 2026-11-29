@@ -133,6 +133,7 @@ marked:
 | FFX's ruins | 0.81 | 0.54* | 0.41 | 0.23 | 0.13 | 0.23 | 0.14 |
 | Gran Turismo 4 | 1.76 | 1.10* | 1.03 | 0.78 | 0.47 | 0.86 | 0.15 |
 | Shadow of the Colossus | 1.47 | 0.85 | 1.22* | 0.52 | 0.64 | 0.87 | 0.12 |
+| the same, UNPACKs done whole | 1.40 | 0.85 | 1.12* | 0.53 | 0.63 | 0.86 | 0.12 |
 | Tekken Tag | 0.73 | 0.69* | 0.13 | 0.23 | 0.26 | 0.40 | 0.11 |
 
 Before that, at `8407059`, drawing was one stage and the longest in both heavy scenes: 1.17 in
@@ -337,7 +338,7 @@ agree with the first: realtime's kind of work, not the reference's.
 | VU1's operands kept in host form across a region | About 1.6 s of 36.4 s left to save, for a second version of every block |
 | VU1 in longer bursts; ACC kept in a register | No difference |
 | Data moved coarsely but exactly: VIF1, PATH1 and the GIF in larger steps | 6.3% of Shadow of the Colossus's graphics work at most |
-| VIF1's codes before a program recognised by shape and unpacked whole | By hand for Shadow of the Colossus's commonest family: exact, 74% of programs, 4% |
+| VIF1's codes before a program recognised by shape and unpacked whole | By hand for Shadow of the Colossus's commonest family: exact, 74% of programs, 4% of the run. Built generally afterwards, by UNPACK and without shapes: see "The realtime machine" |
 | VU1's programs taking no guest time | Shadow of the Colossus a third slower: the EE meets the graphics side sooner and more often |
 | A lag on what the graphics side sends the EE | The games wait for those signals, so they slow by as much in guest time |
 
@@ -353,7 +354,9 @@ as deterministic as the other two. Seven are taken, each switched alone by `--li
   the table at the top.
 - **PATH1 straight into the GIF,** and **VIF1's UNPACKs in bulk:** 3% to 6% each.
 - **VIF1 and VU1 in spans** of 1,024 cycles, since 2026-11-28: 6% in Shadow of the Colossus,
-  4% in Final Fantasy X's ruins, nothing in Gran Turismo 4.
+  4% in Final Fantasy X's ruins, nothing in Gran Turismo 4. Within a span, since 2026-11-29,
+  an UNPACK whose data has all arrived is done in one piece: 8% off Shadow of the Colossus's
+  graphics side, with every frame as it was.
 - **The EE's waiting made cheap,** since 2026-11-29: poll loops that ask through a call
   skipped, and a thread that only spins on system calls not run. 5% in Shadow of the
   Colossus, which is the only scene with such a thread.

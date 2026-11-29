@@ -174,7 +174,17 @@ as the codes one by one leave it:
   half; for every shape, perhaps 3 seconds and 5% to 6%, not the 10% to 12% estimated.
 - **Two cheaper things gave less.** The rest of a quadword unpacked in one call where it now
   goes a word at a time: under 1%, and it changes the playable machine's frame.
-- **So it isn't built.** Done generally it's a recorder and a plan for each shape, a second
+- **Built after all, 2026-11-29, and more simply than that** (`Vif::unpack_whole`), once
+  changes were weighed by their own stage (speed.md, "The rules"). No shapes are recorded: in
+  a span, any UNPACK of a plain kind whose data has all arrived is decoded and written
+  straight from the FIFO in one piece, with the decoders the words one by one use, and the
+  codes between them go the usual way. Plain is no mask, nothing to fill, not V4-5, the data
+  as it is or with the row added, no interrupt after: nearly all of them. A test runs every
+  format, sign, place in a quadword, mode and cycle both ways and finds VU1's memory and VIF1
+  the same. Every scene's frames are what they were in the realtime machine. SotC's graphics
+  side goes from 1.22 host seconds a guest second to 1.12, 8% of its stage, and its run from
+  1.47 to 1.40, 71.7% of real speed; FFX's ruins and film gain 3%; GT4 nothing.
+- **What was said against it then:** Done generally it's a recorder and a plan for each shape, a second
   way through every UNPACK that must leave VIF1's state as the first does, for about 5% in
   the two games with few shapes and little in GT4. What's left of the graphics side's cost in
   SotC, with VIF1's part bounded at 3 seconds of 24, is VU1's own code (a third of the
