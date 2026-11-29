@@ -50,6 +50,7 @@ struct Options {
     u64 lookahead = 0;                 // In EE cycles, or none for the default
     u64 cut_steps = 0;                 // A seed for cutting the domains' steps at random, or none
     std::optional<Granularity> quanta; // Realtime's steps, from --quanta
+    std::optional<RealtimeLicences> licences; // Realtime's licences, from --licences, or all
     std::vector<ScriptedPress> presses;
     std::vector<ScriptedStick> sticks;
     std::vector<ScriptStep> steps;
@@ -63,6 +64,8 @@ struct Options {
     std::string_view load_state_path;
     std::string_view screenshot_subject;
     u64 screenshot_interval = 0;
+    std::string_view frames_folder; // A PPM every frames_interval cycles, named by its cycle
+    u64 frames_interval = 0;
     std::string_view record_gs_path;
     u64 record_gs_frames = 0;
     std::string_view config_path;

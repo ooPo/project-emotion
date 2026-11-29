@@ -179,7 +179,13 @@ on can be tested, but it's a second way through the timing that must always agre
 first, in the machine whose point is to have one. It isn't begun; if it's wanted, it wants a
 design first, and a count of how often a run starts so.
 
-Not done: an IPU suite under the profiler.
+**An IPU suite is the interpreter again.** `bdec-intra-big`, 2.5 seconds: one thread, 55% of
+it issuing, stepping, fetching and retiring instructions, the IPU's own decoding 0.2%. Nothing
+there that shouldn't be running.
+
+So the reference is about as fast as a simple, exact machine gets on this host. What's left
+in it is structure, a cache of textures or of timings, and each is a second path that must
+agree with the first: realtime's kind of work, not the reference's.
 
 ## Measured and not taken
 
@@ -223,7 +229,8 @@ reach real time, measured and written up as the hardware is.
 
 - **The reference: efficiency, with no shortcuts.** Everything else is held to it, so a gain
   there can't cost accuracy, and its speed (8% to 17% of real) is what bounds the checks'
-  boots and the IPU's suites. It has had the least attention of the three.
+  boots and the IPU's suites. Profiled on 2026-11-28, and near what a simple machine can do
+  ("The reference, profiled" above).
 - **Realtime: the experiment.** Each departure from exactness is a licence with a name and
   three numbers: what it gains, what it costs in code, and how far it moves a run from the
   playable machine's. The table of those is the result.
@@ -247,9 +254,12 @@ reach real time, measured and written up as the hardware is.
    devices caught up. In Shadow of the Colossus the EE alone takes about 1.5 seconds of host
    time for a second of the guest's, and how much of that is machinery isn't known. With it,
    the same two scenes in an existing emulator on this host, as a measured mark to aim at.
-2. *Begun: see "The reference, profiled" above.* **Profile the reference** on a boot and an IPU suite, for costs left since it was made
+2. *Done: see "The reference, profiled" above.* **Profile the reference** on a boot and an IPU suite, for costs left since it was made
    simple. Whatever is found shortens every run of the checks.
-3. **The switch and the score** above.
+3. *Done 2026-11-28: [realtime-mode.md](realtime-mode.md), "Divergence".* **The switch and the
+   score** above. `--licences` takes them one at a time, and a run is scored by a frame each
+   second and its milestones. The four licences taken give 13% to 15% together on the heavy
+   scenes, none more than 6% alone, and move nothing that lasts.
 4. **Licences, in the order step 1 points to.** The two already bounded are the bulk graphics
    executor (ceilings of about 69% and 77%) and the EE's view of the graphics side moved apart
    from it (about 55% and 66%, as measured before the first). Neither reaches real time alone.

@@ -15,7 +15,9 @@
 #include <cstdio>
 #include <exception>
 #include <filesystem>
+#include <format>
 #include <fstream>
+#include <limits>
 #include <optional>
 #include <print>
 #include <string>
@@ -103,18 +105,39 @@ public:
           save_path_{options.save_state_path},
           save_at_{options.save_state_cycle * ticks_per_ee_cycle},
           subject_{options.screenshot_subject},
-          interval_{options.screenshot_interval * ticks_per_ee_cycle} {
+          interval_{options.screenshot_interval * ticks_per_ee_cycle},
+          frames_folder_{options.frames_folder},
+          frames_interval_{options.frames_interval * ticks_per_ee_cycle} {
+        const Tick now = ps2.machine.latest_time();
         if (interval_ != 0) {
-            next_screenshot_ = (ps2.machine.latest_time() / interval_ + 1) * interval_;
+            next_screenshot_ = (now / interval_ + 1) * interval_;
+        }
+        if (frames_interval_ != 0) {
+            std::filesystem::create_directories(frames_folder_);
+            next_frame_ = (now / frames_interval_ + 1) * frames_interval_;
         }
     }
 
     void run_until(Tick target) {
         run_to_milestone(target);
-        while (interval_ != 0 && next_screenshot_ <= target) {
-            run_and_save(next_screenshot_);
-            take_screenshot(ps2_.gs.current_frame(), subject_, next_screenshot_);
-            next_screenshot_ += interval_;
+        for (;;) {
+            const Tick screenshot = interval_ != 0 ? next_screenshot_ : no_stop;
+            const Tick frame = frames_interval_ != 0 ? next_frame_ : no_stop;
+            const Tick next = std::min(screenshot, frame);
+            if (next > target) {
+                break;
+            }
+            run_and_save(next);
+            if (next == screenshot) {
+                take_screenshot(ps2_.gs.current_frame(), subject_, next);
+                next_screenshot_ += interval_;
+            }
+            if (next == frame) {
+                const std::string path =
+                    std::format("{}/{:012}.ppm", frames_folder_, next / ticks_per_ee_cycle);
+                write_ppm(ps2_.gs.current_frame(), path);
+                next_frame_ += frames_interval_;
+            }
         }
         run_and_save(target);
     }
@@ -175,6 +198,10 @@ private:
     std::string_view subject_;
     Tick interval_;
     Tick next_screenshot_ = 0;
+    std::string_view frames_folder_;
+    Tick frames_interval_;
+    Tick next_frame_ = 0;
+    static constexpr Tick no_stop = std::numeric_limits<Tick>::max();
 };
 
 void Runner::run_to_milestone(Tick target) {

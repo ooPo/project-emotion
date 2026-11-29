@@ -88,6 +88,46 @@ from the start, each realtime run against the playable machine's run of the same
 
 Each licence's divergence goes in a table here, by scene and game, as its bound and gain do.
 
+**As built, 2026-11-28.** `ps2emu --realtime --licences <names>` takes only the licences named
+(`lookahead`, `path1`, `unpack`, `steps`; `all`; `none`, which is the playable machine exactly,
+and is checked to be). `scripts/benchmark --licences` runs the scenes so, and `--each-licence`
+runs them with none, each alone, all but each, and all, and prints the table below. Every run of
+the benchmark writes a frame each second of the scene (`--frames`), and a realtime run is scored
+by all of them against the playable machine's at the same cycles: the worst unlikeness, when it
+came, and the mean; with them, whether its milestones are the playable machine's in the same
+order, and how far the worst moved. Before, the score was the last frame alone.
+
+Of real speed, the gain over none, and the worst frame's unlikeness, one run each:
+
+| Licences | SotC | GT4 | FFX's ruins |
+|---|---|---|---|
+| none | 49.7% | 52.2% | 107.1% |
+| lookahead | 51.7%, +4.0%, 0.000 | 52.3%, +0.2%, 0.000 | 109.6%, +2.3%, 0.007 |
+| path1 | 52.9%, +6.4%, 0.000 | 53.8%, +3.1%, 0.000 | 111.8%, +4.4%, 0.008 |
+| unpack | 51.3%, +3.2%, 0.000 | 55.4%, +6.1%, 0.034 | 112.5%, +5.0%, 0.009 |
+| steps | 52.1%, +4.8%, 0.000 | 55.5%, +6.3%, 0.000 | 109.0%, +1.8%, 0.003 |
+| all but lookahead | 54.8%, +10.3%, 0.000 | 58.3%, +11.7%, 0.034 | 118.4%, +10.6%, 0.012 |
+| all but path1 | 54.7%, +10.1%, 0.000 | 57.0%, +9.2%, 0.034 | 116.8%, +9.1%, 0.015 |
+| all but unpack | 56.6%, +13.9%, 0.002 | 58.2%, +11.5%, 0.000 | 115.3%, +7.7%, 0.011 |
+| all but steps | 55.6%, +11.9%, 0.001 | 57.8%, +10.7%, 0.034 | 121.9%, +13.8%, 0.048 |
+| all | 57.3%, +15.3%, 0.000 | 58.8%, +12.6%, 0.034 | 121.9%, +13.8%, 0.047 |
+
+What it says:
+
+- **The four are worth 13% to 15% together, and no one of them more than 6%.** They add up,
+  roughly: none hides another's gain, and none needs another to give its own.
+- **Each scene's milestone came at the same cycle with every set,** and its pictures per second
+  were the same.
+- **The frames through the run see what the last frame didn't.** GT4's last frame is the
+  playable machine's with every set, and the old score called each "ok"; with `unpack`, the
+  frame 7 seconds in differs, in the road below the horizon and nowhere else, and no frame
+  before or after it does. FFX's ruins has the same in its fourth second. That's a frame caught
+  while the game was drawing it, a different part done: drawing lands at a different moment
+  within a frame, and the game goes on as it did. A change that lasted, as GT4's race starting
+  15 seconds early would, shows as a high mean; these are 0.002 to 0.004.
+- **So the worst frame alone isn't the score to judge by.** A worst of 0.05 with a mean under
+  0.005 is a moment inside one frame; a mean that rises is the game doing something else.
+
 ## Bounds taken
 
 **VU1's programs taking no guest time** (`experiments/2026-11-26/vu1-instant-switch.diff`:

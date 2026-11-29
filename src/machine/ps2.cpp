@@ -347,6 +347,37 @@ Ps2 make_playable(std::span<const u8> bios, const PlayableSettings& settings) {
     return ps2;
 }
 
+std::optional<RealtimeLicences> licences_named(std::string_view list) {
+    if (list == "all") {
+        return RealtimeLicences{};
+    }
+    const RealtimeLicences all;
+    RealtimeLicences taken{.lookahead = MachineBuilder::default_window,
+                           .path1_direct = false,
+                           .vif1_bulk_unpack = false,
+                           .granularity = PlayableSettings{}.granularity};
+    if (list == "none") {
+        return taken;
+    }
+    while (!list.empty()) {
+        const std::size_t comma = list.find(',');
+        const std::string_view name = list.substr(0, comma);
+        list = comma == std::string_view::npos ? std::string_view{} : list.substr(comma + 1);
+        if (name == "lookahead") {
+            taken.lookahead = all.lookahead;
+        } else if (name == "path1") {
+            taken.path1_direct = true;
+        } else if (name == "unpack") {
+            taken.vif1_bulk_unpack = true;
+        } else if (name == "steps") {
+            taken.granularity = all.granularity;
+        } else {
+            return std::nullopt;
+        }
+    }
+    return taken;
+}
+
 Ps2 make_realtime(std::span<const u8> bios, const RealtimeSettings& settings) {
     PlayableSettings playable = settings.playable;
     if (playable.lookahead == MachineBuilder::default_window) {

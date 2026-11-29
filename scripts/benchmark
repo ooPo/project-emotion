@@ -2,7 +2,8 @@
 """Measures how fast the emulator runs real games, and where its host time goes.
 
 usage: benchmark [--only <text>] [--layout one|threaded|cut|both] [--interpreter] [--software-gs] [--jobs <n>]
-                 [--lookahead <cycles>] [--realtime] [--update] [--side-by-side]
+                 [--lookahead <cycles>] [--realtime] [--licences <list>] [--each-licence]
+                 [--update] [--side-by-side]
 
 Each benchmark is a scene in a game from roms/discs/, started from one of scripts/play's
 checkpoints, which its recipe in scripts/games.toml reaches from boot with a freshly formatted
@@ -31,6 +32,19 @@ licence may change them, which "differs" reports, to be measured rather than ref
 unlike the playable machine's last frame of the scene it is (scripts/outcome.py: 0 the same, 1
 as different as a black screen). A frame the speed and the pictures per second hide a change in
 shows there: GT4's race at a lookahead of 32,768 began 15 s early and the car left the track.
+
+That one frame caught it by luck, so every run also writes a frame each second of the scene
+(--frames), and a realtime run is scored by all of them against the playable machine's at the same
+cycles: the worst unlikeness, the second of the scene it came at, and the mean. With them, its
+milestones against the playable machine's (the files first read from the disc, the console's
+lines, the recipe's steps): whether they're the same ones in the same order, and how much earlier
+or later the worst came. A scene has few milestones, so the frames carry most of it.
+
+--licences runs realtime with only the licences named (ps2emu --licences: lookahead, path1,
+unpack, steps, or all, or none, which must be the playable machine exactly). --each-licence runs
+every scene chosen with none, each alone, all but each, and all, and ends with a table of each
+set's speed, its gain over none's, and its worst frame: a licence's gain alone, what the rest
+lose without it, and what it moves.
 
 --layout cut runs on one thread with the domains' steps cut short at random, from a fixed seed
 (--cut-steps), as a host that scheduled them differently would: speed aside, nothing may change,
@@ -75,7 +89,7 @@ FORMATTED_CARD = WORK / "formatted.ps2"
 RESULTS = WORK / "results.csv"
 RESULT_COLUMNS = ["when", "commit", "benchmark", "layout", "engine", "lookahead", "seconds", "speed",
                   "pictures_per_second", "ee", "iop", "graphics", "gs", "drawing_wait", "drawing",
-                  "hash", "whole_seconds", "peak_megabytes"]
+                  "hash", "whole_seconds", "peak_megabytes", "licences", "unlikeness"]
 
 # A run whose process takes this much longer than the time it reports, or holds this much memory,
 # is doing work the speed doesn't show, as drawing that fell behind once did, unseen.
@@ -246,7 +260,36 @@ def write_scene_hashes(hashes):
     SCENE_HASHES.write_text("".join(f"{name} {value}\n" for name, value in sorted(hashes.items())))
 
 
-def measure(benchmark, layout, jit, lookahead, realtime=False):
+LICENCES = ["lookahead", "path1", "unpack", "steps"]
+FRAME_EVERY = CYCLES_PER_SECOND  # A frame for the score each second of a scene
+
+
+def score(benchmark, layout):
+    """How far a realtime run moved from the playable machine's run of the same scene, as text
+    and as the worst unlikeness and the mean. None without both runs' frames."""
+    folder = files_for(benchmark, layout)[0]
+    mine, theirs = folder / "realtime" / "frames", folder / "frames"
+    names = sorted(p.name for p in mine.glob("*.ppm") if (theirs / p.name).exists())
+    if not names:
+        return None
+    scores = [outcome.unlikeness(mine / name, theirs / name) for name in names]
+    worst = max(range(len(scores)), key=scores.__getitem__)
+    second = (int(pathlib.Path(names[worst]).stem) - benchmark.save_at) / CYCLES_PER_SECOND
+    mean = sum(scores) / len(scores)
+    text = f"{scores[worst]:.3f} at {second:.0f} s, mean {mean:.3f}"
+
+    reached = outcome.milestones(folder / "realtime" / "run.log")
+    wanted = outcome.milestones(folder / "run.log")
+    if [what for _, what in reached] != [what for _, what in wanted]:
+        text += f"; MILESTONES {len(reached)} for {len(wanted)}"
+    elif wanted:
+        shift = max((time - wanted_time for (time, _), (wanted_time, _) in zip(reached, wanted)),
+                    key=abs) / CYCLES_PER_SECOND
+        text += f"; {len(wanted)} milestones, {shift:+.3f} s"
+    return text, scores[worst], mean
+
+
+def measure(benchmark, layout, jit, lookahead, realtime=False, licences=None):
     folder, state, card, config = files_for(benchmark, layout)
     # The run writes the card and settings back, so it gets copies; a realtime run's go in a
     # folder of their own, from the same state.
@@ -259,9 +302,12 @@ def measure(benchmark, layout, jit, lookahead, realtime=False):
 
     frame = out / "frame.ppm"
     frame.unlink(missing_ok=True)
+    shutil.rmtree(out / "frames", ignore_errors=True)
     text = emulate([*LAYOUTS[layout], *([] if jit else ["--interpreter"]), *GS_FLAGS,
                     *(["--realtime"] if realtime else []),
+                    *(["--licences", licences] if licences else []),
                     *(["--lookahead", lookahead] if lookahead else []), "--stats",
+                    "--frames", f"{out / 'frames'}@{FRAME_EVERY}",
                     "--dump-frame", frame, *benchmark.during, "--config", run_config,
                     "--memcard", run_card, "--disc", benchmark.disc, "--load-state", state,
                     "--bios", BIOS, benchmark.end], out / "run.log")
@@ -306,10 +352,20 @@ def main():
     parser.add_argument("--jobs", type=int, default=3, help="states made at once")
     parser.add_argument("--lookahead", help="the clock's lookahead, in EE cycles")
     parser.add_argument("--realtime", action="store_true", help="run the realtime machine")
+    parser.add_argument("--licences", help="realtime with only these licences, or all, or none")
+    parser.add_argument("--each-licence", action="store_true",
+                        help="realtime with none, each alone, all but each, and all")
     parser.add_argument("--update", action="store_true", help="record the frames' hashes")
     parser.add_argument("--side-by-side", action="store_true",
                         help="run the scenes at once, for their frames alone")
     options = parser.parse_args()
+
+    options.realtime = options.realtime or bool(options.licences) or options.each_licence
+    sets = [options.licences]
+    if options.each_licence:
+        sets = ["none", *LICENCES,
+                *(",".join(other for other in LICENCES if other != name) for name in LICENCES),
+                "all"]
 
     os.chdir(ROOT)
     if not pathlib.Path(EMULATOR).exists():
@@ -343,6 +399,12 @@ def main():
               ("+cpu-gs" if options.software_gs else "") + ("+realtime" if options.realtime else ""))
     if options.software_gs:
         GS_FLAGS.append("--software-gs")
+    if options.realtime:
+        for benchmark in chosen:
+            for layout in layouts:
+                if not any((files_for(benchmark, layout)[0] / "frames").glob("*.ppm")):
+                    sys.exit(f"{benchmark.name}: run it without --realtime first, for the "
+                             "playable machine's frames to score against")
     print(f"{'benchmark':22}{'layout':10}{'time':>8}{'speed':>8}{'pics/s':>8}{'EE':>6}{'IOP':>6}"
           f"{'gfx':>6}{'GS':>6}{'draw wait':>11}{'drawing':>9}{'whole':>8}{'memory':>9}  frame")
     warnings = []
@@ -370,50 +432,70 @@ def main():
                 runs = pool.map(lambda pair: measure(*pair, not options.interpreter,
                                                      options.lookahead, options.realtime), pairs)
                 together = {(b.name, layout): r for (b, layout), r in zip(pairs, runs)}
-        for benchmark in chosen:
-            for layout in layouts:
-                r = together.get((benchmark.name, layout)) or measure(
-                    benchmark, layout, not options.interpreter, options.lookahead,
-                    options.realtime)
-                running = r["running"]
-                ee = running.get("EE", running.get("machine", 0.0))
-                if benchmark.name not in expected:
-                    verdict = "new"
-                elif expected[benchmark.name] == r["hash"]:
-                    verdict = "ok"
-                elif options.realtime:
-                    verdict = "differs" # Measured, not refused
-                    playable = files_for(benchmark, layout)[0] / "frame.ppm"
-                    realtime = files_for(benchmark, layout)[0] / "realtime" / "frame.ppm"
-                    if playable.exists() and realtime.exists():
-                        verdict += f" {outcome.unlikeness(realtime, playable):.3f}"
-                else:
-                    verdict = "CHANGED"
-                    changed = True
-                recorded[benchmark.name] = r["hash"]
-                if not options.realtime and not options.lookahead:
-                    # For scripts/re-record: the picture, and what the scene gave
-                    frames.keep(files_for(benchmark, layout)[0] / "frame.ppm", r["hash"])
-                    frames.note("scenes", benchmark.name, r["hash"])
-                print(f"{benchmark.name:22}{layout:10}{r['seconds']:7.1f}s{r['speed']:7.1f}%"
-                      f"{r['pictures']:8.1f}{ee:5.0f}%{running.get('IOP', 0.0):5.0f}%"
-                      f"{running.get('graphics', 0.0):5.0f}%{running.get('GS', 0.0):5.0f}%"
-                      f"{r['drawing wait']:10.1f}s{r['drawing']:8.0f}%"
-                      f"{r['whole_seconds']:7.1f}s{r['peak_megabytes']:7.0f}MB  {r['hash'][2:10]} "
-                      f"{verdict}", flush=True)
-                if options.side_by_side:
-                    continue  # Its times are of a crowded host: not warned of, and not kept
-                if r["whole_seconds"] > r["seconds"] * (1 + SLACK_FRACTION) + SLACK_SECONDS:
-                    warnings.append(f"{benchmark.name}: the process took {r['whole_seconds']:.0f} s "
-                                    f"for a run of {r['seconds']:.0f} s")
-                if r["peak_megabytes"] > MEMORY_MEGABYTES:
-                    warnings.append(f"{benchmark.name}: it held {r['peak_megabytes']:.0f} MB")
-                writer.writerow([when, version, benchmark.name, layout, engine,
-                                 options.lookahead or "", r["seconds"], r["speed"], r["pictures"],
-                                 ee, running.get("IOP", ""), running.get("graphics", ""),
-                                 running.get("GS", ""), r["drawing wait"], r["drawing"],
-                                 r["hash"], round(r["whole_seconds"], 1),
-                                 round(r["peak_megabytes"])])
+        summary = {}  # Each scene's speed, pictures and score with each set
+        for licences in sets:
+            if options.each_licence:
+                print(f"licences: {licences}", flush=True)
+            for benchmark in chosen:
+                for layout in layouts:
+                    r = together.get((benchmark.name, layout)) or measure(
+                        benchmark, layout, not options.interpreter, options.lookahead,
+                        options.realtime, licences)
+                    scored = score(benchmark, layout) if options.realtime else None
+                    running = r["running"]
+                    ee = running.get("EE", running.get("machine", 0.0))
+                    if benchmark.name not in expected:
+                        verdict = "new"
+                    elif expected[benchmark.name] == r["hash"]:
+                        verdict = "ok"
+                    elif options.realtime:
+                        verdict = "differs" # Measured, not refused
+                    else:
+                        verdict = "CHANGED"
+                        changed = True
+                    if scored:
+                        verdict += f"; {scored[0]}"
+                    scene = benchmark.name + ("" if len(layouts) == 1 else f" {layout}")
+                    summary.setdefault(scene, {})[licences] = (r["speed"], r["pictures"], scored)
+                    recorded[benchmark.name] = r["hash"]
+                    if not options.realtime and not options.lookahead:
+                        # For scripts/re-record: the picture, and what the scene gave
+                        frames.keep(files_for(benchmark, layout)[0] / "frame.ppm", r["hash"])
+                        frames.note("scenes", benchmark.name, r["hash"])
+                    print(f"{benchmark.name:22}{layout:10}{r['seconds']:7.1f}s{r['speed']:7.1f}%"
+                          f"{r['pictures']:8.1f}{ee:5.0f}%{running.get('IOP', 0.0):5.0f}%"
+                          f"{running.get('graphics', 0.0):5.0f}%{running.get('GS', 0.0):5.0f}%"
+                          f"{r['drawing wait']:10.1f}s{r['drawing']:8.0f}%"
+                          f"{r['whole_seconds']:7.1f}s{r['peak_megabytes']:7.0f}MB  {r['hash'][2:10]} "
+                          f"{verdict}", flush=True)
+                    if options.side_by_side:
+                        continue  # Its times are of a crowded host: not warned of, and not kept
+                    if r["whole_seconds"] > r["seconds"] * (1 + SLACK_FRACTION) + SLACK_SECONDS:
+                        warnings.append(f"{benchmark.name}: the process took {r['whole_seconds']:.0f} s "
+                                        f"for a run of {r['seconds']:.0f} s")
+                    if r["peak_megabytes"] > MEMORY_MEGABYTES:
+                        warnings.append(f"{benchmark.name}: it held {r['peak_megabytes']:.0f} MB")
+                    writer.writerow([when, version, benchmark.name, layout, engine,
+                                     options.lookahead or "", r["seconds"], r["speed"], r["pictures"],
+                                     ee, running.get("IOP", ""), running.get("graphics", ""),
+                                     running.get("GS", ""), r["drawing wait"], r["drawing"],
+                                     r["hash"], round(r["whole_seconds"], 1),
+                                     round(r["peak_megabytes"]),
+                                     (licences or "all") if options.realtime else "",
+                                     round(scored[1], 4) if scored else ""])
+
+    if options.each_licence:
+        # Each set's speed, its gain over none's, which is the playable machine, and its worst
+        # frame.
+        print()
+        print(f"{'':30}" + "".join(f"{name:>22}" for name in summary))
+        for licences in sets:
+            row = f"{licences:30}"
+            for results in summary.values():
+                speed, _, scored = results[licences]
+                gain = (speed / results["none"][0] - 1) * 100
+                row += f"{speed:7.1f}% {gain:+5.1f}% {scored[1] if scored else 0:6.3f}"
+            print(row)
 
     for warning in warnings:
         print(f"warning: {warning}, which the speed doesn't show")

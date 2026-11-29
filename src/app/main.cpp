@@ -111,7 +111,8 @@ Ps2 make_machine(const Options& options, std::span<const u8> bios) {
         settings.lookahead = options.lookahead * ticks_per_ee_cycle;
     }
     settings.cut_steps = options.cut_steps;
-    RealtimeSettings realtime{.playable = settings, .licences = {}};
+    RealtimeSettings realtime{.playable = settings,
+                              .licences = options.licences.value_or(RealtimeLicences{})};
     if (options.quanta) {
         realtime.licences.granularity = *options.quanta;
     }

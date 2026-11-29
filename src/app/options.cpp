@@ -120,6 +120,11 @@ bool milestone_frame(Options& options, Values values) {
     return number(values[1], options.milestone_after);
 }
 
+bool licences(Options& options, Values values) {
+    options.licences = licences_named(values[0]);
+    return options.licences.has_value();
+}
+
 // vif1=512,path1=64,...: realtime's steps, to measure them (docs/granularity.md).
 bool quanta(Options& options, Values values) {
     Granularity granularity = RealtimeLicences{}.granularity;
@@ -180,6 +185,9 @@ constexpr Option table[] = {
      "run the realtime machine: the playable emulator with the licences docs/realtime-mode.md "
      "lists, looser for speed",
      flag<&Options::realtime>},
+    {"--licences", "<lookahead,path1,unpack,steps|all|none>",
+     "with --realtime, take only the licences named, to measure each (docs/realtime-mode.md)",
+     licences},
     {"--quanta", "vif1=N,vu1=N,path1=N,gif=N,dmac=N,catch-up=word|event",
      "realtime's steps an event, to measure them (docs/granularity.md)", quanta},
     {"--one-thread", "",
@@ -239,6 +247,9 @@ constexpr Option table[] = {
      text<&Options::audio_dump_path>},
     {"--screenshots", "<name>@<cycles>", "save a picture every so many cycles",
      text_at_number<&Options::screenshot_subject, &Options::screenshot_interval>},
+    {"--frames", "<folder>@<cycles>",
+     "write a PPM every so many cycles, named by its cycle, to compare two runs' pictures",
+     text_at_number<&Options::frames_folder, &Options::frames_interval>},
     {"--record-gs", "<path>@<frames>",
      "record GS register writes as probe commands, up to so many FINISH writes",
      text_at_number<&Options::record_gs_path, &Options::record_gs_frames>},
@@ -363,6 +374,9 @@ std::expected<Options, int> parse_options(std::span<const std::string_view> args
     }
     if (options.quanta && !options.realtime) {
         return refuse("--quanta sets the realtime machine's steps, so it needs --realtime");
+    }
+    if (options.licences && !options.realtime) {
+        return refuse("--licences chooses the realtime machine's licences, so it needs --realtime");
     }
     if (options.reference && options.realtime) {
         return refuse("--reference and --realtime are different machines; choose one");

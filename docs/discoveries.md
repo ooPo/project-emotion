@@ -3063,6 +3063,35 @@ them and so differ both ways.
 to see. Each stage of a rule needs inputs that vary in every way that stage could care about,
 and "every pixel of the suite matches" says only what the suite's texture could show.
 
+### The reference ran on two threads, one of them spinning
+
+*Observed.* [layers.md](layers.md) says the reference's two domains share a thread, and
+`--one-thread` made no difference to it, which looked like proof. It was the opposite: nothing
+had told the clock, a machine that isn't told gives each following domain a thread, and the
+flag belongs to the playable machine. The IOP's domain sat on a thread of its own, spinning
+while it waited for the EE, which is nearly always. Results never showed it, as they're the
+same at any number of threads; a profile did, with a second thread as busy as the first. On
+one thread a boot takes the same time, and eight at once, as the checks run them, 52 seconds
+each where they took 60 ([speed.md](speed.md), "The reference, profiled").
+
+**Lesson:** what's guaranteed not to change results can't be checked by results. A statement
+about how the machine runs, as against what it computes, wants its own look: a profile, or a
+count of threads.
+
+### A scene's last frame said "ok" while a frame in its middle differed
+
+*Observed.* A realtime run of a scene was scored by its last frame against the playable
+machine's, since that had caught Gran Turismo 4's race starting 15 seconds early. Scored by a
+frame each second, the same race with VIF1's UNPACKs done in bulk has its last frame exact
+and one frame, 7 seconds in, with a different road below the horizon; no frame before or after
+it differs. The frame was caught while the game was drawing it, and the licence moves when,
+within a frame, the drawing lands. Nothing the game does changed
+([realtime-mode.md](realtime-mode.md), "Divergence").
+
+**Lesson:** one sample says whether two runs agree at that moment, and neither how they got
+there nor what kind of difference it is. With many, the worst says that something moved, and
+the mean says whether it lasted.
+
 ## Still unexplained
 
 Each part's open questions are kept with what's known of it:

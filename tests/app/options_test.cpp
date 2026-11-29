@@ -85,6 +85,24 @@ TEST_CASE("options: values with a number after an @, and several values") {
     CHECK(options->milestone_path == "out.ppm");
 }
 
+TEST_CASE("options: realtime's licences") {
+    const Options some = *parse({"--realtime", "--licences", "steps,lookahead", "demo.elf"});
+    REQUIRE(some.licences);
+    CHECK(some.licences->lookahead == RealtimeLicences{}.lookahead);
+    CHECK(some.licences->granularity.gif_quadwords == RealtimeLicences{}.granularity.gif_quadwords);
+    CHECK(!some.licences->path1_direct);
+    CHECK(!some.licences->vif1_bulk_unpack);
+
+    const Options none = *parse({"--realtime", "--licences", "none", "demo.elf"});
+    CHECK(none.licences->lookahead == MachineBuilder::default_window);
+    CHECK(none.licences->granularity.gif_quadwords == PlayableSettings{}.granularity.gif_quadwords);
+    CHECK(parse({"--realtime", "--licences", "all", "demo.elf"})->licences->path1_direct);
+    CHECK(!parse({"--realtime", "demo.elf"})->licences);
+
+    CHECK(parse({"--licences", "steps", "demo.elf"}).error() == 1); // Without --realtime
+    CHECK(parse({"--realtime", "--licences", "speed", "demo.elf"}).error() == 2);
+}
+
 TEST_CASE("options: realtime's steps") {
     const auto options =
         parse({"--realtime", "--quanta", "vif1=64,gif=32,catch-up=word", "demo.elf"});

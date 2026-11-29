@@ -23,7 +23,9 @@
 #include "vu/vu_core.h"
 
 #include <cstddef>
+#include <optional>
 #include <span>
+#include <string_view>
 
 inline constexpr std::size_t ps2_ram_size = 32 * 1024 * 1024;
 inline constexpr std::size_t ps2_rom_size = 4 * 1024 * 1024;
@@ -156,6 +158,11 @@ struct RealtimeLicences {
                             .gif_quadwords = 128,
                             .dmac_quadwords = 64};
 };
+
+// The licences `list` names and no others, for measuring each alone and with the rest
+// (--licences): "lookahead", "path1", "unpack" and "steps" between commas, in any order, or
+// "all", or "none", which is the playable machine. Nothing for a name that isn't one.
+std::optional<RealtimeLicences> licences_named(std::string_view list);
 
 struct RealtimeSettings {
     PlayableSettings playable;
