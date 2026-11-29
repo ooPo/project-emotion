@@ -13,6 +13,7 @@
 #include "sim/scheduler.h"
 
 #include <array>
+#include <atomic>
 #include <functional>
 #include <memory>
 #include <span>
@@ -32,6 +33,8 @@ public:
                 transfer_active_, transfer_x_, transfer_y_, transfer_bytes_);
         video_.serialize(archive);
         if (archive.loading()) {
+            // A FINISH waiting for drawing to end, if there is one, comes by then.
+            interrupt_causes.settled_after.store(busy_until_, std::memory_order_release);
             tell_quiet();
         }
     }
@@ -138,6 +141,16 @@ public:
     // can't interrupt until IMR changes again. Only the EE writes IMR, so its side can run ahead
     // while it's so.
     std::function<void(bool)> on_quiet;
+    // And whether the only sources unmasked are SIGNAL and FINISH, which are raised by a write
+    // to those registers and nothing else, so that the GS can't interrupt but for one of those
+    // (Clock::quiet_but_for). interrupt_causes says when the last was sent, which whoever
+    // writes the GS's registers keeps, and until when the GS may still raise one it has had.
+    std::function<void(bool)> on_quiet_but_for_writes;
+    struct InterruptCauses {
+        std::atomic<Tick> last_write{0};
+        std::atomic<Tick> settled_after{0};
+    };
+    InterruptCauses interrupt_causes;
 
     // Every general register write, as it arrives, for recording what software draws.
     std::function<void(u8 address, u64 value)> on_register_write;

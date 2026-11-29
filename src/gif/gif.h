@@ -8,7 +8,9 @@
 #include "sim/scheduler.h"
 
 #include <array>
+#include <atomic>
 #include <functional>
+#include <limits>
 #include <optional>
 #include <span>
 #include <vector>
@@ -17,8 +19,16 @@
 // order, so PATH1 is index 0 and PATH3 is index 2. A path keeps the GIF until its packet ends.
 class Gif : public IoDevice {
 public:
+    // When the last write that the GS may interrupt for was sent (Gs::InterruptCauses), kept
+    // here for the clock: set wherever one is sent, and to "not known" by a loaded state.
+    std::atomic<Tick>* interrupting_write = nullptr;
+
     void serialize(StateArchive& archive) {
         send_writes(); // Nothing is held between calls; this is for certain
+        if (archive.loading() && interrupting_write != nullptr) {
+            interrupting_write->store(std::numeric_limits<Tick>::max(), std::memory_order_release);
+            last_write_known_ = false;
+        }
         archive(pump_scheduled_, active_path_, path3_masked_, vif_path3_masked_, paused_, tag_,
                 loops_left_, register_count_, register_index_, items_left_, end_of_packet_, format_,
                 descriptors_, q_, path3_tag_, intermittent_);
@@ -84,6 +94,8 @@ private:
     void reset();
 
     Scheduler& scheduler_;
+    bool last_write_known_ = true;
+    void know_last_write();
     EventType pump_event_;
     bool pump_scheduled_ = false;
     std::optional<u32> active_path_;

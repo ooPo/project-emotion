@@ -3161,6 +3161,21 @@ seeing the DMAC finish feeding it, a third of VIF1's time before the end
 time, whatever it's doing there. "The EE has nothing to do" and "the EE costs nothing" are
 different claims, and the second was never measured.
 
+### An interrupt nobody raises held the EE for a quarter of a run
+
+*Observed.* The GS tells the clock it can't interrupt the EE when every source is masked, and
+then the EE needn't wait for it. Gran Turismo 4 and Shadow of the Colossus both leave FINISH
+unmasked. Gran Turismo 4 never raises it in a race. So the EE, which may not pass a domain
+that might interrupt it, waited 5.7 seconds in 20 for the GS to work through register writes
+that couldn't. FINISH and SIGNAL are raised only by a write to those two registers, which the
+GIF sees on its way; with the GS saying so, and the GIF saying when the last went, the GS
+holds the EE back no more than the graphics side does, and Gran Turismo 4 runs 7% faster with
+every frame the same ([speed.md](speed.md), "The EE held by a GS that had nothing to say").
+
+**Lesson:** "it might" isn't one promise. What a domain might send, and what would have to
+happen first, is known more finely than whether a mask bit is set; and the count of how often
+the EE was held behind each domain had been printed in every run's statistics for weeks.
+
 ## Still unexplained
 
 Each part's open questions are kept with what's known of it:

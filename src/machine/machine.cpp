@@ -260,6 +260,20 @@ std::function<void(bool)> MachineBuilder::quieter(const void* follower) {
     return [clock, scheduler](bool quiet) { clock->set_quiet(*scheduler, quiet); };
 }
 
+std::function<void(bool)> MachineBuilder::quieter_but_for(const void* follower, const void* cause,
+                                                          const std::atomic<Tick>& last_cause,
+                                                          const std::atomic<Tick>& settled_after) {
+    Clock* clock = machine_.clock_.get();
+    const std::size_t from = domain_of(follower);
+    const std::size_t by = domain_of(cause);
+    if (clock == nullptr || from == 0 || by == 0 || from == by) {
+        return [](bool) {};
+    }
+    Scheduler* scheduler = machine_.schedulers_[from].get();
+    clock->quiet_but_for(*scheduler, *machine_.schedulers_[by], last_cause, settled_after);
+    return [clock, scheduler](bool quiet) { clock->set_quiet_but_for_cause(*scheduler, quiet); };
+}
+
 std::size_t MachineBuilder::domain_of(const void* part) const {
     const auto* address = static_cast<const char*>(part);
     for (const Place& place : places_) {

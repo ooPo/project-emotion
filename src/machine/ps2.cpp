@@ -260,6 +260,11 @@ Ps2 make_ps2(std::span<const u8> bios, Tick lookahead, Ps2Layout layout) {
     gs.on_interrupt = m.link(&gs, &intc, [&intc] { intc.raise(EeIntc::gs); });
     gs.leave_beam_interrupts();
     gs.on_quiet = m.quieter(&gs);
+    if (!reference) {
+        gif.interrupting_write = &gs.interrupt_causes.last_write;
+        gs.on_quiet_but_for_writes = m.quieter_but_for(&gs, &gif, gs.interrupt_causes.last_write,
+                                                       gs.interrupt_causes.settled_after);
+    }
     gs.tell_quiet();
     blanks.on_interrupt = [&intc] { intc.raise(EeIntc::gs); };
     // The blanks reach the EE at once, and the IOP as messages from the leading domain, which

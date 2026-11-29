@@ -9,6 +9,7 @@
 #include "sim/scheduler.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cassert>
 #include <concepts>
 #include <cstddef>
@@ -384,6 +385,11 @@ public:
     // Clock::set_quiet(), whose rules for when it may change apply. In one domain, or for a device
     // in the leading one, it does nothing.
     std::function<void(bool)> quieter(const void* follower);
+    // The same for Clock::quiet_but_for(): `follower` sends the leader nothing but for what
+    // `cause` sends it. Nothing, where the two aren't followers in domains of their own.
+    std::function<void(bool)> quieter_but_for(const void* follower, const void* cause,
+                                              const std::atomic<Tick>& last_cause,
+                                              const std::atomic<Tick>& settled_after);
 
 private:
     struct Place {

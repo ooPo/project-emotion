@@ -112,8 +112,12 @@ u64 Gs::unmasked_sources() const {
 }
 
 void Gs::tell_quiet() {
+    const u64 sources = unmasked_sources();
     if (on_quiet) {
-        on_quiet(unmasked_sources() == 0);
+        on_quiet(sources == 0);
+    }
+    if (on_quiet_but_for_writes) {
+        on_quiet_but_for_writes(sources != 0 && (sources & ~(csr_signal | csr_finish)) == 0);
     }
 }
 
@@ -177,6 +181,11 @@ void Gs::write_register(u8 address, u64 value) {
         // waiting for the drawing thread.
         const Tick now = scheduler_.now();
         if (busy_until_ > now) {
+            // It's raised then, and until then the GS may interrupt with nothing more written.
+            interrupt_causes.settled_after.store(
+                std::max(interrupt_causes.settled_after.load(std::memory_order_relaxed),
+                         busy_until_),
+                std::memory_order_release);
             scheduler_.schedule(busy_until_, finish_event_);
         } else {
             raise_status(csr_finish);

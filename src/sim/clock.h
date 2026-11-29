@@ -66,6 +66,18 @@ public:
     // can't move: through synchronize(), standing at the leader's time, or between runs.
     void set_quiet(Scheduler& follower, bool quiet);
 
+    // A narrower promise, for a follower that can only send the leader something because of
+    // what another follower, `cause`, sends it: a GS whose one unmasked interrupt is raised by a
+    // register written through the GIF. It says when the last such thing was sent
+    // (`last_cause`, by `cause`'s clock, written by `cause` as it sends) and until when it may
+    // still act on what it has had (`settled_after`, written by the follower before it
+    // publishes the time it handled it at). Past both, it can send nothing until `cause` sends
+    // it more, so it holds the leader back no more than `cause` does, however far behind it is
+    // with the rest of its work. Given once, before the first run; switched as set_quiet() is.
+    void quiet_but_for(Scheduler& follower, Scheduler& cause, const std::atomic<Tick>& last_cause,
+                       const std::atomic<Tick>& settled_after);
+    void set_quiet_but_for_cause(Scheduler& follower, bool quiet);
+
     // How far the leader may run past where it's safe to stop, to finish what it's doing, such as
     // a compiled block of the EE's whose cost would change if it were cut. It's kept that much
     // further from its followers, so that it still has their messages before their time. At most
@@ -233,7 +245,12 @@ private:
         std::atomic<Tick> time{0};         // How far it has run, published to the others
         std::atomic<bool> stepping{false}; // Claimed by whichever thread runs it next
         std::atomic<bool> quiet{false};    // Sends the leader nothing; see set_quiet()
-        u64 cut_state = 0;                 // Where the next cut_steps() cut falls, or none
+        // Sends the leader nothing but for what `cause` sends it; see quiet_but_for().
+        std::atomic<bool> quiet_but_for_cause{false};
+        u32 cause = 0;
+        const std::atomic<Tick>* last_cause = nullptr;
+        const std::atomic<Tick>* settled_after = nullptr;
+        u64 cut_state = 0; // Where the next cut_steps() cut falls, or none
 
         // What it has sent each domain since it last published, which no domain can need until
         // it publishes a time past them, so they go over then, a batch at a time.

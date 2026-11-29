@@ -132,8 +132,10 @@ marked:
 | FFX's film | 0.78 | 0.58* | 0.29 | 0.23 | 0.12 | 0.24 | 0.13 |
 | FFX's ruins | 0.81 | 0.54* | 0.41 | 0.23 | 0.13 | 0.23 | 0.14 |
 | Gran Turismo 4 | 1.76 | 1.10* | 1.03 | 0.78 | 0.47 | 0.86 | 0.15 |
+| the same, the GS quiet but for its writes | 1.65 | 1.12* | 1.03 | 0.83 | 0.47 | 0.87 | 0.15 |
 | Shadow of the Colossus | 1.47 | 0.85 | 1.22* | 0.52 | 0.64 | 0.87 | 0.12 |
 | the same, UNPACKs done whole | 1.40 | 0.85 | 1.12* | 0.53 | 0.63 | 0.86 | 0.12 |
+| and the GS quiet but for its writes | 1.37 | 0.84 | 1.14* | 0.53 | 0.62 | 0.87 | 0.11 |
 | Tekken Tag | 0.73 | 0.69* | 0.13 | 0.23 | 0.26 | 0.40 | 0.11 |
 
 Before that, at `8407059`, drawing was one stage and the longest in both heavy scenes: 1.17 in
@@ -152,6 +154,37 @@ What it says:
   the stages take turns. That's the other half, where they meet
   ([overlap.md](overlap.md)), and in Gran Turismo 4 it's now most of what's left.
 - **The bar is by stage** ("The rules", above).
+
+### The EE held by a GS that had nothing to say
+
+Looked at on 2026-11-29, for Gran Turismo 4, whose run was 1.76 against a longest stage of 1.10.
+The EE's 12 seconds of being held, in 20 of the guest's, split three ways: 5.3 behind the
+graphics side, 1.2 behind the IOP, and **5.7 behind the GS**. Shadow of the Colossus had 4.9
+there too.
+
+The GS holds the EE back because it might interrupt it, and it tells the clock when it can't:
+with every interrupt masked. Both games leave one unmasked, FINISH, which Gran Turismo 4
+never raises in the race and Shadow of the Colossus raises once a frame. And the GS is the
+last in the chain and behind with its work, so the EE waited for it to catch up through
+thousands of register writes, none of which could interrupt anything.
+
+FINISH and SIGNAL are raised by a write to those registers and by nothing else, and those
+writes come through the GIF. So the GS now makes the clock a narrower promise
+(`Clock::quiet_but_for`): with only those two unmasked, and past the last such write the GIF
+sent it, and past any FINISH it's holding until drawing ends, it can send the EE nothing until
+the GIF sends it more. It then holds the EE back no more than the graphics side does. It's
+exact, in every machine with domains: no message comes at another time, and every frame and
+check is as it was. A test has a follower fall behind on work, call the leader for one message
+in five, and be heard at the same times with the promise as without, twenty runs over.
+
+| | The run before | After | The EE held |
+|---|---|---|---|
+| Gran Turismo 4, realtime | 1.76 | 1.65, 60.8% of real speed | 12.1 s to 9.2 s |
+| Gran Turismo 4, playable | 1.96 | 1.84 | |
+| Shadow of the Colossus, realtime | 1.40 | 1.36, 73.0% | 10.4 s to 9.8 s |
+
+The EE is still held 9 seconds in Gran Turismo 4, now all but one of them behind the graphics
+side: that's the 81 stops a frame, where VIF1 may interrupt at any cycle.
 
 ### The thread that draws
 

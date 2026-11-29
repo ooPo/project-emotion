@@ -3,6 +3,7 @@
 #include "sim/process.h"
 
 #include <algorithm>
+#include <atomic>
 #include <catch2/catch_test_macros.hpp>
 #include <functional>
 #include <string>
@@ -75,6 +76,11 @@ public:
 
     // Records the time a call arrives.
     void hear(int value) { heard.push_back({value, scheduler_.now()}); }
+    // Its domain's time, and something to do there later.
+    Tick time() const { return scheduler_.now(); }
+    void later(Tick at, std::function<void()> action) {
+        scheduler_.schedule(at, std::move(action));
+    }
 
 private:
     void main() override {
@@ -509,6 +515,69 @@ TEST_CASE("a quiet follower's messages arrive just as they would have") {
     CHECK(gated_trace(false) == expected);
     for (int run = 0; run < 20; ++run) {
         REQUIRE(gated_trace(true) == expected);
+    }
+}
+
+namespace {
+
+// A relay in a domain of its own, as the GS is: it's sent a count every 40 by another follower,
+// as the GIF sends the GS its registers, and for one in five it calls the leader, some of those
+// only after 70 more, as FINISH waits for drawing. Each count also costs it host time, so that
+// it falls behind. With `promise`, it tells the clock that it calls for nothing else
+// (Clock::quiet_but_for), and the leader runs on while it's behind with the rest.
+std::vector<Received> relayed_trace(bool promise) {
+    MachineBuilder m{Scheduler::default_slice, window};
+    auto& listener = m.add<Ticker>(Tick{1000000});
+    listener.on_tick = [](int) {};
+    m.use_domain(1);
+    auto& sender = m.add<Ticker>(Tick{40});
+    m.use_domain(2);
+    auto& relay = m.add<Ticker>(Tick{1000000});
+    relay.on_tick = [](int) {};
+
+    static std::atomic<Tick> last_cause;
+    static std::atomic<Tick> settled_after;
+    last_cause = 0;
+    settled_after = 0;
+    const auto call = m.link(&relay, &listener, [&listener](int value) { listener.hear(value); });
+    const auto pass = m.link(&sender, &relay, [&relay, call](int value) {
+        volatile int busy = 0;
+        for (int i = 0; i < 20000; ++i) {
+            busy = busy + i;
+        }
+        if (value % 5 != 0) {
+            return;
+        }
+        if (value % 10 == 0) {
+            const Tick at = relay.time() + 70;
+            settled_after.store(std::max(settled_after.load(), at));
+            relay.later(at, [call, value] { call(value); });
+        } else {
+            call(value);
+        }
+    });
+    sender.on_tick = [&sender, pass](int value) {
+        if (value % 5 == 0) {
+            last_cause.store(sender.time());
+        }
+        pass(value);
+    };
+    if (promise) {
+        m.quieter_but_for(&relay, &sender, last_cause, settled_after)(true);
+    }
+
+    Machine machine = m.build();
+    machine.run_until(4000);
+    return listener.heard;
+}
+
+} // namespace
+
+TEST_CASE("a follower quiet but for what another sends it is heard just as it would have been") {
+    const std::vector<Received> expected = relayed_trace(false);
+    REQUIRE(expected.size() >= 15);
+    for (int run = 0; run < 20; ++run) {
+        REQUIRE(relayed_trace(true) == expected);
     }
 }
 

@@ -134,6 +134,7 @@ std::optional<u32> Gif::choose_path() const {
 // Moves a burst of quadwords, at one per bus cycle.
 void Gif::pump() {
     pump_scheduled_ = false;
+    know_last_write();
 
     if (paused_) {
         return;
@@ -159,7 +160,17 @@ void Gif::pump() {
     }
 }
 
+// After a state is loaded, a write that interrupts may be on its way to the GS from before, and
+// when it was sent isn't kept. It was no later than now, the first time anything runs here.
+void Gif::know_last_write() {
+    if (interrupting_write != nullptr && !last_write_known_) {
+        interrupting_write->store(scheduler_.now(), std::memory_order_release);
+        last_write_known_ = true;
+    }
+}
+
 bool Gif::take_directly(u32 path, const u128& quadword) {
+    know_last_write();
     if (paused_ || (active_path_ && *active_path_ != path) || !paths[path].empty()) {
         return false;
     }
@@ -299,6 +310,11 @@ void Gif::write_packed(u32 descriptor, const u128& quadword) {
 }
 
 void Gif::write_gs(u8 address, u64 value) {
+    // SIGNAL and FINISH, the two registers the GS may interrupt for being written.
+    if (interrupting_write != nullptr && (address == 0x60 || address == 0x61)) {
+        interrupting_write->store(scheduler_.now(), std::memory_order_release);
+        last_write_known_ = true;
+    }
     if (on_gs_writes) {
         held_writes_.push_back(
             {address, static_cast<u32>(value), static_cast<u32>(value >> 32), 0});

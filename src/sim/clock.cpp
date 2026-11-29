@@ -177,8 +177,38 @@ Tick Clock::bound(const Domain& from, const Domain& to) const {
     if (latency == never || (to.index == 0 && from.quiet.load(std::memory_order_relaxed))) {
         return never;
     }
-    const Tick reached = from.time.load(std::memory_order_acquire);
+    Tick reached = from.time.load(std::memory_order_acquire);
+    if (to.index == 0 && from.quiet_but_for_cause.load(std::memory_order_relaxed)) {
+        // The cause's time is read first: what it sends after that is no earlier than it, so a
+        // cause this misses can't be one the leader has been let past.
+        const Domain& cause = *domains_[from.cause];
+        const Tick cause_latency = this->latency(cause.index, from.index);
+        const Tick cause_reached = cause.time.load(std::memory_order_acquire);
+        const Tick last_cause = from.last_cause->load(std::memory_order_acquire);
+        const Tick handled = from.time.load(std::memory_order_acquire);
+        const Tick settled_after = from.settled_after->load(std::memory_order_acquire);
+        if (cause_latency != never && last_cause < never - cause_latency &&
+            handled > last_cause + cause_latency && handled > settled_after) {
+            reached = std::max(handled, cause_reached + cause_latency);
+        }
+    }
     return reached >= never - latency ? never : reached + latency;
+}
+
+void Clock::quiet_but_for(Scheduler& follower, Scheduler& cause,
+                          const std::atomic<Tick>& last_cause,
+                          const std::atomic<Tick>& settled_after) {
+    Domain& domain = domain_of(follower);
+    assert(domain.index != 0 && !started_);
+    domain.cause = domain_of(cause).index;
+    domain.last_cause = &last_cause;
+    domain.settled_after = &settled_after;
+}
+
+void Clock::set_quiet_but_for_cause(Scheduler& follower, bool quiet) {
+    Domain& domain = domain_of(follower);
+    assert(domain.index != 0 && (!quiet || domain.last_cause != nullptr));
+    domain.quiet_but_for_cause.store(quiet, std::memory_order_relaxed);
 }
 
 void Clock::set_quiet(Scheduler& follower, bool quiet) {
