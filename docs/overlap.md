@@ -125,6 +125,35 @@ Each step measured before the next, and the first two with no licence taken.
    SotC, a fight among them.
 5. **The wait skipped,** for loops through a call, once 3 shows the EE is the limit.
 
+## Steps 1 and 2, done 2026-11-29
+
+**1. What channel 1's end raises: nothing.** In SotC's 20 seconds the channel ends 832 times,
+never with its interrupt unmasked in D_STAT nor its bit set in D_PCR. And the game reads CHCR
+alone of its registers: 101.8 million reads, all but 3,551 while the channel is busy. Besides
+them, while it's busy, it reads SIF1's channel a few hundred times and D_PCR twice a frame,
+which are the EE's own. (The first count of these folded addresses together, and "CHCR" could
+have been the scratchpad's channel; counted by whole address, it's channel 1's.)
+
+**2. FINISH by rule changes no frame either**
+(`experiments/2026-11-28/finish-by-rule-switch.diff`): the interrupt raised on the EE's side
+as long after the list's start as the GS's own last came, CSR's FINISH bit kept by the EE,
+and the GS's own taken as soon as it's told.
+
+| | As it is | FINISH by rule | And the list's end |
+|---|---|---|---|
+| The game's frames | 833 | 833 | 833 |
+| Of one field, and of two | 467, 365 | 467, 365 | 467, 365 |
+| Frames whose length in fields differs | | none | none |
+| The most a frame's start moves | | 1,515 cycles | 1,638 |
+| Worst frame against the playable machine's | 0.000 | 0.000 | 0.002 |
+
+The rule's FINISH is 23,000 cycles from the GS's own at the median, 59,000 nine times in ten,
+478,000 at the worst, and before it 450 times of 831. With FINISH alone by rule the last frame
+is the same to the bit as without.
+
+So both things the EE must be given can be given by rule in this scene with nothing the game
+does changing. What's left is step 3, where the speed is.
+
 ## Gran Turismo 4
 
 Its list stops VIF1 81 times a frame, at codes with the interrupt bit, and each time the EE's

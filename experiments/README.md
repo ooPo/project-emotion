@@ -41,6 +41,11 @@ as long as the one before. SotC, realtime: realtime-mode.md, "The guess tried on
 A number in the variable is cycles taken off the length seen, for runs with a long lookahead,
 which turned out not to stand in for overlap.
 
+`finish-by-rule-switch.diff` (on dd96d66; the guessed-end switch and its probes, and more):
+with `PS2EMU_GUESS_FINISH=1` the GS's interrupt is raised on the EE's side as long after the
+list's start as the GS's own last came, the EE keeps CSR's FINISH bit itself, and the GS's own
+FINISH is taken as soon as it's told. overlap.md, "Steps 1 and 2".
+
 ## 2026-11-27 (docs/jit-ir.md, traces)
 
 `vu-mac-deferred.diff` (on 9cec914): VU arithmetic's MAC kept as two narrowed vectors, the sticky
