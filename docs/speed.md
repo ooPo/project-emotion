@@ -153,8 +153,18 @@ So what bounds the checks' system stage is the processor time the reference take
 software renderer takes two thirds of it in a boot: of a drawing thread's time, reading texels
 is 27%, sampling a level 19% and the band's own loop 28%.
 
-Not done: an IPU suite under the profiler; whether the interpreter's timing, or the software
-renderer's reading of texels, can be had for less.
+**The software renderer's texel reads, bounded and left.** With every texel read made free, by
+returning a made-up colour without touching VRAM, a boot's processor time falls from 62.8 to
+48.0 seconds; a boot alone takes what it did, as the interpreter's thread is what it waits
+for; and eight at once take 41 seconds each where they took 51. So a perfect texel path would
+shorten the checks' system stage by a fifth at the very most. The path as it is has no hot
+spot: a texel is found through its format's page table and read and unpacked inline, about a
+hundred instructions spread evenly, four times for a filtered pixel. Taking a real part of the
+fifth needs each texture decoded once and kept, with something to throw it away when VRAM
+changes under it, which is the kind of machinery the reference is there to be without.
+
+Not done: an IPU suite under the profiler; whether the interpreter's timing can be had for
+less.
 
 ## Measured and not taken
 
