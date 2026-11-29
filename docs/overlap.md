@@ -1,0 +1,135 @@
+# Overlap by a frame: the EE a frame ahead of the graphics side
+
+Status: a design, written 2026-11-29, for a licence of the realtime machine
+([realtime-mode.md](realtime-mode.md)). Not built. It's for Shadow of the Colossus first;
+what Gran Turismo 4 would need on top is at the end.
+
+## Why
+
+Shadow of the Colossus is serial by its own code: it sends a frame's list to VIF1 and spins
+until the list has been taken, so the EE and the graphics side never have work at once
+([speed.md](speed.md), "What holds the two heavy scenes"). A run is the EE's own work, 9.4 host
+seconds for 20 of the guest's, and then the longer of the graphics side's work (24) and what
+the EE does while it waits (16): 33 seconds, 60% of real speed.
+
+The game doesn't need the list finished to go on. It needs to be told when it finished, and
+that can be told from the frame before: with the list's end read as the last list's length
+after its start, not one of 832 frames changed its length in fields, and no frame's start
+moved by more than 1,638 cycles (realtime-mode.md, "The guess tried on the game"). So the EE
+can be told at once, and the graphics side can do the work a frame behind it in host time.
+Then a run is the longer of the two sides' work, not their sum: about 25 seconds, 79%, and 24,
+83%, if the EE's spinning is skipped too.
+
+## A frame, as the EE sees the graphics side
+
+From a probe of every read, write and message across domains, in thousands of cycles after a
+vblank (`experiments/2026-11-28/guessed-end-switch.diff`, with reads and writes logged):
+
+| When | What the EE does | Across domains |
+|---|---|---|
+| 21, 25, 35 | Reads VPU_STAT through COP2, VIF1_STAT and GIF_STAT, each 0 | Three sets of three reads, each waiting for the graphics side to reach the EE's time |
+| 26 | Sends a short transfer to the GIF; writes PMODE, SMODE2, both DISPFBs and DISPLAYs, BGCOLOR and IMR | Eight writes to the GS, each waiting for it |
+| 35 | Starts the list on channel 1 | Quadwords to VIF1, and what VIF1 has taken heard back |
+| 1,170 | Takes the GS's interrupt, FINISH: masks it, reads CSR, writes CSR to clear it, unmasks | The interrupt from the GS; a read and three writes, each waiting for it |
+| 35 to 2,830 | Reads channel 1's CHCR, 116,000 times | None: the DMAC is the EE's |
+| 2,830 | The list ends | |
+| 2,830 to 4,910 | The game's own work, then a wait for the vblank | None |
+
+So there are three kinds of meeting.
+
+- **The idle checks and the display's registers, just after a vblank.** By then the graphics
+  side has had nothing to do for 2 million cycles. These stay as they are: they're where the
+  two sides join, once a frame.
+- **The list's end,** which the game watches CHCR for.
+- **FINISH, a third of the way through the list,** and the four accesses to the GS's CSR and
+  IMR that its handler makes.
+
+The last two are what the EE must be given without the graphics side.
+
+## The design
+
+**1. The list goes to VIF1 whole.** Today the DMAC feeds VIF1's FIFO as it makes room, and
+hears back what it took. With the licence, channel 1's quadwords go into a queue long enough
+for a frame's list, at the DMAC's own pace, with nothing awaited from VIF1. VIF1 reads them in
+its own guest time as it does now: in realtime the feed into its FIFO is already untimed, and
+it's VU1 that paces it, not the data. So the graphics side's own timeline is today's.
+
+**2. The list's end is told by rule.** Channel 1 reads as busy, and raises what it raises at
+its end, when the transfer before it would have: its start plus the last list's length, as
+the graphics side measured it, from the first quadword VIF1 took to the last. The first list
+after a start or a load has no guess, and is waited for as now.
+
+**3. FINISH is told by rule, and CSR and IMR are the EE's.** The interrupt is raised on the
+EE's side at the list's start plus how long after the last list's start the GS raised it. The
+EE keeps its own CSR and IMR for what the handler does: FINISH set by the rule and cleared by
+the write, the masks as written. The GS still gets the writes, as messages, and still raises
+its own FINISH, which is checked against the rule's and goes no further.
+
+**4. The graphics side and the GS are quiet towards the EE within a frame.** The clock has
+this already: a follower that says it will send the leader nothing doesn't hold it back
+(`Clock::set_quiet`, which the GS uses while every interrupt is masked). With 1 to 3 they
+send it nothing, so they say so, and the EE runs on to the next thing that waits for them:
+the idle check after the next vblank.
+
+**5. A guess that fails is counted, not undone.** When the graphics side reaches the list's
+end, or the GS its FINISH, the time is compared with the rule's and kept for the next frame.
+How far out each was goes in `--stats`. Nothing goes back: this is a licence, and what it
+gives up is that a frame's length is the last one's.
+
+## What it gives up
+
+- **A frame's signals come when the last frame's did,** half the time within 13,000 cycles and
+  once in a hundred frames 85,000 out. In the scene measured that changed no frame.
+- **A picture's drawing may land after the flip that shows it,** if a list takes longer than
+  the frame before's and longer than the game's own work covers. The game flips at a vblank,
+  after the idle check, which waits for the graphics side: so within a frame's list the
+  drawing is always done by the flip, and this shouldn't happen. It's the first thing the
+  frames each second would show.
+- **What the EE reads of the graphics side mid-frame is no longer its state.** SotC reads
+  nothing there mid-frame. A game that does waits at the read, as now, and loses the overlap
+  from there to the list's end, no more.
+
+## What it should give, and what would stop it
+
+| | Now | With 1 to 5 | And the wait skipped |
+|---|---|---|---|
+| The EE alone | 9.4 s | 9.4 s | 9.4 s |
+| The EE during the list | 16 s | 16 s | 10 s |
+| The graphics side | 24 s | 24 s | 24 s |
+| **The run** | **33 s, 60%** | **25.4 s, 79%** | **24 s, 83%** |
+
+From there every second off the graphics side is a second off the run, down to the EE's 19.4.
+
+These are the model's figures, and the last three estimates here were high. What would make
+this one wrong:
+
+- The join after each vblank costing more than the idle check: the EE waiting there for the
+  graphics side each frame is the design working, but a wait that's long is the graphics
+  side still the limit.
+- The EE's ten seconds during the list not being work that can run beside the graphics
+  side's, for a reason not seen yet.
+- Something the EE is sent mid-frame that the probe's 20 seconds didn't have.
+
+## Order
+
+Each step measured before the next, and the first two with no licence taken.
+
+1. **Count what the DMAC raises at channel 1's end** in SotC (its interrupt, D_STAT), and
+   whether the game reads any other of the channel's registers while it's busy. The probe
+   says only CHCR.
+2. **FINISH by rule, tried as the list's end was:** the handler run at the guessed time with
+   the GS's own held back to it, to see that no frame changes. This needs the EE's own CSR
+   first.
+3. **The queue and the quiet,** which is where the speed is, behind a licence, `overlap`.
+4. **The frames each second and the outcomes,** as for every licence; then other scenes of
+   SotC, a fight among them.
+5. **The wait skipped,** for loops through a call, once 3 shows the EE is the limit.
+
+## Gran Turismo 4
+
+Its list stops VIF1 81 times a frame, at codes with the interrupt bit, and each time the EE's
+handler sends the GIF a transfer and lets VIF1 go on. The times repeat from frame to frame
+better than SotC's do, but the count of stops changes in a quarter of frames, and the
+handler's answer has to meet the stop it's for: sent ahead by time, it would arrive before
+VIF1 had stalled and be lost. It needs the answers queued by which stop they answer, not when.
+That's a second design, after this one has shown what overlap is worth.

@@ -361,11 +361,11 @@ nothing else changed, 20 guest seconds, realtime:
   the graphics side free to fall behind, with nothing it sends the EE needed sooner than a
   frame later.
 
-**What's left before it can be measured:** the clock, for that one pair of domains and that
-one direction; and each of the nine or so reads a frame the EE makes of VIF1's, the GIF's
-and the GS's registers, and of VU1 through COP2, which today wait for the graphics side to
-reach the EE's time. They'd have to be answered from what the EE's side knows, or the
-graphics side is caught up nine times a frame.
+**What's left before it can be measured** is designed in [overlap.md](overlap.md). The nine
+reads a frame turned out to be idle checks just after a vblank, when the graphics side has
+long been idle: they're where the two sides join, and stay. What the EE must be given by rule
+is the list's end and the GS's FINISH, and the clock already lets a follower that sends the
+leader nothing fall behind it.
 
 ## Beyond settings
 

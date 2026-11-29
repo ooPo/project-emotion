@@ -296,8 +296,9 @@ reach real time, measured and written up as the hardware is.
   VIF1 81 times a frame. Each waits for a time that only the graphics side's work yields, so
   overlap needs that time guessed, from the frame before, which is the next direction's
   ground. Tried on Shadow of the Colossus as a read of CHCR alone: not one of 832 frames
-  changes its length. What it needs to be measured for speed is the clock relaxed one way
-  between the EE and the graphics side, and the EE's reads of that side answered without it.*
+  changes its length. Designed in [overlap.md](overlap.md): the list sent whole, its end and
+  FINISH told by rule, and the graphics side quiet towards the EE within a frame. By the
+  model, 79% of real speed, and 83% with the EE's wait skipped.*
   **The game's poll answered early, by a fixed rule.** The games take turns because their own
   code waits for VU1; elsewhere the wait is removed by telling the EE that VU1 has finished,
   which makes a run depend on how the host's threads fall. VU1 given a fixed latency in guest
