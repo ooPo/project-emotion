@@ -2,6 +2,7 @@
 """Shows what each domain's thread does while it holds the others up, which is what limits speed.
 
 usage: profile-phases [--only <text>] [--seconds <n>] [--software-gs] [--shown <n>]
+                      [--emulator-args '<arguments>']
 
 Runs each scene from scripts/benchmark, threaded with the EE JIT, under `perf record` and the
 clock's trace together, both on the host's monotonic clock, and sorts every sample of a domain's
@@ -20,7 +21,8 @@ For each thread it gives the shares, then the samples that limit the run by part
 scripts/profile-scenes sorts them, and by function. A scene runs for --seconds of guest time from
 its state (2 by default; the trace holds every step, so long runs make large files). The states
 come from scripts/benchmark --layout threaded --jit, which must have made them. Profiles and
-traces stay in build/profile-phases.
+traces stay in build/profile-phases. --emulator-args gives the emulator more arguments, as one
+string: '--realtime' for the realtime machine.
 """
 
 import argparse
@@ -32,6 +34,7 @@ import json
 import os
 import pathlib
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -39,6 +42,7 @@ import sys
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 WORK = pathlib.Path("build/profile-phases")
 EMULATOR = "build/profile/src/ps2emu"
+EXTRA = []  # More arguments for the emulator, from --emulator-args
 NAMES = ["EE", "IOP", "graphics", "GS"]
 
 
@@ -71,7 +75,7 @@ def record(bench, benchmark, seconds, gs_flags):
     with open(WORK / f"{benchmark.name}.log", "wb") as log:
         subprocess.run(["perf", "record", "-k", "CLOCK_MONOTONIC", "--freq", "999",
                         "--output", data, EMULATOR, *bench.LAYOUTS["threaded"],
-                        *gs_flags, "--stats", *benchmark.during, "--config", config,
+                        *gs_flags, *EXTRA, "--stats", *benchmark.during, "--config", config,
                         "--memcard", card, "--disc", benchmark.disc, "--load-state", state,
                         "--bios", bench.BIOS, str(end)],
                        stdout=log, stderr=subprocess.STDOUT, check=True, env=environment)
@@ -228,7 +232,10 @@ def main():
     parser.add_argument("--seconds", type=float, default=2.0)
     parser.add_argument("--software-gs", action="store_true")
     parser.add_argument("--shown", type=int, default=12, help="functions listed for each thread")
+    parser.add_argument("--emulator-args", default="",
+                        help="more arguments for the emulator, as one string: '--realtime'")
     options = parser.parse_args()
+    EXTRA.extend(shlex.split(options.emulator_args))
 
     os.chdir(ROOT)
     if not pathlib.Path(EMULATOR).exists():

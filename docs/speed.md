@@ -158,6 +158,52 @@ What it says:
   ([overlap.md](overlap.md)), and in Gran Turismo 4 it's now all of what's left.
 - **The bar is by stage** ("The rules", above).
 
+### Looking again at what was turned down, and at who waits for whom
+
+On 2026-11-29, after two days in which the gains came from trips paid for each item, promises
+coarser than what was known, and a stage too long for one thread, and not from faster code:
+whether things turned down earlier by the run's speed would stand by their own stage, and how
+the gap between each run and its longest stage is made up.
+
+**The VU code experiments stand as they were.** Measured again by the graphics side's stage,
+in the realtime machine, two rounds each:
+
+| | Shadow of the Colossus | Gran Turismo 4 |
+|---|---|---|
+| As it is | 1.11 to 1.12 | 0.99 to 1.00 |
+| MAC kept as vectors until the status is written | 1.11 to 1.12 | 1.01 to 1.02 |
+| VF values held between instructions, constants kept across groups | 1.12 | 1.00 |
+| the first of those alone, and the second alone | 1.12, 1.10 | 0.99, 0.99 |
+
+No gain by stage either. VU1's code is near what this way of compiling gives, as was said then.
+The flags written only where they're read no longer applies to the tree, and the GIF moved
+beside the GS needs PATH1 and PATH2 sent across domains, which they aren't with the licences
+that hand them straight to it; neither was measured again.
+
+**Gran Turismo 4's gap is the graphics side working while the EE waits.** From
+`scripts/profile-phases --emulator-args=--realtime`, which sorts each sample by what the other
+domains were doing then, over 12 guest seconds:
+
+| Thread | | | |
+|---|---|---|---|
+| EE | alone 18% | beside the graphics side 45% | held 37% |
+| Graphics side | holding the EE 36% | beside it 32% | waiting 32% |
+| GS | holding the EE 1% | beside it 44% | waiting 55% |
+
+For over a third of the run the EE waits and the graphics side works. That's the stops: the
+EE can't pass a VIF1 that may interrupt it. So in that third, what the graphics side does is
+the run, second for second, whatever its stage's total is. What it's doing then: VU1's
+compiled code 45%; **VU arithmetic done in C++ 14%**, the outer product (5.4%), square roots
+and divisions, called out of the compiled code; the GIF 11%; VIF1 9%; VU1's dispatch 8%.
+
+**For Shadow of the Colossus the tool and the run's own statistics disagree,** the tool
+finding the EE held 2% of the time and the statistics 43%; the statistics fit everything else
+measured, so the tool's reading of that scene's trace is wrong somewhere and isn't used.
+
+What it comes to: the stage table says which thread is longest, and this says which of its
+work is on the path. In Gran Turismo 4 that's a third of the run, and the arithmetic VU1 does
+in C++ is the largest part of it that isn't already as fast as it gets.
+
 ### The EE held by a GS that had nothing to say
 
 Looked at on 2026-11-29, for Gran Turismo 4, whose run was 1.76 against a longest stage of 1.10.
