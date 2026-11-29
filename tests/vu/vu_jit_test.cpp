@@ -166,9 +166,12 @@ void check_same(Machine& a, Machine& b) {
 TEST_CASE("the VU JIT leaves everything as the interpreter does") {
     // With exact floats it calls the same arithmetic; with fast ones it has its own, which must
     // give the same bits as the interpreter's.
-    const bool exact = GENERATE(true, false);
+    // And with the realtime machine's fast outer products, which both must do alike.
+    const int floats = GENERATE(0, 1, 2);
+    const bool exact = floats == 0;
     use_exact_vu_floats(exact);
-    INFO((exact ? "exact" : "fast") << " floats");
+    use_fast_outer_products(floats == 2);
+    INFO((exact ? "exact" : floats == 1 ? "fast" : "fast, outer products too") << " floats");
     // Run in bursts by the scheduler, or to the end at once, as the EE waiting for VU0 does; and
     // in bursts of a few cycles, as a VIF writing as it goes makes them, which compiled blocks
     // run past, ending where stepping does.
@@ -254,4 +257,5 @@ TEST_CASE("the VU JIT leaves everything as the interpreter does") {
         check_same(interpreted, compiled);
     }
     use_exact_vu_floats(true);
+    use_fast_outer_products(false);
 }

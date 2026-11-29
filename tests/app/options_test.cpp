@@ -110,6 +110,8 @@ TEST_CASE("options: realtime's licences") {
     const Options waits = *parse({"--realtime", "--licences", "polls,idle", "demo.elf"});
     CHECK(waits.licences->call_polls);
     CHECK(waits.licences->spinning_threads);
+    CHECK(!waits.licences->fast_outer_products);
+    CHECK(parse({"--realtime", "--licences", "outer", "demo.elf"})->licences->fast_outer_products);
     CHECK(!none.licences->call_polls);
     CHECK(!none.licences->spinning_threads);
 }

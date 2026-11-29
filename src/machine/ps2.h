@@ -159,6 +159,10 @@ struct RealtimeLicences {
     // run. Together, SotC 60.6% to about 63.5% of real speed.
     bool call_polls = true;
     bool spinning_threads = true;
+    // VU1's outer products with the host's floats, as the rest of its arithmetic is done: 10%
+    // off the graphics side in Gran Turismo 4, 15% in FFX's ruins, 8% in Katamari; every
+    // scene's frames as they were but SotC's, by 0.000.
+    bool fast_outer_products = true;
     // Coarser steps (granularity.md, A1): with the lookahead, SotC 45.5% to 50.5% of real speed,
     // GT4 47.3% to 55.2%, FFX's ruins 96.4% to 103.6%, the frames as before or differing by an
     // unlikeness of 0.000.

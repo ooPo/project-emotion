@@ -135,6 +135,7 @@ marked:
 | the same, the GS quiet but for its writes | 1.65 | 1.12* | 1.03 | 0.83 | 0.47 | 0.87 | 0.15 |
 | and DMA bursts sent as runs | 1.47 | 0.91 | 1.03* | 0.80 | 0.47 | 0.86 | 0.15 |
 | and taken in as runs | 1.44 | 0.88 | 0.99* | 0.79 | 0.47 | 0.86 | 0.15 |
+| and VU1's outer products the fast way | 1.38 | 0.88 | 0.92* | 0.81 | 0.47 | 0.87 | 0.15 |
 | Shadow of the Colossus | 1.47 | 0.85 | 1.22* | 0.52 | 0.64 | 0.87 | 0.12 |
 | the same, UNPACKs done whole | 1.40 | 0.85 | 1.12* | 0.53 | 0.63 | 0.86 | 0.12 |
 | and the GS quiet but for its writes | 1.37 | 0.84 | 1.14* | 0.53 | 0.62 | 0.87 | 0.11 |
@@ -203,6 +204,12 @@ measured, so the tool's reading of that scene's trace is wrong somewhere and isn
 What it comes to: the stage table says which thread is longest, and this says which of its
 work is on the path. In Gran Turismo 4 that's a third of the run, and the arithmetic VU1 does
 in C++ is the largest part of it that isn't already as fast as it gets.
+
+*Taken up the same day.* The outer product is exact arithmetic, kept so even where the rest
+is the host's, so doing it the fast way isn't the exact change it was put forward as: its
+bits differ. It's a licence of the realtime machine's (realtime-mode.md, "VU1's outer
+products"), where Gran Turismo 4's graphics side goes from 1.00 to 0.92 and its run from 1.45
+to 1.38, 72.3% of real speed. The square roots and divisions are the same case, and smaller.
 
 ### The EE held by a GS that had nothing to say
 
@@ -513,7 +520,7 @@ agree with the first: realtime's kind of work, not the reference's.
 ## The realtime machine
 
 `--realtime` is the playable machine with licences ([realtime-mode.md](realtime-mode.md)), and is
-as deterministic as the other two. Seven are taken, each switched alone by `--licences`
+as deterministic as the other two. Eight are taken, each switched alone by `--licences`
 (realtime-mode.md has each one's gain and what it moves):
 
 - **A lookahead of 16,384 EE cycles** rather than 8,192: 2% to 11%, every frame the playable
@@ -525,6 +532,9 @@ as deterministic as the other two. Seven are taken, each switched alone by `--li
   4% in Final Fantasy X's ruins, nothing in Gran Turismo 4. Within a span, since 2026-11-29,
   an UNPACK whose data has all arrived is done in one piece: 8% off Shadow of the Colossus's
   graphics side, with every frame as it was.
+- **VU1's outer products with the host's floats,** since 2026-11-29, as the rest of its
+  arithmetic already is: 8% off the graphics side in Gran Turismo 4, which holds the EE with
+  it, and 5% off that run; more in Final Fantasy X and Katamari.
 - **The EE's waiting made cheap,** since 2026-11-29: poll loops that ask through a call
   skipped, and a thread that only spins on system calls not run. 5% in Shadow of the
   Colossus, which is the only scene with such a thread.

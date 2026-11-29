@@ -32,6 +32,12 @@ struct VuUpperOp {
 void use_exact_vu_floats(bool exact);
 bool exact_vu_floats();
 
+// For the realtime machine (docs/realtime-mode.md): OPMULA and OPMSUB done with the host's
+// floats, as the rest of the arithmetic is without exact floats, where they're otherwise done
+// exactly even then. For the whole process, as use_exact_vu_floats() is.
+void use_fast_outer_products(bool fast);
+bool fast_outer_products();
+
 // What one of the four-lane arithmetic instructions does, for a JIT to compile it.
 enum class VuOperation { Add, Subtract, Multiply, MultiplyAdd, MultiplySubtract };
 enum class VuSecond { Register, Broadcast, I, Q };

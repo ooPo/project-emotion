@@ -403,7 +403,15 @@ public:
                 clip(ft, fs);
                 return true;
             }
+            if (code == 0x2FE && fast_outer_products()) {
+                outer_product(ft, fs, 0, true);
+                return true;
+            }
             return false;
+        }
+        if (funct == 0x2E && fast_outer_products()) {
+            outer_product(ft, fs, fd, false);
+            return true;
         }
         if ((funct & ~3u) == 0x10 || (funct & ~3u) == 0x14) {
             maximum(fd, fs, dest, (funct & ~3u) == 0x10,
@@ -432,6 +440,30 @@ private:
     // magnitude inverted, compared as signed.
     Value ordered_key(Value src) {
         return v(Op::VXor, v(Op::VAnd, b_.vsar(src, 31), k(constants.magnitude)), src);
+    }
+
+    // OPMULA and OPMSUB with the host's floats, as vu_arithmetic.cpp's outer_product_fast does
+    // them, for the realtime machine's licence (use_fast_outer_products()).
+    void outer_product(u32 ft, u32 fs, u32 fd, bool to_accumulator) {
+        constexpr u32 xyz = 0xE;
+        const Value a = b_.shuffle(to_host_input(b_.vload(vf_offset(fs))), 0xC9); // y, z, x
+        const Value b = b_.shuffle(to_host_input(b_.vload(vf_offset(ft))), 0xD2); // z, x, y
+        const Value product_underflows = both_nonzero(a, b);
+        const Value product = b_.binary(Op::VMulF, a, b);
+        if (to_accumulator) {
+            b_.vstore(acc_offset, b_.blend(product, b_.vload(acc_offset), xyz));
+            b_.note_flags(mac_of(product, product_underflows, xyz), ir::none);
+            return;
+        }
+        const Value product_mac = mac_of(product, product_underflows, xyz);
+        const Value accumulator = to_host_input(b_.vload(acc_offset));
+        const Value term = negate(product);
+        const Value underflows = could_underflow(accumulator, term);
+        const Value result = b_.binary(Op::VAddF, accumulator, term);
+        if (fd != 0) {
+            b_.vstore(vf_offset(fd), b_.blend(result, b_.vload(vf_offset(fd)), xyz));
+        }
+        b_.note_flags(mac_of(result, underflows, xyz), product_mac);
     }
 
     // MAX or MINI of VF[fs] and `other`, into VF[fd].

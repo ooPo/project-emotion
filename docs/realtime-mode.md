@@ -90,8 +90,8 @@ from the start, each realtime run against the playable machine's run of the same
 Each licence's divergence goes in a table here, by scene and game, as its bound and gain do.
 
 **As built, 2026-11-28.** `ps2emu --realtime --licences <names>` takes only the licences named
-(`lookahead`, `path1`, `unpack`, `steps`, and since then `span`, `polls` and `idle`; `all`;
-`none`, which is the playable machine exactly,
+(`lookahead`, `path1`, `unpack`, `steps`, and since then `span`, `polls`, `idle` and `outer`;
+`all`; `none`, which is the playable machine exactly,
 and is checked to be). `scripts/benchmark --licences` runs the scenes so, and `--each-licence`
 runs them with none, each alone, all but each, and all, and prints the table below. Every run of
 the benchmark writes a frame each second of the scene (`--frames`), and a realtime run is scored
@@ -157,6 +157,28 @@ loops skipped, worst frame 0.006; `idle` alone 63.1%, the game's system calls 11
 1.2 million, worst frame 0.001; both 63.8%, worst frame 0.001. The other seven scenes as they
 were: no thread is found spinning in any, and their frames are as before. The outcomes in
 `check-system` are the playable machine's.
+
+**VU1's outer products with the host's floats, 2026-11-29** (`RealtimeLicences::
+fast_outer_products`, `use_fast_outer_products()`; `outer` to `--licences`). Without exact
+floats the VUs' arithmetic is done with the host's, in the interpreter and in compiled code
+alike, all but OPMULA and OPMSUB, the two halves of a cross product, which were still done
+exactly, in C++, called out of the compiled code. In Gran Turismo 4 that was a seventh of what
+the graphics side does while it holds the EE (speed.md, "Looking again"). Realtime now does
+them as it does the rest: one multiply of the two registers' lanes in turn, with the same
+flags. The interpreter and the compiled code are held to each other on it by the test that
+holds them on the rest.
+
+It's a licence and not the playable machine's because its bits aren't the exact ones: random
+operands differ in a last place, a zero's sign, or the largest value. In the scenes it shows
+only in SotC's last frame, whose hash changes and whose pictures don't (0.000).
+
+| Realtime | The graphics side before | After | The run before | After |
+|---|---|---|---|---|
+| Gran Turismo 4 | 1.00 | 0.92 | 1.45 | 1.38, 72.3% of real speed |
+| FFX's ruins | 0.40 | 0.35 | 0.79 | 0.73 |
+| FFX's film | 0.29 | 0.25 | 0.75 | 0.72 |
+| Katamari | 0.48 | 0.44 | 0.63 | 0.59 |
+| Shadow of the Colossus | 1.12 | 1.12 | 1.32 | 1.32 |
 
 ## Bounds taken
 

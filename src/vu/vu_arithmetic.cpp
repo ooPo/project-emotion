@@ -442,8 +442,59 @@ template <Second second, bool want_larger> void maximum_of(VectorUnit& unit, con
     maximum(unit, f, second, want_larger);
 }
 
+// OPMULA and OPMSUB with the host's floats, as arithmetic_fast does the rest: y*z, z*x and x*y
+// as one multiply, into ACC, or taken from ACC into VF[fd].
+template <bool to_accumulator> void outer_product_fast(VectorUnit& unit, const Fields& f) {
+    constexpr u32 dest = 0b1110;
+    VuRegisters& registers = unit.registers();
+    const Lanes first = to_host(load_lanes(registers.vf[f.fs]));
+    const Lanes second = to_host(load_lanes(registers.vf[f.ft]));
+    const Floats a = as_floats(Lanes{first[1], first[2], first[0], first[3]});
+    const Floats b = as_floats(Lanes{second[2], second[0], second[1], second[3]});
+
+    const Floats product = a * b;
+    Lanes operands_nonzero = nonzero(a) & nonzero(b);
+    u32 sticky = 0;
+    Floats result = product;
+    if (!to_accumulator) {
+        const FastFlags products = fast_flags(as_lanes(product), operands_nonzero);
+        sticky = ((products.zero & dest) != 0 ? status_zero : 0) |
+                 ((products.sign & dest) != 0 ? status_sign : 0) |
+                 ((products.underflow & dest) != 0 ? status_underflow : 0) |
+                 ((products.overflow & dest) != 0 ? status_overflow : 0);
+        const Floats accumulator = as_floats(to_host(load_lanes(registers.acc)));
+        const Floats term = Floats{} - product;
+        operands_nonzero = sum_could_underflow(accumulator, term);
+        result = accumulator + term;
+    }
+
+    const Lanes value = as_lanes(result);
+    const FastFlags flags = fast_flags(value, operands_nonzero);
+    VuVector& target = to_accumulator ? registers.acc : registers.vf[f.fd];
+    if (to_accumulator || f.fd != 0) {
+        const Lanes kept = load_lanes(target);
+        const Lanes written{value[0], value[1], value[2], kept[3]};
+        std::memcpy(target.data(), &written, sizeof(written));
+    }
+
+    const u32 mac = (flags.zero & dest) | ((flags.sign & dest) << 4) |
+                    ((flags.underflow & dest) << 8) | ((flags.overflow & dest) << 12);
+    const u32 current =
+        ((mac & 0x000F) != 0 ? status_zero : 0) | ((mac & 0x00F0) != 0 ? status_sign : 0) |
+        ((mac & 0x0F00) != 0 ? status_underflow : 0) | ((mac & 0xF000) != 0 ? status_overflow : 0);
+    registers.mac = mac;
+    registers.status = (registers.status & ~status_mac_bits) | current |
+                       ((current | sticky) << status_sticky_shift);
+}
+
+bool fast_outer = false;
+
 template <bool to_accumulator> void outer_product_of(VectorUnit& unit, const Fields& f) {
-    outer_product(unit, f, to_accumulator);
+    if (fast_outer && !exact_vu_floats()) {
+        outer_product_fast<to_accumulator>(unit, f);
+    } else {
+        outer_product(unit, f, to_accumulator);
+    }
 }
 
 constexpr std::array<u32, 4> fixed_point_fractions = {0, 4, 12, 15};
@@ -628,6 +679,14 @@ VuUpperFn decode_function(u32 raw) {
 
 void use_exact_vu_floats(bool exact) {
     exact_floats = exact;
+}
+
+void use_fast_outer_products(bool fast) {
+    fast_outer = fast;
+}
+
+bool fast_outer_products() {
+    return fast_outer && !exact_vu_floats();
 }
 
 bool exact_vu_floats() {
