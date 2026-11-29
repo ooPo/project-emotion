@@ -26,6 +26,9 @@ the frame before's. The figures are in realtime-mode.md, "A time guessed from th
 does, VU1's run events by how they ended, XGKICKs and the GIF's pump, as `probe:` lines. The
 counts for each VU1 program are in granularity.md, C7, "Stage 4, counted".
 
+`code-shapes-probe.diff` (on 531eaa4): the VIF codes VIF1 runs up to each MSCAL, MSCALF or
+MSCNT, hashed without their data, and how often each such shape comes: granularity.md, B6.
+
 ## 2026-11-27 (docs/jit-ir.md, traces)
 
 `vu-mac-deferred.diff` (on 9cec914): VU arithmetic's MAC kept as two narrowed vectors, the sticky

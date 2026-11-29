@@ -128,6 +128,38 @@ hands the interpreter what it can't do. *Needs:* a way to name a shape (the chai
 the programs' starts) and to tell a repeat cheaply. *First:* in SotC, how often a frame's shape is
 the same as a frame before it.
 
+*Counted at a program's grain, 2026-11-28* (`experiments/2026-11-28/code-shapes-probe.diff`;
+realtime, 20 guest seconds). A shape here is the VIF codes VIF1 runs up to and with one MSCAL,
+MSCALF or MSCNT, their data left out: what's unpacked where, in what format, and which program
+then runs.
+
+| | SotC | GT4 | FFX's ruins |
+|---|---|---|---|
+| Programs | 8.54 million | 1.11 million | 465,000 |
+| Codes before each | 7.6 | 16.7 | 8.7 |
+| Different shapes in all | 308 | 1,683 | 147 |
+| The commonest shape | 16.7% | 4.2% | 29.2% |
+| The 16 commonest | 79.7% | 16.0% | 70.2% |
+| The 64 commonest | 95.0% | 29.4% | 92.6% |
+| The 256 commonest | 100% | 52.8% | 100% |
+| The same as the one before | 8.9% | 13.4% | 20.2% |
+
+- **SotC and the ruins draw with a few hundred shapes,** and 64 of them are 19 programs in 20.
+  GT4 has more, since how much it unpacks follows the size of each piece of the track, and a
+  thousand cover nine tenths.
+- **A shape seldom follows itself,** so it would be found by what the codes are, not by
+  expecting the last one again: the seven or so code words at places the shape fixes.
+- **What a shape done whole could save is VIF1's own work:** in SotC 17% of the graphics
+  thread, 5.6 seconds of the 24, which is 0.66 microseconds for the 7.6 codes and 23 vectors
+  before a program. With all of it free the run would be 27.9 seconds, 72% of real speed; a
+  plan that checks seven words and makes four copies might take most of it, for 66% to 68%
+  from 60.6%. VU1's dispatch, 4% more, would go the same way if the plan held the program's
+  first block.
+- **It's the largest thing left on the graphics side that isn't VU1's code,** and the estimate
+  before this one was five times too high (stage 4, above). So the first step, if it's taken,
+  is the cheapest part alone: the commonest shape in SotC done by hand, 17% of programs,
+  measured before anything general is built.
+
 ### C. A second path, held to the first as the JIT is to the interpreter
 
 **C7. A bulk graphics executor.** In realtime, VIF1, VU1 and PATH1 take a DMA chain and run it

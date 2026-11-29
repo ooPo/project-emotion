@@ -1,0 +1,80 @@
+diff --git a/src/vif/vif.cpp b/src/vif/vif.cpp
+index fe43b11..f40c5d4 100644
+--- a/src/vif/vif.cpp
++++ b/src/vif/vif.cpp
+@@ -1,3 +1,7 @@
++#include <unordered_map>
++#include <vector>
++#include <algorithm>
++#include <cstdio>
+ #include "vif/vif.h"
+ 
+ #include "common/bits.h"
+@@ -360,6 +364,57 @@ void Vif::start_core(std::optional<u32> address) {
+     end_burst_ = true;
+ }
+ 
++namespace {
++struct ShapeProbe {
++    std::unordered_map<u64, u64> shapes;
++    std::unordered_map<u64, u64> lengths;
++    u64 hash = 1469598103934665603ull;
++    u64 codes = 0;
++    u64 last = 0;
++    u64 units = 0;
++    u64 same_as_last = 0;
++    u64 total_codes = 0;
++    ~ShapeProbe() {
++        std::vector<std::pair<u64, u64>> sorted;
++        for (const auto& [shape, count] : shapes) {
++            sorted.emplace_back(count, shape);
++        }
++        std::sort(sorted.rbegin(), sorted.rend());
++        std::fprintf(stderr, "probe: %llu units, %llu shapes, %llu codes, %llu the same as the last\n",
++                     (unsigned long long)units, (unsigned long long)shapes.size(),
++                     (unsigned long long)total_codes, (unsigned long long)same_as_last);
++        u64 running = 0;
++        for (std::size_t n = 0; n < sorted.size(); ++n) {
++            running += sorted[n].first;
++            if (n < 12 || n + 1 == 16 || n + 1 == 64 || n + 1 == 256 || n + 1 == 1024) {
++                std::fprintf(stderr, "probe: top %zu: %.1f%% (this one %llu times, %llu codes)\n", n + 1,
++                             100.0 * static_cast<double>(running) / static_cast<double>(units),
++                             (unsigned long long)sorted[n].first,
++                             (unsigned long long)lengths[sorted[n].second]);
++            }
++        }
++    }
++};
++ShapeProbe shape_probe;
++void probe_shape(u32 word, u32 command) {
++    ShapeProbe& p = shape_probe;
++    p.hash = (p.hash ^ word) * 1099511628211ull;
++    ++p.codes;
++    if (command == 0x14 || command == 0x15 || command == 0x17) {
++        ++p.units;
++        p.total_codes += p.codes;
++        ++p.shapes[p.hash];
++        p.lengths[p.hash] = p.codes;
++        if (p.hash == p.last) {
++            ++p.same_as_last;
++        }
++        p.last = p.hash;
++        p.hash = 1469598103934665603ull;
++        p.codes = 0;
++    }
++}
++} // namespace
++
+ bool Vif::execute(u32 word) {
+     const u32 command = bits(word, 30, 24);
+     const u32 number = bits(word, 23, 16);
+@@ -387,6 +442,9 @@ bool Vif::execute(u32 word) {
+         note_code(index_, word);
+     }
+     code_ = word;
++    if (index_ == 1) {
++        probe_shape(word, command);
++    }
+ 
+     // VIF0 hasn't got VIF1's own codes: on a PS2 one stalls it with ER1, CODE holding it, and
+     // nothing after it runs. With ER1 masked in ERR, it's taken to pass as a NOP, unmeasured.
