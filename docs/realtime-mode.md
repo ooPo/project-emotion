@@ -325,6 +325,48 @@ realtime, 20 guest seconds; EE cycles, of which a field is 4,915,200):
   frame's length by a whole field. How often is the next thing to count, and it's the
   divergence this licence would have.
 
+**The guess tried on the game, 2026-11-28** (`experiments/2026-11-28/guessed-end-switch.diff`).
+SotC's frame, from the probe's times: at a vblank the game sends a small transfer to the GIF
+and, 10,000 cycles on, the frame's list to VIF1; FINISH comes 360,000 cycles into it, from
+the list's start; the list ends about 3 million cycles in, and the game spins till then; then
+it works on the next frame and waits for a vblank, the next or the one after.
+
+With channel 1's CHCR made to read as if each transfer took as long as the one before, and
+nothing else changed, 20 guest seconds, realtime:
+
+| | As it is | With the guess |
+|---|---|---|
+| The game's frames | 833 | 833 |
+| Of one field, and of two | 467, 365 | 467, 365 |
+| Frames whose length in fields differs | | none |
+| The most any frame's start moves | | 1,638 cycles |
+| Pictures a second | 59.9 | 59.9 |
+| Frames against the playable machine's: worst, mean | 0.000, 0.000 | 0.002, 0.000 |
+| Transfers still going at their guessed end | | 380 of 831 |
+
+- **The guess moves nothing the game does.** Not one frame of 832 changes its length, though
+  the guess is 13,000 cycles out half the time and 1.9 million once, and 380 times the EE
+  goes on while VIF1 is still working. A frame's length is decided by the game's own work
+  after the list, which ends a third of a field or more before the vblank it waits for: the
+  list's end is 1.8 million cycles before the next vblank at the median, and within 20,000 of
+  it once in a hundred.
+- **So the count that could have ruled the idea out doesn't.** One scene, 20 seconds; scene
+  changes are in it, and a fight isn't.
+- **A long lookahead can't stand in for the overlap,** which was tried next as the cheap way
+  to see it: at 262,144 cycles and more the game makes 480 frames or fewer whether or not the
+  guess is on. The lookahead lags both ways, so the list reaches VIF1 late and what VIF1 has
+  taken is heard of late, and a transfer that takes 3 million cycles takes 21 million at a
+  lookahead of a million; the guess, made from the lengths the EE sees, inherits that. The
+  overlap needs one direction only: the EE's data to the graphics side as prompt as now, and
+  the graphics side free to fall behind, with nothing it sends the EE needed sooner than a
+  frame later.
+
+**What's left before it can be measured:** the clock, for that one pair of domains and that
+one direction; and each of the nine or so reads a frame the EE makes of VIF1's, the GIF's
+and the GS's registers, and of VU1 through COP2, which today wait for the graphics side to
+reach the EE's time. They'd have to be answered from what the EE's side knows, or the
+graphics side is caught up nine times a frame.
+
 ## Beyond settings
 
 Every licence so far is a setting on the playable machine, and settings can only turn its fine

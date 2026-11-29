@@ -295,7 +295,9 @@ reach real time, measured and written up as the hardware is.
   frame for its one transfer to end and its drawing to finish; Gran Turismo 4 is stopped by
   VIF1 81 times a frame. Each waits for a time that only the graphics side's work yields, so
   overlap needs that time guessed, from the frame before, which is the next direction's
-  ground.*
+  ground. Tried on Shadow of the Colossus as a read of CHCR alone: not one of 832 frames
+  changes its length. What it needs to be measured for speed is the clock relaxed one way
+  between the EE and the graphics side, and the EE's reads of that side answered without it.*
   **The game's poll answered early, by a fixed rule.** The games take turns because their own
   code waits for VU1; elsewhere the wait is removed by telling the EE that VU1 has finished,
   which makes a run depend on how the host's threads fall. VU1 given a fixed latency in guest

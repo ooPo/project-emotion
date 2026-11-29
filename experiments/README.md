@@ -35,6 +35,12 @@ and unpacked straight from the FIFO in one call. Takes 6.36 million of 8.54 mill
 codes; the frames are the same to the bit; 59.8% to 62.2% of real speed (two rounds each, one
 build), the graphics side's 24.4 seconds to 22.1. Not built generally: granularity.md, B6.
 
+`guessed-end-switch.diff` (on 28622a4; holds the transfer-times probe, with vblanks, and a
+count of DMAC reads): with `PS2EMU_GUESS=0`, channel 1's CHCR reads as if each transfer took
+as long as the one before. SotC, realtime: realtime-mode.md, "The guess tried on the game".
+A number in the variable is cycles taken off the length seen, for runs with a long lookahead,
+which turned out not to stand in for overlap.
+
 ## 2026-11-27 (docs/jit-ir.md, traces)
 
 `vu-mac-deferred.diff` (on 9cec914): VU arithmetic's MAC kept as two narrowed vectors, the sticky

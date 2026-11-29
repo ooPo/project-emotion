@@ -1,0 +1,150 @@
+diff --git a/src/ee/ee_dmac.cpp b/src/ee/ee_dmac.cpp
+index f856c00..98b7428 100644
+--- a/src/ee/ee_dmac.cpp
++++ b/src/ee/ee_dmac.cpp
+@@ -1,3 +1,5 @@
++#include <cstdlib>
++#include <cstdio>
+ #include "ee/ee_dmac.h"
+ 
+ #include "common/bits.h"
+@@ -277,7 +279,23 @@ void EeDmac::schedule_run(u32 index, Tick delay) {
+     channels_[index].event = scheduler_.schedule(scheduler_.now() + delay, run_event_, index);
+ }
+ 
++namespace {
++// An experiment: channel 1's CHCR read as if its transfer took as long as the one before did.
++const bool guess_on = std::getenv("PS2EMU_GUESS") != nullptr;
++Tick guess_started = 0;
++Tick guess_length = 0; // The length guessed for the transfer under way, or none
++Tick last_length = 0;
++} // namespace
++
+ void EeDmac::start(u32 index) {
++    if (index == 1) {
++        guess_started = scheduler_.now();
++        guess_length = last_length;
++    }
++    if (index == 1 || index == 2) {
++        std::fprintf(stderr, "probe: start%u %llu\n", index,
++                     static_cast<unsigned long long>(scheduler_.now() / ticks_per_ee_cycle));
++    }
+     Channel& channel = channels_[index];
+ 
+     // Resuming a chain partway through a tag's data, the channel goes on as that tag says, from
+@@ -659,6 +677,17 @@ void EeDmac::run(u32 index) {
+ }
+ 
+ void EeDmac::finish(u32 index) {
++    if (index == 1) {
++        // What the EE sees of a transfer's length has the lookahead in it twice, there and
++        // back; the experiment's variable says how many cycles to take off.
++        static const Tick lag = std::strtoull(std::getenv("PS2EMU_GUESS") ? std::getenv("PS2EMU_GUESS") : "0", nullptr, 10) * ticks_per_ee_cycle;
++        last_length = scheduler_.now() - guess_started;
++        last_length = last_length > lag + ticks_per_ee_cycle ? last_length - lag : ticks_per_ee_cycle;
++    }
++    if (index == 1 || index == 2) {
++        std::fprintf(stderr, "probe: finish%u %llu\n", index,
++                     static_cast<unsigned long long>(scheduler_.now() / ticks_per_ee_cycle));
++    }
+     channels_[index].chcr &= ~chcr_start;
+     stat_ |= 1u << index;
+     publish_signals();
+@@ -687,7 +716,22 @@ void EeDmac::finish_scratchpad_transfers() {
+     }
+ }
+ 
++namespace {
++struct ReadCounts {
++    u64 counts[4096] = {};
++    ~ReadCounts() {
++        for (unsigned i = 0; i < 4096; ++i) {
++            if (counts[i] > 500) {
++                std::fprintf(stderr, "probe: dmac read %#06x %llu\n", 0x8000 + i * 4,
++                             (unsigned long long)counts[i]);
++            }
++        }
++    }
++} read_counts;
++} // namespace
++
+ u128 EeDmac::read(u32 address, unsigned) {
++    ++read_counts.counts[((address - 0x10008000) & 0x3FFF) / 4];
+     finish_scratchpad_transfers();
+     u128 value{};
+ 
+@@ -695,7 +739,13 @@ u128 EeDmac::read(u32 address, unsigned) {
+         if (address >= channel_bases[i] && address < channel_bases[i] + channel_size) {
+             const Channel& channel = channels_[i];
+             switch (address - channel_bases[i]) {
+-            case reg_chcr: value.words[0] = channel.chcr; break;
++            case reg_chcr:
++                value.words[0] = channel.chcr;
++                if (guess_on && i == 1 && guess_length != 0) {
++                    const bool busy = scheduler_.now() < guess_started + guess_length;
++                    value.words[0] = busy ? channel.chcr | chcr_start : channel.chcr & ~chcr_start;
++                }
++                break;
+             case reg_madr: value.words[0] = channel.madr; break;
+             case reg_qwc: value.words[0] = channel.qwc; break;
+             case reg_tadr: value.words[0] = channel.tadr; break;
+diff --git a/src/ee/ee_dmac.h b/src/ee/ee_dmac.h
+index 0168596..0fe6c9a 100644
+--- a/src/ee/ee_dmac.h
++++ b/src/ee/ee_dmac.h
+@@ -14,8 +14,10 @@
+ 
+ // The DMA controller. Channels run as events rather than a process, so an idle DMAC costs nothing.
+ // A channel with no peer yet warns once, and stays busy.
++// A probe's: the EE's time.
+ class EeDmac : public IoDevice {
+ public:
++    unsigned long long probe_now() const { return scheduler_.now() / ticks_per_ee_cycle; }
+     void serialize(StateArchive& archive) {
+         archive(channels_, ctrl_, stat_, pcr_, sqwc_, rbsr_, rbor_);
+     }
+diff --git a/src/machine/ps2.cpp b/src/machine/ps2.cpp
+index 9c9e052..e563e91 100644
+--- a/src/machine/ps2.cpp
++++ b/src/machine/ps2.cpp
+@@ -1,3 +1,4 @@
++#include <cstdio>
+ #include "machine/ps2.h"
+ 
+ #include "ee/ee_interpreter.h"
+@@ -220,7 +221,10 @@ Ps2 make_ps2(std::span<const u8> bios, Tick lookahead, Ps2Layout layout) {
+     vu0_core.on_idle = [&vif0] { vif0.wake(); };
+     vu1_core.on_idle = [&vif1] { vif1.wake(); };
+     vif0.on_interrupt = [&intc] { intc.raise(EeIntc::vif0); };
+-    vif1.on_interrupt = m.link(&vif1, &intc, [&intc] { intc.raise(EeIntc::vif1); });
++    vif1.on_interrupt = m.link(&vif1, &intc, [&intc, &dmac] {
++        std::fprintf(stderr, "probe: vif1 %llu\n", dmac.probe_now());
++        intc.raise(EeIntc::vif1);
++    });
+     vif1.on_path3_mask = [&gif](bool masked) { gif.set_vif_path3_mask(masked); };
+     timers.on_interrupt = [&intc](u32 timer) { intc.raise(EeIntc::timer0 + timer); };
+     // INT0 and INT1 reach the core a little after they're raised, as on a PS2; see
+@@ -257,7 +261,10 @@ Ps2 make_ps2(std::span<const u8> bios, Tick lookahead, Ps2Layout layout) {
+     ipu.on_interrupt = [&intc] { intc.raise(EeIntc::ipu); };
+     // The GS's own interrupt: SIGNAL, FINISH and the like from the GS, and HSINT and VSINT, which
+     // follow the beam, from the blanks on the EE's side.
+-    gs.on_interrupt = m.link(&gs, &intc, [&intc] { intc.raise(EeIntc::gs); });
++    gs.on_interrupt = m.link(&gs, &intc, [&intc, &dmac] {
++        std::fprintf(stderr, "probe: gs %llu\n", dmac.probe_now());
++        intc.raise(EeIntc::gs);
++    });
+     gs.leave_beam_interrupts();
+     gs.on_quiet = m.quieter(&gs);
+     gs.tell_quiet();
+@@ -274,7 +281,10 @@ Ps2 make_ps2(std::span<const u8> bios, Tick lookahead, Ps2Layout layout) {
+             iop_hblank();
+         }
+     };
+-    blanks.on_vblank = [&intc, &timers, iop_vblank](bool high) {
++    blanks.on_vblank = [&intc, &timers, iop_vblank, &dmac](bool high) {
++        if (high) {
++            std::fprintf(stderr, "probe: vblank %llu\n", dmac.probe_now());
++        }
+         intc.raise(high ? EeIntc::vblank_start : EeIntc::vblank_end);
+         iop_vblank(high);
+         timers.set_gate(EeTimers::Gate::VBlank, high);
