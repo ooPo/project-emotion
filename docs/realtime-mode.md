@@ -226,15 +226,65 @@ guest's.
 
 **What it would need,** each to be counted before any of it is built:
 
-1. What comes back from the graphics side that a game acts on, and how often: VIF1's and
-   VU1's interrupts, the GS's FINISH and SIGNAL from packets VU1 sent, reads of VU1's memory
-   or of VIF1's registers after a transfer. Each is either given a fixed lag or makes the EE
-   wait, and a game that waits on one each frame gets that lag each frame.
+1. *Counted, below.* What comes back from the graphics side that a game acts on, and how
+   often: VIF1's and VU1's interrupts, the GS's FINISH and SIGNAL from packets VU1 sent, reads
+   of VU1's memory or of VIF1's registers after a transfer. Each is either given a fixed lag
+   or makes the EE wait, and a game that waits on one each frame gets that lag each frame.
 2. How far behind the graphics side falls, in guest time, at the worst: a picture shown before
    its drawing has arrived is the divergence this licence would have, and the score built in
    step 3 measures it.
 3. The clock: the EE may now pass the graphics domain by more than the lookahead, which no
    domain may do today. One pair of domains, one direction, by a stated amount.
+
+**What comes back, counted** (`experiments/2026-11-28/back-to-the-ee-probe.diff`; realtime, 20
+guest seconds, for each of the game's own frames):
+
+| | SotC | GT4 |
+|---|---|---|
+| The game's frames a second | 41.7 | 60 |
+| Channel 1's transfers (to VIF1) | 1 | 1 |
+| Reads of channel 1's CHCR | 116,000 | 2 |
+| Channel 2's transfers (to the GIF) | 1 | 82 |
+| VIF1's interrupts | none | 81 |
+| The GS's interrupts, all FINISH | 1 | none |
+| Reads of VIF1's registers | 3 | 163 |
+| Reads of the GIF's, and of VU1 through COP2 | 6 | 2 |
+
+The two games wait in different ways, and neither waits on what a fixed lag could answer.
+
+- **SotC sends a frame as one transfer and does nothing until it ends.** It reads channel 1's
+  CHCR 97 million times in the 20 seconds, then takes one FINISH, and only then begins the next
+  frame. So the game is serial by its own code: of the run's 34.9 seconds the graphics side
+  works 25.5 while the EE spins, and the EE works about 9.4 while the graphics side has
+  nothing. Told early that the transfer had ended, the EE would go straight to waiting for
+  FINISH, which is the GS saying the drawing is done.
+- **GT4 is stopped by VIF1 81 times a frame.** Its list holds VIF codes with the interrupt
+  bit; at each, VIF1 stalls, the EE's handler reads VIF1's CODE and STAT, sends a transfer to
+  the GIF on channel 2 and lets VIF1 go. It polls nothing. The EE does its own work meanwhile,
+  as on a console, and what holds it here is the lookahead: while the graphics side is busy it
+  runs slower than the EE, and the EE may not pass it, as the next interrupt could come at any
+  cycle.
+- **What comes back is a time, not a fact.** In both, the EE needs to know when the graphics
+  side reached a point: the list's end and the drawing's, once a frame, or a mark in the list,
+  81 times. That time depends on how long VU1's programs ran, so no rule on the EE's side
+  gives it; a fixed lag in its place changes each frame's length, which the tries before
+  showed as fewer pictures a second.
+
+**So the bound above stands for a different licence than the one meant.** 78% and 92% are
+what overlap would give; a fixed rule can't give overlap, since the EE's next step waits on a
+time only the graphics side's work yields. What could:
+
+- **A time guessed from the frame before.** The list's end, or each mark, taken to come as
+  long after its start as the same point did last frame, which is known by then if the
+  graphics side is at most a frame behind. Deterministic, as the guess is made of guest times
+  alone. Each frame's length would be the last one's, and a picture would be shown a frame
+  after its list was sent. SotC needs one such time a frame; GT4 needs 81, at marks that
+  would have to be matched from frame to frame.
+- **Running ahead and going back** (speed.md's second direction): the same guess, checked
+  when the true time is known, and the EE rewound if it mattered. Exact, and dearer.
+- **The graphics side's own work,** which is the other factor in either. With the game
+  serial, SotC reaches real speed only if the graphics side's 25.5 seconds become 10.6, which
+  is 2.4 times; overlapped by a frame, 1.3 times would do.
 
 ## Beyond settings
 

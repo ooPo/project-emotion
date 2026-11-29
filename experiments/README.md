@@ -9,6 +9,14 @@ behind them lives.
 Profiles kept by `scripts/profile-scenes` are in `build/profile-scenes/history/`, and every
 benchmark run is a row of `build/bench/results.csv`.
 
+## 2026-11-28 (docs/realtime-mode.md, "Bounds taken")
+
+`back-to-the-ee-probe.diff` (on 7497c52): counts, printed as `probe:` lines when a run ends, of
+what the EE reads, starts and is told across domains: each DMAC register read, each channel's
+starts and ends, INTC's raises by line, remote reads and writes by address, the GS's interrupt by
+its flags, VIF1's interrupt. The two heavy scenes, realtime, 20 guest seconds: the tables in
+realtime-mode.md.
+
 ## 2026-11-27 (docs/jit-ir.md, traces)
 
 `vu-mac-deferred.diff` (on 9cec914): VU arithmetic's MAC kept as two narrowed vectors, the sticky

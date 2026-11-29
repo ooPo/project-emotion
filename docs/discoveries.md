@@ -3092,6 +3092,23 @@ within a frame, the drawing lands. Nothing the game does changed
 there nor what kind of difference it is. With many, the worst says that something moved, and
 the mean says whether it lasted.
 
+### The two heavy games wait for the graphics side in opposite ways
+
+*Observed.* Both had been described as polling until VU1 is done. Counted, neither reads
+VU1's status to speak of. Shadow of the Colossus sends a whole frame as one DMA transfer on
+channel 1 and reads that channel's CHCR until it ends, 116,000 times a frame and 97 million in
+20 seconds, then takes one FINISH from the GS; it does nothing else meanwhile, so its EE and
+its graphics side never work at once, on a console either. Gran Turismo 4 polls nothing: its
+list has VIF codes with the interrupt bit, 81 a frame, and at each VIF1 stalls until the EE's
+handler has read VIF1's CODE, sent a transfer to the GIF and let it go, which is how the game
+slips textures in between a list's parts. A bound taken just before, 78% and 92% of real speed
+"with the wait answered early", had assumed something a rule could answer; what each game
+waits for is the time the graphics side reaches a point, and only its work gives that
+([realtime-mode.md](realtime-mode.md), "What comes back, counted").
+
+**Lesson:** count what a wait is for before bounding its removal. "The game polls" described
+two different programs, and the count took minutes.
+
 ## Still unexplained
 
 Each part's open questions are kept with what's known of it:

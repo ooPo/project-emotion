@@ -61,7 +61,11 @@ In the order built, with the scenes each moved most:
 In Shadow of the Colossus and Gran Turismo 4 the EE and the graphics domain (VIF1, VU1 and the
 GIF) take turns, as the games' own code makes them: the EE starts a transfer and polls until VU1
 is done with it, and VU1 has nothing to do while the EE runs the game. So a run takes about the
-EE's work plus the graphics domain's while it holds the EE.
+EE's work plus the graphics domain's while it holds the EE. Counted on 2026-11-28
+([realtime-mode.md](realtime-mode.md), "What comes back, counted"): Shadow of the Colossus
+sends each frame as one transfer and spins on its channel's CHCR until it ends, 116,000 reads
+a frame, so the two sides never work at once; Gran Turismo 4's EE works alongside, but VIF1
+stops for it 81 times a frame, and the EE can't pass a graphics side that may interrupt it.
 
 - In Shadow of the Colossus the EE runs 74% of the time and is held 26%. With the graphics
   domain's work made free it would reach about 60% of real speed: the two sides are near
@@ -267,8 +271,12 @@ reach real time, measured and written up as the hardware is.
 **Directions that might be new,** none bounded yet:
 
 - *Bounded 2026-11-28 at 78% of real speed in Shadow of the Colossus and 92% in Gran Turismo
-  4, from 57% and 59%: [realtime-mode.md](realtime-mode.md), "Bounds taken". What the game
-  waits on is the DMA transfer's end, not a status register.*
+  4, from 57% and 59%, and then found not to be a fixed rule's to give:
+  [realtime-mode.md](realtime-mode.md), "Bounds taken". Shadow of the Colossus waits once a
+  frame for its one transfer to end and its drawing to finish; Gran Turismo 4 is stopped by
+  VIF1 81 times a frame. Each waits for a time that only the graphics side's work yields, so
+  overlap needs that time guessed, from the frame before, which is the next direction's
+  ground.*
   **The game's poll answered early, by a fixed rule.** The games take turns because their own
   code waits for VU1; elsewhere the wait is removed by telling the EE that VU1 has finished,
   which makes a run depend on how the host's threads fall. VU1 given a fixed latency in guest
