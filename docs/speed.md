@@ -123,6 +123,29 @@ What that says:
 The mark to aim at, the same scenes in another emulator on this host, isn't measured: none is
 installed here.
 
+## The reference, profiled
+
+Step 2 of the plan below, on 2026-11-28: the reference booting the BIOS to its menu, 1.5 billion
+cycles, under `perf`.
+
+- **It wasn't on one thread.** [layers.md](layers.md) says the reference's two domains share a
+  thread; nothing had told the clock so, and the IOP's ran on a thread of its own, spinning
+  while it waited for the EE, which is most of the time. `make_reference()` now asks for one
+  thread. A boot alone takes what it did, 23 seconds; eight at once, as the checks run them,
+  take 52 seconds each where they took 60, and every hash is as it was.
+- **The EE's interpreter is three quarters of the thread,** and its timing is more of that
+  than its work: issuing, fetching and retiring each instruction by the measured rules take
+  34% of the thread, executing it 13%, and stepping to it 15%.
+- **Reading the host's clock takes 6%,** for the time `--stats` reports each domain running
+  and waiting, read at every step.
+- **Runs side by side hold each other up.** One boot takes 23 seconds, four at once 30 each,
+  eight 51 and sixteen 101, on eight cores: about four cores' worth however many run, with one
+  drawing thread each or eight. That's what bounds the checks' system stage. The interpreter
+  contending for the cache is the likely cause, and isn't measured.
+
+Not done: an IPU suite under the profiler; the clock's 6%; whether the interpreter's timing can
+be had for less.
+
 ## Measured and not taken
 
 | Idea | What it came to |
@@ -189,7 +212,7 @@ reach real time, measured and written up as the hardware is.
    devices caught up. In Shadow of the Colossus the EE alone takes about 1.5 seconds of host
    time for a second of the guest's, and how much of that is machinery isn't known. With it,
    the same two scenes in an existing emulator on this host, as a measured mark to aim at.
-2. **Profile the reference** on a boot and an IPU suite, for costs left since it was made
+2. *Begun: see "The reference, profiled" above.* **Profile the reference** on a boot and an IPU suite, for costs left since it was made
    simple. Whatever is found shortens every run of the checks.
 3. **The switch and the score** above.
 4. **Licences, in the order step 1 points to.** The two already bounded are the bulk graphics

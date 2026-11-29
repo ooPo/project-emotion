@@ -322,6 +322,7 @@ Ps2 make_reference(std::span<const u8> bios) {
     auto engine = std::make_unique<EeInterpreter>(ps2.bus, &ps2.vector_units);
     engine->use_timing(true);
     ps2.ee.set_engine(std::move(engine));
+    ps2.machine.set_threads(0);
     return ps2;
 }
 
