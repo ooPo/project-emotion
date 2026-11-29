@@ -251,6 +251,53 @@ pace and, barely, SotC's.
   short. It brought to light that the IR's evaluator stored the PC where a guest has none (an
   offset of -1, four bytes before the state); it skips it now, as the back ends do.
 
+**The ceiling again, 2026-11-28,** with stages 1 to 3 built (`profile-scenes
+--emulator-args=--realtime`, threaded, at 7665038; the runs' times from `--stats`). Of the
+graphics domain's thread, by what a bulk path would keep and what it would drop:
+
+| | SotC | GT4 |
+|---|---|---|
+| Waiting for other domains | 24% | 35% |
+| **Kept:** VU1's compiled code | 31.2% | 20.9% |
+| VU1's arithmetic in C++ | 1.3% | 6.1% |
+| Unpacking itself | 7.8% | 4.1% |
+| The GIF's packets parsed and the GS's writes posted | 5.2% | 7.7% |
+| **Dropped:** VIF1's pump, codes and FIFO | 10.3% | 2.1% |
+| The GIF's pump and channels | 1.5% | 4.6% |
+| VU1's dispatch | 4.6% | 4.7% |
+| Messages, the scheduler and events, less what's kept | 8.0% | 9.2% |
+| Allocation, the kernel and the rest | 6.0% | 5.7% |
+| **Busy now, for 20 guest seconds** | **25.5 s** | **20.6 s** |
+| **With everything dropped gone** | **15.3 s** | **12.3 s** |
+
+- **What's dropped is paid by the program.** SotC runs 8.5 million VU1 programs in those 20
+  seconds, 10,000 for each of its frames and each about 300 cycles long, so the graphics
+  domain spends 3.0 microseconds on a program: 1.8 on what a bulk path keeps and 1.2, about
+  5,000 of the host's cycles, on getting from one to the next. GT4 runs 1.1 million, at 18.6
+  microseconds each, 7.5 of them between.
+- **Alone, at its ceiling, it brings SotC to 81% of real speed and no further.** The game is
+  serial (realtime-mode.md, "What comes back, counted"): the EE's 9.4 seconds and then the
+  graphics side's, 15.3 at best, make 24.7 for 20 of the guest's. VU1's compiled code alone is
+  41% of the graphics side's work, and real speed with the game serial needs that side 2.4
+  times as fast.
+- **GT4 would stop being held by the graphics side,** whose 12.3 seconds are well under the
+  EE's 21.7; what's left is the EE's own, and the 81 stops a frame.
+- **Real speed in SotC needs both this and overlap:** with the graphics side a frame behind,
+  it has to be 1.3 times as fast, which is the half of what's dropped here.
+
+**Stage 4, as these say it should be: the graphics side run as a program, not as events.**
+Stages 1 to 3 each took one hop out of the chain. What's left isn't a hop but the form: VIF1 a
+pump woken by an event for a few words, VU1 started by an event and caught up by another, each
+finding its place in the scheduler again, 10,000 times a frame. The form that drops it is the
+EE's: one loop that reads a VIF code, unpacks, runs the program to its end through the
+dispatcher once, hands its packets to the GIF, adds the cycles all of it took to the domain's
+time, and goes on to the next code, leaving the loop only for what the other path must do: a
+stall, an interrupt, a FIFO that's empty, PATH3 wanting the GIF, a program that outlasts the
+slice. It keeps VIF1's and VU1's guest times as they are, where the VU1-instant bound gave
+them up; what it gives up is where, within a program's cycles, another domain's message
+lands. *First:* count how many of the programs and codes such a loop would take without
+leaving, and what the leaving costs; then the design.
+
 *Held by:* `~realtime` and `benchmark --realtime`'s scores, the census, and for 1 and 4 the capture
 replays: a chain of captured programs run both ways, the GS's writes compared. *First:* stage 1,
 the largest and simplest, built crude to bound it.

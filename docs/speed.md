@@ -267,6 +267,11 @@ reach real time, measured and written up as the hardware is.
 4. **Licences, in the order step 1 points to.** The two already bounded are the bulk graphics
    executor (ceilings of about 69% and 77%) and the EE's view of the graphics side moved apart
    from it (about 55% and 66%, as measured before the first). Neither reaches real time alone.
+   *Bounded again on 2026-11-28, three stages of the executor built
+   ([granularity.md](granularity.md), C7):* what's left of it would take the graphics side's
+   work from 25.5 seconds to 15.3 at best in Shadow of the Colossus, 81% of real speed, and
+   past the EE's in Gran Turismo 4. Shadow of the Colossus needs that and overlap together.
+   The stage left is the graphics side run as one loop, as the EE is, in place of events.
 
 **Directions that might be new,** none bounded yet:
 
