@@ -58,6 +58,12 @@ address of its first system call, and `PS2EMU_AHEAD=<cycles>`, the graphics side
 that far past the EE from a list's start: overlap.md, "The idle skipped, and the graphics side
 let ahead".
 
+`draw-setup-on-gs-thread.diff` (on 3459492; it also has the drawing threads' clock read
+cheaply, which was kept): each draw made ready for the GPU by the GS's thread as it submits,
+not by the drawing thread. Exact. Drawing's stage falls from 1.30 to 0.78 in SotC and 1.17 to
+0.84 in GT4, and the GS's rises from 0.46 to 1.49 and 0.72 to 1.37; the runs are a quarter
+slower. speed.md, "The thread that draws".
+
 ## 2026-11-27 (docs/jit-ir.md, traces)
 
 `vu-mac-deferred.diff` (on 9cec914): VU arithmetic's MAC kept as two narrowed vectors, the sticky

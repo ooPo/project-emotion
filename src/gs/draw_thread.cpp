@@ -1,5 +1,7 @@
 #include "gs/draw_thread.h"
 
+#include "common/host_time.h"
+
 #include "common/bits.h"
 #include "common/thread_name.h"
 
@@ -65,10 +67,10 @@ void GsDrawThread::enqueue(Job job) {
     {
         std::unique_lock lock{mutex_};
         if (submitted_ - completed_ >= most_in_flight) {
-            const auto started = std::chrono::steady_clock::now();
+            const auto started = ::HostTime::now();
             work_ready_.notify_one();
             done_.wait(lock, [this] { return submitted_ - completed_ < most_in_flight; });
-            waiting_ += std::chrono::steady_clock::now() - started;
+            waiting_ += ::HostTime::now() - started;
         }
         queue_.push_back(std::move(job));
         wake = queue_.size() == jobs_per_wake;
@@ -168,11 +170,11 @@ void GsDrawThread::finish() {
         return;
     }
 
-    const auto started = std::chrono::steady_clock::now();
+    const auto started = ::HostTime::now();
     work_ready_.notify_one();
     std::unique_lock lock{mutex_};
     done_.wait(lock, [this] { return completed_ == submitted_; });
-    waiting_ += std::chrono::steady_clock::now() - started;
+    waiting_ += ::HostTime::now() - started;
 
     submitted_ = 0;
     completed_ = 0;
@@ -204,7 +206,7 @@ void GsDrawThread::run(const std::stop_token& stop) {
 
 void GsDrawThread::draw_batch(std::span<const Job> batch) {
     if (bands_ == 1 || !renderer_->draws_in_bands()) {
-        const auto started = std::chrono::steady_clock::now();
+        const auto started = ::HostTime::now();
         for (std::size_t i = 0; i < batch.size(); ++i) {
             if (!batch[i].draws()) {
                 batch[i].apply(vram_);
@@ -243,7 +245,7 @@ void GsDrawThread::draw_batch(std::span<const Job> batch) {
             if (conflicts) {
                 flush(i);
             }
-            const auto started = std::chrono::steady_clock::now();
+            const auto started = ::HostTime::now();
             job.apply(vram_);
             count_drawing(started);
             continue;
@@ -253,7 +255,7 @@ void GsDrawThread::draw_batch(std::span<const Job> batch) {
         // between rows that different bands draw, so one thread draws them whole, in order.
         if (targets_alias(primitive) || (bit(primitive.test, 16) != 0 && z_folded(primitive))) {
             flush(i);
-            const auto started = std::chrono::steady_clock::now();
+            const auto started = ::HostTime::now();
             renderer_->draw(primitive, vram_, *batch[i].clut);
             count_drawing(started);
             start = i + 1;
@@ -304,7 +306,7 @@ void GsDrawThread::draw_segment(std::span<const Job> segment) {
     }
     segment_ready_.notify_all();
 
-    const auto started = std::chrono::steady_clock::now();
+    const auto started = ::HostTime::now();
     for (std::size_t i = 0; i < segment.size(); ++i) {
         if (segment[i].draws()) {
             renderer_->draw_band(segment[i].primitive, vram_, *segment[i].clut, GsBand{0, bands_});
@@ -330,7 +332,7 @@ void GsDrawThread::help(const std::stop_token& stop, u32 band) {
             segment = segment_;
         }
 
-        const auto started = std::chrono::steady_clock::now();
+        const auto started = ::HostTime::now();
         for (std::size_t i = 0; i < segment.size(); ++i) {
             if (segment[i].draws()) {
                 renderer_->draw_band(segment[i].primitive, vram_, *segment[i].clut,

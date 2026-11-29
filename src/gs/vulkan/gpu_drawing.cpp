@@ -1,6 +1,7 @@
 #include "gs/vulkan/gpu_drawing.h"
 
 #include "common/bits.h"
+#include "common/host_time.h"
 #include "common/thread_name.h"
 
 #include <algorithm>
@@ -40,9 +41,9 @@ void GpuDrawing::enqueue(Job job) {
     {
         std::unique_lock lock{mutex_};
         if (submitted_ - completed_ >= most_in_flight) {
-            const auto started = std::chrono::steady_clock::now();
+            const auto started = ::HostTime::now();
             done_.wait(lock, [this] { return submitted_ - completed_ < most_in_flight; });
-            waiting_ += std::chrono::steady_clock::now() - started;
+            waiting_ += ::HostTime::now() - started;
         }
         queue_.push_back(std::move(job));
     }
@@ -73,22 +74,22 @@ void GpuDrawing::submit(Task task, const VramPages& pages) {
 }
 
 void GpuDrawing::settle() {
-    const auto started = std::chrono::steady_clock::now();
+    const auto started = ::HostTime::now();
     std::unique_lock lock{mutex_};
     done_.wait(lock, [this] { return completed_ == submitted_; });
     submitted_ = 0;
     completed_ = 0;
-    waiting_ += std::chrono::steady_clock::now() - started;
+    waiting_ += ::HostTime::now() - started;
 }
 
 void GpuDrawing::finish() {
-    const auto started = std::chrono::steady_clock::now();
+    const auto started = ::HostTime::now();
     enqueue({Job::Kind::finish, {}, nullptr, nullptr, nullptr});
     std::unique_lock lock{mutex_};
     done_.wait(lock, [this] { return completed_ == submitted_; });
     submitted_ = 0;
     completed_ = 0;
-    waiting_ += std::chrono::steady_clock::now() - started;
+    waiting_ += ::HostTime::now() - started;
 }
 
 bool GpuDrawing::idle() const {
@@ -125,9 +126,9 @@ void GpuDrawing::run(const std::stop_token& stop) {
                     return;
                 }
                 lock.unlock();
-                const auto started = std::chrono::steady_clock::now();
+                const auto started = ::HostTime::now();
                 const std::size_t ran = run_set_aside(false);
-                drawing_.fetch_add((std::chrono::steady_clock::now() - started).count(),
+                drawing_.fetch_add((::HostTime::now() - started).count(),
                                    std::memory_order_relaxed);
                 if (ran != 0) {
                     {
@@ -140,7 +141,7 @@ void GpuDrawing::run(const std::stop_token& stop) {
             }
             std::swap(jobs, queue_);
         }
-        const auto started = std::chrono::steady_clock::now();
+        const auto started = ::HostTime::now();
         std::size_t done = 0;
         for (const Job& job : jobs) {
             ++done;
@@ -157,8 +158,7 @@ void GpuDrawing::run(const std::stop_token& stop) {
             }
         }
         done += run_set_aside(false);
-        drawing_.fetch_add((std::chrono::steady_clock::now() - started).count(),
-                           std::memory_order_relaxed);
+        drawing_.fetch_add((::HostTime::now() - started).count(), std::memory_order_relaxed);
         {
             const std::lock_guard lock{mutex_};
             completed_ += done;

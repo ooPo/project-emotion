@@ -151,6 +151,36 @@ What it says:
   ([overlap.md](overlap.md)).
 - **The bar is by stage** ("The rules", above).
 
+### The thread that draws
+
+Looked at on 2026-11-29, as the longest stage in both heavy scenes. It's the GPU renderer's
+own thread: it takes the GS's draws, makes each ready for the compute shader, gathers them
+into batches and hands them to the GPU.
+
+- **About three fifths of its work is on the CPU, and that is making draws ready:** a
+  triangle's edges, its rows, and above all its gradients, which are exact and done in 128-bit
+  division (`shading_of`, `through_reciprocal`, `toward_zero`, `gpu_primitive_of`,
+  `GsTriangle::row`). Together about 70% of the thread's own instructions in SotC. The rest of
+  its time it waits for the GPU.
+- **A quarter of its samples were reads of the host's clock,** from waiting with a timeout
+  while tasks are set aside, and from timing each batch. Its own timing now reads the clock
+  the cheap way, as the machine's clock does. That's idle time, not work, and the stage didn't
+  move.
+- **Tried: the last column a triangle draws, bounded and not walked for.** The shader tests
+  every pixel, so any column past the last would do, and finding the last walks every row.
+  With the triangle's own bound, GT4's drawing fell 4% and SotC's rose 13%: SotC has many
+  triangles that draw nothing, which the walk finds and the GPU otherwise has to. Walking the
+  short ones and bounding the tall gave GT4 2.5% and SotC nothing. Not kept.
+- **Tried: draws made ready on the GS's thread** (`experiments/2026-11-28/
+  draw-setup-on-gs-thread.diff`), which has room: its stage is 0.46 and 0.72. Exact, and
+  drawing fell to 0.78 and 0.84, under 1.00 in both. But the GS's rose to 1.49 and 1.37, by
+  twice what drawing lost, and the runs were a quarter slower. The GS's thread is in the chain
+  the EE waits on; the work is on the wrong side of it there. Not kept.
+
+So the stage is the right size for two, and the second half wants a thread that nothing waits
+on: draws made ready on a thread of their own between the GS and the GPU's, or the gradients
+made cheaper where their values fit in 64 bits. Neither is tried.
+
 ## Where a guest second goes
 
 Step 1 of the plan below, measured on 2026-11-28 at `f45c28c` with `scripts/profile-scenes
