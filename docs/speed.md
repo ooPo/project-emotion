@@ -163,8 +163,23 @@ hundred instructions spread evenly, four times for a filtered pixel. Taking a re
 fifth needs each texture decoded once and kept, with something to throw it away when VRAM
 changes under it, which is the kind of machinery the reference is there to be without.
 
-Not done: an IPU suite under the profiler; whether the interpreter's timing can be had for
-less.
+**The interpreter's timing, looked at and left.** Of the EE's thread in a boot, the timing
+model takes about 30%: working out when each instruction issues (18%), retiring it (7.5%),
+spending its cycle, which also counts COP0's Random down (3.6%), and the caches' tags (1.5%).
+Executing the instruction takes 13% and stepping to it 15%. The model is a scoreboard of when
+each register is ready, kept for every instruction, and its code is already short: a few
+dozen operations with nothing repeated. Small things could be had, each under the bar: Random
+worked out when it's read, not counted each cycle, which changes what a saved state holds; the
+checks `step()` makes for a breakpoint, a poll and an interrupt before every instruction.
+
+What would take a real part of the 30% is the timing of a run of instructions worked out once
+and used again whenever the run starts from the same state: every operand ready, the same
+place in the fetch, no wait inside it. That can be exact, since everything the timing depends
+on can be tested, but it's a second way through the timing that must always agree with the
+first, in the machine whose point is to have one. It isn't begun; if it's wanted, it wants a
+design first, and a count of how often a run starts so.
+
+Not done: an IPU suite under the profiler.
 
 ## Measured and not taken
 
