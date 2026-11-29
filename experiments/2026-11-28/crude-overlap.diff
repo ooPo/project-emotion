@@ -1,9 +1,9 @@
 diff --git a/src/common/probe_flags.h b/src/common/probe_flags.h
 new file mode 100644
-index 0000000..e73819a
+index 0000000..7eaf31c
 --- /dev/null
 +++ b/src/common/probe_flags.h
-@@ -0,0 +1,24 @@
+@@ -0,0 +1,28 @@
 +#pragma once
 +// An experiment's (docs/overlap.md): a crude overlap, to bound it.
 +#include <atomic>
@@ -26,10 +26,14 @@ index 0000000..e73819a
 +                     guest / 1000);
 +    }
 +}
++// Cruder still: how far the graphics side and the GS may run past the EE, the EE having
++// nothing more to send them before then, as a guest time; 0 for no further than usual.
++inline std::atomic<unsigned long long> overlap_allowance{0};
++inline const bool overlap_ahead = std::getenv("PS2EMU_AHEAD") != nullptr;
 +inline bool overlap_in_flight = false;      // The EE's: the graphics side is quiet
 +inline bool overlap_finish_pending = false; // The EE's own FINISH bit
 diff --git a/src/ee/ee_dmac.cpp b/src/ee/ee_dmac.cpp
-index f856c00..4a90fe7 100644
+index f856c00..53a89b3 100644
 --- a/src/ee/ee_dmac.cpp
 +++ b/src/ee/ee_dmac.cpp
 @@ -1,3 +1,6 @@
@@ -39,7 +43,7 @@ index f856c00..4a90fe7 100644
  #include "ee/ee_dmac.h"
  
  #include "common/bits.h"
-@@ -277,7 +280,68 @@ void EeDmac::schedule_run(u32 index, Tick delay) {
+@@ -277,7 +280,72 @@ void EeDmac::schedule_run(u32 index, Tick delay) {
      channels_[index].event = scheduler_.schedule(scheduler_.now() + delay, run_event_, index);
  }
  
@@ -94,6 +98,10 @@ index f856c00..4a90fe7 100644
 +                     (unsigned long long)(now / ticks_per_ee_cycle),
 +                     (unsigned long long)(overlap_length / ticks_per_ee_cycle),
 +                     (unsigned long long)(overlap_finish_after / ticks_per_ee_cycle));
++        if (overlap_in_flight && overlap_ahead) {
++            static const Tick ahead = std::strtoull(std::getenv("PS2EMU_AHEAD"), nullptr, 10) * ticks_per_ee_cycle;
++            overlap_allowance = now + ahead;
++        }
 +        if (overlap_in_flight) {
 +            overlap_join([&] {
 +                overlap_rule = true;
@@ -108,7 +116,7 @@ index f856c00..4a90fe7 100644
      Channel& channel = channels_[index];
  
      // Resuming a chain partway through a tag's data, the channel goes on as that tag says, from
-@@ -596,6 +660,12 @@ void EeDmac::run(u32 index) {
+@@ -596,6 +664,12 @@ void EeDmac::run(u32 index) {
      while (moved < burst_quadwords_) {
          if (channel.qwc == 0) {
              if (mode == mode_normal || channel.tag_end) {
@@ -121,7 +129,7 @@ index f856c00..4a90fe7 100644
                  finish(index);
                  return;
              }
-@@ -639,6 +709,13 @@ void EeDmac::run(u32 index) {
+@@ -639,6 +713,13 @@ void EeDmac::run(u32 index) {
              write_memory(memory_scratchpad | channel.sadr, read_memory(channel.madr));
              channel.sadr = (channel.sadr + quadword_size) & scratchpad_mask;
          } else if (output->full()) {
@@ -135,7 +143,7 @@ index f856c00..4a90fe7 100644
              break;
          } else {
              output->try_push(read_memory(channel.madr));
-@@ -653,12 +730,28 @@ void EeDmac::run(u32 index) {
+@@ -653,12 +734,28 @@ void EeDmac::run(u32 index) {
          ++moved;
      }
  
@@ -178,6 +186,94 @@ index 0168596..21e982e 100644
      void serialize(StateArchive& archive) {
          archive(channels_, ctrl_, stat_, pcr_, sqwc_, rbsr_, rbor_);
      }
+diff --git a/src/ee/ee_exceptions.cpp b/src/ee/ee_exceptions.cpp
+index ca87902..6510632 100644
+--- a/src/ee/ee_exceptions.cpp
++++ b/src/ee/ee_exceptions.cpp
+@@ -55,6 +55,9 @@ bool ee_interrupt_pending(const EeState& state) {
+ }
+ 
+ void take_ee_exception(EeState& state, EeException exception, u32 address, bool in_delay_slot) {
++    if (exception == EeException::Interrupt) {
++        ++hand_idle_interrupts;
++    }
+     det_log::note(det_log::ee_exception, state.cycles * ticks_per_ee_cycle,
+                   static_cast<u32>(exception), state.pc, address, in_delay_slot ? 1 : 0);
+     u32& status = state.cop0[cop0::status];
+diff --git a/src/ee/ee_exceptions.h b/src/ee/ee_exceptions.h
+index 30f4afc..47f366c 100644
+--- a/src/ee/ee_exceptions.h
++++ b/src/ee/ee_exceptions.h
+@@ -39,3 +39,6 @@ void advance_ee_cycles(EeState& state, u32 cycles);
+ // groups, selected by the low bits of `raw`.
+ u32 read_cop0(const EeState& state, u32 reg, u32 raw);
+ void write_cop0(EeState& state, u32 reg, u32 raw, u32 value);
++
++// An experiment's: interrupts the EE has taken.
++inline unsigned long long hand_idle_interrupts = 0;
+diff --git a/src/ee/ee_interpreter.cpp b/src/ee/ee_interpreter.cpp
+index 47bc010..be73164 100644
+--- a/src/ee/ee_interpreter.cpp
++++ b/src/ee/ee_interpreter.cpp
+@@ -1,3 +1,4 @@
++#include <cstdlib>
+ #include "ee/ee_interpreter.h"
+ 
+ #include "common/bits.h"
+@@ -205,8 +206,38 @@ void EeInterpreter::spend(EeState& state, u32 cycles) {
+     advance_ee_cycles(state, cycles);
+ }
+ 
++namespace {
++// An experiment: Shadow of the Colossus's idle thread, which spins on three system calls, not
++// run at all. Its first call of a turn, GetThreadId from 0x001B2F74, ends the run idle with the
++// EE left at the call, so that it's there again after whatever interrupts it.
++const bool hand_idle = std::getenv("PS2EMU_IDLE") != nullptr;
++constexpr u32 idle_syscall = 0x00106ED4;
++constexpr u32 idle_return = 0x001B2F74;
++u64 turns_since_interrupt = 0;
++// A turn is run once after each interrupt, so that it sees what the interrupt left; the turns
++// after that one, until the next interrupt, would find what it found.
++bool idle_turn(EeState& state, u32 address) {
++    static u64 seen = 0;
++    if (hand_idle_interrupts != seen) {
++        seen = hand_idle_interrupts;
++        turns_since_interrupt = 0;
++    }
++    (void)state;
++    (void)address;
++    return turns_since_interrupt++ >= 1;
++}
++} // namespace
++
+ bool EeInterpreter::execute_fetched(EeState& state, EeOp op, EeInstruction in, u32 address,
+                                     bool in_delay_slot) {
++    if (hand_idle && op == EeOp::Syscall && address == idle_syscall &&
++        state.gpr[31].words[0] == idle_return && !in_delay_slot && idle_turn(state, address)) {
++        state.pc = address;
++        state.next_pc = address + 4;
++        skip_rest(0);
++        ++idle_skips_;
++        return false;
++    }
+     if (raises_always(op)) {
+         executing_ = address;
+         if (timed_) {
+@@ -352,6 +383,14 @@ void EeInterpreter::step(EeState& state) {
+         state.pc = state.next_pc;
+         state.next_pc += 4;
+ 
++        if (hand_idle && op == EeOp::Syscall && address == idle_syscall &&
++            state.gpr[31].words[0] == idle_return && !in_delay_slot && idle_turn(state, address)) {
++            state.pc = address;
++            state.next_pc = address + 4;
++            skip_rest(0);
++            ++idle_skips_;
++            return;
++        }
+         if (raises_always(op)) {
+             executing_ = address;
+             if (timed_) {
 diff --git a/src/ee/ee_poll_skip.cpp b/src/ee/ee_poll_skip.cpp
 index 6e1ab70..a34708d 100644
 --- a/src/ee/ee_poll_skip.cpp
@@ -412,15 +508,29 @@ index d1495bf..44eae06 100644
          check_unblocked();
          archive(items_, head_, size_, untold_);
 diff --git a/src/sim/clock.cpp b/src/sim/clock.cpp
-index 9070e80..1970a78 100644
+index 9070e80..6ae0818 100644
 --- a/src/sim/clock.cpp
 +++ b/src/sim/clock.cpp
-@@ -1,3 +1,4 @@
+@@ -1,3 +1,5 @@
++#include "common/probe_flags.h"
 +#include <cstdlib>
  #include "sim/clock.h"
  
  #include "common/thread_name.h"
-@@ -766,7 +767,12 @@ void Clock::synchronize(Scheduler& from, Scheduler& to, const std::function<void
+@@ -182,6 +184,12 @@ Tick Clock::bound(const Domain& from, const Domain& to) const {
+         return never;
+     }
+     const Tick reached = from.time.load(std::memory_order_acquire);
++    if (from.index == 0 && to.index >= 2) {
++        const Tick allowed = overlap_allowance.load(std::memory_order_relaxed);
++        if (allowed > reached + latency) {
++            return allowed;
++        }
++    }
+     return reached >= never - latency ? never : reached + latency;
+ }
+ 
+@@ -766,7 +774,12 @@ void Clock::synchronize(Scheduler& from, Scheduler& to, const std::function<void
                  break;
              }
              // The follower may need another to move first, which may have no thread of its own.

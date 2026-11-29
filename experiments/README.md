@@ -52,7 +52,11 @@ half a million quadwords, with what's taken counted and not sent back; channel 1
 a guess; FINISH raised by the EE and kept from the GS, CSR answered without it; the graphics
 side quiet towards the EE from the second list on. Holds the hand-made skip of SotC's wait
 (`2026-11-24`) and marks of host and guest time at each side's events. The game runs as it
-should and no faster: overlap.md, "Step 3, bounded".
+should and no faster: overlap.md, "Step 3, bounded". Since then it also holds
+`PS2EMU_IDLE=1`, SotC's idle thread not run but for one turn after each interrupt, by the
+address of its first system call, and `PS2EMU_AHEAD=<cycles>`, the graphics side and the GS let
+that far past the EE from a list's start: overlap.md, "The idle skipped, and the graphics side
+let ahead".
 
 ## 2026-11-27 (docs/jit-ir.md, traces)
 

@@ -208,6 +208,53 @@ found it. As a licence it could be less than exact: the idle thread's turns not 
 while nothing can wake another thread. That's the next thing to bound, crudely, with the crude
 overlap kept to hand.
 
+## The idle skipped, and the graphics side let ahead, 2026-11-29
+
+Bounded the same crude way, on top of the crude overlap
+(`experiments/2026-11-28/crude-overlap.diff`).
+
+**The idle thread, skipped by hand.** Its turn begins with GetThreadId from one place; with
+the EE left idle at that call, but for one turn after each interrupt, so that it sees what the
+interrupt left, the game runs as it did (59.9 pictures a second, frames within 0.001) on a
+million system calls where it made eleven million. With the wait on CHCR skipped too:
+
+| SotC, realtime, 20 guest seconds | The run | The EE's own work | The graphics side's |
+|---|---|---|---|
+| As it is | 33.0 s, 60.6% | 25.2 s | 24.1 s |
+| The wait on CHCR skipped | 33.0 s | 19.3 s | 24.0 s |
+| And the idle thread | 31.5 s, 63.5% | 13.7 s | 24.7 s |
+| And the crude overlap | 31.6 s, 63.4% | 12.6 s | 24.4 s |
+| And the graphics side let ahead of the EE | 29.1 s, 68.7% | 12.0 s | 23.4 s |
+
+- **The two skips alone give 5%,** with nothing else: in a frame of two fields the EE no
+  longer spins a field away while the graphics side has nothing to do.
+- **Overlap still adds nothing to them,** and the marks say why: in a frame of two fields the
+  list's heavy part is its end, in guest time, and the EE's own work comes before it. The
+  graphics side may not pass the EE, so it has little to do while the EE works and the rest
+  to do after. Quiet one way isn't enough; the two sides overlap only if the graphics side
+  may also run ahead of the EE, which is sound while the EE has nothing to send it: in SotC,
+  from the list's start to the next vblank.
+- **Let ahead, crudely, the run is 29.1 seconds:** the graphics side then takes about 24 ms
+  over any list. But done this crudely its guest times are wrong, since it runs on idle before
+  its data has come, and the game makes 782 frames where it should make 833. Done properly
+  the graphics side would run ahead only through data it holds, and would answer the idle
+  check by the time it drained, not by where it has got to.
+- **And then the next thing shows.** With the graphics side done in 24 ms, the EE waits
+  another 17 to 19 ms at the vblank, at the writes to the display's registers, for the GS: its
+  domain and the thread that draws, which has 23 seconds of work in the run, as much as the
+  graphics side, and had been hidden beside it.
+
+**Where that leaves it.** SotC's frame is four stages of about the same length, the EE, the
+graphics side, the GS's registers and the drawing, and each place they meet makes two of them
+take turns. Each relaxation here uncovered the next: the EE's hold on the graphics side, the
+EE's idle, the graphics side's hold behind the EE, the GS behind the graphics side. The whole
+run can't be shorter than the longest stage, about 24 seconds, 83%, and each step towards it
+is a relaxation with its own rule to state and check.
+
+What's cheap and stands alone is the first row but one: **the two skips, 5%, with no change to
+how the machine keeps time.** The wait on CHCR needs the poll skip to follow a call; the idle
+thread needs a turn shown to leave the machine as it found it, or a licence not to run it.
+
 ## Gran Turismo 4
 
 Its list stops VIF1 81 times a frame, at codes with the interrupt bit, and each time the EE's
