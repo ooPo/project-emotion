@@ -266,7 +266,10 @@ reach real time, measured and written up as the hardware is.
 
 **Directions that might be new,** none bounded yet:
 
-- **The game's poll answered early, by a fixed rule.** The games take turns because their own
+- *Bounded 2026-11-28 at 78% of real speed in Shadow of the Colossus and 92% in Gran Turismo
+  4, from 57% and 59%: [realtime-mode.md](realtime-mode.md), "Bounds taken". What the game
+  waits on is the DMA transfer's end, not a status register.*
+  **The game's poll answered early, by a fixed rule.** The games take turns because their own
   code waits for VU1; elsewhere the wait is removed by telling the EE that VU1 has finished,
   which makes a run depend on how the host's threads fall. VU1 given a fixed latency in guest
   time would overlap the two sides and leave every run the same: a licence that can be stated

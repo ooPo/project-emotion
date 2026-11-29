@@ -184,6 +184,58 @@ SotC, 61% and 71% in GT4. Perfect overlap would cut a run to the busiest thread'
 largest change to the machine since its domains, and not real time, which needs each side's own
 work about halved. Not designed further for now.
 
+**The game's poll answered early, by a fixed rule** (2026-11-28; the first of speed.md's
+directions, and licence 1 as the paragraph above leaves it). Bounded from the realtime machine's
+own runs, all four licences taken, with nothing built: `--stats` gives the host time each
+domain's thread spent running, apart from its waits for the others, over 20 seconds of the
+guest's.
+
+| | SotC | GT4 |
+|---|---|---|
+| The run | 34.9 s, 57.3% | 34.0 s, 58.8% |
+| The EE's thread running | 25.4 s | 21.7 s |
+| The graphics domain's running | 25.5 s | 20.6 s |
+| The GS's running | 9.7 s | 14.6 s |
+| The EE held by the others | 9.0 s | 11.7 s |
+| The graphics domain waiting for the EE | 8.8 s | 12.8 s |
+| **With neither waiting for the other** | **25.5 s, 78%** | **21.7 s, 92%** |
+
+- **The ceiling is the busier thread.** Were the EE never held by the graphics side, and the
+  graphics side never without work while the EE had more to send, a run would take what the
+  busier of the two takes: 78% of real speed in SotC and 92% in GT4, from 57% and 59%. No
+  licence bounded before comes near that.
+- **It's a ceiling, and a soft one both ways.** Below it: the graphics side can't start on what
+  the EE hasn't sent, so a queue between them smooths the work but doesn't make it even. Above
+  it: the EE's 25.4 and 21.7 seconds include its waiting loops, which an early answer ends. In
+  SotC 99 million of them read a DMAC register in those 20 seconds; what they cost isn't
+  measured.
+- **Alone it doesn't reach real time in SotC,** whose graphics domain takes 25.5 seconds for
+  20 of the guest's. With the bulk graphics executor, whose bound is on that side's work, it
+  might: the two multiply, where each licence so far has added.
+- **Where the two sides meet is the DMAC, not the status registers.** In 20 seconds SotC's EE
+  reads the graphics domain's registers 8,153 times and GT4's 296,619 times: nothing. What
+  holds the EE is channel 1, which is the EE's own and can't finish a transfer before VIF1 has
+  taken it, and VIF1 can't take it while VU1 runs: 3.06 billion of SotC's 5.9 billion cycles,
+  and 1.59 billion of GT4's (`experiments/README.md`, the overlap probe). So the answer to give
+  early is the transfer's end.
+- **Why the two tries before went the other way.** VU1 taking no guest time left the lookahead
+  between the domains, and the EE met the graphics side more often; a lag on the graphics
+  side's signals made the games wait longer. This is neither: the EE's side of the transfer
+  ends by a rule of its own, at the rate an unhindered VIF1 would take it, and the graphics
+  side works through what was sent behind it, with nothing to say to the EE about it.
+
+**What it would need,** each to be counted before any of it is built:
+
+1. What comes back from the graphics side that a game acts on, and how often: VIF1's and
+   VU1's interrupts, the GS's FINISH and SIGNAL from packets VU1 sent, reads of VU1's memory
+   or of VIF1's registers after a transfer. Each is either given a fixed lag or makes the EE
+   wait, and a game that waits on one each frame gets that lag each frame.
+2. How far behind the graphics side falls, in guest time, at the worst: a picture shown before
+   its drawing has arrived is the divergence this licence would have, and the score built in
+   step 3 measures it.
+3. The clock: the EE may now pass the graphics domain by more than the lookahead, which no
+   domain may do today. One pair of domains, one direction, by a stated amount.
+
 ## Beyond settings
 
 Every licence so far is a setting on the playable machine, and settings can only turn its fine
