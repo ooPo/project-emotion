@@ -3142,6 +3142,23 @@ overlap goes. Before making one side of a pair faster, find what the other side 
 and a first account of it (here, "it's the spinning") wants its own test before it's
 written down as the reason.
 
+### Overlap gave nothing, because the EE's idle is as dear as its work
+
+*Observed.* A crude overlap of Shadow of the Colossus's EE and graphics side ran the game
+exactly as before, frame for frame, with the EE no longer held by the graphics side at all,
+and took the same 33 seconds. The model behind it had the EE "working for 16 seconds beside
+the list". Ten of those are the game's idle thread, a loop of three system calls found a week
+before and left, as the graphics side was the limit. Freed from the graphics side, the EE
+still crosses a field of guest time in 12 host milliseconds of that loop, and the graphics
+side, which may not pass the EE, is held to its pace while it has a list to draw. And the
+list's true end, in the frames that take two fields, is past the vblank: the EE was only ever
+seeing the DMAC finish feeding it, a third of VIF1's time before the end
+([overlap.md](overlap.md), "Step 3, bounded").
+
+**Lesson:** a domain that others may not pass sets their pace by how fast it crosses guest
+time, whatever it's doing there. "The EE has nothing to do" and "the EE costs nothing" are
+different claims, and the second was never measured.
+
 ## Still unexplained
 
 Each part's open questions are kept with what's known of it:

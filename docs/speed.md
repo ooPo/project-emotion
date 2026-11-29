@@ -298,7 +298,11 @@ reach real time, measured and written up as the hardware is.
   ground. Tried on Shadow of the Colossus as a read of CHCR alone: not one of 832 frames
   changes its length. Designed in [overlap.md](overlap.md): the list sent whole, its end and
   FINISH told by rule, and the graphics side quiet towards the EE within a frame. By the
-  model, 79% of real speed, and 83% with the EE's wait skipped.*
+  model, 79% of real speed, and 83% with the EE's wait skipped. Bounded crudely on
+  2026-11-29: the game runs as it should and no faster, because the EE's ten seconds beside
+  the list are its idle loop, three system calls a turn, and the graphics side can't pass an
+  EE that crosses guest time that slowly. Overlap and a cheap idle are worth having only
+  together.*
   **The game's poll answered early, by a fixed rule.** The games take turns because their own
   code waits for VU1; elsewhere the wait is removed by telling the EE that VU1 has finished,
   which makes a run depend on how the host's threads fall. VU1 given a fixed latency in guest

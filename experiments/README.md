@@ -46,6 +46,14 @@ with `PS2EMU_GUESS_FINISH=1` the GS's interrupt is raised on the EE's side as lo
 list's start as the GS's own last came, the EE keeps CSR's FINISH bit itself, and the GS's own
 FINISH is taken as soon as it's told. overlap.md, "Steps 1 and 2".
 
+`crude-overlap.diff` (on d374ee0; `PS2EMU_OVERLAP=<file of list lengths, or any text>`,
+realtime): overlap.md's design done crudely, to bound it before building it. VIF1's queue made
+half a million quadwords, with what's taken counted and not sent back; channel 1's end held to
+a guess; FINISH raised by the EE and kept from the GS, CSR answered without it; the graphics
+side quiet towards the EE from the second list on. Holds the hand-made skip of SotC's wait
+(`2026-11-24`) and marks of host and guest time at each side's events. The game runs as it
+should and no faster: overlap.md, "Step 3, bounded".
+
 ## 2026-11-27 (docs/jit-ir.md, traces)
 
 `vu-mac-deferred.diff` (on 9cec914): VU arithmetic's MAC kept as two narrowed vectors, the sticky

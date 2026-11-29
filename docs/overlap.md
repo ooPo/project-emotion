@@ -1,7 +1,8 @@
 # Overlap by a frame: the EE a frame ahead of the graphics side
 
 Status: a design, written 2026-11-29, for a licence of the realtime machine
-([realtime-mode.md](realtime-mode.md)). Not built. It's for Shadow of the Colossus first;
+([realtime-mode.md](realtime-mode.md)). Not built. Bounded crudely the same day: it works,
+and gives nothing until the EE's idle is cheap ("Step 3, bounded", below). It's for Shadow of the Colossus first;
 what Gran Turismo 4 would need on top is at the end.
 
 ## Why
@@ -153,6 +154,59 @@ is the same to the bit as without.
 
 So both things the EE must be given can be given by rule in this scene with nothing the game
 does changing. What's left is step 3, where the speed is.
+
+## Step 3, bounded before it's built, 2026-11-29: no faster
+
+Done crudely first (`experiments/2026-11-28/crude-overlap.diff`): the long queue, the list's
+end and FINISH by rule, CSR answered on the EE's side, and the graphics side quiet towards the
+EE.
+
+**It works.** The game makes its 833 frames, 467 of one field and 365 of two, 59.9 pictures a
+second, every frame within 0.001 of the playable machine's. The EE is held by the graphics
+side for 0.04 seconds in 20, where it was held 7.5.
+
+**And the run takes what it took:** 32.5 to 33.0 seconds, 60.5% to 61.6% of real speed, with
+SotC's wait skipped by hand or not. Marks of host and guest time on each side's events say
+why.
+
+| A frame | Of them | Host time | What happens |
+|---|---|---|---|
+| Of one field | 468 | 30 ms | The graphics side works 27 ms on the list; the EE is done in about 21 and waits at the idle check |
+| Of two fields | 365 | 51 ms | The list takes the graphics side past the vblank in guest time; then the EE spins a field away |
+
+- **The EE can be given the list's end; it can't be given the time.** In a frame of two
+  fields the list really lasts 5 million cycles on the graphics side, past the vblank, where
+  the EE sees it end at 2.6 to 3 million today: the last tenth of the list's data takes VIF1
+  a third of its time. The game finds VIF1 busy at the vblank's idle check, which is true,
+  and waits a field more. That check waits for the graphics side, and should.
+- **The graphics side can't pass the EE either.** It may run to the EE's time and no further,
+  as the EE may yet send it something. Between the list's end as the EE is told it and the
+  vblank, the EE has its own work to do and then nothing, and its nothing is expensive:
+  the game's idle loop is three system calls a turn, 55,000 turns a second (discoveries.md,
+  "Shadow of the Colossus spins through the kernel when it has nothing to do"). So the EE
+  crosses that guest time slowly, and the graphics side, with a list still to draw, is held
+  to its pace: about 16 ms in each frame of two fields. And after the vblank the EE spins a
+  whole field away, 12 ms, with the graphics side idle.
+- **So the ten seconds the EE "works beside" the list are its idle loop,** and with overlap
+  they stop being hidden. The EE's thread has 17.6 seconds of its own in the 20 with the wait
+  skipped, of which the game's work is about 9.4.
+
+**What this changes.** The model's 79% and 83% took the EE's time during the list for work
+that could run beside the graphics side's. It's waiting that costs like work, and the two
+sides' times are tied through it. The order is now the other way about:
+
+1. **The EE's idle made cheap,** both kinds: the wait on CHCR through a call, and the idle
+   thread's loop of system calls. Alone it gives nothing either, as the measurements of
+   2026-11-24 and 28 showed, since without overlap the graphics side's 24 seconds are the
+   longer.
+2. **Then the overlap,** which with a cheap idle should give what the model said: a frame of
+   one field in 27 ms and one of two in about 32, 24 seconds in all, 82%.
+
+Neither is worth having without the other, and the first is the harder to do exactly: a turn
+of the idle loop runs the BIOS's exception handler three times and leaves kernel state as it
+found it. As a licence it could be less than exact: the idle thread's turns not run at all
+while nothing can wake another thread. That's the next thing to bound, crudely, with the crude
+overlap kept to hand.
 
 ## Gran Turismo 4
 

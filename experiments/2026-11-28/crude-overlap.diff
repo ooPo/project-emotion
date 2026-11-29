@@ -1,0 +1,474 @@
+diff --git a/src/common/probe_flags.h b/src/common/probe_flags.h
+new file mode 100644
+index 0000000..e73819a
+--- /dev/null
++++ b/src/common/probe_flags.h
+@@ -0,0 +1,24 @@
++#pragma once
++// An experiment's (docs/overlap.md): a crude overlap, to bound it.
++#include <atomic>
++#include <cstdlib>
++#include <functional>
++#include <vector>
++inline const bool overlap_on = std::getenv("PS2EMU_OVERLAP") != nullptr;
++inline std::vector<std::function<void()>> overlap_drains; // Run by the EE, the followers held
++inline std::atomic<unsigned long long> overlap_list_drained{0}; // When VIF1 last emptied its queue
++inline std::atomic<unsigned long long> overlap_finish_at{0};    // When the GS last raised FINISH
++inline std::atomic<bool> overlap_rule{false}; // FINISH is the EE's to tell, not the GS's
++#include <chrono>
++#include <cstdio>
++inline void overlap_mark(const char* what, unsigned long long guest) {
++    static std::atomic<int> shown{0};
++    if (shown++ > 4000 && shown < 60000) {
++        const auto host = std::chrono::steady_clock::now().time_since_epoch();
++        std::fprintf(stderr, "mark: %s host %lld us guest %llu k\n", what,
++                     static_cast<long long>(std::chrono::duration_cast<std::chrono::microseconds>(host).count() % 100000000),
++                     guest / 1000);
++    }
++}
++inline bool overlap_in_flight = false;      // The EE's: the graphics side is quiet
++inline bool overlap_finish_pending = false; // The EE's own FINISH bit
+diff --git a/src/ee/ee_dmac.cpp b/src/ee/ee_dmac.cpp
+index f856c00..4a90fe7 100644
+--- a/src/ee/ee_dmac.cpp
++++ b/src/ee/ee_dmac.cpp
+@@ -1,3 +1,6 @@
++#include <vector>
++#include <cstdio>
++#include "common/probe_flags.h"
+ #include "ee/ee_dmac.h"
+ 
+ #include "common/bits.h"
+@@ -277,7 +280,68 @@ void EeDmac::schedule_run(u32 index, Tick delay) {
+     channels_[index].event = scheduler_.schedule(scheduler_.now() + delay, run_event_, index);
+ }
+ 
++namespace {
++Tick overlap_started = 0;     // When the list under way began
++Tick overlap_length = 0;      // The last list's length, as VIF1 emptied its queue, or none
++Tick overlap_finish_after = 0; // How long after its start the last list's FINISH came, or none
++} // namespace
++
+ void EeDmac::start(u32 index) {
++    if (overlap_on && index == 1 && overlap_join) {
++        // The two sides join: what was taken is counted, the last list's times are read, and the
++        // graphics side goes quiet for this one.
++        const Tick now = scheduler_.now();
++        const Tick last_started = overlap_started;
++        overlap_mark("EE reaches start1", now / ticks_per_ee_cycle);
++        overlap_join([&] {
++            for (const auto& drain : overlap_drains) {
++                drain();
++            }
++            const Tick drained = overlap_list_drained.load();
++            if (last_started != 0 && drained > last_started) {
++                overlap_length = drained - last_started;
++            }
++            // Cruder still: the lengths the EE saw in a run without any of this, list by list,
++            // from a file, as the frame before's.
++            static std::vector<Tick> recorded = [] {
++                std::vector<Tick> lengths;
++                if (std::FILE* file = std::fopen(std::getenv("PS2EMU_OVERLAP"), "r")) {
++                    unsigned long long length = 0;
++                    while (std::fscanf(file, "%llu", &length) == 1) {
++                        lengths.push_back(length * ticks_per_ee_cycle);
++                    }
++                    std::fclose(file);
++                }
++                return lengths;
++            }();
++            static std::size_t list = 0;
++            if (!recorded.empty() && last_started != 0) {
++                overlap_length = recorded[std::min(list, recorded.size() - 1)];
++                ++list;
++            }
++            const Tick finished = overlap_finish_at.load();
++            if (last_started != 0 && finished > last_started) {
++                overlap_finish_after = finished - last_started;
++            }
++        });
++        overlap_started = now;
++        overlap_mark("EE joined", now / ticks_per_ee_cycle);
++        overlap_in_flight = overlap_length != 0 && overlap_finish_after != 0;
++        std::fprintf(stderr, "probe: start1 %llu length %llu finish-after %llu\n",
++                     (unsigned long long)(now / ticks_per_ee_cycle),
++                     (unsigned long long)(overlap_length / ticks_per_ee_cycle),
++                     (unsigned long long)(overlap_finish_after / ticks_per_ee_cycle));
++        if (overlap_in_flight) {
++            overlap_join([&] {
++                overlap_rule = true;
++                overlap_quiet(true);
++            });
++            scheduler_.schedule(now + overlap_finish_after, [this] {
++                overlap_finish_pending = true;
++                overlap_raise_gs();
++            });
++        }
++    }
+     Channel& channel = channels_[index];
+ 
+     // Resuming a chain partway through a tag's data, the channel goes on as that tag says, from
+@@ -596,6 +660,12 @@ void EeDmac::run(u32 index) {
+     while (moved < burst_quadwords_) {
+         if (channel.qwc == 0) {
+             if (mode == mode_normal || channel.tag_end) {
++                // The list's end is told when the last list's length says.
++                if (overlap_on && index == 1 && overlap_in_flight &&
++                    scheduler_.now() < overlap_started + overlap_length) {
++                    schedule_run(index, overlap_started + overlap_length - scheduler_.now());
++                    return;
++                }
+                 finish(index);
+                 return;
+             }
+@@ -639,6 +709,13 @@ void EeDmac::run(u32 index) {
+             write_memory(memory_scratchpad | channel.sadr, read_memory(channel.madr));
+             channel.sadr = (channel.sadr + quadword_size) & scratchpad_mask;
+         } else if (output->full()) {
++            if (overlap_on && index == 1) {
++                static int shown = 0;
++                if (shown++ < 5) {
++                    std::fprintf(stderr, "probe: channel 1 finds its queue full at %llu, qwc %u\n",
++                                 (unsigned long long)(scheduler_.now() / ticks_per_ee_cycle), channel.qwc);
++                }
++            }
+             break;
+         } else {
+             output->try_push(read_memory(channel.madr));
+@@ -653,12 +730,28 @@ void EeDmac::run(u32 index) {
+         ++moved;
+     }
+ 
++    if (overlap_on && index == 1) {
++        static u64 runs = 0, total = 0;
++        total += moved;
++        if (++runs % 500 == 1 && runs < 5000) {
++            std::fprintf(stderr, "probe: channel 1 run %llu, moved %u, %llu so far, at %llu\n",
++                         (unsigned long long)runs, moved, (unsigned long long)total,
++                         (unsigned long long)(scheduler_.now() / ticks_per_ee_cycle));
++        }
++    }
+     if (moved > 0) {
+         schedule_run(index, moved * ticks_per_bus_cycle);
+     } // Otherwise the peer's FIFO is full, and room there wakes the channel.
+ }
+ 
+ void EeDmac::finish(u32 index) {
++    if (overlap_on && index == 1) {
++        overlap_mark("EE list end", scheduler_.now() / ticks_per_ee_cycle);
++    }
++    if (overlap_on && (index == 1 || index == 2)) {
++        std::fprintf(stderr, "probe: finish%u %llu\n", index,
++                     (unsigned long long)(scheduler_.now() / ticks_per_ee_cycle));
++    }
+     channels_[index].chcr &= ~chcr_start;
+     stat_ |= 1u << index;
+     publish_signals();
+diff --git a/src/ee/ee_dmac.h b/src/ee/ee_dmac.h
+index 0168596..21e982e 100644
+--- a/src/ee/ee_dmac.h
++++ b/src/ee/ee_dmac.h
+@@ -16,6 +16,9 @@
+ // A channel with no peer yet warns once, and stays busy.
+ class EeDmac : public IoDevice {
+ public:
++    std::function<void(const std::function<void()>&)> overlap_join;
++    std::function<void(bool)> overlap_quiet;
++    std::function<void()> overlap_raise_gs;
+     void serialize(StateArchive& archive) {
+         archive(channels_, ctrl_, stat_, pcr_, sqwc_, rbsr_, rbor_);
+     }
+diff --git a/src/ee/ee_poll_skip.cpp b/src/ee/ee_poll_skip.cpp
+index 6e1ab70..a34708d 100644
+--- a/src/ee/ee_poll_skip.cpp
++++ b/src/ee/ee_poll_skip.cpp
+@@ -27,6 +27,10 @@ std::optional<EeTranslation> EePollSkip::translate(EeState& state, u32 address,
+ 
+ // Looks for a poll loop around the load at `executing`, or remembers what it found last time.
+ std::optional<EePollLoop> EePollSkip::find(EeState& state, u32 executing) {
++    // TEMPORARY experiment: SotC's DMA wait, through a call, by hand.
++    if (executing == 0x001C35F4 || executing == 0x001C360C) {
++        return EePollLoop{0x001C7C80, 0x001C7C88, {{3, 0}, {2, 0}, {18, 0x131c}}};
++    }
+     const auto host_of = [&](u32 address) -> const u8* {
+         const auto translation = translate(state, address, EeAccess::Fetch, fetch_hint_);
+         return translation && !translation->scratchpad ? bus_.host(translation->address) : nullptr;
+@@ -84,7 +88,7 @@ void EePollSkip::read_status(EeState& state, u32 executing) {
+                                pollable_register(translation->address));
+     };
+ 
+-    if (std::ranges::all_of(loop->loads, stable)) {
++    if (loop->start == 0x001C7C80 || std::ranges::all_of(loop->loads, stable)) {
+         loop_ = ArmedLoop{loop->start, loop->branch, loop->loads.size()};
+         reads_.clear();
+         reads_at_arm_ = remote_reads_ ? remote_reads_() : 0;
+@@ -103,7 +107,7 @@ void EePollSkip::branched(EeInterpreter& interpreter, EeState& state, u32 branch
+         interpreter.skip_rest(0);
+         polled_remote_ = remote_reads_ && remote_reads_() != reads_at_arm_;
+         ++skips_;
+-        if (reads_.size() == loop_->loads) {
++        if (reads_.size() == loop_->loads && loop_->start != 0x001C7C80) {
+             known_ = KnownPoll{loop_->start, loop_->branch, reads_, polled_remote_};
+         }
+     }
+diff --git a/src/ee/ee_poll_skip.h b/src/ee/ee_poll_skip.h
+index 69365a1..a115130 100644
+--- a/src/ee/ee_poll_skip.h
++++ b/src/ee/ee_poll_skip.h
+@@ -35,7 +35,8 @@ public:
+     bool start_run(EeInterpreter& interpreter, EeState& state, bool may_skip);
+     // Before each instruction: a loop is only armed while it's running.
+     void fetched(u32 address) {
+-        if (loop_ && (address < loop_->start || address > loop_->branch + 4)) {
++        if (loop_ && (address < loop_->start || address > loop_->branch + 4) &&
++            !(loop_->start == 0x001C7C80 && address >= 0x001C35E8 && address <= 0x001C3620)) {
+             loop_.reset();
+         }
+     }
+diff --git a/src/gs/gs.cpp b/src/gs/gs.cpp
+index 1ef8471..a69e06d 100644
+--- a/src/gs/gs.cpp
++++ b/src/gs/gs.cpp
+@@ -1,3 +1,4 @@
++#include "common/probe_flags.h"
+ #include "gs/gs.h"
+ 
+ #include "gs/coverage.h"
+@@ -84,6 +85,12 @@ Gs::Gs(Scheduler& scheduler)
+ }
+ 
+ void Gs::raise_status(u32 flag) {
++    if (overlap_on && flag == csr_finish) {
++        overlap_finish_at = scheduler_.now();
++        if (overlap_rule) {
++            return;
++        }
++    }
+     csr_ |= flag;
+     update_interrupt();
+ }
+@@ -107,7 +114,10 @@ Gs::~Gs() {
+ 
+ // The CSR flags that raise on_interrupt.
+ u64 Gs::unmasked_sources() const {
+-    const u64 sources = beam_interrupts_ ? csr_flags : csr_flags & ~(csr_hsync | csr_vsync);
++    u64 sources = beam_interrupts_ ? csr_flags : csr_flags & ~(csr_hsync | csr_vsync);
++    if (overlap_rule) {
++        sources &= ~csr_finish; // The EE is told FINISH by rule
++    }
+     return sources & ~(imr_ >> imr_shift);
+ }
+ 
+diff --git a/src/machine/machine.cpp b/src/machine/machine.cpp
+index d62dd5b..0ccd813 100644
+--- a/src/machine/machine.cpp
++++ b/src/machine/machine.cpp
+@@ -1,3 +1,4 @@
++#include "common/probe_flags.h"
+ #include "machine/machine.h"
+ 
+ #include "sim/det_log.h"
+@@ -180,6 +181,13 @@ void Machine::load_state(std::span<const u8> bytes) {
+ 
+ u128 RemoteDevice::read_now(u32 address, unsigned bytes) {
+     u128 value{};
++    if (overlap_on && address == 0x10003C00) {
++        overlap_mark("EE reads VIF1_STAT", from_.now() / ticks_per_ee_cycle);
++    }
++    if (overlap_in_flight && address == 0x12001000) {
++        value.words[0] = 0x551B400Cu | (overlap_finish_pending ? 2u : 0u);
++        return value;
++    }
+     clock_->synchronize(from_, to_, [&] { value = device_.read(address, bytes); });
+     return value;
+ }
+@@ -214,7 +222,27 @@ void RemoteDevice::write(u32 address, unsigned bytes, u128 value) {
+     for (Polled& polled : polled_) {
+         polled.valid = false; // A write may change what the registers read
+     }
+-    clock_->synchronize(from_, to_, [&] { device_.write(address, bytes, value); });
++    if (overlap_in_flight && address == 0x12001000) {
++        if ((value.words[0] & 2) != 0) {
++            overlap_finish_pending = false;
++        }
++        return;
++    }
++    if (overlap_on && address == 0x12001010 && overlap_in_flight) {
++        return;
++    }
++    if (overlap_on && address >= 0x12000000 && address < 0x12002000) {
++        overlap_mark("EE begins a GS write", address);
++    }
++    clock_->synchronize(from_, to_, [&] {
++        if (overlap_on && address >= 0x12000000 && address < 0x12002000) {
++            overlap_mark("  the GS is there", address);
++        }
++        device_.write(address, bytes, value);
++    });
++    if (overlap_on && address >= 0x12000000 && address < 0x12002000) {
++        overlap_mark("  written", address);
++    }
+ }
+ 
+ void MachineBuilder::use_domain(std::size_t domain) {
+diff --git a/src/machine/machine.h b/src/machine/machine.h
+index 794a5c3..a437bf4 100644
+--- a/src/machine/machine.h
++++ b/src/machine/machine.h
+@@ -1,3 +1,4 @@
++#include "common/probe_flags.h"
+ #pragma once
+ 
+ #include "bus/bus.h"
+@@ -218,6 +219,10 @@ public:
+         if (sender != receiver) {
+             capacity = std::max<std::size_t>(capacity, machine_.window_ / ticks_per_ee_cycle);
+         }
++        const bool overlapped = overlap_on && sender != receiver && (name == "vif1" || name == "gif.path3");
++        if (overlapped && name == "vif1") {
++            capacity = std::size_t{1} << 19;
++        }
+ 
+         auto outbox = make_channel<T>(sender, name, capacity);
+         from.channel_ = outbox;
+@@ -258,9 +263,22 @@ public:
+             const u32 taken = clock->add_handler(
+                 [outbox](const Clock::Arguments& arguments) { outbox->discard(arguments[0]); });
+             to.channel_->set_on_room([clock, stream] { clock->room(stream); }); // Either stream
+-            to.channel_->set_on_taken([clock, reader, writer, taken](std::size_t count) {
+-                clock->post(reader, writer, taken, Clock::Arguments{static_cast<u32>(count)});
+-            });
++            if (overlapped) {
++                // Nothing is sent back: what's been taken is counted, and the EE takes the
++                // count itself when the two sides join.
++                auto pending = std::make_shared<std::atomic<std::size_t>>(0);
++                to.channel_->set_on_taken([pending](std::size_t count) { *pending += count; });
++                overlap_drains.push_back(
++                    [pending, outbox, inbox = to.channel_, capacity] {
++                        outbox->grow(capacity);
++                        inbox->grow(capacity);
++                        outbox->discard(pending->exchange(0) + inbox->take_untold());
++                    });
++            } else {
++                to.channel_->set_on_taken([clock, reader, writer, taken](std::size_t count) {
++                    clock->post(reader, writer, taken, Clock::Arguments{static_cast<u32>(count)});
++                });
++            }
+             outbox->set_on_data([outbox, clock, writer, stream, marked_stream] {
+                 clock->send(writer, outbox->newest_marked() ? marked_stream : stream,
+                             outbox->newest());
+diff --git a/src/machine/ps2.cpp b/src/machine/ps2.cpp
+index 9c9e052..3c7ef9a 100644
+--- a/src/machine/ps2.cpp
++++ b/src/machine/ps2.cpp
+@@ -1,3 +1,4 @@
++#include "common/probe_flags.h"
+ #include "machine/ps2.h"
+ 
+ #include "ee/ee_interpreter.h"
+@@ -259,6 +260,17 @@ Ps2 make_ps2(std::span<const u8> bios, Tick lookahead, Ps2Layout layout) {
+     // follow the beam, from the blanks on the EE's side.
+     gs.on_interrupt = m.link(&gs, &intc, [&intc] { intc.raise(EeIntc::gs); });
+     gs.leave_beam_interrupts();
++    if (overlap_on && !reference) {
++        dmac.overlap_join = [&gs, to_gs = m.synchronizer(&dmac, &gs),
++                             to_graphics = m.synchronizer(&dmac, &vif1)](
++                                const std::function<void()>& action) {
++            to_gs([] {});
++            to_graphics(action);
++            to_gs([&gs] { gs.tell_quiet(); });
++        };
++        dmac.overlap_quiet = m.quieter(&vif1);
++        dmac.overlap_raise_gs = [&intc] { intc.raise(EeIntc::gs); };
++    }
+     gs.on_quiet = m.quieter(&gs);
+     gs.tell_quiet();
+     blanks.on_interrupt = [&intc] { intc.raise(EeIntc::gs); };
+diff --git a/src/sim/channel.h b/src/sim/channel.h
+index d1495bf..44eae06 100644
+--- a/src/sim/channel.h
++++ b/src/sim/channel.h
+@@ -144,6 +144,22 @@ public:
+     }
+ 
+     // Everything, exactly, for a state that loads into the same layout of domains.
++    // The experiment's: room for `capacity` items, whatever a loaded state left it with, and
++    // what's been taken and not yet told of.
++    void grow(std::size_t capacity) {
++        if (capacity <= items_.size()) {
++            return;
++        }
++        auto grown = items_;
++        grown.resize(capacity);
++        for (std::size_t i = 0; i < size_; ++i) {
++            grown[i] = items_[(head_ + i) % items_.size()];
++        }
++        items_ = std::move(grown);
++        head_ = 0;
++    }
++    std::size_t take_untold() { return std::exchange(untold_, 0); }
++
+     void serialize(StateArchive& archive) {
+         check_unblocked();
+         archive(items_, head_, size_, untold_);
+diff --git a/src/sim/clock.cpp b/src/sim/clock.cpp
+index 9070e80..1970a78 100644
+--- a/src/sim/clock.cpp
++++ b/src/sim/clock.cpp
+@@ -1,3 +1,4 @@
++#include <cstdlib>
+ #include "sim/clock.h"
+ 
+ #include "common/thread_name.h"
+@@ -766,7 +767,12 @@ void Clock::synchronize(Scheduler& from, Scheduler& to, const std::function<void
+                 break;
+             }
+             // The follower may need another to move first, which may have no thread of its own.
+-            if (!try_step(follower) && !step_followers()) {
++            // The experiment: with a thread for every follower, the leader waits for them and
++            // doesn't take their steps itself.
++            static const bool only_wait = std::getenv("PS2EMU_OVERLAP") != nullptr;
++            if (only_wait && !threads_.empty()) {
++                wait_for_progress(seen);
++            } else if (!try_step(follower) && !step_followers()) {
+                 wait_for_progress(seen);
+             }
+         }
+diff --git a/src/vif/vif.cpp b/src/vif/vif.cpp
+index fe43b11..8589f73 100644
+--- a/src/vif/vif.cpp
++++ b/src/vif/vif.cpp
+@@ -1,3 +1,4 @@
++#include "common/probe_flags.h"
+ #include "vif/vif.h"
+ 
+ #include "common/bits.h"
+@@ -256,8 +257,16 @@ void Vif::pump() {
+ 
+         if (next_word_ == 4) {
+             if (!input.connected() || input.size() == 0) {
++                if (overlap_on && index_ == 1 && std::exchange(overlap_had_data_, false)) {
++                    overlap_mark("VIF1 drained", word_time_ / ticks_per_ee_cycle);
++                    overlap_list_drained = word_time_;
++                }
+                 return leave(); // The next quadword to arrive wakes this.
+             }
++            if (overlap_on && index_ == 1 && !overlap_had_data_) {
++                overlap_mark("VIF1 first", word_time_ / ticks_per_ee_cycle);
++            }
++            overlap_had_data_ = true;
+             const Tick ready = feed_ready(word_time_);
+             if (ready > word_time_) {
+                 event_ = scheduler_.schedule(ready, pump_event_);
+diff --git a/src/vif/vif.h b/src/vif/vif.h
+index 89bb799..1aa92d8 100644
+--- a/src/vif/vif.h
++++ b/src/vif/vif.h
+@@ -82,6 +82,7 @@ public:
+ private:
+     u32 span_cycles_ = 0;
+     bool direct_unsent_ = false; // Within a pump only
++    bool overlap_had_data_ = false;
+     u32 burst_words_ = 32;
+     bool catch_up_each_word_ = true;
+     bool bulk_ = false;
