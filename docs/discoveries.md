@@ -3123,20 +3123,24 @@ code and word whichever way it's reached ([granularity.md](granularity.md), C7, 
 cheapest test of the guess would have been the count that came after: events a program,
 times what an event costs, which was 0.3 microseconds of the 1.2.
 
-### A wait that spins is work, and it only hides while something longer runs beside it
+### What the EE does while it waits only hides while something longer runs beside it
 
 *Observed.* VIF1 and VU1 run in spans of 16,384 cycles made Shadow of the Colossus a quarter
-slower, where 1,024 made it 6% faster, with each thread doing the same work in both. The game
-spins on a DMA channel's CHCR while its frame is drawn, 116,000 reads a frame, and that
-spinning costs the host 16 seconds in 20 of the guest's. It had never shown, because the
-graphics side's 24 seconds run beside it. A span as long as the lookahead does its work at
-the time it starts, the EE is held a lookahead past that, and when the span is done the EE
-must spin on to its end before the graphics side may go on: the two take turns, and the 16
-seconds are added where they had been hidden ([granularity.md](granularity.md), "Why a long
-span is slow").
+slower, where 1,024 made it 6% faster, with each thread doing the same work in both. While
+its frame is drawn the game spins on a DMA channel's CHCR, 116,000 reads a frame, through a
+function call and the kernel, and the EE's thread has 16 host seconds of that in 20 of the
+guest's: six the reads, ten the kernel and the game's other threads. It had never shown,
+because the graphics side's 24 seconds run beside it. A span as long as the lookahead does
+its work at the time it starts, the EE is held a lookahead past that, and when the span is
+done the EE must work on to its end before the graphics side may go on: the two take turns,
+and the 16 seconds are added where they had been hidden. Skipping the reads by hand took six
+seconds off the EE's thread and nothing off the run, as it had a fortnight before
+([granularity.md](granularity.md), "Why a long span is slow").
 
 **Lesson:** a cost that overlaps a larger one reads as free until the larger shrinks or the
-overlap goes. Before making one side of a pair faster, find what the other side costs alone.
+overlap goes. Before making one side of a pair faster, find what the other side costs alone;
+and a first account of it (here, "it's the spinning") wants its own test before it's
+written down as the reason.
 
 ## Still unexplained
 

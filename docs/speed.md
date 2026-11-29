@@ -70,9 +70,11 @@ stops for it 81 times a frame, and the EE can't pass a graphics side that may in
 For Shadow of the Colossus that gives a run in three parts, which the measurements fit to
 within a second ([granularity.md](granularity.md), "Why a long span is slow"): the EE's own
 work, 9.4 host seconds for 20 of the guest's; then, at once, the graphics side's work (23.9)
-and the EE's spinning on CHCR (16), of which the longer counts. So 33.3 seconds, 60% of real
-speed; and a floor of 25.4, 79%, under anything done to the graphics side alone, until the
-spinning costs less.
+and the EE's during it (16: six of them reading CHCR, ten the kernel and the game's other
+threads), of which the longer counts. So 33.3 seconds, 60% of real speed; and a floor of 25.4,
+79%, under anything done to the graphics side alone. Skipping the reads, which the EE's poll
+skip can't do through the call the loop makes, lowers the floor to about real speed and gives
+nothing until the graphics side's work is under 16 seconds.
 
 - In Shadow of the Colossus the EE runs 74% of the time and is held 26%. With the graphics
   domain's work made free it would reach about 60% of real speed: the two sides are near

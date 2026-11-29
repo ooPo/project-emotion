@@ -377,35 +377,34 @@ length, with the lookahead at 16,384 cycles:
 - **Neither side does more work; they stop doing it at once.** Each thread runs as long
   whatever the span. What grows is each waiting for the other, and it's the span against the
   lookahead that decides it: 4,096 under a lookahead of 65,536 is as fast as any.
-- **The EE's spinning is work, 16 seconds of it.** While the graphics side draws a frame the
-  EE reads channel 1's CHCR 116,000 times, and each read costs the host what any guest code
-  does. A span does its cycles' work at the time it starts. The EE may run a lookahead past
-  that and is then held; when the span's work is done, the graphics side's next event is a
-  span on, and it can't fire until the EE has spun its way there. With the span under the
-  lookahead the EE always has room to spin while the graphics side works; at the lookahead
-  and past it they take turns.
-- **So SotC's run is the EE's own work, and then the longer of the graphics side's work and
-  the EE's spinning:** 9.4 + max(23.9, 16) = 33.3 seconds, which is what's measured, and at a
-  span of 32,768, 9.4 + 23.9 + 17 = 50.3, which is too.
-- **Which puts a floor under everything on the graphics side.** However fast it gets, the run
-  takes 9.4 + 16 = 25.4 seconds for 20 of the guest's, 79% of real speed, until the spinning
-  costs less. The poll skip that the EE has doesn't take this loop (`poll loops skipped 0` in
-  `--stats`); when it was tried it gave nothing, because the graphics side was the longer.
-  It isn't yet, but it's 8 seconds away, and anything that takes those makes the skip matter.
-- **One time does differ,** which the test found: a program over before VIF1 has read as far
-  as the next MSCAL. An event at a time, realtime's pump has run ahead to that MSCAL, found
-  the program still running, and is woken at its end, before the time the MSCAL's word was
-  read at; a span starts the next at the word's time. The span's is the truer, and the two
-  agree for any program longer than the words before the next, as SotC's and GT4's are.
-
-By the rule the design set, under a third of the estimate, it would have come out again; by
-the rule for licences (realtime-mode.md), 6% for about 150 lines and no divergence seen is
-worth having, and Naomi kept it: few lines, no divergence, worth its cost. At 1,024 cycles,
-which gives what 4,096 does with less put out of order. The finding stands either way: **what's left of the graphics
-side's cost is its own work at the grain the games use it,** 8.5 million programs of 391
-cycles, and the next thing that would take a real part of it is doing that work in fewer,
-larger pieces: UNPACKs compiled by shape (B5), a program and its codes recognised as one
-repeated thing.
+- **The EE has 16 seconds of work of its own while a frame is drawn,** which shows only when
+  the two stop overlapping. A span does its cycles' work at the time it starts. The EE may run
+  a lookahead past that and is then held; when the span's work is done, the graphics side's
+  next event is a span on, and it can't fire until the EE has worked its way there. With the
+  span under the lookahead the EE always has room to go on while the graphics side works; at
+  the lookahead and past it they take turns, and the EE's 16 seconds are added to the
+  graphics side's 24 where they had run beside them.
+- **Six of the 16 are the spinning, and ten are not.** With SotC's wait skipped by hand
+  (`experiments/2026-11-24/sotc-call-poll-experiment.patch`, which still applies: 2 million
+  skips, the slow loads 98.8 million to 3.9 million), the EE's thread runs 19.4 seconds where
+  it ran 25.2. The run is as long as before, 33.1 seconds, since the graphics side is the
+  longer; and a span of 32,768 is still slow with it, 47.2 seconds where it was 50.3. What's
+  left to the EE during the wait is the kernel and the game's other threads: the loop that
+  waits calls a function to read CHCR and the game makes 11 million system calls in the 20
+  seconds, most of them here (discoveries.md, "Shadow of the Colossus spins through the
+  kernel").
+- **Why the EE's poll skip doesn't take the loop:** it goes through that call, and the skip
+  knows a loop only as a run of instructions with a branch back. Known since 2026-11-24, when
+  skipping it by hand, and then any pass that repeats (`patches/repeating-pass-skip.patch`),
+  gave nothing; they still give nothing, for the same reason.
+- **So SotC's run is the EE's work alone, about 9 seconds, and then the longer of the
+  graphics side's work and the EE's during it:** 9.4 + max(23.9, 16) = 33.3 seconds, which is
+  what's measured.
+- **Which puts a floor under everything on the graphics side:** 9.4 + 16 = 25.4 seconds for
+  20 of the guest's, 79% of real speed, however fast that side gets. With the spinning
+  skipped the floor is the EE's whole 19.4 seconds, about real speed. The skip is worth
+  building, for loops through a call, when the graphics side's 24 seconds are under 16; not
+  before.
 
 **Stage 4's design, 2026-11-28: a span.**
 
