@@ -216,6 +216,24 @@ it knows it has room.
   twice a frame, where Shadow of the Colossus reads it 116,000 times, so it has less to lose
   by it. That and the promise together are the next thing to bound.
 
+**Bounded the same day, and there's nothing there**
+(`experiments/2026-11-28/gt4-whole-list-quiet.diff`). With the list queued whole, nothing said
+of what's taken, and the graphics side taken to be quiet whenever VIF1 has raised every
+interrupt it's been sent a code for, the race runs as it should, 1,199 pictures, and the EE is
+held as long as before: 1.72 host seconds a guest second for 1.67.
+
+The promise is never true when it would matter. Once the list is queued whole, all 81 of its
+codes with the interrupt bit have been sent, so there's always one VIF1 hasn't reached. What
+the EE would need is when VIF1 will reach the next, and the least that can be said from the
+list is the words between them, a cycle each: about 2,800 cycles, where the stops are 26,000
+apart. The rest of the gap is VU1's programs running, which only running them tells. So the
+6.1 seconds were the time between stops as it turned out, not time anything could have
+promised beforehand.
+
+That closes the exact way for Gran Turismo 4's remaining holds. What's left to it is the
+guess, each stop taken to come where it did the frame before ([overlap.md](overlap.md),
+"Gran Turismo 4"), or its stages' own cost, the EE's first, at 1.12.
+
 ### The thread that draws
 
 Looked at on 2026-11-29, as the longest stage in both heavy scenes. It's the GPU renderer's

@@ -64,6 +64,12 @@ not by the drawing thread. Exact. Drawing's stage falls from 1.30 to 0.78 in Sot
 0.84 in GT4, and the GS's rises from 0.46 to 1.49 and 0.72 to 1.37; the runs are a quarter
 slower. speed.md, "The thread that draws".
 
+`gt4-whole-list-quiet.diff` (on dc28a4e, `PS2EMU_WHOLE_LIST=1`, realtime): the queues to VIF1
+and PATH3 made long and nothing sent back about what's taken; channel 1's data walked for VIF
+codes with the interrupt bit as it's sent; and the graphics side taken to be quiet towards the
+EE while VIF1 has raised every interrupt it's been sent a code for. GT4 runs as it should and
+no faster: speed.md, "What still holds Gran Turismo 4's EE".
+
 ## 2026-11-27 (docs/jit-ir.md, traces)
 
 `vu-mac-deferred.diff` (on 9cec914): VU arithmetic's MAC kept as two narrowed vectors, the sticky

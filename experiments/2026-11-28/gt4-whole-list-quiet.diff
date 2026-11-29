@@ -1,0 +1,278 @@
+diff --git a/src/common/probe_flags.h b/src/common/probe_flags.h
+new file mode 100644
+index 0000000..b093db4
+--- /dev/null
++++ b/src/common/probe_flags.h
+@@ -0,0 +1,19 @@
++#pragma once
++// An experiment's (docs/speed.md, "What still holds Gran Turismo 4's EE"): the list queued
++// whole for VIF1, nothing said of what's taken, and the graphics side held to be quiet towards
++// the EE while no VIF code with the interrupt bit is on its way.
++#include <atomic>
++#include <cstdlib>
++#include <functional>
++#include <vector>
++inline const bool whole_list_on = std::getenv("PS2EMU_WHOLE_LIST") != nullptr;
++inline std::vector<std::function<void(bool)>> whole_list_drains; // By the EE; true: followers held
++inline std::atomic<unsigned long long> vif1_interrupts_raised{0}; // By the graphics side
++inline unsigned long long vif1_interrupts_sent = 0;                 // The EE's
++inline bool vif1_scan_known = false;                               // The EE's
++inline std::atomic<unsigned long long> graphics_other_messages{0};
++// Whether the graphics side can send the EE nothing: asked by the EE's thread only.
++inline bool graphics_quiet_now() {
++    return whole_list_on && vif1_scan_known &&
++           vif1_interrupts_sent == vif1_interrupts_raised.load(std::memory_order_acquire);
++}
+diff --git a/src/ee/ee_dmac.cpp b/src/ee/ee_dmac.cpp
+index f856c00..9389bb1 100644
+--- a/src/ee/ee_dmac.cpp
++++ b/src/ee/ee_dmac.cpp
+@@ -1,3 +1,4 @@
++#include "common/probe_flags.h"
+ #include "ee/ee_dmac.h"
+ 
+ #include "common/bits.h"
+@@ -277,7 +278,74 @@ void EeDmac::schedule_run(u32 index, Tick delay) {
+     channels_[index].event = scheduler_.schedule(scheduler_.now() + delay, run_event_, index);
+ }
+ 
++namespace {
++// Walks what channel 1 sends VIF1 for codes with the interrupt bit, knowing only how long each
++// code's data is.
++struct VifScan {
++    u32 skip = 0;      // Words of data still to pass
++    u32 cycle = 1;     // STCYCL's CL and WL
++    u32 write = 1;
++    void word(u32 raw) {
++        if (skip != 0) {
++            --skip;
++            return;
++        }
++        const u32 command = (raw >> 24) & 0x7F;
++        const u32 number = (raw >> 16) & 0xFF;
++        const u32 immediate = raw & 0xFFFF;
++        if ((raw & 0x80000000) != 0) {
++            ++vif1_interrupts_sent;
++        }
++        if (command == 0x01) {
++            cycle = immediate & 0xFF;
++            write = immediate >> 8;
++        } else if (command == 0x20) {
++            skip = 1;
++        } else if (command == 0x30 || command == 0x31) {
++            skip = 4;
++        } else if (command == 0x4A) {
++            skip = (number != 0 ? number : 256) * 2;
++        } else if (command == 0x50 || command == 0x51) {
++            skip = (immediate != 0 ? immediate : 0x10000) * 4;
++        } else if (command >= 0x60) {
++            const u32 writes = number != 0 ? number : 256;
++            const u32 wl = write != 0 ? write : 1;
++            u32 reads = writes;
++            if (wl > cycle) {
++                reads = writes / wl * cycle + std::min(writes % wl, cycle);
++            }
++            const u32 elements = command & 3;
++            const u32 components = ((command >> 2) & 3) + 1;
++            const u32 bits_each = elements == 0 ? 32 : elements == 1 ? 16 : elements == 2 ? 8 : 5;
++            const u32 vector_bits = elements == 3 ? 16 : components * bits_each;
++            skip = (reads * vector_bits + 31) / 32;
++        }
++    }
++} vif_scan;
++} // namespace
++
+ void EeDmac::start(u32 index) {
++    if (whole_list_on && (index == 1 || index == 2)) {
++        // The first time, with the followers held, so that the queues can be made long.
++        static bool grown = false;
++        if (!grown && whole_list_join) {
++            whole_list_join([] {
++                for (const auto& drain : whole_list_drains) {
++                    drain(true);
++                }
++            });
++            grown = true;
++        }
++        for (const auto& drain : whole_list_drains) {
++            drain(false);
++        }
++        if (index == 1 && !vif1_scan_known) {
++            // A list starts at a code, and VIF1 has had every interrupt it was sent.
++            vif_scan = {};
++            vif1_interrupts_sent = vif1_interrupts_raised.load();
++            vif1_scan_known = true;
++        }
++    }
+     Channel& channel = channels_[index];
+ 
+     // Resuming a chain partway through a tag's data, the channel goes on as that tag says, from
+@@ -427,6 +495,10 @@ bool EeDmac::read_tag(u32 index) {
+         u128 transferred{};
+         transferred.dwords[1] = tag.dwords[1];
+         if (index == channel_vif0 || index == channel_vif1) {
++            if (whole_list_on && index == channel_vif1) {
++                vif_scan.word(transferred.words[2]);
++                vif_scan.word(transferred.words[3]);
++            }
+             output->try_push_marked(transferred);
+         } else {
+             output->try_push(transferred);
+@@ -641,7 +713,13 @@ void EeDmac::run(u32 index) {
+         } else if (output->full()) {
+             break;
+         } else {
+-            output->try_push(read_memory(channel.madr));
++            const u128 quadword = read_memory(channel.madr);
++            if (whole_list_on && index == channel_vif1) {
++                for (const u32 word : quadword.words) {
++                    vif_scan.word(word);
++                }
++            }
++            output->try_push(quadword);
+         }
+ 
+         channel.madr += quadword_size;
+diff --git a/src/ee/ee_dmac.h b/src/ee/ee_dmac.h
+index 0168596..0d0752c 100644
+--- a/src/ee/ee_dmac.h
++++ b/src/ee/ee_dmac.h
+@@ -16,6 +16,7 @@
+ // A channel with no peer yet warns once, and stays busy.
+ class EeDmac : public IoDevice {
+ public:
++    std::function<void(const std::function<void()>&)> whole_list_join;
+     void serialize(StateArchive& archive) {
+         archive(channels_, ctrl_, stat_, pcr_, sqwc_, rbsr_, rbor_);
+     }
+diff --git a/src/machine/machine.h b/src/machine/machine.h
+index 8ad3345..822beec 100644
+--- a/src/machine/machine.h
++++ b/src/machine/machine.h
+@@ -1,3 +1,4 @@
++#include "common/probe_flags.h"
+ #pragma once
+ 
+ #include "bus/bus.h"
+@@ -219,6 +220,10 @@ public:
+         if (sender != receiver) {
+             capacity = std::max<std::size_t>(capacity, machine_.window_ / ticks_per_ee_cycle);
+         }
++        const bool whole = whole_list_on && sender != receiver && (name == "vif1" || name == "gif.path3");
++        if (whole) {
++            capacity = std::size_t{1} << 19;
++        }
+ 
+         auto outbox = make_channel<T>(sender, name, capacity);
+         from.channel_ = outbox;
+@@ -259,9 +264,24 @@ public:
+             const u32 taken = clock->add_handler(
+                 [outbox](const Clock::Arguments& arguments) { outbox->discard(arguments[0]); });
+             to.channel_->set_on_room([clock, stream] { clock->room(stream); }); // Either stream
+-            to.channel_->set_on_taken([clock, reader, writer, taken](std::size_t count) {
+-                clock->post(reader, writer, taken, Clock::Arguments{static_cast<u32>(count)});
+-            });
++            if (whole) {
++                // Nothing is sent back: what's taken is counted, and the EE takes the count.
++                auto pending = std::make_shared<std::atomic<std::size_t>>(0);
++                to.channel_->set_on_taken([pending](std::size_t count) { *pending += count; });
++                whole_list_drains.push_back(
++                    [pending, outbox, inbox = to.channel_, capacity](bool held) {
++                        if (held) {
++                            outbox->grow(capacity);
++                            inbox->grow(capacity);
++                            outbox->discard(inbox->take_untold());
++                        }
++                        outbox->discard(pending->exchange(0));
++                    });
++            } else {
++                to.channel_->set_on_taken([clock, reader, writer, taken](std::size_t count) {
++                    clock->post(reader, writer, taken, Clock::Arguments{static_cast<u32>(count)});
++                });
++            }
+             outbox->set_on_data([outbox, clock, writer, stream, marked_stream] {
+                 clock->send(writer, outbox->newest_marked() ? marked_stream : stream,
+                             outbox->newest());
+diff --git a/src/machine/ps2.cpp b/src/machine/ps2.cpp
+index ddc0930..c239c63 100644
+--- a/src/machine/ps2.cpp
++++ b/src/machine/ps2.cpp
+@@ -1,3 +1,4 @@
++#include "common/probe_flags.h"
+ #include "machine/ps2.h"
+ 
+ #include "ee/ee_interpreter.h"
+@@ -259,6 +260,9 @@ Ps2 make_ps2(std::span<const u8> bios, Tick lookahead, Ps2Layout layout) {
+     // follow the beam, from the blanks on the EE's side.
+     gs.on_interrupt = m.link(&gs, &intc, [&intc] { intc.raise(EeIntc::gs); });
+     gs.leave_beam_interrupts();
++    if (whole_list_on && !reference) {
++        dmac.whole_list_join = m.synchronizer(&dmac, &vif1);
++    }
+     gs.on_quiet = m.quieter(&gs);
+     if (!reference) {
+         gif.interrupting_write = &gs.interrupt_causes.last_write;
+diff --git a/src/sim/channel.h b/src/sim/channel.h
+index a27f447..c35a14e 100644
+--- a/src/sim/channel.h
++++ b/src/sim/channel.h
+@@ -154,6 +154,21 @@ public:
+     }
+ 
+     // Everything, exactly, for a state that loads into the same layout of domains.
++    // The experiment's: room for `capacity` items, whatever a loaded state left it with.
++    void grow(std::size_t capacity) {
++        if (capacity <= items_.size()) {
++            return;
++        }
++        auto grown = items_;
++        grown.resize(capacity);
++        for (std::size_t i = 0; i < size_; ++i) {
++            grown[i] = items_[(head_ + i) % items_.size()];
++        }
++        items_ = std::move(grown);
++        head_ = 0;
++    }
++    std::size_t take_untold() { return std::exchange(untold_, 0); }
++
+     void serialize(StateArchive& archive) {
+         check_unblocked();
+         archive(items_, head_, size_, untold_);
+diff --git a/src/sim/clock.cpp b/src/sim/clock.cpp
+index 55761f2..7126047 100644
+--- a/src/sim/clock.cpp
++++ b/src/sim/clock.cpp
+@@ -1,3 +1,4 @@
++#include "common/probe_flags.h"
+ #include "sim/clock.h"
+ 
+ #include "common/thread_name.h"
+@@ -177,6 +178,9 @@ Tick Clock::bound(const Domain& from, const Domain& to) const {
+     if (latency == never || (to.index == 0 && from.quiet.load(std::memory_order_relaxed))) {
+         return never;
+     }
++    if (to.index == 0 && from.index == 2 && graphics_quiet_now()) {
++        return never;
++    }
+     Tick reached = from.time.load(std::memory_order_acquire);
+     if (to.index == 0 && from.quiet_but_for_cause.load(std::memory_order_relaxed)) {
+         // The cause's time is read first: what it sends after that is no earlier than it, so a
+diff --git a/src/vif/vif.cpp b/src/vif/vif.cpp
+index 5d238f9..d58ac70 100644
+--- a/src/vif/vif.cpp
++++ b/src/vif/vif.cpp
+@@ -1,3 +1,4 @@
++#include "common/probe_flags.h"
+ #include "vif/vif.h"
+ 
+ #include "common/bits.h"
+@@ -493,6 +494,9 @@ void Vif::finish_command() {
+         // interrupt and carries on.
+         interrupt_stall_ =
+             (error_mask_ & err_mask_interrupt) == 0 && (code_ >> 24 & 0x7F) != cmd_mark;
++        if (index_ == 1) {
++            vif1_interrupts_raised.fetch_add(1, std::memory_order_release);
++        }
+         if (on_interrupt) {
+             on_interrupt();
+         }
