@@ -3305,26 +3305,28 @@ the 72 programs differ from the console. A plain model of the history beside the
 both are wrong the same way. This one had been wrong since the history was written, and
 showed only when one side was made to depend on less.
 
-### PCSX2 on the console's suites: most findings are news to it, three aren't, and it beats us twice
+### A second implementation on the console's suites: where we were behind
 
 *Measured, 2026-12-02* ([pcsx2-compared.md](hardware/pcsx2-compared.md)). The probe programs
-the console ran, run unchanged in PCSX2 2.8.2 and scored against the console's kept answers.
-Its software renderer matches 20 of the 141 GS suites fully, where this emulator matches 92:
-it has coverage, blending, the tests and the formats exactly, and doesn't have the 1/Q table,
-the level of detail's table and blocks, colour's blocks, depth's groups or the small
-textures' wrap. That was expected from reading its source. Three things weren't:
+the console ran, run unchanged in PCSX2 2.8.2 and compared with the console's kept answers,
+to judge this emulator by. Expected was confirmation. It gave that for the rules both share,
+and three things that weren't expected:
 
-- Its bilinear filtering and its fog's blend are the console's to the pixel. The table of
-  "what was looked for elsewhere" had the first as unread and the second as unsettled.
-- Its AA1 is closer than ours: 108 pixels off in `antialiased` against 383. Sessions were spent
-  fitting AA1's coverage to the console, and an emulator on the same machine had a better
-  rule the whole time.
-- Its vector units get the flags after a wait right, which ours got wrong until the day
-  before, and its EATANxy gives the console's last bits where ours doesn't.
+- This emulator's AA1 was further from the console than it needed to be: the other had a
+  third as many pixels wrong on `antialiased`, after sessions spent here fitting coverage.
+- Bilinear filtering's rounding and fog's weight, listed as possibly new, aren't: the
+  console's answer is reached there by both.
+- A flag test after a wait, wrong here until the day before, and EATANxy's last bits, still
+  wrong here.
 
-**Lesson:** the same as the yardstick's. Running someone else's work on our own measure took
-an afternoon and should have come before the fitting, not after: it says what's new, which is
-what's worth writing up, and where the answer already exists.
+**Lesson:** a second implementation is a check on ours that costs an afternoon, and it's
+worth running before fitting, not after. And a rule on which it and we differ, with ours
+matching the console, has only our own suites behind it: those want a second console most.
+
+**And a rule for the project, Naomi's, the same day:** comparisons are to judge our own code,
+not anyone else's, and what we build comes from our own measurements and is written by us.
+The AA1 change read another emulator's source for its rule; it stays, with that said where
+the rule is stated, and it isn't how the next one will be found.
 
 ### AA1's fringe, from PCSX2's source: which pixels, and the alpha test
 

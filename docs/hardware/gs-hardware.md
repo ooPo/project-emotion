@@ -541,7 +541,7 @@ Gouraud and fogged triangles, and 694 of `antialiased-whole`.
 
 *Not known:* the coverage to its last step. "128 times the cover, rounded down" is a step
 high in some of a triangle's fringe pixels, and "65,535 times it, cut to 7 bits",
-which PCSX2 has, is right in more of one suite and fewer of another. Along edges through
+the other candidate tried, is right in more of one suite and fewer of another. Along edges through
 centres the two differ everywhere, and neither fits: a triangle with every vertex on a whole
 pixel shows 128 and 64 where the second says 127 and 63, and a right triangle along rows and
 columns of centres doesn't. Upright lines through centres cover 128 under an alpha test where

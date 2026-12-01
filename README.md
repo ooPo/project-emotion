@@ -255,8 +255,8 @@ What the console does:
 
 - [For emulator authors](docs/hardware/for-emulator-authors.md): the findings most likely to
   matter to another emulator, in a few lines each.
-- [PCSX2 beside the console](docs/hardware/pcsx2-compared.md): an established emulator on the
-  same suites, which of the findings are news to it, and where it does better.
+- [A comparison](docs/hardware/pcsx2-compared.md): what running the same suites in a second
+  emulator said about this one.
 - [Hardware](docs/hardware/README.md): what was measured on a real PS2, a page for each part
   (the table under "Held to a real PS2" above), the console it was measured on, and its tables
   as data.

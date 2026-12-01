@@ -128,8 +128,8 @@ then the longer of the graphics side's and the EE's beside it, is in
 
 ## The yardstick: PCSX2 on the same host, 2026-12-01
 
-The mark the plan asked for: the two heavy scenes in an established emulator, PCSX2 2.8.2
-(its AppImage), on this machine. The host has no screen, so it ran on a virtual one (Xvfb),
+The mark the plan asked for, taken to judge this emulator by and not the other: the two
+heavy scenes in an established emulator, PCSX2 2.8.2 (its AppImage), on this machine. The host has no screen, so it ran on a virtual one (Xvfb),
 where it still found the NVIDIA card for Vulkan; its speed was read from its own overlay in
 pictures of that screen, six a run, with the frame limiter off. Shadow of the Colossus is its
 opening from boot, as ours is; Gran Turismo 4 was walked through the same menus to the same

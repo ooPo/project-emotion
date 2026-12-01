@@ -17,7 +17,7 @@ list, and names the script that repeats each measurement; the console's raw answ
 | [spu2-hardware.md](spu2-hardware.md) | The SPU2 |
 | [tables](tables) | Tables read off the console, as data, and a program that computes from them |
 | [findings.md](findings.md) | Every finding of these pages, a line each, with a link |
-| [pcsx2-compared.md](pcsx2-compared.md) | PCSX2 2.8.2 on the same GS and VU suites, scored against the console: what's news to it, what it already has, and where it's closer than this emulator |
+| [pcsx2-compared.md](pcsx2-compared.md) | What running the suites in a second emulator said about this one: where it was behind, where the console's answer was reached twice, and which rules stand on these measurements alone |
 
 ## The console
 
@@ -42,10 +42,10 @@ BIOS on the emulator is that one's, and what's *measured* is the SCPH-30001's.
 
 ## What was looked for elsewhere
 
-Since 2026-12-02 PCSX2 has been measured on the GS's and the VUs' suites, which replaces the
-reading below where the two overlap: [pcsx2-compared.md](pcsx2-compared.md). It bore out most
-of the table and corrected three rows: bilinear's rounding and fog's weight are already
-PCSX2's, and its AA1 is closer to the console than this emulator's.
+On 2026-12-02 the GS's and the VUs' suites were run in PCSX2, to check this emulator against
+a second implementation ([pcsx2-compared.md](pcsx2-compared.md)). It corrected two rows of
+the table below: bilinear's rounding and fog's weight aren't new, and are marked there as
+reached twice.
 
 Whether a finding is new is a claim about everything else, and only a little of that was read.
 On 2026-11-28 the GS's headline findings were set beside three things: the scanline code of
@@ -64,7 +64,7 @@ software renderer is exact to the hardware.
 |---|---|
 | Pixels sampled at whole coordinates, top-left rule | Known: paraLLEl-GS's account says both |
 | ST keeps 24 bits of each float | Known: the manual, and paraLLEl-GS's account |
-| Bilinear filtering: 4-bit weights, across and then down | Already in PCSX2, which filters across and then down with 4-bit weights. Whether its rounding between the two is ours wasn't read |
+| Bilinear filtering: 4-bit weights, across and then down | Known, rounding and all: reached twice on the console's suite (2026-12-02) |
 | AA1 with ABE: coverage replaces an alpha of exactly 0x80 | Already in PCSX2, which replaces only alphas equal to 0x80; and its edge pass writes no Z |
 | 1/Q from a table of 128 lines; S, T and Q on one exponent, cut to 15 bits | Not found. PCSX2 divides floats |
 | A coordinate held at ±2,048 texels; S over a Q of zero | Not found |
@@ -72,7 +72,7 @@ software renderer is exact to the hardware.
 | Bilinear's second texel wrapping at 8 on smaller textures | Not found. PCSX2 wraps every size alike |
 | Gouraud colour in blocks, through an 8-bit reciprocal | Not found. PCSX2 steps colour evenly |
 | Depth's groups of 4, its halves, and the setup reciprocal's tangent line | Not found. PCSX2 steps Z in 64 bits |
-| Fog weighing FOGCOL by 256 − F, rounded once | Not settled: PCSX2's blend is in a helper that wasn't read |
+| Fog weighing FOGCOL by 256 − F, rounded once | Known: reached twice on the console's suite (2026-12-02) |
 | A line's pixels by the diamond rule | Not settled: paraLLEl-GS's account says lines are Bresenham's, without the ends |
 | AA1 without ABE blending by ALPHA; a line's coverage of 127 | Not found |
 | A PSMCT16 frame folding a 24-bit Z buffer | Not looked for |
