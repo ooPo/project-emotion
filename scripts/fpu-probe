@@ -20,6 +20,8 @@ The emulator runs the reference; --jit runs the playable emulator instead.
   scratchpad  tests/hardware/spr_probe.c, not the FPU's but a program of the same kind: which
           bits of SADR and MADR the scratchpad's DMA channels keep, and where a transfer goes
           when either was written with more.
+  interleave  tests/hardware/spr_interleave_probe.c: those channels in interleave mode, over
+          the skips and runs that end. A TQWC of 0 or over QWC hangs a PS2, and isn't asked.
 """
 
 import argparse
@@ -42,7 +44,8 @@ EMULATED_CYCLES = 294_912_000 * 20
 # A set's program, the name its results are kept and reported under, and its lines' prefix.
 SETS = {"fpu": ("fpu_probe", "fpu", "fpu: "), "branch": ("fpu_branch_probe", "fpu-branch", "fpub: "),
         "arithmetic": ("fpu_div_probe", "fpu-arithmetic", ""),
-        "scratchpad": ("spr_probe", "spr", "spr: ")}
+        "scratchpad": ("spr_probe", "spr", "spr: "),
+        "interleave": ("spr_interleave_probe", "spr-interleave", "spri: ")}
 PROGRAM, NAME, PREFIX = SETS["fpu"]
 
 

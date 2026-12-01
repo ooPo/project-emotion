@@ -150,6 +150,17 @@ and REF tags reaching outside it.
   `0x81234028` is `0x20`. MADR on channels 8 and 9 reads back and `0x7FFFFFF0`: the top bit,
   which on other channels means the scratchpad, is dropped, and a transfer started with it
   goes to and from memory.
+- **Interleave mode moves TQWC quadwords, then passes over SQWC of memory.** *Measured*
+  (`scripts/fpu-probe --set interleave`, 2026-12-02: 12 pairings of skip and run each way,
+  176 results). SADR goes straight on through the scratchpad; MADR steps over D_SQWC's SQWC
+  quadwords after each run of its TQWC, after the last run as well, so 3 quadwords in runs
+  of 1 with 1 skipped leave MADR 6 on. A skip of 0 is a plain transfer. The manual has the
+  mode; the last run's skip is the console's. **A TQWC of 0, or a QWC that isn't a multiple
+  of TQWC, never ends on a PS2** by ps2autotests' account, and wasn't asked here, since
+  these channels hold the bus and only a reset would stop it; the emulator ends such a
+  transfer when QWC runs out.
+- **Channel 9's DIR reads 1,** whatever is written, as VIF0's channel's does; channel 8's
+  reads 0 when written 0. *Measured,* the same set.
 - **The same for the channel feeding the MFIFO.** *Measured:* with a ring of 256 quadwords and 32
   to write, a read of QWC 48 cycles after the start returns 0, about 100 cycles later.
 

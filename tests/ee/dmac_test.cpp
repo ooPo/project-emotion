@@ -413,6 +413,33 @@ TEST_CASE("the scratchpad's channels keep whole quadwords of SADR, and MADR with
     CHECK(ps2.ee.state().scratchpad[0x100] == 0xB0);
 }
 
+// As our console does it (scripts/fpu-probe --set interleave).
+TEST_CASE("in interleave mode a scratchpad channel skips SQWC of memory after each TQWC") {
+    Ps2 ps2 = make_ps2();
+    constexpr u32 to_scratchpad = 0x1000D400;
+    constexpr u32 d_sqwc = 0x1000E030;
+
+    for (u32 i = 0; i < 16; ++i) {
+        ps2.bus.write<u32>(0x1000 + i * 16, 0xA0 + i);
+    }
+    ps2.bus.write<u32>(0x1000E000, 1);
+    ps2.bus.write<u32>(d_sqwc, 1 | (2u << 16)); // Runs of 2, then 1 skipped
+    ps2.bus.write<u32>(to_scratchpad + 0x10, 0x1000);
+    ps2.bus.write<u32>(to_scratchpad + 0x20, 4);
+    ps2.bus.write<u32>(to_scratchpad + 0x80, 0);
+    ps2.bus.write<u32>(to_scratchpad, 0x108);
+
+    CHECK(ps2.bus.read<u32>(to_scratchpad + 0x20) == 0);
+    const auto& scratchpad = ps2.ee.state().scratchpad;
+    CHECK(scratchpad[0x00] == 0xA0);
+    CHECK(scratchpad[0x10] == 0xA1);
+    CHECK(scratchpad[0x20] == 0xA3); // Past the one skipped
+    CHECK(scratchpad[0x30] == 0xA4);
+    CHECK(ps2.bus.read<u32>(to_scratchpad + 0x80) == 0x40);
+    CHECK(ps2.bus.read<u32>(to_scratchpad + 0x10) == 0x1060);   // The last run's skip too
+    CHECK((ps2.bus.read<u32>(to_scratchpad) & 0x10F) == 0x009); // And DIR reads 1
+}
+
 TEST_CASE("DMA moves data between memory and the scratchpad, through SADR") {
     Ps2 ps2 = make_ps2();
     constexpr u32 d_ctrl = 0x1000E000;

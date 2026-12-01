@@ -107,6 +107,7 @@ private:
     void run_ipu_from();
     void run_vif1_download();
     void run_from_scratchpad();
+    void skip_interleaved(Channel& channel) const;
     void listen(Input<u128>& input, u32 index);
     void listen_for_room(Output<u128>& output, u32 index);
     void schedule_run(u32 index, Tick delay);

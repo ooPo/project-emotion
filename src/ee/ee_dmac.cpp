@@ -46,6 +46,7 @@ constexpr unsigned chcr_asp_low = 4;
 
 constexpr u32 mode_normal = 0;
 constexpr u32 mode_chain = 1;
+constexpr u32 mode_interleave = 2;
 
 constexpr u32 ctrl_enable = 1u << 0;
 constexpr u32 mfifo_drain_vif1 = 2; // D_CTRL's MFD field
@@ -533,6 +534,21 @@ void EeDmac::run_vif1_download() {
     }
 }
 
+// Interleave mode, on the scratchpad's channels: after each run of D_SQWC's TQWC quadwords,
+// MADR passes over its SQWC more, the last run's too, while SADR goes straight on
+// (scripts/fpu-probe's interleave set). A run ends where what's left of QWC is a multiple of
+// TQWC, which holds for every transfer that ends on a PS2: with a TQWC of 0, or a QWC that
+// isn't a multiple of it, a console's never does, and here it ends with no more skipped.
+void EeDmac::skip_interleaved(Channel& channel) const {
+    if (bits(channel.chcr, chcr_mode_high, chcr_mode_low) != mode_interleave) {
+        return;
+    }
+    const u32 run = bits(sqwc_, 23, 16);
+    if (run != 0 && channel.qwc % run == 0) {
+        channel.madr += bits(sqwc_, 7, 0) * quadword_size;
+    }
+}
+
 // Scratchpad to memory. SADR steps through the scratchpad, wrapping at its end. In chain mode
 // it's a destination chain, as SIF0 is: each tag sits in the scratchpad before its data, and says
 // how much there is and where in memory it goes. CNT and CNTS carry on to the next tag, and END
@@ -573,6 +589,7 @@ void EeDmac::run_from_scratchpad() {
         }
         channel.sadr = (channel.sadr + quadword_size) & scratchpad_mask;
         --channel.qwc;
+        skip_interleaved(channel);
     }
 
     if (mfifo) {
@@ -623,7 +640,7 @@ void EeDmac::run(u32 index) {
 
     while (moved < burst_quadwords_) {
         if (channel.qwc == 0) {
-            if (mode == mode_normal || channel.tag_end) {
+            if (mode == mode_normal || mode == mode_interleave || channel.tag_end) {
                 // A list in flight ends when the flight says, not when the last of it is sent.
                 if (index == channel_vif1 && flies(index) && scheduler_.now() < flight_->end()) {
                     schedule_run(index,
@@ -717,6 +734,9 @@ void EeDmac::run(u32 index) {
         }
         --channel.qwc;
         ++moved;
+        if (index == channel_to_scratchpad) {
+            skip_interleaved(channel);
+        }
     }
 
     if (moved > 0 && !channel.event) {
@@ -816,7 +836,8 @@ void EeDmac::write(u32 address, unsigned, u128 value) {
                 // VIF0's channel only sends from memory, and on a PS2 its DIR reads 1 whatever
                 // is written, as Katamari Damacy starts it clear (vif0-programs). The other
                 // channels of one direction aren't measured.
-                if (i == vif0_channel) {
+                // The channel to the scratchpad reads DIR as 1 too (the interleave set).
+                if (i == vif0_channel || i == channel_to_scratchpad) {
                     channel.chcr |= chcr_direction_from_memory;
                 }
                 if ((written & chcr_start) != 0) {
