@@ -3407,6 +3407,30 @@ reference, a register read straight after the packet that sets it. Its console r
 else, for another purpose, on another console, found sixteen things in an afternoon that a
 month of its own probing hadn't touched.
 
+### Two faults from the outside suite: a branch in a delay slot, and 64 cycles to the GS
+
+*Observed against ps2autotests' recorded output, 2026-12-02.*
+
+**A branch that is another branch's delay slot.** Not valid MIPS, and a PS2 does a definite
+thing: the second branch runs as the first's slot, the first's target runs as the second's
+slot, and then the second's target. The interpreter worked a branch's target out from "the
+next instruction", which is the branch's own delay slot except in just this case, where it's
+the first branch's target; so the second went somewhere else. A branch now goes from its own
+address. The playable machine had the same answer and has the same fix: its JIT hands such a
+pair to the interpreter.
+
+**SIGLBLID read before the write arrived.** In the playable machine the GIF and the GS are
+separate domains, and the GIF's writes took 64 EE cycles to reach the GS. A test that sends a
+LABEL and reads SIGLBLID as its transfer ends read the old value; the reference, one domain,
+didn't. That isn't a broken rule, the playable machine's time is approximate by design, but
+it was a cheap one to put right: with 32 cycles or fewer the tests pass, 16 was taken, and no
+scene is slower for it. Shadow of the Colossus's recorded frame moved with the timing and is
+recorded again.
+
+Left for a probe of our own: BC1T straight after a compare doesn't see the compare's result
+on a PS2. The suite shows it does three instructions later; where exactly the line falls, by
+instructions or by cycles, is ours to measure.
+
 ## Still unexplained
 
 Each part's open questions are kept with what's known of it:

@@ -219,7 +219,7 @@ TFGH push the left and right sticks.
 - `scripts/benchmark` times scenes from real games and checks their last frames; with
   `--realtime`, it scores how far realtime's frames are from the playable emulator's.
 - `scripts/autotests` runs the public ps2autotests collection and compares what the emulator
-  prints with what a real PS2 printed: an outside check, 39 of its 55 EE tests matching.
+  prints with what a real PS2 printed: an outside check, 40 of its 55 EE tests matching.
 - `scripts/vu-captures` captures games' VU1 programs as they start, replays them through the
   interpreter and the JIT, which must agree exactly, and deletes them.
 - `scripts/outcomes` boots games in the reference and the playable emulator, which must reach the

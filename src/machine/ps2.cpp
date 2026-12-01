@@ -13,8 +13,11 @@
 
 namespace {
 
-// How long the GIF's writes take to reach the GS: 64 EE cycles.
-constexpr Tick gif_to_gs_latency = 64 * ticks_per_ee_cycle;
+// How long the GIF's writes take to reach the GS: 16 EE cycles. A program that sends the GS a
+// LABEL or a SIGNAL and reads SIGLBLID or CSR as soon as its transfer ends finds it there on a
+// PS2 (ps2autotests' gs/label and gs/signal), and here only with 32 cycles or fewer; at 64, as
+// this was, the read came first. The scenes run as fast with 16.
+constexpr Tick gif_to_gs_latency = 16 * ticks_per_ee_cycle;
 
 } // namespace
 

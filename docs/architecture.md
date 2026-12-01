@@ -108,7 +108,7 @@ rules. In brief:
 - The leader reads another domain by waiting until it stands at exactly the
   leader's time.
 - Messages between two followers can take less than the lookahead, set per
-  pair: the GIF's writes reach the GS in 64 cycles, since the GS never speaks
+  pair: the GIF's writes reach the GS in 16 cycles, since the GS never speaks
   back. A pair that nothing was built to connect carries nothing, and doesn't
   bound the receiver at all.
 - A follower that can't send the leader anything until the leader changes it

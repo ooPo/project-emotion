@@ -71,12 +71,15 @@ void write_word(EeState& state, u32 reg, u32 value) {
     write_gpr(state, reg, sign_extend_word(value));
 }
 
-// `state.pc` already points at the delay slot when these run.
-void branch(EeState& state, EeInstruction in, bool taken) {
+// A branch at `address` goes from the word after it, its delay slot in the program's order.
+// That isn't always where `state.pc` points: a branch that is itself the delay slot of a taken
+// branch runs with the first one's target next, takes that as its own slot, and then goes
+// where it says from its own place, as a PS2 does (ps2autotests' cpu/ee/branchdelay).
+void branch(EeState& state, EeInstruction in, u32 address, bool taken) {
     state.in_delay_slot = true;
     state.timing.taken = taken; // Even to the word after its slot, which addresses can't tell
     if (taken) {
-        state.next_pc = state.pc + (static_cast<u32>(in.signed_immediate()) << 2);
+        state.next_pc = address + 4 + (static_cast<u32>(in.signed_immediate()) << 2);
     }
 }
 
@@ -86,9 +89,9 @@ void jump(EeState& state, u32 target) {
     state.timing.taken = true;
 }
 
-void branch_likely(EeState& state, EeInstruction in, bool taken) {
+void branch_likely(EeState& state, EeInstruction in, u32 address, bool taken) {
     if (taken) {
-        branch(state, in, true);
+        branch(state, in, address, true);
     } else {
         state.jump_to(state.next_pc);
     }
@@ -854,60 +857,60 @@ void EeInterpreter::execute(EeState& state, EeOp op, EeInstruction in, u32 addre
     case EeOp::Dsra32: write_gpr(state, rd, static_cast<u64>(rt_signed >> (sa + 32))); break;
 
     case EeOp::Bltz:
-        branch(state, in, rs_signed < 0);
+        branch(state, in, address, rs_signed < 0);
         skip_poll_loop(state, address);
         break;
     case EeOp::Bgez:
-        branch(state, in, rs_signed >= 0);
+        branch(state, in, address, rs_signed >= 0);
         skip_poll_loop(state, address);
         break;
-    case EeOp::Bltzl: branch_likely(state, in, rs_signed < 0); break;
-    case EeOp::Bgezl: branch_likely(state, in, rs_signed >= 0); break;
+    case EeOp::Bltzl: branch_likely(state, in, address, rs_signed < 0); break;
+    case EeOp::Bgezl: branch_likely(state, in, address, rs_signed >= 0); break;
     case EeOp::Bltzal:
-        branch(state, in, rs_signed < 0);
+        branch(state, in, address, rs_signed < 0);
         link(state, 31, address);
         break;
     case EeOp::Bgezal:
-        branch(state, in, rs_signed >= 0);
+        branch(state, in, address, rs_signed >= 0);
         link(state, 31, address);
         break;
     case EeOp::Bltzall:
-        branch_likely(state, in, rs_signed < 0);
+        branch_likely(state, in, address, rs_signed < 0);
         link(state, 31, address);
         break;
     case EeOp::Bgezall:
-        branch_likely(state, in, rs_signed >= 0);
+        branch_likely(state, in, address, rs_signed >= 0);
         link(state, 31, address);
         break;
 
-    case EeOp::J: jump(state, (state.pc & 0xF0000000) | (in.target() << 2)); break;
+    case EeOp::J: jump(state, ((address + 4) & 0xF0000000) | (in.target() << 2)); break;
     case EeOp::Jal:
-        jump(state, (state.pc & 0xF0000000) | (in.target() << 2));
+        jump(state, ((address + 4) & 0xF0000000) | (in.target() << 2));
         link(state, 31, address);
         break;
     case EeOp::Beq:
-        branch(state, in, rs_value == rt_value);
+        branch(state, in, address, rs_value == rt_value);
         if (in.rs() == 0 && in.rt() == 0) {
             skip_idle_loop(state, address);
         }
         skip_poll_loop(state, address);
         break;
     case EeOp::Bne:
-        branch(state, in, rs_value != rt_value);
+        branch(state, in, address, rs_value != rt_value);
         skip_poll_loop(state, address);
         break;
     case EeOp::Blez:
-        branch(state, in, rs_signed <= 0);
+        branch(state, in, address, rs_signed <= 0);
         skip_poll_loop(state, address);
         break;
     case EeOp::Bgtz:
-        branch(state, in, rs_signed > 0);
+        branch(state, in, address, rs_signed > 0);
         skip_poll_loop(state, address);
         break;
-    case EeOp::Beql: branch_likely(state, in, rs_value == rt_value); break;
-    case EeOp::Bnel: branch_likely(state, in, rs_value != rt_value); break;
-    case EeOp::Blezl: branch_likely(state, in, rs_signed <= 0); break;
-    case EeOp::Bgtzl: branch_likely(state, in, rs_signed > 0); break;
+    case EeOp::Beql: branch_likely(state, in, address, rs_value == rt_value); break;
+    case EeOp::Bnel: branch_likely(state, in, address, rs_value != rt_value); break;
+    case EeOp::Blezl: branch_likely(state, in, address, rs_signed <= 0); break;
+    case EeOp::Bgtzl: branch_likely(state, in, address, rs_signed > 0); break;
 
     case EeOp::Addi:
         write_gpr(state, rt, add_checked<s32>(signed_word(state, rs), in.signed_immediate()));
@@ -972,21 +975,21 @@ void EeInterpreter::execute(EeState& state, EeOp op, EeInstruction in, u32 addre
     // CPCOND only changes when the DMAC does, at an event, so waiting on it is an idle loop.
     case EeOp::Bc0f:
         require_cop0(state);
-        branch(state, in, !state.cp0_condition);
+        branch(state, in, address, !state.cp0_condition);
         skip_idle_loop(state, address);
         break;
     case EeOp::Bc0t:
         require_cop0(state);
-        branch(state, in, state.cp0_condition);
+        branch(state, in, address, state.cp0_condition);
         skip_idle_loop(state, address);
         break;
     case EeOp::Bc0fl:
         require_cop0(state);
-        branch_likely(state, in, !state.cp0_condition);
+        branch_likely(state, in, address, !state.cp0_condition);
         break;
     case EeOp::Bc0tl:
         require_cop0(state);
-        branch_likely(state, in, state.cp0_condition);
+        branch_likely(state, in, address, state.cp0_condition);
         break;
     case EeOp::Eret:
         require_cop0(state);
@@ -1028,19 +1031,19 @@ void EeInterpreter::execute(EeState& state, EeOp op, EeInstruction in, u32 addre
 
     case EeOp::Bc1f:
         require_cop1(state);
-        branch(state, in, (state.fcr31 & fcr31::condition) == 0);
+        branch(state, in, address, (state.fcr31 & fcr31::condition) == 0);
         break;
     case EeOp::Bc1t:
         require_cop1(state);
-        branch(state, in, (state.fcr31 & fcr31::condition) != 0);
+        branch(state, in, address, (state.fcr31 & fcr31::condition) != 0);
         break;
     case EeOp::Bc1fl:
         require_cop1(state);
-        branch_likely(state, in, (state.fcr31 & fcr31::condition) == 0);
+        branch_likely(state, in, address, (state.fcr31 & fcr31::condition) == 0);
         break;
     case EeOp::Bc1tl:
         require_cop1(state);
-        branch_likely(state, in, (state.fcr31 & fcr31::condition) != 0);
+        branch_likely(state, in, address, (state.fcr31 & fcr31::condition) != 0);
         break;
 
     case EeOp::Qmfc2: {
@@ -1088,10 +1091,10 @@ void EeInterpreter::execute(EeState& state, EeOp op, EeInstruction in, u32 addre
         }
         break;
 
-    case EeOp::Bc2f: branch(state, in, !cop2(state, address).vu0_busy()); break;
-    case EeOp::Bc2t: branch(state, in, cop2(state, address).vu0_busy()); break;
-    case EeOp::Bc2fl: branch_likely(state, in, !cop2(state, address).vu0_busy()); break;
-    case EeOp::Bc2tl: branch_likely(state, in, cop2(state, address).vu0_busy()); break;
+    case EeOp::Bc2f: branch(state, in, address, !cop2(state, address).vu0_busy()); break;
+    case EeOp::Bc2t: branch(state, in, address, cop2(state, address).vu0_busy()); break;
+    case EeOp::Bc2fl: branch_likely(state, in, address, !cop2(state, address).vu0_busy()); break;
+    case EeOp::Bc2tl: branch_likely(state, in, address, cop2(state, address).vu0_busy()); break;
 
 #define X(op, name) case EeOp::op:
         EE_MMI_OPS(X)
