@@ -59,11 +59,33 @@ public:
     // Publishes the reset state of the interrupt line and BC0 condition.
     void publish_signals();
 
+    // For the realtime machine's overlap (docs/overlap.md): what flies a list sent on channel 1,
+    // the graphics side working on it while the EE goes on. The DMAC tells it of each list's
+    // start, holds a flying list's end to the time it gives, runs it when it's due, and lands
+    // the flight if a channel to the graphics side fills.
+    class ListFlight {
+    public:
+        virtual ~ListFlight() = default;
+        virtual void begin(Tick now) = 0; // A list starts on channel 1
+        virtual bool flying() const = 0;
+        virtual Tick end() const = 0; // Flying: when the list's end is told
+        virtual Tick due() const = 0; // When it next wants run(), or never
+        virtual void run(Tick now) = 0;
+        virtual void land() = 0;
+    };
+    void set_list_flight(ListFlight* flight) { flight_ = flight; }
+
     // How finely it runs (docs/granularity.md): the most quadwords a channel moves an event.
     void set_granularity(u32 burst_quadwords) { burst_quadwords_ = burst_quadwords; }
 
 private:
     u32 burst_quadwords_ = 16;
+    ListFlight* flight_ = nullptr;
+    bool flies(u32 index) const {
+        return flight_ != nullptr && (index == channel_vif1 || index == channel_gif) &&
+               flight_->flying();
+    }
+    void wake_for_flight();
     struct Channel {
         u32 chcr = 0;
         u32 madr = 0;

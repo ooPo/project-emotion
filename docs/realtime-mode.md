@@ -91,7 +91,7 @@ from the start, each realtime run against the playable machine's run of the same
 Each licence's divergence goes in a table here, by scene and game, as its bound and gain do.
 
 **As built, 2026-11-28.** `ps2emu --realtime --licences <names>` takes only the licences named
-(`lookahead`, `path1`, `unpack`, `steps`, and since then `span`, `polls`, `idle`, `outer` and `flags`;
+(`lookahead`, `path1`, `unpack`, `steps`, and since then `span`, `polls`, `idle`, `outer`, `flags` and `overlap`;
 `all`; `none`, which is the playable machine exactly,
 and is checked to be). `scripts/benchmark --licences` runs the scenes so, and `--each-licence`
 runs them with none, each alone, all but each, and all, and prints the table below. Every run of
@@ -180,6 +180,14 @@ only in SotC's last frame, whose hash changes and whose pictures don't (0.000).
 | FFX's film | 0.29 | 0.25 | 0.75 | 0.72 |
 | Katamari | 0.48 | 0.44 | 0.63 | 0.59 |
 | Shadow of the Colossus | 1.12 | 1.12 | 1.32 | 1.32 |
+
+**A list in flight, 2026-11-30** (`RealtimeLicences::overlap`, `machine/overlap.h`; `overlap`
+to `--licences`). The first stage of [overlap.md](overlap.md), which has the design, what it
+gives up and its figures: a frame's list on channel 1 has its end and the GS's FINISH told by
+rule, as long after its start as the last list's came, and the graphics side and the GS don't
+hold the EE back meanwhile. Only a game that sends a frame as one long list of a steady length
+flies: Shadow of the Colossus, 1.22 to 1.19, and Katamari Damacy, 0.56 to 0.47. The other
+six scenes fly nothing and are as they were.
 
 **VU1's flags only where a test reads them, 2026-11-30** (`RealtimeLicences::lazy_vu_flags`,
 `use_lazy_vu_flags()`; `flags` to `--licences`). Every arithmetic instruction a VU1 program

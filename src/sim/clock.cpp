@@ -217,6 +217,21 @@ void Clock::set_quiet(Scheduler& follower, bool quiet) {
     domain.quiet.store(quiet, std::memory_order_relaxed);
 }
 
+void Clock::set_quiet_by_rule(Scheduler& follower, bool quiet) {
+    Domain& domain = domain_of(follower);
+    assert(domain.index != 0);
+    domain.quiet_by_rule.store(quiet, std::memory_order_relaxed);
+    domain.quiet.store(quiet, std::memory_order_relaxed);
+}
+
+u64 Clock::late_messages(Scheduler& follower) {
+    return domain_of(follower).late.load(std::memory_order_relaxed);
+}
+
+u64 Clock::sent_to_leader(Scheduler& follower) {
+    return domain_of(follower).to_leader.load(std::memory_order_relaxed);
+}
+
 void Clock::cut_steps(u64 seed) {
     for (const auto& domain : domains_) {
         domain->cut_state = seed == 0 ? 0 : (seed * 0x9E3779B97F4A7C15ull) ^ (domain->index + 1);
@@ -338,8 +353,14 @@ void Clock::check_route(const Domain& sender, u32 receiver) const {
     if (latency(sender.index, receiver) == never) {
         throw std::logic_error{"a domain sent a message on a route it was built without"};
     }
-    if (receiver == 0 && sender.quiet.load(std::memory_order_relaxed)) {
-        throw std::logic_error{"a quiet domain sent the leader a message"};
+    if (receiver == 0) {
+        sender.to_leader.fetch_add(1, std::memory_order_relaxed);
+        if (sender.quiet.load(std::memory_order_relaxed)) {
+            if (!sender.quiet_by_rule.load(std::memory_order_relaxed)) {
+                throw std::logic_error{"a quiet domain sent the leader a message"};
+            }
+            sender.late.fetch_add(1, std::memory_order_relaxed);
+        }
     }
 }
 

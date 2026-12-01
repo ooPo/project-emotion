@@ -7,9 +7,15 @@ constexpr u32 privileged_stride = 0x10;
 constexpr u32 csr_address = 0x12001000;
 constexpr u32 imr_address = 0x12001010;
 
+constexpr u64 csr_finish = 1u << 1;
 constexpr u64 csr_hsync = 1u << 2;
 constexpr u64 csr_vsync = 1u << 3;
 constexpr u64 csr_reset = 1u << 9;
+constexpr u64 csr_field = 1u << 13;
+constexpr u64 csr_fifo_empty = 1u << 14;
+constexpr u64 csr_revision = 0x1B;
+constexpr u64 csr_id = 0x55;
+constexpr u64 imr_finish = csr_finish << 8;
 constexpr unsigned imr_shift = 8; // IMR's mask bits sit eight above the CSR flags
 
 } // namespace
@@ -98,17 +104,57 @@ void GsBlanks::update_interrupt() {
     }
 }
 
+void GsBlanks::keep_finish(bool kept, u64 gs_flags) {
+    finish_kept_ = kept;
+    gs_flags_ = gs_flags & ~(csr_finish | csr_hsync | csr_vsync);
+    flags_ &= ~csr_finish;
+    update_interrupt();
+}
+
+void GsBlanks::raise_finish() {
+    raise(csr_finish);
+}
+
+bool GsBlanks::finish_flag() const {
+    return (flags_ & csr_finish) != 0;
+}
+
+u128 GsBlanks::read(u32 address, unsigned bytes) {
+    // The GS's CSR as Gs::read() makes it, from this side's copies: the two video clocks keep
+    // the same field, and the flags for the blanks are raised and cleared here as there.
+    if (finish_kept_ && address == csr_address && (bytes == 4 || bytes == 8)) {
+        u128 value{};
+        value.dwords[0] = flags_ | gs_flags_ | (clock_.odd_field() ? csr_field : 0) |
+                          csr_fifo_empty | (csr_revision << 16) | (csr_id << 24);
+        return value;
+    }
+    return gs_.read(address, bytes);
+}
+
 void GsBlanks::write(u32 address, unsigned bytes, u128 value) {
     const u64 written = value.dwords[0];
     const u32 index = (address - privileged_base) / privileged_stride;
+    // What this side can't answer for ends the keeping first, and then goes as it always does.
+    if (finish_kept_ && on_land &&
+        ((address == csr_address && (written & csr_reset) != 0) ||
+         (address == imr_address && ((written ^ imr_) & ~imr_finish) != 0) ||
+         ((address == csr_address || address == imr_address) && bytes != 4 && bytes != 8))) {
+        on_land();
+    }
     if (index < registers_.size()) {
         registers_[index] = written;
     } else if (address == csr_address) {
-        flags_ &= (written & csr_reset) != 0 ? 0 : ~(written & (csr_hsync | csr_vsync));
+        const u64 held = csr_hsync | csr_vsync | (finish_kept_ ? csr_finish : 0);
+        flags_ &= (written & csr_reset) != 0 ? 0 : ~(written & held);
+        gs_flags_ &= ~written;
         update_interrupt();
     } else if (address == imr_address) {
         imr_ = written;
         update_interrupt();
+    }
+    if (finish_kept_ && post_write && (address == csr_address || address == imr_address)) {
+        post_write(address, written);
+        return;
     }
     gs_.write(address, bytes, value);
 }

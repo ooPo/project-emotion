@@ -10,6 +10,7 @@
 #include "vu/vu_core.h"
 
 #include <array>
+#include <atomic>
 #include <functional>
 #include <optional>
 #include <vector>
@@ -79,13 +80,19 @@ public:
     std::function<bool(const u128&)> direct_to_gif;
     std::function<void()> direct_sent;
     // And a run of whole quadwords at once, where the GIF says it can take PATH2 so.
+    // When its FIFO last ran dry after being fed, by its own clock: a list's end, for the
+    // realtime machine's overlap (docs/overlap.md), read with VIF1 standing still.
+    Tick drained_at() const { return drained_at_.load(std::memory_order_relaxed); }
+
     std::function<bool()> direct_can_run_to_gif;
     std::function<void(std::span<const u128>)> direct_run_to_gif;
 
 private:
     u32 span_cycles_ = 0;
     bool direct_unsent_ = false; // Within a pump only
-    std::vector<u32> whole_;     // An UNPACK's code and data in one run, for unpack_whole()
+    bool fed_ = false;           // Not in a state: a list cut by a load is one not measured
+    std::atomic<Tick> drained_at_{0};
+    std::vector<u32> whole_; // An UNPACK's code and data in one run, for unpack_whole()
     u32 burst_words_ = 32;
     bool catch_up_each_word_ = true;
     bool bulk_ = false;

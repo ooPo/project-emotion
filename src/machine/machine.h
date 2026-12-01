@@ -205,8 +205,21 @@ public:
     // Connects two ports. Between domains, the writer's channel hands each item to the clock,
     // which delivers it to the reader's channel at its time, and holds it until the reader takes
     // it.
+    // For the realtime machine's overlap (docs/overlap.md): a channel between domains that can
+    // carry a list in flight. fly(true) gives it room for `stretched` items and stops the
+    // reader telling the writer what it takes, which is counted; fly(false) tells it all at
+    // once and puts the room back. Both are called by the leader with the reader's domain
+    // standing at its time. told() is how many times the reader has told the writer anything.
+    // Left empty where the two ends share a domain.
+    struct ChannelFlight {
+        std::size_t stretched = 0;
+        std::function<void(bool)> fly;
+        std::function<u64()> told;
+    };
+
     template <class T>
-    void connect(Output<T>& from, Input<T>& to, std::string name, std::size_t capacity) {
+    void connect(Output<T>& from, Input<T>& to, std::string name, std::size_t capacity,
+                 ChannelFlight* flight = nullptr) {
         assert(from.channel_ == nullptr && to.channel_ == nullptr);
 
         const std::size_t sender = domain_of(&from);
@@ -262,9 +275,40 @@ public:
             const u32 taken = clock->add_handler(
                 [outbox](const Clock::Arguments& arguments) { outbox->discard(arguments[0]); });
             to.channel_->set_on_room([clock, stream] { clock->room(stream); }); // Either stream
-            to.channel_->set_on_taken([clock, reader, writer, taken](std::size_t count) {
-                clock->post(reader, writer, taken, Clock::Arguments{static_cast<u32>(count)});
-            });
+            if (flight != nullptr) {
+                struct State {
+                    std::atomic<bool> flying{false};
+                    std::atomic<std::size_t> untold{0};
+                    std::atomic<u64> told{0};
+                };
+                auto state = std::make_shared<State>();
+                to.channel_->set_on_taken([clock, reader, writer, taken, state](std::size_t count) {
+                    if (state->flying.load(std::memory_order_relaxed)) {
+                        state->untold.fetch_add(count, std::memory_order_relaxed);
+                        return;
+                    }
+                    state->told.fetch_add(1, std::memory_order_relaxed);
+                    clock->post(reader, writer, taken, Clock::Arguments{static_cast<u32>(count)});
+                });
+                flight->fly = [state, outbox, inbox = to.channel_,
+                               stretched = flight->stretched](bool flying) {
+                    if (flying) {
+                        outbox->stretch(stretched);
+                        inbox->stretch(stretched);
+                        state->flying.store(true, std::memory_order_relaxed);
+                        return;
+                    }
+                    state->flying.store(false, std::memory_order_relaxed);
+                    inbox->unstretch();
+                    outbox->unstretch();
+                    outbox->discard(state->untold.exchange(0) + inbox->take_untold());
+                };
+                flight->told = [state] { return state->told.load(std::memory_order_relaxed); };
+            } else {
+                to.channel_->set_on_taken([clock, reader, writer, taken](std::size_t count) {
+                    clock->post(reader, writer, taken, Clock::Arguments{static_cast<u32>(count)});
+                });
+            }
             outbox->set_on_data([outbox, clock, writer, stream, marked_stream] {
                 clock->send(writer, outbox->newest_marked() ? marked_stream : stream,
                             outbox->newest());
@@ -342,6 +386,17 @@ public:
     // `from`'s time, as for reading a device there. In one domain, it just runs the action.
     std::function<void(const std::function<void()>&)> synchronizer(const void* from,
                                                                    const void* to);
+
+    // For the realtime machine's overlap (docs/overlap.md): a way to say that `follower`'s
+    // domain is quiet towards the leader by rule (Clock::set_quiet_by_rule()), with how many
+    // times it has sent the leader anything, and how many of those came late for the rule.
+    // Empty in one domain.
+    struct RuleQuiet {
+        std::function<void(bool)> set;
+        std::function<u64()> sent;
+        std::function<u64()> late;
+    };
+    RuleQuiet quieter_by_rule(const void* follower);
 
 private:
     // The parameter types of a lambda's call operator.

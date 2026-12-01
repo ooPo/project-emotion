@@ -156,6 +156,24 @@ public:
     std::function<void(u8 address, u64 value)> on_register_write;
     void tell_quiet();
 
+    // For the realtime machine's overlap (docs/overlap.md), each called by the EE's side with
+    // the GS standing at its time. While FINISH is kept, raising it is only counted and timed:
+    // the EE's side tells it by rule and holds its flag, and it's no source of the GS's
+    // interrupt. Handing it back, set_finish() gives the GS a flag the EE was told of and
+    // hasn't cleared, raise_finish() one it wasn't told of, and swallow_finishes() has the GS
+    // drop as many as it was told of before the GS raised them.
+    void keep_finish(bool kept);
+    u32 finishes_kept() const { return finishes_kept_; }
+    u64 finishes() const { return finishes_; }
+    Tick last_finish() const { return last_finish_; }
+    void set_finish();
+    void raise_finish();
+    void swallow_finishes(u32 count) { finishes_to_swallow_ += count; }
+    // The CSR flags that can interrupt as IMR stands, FINISH among them kept or not, and the
+    // flags that are up.
+    u64 interrupt_sources() const;
+    u64 status_flags() const;
+
     // How many fields have been shown since counting began, and in how many the picture had
     // changed, which is the frame rate the game reached. Hashing each field's picture costs a
     // little, so it's off until asked for.
@@ -229,6 +247,11 @@ private:
 
     u64 csr_ = 0;
     u64 imr_ = 0x7F00;
+    bool finish_kept_ = false; // The overlap's; none of it is in a state
+    u32 finishes_kept_ = 0;
+    u32 finishes_to_swallow_ = 0;
+    u64 finishes_ = 0;
+    Tick last_finish_ = 0;
     bool interrupt_line_ = false;
     bool beam_interrupts_ = true;
     bool counting_pictures_ = false;

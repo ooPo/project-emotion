@@ -1,5 +1,7 @@
 #include "machine/ps2.h"
 
+#include "machine/overlap.h"
+
 #include "ee/ee_interpreter.h"
 #include "ee/ee_jit.h"
 #include "vu/vu_arithmetic.h"
@@ -123,10 +125,15 @@ Ps2 make_ps2(std::span<const u8> bios, Tick lookahead, Ps2Layout layout) {
                                                {Sif::ee_base + 0x40, 4}});
     auto& system_registers = m.add<EeSystemRegisters>(intc, sif_on_ee);
 
-    m.connect(dmac.gif_output, gif.paths[Gif::path3], "gif.path3", Gif::fifo_capacity);
+    // The two channels a list in flight is fed through (machine/overlap.h): VIF1's with room
+    // for a frame's list, PATH3's as long as it is.
+    MachineBuilder::ChannelFlight path3_flight;
+    MachineBuilder::ChannelFlight vif1_flight{.stretched = std::size_t{1} << 19};
+    m.connect(dmac.gif_output, gif.paths[Gif::path3], "gif.path3", Gif::fifo_capacity,
+              &path3_flight);
     m.share_input(gif.fifo_output, gif.paths[Gif::path3]);
     m.connect(dmac.vif0_output, vif0.input, "vif0", Vif::fifo_capacity(0));
-    m.connect(dmac.vif1_output, vif1.input, "vif1", Vif::fifo_capacity(1));
+    m.connect(dmac.vif1_output, vif1.input, "vif1", Vif::fifo_capacity(1), &vif1_flight);
     m.share_input(vif0.fifo_output, vif0.input);
     m.share_input(vif1.fifo_output, vif1.input);
     m.connect(vu1_core.gif_output, gif.paths[Gif::path1], "gif.path1", Gif::fifo_capacity);
@@ -278,6 +285,36 @@ Ps2 make_ps2(std::span<const u8> bios, Tick lookahead, Ps2Layout layout) {
     }
     gs.tell_quiet();
     blanks.on_interrupt = [&intc] { intc.raise(EeIntc::gs); };
+    // The realtime machine's overlap, there for it to take (RealtimeLicences::overlap).
+    Overlap* overlap = nullptr;
+    if (MachineBuilder::RuleQuiet quiet = m.quieter_by_rule(&vif1); quiet.set && vif1_flight.fly) {
+        overlap = &m.add<Overlap>(Overlap::Machine{
+                                      .with_graphics = m.synchronizer(&dmac, &vif1),
+                                      .with_gs = m.synchronizer(&dmac, &gs),
+                                      .fly_channels =
+                                          [vif1_flight, path3_flight](bool flying) {
+                                              vif1_flight.fly(flying);
+                                              path3_flight.fly(flying);
+                                          },
+                                      .channels_told =
+                                          [vif1_flight, path3_flight] {
+                                              return vif1_flight.told() + path3_flight.told();
+                                          },
+                                      .quiet_graphics = quiet.set,
+                                      .graphics_sent = quiet.sent,
+                                      .graphics_late = quiet.late,
+                                  },
+                                  vif1, gs, blanks);
+        const auto post = m.link(&blanks, &gs, [&gs](u32 address, u32 low, u32 high) {
+            u128 value{};
+            value.dwords[0] = (u64{high} << 32) | low;
+            gs.write(address, 8, value);
+        });
+        blanks.post_write = [post](u32 address, u64 value) {
+            post(address, static_cast<u32>(value), static_cast<u32>(value >> 32));
+        };
+        blanks.on_land = [overlap] { overlap->land(); };
+    }
     // The blanks reach the EE at once, and the IOP as messages from the leading domain, which
     // arrive at the time they were sent.
     auto iop_hblank = m.link(&blanks, &iop_timers, [&iop_timers] { iop_timers.hblank(); });
@@ -330,6 +367,7 @@ Ps2 make_ps2(std::span<const u8> bios, Tick lookahead, Ps2Layout layout) {
         .cdvd = cdvd,
         .spu2 = spu2,
         .ipu = ipu,
+        .overlap = overlap,
     };
 }
 
@@ -381,6 +419,7 @@ std::optional<RealtimeLicences> licences_named(std::string_view list) {
                            .spinning_threads = false,
                            .fast_outer_products = false,
                            .lazy_vu_flags = false,
+                           .overlap = false,
                            .granularity = PlayableSettings{}.granularity};
     if (list == "none") {
         return taken;
@@ -405,6 +444,8 @@ std::optional<RealtimeLicences> licences_named(std::string_view list) {
             taken.fast_outer_products = true;
         } else if (name == "flags") {
             taken.lazy_vu_flags = true;
+        } else if (name == "overlap") {
+            taken.overlap = true;
         } else if (name == "span") {
             taken.vif1_span_cycles = RealtimeLicences::span_cycles;
         } else if (name.starts_with("span=")) {
@@ -436,6 +477,9 @@ Ps2 make_realtime(std::span<const u8> bios, const RealtimeSettings& settings) {
     use_lazy_vu_flags(settings.licences.lazy_vu_flags);
     ps2.ee.next_engine().follow_call_polls(settings.licences.call_polls);
     ps2.ee.next_engine().skip_spinning_threads(settings.licences.spinning_threads);
+    if (settings.licences.overlap && ps2.overlap != nullptr) {
+        ps2.dmac.set_list_flight(ps2.overlap);
+    }
     if (settings.licences.vif1_span_cycles != 0) {
         Gif& gif = ps2.gif;
         ps2.vif1.direct_to_gif = [&gif](const u128& quadword) {

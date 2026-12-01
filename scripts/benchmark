@@ -41,7 +41,7 @@ lines, the recipe's steps): whether they're the same ones in the same order, and
 or later the worst came. A scene has few milestones, so the frames carry most of it.
 
 --licences runs realtime with only the licences named (ps2emu --licences: lookahead, path1,
-unpack, steps, span, polls, idle, outer, flags, or all, or none, which must be the playable machine exactly). --each-licence runs
+unpack, steps, span, polls, idle, outer, flags, overlap, or all, or none, which must be the playable machine exactly). --each-licence runs
 every scene chosen with none, each alone, all but each, and all, and ends with a table of each
 set's speed, its gain over none's, and its worst frame: a licence's gain alone, what the rest
 lose without it, and what it moves.
@@ -272,7 +272,7 @@ def write_scene_hashes(hashes):
     SCENE_HASHES.write_text("".join(f"{name} {value}\n" for name, value in sorted(hashes.items())))
 
 
-LICENCES = ["lookahead", "path1", "unpack", "steps", "span", "polls", "idle", "outer", "flags"]
+LICENCES = ["lookahead", "path1", "unpack", "steps", "span", "polls", "idle", "outer", "flags", "overlap"]
 FRAME_EVERY = CYCLES_PER_SECOND  # A frame for the score each second of a scene
 
 

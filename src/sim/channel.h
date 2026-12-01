@@ -22,7 +22,7 @@
 template <class T> class Channel {
 public:
     Channel(Scheduler& scheduler, std::string name, std::size_t capacity)
-        : scheduler_{scheduler}, name_{std::move(name)}, items_(capacity) {
+        : scheduler_{scheduler}, name_{std::move(name)}, items_(capacity), nominal_{capacity} {
         assert(capacity > 0);
     }
 
@@ -30,10 +30,32 @@ public:
     Channel& operator=(const Channel&) = delete;
 
     Scheduler& scheduler() const { return scheduler_; }
-    std::size_t capacity() const { return items_.size(); }
+    // How many items it holds at most: what it was made with, or, stretched, all it has room
+    // for.
+    std::size_t capacity() const {
+        return stretched_ ? items_.size() : std::min(nominal_, items_.size());
+    }
     std::size_t size() const { return size_; }
     bool empty() const { return size_ == 0; }
-    bool full() const { return size_ == capacity(); }
+    bool full() const { return size_ >= capacity(); }
+
+    // For the realtime machine's overlap (docs/overlap.md): room for `most` items from now on,
+    // and until unstretch() that many held. Unstretched it's as full as it was made to be,
+    // however many it still holds. The room is kept, so a state can't be saved from it after.
+    void stretch(std::size_t most) {
+        if (most > items_.size()) {
+            std::vector<Item> grown(most);
+            for (std::size_t i = 0; i < size_; ++i) {
+                grown[i] = std::move(items_[(head_ + i) % items_.size()]);
+            }
+            items_ = std::move(grown);
+            head_ = 0;
+        }
+        stretched_ = true;
+    }
+    void unstretch() { stretched_ = false; }
+    // What's been taken out and not told of through on_taken, which it's told of no more.
+    std::size_t take_untold() { return std::exchange(untold_, 0); }
 
     bool try_push(T value) { return push_item(std::move(value), false, false); }
 
@@ -50,8 +72,8 @@ public:
             return false;
         }
         std::size_t at = head_ + size_;
-        if (at >= capacity()) {
-            at -= capacity();
+        if (at >= items_.size()) {
+            at -= items_.size();
         }
         items_[at] = {std::move(value), scheduler_.now(), true, marked};
         ++size_;
@@ -64,8 +86,8 @@ public:
         const Tick now = scheduler_.now();
         std::size_t at = head_ + size_;
         for (std::size_t i = 0; i < count; ++i, ++at) {
-            if (at >= capacity()) {
-                at -= capacity();
+            if (at >= items_.size()) {
+                at -= items_.size();
             }
             items_[at] = {values[i], now, true, marked};
         }
@@ -84,11 +106,11 @@ public:
     // The item pushed last, and whether it was marked.
     const T& newest() const {
         assert(!empty());
-        return items_[(head_ + size_ - 1) % capacity()].value;
+        return items_[(head_ + size_ - 1) % items_.size()].value;
     }
     bool newest_marked() const {
         assert(!empty());
-        return items_[(head_ + size_ - 1) % capacity()].marked;
+        return items_[(head_ + size_ - 1) % items_.size()].marked;
     }
 
     // Whether the next item to be taken was marked.
@@ -97,11 +119,11 @@ public:
     // marked.
     const T& peek(std::size_t ahead) const {
         assert(ahead < size_);
-        return items_[(head_ + ahead) % capacity()].value;
+        return items_[(head_ + ahead) % items_.size()].value;
     }
     bool peek_marked(std::size_t ahead) const {
         assert(ahead < size_);
-        return items_[(head_ + ahead) % capacity()].marked;
+        return items_[(head_ + ahead) % items_.size()].marked;
     }
 
     // Takes `count` items off the front unread, as a writer's own record of what it sent does
@@ -111,7 +133,7 @@ public:
         if (count == 0) {
             return;
         }
-        head_ = (head_ + count) % capacity();
+        head_ = (head_ + count) % items_.size();
         size_ -= count;
 
         if (writer_ != nullptr) {
@@ -126,7 +148,7 @@ public:
     // waking each side once. Every waiting reader and writer only waits for some change, so
     // once is the same as for each item.
     std::size_t move_into(Channel& to) {
-        const std::size_t count = std::min(size_, to.capacity() - to.size_);
+        const std::size_t count = std::min(size_, to.room());
         if (count == 0) {
             return 0;
         }
@@ -135,10 +157,10 @@ public:
         std::size_t remote = 0;
         for (std::size_t i = 0; i < count; ++i) {
             Item& item = items_[head_];
-            head_ = (head_ + 1) % capacity();
+            head_ = (head_ + 1) % items_.size();
             remote += item.remote ? 1 : 0;
-            to.items_[(to.head_ + to.size_) % to.capacity()] = {std::move(item.value), arrived,
-                                                                false, item.marked};
+            to.items_[(to.head_ + to.size_) % to.items_.size()] = {std::move(item.value), arrived,
+                                                                   false, item.marked};
             ++to.size_;
         }
         size_ -= count;
@@ -168,7 +190,7 @@ public:
         return accepted;
     }
 
-    std::size_t room() const { return capacity() - size_; }
+    std::size_t room() const { return full() ? 0 : capacity() - size_; }
 
     // A run of items at one time, all of which must fit, as try_push() of each in turn: with
     // set_on_run(), whoever listens hears of them once, together.
@@ -176,7 +198,7 @@ public:
         assert(values.size() <= room());
         const Tick now = scheduler_.now();
         for (const T& value : values) {
-            items_[(head_ + size_) % capacity()] = {value, now, false, false};
+            items_[(head_ + size_) % items_.size()] = {value, now, false, false};
             ++size_;
         }
         if (values.empty()) {
@@ -202,6 +224,10 @@ public:
     // Everything, exactly, for a state that loads into the same layout of domains.
     void serialize(StateArchive& archive) {
         check_unblocked();
+        if (!archive.loading() && items_.size() != nominal_) {
+            throw StateError{"channel " + name_ + " was stretched for a list in flight (the " +
+                             "realtime machine's overlap); a state can't be saved from it"};
+        }
         archive(items_, head_, size_, untold_);
     }
 
@@ -217,7 +243,7 @@ public:
         check_unblocked();
         std::vector<SavedItem> saved;
         for (std::size_t i = 0; i < size_; ++i) {
-            const Item& item = items_[(head_ + i) % capacity()];
+            const Item& item = items_[(head_ + i) % items_.size()];
             saved.push_back({item.value, item.time, item.marked});
         }
         return saved;
@@ -254,7 +280,7 @@ public:
         }
 
         Item& item = items_[head_];
-        head_ = (head_ + 1) % capacity();
+        head_ = (head_ + 1) % items_.size();
         --size_;
 
         if (scheduler_.has_current()) {
@@ -283,7 +309,7 @@ public:
         std::size_t local_after = 0; // Local items after the last remote one need no telling
         for (std::size_t i = 0; i < count; ++i) {
             Item& item = items_[head_];
-            head_ = (head_ + 1) % capacity();
+            head_ = (head_ + 1) % items_.size();
             out[i] = std::move(item.value);
             remote += item.remote ? 1 : 0;
             local_after = item.remote ? 0 : local_after + 1;
@@ -351,7 +377,8 @@ private:
             return false;
         }
 
-        items_[(head_ + size_) % capacity()] = {std::move(value), scheduler_.now(), remote, marked};
+        items_[(head_ + size_) % items_.size()] = {std::move(value), scheduler_.now(), remote,
+                                                   marked};
         ++size_;
 
         if (reader_ != nullptr) {
@@ -373,6 +400,8 @@ private:
     Scheduler& scheduler_;
     std::string name_;
     std::vector<Item> items_;
+    std::size_t nominal_;    // What it was made to hold
+    bool stretched_ = false; // Holding as many as it has room for: see stretch()
     std::size_t head_ = 0;
     std::size_t size_ = 0;
     std::size_t untold_ = 0; // Items from try_push_remote() taken out, not yet told of

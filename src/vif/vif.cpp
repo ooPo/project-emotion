@@ -285,8 +285,12 @@ void Vif::pump() {
 
         if (next_word_ == 4) {
             if (!input.connected() || input.size() == 0) {
+                if (std::exchange(fed_, false)) {
+                    drained_at_.store(word_time_, std::memory_order_relaxed);
+                }
                 return leave(); // The next quadword to arrive wakes this.
             }
+            fed_ = true;
             const Tick ready = feed_ready(word_time_);
             if (ready > word_time_) {
                 event_ = scheduler_.schedule(ready, pump_event_);

@@ -58,8 +58,20 @@ public:
     // `gs` is the GS as the EE's bus reaches it.
     GsBlanks(Scheduler& scheduler, IoDevice& gs);
 
-    u128 read(u32 address, unsigned bytes) override { return gs_.read(address, bytes); }
+    u128 read(u32 address, unsigned bytes) override;
     void write(u32 address, unsigned bytes, u128 value) override;
+
+    // For the realtime machine's overlap (docs/overlap.md). While FINISH is kept here, the EE's
+    // side tells it by rule (raise_finish()) and holds its flag, and the GS isn't waited for
+    // over it: CSR reads as these flags and the beam's with `gs_flags`, the GS's others as they
+    // stood; a write of CSR, or of IMR that changes FINISH's mask alone, goes to the GS as a
+    // message (post_write); and any other write of IMR, or a reset, asks for the keeping to
+    // end first (on_land).
+    void keep_finish(bool kept, u64 gs_flags = 0);
+    void raise_finish();
+    bool finish_flag() const;
+    std::function<void(u32 address, u64 value)> post_write;
+    std::function<void()> on_land;
 
     std::function<void(bool high)> on_hblank;
     std::function<void(bool high)> on_vblank;
@@ -74,5 +86,7 @@ private:
     u64 flags_ = 0; // The CSR's HSINT and VSINT
     u64 imr_ = 0;
     bool line_ = false;
+    bool finish_kept_ = false; // The overlap's; not in a state
+    u64 gs_flags_ = 0;
     GsVideoClock clock_;
 };

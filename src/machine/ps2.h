@@ -34,6 +34,8 @@ inline constexpr std::size_t ps2_iop_ram_size = 2 * 1024 * 1024;
 inline constexpr u32 ps2_iop_ram_on_ee = 0x1C000000;
 
 // A running stock PS2. The references stay valid for the life of `machine`.
+class Overlap;
+
 struct Ps2 {
     Machine machine;
     Bus& bus;
@@ -60,6 +62,7 @@ struct Ps2 {
     Cdvd& cdvd;
     Spu2& spu2;
     Ipu& ipu;
+    Overlap* overlap; // The realtime machine's to take (machine/overlap.h); none in one domain
 };
 
 // How the machine's devices are grouped in time; see docs/layers.md.
@@ -168,6 +171,10 @@ struct RealtimeLicences {
     // Gran Turismo 4, every scene's frames as they were. What it gives up: the status's
     // sticky bits, which gather only the flags that were made.
     bool lazy_vu_flags = true;
+    // A list sent on channel 1 in flight (machine/overlap.h, overlap.md): its end and the GS's
+    // FINISH told by rule, as long after its start as the last list's came, and the graphics
+    // side and the GS quiet towards the EE meanwhile.
+    bool overlap = true;
     // Coarser steps (granularity.md, A1): with the lookahead, SotC 45.5% to 50.5% of real speed,
     // GT4 47.3% to 55.2%, FFX's ruins 96.4% to 103.6%, the frames as before or differing by an
     // unlikeness of 0.000.

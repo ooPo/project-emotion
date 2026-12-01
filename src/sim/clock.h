@@ -65,6 +65,14 @@ public:
     // far behind it falls. Only the leader changes it, from its own thread, while the follower
     // can't move: through synchronize(), standing at the leader's time, or between runs.
     void set_quiet(Scheduler& follower, bool quiet);
+    // The same promise made by rule and not by what the follower can do, for the realtime
+    // machine's overlap (docs/overlap.md): if it sends the leader something after all, that
+    // arrives late, at the leader's time when it's taken in, and is counted.
+    void set_quiet_by_rule(Scheduler& follower, bool quiet);
+    u64 late_messages(Scheduler& follower);
+    // How many times a follower has sent the leader anything, for whoever would know what a
+    // stretch of its work sent.
+    u64 sent_to_leader(Scheduler& follower);
 
     // A narrower promise, for a follower that can only send the leader something because of
     // what another follower, `cause`, sends it: a GS whose one unmasked interrupt is raised by a
@@ -255,9 +263,12 @@ private:
     struct Domain {
         Scheduler* scheduler;
         u32 index;
-        std::atomic<Tick> time{0};         // How far it has run, published to the others
-        std::atomic<bool> stepping{false}; // Claimed by whichever thread runs it next
-        std::atomic<bool> quiet{false};    // Sends the leader nothing; see set_quiet()
+        std::atomic<Tick> time{0};              // How far it has run, published to the others
+        std::atomic<bool> stepping{false};      // Claimed by whichever thread runs it next
+        std::atomic<bool> quiet{false};         // Sends the leader nothing; see set_quiet()
+        std::atomic<bool> quiet_by_rule{false}; // And if it does, it's late: set_quiet_by_rule()
+        mutable std::atomic<u64> late{0};
+        mutable std::atomic<u64> to_leader{0};
         // Sends the leader nothing but for what `cause` sends it; see quiet_but_for().
         std::atomic<bool> quiet_but_for_cause{false};
         u32 cause = 0;

@@ -127,6 +127,8 @@ marked:
 | Scene | The run | EE | Graphics side | GS's registers | Making draws ready | Drawing | IOP |
 |---|---|---|---|---|---|---|---|
 | Katamari | 0.66 | 0.24 | 0.51* | 0.08 | 0.05 | 0.25 | 0.10 |
+| the same on 2026-11-30, before its list flew | 0.56 | 0.18 | 0.41* | 0.09 | 0.06 | 0.24 | 0.10 |
+| and with its list in flight | 0.47 | 0.16 | 0.40* | 0.09 | 0.05 | 0.23 | 0.10 |
 | Disgaea | 0.19 | 0.08 | 0.02 | 0.06 | 0.04 | 0.09 | 0.12* |
 | Sonic | 0.26 | 0.19* | 0.02 | 0.04 | 0.00 | 0.08 | 0.11 |
 | FFX's film | 0.78 | 0.58* | 0.29 | 0.23 | 0.12 | 0.24 | 0.13 |
@@ -147,6 +149,7 @@ marked:
 | and PATH2's image data in runs | 1.28 | 0.69 | 1.06* | 0.53 | 0.63 | 0.90 | 0.12 |
 | and the FPU's branches and unaligned accesses compiled | 1.28 | 0.67 | 1.06* | 0.53 | 0.63 | 0.90 | 0.12 |
 | and VU1's flags only where they're read | 1.22 | 0.67 | 0.93* | 0.54 | 0.62 | 0.92 | 0.12 |
+| and its list in flight (overlap.md, stage 1) | 1.19 | 0.57 | 0.93* | 0.53 | 0.62 | 0.91 | 0.11 |
 | Tekken Tag | 0.73 | 0.69* | 0.13 | 0.23 | 0.26 | 0.40 | 0.11 |
 
 Before that, at `8407059`, drawing was one stage and the longest in both heavy scenes: 1.17 in
@@ -165,7 +168,8 @@ What it says:
 - **And each run is well over its longest stage,** 1.29 against 0.87 and 1.22 against 0.93:
   the stages take turns. That's the other half, where they meet
   ([overlap.md](overlap.md)), and it's now all of what's left in both: 77.3% and 81.7% of
-  real speed.
+  real speed. The first stage of the overlap, built the same day, takes Shadow of the
+  Colossus to 1.19, 83.8%, and Katamari Damacy from 0.56 to 0.47, 211%.
 - **The bar is by stage** ("The rules", above).
 
 ### Looking again at what was turned down, and at who waits for whom

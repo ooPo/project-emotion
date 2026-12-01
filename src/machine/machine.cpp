@@ -260,6 +260,17 @@ std::function<void(bool)> MachineBuilder::quieter(const void* follower) {
     return [clock, scheduler](bool quiet) { clock->set_quiet(*scheduler, quiet); };
 }
 
+MachineBuilder::RuleQuiet MachineBuilder::quieter_by_rule(const void* follower) {
+    Clock* clock = machine_.clock_.get();
+    Scheduler* scheduler = machine_.schedulers_[domain_of(follower)].get();
+    if (clock == nullptr || scheduler == machine_.schedulers_.front().get()) {
+        return {};
+    }
+    return {[clock, scheduler](bool quiet) { clock->set_quiet_by_rule(*scheduler, quiet); },
+            [clock, scheduler] { return clock->sent_to_leader(*scheduler); },
+            [clock, scheduler] { return clock->late_messages(*scheduler); }};
+}
+
 std::function<void(bool)> MachineBuilder::quieter_but_for(const void* follower, const void* cause,
                                                           const std::atomic<Tick>& last_cause,
                                                           const std::atomic<Tick>& settled_after) {

@@ -54,6 +54,7 @@ add_executable(ps2_tests
     vu/vu_benchmark_test.cpp
     machine/elf_test.cpp
     machine/machine_test.cpp
+    machine/overlap_test.cpp
     machine/snapshot_test.cpp
     sim/channel_test.cpp
     sim/clock_test.cpp

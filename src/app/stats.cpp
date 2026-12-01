@@ -1,6 +1,7 @@
 #include "app/stats.h"
 
 #include "app/output.h"
+#include "machine/overlap.h"
 #include "machine/ps2.h"
 
 #include <array>
@@ -83,6 +84,15 @@ void print_stats(const Ps2& ps2, Tick guest, std::chrono::nanoseconds wall) {
         std::println(" sent");
     }
 
+    if (ps2.overlap != nullptr) {
+        const Overlap::Counts flights = ps2.overlap->counts();
+        if (flights.flown != 0) {
+            std::println("stats: overlap  {} of {} lists flown, {} landed early; FINISH told {} "
+                         "times, {} before the GS's own, {} untold; {} late messages",
+                         flights.flown, flights.lists, flights.landed_early, flights.finishes_told,
+                         flights.finishes_early, flights.finishes_untold, flights.late);
+        }
+    }
     for (const auto& [name, count] : ps2.ee.engine().counts()) {
         std::println("stats: EE engine {} {}", count, name);
     }

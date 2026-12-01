@@ -5,6 +5,7 @@
 
 #include <cstring>
 #include <format>
+#include <limits>
 #include <string>
 #include <utility>
 
@@ -299,7 +300,27 @@ void EeDmac::start(u32 index) {
         return;
     }
 
-    schedule_run(index, ticks_per_bus_cycle);
+    if (flight_ != nullptr && index == channel_vif1 &&
+        (channel.chcr & chcr_direction_from_memory) != 0) {
+        if (channel.event) {
+            scheduler_.cancel(*channel.event); // A wake left for the last list's flight
+            channel.event.reset();
+        }
+        flight_->begin(scheduler_.now());
+    }
+    if (!channel.event) { // A flight landing makes room, which wakes the channel by itself
+        schedule_run(index, ticks_per_bus_cycle);
+    }
+}
+
+// Channel 1's event, while it has none of its own, at the time the flight next wants running.
+void EeDmac::wake_for_flight() {
+    Channel& channel = channels_[channel_vif1];
+    const Tick due = flight_->due();
+    if (!channel.event && due != std::numeric_limits<Tick>::max()) {
+        const Tick now = scheduler_.now();
+        schedule_run(channel_vif1, due > now ? due - now : ticks_per_bus_cycle);
+    }
 }
 
 bool EeDmac::read_tag(u32 index) {
@@ -566,6 +587,13 @@ void EeDmac::run(u32 index) {
 
     channel.event.reset();
 
+    if (flight_ != nullptr && index == channel_vif1) {
+        flight_->run(scheduler_.now());
+        if ((channel.chcr & chcr_start) == 0) {
+            wake_for_flight();
+            return;
+        }
+    }
     if ((ctrl_ & ctrl_enable) == 0 || (channel.chcr & chcr_start) == 0) {
         return;
     }
@@ -596,7 +624,16 @@ void EeDmac::run(u32 index) {
     while (moved < burst_quadwords_) {
         if (channel.qwc == 0) {
             if (mode == mode_normal || channel.tag_end) {
+                // A list in flight ends when the flight says, not when the last of it is sent.
+                if (index == channel_vif1 && flies(index) && scheduler_.now() < flight_->end()) {
+                    schedule_run(index,
+                                 std::min(flight_->end(), flight_->due()) - scheduler_.now());
+                    return;
+                }
                 finish(index);
+                if (flight_ != nullptr && index == channel_vif1) {
+                    wake_for_flight();
+                }
                 return;
             }
             if (draining) {
@@ -608,6 +645,10 @@ void EeDmac::run(u32 index) {
                 channel.tadr = ring(channel.tadr);
             }
             if (!read_tag(index)) {
+                if (flies(index)) {
+                    flight_->land(); // The reader says what it has taken, and there may be room
+                    continue;
+                }
                 break;
             }
             if ((channel.chcr & chcr_start) == 0) {
@@ -660,6 +701,10 @@ void EeDmac::run(u32 index) {
             write_memory(memory_scratchpad | channel.sadr, read_memory(channel.madr));
             channel.sadr = (channel.sadr + quadword_size) & scratchpad_mask;
         } else if (output->full()) {
+            if (flies(index)) {
+                flight_->land();
+                continue;
+            }
             break;
         } else {
             output->try_push(read_memory(channel.madr));
@@ -674,7 +719,7 @@ void EeDmac::run(u32 index) {
         ++moved;
     }
 
-    if (moved > 0) {
+    if (moved > 0 && !channel.event) {
         schedule_run(index, moved * ticks_per_bus_cycle);
     } // Otherwise the peer's FIFO is full, and room there wakes the channel.
 }

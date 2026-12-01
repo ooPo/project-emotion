@@ -125,7 +125,8 @@ inline constexpr std::uint32_t ${shader}_spirv[] =
     target_compile_options(ps2_gs_vulkan PRIVATE -Wno-missing-field-initializers)
 endif()
 
-add_library(ps2_machine STATIC machine/elf.cpp machine/machine.cpp machine/ps2.cpp)
+add_library(ps2_machine STATIC machine/elf.cpp machine/machine.cpp machine/overlap.cpp
+                                machine/ps2.cpp)
 target_link_libraries(ps2_machine PUBLIC ps2_bus ps2_ee ps2_gs ps2_iop ps2_ipu ps2_sim ps2_vif PRIVATE ps2_warnings)
 
 find_package(SDL3 CONFIG REQUIRED)

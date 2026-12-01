@@ -84,8 +84,45 @@ Gs::Gs(Scheduler& scheduler)
 }
 
 void Gs::raise_status(u32 flag) {
+    if (flag == csr_finish) {
+        ++finishes_;
+        last_finish_ = scheduler_.now();
+        if (finish_kept_) {
+            ++finishes_kept_;
+            return;
+        }
+        if (finishes_to_swallow_ > 0) {
+            --finishes_to_swallow_;
+            return;
+        }
+    }
     csr_ |= flag;
     update_interrupt();
+}
+
+void Gs::keep_finish(bool kept) {
+    finish_kept_ = kept;
+    finishes_kept_ = 0;
+    tell_quiet();
+}
+
+void Gs::set_finish() {
+    csr_ |= csr_finish;
+    interrupt_line_ = (csr_ & unmasked_sources()) != 0; // Raised already, by rule
+}
+
+void Gs::raise_finish() {
+    csr_ |= csr_finish;
+    update_interrupt();
+}
+
+u64 Gs::interrupt_sources() const {
+    const u64 sources = beam_interrupts_ ? csr_flags : csr_flags & ~(csr_hsync | csr_vsync);
+    return sources & ~(imr_ >> imr_shift);
+}
+
+u64 Gs::status_flags() const {
+    return csr_ & csr_flags;
 }
 
 // The line follows whichever flags are set and unmasked, so unmasking a flag that went up long ago
@@ -107,8 +144,7 @@ Gs::~Gs() {
 
 // The CSR flags that raise on_interrupt.
 u64 Gs::unmasked_sources() const {
-    const u64 sources = beam_interrupts_ ? csr_flags : csr_flags & ~(csr_hsync | csr_vsync);
-    return sources & ~(imr_ >> imr_shift);
+    return finish_kept_ ? interrupt_sources() & ~csr_finish : interrupt_sources();
 }
 
 void Gs::tell_quiet() {
@@ -755,7 +791,11 @@ void Gs::write(u32 address, unsigned, u128 value) {
         break;
     case imr_address:
         imr_ = written;
-        tell_quiet(); // First, since unmasking a flag already up interrupts at once
+        // With FINISH kept the write comes as a message and changes FINISH's mask alone, which
+        // is no source then, so there's nothing to tell; and only the EE's side may tell.
+        if (!finish_kept_) {
+            tell_quiet(); // First, since unmasking a flag already up interrupts at once
+        }
         update_interrupt();
         break;
     case busdir_address: busdir_ = written; break;

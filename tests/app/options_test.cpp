@@ -114,6 +114,8 @@ TEST_CASE("options: realtime's licences") {
     CHECK(parse({"--realtime", "--licences", "outer", "demo.elf"})->licences->fast_outer_products);
     CHECK(parse({"--realtime", "--licences", "flags", "demo.elf"})->licences->lazy_vu_flags);
     CHECK(!waits.licences->lazy_vu_flags);
+    CHECK(parse({"--realtime", "--licences", "overlap", "demo.elf"})->licences->overlap);
+    CHECK(!waits.licences->overlap);
     CHECK(!none.licences->call_polls);
     CHECK(!none.licences->spinning_threads);
 }

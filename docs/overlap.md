@@ -1,7 +1,9 @@
 # Overlap by a frame: the EE a frame ahead of the graphics side
 
 Status: a design, written 2026-11-29, for a licence of the realtime machine
-([realtime-mode.md](realtime-mode.md)). Not built. Bounded crudely the same day: it works,
+([realtime-mode.md](realtime-mode.md)). Its first stage is built, as the `overlap` licence
+("Stage 1, built", below); letting the graphics side ahead is the second, still to build.
+What follows is as it was written before either. Bounded crudely the same day: it works,
 and gave nothing until the EE's idle was cheap ("Step 3, bounded", below). Bounded again on
 2026-11-30, with the idle cheap and every stage under 1.00: 4% by itself, and 15% with the
 graphics side let ahead, which is the part still to design ("Bounded again", below). It's for
@@ -322,6 +324,72 @@ a domain ahead, and the reads answered as busy. Several hundred lines in the DMA
 and the machine's wiring, the largest licence yet, for between 4% and 15% of Shadow of the
 Colossus's run: 85% to 94% of real speed. Gran Turismo 4 gets nothing from it without the
 second design below, though its figures in the table above say it has more to gain.
+
+## Stage 1, built 2026-11-30
+
+The overlap without the graphics side let ahead, as the `overlap` licence
+(`machine/overlap.h`, `RealtimeLicences::overlap`). What was built, by the design's numbers:
+
+1. *The list whole.* VIF1's channel and PATH3's can be flown (`MachineBuilder::
+   ChannelFlight`): VIF1's stretched to half a million quadwords, and neither reader telling
+   its writer what it takes, which is counted and told at once when the flight lands. Not
+   flying, a channel is as long as it ever was (`Channel::stretch`).
+2. *The list's end by rule.* The DMAC holds channel 1's end to its start plus the last list's
+   length, from its start to VIF1 running dry (`EeDmac::ListFlight`, `Vif::drained_at`).
+3. *FINISH by rule.* The EE's stand-in for the GS, which already kept the blanks' flags and
+   its own IMR, keeps FINISH too while a list flies (`GsBlanks::keep_finish`): raised by the
+   rule, cleared by the write, CSR read from this side's copies with no wait for the GS, and
+   CSR and FINISH's mask written to the GS as messages. The GS counts and times its own and
+   raises nothing (`Gs::keep_finish`). No new event: the DMAC's own for channel 1 wakes it,
+   so states are as they were.
+4. *Quiet.* The GS is quiet as it is when everything is masked. The graphics side is quiet by
+   rule (`Clock::set_quiet_by_rule`): should it send the EE something after all, that comes
+   late and is counted, where a broken promise otherwise stops the machine.
+5. *Counted.* `--stats` has the lists flown, the flights landed early, and FINISH told, told
+   before the GS's own, or raised by the GS untold.
+
+**The joins.** At each list's start the EE waits for the graphics side and then the GS to
+stand at its time, lands the last flight and reads what the last list did. A flight also
+lands where the EE's side can't answer for the GS, a write of IMR that changes more than
+FINISH's mask or a reset, and where a channel to the graphics side fills. Anything else the
+EE reads or writes over there waits for that side as it always did, flight or no.
+
+**Which lists fly.** One whose last two forerunners were seen whole, were at least 65,536
+cycles long and as long as each other to a sixteenth; that sent the EE nothing but what the
+rule tells; and with the GS able to interrupt for FINISH alone, raised once, or for nothing.
+The length is what the first try of all eight scenes found missing: Final Fantasy X sends
+several lists a frame of all lengths, each end was told as late as the longest, and its ruins
+ran at 16 pictures a second. Consecutive lists' lengths, in 20 seconds:
+
+| | Lists | Within a sixteenth of the last | Further |
+|---|---|---|---|
+| Shadow of the Colossus | 833 | 830 | 1 |
+| Katamari Damacy | 599 | 597 | none |
+| Final Fantasy X, the ruins and the film | 321 and 949 | none | all |
+| Tekken Tag | 5,802 | 64 | 5,331 |
+
+Gran Turismo 4's lists interrupt, and Disgaea's and Sonic's aren't long.
+
+| Realtime, 20 guest seconds | The run before | With the licence | The EE | Lists flown | Frames |
+|---|---|---|---|---|---|
+| Shadow of the Colossus | 1.22, 81.7% | 1.19, 83.8% | 0.67 to 0.57 | 830 of 833 | within 0.000 |
+| Katamari Damacy | 0.56, 178% | 0.47, 211% | 0.18 to 0.16 | 597 of 599 | the same |
+| The other six | | as they were | | none | the same |
+
+No flight landed early, nothing came late, and of Shadow of the Colossus's 830 FINISHes one
+was raised by the GS before the rule told it. Katamari Damacy has no FINISH, and its frame is
+the playable machine's to the bit.
+
+**What a flight changes that the design didn't say.** The graphics side's own timeline isn't
+quite today's: with the whole list in hand VIF1 never waits for word of what it took to cross
+back to the DMAC, so a flying list runs up to a lookahead sooner than the same list fed as
+now. From flight to flight it's the same, and the rule's guess is measured in flight.
+
+**Not done.** A state can't be saved from a machine whose channels have been stretched, and
+one loaded mid-flight isn't thought through: the benchmark loads before it runs. Tests: a
+whole machine sent lists that end in FINISH, with the licence and without, flies the steady
+ones with each FINISH told once and on time; uneven ones don't fly; and a write of IMR
+mid-flight lands it, the GS raising that list's FINISH itself.
 
 ## Gran Turismo 4
 
