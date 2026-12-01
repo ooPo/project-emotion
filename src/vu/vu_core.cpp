@@ -1093,6 +1093,30 @@ constexpr float exp_k[] = {1.0f,
                            0.000000690600018f};
 constexpr int exp_p[] = {0, 1, 2, 3, 4, 5, 6};
 
+// The arctangent of numerator / denominator's ratio to one, as EATAN, EATANxy and EATANxz work
+// it out: the manual's series T1 t + T2 t^3 + ... + T8 t^15 in t = (y - x) / (y + x), each
+// power the last times t squared, the terms added from the lowest in PS2 arithmetic, and pi/4
+// added last. The constants are the manual's but for pi/4, which a PS2 holds a step lower, cut
+// and not rounded: EATAN(1), where t is 0, is 0x3F490FDA. Measured with EATANxy at t set
+// exactly (experiments/models/eatan-grid.py): every result for t from -1/4 to 1/4 and 89 of 92
+// where the terms are exact; nearer -1, where the series cancels against pi/4, a PS2 keeps a
+// little more of the sum than this does.
+u32 arctangent(u32 y, u32 x) {
+    using namespace ps2_float;
+    static constexpr u32 k[] = {0x3F7FFFF5, 0xBEAAA61C, 0x3E4C40A6, 0xBE0E6C63,
+                                0x3DC577DF, 0xBD6501C4, 0x3CB31652, 0xBB84D7E7};
+    static constexpr u32 quarter_pi = 0x3F490FDA;
+    const u32 t = divide(add(y, x ^ 0x80000000).value, add(y, x).value).value;
+    const u32 squared = multiply(t, t).value;
+    u32 sum = 0;
+    u32 power = t;
+    for (const u32 coefficient : k) {
+        sum = add(sum, multiply(coefficient, power).value).value;
+        power = multiply(power, squared).value;
+    }
+    return add(sum, quarter_pi).value;
+}
+
 } // namespace
 
 void VuCore::execute_efu(VuLowerOp op, u32 raw) {
@@ -1117,22 +1141,18 @@ void VuCore::execute_efu(VuLowerOp op, u32 raw) {
     using Op = VuLowerOp;
     u32 result = 0;
     switch (op) {
-    case Op::Esadd: result = sum_of_squares; break;                      // ESADD
-    case Op::Ersadd: result = bits_of(1.0f / squares); break;            // ERSADD
-    case Op::Eleng: result = square_root(sum_of_squares).value; break;   // ELENG
-    case Op::Erleng: result = bits_of(1.0f / std::sqrt(squares)); break; // ERLENG
-    case Op::Eatanxy:
-        result = bits_of(std::atan2(std::bit_cast<float>(ry), std::bit_cast<float>(rx)));
-        break; // EATANxy
-    case Op::Eatanxz:
-        result = bits_of(std::atan2(std::bit_cast<float>(rz), std::bit_cast<float>(rx)));
-        break;                                                                      // EATANxz
+    case Op::Esadd: result = sum_of_squares; break;                                 // ESADD
+    case Op::Ersadd: result = bits_of(1.0f / squares); break;                       // ERSADD
+    case Op::Eleng: result = square_root(sum_of_squares).value; break;              // ELENG
+    case Op::Erleng: result = bits_of(1.0f / std::sqrt(squares)); break;            // ERLENG
+    case Op::Eatanxy: result = arctangent(ry, rx); break;                           // EATANxy
+    case Op::Eatanxz: result = arctangent(rz, rx); break;                           // EATANxz
     case Op::Esum: result = add(add(add(rx, ry).value, rz).value, rw).value; break; // ESUM
     case Op::Esqrt: result = square_root(field).value; break;                       // ESQRT
     case Op::Ersqrt: result = bits_of(1.0f / std::sqrt(value)); break;              // ERSQRT
     case Op::Ercpr: result = bits_of(1.0f / value); break;                          // ERCPR
     case Op::Esin: result = series(field, sin_k, sin_p, 5); break;                  // ESIN
-    case Op::Eatan: result = bits_of(std::atan(value)); break;                      // EATAN
+    case Op::Eatan: result = arctangent(field, 0x3F800000); break;                  // EATAN
     case Op::Eexp: {                                                                // EEXP
         // exp(-x) as 1 / (the series for exp(x / 4))^4, within 17 in the last place of a PS2's
         // for x from 0 to 8, where the host's exp was thousands out past 4.

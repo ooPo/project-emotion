@@ -8,11 +8,10 @@ formed) against the results. Build that first:
     g++ -std=c++23 -O2 -I src experiments/models/eatan-orders.cpp src/common/ps2_float.cpp \
         -o build/efu/eatan-orders
 
-What it showed, 2026-12-02: the series is the manual's, pi/4 first and the terms from the lowest
-(1,046 of 1,999 results for x > 1 exact with the terms from the highest; the host's atan, 173),
-but no variant in single precision is the console's: its small results aren't whole steps of
-2^-24, EATAN(1) is 0x3F490FDA where pi/4 as the manual gives it is 0x3F490FDB, and EATAN(0) is
-230 * 2^-31. The sum is kept wider than a float.
+What it showed, 2026-12-02: the series is the manual's (1,049 of 1,999 results for x > 1 exact
+at best; the host's atan, 175), and no variant with the manual's pi/4 is the console's:
+EATAN(1) is 0x3F490FDA where the manual prints 0x3F490FDB. eatan-grid.py and eatan-model.cpp
+took it from there.
 """
 import math, pickle, struct, subprocess, sys
 sys.path.insert(0, "experiments/models")

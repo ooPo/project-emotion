@@ -225,18 +225,22 @@ arithmetic.
   what RSQRT gives, in 4,000 inputs each without one difference, and the times agree, each the
   divider's own plus 5 cycles (ERSADD is ESADD's 11 and DIV's 7, ELENG ESADD's and SQRT's 7,
   ERLENG ESADD's and RSQRT's 13).
-- **EATAN is the manual's series, summed wider than a float.** π/4 + T1·t + … + T8·t¹⁵ with
-  t = (x − 1)/(x + 1), π/4 first and the terms from the lowest
-  (`experiments/models/eatan-sweep.py`, 4,500 inputs from 2^-12 to 2^12, 2026-12-02). Below
-  x = 1 the series cancels against π/4, and a PS2's result is the true arctangent only to a
-  step or two of π/4's own last place: at x = 2^-12 it's 1.4 parts in 4,096 out. That
-  rules out any other reduction of the argument, which this page used to suppose. But the sum
-  isn't single precision: small results aren't whole steps of 2^-24, EATAN(1), where t is 0,
-  is `0x3F490FDA`, a step under the manual's π/4 of `0x3F490FDB`, and EATAN(0) is exactly
-  230 × 2^-31. In single precision with the console's own division for t, the best order of
-  evaluation gives 1,049 of 1,999 results for x above 1 exactly, where the host's arctangent
-  gives 175, and hardly any below 1. How wide the sum is, and the constants' bits past the
-  manual's 24, aren't measured yet.
+- **EATAN is the manual's series, with π/4 a step lower.** π/4 + T1·t + … + T8·t¹⁵ with
+  t = (x − 1)/(x + 1), and for EATANxy and EATANxz t = (y − x)/(y + x), the same engine. Each
+  power is the last times t², the terms are added from the lowest in PS2 arithmetic, and π/4
+  is added last. The constants are the manual's except π/4: a PS2 holds `0x3F490FDA`, the
+  value cut, where the manual prints `0x3F490FDB`, rounded; EATAN(1), where t is 0, gives it.
+  Below x = 1 the series cancels against π/4 and the result is the true arctangent only to a
+  step or two of π/4's own last place, thousands of steps of a small result: that error is
+  what showed the formula, and rules out any other reduction of the argument.
+  *Measured* with EATANxy at y = 1 + t and x = 1 − t, which sets t exactly
+  (`experiments/models/eatan-grid.py`): the rule gives every result for t from −1/4 to 1/4,
+  89 of 92 where the terms are exact (t of 2^-k and 3 × 2^-k), and 1,566 of 1,999 of
+  EATAN's for x above 1.
+- **Near t = −1 a PS2 keeps a little more of the sum than a float.** The three it misses of
+  those 92 are t = −1, −3/4 and −1/2, each a step of the small result low, and EATAN(0) is
+  230 × 2^-31, which no order of single-precision additions of these constants gives. Summing
+  the terms exactly is worse (77 of 92), and so is π/4 held to 32 bits (51). Not understood.
 
 ## The divider
 
@@ -349,10 +353,10 @@ How closely it matches each suite is in [accuracy-status.md](../accuracy-status.
   ERSQRT, ERSADD, ERLENG, ESQRT and ELENG, and the EE FPU's DIV.S, SQRT.S and RSQRT.S, are the
   truncated result or one more, and which isn't known past a carry-save model that makes a
   PS2's exceptions and others besides.
-- **How wide EATAN's sum is,** and its constants past their 24th bit: the series is the
-  manual's and the arithmetic isn't a float's ("The EFU's results"). EATANxy and EATANxz take
-  y and x apart, so t = (y − x)/(y + x) can be set to any value exactly, a power of two
-  among them, which would read the constants off a bit at a time. Not yet asked.
+- **What EATAN keeps of its sum past a float's bits** near t = −1, where it cancels against
+  π/4 ("The EFU's results"): three of 92 exact-term results and most results for t below
+  −1/2 are a step or a few off. And how the powers are cut where t has many bits: for |t|
+  above 1/4 a quarter to a half of results are a step off.
 - **EEXP,** within 17 in the last place, and ESIN's one result in 480.
 - **Why VU0's program shows busy for different times** by how it was started: 515, 466 or 342
   cycles.

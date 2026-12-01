@@ -1,6 +1,6 @@
 # Accuracy status
 
-Written by `scripts/accuracy-status` on 2026-12-01, at commit `10cd316`. Don't edit it by hand: run the script again. [accuracy-testing.md](accuracy-testing.md) says how probes are made and what these numbers mean; [tests/hardware/README.md](../tests/hardware/README.md) describes each probe and its files.
+Written by `scripts/accuracy-status` on 2026-12-01, at commit `42041df`. Don't edit it by hand: run the script again. [accuracy-testing.md](accuracy-testing.md) says how probes are made and what these numbers mean; [tests/hardware/README.md](../tests/hardware/README.md) describes each probe and its files.
 
 Every row is a suite whose answers from a real PS2 are kept in `tests/hardware/results`, replayed through the emulator's reference (`--reference`: the EE and VUs interpreted, the EE's measured timing, exact floats, the GS drawing on the CPU) and compared value by value. "Differ" counts what the emulator gets wrong, in the suite's own unit; many are known and written up as open in the hardware docs.
 
@@ -13,12 +13,12 @@ Checked with the JIT and the Vulkan renderer on 2026-12-01: identical on every s
 | GS drawing | 142 | 92 | 64% | 142 | 100% |
 | Whole GS frames | 3 | 1 | 33% | 3 | 100% |
 | GIF | 10 | 9 | 90% | 9 | 90% |
-| VUs | 51 | 31 | 60% | 31 | 60% |
+| VUs | 51 | 33 | 64% | 33 | 64% |
 | IPU | 29 | 24 | 82% | 25 | 86% |
 | VIF | 17 | 12 | 70% | 12 | 70% |
 | IOP | 13 | 9 | 69% | 9 | 69% |
 | CPUs | 4 | 1 | 25% | 2 | 50% |
-| **All** | **269** | **179** | **66%** | **233** | **86%** |
+| **All** | **269** | **181** | **67%** | **235** | **87%** |
 
 "99% or more" counts the suites where at least 99 of every 100 values match, the full matches among them. A suite's unit is its own (pixels, registers, samples), so the share says how many suites are close, not how many values.
 
@@ -215,8 +215,8 @@ Measures Q and P latencies, flags' delays, hazards, random numbers, the EFU's re
 | `integer-loads` | ✓ all 48 cases |
 | `integer-loads-2` | ✓ all 120 cases |
 | `p-eatan` | 11 of 64 gaps differ (82.81% match) |
-| `p-eatanxy` | 11 of 64 gaps differ (82.81% match) |
-| `p-eatanxz` | 11 of 64 gaps differ (82.81% match) |
+| `p-eatanxy` | ✓ all 64 gaps |
+| `p-eatanxz` | ✓ all 64 gaps |
 | `p-eexp` | 21 of 64 gaps differ (67.19% match) |
 | `p-eleng` | ✓ all 64 gaps |
 | `p-ercpr` | ✓ all 64 gaps |

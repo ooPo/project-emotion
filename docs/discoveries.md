@@ -3355,7 +3355,7 @@ emulator's, which is what's left.
 kept answer after a change that's right elsewhere is the hardware saying something else is
 also true.
 
-### EATAN is the manual's series after all, in arithmetic wider than a float
+### EATAN is the manual's series after all, with π/4 cut and not rounded
 
 *Measured, 2026-12-02* ([vu-hardware.md](hardware/vu-hardware.md#the-efus-results)). The
 hardware page said a PS2's EATAN couldn't be the manual's series in t = (x − 1)/(x + 1),
@@ -3365,13 +3365,22 @@ host's arctangent. A sweep of 4,500 inputs says the opposite: below x = 1 a PS2'
 thousands of steps of a small result. The earlier look had measured error in steps of the
 result over inputs mostly above 1, where both look alike.
 
-And three inputs say what the sweep couldn't: EATAN(1) is a step under π/4 as the manual
-prints it, EATAN(0) is 230 × 2^-31 exactly, and no order of evaluation in single precision
-matches more than half the results. The EFU keeps this sum wider than a float.
+EATANxy takes y and x apart, so with y = 1 + t and x = 1 − t the series' argument is whatever
+is wanted, exactly. That gave t = 0, where the result is π/4 itself: `0x3F490FDA`, a step
+under what the manual prints, the constant cut where the manual rounded it. With that one
+step, the plain order (terms from the lowest, π/4 last) matches every result for t from −1/4
+to 1/4. The emulator's three instructions went from 43, 119 and 118 of 480 results exact to
+344, 351 and 349.
 
-**Lesson:** an approximation's errors are its signature. Asking where the console is *least*
-accurate found the formula in one run, where comparing how accurate two candidates were had
-picked the wrong one.
+On the way there I said too much. After the first sweep I wrote, and committed, that the sum
+was "wider than a float", from three results no single-precision order reproduced. One of the
+three was the wrong π/4; the others are a real remainder near t = −1, where a PS2 does keep
+something more, but most of what looked like width was one constant.
+
+**Lesson:** an approximation's errors are its signature: asking where the console is *least*
+accurate found the formula in one run. And the input that makes every term vanish is the one
+to ask first, since it reads a constant straight off; three inputs' worth of surprise isn't a
+mechanism until the simplest reading of each has been tried.
 
 ## Still unexplained
 
