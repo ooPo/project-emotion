@@ -52,6 +52,7 @@ constexpr s32 gpr_offset(u32 reg) {
 constexpr auto pc_offset = static_cast<s32>(offsetof(EeState, pc));
 constexpr auto next_pc_offset = static_cast<s32>(offsetof(EeState, next_pc));
 constexpr auto status_offset = static_cast<s32>(offsetof(EeState, cop0) + cop0::status * 4);
+constexpr auto fcr31_offset = static_cast<s32>(offsetof(EeState, fcr31));
 constexpr s32 fpr_offset(u32 reg) {
     return static_cast<s32>(offsetof(EeState, fpr) + reg * sizeof(u32));
 }
@@ -172,7 +173,15 @@ Kind classify(EeOp op, EeInstruction in, u32 address) {
     case EeOp::Lwc1:
     case EeOp::Swc1:
     case EeOp::Lqc2:
-    case EeOp::Sqc2: return Kind::Memory;
+    case EeOp::Sqc2:
+    case EeOp::Lwl:
+    case EeOp::Lwr:
+    case EeOp::Ldl:
+    case EeOp::Ldr:
+    case EeOp::Swl:
+    case EeOp::Swr:
+    case EeOp::Sdl:
+    case EeOp::Sdr: return Kind::Memory;
 
     case EeOp::Addi:
     case EeOp::Add:
@@ -228,7 +237,14 @@ Kind classify(EeOp op, EeInstruction in, u32 address) {
     case EeOp::Bltzal:
     case EeOp::Bgezal:
     case EeOp::Bltzall:
-    case EeOp::Bgezall: return Kind::Branch;
+    case EeOp::Bgezall:
+    // The FPU's branches test the condition its compares leave in FCR31, while COP1 is usable.
+    // Only where the JIT is told to compile them (EeEngine::compile_fpu_branches()); build()
+    // has them end a block otherwise.
+    case EeOp::Bc1f:
+    case EeOp::Bc1t:
+    case EeOp::Bc1fl:
+    case EeOp::Bc1tl: return Kind::Branch;
 
     // These can change the flow, the mode, the translation or the timer, so a block ends after
     // them and the next one starts from whatever they left.
@@ -238,10 +254,6 @@ Kind classify(EeOp op, EeInstruction in, u32 address) {
     case EeOp::Bc0t:
     case EeOp::Bc0fl:
     case EeOp::Bc0tl:
-    case EeOp::Bc1f:
-    case EeOp::Bc1t:
-    case EeOp::Bc1fl:
-    case EeOp::Bc1tl:
     case EeOp::Bc2f:
     case EeOp::Bc2t:
     case EeOp::Bc2fl:
@@ -369,7 +381,7 @@ public:
             case Kind::Interpreted:
             case Kind::Last: interpret(item, address, left, after); break;
             case Kind::Branch:
-                branch(item, items[i + 1], address, costs.through[i + 1]);
+                branch(item, items[i + 1], address, left, costs.through[i + 1]);
                 return std::move(block_);
             }
             if (item.kind == Kind::Last) {
@@ -446,10 +458,90 @@ private:
                      constant(0)));
     }
 
+    // The loads and stores of part of a word or doubleword, up to or from the byte addressed,
+    // as the interpreter's load_left() and the rest do them: the whole one it lies in is read,
+    // and for a store written back.
+    void unaligned(const Item& item, u32 address, u32 left, Pc pc, bool in_delay_slot) {
+        const EeInstruction in = item.in;
+        const u32 rt = in.rt();
+        const EeOp op = item.op;
+        const bool store = op == EeOp::Swl || op == EeOp::Swr || op == EeOp::Sdl || op == EeOp::Sdr;
+        const bool doubleword =
+            op == EeOp::Ldl || op == EeOp::Ldr || op == EeOp::Sdl || op == EeOp::Sdr;
+        const bool to_left =
+            op == EeOp::Lwl || op == EeOp::Ldl || op == EeOp::Swl || op == EeOp::Sdl;
+        if (!store && rt == 0) {
+            interpret(item, address, left, pc, in_delay_slot);
+            return;
+        }
+        const u8 size = doubleword ? 8 : 4;
+        const u64 ones = doubleword ? ~u64{0} : 0xFFFFFFFF;
+        const u64 top = doubleword ? 56 : 24; // The shift that brings the low byte to the top
+
+        begin(item, address, left, pc, in_delay_slot, reinterpret_cast<const void*>(&call_memory));
+        const ir::Value at =
+            binary(ir::Op::Add32, gpr32(in.rs()), constant(extended(in.signed_immediate())));
+        const ir::Value shift =
+            binary(ir::Op::Shl, binary(ir::Op::And, at, constant(size - 1)), constant(3));
+        const ir::Value host =
+            add({.op = ir::Op::HostAddr,
+                 .size = size,
+                 .sign = store,
+                 .a = binary(ir::Op::And, at, constant(0xFFFFFFFF & ~u64{size - 1u}))});
+        const ir::Value memory = add({.op = ir::Op::LoadHost, .size = size, .a = host});
+        const ir::Value held = load(gpr_offset(rt), size);
+        const ir::Value from_top = binary(ir::Op::Sub, constant(top), shift);
+        if (store) {
+            const ir::Value written = to_left ? binary(ir::Op::Shr, constant(ones), from_top)
+                                              : binary(ir::Op::Shl, constant(ones), shift);
+            const ir::Value value =
+                to_left ? binary(ir::Op::Shr, held, from_top) : binary(ir::Op::Shl, held, shift);
+            add({.op = ir::Op::StoreHost,
+                 .size = size,
+                 .a = host,
+                 .b = binary(ir::Op::Or, value,
+                             binary(ir::Op::And, memory, unary(ir::Op::Not, written)))});
+        } else if (to_left) {
+            const ir::Value kept =
+                binary(ir::Op::And, held, binary(ir::Op::Shr, constant(ones >> 8), shift));
+            const ir::Value merged =
+                binary(ir::Op::Or, binary(ir::Op::Shl, memory, from_top), kept);
+            set_gpr(rt, doubleword ? merged : unary(ir::Op::Sext32, merged));
+        } else {
+            const ir::Value kept = binary(
+                ir::Op::And, held, unary(ir::Op::Not, binary(ir::Op::Shr, constant(ones), shift)));
+            const ir::Value merged = binary(ir::Op::Or, binary(ir::Op::Shr, memory, shift), kept);
+            if (doubleword) {
+                set_gpr(rt, merged);
+            } else {
+                // Only a load of the whole word reaches the sign bit, so only that one extends
+                // it; the others leave the register's upper word as it was.
+                const ir::Value upper =
+                    binary(ir::Op::And, load(gpr_offset(rt), 8), constant(0xFFFFFFFF00000000));
+                set_gpr(rt, add({.op = ir::Op::Select,
+                                 .a = shift,
+                                 .b = binary(ir::Op::Or, upper, merged),
+                                 .c = unary(ir::Op::Sext32, merged)}));
+            }
+        }
+        end();
+    }
+
     void memory(const Item& item, u32 address, u32 left, Pc pc, bool in_delay_slot = false) {
         const EeInstruction in = item.in;
         const u32 rs = in.rs();
         const u32 rt = in.rt();
+        switch (item.op) {
+        case EeOp::Lwl:
+        case EeOp::Lwr:
+        case EeOp::Ldl:
+        case EeOp::Ldr:
+        case EeOp::Swl:
+        case EeOp::Swr:
+        case EeOp::Sdl:
+        case EeOp::Sdr: unaligned(item, address, left, pc, in_delay_slot); return;
+        default: break;
+        }
         enum class Holder { gpr, fpr, vf };
         struct Access {
             bool store;
@@ -828,7 +920,7 @@ private:
         end();
     }
 
-    void branch(const Item& item, const Item& delay, u32 address, u32 through_slot) {
+    void branch(const Item& item, const Item& delay, u32 address, u32 left, u32 through_slot) {
         const EeInstruction in = item.in;
         const u32 link_value = address + 8;
         const u32 relative_target = address + 4 + (static_cast<u32>(in.signed_immediate()) << 2);
@@ -861,6 +953,21 @@ private:
             taken = binary(item.op == EeOp::Beq || item.op == EeOp::Beql ? ir::Op::Eq : ir::Op::Ne,
                            gpr64(in.rs()), gpr64(in.rt()));
             likely = item.op == EeOp::Beql || item.op == EeOp::Bnel;
+            break;
+        }
+        case EeOp::Bc1f:
+        case EeOp::Bc1t:
+        case EeOp::Bc1fl:
+        case EeOp::Bc1tl: {
+            // With COP1 unusable the interpreter takes it, and the exception ends the block.
+            begin(item, address, left, Pc::fixed(address + 4), false);
+            require(cop0::status_cu1);
+            end();
+            const bool on_true = item.op == EeOp::Bc1t || item.op == EeOp::Bc1tl;
+            taken = binary(on_true ? ir::Op::Ne : ir::Op::Eq,
+                           binary(ir::Op::And, load(fcr31_offset, 4), constant(fcr31::condition)),
+                           constant(0));
+            likely = item.op == EeOp::Bc1fl || item.op == EeOp::Bc1tl;
             break;
         }
         default: {
@@ -1314,7 +1421,12 @@ std::unique_ptr<EeJit::Block> EeJit::build(u32 virtual_start, u32 physical_start
         std::memcpy(&raw, host + index * 4, sizeof(raw));
         const EeInstruction in{raw};
         const EeOp op = decode_ee(in);
-        return Item{in, op, classify(op, in, virtual_start + index * 4)};
+        Kind kind = classify(op, in, virtual_start + index * 4);
+        if (!fpu_branches_ &&
+            (op == EeOp::Bc1f || op == EeOp::Bc1t || op == EeOp::Bc1fl || op == EeOp::Bc1tl)) {
+            kind = Kind::Last;
+        }
+        return Item{in, op, kind};
     };
 
     End end = End::Longest;
@@ -1429,7 +1541,8 @@ bool EeJit::run_memory_access(EeState& state, u64 raw_and_op, u32 address, u32 p
     // Every store a block compiles, the FPU's and COP2's included, so that its page goes in the
     // table for stores: missing from here, SWC1 and SQC2 took this way every time.
     const bool store = op == EeOp::Sb || op == EeOp::Sh || op == EeOp::Sw || op == EeOp::Sd ||
-                       op == EeOp::Sq || op == EeOp::Swc1 || op == EeOp::Sqc2;
+                       op == EeOp::Sq || op == EeOp::Swc1 || op == EeOp::Sqc2 || op == EeOp::Swl ||
+                       op == EeOp::Swr || op == EeOp::Sdl || op == EeOp::Sdr;
     const u32 target = state.gpr[in.rs()].words[0] + static_cast<u32>(in.signed_immediate());
     const u32 expected_pc = state.pc; // Anything else afterwards means it faulted
 

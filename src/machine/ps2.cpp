@@ -378,6 +378,7 @@ std::optional<RealtimeLicences> licences_named(std::string_view list) {
                            .call_polls = false,
                            .spinning_threads = false,
                            .fast_outer_products = false,
+                           .compiled_fpu_branches = false,
                            .granularity = PlayableSettings{}.granularity};
     if (list == "none") {
         return taken;
@@ -400,6 +401,8 @@ std::optional<RealtimeLicences> licences_named(std::string_view list) {
             taken.spinning_threads = true;
         } else if (name == "outer") {
             taken.fast_outer_products = true;
+        } else if (name == "branches") {
+            taken.compiled_fpu_branches = true;
         } else if (name == "span") {
             taken.vif1_span_cycles = RealtimeLicences::span_cycles;
         } else if (name.starts_with("span=")) {
@@ -430,6 +433,7 @@ Ps2 make_realtime(std::span<const u8> bios, const RealtimeSettings& settings) {
     use_fast_outer_products(settings.licences.fast_outer_products);
     ps2.ee.next_engine().follow_call_polls(settings.licences.call_polls);
     ps2.ee.next_engine().skip_spinning_threads(settings.licences.spinning_threads);
+    ps2.ee.next_engine().compile_fpu_branches(settings.licences.compiled_fpu_branches);
     if (settings.licences.vif1_span_cycles != 0) {
         Gif& gif = ps2.gif;
         ps2.vif1.direct_to_gif = [&gif](const u128& quadword) {

@@ -68,6 +68,10 @@ public:
     // call skipped as others are, and a thread that only spins on system calls not run.
     virtual void follow_call_polls(bool) {}
     virtual void skip_spinning_threads(bool) {}
+    // Whether a JIT compiles the FPU's branches as it does the others, where otherwise they end
+    // a block for the interpreter. The same results a few cycles apart, which is enough to
+    // change what Shadow of the Colossus draws, so it's the realtime machine's to take.
+    virtual void compile_fpu_branches(bool) {}
 
     // Counts of what it did, by name, for reporting how the time went.
     using Counts = std::vector<std::pair<std::string_view, u64>>;

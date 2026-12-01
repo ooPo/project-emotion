@@ -90,7 +90,7 @@ from the start, each realtime run against the playable machine's run of the same
 Each licence's divergence goes in a table here, by scene and game, as its bound and gain do.
 
 **As built, 2026-11-28.** `ps2emu --realtime --licences <names>` takes only the licences named
-(`lookahead`, `path1`, `unpack`, `steps`, and since then `span`, `polls`, `idle` and `outer`;
+(`lookahead`, `path1`, `unpack`, `steps`, and since then `span`, `polls`, `idle`, `outer` and `branches`;
 `all`; `none`, which is the playable machine exactly,
 and is checked to be). `scripts/benchmark --licences` runs the scenes so, and `--each-licence`
 runs them with none, each alone, all but each, and all, and prints the table below. Every run of
@@ -179,6 +179,26 @@ only in SotC's last frame, whose hash changes and whose pictures don't (0.000).
 | FFX's film | 0.29 | 0.25 | 0.75 | 0.72 |
 | Katamari | 0.48 | 0.44 | 0.63 | 0.59 |
 | Shadow of the Colossus | 1.12 | 1.12 | 1.32 | 1.32 |
+
+**The FPU's branches compiled, 2026-11-30** (`RealtimeLicences::compiled_fpu_branches`,
+`EeEngine::compile_fpu_branches()`; `branches` to `--licences`). In the playable machine
+BC1F, BC1T and their likely forms end a block: the interpreter runs the branch, and then its
+delay slot by itself. Realtime compiles them as it does every other branch, on FCR31's
+condition bit, the interpreter behind them where COP1 isn't usable. What they compute is the
+same, and the random programs hold the compiled ones to the interpreter.
+
+It's a licence because the cycles aren't the same. A block charges a branch and its slot as a
+pair, by the rules a block is costed with; the interpreter charged the slot alone, by its own
+running state. A few cycles each, over 13 million branches in 20 seconds, and the playable
+machine's last frame of SotC comes out as the same view a moment apart (155,000 pixels differ,
+nearly all by 4 or less). Every other scene's playable frame is as it was with them compiled,
+and every realtime frame, SotC's too, is as it was. So in the playable machine it would cost
+one re-recorded frame, and that's Naomi's to say.
+
+| Realtime, the EE's stage | Before | After | The run |
+|---|---|---|---|
+| Gran Turismo 4 | 0.88 | 0.83 | 1.36 to 1.35 |
+| Shadow of the Colossus | 0.69 | 0.66 | 1.28 |
 
 ## Bounds taken
 

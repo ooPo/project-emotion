@@ -137,12 +137,14 @@ marked:
 | and taken in as runs | 1.44 | 0.88 | 0.99* | 0.79 | 0.47 | 0.86 | 0.15 |
 | and VU1's outer products the fast way | 1.38 | 0.88 | 0.92* | 0.81 | 0.47 | 0.87 | 0.15 |
 | and image data in runs | 1.36 | 0.88* | 0.80 | 0.77 | 0.46 | 0.86 | 0.15 |
+| and the FPU's branches and unaligned accesses compiled | 1.35 | 0.83 | 0.82 | 0.77 | 0.46 | 0.87* | 0.15 |
 | Shadow of the Colossus | 1.47 | 0.85 | 1.22* | 0.52 | 0.64 | 0.87 | 0.12 |
 | the same, UNPACKs done whole | 1.40 | 0.85 | 1.12* | 0.53 | 0.63 | 0.86 | 0.12 |
 | and the GS quiet but for its writes | 1.37 | 0.84 | 1.14* | 0.53 | 0.62 | 0.87 | 0.11 |
 | and DMA bursts sent as runs | 1.33 | 0.71 | 1.13* | 0.54 | 0.62 | 0.88 | 0.12 |
 | and taken in as runs | 1.31 | 0.70 | 1.10* | 0.53 | 0.63 | 0.92 | 0.12 |
 | and PATH2's image data in runs | 1.28 | 0.69 | 1.06* | 0.53 | 0.63 | 0.90 | 0.12 |
+| and the FPU's branches and unaligned accesses compiled | 1.28 | 0.67 | 1.06* | 0.53 | 0.63 | 0.90 | 0.12 |
 | Tekken Tag | 0.73 | 0.69* | 0.13 | 0.23 | 0.26 | 0.40 | 0.11 |
 
 Before that, at `8407059`, drawing was one stage and the longest in both heavy scenes: 1.17 in
@@ -350,8 +352,41 @@ to 1.10 in Shadow of the Colossus; the runs from 1.47 to 1.44 and 1.33 to 1.31. 
 every stage of Gran Turismo 4 is under 1.00, and what's left of its run, 1.44, is its stages
 taking turns.
 
-What's left on the EE's list there, each exact and none tried: the FPU's branches compiled
-and not handed to the interpreter, and the unaligned loads and stores likewise.
+What was left on the EE's list there, each exact: the FPU's branches compiled and not handed
+to the interpreter, and the unaligned loads and stores likewise.
+
+**Both done on 2026-11-30.** LWL, LWR, LDL, LDR and the four stores, 14.5 million in Gran
+Turismo 4's 20 seconds, read the word or doubleword the byte lies in through the fast pages,
+and write it back for a store, as the interpreter's own do. Exact, in every machine: every
+frame and check is as it was.
+
+BC1F, BC1T and their likely forms ended a block, and the interpreter ran the branch and its
+delay slot: 16.6 million times in Gran Turismo 4 and 12.9 million in Shadow of the Colossus.
+Compiled as the other branches are, on FCR31's condition bit, with the interpreter behind
+them where COP1 isn't usable, they compute the same and are charged a few cycles otherwise,
+and that moves the playable machine's last frame of Shadow of the Colossus: the same view, a
+moment apart. No other playable frame moves and no realtime one. So they're compiled in the
+realtime machine, as a licence (realtime-mode.md, "The FPU's branches compiled"), and the
+playable machine keeps its frame until it's decided otherwise.
+
+The random programs that set the JIT beside the interpreter have the FPU's compares, its
+branches and all eight unaligned accesses at any byte among them now, compiled and with the
+IR evaluated.
+
+| Realtime, the EE's stage | Before | Branches | And unaligned accesses | The run |
+|---|---|---|---|---|
+| Gran Turismo 4 | 0.88 | 0.83 | 0.83 | 1.36 to 1.35 |
+| Shadow of the Colossus | 0.69 | 0.66 | 0.67 | 1.28 |
+
+The branches are 6% of Gran Turismo 4's EE, which was its longest stage; the run barely
+moves, as the EE there is held a third of the time whatever its own work costs. The unaligned
+accesses by themselves, four runs each way: 0.832 against 0.843, 1% of the stage and about
+what two runs differ by. They stay as exact and sixty lines, and one fewer thing handed to
+the interpreter. Gran Turismo 4's longest stage is now drawing, at 0.87. In the playable
+machine, Shadow of the Colossus's EE goes from 1.20 to 1.17 with the branches compiled.
+
+Seen on the way and not looked into: SQ takes the slow way 6.4 million times in that scene,
+more than any other access, and 3.5 million delay slots still go to the interpreter.
 
 ### The GIF's image data, a quadword at a time
 

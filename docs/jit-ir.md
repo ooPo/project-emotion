@@ -263,8 +263,9 @@ in the hundreds of millions show. That work waits in `experiments/stage5-cop0`. 
 nothing on the EE's thread in SotC or GT4 left to take: blocks missing the cache of recent blocks
 (17% of GT4's lookups) went to 5% with a cache eight times the size, and the speed stayed the
 same. Those scenes take turns between the EE and the graphics domain, and the EE's work is a
-fraction of the turns; the FPU's branches, LDL and LDR and the rest wait for a scene that needs
-them. VCALLMS, the most called out of all, starts VU0's microprogram, which is the work itself.
+fraction of the turns; the FPU's branches, LDL and LDR and the rest waited for a scene that
+needed them, and were compiled on 2026-11-30, the branches in the realtime machine only
+(speed.md, "The EE's stage in Gran Turismo 4"). VCALLMS, the most called out of all, starts VU0's microprogram, which is the work itself.
 
 ## Traces, the design, 2026-11-27
 

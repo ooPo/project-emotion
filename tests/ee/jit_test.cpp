@@ -57,6 +57,7 @@ struct Rig {
             auto compiled = std::make_unique<EeJit>(bus, vector_units);
             compiled->use_unit_costs(unit_costs);
             compiled->evaluate_ir(compile_path == Path::evaluated);
+            compiled->compile_fpu_branches(true); // The realtime machine's; else the interpreter's
             engine = std::move(compiled);
         } else {
             engine = std::make_unique<EeInterpreter>(bus, vector_units);
@@ -154,7 +155,7 @@ std::vector<u32> random_program(std::mt19937& random, u32 length) {
 
     std::vector<u32> code;
     for (u32 at = 0; at < length; ++at) {
-        const u32 kind = pick(114);
+        const u32 kind = pick(126);
         if (kind < 40) {
             const u32 funct = r_functs[pick(r_functs.size())];
             const bool shifts_by_sa = funct <= 0x03 || funct >= 0x38;
@@ -219,6 +220,21 @@ std::vector<u32> random_program(std::mt19937& random, u32 length) {
                 (0x12u << 26) | (1u << 25) | (pick(16) << 21) | (pick(32) << 16) | (pick(32) << 11);
             code.push_back(pick(3) != 0 ? fields | (pick(32) << 6) | functs[pick(functs.size())]
                                         : fields | codes[pick(codes.size())]);
+        } else if (kind >= 120) {
+            // LWL, LWR, SWL, SWR, LDL, LDR, SDL or SDR, at any byte.
+            constexpr std::array parts{0x22u, 0x26u, 0x2Au, 0x2Eu, 0x1Au, 0x1Bu, 0x2Cu, 0x2Du};
+            const u32 opcode = parts[pick(parts.size())];
+            const bool is_store = opcode == 0x2A || opcode == 0x2E || opcode >= 0x2C;
+            code.push_back(
+                i_type(opcode, base_reg, is_store ? source() : destination(), pick(data_size - 8)));
+        } else if (kind >= 117) {
+            // BC1F, BC1T, BC1FL or BC1TL, which need COP1 usable.
+            code.push_back((0x11u << 26) | (8u << 21) | (pick(4) << 16) | (offset_to(at) & 0xFFFF));
+        } else if (kind >= 114) {
+            // C.EQ, C.LT or C.LE, which set what those branch on.
+            constexpr std::array compares{0x32u, 0x34u, 0x36u};
+            code.push_back((0x11u << 26) | (0x10u << 21) | (pick(32) << 16) | (pick(32) << 11) |
+                           compares[pick(compares.size())]);
         } else if (kind >= 112) {
             // MFC0 of any register, or MTC0 of EPC or ErrorEPC, which are only held: the
             // programs run in the kernel's mode, where the kernel's handlers make most.

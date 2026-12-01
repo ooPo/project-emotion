@@ -112,6 +112,9 @@ TEST_CASE("options: realtime's licences") {
     CHECK(waits.licences->spinning_threads);
     CHECK(!waits.licences->fast_outer_products);
     CHECK(parse({"--realtime", "--licences", "outer", "demo.elf"})->licences->fast_outer_products);
+    CHECK(parse({"--realtime", "--licences", "branches", "demo.elf"})
+              ->licences->compiled_fpu_branches);
+    CHECK(!waits.licences->compiled_fpu_branches);
     CHECK(!none.licences->call_polls);
     CHECK(!none.licences->spinning_threads);
 }
