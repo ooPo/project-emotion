@@ -1,0 +1,379 @@
+diff --git a/src/gs/video_clock.cpp b/src/gs/video_clock.cpp
+index c5386e2..30516d4 100644
+--- a/src/gs/video_clock.cpp
++++ b/src/gs/video_clock.cpp
+@@ -156,5 +156,11 @@ void GsBlanks::write(u32 address, unsigned bytes, u128 value) {
+         post_write(address, written);
+         return;
+     }
++    // The display's registers are only ever written, and the GS acts on them in its own time,
++    // so a write goes as a message stamped with this side's time and nothing waits for it.
++    if (post_write && index < registers_.size() && bytes == 8 && !wait_for_display_writes) {
++        post_write(address, written);
++        return;
++    }
+     gs_.write(address, bytes, value);
+ }
+diff --git a/src/gs/video_clock.h b/src/gs/video_clock.h
+index c9d1920..3d82659 100644
+--- a/src/gs/video_clock.h
++++ b/src/gs/video_clock.h
+@@ -71,6 +71,7 @@ public:
+     void raise_finish();
+     bool finish_flag() const;
+     std::function<void(u32 address, u64 value)> post_write;
++    bool wait_for_display_writes = false; // EXPERIMENT switch
+     std::function<void()> on_land;
+ 
+     std::function<void(bool high)> on_hblank;
+diff --git a/src/machine/machine.cpp b/src/machine/machine.cpp
+index 37814ec..f3ca670 100644
+--- a/src/machine/machine.cpp
++++ b/src/machine/machine.cpp
+@@ -268,7 +268,9 @@ MachineBuilder::RuleQuiet MachineBuilder::quieter_by_rule(const void* follower)
+     }
+     return {[clock, scheduler](bool quiet) { clock->set_quiet_by_rule(*scheduler, quiet); },
+             [clock, scheduler] { return clock->sent_to_leader(*scheduler); },
+-            [clock, scheduler] { return clock->late_messages(*scheduler); }};
++            [clock, scheduler] { return clock->late_messages(*scheduler); },
++            [clock, scheduler](bool ahead) { clock->set_ahead_by_events(*scheduler, ahead); },
++            [clock, scheduler](bool past) { clock->set_past_leader(*scheduler, past); }};
+ }
+ 
+ std::function<void(bool)> MachineBuilder::quieter_but_for(const void* follower, const void* cause,
+diff --git a/src/machine/machine.h b/src/machine/machine.h
+index 6f3e76e..c2088c2 100644
+--- a/src/machine/machine.h
++++ b/src/machine/machine.h
+@@ -395,6 +395,9 @@ public:
+         std::function<void(bool)> set;
+         std::function<u64()> sent;
+         std::function<u64()> late;
++        // Clock::set_ahead_by_events() and Clock::set_past_leader() for the same domain.
++        std::function<void(bool)> ahead_by_events;
++        std::function<void(bool)> past_leader;
+     };
+     RuleQuiet quieter_by_rule(const void* follower);
+ 
+diff --git a/src/machine/overlap.cpp b/src/machine/overlap.cpp
+index e37afc5..99c37cb 100644
+--- a/src/machine/overlap.cpp
++++ b/src/machine/overlap.cpp
+@@ -49,12 +49,18 @@ void Overlap::begin(Tick now) {
+         if (fly) {
+             gs_.keep_finish(true);
+             blanks_.keep_finish(true, gs_.status_flags());
++            if (ahead_) {
++                machine_.gs_past_ee(true);
++            }
+         }
+     });
+     if (fly) {
+         machine_.with_graphics([&] {
+             machine_.fly_channels(true);
+             machine_.quiet_graphics(true);
++            if (ahead_) {
++                machine_.graphics_ahead(true);
++            }
+         });
+         ++counts_.flown;
+     }
+@@ -86,6 +92,7 @@ void Overlap::land() {
+ }
+ 
+ void Overlap::land_graphics() {
++    machine_.graphics_ahead(false);
+     machine_.quiet_graphics(false);
+     machine_.fly_channels(false);
+ }
+@@ -96,6 +103,7 @@ void Overlap::land_gs() {
+     const u32 raised = gs_.finishes_kept();
+     const u32 told = told_finish_ ? 1 : 0;
+     const bool flag = blanks_.finish_flag();
++    machine_.gs_past_ee(false);
+     blanks_.keep_finish(false);
+     gs_.keep_finish(false);
+     if (flag) {
+diff --git a/src/machine/overlap.h b/src/machine/overlap.h
+index 2a09f9a..286d147 100644
+--- a/src/machine/overlap.h
++++ b/src/machine/overlap.h
+@@ -44,6 +44,10 @@ public:
+         std::function<void(bool)> quiet_graphics;
+         std::function<u64()> graphics_sent;
+         std::function<u64()> graphics_late;
++        // The second stage: the graphics side ahead of the EE through the events it holds, and
++        // the GS held by the graphics side alone.
++        std::function<void(bool)> graphics_ahead;
++        std::function<void(bool)> gs_past_ee;
+     };
+ 
+     Overlap(Machine machine, Vif& vif1, Gs& gs, GsBlanks& blanks)
+@@ -67,6 +71,10 @@ public:
+     };
+     Counts counts() const;
+ 
++    // Whether a flying list's graphics side and GS may run ahead of the EE (overlap.md,
++    // "Bounded again").
++    void let_ahead(bool ahead) { ahead_ = ahead; }
++
+ private:
+     void land_graphics();
+     void land_gs();
+@@ -77,6 +85,7 @@ private:
+     GsBlanks& blanks_;
+     Counts counts_;
+     bool flying_ = false;
++    bool ahead_ = false;
+     bool told_finish_ = false;
+     Tick started_ = 0;        // When the list under way, or the last, began; 0 before the first
+     Tick length_ = 0;         // The last list's, from its start to VIF1 running dry
+diff --git a/src/machine/ps2.cpp b/src/machine/ps2.cpp
+index ad3d0d5..0e2f2d1 100644
+--- a/src/machine/ps2.cpp
++++ b/src/machine/ps2.cpp
+@@ -303,6 +303,8 @@ Ps2 make_ps2(std::span<const u8> bios, Tick lookahead, Ps2Layout layout) {
+                                       .quiet_graphics = quiet.set,
+                                       .graphics_sent = quiet.sent,
+                                       .graphics_late = quiet.late,
++                                      .graphics_ahead = quiet.ahead_by_events,
++                                      .gs_past_ee = m.quieter_by_rule(&gs).past_leader,
+                                   },
+                                   vif1, gs, blanks);
+         const auto post = m.link(&blanks, &gs, [&gs](u32 address, u32 low, u32 high) {
+@@ -420,6 +422,7 @@ std::optional<RealtimeLicences> licences_named(std::string_view list) {
+                            .fast_outer_products = false,
+                            .lazy_vu_flags = false,
+                            .overlap = false,
++                           .overlap_ahead = false,
+                            .granularity = PlayableSettings{}.granularity};
+     if (list == "none") {
+         return taken;
+@@ -446,6 +449,9 @@ std::optional<RealtimeLicences> licences_named(std::string_view list) {
+             taken.lazy_vu_flags = true;
+         } else if (name == "overlap") {
+             taken.overlap = true;
++        } else if (name == "ahead") {
++            taken.overlap = true;
++            taken.overlap_ahead = true;
+         } else if (name == "span") {
+             taken.vif1_span_cycles = RealtimeLicences::span_cycles;
+         } else if (name.starts_with("span=")) {
+@@ -479,6 +485,7 @@ Ps2 make_realtime(std::span<const u8> bios, const RealtimeSettings& settings) {
+     ps2.ee.next_engine().skip_spinning_threads(settings.licences.spinning_threads);
+     if (settings.licences.overlap && ps2.overlap != nullptr) {
+         ps2.dmac.set_list_flight(ps2.overlap);
++        ps2.overlap->let_ahead(settings.licences.overlap_ahead);
+     }
+     if (settings.licences.vif1_span_cycles != 0) {
+         Gif& gif = ps2.gif;
+diff --git a/src/machine/ps2.h b/src/machine/ps2.h
+index c4d8d8c..0cd7cb3 100644
+--- a/src/machine/ps2.h
++++ b/src/machine/ps2.h
+@@ -175,6 +175,9 @@ struct RealtimeLicences {
+     // FINISH told by rule, as long after its start as the last list's came, and the graphics
+     // side and the GS quiet towards the EE meanwhile.
+     bool overlap = true;
++    // And the graphics side and the GS let ahead of the EE while a list flies (overlap.md,
++    // the second stage). Not taken with the rest yet: `ahead` to --licences.
++    bool overlap_ahead = false;
+     // Coarser steps (granularity.md, A1): with the lookahead, SotC 45.5% to 50.5% of real speed,
+     // GT4 47.3% to 55.2%, FFX's ruins 96.4% to 103.6%, the frames as before or differing by an
+     // unlikeness of 0.000.
+diff --git a/src/sim/clock.cpp b/src/sim/clock.cpp
+index d618c9e..b16dc58 100644
+--- a/src/sim/clock.cpp
++++ b/src/sim/clock.cpp
+@@ -224,6 +224,14 @@ void Clock::set_quiet_by_rule(Scheduler& follower, bool quiet) {
+     domain.quiet.store(quiet, std::memory_order_relaxed);
+ }
+ 
++void Clock::set_ahead_by_events(Scheduler& follower, bool ahead) {
++    domain_of(follower).ahead_by_events.store(ahead, std::memory_order_relaxed);
++}
++
++void Clock::set_past_leader(Scheduler& follower, bool past) {
++    domain_of(follower).past_leader.store(past, std::memory_order_relaxed);
++}
++
+ u64 Clock::late_messages(Scheduler& follower) {
+     return domain_of(follower).late.load(std::memory_order_relaxed);
+ }
+@@ -467,10 +475,11 @@ void Clock::send_run(u32 from, u32 stream, std::span<const u128> items) {
+ }
+ 
+ // The furthest a domain can run without missing anything sent to it.
+-Tick Clock::safe_time(const Domain& domain) const {
++Tick Clock::safe_time(const Domain& domain, bool with_leader) const {
+     Tick safe = target_.load(std::memory_order_acquire);
++    with_leader = with_leader && !domain.past_leader.load(std::memory_order_relaxed);
+     for (const auto& other : domains_) {
+-        if (other.get() == &domain) {
++        if (other.get() == &domain || (other->index == 0 && !with_leader)) {
+             continue;
+         }
+         Tick limit = bound(*other, domain);
+@@ -623,9 +632,17 @@ void Clock::wait_for_progress(u64 seen) {
+ // have room to run. With whole lookaheads, each domain ran while the others waited for it.
+ void Clock::step(Domain& domain, Tick safe) {
+     const Tick from = domain.time.load(std::memory_order_relaxed);
+-    const u8 bound =
+-        tracing_ ? (from + lookahead_ / 4 < safe ? bounded_by_step : bound_of(domain, safe)) : 0;
+-    safe = std::min(safe, from + lookahead_ / 4);
++    take_arrivals(domain);
++    // The quarter is for a domain with work to show: one with nothing to do before then, no
++    // event and no message due, crosses to the next of them in one step, or all the way. Only
++    // a domain of events alone knows it has nothing to do.
++    Tick quarter = from + lookahead_ / 4;
++    if (!domain.scheduler->has_processes()) {
++        quarter =
++            std::max(quarter, std::min(domain.scheduler->next_event_time(), next_delivery(domain)));
++    }
++    const u8 bound = tracing_ ? (quarter < safe ? bounded_by_step : bound_of(domain, safe)) : 0;
++    safe = std::min(safe, quarter);
+     if (domain.cut_state != 0 && safe > from + 1) {
+         u64& state = domain.cut_state; // A xorshift, one for each domain, whichever thread runs it
+         state ^= state << 13;
+@@ -634,7 +651,6 @@ void Clock::step(Domain& domain, Tick safe) {
+         safe = from + 1 + state % (safe - from);
+     }
+     const auto started = host_now();
+-    take_arrivals(domain);
+     for (;;) {
+         // Messages due exactly at `safe` wait for the next step, which delivers them before the
+         // events at that time, as every delivery is.
+@@ -663,14 +679,29 @@ void Clock::step(Domain& domain, Tick safe) {
+ // needs it to catch up for a read, which saves handing over between threads. Which thread runs
+ // a step doesn't change what it does.
+ bool Clock::try_step(Domain& domain) {
+-    if (safe_time(domain) <= domain.time.load(std::memory_order_acquire) ||
++    const bool ahead = domain.ahead_by_events.load(std::memory_order_relaxed);
++    if ((!ahead && safe_time(domain) <= domain.time.load(std::memory_order_acquire)) ||
+         domain.stepping.exchange(true, std::memory_order_acquire)) {
+         return false;
+     }
+     bool moved = false;
+     try {
+-        const Tick safe = safe_time(domain);
+-        if (domain.failure == nullptr && safe > domain.time.load(std::memory_order_relaxed)) {
++        Tick safe = safe_time(domain);
++        const Tick time = domain.time.load(std::memory_order_relaxed);
++        if (ahead && domain.failure == nullptr) {
++            // Through the events it holds, and what came for it while it was ahead is taken
++            // where it stands.
++            take_arrivals(domain);
++            if (next_delivery(domain) <= time) {
++                deliver(domain, time);
++                moved = true;
++            }
++            const Tick next = domain.scheduler->next_event_time();
++            if (next != never && next >= safe) {
++                safe = std::max(safe, std::min(next + 1, safe_time(domain, false)));
++            }
++        }
++        if (domain.failure == nullptr && safe > time) {
+             step(domain, safe);
+             moved = true;
+         }
+@@ -874,9 +905,27 @@ void Clock::synchronize(Scheduler& from, Scheduler& to, const std::function<void
+ 
+     // The follower is held where it stands, so this thread can take its part. Messages due now,
+     // such as the leader's own writes just before, land first, as they would before its events.
++    // One that may run ahead of the leader is held by claiming its steps.
++    const bool claimed = follower.ahead_by_events.load(std::memory_order_relaxed) ||
++                         follower.past_leader.load(std::memory_order_relaxed);
++    if (claimed) {
++        while (follower.stepping.exchange(true, std::memory_order_acquire)) {
++            relax();
++        }
++    }
++    struct Release {
++        Domain* domain;
++        ~Release() {
++            if (domain != nullptr) {
++                domain->stepping.store(false, std::memory_order_release);
++            }
++        }
++    } release{claimed ? &follower : nullptr};
+     take_arrivals(follower);
+-    if (next_delivery(follower) <= now) {
+-        deliver(follower, now);
++    const Tick stands =
++        claimed ? std::max(now, follower.time.load(std::memory_order_relaxed)) : now;
++    if (next_delivery(follower) <= stands) {
++        deliver(follower, stands);
+     }
+     action();
+ }
+diff --git a/src/sim/clock.h b/src/sim/clock.h
+index 3c0d30e..baf4815 100644
+--- a/src/sim/clock.h
++++ b/src/sim/clock.h
+@@ -70,6 +70,16 @@ public:
+     // arrives late, at the leader's time when it's taken in, and is counted.
+     void set_quiet_by_rule(Scheduler& follower, bool quiet);
+     u64 late_messages(Scheduler& follower);
++    // Also for the overlap, and switched as set_quiet() is. A follower ahead by its events may
++    // run the events it holds past where the leader lets it, as they follow from what it has
++    // already been sent, and with none left stays where the last put it. A follower past the
++    // leader isn't held by the leader at all, only by the other followers, as a GS is that
++    // takes its work from the graphics side. Neither passes the run's target. What the leader
++    // sends such a follower may then come late, and is taken when it arrives; and while the
++    // leader does a follower's part in synchronize() it holds it still itself, where otherwise
++    // it stands still because it can't pass the leader.
++    void set_ahead_by_events(Scheduler& follower, bool ahead);
++    void set_past_leader(Scheduler& follower, bool past);
+     // How many times a follower has sent the leader anything, for whoever would know what a
+     // stretch of its work sent.
+     u64 sent_to_leader(Scheduler& follower);
+@@ -263,10 +273,12 @@ private:
+     struct Domain {
+         Scheduler* scheduler;
+         u32 index;
+-        std::atomic<Tick> time{0};              // How far it has run, published to the others
+-        std::atomic<bool> stepping{false};      // Claimed by whichever thread runs it next
+-        std::atomic<bool> quiet{false};         // Sends the leader nothing; see set_quiet()
+-        std::atomic<bool> quiet_by_rule{false}; // And if it does, it's late: set_quiet_by_rule()
++        std::atomic<Tick> time{0};                // How far it has run, published to the others
++        std::atomic<bool> stepping{false};        // Claimed by whichever thread runs it next
++        std::atomic<bool> quiet{false};           // Sends the leader nothing; see set_quiet()
++        std::atomic<bool> quiet_by_rule{false};   // And if it does, it's late: set_quiet_by_rule()
++        std::atomic<bool> ahead_by_events{false}; // See set_ahead_by_events()
++        std::atomic<bool> past_leader{false};     // See set_past_leader()
+         mutable std::atomic<u64> late{0};
+         mutable std::atomic<u64> to_leader{0};
+         // Sends the leader nothing but for what `cause` sends it; see quiet_but_for().
+@@ -329,7 +341,7 @@ public:
+ private:
+     void hand_over(Domain& from);
+     void compact(Domain& domain, bool always);
+-    Tick safe_time(const Domain& domain) const;
++    Tick safe_time(const Domain& domain, bool with_leader = true) const;
+     void step(Domain& domain, Tick safe);
+     bool try_step(Domain& domain);
+     void rethrow_failure(const Domain& domain) const;
+diff --git a/src/sim/scheduler.h b/src/sim/scheduler.h
+index ec98ad6..320a00a 100644
+--- a/src/sim/scheduler.h
++++ b/src/sim/scheduler.h
+@@ -3,6 +3,7 @@
+ #include "common/state_archive.h"
+ #include "common/types.h"
+ 
++#include <limits>
+ #include <algorithm>
+ #include <compare>
+ #include <functional>
+@@ -120,6 +121,11 @@ public:
+                               bool same_layout);
+     void serialize_native(StateArchive& archive);
+ 
++    // When the next event is due, or never.
++    Tick next_event_time() const {
++        return events_.empty() ? std::numeric_limits<Tick>::max() : events_.front().id.time;
++    }
++
+     // The time of the last event, or of the boundary the run last reached.
+     Tick event_time() const { return event_time_; }
+ 

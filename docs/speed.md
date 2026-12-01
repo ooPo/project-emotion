@@ -169,7 +169,10 @@ What it says:
   the stages take turns. That's the other half, where they meet
   ([overlap.md](overlap.md)), and it's now all of what's left in both: 77.3% and 81.7% of
   real speed. The first stage of the overlap, built the same day, takes Shadow of the
-  Colossus to 1.19, 83.8%, and Katamari Damacy from 0.56 to 0.47, 211%.
+  Colossus to 1.19, 83.8%, and Katamari Damacy from 0.56 to 0.47, 211%. Its second stage
+  gave 2.5% more and isn't kept: with the first in, that run is the graphics side's own work
+  five sixths of the time (overlap.md, "Stage 2"), so what's left there is the stages
+  themselves, the graphics side at 0.93 and drawing at 0.91.
 - **The bar is by stage** ("The rules", above).
 
 ### Looking again at what was turned down, and at who waits for whom

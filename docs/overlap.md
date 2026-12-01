@@ -2,8 +2,10 @@
 
 Status: a design, written 2026-11-29, for a licence of the realtime machine
 ([realtime-mode.md](realtime-mode.md)). Its first stage is built, as the `overlap` licence
-("Stage 1, built", below); letting the graphics side ahead is the second, still to build.
-What follows is as it was written before either. Bounded crudely the same day: it works,
+("Stage 1, built", below). The second, letting the graphics side ahead, was built and
+measured and isn't kept: with the first in, Shadow of the Colossus's run is the graphics
+side's own work for five sixths of its length ("Stage 2", below). What follows is as it was
+written before either. Bounded crudely the same day: it works,
 and gave nothing until the EE's idle was cheap ("Step 3, bounded", below). Bounded again on
 2026-11-30, with the idle cheap and every stage under 1.00: 4% by itself, and 15% with the
 graphics side let ahead, which is the part still to design ("Bounded again", below). It's for
@@ -390,6 +392,57 @@ one loaded mid-flight isn't thought through: the benchmark loads before it runs.
 whole machine sent lists that end in FINISH, with the licence and without, flies the steady
 ones with each FINISH told once and on time; uneven ones don't fly; and a write of IMR
 mid-flight lands it, the GS raising that list's FINISH itself.
+
+## Stage 2, built and measured 2026-11-30: not kept
+
+The graphics side let ahead of the EE, by the first and third of the three rules of "Bounded
+again" (`experiments/2026-11-30/overlap-ahead.diff`, `ahead` to `--licences`): a follower
+that may run the events it holds past where the leader lets it, and stays where the last put
+it (`Clock::set_ahead_by_events`); the GS held by the graphics side alone
+(`Clock::set_past_leader`); what the leader sends them taken where they stand; and the
+leader holding such a follower still itself while it does its part, where otherwise it
+stands still because it can't pass.
+
+| Realtime, 20 guest seconds | Stage 1 | With the graphics side ahead | Frames |
+|---|---|---|---|
+| Shadow of the Colossus | 1.19, 83.8% | 1.16 to 1.17, 86% | 833, the same frame to the bit |
+| Katamari Damacy | 0.47 to 0.48 | 0.53 to 0.54, its EE 0.16 to 0.35 | the same |
+
+**Where the bound's 94% went.** The crude way let the graphics side run on with nothing to
+do, and that was the gain: its lists started early and its frames were the wrong ones. Done
+by the rule, nothing in the game moves and there's little left to take. A trace of 8 guest
+seconds with it in, each side's work set against the other's:
+
+| Of the run | |
+|---|---|
+| The graphics side working | 83% |
+| of that, the EE working beside it | 47% |
+| The EE working, the graphics side idle | 10% |
+| Neither | 7% |
+
+The run is the graphics side's own work five sixths of the time. What looked like the EE
+waiting for a graphics side kept back was the EE waiting for a list still being drawn: its
+tail is thin, a little work for each stretch of guest time, and it's real. Three things tried
+on the way say the same.
+
+- The display's registers written as messages and not waited for, which is exact in every
+  machine: the EE's waits for the GS go from 6,684 to 853 in the run, and the run takes what
+  it took.
+- A domain with no event and no message due crossing to the next of them in one step, also
+  exact: no change in any scene.
+- A flying domain's steps 4, 16 and 64 times as long: no change.
+
+**Katamari Damacy is slower with it** for the reason the second rule was written: its EE
+reads the graphics side's state while that side is ahead, sees it sooner than it would, and
+takes a longer way round, as it did without VU0's sticky flags (discoveries.md). The second
+rule, reads answered as busy until the reader's time reaches the list's end, would put that
+right and add a history of three registers to keep; it wasn't built, as there's nothing for
+it to protect.
+
+So 2.5% of one scene's run, for a second way for the clock to step a domain and a hold in
+every read and write across domains: under the bar by a long way, and out. What it leaves
+behind is the knowledge that Shadow of the Colossus in the realtime machine is now bounded
+by its stages: the graphics side at 0.93 and drawing at 0.91, with the run at 1.19.
 
 ## Gran Turismo 4
 
