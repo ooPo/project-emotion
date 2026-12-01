@@ -7,6 +7,7 @@ list, and names the script that repeats each measurement; the console's raw answ
 
 | Page | What |
 |---|---|
+| [for-emulator-authors.md](for-emulator-authors.md) | Where to start: the eighteen findings most likely to matter to another emulator, each with what it shows as and how to check it |
 | [ee-hardware.md](ee-hardware.md) | The EE core, its FPU, interrupts and timing |
 | [vu-hardware.md](vu-hardware.md) | The vector units |
 | [vif-hardware.md](vif-hardware.md) | The VIFs, the GIF and DMA |

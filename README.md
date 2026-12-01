@@ -71,7 +71,9 @@ default; the exact two are what realtime is measured against, and what pulls it 
 </table>
 
 What was measured, part by part ([the index](docs/hardware/README.md), with the console it
-was measured on, and [every finding in a line](docs/hardware/findings.md)):
+was measured on, and [every finding in a line](docs/hardware/findings.md)). Writing an
+emulator? [Start here](docs/hardware/for-emulator-authors.md): the eighteen findings most
+likely to matter to yours, each with what it shows as and how to check it.
 
 | Page | What |
 |---|---|
@@ -251,6 +253,8 @@ What the project is and how it stands:
 
 What the console does:
 
+- [For emulator authors](docs/hardware/for-emulator-authors.md): the findings most likely to
+  matter to another emulator, in a few lines each.
 - [Hardware](docs/hardware/README.md): what was measured on a real PS2, a page for each part
   (the table under "Held to a real PS2" above), the console it was measured on, and its tables
   as data.

@@ -1,0 +1,285 @@
+# For emulator authors
+
+The findings of these pages most likely to matter to someone else's emulator, each in a few
+lines: what a PlayStation 2 does, what's commonly done instead, how much it shows, and how to
+check it. The rules themselves are stated once, in full, in the page each links to; this is the
+way in. [findings.md](findings.md) lists all 254.
+
+Four things to know first.
+
+- **One console.** Everything was measured on a single SCPH-30001 (GS revision 0x15, BIOS
+  v1.10; [the console](README.md#the-console)). A table or a constant may be that machine's
+  and not every PS2's. Nothing has been checked on a second.
+- **The console's answers are in the repository,** in `tests/hardware/results`, 268 suites of
+  them, with the commands that asked for each. Every script below takes `--offline` to compare
+  an emulator's replay with them, no console needed, and without it asks a PS2 running
+  ps2link again. The file formats are in
+  [tests/hardware/README.md](../../tests/hardware/README.md), plain enough to feed to another
+  emulator.
+- **"Elsewhere"** is what was found on 2026-11-28 in a part of PCSX2's software renderer and
+  an account of paraLLEl-GS, and nothing wider
+  ([what was looked for](README.md#what-was-looked-for-elsewhere)). "Not found" means not in
+  those. The findings outside the GS weren't looked for elsewhere at all.
+- **Where a rule isn't complete, it says so.** Each page ends with an "Open" list, and
+  [accuracy-status.md](../accuracy-status.md) gives, suite by suite, how much of the console's
+  answer the rule reproduces.
+
+## At a glance
+
+| Finding | Shows as | Page |
+|---|---|---|
+| [1/Q from a table of 128 lines](#the-gs-doesnt-divide-by-q) | Texels off by one along perspective edges | [GS](gs-hardware.md#s-t-and-q) |
+| [The level of detail from a table, once for 4 pixels by 2](#the-level-of-detail-is-a-table-read-in-blocks) | Mipmap boundaries a pixel or a level off | [GS](gs-hardware.md#mipmaps) |
+| [Bilinear filtering across, cut, then down](#bilinear-filtering-is-two-cuts-not-one) | A step too high in two pixels of three | [GS](gs-hardware.md#bilinear-filtering) |
+| [Small textures filter past their edge](#textures-under-8-texels-filter-past-their-edge) | A wrong column on 1-, 2- and 4-texel textures | [GS](gs-hardware.md#bilinear-filtering) |
+| [Gouraud colour in blocks of 8 by 2](#colour-steps-in-blocks) | A fifth of a triangle's values off by one | [GS](gs-hardware.md#gouraud-colour) |
+| [Depth in groups of 4, through a tangent-line reciprocal](#depth-and-the-setup-reciprocal) | Z off by one, which decides ties | [GS](gs-hardware.md#depth) |
+| [A sprite's texels step from its first vertex](#a-sprite-lands-just-short-of-a-texel-boundary) | The texel before, at every boundary | [GS](gs-hardware.md#texture-coordinates-on-sprites) |
+| [Fog weighs FOGCOL by 256 − F](#fog) | Fogged colours off by one | [GS](gs-hardware.md#fog) |
+| [Three rules of the Z buffer](#three-rules-of-the-z-buffer) | Missing or misplaced depth in real games | [GS](gs-hardware.md#depth) |
+| [AA1 blends with coverage even without ABE](#antialiasing-as-far-as-its-known) | Edges missing or opaque | [GS](gs-hardware.md#antialiasing) |
+| [The IPU's inverse DCT, to the bit](#the-ipus-inverse-dct) | Films a step off, and wrapping samples | [IPU](ipu-hardware.md#the-inverse-dct-and-samples-out-of-range) |
+| [The IPU's colour conversion and its errors](#the-ipus-colour-conversion-and-its-errors) | Dark pixels off by up to 19; a film that hangs | [IPU](ipu-hardware.md#what-isnt) |
+| [VU flags four cycles late, in cycles](#vu-flags-arrive-four-cycles-late-counted-in-cycles) | A wrong branch after a division | [VUs](vu-hardware.md#when-results-become-visible) |
+| [The divider isn't truncated](#the-divider) | The last bit of half of all quotients | [VUs](vu-hardware.md#the-divider) |
+| [XGKICK reads its packet as it goes](#xgkick-reads-its-packet-as-it-goes) | A packet overwritten before it's sent | [VUs](vu-hardware.md#xgkicks-pace) |
+| [The EE's timing, by instruction](#the-ees-timing) | Games that race a counter | [EE](ee-hardware.md#how-long-its-work-takes) |
+| [The DVD drive's read times](#the-dvd-drives-read-times) | Loading too fast for a game's own waits | [IOP](iop-hardware.md#reading-the-disc) |
+| [The SPU2's envelope, key on and decoding](#the-spu2) | Notes that start or end a sample off | [SPU2](spu2-hardware.md) |
+
+## The GS
+
+All of it by `scripts/gs-probe`, which draws on the console and reads VRAM back: one primitive
+to a 32 by 32 cell, or 16,384 small sprites with constants of their own. `scripts/gs-probe
+--offline --only <suite>` replays a suite, and
+[tables/gs_texturing.py](tables/gs_texturing.py) is S / Q, the level of detail and bilinear
+filtering as under 300 lines of plain Python with the tables beside it, checked against 114,688 of
+the console's sprites by `--check`.
+
+### The GS doesn't divide by Q
+
+It multiplies by a reciprocal read from a table: the top 16 bits of Q choose one of 128 lines
+and a place along it, and the reciprocal has 16 bits. Before that, a primitive's S, T and Q
+are put on one exponent, the largest's, and each cut to 15 bits from there, so a large S costs
+Q its low bits. The result is a 16-bit coordinate that stops at ±2,048 texels and doesn't
+wrap.
+
+- **Instead:** a float division for each pixel. *Elsewhere:* not found; PCSX2 divides floats.
+- **Shows as** a texel either way along edges in perspective, and at texture seams.
+- **Check:** `stq-grid` and its six neighbours, 16,384 pairs each; every pixel matches. The
+  128 lines are in [tables/gs-reciprocal-lines.csv](tables/gs-reciprocal-lines.csv).
+- **Open:** where the lines' starts come from; they fit no rounding of the exact reciprocal.
+
+### The level of detail is a table, read in blocks
+
+Only Q's exponent and the top 7 bits of its mantissa count, through a table of steps for each
+L, and a triangle works the level out once for each 4 pixels by 2 rows, from Q at one pixel
+of the block. A sprite's is its Q's throughout.
+
+- **Instead:** a logarithm for each pixel. *Elsewhere:* not found; PCSX2 takes one a pixel.
+- **Shows as** mipmap boundaries that fall a pixel or two elsewhere, in steps of 4.
+- **Check:** `lod-grid`, `lod-ramps`, `lod-edges`; every pixel.
+  [tables/gs-level-of-detail-steps.csv](tables/gs-level-of-detail-steps.csv) has the 512
+  steps.
+- **Open:** the steps for L of 0 and 1 aren't any rounding of a logarithm.
+
+### Bilinear filtering is two cuts, not one
+
+Weights are 4 bits. Each channel is filtered across first and cut to a whole number, then
+down and cut again: `top = (c00 * (16 - wu) + c10 * wu) >> 4`, the same for the bottom, then
+`(top * (16 - wv) + bottom * wv) >> 4`. One shift by 8 at the end is a step too high in two
+pixels of three.
+
+- **Elsewhere:** PCSX2 filters across and then down with 4-bit weights; whether its rounding
+  between the two is this wasn't read.
+- **Beware** test patterns that vary one way in each channel, such as coordinate textures:
+  both orders give the same numbers on those. `bilinear-random-texels` uses random colours.
+
+### Textures under 8 texels filter past their edge
+
+With REPEAT, the second texel of each pair wraps at 8 where the level is smaller than that. A
+texture 1, 2 or 4 texels across, or a mipmap level that size, blends its last column with
+whatever is next in memory, not with its first.
+
+- **Elsewhere:** not found; PCSX2 wraps every size alike.
+- **Check:** `small-texture-edges`, `marked-bilinear-mipmaps`.
+
+### Colour steps in blocks
+
+Gouraud colour isn't the plane through the vertices, rounded: a fifth of a random triangle's
+values differ from that by one. Pixels go in blocks of 8 by 2 rows (4 by 2 when textured or
+fogged), each anchored at its third pixel; the gradient goes through a reciprocal of the area
+with 8 significant bits, and steps by 10 fraction bits between blocks and 4 inside them.
+
+- **Instead:** an even step for each pixel. *Elsewhere:* not found; PCSX2 steps evenly.
+- **Shows as** one step of colour, in bands 8 pixels wide on shallow gradients.
+- **Check:** the ramp suites and `gouraud-triangles`; the rule gives 99.93% of random
+  triangles' values. `scripts/gs-interpolation` scores any rule against every suite.
+- **Open:** the last 0.07%.
+
+### Depth, and the setup reciprocal
+
+Z steps in groups of 4 on colour's layout, never more than one from the exact plane. Its
+gradients, and a sprite's and a triangle's texture gradients, go through one reciprocal: the
+tangent to 1/w at the centre of w's top 9 bits, short of 1/w by at most a part in 2^18.
+
+- **Instead:** Z stepped in 64 bits. *Elsewhere:* not found.
+- **Shows as** Z off by one, which matters where two surfaces tie.
+- **Check:** the `z-` suites, `z-reciprocal-sweep`, `depth-ramps`.
+  [tables/gs-setup-reciprocal.csv](tables/gs-setup-reciprocal.csv) has the table's 256
+  entries' sides.
+- **Open:** how the 32-bit reciprocal rounds near a half.
+
+### A sprite lands just short of a texel boundary
+
+U and V step from the sprite's first vertex, by a gradient that went through the setup
+reciprocal and was cut to 15 bits. Unless the width is a power of two, a coordinate that would
+land exactly on a texel boundary lands a hair before it. A sprite mapping a texture one texel
+to a pixel shows the texel before at each one; PS2SDK's `bigtex` sample does.
+
+- **Check:** `texture-sprites`, `long-sprites`, `unit-sprites`.
+
+### Fog
+
+`(F * C + (256 - F) * FOGCOL) >> 8`: FOGCOL weighs 256 − F, where the manual implies 255 − F,
+and the sum is rounded down once.
+
+- **Elsewhere:** not settled; PCSX2's blend is in a helper that wasn't read.
+- **Check:** `fog`.
+
+### Three rules of the Z buffer
+
+Each found because a game draws so.
+
+- **With ZTE off, nothing writes Z,** even with ZBUF's mask clear. Final Fantasy X draws
+  millions of primitives this way.
+- **With the frame in a Z format, the Z buffer is laid out as a colour buffer:** always the
+  other way from the frame. Gran Turismo 4 draws into PSMZ24 frames, and samples its depth
+  buffer as a texture.
+- **A PSMCT16 frame folds a 24- or 32-bit Z buffer:** rows 16 apart, in the same column,
+  share a Z, so the order pixels are drawn in matters. A PSMCT16S frame doesn't. Gran Turismo
+  4 again.
+- **Check:** `depth-tests`, `z-formats`, `z-under-16-bit-frames`, `game-buffers`.
+
+Smaller ones of the same kind: with MXL of 0 the GS filters by MMAG whatever MMIN says
+(Katamari Damacy's floor), and texture format 0x09 samples as PSMCT24 (Final Fantasy X sends
+it).
+
+### Antialiasing, as far as it's known
+
+AA1's coverage is a distance across the edge's minor axis, not an area, and is written as
+the pixel's alpha. Without ABE the GS blends all the same, by ALPHA with coverage as the
+source's alpha. With ABE, coverage replaces an alpha of exactly 0x80 on the edges and nothing
+else. The fringe is tested against Z and doesn't write it; a line with AA1 writes no Z at
+all.
+
+- **Elsewhere:** the 0x80 rule and the edge pass writing no Z are in PCSX2; blending without
+  ABE, and a line's coverage of 127, weren't found.
+- **Open, and it matters:** a line's coverage to its last step, and how corners and ends are
+  decided. The suites are within 1% and not exact.
+
+## The IPU
+
+By `scripts/ipu-probe`, which sends commands and streams and reads the output back.
+
+### The IPU's inverse DCT
+
+It isn't the exact transform rounded, nor an integer transform in print. It's distributed
+arithmetic: tables of sums of weights, rounded to 14 bits after they're summed, read a bit of
+the inputs at a time; columns first, to 16 bits, then rows. A sample far out of range wraps
+before it's clamped, so 1191 comes out as 167.
+
+- **Shows as** a step either way in ordinary pictures, and garbage where a stream overflows.
+- **Check:** the model reproduces every one of 4,949,568 of the console's samples
+  (`experiments/models/ipu-idct-model.py`); the `idct-` suites isolate each pass.
+
+### The IPU's colour conversion and its errors
+
+- **CSC doesn't clamp luma at 16,** and cuts each product toward zero. Without both, one
+  channel in three of random bytes is off, by up to 19.
+- **A BDEC error in the third or fourth luma block leaves the IPU busy until it's reset.**
+  Gran Turismo 4's menu films meet it.
+- **A non-intra block that runs past its 64th coefficient isn't an error:** the IPU reads on
+  to the block's end. Gran Turismo 4 again.
+- **Check:** `scripts/ipu-probe --offline`; `bdec-error-busy`, `bdec-overflow`.
+
+## The vector units
+
+By `scripts/vu-probe`: small microprograms that store what they see.
+
+### VU flags arrive four cycles late, counted in cycles
+
+A flag test sees the MAC, status and clipping flags an instruction wrote from four cycles
+after it. The count is of cycles, not of instruction pairs: after a pair that waits for a
+division, a test sees the new flags at once if four cycles have gone. An emulator that keeps
+a short history of flags by pair, or in a small ring by cycle, gets the case after a wait
+wrong; this one did until 2026-12-01.
+
+- **Check:** `flags-mac`, `flags-status`, `flags-clipping`, and `flags-after-wait`, 864
+  rounds with a WAITQ or a second DIV between the flags and the test.
+
+Beside it: a result can be read four cycles after the instruction that makes it, a reader
+sooner stalls, and the stall is by field (ADD.x then a read of .y doesn't wait). `hazards` and
+`hazards-more` have the table.
+
+### The divider
+
+DIV, SQRT and RSQRT aren't truncated as sums and products are. The result is the quotient cut
+to 24 fraction bits or one more, and DIV differs from the truncated quotient in half of random
+inputs. It depends on the mantissas alone, and the EE's FPU has the same divider, bit for
+bit.
+
+- **Check:** `values-div`, `values-sqrt`, `values-rsqrt`;
+  `experiments/models/efu_ask.py` asks a console for any list of inputs.
+- **Open:** which of the two it gives. The best model, a radix-2 SRT in carry-save form,
+  agrees with 93%. This emulator still truncates.
+
+### XGKICK reads its packet as it goes
+
+PATH1 reads the kth quadword after the tag three cycles later for each, starting three after
+the XGKICK, not all at once when the instruction runs. A program may write over what's been
+sent already, and only that.
+
+- **Check:** `xgkick-pace`.
+
+## The EE's timing
+
+`scripts/ee-timing` times loops of one instruction with Count. Two instructions issue a
+cycle; MULT's result takes 4, DIV about 37, the FPU's add and multiply 4, DIV.S and SQRT.S 7,
+RSQRT.S 13; a load that hits takes 2, a miss about 37, an uncached load about 30.
+[ee-hardware.md](ee-hardware.md#how-long-its-work-takes) has the tables, with mixed pairs and
+branches.
+
+- **Shows in** games that poll a counter or race the IOP, more than in any one instruction.
+
+## The DVD drive's read times
+
+Measured through CDVDMAN on a pressed disc (`scripts/iop-probe --only disc`, which keeps
+hashes and times, never sector data). Any read takes at least 1.1 ms; the drive holds a window
+of 64 sectors that moves 32 at a time; a read as long as the window misses every time, 57 ms
+each; a seek takes 47 ms for 64 sectors and longer the farther it goes; the first read after
+a stop takes 1.5 s.
+
+- **Shows in** games whose loading code counts on the drive being slow.
+
+## The SPU2
+
+By `scripts/iop-probe --only spu`, 71 watches of registers and sound RAM. Key on and key off
+take effect on the next even sample, and a voice keyed on fetches for six samples before it
+plays; an exponential decrease rounds its step down, and each envelope phase waits a whole
+period before its first step; the interpolation sums its four products before shifting. The
+Gaussian table entry by entry is still open.
+
+## Checking any of this
+
+Without a console, in this repository:
+
+```sh
+scripts/gs-probe --offline --only stq-grid       # one suite against the kept answers
+scripts/accuracy-status                           # all 268, into docs/accuracy-status.md
+python3 docs/hardware/tables/gs_texturing.py --check
+```
+
+With a PS2 running ps2link, the same scripts without `--offline` ask it again, and
+`scripts/console-id` says which console answered. A second console's answers would be worth
+more than anything else here: every table above is one machine's until then.
