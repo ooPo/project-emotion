@@ -3431,6 +3431,29 @@ Left for a probe of our own: BC1T straight after a compare doesn't see the compa
 on a PS2. The suite shows it does three instructions later; where exactly the line falls, by
 instructions or by cycles, is ours to measure.
 
+### Four more from the outside suite, two of them against the manual
+
+*Observed in ps2autotests' recorded output, 2026-12-02; the roots measured on our console.*
+
+- **SA counts bytes.** The emulator kept the shift amount in bits, as QFSRV uses it. MFSA
+  shows what's really kept: a count of bytes, four bits of it. Nothing that only shifted
+  could tell; a program that reads SA back, or writes it with MTSA from another's MFSA, can.
+- **PDIVBW's remainder is whole.** This project's own hardware page said the remainder was
+  sign-extended from 16 bits, from the manual's wording. By zero the remainder is the
+  dividend, and a PS2 keeps all 32 bits.
+- **PHMADH leaves the upper product behind.** The word of LO or HI above each sum takes the
+  product of the pair's upper halfwords, inverted for PHMSBH: a by-product of the adder, in
+  no manual, and written over what a program might have kept there.
+- **RSQRT.S by zero ignores the zero's sign, and SQRT.S of −0 is +0.** The unit test said
+  "follows the manual's table" and held the opposite. Asked of our own console, eleven pairs:
+  the suite's console and ours agree.
+
+Three of these sat behind unit tests that asserted the wrong thing, written from the manual
+or from what seemed natural. They'd pass forever.
+
+**Lesson:** a unit test written from the same reading as the code checks the reading, not
+the machine. The ones worth most here are those a console answered.
+
 ## Still unexplained
 
 Each part's open questions are kept with what's known of it:

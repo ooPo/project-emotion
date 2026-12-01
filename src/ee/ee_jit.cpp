@@ -1097,7 +1097,7 @@ private:
             break;
         }
         case EeOp::Mfsa: set_gpr(rd, load(sa_offset, 8)); break;
-        case EeOp::Mtsa: store(sa_offset, gpr64(rs)); break;
+        case EeOp::Mtsa: store(sa_offset, binary(ir::Op::And, gpr64(rs), constant(15))); break;
         case EeOp::Addu: set_gpr(rd, binary(ir::Op::Add32, gpr32(rs), gpr32(rt))); break;
         case EeOp::Subu: set_gpr(rd, binary(ir::Op::Sub32, gpr32(rs), gpr32(rt))); break;
         case EeOp::Daddu: set_gpr(rd, binary(ir::Op::Add, gpr64(rs), gpr64(rt))); break;

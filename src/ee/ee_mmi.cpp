@@ -174,7 +174,12 @@ void horizontal_halfwords(EeState& state, EeInstruction in, bool subtracting) {
         const s32 low = s32{a[i * 2]} * s32{b[i * 2]};
         const auto value = static_cast<u32>(subtracting ? high - low : high + low);
 
-        ((i & 1) != 0 ? state.hi : state.lo).words[i & 2] = value;
+        // Each result goes to a word of LO or HI too, and the word above it takes the product
+        // of the pair's upper halfwords, inverted when subtracting, as a PS2 leaves it
+        // (ps2autotests' cpu/ee_simd/muldiv): a by-product of how the sum is made.
+        u128& kept = (i & 1) != 0 ? state.hi : state.lo;
+        kept.words[i & 2] = value;
+        kept.words[(i & 2) + 1] = static_cast<u32>(subtracting ? ~high : high);
         result.words[i] = value;
     }
 
@@ -459,7 +464,7 @@ void execute_ee_mmi(EeState& state, EeOp op, EeInstruction in) {
         set(join<u16>({rt_h[0], rs_h[0], rt_h[2], rs_h[2], rt_h[4], rs_h[4], rt_h[6], rs_h[6]}));
         break;
 
-    case EeOp::Qfsrv: set(funnel_shift(rs, rt, state.sa)); break;
+    case EeOp::Qfsrv: set(funnel_shift(rs, rt, state.sa * 8)); break; // SA counts bytes
 
     case EeOp::Pmfhi: set(state.hi); break;
     case EeOp::Pmflo: set(state.lo); break;
@@ -537,7 +542,8 @@ void execute_ee_mmi(EeState& state, EeOp op, EeInstruction in) {
         for (u32 i = 0; i < 4; ++i) {
             const Division result = divide(static_cast<s32>(rs_w[i]), divisor);
             state.lo.words[i] = static_cast<u32>(result.quotient);
-            state.hi.words[i] = static_cast<u32>(s32{static_cast<s16>(result.remainder)});
+            // The whole remainder: by zero it's the dividend, all 32 bits of it on a PS2.
+            state.hi.words[i] = static_cast<u32>(result.remainder);
         }
         break;
     }

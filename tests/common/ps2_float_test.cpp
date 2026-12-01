@@ -237,7 +237,7 @@ TEST_CASE("a zero dividend keeps the combined sign") {
 
 TEST_CASE("square root handles zero and negatives") {
     CHECK(ps2_float::square_root(0).value == 0);
-    CHECK(ps2_float::square_root(minus_zero).value == minus_zero);
+    CHECK(ps2_float::square_root(minus_zero).value == 0); // +0, as a PS2 gives
     CHECK_FALSE(ps2_float::square_root(minus_zero).invalid);
 
     const auto negative = ps2_float::square_root(0xC0800000); // -4
@@ -245,16 +245,17 @@ TEST_CASE("square root handles zero and negatives") {
     CHECK(negative.invalid);
 }
 
-TEST_CASE("reciprocal square root follows the manual's table") {
+TEST_CASE("reciprocal square root by zero takes the numerator's sign") {
     CHECK(ps2_float::reciprocal_square_root(one, 0x40800000).value == 0x3F000000);
 
     const auto zero_by_zero = ps2_float::reciprocal_square_root(0, 0);
     CHECK(zero_by_zero.value == largest);
     CHECK(zero_by_zero.invalid);
 
-    CHECK(ps2_float::reciprocal_square_root(0, minus_zero).value == largest_negative);
+    // Measured on the console: the zero under the root gives its sign to nothing.
+    CHECK(ps2_float::reciprocal_square_root(0, minus_zero).value == largest);
     CHECK(ps2_float::reciprocal_square_root(minus_zero, 0).value == largest_negative);
-    CHECK(ps2_float::reciprocal_square_root(minus_zero, minus_zero).value == largest);
+    CHECK(ps2_float::reciprocal_square_root(minus_zero, minus_zero).value == largest_negative);
 
     const auto by_zero = ps2_float::reciprocal_square_root(one, 0);
     CHECK(by_zero.value == largest);

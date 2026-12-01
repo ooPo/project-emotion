@@ -331,11 +331,11 @@ TEST_CASE("qfsrv shifts the rs:rt pair right") {
         CHECK(same(run(EeOp::Qfsrv, a, b, state), b));
     }
     SECTION("whole doublewords") {
-        state.sa = 64;
+        state.sa = 8; // Bytes
         CHECK(same(run(EeOp::Qfsrv, a, b, state), q(0x1122334455667788, 0x99AABBCCDDEEFF00)));
     }
     SECTION("single bytes") {
-        state.sa = 8;
+        state.sa = 1;
         CHECK(same(run(EeOp::Qfsrv, a, b, state), q(0x8899AABBCCDDEEFF, 0x00CCCCCCCCCCCCCC)));
     }
 }
@@ -503,11 +503,16 @@ TEST_CASE("horizontal multiplies pair adjacent halfwords") {
     SECTION("phmadh") {
         const u128 result = run(EeOp::Phmadh, a, b, state);
         CHECK(same(result, w(15, 11, 7, 3)));
-        CHECK(same(state.lo, w(0xAA, 11, 0xAA, 3)));
-        CHECK(same(state.hi, w(0xBB, 15, 0xBB, 7)));
+        // The word above each sum takes the product of the pair's upper halfwords, as a PS2
+        // leaves it.
+        CHECK(same(state.lo, w(6, 11, 2, 3)));
+        CHECK(same(state.hi, w(8, 15, 4, 7)));
     }
     SECTION("phmsbh") {
         const u128 result = run(EeOp::Phmsbh, a, b, state);
         CHECK(same(result, w(1, 1, 1, 1)));
+        // And that product inverted, subtracting.
+        CHECK(same(state.lo, w(~6u, 1, ~2u, 1)));
+        CHECK(same(state.hi, w(~8u, 1, ~4u, 1)));
     }
 }

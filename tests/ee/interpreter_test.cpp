@@ -416,16 +416,16 @@ TEST_CASE("pcpyld packs two low doublewords") {
     CHECK(cpu.state.gpr[5].dwords[1] == 0xAAAA);
 }
 
-TEST_CASE("mtsab and mtsah follow the manual's formula") {
+TEST_CASE("mtsab and mtsah keep a count of bytes, as MFSA reads it back") {
     Cpu cpu;
     cpu.set(3, 3);
 
     cpu.run({regimm(0x18, 3, 5)});
-    CHECK(cpu.state.sa == 6 * 8);
+    CHECK(cpu.state.sa == 6);
 
     cpu.state.jump_to(code_base);
     cpu.run({regimm(0x19, 3, 5)});
-    CHECK(cpu.state.sa == 6 * 16);
+    CHECK(cpu.state.sa == 6 * 2);
 }
 
 TEST_CASE("kseg0 and kseg1 reach physical memory") {

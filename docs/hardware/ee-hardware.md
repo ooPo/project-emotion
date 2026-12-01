@@ -59,8 +59,21 @@ All *manual*, and none of it the way a MIPS programmer would expect:
   raise an address error.
 - **`PABSH` and `PABSW` saturate,** though the manual says "truncated": its values show `0x8000`
   becoming `0x7FFF`.
-- **`PDIVBW` divides four words by one signed halfword,** and sign-extends each remainder from
-  16 bits.
+- **`PDIVBW` divides four words by one signed halfword,** and each remainder is kept whole.
+  *Observed* in ps2autotests' recorded output (`cpu/ee_simd/muldiv`): by zero, HI holds the
+  dividend's 32 bits, not 16 of them sign-extended, which is what the manual's wording
+  suggests and this page used to say.
+- **A branch in a taken branch's delay slot runs, and goes from its own address.** *Observed*
+  (`cpu/ee/branchdelay`). Not valid MIPS, and definite on a PS2: the second branch runs as
+  the first's slot, the first's target runs as the second's slot, and then the second's
+  target. A step that works a branch's target out from "the next instruction" gets it wrong
+  just there.
+- **SA is a count of bytes, 0 to 15.** *Observed* (`cpu/ee_simd/funnel`). MFSA reads back
+  what MTSA wrote cut to four bits, MTSAB's count of bytes, and twice MTSAH's count of
+  halfwords; QFSRV shifts by eight times it.
+- **`PHMADH` and `PHMSBH` leave a by-product in HI and LO.** *Observed*
+  (`cpu/ee_simd/muldiv`). Each sum goes to an even word of LO or HI as the manual says, and
+  the word above it takes the product of the pair's upper halfwords, inverted for PHMSBH.
 - **Small slips:** `LW`'s restriction says "halfword alignment" for word alignment, and `C.LE.S`'s
   description repeats the wording for "less than".
 
@@ -73,6 +86,11 @@ The FPU isn't IEEE 754:
 - **Except in `MADD`.** *Manual.* The `MADD` family's pseudo-code treats an exponent of 255 as an
   overflow, in the accumulator on entry too.
 - **`DIV.S` clamps without setting O or U.** *Manual.* Its operation lists only the I and D flags.
+- **`RSQRT.S` by zero takes the numerator's sign alone, and `SQRT.S` of −0 is +0.** *Measured*
+  (`experiments/models/efu_ask.py`'s `ask_fpu`, 2026-12-02, after ps2autotests'
+  `cpu/ee_fpu/sqrt` showed it): the largest number, positive for +0 or a positive numerator
+  over either zero and negative for −0 or a negative one, where DIV.S by zero takes both
+  signs. The root of a negative number is its size's.
 - **Addition keeps one guard bit.** *Measured* (`scripts/fpu-probe`: ADD.S and SUB.S over 540
   pairs whose exponents differ by 0 to 26, signs mixed). The manual says guard, round and sticky
   bits aren't used. Aligning the smaller operand with one bit kept below the result, then

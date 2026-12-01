@@ -92,7 +92,7 @@ def run(elf, playable):
     missing = max(0, len(want) - len(got))
     extra = max(0, len(got) - len(want))
     return {"lines": len(want), "wrong": len(wrong), "missing": missing, "extra": extra,
-            "ended": ended, "first": wrong[:20]}
+            "ended": ended, "first": wrong[:200]}
 
 
 def main():

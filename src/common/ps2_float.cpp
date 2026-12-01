@@ -45,8 +45,9 @@ Result divide(u32 a, u32 b) {
 }
 
 Result square_root(u32 value) {
+    // The root of either zero is +0 on a PS2 (ps2autotests' cpu/ee_fpu/sqrt).
     if (is_zero(value)) {
-        return signed_zero(sign(value));
+        return signed_zero(0);
     }
 
     const int unbiased = static_cast<int>(exponent(value)) - exponent_bias;
@@ -61,10 +62,11 @@ Result square_root(u32 value) {
 }
 
 Result reciprocal_square_root(u32 a, u32 b) {
+    // By zero the result is the largest number with the numerator's sign: the zero's own sign
+    // doesn't count, as a PS2's RSQRT.S shows (ps2autotests' cpu/ee_fpu/sqrt).
     if (is_zero(b)) {
-        return Result{.value = (sign(a) ^ sign(b)) | maximum,
-                      .invalid = is_zero(a),
-                      .divide_by_zero = !is_zero(a)};
+        return Result{
+            .value = sign(a) | maximum, .invalid = is_zero(a), .divide_by_zero = !is_zero(a)};
     }
 
     Result result = divide(a, square_root(magnitude(b)).value);

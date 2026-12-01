@@ -823,10 +823,13 @@ void EeInterpreter::execute(EeState& state, EeOp op, EeInstruction in, u32 addre
     case EeOp::Xor: write_gpr(state, rd, rs_value ^ rt_value); break;
     case EeOp::Nor: write_gpr(state, rd, ~(rs_value | rt_value)); break;
 
+    // SA holds a count of bytes, 0 to 15, and MFSA reads that back: MTSA keeps the low four
+    // bits of what it's given, MTSAB a count of bytes and MTSAH twice a count of halfwords, as
+    // a PS2 shows them (ps2autotests' cpu/ee_simd/funnel).
     case EeOp::Mfsa: write_gpr(state, rd, state.sa); break;
-    case EeOp::Mtsa: state.sa = rs_value; break;
-    case EeOp::Mtsab: state.sa = ((rs_value ^ in.immediate()) & 15) * 8; break;
-    case EeOp::Mtsah: state.sa = ((rs_value ^ in.immediate()) & 7) * 16; break;
+    case EeOp::Mtsa: state.sa = rs_value & 15; break;
+    case EeOp::Mtsab: state.sa = (rs_value ^ in.immediate()) & 15; break;
+    case EeOp::Mtsah: state.sa = ((rs_value ^ in.immediate()) & 7) * 2; break;
 
     case EeOp::Slt: write_gpr(state, rd, rs_signed < rt_signed ? 1 : 0); break;
     case EeOp::Sltu: write_gpr(state, rd, rs_value < rt_value ? 1 : 0); break;
