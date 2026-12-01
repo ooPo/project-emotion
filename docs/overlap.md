@@ -495,17 +495,49 @@ cycles of stall in its 4.9 million that a console doesn't have, and the playable
 as many: the list ends that much later in the frame than it should. It's a matter of what's
 right as well as of speed.
 
-**Two tries at a shorter stall, and the game stops both times.** Neither is a result.
+**A shorter stall, tried three ways: it gives nothing, and the reason is in the sums.**
 
-- *The interrupt sent after a short fixed time and not a lookahead, late if the EE has
-  passed it*: the race shows half a picture a second.
-- *The same made deterministic* (`Clock::set_near` in the diff): VIF1 says an interrupting
-  code is coming, when it reads one, or at a restart when it sees one next past the NOPs,
-  where the EE stands at its time; from then the EE is let only a short way past the graphics
-  side, and the interrupt is stamped that short way on. With 2,048 cycles the run crawls and
-  the pictures are wrong; with 512 it shows half a picture a second.
+*Why the first two tries stopped the race.* Sent after a short time, the interrupt could be
+stamped earlier than something the graphics side had sent the EE just before with a whole
+lookahead on it. The clock takes a sender's messages in the order of their times and their
+contents in the order sent, so the two changed places: a count of what the GIF's channel had
+taken went to the wrong handler, the channel never finished, and the game waited for it. Not
+the game's doing. With a sender's times kept from running backwards the race runs as it
+should.
 
-Why isn't known. The reference runs the race with next to no latency, so a short stall isn't
-wrong in itself; something in how it's done here is, or in what the domains' machines do
-when stops come hundreds of cycles apart. That's the next thing to find, with the stops' log
-set beside the reference's.
+| Realtime, Gran Turismo 4, 20 guest seconds | The run | VIF1 stalled, of guest time | The last frame |
+|---|---|---|---|
+| As it is, the graphics side's word a lookahead (16,384 cycles) in reaching the EE | 1.32 | 27.7% | |
+| The EE held close only once VIF1 says an interrupt is coming, the interrupt 512 cycles on (`Clock::set_near`) | 1.33 to 1.40 | 23.9% | the same |
+| Everything the graphics side sends the EE 8,192 cycles on | 1.38 | | the same |
+| 4,096 | 1.58 | | the same |
+| 1,024 | 2.03 | | the same |
+
+Every one of them shows the same last frame as today's, so the race doesn't care how long
+the stalls are; and the shorter the latency the slower the run.
+
+*Why.* The EE has work all through a field: e host seconds for each guest second. The
+graphics side has W of work, which falls in the guest time it isn't stalled, T, and is
+denser there than the EE's. While both have work they go in step, at the denser one's pace;
+for the rest of the field the EE works alone. A field takes about W + e(F - T): the graphics
+side's work, and the EE's for the guest time the graphics side has none. A stall moves none
+of the graphics side's work to other guest time: shortened, the list ends sooner and the
+graphics side stands idle at the field's end for as long as it stood stalled. What a shorter
+latency does change is how far ahead the EE may get while the graphics side works, and that
+slack is where the two overlap at all.
+
+So the stalls aren't the cost; they're where the EE's time alone happens to sit. It is still
+true that a console's stalls are far shorter than these, and no frame shows it.
+
+**What would take Gran Turismo 4's turns away,** then, is only what the first stage does for
+a list that sends the EE nothing: the EE far ahead of a graphics side that works behind it.
+Its 81 interrupts a field would have to be told by rule, VIF1_STAT and the code answered on
+the EE's side, and each handler's answer, the restart and one time in twelve a transfer on
+the GIF's channel, held for the stop it answers, so that a texture doesn't land before the
+draws that come ahead of it. With the count of stops changing in a quarter of frames. That's
+the second design this section began with, and nothing measured here makes it smaller.
+
+**What the sums say is cheaper.** A field is W + e(F - T): every second off the graphics
+side's work comes off the run whole, and of each second off the EE's, the share of guest
+time the graphics side stands idle, a quarter and more. The stages are still where Gran
+Turismo 4's speed is.

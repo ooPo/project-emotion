@@ -107,7 +107,7 @@ index 6f3e76e..51bd4e2 100644
  private:
      // The parameter types of a lambda's call operator.
 diff --git a/src/machine/ps2.cpp b/src/machine/ps2.cpp
-index ad3d0d5..ebf8e19 100644
+index ad3d0d5..a651d22 100644
 --- a/src/machine/ps2.cpp
 +++ b/src/machine/ps2.cpp
 @@ -1,5 +1,7 @@
@@ -118,10 +118,16 @@ index ad3d0d5..ebf8e19 100644
  #include "machine/overlap.h"
  
  #include "ee/ee_interpreter.h"
-@@ -228,6 +230,10 @@ Ps2 make_ps2(std::span<const u8> bios, Tick lookahead, Ps2Layout layout) {
+@@ -228,6 +230,16 @@ Ps2 make_ps2(std::span<const u8> bios, Tick lookahead, Ps2Layout layout) {
      vu1_core.on_idle = [&vif1] { vif1.wake(); };
      vif0.on_interrupt = [&intc] { intc.raise(EeIntc::vif0); };
      vif1.on_interrupt = m.link(&vif1, &intc, [&intc] { intc.raise(EeIntc::vif1); });
++    if (const char* latency = std::getenv("PS2EMU_GRAPHICS_LATENCY");
++        latency != nullptr && !reference) {
++        // BOUND: all the graphics side sends the EE reaches it this soon, and the EE is let
++        // only this far past it.
++        m.set_latency(&vif1, &intc, std::strtoull(latency, nullptr, 10) * ticks_per_ee_cycle);
++    }
 +    if (const char* near = std::getenv("PS2EMU_NEAR"); near != nullptr && !reference) {
 +        vif1.on_interrupt_near =
 +            m.nearer(&vif1, std::strtoull(near, nullptr, 10) * ticks_per_ee_cycle);
@@ -130,10 +136,10 @@ index ad3d0d5..ebf8e19 100644
      timers.on_interrupt = [&intc](u32 timer) { intc.raise(EeIntc::timer0 + timer); };
      // INT0 and INT1 reach the core a little after they're raised, as on a PS2; see
 diff --git a/src/sim/clock.cpp b/src/sim/clock.cpp
-index d618c9e..024bc04 100644
+index d618c9e..d9744d2 100644
 --- a/src/sim/clock.cpp
 +++ b/src/sim/clock.cpp
-@@ -192,9 +192,36 @@ Tick Clock::bound(const Domain& from, const Domain& to) const {
+@@ -192,9 +192,48 @@ Tick Clock::bound(const Domain& from, const Domain& to) const {
              reached = std::max(handled, cause_reached + cause_latency);
          }
      }
@@ -151,7 +157,19 @@ index d618c9e..024bc04 100644
 +    const Tick now = sender.scheduler->now();
 +    const Tick latency = this->latency(sender.index, receiver);
 +    if (receiver == 0) {
++        // A sender's messages are taken in the order of their times, and its items in the
++        // order sent, so a time never comes before the last one's.
 +        const Tick near = sender.near_from.load(std::memory_order_relaxed);
++        Tick time = now + latency;
++        if (near != never) {
++            time = std::min(time, std::max(near + latency, now + near_latency_));
++        }
++        time = std::max(time, sender.last_to_leader);
++        sender.last_to_leader = time;
++        return time;
++    }
++    if (false) {
++        const Tick near = never;
 +        if (near != never) {
 +            static int shown = 0;
 +            if (false && shown++ < 12) {
@@ -170,7 +188,7 @@ index d618c9e..024bc04 100644
  void Clock::quiet_but_for(Scheduler& follower, Scheduler& cause,
                            const std::atomic<Tick>& last_cause,
                            const std::atomic<Tick>& settled_after) {
-@@ -369,7 +396,7 @@ void Clock::post(u32 from, u32 to, u32 handler, const Arguments& arguments) {
+@@ -369,7 +408,7 @@ void Clock::post(u32 from, u32 to, u32 handler, const Arguments& arguments) {
      const Domain& receiver = *domains_[to];
      check_route(sender, receiver.index);
      ++sender.messages;
@@ -179,7 +197,7 @@ index d618c9e..024bc04 100644
      sender.outgoing_items[receiver.index].push_back(std::bit_cast<u128>(arguments));
  
      // Straight after a call of the same handler at the same time, it joins that one's message.
-@@ -395,7 +422,7 @@ void Clock::post_many(u32 from, u32 to, u32 handler, std::span<const Arguments>
+@@ -395,7 +434,7 @@ void Clock::post_many(u32 from, u32 to, u32 handler, std::span<const Arguments>
      check_route(sender, receiver.index);
      const auto count = static_cast<u32>(arguments.size());
      sender.messages += count;
@@ -188,7 +206,7 @@ index d618c9e..024bc04 100644
      std::vector<u128>& items = sender.outgoing_items[receiver.index];
      for (const Arguments& each : arguments) {
          items.push_back(std::bit_cast<u128>(each));
-@@ -421,7 +448,7 @@ void Clock::send(u32 from, u32 stream, const u128& item) {
+@@ -421,7 +460,7 @@ void Clock::send(u32 from, u32 stream, const u128& item) {
      const u32 receiver = stream_domains_[stream];
      check_route(sender, receiver);
      ++sender.messages;
@@ -197,7 +215,7 @@ index d618c9e..024bc04 100644
      sender.outgoing_items[receiver].push_back(item);
  
      // Straight after an item to the same stream at the same time, it joins that one's message.
-@@ -447,7 +474,7 @@ void Clock::send_run(u32 from, u32 stream, std::span<const u128> items) {
+@@ -447,7 +486,7 @@ void Clock::send_run(u32 from, u32 stream, std::span<const u128> items) {
      check_route(sender, receiver);
      const auto count = static_cast<u32>(items.size());
      sender.messages += count;
@@ -207,7 +225,7 @@ index d618c9e..024bc04 100644
      sent.insert(sent.end(), items.begin(), items.end());
  
 diff --git a/src/sim/clock.h b/src/sim/clock.h
-index 3c0d30e..5af551a 100644
+index 3c0d30e..8be834b 100644
 --- a/src/sim/clock.h
 +++ b/src/sim/clock.h
 @@ -70,6 +70,14 @@ public:
@@ -225,15 +243,16 @@ index 3c0d30e..5af551a 100644
      // How many times a follower has sent the leader anything, for whoever would know what a
      // stretch of its work sent.
      u64 sent_to_leader(Scheduler& follower);
-@@ -267,6 +275,7 @@ private:
+@@ -267,6 +275,8 @@ private:
          std::atomic<bool> stepping{false};      // Claimed by whichever thread runs it next
          std::atomic<bool> quiet{false};         // Sends the leader nothing; see set_quiet()
          std::atomic<bool> quiet_by_rule{false}; // And if it does, it's late: set_quiet_by_rule()
 +        std::atomic<Tick> near_from{std::numeric_limits<Tick>::max()}; // See set_near()
++        mutable Tick last_to_leader = 0; // The time on the last thing sent the leader
          mutable std::atomic<u64> late{0};
          mutable std::atomic<u64> to_leader{0};
          // Sends the leader nothing but for what `cause` sends it; see quiet_but_for().
-@@ -343,6 +352,8 @@ private:
+@@ -343,6 +353,8 @@ private:
      bool step_followers();
  
      Tick lookahead_;

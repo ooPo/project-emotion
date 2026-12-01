@@ -3217,8 +3217,14 @@ realtime machine, 16,384 of them the lookahead; and two stops in three come two 
 VIF1's work after the last. VIF1 stands stalled for 27.7% of guest time. A console's handler
 answers in a couple of hundred cycles ([overlap.md](overlap.md), "Gran Turismo 4").
 
+Shortening the stalls made the run no faster, and slower where the EE was held closer to do
+it: the race shows the same frame whatever their length, and the EE's work alone only moves
+to the field's end ([overlap.md](overlap.md), "A shorter stall").
+
 **Lesson:** a latency chosen for speed is also a time the guest waits wherever one side
-stops for the other, and a game can stop for it thousands of times a second. The stalls
+stops for the other, and a game can stop for it thousands of times a second. But where a
+side's idle time sits in a frame isn't what the frame costs: that's each side's work, less
+what of it falls in the same guest time. The stalls
 were in every profile as the EE "working alone"; counting them by the guest's clock is what
 showed them. And a second, about the work that day: for an hour the experiment's builds
 failed and its runs used the binary before, because the build's output was searched for a
