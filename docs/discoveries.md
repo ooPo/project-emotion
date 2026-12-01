@@ -3278,6 +3278,30 @@ times its figure for Gran Turismo 4.
 done to it. Three of those in a day settled what a week of building towards one of them
 hadn't.
 
+### A flag test after a long wait saw flags a pair too old
+
+*Found by a test, 2026-12-01; the rule it broke is measured* ([vu-hardware.md](hardware/vu-hardware.md),
+"Flags": a test sees the flags of an instruction four cycles after it). The VU keeps its
+flags' history as a ring of eight entries, each placed by the cycle its pair ended on. A pair
+that waits for a division or the EFU can end eight cycles after the pair before it, or
+sixteen, and then it, or one of the two pairs after it, takes that pair's place in the ring.
+A flag test in those next three pairs should see the flags from just before the wait, found
+them gone, and took the newest older entry: flags a pair or more too old. The interpreter did
+this, so the reference did, and the JIT matched it or read an entry older still.
+
+It was found because the JIT was changed to write only the flags each entry's tests read:
+one random program in the VU JIT's test, of 1,267,200 checks, then read a field that wasn't
+there, where before both sides had read the same wrong entry or a right value by luck. Fixed
+in `0cfac6b`: after a wait of four cycles or more the latest entry is kept where a test looks
+when the ring has nothing old enough, and the ring is emptied. No recorded frame changed.
+
+Not measured on the console: that a test after WAITQ sees what the rule says. The rule is
+measured for gaps without a wait, and vu-probe could ask it with one.
+
+**Lesson:** a test that holds two engines to each other finds where they differ, not where
+both are wrong the same way. This one had been wrong since the history was written, and
+showed only when one side was made to depend on less.
+
 ## Still unexplained
 
 Each part's open questions are kept with what's known of it:

@@ -115,9 +115,9 @@ the "Open" section of its page in `hardware/`.
 - Shadow of the Colossus and Gran Turismo 4 run at 51% and 62% of real speed in the playable
   machine, with no single lever left there. In the realtime machine, where reaching real time
   is an experiment of its own, licence by licence
-  ([the plan](speed.md#the-plan-agreed-2026-11-28)), they run at 84% and 76% on 2026-12-01,
+  ([the plan](speed.md#the-plan-agreed-2026-11-28)), they run at 85% and 79% on 2026-12-01,
   with every stage under 1.00 host seconds a guest second. What's left is the stages
-  themselves in Shadow of the Colossus (the graphics side 0.92, drawing 0.91, the GPU about
+  themselves in Shadow of the Colossus (the graphics side 0.88, drawing 0.91, the GPU about
   three quarters busy), and in Gran Turismo 4 the turns its EE and graphics side take, which
   need a second design ([overlap.md](overlap.md)).
 - Real speed in the two heavy scenes, which by three bounds on 2026-12-01 no one change
@@ -126,8 +126,11 @@ the "Open" section of its page in `hardware/`.
   the EE together, which is another machine and not a licence
   ([speed.md](speed.md), "The yardstick" and the two bounds after it).
 - Gran Turismo 4's VU1 programs, which cost three times what PCSX2's whole VU1 thread does
-  (0.44 host seconds a guest second against 0.13), where Shadow of the Colossus's are level:
-  not looked into.
+  (0.44 host seconds a guest second against 0.13), where Shadow of the Colossus's are level.
+  Looked into on 2026-12-01: its code is arithmetic and flag tests, 400 bytes of host code a
+  pair; the history narrowed to what's read took 4% off. What's left is how many operations
+  an arithmetic instruction with its flags takes, about forty
+  ([speed.md](speed.md), "Gran Turismo 4's VU1 code").
 - Gran Turismo 4's palettes loaded on the CPU when the GPU drew elsewhere on their pages, by
   tracking what was drawn by block and not by page: exact, two fifths of that scene's drawing
   thread, and not yet in its run ([speed.md](speed.md), "The stages again").

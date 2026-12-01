@@ -2,8 +2,8 @@
 
 A design, 2026-11-26, since built: `--realtime` is `make_realtime()`, with ten licences as of
 2026-12-01, listed in one table under "Licences taken". On that day it runs Shadow of the
-Colossus's opening at 84% of real speed and Gran Turismo 4's race at 76%, where the playable
-machine runs them at 51% and 62% ([speed.md](speed.md)). The sections are in the order they
+Colossus's opening at 85% of real speed and Gran Turismo 4's race at 79%, where the playable
+machine runs them at 52% and 62% ([speed.md](speed.md)). The sections are in the order they
 were written, each bound and licence with its date. [layers.md](layers.md) has the documentation,
 the reference and the playable emulator; [realtime.md](history/realtime.md) has the work towards real
 speed so far, and where it stopped. This adds a third machine beside the two, looser than the

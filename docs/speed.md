@@ -7,19 +7,19 @@ rests on are named at the end. The plan is this page's own.
 ## Where it stands
 
 The benchmark's scenes (`scripts/benchmark`), threaded, drawing on the GPU, on a Ryzen 7 5700X
-with an RTX 4060 Ti, on 2026-12-01 at commit `497f8d5`. Speed is guest time over host time, so
+with an RTX 4060 Ti, on 2026-12-01 at commit `5e95a41`. Speed is guest time over host time, so
 100% is real speed.
 
 | Scene | Playable | Realtime |
 |---|---|---|
-| Disgaea, the title's demo battle | 497% | 563% |
-| Sonic the Hedgehog, Green Hill Zone | 371% | 403% |
-| Tekken Tag Tournament, a fight | 133% | 135% |
-| Katamari Damacy, the first level | 126% | 214% |
-| Final Fantasy X, the blitzball film | 122% | 148% |
-| Final Fantasy X, the ruins | 113% | 146% |
-| Gran Turismo 4, a race | 62% | 76% |
-| Shadow of the Colossus, the opening | 51% | 84% |
+| Disgaea, the title's demo battle | 498% | 540% |
+| Sonic the Hedgehog, Green Hill Zone | 372% | 411% |
+| Tekken Tag Tournament, a fight | 133% | 134% |
+| Katamari Damacy, the first level | 131% | 254% |
+| Final Fantasy X, the blitzball film | 122% | 149% |
+| Final Fantasy X, the ruins | 114% | 146% |
+| Gran Turismo 4, a race | 62% | 79% |
+| Shadow of the Colossus, the opening | 52% | 85% |
 
 Six of the eight run past real speed in both machines. The two heavy scenes don't yet: in the
 realtime machine every one of their stages is under 1.00 host seconds for a second of the
@@ -93,9 +93,9 @@ GIF) take turns, as the games' own code makes them, and no stage has one large c
 it stands on 2026-12-01, in the realtime machine:
 
 **Shadow of the Colossus** sends each frame as one transfer and waits for it to end. With the
-list in flight ([overlap.md](overlap.md), stage 1) the EE works beside it, and the run, 1.19
+list in flight ([overlap.md](overlap.md), stage 1) the EE works beside it, and the run, 1.18
 host seconds for a second of the guest's, is the graphics side's own work for five sixths of
-its length. So it's bounded by its stages: the graphics side at 0.92 and drawing at 0.91.
+its length. So it's bounded by its stages: the graphics side at 0.88 and drawing at 0.91.
 
 - The graphics side's profile is flat: VU1's compiled code about two fifths, VIF1 and the
   messages between domains an eighth each, the GIF a twelfth, VU1's dispatch a fifteenth.
@@ -257,8 +257,41 @@ What it says:
   against 0.41. The excess there is VIF1 and the machinery of keeping its time, 0.35, for
   work PCSX2 does inside its EE's 0.40.
 - **In Gran Turismo 4 our VU1 takes three times PCSX2's,** 0.44 against 0.13. That's a
-  particular thing and not the design's grain, and it hasn't been looked into: the one lead
-  here that is small enough to follow.
+  particular thing and not the design's grain: the one lead here small enough to follow,
+  and followed below.
+
+### Gran Turismo 4's VU1 code, looked into 2026-12-01
+
+Counted with probes since removed: Gran Turismo 4's VU1 runs 71 million cycles a guest
+second and Shadow of the Colossus's 167 million, so its compiled code takes about 4 ns of
+the host's time a cycle against 2. Its hottest region, the program entered at `0x1C50`, was
+81 KB of host code for 204 pairs, 400 bytes a pair, where Shadow of the Colossus's hottest
+has 210. What makes it fat is what the program is: three fifths of its pairs are arithmetic
+(Shadow of the Colossus's, a fifth), and it tests the clipping and MAC flags every few
+pairs, so nearly half its pairs wrote an entry to the flags history, each with the status
+worked out first. A larger limit on a region's blocks (128 for 32) changed nothing.
+
+**The history holding only what's read** (`5e95a41`): an entry now holds only the flags the
+tests that can pick it read, clipping, MAC or status, and with the lazy flags arithmetic
+makes its flags only for a MAC or status test. Exact, and every frame as it was.
+
+| Realtime | Before | After |
+|---|---|---|
+| Gran Turismo 4: its hottest region; all its VU1 code | 81 KB; 1,547 KB | 70 KB; 1,411 KB |
+| Gran Turismo 4: graphics side, the run | 0.76, 1.31 | 0.73, 1.27 |
+| Shadow of the Colossus: graphics side, the run | 0.92, 1.19 | 0.88, 1.18 |
+| Katamari Damacy: graphics side, the run | 0.39, 0.47 | 0.31, 0.39 |
+
+So the lead gave Gran Turismo 4 about 4% of its graphics side, Shadow of the Colossus 5%
+and Katamari Damacy a fifth, 214% to 254% of real speed; and it doesn't close the distance
+to PCSX2's 0.13, which is that program's arithmetic and flags done at a few instructions
+each where ours takes forty operations for an arithmetic instruction with its flags.
+
+**And it found a flaw in the reference.** The narrower entries made the JIT and the
+interpreter disagree on one random program in a million and a quarter checks: the history is
+a ring of eight entries placed by their stamps, and after a long wait for Q or P a newer
+entry took the place of the one a flag test should have seen, in the interpreter too. Fixed
+in `0cfac6b`, with a test ([discoveries.md](discoveries.md)).
 
 ## Stages
 
@@ -283,6 +316,7 @@ marked:
 | Katamari | 0.66 | 0.24 | 0.51* | 0.08 | 0.05 | 0.25 | 0.10 |
 | the same on 2026-11-30, before its list flew | 0.56 | 0.18 | 0.41* | 0.09 | 0.06 | 0.24 | 0.10 |
 | and with its list in flight | 0.47 | 0.16 | 0.40* | 0.09 | 0.05 | 0.23 | 0.10 |
+| and the flags history holding only what's read | 0.39 | 0.17 | 0.31* | 0.09 | 0.05 | 0.23 | 0.10 |
 | Disgaea | 0.19 | 0.08 | 0.02 | 0.06 | 0.04 | 0.09 | 0.12* |
 | Sonic | 0.26 | 0.19* | 0.02 | 0.04 | 0.00 | 0.08 | 0.11 |
 | FFX's film | 0.78 | 0.58* | 0.29 | 0.23 | 0.12 | 0.24 | 0.13 |
@@ -295,6 +329,7 @@ marked:
 | and image data in runs | 1.36 | 0.88* | 0.80 | 0.77 | 0.46 | 0.86 | 0.15 |
 | and the FPU's branches and unaligned accesses compiled | 1.35 | 0.83 | 0.82 | 0.77 | 0.46 | 0.87* | 0.15 |
 | and VU1's flags only where they're read | 1.29 | 0.81 | 0.77 | 0.76 | 0.46 | 0.87* | 0.16 |
+| and the flags history holding only what's read | 1.27 | 0.82 | 0.73 | 0.78 | 0.47 | 0.87* | 0.15 |
 | Shadow of the Colossus | 1.47 | 0.85 | 1.22* | 0.52 | 0.64 | 0.87 | 0.12 |
 | the same, UNPACKs done whole | 1.40 | 0.85 | 1.12* | 0.53 | 0.63 | 0.86 | 0.12 |
 | and the GS quiet but for its writes | 1.37 | 0.84 | 1.14* | 0.53 | 0.62 | 0.87 | 0.11 |
@@ -304,6 +339,7 @@ marked:
 | and the FPU's branches and unaligned accesses compiled | 1.28 | 0.67 | 1.06* | 0.53 | 0.63 | 0.90 | 0.12 |
 | and VU1's flags only where they're read | 1.22 | 0.67 | 0.93* | 0.54 | 0.62 | 0.92 | 0.12 |
 | and its list in flight (overlap.md, stage 1) | 1.19 | 0.57 | 0.93* | 0.53 | 0.62 | 0.91 | 0.11 |
+| and the flags history holding only what's read | 1.18 | 0.57 | 0.88 | 0.54 | 0.61 | 0.91* | 0.11 |
 | Tekken Tag | 0.73 | 0.69* | 0.13 | 0.23 | 0.26 | 0.40 | 0.11 |
 
 Before that, at `8407059`, drawing was one stage and the longest in both heavy scenes: 1.17 in

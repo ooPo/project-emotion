@@ -53,7 +53,7 @@ The same devices, built three ways ([Three layers](docs/layers.md),
 |---|---|---|---|
 | **Reference**, `--reference` | What the documentation says, simply: interpreters, one order of time, every measured timing | About a tenth of real speed | The console, through the probes |
 | **Playable**, the default | The same work with faster engines: JITs, four domains on threads, the GPU | Past real speed in six of the eight benchmark scenes | The reference, by what games do: the same milestones at about the same times, and the same scenes |
-| **Realtime**, `--realtime` | The playable machine with shortcuts for speed, each a named licence, bounded before it's built | 84% and 76% in the two heaviest scenes, past real speed in the rest | The playable machine, by how far each licence moves a run from it |
+| **Realtime**, `--realtime` | The playable machine with shortcuts for speed, each a named licence, bounded before it's built | 85% and 79% in the two heaviest scenes, past real speed in the rest | The playable machine, by how far each licence moves a run from it |
 
 A saved state moves between the reference and the playable machine, so the playable one can
 take a game to a scene and the reference carry on from there. The playable machine stays the
@@ -111,14 +111,14 @@ the GPU, on 2026-12-01. Speed is guest time over host time, so 100% is real spee
 
 | Scene | Playable | Realtime |
 |---|---|---|
-| Disgaea, the title's demo battle | 497% | 563% |
-| Sonic the Hedgehog, Green Hill Zone | 371% | 403% |
-| Tekken Tag Tournament, a fight | 133% | 135% |
-| Katamari Damacy, the first level | 126% | 214% |
-| Final Fantasy X, the blitzball film | 122% | 148% |
-| Final Fantasy X, the ruins | 113% | 146% |
-| Gran Turismo 4, a race | 62% | 76% |
-| Shadow of the Colossus, the opening | 51% | 84% |
+| Disgaea, the title's demo battle | 498% | 540% |
+| Sonic the Hedgehog, Green Hill Zone | 372% | 411% |
+| Tekken Tag Tournament, a fight | 133% | 134% |
+| Katamari Damacy, the first level | 131% | 254% |
+| Final Fantasy X, the blitzball film | 122% | 149% |
+| Final Fantasy X, the ruins | 114% | 146% |
+| Gran Turismo 4, a race | 62% | 79% |
+| Shadow of the Colossus, the opening | 52% | 85% |
 
 [Speed](docs/speed.md) has what gave it, what was measured and not taken, where the rest has to
 come from, and the same two heavy scenes in PCSX2 on this machine as a mark: 213% and 512% with

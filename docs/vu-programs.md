@@ -176,7 +176,10 @@ nearly every pair is within four of a block's end, whose history entries the nex
 
 **History only where a test can follow.** A block's last four pairs record their flags only if a
 test may come within four pairs after them on some way through the region's blocks, anywhere the
-region doesn't know what follows counting as a test: 39.2 s to 38.2. Carrying the pending sticky
+region doesn't know what follows counting as a test: 39.2 s to 38.2. Since 2026-12-01 an entry
+holds only the flags those tests read (clipping, MAC or status), so the status is worked out
+only before a status test: 5% off Shadow of the Colossus's graphics side in the realtime machine
+and a fifth off Katamari Damacy's ([speed.md](speed.md), "Gran Turismo 4's VU1 code"). Carrying the pending sticky
 bits from block to block in the frame, so that the status was made only where the code left the
 region, cost more than it saved (39.8 s; `experiments/2026-11-26/vu-status-carried-whole.diff`).
 

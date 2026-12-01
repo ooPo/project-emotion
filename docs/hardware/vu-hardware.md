@@ -342,6 +342,10 @@ How closely it matches each suite is in [accuracy-status.md](../accuracy-status.
 - **EEXP,** within 17 in the last place, and ESIN's one result in 480.
 - **Why VU0's program shows busy for different times** by how it was started: 515, 466 or 342
   cycles.
+- **The flags a test sees after a wait for Q or P.** The four-cycle rule is measured with
+  gaps of plain pairs; that a test within three pairs after a WAITQ or a second DIV sees the
+  flags from just before the wait is the rule carried over, not asked of the console. The
+  emulator got this wrong until 2026-12-01 ([discoveries.md](../discoveries.md)).
 - **XGKICK with the GIF busy,** on PATH3 or with a second XGKICK waiting; and whether PATH1's
   pace is the GS's or the GIF's, with packets the GS takes more slowly.
 - **VU0's extra 46 cycles in some programs,** and what VU0 does with the EFU's instructions
