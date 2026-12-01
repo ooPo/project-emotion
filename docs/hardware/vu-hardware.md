@@ -225,10 +225,18 @@ arithmetic.
   what RSQRT gives, in 4,000 inputs each without one difference, and the times agree, each the
   divider's own plus 5 cycles (ERSADD is ESADD's 11 and DIV's 7, ELENG ESADD's and SQRT's 7,
   ERLENG ESADD's and RSQRT's 13).
-- **EATAN isn't the manual's series over its whole range.** That series, in t = (x − 1)/(x + 1),
-  is only near for x near 1, where a PS2's EATAN is within a few in the last place everywhere,
-  so it must reduce the argument some other way; the host's atan is nearer (and atan2 for the
-  EATANxy and EATANxz).
+- **EATAN is the manual's series, summed wider than a float.** π/4 + T1·t + … + T8·t¹⁵ with
+  t = (x − 1)/(x + 1), π/4 first and the terms from the lowest
+  (`experiments/models/eatan-sweep.py`, 4,500 inputs from 2^-12 to 2^12, 2026-12-02). Below
+  x = 1 the series cancels against π/4, and a PS2's result is the true arctangent only to a
+  step or two of π/4's own last place: at x = 2^-12 it's 1.4 parts in 4,096 out. That
+  rules out any other reduction of the argument, which this page used to suppose. But the sum
+  isn't single precision: small results aren't whole steps of 2^-24, EATAN(1), where t is 0,
+  is `0x3F490FDA`, a step under the manual's π/4 of `0x3F490FDB`, and EATAN(0) is exactly
+  230 × 2^-31. In single precision with the console's own division for t, the best order of
+  evaluation gives 1,049 of 1,999 results for x above 1 exactly, where the host's arctangent
+  gives 175, and hardly any below 1. How wide the sum is, and the constants' bits past the
+  manual's 24, aren't measured yet.
 
 ## The divider
 
@@ -341,8 +349,10 @@ How closely it matches each suite is in [accuracy-status.md](../accuracy-status.
   ERSQRT, ERSADD, ERLENG, ESQRT and ELENG, and the EE FPU's DIV.S, SQRT.S and RSQRT.S, are the
   truncated result or one more, and which isn't known past a carry-save model that makes a
   PS2's exceptions and others besides.
-- **How EATAN reduces its argument**, near everywhere where the manual's series is near only
-  around 1.
+- **How wide EATAN's sum is,** and its constants past their 24th bit: the series is the
+  manual's and the arithmetic isn't a float's ("The EFU's results"). EATANxy and EATANxz take
+  y and x apart, so t = (y − x)/(y + x) can be set to any value exactly, a power of two
+  among them, which would read the constants off a bit at a time. Not yet asked.
 - **EEXP,** within 17 in the last place, and ESIN's one result in 480.
 - **Why VU0's program shows busy for different times** by how it was started: 515, 466 or 342
   cycles.

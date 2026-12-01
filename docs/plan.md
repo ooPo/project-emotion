@@ -85,7 +85,9 @@ the "Open" section of its page in `hardware/`.
 - Two places a second implementation showed this emulator behind the console
   ([pcsx2-compared.md](hardware/pcsx2-compared.md)): AA1's coverage, whose last step is still
   open after 2026-12-02's change (`antialiased` 383 pixels off to 145), and EATANxy's and
-  EATANxz's last bits, to be taken up by asking the console for more inputs. And its IPU beside the console's, which the probe as it is can't score.
+  EATANxz's last bits. Asked of the console on 2026-12-02: EATAN is the manual's series summed
+  wider than a float ([vu-hardware.md](hardware/vu-hardware.md#the-efus-results)); the width
+  and the constants' low bits are the next thing to measure, through EATANxy with t chosen. And its IPU beside the console's, which the probe as it is can't score.
 - The GS's antialiasing at corners and ends; how depth's 32-bit reciprocal rounds near a half
   (`depth-ramps`); Gouraud colour's last steps on ramps. S / Q, the level of detail and
   bilinear filtering are the console's since 2026-11-28.

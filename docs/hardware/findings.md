@@ -86,7 +86,7 @@ Every finding of the hardware pages, a line each, under the section that has it.
 - ESIN is the manual's series
 - EEXP is near the manual's series
 - Divisions and roots are the divider's
-- EATAN isn't the manual's series over its whole range
+- EATAN is the manual's series, summed wider than a float
 
 **[The divider](vu-hardware.md#the-divider)**
 - It depends on the mantissas alone

@@ -3355,6 +3355,24 @@ emulator's, which is what's left.
 kept answer after a change that's right elsewhere is the hardware saying something else is
 also true.
 
+### EATAN is the manual's series after all, in arithmetic wider than a float
+
+*Measured, 2026-12-02* ([vu-hardware.md](hardware/vu-hardware.md#the-efus-results)). The
+hardware page said a PS2's EATAN couldn't be the manual's series in t = (x − 1)/(x + 1),
+because it was "near everywhere" and the series only near x = 1, and the emulator used the
+host's arctangent. A sweep of 4,500 inputs says the opposite: below x = 1 a PS2's result is
+*wrong* in just the way the series must be, off by a step or two of π/4's last place, which is
+thousands of steps of a small result. The earlier look had measured error in steps of the
+result over inputs mostly above 1, where both look alike.
+
+And three inputs say what the sweep couldn't: EATAN(1) is a step under π/4 as the manual
+prints it, EATAN(0) is 230 × 2^-31 exactly, and no order of evaluation in single precision
+matches more than half the results. The EFU keeps this sum wider than a float.
+
+**Lesson:** an approximation's errors are its signature. Asking where the console is *least*
+accurate found the formula in one run, where comparing how accurate two candidates were had
+picked the wrong one.
+
 ## Still unexplained
 
 Each part's open questions are kept with what's known of it:
