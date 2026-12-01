@@ -67,6 +67,28 @@ constexpr bool vu_lower_reads_flags(VuLowerOp op) {
     // clang-format on
 }
 
+// Which of the three flags a test reads, as bits: FCGET and the FC tests the clipping flag, the
+// FM tests the MAC flag, the FS tests the status flag. None for anything else.
+namespace vu_flag_kind {
+inline constexpr u8 clipping = 1;
+inline constexpr u8 mac = 2;
+inline constexpr u8 status = 4;
+inline constexpr u8 all = clipping | mac | status;
+} // namespace vu_flag_kind
+constexpr u8 vu_lower_flags_read(VuLowerOp op) {
+    // clang-format off
+    switch (op) {
+    case VuLowerOp::Fceq: case VuLowerOp::Fcand: case VuLowerOp::Fcor: case VuLowerOp::Fcget:
+        return vu_flag_kind::clipping;
+    case VuLowerOp::Fmeq: case VuLowerOp::Fmand: case VuLowerOp::Fmor:
+        return vu_flag_kind::mac;
+    case VuLowerOp::Fseq: case VuLowerOp::Fsand: case VuLowerOp::Fsor:
+        return vu_flag_kind::status;
+    default: return 0;
+    }
+    // clang-format on
+}
+
 // FCSET and FSSET, which write the flags directly rather than through the arithmetic's pipeline.
 constexpr bool vu_lower_sets_flags(VuLowerOp op) {
     return op == VuLowerOp::Fcset || op == VuLowerOp::Fsset;

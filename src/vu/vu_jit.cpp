@@ -16,6 +16,7 @@
 #include <cstring>
 #include <new>
 #include <optional>
+#include <tuple>
 #include <type_traits>
 
 namespace {
@@ -642,46 +643,47 @@ std::vector<std::unique_ptr<VuJit::Block>> VuJit::compile(u32 pc, std::span<cons
         return blocks;
     }
 
-    // Whether a flag test may come within the first `within` pairs from the start of part
-    // `index`, following the region's blocks; anywhere the region doesn't know what comes next,
-    // one may.
-    const auto tests_within = [&](auto& self, u32 index, u32 within) -> bool {
+    // Which flags (vu_flag_kind) a test may read within the first `within` pairs from the start
+    // of part `index`, following the region's blocks; anywhere the region doesn't know what
+    // comes next, any of them.
+    const auto tests_within = [&](auto& self, u32 index, u32 within) -> u8 {
         const Part& part = parts[index];
         const u32 looked = std::min(within, part.shape.pairs);
+        u8 kinds = 0;
         for (u32 n = 0; n < looked; ++n) {
             const u32 at = part.pc + n * vu_pair_size;
             const u32 lower = word_at(code, at);
             const u32 upper = word_at(code, at + 4);
-            if (vu_pair_has_lower(lower, upper) && vu_lower_reads_flags(decode_vu_lower(lower))) {
-                return true;
+            if (vu_pair_has_lower(lower, upper)) {
+                kinds |= vu_lower_flags_read(decode_vu_lower(lower));
             }
         }
         if (within <= part.shape.pairs) {
-            return false;
+            return kinds;
         }
         if (part.shape.next_count == 0) {
-            return true; // XGKICK, the E bit, a jump, or the interpreter's pairs
+            return vu_flag_kind::all; // XGKICK, the E bit, a jump, or the interpreter's pairs
         }
         for (u32 k = 0; k < part.shape.next_count; ++k) {
             const auto found = part_at.find(part.shape.next[k]);
-            if (found == part_at.end() || self(self, found->second, within - part.shape.pairs)) {
-                return true;
-            }
+            kinds |= found == part_at.end() ? vu_flag_kind::all
+                                            : self(self, found->second, within - part.shape.pairs);
         }
-        return false;
+        return kinds;
     };
-    // For the pair d from part `index`'s end, whether a test may come within 5 - d pairs after
-    // the block, as bit d - 1.
+    // For the pair d from part `index`'s end, the flags a test may read within 5 - d pairs after
+    // the block, three bits for each d from bit 3 * (d - 1).
     const auto tested_after = [&](u32 index) {
         const Shape& shape = parts[index].shape;
         u32 bits = 0;
         for (u32 d = 1; d <= 4; ++d) {
-            bool tested = shape.next_count == 0;
-            for (u32 k = 0; k < shape.next_count && !tested; ++k) {
+            u8 kinds = shape.next_count == 0 ? vu_flag_kind::all : 0;
+            for (u32 k = 0; k < shape.next_count; ++k) {
                 const auto found = part_at.find(shape.next[k]);
-                tested = found == part_at.end() || tests_within(tests_within, found->second, 5 - d);
+                kinds |= found == part_at.end() ? vu_flag_kind::all
+                                                : tests_within(tests_within, found->second, 5 - d);
             }
-            bits |= tested ? 1u << (d - 1) : 0;
+            bits |= static_cast<u32>(kinds) << (3 * (d - 1));
         }
         return bits;
     };
@@ -800,29 +802,29 @@ void VuJit::compile_pairs(Builder& b, VuLowerCompiler& lowers, u32 pc, const Sha
     // each pair takes a cycle at least, is one of the four pairs before it. So a pair's flags go
     // into the history only where a test follows within four pairs, or the block ends within
     // four, after which the next block or the interpreter may test them. The others' entries
-    // could never be picked.
-    std::vector<bool> flags_read(pairs, false);
+    // could never be picked. And an entry holds only the flags those tests read
+    // (vu_flag_kind): a test picks an entry by its stamp and reads its own flag from it.
+    std::vector<u8> flags_read(pairs, 0);
     for (u32 index = 0; index < pairs; ++index) {
         const u32 lower = word_at(code, pc + index * vu_pair_size);
         const u32 upper = word_at(code, pc + index * vu_pair_size + 4);
-        if (vu_pair_has_lower(lower, upper) && vu_lower_reads_flags(decode_vu_lower(lower))) {
-            for (u32 before = index >= 4 ? index - 4 : 0; before < index; ++before) {
-                flags_read[before] = true;
-            }
+        const u8 kinds =
+            vu_pair_has_lower(lower, upper) ? vu_lower_flags_read(decode_vu_lower(lower)) : 0;
+        for (u32 before = index >= 4 ? index - 4 : 0; kinds != 0 && before < index; ++before) {
+            flags_read[before] |= kinds;
         }
     }
     // The last four pairs' flags may be tested by what comes after the block, as far as the
-    // region knows: `tested_after` has bit d - 1 set if a test may come within 5 - d pairs of
-    // the block's end, which the pair d from the end needs.
+    // region knows: `tested_after` has, in three bits from bit 3 * (d - 1), the flags a test
+    // may read within 5 - d pairs of the block's end, which the pair d from the end needs.
     for (u32 d = 1; d <= 4 && d <= pairs; ++d) {
-        if (((tested_after >> (d - 1)) & 1) != 0) {
-            flags_read[pairs - d] = true;
-        }
+        flags_read[pairs - d] |= static_cast<u8>((tested_after >> (3 * (d - 1))) & 7);
     }
 
     // With lazy flags (use_lazy_vu_flags()), VU1's compiled arithmetic instruction makes its flags
     // only if a history entry that may be read holds them: its own pair's, or a later pair's
-    // before the next such instruction. Whatever else lies between may make flags or none, so
+    // before the next such instruction, and a test of the MAC or status flag may read it: the
+    // clipping flag isn't arithmetic's. Whatever else lies between may make flags or none, so
     // what's wanted stays wanted across it, and the block's last always makes them, for what
     // follows the block. Not VU0's: the EE reads its status after a program, sticky bits and
     // all, and Katamari Damacy's EE did half as much work again without them.
@@ -830,7 +832,8 @@ void VuJit::compile_pairs(Builder& b, VuLowerCompiler& lowers, u32 pc, const Sha
     if (lazy_vu_flags() && !vu1_window_) {
         bool wanted = true;
         for (u32 index = pairs; index-- > 0;) {
-            wanted = wanted || flags_read[index];
+            wanted =
+                wanted || (flags_read[index] & (vu_flag_kind::mac | vu_flag_kind::status)) != 0;
             if (vu_arithmetic_of(word_at(code, pc + index * vu_pair_size + 4))) {
                 flags_needed[index] = wanted;
                 wanted = false;
@@ -976,16 +979,23 @@ void VuJit::compile_pairs(Builder& b, VuLowerCompiler& lowers, u32 pc, const Sha
         // as VuCore::record_flags() does it, stamped with the cycle the pair ends on.
         const Value ended = b.binary(Op::Add, b.cycle(), b.constant(1));
         b.set_cycle(ended);
-        if (!flags_read[index]) {
+        const u8 kinds = flags_read[index];
+        if (kinds == 0) {
             continue;
         }
-        b.write_status();
+        if ((kinds & vu_flag_kind::status) != 0) {
+            b.write_status();
+        }
         const Value entry =
             b.binary(Op::Add, b.add({.op = Op::StateAddr, .imm = static_cast<u64>(history_offset)}),
                      b.binary(Op::Shl, b.binary(Op::And, ended, b.constant(7)), b.constant(5)));
         b.store_at(entry, ended, 8);
-        for (const auto& [from, to] :
-             {std::pair{mac_offset, 8}, {status_offset, 12}, {clipping_offset, 16}}) {
+        for (const auto& [from, to, kind] : {std::tuple{mac_offset, 8, vu_flag_kind::mac},
+                                             {status_offset, 12, vu_flag_kind::status},
+                                             {clipping_offset, 16, vu_flag_kind::clipping}}) {
+            if ((kinds & kind) == 0) {
+                continue;
+            }
             b.store_at(b.binary(Op::Add, entry, b.constant(static_cast<u64>(to))), b.load(from, 4),
                        4);
         }
