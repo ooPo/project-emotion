@@ -10,7 +10,7 @@ Four things to know first.
 - **One console.** Everything was measured on a single SCPH-30001 (GS revision 0x15, BIOS
   v1.10; [the console](README.md#the-console)). A table or a constant may be that machine's
   and not every PS2's. Nothing has been checked on a second.
-- **The console's answers are in the repository,** in `tests/hardware/results`, 268 suites of
+- **The console's answers are in the repository,** in `tests/hardware/results`, 269 suites of
   them, with the commands that asked for each. Every script below takes `--offline` to compare
   an emulator's replay with them, no console needed, and without it asks a PS2 running
   ps2link again. The file formats are in
@@ -173,16 +173,19 @@ it).
 
 ### Antialiasing, as far as it's known
 
-AA1's coverage is a distance across the edge's minor axis, not an area, and is written as
-the pixel's alpha. Without ABE the GS blends all the same, by ALPHA with coverage as the
-source's alpha. With ABE, coverage replaces an alpha of exactly 0x80 on the edges and nothing
-else. The fringe is tested against Z and doesn't write it; a line with AA1 writes no Z at
-all.
+AA1's coverage is a distance across the edge's minor axis, not an area. Each edge of a
+triangle has a fringe: the one pixel nearest outside it at each place along its major axis,
+a pixel past each end, where that pixel passes the other two edges' tests. Without ABE the
+coverage is the pixel's alpha, before the alpha test: tested, blended by as ALPHA says, and
+written. With ABE, coverage replaces an alpha of exactly 0x80 on the edges and nothing else,
+and a fringe pixel that covers nothing still blends by its own alpha. The fringe is tested
+against Z and doesn't write it; a line with AA1 writes no Z at all.
 
-- **In PCSX2:** as close as here, and on `antialiased` closer: 108 pixels off against this
-  emulator's 383. Its coverage is the better place to start from.
-- **Open, and it matters:** a line's coverage to its last step, and how corners and ends are
-  decided. The suites are within 1% and not exact.
+- **In PCSX2:** which pixels are drawn is its rule, read from its software renderer and
+  taken here; it bears out on the console to within 4 pixels of two suites.
+- **Open, and it matters:** the coverage's last step, which neither emulator has, most of all
+  along edges through pixel centres. The suites are within 1% and not exact.
+- **Check:** `antialiased`, `antialiased-2`, `antialiased-whole`.
 
 ## The IPU
 
@@ -285,7 +288,7 @@ Without a console, in this repository:
 
 ```sh
 scripts/gs-probe --offline --only stq-grid       # one suite against the kept answers
-scripts/accuracy-status                           # all 268, into docs/accuracy-status.md
+scripts/accuracy-status                           # all 269, into docs/accuracy-status.md
 python3 docs/hardware/tables/gs_texturing.py --check
 ```
 

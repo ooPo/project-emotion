@@ -2,7 +2,7 @@
 
 Every finding of the hardware pages, a line each, under the section that has it. Written by `scripts/hardware-index` from the pages themselves: don't edit it by hand. What isn't understood is in each page's "Open" list, and which findings were looked for elsewhere is in [README.md](README.md#what-was-looked-for-elsewhere).
 
-254 findings in all.
+256 findings in all.
 
 ## The EE
 
@@ -153,7 +153,7 @@ Every finding of the hardware pages, a line each, under the section that has it.
 
 ## The GS
 
-[gs-hardware.md](gs-hardware.md), 66 findings.
+[gs-hardware.md](gs-hardware.md), 68 findings.
 
 **[Memory, registers and display](gs-hardware.md#memory-registers-and-display)**
 - The manual's pixel storage tables are the specification
@@ -234,8 +234,10 @@ Every finding of the hardware pages, a line each, under the section that has it.
 
 **[Antialiasing](gs-hardware.md#antialiasing)**
 - Coverage is a distance across the minor axis, not an area
+- Exactly on a centre
+- Ends and corners
 - A line spreads across its minor axis
-- Without ABE, AA1 blends all the same, by ALPHA, with coverage as the pixel's alpha
+- Coverage stands in for alpha before the alpha test
 - With ABE, coverage replaces an alpha of exactly 0x80 on the edges, and nothing else
 - The fringe is tested against Z but doesn't write it
 - A line with AA1 writes no Z at all

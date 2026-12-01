@@ -69,7 +69,7 @@ All are built as far as the table says; what each left undone is under "Open" be
 | M7 | Speed and extensions | The EE JIT, held to the interpreter by differential tests |
 | M8 | The PS2 as a network | Units on their own clocks that meet only at links, in place of a global clock ([history/starting-over.md](history/starting-over.md)) |
 | M9 | Several times real speed | The VU JIT, the Vulkan GS, linked blocks, the IR and its AArch64 back end, VU1's programs compiled whole, the realtime machine and its ten licences ([speed.md](speed.md)) |
-| M10 | Held to the hardware | Probes for the GS, GIF, VIF, VUs, IPU, IOP, SPU2 and the CPUs' timing, 268 suites of the console's answers kept, 179 matched fully ([accuracy-status.md](accuracy-status.md)) |
+| M10 | Held to the hardware | Probes for the GS, GIF, VIF, VUs, IPU, IOP, SPU2 and the CPUs' timing, 269 suites of the console's answers kept, 179 matched fully ([accuracy-status.md](accuracy-status.md)) |
 | M11 | Three layers | The reference, the playable emulator held to it by outcomes, and the EE's measured timing ([layers.md](layers.md)) |
 
 ## Open
@@ -80,12 +80,12 @@ the "Open" section of its page in `hardware/`.
 
 **Accuracy, which comes first:**
 
-- The 89 suites that don't match the console fully: 49 of the GS's drawing, 20 of the VUs', 5
+- The 90 suites that don't match the console fully: 50 of the GS's drawing, 20 of the VUs', 5
   of the IPU's, and the rest.
 - Two places PCSX2 2.8.2 is closer to the console than this emulator
-  ([pcsx2-compared.md](hardware/pcsx2-compared.md)): AA1's coverage (108 pixels off in
-  `antialiased` against 383 here) and EATANxy's and EATANxz's last bits. Its code is the place
-  to start for both. And its IPU beside the console's, which the probe as it is can't score.
+  ([pcsx2-compared.md](hardware/pcsx2-compared.md)): AA1's coverage and EATANxy's and EATANxz's last bits. AA1's choice of pixels was taken from
+  it on 2026-12-02 (`antialiased` 383 pixels off to 145, where PCSX2 has 108); what's left is
+  the coverage's last step, which neither has. Its EATAN is still to read. And its IPU beside the console's, which the probe as it is can't score.
 - The GS's antialiasing at corners and ends; how depth's 32-bit reciprocal rounds near a half
   (`depth-ramps`); Gouraud colour's last steps on ramps. S / Q, the level of detail and
   bilinear filtering are the console's since 2026-11-28.

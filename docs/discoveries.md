@@ -3326,6 +3326,33 @@ textures' wrap. That was expected from reading its source. Three things weren't:
 an afternoon and should have come before the fitting, not after: it says what's new, which is
 what's worth writing up, and where the answer already exists.
 
+### AA1's fringe, from PCSX2's source: which pixels, and the alpha test
+
+*Read and then measured, 2026-12-02* ([gs-hardware.md](hardware/gs-hardware.md#antialiasing)).
+PCSX2's software renderer scored better than this emulator on `antialiased`, so its edge code
+was read. Its coverage is this page's too, a distance across the minor axis. What differed
+was which pixels are drawn, and three things came of it:
+
+- **Zero isn't nothing.** This emulator dropped a fringe pixel whose coverage rounded to 0.
+  With ABE and an alpha of its own such a pixel blends at full strength, coverage playing no
+  part: every one dropped was a pixel missing. With them kept, and a corner settled by the
+  other two edges' tests, the blended cells of the two suites went from 180 pixels wrong
+  to 4.
+- **Coverage is the alpha the alpha test sees.** Keeping those pixels made PS2SDK's cube
+  worse by a word, which looked like the rule failing. The cube draws under an alpha test
+  against 0: on a PS2 the pixels that cover nothing fail it and are left alone. Moved ahead
+  of the test, the frame went from 50 words wrong to 45. PCSX2 does this too.
+- **A line's coverage stops at 127.**
+
+A new suite, `antialiased-whole`, puts edges and lines exactly through pixel centres, which
+random vertices hardly ever do, and an alpha test on the fringe: 1,519 of its pixels were
+wrong before and 694 are now. It also shows the coverage's last step isn't either
+emulator's, which is what's left.
+
+**Lesson:** the one suite that got worse was the best evidence of the day. A regression in a
+kept answer after a change that's right elsewhere is the hardware saying something else is
+also true.
+
 ## Still unexplained
 
 Each part's open questions are kept with what's known of it:

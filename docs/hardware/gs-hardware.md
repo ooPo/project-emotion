@@ -481,25 +481,41 @@ Each as the manual says, apart from what's above:
 
 ### Antialiasing
 
-AA1, PRIM's bit 7. The rules below are close and not complete: see "not known".
+AA1, PRIM's bit 7. The rules below are close and not complete: see "not known". Which pixels
+make a triangle's fringe is as PCSX2's software renderer chooses them, read from its source on
+2026-12-02 after it scored better than this page's rule had
+([pcsx2-compared.md](pcsx2-compared.md)), and borne out on the console since.
 
 - **Coverage is a distance across the minor axis, not an area.** A triangle's pixels whose
-  centres are inside it cover 128. It also draws the pixels whose centres are less than a pixel
-  outside an edge, measured across the edge's minor axis (along x for an edge steeper than 45°,
-  along y otherwise), beside the edge's run along its major axis; each covers 128 + 128·d,
-  rounded down, d being that negative distance, from the edge it's furthest outside.
-- **A line spreads across its minor axis.** For each column (or row) the line draws, every pixel
-  whose centre is less than a pixel from the line across its minor axis is drawn, covering
-  about 128 − 128·|d|: two pixels, or one where the line passes through a centre.
-- **Without ABE, AA1 blends all the same, by ALPHA, with coverage as the pixel's alpha.** It's
-  ALPHA's own A, B, C and D that are used, with the coverage where the source's alpha would be,
-  the destination's alpha or FIX where C names them, and COLCLAMP after. With ALPHA left at
-  (Cs − Cd)·As + Cd each pixel becomes (Cs − Cd)·coverage >> 7 + Cd. The coverage is written as
-  alpha, 0x80 inside, whatever the vertex alpha.
+  centres are inside it cover 128. Each edge also has a fringe: at each place along the edge's
+  major axis (x for an edge shallower than 45°, y otherwise), the one pixel whose centre is
+  nearest outside it across the other axis. It covers 128 less 128 times that distance,
+  rounded down.
+- **Exactly on a centre.** A centre exactly on an edge that isn't a top or left one isn't the
+  triangle's own pixel, and is that edge's fringe there, at full cover. Outside a top or left
+  edge, the pixel a whole pixel away is the fringe, covering nothing, and is drawn all the
+  same: with ABE and an alpha of its own it blends at full strength, so a level top edge
+  through a row of centres draws the whole row above it.
+- **Ends and corners.** An edge's run goes a pixel past each of its ends along its major
+  axis, and a fringe pixel must pass the other two edges' own tests, the top-left rule
+  included. That settles the corners: nothing is drawn beyond a corner along an edge's
+  extension. Across, the fringe keeps within the whole pixels around the triangle's least and
+  greatest x; down, within a pixel of its least and greatest y.
+- **A line spreads across its minor axis.** For each column (or row) the line draws, the two
+  pixels whose centres are within a pixel of the line across its minor axis are drawn, each
+  covering 128 less 128 times its distance, rounded down and held to 127: a line through a
+  centre covers 127 of that pixel, and nothing of the pixel a whole pixel above or to the
+  right, which is drawn all the same.
+- **Coverage stands in for alpha before the alpha test.** Without ABE the coverage is the
+  pixel's alpha: tested by the alpha test, blended by as ALPHA says (its own A, B, C and D,
+  the destination's alpha or FIX where C names them, COLCLAMP after), and written. With ALPHA
+  left at (Cs − Cd)·As + Cd each pixel becomes (Cs − Cd)·coverage >> 7 + Cd. PS2SDK's cube
+  draws under a test of alpha against 0, and a PS2 leaves alone the fringe pixels that cover
+  nothing.
 - **With ABE, coverage replaces an alpha of exactly 0x80 on the edges, and nothing else.** The
-  extra pixels are drawn, and every pixel blends as ALPHA says with its own alpha and writes it,
-  as without AA1; except that an edge's pixel whose alpha is 0x80, as an opaque texture's is,
-  blends with its coverage and writes that.
+  fringe is drawn, and every pixel blends as ALPHA says with its own alpha and writes it, as
+  without AA1; except that an edge's pixel whose alpha is 0x80, as an opaque texture's is,
+  takes its coverage.
 - **The fringe is tested against Z but doesn't write it.**
 - **A line with AA1 writes no Z at all**, where a triangle's own pixels do.
 - **Points and sprites ignore AA1.**
@@ -516,11 +532,20 @@ over a cleared frame, where the alpha written is each pixel's coverage):
   152 and 128 in 97. "127 less the distance in 128ths, cut down" gives 6,310 of 6,572 pixels and
   "128 less it" 6,178; neither is the rule.
 
-*Held by* `antialiased`, `antialiased-2`, `z-antialiased-2`, `game-primitives`, and PS2SDK's
-cube as a whole frame.
+*Held by* `antialiased`, `antialiased-2`, `z-antialiased-2`, `antialiased-whole` (edges and
+lines through pixel centres, and the alpha test), `game-primitives`, and PS2SDK's cube as a
+whole frame. With ABE and an alpha of its own, where only which pixels are drawn shows, every
+pixel of the first two but 4 matches; the coverage itself is right in most pixels and a step
+off in the rest: 145 pixels of `antialiased`, 491 of `antialiased-2`, most of those in its
+Gouraud and fogged triangles, and 694 of `antialiased-whole`.
 
-*Not known:* a line's coverage to its last step; how a triangle's corners and a line's ends are
-decided; whether a line's pixels are tested against Z.
+*Not known:* the coverage to its last step. "128 times the cover, rounded down" is a step
+high in some of a triangle's fringe pixels, and "65,535 times it, cut to 7 bits",
+which PCSX2 has, is right in more of one suite and fewer of another. Along edges through
+centres the two differ everywhere, and neither fits: a triangle with every vertex on a whole
+pixel shows 128 and 64 where the second says 127 and 63, and a right triangle along rows and
+columns of centres doesn't. Upright lines through centres cover 128 under an alpha test where
+level ones cover 127. Whether a line's pixels are tested against Z.
 
 ### FIX
 
@@ -572,8 +597,9 @@ though FINISH arrives.
 - **Texture coordinates off by one in a few pixels,** under bilinear filtering and the region
   modes.
 - **Z, fog and texture coordinates along lines.**
-- **How AA1 works a line's coverage out to its last step, and decides a triangle's corners and a
-  line's ends** ("Antialiasing"); whether an AA1 line's pixels are tested against Z.
+- **AA1's coverage to its last step,** on lines and on a triangle's fringe, and most of all
+  where an edge runs exactly through pixel centres ("Antialiasing"); whether an AA1 line's
+  pixels are tested against Z.
 - **What a transfer in format 0x3F writes,** and where.
 - **Why a read back stops working after sprites drawn past the window's right edge.**
 - **PAL's and 240p's timing,** untested.

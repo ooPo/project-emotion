@@ -694,7 +694,8 @@ bool line_draws(Primitive p, int x, int y) {
 
 // AA1's coverage of a pixel a line doesn't draw itself, of 128, as the software renderer has
 // it: each pixel within one of the line across its minor axis, from its centre, where the line
-// draws a pixel at that column or row.
+// draws a pixel at that column or row; and the one a whole pixel above or right of a line
+// through a centre, which covers nothing and is drawn all the same. -1 where it draws none.
 int line_coverage(Primitive p, int x, int y) {
     const bool x_major = p.line_x_major != 0;
     const int c = x_major ? x : y;
@@ -703,7 +704,7 @@ int line_coverage(Primitive p, int x, int y) {
     int64_t e_major = (x_major ? p.line_x1 : p.line_y1) - m0;
     int64_t e_minor = (x_major ? p.line_y1 : p.line_x1) - n0;
     if (e_major == 0) {
-        return 0;
+        return -1;
     }
     if (e_major < 0) {
         e_major = -e_major;
@@ -716,19 +717,34 @@ int line_coverage(Primitive p, int x, int y) {
         drawn = drawn || (x_major ? line_draws(p, c, int(j)) : line_draws(p, int(j), c));
     }
     if (!drawn) {
-        return 0;
+        return -1;
     }
     const int64_t distance = 16 * int64_t(x_major ? y : x) * e_major - minor;
     const int64_t magnitude = distance < 0 ? -distance : distance;
-    if (magnitude >= 16 * e_major) {
-        return 0;
+    if (magnitude > 16 * e_major || (magnitude == 16 * e_major && distance < 0)) {
+        return -1;
     }
-    return int(floor_divide(128 * e_major - 8 * magnitude, e_major));
+    // A line's coverage has 7 bits: through a centre it's 127, not 128.
+    return min(127, int(floor_divide(128 * e_major - 8 * magnitude, e_major)));
 }
 
-// AA1's coverage of a pixel outside a triangle, of 128, as the software renderer's draw_fringe():
-// within one pixel outside an edge, across its minor axis, beside its run along its major axis.
+// AA1's coverage of a pixel outside a triangle, of 128, as the software renderer's
+// draw_antialiased(): for each edge, the pixel nearest outside it across its minor axis, at each
+// place along its major axis a pixel past each end, where the pixel passes the other two edges'
+// own tests. -1 where it's no edge's.
 int fringe_coverage(Primitive p, int x, int y) {
+    int64_t least_x = p.edges[0], most_x = p.edges[0], least_y = p.edges[1], most_y = p.edges[1];
+    for (int edge = 1; edge < 3; ++edge) {
+        least_x = min(least_x, int64_t(p.edges[edge * 4]));
+        most_x = max(most_x, int64_t(p.edges[edge * 4]));
+        least_y = min(least_y, int64_t(p.edges[edge * 4 + 1]));
+        most_y = max(most_y, int64_t(p.edges[edge * 4 + 1]));
+    }
+    const int64_t x16 = int64_t(x) * 16, y16 = int64_t(y) * 16;
+    if (x16 < floor_divide(least_x, 16) * 16 || x16 > -floor_divide(-most_x, 16) * 16 ||
+        y16 < least_y - 16 || y16 > most_y + 16) {
+        return -1;
+    }
     int64_t coverage = 128;
     bool beside = false;
     for (int edge = 0; edge < 3; ++edge) {
@@ -741,18 +757,23 @@ int fringe_coverage(Primitive p, int x, int y) {
             continue;
         }
         const int64_t inside = edge_function(p, edge, x, y);
-        if (inside >= 0 || inside <= -16 * major) {
+        // A top or left edge, whose own pixels include a centre exactly on it, has least 0.
+        const bool nearest_outside = p.least[edge] == 0 ? inside < 0 && inside >= -16 * major
+                                                        : inside <= 0 && inside > -16 * major;
+        const int64_t along_edge = steep ? y16 : x16;
+        const int64_t from = steep ? fy : fx, to = from + (steep ? ey : ex);
+        if (!nearest_outside || along_edge < min(from, to) - 16 || along_edge > max(from, to) + 16) {
             continue;
         }
-        const int64_t along_edge = int64_t(steep ? y : x) * 16;
-        const int64_t from = steep ? fy : fx, to = from + (steep ? ey : ex);
-        if (along_edge < min(from, to) || along_edge > max(from, to)) {
+        const int next = (edge + 1) % 3, last = (edge + 2) % 3;
+        if (edge_function(p, next, x, y) < int64_t(p.least[next]) ||
+            edge_function(p, last, x, y) < int64_t(p.least[last])) {
             continue;
         }
         beside = true;
         coverage = min(coverage, floor_divide(2048 * major + 128 * inside, 16 * major));
     }
-    return beside ? int(coverage) : 0;
+    return beside ? int(coverage) : -1;
 }
 
 // The values a primitive gives pixel (x, y), before the pipeline.
@@ -854,6 +875,15 @@ void shade(Primitive p, int x, int y, int step, int coverage, bool fringe) {
         color.rgb = (f.fog * color.rgb + (256 - f.fog) * distant) >> 8;
     }
 
+    // AA1's coverage takes the alpha's place before the alpha test: without ABE always, and
+    // with it on an edge's pixel whose alpha is 0x80.
+    const bool per_pixel_off = (p.flags & PER_PIXEL_BLEND) != 0 && color.a < 0x80;
+    const bool covered = (p.flags & ANTIALIASED) != 0 && (p.flags & BLENDED) == 0;
+    if (covered ||
+        ((p.flags & ANTIALIASED) != 0 && (p.flags & BLENDED) != 0 && fringe && color.a == 0x80)) {
+        color.a = coverage;
+    }
+
     bool write_color = true;
     bool write_alpha = true;
     bool write_depth = (p.flags & DEPTH_WRITE) != 0;
@@ -903,17 +933,7 @@ void shade(Primitive p, int x, int y, int step, int coverage, bool fringe) {
         return;
     }
 
-    const bool per_pixel_off = (p.flags & PER_PIXEL_BLEND) != 0 && color.a < 0x80;
-    // AA1 with ABE: an edge's pixel whose alpha is 0x80 takes its coverage instead.
-    if ((p.flags & ANTIALIASED) != 0 && (p.flags & BLENDED) != 0 && fringe && color.a == 0x80) {
-        color.a = coverage;
-    }
-    const bool covered = (p.flags & ANTIALIASED) != 0 && (p.flags & BLENDED) == 0;
-    if (covered) {
-        // AA1 without ABE blends as ALPHA says all the same, with the coverage where the pixel's
-        // own alpha would be, and writes the coverage as alpha.
-        color.a = coverage;
-    }
+    // AA1 without ABE blends as ALPHA says all the same, by the coverage.
     if (covered || ((p.flags & BLENDED) != 0 && !per_pixel_off)) {
         const ivec4 d = unpack_ct32(destination);
         const int alpha = p.blend_c == 0u ? color.a : (p.blend_c == 1u ? d.a : p.blend_fix);
@@ -955,8 +975,8 @@ void draw_at(const Primitive p, const int x, const int y) {
     if (p.kind == TRIANGLE) {
         for (int edge = 0; edge < 3; ++edge) {
             if (edge_function(p, edge, x, y) < int64_t(p.least[edge])) {
-                const int coverage = antialiased ? fringe_coverage(p, x, y) : 0;
-                if (coverage > 0) {
+                const int coverage = antialiased ? fringe_coverage(p, x, y) : -1;
+                if (coverage >= 0) {
                     shade(p, x, y, step, coverage, true);
                 }
                 return;
@@ -965,7 +985,7 @@ void draw_at(const Primitive p, const int x, const int y) {
     } else if (p.kind == LINE) {
         if (antialiased) {
             const int coverage = line_coverage(p, x, y);
-            if (coverage > 0) {
+            if (coverage >= 0) {
                 shade(p, x, y, step, coverage, true); // An AA1 line writes no Z
             }
             return;

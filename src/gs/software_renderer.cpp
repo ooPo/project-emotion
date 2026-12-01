@@ -286,7 +286,9 @@ private:
             }
             // With AA1, each pixel within one of the line across its minor axis, measured from
             // its centre, covers 128 less 128 times that distance, rounded down (gs-probe's
-            // antialiased).
+            // antialiased). A pixel is drawn even where that comes to nothing, which shows with
+            // ABE, where it blends by its own alpha: so two pixels at each place along the line,
+            // the one a whole pixel above or right of a line through a centre among them.
             const bool x_major = line.x_major;
             const s64 major_a = x_major ? a.x : a.y;
             const s64 minor_a = x_major ? a.y : a.x;
@@ -306,13 +308,12 @@ private:
             for (s64 j = nearest - 1; j <= nearest + 2; ++j) {
                 const s64 distance = 16 * j * e_major - minor;
                 const s64 magnitude = distance < 0 ? -distance : distance;
-                if (magnitude >= 16 * e_major) {
+                if (magnitude > 16 * e_major || (magnitude == 16 * e_major && distance < 0)) {
                     continue;
                 }
-                const s64 coverage = floor_div(128 * e_major - 8 * magnitude, e_major);
-                if (coverage <= 0) {
-                    continue;
-                }
+                // A line's coverage has 7 bits: through a centre it's 127, not 128.
+                const s64 coverage =
+                    std::min<s64>(127, floor_div(128 * e_major - 8 * magnitude, e_major));
                 Fragment g = f;
                 g.x = x_major ? c : static_cast<s32>(j);
                 g.y = x_major ? static_cast<s32>(j) : c;
@@ -436,12 +437,15 @@ private:
         }
     }
 
-    // With AA1, a triangle also draws the pixels whose centres are within one pixel outside an
-    // edge, measured across the edge's minor axis, beside the edge's own run along its major
-    // axis: each covers 128 plus 128 times that (negative) distance, rounded down, from the edge
-    // it's furthest outside. Measured with gs-probe's antialiased: 95% of those pixels exactly,
-    // the rest at the corners. Its own pixels and these go row by row together, as the GPU's
-    // do, which matters where rows share Z (z_folded()).
+    // With AA1, a triangle also draws a fringe: for each edge, at each place along its major
+    // axis, the one pixel whose centre is nearest outside it across its minor axis, covering 128
+    // less 128 times that distance, rounded down, which may be nothing. A centre exactly on an
+    // edge that isn't a top or left one is that edge's pixel there, and one a whole pixel
+    // outside a top or left edge is too. The edge's run goes a pixel past each of its ends, and
+    // the pixel must pass the other two edges' own tests, which is what settles the corners. As
+    // PCSX2's software renderer chooses them, which gs-probe's antialiased suites bear out:
+    // every pixel but one with ABE. Its own pixels and these go row by row together, as the
+    // GPU's do, which matters where rows share Z (z_folded()).
     void draw_antialiased(const GsTriangle& triangle, const GsShading& shading, s32 exponent,
                           Fragment f) {
         const auto& v = p_.vertices;
@@ -455,6 +459,7 @@ private:
             s64 ax, ay, ex, ey, major;
             bool steep;
             s64 low, high; // Its run along its major axis, in sixteenths
+            bool top_left; // A sample exactly on it counts as inside
         };
         std::array<Edge, 3> edges{};
         for (u32 i = 0; i < 3; ++i) {
@@ -471,11 +476,24 @@ private:
             e.major = e.steep ? my : mx;
             e.low = e.steep ? std::min<s64>(from.y, to.y) : std::min<s64>(from.x, to.x);
             e.high = e.steep ? std::max<s64>(from.y, to.y) : std::max<s64>(from.x, to.x);
+            // A top edge is level with the inside below it, a left edge has it to the right: the
+            // third vertex says which.
+            const GsVertex& third = v[(i + 2) % 3];
+            const s64 across = (s64{third.x} - e.ax) * e.ey;
+            const s64 down = (s64{third.y} - e.ay) * e.ex;
+            e.top_left = e.ey == 0 ? third.y > from.y : e.ey > 0 ? across > down : across < down;
         }
-        const s32 x0 = std::min({v[0].x, v[1].x, v[2].x}) / 16 - 1;
-        const s32 x1 = std::max({v[0].x, v[1].x, v[2].x}) / 16 + 1;
-        const s32 y0 = std::max(std::min({v[0].y, v[1].y, v[2].y}) / 16 - 1, scissor_y0_);
-        const s32 y1 = std::min(std::max({v[0].y, v[1].y, v[2].y}) / 16 + 1, scissor_y1_);
+        const s64 least_x = std::min({v[0].x, v[1].x, v[2].x});
+        const s64 most_x = std::max({v[0].x, v[1].x, v[2].x});
+        const s64 least_y = std::min({v[0].y, v[1].y, v[2].y});
+        const s64 most_y = std::max({v[0].y, v[1].y, v[2].y});
+        const s32 x0 = static_cast<s32>(least_x / 16 - 1);
+        const s32 x1 = static_cast<s32>(most_x / 16 + 1);
+        const s32 y0 = std::max(static_cast<s32>(least_y / 16 - 1), scissor_y0_);
+        const s32 y1 = std::min(static_cast<s32>(most_y / 16 + 1), scissor_y1_);
+        const auto inside_of = [&](const Edge& e, s32 x, s32 y) {
+            return (e.ex * (s64{y} * 16 - e.ay) - e.ey * (s64{x} * 16 - e.ax)) * orientation;
+        };
         for (s32 y = y0; y <= y1; ++y) {
             if (!band_.owns(y)) {
                 continue;
@@ -487,27 +505,35 @@ private:
                 const bool own = !span.empty() && x >= span.first && x <= span.last;
                 s64 coverage = 128;
                 bool beside = own;
-                for (const Edge& e : edges) {
-                    if (own) {
-                        break;
-                    }
+                // The fringe keeps to whole pixels around the triangle across, and to a pixel
+                // above and below it.
+                const bool near = s64{x} * 16 >= floor_div(least_x, 16) * 16 &&
+                                  s64{x} * 16 <= -floor_div(-most_x, 16) * 16 &&
+                                  s64{y} * 16 >= least_y - 16 && s64{y} * 16 <= most_y + 16;
+                for (u32 i = 0; i < 3 && !own && near; ++i) {
+                    const Edge& e = edges[i];
                     if (e.major == 0) {
                         continue;
                     }
-                    const s64 inside =
-                        (e.ex * (s64{y} * 16 - e.ay) - e.ey * (s64{x} * 16 - e.ax)) * orientation;
-                    if (inside >= 0 || inside <= -16 * e.major) {
+                    const s64 inside = inside_of(e, x, y);
+                    const bool nearest_outside = e.top_left ? inside < 0 && inside >= -16 * e.major
+                                                            : inside <= 0 && inside > -16 * e.major;
+                    const s64 along_edge = s64{e.steep ? y : x} * 16;
+                    if (!nearest_outside || along_edge < e.low - 16 || along_edge > e.high + 16) {
                         continue;
                     }
-                    const s64 along_edge = s64{e.steep ? y : x} * 16;
-                    if (along_edge < e.low || along_edge > e.high) {
+                    const auto passes = [&](const Edge& other) {
+                        const s64 in = inside_of(other, x, y);
+                        return in > 0 || (in == 0 && other.top_left);
+                    };
+                    if (!passes(edges[(i + 1) % 3]) || !passes(edges[(i + 2) % 3])) {
                         continue;
                     }
                     beside = true;
                     coverage =
                         std::min(coverage, floor_div(2048 * e.major + 128 * inside, 16 * e.major));
                 }
-                if (!beside || coverage <= 0) {
+                if (!beside) {
                     continue;
                 }
                 f.x = x;
@@ -797,6 +823,18 @@ private:
             color = apply_fog(color, f.fog);
         }
 
+        // AA1's coverage takes the alpha's place before the alpha test, not only in the blend:
+        // PS2SDK's cube draws with a test of alpha against 0, and a PS2 leaves alone the pixels
+        // of its fringe that cover nothing (frame-cube). Without ABE the coverage is the alpha,
+        // to test, to blend by as ALPHA says all the same, and to write. With ABE a pixel keeps
+        // its own alpha, except that an edge's pixel whose alpha is 0x80 takes its coverage
+        // (gs-probe's antialiased, and game-primitives' textured cells, whose texture's alpha is
+        // 0x80).
+        const bool per_pixel_off = per_pixel_blend_ && color.a < static_cast<s32>(opaque_alpha);
+        if (antialiased_ && (!p_.blended || (f.fringe && color.a == 0x80))) {
+            color.a = f.coverage;
+        }
+
         bool write_color = true;
         bool write_alpha = true;
         bool write_depth = z_write_;
@@ -841,21 +879,7 @@ private:
             return;
         }
 
-        const bool per_pixel_off = per_pixel_blend_ && color.a < static_cast<s32>(opaque_alpha);
-        // AA1 with ABE blends with the pixel's own alpha, except that an edge's pixel whose alpha
-        // is 0x80 takes its coverage instead, to blend with and to write (game-primitives'
-        // textured cells, whose texture's alpha is 0x80).
-        if (antialiased_ && p_.blended && f.fringe && color.a == 0x80) {
-            color.a = f.coverage;
-        }
-        if (p_.blended && !per_pixel_off) {
-            color = blend(color, unpack_ct32(destination));
-        } else if (antialiased_ && !p_.blended) {
-            // AA1 without ABE blends as ALPHA says all the same, with the coverage where the
-            // pixel's own alpha would be, and writes the coverage as alpha; with ABE it blends
-            // with its own alpha and leaves the coverage out (gs-probe's antialiased, and
-            // game-primitives for ALPHA's part).
-            color.a = f.coverage;
+        if ((p_.blended && !per_pixel_off) || (antialiased_ && !p_.blended)) {
             color = blend(color, unpack_ct32(destination));
         }
 

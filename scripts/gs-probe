@@ -2505,6 +2505,59 @@ def antialiased(seed):
 
 
 
+def antialiased_whole(seed):
+    """AA1 where the random suites hardly go: edges that run exactly through pixel centres, and
+    an alpha test on the fringe. A cell in turn holds a right triangle with two edges along a
+    row and a column of centres, a triangle with every vertex on a whole pixel, a level or
+    upright line through centres, and a line between whole pixels; each flat, and by turns
+    without ABE, with ABE and an alpha that isn't 0x80, with ABE and an alpha of 0x80, and
+    without ABE under an alpha test that passes anything but 0, as PS2SDK's cube draws. A pixel
+    a whole pixel outside a top or left edge covers nothing: whether it's drawn shows with ABE,
+    where it blends by its own alpha, and whether coverage is what the alpha test sees shows
+    under the test."""
+    random_ = random.Random(seed)
+    commands = Commands()
+    setup(commands)
+    random_background(commands, random_, FRAME_PAGE)
+    for index, (x, y) in enumerate(cells()):
+        scissor(commands, x, y, x + CELL - 1, y + CELL - 1)
+        commands.reg(ALPHA_1, 0 | 1 << 2 | 0 << 4 | 1 << 6)  # A = Cs, B = Cd, C = As, D = Cd
+        shape = index % 4
+        variant = (index // 4) % 4
+        # An alpha test that passes all but 0, failing pixels left alone; depth always passes.
+        tested = variant == 3
+        commands.reg(TEST_1, (1 << 16) | (1 << 17) | ((1 | 7 << 1) if tested else 0))
+        kind = LINE if shape >= 2 else TRIANGLE
+        commands.reg(PRIM, kind | AA1 | (BLENDED if variant in (1, 2) else 0))
+        alpha = 0x80 if variant == 2 else random_.choice([v for v in range(1, 256) if v != 0x80])
+        color(commands, random_.randrange(256), random_.randrange(256), random_.randrange(256),
+              alpha)
+        whole = lambda: (x + random_.randrange(2, CELL - 2)) * 16
+        whole_y = lambda: (y + random_.randrange(2, CELL - 2)) * 16
+        if shape == 0:
+            # A right angle at (ax, ay), its legs along a row and a column, either way round.
+            ax, ay = whole(), whole_y()
+            bx = next(v for v in iter(whole, None) if v != ax)
+            cy = next(v for v in iter(whole_y, None) if v != ay)
+            points = [(ax, ay), (bx, ay), (ax, cy)]
+            random_.shuffle(points)
+        elif shape == 1:
+            points = [(whole(), whole_y()) for _ in range(3)]
+        elif shape == 2:
+            ax, ay = whole(), whole_y()
+            if index % 8 < 4:
+                points = [(ax, ay), (next(v for v in iter(whole, None) if v != ax), ay)]
+            else:
+                points = [(ax, ay), (ax, next(v for v in iter(whole_y, None) if v != ay))]
+        else:
+            points = [(whole(), whole_y()) for _ in range(2)]
+        for px, py in points:
+            vertex(commands, px, py)
+    commands.reg(TEST_1, (1 << 16) | (1 << 17))
+    commands.read(FRAME_PAGE, PSMCT32)
+    return commands
+
+
 def antialiased_2(seed):
     """AA1 on every kind of primitive, a kind to a cell in turn: points (eight to a cell), sprites,
     lines and triangles, each flat and opaque, flat and blended, Gouraud, or fogged toward a
@@ -2698,6 +2751,7 @@ SUITES = {
     "reciprocal-sweep": lambda: reciprocal_sweep(0),
     "reciprocal-sweep-2": lambda: reciprocal_sweep(1),
     "antialiased-2": lambda: antialiased_2(46),
+    "antialiased-whole": lambda: antialiased_whole(61),
     "game-primitives-2": lambda: game_primitives(51, GAME_PRIMITIVES_2),
     "game-tests-2": lambda: game_tests(52, GAME_TESTS_2),
     "game-filters-2": lambda: game_filters(53, GAME_FILTERS_2),

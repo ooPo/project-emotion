@@ -70,8 +70,12 @@ bilinear filtering's two cuts (`bilinear-random-texels`).
 **Where PCSX2 is closer to the console than this emulator:**
 
 - `antialiased`: 108 pixels off against this emulator's 383. Its edge coverage, in that
-  suite's triangles and lines, is nearer a PS2's than the rule on this project's GS page,
-  which that page lists as open. Worth reading its code for.
+  suite's triangles and lines, was nearer a PS2's than the rule on this project's GS page.
+  *Read the same day, and taken:* which pixels make a triangle's fringe is now PCSX2's choice
+  here too, and the three antialiasing suites went from 383, 675 and 0 pixels off to 145, 491
+  and 0, where PCSX2 has 108, 1,632 and 27
+  ([gs-hardware.md](gs-hardware.md#antialiasing)). The scores in the tables below are from
+  before that.
 - `lines-2`: every pixel, where this emulator has one wrong, on a diamond's edge.
 
 ## The vector units
