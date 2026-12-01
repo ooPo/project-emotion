@@ -1,0 +1,369 @@
+diff --git a/src/ee/ee_dmac.cpp b/src/ee/ee_dmac.cpp
+index 853c3d4..55f243d 100644
+--- a/src/ee/ee_dmac.cpp
++++ b/src/ee/ee_dmac.cpp
+@@ -1,4 +1,7 @@
+ #include "ee/ee_dmac.h"
++#include <cstdio>
++#include <cstdlib>
++static const bool stops_probe = std::getenv("PS2EMU_STOPS") != nullptr;
+ 
+ #include "common/bits.h"
+ #include "common/usage.h"
+@@ -290,6 +293,11 @@ void EeDmac::start(u32 index) {
+         channel.tag_end = false;
+     }
+ 
++    if (stops_probe) {
++        std::fprintf(stderr, "PS D %llu %u %u %08x %08x\n",
++                     (unsigned long long)(scheduler_.now() / ticks_per_ee_cycle), index, channel.qwc,
++                     channel.madr, channel.chcr);
++    }
+     note_start(index, channel.chcr, ctrl_,
+                bits(channel.chcr, chcr_mode_high, chcr_mode_low) == mode_chain && channel.qwc > 0);
+ 
+@@ -725,6 +733,10 @@ void EeDmac::run(u32 index) {
+ }
+ 
+ void EeDmac::finish(u32 index) {
++    if (stops_probe) {
++        std::fprintf(stderr, "PS F %llu %u\n",
++                     (unsigned long long)(scheduler_.now() / ticks_per_ee_cycle), index);
++    }
+     channels_[index].chcr &= ~chcr_start;
+     stat_ |= 1u << index;
+     publish_signals();
+diff --git a/src/machine/machine.cpp b/src/machine/machine.cpp
+index 37814ec..5536e6a 100644
+--- a/src/machine/machine.cpp
++++ b/src/machine/machine.cpp
+@@ -1,4 +1,7 @@
+ #include "machine/machine.h"
++#include <cstdio>
++#include <cstdlib>
++static const bool stops_probe = std::getenv("PS2EMU_STOPS") != nullptr;
+ 
+ #include "sim/det_log.h"
+ 
+@@ -181,6 +184,10 @@ void Machine::load_state(std::span<const u8> bytes) {
+ u128 RemoteDevice::read_now(u32 address, unsigned bytes) {
+     u128 value{};
+     clock_->synchronize(from_, to_, [&] { value = device_.read(address, bytes); });
++    if (stops_probe && address >= 0x10003000 && address < 0x13000000) {
++        std::fprintf(stderr, "PS R %llu %08x %08x\n",
++                     (unsigned long long)(from_.now() / ticks_per_ee_cycle), address, value.words[0]);
++    }
+     return value;
+ }
+ 
+@@ -214,6 +221,10 @@ void RemoteDevice::write(u32 address, unsigned bytes, u128 value) {
+     for (Polled& polled : polled_) {
+         polled.valid = false; // A write may change what the registers read
+     }
++    if (stops_probe && address >= 0x10003000 && address < 0x13000000) {
++        std::fprintf(stderr, "PS W %llu %08x %08x\n",
++                     (unsigned long long)(from_.now() / ticks_per_ee_cycle), address, value.words[0]);
++    }
+     clock_->synchronize(from_, to_, [&] { device_.write(address, bytes, value); });
+ }
+ 
+@@ -271,6 +282,24 @@ MachineBuilder::RuleQuiet MachineBuilder::quieter_by_rule(const void* follower)
+             [clock, scheduler] { return clock->late_messages(*scheduler); }};
+ }
+ 
++std::function<void(Tick, bool)> MachineBuilder::nearer(const void* follower, Tick latency) {
++    Clock* clock = machine_.clock_.get();
++    Scheduler* scheduler = machine_.schedulers_[domain_of(follower)].get();
++    if (clock == nullptr || scheduler == machine_.schedulers_.front().get()) {
++        return {};
++    }
++    clock->set_near_latency(latency);
++    return [clock, scheduler, window = machine_.window_](Tick now, bool joined) {
++        static int shown = 0;
++        if (false && shown++ < 12) {
++            std::fprintf(stderr, "NEAR now %llu joined %d\n", (unsigned long long)(now / 8), joined ? 1 : 0);
++        }
++        clock->set_near(*scheduler, joined && now != std::numeric_limits<Tick>::max()
++                                        ? (now > window ? now - window : 0)
++                                        : now);
++    };
++}
++
+ std::function<void(bool)> MachineBuilder::quieter_but_for(const void* follower, const void* cause,
+                                                           const std::atomic<Tick>& last_cause,
+                                                           const std::atomic<Tick>& settled_after) {
+diff --git a/src/machine/machine.h b/src/machine/machine.h
+index 6f3e76e..51bd4e2 100644
+--- a/src/machine/machine.h
++++ b/src/machine/machine.h
+@@ -397,6 +397,9 @@ public:
+         std::function<u64()> late;
+     };
+     RuleQuiet quieter_by_rule(const void* follower);
++    // EXPERIMENT: Clock::set_near() for `follower`'s domain, given its time and whether the
++    // leader stands there with it; and Clock::set_near_latency().
++    std::function<void(Tick now, bool joined)> nearer(const void* follower, Tick latency);
+ 
+ private:
+     // The parameter types of a lambda's call operator.
+diff --git a/src/machine/ps2.cpp b/src/machine/ps2.cpp
+index ad3d0d5..ebf8e19 100644
+--- a/src/machine/ps2.cpp
++++ b/src/machine/ps2.cpp
+@@ -1,5 +1,7 @@
+ #include "machine/ps2.h"
+ 
++#include <cstdlib>
++
+ #include "machine/overlap.h"
+ 
+ #include "ee/ee_interpreter.h"
+@@ -228,6 +230,10 @@ Ps2 make_ps2(std::span<const u8> bios, Tick lookahead, Ps2Layout layout) {
+     vu1_core.on_idle = [&vif1] { vif1.wake(); };
+     vif0.on_interrupt = [&intc] { intc.raise(EeIntc::vif0); };
+     vif1.on_interrupt = m.link(&vif1, &intc, [&intc] { intc.raise(EeIntc::vif1); });
++    if (const char* near = std::getenv("PS2EMU_NEAR"); near != nullptr && !reference) {
++        vif1.on_interrupt_near =
++            m.nearer(&vif1, std::strtoull(near, nullptr, 10) * ticks_per_ee_cycle);
++    }
+     vif1.on_path3_mask = [&gif](bool masked) { gif.set_vif_path3_mask(masked); };
+     timers.on_interrupt = [&intc](u32 timer) { intc.raise(EeIntc::timer0 + timer); };
+     // INT0 and INT1 reach the core a little after they're raised, as on a PS2; see
+diff --git a/src/sim/clock.cpp b/src/sim/clock.cpp
+index d618c9e..024bc04 100644
+--- a/src/sim/clock.cpp
++++ b/src/sim/clock.cpp
+@@ -192,9 +192,36 @@ Tick Clock::bound(const Domain& from, const Domain& to) const {
+             reached = std::max(handled, cause_reached + cause_latency);
+         }
+     }
++    if (to.index == 0 && reached < never - latency) {
++        const Tick near = from.near_from.load(std::memory_order_acquire);
++        if (near != never) {
++            return std::min(reached + latency, std::max(near + latency, reached + near_latency_));
++        }
++    }
+     return reached >= never - latency ? never : reached + latency;
+ }
+ 
++// When what `sender` sends now reaches `receiver`.
++Tick Clock::stamp(const Domain& sender, u32 receiver) const {
++    const Tick now = sender.scheduler->now();
++    const Tick latency = this->latency(sender.index, receiver);
++    if (receiver == 0) {
++        const Tick near = sender.near_from.load(std::memory_order_relaxed);
++        if (near != never) {
++            static int shown = 0;
++            if (false && shown++ < 12) {
++                std::fprintf(stderr, "STAMP now %llu near %llu lat %llu nearlat %llu\n", (unsigned long long)(now / 8), (unsigned long long)(near / 8), (unsigned long long)(latency / 8), (unsigned long long)(near_latency_ / 8));
++            }
++            return std::min(now + latency, std::max(near + latency, now + near_latency_));
++        }
++    }
++    return now + latency;
++}
++
++void Clock::set_near(Scheduler& follower, Tick from) {
++    domain_of(follower).near_from.store(from, std::memory_order_release);
++}
++
+ void Clock::quiet_but_for(Scheduler& follower, Scheduler& cause,
+                           const std::atomic<Tick>& last_cause,
+                           const std::atomic<Tick>& settled_after) {
+@@ -369,7 +396,7 @@ void Clock::post(u32 from, u32 to, u32 handler, const Arguments& arguments) {
+     const Domain& receiver = *domains_[to];
+     check_route(sender, receiver.index);
+     ++sender.messages;
+-    const Tick time = sender.scheduler->now() + latency(sender.index, receiver.index);
++    const Tick time = stamp(sender, receiver.index);
+     sender.outgoing_items[receiver.index].push_back(std::bit_cast<u128>(arguments));
+ 
+     // Straight after a call of the same handler at the same time, it joins that one's message.
+@@ -395,7 +422,7 @@ void Clock::post_many(u32 from, u32 to, u32 handler, std::span<const Arguments>
+     check_route(sender, receiver.index);
+     const auto count = static_cast<u32>(arguments.size());
+     sender.messages += count;
+-    const Tick time = sender.scheduler->now() + latency(sender.index, receiver.index);
++    const Tick time = stamp(sender, receiver.index);
+     std::vector<u128>& items = sender.outgoing_items[receiver.index];
+     for (const Arguments& each : arguments) {
+         items.push_back(std::bit_cast<u128>(each));
+@@ -421,7 +448,7 @@ void Clock::send(u32 from, u32 stream, const u128& item) {
+     const u32 receiver = stream_domains_[stream];
+     check_route(sender, receiver);
+     ++sender.messages;
+-    const Tick time = sender.scheduler->now() + latency(sender.index, receiver);
++    const Tick time = stamp(sender, receiver);
+     sender.outgoing_items[receiver].push_back(item);
+ 
+     // Straight after an item to the same stream at the same time, it joins that one's message.
+@@ -447,7 +474,7 @@ void Clock::send_run(u32 from, u32 stream, std::span<const u128> items) {
+     check_route(sender, receiver);
+     const auto count = static_cast<u32>(items.size());
+     sender.messages += count;
+-    const Tick time = sender.scheduler->now() + latency(sender.index, receiver);
++    const Tick time = stamp(sender, receiver);
+     std::vector<u128>& sent = sender.outgoing_items[receiver];
+     sent.insert(sent.end(), items.begin(), items.end());
+ 
+diff --git a/src/sim/clock.h b/src/sim/clock.h
+index 3c0d30e..5af551a 100644
+--- a/src/sim/clock.h
++++ b/src/sim/clock.h
+@@ -70,6 +70,14 @@ public:
+     // arrives late, at the leader's time when it's taken in, and is counted.
+     void set_quiet_by_rule(Scheduler& follower, bool quiet);
+     u64 late_messages(Scheduler& follower);
++    // EXPERIMENT (overlap.md, Gran Turismo 4): a follower that says, at `from` by its own
++    // clock, that it's about to send the leader something. From then the leader is let only
++    // near_latency past it, not a lookahead, though no less far than `from` plus a lookahead,
++    // where it may already be; and what the follower sends is stamped the same way. `never`
++    // ends it. Said inside synchronize(), where the leader stands at the follower's time,
++    // `from` can be a lookahead before that.
++    void set_near(Scheduler& follower, Tick from);
++    void set_near_latency(Tick latency) { near_latency_ = latency; }
+     // How many times a follower has sent the leader anything, for whoever would know what a
+     // stretch of its work sent.
+     u64 sent_to_leader(Scheduler& follower);
+@@ -267,6 +275,7 @@ private:
+         std::atomic<bool> stepping{false};      // Claimed by whichever thread runs it next
+         std::atomic<bool> quiet{false};         // Sends the leader nothing; see set_quiet()
+         std::atomic<bool> quiet_by_rule{false}; // And if it does, it's late: set_quiet_by_rule()
++        std::atomic<Tick> near_from{std::numeric_limits<Tick>::max()}; // See set_near()
+         mutable std::atomic<u64> late{0};
+         mutable std::atomic<u64> to_leader{0};
+         // Sends the leader nothing but for what `cause` sends it; see quiet_but_for().
+@@ -343,6 +352,8 @@ private:
+     bool step_followers();
+ 
+     Tick lookahead_;
++    Tick near_latency_ = 0;
++    Tick stamp(const Domain& sender, u32 receiver) const;
+     Tick leader_pass_ = 0;
+     std::vector<Tick> latency_; // By sender, then receiver
+     Tick time_ = 0;
+diff --git a/src/vif/vif.cpp b/src/vif/vif.cpp
+index 4aa6466..7a3ac5f 100644
+--- a/src/vif/vif.cpp
++++ b/src/vif/vif.cpp
+@@ -1,4 +1,7 @@
+ #include "vif/vif.h"
++#include <cstdio>
++#include <cstdlib>
++static const bool stops_probe = std::getenv("PS2EMU_STOPS") != nullptr;
+ 
+ #include "common/bits.h"
+ #include "common/usage.h"
+@@ -441,6 +444,10 @@ bool Vif::execute(u32 word) {
+         return true;
+     }
+     interrupt_after_ = bit(word, 31);
++    if (interrupt_after_ && on_interrupt_near && !near_) {
++        near_ = true;
++        on_interrupt_near(scheduler_.now(), false);
++    }
+     words_left_ = 0;
+     word_index_ = 0;
+ 
+@@ -526,9 +533,15 @@ void Vif::finish_command() {
+         // interrupt and carries on.
+         interrupt_stall_ =
+             (error_mask_ & err_mask_interrupt) == 0 && (code_ >> 24 & 0x7F) != cmd_mark;
++        if (stops_probe && index_ == 1) {
++            std::fprintf(stderr, "PS S %llu %08x %08x %d\n",
++                         (unsigned long long)(scheduler_.now() / ticks_per_ee_cycle), code_, mark_,
++                         interrupt_stall_ ? 1 : 0);
++        }
+         if (on_interrupt) {
+             on_interrupt();
+         }
++        end_near();
+     }
+ }
+ 
+@@ -1171,11 +1184,55 @@ void Vif::write(u32 address, unsigned, u128 value) {
+             force_break_ = true;
+         }
+         if ((written & fbrst_stall_cancel) != 0) {
++            if (stops_probe && index_ == 1) {
++                std::fprintf(stderr, "PS C %llu\n",
++                             (unsigned long long)(scheduler_.now() / ticks_per_ee_cycle));
++            }
+             force_break_ = false;
+             interrupt_stall_ = false;
+             interrupt_flag_ = false;
+             code_error_ = false;
+             wake();
++            // The code that comes next, if it's here to see: one that interrupts is told of now,
++            // while the EE stands at this time.
++            if (on_interrupt_near && !near_ && receiving_ == Receiving::Command) {
++                // Past NOPs only, in what's left of this quadword and the next few here.
++                bool coming = false;
++                bool known = true;
++                const auto look = [&](u32 word) {
++                    if (bit(word, 31)) {
++                        coming = true;
++                    } else if ((word >> 24 & 0x7F) != 0) {
++                        known = false;
++                    }
++                };
++                for (u32 at = next_word_; at < 4 && known && !coming; ++at) {
++                    look(words_[at]);
++                }
++                for (std::size_t ahead = 0;
++                     ahead < 4 && known && !coming && input.connected() && ahead < input.size();
++                     ++ahead) {
++                    // A DMA tag's quadword has codes in its upper half alone.
++                    for (u32 at = input.peek_marked(ahead) ? 2 : 0; at < 4 && known && !coming;
++                         ++at) {
++                        look(input.peek(ahead).words[at]);
++                    }
++                }
++                {
++                    static int shown2 = 0;
++                    if (shown2++ < 10) {
++                        std::fprintf(stderr, "SCAN coming %d known %d near %d recv %d next_word %u:", coming, known, near_, static_cast<int>(receiving_), next_word_);
++                        for (std::size_t q = 0; q < 3 && q < input.size(); ++q) {
++                            std::fprintf(stderr, " [%d %08x %08x %08x %08x]", input.peek_marked(q) ? 1 : 0, input.peek(q).words[0], input.peek(q).words[1], input.peek(q).words[2], input.peek(q).words[3]);
++                        }
++                        std::fprintf(stderr, "\n");
++                    }
++                }
++                if (coming) {
++                    near_ = true;
++                    on_interrupt_near(scheduler_.now(), true);
++                }
++            }
+         }
+         break;
+     case reg_err: error_mask_ = written; break;
+diff --git a/src/vif/vif.h b/src/vif/vif.h
+index 0bd669a..26dcbed 100644
+--- a/src/vif/vif.h
++++ b/src/vif/vif.h
+@@ -12,6 +12,8 @@
+ #include <array>
+ #include <atomic>
+ #include <functional>
++#include <limits>
++#include <utility>
+ #include <optional>
+ #include <vector>
+ 
+@@ -58,6 +60,16 @@ public:
+     Output<u128> gif_output;  // PATH2, on VIF1 only
+ 
+     std::function<void()> on_interrupt;
++    // EXPERIMENT: told when a code with the interrupt bit is read, or, as a stall is cancelled,
++    // is seen to come next (`joined`: the EE stands at this time); and with the largest time
++    // once the interrupt is raised.
++    std::function<void(Tick now, bool joined)> on_interrupt_near;
++    bool near_ = false;
++    void end_near() {
++        if (std::exchange(near_, false) && on_interrupt_near) {
++            on_interrupt_near(std::numeric_limits<Tick>::max(), false);
++        }
++    }
+     std::function<void(bool)> on_path3_mask;
+ 
+     // How finely it runs (docs/granularity.md): words an event, and whether its core is caught

@@ -9,6 +9,12 @@ behind them lives.
 Profiles kept by `scripts/profile-scenes` are in `build/profile-scenes/history/`, and every
 benchmark run is a row of `build/bench/results.csv`.
 
+## 2026-12-01 (docs/overlap.md, "Gran Turismo 4")
+
+| File | Applies to | What it is | What it showed |
+|---|---|---|---|
+| `gt4-stops-probe-and-near.diff` | 0064f5e | A log of each stop of VIF1, its restart, and what the EE does on the graphics side (`PS2EMU_STOPS`, read by a script like the table's in overlap.md); and `Clock::set_near`, the EE held close behind a VIF1 that says an interrupt is coming, so the interrupt can be stamped a short way on (`PS2EMU_NEAR=<cycles>`) | GT4 stalls 81 times a field for a lookahead each, 27.7% of guest time. With the stall shortened the race stops, for a reason not found |
+
 ## 2026-11-30 (docs/realtime-mode.md, "VU1's flags only where a test reads them")
 
 | File | Applies to | What it is | What it showed |

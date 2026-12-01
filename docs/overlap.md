@@ -430,7 +430,9 @@ on the way say the same.
   it took.
 - A domain with no event and no message due crossing to the next of them in one step, also
   exact: no change in any scene.
-- A flying domain's steps 4, 16 and 64 times as long: no change.
+- A flying domain's steps 4, 16 and 64 times as long: no change seen, but that build wasn't
+  checked to have succeeded, so it's not a result. The two above were measured again on
+  2026-12-01 on a build that was, and stand.
 
 **Katamari Damacy is slower with it** for the reason the second rule was written: its EE
 reads the graphics side's state while that side is ahead, sees it sooner than it would, and
@@ -470,8 +472,40 @@ the EE waits on nothing else to speak of: the IOP 2%, reads of the graphics side
 1% each. Were the two only to overlap, the run would be the longer of them, the graphics
 side's 65%: a third shorter, where the same sum for Shadow of the Colossus leaves a sixth.
 
-What the turns are isn't measured yet. The likely shape, to be counted before anything is
-designed: at each of the 81 stops VIF1 stalls until the EE's handler lets it go on, and the
-interrupt reaches the EE a lookahead after the stop, 16,384 cycles, so the graphics side
-stands still for that long and the handler's own time while the EE works through it; and
-between stops the graphics side's work is dense, and the EE, a lookahead ahead, is held.
+**The stops, counted the same day** (`experiments/2026-12-01/gt4-stops-probe-and-near.diff`,
+`PS2EMU_STOPS`): each stop of VIF1 and its restart by VIF1's clock, and every read, write and
+DMA start the EE makes on the graphics side, in 20 guest seconds.
+
+| | |
+|---|---|
+| Stops | 97,674: 81.4 a field, every one a stall |
+| The code that stops it | FLUSH with the interrupt bit, as the last word of a DMA tag's quadword |
+| A stall's length | 16,597 cycles, to within 14, nine times in ten: the lookahead's 16,384 and 213 of the handler's |
+| VIF1 stalled, of all guest time | 27.7% |
+| From a restart to the next stop | 2 cycles at the median; under 100 cycles for 62,706 of them |
+| Stops in a row with nothing between | 868 runs of 30, 2,457 of 4, 15,156 of 2 |
+| What the handler does there, 92% of the time | Reads VIF1_STAT, reads VIF1's CODE, writes FBRST to cancel the stall, and nothing else |
+| The rest | The same, after one or more transfers on the GIF's channel |
+
+So the EE's third of the run alone is this: at each stop the graphics side stands still for
+a lookahead of guest time, which the EE has to work through before the interrupt reaches it,
+and two stops in three come straight after the last, with two cycles of VIF1's work between.
+A console's handler answers in a couple of hundred cycles. Here a field has 1.35 million
+cycles of stall in its 4.9 million that a console doesn't have, and the playable machine half
+as many: the list ends that much later in the frame than it should. It's a matter of what's
+right as well as of speed.
+
+**Two tries at a shorter stall, and the game stops both times.** Neither is a result.
+
+- *The interrupt sent after a short fixed time and not a lookahead, late if the EE has
+  passed it*: the race shows half a picture a second.
+- *The same made deterministic* (`Clock::set_near` in the diff): VIF1 says an interrupting
+  code is coming, when it reads one, or at a restart when it sees one next past the NOPs,
+  where the EE stands at its time; from then the EE is let only a short way past the graphics
+  side, and the interrupt is stamped that short way on. With 2,048 cycles the run crawls and
+  the pictures are wrong; with 512 it shows half a picture a second.
+
+Why isn't known. The reference runs the race with next to no latency, so a short stall isn't
+wrong in itself; something in how it's done here is, or in what the domains' machines do
+when stops come hundreds of cycles apart. That's the next thing to find, with the stops' log
+set beside the reference's.

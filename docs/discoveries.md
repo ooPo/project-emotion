@@ -3207,6 +3207,23 @@ test reads them").
 **Lesson:** the same frame isn't the same run. The stage table showed it, the frame hash
 couldn't; a licence is checked against each scene's stages as well as its pictures.
 
+### Gran Turismo 4's list waits a lookahead at each of 81 stops a field
+
+*Observed.* In a race, VIF1's list has 81 FLUSH codes a field with the interrupt bit. VIF1
+stalls at each until the EE's handler cancels the stall, which is all the handler does nine
+times in ten: read VIF1_STAT, read the code, write FBRST. The interrupt crosses to the EE as
+any message does, a lookahead after it's sent, so each stall lasts 16,597 cycles in the
+realtime machine, 16,384 of them the lookahead; and two stops in three come two cycles of
+VIF1's work after the last. VIF1 stands stalled for 27.7% of guest time. A console's handler
+answers in a couple of hundred cycles ([overlap.md](overlap.md), "Gran Turismo 4").
+
+**Lesson:** a latency chosen for speed is also a time the guest waits wherever one side
+stops for the other, and a game can stop for it thousands of times a second. The stalls
+were in every profile as the EE "working alone"; counting them by the guest's clock is what
+showed them. And a second, about the work that day: for an hour the experiment's builds
+failed and its runs used the binary before, because the build's output was searched for a
+word the compiler doesn't print that way. A build is checked by its last line.
+
 ## Still unexplained
 
 Each part's open questions are kept with what's known of it:
