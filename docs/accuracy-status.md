@@ -1,6 +1,6 @@
 # Accuracy status
 
-Written by `scripts/accuracy-status` on 2026-12-01, at commit `a660ba4`. Don't edit it by hand: run the script again. [accuracy-testing.md](accuracy-testing.md) says how probes are made and what these numbers mean; [tests/hardware/README.md](../tests/hardware/README.md) describes each probe and its files.
+Written by `scripts/accuracy-status` on 2026-12-01, at commit `c0f4e42`. Don't edit it by hand: run the script again. [accuracy-testing.md](accuracy-testing.md) says how probes are made and what these numbers mean; [tests/hardware/README.md](../tests/hardware/README.md) describes each probe and its files.
 
 Every row is a suite whose answers from a real PS2 are kept in `tests/hardware/results`, replayed through the emulator's reference (`--reference`: the EE and VUs interpreted, the EE's measured timing, exact floats, the GS drawing on the CPU) and compared value by value. "Differ" counts what the emulator gets wrong, in the suite's own unit; many are known and written up as open in the hardware docs.
 
@@ -15,10 +15,10 @@ Checked with the JIT and the Vulkan renderer on 2026-12-01: identical on every s
 | GIF | 10 | 9 | 90% | 9 | 90% |
 | VUs | 51 | 33 | 64% | 33 | 64% |
 | IPU | 29 | 24 | 82% | 25 | 86% |
-| VIF | 17 | 12 | 70% | 12 | 70% |
+| VIF | 18 | 13 | 72% | 13 | 72% |
 | IOP | 13 | 9 | 69% | 9 | 69% |
 | CPUs | 6 | 1 | 16% | 2 | 33% |
-| **All** | **271** | **181** | **66%** | **235** | **86%** |
+| **All** | **272** | **182** | **66%** | **236** | **86%** |
 
 "99% or more" counts the suites where at least 99 of every 100 values match, the full matches among them. A suite's unit is its own (pixels, registers, samples), so the share says how many suites are close, not how many values.
 
@@ -303,6 +303,7 @@ Measures UNPACK formats and modes, VIF codes, starting VU1, DMA chains, the MFIF
 | `chains` | ✓ all 18 tests |
 | `codes` | ✓ all 19 tests |
 | `cycles` | ✓ all 40 tests |
+| `edges` | ✓ all 68 tests |
 | `fill` | 2 of 52 tests differ (96.15% match) |
 | `formats` | ✓ all 52 tests |
 | `games` | ✓ all 99 tests |

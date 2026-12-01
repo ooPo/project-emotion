@@ -3521,6 +3521,19 @@ not all, so the emulator still multiplies exactly and the difference is on the O
 The lesson is the old one: a suite that passes says what it asked, and the adds and
 multiplies here had only been asked easy questions.
 
+### The VIF's edges: a cycle of 0 is only filling, seen from an odd side
+
+*Measured, 2026-12-02* ([vif-hardware.md](hardware/vif-hardware.md#filling)). The outside
+suite's STCYCL test differed in 88 lines, all with a CL or a WL of 0, where the emulator had
+made WL 1 and filled from the row. Asked of our console, both turn out to be the filling
+rule already measured, with nothing new in it: a WL of 0 never ends, so everything after the
+first CL vectors is filled, and a CL of 0 reads nothing, so everything is. The fill is the
+look-ahead as ever, which with a CL of 0 is the word after the code. The emulator's special
+cases went, and one helper for WL took their place.
+
+The suite also showed VIF0 and VIF1 disagreeing about NUM after an UNPACK of 256 with no
+data, 0 and 256, which looked like a slip in the test until our console said the same.
+
 ## Still unexplained
 
 Each part's open questions are kept with what's known of it:

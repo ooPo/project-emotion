@@ -49,8 +49,9 @@ compare the emulator with the saved answers.
   format both ways, the cycle 4 of 4; `cycles`, CL and WL of every relation for a few formats,
   some masked; `modes`, every mode with masks and TOPS; `fill`, filling behind every format;
   `codes`, the interrupt bit on codes of each kind, MARK, MSKPATH3, DIRECT and DIRECTHL, and the
-  flushes after MSCAL; `vif0` and `vif0-programs`, VIF0 as games use it; and `vif-timing`, `-2`
-  and `-3`, how fast the VIFs go.
+  flushes after MSCAL; `vif0` and `vif0-programs`, VIF0 as games use it; `vif-timing`, `-2`
+  and `-3`, how fast the VIFs go; and `edges`, a CL or WL of 0, UNPACKs off the end of memory
+  and with no data, and MSKPATH3 in GIF_STAT.
 - **`scripts/vif-probe`** sends VIF1 a chain whose UNPACK runs on through a tag.
 - **`scripts/gif-packet-probe`** sends the GIF chains on its own channel and into and out of the
   scratchpad, drawn and read back from VRAM; and the GS probe sends packets through any path
@@ -208,6 +209,17 @@ for it. *Measured:* this fits 209 of the 211 filled vectors of the fill suite, a
 Only Gran Turismo 4 fills, among the games measured, with masks that choose the row for every
 filled field, which hides this.
 
+- **A CL or a WL of 0.** *Measured* (`vif-unpack-probe`'s `edges` suite, 2026-12-02: every CL
+  from 0 to 5 with every WL from 0 to 8, 12 vectors each). With a WL of 0 the first CL vectors
+  are read and every one after is filled, as if WL had no end. With a CL of 0 nothing is read
+  at all: every vector is filled from the word after the UNPACK's code, which then goes on to
+  be read as a code itself. CYCLE reads back the zeros as written. The manual gives neither.
+- **NUM after an UNPACK with no data behind it** reads the vectors still to come, and for an
+  UNPACK of 0, which means 256, VIF1's reads 256 and VIF0's reads 0: VIF0's NUM has 8 bits.
+  A reset leaves it 0. *Measured,* the same suite.
+- **An UNPACK that runs off the end of VU1's memory goes on from its start,** with or without
+  TOPS added. *Measured,* the same suite; the emulator already did.
+
 ### Mode 3
 
 Mode 3 writes the data as it is, and keeps it in the row: each field the mask takes from the
@@ -265,6 +277,10 @@ load (`experiments/models/vif-fit.py`, a cycle model of the DMA, the FIFO and th
 The model gets 98.7% of VIF0's 4,398 loads and 96.7% of VIF1's.
 
 ## The GIF
+
+- **GIF_STAT's M3P, bit 1, is VIF1's MSKPATH3,** set by the code with the mask and cleared by
+  the one without. *Measured* (`vif-unpack-probe`'s `edges` suite). M3R, bit 0, is the GIF's
+  own, from GIF_MODE.
 
 - **PATH3 stopped partway through an IMAGE packet holds the GIF.** *Measured* with
   `scripts/gif-probe`: PATH3 gets an IMAGE tag for four quadwords and only two of them, then VIF1's

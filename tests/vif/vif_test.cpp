@@ -199,6 +199,50 @@ TEST_CASE("VIF: filling reads less data than it writes, and fills from what come
     CHECK(rig.data(6, 0) == 9);
 }
 
+// The next four are scripts/vif-unpack-probe's edges suite, which our console answered.
+TEST_CASE("VIF: with a WL of 0 the first CL vectors are read and the rest filled") {
+    Rig rig;
+
+    rig.send({code(stcycl, 0, 0x0002), code(unpack_s32, 5, 0), 7, 8, 9, nop, nop, nop});
+
+    CHECK(rig.data(0, 0) == 7);
+    CHECK(rig.data(1, 0) == 8);
+    for (u32 filled = 2; filled < 5; ++filled) {
+        CHECK(rig.data(filled, 0) == 9); // The word after, looked at and not taken
+    }
+    CHECK(rig.ps2.vif1.read(0x10003C40, 4).words[0] == 0x0002); // CYCLE keeps the 0
+}
+
+TEST_CASE("VIF: with a CL of 0 every vector is filled, from the word after the code") {
+    Rig rig;
+
+    rig.send({nop, nop, code(stcycl, 0, 0x0300), code(unpack_s32, 3, 0), 5, nop, nop, nop});
+
+    for (u32 filled = 0; filled < 3; ++filled) {
+        CHECK(rig.data(filled, 0) == 5);
+    }
+}
+
+TEST_CASE("VIF: NUM holds 256 on VIF1 when an UNPACK of 0 has no data, and 0 after a reset") {
+    Rig rig;
+
+    rig.send({nop, nop, nop, code(unpack_v4_32, 0, 0)});
+    CHECK(rig.ps2.vif1.read(0x10003C60, 4).words[0] == 256);
+
+    rig.ps2.vif1.write(0x10003C10, 4, u128{.words = {1, 0, 0, 0}}); // FBRST's reset
+    CHECK(rig.ps2.vif1.read(0x10003C60, 4).words[0] == 0);
+}
+
+TEST_CASE("VIF: MSKPATH3 shows in GIF_STAT's M3P") {
+    Rig rig;
+
+    rig.send({code(0x06, 0, 0x8000), nop, nop, nop});
+    CHECK((rig.ps2.bus.read<u32>(0x10003020) & 2) == 2);
+
+    rig.send({code(0x06, 0, 0), nop, nop, nop});
+    CHECK((rig.ps2.bus.read<u32>(0x10003020) & 2) == 0);
+}
+
 TEST_CASE("VIF: a mask chooses data, row, column or protection by field") {
     Rig rig;
     rig.ps2.bus.write<u32>(VectorUnits::vu1_data_address + 12, 0xABCD);

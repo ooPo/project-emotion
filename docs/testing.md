@@ -154,7 +154,7 @@ questions and whose console aren't this project's. The collection is cloned into
 `build/autotests` the first time and nothing of it is committed. The 55 tests for the EE take
 a minute in the playable machine (`--playable`) and a few in the reference; the 23 for the IOP,
 which ps2link's loader starts, aren't run. On 2026-12-02 the reference gives the PS2's output
-for 42 and the playable machine for 41; [plan.md](plan.md) lists what the rest found. The
+for 45 and the playable machine for 44; [plan.md](plan.md) lists what the rest found. The
 tests print through ps2link's console driver, so they run with `--console-takes-writes`: the
 BIOS's own driver reports nothing written, and its file service then drops the rest of any
 write that doesn't start on a 16-byte boundary. It isn't part of `scripts/check`, since it

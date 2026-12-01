@@ -574,7 +574,7 @@ bool Vif::receive_direct(u32 word) {
 }
 
 bool Vif::in_fill_cycle() const {
-    return write_length_ > cycle_length_ && unpack_cycle_ >= cycle_length_;
+    return write_length() > cycle_length_ && unpack_cycle_ >= cycle_length_;
 }
 
 void Vif::begin_unpack(u32 command, u32 number, u32 immediate) {
@@ -593,28 +593,29 @@ void Vif::begin_unpack(u32 command, u32 number, u32 immediate) {
     unpack_cycle_ = 0;
     unpack_bytes_.clear();
 
-    if (write_length_ == 0) {
-        write_length_ = 1;
-    }
     note_unpack(command, immediate);
 
     // When filling, only the first CL writes of each WL take data from the stream.
     u32 reads = writes;
-    if (write_length_ > cycle_length_) {
-        reads = writes / write_length_ * cycle_length_ +
-                std::min(writes % write_length_, cycle_length_);
+    if (write_length() > cycle_length_) {
+        reads = writes / write_length() * cycle_length_ +
+                std::min(writes % write_length(), cycle_length_);
     }
 
     const u32 vector_bits =
         elements == elements_5551 ? 16 : unpack_components_ * unpack_element_bits_;
     words_left_ = (reads * vector_bits + 31) / 32;
 
-    // With a CL of 0 nothing is read, and every write fills, from the row.
-    if (cycle_length_ == 0) {
-        fill_cycles();
-    }
-    if (words_left_ == 0) {
-        unpack_writes_left_ = 0;
+    // With a CL of 0 nothing is read and every write fills, looking ahead as any fill does, at
+    // the word after the code, which then goes on to be read as a code itself
+    // (scripts/vif-unpack-probe's edges suite). In this quadword if there's one, or else from
+    // the next when it comes, as finish_command() arranges.
+    if (words_left_ == 0 && next_word_ + 1 < 4) {
+        const u32 from = (next_word_ + 1) * 4;
+        const auto* bytes = reinterpret_cast<const u8*>(words_.data()) + from;
+        while (unpack_writes_left_ > 0 && in_fill_cycle() &&
+               fill_vector(bytes, 0, quadword_size - from, static_cast<std::ptrdiff_t>(from))) {
+        }
     }
 }
 
@@ -627,7 +628,7 @@ void Vif::note_unpack(u32 command, u32 immediate) const {
             mask_kinds |= 1u << ((mask_ >> (2 * i)) & 3);
         }
     }
-    const u32 cycle = cycle_length_ == write_length_ ? 0 : cycle_length_ > write_length_ ? 1 : 2;
+    const u32 cycle = cycle_length_ == write_length() ? 0 : cycle_length_ > write_length() ? 1 : 2;
     const u64 detail = u64{index_} << 40 | u64{bits(command, 4, 0)} | u64{bit(immediate, 14)} << 5 |
                        u64{bit(immediate, 15)} << 6 | u64{mode_} << 7 | u64{cycle} << 9 |
                        u64{mask_kinds} << 11;
@@ -672,12 +673,6 @@ void Vif::fill_ahead() {
         if (!fill_vector(bytes, 0, available, static_cast<std::ptrdiff_t>(next_word_ * 4))) {
             break;
         }
-    }
-}
-
-void Vif::fill_cycles() {
-    while (unpack_writes_left_ > 0 && in_fill_cycle()) {
-        write_vector({}, false);
     }
 }
 
@@ -792,7 +787,7 @@ void Vif::unpack_bytes(const u8* data, std::size_t count, u32 position) {
 
     // Most unpacks write every field as it comes, with no mask, no row added, and no filling.
     if (!unpack_masked_ && mode_ == 0 && unpack_element_bits_ != 5 &&
-        write_length_ <= cycle_length_) {
+        write_length() <= cycle_length_) {
         used = unpack_plain(buffer.data(), (total / size), kept, position) * size;
     }
     while (unpack_writes_left_ > 0) {
@@ -875,7 +870,7 @@ std::size_t Vif::unpack_plain(const u8* data, std::size_t vectors, std::size_t k
     const u32 size = unpack_components_ * unpack_element_bits_ / 8;
     const auto memory = unit_.data().bytes();
     const u32 wrap = static_cast<u32>(memory.size() - 1);
-    const u32 skip = cycle_length_ > write_length_ ? cycle_length_ - write_length_ : 0;
+    const u32 skip = cycle_length_ > write_length() ? cycle_length_ - write_length() : 0;
 
     const std::size_t count = std::min<std::size_t>(vectors, unpack_writes_left_);
     std::array<u32, 4> fields;
@@ -883,7 +878,7 @@ std::size_t Vif::unpack_plain(const u8* data, std::size_t vectors, std::size_t k
         decode(data + i * size, fields, fourth_element(i * size, kept, position));
         std::memcpy(memory.data() + (unpack_address_ * quadword_size & wrap), fields.data(), 16);
         ++unpack_cycle_;
-        if (unpack_cycle_ == write_length_) {
+        if (unpack_cycle_ == write_length()) {
             unpack_address_ += skip;
             unpack_cycle_ = 0;
         }
@@ -909,8 +904,8 @@ u32 Vif::unpack_whole(u32 room) {
     const u32 elements = bits(command, 1, 0);
     const u32 components = bits(command, 3, 2) + 1;
     if (bit(word, 31) || bit(command, 4) || elements == elements_5551 ||
-        (mode_ != 0 && mode_ != mode_offset) || write_length_ == 0 ||
-        write_length_ > cycle_length_) {
+        (mode_ != 0 && mode_ != mode_offset) || write_length() == 0 ||
+        write_length() > cycle_length_) {
         return 0;
     }
     const u32 element = element_bits[elements] / 8;
@@ -951,7 +946,7 @@ u32 Vif::unpack_whole(u32 room) {
     const Decoder decode = decoders[size_index][unpack_unsigned_ ? 1 : 0][components - 1];
     const auto memory = unit_.data().bytes();
     const u32 wrap = static_cast<u32>(memory.size() - 1);
-    const u32 skip = cycle_length_ - write_length_;
+    const u32 skip = cycle_length_ - write_length();
     const u8* bytes = reinterpret_cast<const u8*>(whole_.data());
     const u32 first = (next_word_ + 1) * 4; // Where the data starts, in bytes from the quadword's
     std::array<u32, 4> fields;
@@ -976,7 +971,7 @@ u32 Vif::unpack_whole(u32 room) {
         }
         std::memcpy(memory.data() + (unpack_address_ * quadword_size & wrap), fields.data(), 16);
         ++unpack_cycle_;
-        if (unpack_cycle_ == write_length_) {
+        if (unpack_cycle_ == write_length()) {
             unpack_address_ += skip;
             unpack_cycle_ = 0;
         }
@@ -1076,9 +1071,9 @@ void Vif::write_vector(const std::array<u32, 4>& given, bool has_data) {
     --unpack_writes_left_;
     ++unpack_cycle_;
 
-    if (unpack_cycle_ == write_length_) {
+    if (unpack_cycle_ == write_length()) {
         // With skipping, the rest of the cycle leaves memory alone.
-        unpack_address_ += cycle_length_ > write_length_ ? cycle_length_ - write_length_ : 0;
+        unpack_address_ += cycle_length_ > write_length() ? cycle_length_ - write_length() : 0;
         unpack_cycle_ = 0;
     }
     ++unpack_address_;
@@ -1086,6 +1081,8 @@ void Vif::write_vector(const std::array<u32, 4>& given, bool has_data) {
 
 void Vif::reset() {
     next_word_ = 4;
+    unpack_writes_left_ = 0; // NUM reads 0 after a reset
+    fill_pending_ = false;
     receiving_ = Receiving::Command;
     words_left_ = 0;
     interrupt_after_ = false;
@@ -1138,7 +1135,11 @@ u128 Vif::read(u32 address, unsigned) {
     case reg_mark: value.words[0] = mark_; break;
     case reg_cycle: value.words[0] = cycle_length_ | (write_length_ << 8); break;
     case reg_mode: value.words[0] = mode_; break;
-    case reg_num: value.words[0] = unpack_writes_left_ & 0xFF; break;
+    // VIF1's goes to 256, which an UNPACK of 0 leaves here with no data behind it; VIF0's has
+    // 8 bits, and reads 0 then (the edges suite).
+    case reg_num:
+        value.words[0] = index_ == 1 ? unpack_writes_left_ : unpack_writes_left_ & 0xFF;
+        break;
     case reg_mask: value.words[0] = mask_; break;
     case reg_code: value.words[0] = code_; break;
     case reg_itops: value.words[0] = itops_; break;

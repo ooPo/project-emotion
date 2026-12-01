@@ -14,7 +14,8 @@
 // memory instead of its data memory; bit 29 starts a chain with TTE; and bit 28 starts the
 // channel with CHCR's DIR clear, in normal mode or chain, as Katamari Damacy starts VIF0; bit 27
 // clears the channel's interrupt status in D_STAT first and records it, with its mask bit, in the
-// spare word after; and bit 26 sets ME1 in the VIF's ERR before the transfer, clearing it after.
+// spare word after; bit 26 sets ME1 in the VIF's ERR before the transfer, clearing it after; and
+// bit 25 records GIF_STAT's two mask bits, M3R and M3P, in the spare word instead.
 //
 // Before each test VIF1 is reset and VU1's data memory filled with a pattern, each word its own
 // address with 0xA5 above it. probe.out holds, for each test, 24 words: whether the packet went
@@ -55,6 +56,8 @@
 #define DIR_CLEAR 0x10000000u
 #define RECORD_D_STAT 0x08000000u
 #define SET_ME1 0x04000000u
+#define RECORD_GIF_STAT 0x02000000u
+#define GIF_STAT ((volatile u32*)0x10003020)
 #define D_STAT ((volatile u32*)0x1000E010)
 #define D8_CHCR ((volatile u32*)0x1000D000)
 #define D8_MADR ((volatile u32*)0x1000D010)
@@ -163,6 +166,9 @@ static int run_test(const u8* packet, u32 qwc, u32 dump_word, u32 chain_start, F
         record[1 + i] = vif0 ? *VIF0_REG(registers[i]) : *VIF1_REG(registers[i]);
     }
     record[23] = (dump_word & RECORD_D_STAT) != 0 ? *D_STAT & (channel_bit | channel_bit << 16) : 0;
+    if ((dump_word & RECORD_GIF_STAT) != 0) {
+        record[23] = *GIF_STAT & 3;
+    }
     if ((dump_word & SET_ME1) != 0) {
         *(vif0 ? VIF0_REG(0x20) : VIF1_REG(0x20)) = 0;
     }

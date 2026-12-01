@@ -2,7 +2,7 @@
 
 Every finding of the hardware pages, a line each, under the section that has it. Written by `scripts/hardware-index` from the pages themselves: don't edit it by hand. What isn't understood is in each page's "Open" list, and which findings were looked for elsewhere is in [README.md](README.md#what-was-looked-for-elsewhere).
 
-266 findings in all.
+270 findings in all.
 
 ## The EE
 
@@ -110,7 +110,7 @@ Every finding of the hardware pages, a line each, under the section that has it.
 
 ## The VIFs, the GIF and DMA
 
-[vif-hardware.md](vif-hardware.md), 29 findings.
+[vif-hardware.md](vif-hardware.md), 33 findings.
 
 **[The registers](vif-hardware.md#the-registers)**
 - The GIF's, VIF0's and VIF1's registers share one 4 KB page
@@ -144,6 +144,9 @@ Every finding of the hardware pages, a line each, under the section that has it.
 **[Filling](vif-hardware.md#filling)**
 - Two filled vectors don't fit
 - After an UNPACK's last data
+- A CL or a WL of 0
+- NUM after an UNPACK with no data behind it
+- An UNPACK that runs off the end of VU1's memory goes on from its start
 
 **[VIF0](vif-hardware.md#vif0)**
 - VIF1's own codes stop VIF0 with ER1
@@ -156,6 +159,7 @@ Every finding of the hardware pages, a line each, under the section that has it.
 - VIF1's timing varies by a few cycles from run to run
 
 **[The GIF](vif-hardware.md#the-gif)**
+- GIF_STAT's M3P, bit 1, is VIF1's MSKPATH3
 - PATH3 stopped partway through an IMAGE packet holds the GIF
 - GIF_P3TAG holds PATH3's last tag's NLOOP and EOP
 - A GIFtag's PRE sets PRIM only in PACKED mode

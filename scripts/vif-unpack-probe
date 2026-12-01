@@ -74,6 +74,7 @@ class Test:
         self.dir_clear = False   # The channel started with CHCR's DIR clear, as Katamari's VIF0
         self.d_stat = False      # D_STAT's bits for the channel recorded, in the spare word
         self.me1 = False         # ERR's ME1 set before the transfer
+        self.gif_stat = False    # GIF_STAT's M3R and M3P recorded, in the spare word
 
     def put(self, *words):
         self.words += [w & 0xFFFFFFFF for w in words]
@@ -847,7 +848,51 @@ def leftovers_suite():
     return tests
 
 
-SUITES = {"leftovers": leftovers_suite, "games": games_suite, "games-2": lambda: games_suite(GAME_UNPACKS_2, "games-2"),
+def edges_suite():
+    """Cases at the edges, which ps2autotests' recorded output from another PS2 showed this
+    emulator had wrong: STCYCL with a CL or WL of 0 and every pairing up to 5 and 8, an UNPACK
+    that runs off the end of VU1's memory, an UNPACK with no data behind it, and MSKPATH3 as
+    GIF_STAT shows it. The cycles' data is vectors of (k, k, k, 0), which read as NOPs if
+    the VIF takes fewer of them than were sent, and a MARK follows to show whether it did."""
+    tests = []
+    for cl in range(6):
+        for wl in range(9):
+            test = Test(f"CL {cl} WL {wl}")
+            test.put(code(0x01, 0, cl | (wl << 8)), code(0x05, 0, 0), code(0x00))
+            test.put(code(0x6E, 12, 0x4000))  # V4-8, unsigned, 12 vectors at 0
+            test.put(*[(k + 1) * 0x010101 for k in range(12)])
+            test.put(code(0x07, 0, 0xC00 + len(tests)), *[0] * 19)
+            tests.append(test)
+    data = lambda count: [0x00D00000 + i for i in range(count)]
+    for label, words in [
+            ("16 vectors from 0x3F8", [code(0x6C, 16, 0x3F8)] + data(64)),
+            ("256 vectors from 0x3A0", [code(0x6C, 0, 0x3A0)] + data(1024)),
+            ("256 vectors from 0", [code(0x6C, 0, 0)] + data(1024)),
+            ("16 vectors from 8 past a TOPS of 0x3F0",
+             [code(0x03, 0, 0x3F0), code(0x02, 0, 0), code(0x6C, 16, 0x8008)] + data(64))]:
+        test = Test(f"off the end: {label}")
+        test.put(code(0x01, 0, 0x0404), code(0x05, 0, 0), *words, code(0x07, 0, 0xD00), 0, 0, 0)
+        tests.append(test)
+    for number in (0, 5, 255):
+        test = Test(f"no data behind an UNPACK of {number or 256}")
+        test.put(code(0x01, 0, 0x0404), code(0x05, 0, 0), code(0x00), code(0x6C, number, 0))
+        tests.append(test)
+    for number in (0, 5, 255):
+        test = Test(f"VIF0: no data behind an UNPACK of {number or 256}")
+        test.vif0 = True
+        # A reset leaves ROW and COL as they were, so they're set first, as in the vif0 suite.
+        test.put(code(0x30), 0, 0, 0, 0, code(0x31), 0, 0, 0, 0)
+        test.put(code(0x01, 0, 0x0404), code(0x6C, number, 0))
+        tests.append(test)
+    for label, mask in [("on", 0x8000), ("off", 0), ("on again", 0x8000), ("off again", 0)]:
+        test = Test(f"GIF_STAT after MSKPATH3 {label}")
+        test.gif_stat = True
+        test.put(code(0x06, 0, mask), code(0x00), code(0x00), code(0x00))
+        tests.append(test)
+    return tests
+
+
+SUITES = {"edges": edges_suite, "leftovers": leftovers_suite, "games": games_suite, "games-2": lambda: games_suite(GAME_UNPACKS_2, "games-2"),
           "mfifo": mfifo_suite, "programs": programs_suite, "chains": chains_suite, "formats": formats_suite, "cycles": cycles_suite, "modes": modes_suite,
           "fill": fill_suite, "codes": codes_suite, "vif0": vif0_suite,
           "vif0-programs": vif0_programs_suite, "vif-timing": vif_timing_suite,
@@ -861,7 +906,7 @@ def data_of(tests):
         start = 0xFFFFFFFF if test.chain_start is None else test.chain_start
         dump = (DUMP_QWC | int(test.vif0) << 31 | int(test.dump_code) << 30 |
                 int(test.tte) << 29 | int(test.dir_clear) << 28 | int(test.d_stat) << 27 |
-                int(test.me1) << 26)
+                int(test.me1) << 26 | int(test.gif_stat) << 25)
         out += struct.pack("<IIII", len(packet) // 16, dump, start, len(test.relocations))
         out += struct.pack(f"<{len(test.relocations)}I", *test.relocations)
         out += bytes(-len(out) % 16)
