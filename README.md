@@ -120,8 +120,9 @@ the GPU, on 2026-12-01. Speed is guest time over host time, so 100% is real spee
 | Gran Turismo 4, a race | 62% | 76% |
 | Shadow of the Colossus, the opening | 51% | 84% |
 
-[Speed](docs/speed.md) has what gave it, what was measured and not taken, and where the rest
-has to come from.
+[Speed](docs/speed.md) has what gave it, what was measured and not taken, where the rest has to
+come from, and the same two heavy scenes in PCSX2 on this machine as a mark: 213% and 512% with
+its hardware renderer, 66% and 177% with its software one.
 
 ## You supply the BIOS and the discs
 

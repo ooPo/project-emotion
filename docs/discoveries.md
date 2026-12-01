@@ -3244,6 +3244,23 @@ side keeps. So each load is a dispatch on the GPU, two fifths of the drawing thr
 of the CPU shows a twelfth of it. Timed by the wall clock by kind of job, it took one run to
 find what a week of profiles hadn't.
 
+### Against PCSX2 on the same host, the distance is mostly the renderer's kind
+
+*Measured, 2026-12-01* ([speed.md](speed.md), "The yardstick"). PCSX2 2.8.2 runs Shadow of
+the Colossus's opening at 213% of real speed and Gran Turismo 4's race at 512% with its
+Vulkan renderer, where the realtime machine runs them at 84% and 76%. With its software
+renderer it runs them at 66% and 177%: in Shadow of the Colossus, slower than ours. Expected
+was that exact timing between the EE and VU1 would be most of the distance. It's part: our
+EE and graphics side do 2.7 and 5.7 times the work of its EE and VU1. But a renderer that
+draws by rules costs PCSX2 two thirds of its speed too, and its thread for VU1, the
+counterpart of our overlap, gives it 16% and 43%.
+
+**Lesson:** the mark should have been taken when the plan first asked for it. A week of
+work on how the EE and the graphics side take turns was aimed at what the comparison says is
+the smaller part. And a second, about measuring: the first runs were wrong because the
+script stopped the program by a name it didn't have, and they piled up under each other. A
+tool that's stopped is checked to have stopped.
+
 ## Still unexplained
 
 Each part's open questions are kept with what's known of it:

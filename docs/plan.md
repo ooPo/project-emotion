@@ -120,6 +120,10 @@ the "Open" section of its page in `hardware/`.
   themselves in Shadow of the Colossus (the graphics side 0.92, drawing 0.91, the GPU about
   three quarters busy), and in Gran Turismo 4 the turns its EE and graphics side take, which
   need a second design ([overlap.md](overlap.md)).
+- A second renderer for the realtime machine, rasterising on the GPU and held to the exact one
+  frame by frame: by PCSX2 on this host, which runs the two scenes at 213% and 512% with such
+  a renderer and at 66% and 177% without, the largest thing left
+  ([speed.md](speed.md), "The yardstick").
 - Gran Turismo 4's palettes loaded on the CPU when the GPU drew elsewhere on their pages, by
   tracking what was drawn by block and not by page: exact, two fifths of that scene's drawing
   thread, and not yet in its run ([speed.md](speed.md), "The stages again").

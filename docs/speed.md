@@ -126,6 +126,72 @@ licences. The model that first said why, for Shadow of the Colossus, the EE's ow
 then the longer of the graphics side's and the EE's beside it, is in
 [granularity.md](granularity.md), "Why a long span is slow".
 
+## The yardstick: PCSX2 on the same host, 2026-12-01
+
+The mark the plan asked for: the two heavy scenes in an established emulator, PCSX2 2.8.2
+(its AppImage), on this machine. The host has no screen, so it ran on a virtual one (Xvfb),
+where it still found the NVIDIA card for Vulkan; its speed was read from its own overlay in
+pictures of that screen, six a run, with the frame limiter off. Shadow of the Colossus is its
+opening from boot, as ours is; Gran Turismo 4 was walked through the same menus to the same
+race (the Nürburgring, the Ford Ka, left alone on the grid) and each run started from one
+saved state there. `experiments/2026-12-01/yardstick/` has the scripts.
+
+Of real speed, the mean of six readings and their range:
+
+| | Shadow of the Colossus | Gran Turismo 4 |
+|---|---|---|
+| Ours, playable | 51% | 62% |
+| Ours, realtime | 84% | 76% |
+| PCSX2, software renderer (3 threads), VU1 on a thread of its own (MTVU) | 66% (62 to 75) | 177% (166 to 207) |
+| the same without MTVU | 72% (63 to 88) | 174% (172 to 179) |
+| the same with 7 drawing threads | 100% (88 to 133) | |
+| PCSX2, Vulkan renderer, MTVU: its defaults | 213% (174 to 241) | 512% (495 to 543) |
+| the same without MTVU | 183% (176 to 192) | 357% (311 to 412) |
+| and without "instant VU1" | 195% (156 to 208) | 288% (251 to 319) |
+
+And its threads' work, in host seconds for a second of the guest's (its overlay's
+milliseconds a frame, times 59.94), beside our stages in the realtime machine:
+
+| | Shadow of the Colossus | Gran Turismo 4 |
+|---|---|---|
+| PCSX2: EE and VU1 on one thread (no MTVU) | 0.55 | 0.28 |
+| PCSX2 with MTVU: EE, VU1 | 0.40, 0.41 | 0.18, 0.13 |
+| Ours: EE, graphics side | 0.56, 0.92 | 0.84, 0.76 |
+| PCSX2, Vulkan: GS thread; the GPU's time | 0.46; 0.11 | 0.19; 0.02 |
+| PCSX2, software: GS thread; each of 3 drawing threads | 0.60; 1.1 | 0.41; 0.35 |
+| Ours: GS's registers, making draws ready, drawing; the GPU's time | 0.54, 0.62, 0.91; about 0.86 | 0.79, 0.46, 0.87; about 1.03 |
+
+What it says:
+
+- **The mark is twice real speed in Shadow of the Colossus and five times in Gran Turismo
+  4,** with PCSX2 as it ships. Ours is at two fifths and a seventh of that.
+- **Most of that distance is the renderer's kind.** With its software renderer, which draws
+  by rules as ours does, PCSX2 runs Shadow of the Colossus at 66% on three threads and about
+  real speed on seven: slower than our realtime machine, or level with it. Its Vulkan
+  renderer rasterises on the GPU's own hardware, for an eighth and a fiftieth of the GPU
+  time ours takes (ours from how busy the GPU is at the speed it runs), and by default with blending it calls "basic" for Gran Turismo 4.
+  That is the third of the plan's directions, two renderers on purpose, and by this the
+  largest thing left.
+- **On the CPUs' side ours does 2.7 times the work in Shadow of the Colossus and 5.7 times
+  in Gran Turismo 4:** the EE and the graphics side together, 1.48 and 1.60 host seconds a
+  guest second against 0.55 and 0.28. In Shadow of the Colossus our EE alone is about level
+  with theirs; the graphics side is where it goes, VIF1, VU1 and the GIF at the grain they
+  keep time at. In Gran Turismo 4 both sides are several times theirs.
+- **Their overlap is worth 16% and 43%.** MTVU, VU1 on a thread that nothing waits for,
+  gives Shadow of the Colossus 183% to 213% and Gran Turismo 4 357% to 512%: the same order
+  as what our overlap's first stage gave, and less than its bounds promised. It's the
+  work, not the turns, there too.
+- **Not like for like.** PCSX2's runs aren't repeatable, and its defaults take shortcuts ours
+  doesn't: VU1's programs taking no guest time, wait loops and INTC polls skipped, VU flags
+  made late. Without "instant VU1" Shadow of the Colossus shows half as many pictures a
+  second, so that row isn't the same work. The readings are six moments of a scene whose
+  load changes, uncapped, and the scenes are matched by eye, not by cycle.
+
+A trap on the way: the first set of runs was wrong. The script stopped PCSX2 by a process
+name it doesn't have (the AppImage's is `AppRun`), so each run went on, uncapped, under the
+next, and the figures were low by a third to a half. Found because a thread's CPU time was
+minutes in a run seconds old; every figure above is from runs made one at a time, checked.
+
 ## Stages
 
 Since 2026-11-29 a change is weighed by what it takes off its own stage as well as by what it
@@ -745,7 +811,8 @@ as deterministic as the other two. Ten are taken, each switched alone by `--lice
 which with the exact changes found on the way brought Shadow of the Colossus from 58% to 84%
 of real speed and Gran Turismo 4 from 59% to 76%. Of the directions below, the poll answered
 by rule became the overlap's first stage; running ahead on a guess and a second renderer
-haven't been bounded. The plan is kept as it was agreed, with what came of each part in
+haven't been bounded, and the mark taken that day says the second is the largest thing
+left ("The yardstick", above). The plan is kept as it was agreed, with what came of each part in
 italics.
 
 The two heavy scenes won't reach real speed in the exact machines: the bounds above say so.
@@ -782,7 +849,7 @@ reach real time, measured and written up as the hardware is.
 
 **The order:**
 
-1. *Done, but for the mark: see "Where a guest second goes" above.* **Measure where a guest second goes,** in host time for each unit of guest work, and split
+1. *Done: see "Where a guest second goes" above, and for the mark, "The yardstick".* **Measure where a guest second goes,** in host time for each unit of guest work, and split
    between the guest's own code and the machinery of exact timing: events, stops at block ends,
    devices caught up. In Shadow of the Colossus the EE alone takes about 1.5 seconds of host
    time for a second of the guest's, and how much of that is machinery isn't known. With it,
