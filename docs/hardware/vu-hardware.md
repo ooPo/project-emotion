@@ -98,7 +98,11 @@ emulators use, which had nothing behind them here but those tables.
 
 **Flags.** The MAC flags, the status flags and the clipping flags written by an instruction are
 seen by FMAND, FSAND and FCGET from a gap of 3 on: four cycles after it. With a gap of 0, 1 or 2,
-the tests see the flags from before.
+the tests see the flags from before. The delay is counted in cycles, not in pairs. *Measured*
+(`scripts/vu-probe --only flags-after-wait`, 2026-12-02): with a pair between that waits for a
+division, a WAITQ or a second DIV, a test straight after the wait sees the new flags whenever four
+cycles have passed, however few pairs have. In 864 rounds over the three flags, waits of 1 to 11
+cycles and 0 to 5 pairs between, the old flags show in 30, each with fewer than four cycles gone.
 
 ## Waiting
 
@@ -342,13 +346,6 @@ How closely it matches each suite is in [accuracy-status.md](../accuracy-status.
 - **EEXP,** within 17 in the last place, and ESIN's one result in 480.
 - **Why VU0's program shows busy for different times** by how it was started: 515, 466 or 342
   cycles.
-- **The flags a test sees after a wait for Q or P.** The four-cycle rule is measured with
-  gaps of plain pairs; that a test within three pairs after a WAITQ or a second DIV sees the
-  flags from just before the wait is the rule carried over, not asked of the console. The
-  emulator got this wrong until 2026-12-01 ([discoveries.md](../discoveries.md)).
-  `scripts/vu-probe --only flags-after-wait` asks it, and with it whether the delay is four
-  cycles or four pairs, which only a wait can tell apart: written on 2026-12-01 and not yet
-  run, the console being off that day.
 - **XGKICK with the GIF busy,** on PATH3 or with a second XGKICK waiting; and whether PATH1's
   pace is the GS's or the GIF's, with packets the GS takes more slowly.
 - **VU0's extra 46 cycles in some programs,** and what VU0 does with the EFU's instructions

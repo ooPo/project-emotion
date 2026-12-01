@@ -3295,8 +3295,11 @@ there, where before both sides had read the same wrong entry or a right value by
 in `0cfac6b`: after a wait of four cycles or more the latest entry is kept where a test looks
 when the ring has nothing old enough, and the ring is emptied. No recorded frame changed.
 
-Not measured on the console: that a test after WAITQ sees what the rule says. The rule is
-measured for gaps without a wait, and vu-probe could ask it with one.
+Asked of the console the next day (`scripts/vu-probe --only flags-after-wait`, 72 programs,
+864 rounds): the delay is four cycles and not four pairs, and a test just after a wait sees
+the flags from before it. The emulator matches every round; as it was before the fix, 18 of
+the 72 programs differ from the console. A plain model of the history beside the interpreter
+(`tests/vu/vu_jit_test.cpp`) found nothing else.
 
 **Lesson:** a test that holds two engines to each other finds where they differ, not where
 both are wrong the same way. This one had been wrong since the history was written, and
