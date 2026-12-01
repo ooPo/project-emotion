@@ -392,8 +392,16 @@ the interpreter. Gran Turismo 4's longest stage is now drawing, at 0.87. In the 
 machine, with the branches compiled, Shadow of the Colossus's EE goes from 1.20 to 1.18 and
 its run stays at 1.95; Gran Turismo 4 runs at 1.63, its EE at 0.85.
 
-Seen on the way and not looked into: SQ takes the slow way 6.4 million times in that scene,
-more than any other access, and 3.5 million delay slots still go to the interpreter.
+**SQ's slow way, looked into the same day and left.** SQ took the slow way 6.4 million times
+in Gran Turismo 4's 20 seconds, more than any other access, and SD a million. Nearly all go
+to one page, 0x80001000: the kernel saves and restores the registers there at each
+interrupt, some ten thousand a second, and the page holds kernel code the JIT has compiled
+too. A page with compiled code is watched, so every store to it goes through the bus to be
+checked against the blocks there, and none is in the fast tables. Bounded with those stores
+going straight in, unwatched (`experiments/2026-11-30/ee-unwatched-stores.diff`): the EE's
+stage 0.836 to 0.816 over three runs each, the run 1.34 to 1.30, each about what runs differ
+by. A watch finer than a page would be a mechanism in the fast path of every store, for 2% of
+a stage that's under 1.00: not built.
 
 ### The GIF's image data, a quadword at a time
 

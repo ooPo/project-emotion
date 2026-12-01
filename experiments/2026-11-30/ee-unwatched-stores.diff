@@ -1,0 +1,16 @@
+diff --git a/src/ee/ee_jit.cpp b/src/ee/ee_jit.cpp
+index 3d8eb8f..ea5b9ca 100644
+--- a/src/ee/ee_jit.cpp
++++ b/src/ee/ee_jit.cpp
+@@ -1560,6 +1560,11 @@ void EeJit::remember_page(EeState& state, u32 address, bool store) {
+         host = state.scratchpad.data() + frame;
+     } else {
+         host = store ? bus_.host_for_write(frame) : bus_.host_for_read(frame);
++        // BOUND: stores to a watched page go straight in, unseen by the watch.
++        static const bool unwatched = std::getenv("PS2EMU_UNWATCHED_STORES") != nullptr;
++        if (unwatched && store && host == nullptr) {
++            host = bus_.host_for_read(frame);
++        }
+     }
+     // A load or store to uncached memory waits, which only the interpreter's path charges.
+     // Stores to uncached-accelerated memory rarely wait, as its buffer gathers them, and games
