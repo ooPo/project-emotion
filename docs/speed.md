@@ -365,9 +365,10 @@ delay slot: 16.6 million times in Gran Turismo 4 and 12.9 million in Shadow of t
 Compiled as the other branches are, on FCR31's condition bit, with the interpreter behind
 them where COP1 isn't usable, they compute the same and are charged a few cycles otherwise,
 and that moves the playable machine's last frame of Shadow of the Colossus: the same view, a
-moment apart. No other playable frame moves and no realtime one. So they're compiled in the
-realtime machine, as a licence (realtime-mode.md, "The FPU's branches compiled"), and the
-playable machine keeps its frame until it's decided otherwise.
+moment apart (155,000 pixels differ, nearly all by 4 or less). No other playable frame moves
+and no realtime one. A block charges a branch and its slot as a pair, by the rules a block is
+costed with, where the interpreter charged the slot alone. They were a realtime licence
+first; Naomi had the playable machine compile them too, and that frame is recorded again.
 
 The random programs that set the JIT beside the interpreter have the FPU's compares, its
 branches and all eight unaligned accesses at any byte among them now, compiled and with the
@@ -383,7 +384,8 @@ moves, as the EE there is held a third of the time whatever its own work costs. 
 accesses by themselves, four runs each way: 0.832 against 0.843, 1% of the stage and about
 what two runs differ by. They stay as exact and sixty lines, and one fewer thing handed to
 the interpreter. Gran Turismo 4's longest stage is now drawing, at 0.87. In the playable
-machine, Shadow of the Colossus's EE goes from 1.20 to 1.17 with the branches compiled.
+machine, with the branches compiled, Shadow of the Colossus's EE goes from 1.20 to 1.18 and
+its run stays at 1.95; Gran Turismo 4 runs at 1.63, its EE at 0.85.
 
 Seen on the way and not looked into: SQ takes the slow way 6.4 million times in that scene,
 more than any other access, and 3.5 million delay slots still go to the interpreter.

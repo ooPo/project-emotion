@@ -239,8 +239,6 @@ Kind classify(EeOp op, EeInstruction in, u32 address) {
     case EeOp::Bltzall:
     case EeOp::Bgezall:
     // The FPU's branches test the condition its compares leave in FCR31, while COP1 is usable.
-    // Only where the JIT is told to compile them (EeEngine::compile_fpu_branches()); build()
-    // has them end a block otherwise.
     case EeOp::Bc1f:
     case EeOp::Bc1t:
     case EeOp::Bc1fl:
@@ -1421,12 +1419,7 @@ std::unique_ptr<EeJit::Block> EeJit::build(u32 virtual_start, u32 physical_start
         std::memcpy(&raw, host + index * 4, sizeof(raw));
         const EeInstruction in{raw};
         const EeOp op = decode_ee(in);
-        Kind kind = classify(op, in, virtual_start + index * 4);
-        if (!fpu_branches_ &&
-            (op == EeOp::Bc1f || op == EeOp::Bc1t || op == EeOp::Bc1fl || op == EeOp::Bc1tl)) {
-            kind = Kind::Last;
-        }
-        return Item{in, op, kind};
+        return Item{in, op, classify(op, in, virtual_start + index * 4)};
     };
 
     End end = End::Longest;

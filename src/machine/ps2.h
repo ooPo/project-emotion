@@ -163,11 +163,6 @@ struct RealtimeLicences {
     // off the graphics side in Gran Turismo 4, 15% in FFX's ruins, 8% in Katamari; every
     // scene's frames as they were but SotC's, by 0.000.
     bool fast_outer_products = true;
-    // The FPU's branches compiled by the EE's JIT, where the playable machine hands them and
-    // their delay slots to the interpreter: 6% off the EE's stage in Gran Turismo 4, 4% in
-    // SotC, every realtime frame as it was. Cycles apart from the playable machine's timing,
-    // which changes that machine's last frame of SotC.
-    bool compiled_fpu_branches = true;
     // Coarser steps (granularity.md, A1): with the lookahead, SotC 45.5% to 50.5% of real speed,
     // GT4 47.3% to 55.2%, FFX's ruins 96.4% to 103.6%, the frames as before or differing by an
     // unlikeness of 0.000.

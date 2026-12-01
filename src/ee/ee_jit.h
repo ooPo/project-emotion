@@ -59,10 +59,6 @@ public:
     bool ended_idle() const override { return interpreter_.ended_idle(); }
     void follow_call_polls(bool follow) override { interpreter_.follow_call_polls(follow); }
     void skip_spinning_threads(bool skip) override { interpreter_.skip_spinning_threads(skip); }
-    void compile_fpu_branches(bool compile) override {
-        fpu_branches_ = compile;
-        forget_code();
-    }
     void watch_remote_reads(ReadCount count) override {
         interpreter_.watch_remote_reads(std::move(count));
     }
@@ -193,7 +189,6 @@ private:
     EeInterpreter interpreter_;
     bool unit_costs_ = false;
     bool evaluate_ir_ = false;
-    bool fpu_branches_ = false;
     ir::HostBackend ir_backend_;
     std::optional<ir::Runtime> ir_runtime_; // Once the trampoline is written
     u64 may_pass_ = 0;    // How far the run may go past its budget; see EeEngine::set_may_pass()

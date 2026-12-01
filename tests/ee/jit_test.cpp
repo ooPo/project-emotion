@@ -57,7 +57,6 @@ struct Rig {
             auto compiled = std::make_unique<EeJit>(bus, vector_units);
             compiled->use_unit_costs(unit_costs);
             compiled->evaluate_ir(compile_path == Path::evaluated);
-            compiled->compile_fpu_branches(true); // The realtime machine's; else the interpreter's
             engine = std::move(compiled);
         } else {
             engine = std::make_unique<EeInterpreter>(bus, vector_units);
