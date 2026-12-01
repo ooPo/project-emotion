@@ -16,10 +16,11 @@ Four things to know first.
   ps2link again. The file formats are in
   [tests/hardware/README.md](../../tests/hardware/README.md), plain enough to feed to another
   emulator.
-- **"Elsewhere"** is what was found on 2026-11-28 in a part of PCSX2's software renderer and
-  an account of paraLLEl-GS, and nothing wider
-  ([what was looked for](README.md#what-was-looked-for-elsewhere)). "Not found" means not in
-  those. The findings outside the GS weren't looked for elsewhere at all.
+- **"In PCSX2"** is measured: PCSX2 2.8.2 ran the same suites on 2026-12-02, scored against
+  the console as this emulator is ([pcsx2-compared.md](pcsx2-compared.md)), for the GS in its
+  software renderer and for the vector units. Its defaults, one version, and nobody there
+  asked: a difference is a place to look. Nothing else was compared, and paraLLEl-GS only
+  read about ([what was looked for](README.md#what-was-looked-for-elsewhere)).
 - **Where a rule isn't complete, it says so.** Each page ends with an "Open" list, and
   [accuracy-status.md](../accuracy-status.md) gives, suite by suite, how much of the console's
   answer the rule reproduces.
@@ -64,7 +65,8 @@ are put on one exponent, the largest's, and each cut to 15 bits from there, so a
 Q its low bits. The result is a 16-bit coordinate that stops at ±2,048 texels and doesn't
 wrap.
 
-- **Instead:** a float division for each pixel. *Elsewhere:* not found; PCSX2 divides floats.
+- **Instead:** a float division for each pixel. *In PCSX2:* not there; it matches 13% to 90% of
+  these suites' pixels.
 - **Shows as** a texel either way along edges in perspective, and at texture seams.
 - **Check:** `stq-grid` and its six neighbours, 16,384 pairs each; every pixel matches. The
   128 lines are in [tables/gs-reciprocal-lines.csv](tables/gs-reciprocal-lines.csv).
@@ -76,7 +78,7 @@ Only Q's exponent and the top 7 bits of its mantissa count, through a table of s
 L, and a triangle works the level out once for each 4 pixels by 2 rows, from Q at one pixel
 of the block. A sprite's is its Q's throughout.
 
-- **Instead:** a logarithm for each pixel. *Elsewhere:* not found; PCSX2 takes one a pixel.
+- **Instead:** a logarithm for each pixel. *In PCSX2:* not there; 36% to 89%.
 - **Shows as** mipmap boundaries that fall a pixel or two elsewhere, in steps of 4.
 - **Check:** `lod-grid`, `lod-ramps`, `lod-edges`; every pixel.
   [tables/gs-level-of-detail-steps.csv](tables/gs-level-of-detail-steps.csv) has the 512
@@ -90,8 +92,8 @@ down and cut again: `top = (c00 * (16 - wu) + c10 * wu) >> 4`, the same for the 
 `(top * (16 - wv) + bottom * wv) >> 4`. One shift by 8 at the end is a step too high in two
 pixels of three.
 
-- **Elsewhere:** PCSX2 filters across and then down with 4-bit weights; whether its rounding
-  between the two is this wasn't read.
+- **In PCSX2:** already there; its software renderer matches every pixel of
+  `bilinear-random-texels`.
 - **Beware** test patterns that vary one way in each channel, such as coordinate textures:
   both orders give the same numbers on those. `bilinear-random-texels` uses random colours.
 
@@ -101,7 +103,7 @@ With REPEAT, the second texel of each pair wraps at 8 where the level is smaller
 texture 1, 2 or 4 texels across, or a mipmap level that size, blends its last column with
 whatever is next in memory, not with its first.
 
-- **Elsewhere:** not found; PCSX2 wraps every size alike.
+- **In PCSX2:** not there; 64% and 66% of the two suites.
 - **Check:** `small-texture-edges`, `marked-bilinear-mipmaps`.
 
 ### Colour steps in blocks
@@ -111,7 +113,8 @@ values differ from that by one. Pixels go in blocks of 8 by 2 rows (4 by 2 when 
 fogged), each anchored at its third pixel; the gradient goes through a reciprocal of the area
 with 8 significant bits, and steps by 10 fraction bits between blocks and 4 inside them.
 
-- **Instead:** an even step for each pixel. *Elsewhere:* not found; PCSX2 steps evenly.
+- **Instead:** an even step for each pixel. *In PCSX2:* not there; 73% to 98% of the ramp
+  suites' pixels, the undrawn ones counted.
 - **Shows as** one step of colour, in bands 8 pixels wide on shallow gradients.
 - **Check:** the ramp suites and `gouraud-triangles`; the rule gives 99.93% of random
   triangles' values. `scripts/gs-interpolation` scores any rule against every suite.
@@ -123,7 +126,7 @@ Z steps in groups of 4 on colour's layout, never more than one from the exact pl
 gradients, and a sprite's and a triangle's texture gradients, go through one reciprocal: the
 tangent to 1/w at the centre of w's top 9 bits, short of 1/w by at most a part in 2^18.
 
-- **Instead:** Z stepped in 64 bits. *Elsewhere:* not found.
+- **Instead:** Z stepped in 64 bits. *In PCSX2:* not there; 77% and up on the depth suites.
 - **Shows as** Z off by one, which matters where two surfaces tie.
 - **Check:** the `z-` suites, `z-reciprocal-sweep`, `depth-ramps`.
   [tables/gs-setup-reciprocal.csv](tables/gs-setup-reciprocal.csv) has the table's 256
@@ -137,6 +140,7 @@ reciprocal and was cut to 15 bits. Unless the width is a power of two, a coordin
 land exactly on a texel boundary lands a hair before it. A sprite mapping a texture one texel
 to a pixel shows the texel before at each one; PS2SDK's `bigtex` sample does.
 
+- **In PCSX2:** not there; 80% of `unit-sprites`.
 - **Check:** `texture-sprites`, `long-sprites`, `unit-sprites`.
 
 ### Fog
@@ -144,7 +148,7 @@ to a pixel shows the texel before at each one; PS2SDK's `bigtex` sample does.
 `(F * C + (256 - F) * FOGCOL) >> 8`: FOGCOL weighs 256 − F, where the manual implies 255 − F,
 and the sum is rounded down once.
 
-- **Elsewhere:** not settled; PCSX2's blend is in a helper that wasn't read.
+- **In PCSX2:** already there; every pixel of `flat-fog`.
 - **Check:** `fog`.
 
 ### Three rules of the Z buffer
@@ -159,6 +163,8 @@ Each found because a game draws so.
 - **A PSMCT16 frame folds a 24- or 32-bit Z buffer:** rows 16 apart, in the same column,
   share a Z, so the order pixels are drawn in matters. A PSMCT16S frame doesn't. Gran Turismo
   4 again.
+- **In PCSX2:** the first two are already there (`depth-tests`, `z-formats`, every pixel);
+  the fold only partly, 88% to 99% of its three suites.
 - **Check:** `depth-tests`, `z-formats`, `z-under-16-bit-frames`, `game-buffers`.
 
 Smaller ones of the same kind: with MXL of 0 the GS filters by MMAG whatever MMIN says
@@ -173,8 +179,8 @@ source's alpha. With ABE, coverage replaces an alpha of exactly 0x80 on the edge
 else. The fringe is tested against Z and doesn't write it; a line with AA1 writes no Z at
 all.
 
-- **Elsewhere:** the 0x80 rule and the edge pass writing no Z are in PCSX2; blending without
-  ABE, and a line's coverage of 127, weren't found.
+- **In PCSX2:** as close as here, and on `antialiased` closer: 108 pixels off against this
+  emulator's 383. Its coverage is the better place to start from.
 - **Open, and it matters:** a line's coverage to its last step, and how corners and ends are
   decided. The suites are within 1% and not exact.
 
@@ -217,6 +223,8 @@ wrong; this one did until 2026-12-01.
 
 - **Check:** `flags-mac`, `flags-status`, `flags-clipping`, and `flags-after-wait`, 864
   rounds with a WAITQ or a second DIV between the flags and the test.
+- **In PCSX2:** already right, the case after a wait included. The stalls of data hazards
+  below aren't modelled there by default.
 
 Beside it: a result can be read four cycles after the instruction that makes it, a reader
 sooner stalls, and the stall is by field (ADD.x then a read of .y doesn't wait). `hazards` and
@@ -240,6 +248,7 @@ PATH1 reads the kth quadword after the tag three cycles later for each, starting
 the XGKICK, not all at once when the instruction runs. A program may write over what's been
 sent already, and only that.
 
+- **In PCSX2:** not there by default; 19 of the suite's 81 cases.
 - **Check:** `xgkick-pace`.
 
 ## The EE's timing

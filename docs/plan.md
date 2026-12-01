@@ -82,6 +82,10 @@ the "Open" section of its page in `hardware/`.
 
 - The 89 suites that don't match the console fully: 49 of the GS's drawing, 20 of the VUs', 5
   of the IPU's, and the rest.
+- Two places PCSX2 2.8.2 is closer to the console than this emulator
+  ([pcsx2-compared.md](hardware/pcsx2-compared.md)): AA1's coverage (108 pixels off in
+  `antialiased` against 383 here) and EATANxy's and EATANxz's last bits. Its code is the place
+  to start for both. And its IPU beside the console's, which the probe as it is can't score.
 - The GS's antialiasing at corners and ends; how depth's 32-bit reciprocal rounds near a half
   (`depth-ramps`); Gouraud colour's last steps on ramps. S / Q, the level of detail and
   bilinear filtering are the console's since 2026-11-28.

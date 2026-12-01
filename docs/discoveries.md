@@ -3305,6 +3305,27 @@ the 72 programs differ from the console. A plain model of the history beside the
 both are wrong the same way. This one had been wrong since the history was written, and
 showed only when one side was made to depend on less.
 
+### PCSX2 on the console's suites: most findings are news to it, three aren't, and it beats us twice
+
+*Measured, 2026-12-02* ([pcsx2-compared.md](hardware/pcsx2-compared.md)). The probe programs
+the console ran, run unchanged in PCSX2 2.8.2 and scored against the console's kept answers.
+Its software renderer matches 20 of the 141 GS suites fully, where this emulator matches 92:
+it has coverage, blending, the tests and the formats exactly, and doesn't have the 1/Q table,
+the level of detail's table and blocks, colour's blocks, depth's groups or the small
+textures' wrap. That was expected from reading its source. Three things weren't:
+
+- Its bilinear filtering and its fog's blend are the console's to the pixel. The table of
+  "what was looked for elsewhere" had the first as unread and the second as unsettled.
+- Its AA1 is closer than ours: 108 pixels off in `antialiased` against 383. Sessions were spent
+  fitting AA1's coverage to the console, and an emulator on the same machine had a better
+  rule the whole time.
+- Its vector units get the flags after a wait right, which ours got wrong until the day
+  before, and its EATANxy gives the console's last bits where ours doesn't.
+
+**Lesson:** the same as the yardstick's. Running someone else's work on our own measure took
+an afternoon and should have come before the fitting, not after: it says what's new, which is
+what's worth writing up, and where the answer already exists.
+
 ## Still unexplained
 
 Each part's open questions are kept with what's known of it:

@@ -9,6 +9,12 @@ behind them lives.
 Profiles kept by `scripts/profile-scenes` are in `build/profile-scenes/history/`, and every
 benchmark run is a row of `build/bench/results.csv`.
 
+## 2026-12-02 (docs/hardware/pcsx2-compared.md)
+
+| File | Applies to | What it is | What it showed |
+|---|---|---|---|
+| `pcsx2/run_suites.py`, `pcsx2/results/` | No commit: PCSX2 2.8.2 in `build/yardstick`, as for the yardstick | Runs a probe family's suites (`gs`, `vu`, `ipu`) in PCSX2, in its software or Vulkan renderer: the console's own probe ELF started with `-elf` on `Xvfb :99`, PCSX2's host filesystem serving the commands, and the probe script's comparison scoring the answer against the console's. `results/` keeps each run's scores, a line a suite | PCSX2's software renderer matches 20 of 141 GS suites fully and this emulator 92; its VUs 24 of 51 and ours 31. It already has bilinear's rounding and fog's weight, and is closer on AA1 and EATANxy. The IPU's suites can't be scored this way yet |
+
 ## 2026-12-01 (docs/overlap.md, "Gran Turismo 4")
 
 | File | Applies to | What it is | What it showed |

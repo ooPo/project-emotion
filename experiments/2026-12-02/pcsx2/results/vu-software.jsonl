@@ -1,0 +1,51 @@
+{"family": "vu", "suite": "q-div", "matching": 16, "total": 16, "unit": "gaps"}
+{"family": "vu", "suite": "q-sqrt", "matching": 16, "total": 16, "unit": "gaps"}
+{"family": "vu", "suite": "q-rsqrt", "matching": 16, "total": 16, "unit": "gaps"}
+{"family": "vu", "suite": "p-esadd", "matching": 64, "total": 64, "unit": "gaps"}
+{"family": "vu", "suite": "p-ersadd", "matching": 17, "total": 64, "unit": "gaps"}
+{"family": "vu", "suite": "p-eleng", "matching": 64, "total": 64, "unit": "gaps"}
+{"family": "vu", "suite": "p-erleng", "matching": 64, "total": 64, "unit": "gaps"}
+{"family": "vu", "suite": "p-esum", "matching": 64, "total": 64, "unit": "gaps"}
+{"family": "vu", "suite": "p-esqrt", "matching": 64, "total": 64, "unit": "gaps"}
+{"family": "vu", "suite": "p-ersqrt", "matching": 64, "total": 64, "unit": "gaps"}
+{"family": "vu", "suite": "p-ercpr", "matching": 64, "total": 64, "unit": "gaps"}
+{"family": "vu", "suite": "p-esin", "matching": 28, "total": 64, "unit": "gaps"}
+{"family": "vu", "suite": "p-eatan", "matching": 53, "total": 64, "unit": "gaps"}
+{"family": "vu", "suite": "p-eexp", "matching": 43, "total": 64, "unit": "gaps"}
+{"family": "vu", "suite": "p-eatanxy", "matching": 64, "total": 64, "unit": "gaps"}
+{"family": "vu", "suite": "p-eatanxz", "matching": 64, "total": 64, "unit": "gaps"}
+{"family": "vu", "suite": "flags-mac", "matching": 16, "total": 16, "unit": "gaps"}
+{"family": "vu", "suite": "flags-status", "matching": 16, "total": 16, "unit": "gaps"}
+{"family": "vu", "suite": "flags-clipping", "matching": 16, "total": 16, "unit": "gaps"}
+{"family": "vu", "suite": "hazards", "matching": 1, "total": 18, "unit": "cases within 8 cycles"}
+{"family": "vu", "suite": "hazards-more", "matching": 1, "total": 26, "unit": "cases within 8 cycles"}
+{"family": "vu", "suite": "flags-after-wait", "matching": 72, "total": 72, "unit": "cases"}
+{"family": "vu", "suite": "random", "matching": 4, "total": 4, "unit": "cases"}
+{"family": "vu", "suite": "integer-loads", "matching": 24, "total": 48, "unit": "cases"}
+{"family": "vu", "suite": "integer-loads-2", "matching": 56, "total": 120, "unit": "cases"}
+{"family": "vu", "suite": "xgkick-pace", "matching": 19, "total": 81, "unit": "cases"}
+{"family": "vu", "suite": "vu0-q-div", "matching": 16, "total": 16, "unit": "gaps"}
+{"family": "vu", "suite": "vu0-q-sqrt", "matching": 16, "total": 16, "unit": "gaps"}
+{"family": "vu", "suite": "vu0-q-rsqrt", "matching": 16, "total": 16, "unit": "gaps"}
+{"family": "vu", "suite": "vu0-flags-mac", "matching": 16, "total": 16, "unit": "gaps"}
+{"family": "vu", "suite": "vu0-flags-status", "matching": 14, "total": 16, "unit": "gaps"}
+{"family": "vu", "suite": "vu0-flags-clipping", "matching": 16, "total": 16, "unit": "gaps"}
+{"family": "vu", "suite": "vu0-hazards", "matching": 1, "total": 18, "unit": "cases within 8 cycles"}
+{"family": "vu", "suite": "vu0-hazards-more", "matching": 1, "total": 26, "unit": "cases within 8 cycles"}
+{"family": "vu", "suite": "vu0-random", "matching": 4, "total": 4, "unit": "cases"}
+{"family": "vu", "suite": "values-esadd", "matching": 4, "total": 4, "unit": "cases"}
+{"family": "vu", "suite": "values-ersadd", "matching": 0, "total": 4, "unit": "cases"}
+{"family": "vu", "suite": "values-eleng", "matching": 0, "total": 4, "unit": "cases"}
+{"family": "vu", "suite": "values-erleng", "matching": 0, "total": 4, "unit": "cases"}
+{"family": "vu", "suite": "values-esum", "matching": 0, "total": 4, "unit": "cases"}
+{"family": "vu", "suite": "values-esqrt", "matching": 0, "total": 4, "unit": "cases"}
+{"family": "vu", "suite": "values-ersqrt", "matching": 0, "total": 4, "unit": "cases"}
+{"family": "vu", "suite": "values-ercpr", "matching": 0, "total": 4, "unit": "cases"}
+{"family": "vu", "suite": "values-esin", "matching": 0, "total": 4, "unit": "cases"}
+{"family": "vu", "suite": "values-eatan", "matching": 0, "total": 4, "unit": "cases"}
+{"family": "vu", "suite": "values-eexp", "matching": 0, "total": 4, "unit": "cases"}
+{"family": "vu", "suite": "values-eatanxy", "matching": 0, "total": 4, "unit": "cases"}
+{"family": "vu", "suite": "values-eatanxz", "matching": 0, "total": 4, "unit": "cases"}
+{"family": "vu", "suite": "values-div", "matching": 0, "total": 4, "unit": "cases"}
+{"family": "vu", "suite": "values-sqrt", "matching": 0, "total": 4, "unit": "cases"}
+{"family": "vu", "suite": "values-rsqrt", "matching": 0, "total": 4, "unit": "cases"}

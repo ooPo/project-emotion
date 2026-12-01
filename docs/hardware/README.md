@@ -17,6 +17,7 @@ list, and names the script that repeats each measurement; the console's raw answ
 | [spu2-hardware.md](spu2-hardware.md) | The SPU2 |
 | [tables](tables) | Tables read off the console, as data, and a program that computes from them |
 | [findings.md](findings.md) | Every finding of these pages, a line each, with a link |
+| [pcsx2-compared.md](pcsx2-compared.md) | PCSX2 2.8.2 on the same GS and VU suites, scored against the console: what's news to it, what it already has, and where it's closer than this emulator |
 
 ## The console
 
@@ -40,6 +41,11 @@ The emulator boots another model's BIOS, a SCPH-39001's (v1.60), so what's *obse
 BIOS on the emulator is that one's, and what's *measured* is the SCPH-30001's.
 
 ## What was looked for elsewhere
+
+Since 2026-12-02 PCSX2 has been measured on the GS's and the VUs' suites, which replaces the
+reading below where the two overlap: [pcsx2-compared.md](pcsx2-compared.md). It bore out most
+of the table and corrected three rows: bilinear's rounding and fog's weight are already
+PCSX2's, and its AA1 is closer to the console than this emulator's.
 
 Whether a finding is new is a claim about everything else, and only a little of that was read.
 On 2026-11-28 the GS's headline findings were set beside three things: the scanline code of
