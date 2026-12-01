@@ -107,6 +107,26 @@ the "Open" section of its page in `hardware/`.
   `ee_timing` tests within tolerance), DMA stall control, what `0x1000F1xx` and `0x1000F4xx` do,
   DMACINTEN's reset value; the IOP's timer gates.
 - The display registers, whose output can't be read back over ps2link.
+- What ps2autotests found on 2026-12-02 (`scripts/autotests`, 16 of 55 EE tests differing in
+  the reference), none yet looked into:
+  - The EE: a branch in a branch's delay slot, and BC1T's; the performance counters (PCCR,
+    PCR0 and PCR1), unmodelled; MFSA's value held to 4 bits and MTSA just before QFSRV;
+    PDIVBW where the quotient overflows; MADD.S with zeros of either sign and its result on
+    overflow; RSQRT.S of zero by its signs.
+  - VU0's control registers through CTC2 and CFC2: which bits of the status, clipping and R
+    registers can be written, and register 19.
+  - The scratchpad's DMA: SADR held to 16-byte steps and within the scratchpad, interleave
+    mode, and MADR's top bit.
+  - VIF: MSKPATH3 showing in GIF_STAT, STCYCL with a cycle of 0 and where WL is over CL, an
+    UNPACK of 4,096 bytes wrapping, and NUM after an UNPACK with no data.
+  - The EFU's and the divider's last bits, already listed above; the collection's console
+    gives the same EATAN(0) as ours.
+  - FCR0 reads `0x2E30` there and `0x2E20` on this project's console: a difference between
+    consoles, and not a fault.
+  - In the playable machine alone: SIGLBLID and CSR's SIGNAL read straight after a GIF packet
+    sets them are stale (`gs/label`, `gs/signal`), which the reference gets right; and one
+    result of `vu/games/triace` a step off, by the playable machine's fast floats.
+- The 23 ps2autotests for the IOP, which need an IRX loaded as ps2link loads one.
 
 **Games and tools:**
 

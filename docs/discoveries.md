@@ -3382,6 +3382,31 @@ accurate found the formula in one run. And the input that makes every term vanis
 to ask first, since it reads a constant straight off; three inputs' worth of surprise isn't a
 mechanism until the simplest reading of each has been tried.
 
+### An outside test suite, and why its output came out eight letters at a time
+
+*Observed, 2026-12-02* ([testing.md](testing.md), "Someone else's tests"). ps2autotests is a
+public set of small programs with a real PS2's printed output for each. Run in the emulator,
+half of them printed lines cut to their first few characters: `lb +0:0000133a` for
+`  lb +0: 0000133a 00001339 ffffffff ffffff89`.
+
+Not a fault in the emulator. A program's write to the console goes to the IOP's file service
+in two parts when its buffer doesn't start on a 16-byte boundary: the bytes before the
+boundary inside the request, and the rest fetched from the EE afterwards. The BIOS's own
+console driver returns 0 for every write, nothing taken, and the file service, seeing the
+first part refused, never fetches the second. The tests were recorded under ps2link, whose
+console driver takes what it's given. `--console-takes-writes` answers a write as taken, and
+the lines come out whole.
+
+With that, 39 of the 55 EE tests give the PS2's output in the reference and 36 in the
+playable machine. What the rest found is in [plan.md](plan.md): a dozen small things nobody
+here had asked the console about, and one that separates the playable machine from the
+reference, a register read straight after the packet that sets it. Its console reads FCR0 as
+`0x2E30` where this project's reads `0x2E20`, and gives the same 230 × 2^-31 for EATAN(0).
+
+**Lesson:** this project's probes ask what it thought to ask. A suite written by someone
+else, for another purpose, on another console, found sixteen things in an afternoon that a
+month of its own probing hadn't touched.
+
 ## Still unexplained
 
 Each part's open questions are kept with what's known of it:

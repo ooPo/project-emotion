@@ -181,7 +181,7 @@ int boot_bios(const Options& options) {
             return 1;
         }
     }
-    capture_iop_console(ps2);
+    capture_iop_console(ps2, options.console_takes_writes);
     schedule_presses(ps2, options);
     record_gs(ps2, options.record_gs_path, options.record_gs_frames);
 

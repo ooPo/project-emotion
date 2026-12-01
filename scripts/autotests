@@ -1,0 +1,142 @@
+#!/usr/bin/env python3
+"""Runs the ps2autotests collection in the emulator and compares with a PS2's recorded output.
+
+usage: autotests [--only <text>] [--playable] [--jobs <n>] [--show <n>] [--report <file>]
+
+ps2autotests (github.com/unknownbrackets/ps2autotests) is a public set of small test programs,
+each with the text a real PS2 printed for it. This runs each program's ELF through the BIOS's
+kernel, takes what it prints between "-- TEST BEGIN" and "-- TEST END", and sets it beside the
+.expected file, line by line. It's an outside check: the tests and the console that answered
+them aren't this project's, so they cover what its own probes never asked.
+
+The tests print through ps2link's console driver, which takes what it's given. The BIOS's own
+reports nothing written, and its file service then drops the rest of any write that doesn't
+start on a 16-byte boundary, so the emulator runs them with --console-takes-writes.
+
+The collection isn't kept in this repository. It's cloned into build/autotests the first time,
+and nothing of it is committed: this script, and what it found, are.
+
+By default it runs the reference (--reference: interpreters, exact timing); --playable runs the
+playable machine, whose JITs must give the same answers. The .irx tests, which run on the IOP
+through ps2link's loader, aren't run. --show prints that many differing lines of each failing
+test. --report adds a line of JSON a test to a file.
+"""
+
+import argparse
+import concurrent.futures
+import json
+import os
+import pathlib
+import subprocess
+import sys
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+BUILD = os.environ.get("PS2EMU_BUILD", "release")
+EMULATOR = ROOT / "build" / BUILD / "src/ps2emu"
+BIOS = ROOT / "bios/SCPH-39001_BIOS_V7_USA_160.BIN"
+WORK = ROOT / "build/autotests"
+TESTS = WORK / "ps2autotests"
+SOURCE = "https://github.com/unknownbrackets/ps2autotests.git"
+GUEST_SECONDS = 30  # A test that hasn't finished by then is hung
+PREFIX = "iop console: "  # A program's stdout comes out of the IOP's tty
+
+
+def fetch():
+    if not TESTS.exists():
+        WORK.mkdir(parents=True, exist_ok=True)
+        subprocess.run(["git", "clone", "--quiet", "--depth", "1", SOURCE, TESTS], check=True)
+    return subprocess.run(["git", "-C", TESTS, "rev-parse", "--short", "HEAD"],
+                          capture_output=True, text=True, check=True).stdout.strip()
+
+
+def printed(log):
+    """The lines a test printed, from TEST BEGIN to TEST END, and whether it reached the end."""
+    lines, inside, ended = [], False, False
+    for line in log.splitlines():
+        at = line.find(PREFIX)
+        if not line.startswith("[info]") or at < 0:
+            continue
+        text = line[at + len(PREFIX):].rstrip()
+        if text == "-- TEST BEGIN":
+            inside = True
+        if inside:
+            lines.append(text)
+        if text == "-- TEST END":
+            ended = True
+            break
+    return lines, ended
+
+
+def run(elf, playable):
+    flags = ["--software-gs"] if playable else ["--reference"]
+    folder = WORK / "runs" / ("playable" if playable else "reference") / elf.relative_to(TESTS).parent
+    folder.mkdir(parents=True, exist_ok=True)
+    try:
+        result = subprocess.run(
+            [EMULATOR, *flags, "--console-takes-writes", "--stop-on", "-- TEST END", "--bios", BIOS,
+             "--elf", elf, "--host",
+             elf.parent, str(294_912_000 * GUEST_SECONDS)],
+            cwd=folder, capture_output=True, text=True, errors="replace", timeout=1800, check=False)
+        log = result.stdout + result.stderr
+    except subprocess.TimeoutExpired as late:
+        log = (late.stdout or b"").decode(errors="replace") + "\n(the host's time ran out)\n"
+    (folder / (elf.stem + ".log")).write_text(log)
+    got, ended = printed(log)
+    want = [line.rstrip() for line in elf.with_suffix(".expected").read_text(
+        errors="replace").splitlines()]
+    while want and want[-1] == "":
+        want.pop()
+    while got and got[-1] == "":
+        got.pop()
+    wrong = [(n, a, b) for n, (a, b) in enumerate(zip(want, got)) if a != b]
+    missing = max(0, len(want) - len(got))
+    extra = max(0, len(got) - len(want))
+    return {"lines": len(want), "wrong": len(wrong), "missing": missing, "extra": extra,
+            "ended": ended, "first": wrong[:20]}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--only", default="")
+    parser.add_argument("--playable", action="store_true")
+    parser.add_argument("--jobs", type=int, default=max(1, (os.cpu_count() or 2) // 2))
+    parser.add_argument("--show", type=int, default=0)
+    parser.add_argument("--report")
+    options = parser.parse_args()
+    if not BIOS.exists():
+        sys.exit("skip: no BIOS")
+    commit = fetch()
+    elfs = sorted(path for path in TESTS.glob("tests/**/*.elf")
+                  if path.with_suffix(".expected").exists() and options.only in str(path))
+    skipped = len(list(TESTS.glob("tests/**/*.irx")))
+    print(f"ps2autotests at {commit}: {len(elfs)} tests on the EE, {skipped} on the IOP not run; "
+          f"the {'playable machine' if options.playable else 'reference'}")
+    passed = 0
+    with concurrent.futures.ThreadPoolExecutor(options.jobs) as pool:
+        results = list(pool.map(lambda elf: run(elf, options.playable), elfs))
+    for elf, r in zip(elfs, results):
+        name = str(elf.relative_to(TESTS / "tests").with_suffix(""))
+        good = r["wrong"] == 0 and r["missing"] == 0 and r["extra"] == 0 and r["ended"]
+        passed += good
+        if good:
+            print(f"ok    {name:34} {r['lines']} lines")
+        else:
+            why = [f"{r['wrong']} of {r['lines']} lines differ"] if r["wrong"] else []
+            why += [f"{r['missing']} missing"] if r["missing"] else []
+            why += [f"{r['extra']} more than expected"] if r["extra"] else []
+            why += ["didn't finish"] if not r["ended"] else []
+            print(f"DIFF  {name:34} {', '.join(why)}")
+            for n, want, got in r["first"][:options.show]:
+                print(f"        line {n + 1}: PS2  {want}")
+                print(f"        {' ' * len(str(n + 1))}       here {got}")
+        if options.report:
+            with open(options.report, "a") as file:
+                file.write(json.dumps({"test": name, "passed": good, "lines": r["lines"],
+                                       "wrong": r["wrong"], "missing": r["missing"],
+                                       "extra": r["extra"], "ended": r["ended"]}) + "\n")
+    print(f"{passed} of {len(elfs)} give the PS2's output")
+    return 0 if passed == len(elfs) else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

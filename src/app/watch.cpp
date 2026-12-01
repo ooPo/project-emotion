@@ -147,9 +147,10 @@ bool insert_disc(Ps2& ps2, const std::filesystem::path& path, FileRead file_read
     return true;
 }
 
-void capture_iop_console(Ps2& ps2) {
-    ps2.iop.watch({0x12C48, 0x1420C, 0x1430C},
-                  [&ps2, line = std::string{}](const IopState& state) mutable {
+void capture_iop_console(Ps2& ps2, bool takes_writes) {
+    constexpr u32 console_write = 0x12C48; // The BIOS's tty driver's write(fd, data, size)
+    ps2.iop.watch({console_write, 0x1420C, 0x1430C},
+                  [&ps2, takes_writes, line = std::string{}](IopState& state) mutable {
                       // Other code can land at these addresses once modules move around.
                       if (state.gpr[6] > max_console_write) {
                           return;
@@ -165,6 +166,14 @@ void capture_iop_console(Ps2& ps2) {
                           }
                           logging::info("iop console", "{}", line);
                           line.clear();
+                      }
+                      // The BIOS's driver reports nothing written, and its file service then
+                      // drops the rest of a write that doesn't start on a 16-byte boundary,
+                      // having sent the bytes before the boundary first. A console that takes
+                      // its writes, as ps2link's does on a PS2, returns the size instead.
+                      if (takes_writes && (state.pc & 0x1FFFFFFF) == console_write) {
+                          state.gpr[2] = state.gpr[6];
+                          state.jump_to(state.gpr[31]);
                       }
                   });
 }

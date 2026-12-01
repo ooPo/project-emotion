@@ -79,7 +79,8 @@ public:
 
     // Called before an instruction at a watched address, compared without the segment bits.
     // Watching only some addresses keeps the rest at full speed, idle loops included.
-    using WatchHook = std::function<void(const IopState&)>;
+    // A hook may move the IOP on, as --console-takes-writes does past the BIOS's console write.
+    using WatchHook = std::function<void(IopState&)>;
 
     // Called when a module calls another through an import stub. Returning true means the call was
     // answered, so it returns to its caller without running the real function.

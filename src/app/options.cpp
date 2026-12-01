@@ -225,6 +225,11 @@ constexpr Option table[] = {
     {"--progress", "", "print the machine's state every billion cycles", flag<&Options::progress>},
     {"--trace-io", "", "log every device access", flag<&Options::trace_io>},
     {"--trace", "", "also log every instruction", flag<&Options::trace>},
+    {"--console-takes-writes", "",
+     "have the IOP's console take all of each write, as ps2link's does on a PS2, where the "
+     "BIOS's own reports none taken and its file service then drops most of a line: for "
+     "programs written to print through ps2link",
+     flag<&Options::console_takes_writes>},
     {"--stop-on", "<text>",
      "stop once a line of the EE's or IOP's console holds <text>, the cycles a timeout",
      text<&Options::stop_on>},

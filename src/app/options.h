@@ -73,7 +73,8 @@ struct Options {
     std::string_view disc_path;
     std::string_view elf_path;
     std::string_view host_path;
-    std::string_view stop_on; // Stop once a console line holds this
+    std::string_view stop_on;          // Stop once a console line holds this
+    bool console_takes_writes = false; // The IOP's console answers a write as taken whole
     // A picture taken a while after the first console line holding some text, so that runs
     // whose timing differs can be compared at the same point in what the guest did.
     std::string_view milestone;

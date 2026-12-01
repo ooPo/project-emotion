@@ -60,4 +60,6 @@ bool insert_disc(Ps2& ps2, const std::filesystem::path& path, FileRead file_read
 // The IOP has no console device. Its print routines are in RAM, and ps2tek lists where they land,
 // so this catches their arguments and logs each line as "iop console". The addresses suit the
 // BIOSes ps2tek's authors tested.
-void capture_iop_console(Ps2& ps2);
+// Logs what the IOP's software writes to its console. With `takes_writes`, a write is also
+// answered as taken whole, in place of the BIOS's own routine: see --console-takes-writes.
+void capture_iop_console(Ps2& ps2, bool takes_writes = false);
