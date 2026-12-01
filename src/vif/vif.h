@@ -78,6 +78,9 @@ public:
     // once they've all been given.
     std::function<bool(const u128&)> direct_to_gif;
     std::function<void()> direct_sent;
+    // And a run of whole quadwords at once, where the GIF says it can take PATH2 so.
+    std::function<bool()> direct_can_run_to_gif;
+    std::function<void(std::span<const u128>)> direct_run_to_gif;
 
 private:
     u32 span_cycles_ = 0;

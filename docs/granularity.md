@@ -184,6 +184,11 @@ as the codes one by one leave it:
   the same. Every scene's frames are what they were in the realtime machine. SotC's graphics
   side goes from 1.22 host seconds a guest second to 1.12, 8% of its stage, and its run from
   1.47 to 1.40, 71.7% of real speed; FFX's ruins and film gain 3%; GT4 nothing.
+- **And a DIRECT's data the same way, 2026-11-30** (`Vif::direct_run_to_gif`): in a span,
+  whole quadwords of a DIRECT go from the FIFO to the GIF as a run, and an IMAGE packet's
+  data among them on to the GS as one. A test has the GS given the same either way. SotC's
+  graphics side goes from 1.10 to 1.06 and its run from 1.31 to 1.28 (speed.md, "The GIF's
+  image data").
 - **What was said against it then:** Done generally it's a recorder and a plan for each shape, a second
   way through every UNPACK that must leave VIF1's state as the first does, for about 5% in
   the two games with few shapes and little in GT4. What's left of the graphics side's cost in

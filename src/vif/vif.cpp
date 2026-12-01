@@ -254,6 +254,35 @@ void Vif::pump() {
             core_.catch_up(word_time_);
         }
 
+        // In a span, a DIRECT's data at a quadword's start goes to the GIF as a run of whole
+        // quadwords, as many as are here and the span has room for, where each word would
+        // have gone in turn and each fourth made a quadword of them.
+        if (next_word_ == 4 && span_cycles_ != 0 && bulk_ && receiving_ == Receiving::Direct &&
+            word_index_ % 4 == 0 && words_left_ >= 4 && direct_run_to_gif) {
+            std::array<u128, 128> run;
+            std::size_t count = std::min<std::size_t>(
+                {run.size(), words_left_ / 4, (limit - moved) / 4, input.size()});
+            for (std::size_t ahead = 0; ahead < count; ++ahead) {
+                if (input.peek_marked(ahead)) {
+                    count = ahead;
+                }
+            }
+            if (count > 0 && direct_can_run_to_gif()) {
+                input.pop_run(run.data(), count);
+                direct_run_to_gif(std::span<const u128>{run.data(), count});
+                direct_unsent_ = true;
+                words_ = run[count - 1].words;
+                const auto words = static_cast<u32>(count * 4);
+                word_index_ += words;
+                words_left_ -= words;
+                moved += words - 1;
+                if (words_left_ == 0) {
+                    finish_command();
+                }
+                continue;
+            }
+        }
+
         if (next_word_ == 4) {
             if (!input.connected() || input.size() == 0) {
                 return leave(); // The next quadword to arrive wakes this.

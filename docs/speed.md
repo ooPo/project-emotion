@@ -142,6 +142,7 @@ marked:
 | and the GS quiet but for its writes | 1.37 | 0.84 | 1.14* | 0.53 | 0.62 | 0.87 | 0.11 |
 | and DMA bursts sent as runs | 1.33 | 0.71 | 1.13* | 0.54 | 0.62 | 0.88 | 0.12 |
 | and taken in as runs | 1.31 | 0.70 | 1.10* | 0.53 | 0.63 | 0.92 | 0.12 |
+| and PATH2's image data in runs | 1.28 | 0.69 | 1.06* | 0.53 | 0.63 | 0.90 | 0.12 |
 | Tekken Tag | 0.73 | 0.69* | 0.13 | 0.23 | 0.26 | 0.40 | 0.11 |
 
 Before that, at `8407059`, drawing was one stage and the longest in both heavy scenes: 1.17 in
@@ -154,8 +155,8 @@ graphics side 1.29*, the GS 0.79 and drawing 1.18; Shadow of the Colossus 2.00, 
 What it says:
 
 - **Every stage of Gran Turismo 4 is under 1.00 now, and one of Shadow of the Colossus's is
-  over: the graphics side, at 1.10.** Three were over in each on 2026-11-29's morning.
-- **And each run is well over its longest stage,** 1.44 against 0.99 and 1.31 against 1.10:
+  over: the graphics side, at 1.06.** Three were over in each on 2026-11-29's morning.
+- **And each run is well over its longest stage,** 1.36 against 0.88 and 1.28 against 1.06:
   the stages take turns. That's the other half, where they meet
   ([overlap.md](overlap.md)), and in Gran Turismo 4 it's now all of what's left.
 - **The bar is by stage** ("The rules", above).
@@ -358,9 +359,26 @@ same words of what was taken as single ones, and every frame and check is as it 
 | Shadow of the Colossus | 1.12 | 1.10 | 0.54 to 0.53 | 1.32 to 1.31 |
 
 An eighth off Gran Turismo 4's graphics side, and 2% off its run: the image data isn't much of
-what holds the EE. Its EE is now its longest stage, at 0.88. Not done: PATH2's image data,
-which in a span goes straight from VIF1 to the GIF a quadword at a time, and is all of Shadow
-of the Colossus's.
+what holds the EE. Its EE is now its longest stage, at 0.88.
+
+PATH2's image data, all of Shadow of the Colossus's, didn't go that way: in a span VIF1 gives
+a DIRECT's data straight to the GIF, a word at a time and each fourth a quadword. Done the
+next day, in the realtime machine, where spans are: at a quadword's start VIF1 takes up to 128
+whole quadwords of a DIRECT from its FIFO at once (`Vif::direct_run_to_gif`), as many as are
+there and the span has room for, and the GIF takes them as it would each
+(`Gif::take_run_directly`), an IMAGE packet's data among them going on as a run. Nothing the
+game sees moves: every realtime frame is the one before the change, and a test has a DIRECT
+with an IMAGE packet in it, whole and cut across arrivals, give the GS the same writes and data
+as its words one by one.
+
+| Realtime | The graphics side before | After | The run |
+|---|---|---|---|
+| Shadow of the Colossus | 1.10 | 1.06 | 1.31 to 1.28 |
+| FFX's ruins | 0.32 | 0.29 | 0.71 to 0.70 |
+
+4% of the stage that is Shadow of the Colossus's longest and its only one over 1.00, and 2% of
+its run: under the bar by itself, and kept as the other half of one mechanism with the runs
+above, with which it counts.
 
 ### The thread that draws
 

@@ -436,6 +436,10 @@ Ps2 make_realtime(std::span<const u8> bios, const RealtimeSettings& settings) {
             return gif.take_directly(Gif::path2, quadword);
         };
         ps2.vif1.direct_sent = [&gif] { gif.send_writes(); };
+        ps2.vif1.direct_can_run_to_gif = [&gif] { return gif.can_take_directly(Gif::path2); };
+        ps2.vif1.direct_run_to_gif = [&gif](std::span<const u128> quadwords) {
+            gif.take_run_directly(Gif::path2, quadwords);
+        };
     }
     if (settings.licences.path1_direct) {
         Gif& gif = ps2.gif;

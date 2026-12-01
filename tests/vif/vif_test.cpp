@@ -1,5 +1,6 @@
 #include "machine/ps2.h"
 
+#include <algorithm>
 #include <catch2/catch_test_macros.hpp>
 #include <initializer_list>
 #include <utility>
@@ -649,4 +650,80 @@ TEST_CASE("VIF: an UNPACK done whole leaves what its words one by one do") {
         }
     }
     CHECK(lists == 12);
+}
+
+TEST_CASE("VIF: a DIRECT's data taken as runs gives the GS what its words one by one do") {
+    struct Outcome {
+        std::vector<std::pair<u32, u64>> sent; // Register writes, and image data as 0x100
+        u32 stat;
+        bool operator==(const Outcome&) const = default;
+    };
+    u32 longest_run = 0;
+    const auto run = [&](u32 span_cycles, const std::vector<u32>& words, std::size_t each) {
+        Rig rig;
+        Outcome outcome;
+        Gif& gif = rig.ps2.gif;
+        gif.on_gs_write = [&](u8 address, u64 value) { outcome.sent.emplace_back(address, value); };
+        gif.on_gs_writes = {};
+        gif.on_gs_image = [&](std::span<const u128> quadwords) {
+            for (const u128& quadword : quadwords) {
+                outcome.sent.emplace_back(0x100, quadword.dwords[0]);
+                outcome.sent.emplace_back(0x100, quadword.dwords[1]);
+            }
+        };
+        const Granularity steps = RealtimeLicences{}.granularity;
+        rig.ps2.vif1.set_granularity(steps.vif1_words, steps.vu1_catch_up_each_word);
+        rig.ps2.vif1.unpack_in_bulk(true);
+        rig.ps2.vif1.set_span(span_cycles);
+        if (span_cycles != 0) {
+            rig.ps2.vif1.direct_to_gif = [&gif](const u128& quadword) {
+                return gif.take_directly(Gif::path2, quadword);
+            };
+            rig.ps2.vif1.direct_sent = [&gif] { gif.send_writes(); };
+            rig.ps2.vif1.direct_can_run_to_gif = [&gif] {
+                return gif.can_take_directly(Gif::path2);
+            };
+            rig.ps2.vif1.direct_run_to_gif = [&](std::span<const u128> quadwords) {
+                longest_run = std::max(longest_run, static_cast<u32>(quadwords.size()));
+                gif.take_run_directly(Gif::path2, quadwords);
+            };
+        }
+        for (std::size_t at = 0; at < words.size(); at += each * 4) {
+            for (std::size_t i = at; i < std::min(words.size(), at + each * 4); i += 4) {
+                u128 quadword;
+                quadword.words = {words[i], words[i + 1], words[i + 2], words[i + 3]};
+                rig.ps2.vif1.write(vif1_fifo, 16, quadword);
+            }
+            rig.run();
+        }
+        outcome.stat = rig.ps2.vif1.read(vif1_stat, 4).words[0];
+        return outcome;
+    };
+
+    // One DIRECT of a register write, an IMAGE packet of twenty quadwords, and a register
+    // write; then a second DIRECT, and a MARK to show the commands after are still read.
+    constexpr u32 image_quadwords = 20;
+    std::vector<u32> words = {nop, nop, nop, code(direct, 0, 2 + 1 + image_quadwords + 2)};
+    const auto write = [&](u32 address, u32 value) {
+        words.insert(words.end(), {0x00008001, 0x10000000, 0xE, 0, value, 0, address, 0});
+    };
+    write(0x42, 0x1234);
+    words.insert(words.end(), {0x8000 | image_quadwords, 0x08000000, 0, 0});
+    for (u32 i = 0; i < image_quadwords * 4; ++i) {
+        words.push_back(0xA0000000 + i);
+    }
+    write(0x43, 0x5678);
+    words.insert(words.end(), {nop, nop, nop, code(direct, 0, 2)});
+    write(0x44, 0x9ABC);
+    words.insert(words.end(), {code(mark, 0, 0x77), nop, nop, nop});
+
+    // All there at once, and cut across arrivals in the image's middle.
+    for (const std::size_t each : {64u, 12u, 5u}) {
+        const Outcome by_words = run(0, words, each);
+        longest_run = 0;
+        const Outcome by_runs = run(4096, words, each);
+        CHECK(by_words.sent.size() == 3 + image_quadwords * 2);
+        CHECK(by_runs == by_words);
+        CHECK(longest_run > 1);
+    }
 }

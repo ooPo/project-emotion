@@ -186,8 +186,7 @@ void Gif::know_last_write() {
     }
 }
 
-bool Gif::take_directly(u32 path, const u128& quadword) {
-    know_last_write();
+bool Gif::can_take_directly(u32 path) const {
     if (paused_ || (active_path_ && *active_path_ != path) || !paths[path].empty()) {
         return false;
     }
@@ -203,9 +202,41 @@ bool Gif::take_directly(u32 path, const u128& quadword) {
             }
         }
     }
+    return true;
+}
+
+bool Gif::take_directly(u32 path, const u128& quadword) {
+    know_last_write();
+    if (!can_take_directly(path)) {
+        return false;
+    }
     active_path_ = path;
     transfer(quadword);
     return true;
+}
+
+// A run of quadwords taken as take_directly() would take each, which it must be able to
+// (can_take_directly()): nothing that decides so changes within a call. An IMAGE packet's
+// data among them goes on as a run, as the pump sends it.
+void Gif::take_run_directly(u32 path, std::span<const u128> quadwords) {
+    know_last_write();
+    std::size_t at = 0;
+    while (at < quadwords.size()) {
+        if (on_gs_image && active_path_ == path && format_ == Format::Image && items_left_ > 1) {
+            const std::size_t run = std::min<std::size_t>(items_left_, quadwords.size() - at);
+            send_writes();
+            on_gs_image(quadwords.subspan(at, run));
+            items_left_ -= static_cast<u32>(run);
+            if (items_left_ == 0 && end_of_packet_) {
+                active_path_.reset();
+            }
+            at += run;
+            continue;
+        }
+        [[maybe_unused]] const bool taken = take_directly(path, quadwords[at]);
+        assert(taken);
+        ++at;
+    }
 }
 
 void Gif::transfer(const u128& quadword) {
