@@ -3546,6 +3546,20 @@ pairing the delay-slot work kept running into, read straight off the chip. Nothi
 this yet. It could time single instructions to the cycle, where the timer probes average
 over thousands.
 
+### VU0's control registers: sixteen numbers, twelve registers
+
+*Measured, 2026-12-02*
+([vu-hardware.md](hardware/vu-hardware.md#the-control-registers-by-cfc2-and-ctc2)). The
+outside suite showed masks the emulator hadn't got. Our console gave those and something
+the manual doesn't say: registers 24 to 27 are 28 to 31 again. I found it by a write of a
+test pattern to "reserved" register 24 that broke both VUs, which showed in VPU_STAT a few
+lines later. A probe that writes patterns to reserved registers wants its effects looked
+for everywhere, not only in the register written.
+
+The suite's one remaining line here is a reset read back at once: its console and ours both
+show the enable bits still set an instruction after the write that resets, and ours shows
+them gone later. The emulator clears them with the write.
+
 ## Still unexplained
 
 Each part's open questions are kept with what's known of it:

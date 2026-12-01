@@ -219,6 +219,7 @@ its console output, and stops at a marker line.
 | `scripts/fpu-probe --set scratchpad` | `tests/hardware/spr_probe.c` | The scratchpad's DMA channels: the bits SADR and MADR keep, and where a transfer goes when written with more |
 | `scripts/fpu-probe --set interleave` | `tests/hardware/spr_interleave_probe.c` | Those channels in interleave mode: the registers after, and which quadword lands where, for the skips and runs that end |
 | `scripts/fpu-probe --set counters` | `tests/hardware/perf_probe.c` | The performance counters: PCCR's bits, which numbers reach which register, the modes, and what each event counts over a fixed loop |
+| `scripts/fpu-probe --set vu0-control` | `tests/hardware/vu0_control_probe.c` | VU0's control registers 16 to 31 through CTC2 and CFC2: the bits each keeps, the four that repeat, FBRST's resets and breaks, and which CMSAR starts VU1 |
 | `scripts/fpu-probe --set arithmetic` | `tests/hardware/fpu_div_probe.c` | MADD.S and its relatives with their flags, sums at every alignment and where they underflow, and MUL.S's last bit: 59,250 cases from a fixed generator, asked through a file |
 | `scripts/ee-probe` | `tests/hardware/ee_probe.c` | PRId, FCR0, INT0's and INT1's delays, polls of I_STAT and D_STAT, the registers no manual names, the scratchpad's transfers and how long a DMAC access waits for one |
 | `scripts/gif-probe` | `tests/hardware/gif_probe.c` | The GIF's arbitration when PATH3 stops in the middle of an IMAGE packet |

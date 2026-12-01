@@ -113,10 +113,36 @@ TEST_CASE("control registers below 16 are VU0's integers") {
     CHECK(units.read_control(3) == 0x2345);
 }
 
+// As our console keeps them (scripts/fpu-probe --set vu0-control).
+TEST_CASE("VU0's control registers keep only their own bits, and 24 to 27 are 28 to 31") {
+    VectorUnits units;
+
+    units.write_control(16, 0xFFFFFFFF);
+    CHECK(units.read_control(16) == 0xFC0); // The sticky flags
+    units.write_control(18, 0xFFFFFFFF);
+    CHECK(units.read_control(18) == 0x00FFFFFF);
+    units.write_control(20, 0xFFFFFFFF);
+    CHECK(units.read_control(20) == 0x007FFFFF);
+    units.write_control(19, 0xFFFFFFFF);
+    CHECK(units.read_control(19) == 0x2E20);
+
+    units.write_control(24, 0xC0C); // FBRST, by its other number
+    CHECK(units.read_control(28) == 0xC0C);
+    units.write_control(28, 0x12345678); // Resets VU1, so its two enables go
+    CHECK(units.read_control(24) == 0x008);
+    units.write_control(28, 0x101); // Forced breaks show in VPU_STAT, until a reset
+    CHECK(units.read_control(25) == 0x808);
+    units.write_control(28, 0x202);
+    CHECK(units.read_control(29) == 0);
+
+    units.write_control(27, 0x12345678); // The one start address, which 27 only holds
+    CHECK(units.read_control(31) == 0x5678);
+}
+
 TEST_CASE("control registers reach VU0's special registers") {
     VectorUnits units;
 
-    for (const u32 reg : {reg_status, reg_r, reg_i, reg_q, reg_cmsar0}) {
+    for (const u32 reg : {reg_r, reg_i, reg_q, reg_cmsar0}) { // The status's bits are above
         units.write_control(reg, 0x100 + reg);
         CHECK(units.read_control(reg) == 0x100 + reg);
     }

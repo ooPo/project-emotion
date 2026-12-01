@@ -190,6 +190,40 @@ VCALLMSR, and polled through VPU_STAT's bit 0. *Measured:*
   about 1.44 cycles a round slower over 32 rounds, while a dependent chain, two independent ADDs,
   loads and stores don't. A fixed cost some programs pay, by no rule found.
 
+### The control registers, by CFC2 and CTC2
+
+*Measured* (`scripts/fpu-probe --set vu0-control`, 2026-12-02, 143 results, the same on a
+second run).
+
+| Register | Keeps | |
+|---|---|---|
+| 16, status | `0xFC0` | The six sticky flags; the six below them are the flags' own |
+| 17, MAC | nothing | |
+| 18, clipping | `0xFFFFFF` | |
+| 19 | nothing | Reads `0x2E20`, as the FPU's FCR0 does on this console |
+| 20, R | `0x7FFFFF` | |
+| 21 and 22, I and Q | everything | |
+| 23 | nothing | Reads 0 |
+| 24 to 27 | | Registers 28 to 31 over again |
+| 28, FBRST | `0xC0C` | |
+| 29, VPU_STAT | nothing | |
+| 30, and 26, TPC | nothing | |
+| 31, and 27, CMSAR | `0xFFFF` | One address for both numbers |
+
+- **Registers 24 to 27 are 28 to 31.** A write to 24 is a write to FBRST, resets and breaks
+  and all, and 25 reads VPU_STAT. The manual has TPC at 26 and CMSAR0 at 27, and leaves 30
+  reserved: 30 reads as 26 does, and 27 and 31 read the same address. A write to 31 starts
+  VU1 there; one to 27 only sets it.
+- **A reset through FBRST clears that VU's two enable bits,** those written in the same
+  write too, but not at once: read with one instruction between, FBRST still shows what was
+  written, `0xC0C` of all ones, and after a wait 0. How long it takes wasn't measured.
+- **A forced break shows in VPU_STAT,** bits 3 and 11, with the VUs idle, until a reset.
+- **TPC changes when VU0 is reset or broken,** to a value that differs from run to run, and
+  no write moves it.
+- ***In the emulator,*** all of this but three things: FBRST's enables clear with the write
+  that resets, not after it; a forced break doesn't stop a program that's running; and TPC
+  stays where the last program left it.
+
 ## Integer loads with several fields
 
 ILW and ILWR load a 16-bit integer from one field of a quadword, which DEST is meant to name. With

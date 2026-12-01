@@ -29,6 +29,26 @@ constexpr u32 micro_instruction_size = 8;
 
 // Only the D and T enables hold a value. The other FBRST bits act when written.
 constexpr u32 fbrst_stored = 0x0C0C;
+// What our console showed of these registers (scripts/fpu-probe's vu0-control set).
+constexpr u32 fbrst_enables_vu0 = 0x000C; // DE0 and TE0, which a reset of VU0 clears
+constexpr u32 fbrst_enables_vu1 = 0x0C00;
+constexpr u32 fbrst_break_vu0 = 1u << 0;
+constexpr u32 fbrst_break_vu1 = 1u << 8;
+// Whether each VU was stopped by a forced break, kept above FBRST's own bits, where nothing
+// reads them but VPU_STAT.
+constexpr u32 fbrst_broken_vu0 = 1u << 16;
+constexpr u32 fbrst_broken_vu1 = 1u << 17;
+constexpr u32 vpu_stat_vu0_broken = 1u << 3;
+constexpr u32 vpu_stat_vu1_broken = 1u << 11;
+constexpr u32 status_sticky = 0x0FC0; // All of the status register that CTC2 writes
+constexpr u32 clipping_bits = 0x00FFFFFF;
+constexpr u32 r_bits = 0x007FFFFF;
+constexpr u32 cmsar_bits = 0xFFFF;
+constexpr u32 reg_revision = 19;
+constexpr u32 revision = 0x2E20; // As the FPU's FCR0 reads on the same console
+// Registers 24 to 27 are 28 to 31 over again, to read, and to write but that a write to 27
+// starts nothing: FBRST, VPU_STAT, TPC, and one start address for both CMSARs.
+constexpr u32 mirrored_from = 24;
 constexpr u32 fbrst_reset_vu0 = 1u << 1;
 constexpr u32 fbrst_reset_vu1 = 1u << 9;
 
@@ -345,33 +365,40 @@ u32 VectorUnits::read_control(u32 reg) {
         return registers.vi[reg];
     }
 
+    if (reg >= mirrored_from && reg < mirrored_from + 4) {
+        reg += 4;
+    }
     switch (reg) {
+    case reg_revision: return revision;
     case reg_status: return registers.status;
     case reg_mac: return registers.mac;
     case reg_clipping: return registers.clipping;
     case reg_r: return registers.r;
     case reg_i: return registers.i;
     case reg_q: return registers.q;
-    case reg_tpc: return registers.tpc;
-    case reg_cmsar0: return cmsar0_;
-    case reg_fbrst: return fbrst_;
+    case reg_tpc + 4: return registers.tpc;
+    case reg_cmsar1: return cmsar0_;
+    case reg_fbrst: return fbrst_ & fbrst_stored;
     case reg_vpu_stat:
         if (catch_up) {
             catch_up();
         }
-        return (busy && busy(0) ? vpu_stat_vu0_busy : 0) |
+        return ((fbrst_ & fbrst_broken_vu0) != 0 ? vpu_stat_vu0_broken : 0) |
+               ((fbrst_ & fbrst_broken_vu1) != 0 ? vpu_stat_vu1_broken : 0) |
+               (busy && busy(0) ? vpu_stat_vu0_busy : 0) |
                (vif0_working && vif0_working() ? vpu_stat_vif0_working : 0) |
                (vu1_busy() ? vpu_stat_vu1_busy : 0);
-    default: return 0; // CMSAR1 is write-only, and the rest are reserved
+    default: return 0; // The rest are reserved
     }
 }
 
 u32* VectorUnits::plain_control(u32 reg, bool write) {
     VuRegisters& registers = vu0_.registers();
     switch (reg) {
-    case reg_status: return &registers.status;
-    case reg_clipping: return &registers.clipping;
-    case reg_r: return &registers.r;
+    // A write to these three keeps only some bits, so it isn't plain.
+    case reg_status: return write ? nullptr : &registers.status;
+    case reg_clipping: return write ? nullptr : &registers.clipping;
+    case reg_r: return write ? nullptr : &registers.r;
     case reg_i: return &registers.i;
     case reg_q: return &registers.q;
     case reg_mac: return write ? nullptr : &registers.mac;
@@ -388,17 +415,27 @@ void VectorUnits::write_control(u32 reg, u32 value) {
         return;
     }
 
+    if (reg == reg_cmsar0) {
+        cmsar0_ = value & cmsar_bits; // The address alone: only a write to 31 starts VU1
+        return;
+    }
+    if (reg >= mirrored_from && reg < mirrored_from + 4) {
+        reg += 4;
+    }
     switch (reg) {
-    case reg_status: registers.status = value; break;
-    case reg_clipping: registers.clipping = value; break;
-    case reg_r: registers.r = value; break;
+    case reg_status:
+        registers.status = (registers.status & ~status_sticky) | (value & status_sticky);
+        break;
+    case reg_clipping: registers.clipping = value & clipping_bits; break;
+    case reg_r: registers.r = value & r_bits; break;
     case reg_i: registers.i = value; break;
     case reg_q: registers.q = value; break;
-    case reg_cmsar0: cmsar0_ = value; break;
     case reg_cmsar1:
         if (catch_up) {
             catch_up();
         }
+        value &= cmsar_bits;
+        cmsar0_ = value;
         cmsar1_ = value;
         if (vu1_shared_) {
             vu1_changes_.start(value * micro_instruction_size);
@@ -420,7 +457,18 @@ void VectorUnits::write_control(u32 reg, u32 value) {
                 vu1_.reset();
             }
         }
-        fbrst_ = value & fbrst_stored;
+        // A forced break shows in VPU_STAT until a reset, which also clears the VU's two
+        // enable bits, those written with it too. The break itself, of a program that's
+        // running, isn't done.
+        fbrst_ = (fbrst_ & (fbrst_broken_vu0 | fbrst_broken_vu1)) | (value & fbrst_stored) |
+                 ((value & fbrst_break_vu0) != 0 ? fbrst_broken_vu0 : 0) |
+                 ((value & fbrst_break_vu1) != 0 ? fbrst_broken_vu1 : 0);
+        if ((value & fbrst_reset_vu0) != 0) {
+            fbrst_ &= ~(fbrst_enables_vu0 | fbrst_broken_vu0);
+        }
+        if ((value & fbrst_reset_vu1) != 0) {
+            fbrst_ &= ~(fbrst_enables_vu1 | fbrst_broken_vu1);
+        }
         break;
     default: break;
     }
