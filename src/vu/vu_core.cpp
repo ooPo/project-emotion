@@ -117,7 +117,9 @@ void VuJitCalls::settle(VuCore* core) {
 void VuJitCalls::wait_q(VuCore* core) {
     if (core->q_pending_) {
         VuRegisters& registers = core->unit_.registers();
+        const u64 before = registers.cycle;
         registers.cycle = std::max(registers.cycle, core->q_ready_at_);
+        core->waited_from(before);
         core->land_q();
     }
 }
@@ -125,7 +127,9 @@ void VuJitCalls::wait_q(VuCore* core) {
 void VuJitCalls::wait_p(VuCore* core) {
     if (core->p_pending_) {
         VuRegisters& registers = core->unit_.registers();
+        const u64 before = registers.cycle;
         registers.cycle = std::max(registers.cycle, core->p_ready_at_ - 1); // See run_lower()
+        core->waited_from(before);
         core->land_p();
     }
 }
@@ -706,6 +710,29 @@ VuCore::Flags VuCore::visible_flags() const {
     return best != nullptr ? *best : flags_at_start_;
 }
 
+// After a wait for Q or P that moved the cycle on from `before`. The history is a ring of eight
+// entries placed by their stamps, so a pair ending eight cycles after another, or sixteen,
+// takes its place: after a long wait, the entry a test soon after should see, the last pair's
+// before the wait, could be gone, and the test saw one older. A wait of four cycles or more
+// leaves every entry old enough to be seen, so only the latest can be read again: it's kept
+// where a test looks when the ring has nothing old enough, and the ring is emptied.
+void VuCore::waited_from(u64 before) {
+    VuRegisters& registers = unit_.registers();
+    if (registers.cycle < before + flag_latency) {
+        return;
+    }
+    const Flags* latest = nullptr;
+    for (const Flags& entry : registers.flag_history) {
+        if (entry.stamp != 0 && (latest == nullptr || entry.stamp > latest->stamp)) {
+            latest = &entry;
+        }
+    }
+    if (latest != nullptr) {
+        flags_at_start_ = *latest;
+        registers.flag_history = {};
+    }
+}
+
 // A pair stalls until every field and VI it reads is ready.
 void VuCore::wait_for_operands(const VuAccess& access) {
     VuRegisters& registers = unit_.registers();
@@ -790,14 +817,18 @@ void VuCore::run_lower(VuLowerOp op, u32 lower) {
     const std::optional<u32> efu = vu_efu_latency(op);
 
     if ((fdiv || op == VuLowerOp::Waitq) && q_pending_) {
-        unit_.registers().cycle = std::max(unit_.registers().cycle, q_ready_at_);
+        const u64 before = unit_.registers().cycle;
+        unit_.registers().cycle = std::max(before, q_ready_at_);
+        waited_from(before);
         land_q();
     }
     if ((efu || op == VuLowerOp::Waitp) && p_pending_) {
         // The EFU takes a new instruction, and lets WAITP go, a cycle before MFP can see its
         // result, unlike the division unit, as a PS2 shows: EFU and WAITP rounds take exactly
         // the latency.
-        unit_.registers().cycle = std::max(unit_.registers().cycle, p_ready_at_ - 1);
+        const u64 before = unit_.registers().cycle;
+        unit_.registers().cycle = std::max(before, p_ready_at_ - 1);
+        waited_from(before);
         land_p();
     }
 

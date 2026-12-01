@@ -165,6 +165,7 @@ private:
     using Flags = VuRegisters::FlagSnapshot;
     Flags visible_flags() const;
     void record_flags();
+    void waited_from(u64 before);
     void wait_for_operands(const VuAccess& access);
     void note_results(const VuAccess& access);
     void land_q();

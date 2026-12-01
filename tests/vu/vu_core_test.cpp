@@ -327,6 +327,27 @@ TEST_CASE("VU: the flag tests see the arithmetic's flags four cycles late") {
     CHECK(rig.registers().vi[4] == 8);
 }
 
+TEST_CASE("VU: a flag test after a long wait sees the last flags from before it") {
+    Rig rig;
+    rig.registers().vf[1] = {0, 0, 0, 0};
+    rig.registers().vf[4] = {four, 0, 0, 0};
+    rig.registers().vf[5] = {two, 0, 0, 0};
+    rig.registers().vi[2] = 0xFFFF;
+
+    // The second DIV waits for the first, so its pair ends at cycle 8, and the pair two after
+    // it at 10: eight cycles after the ADD's, whose place in a history of eight it would take.
+    // FMAND then, at cycle 10, sees the flags of the last pair to end by cycle 7, the ADD's.
+    rig.run({{divide(4, 5), upper_nop},
+             {lower_nop, add_x(3, 1, 1)},
+             {divide(4, 5), upper_nop},
+             {lower_nop, upper_nop},
+             {lower_nop, upper_nop},
+             {fmand(1, 2), upper_nop | flag_end},
+             {lower_nop, upper_nop}});
+
+    CHECK(rig.registers().vi[1] == 8);
+}
+
 TEST_CASE("VU: an upper instruction beside DIV uses the old Q") {
     Rig rig;
     rig.registers().q = one;
