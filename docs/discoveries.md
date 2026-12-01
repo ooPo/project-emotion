@@ -3193,6 +3193,20 @@ at both ends ([speed.md](speed.md), "Looking again").
 the sum of its own events against the run's length would have shown it in a minute. And two
 readings of "the same" time are two clocks unless they come from one call.
 
+### Katamari Damacy's EE works half as hard again without VU0's sticky flags
+
+*Observed.* A licence that makes a VU program's flags only where a flag test can read them
+left every frame of eight scenes as it was. Applied to VU0's programs as well as VU1's, it
+left Katamari Damacy's frames as they were too, and its EE ran 117 million instructions in 20
+seconds where it had run 72 million, skipping 0.67 million idle loops for 1.12 million. The
+only thing given up was the status's sticky bits. The EE reads VU0's status after a program
+(CFC2), and with those bits missing the game takes a longer way round to the same picture.
+The licence is VU1's alone ([realtime-mode.md](realtime-mode.md), "VU1's flags only where a
+test reads them").
+
+**Lesson:** the same frame isn't the same run. The stage table showed it, the frame hash
+couldn't; a licence is checked against each scene's stages as well as its pictures.
+
 ## Still unexplained
 
 Each part's open questions are kept with what's known of it:

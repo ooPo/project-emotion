@@ -69,7 +69,8 @@ game does, must give much more. Candidates, by what's known of them:
    (`experiments/README.md`); more without exactness.
 3. **A longer lookahead between domains.** Taken, at 16,384 EE cycles: see below.
 4. **VU1's flags only where a test reads them,** the sticky bits not kept: bounded at 3.4 s of
-   SotC's 39.4 s of graphics work before stages 3 and 4, less now.
+   SotC's 39.4 s of graphics work before stages 3 and 4. Taken on 2026-11-30, for more than
+   that: see below.
 5. Whatever profiles of realtime find next, each bounded before it's built.
 
 ## Divergence
@@ -90,7 +91,7 @@ from the start, each realtime run against the playable machine's run of the same
 Each licence's divergence goes in a table here, by scene and game, as its bound and gain do.
 
 **As built, 2026-11-28.** `ps2emu --realtime --licences <names>` takes only the licences named
-(`lookahead`, `path1`, `unpack`, `steps`, and since then `span`, `polls`, `idle` and `outer`;
+(`lookahead`, `path1`, `unpack`, `steps`, and since then `span`, `polls`, `idle`, `outer` and `flags`;
 `all`; `none`, which is the playable machine exactly,
 and is checked to be). `scripts/benchmark --licences` runs the scenes so, and `--each-licence`
 runs them with none, each alone, all but each, and all, and prints the table below. Every run of
@@ -179,6 +180,48 @@ only in SotC's last frame, whose hash changes and whose pictures don't (0.000).
 | FFX's film | 0.29 | 0.25 | 0.75 | 0.72 |
 | Katamari | 0.48 | 0.44 | 0.63 | 0.59 |
 | Shadow of the Colossus | 1.12 | 1.12 | 1.32 | 1.32 |
+
+**VU1's flags only where a test reads them, 2026-11-30** (`RealtimeLicences::lazy_vu_flags`,
+`use_lazy_vu_flags()`; `flags` to `--licences`). Every arithmetic instruction a VU1 program
+runs made its four flags a lane, MAC, and the status with its sticky bits: a compare with
+zero, two for overflow, three or four for underflow, a narrowing and a store, for one add or
+multiply. Programs test few of them.
+
+*Bounded first, crudely* (`experiments/2026-11-30/vu-flags-bound.diff`, `PS2EMU_NO_VU_FLAGS`):
+with none made at all, SotC's graphics side goes from 1.07 host seconds a guest second to
+0.86 and its frames stay within 0.002; Gran Turismo 4's from 0.81 to 0.71, and it draws
+wrongly (0.138), as its programs clip by them.
+
+*The licence.* The VU's JIT already knew which pairs' flags a test can read: a test reads the
+pair four cycles back, so only pairs with a test within four after them, or within four of
+the block's end where one may follow, are written to the flags' history. With the licence, a
+compiled arithmetic instruction makes flags only if such an entry holds them: its own pair's,
+or a later pair's before the next arithmetic instruction; and a block's last always does. So
+MAC and the status's own four bits are what they'd be at every test and at every block's
+end. What's given up is the status's sticky bits, which gather only the flags that were made,
+and so what FSAND, FSEQ and FSOR see of them. VU1 only: see below.
+
+A test holds compiled programs with the licence to the interpreter on random programs, tests
+of MAC among them: every register, MAC, the cycle and memory the same, and the status but for
+its sticky bits; tests of the status are left out of those programs.
+
+| Realtime | The graphics side before | After | The run before | After |
+|---|---|---|---|---|
+| Shadow of the Colossus | 1.04 | 0.93 | 1.27 | 1.22, 81.7% of real speed |
+| Gran Turismo 4 | 0.81 | 0.77 | 1.34 | 1.29, 77.3% |
+| FFX's ruins | 0.29 | 0.25 | 0.70 | 0.68 |
+| FFX's film | 0.20 | 0.18 | 0.68 | 0.67 |
+| Katamari | 0.43 | 0.41 | 0.58 | 0.56 |
+
+Every frame of every scene is the one it was without the licence, hash for hash. A tenth off
+the graphics side in SotC, where it was the last stage over 1.00, a seventh in FFX's ruins, a
+twentieth in Gran Turismo 4.
+
+*Not VU0's.* The first build took VU0's programs too, and Katamari Damacy's EE then did 62%
+more work for the same frames: 117 million instructions in blocks for 72 million, and 0.67
+million idle loops skipped for 1.12 million. The EE reads VU0's status after a program, sticky
+bits and all, and without them that game takes a longer way to the same picture. VU1's status
+is read by its own programs' tests alone, short of VU0 reaching it through its data.
 
 **The FPU's branches compiled, 2026-11-30: a licence for an hour.** Compiled as the other
 branches are, BC1F, BC1T and their likely forms compute the same and are charged a few cycles

@@ -138,6 +138,7 @@ marked:
 | and VU1's outer products the fast way | 1.38 | 0.88 | 0.92* | 0.81 | 0.47 | 0.87 | 0.15 |
 | and image data in runs | 1.36 | 0.88* | 0.80 | 0.77 | 0.46 | 0.86 | 0.15 |
 | and the FPU's branches and unaligned accesses compiled | 1.35 | 0.83 | 0.82 | 0.77 | 0.46 | 0.87* | 0.15 |
+| and VU1's flags only where they're read | 1.29 | 0.81 | 0.77 | 0.76 | 0.46 | 0.87* | 0.16 |
 | Shadow of the Colossus | 1.47 | 0.85 | 1.22* | 0.52 | 0.64 | 0.87 | 0.12 |
 | the same, UNPACKs done whole | 1.40 | 0.85 | 1.12* | 0.53 | 0.63 | 0.86 | 0.12 |
 | and the GS quiet but for its writes | 1.37 | 0.84 | 1.14* | 0.53 | 0.62 | 0.87 | 0.11 |
@@ -145,6 +146,7 @@ marked:
 | and taken in as runs | 1.31 | 0.70 | 1.10* | 0.53 | 0.63 | 0.92 | 0.12 |
 | and PATH2's image data in runs | 1.28 | 0.69 | 1.06* | 0.53 | 0.63 | 0.90 | 0.12 |
 | and the FPU's branches and unaligned accesses compiled | 1.28 | 0.67 | 1.06* | 0.53 | 0.63 | 0.90 | 0.12 |
+| and VU1's flags only where they're read | 1.22 | 0.67 | 0.93* | 0.54 | 0.62 | 0.92 | 0.12 |
 | Tekken Tag | 0.73 | 0.69* | 0.13 | 0.23 | 0.26 | 0.40 | 0.11 |
 
 Before that, at `8407059`, drawing was one stage and the longest in both heavy scenes: 1.17 in
@@ -156,11 +158,14 @@ graphics side 1.29*, the GS 0.79 and drawing 1.18; Shadow of the Colossus 2.00, 
 
 What it says:
 
-- **Every stage of Gran Turismo 4 is under 1.00 now, and one of Shadow of the Colossus's is
-  over: the graphics side, at 1.06.** Three were over in each on 2026-11-29's morning.
-- **And each run is well over its longest stage,** 1.36 against 0.88 and 1.28 against 1.06:
+- **Every stage of both heavy scenes is under 1.00, since 2026-11-30:** the last over was
+  Shadow of the Colossus's graphics side, 1.06 until VU1's flags were made only where they're
+  read (realtime-mode.md, "VU1's flags only where a test reads them"), and 0.93 since. Three
+  were over in each on 2026-11-29's morning. That's half the target.
+- **And each run is well over its longest stage,** 1.29 against 0.87 and 1.22 against 0.93:
   the stages take turns. That's the other half, where they meet
-  ([overlap.md](overlap.md)), and in Gran Turismo 4 it's now all of what's left.
+  ([overlap.md](overlap.md)), and it's now all of what's left in both: 77.3% and 81.7% of
+  real speed.
 - **The bar is by stage** ("The rules", above).
 
 ### Looking again at what was turned down, and at who waits for whom

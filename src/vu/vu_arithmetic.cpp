@@ -488,6 +488,7 @@ template <bool to_accumulator> void outer_product_fast(VectorUnit& unit, const F
 }
 
 bool fast_outer = false;
+bool lazy_flags = false;
 
 template <bool to_accumulator> void outer_product_of(VectorUnit& unit, const Fields& f) {
     if (fast_outer && !exact_vu_floats()) {
@@ -687,6 +688,14 @@ void use_fast_outer_products(bool fast) {
 
 bool fast_outer_products() {
     return fast_outer && !exact_vu_floats();
+}
+
+void use_lazy_vu_flags(bool lazy) {
+    lazy_flags = lazy;
+}
+
+bool lazy_vu_flags() {
+    return lazy_flags && !exact_vu_floats();
 }
 
 bool exact_vu_floats() {

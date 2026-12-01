@@ -336,6 +336,7 @@ Ps2 make_ps2(std::span<const u8> bios, Tick lookahead, Ps2Layout layout) {
 Ps2 make_reference(std::span<const u8> bios) {
     use_exact_vu_floats(true);
     use_fast_outer_products(false);
+    use_lazy_vu_flags(false);
     Ps2 ps2 = make_ps2(bios, reference_latency, Ps2Layout::Reference);
     auto engine = std::make_unique<EeInterpreter>(ps2.bus, &ps2.vector_units);
     engine->use_timing(true);
@@ -348,6 +349,7 @@ Ps2 make_playable(std::span<const u8> bios, const PlayableSettings& settings) {
     assert(!settings.unit_costs || settings.jit_ee);
     use_exact_vu_floats(settings.exact_floats);
     use_fast_outer_products(false); // The realtime machine's to take
+    use_lazy_vu_flags(false);
     Ps2 ps2 = make_ps2(bios, settings.lookahead, Ps2Layout::Domains);
     if (settings.jit_ee) {
         auto engine = std::make_unique<EeJit>(ps2.bus, &ps2.vector_units);
@@ -378,6 +380,7 @@ std::optional<RealtimeLicences> licences_named(std::string_view list) {
                            .call_polls = false,
                            .spinning_threads = false,
                            .fast_outer_products = false,
+                           .lazy_vu_flags = false,
                            .granularity = PlayableSettings{}.granularity};
     if (list == "none") {
         return taken;
@@ -400,6 +403,8 @@ std::optional<RealtimeLicences> licences_named(std::string_view list) {
             taken.spinning_threads = true;
         } else if (name == "outer") {
             taken.fast_outer_products = true;
+        } else if (name == "flags") {
+            taken.lazy_vu_flags = true;
         } else if (name == "span") {
             taken.vif1_span_cycles = RealtimeLicences::span_cycles;
         } else if (name.starts_with("span=")) {
@@ -428,6 +433,7 @@ Ps2 make_realtime(std::span<const u8> bios, const RealtimeSettings& settings) {
     ps2.vif1.unpack_in_bulk(settings.licences.vif1_bulk_unpack);
     ps2.vif1.set_span(settings.licences.vif1_span_cycles);
     use_fast_outer_products(settings.licences.fast_outer_products);
+    use_lazy_vu_flags(settings.licences.lazy_vu_flags);
     ps2.ee.next_engine().follow_call_polls(settings.licences.call_polls);
     ps2.ee.next_engine().skip_spinning_threads(settings.licences.spinning_threads);
     if (settings.licences.vif1_span_cycles != 0) {

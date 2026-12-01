@@ -26,7 +26,8 @@ struct Generator {
     std::mt19937 random;
 
     u32 pick(u32 count) { return static_cast<u32>(random() % count); }
-    u32 registers = 32; // Fewer make more hazards
+    u32 registers = 32;       // Fewer make more hazards
+    bool status_tests = true; // FSAND, FSEQ and FSOR among the lower instructions
     u32 reg() { return pick(registers); }
     u32 ireg() { return pick(15); } // VI15 is left for loops to count with
     u32 dest() { return 1 + pick(15); }
@@ -60,7 +61,7 @@ struct Generator {
             return (std::array{0x1Au, 0x18u, 0x1Bu}[pick(3)] << 25) | field(ireg(), 16) |
                    field(ireg(), 11);
         case 19: // FSAND, FCGET, FSEQ or FSOR, or FCEQ, FCAND or FCOR
-            switch (pick(7)) {
+            switch (status_tests ? pick(7) : 1 + pick(6) / 2 * 3) {
             case 0: return (0x16u << 25) | field(ireg(), 16) | pick(0x1000);
             case 1: return (0x1Cu << 25) | field(ireg(), 16);
             case 2: return (0x14u << 25) | field(ireg(), 16) | pick(0x1000);
@@ -129,6 +130,9 @@ struct Machine {
     }
 };
 
+// The status's bits that must match: all, but with lazy flags, which don't keep the sticky ones.
+u32 status_compared = ~u32{0};
+
 void check_same(VectorUnit& a, VectorUnit& b) {
     const VuRegisters& x = a.registers();
     const VuRegisters& y = b.registers();
@@ -141,7 +145,7 @@ void check_same(VectorUnit& a, VectorUnit& b) {
     CHECK(x.q == y.q);
     CHECK(x.p == y.p);
     CHECK(x.i == y.i);
-    CHECK(x.status == y.status);
+    CHECK((x.status & status_compared) == (y.status & status_compared));
     CHECK(x.mac == y.mac);
     CHECK(x.clipping == y.clipping);
     CHECK(x.tpc == y.tpc);
@@ -167,11 +171,22 @@ TEST_CASE("the VU JIT leaves everything as the interpreter does") {
     // With exact floats it calls the same arithmetic; with fast ones it has its own, which must
     // give the same bits as the interpreter's.
     // And with the realtime machine's fast outer products, which both must do alike.
-    const int floats = GENERATE(0, 1, 2);
+    // And with its lazy flags, which leave everything alike but the status's sticky bits: MAC
+    // and the status's own four at every test and at the end, so what a test of MAC writes,
+    // and all that follows from it. Tests of the status, which read the sticky bits, are left
+    // out of those programs.
+    const int floats = GENERATE(0, 1, 2, 3);
     const bool exact = floats == 0;
+    const bool lazy = floats == 3;
     use_exact_vu_floats(exact);
     use_fast_outer_products(floats == 2);
-    INFO((exact ? "exact" : floats == 1 ? "fast" : "fast, outer products too") << " floats");
+    use_lazy_vu_flags(lazy);
+    status_compared = lazy ? ~u32{0xFC0} : ~u32{0};
+    INFO((exact         ? "exact"
+          : floats == 1 ? "fast"
+          : floats == 2 ? "fast, outer products too"
+                        : "fast, flags only where read")
+         << " floats");
     // Run in bursts by the scheduler, or to the end at once, as the EE waiting for VU0 does; and
     // in bursts of a few cycles, as a VIF writing as it goes makes them, which compiled blocks
     // run past, ending where stepping does.
@@ -185,6 +200,7 @@ TEST_CASE("the VU JIT leaves everything as the interpreter does") {
     for (u32 seed = 1; seed <= 600; ++seed) {
         INFO("seed " << seed);
         Generator generate{std::mt19937{seed}};
+        generate.status_tests = !lazy;
         generate.registers = seed > 300 ? 6 : 32;
 
         // Straight-line pairs, with I loads among them, and sometimes a loop back over them.
@@ -258,4 +274,6 @@ TEST_CASE("the VU JIT leaves everything as the interpreter does") {
     }
     use_exact_vu_floats(true);
     use_fast_outer_products(false);
+    use_lazy_vu_flags(false);
+    status_compared = ~u32{0};
 }

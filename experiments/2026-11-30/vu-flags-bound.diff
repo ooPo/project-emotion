@@ -1,0 +1,101 @@
+diff --git a/src/vu/vu_ir.h b/src/vu/vu_ir.h
+index f120edf..b0a2746 100644
+--- a/src/vu/vu_ir.h
++++ b/src/vu/vu_ir.h
+@@ -8,6 +8,7 @@
+ 
+ #include <array>
+ #include <cstddef>
++#include <cstdlib>
+ #include <optional>
+ #include <type_traits>
+ #include <utility>
+@@ -227,10 +228,21 @@ public:
+     // its sticky ones every MAC's since, ORed, as they'd have been instruction by instruction.
+     // A VU program's blocks defer it; the EE's, which may read it after any instruction, don't.
+     void defer_status() { status_deferred_ = true; }
++    // BOUND: no flags at all from a VU program's arithmetic.
++    bool no_flags() const {
++        static const bool off = std::getenv("PS2EMU_NO_VU_FLAGS") != nullptr;
++        static const bool lazy = std::getenv("PS2EMU_LAZY_VU_FLAGS") != nullptr;
++        return status_deferred_ && (off || (lazy && !flags_wanted_));
++    }
++    void want_flags(bool wanted) { flags_wanted_ = wanted; }
++    bool flags_wanted_ = true;
+ 
+     // MAC, and the status: its flags now, and the sticky ones with these and a multiply-add's
+     // product's.
+     void note_flags(Value mac, Value product_mac) {
++        if (mac == ir::none) {
++            return;
++        }
+         store(mac_offset, mac, 4);
+         const Value seen = product_mac == ir::none ? mac : binary(Op::Or, mac, product_mac);
+         sticky_ = sticky_ == ir::none ? seen : binary(Op::Or, sticky_, seen);
+@@ -557,6 +569,9 @@ private:
+ 
+     // The lanes where a and b are both non-zero.
+     Value both_nonzero(Value a, Value b) {
++        if (b_.no_flags()) {
++            return ir::none;
++        }
+         const Value zero = k(constants.zero);
+         return v(Op::VAnd, v(Op::VNeF, a, zero), v(Op::VNeF, b, zero));
+     }
+@@ -564,6 +579,9 @@ private:
+     // The lanes where a + b could only be zero by underflowing: both non-zero, and not
+     // cancelling exactly.
+     Value could_underflow(Value a, Value b) {
++        if (b_.no_flags()) {
++            return ir::none;
++        }
+         const Value cancelling = v(Op::VEqF, a, negate(b));
+         return v(Op::VAndNot, both_nonzero(a, b), cancelling);
+     }
+@@ -571,6 +589,9 @@ private:
+     // MAC's bits for `value`: zero, sign, underflow and overflow, a nibble each, X as 8, for the
+     // lanes in DEST alone. Each flag's lanes have their signs set; narrowed, they keep them.
+     Value mac_of(Value value, Value underflows, u32 dest) {
++        if (b_.no_flags()) {
++            return ir::none;
++        }
+         const Value zero =
+             v(Op::VEq32, v(Op::VAnd, value, k(constants.exponent)), k(constants.zero));
+         const Value overflow =
+diff --git a/src/vu/vu_jit.cpp b/src/vu/vu_jit.cpp
+index 4f5b4fa..ef877cc 100644
+--- a/src/vu/vu_jit.cpp
++++ b/src/vu/vu_jit.cpp
+@@ -820,6 +820,22 @@ void VuJit::compile_pairs(Builder& b, VuLowerCompiler& lowers, u32 pc, const Sha
+         }
+     }
+ 
++    // BOUND: an arithmetic instruction's flags made only if a history entry that may be read
++    // holds them: its own pair's, or a later one's before the next instruction that makes
++    // flags. The block's last such instruction always makes them.
++    std::vector<bool> flags_needed(pairs, true);
++    {
++        bool pending = true;
++        for (u32 index = pairs; index-- > 0;) {
++            pending = pending || flags_read[index];
++            const u32 upper = word_at(code, pc + index * vu_pair_size + 4);
++            if (!exact_vu_floats() && vu_arithmetic_of(upper)) {
++                flags_needed[index] = pending;
++                pending = false;
++            } // Anything else may make flags or none: what's pending stays so
++        }
++    }
++
+     for (u32 index = 0; index < pairs; ++index) {
+         const u32 at = pc + index * vu_pair_size;
+         const u32 lower = word_at(code, at);
+@@ -922,7 +938,9 @@ void VuJit::compile_pairs(Builder& b, VuLowerCompiler& lowers, u32 pc, const Sha
+                 ? (arithmetic->to_accumulator ? HostForm::accumulator : arithmetic->fields.fd)
+                 : HostForm::accumulator + 1;
+         if (arithmetic) {
++            b.want_flags(flags_needed[index]);
+             ArithmeticCompiler{b, constants}.compile(*arithmetic, host_form);
++            b.want_flags(true);
+         } else if (!exact_vu_floats() && ArithmeticCompiler{b, constants}.compile_other(upper)) {
+         } else if ((upper & 0x7FF) != vu_upper_nop) {
+             host_form.forget(); // The interpreter may write anything, ACC too

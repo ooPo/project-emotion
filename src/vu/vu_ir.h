@@ -227,10 +227,17 @@ public:
     // its sticky ones every MAC's since, ORed, as they'd have been instruction by instruction.
     // A VU program's blocks defer it; the EE's, which may read it after any instruction, don't.
     void defer_status() { status_deferred_ = true; }
+    // The realtime machine's lazy flags (use_lazy_vu_flags()): whether the arithmetic compiled
+    // next makes its flags at all, which the VU's JIT says pair by pair.
+    void want_flags(bool wanted) { flags_wanted_ = wanted; }
+    bool flags_wanted() const { return flags_wanted_; }
 
     // MAC, and the status: its flags now, and the sticky ones with these and a multiply-add's
     // product's.
     void note_flags(Value mac, Value product_mac) {
+        if (mac == ir::none) {
+            return; // Not wanted
+        }
         store(mac_offset, mac, 4);
         const Value seen = product_mac == ir::none ? mac : binary(Op::Or, mac, product_mac);
         sticky_ = sticky_ == ir::none ? seen : binary(Op::Or, sticky_, seen);
@@ -294,6 +301,7 @@ private:
     bool status_deferred_ = false;
     Value sticky_ = ir::none;     // The MACs ORed since the status was last written
     Value latest_mac_ = ir::none; // The latest of them
+    bool flags_wanted_ = true;
 };
 
 // The fast arithmetic, as vu_arithmetic.cpp's arithmetic_fast does it, operation for operation,
@@ -557,6 +565,9 @@ private:
 
     // The lanes where a and b are both non-zero.
     Value both_nonzero(Value a, Value b) {
+        if (!b_.flags_wanted()) {
+            return ir::none;
+        }
         const Value zero = k(constants.zero);
         return v(Op::VAnd, v(Op::VNeF, a, zero), v(Op::VNeF, b, zero));
     }
@@ -564,6 +575,9 @@ private:
     // The lanes where a + b could only be zero by underflowing: both non-zero, and not
     // cancelling exactly.
     Value could_underflow(Value a, Value b) {
+        if (!b_.flags_wanted()) {
+            return ir::none;
+        }
         const Value cancelling = v(Op::VEqF, a, negate(b));
         return v(Op::VAndNot, both_nonzero(a, b), cancelling);
     }
@@ -571,6 +585,9 @@ private:
     // MAC's bits for `value`: zero, sign, underflow and overflow, a nibble each, X as 8, for the
     // lanes in DEST alone. Each flag's lanes have their signs set; narrowed, they keep them.
     Value mac_of(Value value, Value underflows, u32 dest) {
+        if (!b_.flags_wanted()) {
+            return ir::none;
+        }
         const Value zero =
             v(Op::VEq32, v(Op::VAnd, value, k(constants.exponent)), k(constants.zero));
         const Value overflow =

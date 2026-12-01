@@ -38,6 +38,12 @@ bool exact_vu_floats();
 void use_fast_outer_products(bool fast);
 bool fast_outer_products();
 
+// For the realtime machine too: a VU1 program's compiled arithmetic makes its flags only where
+// a flag test can read them (VuJit::compile_pairs()), so MAC and the status are right at every
+// test, and the status's sticky bits gather only what was made. Without exact floats only.
+void use_lazy_vu_flags(bool lazy);
+bool lazy_vu_flags();
+
 // What one of the four-lane arithmetic instructions does, for a JIT to compile it.
 enum class VuOperation { Add, Subtract, Multiply, MultiplyAdd, MultiplySubtract };
 enum class VuSecond { Register, Broadcast, I, Q };

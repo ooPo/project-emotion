@@ -185,7 +185,7 @@ constexpr Option table[] = {
      "run the realtime machine: the playable emulator with the licences docs/realtime-mode.md "
      "lists, looser for speed",
      flag<&Options::realtime>},
-    {"--licences", "<lookahead,path1,unpack,steps,span,polls,idle,outer|all|none>",
+    {"--licences", "<lookahead,path1,unpack,steps,span,polls,idle,outer,flags|all|none>",
      "with --realtime, take only the licences named, to measure each (docs/realtime-mode.md)",
      licences},
     {"--quanta", "vif1=N,vu1=N,path1=N,gif=N,dmac=N,catch-up=word|event",

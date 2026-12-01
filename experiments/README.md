@@ -9,6 +9,12 @@ behind them lives.
 Profiles kept by `scripts/profile-scenes` are in `build/profile-scenes/history/`, and every
 benchmark run is a row of `build/bench/results.csv`.
 
+## 2026-11-30 (docs/realtime-mode.md, "VU1's flags only where a test reads them")
+
+| File | Applies to | What it is | What it showed |
+|---|---|---|---|
+| `vu-flags-bound.diff` | 5ae70af | No flags at all from a VU program's compiled arithmetic (`PS2EMU_NO_VU_FLAGS`), and a first cut of making them only where read (`PS2EMU_LAZY_VU_FLAGS`, with a mistake in it: other instructions taken as writers) | SotC's graphics side 1.07 to 0.86 with none, frames within 0.002; GT4's 0.81 to 0.71, drawn wrongly. Built properly as the `flags` licence |
+
 ## 2026-11-28 (docs/realtime-mode.md, "Bounds taken")
 
 `back-to-the-ee-probe.diff` (on 7497c52): counts, printed as `probe:` lines when a run ends, of

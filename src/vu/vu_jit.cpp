@@ -820,6 +820,24 @@ void VuJit::compile_pairs(Builder& b, VuLowerCompiler& lowers, u32 pc, const Sha
         }
     }
 
+    // With lazy flags (use_lazy_vu_flags()), VU1's compiled arithmetic instruction makes its flags
+    // only if a history entry that may be read holds them: its own pair's, or a later pair's
+    // before the next such instruction. Whatever else lies between may make flags or none, so
+    // what's wanted stays wanted across it, and the block's last always makes them, for what
+    // follows the block. Not VU0's: the EE reads its status after a program, sticky bits and
+    // all, and Katamari Damacy's EE did half as much work again without them.
+    std::vector<bool> flags_needed(pairs, true);
+    if (lazy_vu_flags() && !vu1_window_) {
+        bool wanted = true;
+        for (u32 index = pairs; index-- > 0;) {
+            wanted = wanted || flags_read[index];
+            if (vu_arithmetic_of(word_at(code, pc + index * vu_pair_size + 4))) {
+                flags_needed[index] = wanted;
+                wanted = false;
+            }
+        }
+    }
+
     for (u32 index = 0; index < pairs; ++index) {
         const u32 at = pc + index * vu_pair_size;
         const u32 lower = word_at(code, at);
@@ -922,7 +940,9 @@ void VuJit::compile_pairs(Builder& b, VuLowerCompiler& lowers, u32 pc, const Sha
                 ? (arithmetic->to_accumulator ? HostForm::accumulator : arithmetic->fields.fd)
                 : HostForm::accumulator + 1;
         if (arithmetic) {
+            b.want_flags(flags_needed[index]);
             ArithmeticCompiler{b, constants}.compile(*arithmetic, host_form);
+            b.want_flags(true);
         } else if (!exact_vu_floats() && ArithmeticCompiler{b, constants}.compile_other(upper)) {
         } else if ((upper & 0x7FF) != vu_upper_nop) {
             host_form.forget(); // The interpreter may write anything, ACC too

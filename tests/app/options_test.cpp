@@ -112,6 +112,8 @@ TEST_CASE("options: realtime's licences") {
     CHECK(waits.licences->spinning_threads);
     CHECK(!waits.licences->fast_outer_products);
     CHECK(parse({"--realtime", "--licences", "outer", "demo.elf"})->licences->fast_outer_products);
+    CHECK(parse({"--realtime", "--licences", "flags", "demo.elf"})->licences->lazy_vu_flags);
+    CHECK(!waits.licences->lazy_vu_flags);
     CHECK(!none.licences->call_polls);
     CHECK(!none.licences->spinning_threads);
 }
