@@ -68,14 +68,14 @@ All are built as far as the table says; what each left undone is under "Open" be
 | M6 | Parallelism | Domains on threads, drawing on threads of its own, the same frames at any count |
 | M7 | Speed and extensions | The EE JIT, held to the interpreter by differential tests |
 | M8 | The PS2 as a network | Units on their own clocks that meet only at links, in place of a global clock ([history/starting-over.md](history/starting-over.md)) |
-| M9 | Several times real speed | The VU JIT, the Vulkan GS, linked blocks, the IR and its AArch64 back end, VU1's programs compiled whole, the realtime machine ([speed.md](speed.md)) |
+| M9 | Several times real speed | The VU JIT, the Vulkan GS, linked blocks, the IR and its AArch64 back end, VU1's programs compiled whole, the realtime machine and its ten licences ([speed.md](speed.md)) |
 | M10 | Held to the hardware | Probes for the GS, GIF, VIF, VUs, IPU, IOP, SPU2 and the CPUs' timing, 267 suites of the console's answers kept, 178 matched fully ([accuracy-status.md](accuracy-status.md)) |
 | M11 | Three layers | The reference, the playable emulator held to it by outcomes, and the EE's measured timing ([layers.md](layers.md)) |
 
 ## Open
 
 Collected on 2026-11-27 from the milestones' unticked boxes and the designs' open sections, less
-what has been done since. Each part's unexplained behaviour is listed with what's known of it, in
+what has been done since; last gone over on 2026-12-01. Each part's unexplained behaviour is listed with what's known of it, in
 the "Open" section of its page in `hardware/`.
 
 **Accuracy, which comes first:**
@@ -112,13 +112,19 @@ the "Open" section of its page in `hardware/`.
 
 **Speed** ([speed.md](speed.md) has where it stands and what was bounded):
 
-- Shadow of the Colossus and Gran Turismo 4 run at about half speed, with no single lever left
-  in the exact machines. Since 2026-11-28 what it takes to reach real time is an experiment of
-  its own, in the realtime machine, licence by licence ([the plan](speed.md#the-plan-agreed-2026-11-28)):
-  steps 1 to 3 are done, VIF1 and VU1 run in spans, and the EE's waiting is cheap. The EE a
-  frame ahead of the graphics side in Shadow of the Colossus is designed and bounded in
-  [overlap.md](overlap.md): its frame is four stages of a length, and each relaxation between
-  two of them uncovers the next.
+- Shadow of the Colossus and Gran Turismo 4 run at 51% and 62% of real speed in the playable
+  machine, with no single lever left there. In the realtime machine, where reaching real time
+  is an experiment of its own, licence by licence
+  ([the plan](speed.md#the-plan-agreed-2026-11-28)), they run at 84% and 76% on 2026-12-01,
+  with every stage under 1.00 host seconds a guest second. What's left is the stages
+  themselves in Shadow of the Colossus (the graphics side 0.92, drawing 0.91, the GPU about
+  three quarters busy), and in Gran Turismo 4 the turns its EE and graphics side take, which
+  need a second design ([overlap.md](overlap.md)).
+- Gran Turismo 4's palettes loaded on the CPU when the GPU drew elsewhere on their pages, by
+  tracking what was drawn by block and not by page: exact, two fifths of that scene's drawing
+  thread, and not yet in its run ([speed.md](speed.md), "The stages again").
+- Whether VU1's fast outer products and its flags made only where they're read belong in the
+  playable machine; neither is exact.
 - Watching the picture on the GPU costs 16% while a recipe's step waits on it.
 - The display composed on the GPU and shown through a swapchain, which mostly saves CPU time.
 - The reference's own speed, 8% to 17% of real speed in games, which bounds the checks' boots

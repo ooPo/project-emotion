@@ -1,7 +1,10 @@
 # A third machine: realtime
 
-A design, 2026-11-26, since built: `--realtime` is `make_realtime()`, with the two licences
-under "Licences taken". [layers.md](layers.md) has the documentation,
+A design, 2026-11-26, since built: `--realtime` is `make_realtime()`, with ten licences as of
+2026-12-01, listed in one table under "Licences taken". On that day it runs Shadow of the
+Colossus's opening at 84% of real speed and Gran Turismo 4's race at 76%, where the playable
+machine runs them at 51% and 62% ([speed.md](speed.md)). The sections are in the order they
+were written, each bound and licence with its date. [layers.md](layers.md) has the documentation,
 the reference and the playable emulator; [realtime.md](history/realtime.md) has the work towards real
 speed so far, and where it stopped. This adds a third machine beside the two, looser than the
 playable one on purpose, with the other two kept as they are and used to measure how far it has
@@ -474,13 +477,31 @@ leader nothing fall behind it.
 
 ## Beyond settings
 
-Every licence so far is a setting on the playable machine, and settings can only turn its fine
-grain, not replace it. [granularity.md](granularity.md) has the ideas for going coarser:
+Every licence was at first a setting on the playable machine, and settings can only turn its
+fine grain, not replace it. (Since then the span, VU1's flags and the list in flight have each
+added a path of their own.) [granularity.md](granularity.md) has the ideas for going coarser:
 granularity as a setting of the one machine, with the playable machine a tuned midpoint between
 the reference and realtime; shortcuts that stay exact; and second paths held to the first as the
 JIT is to the interpreter.
 
 ## Licences taken
+
+All ten, as `RealtimeLicences` in `src/machine/ps2.h` holds them, with where each is written
+up. The first two are described in full below the table, as they were when they were the
+only ones; the rest are under "Divergence" and "Bounds taken" above, in the order taken.
+
+| `--licences` | Since | What it does | What it gives up | Written up |
+|---|---|---|---|---|
+| `lookahead` | 2026-11-26 | Domains hear from each other within 16,384 EE cycles, not 8,192 | Promptness between domains; Shadow of the Colossus's frame by 0.000 | Below |
+| `steps` | 2026-11-26 | Coarser steps for VIF1, VU1's bursts, PATH1, the GIF and the DMAC | When within an event each item moves | Below, and [granularity.md](granularity.md), A1 |
+| `path1` | 2026-11-26 | PATH1 straight into the GIF, its packet read whole at the XGKICK | The packet's pace through the GIF | granularity.md, C7 |
+| `unpack` | 2026-11-27 | VIF1's UNPACKs in bulk, the DMA's feed untimed | Which part of a frame is drawn at a given moment (Gran Turismo 4, one frame by 0.034) | granularity.md, C7 |
+| `span` | 2026-11-28 | VIF1 and VU1 in spans of 1,024 cycles | Their order within a span | "The span", above |
+| `polls` | 2026-11-29 | Poll loops that ask through a call skipped | The loop's own cycles | "The EE's waiting made cheap", above |
+| `idle` | 2026-11-29 | A thread that only spins on system calls not run | That thread's cycles | The same |
+| `outer` | 2026-11-29 | VU1's outer products with the host's floats | Their last bits; Shadow of the Colossus's frame by 0.000 | "VU1's outer products", above |
+| `flags` | 2026-11-30 | VU1's flags made only where a test can read them | The status's sticky bits, which gather only the flags made | "VU1's flags only where a test reads them", above |
+| `overlap` | 2026-11-30 | A frame's list in flight, its end and FINISH told by rule | The end's time, which is the last list's and not this one's | "A list in flight", above, and [overlap.md](overlap.md) |
 
 **3. The lookahead, 16,384 EE cycles rather than 8,192** (`RealtimeLicences::lookahead`; a
 `--lookahead` given stands). Swept over every scene, threaded, of real speed, frames against the

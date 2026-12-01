@@ -7,23 +7,32 @@ rests on are named at the end. The plan is this page's own.
 ## Where it stands
 
 The benchmark's scenes (`scripts/benchmark`), threaded, drawing on the GPU, on a Ryzen 7 5700X
-with an RTX 4060 Ti, on 2026-11-27 at commit `ee7f24c`. Speed is guest time over host time, so
+with an RTX 4060 Ti, on 2026-12-01 at commit `497f8d5`. Speed is guest time over host time, so
 100% is real speed.
 
 | Scene | Playable | Realtime |
 |---|---|---|
-| Disgaea, the title's demo battle | 498% | 560% |
-| Sonic the Hedgehog, Green Hill Zone | 369% | 394% |
-| Katamari Damacy, the first level | 128% | 148% |
-| Tekken Tag Tournament, a fight | 127% | 132% |
-| Final Fantasy X, the blitzball film | 117% | 130% |
-| Final Fantasy X, the ruins | 108% | 122% |
-| Gran Turismo 4, a race | 54% | 59% |
-| Shadow of the Colossus, the opening | 51% | 58% |
+| Disgaea, the title's demo battle | 497% | 563% |
+| Sonic the Hedgehog, Green Hill Zone | 371% | 403% |
+| Tekken Tag Tournament, a fight | 133% | 135% |
+| Katamari Damacy, the first level | 126% | 214% |
+| Final Fantasy X, the blitzball film | 122% | 148% |
+| Final Fantasy X, the ruins | 113% | 146% |
+| Gran Turismo 4, a race | 62% | 76% |
+| Shadow of the Colossus, the opening | 51% | 84% |
 
-Every realtime frame is the playable machine's but Shadow of the Colossus's, which differs by an
-unlikeness of 0.000 (`scripts/outcome.py`). The reference runs games at 8% to 17% of real speed,
-on one thread, and isn't meant to be fast.
+Six of the eight run past real speed in both machines. The two heavy scenes don't yet: in the
+realtime machine every one of their stages is under 1.00 host seconds for a second of the
+guest's, and what's left is that the stages take turns ("What holds the two heavy scenes" and
+"Stages", below).
+
+Every scene shows the playable machine's pictures per second in realtime and reaches its
+milestones at the same times. Scored by a frame each second against the playable machine's
+(`scripts/outcome.py`: 0 the same, 1 as different as a black screen), the worst single frame
+is 0.037, in Final Fantasy X's film, and the highest mean over a scene 0.009, the same film's:
+a frame caught with a different part of it drawn, and nothing that lasts
+([realtime-mode.md](realtime-mode.md), "Divergence"). The reference runs games at 8% to 17% of
+real speed, on one thread, and isn't meant to be fast.
 
 ## The rules
 
@@ -80,31 +89,42 @@ In the order built, with the scenes each moved most:
 ## What holds the two heavy scenes
 
 In Shadow of the Colossus and Gran Turismo 4 the EE and the graphics domain (VIF1, VU1 and the
-GIF) take turns, as the games' own code makes them: the EE starts a transfer and polls until VU1
-is done with it, and VU1 has nothing to do while the EE runs the game. So a run takes about the
-EE's work plus the graphics domain's while it holds the EE. Counted on 2026-11-28
-([realtime-mode.md](realtime-mode.md), "What comes back, counted"): Shadow of the Colossus
-sends each frame as one transfer and spins on its channel's CHCR until it ends, 116,000 reads
-a frame, so the two sides never work at once; Gran Turismo 4's EE works alongside, but VIF1
-stops for it 81 times a frame, and the EE can't pass a graphics side that may interrupt it.
+GIF) take turns, as the games' own code makes them, and no stage has one large cost left. As
+it stands on 2026-12-01, in the realtime machine:
 
-For Shadow of the Colossus that gives a run in three parts, which the measurements fit to
-within a second ([granularity.md](granularity.md), "Why a long span is slow"): the EE's own
-work, 9.4 host seconds for 20 of the guest's; then, at once, the graphics side's work (23.9)
-and the EE's during it (16: six of them reading CHCR, ten the kernel and the game's other
-threads), of which the longer counts. So 33.3 seconds, 60% of real speed; and a floor of 25.4,
-79%, under anything done to the graphics side alone. Skipping the reads, which the EE's poll
-skip can't do through the call the loop makes, lowers the floor to about real speed and gives
-nothing until the graphics side's work is under 16 seconds.
+**Shadow of the Colossus** sends each frame as one transfer and waits for it to end. With the
+list in flight ([overlap.md](overlap.md), stage 1) the EE works beside it, and the run, 1.19
+host seconds for a second of the guest's, is the graphics side's own work for five sixths of
+its length. So it's bounded by its stages: the graphics side at 0.92 and drawing at 0.91.
 
-- In Shadow of the Colossus the EE runs 74% of the time and is held 26%. With the graphics
-  domain's work made free it would reach about 60% of real speed: the two sides are near
-  balanced, and real time needs both about twice as fast.
-- Neither side has one large cost left. The graphics domain's work is spread over VU1's compiled
-  code, VIF1, the GIF, PATH1, messages and the scheduler. The EE's is spread over compiled code,
-  the JIT's dispatch (about 10%), calls to the interpreter and slow loads.
-- At about 7 ns of host time for each pair of VU1 instructions, VU1's code alone keeps Shadow of
-  the Colossus near real speed.
+- The graphics side's profile is flat: VU1's compiled code about two fifths, VIF1 and the
+  messages between domains an eighth each, the GIF a twelfth, VU1's dispatch a fifteenth.
+- The thread that draws spends most of its time waiting for the GPU, which is about 72% busy
+  at this speed ("The stages again", below).
+
+**Gran Turismo 4** is still serial. Traced, the EE and the graphics side both work for 31% of
+the run, the graphics side alone for 34% and the EE alone for 30%
+([overlap.md](overlap.md), "Gran Turismo 4").
+
+- VIF1 stops for the EE 81 times a field, and stands stalled for 27.7% of guest time. The
+  stalls aren't the cost: made shorter, the run is slower and the frame the same. A field
+  takes about the graphics side's work plus the EE's for the guest time the graphics side has
+  none, so a second off the graphics side comes off the run whole, and a second off the EE
+  about a quarter of it.
+- Overlapping them would mean the 81 interrupts told by rule and each handler's answer held
+  for the stop it answers: a second design, not begun, and not made smaller by anything
+  measured.
+- Drawing is its longest stage, 0.87, with the GPU about 78% busy. Two fifths of that
+  thread's time is 1.16 million palette loads done on the GPU, because the game draws sprites
+  on its palettes' pages ("The stages again", below). The GS waits for drawing 0.1 seconds in
+  26, so that isn't what the run waits for today.
+
+**In the exact machines** the two scenes run at 51% and 62%, from 51% and 54% on 2026-11-27:
+the playable machine has taken what turned out exact (DMA and image data in runs, the FPU's
+branches and unaligned accesses compiled, drawing on a second thread) and none of the
+licences. The model that first said why, for Shadow of the Colossus, the EE's own work and
+then the longer of the graphics side's and the EE's beside it, is in
+[granularity.md](granularity.md), "Why a long span is slow".
 
 ## Stages
 
@@ -703,26 +723,30 @@ agree with the first: realtime's kind of work, not the reference's.
 ## The realtime machine
 
 `--realtime` is the playable machine with licences ([realtime-mode.md](realtime-mode.md)), and is
-as deterministic as the other two. Eight are taken, each switched alone by `--licences`
+as deterministic as the other two. Ten are taken, each switched alone by `--licences`
 (realtime-mode.md has each one's gain and what it moves):
 
-- **A lookahead of 16,384 EE cycles** rather than 8,192: 2% to 11%, every frame the playable
-  machine's. At 32,768 Gran Turismo 4's race began 15 seconds early, which only the frame showed.
-- **Coarser steps** for VIF1, VU1's bursts, PATH1, the GIF and the DMAC: with the lookahead,
-  the table at the top.
-- **PATH1 straight into the GIF,** and **VIF1's UNPACKs in bulk:** 3% to 6% each.
-- **VIF1 and VU1 in spans** of 1,024 cycles, since 2026-11-28: 6% in Shadow of the Colossus,
-  4% in Final Fantasy X's ruins, nothing in Gran Turismo 4. Within a span, since 2026-11-29,
-  an UNPACK whose data has all arrived is done in one piece: 8% off Shadow of the Colossus's
-  graphics side, with every frame as it was.
-- **VU1's outer products with the host's floats,** since 2026-11-29, as the rest of its
-  arithmetic already is: 8% off the graphics side in Gran Turismo 4, which holds the EE with
-  it, and 5% off that run; more in Final Fantasy X and Katamari.
-- **The EE's waiting made cheap,** since 2026-11-29: poll loops that ask through a call
-  skipped, and a thread that only spins on system calls not run. 5% in Shadow of the
-  Colossus, which is the only scene with such a thread.
+| `--licences` | What it does | What it gave |
+|---|---|---|
+| `lookahead` | A lookahead of 16,384 EE cycles rather than 8,192 | 2% to 11%, every frame the playable machine's. At 32,768 Gran Turismo 4's race began 15 seconds early, which only the frame showed |
+| `steps` | Coarser steps for VIF1, VU1's bursts, PATH1, the GIF and the DMAC | With the lookahead, 7% to 19% when it was taken |
+| `path1` | PATH1 straight into the GIF, its packet read whole at the XGKICK | 3% to 6% |
+| `unpack` | VIF1's UNPACKs in bulk | 3% to 6% |
+| `span` | VIF1 and VU1 in spans of 1,024 cycles, an UNPACK whose data has all arrived done in one piece | 6% in Shadow of the Colossus and 4% in Final Fantasy X's ruins, then 8% off Shadow of the Colossus's graphics side |
+| `polls` | Poll loops that ask through a call skipped | With `idle`, 5% in Shadow of the Colossus |
+| `idle` | A thread that only spins on system calls not run | Shadow of the Colossus is the only scene with one |
+| `outer` | VU1's outer products with the host's floats, as the rest of its arithmetic is | 8% off the graphics side in Gran Turismo 4 and 5% off its run; more in Final Fantasy X and Katamari |
+| `flags` | VU1's flags made only where a test can read them | 14% off the graphics side in Shadow of the Colossus, 17% in Final Fantasy X's ruins, 5% in Gran Turismo 4 |
+| `overlap` | A frame's list in flight: its end and FINISH told by rule, the graphics side and the GS not holding the EE meanwhile | Shadow of the Colossus 1.22 to 1.19, Katamari 0.56 to 0.47; the other six scenes fly nothing |
 
 ## The plan, agreed 2026-11-28
+
+*Where it stands on 2026-12-01:* steps 1 to 3 are done, and step 4 has taken ten licences,
+which with the exact changes found on the way brought Shadow of the Colossus from 58% to 84%
+of real speed and Gran Turismo 4 from 59% to 76%. Of the directions below, the poll answered
+by rule became the overlap's first stage; running ahead on a guess and a second renderer
+haven't been bounded. The plan is kept as it was agreed, with what came of each part in
+italics.
 
 The two heavy scenes won't reach real speed in the exact machines: the bounds above say so.
 That isn't the hardware's limit. Other emulators run both games at full speed on processors
@@ -819,6 +843,8 @@ there by the rule above.
 
 - [realtime-mode.md](realtime-mode.md): the realtime machine, its licences, bounds and
   divergence.
+- [overlap.md](overlap.md): the EE beside the graphics side, the stage built, the stage taken
+  out, and Gran Turismo 4 traced and counted.
 - [granularity.md](granularity.md): one machine at three grains, and the ideas for going
   coarser.
 - [jit-ir.md](jit-ir.md) and [vu-programs.md](vu-programs.md): the IR and its back ends, and

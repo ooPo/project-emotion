@@ -52,7 +52,7 @@ check finds has to be looked for across the batch. A commit that stands alone, o
 than one part, takes the whole check as before.
 
 **Before a commit:** `scripts/check` checks the formatting, builds the release preset again in a tree of its own (`build/gate`) and runs the
-unit tests, the system checks and the benchmark scenes below, one after another, in about 7 minutes, and says which
+unit tests, the system checks and the benchmark scenes below, one after another, in about 6 minutes, and says which
 passed. `scripts/check --full` adds the slow ones, in about 34 minutes: the unit tests under both
 sanitizers and built for AArch64 under qemu, those three side by side as each ends on one long
 test, then the game outcomes, the probes' suites through the fast paths and the VU1 captures. Naming stages runs just those, as in
@@ -80,7 +80,7 @@ The scripts run `build/release`'s binaries unless `PS2EMU_BUILD` names another p
 built into the executable from `glslc -mfmt=c`'s output; an earlier CMake script that converted
 the binary itself had come to take about 44 minutes for the drawing shader.
 
-**Unit tests:** `ctest --preset release`, about 900 Catch2 tests mirroring `src/`, in two programs (`ps2_gs_tests` for the GS, `ps2_tests` for the rest), in about two
+**Unit tests:** `ctest --preset release`, about 940 Catch2 tests mirroring `src/`, in two programs (`ps2_gs_tests` for the GS, `ps2_tests` for the rest), in about two
 minutes. They need no BIOS, discs or console. Guest programs they run are homebrew, committed as
 ELFs in `tests/ee/programs` and rebuilt by `scripts/build-test-programs`; the EE decoder's test
 vectors come from `scripts/gen-decoder-vectors`. Differential tests run random programs through
@@ -346,7 +346,7 @@ named, so `perf report --sort comm` splits by domain. A thread's whole profile c
 domains take turns holding each other up: `scripts/profile-phases` profiles a scene and traces
 its clock together, on the host's monotonic clock, and sorts each sample by what the others were
 doing then, giving what each domain does while it holds the EE up (and the EE while the graphics
-domain waits on it), which is the only work that, made faster, makes a run faster. Counting what each part does, and timing
+domain waits on it), which is the only work that, made faster, makes a run faster. From the same trace, `experiments/models/overlap_trace.py` gives how much of a run the EE and the graphics side work at once, and how much each works alone. Counting what each part does, and timing
 each scheduler event with the cycle counter, has found more than reading profiles: see
 [graphics-domain.md](history/graphics-domain.md).
 

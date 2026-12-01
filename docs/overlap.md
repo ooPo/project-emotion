@@ -1,15 +1,20 @@
 # Overlap by a frame: the EE a frame ahead of the graphics side
 
-Status: a design, written 2026-11-29, for a licence of the realtime machine
-([realtime-mode.md](realtime-mode.md)). Its first stage is built, as the `overlap` licence
-("Stage 1, built", below). The second, letting the graphics side ahead, was built and
-measured and isn't kept: with the first in, Shadow of the Colossus's run is the graphics
-side's own work for five sixths of its length ("Stage 2", below). What follows is as it was
-written before either. Bounded crudely the same day: it works,
-and gave nothing until the EE's idle was cheap ("Step 3, bounded", below). Bounded again on
-2026-11-30, with the idle cheap and every stage under 1.00: 4% by itself, and 15% with the
-graphics side let ahead, which is the part still to design ("Bounded again", below). It's for
-Shadow of the Colossus first; what Gran Turismo 4 would need on top is at the end.
+Status, 2026-12-01: a design for a licence of the realtime machine
+([realtime-mode.md](realtime-mode.md)), written 2026-11-29, with its work done for now.
+
+- **Stage 1 is built,** as the `overlap` licence: a frame's list in flight. Shadow of the
+  Colossus 1.22 to 1.19 host seconds a guest second, Katamari Damacy 0.56 to 0.47 ("Stage 1,
+  built").
+- **Stage 2 was built, measured and taken out:** the graphics side let ahead of the EE gave
+  2.5%, because with the first stage in, Shadow of the Colossus's run is the graphics side's
+  own work for five sixths of its length ("Stage 2").
+- **Gran Turismo 4 was traced and its stops counted:** its two sides take turns, its 81 stops
+  a field aren't the cost, and overlapping them needs a second design that isn't begun
+  ("Gran Turismo 4").
+
+The sections are in the order they were written, so those before "Bounded again" describe the
+design and its first bounds before any of it existed.
 
 ## Why
 

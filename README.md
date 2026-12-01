@@ -1,38 +1,11 @@
 # Project Emotion
 
-An educational PlayStation 2 emulator in C++23, named after the PS2's Emotion Engine.
+**An educational PlayStation 2 emulator in C++23, held to a real console.** Named after the
+PS2's Emotion Engine.
 
-It aims to reproduce the hardware faithfully, held to a real console, and to record what the
-hardware does where the manuals stop. Where they fall short, the GS's rules, VU1's timing, the
-IPU's decoding, VIF1's unpacking, the GIF's packets, the EE's interrupts and registers, the pad,
-the memory card, the DVD drive's timing, the SPU2's voices, mixing and reverb, and the EE's
-timing were measured on a real PS2 over ps2link, and are written up in
-[GS hardware](docs/hardware/gs-hardware.md), [VU1 hardware](docs/hardware/vu-hardware.md),
-[IPU hardware](docs/hardware/ipu-hardware.md), [VIF hardware](docs/hardware/vif-hardware.md),
-[IOP hardware](docs/hardware/iop-hardware.md), [SPU2 hardware](docs/hardware/spu2-hardware.md),
-[EE hardware](docs/hardware/ee-hardware.md) and [Discoveries](docs/discoveries.md). The console's
-answers are kept, and [Accuracy status](docs/accuracy-status.md) gives how closely the emulator
-matches each of the 267 suites of them (178 exactly); [Accuracy testing](docs/accuracy-testing.md) says how
-they're chosen and taken.
-
-It's written to be read. Each chip is modelled on its own, knows only the ports it talks
-through, and is shaped like the hardware it stands for. Every run is exactly repeatable, on any
-number of threads, so frames can be compared hash for hash, saved states resume to the same
-picture and sound, the JITs are tested against the interpreter result for result, and the GPU's
-drawing against the CPU's pixel for pixel.
-
-It comes in [three layers](docs/layers.md). The documentation is what the console showed. The
-reference, `--reference`, does what the documentation says, simply, with every measured timing
-and in one order of time, at a tenth of real speed or so. The playable emulator is the same
-devices with faster engines and shortcuts: JITs, threads, the GPU. It's held to the reference by
-what games do: the same milestones at about the same times, and the same scenes. A saved state
-moves between the two, so the playable emulator can take a game to a scene and the reference
-carry on from there.
-
-Beside them, [a third machine](docs/realtime-mode.md), `--realtime`, is the playable emulator
-with shortcuts for speed, each a named licence, bounded before it's built and measured once it
-is for how far it moves a game from the playable emulator's run. The playable emulator stays the
-default; the exact two are what realtime is measured against, and what pulls it back.
+[What it is](#what-it-is) · [Three machines](#three-machines) ·
+[Held to a real PS2](#held-to-a-real-ps2) · [What runs](#what-runs) · [Speed](#speed) ·
+[Building](#building) · [Running](#running) · [Testing](#testing) · [Documents](#documents)
 
 <table>
   <tr>
@@ -56,6 +29,64 @@ default; the exact two are what realtime is measured against, and what pulls it 
 Games' pictures aren't ours to publish, so these are all homebrew or made here, and
 `scripts/readme-images` makes them again.
 
+## What it is
+
+Three things, in this order:
+
+- **A record of what the hardware does where the manuals stop.** Each rule was measured on a
+  real PS2 over ps2link, and is written up for anyone writing homebrew or an emulator.
+- **A faithful reproduction of it.** The console's answers are kept in the repository, and the
+  emulator is compared with them value by value: 267 suites, 178 matched exactly.
+- **Code written to be read.** Each chip is modelled on its own, knows only the ports it talks
+  through, and is shaped like the hardware it stands for.
+
+Every run is exactly repeatable, on any number of threads. So frames can be compared hash for
+hash, saved states resume to the same picture and sound, the JITs are tested against the
+interpreters result for result, and the GPU's drawing against the CPU's pixel for pixel.
+
+## Three machines
+
+The same devices, built three ways ([Three layers](docs/layers.md),
+[A third machine](docs/realtime-mode.md)):
+
+| Machine | What it is | Speed | Held by |
+|---|---|---|---|
+| **Reference**, `--reference` | What the documentation says, simply: interpreters, one order of time, every measured timing | About a tenth of real speed | The console, through the probes |
+| **Playable**, the default | The same work with faster engines: JITs, four domains on threads, the GPU | Past real speed in six of the eight benchmark scenes | The reference, by what games do: the same milestones at about the same times, and the same scenes |
+| **Realtime**, `--realtime` | The playable machine with shortcuts for speed, each a named licence, bounded before it's built | 84% and 76% in the two heaviest scenes, past real speed in the rest | The playable machine, by how far each licence moves a run from it |
+
+A saved state moves between the reference and the playable machine, so the playable one can
+take a game to a scene and the reference carry on from there. The playable machine stays the
+default; the exact two are what realtime is measured against, and what pulls it back.
+
+## Held to a real PS2
+
+<table>
+  <tr>
+    <td align="center">
+      <img src="docs/images/ps2-hardware-testing.jpg" width="640" alt="A PS2 standing beside a monitor showing a frame it drew from a recording, with a DualShock 2 and a video scaler on the desk"><br>
+      <sub>The PS2 that holds the emulator to account, running a probe over ps2link</sub>
+    </td>
+  </tr>
+</table>
+
+What was measured, part by part ([the index](docs/hardware/README.md), with the console it
+was measured on, and [every finding in a line](docs/hardware/findings.md)):
+
+| Page | What |
+|---|---|
+| [GS](docs/hardware/gs-hardware.md) | Which pixels are drawn, and with what: coverage, colour, depth, texturing, fog, antialiasing |
+| [VUs](docs/hardware/vu-hardware.md) | When results become visible, data hazards, the EFU, the divider and XGKICK's pace |
+| [VIF](docs/hardware/vif-hardware.md) | VIF1's unpacking, the GIF's packets, DMA |
+| [IPU](docs/hardware/ipu-hardware.md) | Its decoding, to the inverse DCT's last bit |
+| [EE](docs/hardware/ee-hardware.md) | Its interrupts, registers, FPU and timing |
+| [IOP](docs/hardware/iop-hardware.md) | The IOP, the SIF, the pad, the memory card and the DVD drive's timing |
+| [SPU2](docs/hardware/spu2-hardware.md) | Its voices, mixing and reverb |
+
+[Accuracy status](docs/accuracy-status.md) gives how closely the emulator matches each kept
+suite, [Accuracy testing](docs/accuracy-testing.md) how they're chosen and taken, and
+[Discoveries](docs/discoveries.md) everything that turned out differently from expected.
+
 ## What runs
 
 - The BIOS, from boot to its menus, with sound, settings and memory cards.
@@ -65,7 +96,7 @@ Games' pictures aren't ours to publish, so these are all homebrew or made here, 
 - Final Fantasy X, from a new game through its opening, Zanarkand and the blitzball film, to
   Tidus in the ruins after it.
 - Gran Turismo 4's opening to a race, Ōkami's opening and its title's demo, and Shadow of the
-  Colossus's opening, slowly.
+  Colossus's opening; the first and last under real speed.
 - Tekken Tag Tournament's demo through its character select into a fight, and Tekken 5's demo
   through its opening film.
 - Jak and Daxter: The Lost Frontier through its legal screens and title into its opening film.
@@ -73,22 +104,24 @@ Games' pictures aren't ours to publish, so these are all homebrew or made here, 
 
 [The plan](docs/plan.md) keeps what's open.
 
-The benchmark scenes (`scripts/benchmark`), on a 16-thread desktop with an RTX 4060 Ti, drawing
-on the GPU, on 2026-11-27, in the playable emulator and in realtime (`--realtime`):
+## Speed
+
+The benchmark scenes (`scripts/benchmark`), on a Ryzen 7 5700X with an RTX 4060 Ti, drawing on
+the GPU, on 2026-12-01. Speed is guest time over host time, so 100% is real speed.
 
 | Scene | Playable | Realtime |
 |---|---|---|
-| Disgaea, the title's demo battle | 498% | 560% |
-| Sonic the Hedgehog, Green Hill Zone | 369% | 394% |
-| Katamari Damacy, the first level | 128% | 148% |
-| Tekken Tag Tournament, a fight | 127% | 132% |
-| Final Fantasy X, the blitzball film | 117% | 130% |
-| Final Fantasy X, the ruins | 108% | 122% |
-| Gran Turismo 4, a race | 54% | 59% |
-| Shadow of the Colossus, the opening | 51% | 58% |
+| Disgaea, the title's demo battle | 497% | 563% |
+| Sonic the Hedgehog, Green Hill Zone | 371% | 403% |
+| Tekken Tag Tournament, a fight | 133% | 135% |
+| Katamari Damacy, the first level | 126% | 214% |
+| Final Fantasy X, the blitzball film | 122% | 148% |
+| Final Fantasy X, the ruins | 113% | 146% |
+| Gran Turismo 4, a race | 62% | 76% |
+| Shadow of the Colossus, the opening | 51% | 84% |
 
-Speed is guest time over host time, so 100% is real speed. [Speed](docs/speed.md) has what gave
-it, what was measured and not taken, and where the rest has to come from.
+[Speed](docs/speed.md) has what gave it, what was measured and not taken, and where the rest
+has to come from.
 
 ## You supply the BIOS and the discs
 
@@ -173,9 +206,9 @@ TFGH push the left and right sticks.
 ## Testing
 
 - `scripts/check` runs what a change should pass before it's committed: the build, the unit
-  tests, the system checks and the benchmark scenes, in about 8 minutes. `--full` adds the
+  tests, the system checks and the benchmark scenes, in about 6 minutes. `--full` adds the
   sanitizers, the AArch64 build under qemu, the game outcomes and the VU1 captures, in about 34.
-- `ctest --preset release` runs about 900 unit tests, which need no BIOS, discs or console.
+- `ctest --preset release` runs about 940 unit tests, which need no BIOS, discs or console.
 - `scripts/check-system` boots the BIOS, discs made on the fly, gsKit samples and an MPEG stream
   in the reference, and compares frames with `tests/system/hashes.txt`; the playable
   emulator's runs with the reference's by what they did, and with each other exactly; and the
@@ -199,15 +232,6 @@ TFGH push the left and right sticks.
 - `scripts/usage` takes a census of what the games use that no probe has, to choose what to
   measure next.
 
-<table>
-  <tr>
-    <td align="center">
-      <img src="docs/images/ps2-hardware-testing.jpg" width="640" alt="A PS2 standing beside a monitor showing a frame it drew from a recording, with a DualShock 2 and a video scaler on the desk"><br>
-      <sub>The PS2 that holds the emulator to account, running a probe over ps2link</sub>
-    </td>
-  </tr>
-</table>
-
 [Testing and tooling](docs/testing.md) explains each of these, how to look into a game that
 stops or draws wrongly, and the traps found so far.
 
@@ -226,11 +250,9 @@ What the project is and how it stands:
 
 What the console does:
 
-- [GS hardware](docs/hardware/gs-hardware.md), [VU1 hardware](docs/hardware/vu-hardware.md),
-  [IPU hardware](docs/hardware/ipu-hardware.md), [VIF hardware](docs/hardware/vif-hardware.md),
-  [IOP hardware](docs/hardware/iop-hardware.md), [SPU2 hardware](docs/hardware/spu2-hardware.md) and
-  [EE hardware](docs/hardware/ee-hardware.md): what was measured on a real PS2, for anyone writing
-  for it or emulating it.
+- [Hardware](docs/hardware/README.md): what was measured on a real PS2, a page for each part
+  (the table under "Held to a real PS2" above), the console it was measured on, and its tables
+  as data.
 - [Accuracy testing](docs/accuracy-testing.md): how the console's answers are chosen, taken and
   kept, and [Accuracy status](docs/accuracy-status.md): how closely the emulator matches them.
 - [Discoveries](docs/discoveries.md): everything that turned out differently from expected,
@@ -242,6 +264,8 @@ Designs, each with its stages as built:
   shortcuts licensed one by one and measured against the exact two, with the licences taken.
 - [Granularity](docs/granularity.md): one machine at three grains, the reference finest, realtime
   coarsest, the playable emulator a tuned midpoint; and the ideas for getting there.
+- [Overlap](docs/overlap.md): the EE working beside the graphics side in the realtime machine:
+  the stage built, the stage taken out, and Gran Turismo 4 traced.
 - [The JIT's IR](docs/jit-ir.md): one intermediate form for the EE's and the VUs' compilers,
   with x86-64 and AArch64 back ends; and [VU1's programs, compiled whole](docs/vu-programs.md).
 

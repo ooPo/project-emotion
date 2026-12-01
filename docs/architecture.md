@@ -299,7 +299,7 @@ of [layers.md](layers.md) whole, engines and all, so that a test or a tool gets 
 as `ps2emu --reference`. The reference takes no settings; the playable emulator's are only the
 diagnostic switches. `make_realtime()` builds the playable emulator and takes the realtime
 machine's licences ([realtime-mode.md](realtime-mode.md)), which nothing else does, so that the
-playable emulator's paths stay the ones held to the reference. Drawing on the GPU is the one part left to the program, as `ps2_machine`
+playable emulator's paths stay the ones held to the reference. One licence has a device of its own there, `Overlap` in `src/machine/overlap.h`, which stands between the EE's DMAC and the channels to the graphics side and the GS ([overlap.md](overlap.md)). Drawing on the GPU is the one part left to the program, as `ps2_machine`
 doesn't link Vulkan.
 
 - The GIF takes a list of input paths and an arbitration rule.

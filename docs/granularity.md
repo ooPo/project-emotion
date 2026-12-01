@@ -1,7 +1,9 @@
 # Granularity: one machine, three settings
 
 A design and a list of ideas, 2026-11-26, to be measured and built over time. Of it, A1
-(coarser steps) is built, as a licence of the realtime machine, and B4 was measured and closed;
+(coarser steps) and three stages of C7 (PATH1 straight into the GIF, UNPACKs in bulk, VIF1 and
+VU1 in spans) are built, as licences of the realtime machine, the exact part of A1's steps went
+into the playable machine, and B4 was measured and closed;
 "Order of work" at the end has where each idea stands. [layers.md](layers.md) has the reference and the playable machine,
 [realtime-mode.md](realtime-mode.md) the realtime machine, and [realtime.md](history/realtime.md) the
 bounds that led here: every lever on the machines as they are was found small, because the cost
