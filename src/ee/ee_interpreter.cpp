@@ -180,10 +180,10 @@ void set_interrupts_enabled(EeState& state, bool enabled) {
 void return_from_exception(EeState& state) {
     u32& status = state.cop0[cop0::status];
     if ((status & cop0::status_erl) != 0) {
-        status &= ~cop0::status_erl;
+        change_ee_counting(state, [&] { status &= ~cop0::status_erl; });
         state.jump_to(state.cop0[cop0::error_epc]);
     } else {
-        status &= ~cop0::status_exl;
+        change_ee_counting(state, [&] { status &= ~cop0::status_exl; });
         state.jump_to(state.cop0[cop0::epc]);
     }
 }

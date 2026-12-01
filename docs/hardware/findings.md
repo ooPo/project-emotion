@@ -2,11 +2,11 @@
 
 Every finding of the hardware pages, a line each, under the section that has it. Written by `scripts/hardware-index` from the pages themselves: don't edit it by hand. What isn't understood is in each page's "Open" list, and which findings were looked for elsewhere is in [README.md](README.md#what-was-looked-for-elsewhere).
 
-273 findings in all.
+278 findings in all.
 
 ## The EE
 
-[ee-hardware.md](ee-hardware.md), 38 findings.
+[ee-hardware.md](ee-hardware.md), 43 findings.
 
 **[Identity and reset](ee-hardware.md#identity-and-reset)**
 - PRId and FCR0 both read `0x2E20`
@@ -50,6 +50,13 @@ Every finding of the hardware pages, a line each, under the section that has it.
 - Count advances every cycle, whatever the core is doing
 - The timer interrupt comes before the instruction on whose cycle Count reaches Compare
 - The BIOS measures the CPU's clock against H-blanks
+
+**[The performance counters](ee-hardware.md#the-performance-counters)**
+- PCCR keeps `0x800FFBFE`
+- The registers go by the instruction's low bits
+- A counter counts only in the modes its bits name
+- What the events count
+- *In the emulator
 
 **[Registers no manual names](ee-hardware.md#registers-no-manual-names)**
 - `KPUTCHAR`, `0x1000F180`

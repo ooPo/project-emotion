@@ -2,6 +2,7 @@
 
 #include "common/types.h"
 #include "ee/ee_state.h"
+#include <functional>
 
 // Level 1 exception causes. The low bits are the Cause.ExcCode value. Refills share their code with
 // other TLB exceptions, so a higher bit marks them for their own vector.
@@ -34,6 +35,9 @@ void tick_ee_cycle(EeState& state);
 
 // Has the same effect as `cycles` calls to tick_ee_cycle(), in constant time.
 void advance_ee_cycles(EeState& state, u32 cycles);
+
+// Makes a change to PCCR or to the mode, keeping the performance counters right across it.
+void change_ee_counting(EeState& state, const std::function<void()>& change);
 
 // Applies each register's writable bits. Registers 24 and 25 are the debug and performance
 // groups, selected by the low bits of `raw`.

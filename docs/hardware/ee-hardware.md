@@ -187,6 +187,41 @@ The FPU isn't IEEE 754:
   says a SCPH-39001 counts H-blanks with an EE timer, where a SCPH-10000 uses Count. So the
   timers' clocks, guest time and the video's line rate have to agree.
 
+## The performance counters
+
+*Measured* (`scripts/fpu-probe --set counters`, 2026-12-02, 221 results, each count three
+times over and the same every time).
+
+- **PCCR keeps `0x800FFBFE`:** CTE, and for each counter four mode bits and five of event.
+  Bits 0 and 10, and 20 to 30, read 0.
+- **The registers go by the instruction's low bits.** With the lowest set it's a counter, the
+  next bit saying which, so MFPC and MTPC by any even number reach PCR0 and by any odd one
+  PCR1. With it clear it's PCCR: MFPS reads it by any number, and MTPS writes it by an even
+  one and does nothing by an odd one.
+- **A counter counts only in the modes its bits name,** and a program loaded through ps2link
+  runs in user mode: of EXL, kernel, supervisor and user, only the last counted. With CTE
+  clear, or no mode bit, nothing counts.
+- **What the events count,** over 256 rounds of three NOPs, a count and a branch back, 1,541
+  instructions with what's around them:
+
+  | Event | Counter 0 | Counter 1 |
+  |---|---|---|
+  | 0 | 0 | 256: a branch a round |
+  | 1, the processor's cycles | 780 | 779 |
+  | 2 | 2: instructions issued singly | 771: issued two at once |
+  | 3 | 256: branches | 1: a branch mispredicted |
+  | 4 | 1 | 0 |
+  | 12 | 1,541: instructions | 1,541 |
+  | 13 | 1,285: those not in a delay slot | 1,285 |
+  | the rest | 0 | 0 |
+
+  So six instructions a round take three cycles, two at a time, and the loop's branch is
+  mispredicted once. The names beside the counts are the manual's events, which the counts
+  fit.
+- ***In the emulator,*** the registers and their bits are as above, and event 1 counts the
+  emulator's own cycles, 776 for that loop against the console's 780. The other events read
+  0, and the exception a counter raises on reaching its top bit isn't raised.
+
 ## Registers no manual names
 
 The BIOS writes and reads registers ps2tek doesn't document:

@@ -1,6 +1,6 @@
 # Accuracy status
 
-Written by `scripts/accuracy-status` on 2026-12-01, at commit `abb2399`. Don't edit it by hand: run the script again. [accuracy-testing.md](accuracy-testing.md) says how probes are made and what these numbers mean; [tests/hardware/README.md](../tests/hardware/README.md) describes each probe and its files.
+Written by `scripts/accuracy-status` on 2026-12-01, at commit `5e64d2e`. Don't edit it by hand: run the script again. [accuracy-testing.md](accuracy-testing.md) says how probes are made and what these numbers mean; [tests/hardware/README.md](../tests/hardware/README.md) describes each probe and its files.
 
 Every row is a suite whose answers from a real PS2 are kept in `tests/hardware/results`, replayed through the emulator's reference (`--reference`: the EE and VUs interpreted, the EE's measured timing, exact floats, the GS drawing on the CPU) and compared value by value. "Differ" counts what the emulator gets wrong, in the suite's own unit; many are known and written up as open in the hardware docs.
 
@@ -17,8 +17,8 @@ Checked with the JIT and the Vulkan renderer on 2026-12-01: identical on every s
 | IPU | 29 | 24 | 82% | 25 | 86% |
 | VIF | 18 | 13 | 72% | 13 | 72% |
 | IOP | 13 | 9 | 69% | 9 | 69% |
-| CPUs | 8 | 3 | 37% | 4 | 50% |
-| **All** | **274** | **184** | **67%** | **238** | **86%** |
+| CPUs | 9 | 3 | 33% | 4 | 44% |
+| **All** | **275** | **184** | **66%** | **238** | **86%** |
 
 "99% or more" counts the suites where at least 99 of every 100 values match, the full matches among them. A suite's unit is its own (pixels, registers, samples), so the share says how many suites are close, not how many values.
 
@@ -350,6 +350,7 @@ Measures the EE's and the IOP's own work, loops of an instruction or a few timed
 | `fpu-arithmetic` | 3,675 of 59,250 results differ (93.80% match) |
 | `fpu-branch` | 10 of 244 results differ (95.90% match) |
 | `iop-timing` | 1 of 124 tests differ (99.19% match) |
+| `perf` | 36 of 221 results differ (83.71% match) |
 | `sif-latency` | 1 of 4 round trips differ (75.00% match) |
 | `spr` | ✓ all 58 results |
 | `spr-interleave` | ✓ all 176 results |

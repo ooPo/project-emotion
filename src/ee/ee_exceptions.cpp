@@ -1,5 +1,8 @@
 #include "ee/ee_exceptions.h"
 
+#include <algorithm>
+#include <functional>
+
 #include "common/bits.h"
 #include "common/types.h"
 #include "sim/det_log.h"
@@ -32,12 +35,55 @@ constexpr u32 tlb_random_upper_bound = tlb_entry_count - 1;
 constexpr u32 exc_code_mask = 0x1F;
 constexpr u32 refill_flag = 0x100;
 
-// The selector for MFPS and MTPS is zero, and a performance counter's has its low bit set.
+// The performance group, as our console has it (scripts/fpu-probe's counters set). The low bit
+// of an instruction says which: clear for the control register, PCCR, which MFPS reads by any
+// number and MTPS writes only by an even one; set for a counter, by the next bit, so every
+// even number is PCR0 and every odd one PCR1.
+constexpr u32 pccr_writable = 0x800FFBFE; // CTE, and for each counter four modes and an event
+constexpr u32 pccr_counting = 1u << 31;
+constexpr u32 event_cycles = 1;
+
 u32 perf_index(u32 raw) {
-    return (raw & 1) == 0 ? 0 : 1 + bits(raw, 2, 1);
+    return (raw & 1) == 0 ? 0 : 1 + bits(raw, 1, 1);
+}
+
+// Whether a counter is counting cycles now: counting is on, its event is the processor's
+// cycles, and its bit for the present mode is set. The four bits, from the counter's lowest,
+// are for EXL, kernel, supervisor and user.
+bool counts_cycles(const EeState& state, u32 counter) {
+    const u32 control = state.perf[0] >> (counter * 10);
+    if ((state.perf[0] & pccr_counting) == 0 || bits(control, 9, 5) != event_cycles) {
+        return false;
+    }
+    const u32 status = state.cop0[cop0::status];
+    const u32 mode = (status & (cop0::status_exl | cop0::status_erl)) != 0
+                         ? 0
+                         : 1 + std::min(bits(status, ksu_high, ksu_low), u32{2});
+    return bit(control, 1 + mode);
 }
 
 } // namespace
+
+// A counter that's counting cycles is kept as its value less Count, so that nothing need be
+// done as cycles pass: its value is that plus Count whenever it's wanted. Whether one is
+// counting depends on PCCR and the mode alone, so whatever changes either goes through here,
+// which turns each counter back into its value before the change and into the difference
+// after, if it's counting then. The other events aren't counted (docs/hardware/ee-hardware.md
+// has what a PS2 counts for each), and nor is the exception a counter's top bit raises.
+void change_ee_counting(EeState& state, const std::function<void()>& change) {
+    const u32 count = state.cop0[cop0::count];
+    for (u32 counter = 0; counter < 2; ++counter) {
+        if (counts_cycles(state, counter)) {
+            state.perf[1 + counter] += count;
+        }
+    }
+    change();
+    for (u32 counter = 0; counter < 2; ++counter) {
+        if (counts_cycles(state, counter)) {
+            state.perf[1 + counter] -= count;
+        }
+    }
+}
 
 bool ee_kernel_mode(const EeState& state) {
     const u32 status = state.cop0[cop0::status];
@@ -67,7 +113,7 @@ void take_ee_exception(EeState& state, EeException exception, u32 address, bool 
     if ((status & cop0::status_exl) == 0) {
         state.cop0[cop0::epc] = in_delay_slot ? address - 4 : address;
         cause = in_delay_slot ? cause | cop0::cause_bd : cause & ~cop0::cause_bd;
-        status |= cop0::status_exl;
+        change_ee_counting(state, [&] { status |= cop0::status_exl; });
 
         if (exception == EeException::Interrupt) {
             vector = interrupt_vector;
@@ -126,7 +172,11 @@ void advance_ee_cycles(EeState& state, u32 cycles) {
 u32 read_cop0(const EeState& state, u32 reg, u32 raw) {
     switch (reg) {
     case cop0::debug: return state.debug[raw & 7];
-    case cop0::perf: return state.perf[perf_index(raw)];
+    case cop0::perf: {
+        const u32 index = perf_index(raw);
+        const bool counting = index != 0 && counts_cycles(state, index - 1);
+        return state.perf[index] + (counting ? state.cop0[cop0::count] : 0);
+    }
     default: return state.cop0[reg];
     }
 }
@@ -139,7 +189,9 @@ void write_cop0(EeState& state, u32 reg, u32 raw, u32 value) {
     case cop0::prid:
     case cop0::bad_paddr: break;
 
-    case cop0::status: state.cop0[reg] = value & status_writable; break;
+    case cop0::status:
+        change_ee_counting(state, [&] { state.cop0[reg] = value & status_writable; });
+        break;
     case cop0::index: state.cop0[reg] = value & index_writable; break;
     case cop0::entry_lo0: state.cop0[reg] = value & entry_lo0_writable; break;
     case cop0::entry_lo1: state.cop0[reg] = value & entry_lo1_writable; break;
@@ -161,7 +213,15 @@ void write_cop0(EeState& state, u32 reg, u32 raw, u32 value) {
         break;
 
     case cop0::debug: state.debug[raw & 7] = value; break;
-    case cop0::perf: state.perf[perf_index(raw)] = value; break;
+    case cop0::perf:
+        change_ee_counting(state, [&] {
+            if (const u32 index = perf_index(raw); index != 0) {
+                state.perf[index] = value;
+            } else if (!bit(raw, 1)) {
+                state.perf[0] = value & pccr_writable;
+            }
+        });
+        break;
 
     default: state.cop0[reg] = value; break;
     }

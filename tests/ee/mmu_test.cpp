@@ -516,6 +516,37 @@ TEST_CASE("writing Wired resets Random") {
     CHECK(cpu.cop(cop0::random) == 47);
 }
 
+// As our console has them (scripts/fpu-probe --set counters).
+TEST_CASE("the performance group: PCCR's bits, the counters by even and odd, and cycles") {
+    EeState state;
+    state.reset();
+    const auto low_bits = [](u32 number, bool counter) { return number << 1 | (counter ? 1 : 0); };
+
+    write_cop0(state, cop0::perf, low_bits(0, false), 0x7FFFFFFF);
+    CHECK(read_cop0(state, cop0::perf, low_bits(31, false)) == 0x000FFBFE); // By any number
+    write_cop0(state, cop0::perf, low_bits(1, false), 0); // An odd one writes nothing
+    CHECK(read_cop0(state, cop0::perf, low_bits(0, false)) == 0x000FFBFE);
+    write_cop0(state, cop0::perf, low_bits(30, false), 0);
+    CHECK(read_cop0(state, cop0::perf, low_bits(0, false)) == 0);
+
+    write_cop0(state, cop0::perf, low_bits(30, true), 4);
+    write_cop0(state, cop0::perf, low_bits(31, true), 5);
+    CHECK(read_cop0(state, cop0::perf, low_bits(0, true)) == 4);
+    CHECK(read_cop0(state, cop0::perf, low_bits(1, true)) == 5);
+
+    // Counter 0 counts cycles in the kernel's mode, which a reset leaves the EE in by ERL, and
+    // stops with CTE; counter 1, for user mode only, stays.
+    write_cop0(state, cop0::perf, low_bits(0, true), 0);
+    write_cop0(state, cop0::perf, low_bits(0, false),
+               0x80000000 | 1u << 1 | 1u << 5 | 1u << 14 | 1u << 15);
+    advance_ee_cycles(state, 100);
+    CHECK(read_cop0(state, cop0::perf, low_bits(0, true)) == 100);
+    CHECK(read_cop0(state, cop0::perf, low_bits(1, true)) == 5);
+    write_cop0(state, cop0::perf, low_bits(0, false), 0);
+    advance_ee_cycles(state, 100);
+    CHECK(read_cop0(state, cop0::perf, low_bits(0, true)) == 100);
+}
+
 TEST_CASE("TLB registers respect their writable bits") {
     EeState state;
 

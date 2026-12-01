@@ -3534,6 +3534,18 @@ cases went, and one helper for WL took their place.
 The suite also showed VIF0 and VIF1 disagreeing about NUM after an UNPACK of 256 with no
 data, 0 and 256, which looked like a slip in the test until our console said the same.
 
+### The performance counters turned out to be a second opinion on the EE's timing
+
+*Measured, 2026-12-02* ([ee-hardware.md](hardware/ee-hardware.md#the-performance-counters)).
+Asked for their registers' bits, the counters also gave something better: event 1 counts the
+processor's cycles, the same every run, and events 12 and 13 its instructions. A loop of
+1,541 instructions took 780 cycles on the console and 776 in the emulator, whose timing was
+built from quite different measurements, of how long whole loops take against a timer. And
+event 2 on counter 1 counts instructions issued two at a time, 771 of them, which is the
+pairing the delay-slot work kept running into, read straight off the chip. Nothing uses
+this yet. It could time single instructions to the cycle, where the timer probes average
+over thousands.
+
 ## Still unexplained
 
 Each part's open questions are kept with what's known of it:

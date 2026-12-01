@@ -22,6 +22,8 @@ The emulator runs the reference; --jit runs the playable emulator instead.
           when either was written with more.
   interleave  tests/hardware/spr_interleave_probe.c: those channels in interleave mode, over
           the skips and runs that end. A TQWC of 0 or over QWC hangs a PS2, and isn't asked.
+  counters  tests/hardware/perf_probe.c: the performance counters' registers, and what each
+          event counts over a fixed loop.
 """
 
 import argparse
@@ -45,7 +47,8 @@ EMULATED_CYCLES = 294_912_000 * 20
 SETS = {"fpu": ("fpu_probe", "fpu", "fpu: "), "branch": ("fpu_branch_probe", "fpu-branch", "fpub: "),
         "arithmetic": ("fpu_div_probe", "fpu-arithmetic", ""),
         "scratchpad": ("spr_probe", "spr", "spr: "),
-        "interleave": ("spr_interleave_probe", "spr-interleave", "spri: ")}
+        "interleave": ("spr_interleave_probe", "spr-interleave", "spri: "),
+        "counters": ("perf_probe", "perf", "perf: ")}
 PROGRAM, NAME, PREFIX = SETS["fpu"]
 
 
