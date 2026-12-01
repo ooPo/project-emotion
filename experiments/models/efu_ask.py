@@ -77,14 +77,18 @@ def ask_q(kind, inputs, emulator=False):
             out += [vp.word(memory, PER + i) for i in range(len(c))]
     pickle.dump(out, open(kept, "wb"))
     return out
-def ask_fpu(kind, pairs):
-    """The EE FPU's DIV.S (a / b), SQRT.S (root of b) or RSQRT.S (a over the root of b) on the console,
-    through tests/hardware/fpu_div_probe.c: pairs of words in, a list of result words out."""
+FPU_CODES = {"div": 0, "sqrt": 1, "rsqrt": 2, "mul": 3, "add": 4, "sub": 5, "mula": 6, "adda": 7,
+             "madd": 8, "msub": 9, "madda": 10, "msuba": 11, "flags": 12, "set-flags": 13}
+def ask_fpu(kind, pairs, emulator=False):
+    """The EE FPU on the console, through tests/hardware/fpu_div_probe.c: for a kind in FPU_CODES,
+    pairs of words in and a list of result words out. With kind "steps" each case is (kind, a, b), and
+    the accumulator and flags carry from one to the next. With emulator, our reference machine answers
+    instead (build/dev/src/ps2emu and the BIOS in build/)."""
     import subprocess
     pairs = [tuple(p) for p in pairs]
     key = hashlib.sha1(("fpu" + kind + repr(pairs)).encode()).hexdigest()[:16]
     kept = KEEP / f"fpu-{kind}-{key}.pkl"
-    if kept.exists(): return pickle.load(open(kept, "rb"))
+    if kept.exists() and not emulator: return pickle.load(open(kept, "rb"))
     work = pathlib.Path("build/fpudiv"); work.mkdir(parents=True, exist_ok=True)
     elf = work / "fpu_div_probe.elf"; src = pathlib.Path("tests/hardware/fpu_div_probe.c")
     if not elf.exists() or elf.stat().st_mtime < src.stat().st_mtime:
@@ -92,9 +96,20 @@ def ask_fpu(kind, pairs):
                         "mips64r5900el-ps2-elf-gcc -O2 -G0 -Wall -D_EE -I$PS2SDK/ee/include -I$PS2SDK/common/include "
                         "-T$PS2SDK/ee/startup/linkfile -L$PS2SDK/ee/lib -Wl,-zmax-page-size=128 "
                         "tests/hardware/fpu_div_probe.c -o build/fpudiv/fpu_div_probe.elf -lkernel"], check=True)
-    code = {"div": 0, "sqrt": 1, "rsqrt": 2}[kind]
-    (work / "fpu.in").write_bytes(struct.pack("<I", len(pairs)) + b"".join(struct.pack("<3I", code, a, b) for a, b in pairs))
+    if kind == "steps":  # Each case names its own instruction, (kind, a, b), and ACC carries on
+        cases = [(FPU_CODES[k], a, b) for k, a, b in pairs]
+    else:
+        cases = [(FPU_CODES[kind], a, b) for a, b in pairs]
+    (work / "fpu.in").write_bytes(struct.pack("<I", len(cases)) + b"".join(struct.pack("<3I", *c) for c in cases))
     (work / "fpu.out").unlink(missing_ok=True)
+    if emulator:
+        bios = "bios/SCPH-39001_BIOS_V7_USA_160.BIN"
+        r = subprocess.run([f"build/{os.environ.get('PS2EMU_BUILD', 'release')}/src/ps2emu", "--reference" if emulator != "jit" else "--software-gs",
+                            "--console-takes-writes", "--stop-on", "fpu_div_probe finished", "--host", str(work),
+                            "--bios", str(bios), "--elf", str(elf), str(294_912_000 * 60)], capture_output=True, text=True)
+        assert "fpu_div_probe finished: ok" in r.stdout + r.stderr, (r.stdout + r.stderr)[-400:]
+        raw = (work / "fpu.out").read_bytes()
+        return list(struct.unpack(f"<{len(raw) // 4}I", raw))
     r = subprocess.run(["scripts/ps2link", "--reset", "--host", "192.168.1.251", "--root", str(work), "--marker",
                         "fpu_div_probe finished", "--timeout", "60", "fpu_div_probe.elf"], capture_output=True, text=True)
     raw = (work / "fpu.out").read_bytes()

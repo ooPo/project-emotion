@@ -3499,6 +3499,28 @@ branches, and ends at the second when it doesn't. So the two consoles agree on e
 either was asked, undefined behaviour included, though their FPUs report different
 revisions. That case and one other, ten results of 120, aren't explained.
 
+### MADD.S asked of our console: three findings, and only one of them about MADD
+
+*Measured, 2026-12-02* ([ee-hardware.md](hardware/ee-hardware.md#floating-point)). The
+outside suite's 66 differing lines of MADD.S and MSUB.S looked like one job. Asking the
+console for the plain products and sums beside the multiply-accumulates split it in three.
+
+MADD.S itself is simpler than the manual's pseudo-code, which the emulator had followed: it's
+the ordinary add of the accumulator and the product, and the special cases the manual gives
+(an exponent of 255 as overflow, a zero product leaving the accumulator) don't exist. Only an
+overflowing product takes over. With the console's own products, that gives all of 43,250.
+
+The second was in ADD.S, which a probe had already passed: a sum that underflows keeps its
+fraction under an exponent of 0. The earlier probe never went near the bottom of the range.
+VU1 does the same.
+
+The third is the multiplier. I'd taken "truncated exactly" as settled, and the emulator's own
+test says so in its name. 1.0 × x is one step under x in 99% of cases, x × 1.0 never, and
+VU1 agrees. A truncated Booth multiplier explains the asymmetry and most of the cases, but
+not all, so the emulator still multiplies exactly and the difference is on the Open list.
+The lesson is the old one: a suite that passes says what it asked, and the adds and
+multiplies here had only been asked easy questions.
+
 ## Still unexplained
 
 Each part's open questions are kept with what's known of it:

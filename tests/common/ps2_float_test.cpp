@@ -119,6 +119,19 @@ TEST_CASE("a difference that falls below the range underflows") {
     CHECK(result.underflow);
 }
 
+// As our console's ADD.S and VU1's ADD both do: the exponent is 0, so it reads as zero, and the
+// fraction of the normalised difference is still there.
+TEST_CASE("a sum that underflows keeps its fraction") {
+    const auto result = ps2_float::subtract(smallest, 0x00FFFFFE);
+
+    CHECK(result.value == 0x807FFFFC);
+    CHECK(result.underflow);
+    CHECK(ps2_float::is_zero(result.value));
+
+    CHECK(ps2_float::subtract(0x01644DA8, 0x01290EBB).value == 0x006CFBB4);
+    CHECK(ps2_float::add(0x81AB6607, 0x01BB580B).value == 0x007F2040);
+}
+
 TEST_CASE("multiplication truncates exactly") {
     std::mt19937 random{1};
 

@@ -106,8 +106,18 @@ The FPU isn't IEEE 754:
 
 - **An exponent of 255 is an ordinary number.** *Manual.* There's no NaN or infinity, and the
   largest value is `0x7FFFFFFF`; an "infinity" bit pattern multiplies like any other.
-- **Except in `MADD`.** *Manual.* The `MADD` family's pseudo-code treats an exponent of 255 as an
-  overflow, in the accumulator on entry too.
+- **In `MADD` too, whatever the manual says.** *Measured* (`scripts/fpu-probe --set
+  arithmetic`, 2026-12-02: MADD.S, MSUB.S, MADDA.S and MSUBA.S over 25 edge values in each of
+  the accumulator and the two operands, and 7,000 random cases, with the flags each leaves).
+  The manual's pseudo-code treats an exponent of 255 as an overflow, in the accumulator on
+  entry too, and leaves the accumulator alone when the product is zero. A PS2 does neither.
+  The result is the accumulator plus or minus the product by the ordinary ADD.S, with ADD.S's
+  flags, so −0 and a zero product make +0, and an accumulator of `0x7F800000` is a number.
+  The multiply adds two things: a product that overflows is the result whatever the
+  accumulator holds, the largest value with the product's sign, or the other sign in MSUB.S,
+  with O and SO; and one that underflows adds as zero and sets SU alone. Every case whose
+  product the emulator has right comes out so, 36,843 of the 38,250; the rest are MUL.S's
+  last bit, below.
 - **`DIV.S` clamps without setting O or U.** *Manual.* Its operation lists only the I and D flags.
 - **`RSQRT.S` by zero takes the numerator's sign alone, and `SQRT.S` of −0 is +0.** *Measured*
   (`experiments/models/efu_ask.py`'s `ask_fpu`, 2026-12-02, after ps2autotests'
@@ -118,7 +128,26 @@ The FPU isn't IEEE 754:
   pairs whose exponents differ by 0 to 26, signs mixed). The manual says guard, round and sticky
   bits aren't used. Aligning the smaller operand with one bit kept below the result, then
   truncating, gives all 1,080 results; with none, 822; with two, 960; exactly, then truncated,
-  832. The emulator, which had kept one from memory of PCSX2, matches all of them.
+  832. The emulator, which had kept one from memory of PCSX2, matches all of them, and all of
+  9,000 more at every alignment, at both ends of the range, and cancelling
+  (`--set arithmetic`).
+- **A sum that underflows keeps its fraction.** *Measured* (the same set, and 500 of its
+  cases through VU1's ADD, which does the same). Where a difference normalises to an exponent
+  below 1, the result has an exponent of 0, the sign, and the normalised fraction:
+  `0x00800000` − `0x00FFFFFE` is `0x807FFFFC`, with U and SU. It's zero to anything that
+  reads it as a number, and the VU sets Z for it, but MFC1 and a store see the bits. A
+  product that underflows is a plain signed zero. One rule gives every underflow asked, 692
+  in a first 20,000 sums.
+- **`MUL.S` isn't the exact product cut short.** *Measured* (the same set, and
+  `experiments/models/fpu-mul-booth.py`, 86,000 products). It's the same value or one step
+  lower: one in a thousand of random pairs, but 1,973 of 2,000 where the first operand is
+  1.0 and the second anything, and none with them the other way round. So 1.0 × x is mostly
+  not x, and x × 1.0 always is. VU1's MUL does the same, so it's one multiplier. It behaves
+  as a Booth multiplier, radix 4 over the second operand, that drops every row's columns
+  below the twelfth and with them the 1 that completes a negative row; that model gives
+  2,986 of 3,000 with 1.0 first and 38,538 of 40,000 products chosen to sit just above a
+  step, so it's close and not complete. **The emulator multiplies exactly,** and so differs
+  in those.
 
 ## Memory
 

@@ -10,7 +10,7 @@ Four things to know first.
 - **One console.** Everything was measured on a single SCPH-30001 (GS revision 0x15, BIOS
   v1.10; [the console](README.md#the-console)). A table or a constant may be that machine's
   and not every PS2's. Nothing has been checked on a second.
-- **The console's answers are in the repository,** in `tests/hardware/results`, 270 suites of
+- **The console's answers are in the repository,** in `tests/hardware/results`, 271 suites of
   them, with the commands that asked for each. Every script below takes `--offline` to compare
   an emulator's replay with them, no console needed, and without it asks a PS2 running
   ps2link again. The file formats are in
@@ -43,6 +43,7 @@ Four things to know first.
 | [The IPU's colour conversion and its errors](#the-ipus-colour-conversion-and-its-errors) | Dark pixels off by up to 19; a film that hangs | [IPU](ipu-hardware.md#what-isnt) |
 | [VU flags four cycles late, in cycles](#vu-flags-arrive-four-cycles-late-counted-in-cycles) | A wrong branch after a division | [VUs](vu-hardware.md#when-results-become-visible) |
 | [The divider isn't truncated](#the-divider) | The last bit of half of all quotients | [VUs](vu-hardware.md#the-divider) |
+| [The multiplier, and a sum that underflows](#the-multiplier-and-a-sum-that-underflows) | 1.0 × x a step under x | [EE](ee-hardware.md#floating-point) |
 | [XGKICK reads its packet as it goes](#xgkick-reads-its-packet-as-it-goes) | A packet overwritten before it's sent | [VUs](vu-hardware.md#xgkicks-pace) |
 | [The EE's timing, by instruction](#the-ees-timing) | Games that race a counter | [EE](ee-hardware.md#how-long-its-work-takes) |
 | [The DVD drive's read times](#the-dvd-drives-read-times) | Loading too fast for a game's own waits | [IOP](iop-hardware.md#reading-the-disc) |
@@ -229,7 +230,7 @@ sooner stalls, and the stall is by field (ADD.x then a read of .y doesn't wait).
 
 ### The divider
 
-DIV, SQRT and RSQRT aren't truncated as sums and products are. The result is the quotient cut
+DIV, SQRT and RSQRT aren't truncated as sums are. The result is the quotient cut
 to 24 fraction bits or one more, and DIV differs from the truncated quotient in half of random
 inputs. It depends on the mantissas alone, and the EE's FPU has the same divider, bit for
 bit.
@@ -238,6 +239,22 @@ bit.
   `experiments/models/efu_ask.py` asks a console for any list of inputs.
 - **Open:** which of the two it gives. The best model, a radix-2 SRT in carry-save form,
   agrees with 93%. This emulator still truncates.
+
+### The multiplier, and a sum that underflows
+
+MUL, in the VUs and the EE's FPU alike, gives the exact product cut to 24 bits or one step
+under it. Which depends on the order: with 1.0 first and anything second it's a step under
+nearly always, and with 1.0 second it never is. Random pairs are a step under once in a
+thousand. A sum that underflows has an exponent of 0 and keeps its normalised fraction, where
+a product that underflows is a signed zero. And the FPU's MADD.S is ACC plus the product by
+the ordinary add, not the manual's pseudo-code: an exponent of 255 in ACC is a number, a zero
+product adds as zero, and only an overflowing product takes over.
+
+- **Shows as** x no longer x after a multiply by one, and bits in a register that should
+  read as zero.
+- **Check:** `scripts/fpu-probe --set arithmetic`, 59,250 cases.
+- **Open:** the multiplier's rule. A truncated Booth multiplier comes close
+  (`experiments/models/fpu-mul-booth.py`), and this emulator still multiplies exactly.
 
 ### XGKICK reads its packet as it goes
 

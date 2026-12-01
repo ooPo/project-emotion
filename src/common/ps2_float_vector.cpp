@@ -40,7 +40,8 @@ AVX2 __m128i mantissa_of(__m128i value) {
 
 // pack(): clamps an exponent that left 1 to 255, and returns the value with the lanes that
 // overflowed and underflowed.
-AVX2 Results4 pack(__m128i sign, __m128i exponent, __m128i mantissa) {
+AVX2 Results4 pack(__m128i sign, __m128i exponent, __m128i mantissa,
+                   bool fraction_kept_below = false) {
     const __m128i over = _mm_cmpgt_epi32(exponent, _mm_set1_epi32(255));
     const __m128i under = _mm_cmplt_epi32(exponent, _mm_set1_epi32(1));
 
@@ -49,7 +50,9 @@ AVX2 Results4 pack(__m128i sign, __m128i exponent, __m128i mantissa) {
     const __m128i clamped = _mm_or_si128(sign, _mm_set1_epi32(static_cast<int>(maximum)));
 
     __m128i value = _mm_blendv_epi8(normal, clamped, over);
-    value = _mm_blendv_epi8(value, sign, under);
+    const __m128i fraction = _mm_and_si128(mantissa, _mm_set1_epi32(0x007FFFFF));
+    value =
+        _mm_blendv_epi8(value, fraction_kept_below ? _mm_or_si128(sign, fraction) : sign, under);
 
     Results4 out;
     _mm_storeu_si128(reinterpret_cast<__m128i*>(out.value.data()), value);
@@ -105,7 +108,7 @@ AVX2 Results4 add_avx2(const Lanes& a_lanes, const Lanes& b_lanes) {
     const __m128i left = _mm_sllv_epi32(sum, _mm_sub_epi32(zero, excess));
     const __m128i normalized = _mm_blendv_epi8(left, right, _mm_cmpgt_epi32(excess, zero));
 
-    Results4 out = pack(sign, _mm_add_epi32(e_larger, excess), _mm_srli_epi32(normalized, 1));
+    Results4 out = pack(sign, _mm_add_epi32(e_larger, excess), _mm_srli_epi32(normalized, 1), true);
 
     // The cases the scalar version handles first, which flag nothing. An exact cancellation
     // gives +0.

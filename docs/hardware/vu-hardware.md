@@ -75,6 +75,11 @@ the upper instruction still reads the old Q. An interpreter has to fake that, ho
   `OPMULA ACC, a, b`, then `OPMSUB r, b, a`; the same order in both gives zero.
 - **A `MADD`'s multiply reaches only the sticky flags.** *Manual.* The addition's result sets the
   status and MAC flags.
+- **A sum that underflows keeps its fraction, and a product can be a step low.** *Measured*
+  (2026-12-02, VU1's ADD and MUL beside the FPU's over the same operands;
+  [ee-hardware.md](ee-hardware.md#floating-point) has both). The sum has an exponent of 0, so
+  Z and U are set, with the normalised fraction still in the register. MUL with 1.0 as its
+  first operand gave one step under the second in 398 of 400.
 
 ## When results become visible
 

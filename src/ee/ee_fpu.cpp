@@ -6,8 +6,6 @@
 
 namespace {
 
-constexpr int overflow_exponent = 0xFF;
-
 constexpr u32 implementation_revision = 0x00002E20; // FCR0, as a PS2 reads it (ee_probe.c)
 constexpr u32 fcr31_writable = 0x0083C078;
 
@@ -41,40 +39,31 @@ u32 maximum_with_sign(u32 value) {
     return ps2_float::sign(value) | ps2_float::maximum;
 }
 
-// Follows the manual's pseudo-code for MADD.S and its relatives. Here an exponent of 0xFF means
-// overflow, unlike in other instructions, and a multiply underflow only sets the sticky flag.
+// MADD.S and its relatives, as our console does them over 43,000 cases
+// (docs/hardware/ee-hardware.md): the accumulator plus or minus the product, by the ordinary
+// add, with its flags. Two things are the multiply's own: a product that overflows is the
+// answer whatever the accumulator holds, the largest value with the product's sign, or the
+// other sign when subtracting; and one that underflows adds as zero and sets only the sticky
+// flag. The manual's pseudo-code has an accumulator of exponent 0xFF as an overflow and a
+// zero product leaving the accumulator alone, -0 included, and a PS2 does neither.
 [[gnu::always_inline]] inline u32 multiply_accumulate(EeState& state, u32 fs, u32 ft,
                                                       bool subtracting) {
     const ps2_float::Result product = ps2_float::multiply(fs, ft);
-    const u32 accumulator = state.acc;
 
     clear_overflow_flags(state);
 
+    if (product.overflow) {
+        state.fcr31 |= fcr31::overflow | fcr31::sticky_overflow;
+        return maximum_with_sign(product.value) ^ (subtracting ? ps2_float::sign_bit : 0);
+    }
     if (product.underflow) {
         state.fcr31 |= fcr31::sticky_underflow;
     }
 
-    const auto report_overflow = [&](u32 value) {
+    const ps2_float::Result sum = subtracting ? ps2_float::subtract(state.acc, product.value)
+                                              : ps2_float::add(state.acc, product.value);
+    if (sum.overflow) {
         state.fcr31 |= fcr31::overflow | fcr31::sticky_overflow;
-        return value;
-    };
-
-    if (ps2_float::exponent(accumulator) >= overflow_exponent) {
-        return report_overflow(
-            product.exponent >= overflow_exponent ? maximum_with_sign(product.value) : accumulator);
-    }
-    if (product.exponent >= overflow_exponent) {
-        return report_overflow(maximum_with_sign(product.value));
-    }
-    if (product.exponent == 0 || ps2_float::is_zero(product.value)) {
-        return accumulator;
-    }
-
-    const ps2_float::Result sum = subtracting ? ps2_float::subtract(accumulator, product.value)
-                                              : ps2_float::add(accumulator, product.value);
-
-    if (sum.exponent >= overflow_exponent) {
-        return report_overflow(maximum_with_sign(sum.value));
     }
     if (sum.underflow) {
         state.fcr31 |= fcr31::underflow | fcr31::sticky_underflow;

@@ -1,6 +1,6 @@
 # Accuracy status
 
-Written by `scripts/accuracy-status` on 2026-12-01, at commit `23331f7`. Don't edit it by hand: run the script again. [accuracy-testing.md](accuracy-testing.md) says how probes are made and what these numbers mean; [tests/hardware/README.md](../tests/hardware/README.md) describes each probe and its files.
+Written by `scripts/accuracy-status` on 2026-12-01, at commit `a660ba4`. Don't edit it by hand: run the script again. [accuracy-testing.md](accuracy-testing.md) says how probes are made and what these numbers mean; [tests/hardware/README.md](../tests/hardware/README.md) describes each probe and its files.
 
 Every row is a suite whose answers from a real PS2 are kept in `tests/hardware/results`, replayed through the emulator's reference (`--reference`: the EE and VUs interpreted, the EE's measured timing, exact floats, the GS drawing on the CPU) and compared value by value. "Differ" counts what the emulator gets wrong, in the suite's own unit; many are known and written up as open in the hardware docs.
 
@@ -17,8 +17,8 @@ Checked with the JIT and the Vulkan renderer on 2026-12-01: identical on every s
 | IPU | 29 | 24 | 82% | 25 | 86% |
 | VIF | 17 | 12 | 70% | 12 | 70% |
 | IOP | 13 | 9 | 69% | 9 | 69% |
-| CPUs | 5 | 1 | 20% | 2 | 40% |
-| **All** | **270** | **181** | **67%** | **235** | **87%** |
+| CPUs | 6 | 1 | 16% | 2 | 33% |
+| **All** | **271** | **181** | **66%** | **235** | **86%** |
 
 "99% or more" counts the suites where at least 99 of every 100 values match, the full matches among them. A suite's unit is its own (pixels, registers, samples), so the share says how many suites are close, not how many values.
 
@@ -346,6 +346,7 @@ Measures the EE's and the IOP's own work, loops of an instruction or a few timed
 |---|---|
 | `ee-timing` | 11 of 97 tests differ (88.66% match) |
 | `fpu` | ✓ all 1,080 results |
+| `fpu-arithmetic` | 3,675 of 59,250 results differ (93.80% match) |
 | `fpu-branch` | 10 of 244 results differ (95.90% match) |
 | `iop-timing` | 1 of 124 tests differ (99.19% match) |
 | `sif-latency` | 1 of 4 round trips differ (75.00% match) |

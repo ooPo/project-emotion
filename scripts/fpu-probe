@@ -12,13 +12,20 @@ The emulator runs the reference; --jit runs the playable emulator instead.
           differ by 0 to 26, where alignment and a guard bit show. The default.
   branch  tests/hardware/fpu_branch_probe.c: how soon BC1T, BC1F and their likely forms see a
           compare's result, 0 to 3 instructions after it.
+  arithmetic  tests/hardware/fpu_div_probe.c, which takes its cases from a file and answers in
+          one: MADD.S, MSUB.S, MADDA.S and MSUBA.S over edge values and random ones with the
+          flags each leaves, ADD.S and SUB.S at every alignment and at both ends of the range,
+          and MUL.S where its last bit shows. The cases come from a fixed generator below, and
+          only the console's answers are kept.
 """
 
 import argparse
+import collections
 import gzip
 import json
 import os
 import pathlib
+import struct
 import subprocess
 import sys
 
@@ -30,7 +37,8 @@ BIOS = ROOT / "bios/SCPH-39001_BIOS_V7_USA_160.BIN"
 PS2DEV = ROOT / "scripts/ps2dev"
 EMULATED_CYCLES = 294_912_000 * 20
 # A set's program, the name its results are kept and reported under, and its lines' prefix.
-SETS = {"fpu": ("fpu_probe", "fpu", "fpu: "), "branch": ("fpu_branch_probe", "fpu-branch", "fpub: ")}
+SETS = {"fpu": ("fpu_probe", "fpu", "fpu: "), "branch": ("fpu_branch_probe", "fpu-branch", "fpub: "),
+        "arithmetic": ("fpu_div_probe", "fpu-arithmetic", "")}
 PROGRAM, NAME, PREFIX = SETS["fpu"]
 
 
@@ -105,6 +113,152 @@ def in_emulator(jit):
     return result.stdout + result.stderr
 
 
+# The arithmetic set. fpu_div_probe.c's codes for what a case does:
+CODES = {"mul": 3, "add": 4, "sub": 5, "adda": 7, "madd": 8, "msub": 9, "madda": 10, "msuba": 11,
+         "flags": 12, "set-flags": 13}
+EDGES = [0, 0x80000000, 0x00000001, 0x007FFFFF, 0x00800000, 0x80800000, 0x00800001, 0x3F800000,
+         0xBF800000, 0x3FFFFFFF, 0x40000000, 0xC0490FDB, 0x7F000000, 0x7F7FFFFF, 0xFF7FFFFF,
+         0x7F800000, 0xFF800000, 0x7F800001, 0x7FC00000, 0x7FFFFFFF, 0xFFFFFFFF, 0x5F000000,
+         0xDF000000, 0x1F000000, 0x20000000]
+
+
+class Numbers:
+    """A fixed generator, so the cases are the same wherever and whenever this runs."""
+
+    def __init__(self, seed):
+        self.state = seed
+
+    def bits(self, count):
+        self.state = (self.state * 6364136223846793005 + 1442695040888963407) & (2**64 - 1)
+        return self.state >> (64 - count)
+
+    def below(self, limit):
+        return self.bits(32) * limit >> 32
+
+    def float(self, low, high, sign=None):
+        """A float with an exponent from low to high."""
+        sign = self.bits(1) if sign is None else sign
+        return (sign << 31) | ((low + self.below(high - low + 1)) << 23) | self.bits(23)
+
+
+def arithmetic_cases():
+    """The cases, as (kind, steps, the indexes of the steps whose answers are the result)."""
+    n = Numbers(2026_12_02)
+    cases = []
+
+    def accumulate(kind, op, acc, a, b):
+        # ACC through ADDA.S with a zero of its own sign, the flags cleared, the instruction,
+        # the flags; and for one that writes ACC, a MADD.S of zeros to read it.
+        steps = [("adda", acc, acc & 0x80000000), ("set-flags", 0, 0), (op, a, b), ("flags", 0, 0)]
+        if op.endswith("a"):
+            cases.append((kind, steps + [("madd", 0, 0)], (4, 3)))
+        else:
+            cases.append((kind, steps, (2, 3)))
+
+    def plain(kind, op, a, b):
+        cases.append((kind, [("set-flags", 0, 0), (op, a, b), ("flags", 0, 0)], (1, 2)))
+
+    for acc in EDGES:
+        for a in EDGES:
+            for b in EDGES:
+                accumulate("accumulate, edges", "madd", acc, a, b)
+                accumulate("accumulate, edges", "msub", acc, a, b)
+    for _ in range(4000):
+        op = ("madd", "msub", "madda", "msuba")[n.below(4)]
+        accumulate("accumulate, random", op, n.float(90, 160), n.float(100, 150), n.float(100, 150))
+    for _ in range(1500):
+        accumulate("accumulate, ends", ("madd", "msub")[n.below(2)], n.float(240, 255),
+                   n.float(180, 255), n.float(100, 200))
+        accumulate("accumulate, ends", ("madd", "msub")[n.below(2)], n.float(0, 12),
+                   n.float(0, 140), n.float(0, 140))
+
+    for apart in range(30):
+        for _ in range(150):
+            e = 40 + n.below(180)
+            plain("add, aligned", ("add", "sub")[n.below(2)], n.float(e, e), n.float(e - apart, e - apart))
+    for _ in range(2000):
+        e = 1 + n.below(25)
+        low = max(1, e - n.below(3))
+        plain("add, bottom", ("add", "sub")[n.below(2)], n.float(e, e), n.float(low, low))
+    for _ in range(1000):
+        e = 250 + n.below(6)
+        low = e - n.below(3)
+        plain("add, top", ("add", "sub")[n.below(2)], n.float(e, e), n.float(low, low))
+    for _ in range(1500):
+        a = n.float(1, 59, 0)
+        plain("add, cancelling", "sub", a, a ^ n.bits(1 + n.below(11)))
+
+    one = 0x3F800000
+    for _ in range(2000):
+        x = one | n.bits(23)
+        plain("multiply, 1.0 first", "mul", one, x)
+        plain("multiply, 1.0 second", "mul", x, one)
+    for _ in range(4000):
+        plain("multiply, random", "mul", n.float(100, 155), n.float(100, 155))
+    for _ in range(4000):
+        # A product a little above a step: for an odd mantissa, the other's low 23 bits are
+        # k / it modulo 2^23, so the product's are k, here under 1/64 of the last place.
+        ma = n.bits(23) | 0x800001
+        mb = (n.bits(17) * pow(ma, -1, 1 << 23)) & 0x7FFFFF
+        plain("multiply, at a step", "mul", one | (ma & 0x7FFFFF), one | mb)
+    return cases
+
+
+def arithmetic_run(folder, command, cases):
+    """The answers to every step, from the console or the emulator, through host: files."""
+    steps = [step for _, case, _ in cases for step in case]
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "fpu.in").write_bytes(struct.pack("<I", len(steps)) + b"".join(
+        struct.pack("<3I", CODES[kind], a, b) for kind, a, b in steps))
+    (folder / "fpu.out").unlink(missing_ok=True)
+    result = subprocess.run(command, capture_output=True, text=True, check=False)
+    raw = (folder / "fpu.out").read_bytes() if (folder / "fpu.out").exists() else b""
+    if len(raw) != 4 * len(steps):
+        sys.exit(f"no answers:\n{(result.stdout + result.stderr)[-600:]}")
+    return raw
+
+
+def arithmetic(options):
+    cases = arithmetic_cases()
+    build()
+    if options.offline:
+        if not results().exists():
+            sys.exit("no saved answer from the PS2")
+        ps2 = gzip.decompress(results().read_bytes())
+    else:
+        ps2 = arithmetic_run(WORK, [ROOT / "scripts/ps2link", "--reset", "--host", options.host,
+                                    "--root", WORK, "--marker", marker(), "--timeout", "120",
+                                    f"{PROGRAM}.elf"], cases)
+        results().write_bytes(gzip.compress(ps2, mtime=0))
+    folder = WORK / ("arithmetic" + ("-jit" if options.jit else ""))
+    here = arithmetic_run(folder, [EMULATOR, "--software-gs" if options.jit else "--reference",
+                                   "--console-takes-writes", "--stop-on", marker(), "--host",
+                                   folder, "--bios", BIOS, "--elf", WORK / f"{PROGRAM}.elf",
+                                   str(EMULATED_CYCLES * 3)], cases)
+    ps2 = struct.unpack(f"<{len(ps2) // 4}I", ps2)
+    here = struct.unpack(f"<{len(here) // 4}I", here)
+    same, total, shown, at = collections.Counter(), collections.Counter(), 0, 0
+    for kind, steps, asked in cases:
+        total[kind] += 1
+        if all(ps2[at + i] == here[at + i] for i in asked):
+            same[kind] += 1
+        elif shown < options.show:
+            shown += 1
+            print(f"DIFF {kind}: " + ", ".join(f"{k} {a:08x} {b:08x}" for k, a, b in steps
+                                                if "flags" not in k) + ": " +
+                  " ".join(f"{ps2[at + i]:08x}" for i in asked) + " on the PS2, " +
+                  " ".join(f"{here[at + i]:08x}" for i in asked) + " here")
+        at += len(steps)
+    for kind in total:
+        print(f"  {kind:24} {same[kind]:6} of {total[kind]}")
+    matching, count = sum(same.values()), len(cases)
+    print(f"{'ok  ' if matching == count else 'DIFF'} {NAME}: {matching} of {count} results the same")
+    if options.report:
+        with open(options.report, "a") as file:
+            file.write(json.dumps({"family": "timing", "suite": NAME, "matching": matching,
+                                   "total": count, "unit": "results"}) + "\n")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -119,6 +273,9 @@ def main():
     options = parser.parse_args()
     global PROGRAM, NAME, PREFIX
     PROGRAM, NAME, PREFIX = SETS[options.set]
+    if options.set == "arithmetic":
+        arithmetic(options)
+        return
 
     ps2, ps2_finished = parse(on_ps2(options.host, options.offline))
     here, here_finished = parse(in_emulator(options.jit))

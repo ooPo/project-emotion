@@ -52,8 +52,11 @@ constexpr u32 magnitude(u32 value) {
     return value & ~sign_bit;
 }
 
-// Packs a result, clamping an exponent that left the representable range.
-inline Result pack(u32 result_sign, int result_exponent, u32 normal_mantissa) {
+// Packs a result, clamping an exponent that left the representable range. What's left below
+// it differs: a product is a signed zero, and a sum keeps its fraction under an exponent of 0,
+// which is still zero to everything that reads it as a number.
+inline Result pack(u32 result_sign, int result_exponent, u32 normal_mantissa,
+                   bool fraction_kept_below = false) {
     Result result;
     result.exponent = result_exponent;
 
@@ -61,7 +64,7 @@ inline Result pack(u32 result_sign, int result_exponent, u32 normal_mantissa) {
         result.value = result_sign | maximum;
         result.overflow = true;
     } else if (result_exponent < 1) {
-        result.value = result_sign;
+        result.value = result_sign | (fraction_kept_below ? normal_mantissa & fraction_mask : 0);
         result.underflow = true;
     } else {
         result.value = result_sign | (static_cast<u32>(result_exponent) << fraction_bits) |
@@ -80,9 +83,10 @@ inline Result operand(u32 value) {
 
 } // namespace detail
 
-// The smaller operand is aligned with one guard bit, and bits shifted past that are lost. The
-// manual only says the guard, round and sticky bits aren't used for rounding, so this alignment
-// comes from PCSX2's behaviour and needs confirming on hardware.
+// The smaller operand is aligned with one guard bit, and bits shifted past that are lost: the
+// manual only says the guard, round and sticky bits aren't used for rounding, and our console
+// agrees with this over 20,000 sums at every alignment (docs/hardware/ee-hardware.md). A sum
+// that underflows keeps its normalised fraction, in the FPU and in the vector units alike.
 [[gnu::always_inline]] inline Result add(u32 a, u32 b) {
     if (is_zero(a) && is_zero(b)) {
         return detail::signed_zero(sign(a) & sign(b));
@@ -128,7 +132,7 @@ inline Result operand(u32 value) {
     sum = excess > 0 ? sum >> excess : sum << -excess;
     result_exponent += excess;
 
-    return detail::pack(result_sign, result_exponent, sum >> guard_bits);
+    return detail::pack(result_sign, result_exponent, sum >> guard_bits, true);
 }
 
 inline Result subtract(u32 a, u32 b) {

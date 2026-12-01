@@ -238,14 +238,35 @@ TEST_CASE("msub subtracts a product from ACC") {
     CHECK(state.acc == four);
 }
 
-TEST_CASE("madd treats an ACC at exponent 0xFF as overflowed") {
+// These three are what our console does, where the manual's pseudo-code says otherwise.
+TEST_CASE("madd takes an ACC at exponent 0xFF as an ordinary number") {
     EeState state;
     state.acc = 0x7F800000;
 
     run(state, EeOp::MaddS, one, one);
 
     CHECK(state.fpr[fd] == 0x7F800000);
+    CHECK_FALSE(has(state, fcr31::overflow));
+    CHECK_FALSE(has(state, fcr31::sticky_overflow));
+}
+
+TEST_CASE("msub gives an overflowing product the other sign, whatever ACC holds") {
+    EeState state;
+    state.acc = 0x7F000000;
+
+    run(state, EeOp::MsubS, 0x3FFFFFFF, 0x7F800001);
+
+    CHECK(state.fpr[fd] == 0xFFFFFFFF);
     CHECK(has(state, fcr31::overflow | fcr31::sticky_overflow));
+}
+
+TEST_CASE("madd adds a zero product as any zero: -0 and +0 make +0") {
+    EeState state;
+    state.acc = 0x80000000;
+
+    run(state, EeOp::MaddS, 0, 0);
+
+    CHECK(state.fpr[fd] == 0);
 }
 
 TEST_CASE("an overflowing product wins, with its own sign") {

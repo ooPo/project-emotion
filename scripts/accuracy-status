@@ -72,9 +72,10 @@ FAMILIES = {
                "FPU's additions and subtractions, bit for bit, and its branches after a "
                "compare and in another branch's delay slot",
                [["scripts/ee-timing"], ["scripts/iop-timing"], ["scripts/sif-probe"],
-                ["scripts/fpu-probe"], ["scripts/fpu-probe", "--set", "branch"]], ""),
+                ["scripts/fpu-probe"], ["scripts/fpu-probe", "--set", "branch"],
+                ["scripts/fpu-probe", "--set", "arithmetic"]], ""),
 }
-TIMING_SUITES = ["ee-timing", "iop-timing", "sif-latency", "fpu", "fpu-branch"]
+TIMING_SUITES = ["ee-timing", "iop-timing", "sif-latency", "fpu", "fpu-branch", "fpu-arithmetic"]
 VIF_SUITES = ["vpu-stat"]  # Kept without the vif- prefix
 
 # The suites that measure when things happen, with how many of each one's tests the playable

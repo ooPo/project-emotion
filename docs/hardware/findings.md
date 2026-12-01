@@ -2,11 +2,11 @@
 
 Every finding of the hardware pages, a line each, under the section that has it. Written by `scripts/hardware-index` from the pages themselves: don't edit it by hand. What isn't understood is in each page's "Open" list, and which findings were looked for elsewhere is in [README.md](README.md#what-was-looked-for-elsewhere).
 
-263 findings in all.
+266 findings in all.
 
 ## The EE
 
-[ee-hardware.md](ee-hardware.md), 36 findings.
+[ee-hardware.md](ee-hardware.md), 38 findings.
 
 **[Identity and reset](ee-hardware.md#identity-and-reset)**
 - PRId and FCR0 both read `0x2E20`
@@ -30,10 +30,12 @@ Every finding of the hardware pages, a line each, under the section that has it.
 
 **[Floating point](ee-hardware.md#floating-point)**
 - An exponent of 255 is an ordinary number
-- Except in `MADD`
+- In `MADD` too, whatever the manual says
 - `DIV.S` clamps without setting O or U
 - `RSQRT.S` by zero takes the numerator's sign alone, and `SQRT.S` of −0 is +0
 - Addition keeps one guard bit
+- A sum that underflows keeps its fraction
+- `MUL.S` isn't the exact product cut short
 
 **[Memory](ee-hardware.md#memory)**
 - The scratchpad's TLB entry breaks the page rules
@@ -62,7 +64,7 @@ Every finding of the hardware pages, a line each, under the section that has it.
 
 ## The vector units
 
-[vu-hardware.md](vu-hardware.md), 27 findings.
+[vu-hardware.md](vu-hardware.md), 28 findings.
 
 **[The units](vu-hardware.md#the-units)**
 - VU0 and VU1 differ in their memory and how they're fed
@@ -75,6 +77,7 @@ Every finding of the hardware pages, a line each, under the section that has it.
 - The floats are the FPU's
 - `OPMULA` and `OPMSUB` take their operands in opposite orders
 - A `MADD`'s multiply reaches only the sticky flags
+- A sum that underflows keeps its fraction, and a product can be a step low
 
 **[When results become visible](vu-hardware.md#when-results-become-visible)**
 - Flags

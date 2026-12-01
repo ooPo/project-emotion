@@ -69,7 +69,7 @@ All are built as far as the table says; what each left undone is under "Open" be
 | M7 | Speed and extensions | The EE JIT, held to the interpreter by differential tests |
 | M8 | The PS2 as a network | Units on their own clocks that meet only at links, in place of a global clock ([history/starting-over.md](history/starting-over.md)) |
 | M9 | Several times real speed | The VU JIT, the Vulkan GS, linked blocks, the IR and its AArch64 back end, VU1's programs compiled whole, the realtime machine and its ten licences ([speed.md](speed.md)) |
-| M10 | Held to the hardware | Probes for the GS, GIF, VIF, VUs, IPU, IOP, SPU2 and the CPUs' timing, 270 suites of the console's answers kept, 181 matched fully ([accuracy-status.md](accuracy-status.md)) |
+| M10 | Held to the hardware | Probes for the GS, GIF, VIF, VUs, IPU, IOP, SPU2 and the CPUs' timing, 271 suites of the console's answers kept, 181 matched fully ([accuracy-status.md](accuracy-status.md)) |
 | M11 | Three layers | The reference, the playable emulator held to it by outcomes, and the EE's measured timing ([layers.md](layers.md)) |
 
 ## Open
@@ -80,7 +80,7 @@ the "Open" section of its page in `hardware/`.
 
 **Accuracy, which comes first:**
 
-- The 89 suites that don't match the console fully: 50 of the GS's drawing, 18 of the VUs', 5
+- The 90 suites that don't match the console fully: 50 of the GS's drawing, 18 of the VUs', 5
   of the IPU's, and the rest.
 - Two places a second implementation showed this emulator behind the console
   ([pcsx2-compared.md](hardware/pcsx2-compared.md)): AA1's coverage, whose last step is still
@@ -113,9 +113,10 @@ the "Open" section of its page in `hardware/`.
     rules by position don't give ([ee-hardware.md](hardware/ee-hardware.md#instructions)),
     one of which is what's left of `cpu/ee_fpu/branchdelay`;
     the performance counters (PCCR, PCR0 and PCR1),
-    unmodelled; MADD.S and MSUB.S, 66 lines of `cpu/ee_fpu/muldiv`: zeros of either sign,
-    the largest exponent, and what the product keeps before the sum, which wants
-    `scripts/fpu-probe` taught the two.
+    unmodelled; the multiplier's last bit, in the FPU and the VUs alike, 18 lines of
+    `cpu/ee_fpu/muldiv` and 3,675 of `fpu-arithmetic`'s 59,250 results: a Booth model in
+    `experiments/models/fpu-mul-booth.py` gives 96% of the hardest cases, and wants
+    finishing, and its cost measured, before the emulator's exact multiply gives way to it.
   - VU0's control registers through CTC2 and CFC2: which bits of the status, clipping and R
     registers can be written, and register 19.
   - The scratchpad's DMA: SADR held to 16-byte steps and within the scratchpad, interleave
