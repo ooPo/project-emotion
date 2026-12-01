@@ -73,6 +73,89 @@
     CHAIN(first, first_name, "j", "j", 0);                                                         \
     CHAIN(first, first_name, "j", "j", 1)
 
+// Three and four taken branches in a row, each the delay slot of the one before. What ran is
+// marked in bits: 1 and 2 for the first two instructions at the first branch's target, 4 and 8
+// at the second's, 16 and 32 at the third's, 64 and 128 at the fourth's, and 256 and 512 for
+// the two instructions that follow the last branch in memory. Printed as
+//   fpub: run <count> <first> <rest> <offset> <bits>
+// where the first branch is of one kind and the others of another.
+#define TARGET(label, low, high)                                                                   \
+    #label ":\naddiu %0, %0, " #low "\naddiu %0, %0, " #high "\nb 9f\nnop\n"
+
+#define RUN3(first, first_name, rest, rest_name, offset)                                           \
+    do {                                                                                           \
+        u32 r = 0;                                                                                 \
+        __asm__ volatile(".set push\n.set noreorder\nc.eq.s $f0, $f0\n"                           \
+                         "nop\nnop\nnop\nnop\nnop\nnop\nnop\nnop\n.align 3\n.rept " #offset        \
+                         "\nnop\n.endr\n" first " 1f\n" rest " 2f\n" rest " 3f\n"                 \
+                         "addiu %0, %0, 256\naddiu %0, %0, 512\nb 9f\nnop\n"                       \
+                         TARGET(1, 1, 2) TARGET(2, 4, 8) TARGET(3, 16, 32) "9:\n.set pop\n"        \
+                         : "+r"(r));                                                               \
+        printf("fpub: run 3 %s %s %d %x\n", first_name, rest_name, offset, (unsigned)r);           \
+    } while (0)
+
+#define RUN4(first, first_name, rest, rest_name, offset)                                           \
+    do {                                                                                           \
+        u32 r = 0;                                                                                 \
+        __asm__ volatile(".set push\n.set noreorder\nc.eq.s $f0, $f0\n"                           \
+                         "nop\nnop\nnop\nnop\nnop\nnop\nnop\nnop\n.align 3\n.rept " #offset        \
+                         "\nnop\n.endr\n" first " 1f\n" rest " 2f\n" rest " 3f\n" rest " 4f\n"    \
+                         "addiu %0, %0, 256\naddiu %0, %0, 512\nb 9f\nnop\n"                       \
+                         TARGET(1, 1, 2) TARGET(2, 4, 8) TARGET(3, 16, 32) TARGET(4, 64, 128)      \
+                         "9:\n.set pop\n"                                                          \
+                         : "+r"(r));                                                               \
+        printf("fpub: run 4 %s %s %d %x\n", first_name, rest_name, offset, (unsigned)r);           \
+    } while (0)
+
+// The same with the compare that sets the condition straight before the first branch, and the
+// condition the other way, or the same, until then: two or four of one kind in a row. Printed
+// as
+//   fpub: fresh <count> <old> <branch> <offset> <bits>
+// with the offset the compare's.
+#define FRESH2(old, branch, offset)                                                                \
+    do {                                                                                           \
+        u32 r = 0;                                                                                 \
+        __asm__ volatile(".set push\n.set noreorder\n" COMPARE_##old                              \
+                         "nop\nnop\nnop\nnop\nnop\nnop\nnop\nnop\n.align 3\n.rept " #offset        \
+                         "\nnop\n.endr\nc.eq.s $f0, $f0\n" #branch " 1f\n" #branch " 2f\n"         \
+                         "addiu %0, %0, 256\naddiu %0, %0, 512\nb 9f\nnop\n"                       \
+                         TARGET(1, 1, 2) TARGET(2, 4, 8) "9:\n.set pop\n"                          \
+                         : "+r"(r));                                                               \
+        printf("fpub: fresh 2 %d %s %d %x\n", old, #branch, offset, (unsigned)r);                  \
+    } while (0)
+
+#define FRESH4(old, branch, offset)                                                                \
+    do {                                                                                           \
+        u32 r = 0;                                                                                 \
+        __asm__ volatile(".set push\n.set noreorder\n" COMPARE_##old                              \
+                         "nop\nnop\nnop\nnop\nnop\nnop\nnop\nnop\n.align 3\n.rept " #offset        \
+                         "\nnop\n.endr\nc.eq.s $f0, $f0\n" #branch " 1f\n" #branch " 2f\n"         \
+                         #branch " 3f\n" #branch " 4f\n"                                           \
+                         "addiu %0, %0, 256\naddiu %0, %0, 512\nb 9f\nnop\n"                       \
+                         TARGET(1, 1, 2) TARGET(2, 4, 8) TARGET(3, 16, 32) TARGET(4, 64, 128)      \
+                         "9:\n.set pop\n"                                                          \
+                         : "+r"(r));                                                               \
+        printf("fpub: fresh 4 %d %s %d %x\n", old, #branch, offset, (unsigned)r);                  \
+    } while (0)
+
+#define FRESH(old, branch)                                                                         \
+    FRESH2(old, branch, 0);                                                                        \
+    FRESH2(old, branch, 1);                                                                        \
+    FRESH4(old, branch, 0);                                                                        \
+    FRESH4(old, branch, 1)
+
+#define RUNS(first, first_name, rest, rest_name)                                                   \
+    RUN3(first, first_name, rest, rest_name, 0);                                                   \
+    RUN3(first, first_name, rest, rest_name, 1);                                                   \
+    RUN4(first, first_name, rest, rest_name, 0);                                                   \
+    RUN4(first, first_name, rest, rest_name, 1)
+
+#define RUNS_AFTER(first, first_name)                                                              \
+    RUNS(first, first_name, "beq $0, $0,", "beq");                                                 \
+    RUNS(first, first_name, "beql $0, $0,", "beql");                                               \
+    RUNS(first, first_name, "bc1t", "bc1t");                                                       \
+    RUNS(first, first_name, "bc1tl", "bc1tl")
+
 int main(void) {
     printf("fpub: starting\n");
     CHAIN_AFTER("beq $0, $0,", "beq");
@@ -84,6 +167,15 @@ int main(void) {
     EACH_BRANCH(1, 0);
     EACH_BRANCH(0, 0);
     EACH_BRANCH(1, 1);
+    // Last, as these are the likeliest to stop the console: what came before is printed by then.
+    RUNS_AFTER("beq $0, $0,", "beq");
+    RUNS_AFTER("beql $0, $0,", "beql");
+    RUNS_AFTER("bc1t", "bc1t");
+    RUNS_AFTER("bc1tl", "bc1tl");
+    FRESH(0, bc1t);
+    FRESH(1, bc1t);
+    FRESH(0, bc1tl);
+    FRESH(1, bc1tl);
     printf("fpu_branch_probe finished: ok\n");
     SleepThread();
     return 0;

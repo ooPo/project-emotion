@@ -63,17 +63,31 @@ All *manual*, and none of it the way a MIPS programmer would expect:
   *Observed* in ps2autotests' recorded output (`cpu/ee_simd/muldiv`): by zero, HI holds the
   dividend's 32 bits, not 16 of them sign-extended, which is what the manual's wording
   suggests and this page used to say.
-- **A taken branch in a taken branch's delay slot: the first one's target never runs.**
-  *Measured* (`scripts/fpu-probe --set branch`, forty pairs of BEQ, BEQL, BC1T, BC1TL and J
-  as either branch, 2026-12-02). Not valid MIPS, and definite on a PS2, by which of the two
-  starts on an 8-byte boundary, since the EE issues instructions in pairs. With the first on
-  the boundary, both in one pair, the second's target is taken after the one instruction
-  that follows the second in memory, as if the second stood alone. With the first a word
-  past the boundary, the second's target is taken at once and nothing runs between. The kind
-  of branch changes nothing. Longer chains aren't measured, and don't follow from this:
-  ps2autotests' four in a row end at the second, the fourth and the second target for BEQ,
-  BC1T and BC1TL (`cpu/ee/branchdelay`, `cpu/ee_fpu/branchdelay`), where this rule alone
-  gives the third. J with a branch in its delay slot hung the console and isn't in the probe.
+- **Branches in each other's delay slots go by where they sit, not by what they are.**
+  *Measured* (`scripts/fpu-probe --set branch`: two, three and four of BEQ, BEQL, BC1T, BC1TL
+  and J in a row, each the delay slot of the one before, all taken, 120 cases marking which
+  instructions ran, 2026-12-02). Not valid MIPS, and definite on a PS2. The EE issues
+  instructions in pairs from 8-byte boundaries, and three rules give 110 of the 120:
+  - **Two branches in one pair, the first not itself a slot:** the first is dropped, and the
+    second goes as if alone, the word after it its delay slot.
+  - **A branch that starts a pair and is a taken branch's slot, with something other than a
+    branch after it:** its target is taken at once, in place of the first's, and nothing runs
+    between.
+  - **The same with a branch after it in its pair:** both are dropped, and the first branch's
+    target is taken.
+
+  So two in a row never run the first's target, which the textbook pipeline has running as
+  the second's delay slot; and four in a row end at the second target from a boundary and at
+  the first from a word past one. ps2autotests' `cpu/ee/branchdelay` and
+  `cpu/ee_fpu/branchdelay`, recorded on another console, come out the same.
+- **Two corners of that the rules don't give.** *Measured*, the same probe. A likely branch a
+  word past a boundary, followed by two plain ones, runs none of the marked instructions at
+  all, and followed by three, runs the fourth's target (8 cases; likely ones after it, or a
+  plain one first, follow the rules). And four BC1T from a boundary straight after the compare
+  that sets the condition end at the fourth target, where with the compare long before they
+  end at the second, and where BC1TL ends at the second either way (2 cases; ps2autotests'
+  console does the same). J with a branch in its delay slot hung the console and isn't in
+  the probe.
 - **A branch on the FPU's condition sees a compare's result at once.** *Measured* (the same
   probe, 128 cases): BC1T, BC1F and their likely forms 0 to 3 instructions after a compare
   that changes the condition or doesn't, on a boundary or off it, all take the new one.

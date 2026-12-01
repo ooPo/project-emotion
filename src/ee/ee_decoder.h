@@ -299,6 +299,24 @@ enum class EeOp : u16 {
 #undef X
 };
 
+// Whether an instruction is a branch or a jump: anything with a delay slot.
+constexpr bool ee_op_branches(EeOp op) {
+    // clang-format off
+    switch (op) {
+    case EeOp::Jr: case EeOp::Jalr: case EeOp::J: case EeOp::Jal:
+    case EeOp::Bltz: case EeOp::Bgez: case EeOp::Bltzl: case EeOp::Bgezl:
+    case EeOp::Bltzal: case EeOp::Bgezal: case EeOp::Bltzall: case EeOp::Bgezall:
+    case EeOp::Beq: case EeOp::Bne: case EeOp::Blez: case EeOp::Bgtz:
+    case EeOp::Beql: case EeOp::Bnel: case EeOp::Blezl: case EeOp::Bgtzl:
+    case EeOp::Bc0f: case EeOp::Bc0t: case EeOp::Bc0fl: case EeOp::Bc0tl:
+    case EeOp::Bc1f: case EeOp::Bc1t: case EeOp::Bc1fl: case EeOp::Bc1tl:
+    case EeOp::Bc2f: case EeOp::Bc2t: case EeOp::Bc2fl: case EeOp::Bc2tl:
+        return true;
+    default: return false;
+    }
+    // clang-format on
+}
+
 std::string_view ee_op_name(EeOp op);
 
 // The fields of an instruction word, with bit positions from the manual.

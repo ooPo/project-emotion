@@ -3480,6 +3480,25 @@ brought it back.
 **Lesson:** a test that reports one number can be passed by the wrong mechanism. The probe
 marks which instructions ran, and that showed in one run what the final target had hidden.
 
+### Runs of three and four branches: three rules by position, and the other console agrees
+
+*Measured, 2026-12-02* ([ee-hardware.md](hardware/ee-hardware.md#instructions)). With Naomi's
+leave, since a run of these had hung the console once: three and four taken branches in a
+row, and the same with the compare straight before. Nothing hung.
+
+Two in a row had looked like one rule by alignment. Longer runs show it's three, all about
+pairs: the first of two branches in a pair is dropped; a branch that starts a pair in a
+taken branch's slot takes over at once if its pair-mate isn't a branch; and if it is, both
+are dropped and the earlier target stands. Four BEQ from a boundary end at the second
+target, which is what ps2autotests recorded and what the textbook model also said, for
+nothing like the same reason.
+
+The suite's odd one, four BC1T ending at the fourth target, turned out not to be its
+console's peculiarity. Ours does the same when the compare comes straight before the
+branches, and ends at the second when it doesn't. So the two consoles agree on everything
+either was asked, undefined behaviour included, though their FPUs report different
+revisions. That case and one other, ten results of 120, aren't explained.
+
 ## Still unexplained
 
 Each part's open questions are kept with what's known of it:

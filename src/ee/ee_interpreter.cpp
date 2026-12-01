@@ -75,12 +75,21 @@ void write_word(EeState& state, u32 reg, u32 value) {
 // goes on from there, wherever `state.pc` points.
 //
 // It points elsewhere when this branch is itself the delay slot of a taken branch. Not valid
-// MIPS, and a PS2 does a definite thing that depends on which of the two starts on an 8-byte
-// boundary, as the EE issues instructions in pairs (scripts/fpu-probe --set branch, forty
-// pairs of BEQ, BEQL, BC1T, BC1TL and J, all alike). The first branch's target never runs.
-// With the first on the boundary, the two in one pair, the second's target is taken after
-// the word that follows the second in memory, as if the second stood alone. With the first a
-// word past the boundary, the second's target is taken at once and nothing runs between.
+// MIPS, and a PS2 does a definite thing that goes by where the two sit, as the EE issues
+// instructions in pairs from 8-byte boundaries, and not by the kinds of branch
+// (scripts/fpu-probe --set branch: two, three and four of BEQ, BEQL, BC1T, BC1TL and J in a
+// row, 104 cases). Three rules give all but eight of them:
+//
+// - Two branches in one pair, the first not itself a slot: the first is dropped and the second
+//   goes as if alone, the word after it its delay slot.
+// - A branch that starts a pair and is a taken branch's slot, with something other than a
+//   branch after it: its target is taken at once, in place of the first's, and nothing runs
+//   between.
+// - The same with a branch after it in the pair: both are dropped, and the first branch's
+//   target is taken (step() does this one, as it has to look at the next word).
+//
+// The eight: a likely branch a word past a boundary, then two or three plain ones, where a PS2
+// runs nothing marked at all, or the fourth's target.
 void go_to(EeState& state, u32 address, u32 target) {
     const bool in_taken_slot = state.pc != address + 4;
     state.in_delay_slot = true;
@@ -382,7 +391,18 @@ void EeInterpreter::step(EeState& state) {
         const DecodedWord& word = fetch(state, address);
         const EeInstruction in{word.raw};
         const ee_timing::Decoded timing = word.timing;
-        const EeOp op = word.op;
+        EeOp op = word.op;
+        // A branch on an 8-byte boundary that is the delay slot of a taken branch, with a
+        // branch after it in its pair, does nothing: the taken branch's target comes next,
+        // and neither of the pair counts (see go_to()). Within a page, where the next word can
+        // be looked at without more ado.
+        if (ee_op_branches(op) && (address & 7) == 0 && state.next_pc != address + 4 &&
+            in_delay_slot && (address & 0xFFF) != 0xFFC) {
+            const EeOp mate = fetch(state, address + 4).op;
+            if (ee_op_branches(mate)) {
+                op = EeOp::Sll; // Of $zero: nothing
+            }
+        }
         if (timed_) {
             issue(state, address, timing);
             issued = true;
