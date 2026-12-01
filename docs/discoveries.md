@@ -3230,6 +3230,20 @@ showed them. And a second, about the work that day: for an hour the experiment's
 failed and its runs used the binary before, because the build's output was searched for a
 word the compiler doesn't print that way. A build is checked by its last line.
 
+### Gran Turismo 4 draws on the pages its palettes live on
+
+*Observed.* In a race, Gran Turismo 4 loads the CLUT 967 times a field, and nearly every load
+reads pages the GPU has drawn: the game sets the frame buffer to an address in texture
+memory, in a Z format 640 wide, and draws sprites there each frame, on the same pages as its
+palettes. Two pages take 700,000 of 1.15 million loads in 20 seconds. Whether the sprites
+touch the palettes themselves isn't known; they touch their pages, which is all the drawing
+side keeps. So each load is a dispatch on the GPU, two fifths of the drawing thread's time
+([speed.md](speed.md), "The stages again").
+
+**Lesson:** the thread that draws is mostly off the CPU, waiting for the GPU, and a profile
+of the CPU shows a twelfth of it. Timed by the wall clock by kind of job, it took one run to
+find what a week of profiles hadn't.
+
 ## Still unexplained
 
 Each part's open questions are kept with what's known of it:

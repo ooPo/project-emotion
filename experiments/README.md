@@ -13,6 +13,7 @@ benchmark run is a row of `build/bench/results.csv`.
 
 | File | Applies to | What it is | What it showed |
 |---|---|---|---|
+| `drawing-probes.diff` | fb42c00 | The drawing thread's wall time by kind of job, its waits for the GPU and its submits (`DRAWPROBE` lines at exit); what cuts each batch, by line; Gran Turismo 4's CLUT loads by path, the pages they read and which targets draw on those pages; and pages the GPU drew long ago read back for a CLUT load (`PS2EMU_CLUT_SETTLE=<batches>`) | speed.md, "The stages again": the GPU three quarters busy, GT4's 1.15 million CLUT loads a run on the GPU because it draws on the palettes' pages |
 | `gt4-stops-probe-and-near.diff` | 0064f5e | A log of each stop of VIF1, its restart, and what the EE does on the graphics side (`PS2EMU_STOPS`, read by a script like the table's in overlap.md); and `Clock::set_near`, the EE held close behind a VIF1 that says an interrupt is coming, so the interrupt can be stamped a short way on (`PS2EMU_NEAR=<cycles>`) | GT4 stalls 81 times a field for a lookahead each, 27.7% of guest time. The diff also has the stall shortened three ways (`PS2EMU_NEAR`, `PS2EMU_GRAPHICS_LATENCY=<cycles>`): the same frame every time, and the run no faster or slower. A sender's times must not run backwards, which is what stopped the race at first |
 
 ## 2026-11-30 (docs/realtime-mode.md, "VU1's flags only where a test reads them")

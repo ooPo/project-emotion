@@ -1,0 +1,362 @@
+diff --git a/src/gs/vulkan/gpu_drawing.cpp b/src/gs/vulkan/gpu_drawing.cpp
+index e903746..ffdac8a 100644
+--- a/src/gs/vulkan/gpu_drawing.cpp
++++ b/src/gs/vulkan/gpu_drawing.cpp
+@@ -1,4 +1,5 @@
+ #include "gs/vulkan/gpu_drawing.h"
++#include <cstdlib>
+ 
+ #include "common/bits.h"
+ #include "common/host_time.h"
+@@ -8,6 +9,70 @@
+ #include <cstring>
+ #include <span>
+ 
++namespace {
++struct FlushProbe {
++    std::array<std::atomic<long long>, 1024> flushes{};
++    std::array<std::atomic<long long>, 1024> primitives{};
++    std::atomic<long long> clut_gpu{0}, clut_cpu{0}, clut_from_gpu{0};
++    struct Key { u64 frame, zbuf, scissor; bool sprite; };
++    std::array<std::vector<Key>, VramPages::count> claimed;
++    std::array<long long, VramPages::count> clut_page{};
++    void claim(const VramPages& targets, u64 frame, u64 zbuf, u64 scissor, bool sprite) {
++        for (std::size_t page = targets.pages._Find_first(); page < VramPages::count; page = targets.pages._Find_next(page)) {
++            auto& keys = claimed[page];
++            bool known = false;
++            for (const Key& k : keys) known = known || (k.frame == frame && k.zbuf == zbuf && k.scissor == scissor);
++            if (!known && keys.size() < 6) keys.push_back({frame, zbuf, scissor, sprite});
++        }
++    }
++    void report_pages() {
++        std::vector<std::pair<long long, int>> order;
++        for (int i = 0; i < (int)VramPages::count; ++i) if (clut_page[i]) order.push_back({clut_page[i], i});
++        std::sort(order.rbegin(), order.rend());
++        for (std::size_t i = 0; i < order.size() && i < 6; ++i) {
++            std::fprintf(stderr, "PAGEPROBE page %d: %lld GPU clut loads; claimed by\n", order[i].second, order[i].first);
++            for (const Key& k : claimed[order[i].second]) {
++                std::fprintf(stderr, "PAGEPROBE    %s fbp %llu fbw %llu psm %llx  zbp %llu zpsm %llx zmsk %llu  scissor x %llu-%llu y %llu-%llu\n", k.sprite ? "sprite" : "other ",
++                    (unsigned long long)(k.frame & 0x1FF), (unsigned long long)((k.frame >> 16) & 0x3F), (unsigned long long)((k.frame >> 24) & 0x3F),
++                    (unsigned long long)(k.zbuf & 0x1FF), (unsigned long long)((k.zbuf >> 24) & 0xF), (unsigned long long)((k.zbuf >> 32) & 1),
++                    (unsigned long long)(k.scissor & 0x7FF), (unsigned long long)((k.scissor >> 16) & 0x7FF), (unsigned long long)((k.scissor >> 32) & 0x7FF), (unsigned long long)((k.scissor >> 48) & 0x7FF));
++            }
++        }
++    }
++    long long repeats = 0, repeats_four = 0, eight = 0, four = 0, invalidations = 0, brought_back = 0;
++    struct Cached { u64 tex0; u64 texclut; VramPages pages; };
++    std::vector<Cached> cache;
++    VramPages cached;
++    void written(const VramPages& pages) {
++        if (!pages.overlaps(cached)) return;
++        std::erase_if(cache, [&](const Cached& c) { return c.pages.overlaps(pages); });
++        cached = {};
++        for (const Cached& c : cache) cached.add(c.pages);
++        ++invalidations;
++    }
++    void loaded(u64 tex0, u64 texclut, const VramPages& pages, bool four_bit) {
++        const u64 key = tex0 & 0xFFFFFFE003F00000ull;
++        ++(four_bit ? four : eight);
++        for (const Cached& c : cache) {
++            if (c.tex0 == key && c.texclut == texclut) { ++(four_bit ? repeats_four : repeats); return; }
++        }
++        cache.push_back({key, texclut, pages});
++        cached.add(pages);
++    }
++    ~FlushProbe() {
++        for (int i = 0; i < 1024; ++i) {
++            if (flushes[i] != 0) {
++                std::fprintf(stderr, "FLUSHPROBE line %d: %lld flushes, %lld primitives\n", i, flushes[i].load(), primitives[i].load());
++            }
++        }
++        report_pages();
++        std::fprintf(stderr, "FLUSHPROBE clut pages brought back %lld times\n", brought_back);
++        std::fprintf(stderr, "FLUSHPROBE GPU clut loads: 8-bit %lld of which repeats with pages untouched %lld; 4-bit %lld, repeats %lld; cache emptied %lld times\n", eight, repeats, four, repeats_four, invalidations);
++        std::fprintf(stderr, "FLUSHPROBE clut loads on the GPU %lld (from a CLUT there %lld), on the CPU %lld\n", clut_gpu.load(), clut_from_gpu.load(), clut_cpu.load());
++    }
++} flush_probe;
++} // namespace
++
+ namespace {
+ 
+ constexpr std::size_t most_in_a_batch = 2048;
+@@ -239,15 +304,29 @@ void GpuDrawing::run(const std::stop_token& stop) {
+         for (const Job& job : jobs) {
+             ++done;
+             switch (job.kind) {
+-            case Job::Kind::draw:
++            case Job::Kind::draw: {
++                const DrawProbe probe{8};
+                 draw(job.primitive, job.clut,
+                      job.prepared != Job::not_prepared ? &prepared[job.prepared] : nullptr);
+                 break;
+-            case Job::Kind::upload: upload(*job.upload); break;
+-            case Job::Kind::clut_load: load_clut(*job.clut_load); break;
+-            case Job::Kind::finish: bring_everything_back(); break;
++            }
++            case Job::Kind::upload: {
++                const DrawProbe probe{5};
++                upload(*job.upload);
++                break;
++            }
++            case Job::Kind::clut_load: {
++                const DrawProbe probe{6};
++                load_clut(*job.clut_load);
++                break;
++            }
++            case Job::Kind::finish: {
++                const DrawProbe probe{9};
++                bring_everything_back();
++                break;
++            }
+             case Job::Kind::task:
+-                if (!run_task(job)) {
++                if (const DrawProbe probe{7}; !run_task(job)) {
+                     --done; // It counts once it runs
+                 }
+                 break;
+@@ -311,7 +390,7 @@ std::size_t GpuDrawing::snapshot(const VramPages& pages) {
+     copy.pages = pages;
+     copy.reading = !on_gpu.empty();
+     if (copy.reading) {
+-        flush();
++        flush_at(__LINE__);
+         copy.read = gpu_.start_read(on_gpu);
+     }
+     latest_copy_ = static_cast<std::size_t>(free - copies_.begin());
+@@ -399,6 +478,7 @@ void GpuDrawing::make_gpu_current() {
+         }
+     }
+     if (!changed.empty()) {
++        const DrawProbe probe{11};
+         gpu_.write_pages(changed, std::span<const u8>{vram_.data(), Vram::size});
+     }
+ }
+@@ -410,7 +490,8 @@ void GpuDrawing::bring_back(const VramPages& pages) {
+     if (wanted.empty()) {
+         return;
+     }
+-    flush();
++    const DrawProbe probe{2};
++    flush_at(__LINE__);
+     gpu_.read_pages(wanted, std::span<u8>{vram_.data(), Vram::size});
+     for (u32 page = 0; page < VramPages::count; ++page) {
+         if (wanted.pages.test(page)) {
+@@ -427,7 +508,7 @@ void GpuDrawing::bring_back(const VramPages& pages) {
+ }
+ 
+ void GpuDrawing::bring_everything_back() {
+-    flush();
++    flush_at(__LINE__);
+     bring_back(drawn_);
+     gpu_.submit();
+     cpu_owns_.store(true, std::memory_order_release);
+@@ -436,6 +517,7 @@ void GpuDrawing::bring_everything_back() {
+ void GpuDrawing::draw(const GsPrimitive& primitive, const std::shared_ptr<const GsClut>& clut,
+                       const GpuPrimitive* prepared) {
+     if (needs_cpu(primitive)) {
++        const DrawProbe probe{4};
+         bring_everything_back();
+         software_.draw(primitive, vram_, *clut);
+         written_since_copy_.add(targets_of(primitive));
+@@ -445,12 +527,14 @@ void GpuDrawing::draw(const GsPrimitive& primitive, const std::shared_ptr<const
+ 
+     const VramPages& targets = targets_of(primitive);
+     written_since_copy_.add(targets);
++    flush_probe.written(targets);
++    flush_probe.claim(targets, primitive.frame, primitive.zbuf, primitive.scissor, primitive.type == GsPrimitiveType::Sprite);
+     const VramPages& reads = reads_of(primitive);
+ 
+     // One that samples its own targets reads them as they were before it began, from a copy
+     // made after everything before it, in a batch of its own.
+     if (reads.overlaps(targets) && samples_own_targets(primitive)) {
+-        flush();
++        flush_at(__LINE__);
+         gpu_.snapshot(reads);
+         GpuPrimitive alone = *prepared;
+         alone.flags |= GpuPrimitive::textures_from_snapshot;
+@@ -470,7 +554,7 @@ void GpuDrawing::draw(const GsPrimitive& primitive, const std::shared_ptr<const
+     // as the batch's tiles run at once, so the page changes after it, as on a PS2.
+     const bool draws_read = targets.overlaps(read_pages_);
+     if (reads_drawn || moves_target || draws_read || batch_.size() >= most_in_a_batch) {
+-        flush();
++        flush_at(__LINE__);
+     }
+ 
+     batch_.push_back(*prepared);
+@@ -488,10 +572,11 @@ void GpuDrawing::upload(const GsUpload& upload) {
+     make_gpu_current();
+     // It lands now, before the batch is drawn, unless the batch draws or reads its pages.
+     if (upload.pages.overlaps(drawn_pages_) || upload.pages.overlaps(read_pages_)) {
+-        flush();
++        flush_at(__LINE__);
+     }
+     gpu_.upload(upload);
+     upload.apply(vram_);
++    flush_probe.written(upload.pages);
+     written_since_copy_.add(upload.pages);
+     for (u32 page = 0; page < VramPages::count; ++page) {
+         if (upload.pages.pages.test(page) && !drawn_.pages.test(page)) {
+@@ -523,14 +608,40 @@ void GpuDrawing::load_clut(const GsClutLoad& load) {
+     const bool from_on_gpu = from != on_gpu_cluts_.end();
+     if (!load.pages.overlaps(drawn_) && !(four_bit && from_on_gpu)) {
+         if (load.pages.overlaps(drawn_pages_)) {
+-            flush();
++            flush_at(__LINE__);
+         }
+         load.apply(vram_);
++        ++flush_probe.clut_cpu;
+         return;
+     }
++    // EXPERIMENT: pages the GPU drew long ago come back to the CPU, and the load is the CPU's.
++    static const long long settle = std::getenv("PS2EMU_CLUT_SETTLE") ? std::atoll(std::getenv("PS2EMU_CLUT_SETTLE")) : 0;
++    if (settle > 0 && !(four_bit && from_on_gpu) && !load.pages.overlaps(drawn_pages_)) {
++        VramPages there;
++        there.pages = load.pages.pages & drawn_.pages;
++        bool settled = true;
++        for (std::size_t page = there.pages._Find_first(); page < VramPages::count && settled;
++             page = there.pages._Find_next(page)) {
++            settled = batches_ - page_drawn_at_[page] > static_cast<u64>(settle);
++        }
++        if (settled) {
++            ++flush_probe.brought_back;
++            bring_back(load.pages);
++            load.apply(vram_);
++            return;
++        }
++    }
++    ++flush_probe.clut_gpu;
++    {
++        VramPages there;
++        there.pages = load.pages.pages & drawn_.pages;
++        for (std::size_t page = there.pages._Find_first(); page < VramPages::count; page = there.pages._Find_next(page)) ++flush_probe.clut_page[page];
++    }
++    flush_probe.loaded(load.tex0, load.texclut, load.pages, four_bit);
++    flush_probe.clut_from_gpu += four_bit && from_on_gpu ? 1 : 0;
+     make_gpu_current();
+     if (load.pages.overlaps(drawn_pages_)) {
+-        flush();
++        flush_at(__LINE__);
+     }
+     const u32 from_slot = four_bit && from_on_gpu ? from->second.slot : GpuVram::no_slot;
+     const u32 slot = free_clut_slot();
+@@ -563,7 +674,7 @@ void GpuDrawing::bring_cluts_back() {
+     if (on_gpu_cluts_.empty()) {
+         return;
+     }
+-    flush();
++    flush_at(__LINE__);
+     std::vector<u32> slots;
+     std::vector<GsClut*> into;
+     for (const auto& [key, entry] : on_gpu_cluts_) {
+@@ -575,13 +686,28 @@ void GpuDrawing::bring_cluts_back() {
+     on_gpu_cluts_.clear();
+ }
+ 
++
++void GpuDrawing::flush_at(int line) {
++    if (!batch_.empty()) {
++        ++flush_probe.flushes[line % 1024];
++        flush_probe.primitives[line % 1024] += static_cast<long long>(batch_.size());
++    }
++    flush();
++}
++
+ void GpuDrawing::flush() {
++    const DrawProbe probe{3};
+     if (batch_.empty()) {
+         return;
+     }
+     gpu_.draw(batch_, cluts_, clut_slots_);
+     // The GPU starts on it now, so that by the time the CPU needs the results, little is left.
+     gpu_.kick();
++    ++batches_;
++    for (std::size_t page = drawn_pages_.pages._Find_first(); page < VramPages::count;
++         page = drawn_pages_.pages._Find_next(page)) {
++        page_drawn_at_[page] = batches_;
++    }
+     batch_.clear();
+     batch_primitives_.clear();
+     clut_pointers_.clear();
+diff --git a/src/gs/vulkan/gpu_drawing.h b/src/gs/vulkan/gpu_drawing.h
+index 4c6e56f..6a52e7c 100644
+--- a/src/gs/vulkan/gpu_drawing.h
++++ b/src/gs/vulkan/gpu_drawing.h
+@@ -82,6 +82,7 @@ private:
+     void load_clut(const GsClutLoad& load);
+     void bring_everything_back();
+     void flush();
++    void flush_at(int line);
+     void make_gpu_current();
+     void bring_back(const VramPages& pages);
+     // Runs a task now, or, if it needs pages the GPU has drawn or one before it is waiting,
+@@ -126,6 +127,8 @@ private:
+     std::unordered_map<const GsClut*, OnGpu> on_gpu_cluts_;
+     std::vector<u32> free_clut_slots_;
+     VramPages drawn_pages_;
++    u64 batches_ = 0; // EXPERIMENT
++    std::array<u64, VramPages::count> page_drawn_at_{};
+     VramPages read_pages_;
+ 
+     // The last primitive's buffers and texture, and their pages, which the next usually shares.
+diff --git a/src/gs/vulkan/vulkan_context.cpp b/src/gs/vulkan/vulkan_context.cpp
+index 6ea5a65..2325c94 100644
+--- a/src/gs/vulkan/vulkan_context.cpp
++++ b/src/gs/vulkan/vulkan_context.cpp
+@@ -183,6 +183,7 @@ u32 VulkanContext::memory_type(u32 type_bits, VkMemoryPropertyFlags properties)
+ 
+ void VulkanContext::wait_for(std::size_t slot) {
+     if (running_[slot]) {
++        const DrawProbe probe{0};
+         check(vkWaitForFences(device_, 1, &fences_[slot], VK_TRUE, UINT64_MAX), "vkWaitForFences");
+         check(vkResetFences(device_, 1, &fences_[slot]), "vkResetFences");
+         running_[slot] = false;
+@@ -211,7 +212,10 @@ void VulkanContext::kick() {
+     VkSubmitInfo submit{.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO,
+                         .commandBufferCount = 1,
+                         .pCommandBuffers = &buffers_[next_]};
+-    check(vkQueueSubmit(queue_, 1, &submit, fences_[next_]), "vkQueueSubmit");
++    {
++        const DrawProbe probe{1};
++        check(vkQueueSubmit(queue_, 1, &submit, fences_[next_]), "vkQueueSubmit");
++    }
+     running_[next_] = true;
+     ticket_of_[next_] = ++kicks_;
+     next_ = (next_ + 1) % slots;
+diff --git a/src/gs/vulkan/vulkan_context.h b/src/gs/vulkan/vulkan_context.h
+index 2c59bfe..c9c7a2d 100644
+--- a/src/gs/vulkan/vulkan_context.h
++++ b/src/gs/vulkan/vulkan_context.h
+@@ -1,4 +1,33 @@
+ #pragma once
++// PROBE: wall time by what the drawing thread is doing, printed at exit.
++#include <array>
++#include <atomic>
++#include <chrono>
++#include <cstdio>
++struct DrawProbe {
++    static constexpr const char* names[] = {"fence waits", "queue submits", "bring back", "flush",
++                                            "software draws", "upload jobs", "clut loads", "tasks",
++                                            "draw jobs", "finish jobs", "read back copies", "sends of changed pages"};
++    static inline std::array<std::atomic<long long>, 12> ns{};
++    static inline std::array<std::atomic<long long>, 12> count{};
++    struct Printer {
++        ~Printer() {
++            for (int i = 0; i < 12; ++i) {
++                std::fprintf(stderr, "DRAWPROBE %-24s %8.2f s  %lld times\n", names[i],
++                             static_cast<double>(ns[i].load()) / 1e9, count[i].load());
++            }
++        }
++    };
++    static inline Printer printer;
++    int kind;
++    std::chrono::steady_clock::time_point started = std::chrono::steady_clock::now();
++    explicit DrawProbe(int k) : kind{k} {}
++    ~DrawProbe() {
++        ns[kind] += std::chrono::duration_cast<std::chrono::nanoseconds>(
++                        std::chrono::steady_clock::now() - started).count();
++        ++count[kind];
++    }
++};
+ 
+ #include "common/types.h"
+ 

@@ -517,6 +517,57 @@ Exact: every frame and check is as it was. In the realtime machine:
   preparing thread has nothing in hand: a wait for drawing to finish otherwise wakes two
   sleeping threads in turn, which cost Tekken Tag, whose EE waits so 13,000 times, 8%.
 
+### The stages again, 2026-12-01: the GPU, and Gran Turismo 4's palettes
+
+With overlap looked into for both heavy scenes (overlap.md), what bounds them is their
+stages. Profiled again in the realtime machine.
+
+**The graphics side is as flat as it was.** Of its work in Shadow of the Colossus: VU1's
+compiled code two fifths, VIF1 an eighth, messages between domains an eighth, the GIF a
+twelfth, VU1's dispatch a fifteenth. Gran Turismo 4 the same with more in the GIF. Nothing in
+either stands above the rest.
+
+**The thread that draws spends most of its time off the CPU,** which a profile of the CPU
+can't show: it has 8% of the samples for 0.9 host seconds of work a guest second. Timed by
+the wall clock instead (`experiments/2026-12-01/drawing-probes.diff`), over 20 guest seconds:
+
+| The drawing thread | Shadow of the Colossus | Gran Turismo 4 |
+|---|---|---|
+| Its work in all | 19.2 s | 17.8 s |
+| Draws | 13.4 s for 27.7 million | 5.9 s for 16.0 million |
+| Uploads | 3.2 s for 119,000 | 2.4 s for 207,000 |
+| Loads of the CLUT | 0.1 s for 883,000, all on the CPU | 7.3 s for 1,160,000, all but 5,769 on the GPU |
+| Within those: batches sent | 78,000 | 228,000 |
+| and waits for the GPU to be done with one sent 16 before | 7.1 s, 62,820 of them | 4.4 s, 200,490 |
+
+- **The GPU is close to being the limit.** A batch is waited for only when the 16 before it
+  are all still running, and nearly every batch sent is waited for. `nvidia-smi` has the
+  card 72% busy in Shadow of the Colossus at 83% of real speed, and 78% in Gran Turismo 4 at
+  76%: at real speed Gran Turismo 4 would want all of it. Drawing's stage is mostly how much
+  the GPU is given to do.
+- **What cuts the batches.** Shadow of the Colossus: an upload that lands on pages the
+  batch draws or reads, 33,000 times; a draw that reads what the batch has drawn, moves the
+  target or draws what it reads, 21,000. Gran Turismo 4: the second of those 102,000 times,
+  and a load of the CLUT from pages the batch has drawn, 84,000.
+- **Gran Turismo 4 draws on the pages its palettes are on.** It points the frame buffer at
+  texture memory and draws sprites there, in a Z format 640 wide, every frame; two pages of
+  that take 700,000 of the CLUT loads. A page the GPU has drawn is the GPU's until it's read
+  back, so every load from one is a compute dispatch of its own, 58,000 a second, where
+  Shadow of the Colossus's are all a copy on the CPU. A quarter of them repeat a load whose
+  pages nothing has touched since. Reading the pages back once they've stood undrawn doesn't
+  serve: after 64 batches undrawn they come back 20,627 times and drawing takes half as long
+  again, and after 1,024 it's 227 times and no different. The sprites are real, and they
+  keep coming.
+
+**Where that leaves drawing.** In Gran Turismo 4 two fifths of the drawing thread's time is
+those loads, and what would take them off the GPU is knowing which part of a page the GPU
+drew, not only which page: a mask of a page's 32 blocks for a sprite's rectangle, so that a
+load whose own blocks weren't drawn is the CPU's. That's exact, and a mechanism. But drawing
+doesn't hold that run today: the GS waits for the drawing thread 0.1 seconds in 26, and by
+the sums in overlap.md the run is the graphics side's work and the EE's beside it. It would
+come off the longest stage and off the GPU, and show in the run only once the others are
+shorter. In Shadow of the Colossus the GS waits for drawing 2 seconds in 24.
+
 ## Where a guest second goes
 
 Step 1 of the plan below, measured on 2026-11-28 at `f45c28c` with `scripts/profile-scenes
