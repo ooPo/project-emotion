@@ -71,22 +71,40 @@ void write_word(EeState& state, u32 reg, u32 value) {
     write_gpr(state, reg, sign_extend_word(value));
 }
 
-// A branch at `address` goes from the word after it, its delay slot in the program's order.
-// That isn't always where `state.pc` points: a branch that is itself the delay slot of a taken
-// branch runs with the first one's target next, takes that as its own slot, and then goes
-// where it says from its own place, as a PS2 does (ps2autotests' cpu/ee/branchdelay).
+// Where a taken branch or jump at `address` goes. Its delay slot is the word after it, and it
+// goes on from there, wherever `state.pc` points.
+//
+// It points elsewhere when this branch is itself the delay slot of a taken branch. Not valid
+// MIPS, and a PS2 does a definite thing that depends on which of the two starts on an 8-byte
+// boundary, as the EE issues instructions in pairs (scripts/fpu-probe --set branch, forty
+// pairs of BEQ, BEQL, BC1T, BC1TL and J, all alike). The first branch's target never runs.
+// With the first on the boundary, the two in one pair, the second's target is taken after
+// the word that follows the second in memory, as if the second stood alone. With the first a
+// word past the boundary, the second's target is taken at once and nothing runs between.
+void go_to(EeState& state, u32 address, u32 target) {
+    const bool in_taken_slot = state.pc != address + 4;
+    state.in_delay_slot = true;
+    state.timing.taken = true;
+    if (!in_taken_slot) {
+        state.next_pc = target;
+    } else if ((address & 4) != 0) { // The first branch on the boundary
+        state.pc = address + 4;
+        state.next_pc = target;
+    } else {
+        state.jump_to(target);
+    }
+}
+
 void branch(EeState& state, EeInstruction in, u32 address, bool taken) {
     state.in_delay_slot = true;
     state.timing.taken = taken; // Even to the word after its slot, which addresses can't tell
     if (taken) {
-        state.next_pc = address + 4 + (static_cast<u32>(in.signed_immediate()) << 2);
+        go_to(state, address, address + 4 + (static_cast<u32>(in.signed_immediate()) << 2));
     }
 }
 
-void jump(EeState& state, u32 target) {
-    state.next_pc = target;
-    state.in_delay_slot = true;
-    state.timing.taken = true;
+void jump(EeState& state, u32 address, u32 target) {
+    go_to(state, address, target);
 }
 
 void branch_likely(EeState& state, EeInstruction in, u32 address, bool taken) {
@@ -757,9 +775,9 @@ void EeInterpreter::execute(EeState& state, EeOp op, EeInstruction in, u32 addre
         write_word(state, rd, static_cast<u32>(signed_word(state, rt) >> (rs_value & 31)));
         break;
 
-    case EeOp::Jr: jump(state, static_cast<u32>(rs_value)); break;
+    case EeOp::Jr: jump(state, address, static_cast<u32>(rs_value)); break;
     case EeOp::Jalr:
-        jump(state, static_cast<u32>(rs_value));
+        jump(state, address, static_cast<u32>(rs_value));
         link(state, rd, address);
         break;
 
@@ -886,9 +904,9 @@ void EeInterpreter::execute(EeState& state, EeOp op, EeInstruction in, u32 addre
         link(state, 31, address);
         break;
 
-    case EeOp::J: jump(state, ((address + 4) & 0xF0000000) | (in.target() << 2)); break;
+    case EeOp::J: jump(state, address, ((address + 4) & 0xF0000000) | (in.target() << 2)); break;
     case EeOp::Jal:
-        jump(state, ((address + 4) & 0xF0000000) | (in.target() << 2));
+        jump(state, address, ((address + 4) & 0xF0000000) | (in.target() << 2));
         link(state, 31, address);
         break;
     case EeOp::Beq:

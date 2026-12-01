@@ -1,12 +1,17 @@
 #!/usr/bin/env python3
-"""Holds the EE FPU's ADD.S and SUB.S to a real PS2's, where alignment and a guard bit show.
+"""Holds the EE's FPU to a real PS2's, a set of questions at a time.
 
-usage: fpu-probe [--host <address>] [--offline] [--jit] [--report <file>]
+usage: fpu-probe [--set <name>] [--host <address>] [--offline] [--jit] [--report <file>]
 
-tests/hardware/fpu_probe.c adds and subtracts 540 pairs of floats whose exponents differ by 0 to
-26, and prints each result. The PS2's answers are kept in tests/hardware/results/fpu.out.gz, so
---offline compares with those instead of asking the console again. The emulator runs the
-reference; --jit runs the playable emulator instead.
+Each set is a program that prints its answers a line each, run on the console through ps2link
+and in the emulator, and compared line by line. The PS2's answers are kept in
+tests/hardware/results, so --offline compares with those instead of asking the console again.
+The emulator runs the reference; --jit runs the playable emulator instead.
+
+  fpu     tests/hardware/fpu_probe.c: ADD.S and SUB.S over 540 pairs of floats whose exponents
+          differ by 0 to 26, where alignment and a guard bit show. The default.
+  branch  tests/hardware/fpu_branch_probe.c: how soon BC1T, BC1F and their likely forms see a
+          compare's result, 0 to 3 instructions after it.
 """
 
 import argparse
@@ -20,57 +25,70 @@ import sys
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 BUILD = os.environ.get("PS2EMU_BUILD", "release")  # Which preset's build to run
 WORK = ROOT / "build/fpuprobe"
-SOURCE = ROOT / "tests/hardware/fpu_probe.c"
-RESULTS = ROOT / "tests/hardware/results/fpu.out.gz"
 EMULATOR = ROOT / "build" / BUILD / "src/ps2emu"
 BIOS = ROOT / "bios/SCPH-39001_BIOS_V7_USA_160.BIN"
 PS2DEV = ROOT / "scripts/ps2dev"
-MARKER = "fpu_probe finished"
 EMULATED_CYCLES = 294_912_000 * 20
+# A set's program, the name its results are kept and reported under, and its lines' prefix.
+SETS = {"fpu": ("fpu_probe", "fpu", "fpu: "), "branch": ("fpu_branch_probe", "fpu-branch", "fpub: ")}
+PROGRAM, NAME, PREFIX = SETS["fpu"]
+
+
+def source():
+    return ROOT / f"tests/hardware/{PROGRAM}.c"
+
+
+def results():
+    return ROOT / f"tests/hardware/results/{NAME}.out.gz"
+
+
+def marker():
+    return f"{PROGRAM} finished"
 
 
 def build():
     WORK.mkdir(parents=True, exist_ok=True)
-    elf = WORK / "fpu_probe.elf"
-    if elf.exists() and elf.stat().st_mtime >= SOURCE.stat().st_mtime:
+    elf = WORK / f"{PROGRAM}.elf"
+    if elf.exists() and elf.stat().st_mtime >= source().stat().st_mtime:
         return
     subprocess.run([PS2DEV, "sh", "-c",
                     "mips64r5900el-ps2-elf-gcc -O2 -G0 -Wall -D_EE -I$PS2SDK/ee/include "
                     "-I$PS2SDK/common/include -T$PS2SDK/ee/startup/linkfile -L$PS2SDK/ee/lib "
-                    "-Wl,-zmax-page-size=128 tests/hardware/fpu_probe.c "
-                    "-o build/fpuprobe/fpu_probe.elf -lkernel"], cwd=ROOT, check=True)
+                    f"-Wl,-zmax-page-size=128 tests/hardware/{PROGRAM}.c "
+                    f"-o build/fpuprobe/{PROGRAM}.elf -lkernel"], cwd=ROOT, check=True)
 
 
 def parse(text):
-    """Each result, as (operation, a, b) -> result, in order, and how the run finished."""
-    results = {}
+    """Each answer, as the line's words but the last -> the last, in order, and how the run
+    finished."""
+    answers = {}
     finished = None
     for line in text.splitlines():
-        if f"{MARKER}: " in line and finished is None:
-            finished = line.split(f"{MARKER}: ", 1)[1].strip()
+        if f"{marker()}: " in line and finished is None:
+            finished = line.split(f"{marker()}: ", 1)[1].strip()
             continue
-        if "fpu: " not in line:
+        if PREFIX not in line:
             continue
-        words = line.split("fpu: ", 1)[1].split()
-        if len(words) == 4 and words[0] in ("add", "sub"):
-            results[(words[0], int(words[1], 16), int(words[2], 16))] = int(words[3], 16)
-    return results, finished
+        words = line.split(PREFIX, 1)[1].split()
+        if len(words) >= 2:
+            answers[tuple(words[:-1])] = words[-1]
+    return answers, finished
 
 
 def on_ps2(host, offline):
     if offline:
-        if not RESULTS.exists():
+        if not results().exists():
             sys.exit("no saved answer from the PS2")
-        return gzip.decompress(RESULTS.read_bytes()).decode()
+        return gzip.decompress(results().read_bytes()).decode()
     build()
     result = subprocess.run([ROOT / "scripts/ps2link", "--reset", "--host", host, "--root", WORK,
-                             "--marker", MARKER, "--timeout", "60", "fpu_probe.elf"],
+                             "--marker", marker(), "--timeout", "120", f"{PROGRAM}.elf"],
                             capture_output=True, text=True, check=False)
     text = "\n".join(line for line in result.stdout.splitlines()
-                     if "fpu: " in line or MARKER in line) + "\n"
+                     if PREFIX in line or marker() in line) + "\n"
     if parse(text)[1] is None:
         sys.exit(f"the PS2 didn't finish:\n{result.stdout}{result.stderr}")
-    RESULTS.write_bytes(gzip.compress(text.encode(), mtime=0))
+    results().write_bytes(gzip.compress(text.encode(), mtime=0))
     return text
 
 
@@ -79,8 +97,9 @@ def in_emulator(jit):
     folder = WORK / ("emulator" + ("-jit" if jit else ""))
     folder.mkdir(parents=True, exist_ok=True)
     flags = ["--software-gs"] if jit else ["--reference"]
-    result = subprocess.run([EMULATOR, *flags, "--stop-on", MARKER, "--bios", BIOS, "--elf",
-                             WORK / "fpu_probe.elf", str(EMULATED_CYCLES)], cwd=folder,
+    result = subprocess.run([EMULATOR, *flags, "--console-takes-writes", "--stop-on", marker(),
+                             "--bios", BIOS, "--elf", WORK / f"{PROGRAM}.elf",
+                             str(EMULATED_CYCLES)], cwd=folder,
                             capture_output=True, text=True, check=False)
     (folder / "log.txt").write_text(result.stdout + result.stderr)
     return result.stdout + result.stderr
@@ -89,6 +108,8 @@ def in_emulator(jit):
 def main():
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--set", default="fpu", choices=sorted(SETS))
+    parser.add_argument("--show", type=int, default=12, help="how many differences to print")
     parser.add_argument("--host", default="192.168.1.251")
     parser.add_argument("--offline", action="store_true")
     parser.add_argument("--jit", action="store_true")
@@ -96,6 +117,8 @@ def main():
                         "scripts/accuracy-status; this draws nothing")
     parser.add_argument("--report", help="add the result to this file, as a JSON line")
     options = parser.parse_args()
+    global PROGRAM, NAME, PREFIX
+    PROGRAM, NAME, PREFIX = SETS[options.set]
 
     ps2, ps2_finished = parse(on_ps2(options.host, options.offline))
     here, here_finished = parse(in_emulator(options.jit))
@@ -103,14 +126,13 @@ def main():
         if finished != "ok":
             print(f"{name}: finished {finished!r}")
     differ = [key for key, value in ps2.items() if here.get(key) != value]
-    for operation, a, b in differ[:12]:
-        print(f"DIFF {operation} {a:08x} {b:08x}: {ps2[(operation, a, b)]:08x} on the PS2, "
-              f"{here.get((operation, a, b), 0):08x} here")
-    print(f"{'ok  ' if not differ else 'DIFF'} fpu: {len(ps2) - len(differ)} of {len(ps2)} results "
-          "the same")
+    for key in differ[:options.show]:
+        print(f"DIFF {' '.join(key)}: {ps2[key]} on the PS2, {here.get(key, 'nothing')} here")
+    print(f"{'ok  ' if not differ else 'DIFF'} {NAME}: {len(ps2) - len(differ)} of {len(ps2)} "
+          "results the same")
     if options.report:
         with open(options.report, "a") as file:
-            file.write(json.dumps({"family": "timing", "suite": "fpu",
+            file.write(json.dumps({"family": "timing", "suite": NAME,
                                    "matching": len(ps2) - len(differ), "total": len(ps2),
                                    "unit": "results"}) + "\n")
 

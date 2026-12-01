@@ -3454,6 +3454,32 @@ or from what seemed natural. They'd pass forever.
 **Lesson:** a unit test written from the same reading as the code checks the reading, not
 the machine. The ones worth most here are those a console answered.
 
+### A branch in a delay slot, asked of our console: it goes by pairs, and my reading was wrong twice
+
+*Measured, 2026-12-02* ([ee-hardware.md](hardware/ee-hardware.md#instructions)). The outside
+suite's four branches in a row ended at the second target for BEQ and the fourth for BC1T.
+I'd fixed the first by the textbook pipeline, each branch's slot being whatever runs next,
+which gave the suite's answer for BEQ; and put the second down to BC1T not yet seeing the
+compare before it.
+
+Both wrong. Asked directly, 128 ways, a branch sees a compare's result at once. And two
+branches in a row, forty ways, never run the first one's target at all, which the textbook
+model has running as the second's slot: with the pair on an 8-byte boundary the second
+behaves as if alone, and a word off it the second's target is taken with nothing between.
+The kind of branch makes no difference; where the pair sits does. The suite's BEQ and BC1T
+differ because its two functions put their chains at different places, not because the
+instructions differ.
+
+The textbook fix had passed the suite's test by landing on the right target for the wrong
+reason. With the measured rule in, that test fails again, on what four in a row do, which
+two in a row don't settle.
+
+One case hung the console: J with a branch in its delay slot. `scripts/ps2link --reset`
+brought it back.
+
+**Lesson:** a test that reports one number can be passed by the wrong mechanism. The probe
+marks which instructions ran, and that showed in one run what the final target had hidden.
+
 ## Still unexplained
 
 Each part's open questions are kept with what's known of it:

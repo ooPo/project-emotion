@@ -2,11 +2,11 @@
 
 Every finding of the hardware pages, a line each, under the section that has it. Written by `scripts/hardware-index` from the pages themselves: don't edit it by hand. What isn't understood is in each page's "Open" list, and which findings were looked for elsewhere is in [README.md](README.md#what-was-looked-for-elsewhere).
 
-261 findings in all.
+262 findings in all.
 
 ## The EE
 
-[ee-hardware.md](ee-hardware.md), 34 findings.
+[ee-hardware.md](ee-hardware.md), 35 findings.
 
 **[Identity and reset](ee-hardware.md#identity-and-reset)**
 - PRId and FCR0 both read `0x2E20`
@@ -21,7 +21,8 @@ Every finding of the hardware pages, a line each, under the section that has it.
 - `LQ` and `SQ` can't be misaligned
 - `PABSH` and `PABSW` saturate
 - `PDIVBW` divides four words by one signed halfword
-- A branch in a taken branch's delay slot runs, and goes from its own address
+- A taken branch in a taken branch's delay slot: the first one's target never runs
+- A branch on the FPU's condition sees a compare's result at once
 - SA is a count of bytes, 0 to 15
 - `PHMADH` and `PHMSBH` leave a by-product in HI and LO
 - Small slips

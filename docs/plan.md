@@ -69,7 +69,7 @@ All are built as far as the table says; what each left undone is under "Open" be
 | M7 | Speed and extensions | The EE JIT, held to the interpreter by differential tests |
 | M8 | The PS2 as a network | Units on their own clocks that meet only at links, in place of a global clock ([history/starting-over.md](history/starting-over.md)) |
 | M9 | Several times real speed | The VU JIT, the Vulkan GS, linked blocks, the IR and its AArch64 back end, VU1's programs compiled whole, the realtime machine and its ten licences ([speed.md](speed.md)) |
-| M10 | Held to the hardware | Probes for the GS, GIF, VIF, VUs, IPU, IOP, SPU2 and the CPUs' timing, 269 suites of the console's answers kept, 181 matched fully ([accuracy-status.md](accuracy-status.md)) |
+| M10 | Held to the hardware | Probes for the GS, GIF, VIF, VUs, IPU, IOP, SPU2 and the CPUs' timing, 270 suites of the console's answers kept, 182 matched fully ([accuracy-status.md](accuracy-status.md)) |
 | M11 | Three layers | The reference, the playable emulator held to it by outcomes, and the EE's measured timing ([layers.md](layers.md)) |
 
 ## Open
@@ -108,10 +108,13 @@ the "Open" section of its page in `hardware/`.
   DMACINTEN's reset value; the IOP's timer gates.
 - The display registers, whose output can't be read back over ps2link.
 - What ps2autotests found on 2026-12-02 (`scripts/autotests`, 13 of 55 EE tests still
-  differing in the reference):
-  - The EE: BC1T straight after a compare, which on a PS2 doesn't yet see the compare's
-    result (`cpu/ee_fpu/branchdelay`: how many instructions or cycles later it does wants a
-    probe on this project's console); the performance counters (PCCR, PCR0 and PCR1),
+  differing in the reference, 14 since the two-branch rule):
+  - The EE: three or four branches in a row, each the last one's delay slot, which end
+    where the two-branch rule measured on our console doesn't say (`cpu/ee/branchdelay` and
+    `cpu/ee_fpu/branchdelay`, both differing since that rule went in; a probe of longer
+    chains could hang the console, as J with a branch in its slot did, so it waits to be
+    agreed);
+    the performance counters (PCCR, PCR0 and PCR1),
     unmodelled; MADD.S and MSUB.S, 66 lines of `cpu/ee_fpu/muldiv`: zeros of either sign,
     the largest exponent, and what the product keeps before the sum, which wants
     `scripts/fpu-probe` taught the two.

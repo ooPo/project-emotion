@@ -63,11 +63,20 @@ All *manual*, and none of it the way a MIPS programmer would expect:
   *Observed* in ps2autotests' recorded output (`cpu/ee_simd/muldiv`): by zero, HI holds the
   dividend's 32 bits, not 16 of them sign-extended, which is what the manual's wording
   suggests and this page used to say.
-- **A branch in a taken branch's delay slot runs, and goes from its own address.** *Observed*
-  (`cpu/ee/branchdelay`). Not valid MIPS, and definite on a PS2: the second branch runs as
-  the first's slot, the first's target runs as the second's slot, and then the second's
-  target. A step that works a branch's target out from "the next instruction" gets it wrong
-  just there.
+- **A taken branch in a taken branch's delay slot: the first one's target never runs.**
+  *Measured* (`scripts/fpu-probe --set branch`, forty pairs of BEQ, BEQL, BC1T, BC1TL and J
+  as either branch, 2026-12-02). Not valid MIPS, and definite on a PS2, by which of the two
+  starts on an 8-byte boundary, since the EE issues instructions in pairs. With the first on
+  the boundary, both in one pair, the second's target is taken after the one instruction
+  that follows the second in memory, as if the second stood alone. With the first a word
+  past the boundary, the second's target is taken at once and nothing runs between. The kind
+  of branch changes nothing. Longer chains aren't measured, and don't follow from this:
+  ps2autotests' four in a row end at the second, the fourth and the second target for BEQ,
+  BC1T and BC1TL (`cpu/ee/branchdelay`, `cpu/ee_fpu/branchdelay`), where this rule alone
+  gives the third. J with a branch in its delay slot hung the console and isn't in the probe.
+- **A branch on the FPU's condition sees a compare's result at once.** *Measured* (the same
+  probe, 128 cases): BC1T, BC1F and their likely forms 0 to 3 instructions after a compare
+  that changes the condition or doesn't, on a boundary or off it, all take the new one.
 - **SA is a count of bytes, 0 to 15.** *Observed* (`cpu/ee_simd/funnel`). MFSA reads back
   what MTSA wrote cut to four bits, MTSAB's count of bytes, and twice MTSAH's count of
   halfwords; QFSRV shifts by eight times it.
