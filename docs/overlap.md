@@ -452,3 +452,26 @@ better than SotC's do, but the count of stops changes in a quarter of frames, an
 handler's answer has to meet the stop it's for: sent ahead by time, it would arrive before
 VIF1 had stalled and be lost. It needs the answers queued by which stop they answer, not when.
 That's a second design, after this one has shown what overlap is worth.
+
+**Traced on 2026-12-01,** the way Shadow of the Colossus was for its second stage
+(`scripts/profile-phases`, then `experiments/models/overlap_trace.py`), 8 guest seconds of the
+realtime machine, where none of its lists fly:
+
+| Of the run | Gran Turismo 4 | Shadow of the Colossus, its list flying and ahead |
+|---|---|---|
+| The EE and the graphics side both working | 31% | 47% |
+| The graphics side alone | 34% | 36% |
+| The EE alone | 30% | 10% |
+| Neither | 5% | 7% |
+
+Here the two sides do take turns: each works alone for a third of the run. All but a
+thirtieth of the graphics side's time alone is the EE held behind it (33% of the run), and
+the EE waits on nothing else to speak of: the IOP 2%, reads of the graphics side and the GS
+1% each. Were the two only to overlap, the run would be the longer of them, the graphics
+side's 65%: a third shorter, where the same sum for Shadow of the Colossus leaves a sixth.
+
+What the turns are isn't measured yet. The likely shape, to be counted before anything is
+designed: at each of the 81 stops VIF1 stalls until the EE's handler lets it go on, and the
+interrupt reaches the EE a lookahead after the stop, 16,384 cycles, so the graphics side
+stands still for that long and the handler's own time while the EE works through it; and
+between stops the graphics side's work is dense, and the EE, a lookahead ahead, is held.
