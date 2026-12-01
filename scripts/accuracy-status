@@ -69,13 +69,15 @@ FAMILIES = {
     "timing": ("CPUs", "the EE's and the IOP's own work, loops of an instruction or a few timed "
                "on the console, each test close when within 0.1 cycles or 10%; round trips "
                "between them over the SIF, each close when its median is within 10%; and the EE "
-               "FPU's additions and subtractions, bit for bit, and its branches after a "
-               "compare and in another branch's delay slot",
+               "FPU's additions and subtractions, bit for bit, its branches after a "
+               "compare and in another branch's delay slot, and the scratchpad channels' "
+               "address registers",
                [["scripts/ee-timing"], ["scripts/iop-timing"], ["scripts/sif-probe"],
                 ["scripts/fpu-probe"], ["scripts/fpu-probe", "--set", "branch"],
-                ["scripts/fpu-probe", "--set", "arithmetic"]], ""),
+                ["scripts/fpu-probe", "--set", "arithmetic"],
+                ["scripts/fpu-probe", "--set", "scratchpad"]], ""),
 }
-TIMING_SUITES = ["ee-timing", "iop-timing", "sif-latency", "fpu", "fpu-branch", "fpu-arithmetic"]
+TIMING_SUITES = ["ee-timing", "iop-timing", "sif-latency", "fpu", "fpu-branch", "fpu-arithmetic", "spr"]
 VIF_SUITES = ["vpu-stat"]  # Kept without the vif- prefix
 
 # The suites that measure when things happen, with how many of each one's tests the playable

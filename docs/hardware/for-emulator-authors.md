@@ -10,7 +10,7 @@ Four things to know first.
 - **One console.** Everything was measured on a single SCPH-30001 (GS revision 0x15, BIOS
   v1.10; [the console](README.md#the-console)). A table or a constant may be that machine's
   and not every PS2's. Nothing has been checked on a second.
-- **The console's answers are in the repository,** in `tests/hardware/results`, 272 suites of
+- **The console's answers are in the repository,** in `tests/hardware/results`, 273 suites of
   them, with the commands that asked for each. Every script below takes `--offline` to compare
   an emulator's replay with them, no console needed, and without it asks a PS2 running
   ps2link again. The file formats are in

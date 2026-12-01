@@ -154,7 +154,7 @@ questions and whose console aren't this project's. The collection is cloned into
 `build/autotests` the first time and nothing of it is committed. The 55 tests for the EE take
 a minute in the playable machine (`--playable`) and a few in the reference; the 23 for the IOP,
 which ps2link's loader starts, aren't run. On 2026-12-02 the reference gives the PS2's output
-for 45 and the playable machine for 44; [plan.md](plan.md) lists what the rest found. The
+for 47 and the playable machine for 46; [plan.md](plan.md) lists what the rest found. The
 tests print through ps2link's console driver, so they run with `--console-takes-writes`: the
 BIOS's own driver reports nothing written, and its file service then drops the rest of any
 write that doesn't start on a 16-byte boundary. It isn't part of `scripts/check`, since it
@@ -216,6 +216,7 @@ its console output, and stops at a marker line.
 | `scripts/vu-probe` | `tests/hardware/vu_probe.c` | VU1: when Q, P and flags become visible, WAITQ and WAITP, data hazards, the random numbers |
 | `scripts/fpu-probe` | `tests/hardware/fpu_probe.c` | The FPU's ADD.S and SUB.S over operands whose exponents differ by 0 to 26, bit for bit: one guard bit |
 | `scripts/fpu-probe --set branch` | `tests/hardware/fpu_branch_probe.c` | Branches after a compare, and two to four branches in each other's delay slots |
+| `scripts/fpu-probe --set scratchpad` | `tests/hardware/spr_probe.c` | The scratchpad's DMA channels: the bits SADR and MADR keep, and where a transfer goes when written with more |
 | `scripts/fpu-probe --set arithmetic` | `tests/hardware/fpu_div_probe.c` | MADD.S and its relatives with their flags, sums at every alignment and where they underflow, and MUL.S's last bit: 59,250 cases from a fixed generator, asked through a file |
 | `scripts/ee-probe` | `tests/hardware/ee_probe.c` | PRId, FCR0, INT0's and INT1's delays, polls of I_STAT and D_STAT, the registers no manual names, the scratchpad's transfers and how long a DMAC access waits for one |
 | `scripts/gif-probe` | `tests/hardware/gif_probe.c` | The GIF's arbitration when PATH3 stops in the middle of an IMAGE packet |

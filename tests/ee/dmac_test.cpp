@@ -389,6 +389,30 @@ TEST_CASE("a channel with no peer stays busy") {
     CHECK((rig.ps2.bus.read<u32>(0x1000C800) & chcr_start) != 0);
 }
 
+// As our console keeps them (scripts/fpu-probe --set scratchpad).
+TEST_CASE("the scratchpad's channels keep whole quadwords of SADR, and MADR without its top bit") {
+    Ps2 ps2 = make_ps2();
+    constexpr u32 to_scratchpad = 0x1000D400;
+    constexpr u32 madr = 0x10;
+    constexpr u32 sadr = 0x80;
+
+    ps2.bus.write<u32>(to_scratchpad + sadr, 0x81234028);
+    CHECK(ps2.bus.read<u32>(to_scratchpad + sadr) == 0x20);
+    ps2.bus.write<u32>(to_scratchpad + sadr, 0x3FFF);
+    CHECK(ps2.bus.read<u32>(to_scratchpad + sadr) == 0x3FF0);
+
+    // Memory, though the bit means the scratchpad on other channels.
+    ps2.bus.write<u32>(0x1000, 0xB0B0B0B0);
+    ps2.bus.write<u32>(0x1000E000, 1);
+    ps2.bus.write<u32>(to_scratchpad + madr, 0x80001004);
+    CHECK(ps2.bus.read<u32>(to_scratchpad + madr) == 0x1000);
+    ps2.bus.write<u32>(to_scratchpad + 0x20, 1);
+    ps2.bus.write<u32>(to_scratchpad + sadr, 0x100);
+    ps2.bus.write<u32>(to_scratchpad, 0x100);
+    CHECK(ps2.bus.read<u32>(to_scratchpad + 0x20) == 0);
+    CHECK(ps2.ee.state().scratchpad[0x100] == 0xB0);
+}
+
 TEST_CASE("DMA moves data between memory and the scratchpad, through SADR") {
     Ps2 ps2 = make_ps2();
     constexpr u32 d_ctrl = 0x1000E000;

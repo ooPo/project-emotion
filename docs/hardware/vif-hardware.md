@@ -144,6 +144,12 @@ and REF tags reaching outside it.
   2,500 cycles later, at about 2.5 cycles a quadword either way; and two transfers set up back to
   back, as Final Fantasy X does, both land whole. (The R5900's loads don't wait for their result
   until it's used, which hid this at first.)
+- **SADR keeps whole quadwords within the scratchpad, and these channels' MADR no top bit.**
+  *Measured* (`scripts/fpu-probe --set scratchpad`, 2026-12-02, 58 results). SADR reads back
+  as what was written and `0x3FF0`, so a transfer always starts on a quadword and
+  `0x81234028` is `0x20`. MADR on channels 8 and 9 reads back and `0x7FFFFFF0`: the top bit,
+  which on other channels means the scratchpad, is dropped, and a transfer started with it
+  goes to and from memory.
 - **The same for the channel feeding the MFIFO.** *Measured:* with a ring of 256 quadwords and 32
   to write, a read of QWC 48 cycles after the start returns 0, about 100 cycles later.
 

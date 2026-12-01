@@ -17,6 +17,9 @@ The emulator runs the reference; --jit runs the playable emulator instead.
           flags each leaves, ADD.S and SUB.S at every alignment and at both ends of the range,
           and MUL.S where its last bit shows. The cases come from a fixed generator below, and
           only the console's answers are kept.
+  scratchpad  tests/hardware/spr_probe.c, not the FPU's but a program of the same kind: which
+          bits of SADR and MADR the scratchpad's DMA channels keep, and where a transfer goes
+          when either was written with more.
 """
 
 import argparse
@@ -38,7 +41,8 @@ PS2DEV = ROOT / "scripts/ps2dev"
 EMULATED_CYCLES = 294_912_000 * 20
 # A set's program, the name its results are kept and reported under, and its lines' prefix.
 SETS = {"fpu": ("fpu_probe", "fpu", "fpu: "), "branch": ("fpu_branch_probe", "fpu-branch", "fpub: "),
-        "arithmetic": ("fpu_div_probe", "fpu-arithmetic", "")}
+        "arithmetic": ("fpu_div_probe", "fpu-arithmetic", ""),
+        "scratchpad": ("spr_probe", "spr", "spr: ")}
 PROGRAM, NAME, PREFIX = SETS["fpu"]
 
 

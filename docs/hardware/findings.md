@@ -2,7 +2,7 @@
 
 Every finding of the hardware pages, a line each, under the section that has it. Written by `scripts/hardware-index` from the pages themselves: don't edit it by hand. What isn't understood is in each page's "Open" list, and which findings were looked for elsewhere is in [README.md](README.md#what-was-looked-for-elsewhere).
 
-270 findings in all.
+271 findings in all.
 
 ## The EE
 
@@ -110,7 +110,7 @@ Every finding of the hardware pages, a line each, under the section that has it.
 
 ## The VIFs, the GIF and DMA
 
-[vif-hardware.md](vif-hardware.md), 33 findings.
+[vif-hardware.md](vif-hardware.md), 34 findings.
 
 **[The registers](vif-hardware.md#the-registers)**
 - The GIF's, VIF0's and VIF1's registers share one 4 KB page
@@ -134,6 +134,7 @@ Every finding of the hardware pages, a line each, under the section that has it.
 
 **[The scratchpad's channels](vif-hardware.md#the-scratchpads-channels)**
 - A scratchpad transfer holds the bus, and the EE's access to any DMAC register waits for it
+- SADR keeps whole quadwords within the scratchpad, and these channels' MADR no top bit
 - The same for the channel feeding the MFIFO
 
 **[The interrupt bit](vif-hardware.md#the-interrupt-bit)**

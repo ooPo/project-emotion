@@ -824,12 +824,20 @@ void EeDmac::write(u32 address, unsigned, u128 value) {
                 }
                 break;
             }
-            case reg_madr: channel.madr = written; break;
+            case reg_madr:
+                // The scratchpad's own channels keep neither MADR's top bit, which elsewhere
+                // means the scratchpad, nor its low four: their other end is always memory
+                // (scripts/fpu-probe's scratchpad set). The other channels aren't measured.
+                channel.madr = i == channel_from_scratchpad || i == channel_to_scratchpad
+                                   ? written & 0x7FFFFFF0
+                                   : written;
+                break;
             case reg_qwc: channel.qwc = written & 0xFFFF; break;
             case reg_tadr: channel.tadr = written; break;
             case reg_asr0: channel.asr0 = written; break;
             case reg_asr1: channel.asr1 = written; break;
-            case reg_sadr: channel.sadr = written; break;
+            // Whole quadwords within the scratchpad, and nothing else (the same set).
+            case reg_sadr: channel.sadr = written & scratchpad_mask & ~15u; break;
             default: break;
             }
             return;
