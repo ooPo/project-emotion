@@ -3176,6 +3176,23 @@ every frame the same ([speed.md](speed.md), "The EE held by a GS that had nothin
 happen first, is known more finely than whether a mask bit is set; and the count of how often
 the EE was held behind each domain had been printed in every run's statistics for weeks.
 
+### A trace that started on one clock and ended on another
+
+*Observed.* `scripts/profile-phases` found Shadow of the Colossus's EE held 2% of the time
+where the run's own statistics said 43%, and for a day the tool was set aside for that scene.
+Nine in ten of the trace's events had a negative length. When the clock was given a cheap
+reading of the host's time, from the processor's cycle counter at a rate measured over a
+millisecond, the start of each wait came from it, and the end, written by the trace, still
+came from the steady clock. The two part by up to a thousandth: milliseconds in a few
+seconds, against waits of microseconds. The tool, looking for the wait a sample fell in,
+passed over every one that ended before it began. Gran Turismo 4's figures had come out
+near right, the drift going the other way in that run. A trace now reads the steady clock
+at both ends ([speed.md](speed.md), "Looking again").
+
+**Lesson:** a tool that disagrees with a count is a bug to find, not a tool to set aside;
+the sum of its own events against the run's length would have shown it in a minute. And two
+readings of "the same" time are two clocks unless they come from one call.
+
 ## Still unexplained
 
 Each part's open questions are kept with what's known of it:

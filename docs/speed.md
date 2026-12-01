@@ -193,15 +193,38 @@ domains were doing then, over 12 guest seconds:
 | Graphics side | holding the EE 36% | beside it 32% | waiting 32% |
 | GS | holding the EE 1% | beside it 44% | waiting 55% |
 
+(Those were taken with a trace whose times were wrong, as below. Taken again on 2026-11-30,
+with the outer products and the image runs in: the EE alone 23%, beside 46%, held 31%; the
+graphics side holding it 31%, beside 33%, waiting 35%; the GS holding it under 1%. The same
+picture.)
+
 For over a third of the run the EE waits and the graphics side works. That's the stops: the
 EE can't pass a VIF1 that may interrupt it. So in that third, what the graphics side does is
 the run, second for second, whatever its stage's total is. What it's doing then: VU1's
 compiled code 45%; **VU arithmetic done in C++ 14%**, the outer product (5.4%), square roots
 and divisions, called out of the compiled code; the GIF 11%; VIF1 9%; VU1's dispatch 8%.
 
-**For Shadow of the Colossus the tool and the run's own statistics disagree,** the tool
-finding the EE held 2% of the time and the statistics 43%; the statistics fit everything else
-measured, so the tool's reading of that scene's trace is wrong somewhere and isn't used.
+**For Shadow of the Colossus the tool and the run's own statistics disagreed,** the tool
+finding the EE held 2% of the time and the statistics 43%. Found on 2026-11-30: since the
+clock began reading the host's time from the processor's cycle counter (`HostTime`), a
+trace's events started on that time and ended on the steady clock's. The two drift apart by
+up to a part in a thousand, milliseconds in a run of seconds, and most waits last
+microseconds: nine events in ten of that scene's trace ended before they began, and the tool
+passed them over. Which way and how far they drift is settled anew each run, which is why
+Gran Turismo 4's table came out near right. A trace now takes the steady clock for both ends,
+which is also what the profiler's samples are set beside. With that, over 12 guest seconds:
+
+| Shadow of the Colossus | | | |
+|---|---|---|---|
+| EE | alone 11% | beside the graphics side 56% | held 33% |
+| Graphics side | holding the EE 39% | beside it 46% | waiting 15% |
+| GS | holding the EE 2% | beside it 32% | waiting 66% |
+
+The statistics of the same run have the EE waiting 42% and held 6.9 seconds of 17.3; the
+tool's third is of a thread that also loaded the state. What the graphics side does while it
+holds the EE: VU1's compiled code 51%, VIF1 14% (the whole UNPACKs 7%), the GIF 8%, VU1's
+dispatch 7%, messages between domains 6%. Nothing in it stands out as the outer product did
+in Gran Turismo 4: it is the scene's vertex work, at the pace compiled code goes.
 
 What it comes to: the stage table says which thread is longest, and this says which of its
 work is on the path. In Gran Turismo 4 that's a third of the run, and the arithmetic VU1 does

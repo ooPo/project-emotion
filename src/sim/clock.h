@@ -183,12 +183,17 @@ private:
     bool timing_ = false; // Host time goes into the stats; always while tracing
 
     // The host's time, while timing, and how long since `started` was taken: read at every step
-    // of every domain, so by HostTime, which is cheap.
+    // of every domain, so by HostTime, which is cheap. A trace takes the steady clock itself:
+    // its times are set beside a profiler's, and HostTime drifts from it by milliseconds in
+    // seconds, more than most waits last.
     std::chrono::steady_clock::time_point host_now() const {
+        if (tracing_) {
+            return std::chrono::steady_clock::now();
+        }
         return timing_ ? HostTime::now() : std::chrono::steady_clock::time_point{};
     }
     std::chrono::nanoseconds host_since(std::chrono::steady_clock::time_point started) const {
-        return timing_ ? HostTime::now() - started : std::chrono::nanoseconds{};
+        return host_now() - started;
     }
     std::string trace_path_;
     std::chrono::steady_clock::time_point trace_epoch_;
