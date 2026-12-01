@@ -3263,6 +3263,21 @@ stopped. And the first conclusion drawn from the mark, that the renderer was the
 thing left for us, was another emulator's proportions read as ours; an hour's bound, the
 drawing switched off, said otherwise before anything was designed on it.
 
+### Real speed in the heavy scenes isn't behind any one door
+
+*Measured, 2026-12-01* ([speed.md](speed.md), the two bounds after "The yardstick"). Work
+switched off in the realtime machine, one part after another: all drawing, 96% of real speed
+in Shadow of the Colossus and 86% in Gran Turismo 4; then what VU1 kicks, 104% and 94%; then
+VU1's programs themselves, 135% and 124%, with the EE the limit. Expected was that one of
+them, the renderer or the graphics side, would turn out to be most of the distance to
+PCSX2's 213% and 512%. Each is a part. And VU1's programs cost the same 0.44 host seconds a
+guest second in both scenes, which is PCSX2's figure for Shadow of the Colossus and three
+times its figure for Gran Turismo 4.
+
+**Lesson:** switching a part off takes an hour and bounds everything that could ever be
+done to it. Three of those in a day settled what a week of building towards one of them
+hadn't.
+
 ## Still unexplained
 
 Each part's open questions are kept with what's known of it:

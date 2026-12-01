@@ -219,6 +219,47 @@ behind the CPUs' side in any order of work. Palette loads and uploads alone are 
 0.67 of the drawing thread's stage with no primitive drawn, which is the work the stage
 profile found in Gran Turismo 4.
 
+### The graphics side's work switched off, bounded 2026-12-01
+
+After the renderer, the other thing the yardstick pointed at: PCSX2's graphics side moves
+data in bulk and keeps no time, and does a third to a sixth of ours' work. Bounded the same
+way, with drawing already off so that pictures don't matter
+(`experiments/2026-12-01/no-vu1-bound.diff`): what VU1 kicks dropped before the GIF reads it
+(`PS2EMU_NO_PATH1`), and then VU1's programs not run at all (`PS2EMU_NO_VU1`), VIF1 still
+unpacking, stalling and interrupting as it does. Both games go on, at the same pictures a
+second and to the same milestone.
+
+| Realtime, drawing off, 20 guest seconds | Shadow of the Colossus | Gran Turismo 4 |
+|---|---|---|
+| Drawing off alone | 95.5%; EE 0.46, graphics side 0.90*, GS 0.36 | 85.8%; 0.69, 0.75*, 0.63 |
+| and VU1's kicks dropped | 103.5%; 0.48, 0.79*, 0.13 | 93.7%; 0.68*, 0.67, 0.47 |
+| and VU1's programs not run | 135.1%; 0.68*, 0.35, 0.19 | 123.6%; 0.71*, 0.23, 0.45 |
+
+Which splits the graphics side's stage three ways, in host seconds a guest second:
+
+| | Shadow of the Colossus | Gran Turismo 4 | PCSX2's thread for it |
+|---|---|---|---|
+| VU1's programs themselves | 0.44 | 0.44 | 0.41 and 0.13, kicks included |
+| What they kick, through the GIF | 0.11 | 0.08 | |
+| VIF1, DMA and the rest | 0.35 | 0.23 | On its EE's thread |
+
+What it says:
+
+- **With drawing and all of VU1's work free, the scenes run at 135% and 124%,** and the EE
+  is then the longest stage at about 0.7. That's the ceiling over everything on the
+  graphics side and the GS together; nothing real reaches it, since VU1's programs have to
+  run somewhere.
+- **No one of the three gets a scene to real speed.** Drawing free: 96% and 86%. On top of
+  that, the kicks free: 104% and 94%. Real speed with pictures needs drawing cheaper, the
+  graphics side cheaper and VU1 working beside the EE and not ahead of it in turn, all at
+  once: a machine built another way, not a licence on this one.
+- **In Shadow of the Colossus our VU1 is level with PCSX2's,** 0.44 and its kicks 0.11
+  against 0.41. The excess there is VIF1 and the machinery of keeping its time, 0.35, for
+  work PCSX2 does inside its EE's 0.40.
+- **In Gran Turismo 4 our VU1 takes three times PCSX2's,** 0.44 against 0.13. That's a
+  particular thing and not the design's grain, and it hasn't been looked into: the one lead
+  here that is small enough to follow.
+
 ## Stages
 
 Since 2026-11-29 a change is weighed by what it takes off its own stage as well as by what it

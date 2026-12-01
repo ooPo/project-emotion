@@ -120,11 +120,14 @@ the "Open" section of its page in `hardware/`.
   themselves in Shadow of the Colossus (the graphics side 0.92, drawing 0.91, the GPU about
   three quarters busy), and in Gran Turismo 4 the turns its EE and graphics side take, which
   need a second design ([overlap.md](overlap.md)).
-- The CPUs' side in the realtime machine: by PCSX2 on this host our EE and graphics side do
-  2.7 and 5.7 times the work of its EE and VU1 in the two heavy scenes, and with drawing
-  switched off entirely the scenes still run at 96% and 86%, held by the graphics side
-  ([speed.md](speed.md), "The yardstick"). A second renderer is bounded at 13% and 12% and
-  isn't the lever.
+- Real speed in the two heavy scenes, which by three bounds on 2026-12-01 no one change
+  gives: drawing free is 96% and 86%, and with all of VU1's work free as well 135% and 124%,
+  the EE then the limit. It needs cheaper drawing, a cheaper graphics side and VU1 beside
+  the EE together, which is another machine and not a licence
+  ([speed.md](speed.md), "The yardstick" and the two bounds after it).
+- Gran Turismo 4's VU1 programs, which cost three times what PCSX2's whole VU1 thread does
+  (0.44 host seconds a guest second against 0.13), where Shadow of the Colossus's are level:
+  not looked into.
 - Gran Turismo 4's palettes loaded on the CPU when the GPU drew elsewhere on their pages, by
   tracking what was drawn by block and not by page: exact, two fifths of that scene's drawing
   thread, and not yet in its run ([speed.md](speed.md), "The stages again").

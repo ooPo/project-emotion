@@ -1,0 +1,49 @@
+diff --git a/src/gif/gif.cpp b/src/gif/gif.cpp
+index 46d5250..8127aa1 100644
+--- a/src/gif/gif.cpp
++++ b/src/gif/gif.cpp
+@@ -1,5 +1,7 @@
+ #include "gif/gif.h"
+ 
++#include <cstdlib>
++
+ #include "common/bits.h"
+ #include "common/usage.h"
+ 
+@@ -210,6 +212,11 @@ bool Gif::take_directly(u32 path, const u128& quadword) {
+     if (!can_take_directly(path)) {
+         return false;
+     }
++    // A bound, not a feature: PS2EMU_NO_PATH1 drops what VU1 kicks.
++    static const bool no_path1 = std::getenv("PS2EMU_NO_PATH1") != nullptr;
++    if (no_path1 && path == path1) {
++        return true;
++    }
+     active_path_ = path;
+     transfer(quadword);
+     return true;
+diff --git a/src/vif/vif.cpp b/src/vif/vif.cpp
+index 4aa6466..674d507 100644
+--- a/src/vif/vif.cpp
++++ b/src/vif/vif.cpp
+@@ -1,5 +1,7 @@
+ #include "vif/vif.h"
+ 
++#include <cstdlib>
++
+ #include "common/bits.h"
+ #include "common/usage.h"
+ 
+@@ -385,6 +387,12 @@ void Vif::start_core(std::optional<u32> address) {
+     itop_ = itops_;
+     core_.set_tops(top_, itop_);
+ 
++    // A bound, not a feature: PS2EMU_NO_VU1 leaves VU1's programs unrun.
++    static const bool no_vu1 = std::getenv("PS2EMU_NO_VU1") != nullptr;
++    if (no_vu1 && index_ == 1) {
++        return;
++    }
++
+     const Tick delay = word_time_ - scheduler_.now() + program_start_delay;
+     // In a span the program runs here and now; if it ends in its burst, the pump goes on.
+     if (span_cycles_ != 0 && core_.can_start_whole() &&
