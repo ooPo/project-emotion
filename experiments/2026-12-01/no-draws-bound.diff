@@ -1,0 +1,48 @@
+diff --git a/src/gs/vulkan/gpu_drawing.cpp b/src/gs/vulkan/gpu_drawing.cpp
+index e903746..ebc4ad1 100644
+--- a/src/gs/vulkan/gpu_drawing.cpp
++++ b/src/gs/vulkan/gpu_drawing.cpp
+@@ -1,5 +1,7 @@
+ #include "gs/vulkan/gpu_drawing.h"
+ 
++#include <cstdlib>
++
+ #include "common/bits.h"
+ #include "common/host_time.h"
+ #include "common/thread_name.h"
+@@ -141,15 +143,35 @@ void GpuDrawing::prepare(const std::stop_token& stop) {
+     }
+ }
+ 
++// A bound, not a feature: PS2EMU_NO_DRAWS=1 drops every primitive before it's made ready or
++// drawn; 2 drops uploads and CLUT loads as well.
++static int no_draws() {
++    static const int level = [] {
++        const char* text = std::getenv("PS2EMU_NO_DRAWS");
++        return text ? std::atoi(text) : 0;
++    }();
++    return level;
++}
++
+ void GpuDrawing::submit(const GsPrimitive& primitive, std::shared_ptr<const GsClut> clut) {
++    if (no_draws() >= 1) {
++        return;
++    }
+     enqueue({Job::Kind::draw, primitive, std::move(clut), nullptr, nullptr});
+ }
+ 
+ void GpuDrawing::submit(std::shared_ptr<const GsUpload> upload) {
++    if (no_draws() >= 2) {
++        return;
++    }
+     enqueue({Job::Kind::upload, {}, nullptr, std::move(upload), nullptr});
+ }
+ 
+ void GpuDrawing::submit(std::shared_ptr<const GsClutLoad> load) {
++    if (no_draws() >= 2) {
++        *load->to = *load->from;
++        return;
++    }
+     enqueue({Job::Kind::clut_load, {}, nullptr, nullptr, std::move(load)});
+ }
+ 

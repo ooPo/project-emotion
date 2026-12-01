@@ -165,13 +165,15 @@ What it says:
 
 - **The mark is twice real speed in Shadow of the Colossus and five times in Gran Turismo
   4,** with PCSX2 as it ships. Ours is at two fifths and a seventh of that.
-- **Most of that distance is the renderer's kind.** With its software renderer, which draws
-  by rules as ours does, PCSX2 runs Shadow of the Colossus at 66% on three threads and about
-  real speed on seven: slower than our realtime machine, or level with it. Its Vulkan
+- **For PCSX2, the renderer's kind is most of its speed.** With its software renderer, which
+  draws by rules as ours does, it runs Shadow of the Colossus at 66% on three threads and
+  about real speed on seven: slower than our realtime machine, or level with it. Its Vulkan
   renderer rasterises on the GPU's own hardware, for an eighth and a fiftieth of the GPU
-  time ours takes (ours from how busy the GPU is at the speed it runs), and by default with blending it calls "basic" for Gran Turismo 4.
-  That is the third of the plan's directions, two renderers on purpose, and by this the
-  largest thing left.
+  time ours takes (ours from how busy the GPU is at the speed it runs), and by default with
+  blending it calls "basic" for Gran Turismo 4.
+- **For us it isn't, as bounded the same day** ("A renderer that costs nothing", below): with
+  every draw dropped our two scenes gain 9% and 6%, and with uploads and palette loads
+  dropped too, 13% and 12%. A fast renderer pays PCSX2 because its CPUs' side is fast.
 - **On the CPUs' side ours does 2.7 times the work in Shadow of the Colossus and 5.7 times
   in Gran Turismo 4:** the EE and the graphics side together, 1.48 and 1.60 host seconds a
   guest second against 0.55 and 0.28. In Shadow of the Colossus our EE alone is about level
@@ -191,6 +193,31 @@ A trap on the way: the first set of runs was wrong. The script stopped PCSX2 by 
 name it doesn't have (the AppImage's is `AppRun`), so each run went on, uncapped, under the
 next, and the figures were low by a third to a half. Found because a thread's CPU time was
 minutes in a run seconds old; every figure above is from runs made one at a time, checked.
+
+### A renderer that costs nothing, bounded 2026-12-01
+
+The third of the plan's directions is a second renderer for the realtime machine, rasterising
+on the GPU, and the yardstick made it look like the largest thing left. Bounded by switching
+the work off (`experiments/2026-12-01/no-draws-bound.diff`, `PS2EMU_NO_DRAWS`): primitives
+dropped as the GS hands them over, so nothing is made ready or drawn; then uploads and
+palette loads dropped as well. The pictures are blank or wrong, both games go on at the same
+pictures a second and reach the same milestone at the same time.
+
+| Realtime, 20 guest seconds | Shadow of the Colossus | Gran Turismo 4 |
+|---|---|---|
+| As it is | 84.3%; the run 1.19 | 76.4%; 1.31 |
+| No primitive drawn | 92.3%; 1.08 | 81.2%; 1.23 |
+| and no upload or palette load | 95.5%; 1.05 | 85.8%; 1.17 |
+| Stages then: EE, graphics side, GS's registers | 0.46, 0.90*, 0.36 | 0.69, 0.75*, 0.63 |
+
+**So the most any renderer could give is 13% and 12%, and neither scene reaches real speed
+with drawing free.** A real one would give less: PCSX2's costs a GS thread 0.46 and 0.19
+host seconds a guest second. What holds both runs is the graphics side, 0.90 and 0.75 with
+nothing else to wait for, and the EE beside it; the yardstick's other row says the same,
+our CPUs' side at 2.7 and 5.7 times PCSX2's. The second renderer isn't built, and stays
+behind the CPUs' side in any order of work. Palette loads and uploads alone are 0.44 and
+0.67 of the drawing thread's stage with no primitive drawn, which is the work the stage
+profile found in Gran Turismo 4.
 
 ## Stages
 
@@ -811,8 +838,8 @@ as deterministic as the other two. Ten are taken, each switched alone by `--lice
 which with the exact changes found on the way brought Shadow of the Colossus from 58% to 84%
 of real speed and Gran Turismo 4 from 59% to 76%. Of the directions below, the poll answered
 by rule became the overlap's first stage; running ahead on a guess and a second renderer
-haven't been bounded, and the mark taken that day says the second is the largest thing
-left ("The yardstick", above). The plan is kept as it was agreed, with what came of each part in
+hadn't been; the second was bounded that day at 13% and 12% with drawing free ("A renderer
+that costs nothing", above), so it isn't the lever the mark first made it look. The plan is kept as it was agreed, with what came of each part in
 italics.
 
 The two heavy scenes won't reach real speed in the exact machines: the bounds above say so.
