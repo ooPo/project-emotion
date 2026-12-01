@@ -429,6 +429,67 @@ def hazards():
     return programs, names
 
 
+AFTER_WAIT_BEFORE = 3  # Empty pairs between the new flags and the wait: 0 to 2
+AFTER_WAIT_AFTER = 4   # And between the wait and the test: 0 to 3
+
+
+def flags_after_wait():
+    """New flags, a pair that waits for a division, then a test: which flags does it see?
+
+    flag_delay() has only empty pairs between the flags and the test, each a cycle, so it can't
+    tell four cycles from four pairs. Here a division is started, then come the new flags, then
+    a pair that waits for the division's end, a WAITQ or another DIV, so that more cycles pass
+    than pairs: a test just after sees the new flags if their delay is counted in cycles, and
+    the old if it's counted in pairs that have passed. Each program holds twelve rounds, with 0
+    to 2 empty pairs before the wait and 0 to 3 after it; the programs differ in the flag, the
+    waiting instruction, the first division (DIV takes 7 cycles, RSQRT 13) and the empty pairs
+    between it and the new flags, which sets how long the wait is.
+    """
+    programs = []
+    cases = []
+    for which in ["mac", "status", "clipping"]:
+        for waiter in ["waitq", "div"]:
+            for first in ["div", "rsqrt"]:
+                for lead in range(6):
+                    p = Program()
+                    p.quadword(0, [f(1.0), f(1.0), f(1.0), f(1.0)])
+                    p.quadword(1, [f(2.0), f(-2.0), f(0.5), f(1.0)])
+                    p.pair(lq(1, 0, 0))
+                    p.pair(lq(3, 0, 1))
+                    p.pair(iaddiu(2, 0, 0xFFFF))
+                    round_ = 0
+                    for before in range(AFTER_WAIT_BEFORE):
+                        for after in range(AFTER_WAIT_AFTER):
+                            p.pair(fcset(0))
+                            p.pair(LOWER_NOP, add(4, 1, 1))  # No MAC flags, no clipping flags
+                            p.nops(8)
+                            p.pair(div(1, 0, 3, 0) if first == "div" else rsqrt(1, 0, 3, 0))
+                            p.nops(lead)
+                            if which == "clipping":
+                                p.pair(LOWER_NOP, clip(3, 1))
+                            else:
+                                p.pair(LOWER_NOP, sub(4, 1, 1))  # Zero in every lane
+                            p.nops(before)
+                            p.pair(WAITQ if waiter == "waitq" else div(1, 0, 3, 0))
+                            p.nops(after)
+                            if which == "mac":
+                                p.pair(fmand(5, 2))
+                            elif which == "status":
+                                p.pair(fsand(5, 0x00F))  # Zero, sign, underflow and overflow
+                            else:
+                                p.pair(fcget(5))
+                            p.pair(isw(5, 0, OUT + round_))
+                            p.pair(WAITQ)  # The second division done before the next round
+                            p.nops(2)
+                            round_ += 1
+                    programs.append(p)
+                    cases.append(f"{which}, {waiter} after {first} and {lead} empty pairs")
+    rounds = AFTER_WAIT_BEFORE * AFTER_WAIT_AFTER
+    see = lambda memory: [word(memory, OUT + i) & 0xFFFF for i in range(rounds)]
+    flags_after_wait.cases = cases
+    return programs, see
+
+
 def random_numbers():
     """RINIT, then RNEXT after RNEXT, each stored."""
     seeds = [0x3F800001, 0x3FABCDEF, 0x00400000, 0x7FFFFF]
@@ -607,6 +668,7 @@ for which in ["mac", "status", "clipping"]:
     SUITES[f"flags-{which}"] = ("gaps", lambda which=which: flag_delay(which))
 SUITES["hazards"] = ("timing", hazards)
 SUITES["hazards-more"] = ("timing", hazards_more)
+SUITES["flags-after-wait"] = ("values", flags_after_wait)
 SUITES["random"] = ("values", random_numbers)
 SUITES["integer-loads"] = ("values", integer_loads)
 SUITES["integer-loads-2"] = ("values", integer_loads_2)

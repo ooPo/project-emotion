@@ -28,6 +28,7 @@ struct Generator {
     u32 pick(u32 count) { return static_cast<u32>(random() % count); }
     u32 registers = 32;       // Fewer make more hazards
     bool status_tests = true; // FSAND, FSEQ and FSOR among the lower instructions
+    bool waits = false;       // A third of lower instructions from waiting_lower()
     u32 reg() { return pick(registers); }
     u32 ireg() { return pick(15); } // VI15 is left for loops to count with
     u32 dest() { return 1 + pick(15); }
@@ -49,7 +50,37 @@ struct Generator {
         }
     }
 
+    // The instructions that make a pair wait a long time, and the flag tests that may come
+    // just after one: a division or WAITQ, an EFU instruction or WAITP, and a test of each flag.
+    // Random programs meet a test within three pairs of a long wait rarely, and it was there
+    // that the flags' history lost an entry until 2026-12-01.
+    u32 waiting_lower() {
+        const u32 group = 0x40u << 25;
+        switch (pick(9)) {
+        case 0:
+        case 1: // DIV, SQRT or RSQRT
+            return group | field(pick(4), 23) | field(pick(4), 21) | field(reg(), 16) |
+                   field(reg(), 11) | (0x3BC + pick(3));
+        case 2: return group | 0x3BFu;                                        // WAITQ
+        case 3: return group | field(pick(4), 21) | field(reg(), 11) | 0x7BD; // ERSQRT
+        case 4: return group | 0x7BFu;                                        // WAITP
+        case 5:                                                               // FMAND, FMEQ or FMOR
+            return (std::array{0x1Au, 0x18u, 0x1Bu}[pick(3)] << 25) | field(ireg(), 16) |
+                   field(ireg(), 11);
+        case 6: return (0x1Cu << 25) | field(ireg(), 16); // FCGET
+        case 7:                                           // FCEQ, FCAND or FCOR
+            return (std::array{0x10u, 0x12u, 0x13u}[pick(3)] << 25) | pick(0x1000000);
+        default: // FSAND, FSEQ or FSOR, or FCGET where the status isn't tested
+            return status_tests ? (std::array{0x16u, 0x14u, 0x17u}[pick(3)] << 25) |
+                                      field(ireg(), 16) | pick(0x1000)
+                                : (0x1Cu << 25) | field(ireg(), 16);
+        }
+    }
+
     u32 lower() {
+        if (waits && pick(3) == 0) {
+            return waiting_lower();
+        }
         const u32 imm11 = pick(0x800);
         const u32 group = 0x40u << 25;
         switch (pick(21)) {
@@ -202,6 +233,7 @@ TEST_CASE("the VU JIT leaves everything as the interpreter does") {
         Generator generate{std::mt19937{seed}};
         generate.status_tests = !lazy;
         generate.registers = seed > 300 ? 6 : 32;
+        generate.waits = seed % 4 == 1;
 
         // Straight-line pairs, with I loads among them, and sometimes a loop back over them.
         std::vector<std::pair<u32, u32>> program;
@@ -276,4 +308,144 @@ TEST_CASE("the VU JIT leaves everything as the interpreter does") {
     use_fast_outer_products(false);
     use_lazy_vu_flags(false);
     status_compared = ~u32{0};
+}
+
+// The flags a test sees, worked out the plain way: from a list of every pair's flags, none ever
+// dropped, by the rule the console gave (docs/hardware/vu-hardware.md, "Flags"): a test sees the
+// flags as the last pair to end four cycles or more before it left them. The interpreter keeps
+// eight entries in a ring instead, and until 2026-12-01 lost the one a test needed after a long
+// wait. Here every prefix of a straight-line program is run by the interpreter, which gives
+// each pair's cycle and flags, and each flag test's result is set beside what the list gives.
+//
+// FCSET and FSSET write the flags at once, for tests already under way too, as the interpreter
+// has it; that isn't measured.
+TEST_CASE("a VU's flag tests see what a history that drops nothing gives") {
+    use_exact_vu_floats(true);
+    struct Flags {
+        u64 stamp;
+        u32 mac;
+        u32 status;
+        u32 clipping;
+    };
+    u32 tests_checked = 0;
+    u32 after_waits = 0;
+    for (u32 seed = 1; seed <= 400; ++seed) {
+        INFO("seed " << seed);
+        Generator generate{std::mt19937{seed}};
+        generate.waits = true;
+        generate.registers = seed > 200 ? 6 : 32;
+
+        std::vector<std::pair<u32, u32>> program{{lower_nop, upper_nop}};
+        const u32 length = 6 + generate.pick(40);
+        for (u32 i = 0; i < length; ++i) {
+            program.push_back({generate.lower(), generate.upper()});
+        }
+
+        VuRegisters start{};
+        for (u32 reg = 1; reg < 32; ++reg) {
+            start.vf[reg] = {generate.value(), generate.value(), generate.value(),
+                             generate.value()};
+        }
+        for (u32 reg = 1; reg < 16; ++reg) {
+            start.vi[reg] = static_cast<u16>(generate.pick(0x400));
+        }
+        start.acc = {generate.value(), generate.value(), generate.value(), generate.value()};
+        start.q = generate.value();
+        start.mac = generate.pick(0x10000);
+        start.status = generate.pick(0x1000);
+        start.clipping = generate.pick(0x1000000);
+
+        // The unit's registers after pairs 0 to k, for each k: pair 0 does nothing, and the
+        // rest come from running the program with its end marked a pair earlier.
+        std::vector<VuRegisters> after(program.size());
+        after[0] = start;
+        after[0].cycle = 1;
+        for (std::size_t k = 1; k < program.size(); ++k) {
+            std::vector<std::pair<u32, u32>> prefix(program.begin(), program.begin() + k + 1);
+            prefix[k - 1].second |= flag_end;
+            Machine machine{1};
+            machine.load(prefix);
+            machine.unit().registers() = start;
+            machine.core.start(0);
+            machine.scheduler.run_until(100'000 * ticks_per_ee_cycle);
+            REQUIRE_FALSE(machine.core.running());
+            after[k] = machine.unit().registers();
+        }
+
+        Flags first{0, start.mac, start.status, start.clipping};
+        std::vector<Flags> history;
+        for (std::size_t k = 0; k < program.size(); ++k) {
+            const u32 raw = program[k].first;
+            const u32 opcode = raw >> 25;
+            const u32 it = (raw >> 16) & 0x1F;
+            const u32 is = (raw >> 11) & 0x1F;
+            const u32 imm12 = ((raw >> 21 & 1) != 0 ? 0x800u : 0) | (raw & 0x7FF);
+            const u32 imm24 = raw & 0xFFFFFF;
+            const bool reads = opcode == 0x10 || opcode == 0x12 || opcode == 0x13 ||
+                               opcode == 0x14 || opcode == 0x16 || opcode == 0x17 ||
+                               opcode == 0x18 || opcode == 0x1A || opcode == 0x1B || opcode == 0x1C;
+            if (k > 0 && reads) {
+                // The last pair to have ended four cycles or more before this one reads.
+                const u64 read_at = after[k].cycle - 1;
+                const Flags* seen = &first;
+                for (const Flags& entry : history) {
+                    if (entry.stamp + 4 <= read_at + 1) {
+                        seen = &entry;
+                    }
+                }
+                const u32 operand = after[k - 1].vi[is];
+                u32 target = it;
+                u32 result = 0;
+                switch (opcode) {
+                case 0x10:
+                    target = 1;
+                    result = (seen->clipping & 0xFFFFFF) == imm24;
+                    break;
+                case 0x12:
+                    target = 1;
+                    result = (seen->clipping & imm24) != 0;
+                    break;
+                case 0x13:
+                    target = 1;
+                    result = ((seen->clipping | imm24) & 0xFFFFFF) == 0xFFFFFF;
+                    break;
+                case 0x14: result = (seen->status & 0xFFF) == imm12; break;
+                case 0x16: result = seen->status & 0xFFF & imm12; break;
+                case 0x17: result = (seen->status & 0xFFF) | imm12; break;
+                case 0x18: result = (seen->mac & 0xFFFF) == operand; break;
+                case 0x1A: result = seen->mac & operand; break;
+                case 0x1B: result = (seen->mac & 0xFFFF) | operand; break;
+                default: result = seen->clipping & 0xFFF; break;
+                }
+                if (target != 0) {
+                    INFO("pair " << k << ", opcode " << opcode << ", read at cycle " << read_at
+                                 << ", flags from the pair ending at " << seen->stamp);
+                    CHECK(after[k].vi[target] == static_cast<u16>(result));
+                    ++tests_checked;
+                    after_waits += after[k].cycle - after[k - 1].cycle > 4 ||
+                                   (k > 1 && after[k - 1].cycle - after[k - 2].cycle > 4) ||
+                                   (k > 2 && after[k - 2].cycle - after[k - 3].cycle > 4);
+                }
+            }
+            if (k > 0 && opcode == 0x11) { // FCSET
+                first.clipping = imm24;
+                for (Flags& entry : history) {
+                    entry.clipping = imm24;
+                }
+            }
+            if (k > 0 && opcode == 0x15) { // FSSET: the sticky flags, bits 6 to 11
+                const u32 status = (after[k - 1].status & ~0xFC0u) | (imm12 & 0xFC0);
+                first.status = status;
+                for (Flags& entry : history) {
+                    entry.status = status;
+                }
+            }
+            history.push_back({after[k].cycle, after[k].mac, after[k].status, after[k].clipping});
+        }
+    }
+    // Enough of them, and enough just after a long wait, to mean something.
+    CHECK(tests_checked > 2000);
+    CHECK(after_waits > 300);
+    INFO(tests_checked << " tests, " << after_waits << " within three pairs of a wait");
+    use_exact_vu_floats(true);
 }

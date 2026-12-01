@@ -346,6 +346,9 @@ How closely it matches each suite is in [accuracy-status.md](../accuracy-status.
   gaps of plain pairs; that a test within three pairs after a WAITQ or a second DIV sees the
   flags from just before the wait is the rule carried over, not asked of the console. The
   emulator got this wrong until 2026-12-01 ([discoveries.md](../discoveries.md)).
+  `scripts/vu-probe --only flags-after-wait` asks it, and with it whether the delay is four
+  cycles or four pairs, which only a wait can tell apart: written on 2026-12-01 and not yet
+  run, the console being off that day.
 - **XGKICK with the GIF busy,** on PATH3 or with a second XGKICK waiting; and whether PATH1's
   pace is the GS's or the GIF's, with packets the GS takes more slowly.
 - **VU0's extra 46 cycles in some programs,** and what VU0 does with the EFU's instructions

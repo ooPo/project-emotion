@@ -88,6 +88,17 @@ the interpreter and the JIT and compare everything, the VU's down to its cycle c
 passes too easily, a deliberate mistake in the code it covers should make it fail, and if it
 doesn't, the generator needs widening.
 
+**A plain model beside a clever one.** The JIT is held to the interpreter by random programs,
+which finds where the two differ and not where both are wrong alike: the VU's flags history
+lost an entry after a long wait in both, for as long as it had existed
+([discoveries.md](discoveries.md)). So `tests/vu/vu_jit_test.cpp` also holds the interpreter
+to the rule itself, worked out the plain way: every prefix of a random straight-line program
+is run, which gives each pair's cycle and flags, and each flag test's result is set beside
+what a list that drops nothing gives. With the fix taken out it fails 9 of its checks;
+it found nothing else. The random programs of both tests are weighted towards what makes long
+waits (divisions, the EFU, WAITQ and WAITP) and flag tests just after them. The same can be
+done for any part that keeps a ring or a window where the rule has neither.
+
 **When pictures are meant to change:** `scripts/re-record`. The system checks and the scenes
 hold frames to hashes, which say that a picture changed and nothing of how. Both scripts keep
 every frame they hash in `build/frames`, under its hash, so after a `scripts/check` that failed
