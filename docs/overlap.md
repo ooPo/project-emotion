@@ -2,8 +2,10 @@
 
 Status: a design, written 2026-11-29, for a licence of the realtime machine
 ([realtime-mode.md](realtime-mode.md)). Not built. Bounded crudely the same day: it works,
-and gives nothing until the EE's idle is cheap ("Step 3, bounded", below). It's for Shadow of the Colossus first;
-what Gran Turismo 4 would need on top is at the end.
+and gave nothing until the EE's idle was cheap ("Step 3, bounded", below). Bounded again on
+2026-11-30, with the idle cheap and every stage under 1.00: 4% by itself, and 15% with the
+graphics side let ahead, which is the part still to design ("Bounded again", below). It's for
+Shadow of the Colossus first; what Gran Turismo 4 would need on top is at the end.
 
 ## Why
 
@@ -257,6 +259,69 @@ address (realtime-mode.md, "The EE's waiting made cheap"): SotC 60.0% to 63.8%.*
 What's cheap and stands alone is the first row but one: **the two skips, 5%, with no change to
 how the machine keeps time.** The wait on CHCR needs the poll skip to follow a call; the idle
 thread needs a turn shown to leave the machine as it found it, or a licence not to run it.
+
+## Bounded again, 2026-11-30
+
+Every stage of both heavy scenes is under 1.00 now, and each run is well over its longest:
+what's left is the stages taking turns (speed.md, "Stages"). Who waits for whom, with the tool
+that says so mended (`scripts/profile-phases`), over 12 guest seconds of the realtime machine:
+
+| | The run | The EE working | The EE held | The graphics side working | Waiting for the EE |
+|---|---|---|---|---|---|
+| Shadow of the Colossus | 16.1 s | 9.6 s | 6.1 s | 12.5 s | 3.2 s |
+| Gran Turismo 4 | 18.4 s | 12.0 s | 6.0 s | 11.4 s | 6.5 s |
+
+If the two sides only overlapped, each run would be its longer side: 12.5 and 12.0 seconds,
+22% and 35% less.
+
+The crude overlap, carried to today's tree (`experiments/2026-11-30/crude-overlap-ported.diff`,
+without its hand-made skips, which are licences now), on Shadow of the Colossus, two runs
+each:
+
+| Realtime, 20 guest seconds | The run | The EE | The graphics side | Drawing | The game's frames |
+|---|---|---|---|---|---|
+| As it is | 1.22, 81.7% of real speed | 0.67 | 0.93 | 0.92 | 833 |
+| The crude overlap | 1.17 to 1.18, 85% | 0.49 | 0.92 to 0.95 | 0.93 | 833, within 0.000 |
+| And the graphics side let ahead | 1.06 to 1.07, 94% | 0.47 | 0.84 to 0.85 | 0.88 to 0.90 | 742 and 746: wrong |
+
+- **Overlap by itself is worth 4% now,** where it was worth nothing: the EE isn't held (0.9
+  seconds in the run for 7), and its own stage is a quarter shorter, as it no longer crosses
+  the list's guest time at the graphics side's pace. What it waits for instead is the idle
+  check after the vblank, 12 seconds in all: the graphics side is still at work on the list,
+  and that wait is the game's own.
+- **The other 11% is the graphics side kept from passing the EE.** While the EE does the
+  next frame's work its guest time moves slowly, and the graphics side, with the heavy end of
+  the list still to do, may go no further than the EE has. Let past it, the run is 1.06. But
+  the crude way lets it run on with nothing to do, so data arrives in its past and every
+  list starts late: 742 frames, and not the same count twice.
+
+**What letting it ahead properly would be.** Three rules, each a thing to state and check:
+
+1. *Ahead through work it holds, and no further.* While a list is in flight, the graphics
+   side's events may run past the EE's time, since they follow from data it already has. With
+   no event left it stays where its last one put it, and doesn't move on with the EE's bound
+   as an idle domain does now. So its time when it stops is when the list truly ended. This is
+   a change to how the clock steps one domain, behind the licence.
+2. *The EE reads it as busy until the EE's own time reaches that end.* A read of VIF1_STAT,
+   GIF_STAT or VPU_STAT that finds the graphics side ahead of the reader is answered as that
+   side stood when it went ahead, which is busy, and truly from when the reader's time has
+   reached it. So the game's idle check passes at the guest time it would have, and its
+   frames keep their lengths in fields. The values read meanwhile aren't the ones a console
+   would give at that instant, only busy ones.
+3. *What the EE sends it meanwhile lands when it arrives.* If the EE sends VIF1 or the GIF
+   something while that side is ahead, it's taken at that side's time and not the EE's. In
+   Shadow of the Colossus nothing is sent between a list's start and the idle check; each
+   time it happens elsewhere is counted, as the measure of what the licence costs.
+
+And the GS behind it the same way, or the wait moves to the display's registers at the
+vblank, as it did on 2026-11-29.
+
+**What it would cost and give.** The whole of it: the long queue and the count of what's
+taken, the list's end and FINISH by rule, CSR answered on the EE's side, the clock's step for
+a domain ahead, and the reads answered as busy. Several hundred lines in the DMAC, the clock
+and the machine's wiring, the largest licence yet, for between 4% and 15% of Shadow of the
+Colossus's run: 85% to 94% of real speed. Gran Turismo 4 gets nothing from it without the
+second design below, though its figures in the table above say it has more to gain.
 
 ## Gran Turismo 4
 

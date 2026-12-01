@@ -14,6 +14,7 @@ benchmark run is a row of `build/bench/results.csv`.
 | File | Applies to | What it is | What it showed |
 |---|---|---|---|
 | `vu-flags-bound.diff` | 5ae70af | No flags at all from a VU program's compiled arithmetic (`PS2EMU_NO_VU_FLAGS`), and a first cut of making them only where read (`PS2EMU_LAZY_VU_FLAGS`, with a mistake in it: other instructions taken as writers) | SotC's graphics side 1.07 to 0.86 with none, frames within 0.002; GT4's 0.81 to 0.71, drawn wrongly. Built properly as the `flags` licence |
+| `crude-overlap-ported.diff` | 7b5cf25 | `2026-11-28/crude-overlap.diff` carried to this tree, without its hand-made skips of SotC's wait and idle thread, which are licences now (`PS2EMU_OVERLAP=1`, and `PS2EMU_AHEAD=<cycles>`) | SotC 1.22 to 1.17 with every frame right; 1.06 with the graphics side let ahead, the frames' count wrong. overlap.md, "Bounded again" |
 | `ee-unwatched-stores.diff` | 06c9a90 | Bound: the EE JIT's stores to a page that holds compiled code go straight in, unseen by the watch (`PS2EMU_UNWATCHED_STORES`) | GT4's 7.4 million slow SQs and SDs a run are the kernel's register saves at 0x80001000, beside its code. EE's stage 0.836 to 0.816, about the noise: not built |
 
 ## 2026-11-28 (docs/realtime-mode.md, "Bounds taken")
