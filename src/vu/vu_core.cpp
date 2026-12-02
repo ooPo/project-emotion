@@ -867,7 +867,9 @@ void VuCore::run_lower(VuLowerOp op, u32 lower) {
         q_ready_at_ = unit_.registers().cycle + vu_division_latency(op);
         q_pending_ = true;
     }
-    if (efu) {
+    // VU0 has no EFU: on a PS2 its instructions take no time there, and WAITP and MFP don't
+    // wait (vu0-hazards). What P then holds isn't measured; here it's the result, at once.
+    if (efu && index_ != 0) {
         p_pending_value_ = registers.p;
         registers.p = p_before;
         p_ready_at_ = unit_.registers().cycle + *efu;

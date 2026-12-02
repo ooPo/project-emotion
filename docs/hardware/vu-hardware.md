@@ -441,7 +441,10 @@ How closely it matches each suite is in [accuracy-status.md](../accuracy-status.
   so a program's loads see memory as it was then. The playable emulator's JIT runs a block
   whole, past that point, and may differ in time.
 
-**VU0.** The emulator runs the EFU's instructions on VU0 as on VU1.
+**VU0.** The EFU's instructions take no time on VU0, and WAITP and MFP don't wait there; P gets the
+result VU1 would give, at once, as what a PS2's P holds then isn't measured. The 46 cycles some
+programs take longer on a PS2's VU0 aren't modelled, and those are every difference left in
+`vu0-hazards` and `vu0-hazards-more`.
 
 ## Open
 

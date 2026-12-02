@@ -313,6 +313,29 @@ TEST_CASE("VU: WAITP lets go a cycle before the EFU's latency, as a PS2 does") {
     CHECK(rig.registers().cycle - before == 13);
 }
 
+TEST_CASE("VU: on VU0 the EFU's instructions take no time, as a PS2's don't") {
+    // vu0-hazards: a round of ESADD and WAITP takes its two pairs and no more on VU0.
+    Ps2 ps2 = make_ps2();
+    VuRegisters& registers = ps2.vector_units.vu0().registers();
+    registers.vf[1] = {one, one, 0, 0};
+    const std::vector<Pair> program{{esadd(1), upper_nop},
+                                    {waitp(), upper_nop},
+                                    {mfp(2), upper_nop | flag_end},
+                                    {lower_nop, upper_nop}};
+    u32 address = VectorUnits::vu0_code_address;
+    for (const auto& [lower, upper] : program) {
+        ps2.bus.write<u32>(address, lower);
+        ps2.bus.write<u32>(address + 4, upper);
+        address += 8;
+    }
+    const u64 before = registers.cycle;
+    ps2.vu0_core.start(0);
+    ps2.machine.run_until(100'000 * ticks_per_ee_cycle);
+
+    CHECK(registers.vf[2][0] == two);
+    CHECK(registers.cycle - before == 4);
+}
+
 TEST_CASE("VU: Q changes seven cycles after DIV, so software can pipeline its divisions") {
     Rig rig;
     rig.registers().q = one;
