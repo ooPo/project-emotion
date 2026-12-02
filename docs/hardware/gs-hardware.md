@@ -572,10 +572,22 @@ two kinds of edge, where distance gives 95%.
 edge that is, the stepper's rule does worse than distance (93% against 97% and 95% on whole
 triangles), so the emulator keeps distance for them. A long steep edge that isn't its
 triangle's tallest (48 of them, the third vertex far to the side and beyond an end) is one
-below the distance rule on a fifth of its rows, which gives 80%; no pairs and no shortfall
-show there, and a plain stepper at slope s with the best start for each edge fits only a
-quarter of them whole. Its groups of four columns, if it has any, start at no column of the
-edge's or the triangle's that was tried.
+below the distance rule on a fifth of its rows, which gives 80%. What those 48 show of their
+own stepping, with the best start for each edge:
+
+- Rows pair there too, an even row and the odd one under it, and nothing is short across:
+  the 2,047/2,048 of the tallest edge fits none of them.
+- The row of a pair on the line is the one nearer the triangle's middle vertex: the even row
+  on the edge below that vertex, the odd row on the edge above it. The other row's offset is
+  the slope rounded to a whole 64 u toward the inside, whichever way the edge leans.
+- The slope is a whole number of u within one of dx/dy, and not by one rounding: 874.85
+  steps as 875 and 8,996.99 as 8,997, but −3,892.92 as −3,892 and −7,659.85 as −7,659.
+  Cut toward 0 it meets 32 of the 48 edges whole and 99.3% of their pixels.
+- Where the stepping starts isn't found: against the line through either vertex it sits from
+  130 u outside to 400 u inside.
+
+So this kind waits on its slope and its start, and a shallow edge that's the tallest hasn't
+been asked about on its own.
 
 Not measured this way yet: an edge's ends and the corners, lines, and Gouraud or textured
 fringes. The probes and the fits are in `experiments/2026-12-02/aa1-edges`.
