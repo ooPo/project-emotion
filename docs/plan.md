@@ -86,11 +86,8 @@ the "Open" section of its page in `hardware/`.
   ([pcsx2-compared.md](hardware/pcsx2-compared.md)): AA1's coverage, whose last step is still
   open after 2026-12-02's changes (`antialiased` 383 pixels off to 145, then to 80 with each
   kind of edge stepped as measured), and EATANxy's and
-  EATANxz's last bits. Asked of the console on 2026-12-02 and built: EATAN is the manual's series
-  with π/4 a step lower ([vu-hardware.md](hardware/vu-hardware.md#the-efus-results)), 344,
-  351 and 349 of each kept suite's 480 results exact where the host's arctangent gave 43, 119
-  and 118, and then 477, 479 and 474 with π/4 added before the series' last term, as the
-  same day's search of every order found. And its IPU beside the console's, which the probe as it is can't score.
+  EATANxz's last bits, which are the console's in every kept result since 2026-12-02
+  ([vu-hardware.md](hardware/vu-hardware.md#the-efus-results)). And its IPU beside the console's, which the probe as it is can't score.
 - The GS's antialiasing at corners and ends, and on lines; how depth's 32-bit reciprocal rounds near a half
   (`depth-ramps`); Gouraud colour's last steps on ramps. S / Q, the level of detail and
   bilinear filtering are the console's since 2026-11-28.
