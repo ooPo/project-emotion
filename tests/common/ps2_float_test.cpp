@@ -147,25 +147,40 @@ TEST_CASE("multiplication truncates exactly") {
     }
 }
 
-TEST_CASE("division truncates exactly") {
+TEST_CASE("division gives the quotient cut, or one more in its last place") {
     std::mt19937 random{2};
 
     for (int i = 0; i < 1'000'000; ++i) {
         const u32 a = random_value(random);
         const u32 b = random_value(random);
 
-        // A double quotient can round up onto a representable float, so check by multiplying back.
+        // A PS2's divider never puts its last digit right, so the result is the quotient cut
+        // or the next number up. Checked by multiplying back.
         const u32 result = ps2_float::divide(a, b).value;
         const double got = std::abs(as_double(result));
-        const double next = static_cast<double>(
-            std::nextafter(static_cast<float>(got), std::numeric_limits<float>::max()));
+        const float after =
+            std::nextafter(static_cast<float>(got), std::numeric_limits<float>::max());
+        const double next =
+            static_cast<double>(std::nextafter(after, std::numeric_limits<float>::max()));
+        const double before = static_cast<double>(std::nextafter(static_cast<float>(got), 0.0F));
         const long double dividend = std::abs(static_cast<long double>(as_double(a)));
         const long double divisor = std::abs(static_cast<long double>(as_double(b)));
 
-        if (got * divisor > dividend || next * divisor <= dividend) {
+        if (before * divisor >= dividend || next * divisor <= dividend) {
             FAIL("divide " << a << " by " << b);
         }
     }
+}
+
+TEST_CASE("division is a console's where that's measured") {
+    // Exact quotients are given exactly.
+    CHECK(ps2_float::divide(0x40C00000, 0x40000000).value == 0x40400000); // 6 / 2
+    CHECK(ps2_float::divide(0x3F800000, 0x40800000).value == 0x3E800000); // 1 / 4
+    // A numerator one unit under its divisor gives the quotient's next number up.
+    CHECK(ps2_float::divide(0x3FBFFFFF, 0x3FC00000).value == 0x3F7FFFFF);
+    // One unit over it gives one more for a divisor under 1.375 and the cut quotient past it.
+    CHECK(ps2_float::divide(0x3FA00001, 0x3FA00000).value == 0x3F800001);
+    CHECK(ps2_float::divide(0x3FC00001, 0x3FC00000).value == 0x3F800000);
 }
 
 TEST_CASE("square roots truncate exactly") {

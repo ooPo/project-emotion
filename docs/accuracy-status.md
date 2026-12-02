@@ -1,6 +1,6 @@
 # Accuracy status
 
-Written by `scripts/accuracy-status` on 2026-12-02, at commit `f628133`. Don't edit it by hand: run the script again. [accuracy-testing.md](accuracy-testing.md) says how probes are made and what these numbers mean; [tests/hardware/README.md](../tests/hardware/README.md) describes each probe and its files.
+Written by `scripts/accuracy-status` on 2026-12-02, at commit `bf386a4`. Don't edit it by hand: run the script again. [accuracy-testing.md](accuracy-testing.md) says how probes are made and what these numbers mean; [tests/hardware/README.md](../tests/hardware/README.md) describes each probe and its files.
 
 Every row is a suite whose answers from a real PS2 are kept in `tests/hardware/results`, replayed through the emulator's reference (`--reference`: the EE and VUs interpreted, the EE's measured timing, exact floats, the GS drawing on the CPU) and compared value by value. "Differ" counts what the emulator gets wrong, in the suite's own unit; many are known and written up as open in the hardware docs.
 
@@ -13,12 +13,12 @@ Checked with the JIT and the Vulkan renderer on 2026-12-02: identical on every s
 | GS drawing | 145 | 94 | 64% | 145 | 100% |
 | Whole GS frames | 3 | 1 | 33% | 3 | 100% |
 | GIF | 10 | 9 | 90% | 9 | 90% |
-| VUs | 51 | 33 | 64% | 33 | 64% |
+| VUs | 51 | 34 | 66% | 35 | 68% |
 | IPU | 29 | 24 | 82% | 25 | 86% |
 | VIF | 18 | 13 | 72% | 13 | 72% |
 | IOP | 13 | 9 | 69% | 9 | 69% |
 | CPUs | 11 | 4 | 36% | 5 | 45% |
-| **All** | **280** | **187** | **66%** | **242** | **86%** |
+| **All** | **280** | **188** | **67%** | **244** | **87%** |
 
 "99% or more" counts the suites where at least 99 of every 100 values match, the full matches among them. A suite's unit is its own (pixels, registers, samples), so the share says how many suites are close, not how many values.
 
@@ -217,7 +217,7 @@ Measures Q and P latencies, flags' delays, hazards, random numbers, the EFU's re
 | `hazards-more` | ✓ all 26 cases within 8 cycles |
 | `integer-loads` | ✓ all 48 cases |
 | `integer-loads-2` | ✓ all 120 cases |
-| `p-eatan` | 11 of 64 gaps differ (82.81% match) |
+| `p-eatan` | ✓ all 64 gaps |
 | `p-eatanxy` | ✓ all 64 gaps |
 | `p-eatanxz` | ✓ all 64 gaps |
 | `p-eexp` | 21 of 64 gaps differ (67.19% match) |
@@ -234,22 +234,22 @@ Measures Q and P latencies, flags' delays, hazards, random numbers, the EFU's re
 | `q-rsqrt` | ✓ all 16 gaps |
 | `q-sqrt` | ✓ all 16 gaps |
 | `random` | ✓ all 4 cases |
-| `values-div` | 4 of 4 cases differ (0.00% match) |
-| `values-eatan` | 4 of 4 cases differ (0.00% match) |
-| `values-eatanxy` | 4 of 4 cases differ (0.00% match) |
-| `values-eatanxz` | 4 of 4 cases differ (0.00% match) |
-| `values-eexp` | 4 of 4 cases differ (0.00% match) |
-| `values-eleng` | 4 of 4 cases differ (0.00% match) |
-| `values-ercpr` | 4 of 4 cases differ (0.00% match) |
-| `values-erleng` | 4 of 4 cases differ (0.00% match) |
-| `values-ersadd` | 4 of 4 cases differ (0.00% match) |
-| `values-ersqrt` | 4 of 4 cases differ (0.00% match) |
-| `values-esadd` | ✓ all 4 cases |
-| `values-esin` | 1 of 4 cases differ (75.00% match) |
-| `values-esqrt` | 4 of 4 cases differ (0.00% match) |
-| `values-esum` | ✓ all 4 cases |
-| `values-rsqrt` | 4 of 4 cases differ (0.00% match) |
-| `values-sqrt` | 4 of 4 cases differ (0.00% match) |
+| `values-div` | 9 of 480 results differ (98.12% match) |
+| `values-eatan` | 88 of 480 results differ (81.67% match) |
+| `values-eatanxy` | 95 of 480 results differ (80.21% match) |
+| `values-eatanxz` | 96 of 480 results differ (80.00% match) |
+| `values-eexp` | 328 of 480 results differ (31.67% match) |
+| `values-eleng` | 115 of 480 results differ (76.04% match) |
+| `values-ercpr` | 11 of 480 results differ (97.71% match) |
+| `values-erleng` | 116 of 480 results differ (75.83% match) |
+| `values-ersadd` | 15 of 480 results differ (96.88% match) |
+| `values-ersqrt` | 87 of 480 results differ (81.88% match) |
+| `values-esadd` | ✓ all 480 results |
+| `values-esin` | 1 of 480 results differ (99.79% match) |
+| `values-esqrt` | 101 of 480 results differ (78.96% match) |
+| `values-esum` | ✓ all 480 results |
+| `values-rsqrt` | 97 of 480 results differ (79.79% match) |
+| `values-sqrt` | 101 of 480 results differ (78.96% match) |
 | `vu0-flags-clipping` | ✓ all 16 gaps |
 | `vu0-flags-mac` | ✓ all 16 gaps |
 | `vu0-flags-status` | ✓ all 16 gaps |

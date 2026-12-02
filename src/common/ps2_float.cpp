@@ -1,5 +1,6 @@
 #include "common/ps2_float.h"
 
+#include <array>
 #include <bit>
 #include <limits>
 
@@ -23,6 +24,71 @@ u64 integer_square_root(u64 value) {
     return root;
 }
 
+// A PS2's divider doesn't cut its quotient: it gives the quotient cut to 24 bits or one more,
+// and which is settled by how it steps (docs/hardware/vu-hardware.md, "The divider"). What's
+// measured of it: the first subtraction is exact, then it takes a digit of -1, 0 or 1 a step,
+// keeping the remainder as two words, a sum and a carry, and never puts the last digit right.
+// The digit goes by the top six bits of each word. The rule here, +1 from 3/4 and -1 below
+// -3/4 on the two cuts' sum, is the measured one; the entries below are where a table fitted
+// to 200,000 of a console's quotients differs from it. That table gives 97 to 99 of 100 of
+// a console's quotients, not all: it's a fit, to be replaced by the rule when that's found
+// (experiments/2026-12-02/divider, emit.py writes this list).
+constexpr u16 divider_fitted[] = {
+    6,     225,   229,   277,   481,   526,   1000,  1004,  1026,  1030,  1240,  1244,  1282,
+    1492,  1496,  1500,  1744,  1748,  1752,  1756,  1996,  2000,  2004,  2008,  2290,  2294,
+    2546,  3004,  3020,  3053,  3256,  3260,  3302,  3508,  3512,  3554,  3760,  3764,  4012,
+    4016,  4306,  4310,  4562,  5069,  5314,  5318,  5345,  5570,  6322,  6326,  6578,  6597,
+    7052,  7085,  7330,  7334,  7586,  7613,  8289,  8293,  8334,  8545,  9068,  9101,  9304,
+    9308,  9346,  9350,  9556,  9560,  9564,  9602,  9808,  9812,  9816,  9820,  10060, 10064,
+    10068, 10072, 10305, 10309, 10354, 10561, 10862, 11080, 11084, 11320, 11324, 11572, 11580,
+    11824, 11828, 11832, 11836, 12076, 12080, 12084, 12328, 12580, 12832, 13100, 13133, 13336,
+    13340, 13378, 13382, 13588, 13592, 13596, 13634, 13840, 13844, 13848, 13852, 14092, 14096,
+    14100, 14104, 14108, 14341, 14386, 14390, 14593, 14642, 15116, 15149, 15394, 15398, 15650,
+};
+
+constexpr auto divider_digits = [] {
+    std::array<s8, 4096> digits{};
+    for (u32 i = 0; i < digits.size(); ++i) {
+        s32 sum = static_cast<s32>(((i >> 6) + (i & 63)) & 63);
+        sum -= sum >= 32 ? 64 : 0;
+        digits[i] = sum >= 6 ? 1 : sum < -6 ? -1 : 0;
+    }
+    for (const u16 entry : divider_fitted) {
+        digits[entry >> 2] = static_cast<s8>((entry & 3) - 1);
+    }
+    return digits;
+}();
+
+// The quotient of two mantissas (each with its top bit, bit 23) as a PS2's divider leaves it:
+// 24 bits, or 25 when the numerator isn't the lesser.
+u32 console_quotient(u32 numerator, u32 denominator) {
+    const u64 exact = (u64{numerator} << 24) / denominator;
+    if ((u64{numerator} << 24) % denominator == 0) {
+        return static_cast<u32>(exact); // An exact quotient is given exactly
+    }
+    constexpr u32 mask = (u32{1} << 27) - 1; // Three whole bits and 24 of fraction
+    const u32 divisor = denominator << 1;
+    u32 sum = ((numerator - denominator) << 1) & mask;
+    u32 carry = 0;
+    u64 quotient = 1;
+    for (int step = 0; step < 24; ++step) {
+        sum = (sum << 1) & mask;
+        carry = (carry << 1) & mask;
+        const s32 digit = divider_digits[((sum >> 21) << 6) | (carry >> 21)];
+        const u32 added = digit == 1 ? (~divisor + 1) & mask : digit == -1 ? divisor : 0;
+        const u32 next_sum = sum ^ carry ^ added;
+        carry = (((sum & carry) | (sum & added) | (carry & added)) << 1) & mask;
+        sum = next_sum;
+        quotient = static_cast<u64>(static_cast<s64>(2 * quotient) + digit);
+    }
+    // Every quotient measured is the exact one cut or one more in its last kept bit; a fitted
+    // entry that strays further isn't believed.
+    const int drop = (exact >> 24) != 0 ? 1 : 0;
+    const u64 cut = exact >> drop;
+    const u64 stepped = quotient >> drop;
+    return static_cast<u32>((stepped == cut + 1 ? stepped : cut) << drop);
+}
+
 } // namespace
 
 Result divide(u32 a, u32 b) {
@@ -36,7 +102,7 @@ Result divide(u32 a, u32 b) {
         return signed_zero(result_sign);
     }
 
-    const u64 quotient = (u64{mantissa(a)} << 24) / mantissa(b);
+    const u64 quotient = console_quotient(mantissa(a), mantissa(b));
     const bool whole = (quotient >> 24) != 0;
     const int result_exponent = static_cast<int>(exponent(a)) - static_cast<int>(exponent(b)) +
                                 exponent_bias - (whole ? 0 : 1);

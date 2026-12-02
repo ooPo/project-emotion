@@ -2,7 +2,7 @@
 
 Every finding of the hardware pages, a line each, under the section that has it. Written by `scripts/hardware-index` from the pages themselves: don't edit it by hand. What isn't understood is in each page's "Open" list, and which findings were looked for elsewhere is in [README.md](README.md#what-was-looked-for-elsewhere).
 
-299 findings in all.
+304 findings in all.
 
 ## The EE
 
@@ -74,7 +74,7 @@ Every finding of the hardware pages, a line each, under the section that has it.
 
 ## The vector units
 
-[vu-hardware.md](vu-hardware.md), 33 findings.
+[vu-hardware.md](vu-hardware.md), 38 findings.
 
 **[The units](vu-hardware.md#the-units)**
 - VU0 and VU1 differ in their memory and how they're fed
@@ -124,6 +124,11 @@ Every finding of the hardware pages, a line each, under the section that has it.
 - The final remainder runs from −0.92 to +0.91 of the divisor
 - Its choice isn't a function of the remainder and the divisor
 - Dividing by 1.5 shows it
+- What 2026-12-02 added
+- The first subtraction is exact
+- A table on the two words' top bits is nearer than any thresholds on their sum
+- No table of that kind was shown to be exact, or shown not to be
+- What the emulator does
 
 ## The VIFs, the GIF and DMA
 

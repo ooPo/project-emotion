@@ -767,8 +767,14 @@ def main():
                     print(f"DIFF {name}/{n} from step {at}: PS2 "
                           f"{[hex(v) for v in see(a)[at:at + 6]]}, here "
                           f"{[hex(v) for v in see(b)[at:at + 6]]}")
-            report(name, sum(see(a) == see(b) for (_, a), (_, b) in zip(ps2, emulated)),
-                   len(ps2), "cases")
+            if name.startswith("values-"):
+                # Each result stands alone there, so each is counted: a case is 120 of them.
+                pairs = [(x, y) for (_, a), (_, b) in zip(ps2, emulated)
+                         for x, y in zip(see(a), see(b))]
+                report(name, sum(x == y for x, y in pairs), len(pairs), "results")
+            else:
+                report(name, sum(see(a) == see(b) for (_, a), (_, b) in zip(ps2, emulated)),
+                       len(ps2), "cases")
             if same:
                 print(f"ok   {name}")
         failures += 0 if same else 1

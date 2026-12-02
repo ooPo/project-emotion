@@ -331,6 +331,32 @@ truncated quotient in half, SQRT in a quarter and RSQRT in half (`values-div`, `
   (`efu-divider-carry-save.py`), and every one a PS2 makes, but 2.6 times too many: a PS2 makes
   fewer the more zeros the run has.
 
+**What 2026-12-02 added** (`experiments/2026-12-02/divider`):
+
+- **The first subtraction is exact.** With the two words started as N − D and nothing, a model's
+  results for N = D ± k turn at sharp values of the divisor, as a console's do; started as N
+  alone they turn raggedly, by the divisor's low bits. With it some offsets come out whole
+  (k = −8, all 4,000 divisors), others turn at the wrong place (k = 1 at 1.4375 for a
+  console's 1.375).
+- **A table on the two words' top bits is nearer than any thresholds on their sum.** With every
+  step passing the words through the adder, a digit of 0 too, a table indexed by six bits of
+  each word and changed an entry at a time toward 200,000 of a console's quotients gives 97%
+  to 99% of quotients it wasn't fitted to (random pairs, reciprocals, N = D ± k), where the
+  best pair of thresholds gives 93%. It differs from "+1 from 3/4, −1 below −3/4" in 130 of
+  its 4,096 entries, all near those two lines.
+- **No table of that kind was shown to be exact, or shown not to be.** A search with
+  backtracking (`solve.cpp`) ran out of time on offsets of 1 and 2 alone. Traced by hand, the
+  same clean remainder between −1 and −3/4 takes −1 after a digit of +1 and 0 after −1, which
+  would mean the digit goes by more than the two words; the search didn't confirm that.
+
+**What the emulator does:** `ps2_float::divide` steps this way with the fitted table, a fit
+and not a rule, and keeps to the two things measured without exception: an exact quotient is
+given exactly, and a result is the cut quotient or one more. DIV, DIV.S, RSQRT's division and
+the EFU's reciprocals (ERCPR, ERSADD, ERSQRT, ERLENG, EEXP's last step) all go through it:
+`values-div` 9 of 480 results off a console's, `values-ercpr` 11, `values-ersadd` 15, where
+half were. The square root is still cut, so SQRT, ESQRT and ELENG are a quarter off and the
+reciprocal roots a fifth.
+
 So the divider is a radix-2 SRT kept in carry-save form, or near it, and one detail of how its
 carries settle isn't found: adding the divisor back seems to disturb them, where in the model
 only subtracting does. The simplest model, exact comparisons with ±0.75, agrees with 93% of

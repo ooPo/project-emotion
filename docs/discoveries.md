@@ -3725,3 +3725,22 @@ of 14,919 fringe pixels differ where 582 did under distance alone for the two ki
 The probe lesson again, sharper: when a value scatters across random cases, fix the case and
 move one input.
 
+### The divider's first subtraction is exact, and a fitted table stands in for its rule
+
+*Measured and fitted, 2026-12-02* ([vu-hardware.md](hardware/vu-hardware.md#the-divider)).
+Division was the widest gap left outside the GS: half of all quotients one off a console's.
+Two things moved it. Starting the two-word remainder from an exact N − D made a model's
+results turn at sharp divisors, as a console's do. And letting the digit be any function of
+the two words' top bits, found by changing a table an entry at a time, gave 97% to 99% of a
+console's quotients where thresholds on the words' sum stop at 93%.
+
+The table is in the emulator as a fit, said to be one where it stands: Naomi's call was to
+take near-100% now and come back for the rule with what the rest teaches. `values-div` went
+from about half its results off to 9 of 480.
+
+Two side finds. The EFU's reciprocals were still the host's float division, though the
+console's EFU was measured to share the divider on 2026-11-28: routed through it, ERCPR went
+from 64 results off to 11 and ERSADD from 77 to 15. And the `values-` suites counted four
+blocks of 120 results, so they read "4 of 4 differ" at one result wrong or at all of them;
+they count results now, which is what showed the EFU's gap.
+

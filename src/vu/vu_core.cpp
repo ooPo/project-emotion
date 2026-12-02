@@ -1124,41 +1124,39 @@ void VuCore::execute_efu(VuLowerOp op, u32 raw) {
     const VuVector& source = registers.vf[bits(raw, 15, 11)];
 
     // Sums and series in PS2 arithmetic, which rounds toward zero: ESADD and ESUM then match a
-    // PS2's in every one of 480 results (scripts/vu-probe's values- suites). Divisions and roots
-    // as the host rounds them, nearer than truncating to the EFU's own, whose last bit varies by
-    // no threshold found, but square roots truncated, which are nearer still; EATAN by the host
-    // too, as the manual's series is only near for arguments near 1, where a PS2's is near
-    // everywhere.
+    // PS2's in every one of 480 results (scripts/vu-probe's values- suites). Divisions and
+    // reciprocal roots by the divider DIV and RSQRT use, which a console's EFU shares
+    // (docs/hardware/vu-hardware.md, "The divider"); square roots truncated.
     using namespace ps2_float;
     const u32 rx = source[0], ry = source[1], rz = source[2], rw = source[3];
     const u32 field = source[bits(raw, 22, 21)];
     const u32 sum_of_squares =
         add(add(multiply(rx, rx).value, multiply(ry, ry).value).value, multiply(rz, rz).value)
             .value;
-    const float squares = std::bit_cast<float>(sum_of_squares);
-    const float value = std::bit_cast<float>(field);
+
+    constexpr u32 one = 0x3F800000;
 
     using Op = VuLowerOp;
     u32 result = 0;
     switch (op) {
-    case Op::Esadd: result = sum_of_squares; break;                                 // ESADD
-    case Op::Ersadd: result = bits_of(1.0f / squares); break;                       // ERSADD
-    case Op::Eleng: result = square_root(sum_of_squares).value; break;              // ELENG
-    case Op::Erleng: result = bits_of(1.0f / std::sqrt(squares)); break;            // ERLENG
-    case Op::Eatanxy: result = arctangent(ry, rx); break;                           // EATANxy
-    case Op::Eatanxz: result = arctangent(rz, rx); break;                           // EATANxz
-    case Op::Esum: result = add(add(add(rx, ry).value, rz).value, rw).value; break; // ESUM
-    case Op::Esqrt: result = square_root(field).value; break;                       // ESQRT
-    case Op::Ersqrt: result = bits_of(1.0f / std::sqrt(value)); break;              // ERSQRT
-    case Op::Ercpr: result = bits_of(1.0f / value); break;                          // ERCPR
-    case Op::Esin: result = series(field, sin_k, sin_p, 5); break;                  // ESIN
-    case Op::Eatan: result = arctangent(field, 0x3F800000); break;                  // EATAN
-    case Op::Eexp: {                                                                // EEXP
+    case Op::Esadd: result = sum_of_squares; break;                                     // ESADD
+    case Op::Ersadd: result = divide(one, sum_of_squares).value; break;                 // ERSADD
+    case Op::Eleng: result = square_root(sum_of_squares).value; break;                  // ELENG
+    case Op::Erleng: result = reciprocal_square_root(one, sum_of_squares).value; break; // ERLENG
+    case Op::Eatanxy: result = arctangent(ry, rx); break;                               // EATANxy
+    case Op::Eatanxz: result = arctangent(rz, rx); break;                               // EATANxz
+    case Op::Esum: result = add(add(add(rx, ry).value, rz).value, rw).value; break;     // ESUM
+    case Op::Esqrt: result = square_root(field).value; break;                           // ESQRT
+    case Op::Ersqrt: result = reciprocal_square_root(one, field).value; break;          // ERSQRT
+    case Op::Ercpr: result = divide(one, field).value; break;                           // ERCPR
+    case Op::Esin: result = series(field, sin_k, sin_p, 5); break;                      // ESIN
+    case Op::Eatan: result = arctangent(field, 0x3F800000); break;                      // EATAN
+    case Op::Eexp: {                                                                    // EEXP
         // exp(-x) as 1 / (the series for exp(x / 4))^4, within 17 in the last place of a PS2's
         // for x from 0 to 8, where the host's exp was thousands out past 4.
         const u32 e = series(field, exp_k, exp_p, 7);
         const u32 e2 = multiply(e, e).value;
-        result = bits_of(1.0f / std::bit_cast<float>(multiply(e2, e2).value));
+        result = divide(one, multiply(e2, e2).value).value;
         break;
     }
     default:

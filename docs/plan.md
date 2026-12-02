@@ -69,7 +69,7 @@ All are built as far as the table says; what each left undone is under "Open" be
 | M7 | Speed and extensions | The EE JIT, held to the interpreter by differential tests |
 | M8 | The PS2 as a network | Units on their own clocks that meet only at links, in place of a global clock ([history/starting-over.md](history/starting-over.md)) |
 | M9 | Several times real speed | The VU JIT, the Vulkan GS, linked blocks, the IR and its AArch64 back end, VU1's programs compiled whole, the realtime machine and its ten licences ([speed.md](speed.md)) |
-| M10 | Held to the hardware | Probes for the GS, GIF, VIF, VUs, IPU, IOP, SPU2 and the CPUs' timing, 280 suites of the console's answers kept, 187 matched fully ([accuracy-status.md](accuracy-status.md)) |
+| M10 | Held to the hardware | Probes for the GS, GIF, VIF, VUs, IPU, IOP, SPU2 and the CPUs' timing, 280 suites of the console's answers kept, 188 matched fully ([accuracy-status.md](accuracy-status.md)) |
 | M11 | Three layers | The reference, the playable emulator held to it by outcomes, and the EE's measured timing ([layers.md](layers.md)) |
 
 ## Open
@@ -80,7 +80,7 @@ the "Open" section of its page in `hardware/`.
 
 **Accuracy, which comes first:**
 
-- The 93 suites that don't match the console fully: 51 of the GS's drawing, 18 of the VUs', 5
+- The 92 suites that don't match the console fully: 51 of the GS's drawing, 17 of the VUs', 5
   of the IPU's, and the rest.
 - Two places a second implementation showed this emulator behind the console
   ([pcsx2-compared.md](hardware/pcsx2-compared.md)): AA1's coverage, whose last step is still
@@ -93,9 +93,10 @@ the "Open" section of its page in `hardware/`.
 - The GS's antialiasing at corners and ends, and on lines; how depth's 32-bit reciprocal rounds near a half
   (`depth-ramps`); Gouraud colour's last steps on ramps. S / Q, the level of detail and
   bilinear filtering are the console's since 2026-11-28.
-- The VU's divider, which DIV, SQRT, RSQRT and the EFU's divisions and roots all are: a PS2's
-  isn't truncated, and the emulator's differs in the last place of half of all quotients
-  ([vu-hardware.md](hardware/vu-hardware.md#the-divider)); the EFU's EATAN and EEXP to the last bit; the shared pipeline model, and VU stalls
+- The VU's divider, which DIV, SQRT, RSQRT and the EFU's divisions and roots all are. Division
+  runs on a table fitted to a console's quotients since 2026-12-02, 97% to 99% of them
+  ([vu-hardware.md](hardware/vu-hardware.md#the-divider)): the rule behind the table is to
+  find. The square root is still cut, a quarter of its results one off; the EFU's EATAN and EEXP to the last bit; the shared pipeline model, and VU stalls
   on data hazards, if a game turns out to need them; what VPU_STAT's bit 7 means.
 - The IPU: which BDEC errors leave it busy until a reset, which Gran Turismo 4's menu films
   meet; a block 65 coefficients past its end; B pictures; reading its output FIFO without DMA.
