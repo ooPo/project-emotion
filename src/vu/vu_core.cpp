@@ -1094,12 +1094,13 @@ constexpr float exp_k[] = {1.0f,
 
 // The arctangent of numerator / denominator's ratio to one, as EATAN, EATANxy and EATANxz work
 // it out: the manual's series T1 t + T2 t^3 + ... + T8 t^15 in t = (y - x) / (y + x), each
-// power the last times t squared, the terms added from the lowest in PS2 arithmetic, and pi/4
-// added last. The constants are the manual's but for pi/4, which a PS2 holds a step lower, cut
-// and not rounded: EATAN(1), where t is 0, is 0x3F490FDA. Measured with EATANxy at t set
-// exactly (experiments/models/eatan-grid.py): every result for t from -1/4 to 1/4 and 89 of 92
-// where the terms are exact; nearer -1, where the series cancels against pi/4, a PS2 keeps a
-// little more of the sum than this does.
+// power the last times t squared, in PS2 arithmetic. The terms are added from the lowest up to
+// the seventh, then pi/4, then the eighth term last of all, as EEXP adds its one before its
+// last term: of every order of adding the nine parts one at a time, that gives the most of a
+// console's results at t set exactly, 1,892 of 2,075 (experiments/2026-12-02/efu/
+// eatan-chains.cpp, on experiments/models/eatan-grid.py's answers). The constants are the
+// manual's but for pi/4, which a PS2 holds a step lower, cut and not rounded: EATAN(1), where
+// t is 0, is 0x3F490FDA.
 u32 arctangent(u32 y, u32 x) {
     using namespace ps2_float;
     static constexpr u32 k[] = {0x3F7FFFF5, 0xBEAAA61C, 0x3E4C40A6, 0xBE0E6C63,
@@ -1109,11 +1110,12 @@ u32 arctangent(u32 y, u32 x) {
     const u32 squared = multiply(t, t).value;
     u32 sum = 0;
     u32 power = t;
-    for (const u32 coefficient : k) {
-        sum = add(sum, multiply(coefficient, power).value).value;
+    for (int i = 0; i < 7; ++i) {
+        sum = add(sum, multiply(k[i], power).value).value;
         power = multiply(power, squared).value;
     }
-    return add(sum, quarter_pi).value;
+    sum = add(sum, quarter_pi).value;
+    return add(sum, multiply(k[7], power).value).value;
 }
 
 } // namespace
@@ -1151,17 +1153,19 @@ void VuCore::execute_efu(VuLowerOp op, u32 raw) {
     case Op::Esin: result = series(field, sin_k, sin_p, 5); break;                      // ESIN
     case Op::Eatan: result = arctangent(field, 0x3F800000); break;                      // EATAN
     case Op::Eexp: {                                                                    // EEXP
-        // 1 / (1 + E1 x + ... + E6 x^6)^4 as a console works it out: the terms from E1 x up,
-        // each power the last times x, the one added last, the sum squared twice, and the
-        // divider's reciprocal. 5,171 of 6,000 of a console's results, and 5,359 within one
-        // (experiments/2026-12-02/efu); with the one added first, a third.
+        // 1 / (1 + E1 x + ... + E6 x^6)^4 as a console works it out: the terms from E1 x to
+        // E5 x^5, each power the last times x, then the one, then E6 x^6 last of all, the sum
+        // squared twice, and the divider's reciprocal. Of every way of adding the seven parts
+        // in pairs, that one gives 5,779 of 5,788 sums a console's results pick out, and
+        // 5,779 of its 6,000 results (experiments/2026-12-02/efu/eexp-trees.cpp).
         u32 sum = 0;
         u32 power = field;
-        for (int i = 1; i < 7; ++i) {
+        for (int i = 1; i < 6; ++i) {
             sum = add(sum, multiply(bits_of(exp_k[i]), power).value).value;
             power = multiply(power, field).value;
         }
         sum = add(sum, one).value;
+        sum = add(sum, multiply(bits_of(exp_k[6]), power).value).value;
         const u32 squared = multiply(sum, sum).value;
         result = divide(one, multiply(squared, squared).value).value;
         break;

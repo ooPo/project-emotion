@@ -267,33 +267,42 @@ arithmetic.
   coefficients, each power by repeated multiplication and the terms added from the lowest, in
   PS2 arithmetic: 479 of 480. Nested products (Horner's form) or the host's arithmetic get
   fewer than half.
-- **EEXP is the manual's series with the one added last,** 1 / (1 + E1·x + … + E6·x⁶)⁴: the
-  terms from E1·x up, each power the last times x, then the 1, the sum squared twice, and the
-  divider's reciprocal. Of 6,000 inputs asked on 2026-12-02, 5,171 come out exactly and
-  5,359 within one, the worst 10 out; with the 1 added first, as ESIN's order would have it,
-  a third do. The manual's constants are the console's: none a step either side does better
-  (`experiments/2026-12-02/efu`). What's left isn't found; some of it is the divider's fit.
+- **EEXP is the manual's series with the one added before its last term,**
+  1 / (1 + E1·x + … + E6·x⁶)⁴: the terms from E1·x to E5·x⁵, each power the last times x,
+  then the 1, then E6·x⁶ last of all; the sum squared twice, and the divider's reciprocal.
+  *Measured* on 6,000 inputs asked on 2026-12-02. A step of the sum moves the result about four
+  steps, so a result says what the console's sum was: 5,788 of them pick one out, and of
+  every way of adding the seven parts in pairs, 10,395 of them, that order alone gives nearly
+  all, 5,779 (`experiments/2026-12-02/efu/eexp-trees.cpp`). With the 1 added after all six
+  terms, the first reading, 617 sums are a step high. The manual's constants are the
+  console's: none a step either side does better. Of the 6,000 results, 5,779 come out
+  exactly; most of the rest are a step off, the divider's fit or the multiplier's last bit,
+  and EEXP at 4 and 8 are among them.
 - **Divisions and roots are the divider's,** the unit DIV, SQRT and RSQRT use, with its rounding
   ("The divider", below): ERCPR gives what DIV gives for 1/x, ESQRT what SQRT gives and ERSQRT
   what RSQRT gives, in 4,000 inputs each without one difference, and the times agree, each the
   divider's own plus 5 cycles (ERSADD is ESADD's 11 and DIV's 7, ELENG ESADD's and SQRT's 7,
   ERLENG ESADD's and RSQRT's 13).
-- **EATAN is the manual's series, with π/4 a step lower.** π/4 + T1·t + … + T8·t¹⁵ with
-  t = (x − 1)/(x + 1), and for EATANxy and EATANxz t = (y − x)/(y + x), the same engine. Each
-  power is the last times t², the terms are added from the lowest in PS2 arithmetic, and π/4
-  is added last. The constants are the manual's except π/4: a PS2 holds `0x3F490FDA`, the
-  value cut, where the manual prints `0x3F490FDB`, rounded; EATAN(1), where t is 0, gives it.
-  Below x = 1 the series cancels against π/4 and the result is the true arctangent only to a
-  step or two of π/4's own last place, thousands of steps of a small result: that error is
-  what showed the formula, and rules out any other reduction of the argument.
+- **EATAN is the manual's series, with π/4 a step lower, added before the last term.**
+  π/4 + T1·t + … + T8·t¹⁵ with t = (x − 1)/(x + 1), and for EATANxy and EATANxz
+  t = (y − x)/(y + x), the same engine. Each power is the last times t², and the parts are
+  added in PS2 arithmetic as EEXP's are: the terms from the lowest to the seventh, then π/4,
+  then the eighth term last. The constants are the manual's except π/4: a PS2 holds
+  `0x3F490FDA`, the value cut, where the manual prints `0x3F490FDB`, rounded; EATAN(1), where
+  t is 0, gives it. Below x = 1 the series cancels against π/4 and the result is the true
+  arctangent only to a step or two of π/4's own last place, thousands of steps of a small
+  result: that error is what showed the formula, and rules out any other reduction of the
+  argument.
   *Measured* with EATANxy at y = 1 + t and x = 1 − t, which sets t exactly
-  (`experiments/models/eatan-grid.py`): the rule gives every result for t from −1/4 to 1/4,
-  89 of 92 where the terms are exact (t of 2^-k and 3 × 2^-k), and 1,566 of 1,999 of
-  EATAN's for x above 1.
-- **Near t = −1 a PS2 keeps a little more of the sum than a float.** The three it misses of
-  those 92 are t = −1, −3/4 and −1/2, each a step of the small result low, and EATAN(0) is
-  230 × 2^-31, which no order of single-precision additions of these constants gives. Summing
-  the terms exactly is worse (77 of 92), and so is π/4 held to 32 bits (51). Not understood.
+  (`experiments/models/eatan-grid.py`), 2,075 values of t. Of every order of adding the nine
+  parts one at a time, 181,440 of them, π/4 before the eighth term gives the most, 1,892
+  (`experiments/2026-12-02/efu/eatan-chains.cpp`): all 513 from −1/4 to 1/4, and 196 of 270
+  from −1 to −3/4, where the cancelling makes a step of the sum many steps of the result.
+  With π/4 added after all eight terms, the reading until 2026-12-02, the results near
+  t = −1 looked as if a PS2 kept more of the sum than a float; it doesn't.
+- **What's left of EATAN** is a step of the sum either way in 183 of those 2,075, half of them
+  beyond |t| = 3/4, and EATAN(0) is 230 × 2^-31 where this gives 231. The multiplier's last
+  bit is the likely part of it.
 
 ## The divider
 
@@ -416,8 +425,8 @@ How closely it matches each suite is in [accuracy-status.md](../accuracy-status.
   so does the EE's macro VILWR, though only microprograms were measured.
 - MFP's, RGET's and RNEXT's results are ready four cycles on, and a VI an ILW loads waits for
   the load even when an integer instruction writes it meanwhile, as measured.
-- The EFU's sums and ESIN are computed as above, in PS2 arithmetic; its divisions, roots and
-  EATAN by the nearest models found.
+- The EFU's sums, ESIN, EEXP and EATAN are computed as above, in PS2 arithmetic; its divisions
+  and roots by the divider's fit.
 - A COP2 transfer with the I bit, and every macro instruction, runs VU0's microprogram to its
   end first, in both engines. VCALLMS, reads of VPU_STAT and writes of CMSAR1 and FBRST bring the
   devices up to the EE's time first, and a program reads as running until its last pair's cycle.
@@ -440,11 +449,10 @@ How closely it matches each suite is in [accuracy-status.md](../accuracy-status.
   ERSQRT, ERSADD, ERLENG, ESQRT and ELENG, and the EE FPU's DIV.S, SQRT.S and RSQRT.S, are the
   truncated result or one more, and which isn't known past a carry-save model that makes a
   PS2's exceptions and others besides.
-- **What EATAN keeps of its sum past a float's bits** near t = −1, where it cancels against
-  π/4 ("The EFU's results"): three of 92 exact-term results and most results for t below
-  −1/2 are a step or a few off. And how the powers are cut where t has many bits: for |t|
-  above 1/4 a quarter to a half of results are a step off.
-- **EEXP's last seventh,** up to 10 in the last place, and ESIN's one result in 480.
+- **EATAN's and EEXP's last misses** ("The EFU's results"): a step of the sum in 9% of
+  EATAN's results at exact t, and 4% of EEXP's, after the order of their additions was found
+  on 2026-12-02. EEXP of 1/2, which `p-eexp` reads, is one of them: the divider's fit gives
+  the reciprocal a step high. And ESIN's one result in 480.
 - **Why VU0's program shows busy for different times** by how it was started: 515, 466 or 342
   cycles.
 - **XGKICK with the GIF busy,** on PATH3 or with a second XGKICK waiting; and whether PATH1's

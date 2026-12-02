@@ -256,6 +256,30 @@ TEST_CASE("VU: the EFU's result reaches a register through P") {
     CHECK(rig.registers().vf[2][0] == two);
 }
 
+TEST_CASE("VU: EEXP and EATANxy add their last term after their constant, as a PS2 does") {
+    // A console's results (experiments/2026-12-02/efu). EEXP adds E1 x to E5 x^5, the one, then
+    // E6 x^6; EATAN its first seven terms, pi/4, then the eighth. With the constant added last
+    // of all, each of these is some steps off.
+    constexpr u32 eexp_x = lower_group | (1u << 11) | 0x7FE;
+    constexpr u32 eatanxy = lower_group | (1u << 11) | 0x77C;
+    const auto result = [](u32 instruction, u32 x, u32 y) {
+        Rig rig;
+        rig.registers().vf[1] = {x, y, 0, 0};
+        rig.run({{instruction, upper_nop},
+                 {waitp(), upper_nop},
+                 {mfp(2), upper_nop | flag_end},
+                 {lower_nop, upper_nop}});
+        return rig.registers().vf[2][0];
+    };
+
+    CHECK(result(eexp_x, 0x3F800000, 0) == 0x3EBC5ABF); // EEXP(1)
+    CHECK(result(eexp_x, 0x3F200000, 0) == 0x3F0906E7); // EEXP(5/8)
+    CHECK(result(eexp_x, 0x3F600000, 0) == 0x3ED56EFA); // EEXP(7/8)
+    // t = (y - x) / (y + x) is -3/4, where the series nearly cancels pi/4, and 1/4.
+    CHECK(result(eatanxy, 0x3FE00000, 0x3E800000) == 0x3E114D7F);
+    CHECK(result(eatanxy, 0x3F400000, 0x3FA00000) == 0x3F83E363);
+}
+
 TEST_CASE("VU: P changes only when the EFU finishes, so MFP before then sees the old one") {
     Rig rig;
     rig.registers().vf[1] = {one, one, 0, 0};

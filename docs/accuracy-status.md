@@ -1,6 +1,6 @@
 # Accuracy status
 
-Written by `scripts/accuracy-status` on 2026-12-02, at commit `54da674`. Don't edit it by hand: run the script again. [accuracy-testing.md](accuracy-testing.md) says how probes are made and what these numbers mean; [tests/hardware/README.md](../tests/hardware/README.md) describes each probe and its files.
+Written by `scripts/accuracy-status` on 2026-12-02, at commit `3713e62`. Don't edit it by hand: run the script again. [accuracy-testing.md](accuracy-testing.md) says how probes are made and what these numbers mean; [tests/hardware/README.md](../tests/hardware/README.md) describes each probe and its files.
 
 Every row is a suite whose answers from a real PS2 are kept in `tests/hardware/results`, replayed through the emulator's reference (`--reference`: the EE and VUs interpreted, the EE's measured timing, exact floats, the GS drawing on the CPU) and compared value by value. "Differ" counts what the emulator gets wrong, in the suite's own unit; many are known and written up as open in the hardware docs.
 
@@ -13,12 +13,12 @@ Checked with the JIT and the Vulkan renderer on 2026-12-02: identical on every s
 | GS drawing | 145 | 94 | 64% | 145 | 100% |
 | Whole GS frames | 3 | 1 | 33% | 3 | 100% |
 | GIF | 10 | 9 | 90% | 9 | 90% |
-| VUs | 51 | 34 | 66% | 35 | 68% |
+| VUs | 51 | 34 | 66% | 37 | 72% |
 | IPU | 31 | 27 | 87% | 29 | 93% |
 | VIF | 18 | 13 | 72% | 13 | 72% |
 | IOP | 13 | 9 | 69% | 9 | 69% |
 | CPUs | 11 | 5 | 45% | 6 | 54% |
-| **All** | **282** | **192** | **68%** | **249** | **88%** |
+| **All** | **282** | **192** | **68%** | **251** | **89%** |
 
 "99% or more" counts the suites where at least 99 of every 100 values match, the full matches among them. A suite's unit is its own (pixels, registers, samples), so the share says how many suites are close, not how many values.
 
@@ -235,10 +235,10 @@ Measures Q and P latencies, flags' delays, hazards, random numbers, the EFU's re
 | `q-sqrt` | ✓ all 16 gaps |
 | `random` | ✓ all 4 cases |
 | `values-div` | 9 of 480 results differ (98.12% match) |
-| `values-eatan` | 88 of 480 results differ (81.67% match) |
-| `values-eatanxy` | 95 of 480 results differ (80.21% match) |
-| `values-eatanxz` | 96 of 480 results differ (80.00% match) |
-| `values-eexp` | 99 of 480 results differ (79.38% match) |
+| `values-eatan` | 3 of 480 results differ (99.38% match) |
+| `values-eatanxy` | 1 of 480 results differ (99.79% match) |
+| `values-eatanxz` | 6 of 480 results differ (98.75% match) |
+| `values-eexp` | 11 of 480 results differ (97.71% match) |
 | `values-eleng` | 27 of 480 results differ (94.38% match) |
 | `values-ercpr` | 11 of 480 results differ (97.71% match) |
 | `values-erleng` | 35 of 480 results differ (92.71% match) |

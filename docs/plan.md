@@ -89,14 +89,15 @@ the "Open" section of its page in `hardware/`.
   EATANxz's last bits. Asked of the console on 2026-12-02 and built: EATAN is the manual's series
   with π/4 a step lower ([vu-hardware.md](hardware/vu-hardware.md#the-efus-results)), 344,
   351 and 349 of each kept suite's 480 results exact where the host's arctangent gave 43, 119
-  and 118. What a PS2 keeps of the sum near t = −1 is open. And its IPU beside the console's, which the probe as it is can't score.
+  and 118, and then 477, 479 and 474 with π/4 added before the series' last term, as the
+  same day's search of every order found. And its IPU beside the console's, which the probe as it is can't score.
 - The GS's antialiasing at corners and ends, and on lines; how depth's 32-bit reciprocal rounds near a half
   (`depth-ramps`); Gouraud colour's last steps on ramps. S / Q, the level of detail and
   bilinear filtering are the console's since 2026-11-28.
 - The VU's divider, which DIV, SQRT, RSQRT and the EFU's divisions and roots all are. Division
   runs on a table fitted to a console's quotients since 2026-12-02, 97% to 99% of them
   ([vu-hardware.md](hardware/vu-hardware.md#the-divider)): the rule behind the table is to
-  find. The square root goes by one fitted threshold, 94% of a console's; the EFU's EATAN and EEXP to the last bit; the shared pipeline model, and VU stalls
+  find. The square root goes by one fitted threshold, 94% of a console's; the EFU's EATAN and EEXP to the last bit, a step off in under 3% of the kept results since their order of addition was found; the shared pipeline model, and VU stalls
   on data hazards, if a game turns out to need them; what VPU_STAT's bit 7 means.
 - The IPU: the rule behind which BDEC errors leave it busy until a reset, fitted since
   2026-12-02; where TADR sits while a CNT's data goes; a block 65 coefficients past its end; B pictures; reading its output FIFO without DMA.

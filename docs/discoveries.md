@@ -3807,3 +3807,24 @@ the IPU 8 quadwords when its input is empty, not one as each is used, and the 8 
 end of a tag's data. With both built the films play on, the game reads the disc again, and
 no BDEC error is left in its menus, so the IPU's staying busy after an error could go in too
 without stalling it.
+
+### EEXP and EATAN add their constant before their last term
+
+*Measured and built, 2026-12-02* ([vu-hardware.md](hardware/vu-hardware.md#the-efus-results)).
+EEXP matched a console in 86% of results and EATAN in 80%, and both looked like last-bit
+work: a divider's fit, a multiplier's lost carry. Neither was the cause. EEXP's result is
+1 / S⁴, so a step of the sum S moves it four steps, and a console's result says what S was.
+Of 829 misses, 617 were a sum exactly one step high, never low, and they came when the bits
+shifted out as the 1 was added were small: the terms had lost something at the sum's own
+scale, so the 1 was already in before the adding was over. Trying all 10,395 ways of adding
+seven parts in pairs took eleven seconds and left one: the five lowest terms, then the 1,
+then the sixth term. EATAN does the same, seven terms, π/4, then the eighth, found the same
+way among 181,440 orders. That's a pipeline's shape, the constant entering a stage before
+the last product is ready.
+
+It also explained away an earlier finding. Near t = −1 EATAN had seemed to keep more of its
+sum than a float holds; with the right order it keeps a float's worth like everything else.
+The kept suites went from 381 to 469 of 480 for EEXP and from 392, 385 and 384 to 477,
+479 and 474 for the three EATANs. The lesson is the divider's in reverse: when a result is nearly right, count
+which way the misses lean before blaming the deepest part.
+

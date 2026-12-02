@@ -110,10 +110,10 @@ Every finding of the hardware pages, a line each, under the section that has it.
 **[The EFU's results](vu-hardware.md#the-efus-results)**
 - Sums are PS2 arithmetic, rounding toward zero
 - ESIN is the manual's series
-- EEXP is the manual's series with the one added last
+- EEXP is the manual's series with the one added before its last term
 - Divisions and roots are the divider's
-- EATAN is the manual's series, with π/4 a step lower
-- Near t = −1 a PS2 keeps a little more of the sum than a float
+- EATAN is the manual's series, with π/4 a step lower, added before the last term
+- What's left of EATAN
 
 **[The divider](vu-hardware.md#the-divider)**
 - It depends on the mantissas alone
