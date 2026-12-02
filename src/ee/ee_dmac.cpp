@@ -65,6 +65,7 @@ constexpr u32 tag_refs = 4;
 constexpr u32 tag_call = 5;
 constexpr u32 tag_ret = 6;
 constexpr u32 tag_end = 7;
+constexpr std::size_t ipu_fifo_quadwords = 8; // Ipu::fifo_capacity, which this can't see
 
 constexpr u32 memory_scratchpad = 1u << 31;
 constexpr u32 scratchpad_mask = 0x3FFF;
@@ -282,13 +283,21 @@ void EeDmac::schedule_run(u32 index, Tick delay) {
 void EeDmac::start(u32 index) {
     Channel& channel = channels_[index];
 
-    // Resuming a chain partway through a tag's data, the channel goes on as that tag says, from
-    // what it kept when it read it, not from CHCR's TAG as written: restarted with TAG written
-    // as 0, a PS2 still reads the CNT's next tag (scripts/ipu-probe's chains).
-    const bool resuming =
-        bits(channel.chcr, chcr_mode_high, chcr_mode_low) == mode_chain && channel.qwc > 0;
-    if (!resuming) {
-        channel.tag_end = false;
+    // Started in chain mode with data still to go, a channel is partway through a tag's data,
+    // and what it does at the data's end is whatever CHCR's TAG field now says, as written:
+    // a PS2 keeps nothing else of the tag it read (scripts/ipu-probe's chain-interludes). So a
+    // REFE or END there ends the chain, as does a tag's interrupt bit with TIE; a CNT finds the
+    // next tag after the data, wherever MADR and QWC now put that; and anything else, a RET
+    // among them, finds it at TADR. A program that stops a chain to use the channel for
+    // something else has to put TAG back, and Gran Turismo 4 does, around every picture.
+    channel.tag_end = false;
+    if (bits(channel.chcr, chcr_mode_high, chcr_mode_low) == mode_chain && channel.qwc > 0) {
+        const u32 id = bits(channel.chcr, 30, 28);
+        channel.tag_end = id == tag_refe || id == tag_end ||
+                          (bit(channel.chcr, 31) && (channel.chcr & chcr_tie) != 0);
+        if (id == tag_cnt) {
+            channel.tadr = channel.madr + channel.qwc * quadword_size;
+        }
     }
 
     note_start(index, channel.chcr, ctrl_,
@@ -634,6 +643,15 @@ void EeDmac::run(u32 index) {
     }
 
     Output<u128>* output = output_of(index);
+    // The IPU asks for more only once its input is empty, and then takes the 8 quadwords it
+    // holds, or fewer if a tag's data ends first, as the next tag waits for the next asking: a
+    // PS2 has sent 8, 16 or 24 however far into them the IPU has read, and after a short CNT
+    // is found between tags (scripts/ipu-probe's chain-feed). Taking any out wakes this, so
+    // it comes back.
+    const bool to_ipu = index == channel_ipu_to && output != nullptr;
+    if (to_ipu && output->room() < ipu_fifo_quadwords) {
+        return;
+    }
     const u32 mode = bits(channel.chcr, chcr_mode_high, chcr_mode_low);
     const bool draining = mode == mode_chain && mfifo_drain() == index && rbsr_ != 0;
     u32 moved = 0;
@@ -652,6 +670,9 @@ void EeDmac::run(u32 index) {
                     wake_for_flight();
                 }
                 return;
+            }
+            if (to_ipu && output->room() < ipu_fifo_quadwords) {
+                return; // Something went this time: the next tag is for the next
             }
             if (draining) {
                 if (ring_quadwords_after(channel.tadr) == 0) {
@@ -837,7 +858,7 @@ void EeDmac::write(u32 address, unsigned, u128 value) {
                 // is written, as Katamari Damacy starts it clear (vif0-programs). The other
                 // channels of one direction aren't measured.
                 // The channel to the scratchpad reads DIR as 1 too (the interleave set).
-                if (i == vif0_channel || i == channel_to_scratchpad) {
+                if (i == vif0_channel || i == channel_to_scratchpad || i == channel_ipu_to) {
                     channel.chcr |= chcr_direction_from_memory;
                 }
                 if ((written & chcr_start) != 0) {

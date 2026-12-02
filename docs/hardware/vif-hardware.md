@@ -96,9 +96,10 @@ tag's data has gone, an empty NEXT's straight away. *Measured.* Besides:
   stops the channel there without sending the tag's data: CHCR keeps the CALL and an ASP of 2,
   TADR the tag's address, MADR its data's, and QWC its count. The stop raises the channel's interrupt status in D_STAT, as an IRQ tag or an END
   does (`vif-unpack-probe`'s `leftovers` suite).
-- **A channel resumed keeps what its last tag said.** *Measured* on the IPU's channel 4: stopped
-  partway through a CNT's data and started again with CHCR's TAG written as 0, it goes on to the
-  chain's next tag.
+- **A channel started again partway through a tag's data goes by CHCR's TAG as written.**
+  *Measured* on the IPU's channel 4 ([ipu-hardware.md](ipu-hardware.md#channel-4-in-chain-mode-and-resuming-it)):
+  a REFE or an END written there ends the chain with the data, whatever tag was read, and a
+  REF goes on to the next tag, even after a REFE.
 - **Stopping a channel keeps its tag.** *Manual, observed.* Only STR can change while a channel
   runs. The kernel's `SifSetDma` stops SIF1 by writing 0 to `D6_CHCR`, reads it back and sets
   `0x184` to carry on; a cleared tag reads as REFE, which ends the chain after its data.

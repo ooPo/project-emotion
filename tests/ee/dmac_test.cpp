@@ -576,6 +576,45 @@ TEST_CASE("stopping a running chain keeps its tag, so it can restart where it le
     CHECK(ps2.bus.read<u32>(channel + tadr) == 0x1020);
 }
 
+TEST_CASE("a chain started again partway goes by CHCR's TAG as written, as a PS2 does") {
+    constexpr u32 d_ctrl = 0x1000E000;
+    constexpr u32 channel = 0x10009000; // VIF1's, whose data, all 0, VIF1 takes as NOPs
+    constexpr u32 tadr = 0x30;
+    constexpr u32 qwc = 0x20;
+    constexpr u32 start = 0x100;
+    constexpr u32 chain = (1u << 2) | 1;
+    constexpr u32 tag_ref = 3u << 28;
+    constexpr u32 tag_refe = 0u << 28;
+
+    // A first tag with 64 quadwords, stopped partway and started again with TAG as `written`.
+    const auto resumed = [&](u32 first, u32 written) {
+        Ps2 ps2 = make_ps2();
+        ps2.bus.write<u32>(0x1000, first | 64);
+        ps2.bus.write<u32>(0x1004, 0x2000);
+        ps2.bus.write<u32>(0x1010, tag_refe | 1);
+        ps2.bus.write<u32>(0x1014, 0x3000);
+        ps2.bus.write<u32>(d_ctrl, 1);
+        ps2.bus.write<u32>(channel + qwc, 0);
+        ps2.bus.write<u32>(channel + tadr, 0x1000);
+        ps2.bus.write<u32>(channel, start | chain);
+        ps2.machine.run_until(ps2.machine.scheduler().now() + 20 * ticks_per_bus_cycle);
+        REQUIRE(ps2.bus.read<u32>(channel + qwc) != 0);
+        ps2.bus.write<u32>(channel, 0);
+        ps2.bus.write<u32>(channel, start | chain | written);
+        ps2.machine.run_until(ps2.machine.scheduler().now() + 10000 * ticks_per_ee_cycle);
+        CHECK((ps2.bus.read<u32>(channel) & start) == 0);
+        CHECK(ps2.bus.read<u32>(channel + qwc) == 0);
+        return ps2.bus.read<u32>(channel + tadr);
+    };
+
+    // A REF's data ends the chain when TAG is written as a REFE, with the next tag unread; a
+    // REFE's goes on to the next tag when TAG is written as a REF.
+    CHECK(resumed(tag_ref, tag_refe) == 0x1010);
+    CHECK(resumed(tag_ref, tag_ref) == 0x1020);
+    CHECK(resumed(tag_refe, tag_refe) == 0x1010);
+    CHECK(resumed(tag_refe, tag_ref) == 0x1020);
+}
+
 TEST_CASE("with its direction reversed, VIF1's channel reads a picture from the GS") {
     Ps2 ps2 = make_ps2();
     constexpr u32 d_ctrl = 0x1000E000;

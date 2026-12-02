@@ -455,6 +455,7 @@ bool decode_blocks(Reader& reader, const IpuBlockSettings& settings, IpuDecoded&
             // A PS2 sends the luma once its four blocks are done, and the chroma after both of
             // its blocks, so an error in chroma still sends the luma.
             decoded.error = true;
+            decoded.error_block = static_cast<s32>(index);
             decoded.samples_before_error = chroma ? luma_size * luma_size : 0;
             decoded.bits = reader.position();
             return true;

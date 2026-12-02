@@ -103,6 +103,13 @@ class Probe:
     def resume(self, chcr):
         self.put(6, chcr)
 
+    def interlude(self, label, normal, qwc, chcr):
+        """Another transfer on channel 4 between two stretches of a chain, then the chain again.
+        Its result's "cmd" is CHCR as read when the chain stopped, and above it CHCR after the
+        other transfer."""
+        self.put(8, normal, qwc, chcr)
+        self.commands.append((label, 0, 0, "none"))
+
     def command(self, label, word, out_qwc=0, output="none"):
         self.put(4, word, out_qwc)
         self.commands.append((label, word, out_qwc, output))
@@ -917,6 +924,97 @@ def chains_suite():
     return probe
 
 
+def chain_interludes_suite():
+    """A chain to the IPU stopped partway through a tag's data and started again, as Gran
+    Turismo 4 does around every picture: at once, or with a normal transfer on the channel in
+    between, which is how it sends a picture for its colours. The tag in flight is a REF, which
+    goes on to the next tag, or a REFE, which ends the chain, and CHCR's TAG field is written
+    back as either. FDEC shows whether the data past the tag in flight ever comes."""
+    probe = Probe()
+
+    def numbered(mark, n):
+        return [sum((mark << 24 | i << 8 | j) << (32 * j) for j in range(4)) for i in range(n)]
+
+    both = [(None, 0x104), (None, 0x30000104), (0x100, 0x104), (0x30000100, 0x30000104),
+            (0x30000100, 0x104), (0x100, 0x30000104)]
+    # And TAG written back as each other kind of tag, and with a tag's interrupt bit, with
+    # and without TIE.
+    others = [(None, 0x10000104), (None, 0x20000104), (None, 0x50000104), (None, 0x60000104),
+              (None, 0x70000104), (None, 0xB0000104), (None, 0xB0000184)]
+    for tag in ("REFE", "REF"):
+        for normal, chcr in both + (others if tag == "REF" else []):
+            label = (f"{tag}, " + ("resumed at once" if normal is None else
+                                    f"a transfer between as {normal:#x}") + f", CHCR {chcr:#x}")
+            probe.reset()
+            quadwords, relocated = ipu_chain([(tag, [], 3), ("CNT", numbered(2, 6)),
+                                              ("END", numbered(3, 2)),
+                                              ("DATA", numbered(1, 24)),
+                                              ("END", numbered(4, 2))])
+            probe.feed_chain(quadwords, relocated)
+            for i in range(8):
+                probe.command(f"{label}, before, word {i}", FDEC << 28 | (32 if i else 0))
+            if normal is None:
+                probe.resume(chcr)
+            else:
+                probe.interlude(f"{label}, the transfer between", normal, 4, chcr)
+            for i in range(96):
+                probe.timed(f"{label}, after, word {i}", FDEC << 28 | 32, limit=200_000)
+    # The same with the data after its tag: a CNT in flight, long and short.
+    for first in (24, 6):
+        for chcr in (0x104, 0x10000104, 0x30000104, 0x70000104):
+            label = f"CNT of {first}, resumed at once, CHCR {chcr:#x}"
+            probe.reset()
+            quadwords, relocated = ipu_chain([("CNT", numbered(1, first)), ("CNT", numbered(2, 6)),
+                                              ("END", numbered(3, 2))])
+            probe.feed_chain(quadwords, relocated)
+            for i in range(8):
+                probe.command(f"{label}, before, word {i}", FDEC << 28 | (32 if i else 0))
+            probe.resume(chcr)
+            for i in range(first * 4 + 32):
+                probe.timed(f"{label}, after, word {i}", FDEC << 28 | 32, limit=200_000)
+    return probe
+
+
+def chain_feed_suite():
+    """How far ahead of the IPU channel 4 feeds it: a chain's one long REF is read some words
+    in with FDEC, then the channel is stopped, the input emptied, and the channel started
+    again from where it was, so the first word FDEC shows next says how many quadwords had been
+    sent."""
+    probe = Probe()
+
+    def numbered(mark, n):
+        return [sum((mark << 24 | i << 8 | j) << (32 * j) for j in range(4)) for i in range(n)]
+
+    for words in list(range(1, 42)) + [48, 56, 64, 72, 80]:
+        probe.reset()
+        quadwords, relocated = ipu_chain([("REF", [], 2), ("END", numbered(3, 2)),
+                                          ("DATA", numbered(1, 48))])
+        probe.feed_chain(quadwords, relocated)
+        for i in range(words):
+            probe.command(f"{words} words in, word {i}", FDEC << 28 | (32 if i else 0))
+        probe.interlude(f"{words} words in, the transfer between", 0x30000100, 4, 0x30000104)
+        for i in range(2):
+            probe.timed(f"{words} words in, after, word {i}", FDEC << 28 | (32 if i else 0),
+                        limit=200_000)
+    # And whether the 8 go on past the end of a tag's data: a short CNT, then a long one.
+    for first in (1, 2, 3, 4, 5, 6, 7, 9, 12):
+        for words in (1, 30):
+            if words > first * 4:
+                continue
+            probe.reset()
+            quadwords, relocated = ipu_chain([("CNT", numbered(1, first)),
+                                              ("CNT", numbered(2, 40)), ("END", numbered(3, 2))])
+            probe.feed_chain(quadwords, relocated)
+            label = f"a CNT of {first}, {words} words in"
+            for i in range(words):
+                probe.command(f"{label}, word {i}", FDEC << 28 | (32 if i else 0))
+            probe.interlude(f"{label}, the transfer between", 0x10000100, 4, 0x10000104)
+            for i in range(2):
+                probe.timed(f"{label}, after, word {i}", FDEC << 28 | (32 if i else 0),
+                            limit=200_000)
+    return probe
+
+
 def bdec_empty():
     """Non-intra macroblocks with no blocks coded, as Gran Turismo 4 sends: a coded block pattern
     of 0, each starting a stream of its own, as in a real one, where VDEC reads a header before
@@ -1044,6 +1142,8 @@ SUITES = {
     "fdec": fdec_suite,
     "csc": csc_suite,
     "chains": chains_suite,
+    "chain-interludes": chain_interludes_suite,
+    "chain-feed": chain_feed_suite,
     "idec": idec_suite,
     "bdec-empty": bdec_empty,
     "idct-row-singles": idct_row_singles,

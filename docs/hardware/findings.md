@@ -2,7 +2,7 @@
 
 Every finding of the hardware pages, a line each, under the section that has it. Written by `scripts/hardware-index` from the pages themselves: don't edit it by hand. What isn't understood is in each page's "Open" list, and which findings were looked for elsewhere is in [README.md](README.md#what-was-looked-for-elsewhere).
 
-305 findings in all.
+308 findings in all.
 
 ## The EE
 
@@ -143,7 +143,7 @@ Every finding of the hardware pages, a line each, under the section that has it.
 
 **[Chains](vif-hardware.md#chains)**
 - A third CALL stops the channel
-- A channel resumed keeps what its last tag said
+- A channel started again partway through a tag's data goes by CHCR's TAG as written
 - Stopping a channel keeps its tag
 
 **[The direction](vif-hardware.md#the-direction)**
@@ -304,7 +304,7 @@ Every finding of the hardware pages, a line each, under the section that has it.
 
 ## The IPU
 
-[ipu-hardware.md](ipu-hardware.md), 18 findings.
+[ipu-hardware.md](ipu-hardware.md), 21 findings.
 
 **[The manual, the tables and real software](ipu-hardware.md#the-manual-the-tables-and-real-software)**
 - BDEC reads the coded block pattern from the stream
@@ -333,8 +333,13 @@ Every finding of the hardware pages, a line each, under the section that has it.
 - A few pixels differ
 
 **[Channel 4 in chain mode, and resuming it](ipu-hardware.md#channel-4-in-chain-mode-and-resuming-it)**
-- Stopped and started again partway through a tag, the channel goes on to the next tag
+- A CNT in flight started again as a REF
+- CHCR's direction bit reads 1 on channel 4
 - A CALL delivers nothing
+
+**[How channel 4 feeds the IPU](ipu-hardware.md#how-channel-4-feeds-the-ipu)**
+- The next quadword is taken with 32 bits or fewer left
+- The 8 stop at the end of a tag's data
 
 ## The IOP
 

@@ -864,3 +864,68 @@ TEST_CASE("with the alternate scan, a coefficient's weight is its place's in the
     CHECK(decode(16, 64) > decode(16, 16));
     CHECK(decode(16, 16) > 0);
 }
+
+TEST_CASE("an error in the third luma block leaves the IPU busy until it's reset, as a PS2") {
+    constexpr u32 ctrl_busy = 1u << 31;
+    constexpr u32 ctrl_reset = 1u << 30;
+    constexpr u32 ctrl_coded = 0x3Fu << 8;
+    constexpr u32 op_vdec = 3u << 28;
+
+    SECTION("the third block") {
+        BdecRig m;
+        m.feed(packed_bits("100 10 100 10 100 0000000000000001"));
+        m.command(op_bdec_intra);
+        m.run(20000);
+        CHECK((m.control() & (ctrl_busy | ctrl_error)) == (ctrl_busy | ctrl_error));
+        CHECK((m.control() & ctrl_coded) == ctrl_coded);
+
+        // A BCLR changes nothing, and another command only takes the coded blocks away.
+        m.command(op_bclr);
+        m.run(20000);
+        CHECK((m.control() & (ctrl_busy | ctrl_error | ctrl_coded)) ==
+              (ctrl_busy | ctrl_error | ctrl_coded));
+        m.command(op_vdec);
+        m.run(20000);
+        CHECK((m.control() & (ctrl_busy | ctrl_error | ctrl_coded)) == (ctrl_busy | ctrl_error));
+
+        m.ps2.bus.write<u32>(reg_control, ctrl_reset);
+        CHECK((m.control() & ctrl_busy) == 0);
+        m.command(op_bclr);
+        m.run(100);
+        CHECK((m.control() & ctrl_busy) == 0);
+    }
+    SECTION("the second block, after a coded first, doesn't") {
+        BdecRig m;
+        m.feed(packed_bits("100 10 100 0000000000000001"));
+        m.command(op_bdec_intra);
+        m.run(20000);
+        CHECK((m.control() & (ctrl_busy | ctrl_error)) == ctrl_error);
+    }
+}
+
+TEST_CASE("channel 4 sends the IPU 8 quadwords at a time, once its input is empty, as a PS2") {
+    Rig m;
+    constexpr u32 source = 0x100000;
+    m.ps2.bus.write<u32>(d_ctrl, 1);
+    for (u32 i = 0; i < 24 * 4; ++i) {
+        m.ps2.bus.write<u32>(source + i * 4, i);
+    }
+    m.ps2.bus.write<u32>(channel_to + 0x10, source);
+    m.ps2.bus.write<u32>(channel_to + 0x20, 24);
+    m.ps2.bus.write<u32>(channel_to, chcr_from_memory);
+    m.run(1000);
+    CHECK(m.ps2.bus.read<u32>(channel_to + 0x20) == 16);
+
+    // 27 words in, the last of the 8 is still in the input. A word more leaves 32 bits of the
+    // seventh, and the IPU takes the eighth, which brings the next 8.
+    m.command(op_fdec);
+    m.run(1000);
+    for (int word = 1; word < 27; ++word) {
+        m.command(op_fdec | 32);
+        m.run(1000);
+    }
+    CHECK(m.ps2.bus.read<u32>(channel_to + 0x20) == 16);
+    m.command(op_fdec | 32);
+    m.run(1000);
+    CHECK(m.ps2.bus.read<u32>(channel_to + 0x20) == 8);
+}

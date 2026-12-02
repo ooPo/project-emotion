@@ -3784,3 +3784,26 @@ timing measurements months before and never told about these counters, gives 2 a
 The two pairs short, like the four cycles short on event 1, sit after the write that stops
 the counting.
 
+### Gran Turismo 4's film errors were a chain that didn't end
+
+*Measured and built, 2026-12-02* ([ipu-hardware.md](hardware/ipu-hardware.md#channel-4-in-chain-mode-and-resuming-it)).
+The BDEC errors in Gran Turismo 4's menu films, 19 a second, weren't the IPU's decoding. All
+of them fell in one picture, at one place in the ring of 64 chunks the game streams a film
+through, each time round: a B picture that stopped after 20 slices and went on with 26 slices
+of a P picture from a second earlier. The game had stopped reading the disc. Its ring is a
+DMA chain of REF tags, and the game marks the newest chunk by making its tag a REFE, so the
+channel ends there until more is written. Around every picture it also stops the chain, uses
+the channel in normal mode to send the picture for its colours, and starts the chain again
+with the CHCR it read when it stopped. The emulator kept what a tag said in a latch of its
+own, which the normal transfer cleared, so a REFE in flight across a picture's end no longer
+ended anything: the channel ran on round the ring through old data, the game's count of what
+was left to decode never fell, and it never read more.
+
+Asked on the console, CHCR's TAG field is the whole of it: a chain started partway through a
+tag's data ends or goes on as TAG says as written, whatever the tag was. November's
+measurement had said the opposite, from one case that turned out to have stopped between two
+tags. That case only made sense once the same day's second finding was in: channel 4 sends
+the IPU 8 quadwords when its input is empty, not one as each is used, and the 8 stop at the
+end of a tag's data. With both built the films play on, the game reads the disc again, and
+no BDEC error is left in its menus, so the IPU's staying busy after an error could go in too
+without stalling it.

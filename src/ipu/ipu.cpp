@@ -57,6 +57,7 @@ constexpr u32 control_picture_type_high = 26;
 constexpr u32 bdec_decoded = 1;
 constexpr u32 bdec_looking = 2; // For a start code, after the macroblock
 constexpr u32 bdec_failed = 3;  // At an error in the macroblock
+constexpr u32 bdec_stuck = 4;   // At an error that leaves the IPU busy until it's reset
 
 // Fields of the BDEC command.
 constexpr u32 bdec_intra = 27;
@@ -235,6 +236,14 @@ void Ipu::reset() {
 }
 
 void Ipu::finish() {
+    // With 32 bits or fewer left of what it holds, a PS2 has the next quadword out of its input
+    // already: 96 bits into the last of 8, the input is empty and the next 8 have come
+    // (scripts/ipu-probe's chain-feed).
+    if (stream_.available() <= top_bits && input.connected()) {
+        if (const std::optional<u128> quadword = input.try_pop()) {
+            stream_.feed(*quadword);
+        }
+    }
     busy_ = false;
     if (on_interrupt) {
         on_interrupt();
@@ -274,6 +283,14 @@ bool Ipu::flush_output() {
 
 void Ipu::start(u32 command) {
     note_command(command, control_);
+    // Stuck after an error, a PS2's IPU runs nothing more: IPU_CTRL goes on reading busy with
+    // ECD, and loses CBP to any command but a BCLR, which changes nothing at all.
+    if (busy_ && progress_ == bdec_stuck && static_cast<Command>(command >> 28) != Command::Bclr) {
+        coded_blocks_ = 0;
+    }
+    if (busy_ && progress_ == bdec_stuck) {
+        return;
+    }
     command_ = command;
     command_sent_ = true;
     start_code_ = false;
@@ -610,6 +627,20 @@ bool Ipu::run_bdec() {
         progress_ = decoded->error        ? bdec_failed
                     : decoded->start_code ? bdec_looking
                                           : bdec_decoded;
+        // Some errors leave a PS2's IPU busy until it's reset (bdec-error-busy): those in the
+        // third and fourth luma blocks, and one in the second when the first isn't coded, but
+        // not one in the second of four coded. That's as far as it's measured, and this is a
+        // fit to it, not a rule: any luma block's error but the first block's, or the second's
+        // after a coded first.
+        const bool first_coded = (decoded->coded_blocks & 0x20) != 0;
+        if (decoded->error && decoded->error_block >= 1 && decoded->error_block < 4 &&
+            !(decoded->error_block == 1 && first_coded)) {
+            progress_ = bdec_stuck;
+            logging::warn("ipu", "a BDEC error has left the IPU busy until it's reset");
+        }
+    }
+    if (progress_ == bdec_stuck) {
+        return false;
     }
 
     const bool flushed = flush_output();

@@ -225,15 +225,42 @@ The `chains` suite feeds the IPU a DMA chain on channel 4, as Okami and Gran Tur
 reads the stream back with FDEC, 32 bits at a time, so the order the data came in shows. CNT,
 NEXT over data, an empty NEXT, REF and REFE all deliver as the manual says.
 
-- **Stopped and started again partway through a tag, the channel goes on to the next tag,**
-  even with CHCR written as 0x105 or 0x104, its TAG field 0, which as a tag would be REFE and
-  end it. So a PS2 keeps what the last tag said, and doesn't take it back from CHCR. The direction bit
-  makes no difference.
+- **Started again partway through a tag's data, the channel goes by CHCR's TAG field as
+  written,** and keeps nothing else of the tag it read (`chain-interludes`, 2026-12-02). With
+  a REF or a REFE in flight alike, TAG written back as a REFE or an END ends the chain when the
+  data does, with the next tag unread; written as a REF, a NEXT, a CALL or a RET it goes on to
+  the tag at TADR; written as a CNT, to the tag after the data; and a tag's interrupt bit
+  written there ends it only with TIE. A normal transfer on the channel between the stop and
+  the start changes none of this, and afterwards CHCR reads as it was written for that
+  transfer. So a program that borrows the channel partway through a chain has to put TAG
+  back, and Gran Turismo 4 does, around every picture of a film: it stops the chain, sends the
+  picture's macroblocks through the same channel for their colours, and starts the chain
+  again with the CHCR it read at the stop. The first reading of this, in November, was that
+  the channel kept what its tag said whatever was written: its one case had stopped between
+  two tags, with nothing in flight, which the channel's bursts below explain.
+- **A CNT in flight started again as a REF** reads its next tag from where TADR was left, and
+  sends the CNT's own data again: TADR hasn't moved past a CNT's data until that data ends.
+- **CHCR's direction bit reads 1 on channel 4** whatever is written.
 - **A CALL delivers nothing:** with a CALL as the chain's first tag, nothing reaches the IPU,
   and the first FDEC waits for ever. The manual has CALL and RET only on VIF0, VIF1 and the
   GIF, which have an address stack. No game measured sends one there.
 - How much the chain has fed when a command runs isn't known to the probe, so the stream's
   position isn't compared for these, only what FDEC shows.
+
+### How channel 4 feeds the IPU
+
+The IPU asks for data only when its input FIFO is empty, and is then sent 8 quadwords, all it
+holds (`chain-feed`, 2026-12-02: a chain is read some words in with FDEC, the channel stopped,
+the input emptied and the channel started where it was, so the next word shows how much had
+gone). From 1 to 27 words in, 8 quadwords have gone; from 28 to 59, 16; at 64, 24. In normal
+mode the `fdec` suite's counts step the same way.
+
+- **The next quadword is taken with 32 bits or fewer left.** 28 words in is 96 bits into the
+  seventh quadword, and the eighth has already left the FIFO, which is what empties it. IPU_BP's
+  FP reads 2 from there.
+- **The 8 stop at the end of a tag's data.** After a CNT of 2 to 7 quadwords the channel is
+  found between tags, the next one unread, until the FIFO empties again; after a CNT of 1, which
+  the IPU takes at once, the next tag's first 8 have gone.
 
 ## In the emulator
 
@@ -246,20 +273,18 @@ stalls when the FIFO is full. A macroblock's length isn't known in advance, so B
 a copy of the read position, starts again with more data if it runs out, and commits its bits
 and DC predictors only once it has decoded whole.
 
-**An error sends what was decoded before it, by plane.** The emulator doesn't model the IPU staying busy after such an error: modelled by block, Gran Turismo 4 stalls waiting for the IPU (see Open).
+**An error sends what was decoded before it, by plane.** Which errors leave the IPU busy until a reset is a fit to the cases measured, not a rule (see Open): an error in any luma block but the first, or the second after a coded first. Stuck, the IPU runs no command; a BCLR changes nothing, and any other takes CBP away.
 
-**Channel 4 in chain mode, and resuming it.** The emulator follows a CALL tag on channel 4; what the channel's registers hold after isn't measured, so it's left so.
+**Channel 4 in chain mode, and resuming it.** The emulator follows a CALL tag on channel 4; what the channel's registers hold after isn't measured, so it's left so. A chain started with data to go takes its end from CHCR's TAG as written, on every channel, though only channel 4 is measured. TADR moves past a CNT's data when the tag is read, not when the data ends, so a CNT in flight started again as a REF goes on to the next tag here, where a PS2 sends the CNT's data again: 8 of `chain-interludes`' 2,784 results.
 
 ## Open
 
 - **Which BDEC errors leave the IPU busy until a reset,** and why: errors in the third and fourth
   luma blocks of a fully coded macroblock do, and one in block 1 with block 0 not coded does too,
-  but one in block 1 of a fully coded macroblock doesn't. Not modelled, as Gran Turismo 4 then
-  stalls in the emulator: between 120 and 135 s of its recipe it meets BDEC errors in its menu
-  films (9 of them, down from 162 once a block past its 64th coefficient wasn't one), and waits
-  for the IPU to go idle. Its own commands, replayed on a console, leave the console's IPU stuck
-  too, at an earlier one of them, so the real game must recover in a way the emulator's run
-  doesn't reach, perhaps by resetting the IPU.
+  but one in block 1 of a fully coded macroblock doesn't. The emulator's fit covers those and
+  guesses the rest. Until 2026-12-02 it wasn't modelled, as Gran Turismo 4 then stalled: its
+  menu films met errors a console's never does, which were the emulator's own, a chain that
+  ran on past its end ([discoveries.md](../discoveries.md)).
 - **A block 65 coefficients past its end,** where a PS2 writes into the next block, and the two
   samples off by one when coefficients past the end are dropped.
 - **Why** IPU_CMD reads 0x00010000 after an error.

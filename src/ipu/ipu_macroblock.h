@@ -37,6 +37,8 @@ struct IpuDecoded {
     // that a PS2 sends anyway come first in `samples`.
     bool error = false;
     u32 samples_before_error = 0;
+    // Which of the six blocks the error is in, or -1 for one in the macroblock's header.
+    s32 error_block = -1;
     // At least 8 zero bits follow, which is how a start code begins.
     bool start_code = false;
     // What the macroblock's header chose, for the next one in a slice.

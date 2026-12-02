@@ -22,6 +22,14 @@
 //                        `limit` EE cycles, timed with Count, whatever channel 3 does; then
 //                        channel 3 is stopped. Its record's first word says whether the IPU went
 //                        idle, and its last how many cycles that took, or the limit
+//   8 normal qwc chcr    stop channel 4 and keep its MADR and QWC, empty the IPU's input, send
+//                        `qwc` quadwords (8 at most) of filler through the channel with CHCR as
+//                        `normal`, empty the input again, put MADR and QWC back and start the
+//                        channel with CHCR as `chcr`: what a game does to convert a picture's
+//                        colours between two stretches of a stream it feeds by a chain. Its
+//                        record's first word says whether the filler all went, its second and
+//                        third are CHCR as read when the channel was stopped and after the
+//                        filler, and the rest are 0
 // probe.out holds, for each kind 4, six words: whether it finished (1) or timed out (0), IPU_CMD
 // as two words, IPU_CTRL, IPU_BP, and how many quadwords channel 4 has fed since the last reset;
 // then what channel 3 brought, out_qwc quadwords, with any it didn't bring left as 0xCDCDCDCD.
@@ -104,6 +112,46 @@ static void reset_ipu(void) {
     }
 }
 
+static void empty_input(void) {
+    *IPU_CMD = 0; // BCLR
+    asm volatile("sync.l");
+    for (u32 spins = 0; (*IPU_CTRL & CTRL_BUSY) != 0 && spins < SPINS; ++spins) {
+    }
+}
+
+// Kind 8: another transfer on channel 4 between two stretches of a chain.
+static void interlude(u32 normal, u32 qwc, u32 chcr, FILE* out) {
+    static u8 filler[8 * 16] __attribute__((aligned(64)));
+    memset(filler, 0xEE, sizeof(filler));
+    FlushCache(0);
+    *D4_CHCR = 0;
+    asm volatile("sync.l");
+    const u32 stopped = *D4_CHCR;
+    const u32 madr = *D4_MADR;
+    const u32 left = *D4_QWC;
+    empty_input();
+    *D4_MADR = (u32)filler & 0x0FFFFFFF;
+    *D4_QWC = qwc > 8 ? 8 : qwc;
+    asm volatile("sync.l");
+    *D4_CHCR = normal;
+    asm volatile("sync.l");
+    u32 spins = 0;
+    while ((*D4_CHCR & CHCR_START) != 0 && spins < SPINS) {
+        ++spins;
+    }
+    const u32 after = *D4_CHCR;
+    *D4_CHCR = 0;
+    asm volatile("sync.l");
+    empty_input();
+    *D4_MADR = madr;
+    *D4_QWC = left;
+    asm volatile("sync.l");
+    *D4_CHCR = chcr;
+    asm volatile("sync.l");
+    u32 record[6] = {(u32)(spins < SPINS), stopped, after, 0, 0, 0};
+    fwrite(record, 4, 6, out);
+}
+
 static void feed(const u8* data, u32 qwc) {
     FlushCache(0); // The data came through the cache, and DMA reads memory
     *D4_CHCR = 0;
@@ -136,8 +184,8 @@ static int run_command(u32 command, u32 out_qwc, FILE* out) {
         *D3_CHCR = 0; // A command that wants more input than it was given waits for it forever
     }
     const u64 result = *IPU_CMD;
-    u32 record[6] = {(u32)finished, (u32)result, (u32)(result >> 32), *IPU_CTRL, *IPU_BP,
-                     feeding != 0 ? feeding - *D4_QWC : 0};
+    u32 record[6] = {(u32)finished, (u32)result, (u32)(result >> 32),
+                     *IPU_CTRL,     *IPU_BP,     feeding != 0 ? feeding - *D4_QWC : 0};
     InvalidDCache(output, output + out_qwc * 16 - 1);
     fwrite(record, 4, 6, out);
     fwrite(output, 16, out_qwc, out);
@@ -220,6 +268,10 @@ int main(void) {
             asm volatile("sync.l");
             *D4_CHCR = *word++;
             asm volatile("sync.l");
+        } else if (kind == 8) {
+            interlude(word[0], word[1], word[2], out);
+            word += 3;
+            ++ran;
         } else if (kind == 4) {
             timed_out += !run_command(word[0], word[1], out);
             word += 2;
