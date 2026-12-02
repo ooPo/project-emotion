@@ -3651,6 +3651,23 @@ as though each bit had switched its own piece on: PSMT4's addressing, and the to
 nibble writes together. The lesson is the multiplier's again: random data hides a rule that
 data counting its own position shows.
 
+### AA1's fringe is a stepper's leftovers, not a distance
+
+*Measured, 2026-12-02* ([gs-hardware.md](hardware/gs-hardware.md), "Antialiasing"). The
+fringe's coverage had been taken for a distance, 128 less 128 times how far the pixel's centre
+is outside the edge, and it was one off in a pixel of every twelve with no pattern anyone
+could see in random triangles. One long edge at a time showed three things at once. The error
+was a sawtooth four columns long, a sixteenth of a step a column, whatever the slope: coverage
+is counted in 1/2^11 of a pixel, and a column's centre is taken k/2048 short of where it is,
+k its place in a group of four. Edges that move one sixteenth of a pixel down the whole frame
+changed coverage every 32 rows exactly, not every 32.45: the slope is rounded to 1/2^17 of a
+pixel a row. And some of those changed on odd rows only, 34 rows and 32 apart: rows are
+stepped in pairs, the odd one from the even one by the slope rounded to 1/2^11. Together,
+with a start fitted to each edge, they give every one of 11,904 fringe pixels on upright
+edges, where the distance rule gave 84%. The fringe is what the GS's edge stepper and its
+groups of pixels leave behind, to the bit. A shallow edge isn't the same turned round, which
+I'd assumed it would be: its groups of four run along the edge.
+
 ## Still unexplained
 
 Each part's open questions are kept with what's known of it:

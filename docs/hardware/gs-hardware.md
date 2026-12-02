@@ -520,6 +520,45 @@ make a triangle's fringe is as PCSX2's software renderer chooses them, read from
 - **A line with AA1 writes no Z at all**, where a triangle's own pixels do.
 - **Points and sprites ignore AA1.**
 
+**A triangle's fringe along one long edge, measured and not yet in the emulator** (2026-12-02:
+flat AA1 triangles without ABE over a cleared frame, one edge the frame's height or width and
+the other two meeting far outside the scissor, so the alpha read back is the fringe's coverage
+along that edge alone: 48 edges a run, steep to the left and to the right, upright and all but
+upright, shallow above and below). "128 less 128 times the distance, rounded down" gives 92% of
+a steep edge's fringe and 84% of a nearly upright one's. What the console does instead, for a
+steep edge:
+
+- **The slope is dx/dy rounded to the nearest 1/2^17 of a pixel a row,** a half away from 0.
+  An edge that moves a sixteenth of a pixel in 4,153 sixteenths of rows steps as though in
+  4,096: its coverage changes every 32 rows exactly, where the true line's would every 32.45.
+- **Rows go in pairs,** an even row and the odd one under it. The edge's x moves twice the
+  slope from pair to pair; the odd row's x is the even row's plus the slope rounded away from
+  0 to a whole 1/2^11 of a pixel. With a slope of 31/2^17 the coverage changes on odd rows
+  only, 34 rows and then 32 apart.
+- **Coverage is counted in 1/2^11 of a pixel, in groups of four columns.** With X the edge's x
+  there cut down to 1/2^11, and k the fringe column's place in its group (0 to 3), a left
+  edge's fringe pixel in column px covers (2048·(px + 1) − k − X) >> 4, and a right edge's
+  (X − 2048·(px − 1) + k) >> 4: a column's centre counts as k/2048 of a pixel left of where it
+  is. Groups start at an even column: for a left edge the column of the edge's least x, or the
+  next if that's odd; for a right edge, likewise from the column after its greatest x.
+- **Where the stepping starts isn't settled.** Each edge needs its x a little under the true
+  line's, and with the best start for each edge the three rules above give every fringe pixel
+  of 48 upright and nearly upright edges (11,904) and 11,863 of 11,904 on 48 steep ones;
+  11,864 of 11,904 on right edges. With no start fitted, taking the true x at the edge's
+  outermost vertex (the least x of a left edge, the greatest of a right one) less 64/2^17 or
+  so, they give 98% of the steep edges' and 97% of the upright ones'. A start anchored at the
+  upper vertex fits edges that lean one way and not the other.
+
+A shallow edge isn't the same turned on its side. Pairs of columns and groups of four rows
+gain nothing there. What does: the edge's y stepped four columns at a time by four times the
+slope, and the columns inside a group offset by 1, 2 and 3 times the slope rounded away from 0
+to 1/2^11, the groups starting at a column that's 0 or 2 modulo 4. With the best start for
+each edge that gives 97.6% of a top edge's fringe and 97.4% of a bottom edge's (plain stepping
+gives 96.2%), so a piece of it is still missing.
+
+Not measured this way yet: short edges, an edge's ends and the corners, lines, and Gouraud or
+textured fringes. The probes and the fits are in `experiments/2026-12-02/aa1-edges`.
+
 **A line's coverage, measured and not yet a rule** (frames of 512 flat AA1 lines without ABE
 over a cleared frame, where the alpha written is each pixel's coverage):
 
@@ -601,9 +640,11 @@ though FINISH arrives.
 - **Texture coordinates off by one in a few pixels,** under bilinear filtering and the region
   modes.
 - **Z, fog and texture coordinates along lines.**
-- **AA1's coverage to its last step,** on lines and on a triangle's fringe, and most of all
-  where an edge runs exactly through pixel centres ("Antialiasing"); whether an AA1 line's
-  pixels are tested against Z.
+- **AA1's coverage to its last step.** A steep edge's fringe is nearly a rule ("Antialiasing":
+  the slope's 17 bits, rows in pairs, eleven-bit coverage in groups of four); where its
+  stepping starts, the missing piece of a shallow edge's, the ends and corners, lines, and
+  edges exactly through pixel centres are open; whether an AA1 line's pixels are tested
+  against Z.
 - **Why a read back stops working after sprites drawn past the window's right edge.**
 - **PAL's and 240p's timing,** untested.
 - **A second console.** Every table and constant here is one GS's.
