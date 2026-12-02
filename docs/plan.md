@@ -117,7 +117,7 @@ the "Open" section of its page in `hardware/`.
     one of which is what's left of `cpu/ee_fpu/branchdelay`. A second look found they go
     by more than position, by the code's address and by any FPU instruction just before,
     and that asking further can hang the console: left as measured;
-    the performance counters' events other than cycles, and their overflow exception
+    the performance counters' mispredicted branch and event 4, their overflow exception, and the four instructions that issue past a stop (the reference counts the rest since 2026-12-02)
     ([ee-hardware.md](hardware/ee-hardware.md#the-performance-counters)); the multiplier's last bit, in the FPU and the VUs alike, 18 lines of
     `cpu/ee_fpu/muldiv` and 3,675 of `fpu-arithmetic`'s 59,250 results: a Booth model in
     `experiments/models/fpu-mul-booth.py` gives 96% of the hardest cases, and

@@ -1,10 +1,10 @@
 # Accuracy status
 
-Written by `scripts/accuracy-status` on 2026-12-02, at commit `6233db2`. Don't edit it by hand: run the script again. [accuracy-testing.md](accuracy-testing.md) says how probes are made and what these numbers mean; [tests/hardware/README.md](../tests/hardware/README.md) describes each probe and its files.
+Written by `scripts/accuracy-status` on 2026-12-02, at commit `20185f4`. Don't edit it by hand: run the script again. [accuracy-testing.md](accuracy-testing.md) says how probes are made and what these numbers mean; [tests/hardware/README.md](../tests/hardware/README.md) describes each probe and its files.
 
 Every row is a suite whose answers from a real PS2 are kept in `tests/hardware/results`, replayed through the emulator's reference (`--reference`: the EE and VUs interpreted, the EE's measured timing, exact floats, the GS drawing on the CPU) and compared value by value. "Differ" counts what the emulator gets wrong, in the suite's own unit; many are known and written up as open in the hardware docs.
 
-Checked with the JIT and the Vulkan renderer on 2026-12-02: identical on every suite of work. The 7 suites that measure time are held to the playable emulator's own recorded results, as it keeps time its own way.
+Checked with the JIT and the Vulkan renderer on 2026-12-02: identical on every suite of work. The 8 suites that measure time are held to the playable emulator's own recorded results, as it keeps time its own way.
 
 ## Summary
 
@@ -354,7 +354,7 @@ Measures the EE's and the IOP's own work, loops of an instruction or a few timed
 | `fpu-arithmetic` | 3,675 of 59,250 results differ (93.80% match) |
 | `fpu-branch` | 10 of 244 results differ (95.90% match) |
 | `iop-timing` | 1 of 124 tests differ (99.19% match) |
-| `perf` | 36 of 221 results differ (83.71% match) |
+| `perf` | 15 of 221 results differ (93.21% match) |
 | `sif-latency` | 1 of 4 round trips differ (75.00% match) |
 | `spr` | ✓ all 58 results |
 | `spr-interleave` | ✓ all 176 results |

@@ -36,6 +36,12 @@ void tick_ee_cycle(EeState& state);
 // Has the same effect as `cycles` calls to tick_ee_cycle(), in constant time.
 void advance_ee_cycles(EeState& state, u32 cycles);
 
+// Counts an instruction that has just run for the performance counters, where one is set to
+// an event that counts instructions. Only worth calling with PCCR's top bit, CTE, set.
+void count_ee_instruction(EeState& state, bool in_delay_slot, bool branch);
+// And one that issued alone, or a pair that issued in one cycle.
+void count_ee_issue(EeState& state, bool pair);
+
 // Makes a change to PCCR or to the mode, keeping the performance counters right across it.
 void change_ee_counting(EeState& state, const std::function<void()>& change);
 

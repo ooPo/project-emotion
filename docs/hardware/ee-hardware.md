@@ -257,9 +257,15 @@ times over and the same every time).
   So six instructions a round take three cycles, two at a time, and the loop's branch is
   mispredicted once. The names beside the counts are the manual's events, which the counts
   fit.
-- ***In the emulator,*** the registers and their bits are as above, and event 1 counts the
-  emulator's own cycles, 776 for that loop against the console's 780. The other events read
-  0, and the exception a counter raises on reaching its top bit isn't raised.
+- ***In the emulator,*** the registers and their bits are as above. The reference counts
+  the events that go by instructions as it runs each one: 12, 13, branches (event 3 on
+  counter 0 and event 0 on counter 1), and event 2 from its own pairing of instructions,
+  which gives the console's 2 issued singly and 769 pairs for the console's 771. Event 1
+  counts the emulator's own cycles, 776 for that loop against the console's 780. Both gaps
+  would be four more instructions issuing after the write that stops the counting, which
+  isn't modelled. The mispredicted branch (event 3 on counter 1) and event 4 read 0, and the
+  exception a counter raises on reaching its top bit isn't raised. The playable emulator's
+  compiled blocks count cycles alone.
 
 ## Registers no manual names
 

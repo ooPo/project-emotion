@@ -429,6 +429,9 @@ void EeInterpreter::step(EeState& state) {
         execute(state, op, in, address);
         if (timed_) {
             retire(state, timing, address, in_delay_slot);
+            if ((state.perf[0] & 0x80000000) != 0) [[unlikely]] {
+                count_ee_instruction(state, in_delay_slot, ee_op_branches(op));
+            }
         }
     } catch (const GuestException& guest) {
         if (timed_) {
@@ -490,8 +493,17 @@ bool EeInterpreter::cached_fetch(const EeTranslation& target) const {
 }
 
 void EeInterpreter::issue(EeState& state, u32 address, const ee_timing::Decoded& decoded) {
+    const bool alone_so_far = state.timing.can_pair;
     const ee_timing::Issue issue =
         state.timing.issue(decoded, address, state.cycles, fetch_address_, fetch_cached_);
+    if ((state.perf[0] & 0x80000000) != 0) [[unlikely]] {
+        // This one joined the last in its cycle, or left it to have issued alone.
+        if (issue.spent == 0) {
+            count_ee_issue(state, true);
+        } else if (alone_so_far) {
+            count_ee_issue(state, false);
+        }
+    }
     if (issue.spent != 0) {
         spend(state, 1);
     }

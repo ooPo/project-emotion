@@ -3774,3 +3774,13 @@ the emulator's bound is 40. The suite and ps2autotests' test both match now.
 It was the reference's cache model that explained another console's answer: a case for
 keeping the measured timing even where nothing seems to depend on it.
 
+### The performance counters' pairs came out of the timing model untouched
+
+*Built, 2026-12-02* ([ee-hardware.md](hardware/ee-hardware.md#the-performance-counters)).
+Counting instructions for events 12 and 13 and branches gave the console's 1,541, 1,285 and
+256 at the first try. Event 2 was the check worth having: the console counts 2 instructions
+issued alone and 771 pairs over that loop, and the reference's pairing rule, written from
+timing measurements months before and never told about these counters, gives 2 and 769.
+The two pairs short, like the four cycles short on event 1, sit after the write that stops
+the counting.
+

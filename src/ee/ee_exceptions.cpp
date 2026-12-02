@@ -50,9 +50,9 @@ u32 perf_index(u32 raw) {
 // Whether a counter is counting cycles now: counting is on, its event is the processor's
 // cycles, and its bit for the present mode is set. The four bits, from the counter's lowest,
 // are for EXL, kernel, supervisor and user.
-bool counts_cycles(const EeState& state, u32 counter) {
+bool counts_event(const EeState& state, u32 counter, u32 event) {
     const u32 control = state.perf[0] >> (counter * 10);
-    if ((state.perf[0] & pccr_counting) == 0 || bits(control, 9, 5) != event_cycles) {
+    if ((state.perf[0] & pccr_counting) == 0 || bits(control, 9, 5) != event) {
         return false;
     }
     const u32 status = state.cop0[cop0::status];
@@ -60,6 +60,10 @@ bool counts_cycles(const EeState& state, u32 counter) {
                          ? 0
                          : 1 + std::min(bits(status, ksu_high, ksu_low), u32{2});
     return bit(control, 1 + mode);
+}
+
+bool counts_cycles(const EeState& state, u32 counter) {
+    return counts_event(state, counter, event_cycles);
 }
 
 } // namespace
@@ -82,6 +86,30 @@ void change_ee_counting(EeState& state, const std::function<void()>& change) {
         if (counts_cycles(state, counter)) {
             state.perf[1 + counter] -= count;
         }
+    }
+}
+
+// The events that count instructions, as our console counts them over a loop of 1,541
+// (docs/hardware/ee-hardware.md, "The performance counters"): 12 every instruction, 13 those
+// not in a delay slot, and branches by event 3 on counter 0 and event 0 on counter 1. Cycles
+// are kept above and how instructions issue below; a mispredicted branch (3 on counter 1)
+// and event 4 aren't counted.
+void count_ee_instruction(EeState& state, bool in_delay_slot, bool branch) {
+    constexpr u32 event_branches[2] = {3, 0};
+    for (u32 counter = 0; counter < 2; ++counter) {
+        if (counts_event(state, counter, 12) ||
+            (!in_delay_slot && counts_event(state, counter, 13)) ||
+            (branch && counts_event(state, counter, event_branches[counter]))) {
+            ++state.perf[1 + counter];
+        }
+    }
+}
+
+// Event 2, how instructions issue: counter 0 counts one issued alone and counter 1 a pair
+// issued in one cycle, 2 and 771 for the console's 1,541.
+void count_ee_issue(EeState& state, bool pair) {
+    if (counts_event(state, pair ? 1 : 0, 2)) {
+        ++state.perf[1 + (pair ? 1 : 0)];
     }
 }
 
