@@ -163,7 +163,12 @@ that fall a little short, and this is the rule:
   out as its mirror image would: as if pixel x were 1 - x, the blocks laid out, rounded and
   anchored from the right, starting at the next whole pixel above the mirrored leftmost vertex
   even when that's already whole. A triangle with a flat top or a flat bottom isn't mirrored.
-- **The result** is held to the vertices' smallest and largest values.
+- **The result** is held to a byte and no closer. Where the stepping runs past the vertices'
+  own values, a PS2 gives what it comes to: one below the smallest on a triangle whose
+  leftmost vertex is its lowest, since the cut gradients carry the anchor a little short on
+  the way up. In all 885 pixels of the ramp suites where the rule's value falls outside the
+  vertices' the console has it and not the nearest vertex's (`gouraud/clamp.py`, 2026-12-02).
+  The same goes for a line's colour, for depth, held to 32 bits, and for U, V, S, T and Q.
 
 Fog is a fifth channel by the same rule. The result doesn't depend on the order the vertices
 are sent in, nor on where the triangle is.
@@ -684,6 +689,8 @@ though FINISH arrives.
 
 ## Open
 
+- **What a PS2 does with a colour stepped past 255, a depth past 32 bits or a Q to zero:**
+  below nothing colour gives 0 (256 pixels); no kept suite reaches the other ends.
 - **Gouraud colour's remaining steps:** 0.07% of random triangles' values still differ by one,
   plain, textured or fogged. Whether colour's 8-bit reciprocal is the setup reciprocal's table
   entry cut short.

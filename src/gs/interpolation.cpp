@@ -309,8 +309,11 @@ GsShading shading_of(const GsPrimitive& primitive) {
         const s64 a = v0.values[channel];
         const s64 b = v1.values[channel];
         const s64 d = v2.values[channel];
-        c.lowest = std::min({a, b, d});
-        c.highest = std::max({a, b, d});
+        // Held to a byte and no closer: where the stepping runs a little past the vertices'
+        // own values a PS2 gives what it comes to, one below the smallest or above the largest
+        // (experiments/2026-12-02/gouraud/clamp.py: all 885 such pixels of the ramp suites).
+        c.lowest = 0;
+        c.highest = 255;
         if (det == 0) {
             c.base = left.values[channel] << GsShading::fraction_bits;
             continue;
@@ -340,8 +343,9 @@ GsShading shading_of(const GsPrimitive& primitive) {
     const s64 z1 = primitive.vertices[1].z;
     const s64 z2 = primitive.vertices[2].z;
     const s64 z_left = primitive.vertices[left_index].z;
-    depth.lowest = std::min({z0, z1, z2});
-    depth.highest = std::max({z0, z1, z2});
+    // Held to 32 bits and no closer, as colour is to a byte: the z- ramp suites.
+    depth.lowest = 0;
+    depth.highest = 0xFFFFFFFFll;
     depth.base = z_left << GsShading::fraction_bits;
     if (det != 0) {
         // Differences in Z are taken from the third vertex, the one that sets the triangle
@@ -425,8 +429,12 @@ GsShading shading_of(const GsPrimitive& primitive) {
         const s64 e = value_of(primitive.vertices[2]);
         const s64 from = value_of(primitive.vertices[left_index]);
         constexpr unsigned bits = GsShading::Coordinate::fraction_bits;
-        coordinate.lowest = std::min({a, b, e});
-        coordinate.highest = std::max({a, b, e});
+        // U, V, S, T and Q aren't held to the vertices' own, as colour isn't: a PS2 gives
+        // what the stepping comes to (bilinear-uv, bilinear-random-texels-2, and 149 pixels of
+        // game-primitives, 61 of them by Q alone).
+        constexpr s64 unheld = s64{1} << 40;
+        coordinate.lowest = -unheld;
+        coordinate.highest = unheld;
         coordinate.base = from << bits;
         coordinate.step_x = 0;
         coordinate.step_y = 0;
@@ -485,8 +493,8 @@ GsShading line_shading_of(const GsPrimitive& primitive) {
     const s128 reciprocal = length != 0 ? (s128{1} << shift) / length : 0;
     for (u32 channel = 0; channel < 5; ++channel) {
         GsShading::Channel& c = shading.channels[channel];
-        c.lowest = std::min(from[channel], to[channel]);
-        c.highest = std::max(from[channel], to[channel]);
+        c.lowest = 0; // As a triangle's: a line's colour isn't held to its ends' either
+        c.highest = 255;
         // Per pixel in the direction of travel, times 2^shift.
         const s128 scaled = 16 * s128{to[channel] - from[channel]} * reciprocal;
         const s128 block = toward_zero(scaled * 1024, s128{1} << shift); // In 1/1024ths

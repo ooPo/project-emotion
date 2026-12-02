@@ -32,6 +32,13 @@ each of which wrote these again. A search for an arithmetic rule now goes:
 | `common/srt.h` | The divider and the square root stepped as measured, the digit's choice a parameter: `quotient`, `root`, the `plain` rule, and `Table` for a learnt table's file |
 | `common/check.cpp` | Checks the two against what's recorded: the kept table gives 143,730 of 144,000 quotients and 127,424 of 128,000 roots through `srt.h`, and the emulator's `divide` and `square_root` the same word in every row |
 
+## 2026-12-02 (docs/hardware/gs-hardware.md, "Gouraud colour")
+
+| File | What it is | What it showed |
+|---|---|---|
+| `2026-12-02/gouraud/misses.py` | Classes the measured Gouraud rule's misses in a suite: which way off, the gradients' signs, the place in the block, mirrored or not, how near the rule's value was to a whole number | Every miss of the two worst ramp suites on a triangle whose leftmost vertex is its lowest, with the console one below the smallest vertex |
+| `2026-12-02/gouraud/clamp.py` | Scores each Gouraud suite with the rule's value held to the vertices' range and held to a byte alone | Outside the vertices' range in 885 pixels, and the console has the unheld value in every one |
+
 ## 2026-12-02 (docs/hardware/pcsx2-compared.md)
 
 | File | Applies to | What it is | What it showed |

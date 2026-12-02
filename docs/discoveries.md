@@ -3876,3 +3876,21 @@ predicts a different operation is describing the hardware. In the kept suites DI
 the roots and reciprocals 476 to 480 of 480, EATAN's three suites exact, and `p-eexp`
 matches at last.
 
+### The GS doesn't hold an interpolated value to its vertices' values
+
+*Measured from kept suites and built, 2026-12-02* ([gs-hardware.md](hardware/gs-hardware.md#gouraud-colour)).
+Both renderers held every stepped value, colour, fog, depth and texture coordinates, to the
+smallest and largest of the vertices', on the reasoning that rounding might otherwise step
+just past them. A console does step past them. Classing the Gouraud rule's misses in the two
+worst ramp suites showed every one on a triangle whose leftmost vertex was its lowest, most
+with the rule's own value a little under a whole number: the rule was right and the holding
+was the fault. Across the ramp suites the value falls outside the vertices' in 885 pixels
+and the console gives the unheld one in all 885.
+
+Taking the holding off colour moved 13 suites, all for the better; off lines' colour 5 more,
+off depth 6, off U, V, S and T 3, and off Q, which was kept at first as a guard against a Q
+of zero, another 61 pixels of `game-primitives`. Seven suites became exact and none got
+worse. The lesson is the method's: before looking for a finer rule in the last tenth of a
+percent, class the misses by everything cheap, because a guard added for safety looks just
+like missing precision until the misses are seen to share a shape.
+

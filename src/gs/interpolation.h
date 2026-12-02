@@ -162,7 +162,7 @@ struct GsShading {
         s64 block_y; // Per row between anchors
         s64 pixel_x; // Per pixel inside a block: the gradient cut to 4 bits
         s64 pixel_y; // Per row inside a block
-        s64 lowest;  // The vertices' smallest value and largest
+        s64 lowest;  // What the value is held to: a byte, and not the vertices' own values
         s64 highest;
     };
 

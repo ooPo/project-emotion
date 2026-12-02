@@ -204,9 +204,8 @@ def score(name, model):
             key = (id(v), channel)
             if key not in built:
                 built[key] = model(v, rows, channel)
-            low = min(p[2][channel] for p in v)
-            high = max(p[2][channel] for p in v)
-            want = max(low, min(high, built[key](x, y)))
+            # Held to a byte, and not to the vertices' own values (2026-12-02)
+            want = max(0, min(255, built[key](x, y)))
             right += want == (answers[y * WIDTH + x] >> (8 * channel)) & 0xFF
             total += 1
     return right, total

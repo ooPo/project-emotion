@@ -1,6 +1,6 @@
 # Accuracy status
 
-Written by `scripts/accuracy-status` on 2026-12-02, at commit `770dba5`. Don't edit it by hand: run the script again. [accuracy-testing.md](accuracy-testing.md) says how probes are made and what these numbers mean; [tests/hardware/README.md](../tests/hardware/README.md) describes each probe and its files.
+Written by `scripts/accuracy-status` on 2026-12-02, at commit `df5b952`. Don't edit it by hand: run the script again. [accuracy-testing.md](accuracy-testing.md) says how probes are made and what these numbers mean; [tests/hardware/README.md](../tests/hardware/README.md) describes each probe and its files.
 
 Every row is a suite whose answers from a real PS2 are kept in `tests/hardware/results`, replayed through the emulator's reference (`--reference`: the EE and VUs interpreted, the EE's measured timing, exact floats, the GS drawing on the CPU) and compared value by value. "Differ" counts what the emulator gets wrong, in the suite's own unit; many are known and written up as open in the hardware docs.
 
@@ -10,7 +10,7 @@ Checked with the JIT and the Vulkan renderer on 2026-12-02: identical on every s
 
 | Family | Suites kept | Matching the PS2 fully | | 99% or more | |
 |---|--:|--:|--:|--:|--:|
-| GS drawing | 145 | 94 | 64% | 145 | 100% |
+| GS drawing | 145 | 101 | 69% | 145 | 100% |
 | Whole GS frames | 3 | 1 | 33% | 3 | 100% |
 | GIF | 10 | 9 | 90% | 9 | 90% |
 | VUs | 54 | 43 | 79% | 52 | 96% |
@@ -18,7 +18,7 @@ Checked with the JIT and the Vulkan renderer on 2026-12-02: identical on every s
 | VIF | 18 | 13 | 72% | 13 | 72% |
 | IOP | 13 | 9 | 69% | 9 | 69% |
 | CPUs | 11 | 5 | 45% | 7 | 63% |
-| **All** | **285** | **201** | **70%** | **267** | **93%** |
+| **All** | **285** | **208** | **72%** | **267** | **93%** |
 
 "99% or more" counts the suites where at least 99 of every 100 values match, the full matches among them. A suite's unit is its own (pixels, registers, samples), so the share says how many suites are close, not how many values.
 
@@ -32,7 +32,7 @@ Measures coverage, colour, depth, texturing, filtering, mipmaps, blending, fog, 
 |---|---|
 | `alpha-tests` | ✓ all 262,144 pixels |
 | `antialiased` | 80 of 131,072 pixels differ (99.94% match) |
-| `antialiased-2` | 459 of 131,072 pixels differ (99.65% match) |
+| `antialiased-2` | 328 of 131,072 pixels differ (99.75% match) |
 | `antialiased-edges` | 80 of 524,288 pixels differ (99.98% match) |
 | `antialiased-edges-2` | 517 of 524,288 pixels differ (99.90% match) |
 | `antialiased-whole` | 543 of 131,072 pixels differ (99.59% match) |
@@ -41,32 +41,32 @@ Measures coverage, colour, depth, texturing, filtering, mipmaps, blending, fog, 
 | `bent-left-ramps-down` | 48 of 131,072 pixels differ (99.96% match) |
 | `bent-left-ramps-far` | ✓ all 131,072 pixels |
 | `bilinear-random-texels` | ✓ all 131,072 pixels |
-| `bilinear-random-texels-2` | 3 of 131,072 pixels differ (100.00% match) |
+| `bilinear-random-texels-2` | ✓ all 131,072 pixels |
 | `bilinear-sprites` | ✓ all 131,072 pixels |
 | `bilinear-stq` | ✓ all 131,072 pixels |
 | `bilinear-stq-signs` | ✓ all 131,072 pixels |
-| `bilinear-uv` | 1 of 131,072 pixels differ (100.00% match) |
+| `bilinear-uv` | ✓ all 131,072 pixels |
 | `blend-fix` | ✓ all 131,072 pixels |
 | `blending` | ✓ all 131,072 pixels |
 | `bottom-left-ramps` | ✓ all 131,072 pixels |
-| `bottom-left-ramps-down` | 154 of 131,072 pixels differ (99.88% match) |
+| `bottom-left-ramps-down` | 16 of 131,072 pixels differ (99.99% match) |
 | `bottom-left-ramps-vertical` | ✓ all 131,072 pixels |
-| `context-2` | 17 of 131,072 pixels differ (99.99% match) |
-| `depth` | 15 of 131,072 pixels differ (99.99% match) |
-| `depth-ramps` | 142 of 131,072 pixels differ (99.89% match) |
+| `context-2` | 15 of 131,072 pixels differ (99.99% match) |
+| `depth` | 9 of 131,072 pixels differ (99.99% match) |
+| `depth-ramps` | 135 of 131,072 pixels differ (99.90% match) |
 | `depth-tests` | ✓ all 262,144 pixels |
 | `diagonal-ramps` | 78 of 131,072 pixels differ (99.94% match) |
 | `diagonal-ramps-steep` | 80 of 131,072 pixels differ (99.94% match) |
 | `dithering` | 3 of 65,536 pixels differ (100.00% match) |
 | `edge-slope-ramps` | ✓ all 131,072 pixels |
-| `edge-slope-ramps-down` | 119 of 131,072 pixels differ (99.91% match) |
+| `edge-slope-ramps-down` | ✓ all 131,072 pixels |
 | `edge-slope-ramps-up` | ✓ all 131,072 pixels |
 | `flat-dithering` | ✓ all 65,536 pixels |
 | `flat-fog` | ✓ all 131,072 pixels |
 | `flat-triangles` | ✓ all 131,072 pixels |
-| `fog` | 12 of 131,072 pixels differ (99.99% match) |
+| `fog` | 9 of 131,072 pixels differ (99.99% match) |
 | `format-3f-transfers` | ✓ all 720,896 pixels |
-| `frame-24` | 8 of 262,144 pixels differ (100.00% match) |
+| `frame-24` | 7 of 262,144 pixels differ (100.00% match) |
 | `frame-masks` | ✓ all 131,072 pixels |
 | `game-buffers` | ✓ all 131,072 pixels |
 | `game-buffers-2` | ✓ all 131,072 pixels |
@@ -74,14 +74,14 @@ Measures coverage, colour, depth, texturing, filtering, mipmaps, blending, fog, 
 | `game-filters-2` | ✓ all 131,072 pixels |
 | `game-leftovers` | ✓ all 155,648 pixels |
 | `game-leftovers-2` | ✓ all 135,168 pixels |
-| `game-primitives` | 344 of 131,072 pixels differ (99.74% match) |
+| `game-primitives` | 193 of 131,072 pixels differ (99.85% match) |
 | `game-primitives-2` | 12 of 131,072 pixels differ (99.99% match) |
 | `game-tests` | ✓ all 262,144 pixels |
 | `game-tests-2` | ✓ all 262,144 pixels |
 | `game-tests-3` | ✓ all 262,144 pixels |
 | `game-textures` | ✓ all 131,072 pixels |
-| `gouraud-lines` | 98 of 131,072 pixels differ (99.93% match) |
-| `gouraud-triangles` | 24 of 131,072 pixels differ (99.98% match) |
+| `gouraud-lines` | 95 of 131,072 pixels differ (99.93% match) |
+| `gouraud-triangles` | 22 of 131,072 pixels differ (99.98% match) |
 | `half-ramps` | ✓ all 131,072 pixels |
 | `invariance` | ✓ all 131,072 pixels |
 | `large-bilinear-sprites` | ✓ all 131,072 pixels |
@@ -102,11 +102,11 @@ Measures coverage, colour, depth, texturing, filtering, mipmaps, blending, fog, 
 | `long-sprites-st-whole-steps` | ✓ all 131,072 pixels |
 | `long-sprites-whole-steps` | ✓ all 131,072 pixels |
 | `low-right-ramps` | ✓ all 131,072 pixels |
-| `low-right-ramps-down` | 386 of 131,072 pixels differ (99.71% match) |
+| `low-right-ramps-down` | 92 of 131,072 pixels differ (99.93% match) |
 | `marked-bilinear-mipmaps` | ✓ all 131,072 pixels |
 | `marked-mipmaps` | ✓ all 131,072 pixels |
 | `odd-textures` | ✓ all 147,456 pixels |
-| `primitive-kinds` | 15 of 131,072 pixels differ (99.99% match) |
+| `primitive-kinds` | 7 of 131,072 pixels differ (99.99% match) |
 | `q-ramps` | ✓ all 131,072 pixels |
 | `ramps` | 6 of 131,072 pixels differ (100.00% match) |
 | `reciprocal-sweep` | 112 of 131,072 pixels differ (99.91% match) |
@@ -116,10 +116,10 @@ Measures coverage, colour, depth, texturing, filtering, mipmaps, blending, fog, 
 | `shallow-ramps` | 96 of 131,072 pixels differ (99.93% match) |
 | `shallow-ramps-3` | 76 of 131,072 pixels differ (99.94% match) |
 | `slanted-ramps` | ✓ all 131,072 pixels |
-| `slanted-ramps-down` | 100 of 131,072 pixels differ (99.92% match) |
-| `slanted-ramps-down-2` | 382 of 131,072 pixels differ (99.71% match) |
-| `slanted-ramps-down-4` | 99 of 131,072 pixels differ (99.92% match) |
-| `slanted-ramps-down-8` | 84 of 131,072 pixels differ (99.94% match) |
+| `slanted-ramps-down` | 80 of 131,072 pixels differ (99.94% match) |
+| `slanted-ramps-down-2` | 88 of 131,072 pixels differ (99.93% match) |
+| `slanted-ramps-down-4` | 83 of 131,072 pixels differ (99.94% match) |
+| `slanted-ramps-down-8` | 80 of 131,072 pixels differ (99.94% match) |
 | `slanted-ramps-up-1` | 32 of 131,072 pixels differ (99.98% match) |
 | `slanted-ramps-up-4` | 49 of 131,072 pixels differ (99.96% match) |
 | `slanted-vertical-ramps` | 54 of 131,072 pixels differ (99.96% match) |
@@ -130,7 +130,7 @@ Measures coverage, colour, depth, texturing, filtering, mipmaps, blending, fog, 
 | `st-q-ramps-floats` | 2 of 131,072 pixels differ (100.00% match) |
 | `st-ramps` | ✓ all 131,072 pixels |
 | `st-triangle-ramps` | ✓ all 131,072 pixels |
-| `steep-gouraud-lines` | 14 of 131,072 pixels differ (99.99% match) |
+| `steep-gouraud-lines` | 4 of 131,072 pixels differ (100.00% match) |
 | `stq-grid` | ✓ all 131,072 pixels |
 | `stq-grid-entries` | ✓ all 131,072 pixels |
 | `stq-grid-far` | ✓ all 131,072 pixels |
@@ -150,16 +150,16 @@ Measures coverage, colour, depth, texturing, filtering, mipmaps, blending, fog, 
 | `z-antialiased-2` | ✓ all 131,072 pixels |
 | `z-bent-left-ramps` | ✓ all 131,072 pixels |
 | `z-bottom-left-ramps` | ✓ all 131,072 pixels |
-| `z-bottom-left-ramps-down` | 102 of 131,072 pixels differ (99.92% match) |
+| `z-bottom-left-ramps-down` | ✓ all 131,072 pixels |
 | `z-bottom-left-ramps-vertical` | ✓ all 131,072 pixels |
-| `z-edge-slope-ramps-down` | 25 of 131,072 pixels differ (99.98% match) |
+| `z-edge-slope-ramps-down` | ✓ all 131,072 pixels |
 | `z-edge-slope-ramps-up` | ✓ all 131,072 pixels |
 | `z-formats` | ✓ all 212,992 pixels |
-| `z-gouraud-triangles` | 3 of 131,072 pixels differ (100.00% match) |
+| `z-gouraud-triangles` | ✓ all 131,072 pixels |
 | `z-half-ramps` | ✓ all 131,072 pixels |
 | `z-invariance` | ✓ all 131,072 pixels |
 | `z-left-slanted-ramps` | ✓ all 131,072 pixels |
-| `z-ramps` | 35 of 131,072 pixels differ (99.97% match) |
+| `z-ramps` | ✓ all 131,072 pixels |
 | `z-reciprocal-sweep` | ✓ all 131,072 pixels |
 | `z-reciprocal-sweep-2` | ✓ all 131,072 pixels |
 | `z-shallow-ramps` | ✓ all 131,072 pixels |
@@ -182,8 +182,8 @@ Measures every GS write of a free PS2SDK sample's frames, all of VRAM compared.
 
 | Suite | Result |
 |---|---|
-| `frame-cube` | 18 of 1,048,576 words of VRAM differ (100.00% match) |
-| `frame-teapot` | 339 of 1,048,576 words of VRAM differ (99.97% match) |
+| `frame-cube` | 17 of 1,048,576 words of VRAM differ (100.00% match) |
+| `frame-teapot` | 146 of 1,048,576 words of VRAM differ (99.99% match) |
 | `frame-vu1` | ✓ all 1,048,576 words of VRAM |
 
 ## GIF
