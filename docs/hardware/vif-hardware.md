@@ -360,11 +360,12 @@ VU0's results before the program had made them.
   from the EE, which the model times as the DMA's.
 - **VIF0_STAT's FIFO count and VEW,** which read differently from the console while a program
   VIF0 started runs.
-- **GIF_CNT and GIF_P3CNT,** which read 0 here. After DMA to PATH3 a PS2's GIF_CNT holds a
-  LOOPCNT of 0 and a REGCNT of 1, as the manual would have it, but a VU address that creeps up
-  from test to test (0x233, 0x236, 0x238 and on) though nothing touches VU1; and GIF_P3CNT reads
+- **GIF_CNT,** which reads 0 here. After DMA to PATH3 a PS2's GIF_CNT holds a LOOPCNT of 0 and
+  a REGCNT of 1, as the manual would have it, but a VU address that creeps up from test to
+  test (0x233, 0x236, 0x238, 0x23A, 0x23D and on) though nothing touches VU1. GIF_P3CNT reads
   0x200 every time, though the manual has it the loop count where PATH3 was interrupted, and
-  nothing interrupted it (`gif-dma-probe`: 14 of its 56 registers).
+  nothing interrupted it; the emulator gives that 0x200, and what it reads before any DMA or
+  after an interruption isn't measured (`gif-dma-probe`: 7 of its 56 registers, all GIF_CNT).
 - **What VPU_STAT's bit 7 means.** Polling D0_CHCR too, a PS2 shows bit 7 set until VIF0's
   channel stops; polling only VPU_STAT and VIF0_STAT, it clears about 250 cycles into a long
   transfer, though VIF0 works on to the same end. Whether the EE's reads of the DMAC change what

@@ -1,6 +1,6 @@
 # Accuracy status
 
-Written by `scripts/accuracy-status` on 2026-12-02, at commit `015eed4`. Don't edit it by hand: run the script again. [accuracy-testing.md](accuracy-testing.md) says how probes are made and what these numbers mean; [tests/hardware/README.md](../tests/hardware/README.md) describes each probe and its files.
+Written by `scripts/accuracy-status` on 2026-12-02, at commit `6233db2`. Don't edit it by hand: run the script again. [accuracy-testing.md](accuracy-testing.md) says how probes are made and what these numbers mean; [tests/hardware/README.md](../tests/hardware/README.md) describes each probe and its files.
 
 Every row is a suite whose answers from a real PS2 are kept in `tests/hardware/results`, replayed through the emulator's reference (`--reference`: the EE and VUs interpreted, the EE's measured timing, exact floats, the GS drawing on the CPU) and compared value by value. "Differ" counts what the emulator gets wrong, in the suite's own unit; many are known and written up as open in the hardware docs.
 
@@ -193,7 +193,7 @@ Measures packet formats, REGLIST and IMAGE, PATH1/2/3, chains, the scratchpad, t
 | Suite | Result |
 |---|---|
 | `gif-chains` | ✓ all 131,072 pixels |
-| `gif-dma` | 14 of 56 registers differ (75.00% match) |
+| `gif-dma` | 7 of 56 registers differ (87.50% match) |
 | `gif-games` | ✓ all 131,072 pixels |
 | `gif-games-2` | ✓ all 131,072 pixels |
 | `gif-mfifo` | ✓ all 131,072 pixels |

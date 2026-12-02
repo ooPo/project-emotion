@@ -14,6 +14,7 @@ constexpr u32 gif_mode = 0x10003010;
 constexpr u32 gif_stat = 0x10003020;
 constexpr u32 gif_tag0 = 0x10003040;
 constexpr u32 gif_tag3 = 0x10003070;
+constexpr u32 gif_p3cnt = 0x10003090;
 constexpr u32 gif_p3tag = 0x100030A0;
 
 constexpr u32 stat_path3_masked = 1u << 0;
@@ -410,6 +411,13 @@ u128 Gif::read(u32 address, unsigned) {
             (active_path_ ? stat_transferring | ((*active_path_ + 1) << 10) : 0) | (queued << 24);
         break;
     }
+    case gif_p3cnt:
+        // 0x200 on a PS2 after every DMA to PATH3 asked about (scripts/gif-dma-probe: closed
+        // and open packets, normal and chain mode), where the manual has the loop count at
+        // which PATH3 was interrupted and nothing interrupted it. Before any, it isn't
+        // measured.
+        value.words[0] = 0x200;
+        break;
     case gif_p3tag:
         // PATH3's last tag's NLOOP and EOP, as a PS2 shows them after DMA to PATH3
         // (scripts/gif-dma-probe), though the manual says only in IMAGE mode.
