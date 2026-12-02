@@ -3679,3 +3679,27 @@ Each part's open questions are kept with what's known of it:
 - The IPU's, which are in [ipu-hardware.md](hardware/ipu-hardware.md#open).
 - The IOP's, which are in [iop-hardware.md](hardware/iop-hardware.md#open).
 - The SPU2's, which are in [spu2-hardware.md](hardware/spu2-hardware.md#open).
+
+### AA1's fringe is a block stepper's, and only some edges use it
+
+*Measured, 2026-12-02* ([gs-hardware.md](hardware/gs-hardware.md#antialiasing)). Asking the
+console about one long edge at a time turned AA1's coverage from a distance into machinery:
+the slope held to 1/2^17 of a pixel, a line through the edge's outermost vertex, pixels in
+blocks of four columns and two rows with one on the line and the others reckoned from it by a
+coarser slope, and a pixel across that's 2,047/2,048 of one unless the edge's length is a power
+of two. With nothing fitted it gives every fringe pixel of 48 edges 4,096 sixteenths high and
+98.8% or more elsewhere.
+
+Three things weren't expected. Edges exactly 256 rows high, meant only to pin where the
+stepping starts, were the ones that showed the shortfall across comes and goes with the
+height. The start that had looked like "a little under the true line" was the line itself,
+once columns were counted from a group's third and not its first. And the rule is for two
+kinds of edge only: on whole triangles it beats distance for a steep edge that's the
+triangle's tallest and a shallow one that isn't, and loses to it for the other two, so a
+console steps those some other way. The emulator uses the rule where it holds: `antialiased`
+145 pixels off to 85, `antialiased-2` 491 to 466, `antialiased-whole` 694 to 639,
+`game-primitives` 374 to 344.
+
+A lesson for the probes: a long edge alone says nothing of which edges share its rule. The
+whole-triangle set, classed by edge, is what showed where to use it.
+

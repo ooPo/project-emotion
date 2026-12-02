@@ -1,6 +1,6 @@
 # Accuracy status
 
-Written by `scripts/accuracy-status` on 2026-12-02, at commit `07c1f96`. Don't edit it by hand: run the script again. [accuracy-testing.md](accuracy-testing.md) says how probes are made and what these numbers mean; [tests/hardware/README.md](../tests/hardware/README.md) describes each probe and its files.
+Written by `scripts/accuracy-status` on 2026-12-02, at commit `bc8793c`. Don't edit it by hand: run the script again. [accuracy-testing.md](accuracy-testing.md) says how probes are made and what these numbers mean; [tests/hardware/README.md](../tests/hardware/README.md) describes each probe and its files.
 
 Every row is a suite whose answers from a real PS2 are kept in `tests/hardware/results`, replayed through the emulator's reference (`--reference`: the EE and VUs interpreted, the EE's measured timing, exact floats, the GS drawing on the CPU) and compared value by value. "Differ" counts what the emulator gets wrong, in the suite's own unit; many are known and written up as open in the hardware docs.
 
@@ -10,7 +10,7 @@ Checked with the JIT and the Vulkan renderer on 2026-12-02: identical on every s
 
 | Family | Suites kept | Matching the PS2 fully | | 99% or more | |
 |---|--:|--:|--:|--:|--:|
-| GS drawing | 143 | 94 | 65% | 143 | 100% |
+| GS drawing | 144 | 94 | 65% | 144 | 100% |
 | Whole GS frames | 3 | 1 | 33% | 3 | 100% |
 | GIF | 10 | 9 | 90% | 9 | 90% |
 | VUs | 51 | 33 | 64% | 33 | 64% |
@@ -18,7 +18,7 @@ Checked with the JIT and the Vulkan renderer on 2026-12-02: identical on every s
 | VIF | 18 | 13 | 72% | 13 | 72% |
 | IOP | 13 | 9 | 69% | 9 | 69% |
 | CPUs | 11 | 4 | 36% | 5 | 45% |
-| **All** | **278** | **187** | **67%** | **240** | **86%** |
+| **All** | **279** | **187** | **67%** | **241** | **86%** |
 
 "99% or more" counts the suites where at least 99 of every 100 values match, the full matches among them. A suite's unit is its own (pixels, registers, samples), so the share says how many suites are close, not how many values.
 
@@ -31,9 +31,10 @@ Measures coverage, colour, depth, texturing, filtering, mipmaps, blending, fog, 
 | Suite | Result |
 |---|---|
 | `alpha-tests` | ✓ all 262,144 pixels |
-| `antialiased` | 145 of 131,072 pixels differ (99.89% match) |
-| `antialiased-2` | 491 of 131,072 pixels differ (99.63% match) |
-| `antialiased-whole` | 694 of 131,072 pixels differ (99.47% match) |
+| `antialiased` | 85 of 131,072 pixels differ (99.94% match) |
+| `antialiased-2` | 466 of 131,072 pixels differ (99.64% match) |
+| `antialiased-edges` | 87 of 524,288 pixels differ (99.98% match) |
+| `antialiased-whole` | 639 of 131,072 pixels differ (99.51% match) |
 | `bent-left-ramps` | ✓ all 131,072 pixels |
 | `bent-left-ramps-3` | 10 of 131,072 pixels differ (99.99% match) |
 | `bent-left-ramps-down` | 48 of 131,072 pixels differ (99.96% match) |
@@ -72,7 +73,7 @@ Measures coverage, colour, depth, texturing, filtering, mipmaps, blending, fog, 
 | `game-filters-2` | ✓ all 131,072 pixels |
 | `game-leftovers` | ✓ all 155,648 pixels |
 | `game-leftovers-2` | ✓ all 135,168 pixels |
-| `game-primitives` | 374 of 131,072 pixels differ (99.71% match) |
+| `game-primitives` | 344 of 131,072 pixels differ (99.74% match) |
 | `game-primitives-2` | 12 of 131,072 pixels differ (99.99% match) |
 | `game-tests` | ✓ all 262,144 pixels |
 | `game-tests-2` | ✓ all 262,144 pixels |
@@ -180,7 +181,7 @@ Measures every GS write of a free PS2SDK sample's frames, all of VRAM compared.
 
 | Suite | Result |
 |---|---|
-| `frame-cube` | 45 of 1,048,576 words of VRAM differ (100.00% match) |
+| `frame-cube` | 28 of 1,048,576 words of VRAM differ (100.00% match) |
 | `frame-teapot` | 339 of 1,048,576 words of VRAM differ (99.97% match) |
 | `frame-vu1` | ✓ all 1,048,576 words of VRAM |
 

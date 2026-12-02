@@ -490,7 +490,8 @@ make a triangle's fringe is as PCSX2's software renderer chooses them, read from
   centres are inside it cover 128. Each edge also has a fringe: at each place along the edge's
   major axis (x for an edge shallower than 45°, y otherwise), the one pixel whose centre is
   nearest outside it across the other axis. It covers 128 less 128 times that distance,
-  rounded down.
+  rounded down, or what the edge's stepper makes of it where that's measured ("A triangle's
+  fringe along a stepped edge", below).
 - **Exactly on a centre.** A centre exactly on an edge that isn't a top or left one isn't the
   triangle's own pixel, and is that edge's fringe there, at full cover. Outside a top or left
   edge, the pixel a whole pixel away is the fringe, covering nothing, and is drawn all the
@@ -520,54 +521,64 @@ make a triangle's fringe is as PCSX2's software renderer chooses them, read from
 - **A line with AA1 writes no Z at all**, where a triangle's own pixels do.
 - **Points and sprites ignore AA1.**
 
-**A triangle's fringe along one long edge, measured and not yet in the emulator** (2026-12-02:
-flat AA1 triangles without ABE over a cleared frame, one edge the frame's height or width and
-the other two meeting far outside the scissor, so the alpha read back is the fringe's coverage
-along that edge alone: 48 edges a run, steep to the left and to the right, upright and all but
-upright, shallow above and below). "128 less 128 times the distance, rounded down" gives 92% of
-a steep edge's fringe and 84% of a nearly upright one's. What the console does instead, for a
-steep edge:
+**A triangle's fringe along a stepped edge** (2026-12-02: flat AA1 triangles without ABE over a
+cleared frame, where the alpha read back is the fringe's coverage; one edge the frame's height
+or width at a time with the other two meeting far outside the scissor, 48 edges a run: steep
+to the left and right, upright, 4,096 sixteenths high and other heights, shallow above and
+below; then 192 whole triangles). The distance rule above gives 92% of a long steep edge's
+fringe and 84% of a nearly upright one's. The console's coverage is what an edge stepper
+leaves, and for two kinds of edge the whole of it is measured, with nothing fitted to an edge:
+**a steep edge that is its triangle's tallest, and a shallow edge that isn't.** Call the axis
+the edge runs along its major axis and the other its minor one, positions in pixels with
+centres at whole numbers, and u = 1/2^17 of a pixel:
 
-- **The slope is dx/dy rounded to the nearest 1/2^17 of a pixel a row,** a half away from 0.
-  An edge that moves a sixteenth of a pixel in 4,153 sixteenths of rows steps as though in
-  4,096: its coverage changes every 32 rows exactly, where the true line's would every 32.45.
-- **Rows go in pairs,** an even row and the odd one under it. The edge's x moves twice the
-  slope from pair to pair; the odd row's x is the even row's plus the slope rounded away from
-  0 to a whole 1/2^11 of a pixel. With a slope of 31/2^17 the coverage changes on odd rows
-  only, 34 rows and then 32 apart.
-- **Coverage is counted in 1/2^11 of a pixel, in groups of four columns.** With X the edge's x
-  there cut down to 1/2^11, and k the fringe column's place in its group (0 to 3), a left
-  edge's fringe pixel in column px covers (2048·(px + 1) − k − X) >> 4, and a right edge's
-  (X − 2048·(px − 1) + k) >> 4: a column's centre counts as k/2048 of a pixel left of where it
-  is. Groups start at an even column: for a left edge the column of the edge's least x, or the
-  next if that's odd; for a right edge, likewise from the column after its greatest x.
-- **An edge 4,096 sixteenths high has no k.** On 48 edges exactly 256 rows high, whose slopes
-  the console holds exactly, every fringe pixel is met with k left out and not with it; an
-  edge 4,097 high has it. So the column's shortfall looks like a division's leftover: a pixel
-  across is the height times its reciprocal, which comes to 2,047/2,048 cut down unless the
-  height is a power of two. Only 4,096 has been tried.
-- **Where the stepping starts isn't settled.** Each edge needs its x a little under the true
-  line's, and with the best start for each edge the three rules above give every fringe pixel
-  of 48 upright and nearly upright edges (11,904) and 11,863 of 11,904 on 48 steep ones;
-  11,864 of 11,904 on right edges. With no start fitted, taking the true x at the edge's
-  outermost vertex (the least x of a left edge, the greatest of a right one) less 64/2^17 or
-  so, they give 98% of the steep edges' and 97% of the upright ones'. A start anchored at the
-  upper vertex fits edges that lean one way and not the other. On the edges 4,096 high, where
-  the slope is exact and the anchor can't matter, X is the true x's 1/2^11 rounded up on most
-  edges, one more on a few, and never under it: about two units above where the other edges'
-  starts sit. Since k's reset every four columns is all that's measured of it, a k that runs
-  2 to 5 would say the same as a start two units lower, and that may be the one rule behind
-  both.
+- **The slope** s is minor over major, rounded to the nearest u, a half away from 0. An edge
+  that moves a sixteenth of a pixel in 4,153 sixteenths of rows steps as though in 4,096.
+- **The line** runs at slope s through the edge's *outermost vertex*: of its two, the one
+  furthest out across the minor axis (the least x of a left edge, the greatest of a right one,
+  the least y of a top edge, the greatest of a bottom one). The line through the other vertex,
+  or through the upper one, fits edges that lean one way and not the other.
+- **Pixels go in blocks of four columns and two rows.** Rows pair as an even row and the odd
+  one under it. Columns group in fours from an even column by the outermost vertex: its own
+  column or the next when it is the edge's left end, the next or the one after when it is the
+  right end ((column + 1) & ~1, (column + 2) & ~1).
+- **One pixel of a block sits on the line; the rest are reckoned from it.** Along the major
+  axis the reference is the place nearer the outermost vertex: for a steep edge the row of the
+  pair on that vertex's side, for a shallow edge the third column of the group counting from
+  that vertex's side. Another place along the major axis takes the reference's minor
+  coordinate plus its distance in pixels times a coarser slope: s rounded away from 0 to a
+  whole 64 u (1/2^11 of a pixel). With a slope of 31 u a steep edge's coverage changes on odd
+  rows only, 34 rows and then 32 apart.
+- **Coverage has eleven bits before its seven.** With m the edge's minor coordinate there in
+  units of 1/2^11, rounded toward the inside (up for a left or top edge, down for a right or
+  bottom one), a left or top edge's fringe pixel p covers (2048·(p + 1) − m − e) >> 4 and a
+  right or bottom edge's (m − 2048·(p − 1) − e) >> 4.
+- **A pixel across is 2,047/2,048 of one.** e is how many pixels inward of the block's
+  reference the pixel is across the minor axis: for a steep edge counted from the group's
+  third column from the outermost vertex's side (−2 to 1), for a shallow edge 0 on the row of
+  the pair nearer that vertex and 1 on the other.
+- **Unless the edge's major extent is a power of two** in sixteenths: then e counts for
+  nothing. Measured at 2,048, 4,096, 8,192 and 16,384 sixteenths against 3,072, 5,120, 6,144
+  and 12,288, the latter with slopes the console holds exactly, so it's the height and not
+  the slope's rounding that decides. It looks like a reciprocal's leftover.
 
-A shallow edge isn't the same turned on its side. Pairs of columns and groups of four rows
-gain nothing there. What does: the edge's y stepped four columns at a time by four times the
-slope, and the columns inside a group offset by 1, 2 and 3 times the slope rounded away from 0
-to 1/2^11, the groups starting at a column that's 0 or 2 modulo 4. With the best start for
-each edge that gives 97.6% of a top edge's fringe and 97.4% of a bottom edge's (plain stepping
-gives 96.2%), so a piece of it is still missing.
+Nothing fitted, that gives 100% of the fringe on 48 edges 4,096 high, 99.6% on upright ones,
+98.8% and 99.1% on steep left and right ones, 99.2% across other heights, and 98.9% to 99.5%
+on shallow ones; what's left grows with the slope, as a start a few u further inward would.
+On whole triangles 64 pixels across, away from ends and corners, it gives 97% to 99% of those
+two kinds of edge, where distance gives 95%.
 
-Not measured this way yet: short edges, an edge's ends and the corners, lines, and Gouraud or
-textured fringes. The probes and the fits are in `experiments/2026-12-02/aa1-edges`.
+**The other two kinds aren't this.** On a steep edge that isn't the tallest, and a shallow
+edge that is, the stepper's rule does worse than distance (93% against 97% and 95% on whole
+triangles), so the emulator keeps distance for them. A long steep edge that isn't its
+triangle's tallest (48 of them, the third vertex far to the side and beyond an end) is one
+below the distance rule on a fifth of its rows, which gives 80%; no pairs and no shortfall
+show there, and a plain stepper at slope s with the best start for each edge fits only a
+quarter of them whole. Its groups of four columns, if it has any, start at no column of the
+edge's or the triangle's that was tried.
+
+Not measured this way yet: an edge's ends and the corners, lines, and Gouraud or textured
+fringes. The probes and the fits are in `experiments/2026-12-02/aa1-edges`.
 
 **A line's coverage, measured and not yet a rule** (frames of 512 flat AA1 lines without ABE
 over a cleared frame, where the alpha written is each pixel's coverage):
@@ -581,7 +592,7 @@ over a cleared frame, where the alpha written is each pixel's coverage):
   152 and 128 in 97. "127 less the distance in 128ths, cut down" gives 6,310 of 6,572 pixels and
   "128 less it" 6,178; neither is the rule.
 
-*Held by* `antialiased`, `antialiased-2`, `z-antialiased-2`, `antialiased-whole` (edges and
+*Held by* `antialiased`, `antialiased-2`, `z-antialiased-2`, `antialiased-edges` (one long edge at a time, 87 of its 6,000 or so fringe pixels one off), `antialiased-whole` (edges and
 lines through pixel centres, and the alpha test), `game-primitives`, and PS2SDK's cube as a
 whole frame. With ABE and an alpha of its own, where only which pixels are drawn shows, every
 pixel of the first two but 4 matches; the coverage itself is right in most pixels and a step
@@ -650,11 +661,10 @@ though FINISH arrives.
 - **Texture coordinates off by one in a few pixels,** under bilinear filtering and the region
   modes.
 - **Z, fog and texture coordinates along lines.**
-- **AA1's coverage to its last step.** A steep edge's fringe is nearly a rule ("Antialiasing":
-  the slope's 17 bits, rows in pairs, eleven-bit coverage in groups of four); where its
-  stepping starts, the missing piece of a shallow edge's, the ends and corners, lines, and
-  edges exactly through pixel centres are open; whether an AA1 line's pixels are tested
-  against Z.
+- **AA1's coverage to its last step.** The fringe of a steep edge that is its triangle's
+  tallest, and of a shallow one that isn't, is a rule ("Antialiasing"), short of a few u at its
+  start; the other edges', the ends and corners, lines, and edges exactly through pixel
+  centres are open; whether an AA1 line's pixels are tested against Z.
 - **Why a read back stops working after sprites drawn past the window's right edge.**
 - **PAL's and 240p's timing,** untested.
 - **A second console.** Every table and constant here is one GS's.

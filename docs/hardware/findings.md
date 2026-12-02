@@ -2,7 +2,7 @@
 
 Every finding of the hardware pages, a line each, under the section that has it. Written by `scripts/hardware-index` from the pages themselves: don't edit it by hand. What isn't understood is in each page's "Open" list, and which findings were looked for elsewhere is in [README.md](README.md#what-was-looked-for-elsewhere).
 
-292 findings in all.
+296 findings in all.
 
 ## The EE
 
@@ -187,7 +187,7 @@ Every finding of the hardware pages, a line each, under the section that has it.
 
 ## The GS
 
-[gs-hardware.md](gs-hardware.md), 74 findings.
+[gs-hardware.md](gs-hardware.md), 78 findings.
 
 **[Memory, registers and display](gs-hardware.md#memory-registers-and-display)**
 - The manual's pixel storage tables are the specification
@@ -276,12 +276,16 @@ Every finding of the hardware pages, a line each, under the section that has it.
 - The fringe is tested against Z but doesn't write it
 - A line with AA1 writes no Z at all
 - Points and sprites ignore AA1
-- A triangle's fringe along one long edge, measured and not yet in the emulator
-- The slope is dx/dy rounded to the nearest 1/2^17 of a pixel a row
-- Rows go in pairs
-- Coverage is counted in 1/2^11 of a pixel, in groups of four columns
-- An edge 4,096 sixteenths high has no k
-- Where the stepping starts isn't settled
+- A triangle's fringe along a stepped edge
+- a steep edge that is its triangle's tallest, and a shallow edge that isn't
+- The slope
+- The line
+- Pixels go in blocks of four columns and two rows
+- One pixel of a block sits on the line; the rest are reckoned from it
+- Coverage has eleven bits before its seven
+- A pixel across is 2,047/2,048 of one
+- Unless the edge's major extent is a power of two
+- The other two kinds aren't this
 - A line's coverage, measured and not yet a rule
 
 **[Z formats as textures, and formats that aren't](gs-hardware.md#z-formats-as-textures-and-formats-that-arent)**

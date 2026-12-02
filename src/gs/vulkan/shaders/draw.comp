@@ -728,6 +728,52 @@ int line_coverage(Primitive p, int x, int y) {
     return min(127, int(floor_divide(128 * e_major - 8 * magnitude, e_major)));
 }
 
+// An edge's coverage of its fringe pixel as a console steps it, of 128: the software renderer's
+// edge_coverage(). The edge runs from (fx, fy) by (ex, ey), `major` its greater extent.
+int stepped_coverage(int64_t fx, int64_t fy, int64_t ex, int64_t ey, bool steep, int64_t major,
+                     int x, int y) {
+    const int64_t major_step = steep ? ey : ex, minor_step = steep ? ex : ey;
+    const bool inward_positive = (steep ? -ey : ex) > 0;
+    const int64_t numerator = (major_step < 0 ? -minor_step : minor_step) * (int64_t(1) << 17);
+    const int64_t magnitude = numerator < 0 ? -numerator : numerator;
+    const int64_t rounded = (2 * magnitude + major) / (2 * major);
+    const int64_t slope = numerator < 0 ? -rounded : rounded;
+    const int64_t up = (rounded + 63) / 64 * 64;
+    const int64_t coarse = numerator < 0 ? -up : up;
+    const int64_t from_minor = steep ? fx : fy, to_minor = from_minor + minor_step;
+    const int64_t from_major = steep ? fy : fx, to_major = from_major + major_step;
+    const bool from_is_outer = from_minor == to_minor ? from_major < to_major
+                                                      : (from_minor < to_minor) == inward_positive;
+    const int64_t outer_minor = from_is_outer ? from_minor : to_minor;
+    const int64_t outer_major = from_is_outer ? from_major : to_major;
+    const int64_t other_major = from_is_outer ? to_major : from_major;
+    const bool left_end = steep ? inward_positive : outer_major < other_major;
+    const bool top_end = steep ? outer_major < other_major : inward_positive;
+    const int64_t outer_x = steep ? outer_minor : outer_major;
+    const int group = int((floor_divide(outer_x, 16) + (left_end ? 1 : 2)) & ~int64_t(1));
+    const int reference_column = left_end ? 2 : 1;
+    const int reference_row = top_end ? 0 : 1;
+    const int64_t shortfall = (major & (major - 1)) == 0 ? 0 : 1;
+    const int k = (x - group) & 3;
+    int64_t line, steps;
+    if (steep) {
+        const int row = (y & ~1) | reference_row;
+        line = outer_minor * (int64_t(1) << 17) + (int64_t(row) * 16 - outer_major) * slope +
+               int64_t(y - row) * coarse * 16;
+        steps = inward_positive ? k - reference_column : reference_column - k;
+    } else {
+        const int column = x - k + reference_column;
+        line = outer_minor * (int64_t(1) << 17) + (int64_t(column) * 16 - outer_major) * slope +
+               int64_t(k - reference_column) * coarse * 16;
+        steps = inward_positive ? (y & 1) - reference_row : reference_row - (y & 1);
+    }
+    const int64_t pixel = steep ? x : y;
+    const int64_t covered =
+        inward_positive ? 2048 * (pixel + 1) + floor_divide(-line, 1024) - shortfall * steps
+                        : floor_divide(line, 1024) - 2048 * (pixel - 1) - shortfall * steps;
+    return int(clamp(floor_divide(covered, 16), int64_t(0), int64_t(128)));
+}
+
 // AA1's coverage of a pixel outside a triangle, of 128, as the software renderer's
 // draw_antialiased(): for each edge, the pixel nearest outside it across its minor axis, at each
 // place along its major axis a pixel past each end, where the pixel passes the other two edges'
@@ -771,7 +817,11 @@ int fringe_coverage(Primitive p, int x, int y) {
             continue;
         }
         beside = true;
-        coverage = min(coverage, floor_divide(2048 * major + 128 * inside, 16 * major));
+        // A steep edge that's the triangle's tallest and a shallow one that isn't are stepped;
+        // the others go by their distance.
+        coverage = min(coverage, steep == (my == most_y - least_y)
+                                     ? int64_t(stepped_coverage(fx, fy, ex, ey, steep, major, x, y))
+                                     : floor_divide(2048 * major + 128 * inside, 16 * major));
     }
     return beside ? int(coverage) : -1;
 }

@@ -9,6 +9,7 @@ for frame, band, a, b, third in edges:
     (ax, ay), (bx, by) = a, b
     for y in range(4, 252):
         cy = y * 16                                      # the centre, in sixteenths
+        if not ay + 256 <= cy <= by - 256: continue      # a short edge: keep clear of its ends
         xe = F(ax) + F(bx - ax) * (cy - ay) / (by - ay)  # the edge there, in sixteenths
         # pixel centres are at whole coordinates; the nearest centre outside
         if side == "left":

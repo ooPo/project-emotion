@@ -2537,6 +2537,58 @@ def antialiased(seed):
 
 
 
+def antialiased_edges(seed):
+    """AA1's fringe along one long edge at a time, the measurements its rule came from: flat
+    triangles without ABE over a cleared frame, where the alpha read back is the fringe's
+    coverage, one edge running the frame's height or width and the other two meeting far
+    outside the scissor. Four frames: eight bands of 64 columns with a steep left edge each,
+    the same with right edges, then four bands of 64 rows with a shallow top edge each, and
+    with bottom edges. Of the steep ones, every other band's edge is a power of two high or
+    has a slope a PS2 holds exactly, where the stepper's shortfall across changes."""
+    random_ = random.Random(seed)
+    commands = Commands()
+    setup(commands)
+    offset = 1024 * 16  # So that vertices can be left of or above 0
+    heights = [(4096, 1), (8192, 1), (6144, 3), (2048, 1)]
+    for frame in range(4):
+        clear(commands)
+        steep, inward = frame < 2, frame % 2 == 0
+        for band in range(8 if steep else 4):
+            if steep:
+                x0 = band * 64
+                scissor(commands, x0, 0, x0 + 63, HEIGHT - 1)
+                if band % 2:
+                    dy, step = heights[band // 2]
+                    dx = random_.choice([-1, 1]) * random_.randrange(20, 400) * dy // 4096 // step * step
+                    ay = random_.randrange(4096 - dy - 64, 16) if dy >= 4096 else \
+                        random_.randrange(-64, 4096 - dy + 64)
+                    middle = (max(ay, 0) + min(ay + dy, 4096)) // 2 - ay
+                    ax = (x0 + 32) * 16 + random_.randrange(-64, 64) - dx * middle // dy
+                    a, b = (ax, ay), (ax + dx, ay + dy)
+                else:
+                    a = (random_.randrange((x0 + 8) * 16, (x0 + 56) * 16), random_.randrange(-64, 16))
+                    b = (random_.randrange((x0 + 8) * 16, (x0 + 56) * 16),
+                         HEIGHT * 16 + random_.randrange(-16, 64))
+                third = ((x0 + 400) * 16 if inward else (x0 - 400) * 16,
+                         (a[1] + b[1]) // 2 + random_.randrange(-64, 64))
+            else:
+                y0 = band * 64
+                scissor(commands, 0, y0, WIDTH - 1, y0 + 63)
+                a = (random_.randrange(-64, 16), random_.randrange((y0 + 8) * 16, (y0 + 56) * 16))
+                b = (WIDTH * 16 + random_.randrange(-16, 64),
+                     random_.randrange((y0 + 8) * 16, (y0 + 56) * 16))
+                third = (random_.randrange(200 * 16, 312 * 16),
+                         (y0 + 400) * 16 if inward else (y0 - 400) * 16)
+            commands.reg(PRIM, TRIANGLE | AA1)
+            color(commands, 0xFF, 0xFF, 0xFF, 0x80)
+            commands.reg(XYOFFSET_1, offset | (offset << 32))
+            for x, y in (a, b, third):
+                vertex(commands, x + offset, y + offset)
+            commands.reg(XYOFFSET_1, 0)
+        commands.read(FRAME_PAGE, PSMCT32)
+    return commands
+
+
 def antialiased_whole(seed):
     """AA1 where the random suites hardly go: edges that run exactly through pixel centres, and
     an alpha test on the fringe. A cell in turn holds a right triangle with two edges along a
@@ -2785,6 +2837,7 @@ SUITES = {
     "reciprocal-sweep-2": lambda: reciprocal_sweep(1),
     "antialiased-2": lambda: antialiased_2(46),
     "antialiased-whole": lambda: antialiased_whole(61),
+    "antialiased-edges": lambda: antialiased_edges(71),
     "game-primitives-2": lambda: game_primitives(51, GAME_PRIMITIVES_2),
     "game-tests-2": lambda: game_tests(52, GAME_TESTS_2),
     "game-filters-2": lambda: game_filters(53, GAME_FILTERS_2),

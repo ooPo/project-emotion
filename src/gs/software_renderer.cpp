@@ -460,8 +460,21 @@ private:
             bool steep;
             s64 low, high; // Its run along its major axis, in sixteenths
             bool top_left; // A sample exactly on it counts as inside
+            // How a console steps along it for its fringe's coverage (edge_coverage()), which
+            // is measured for a steep edge that's the triangle's tallest and a shallow one
+            // that isn't: `stepped`. The others go by their distance.
+            bool stepped;
+            bool inward_positive; // The inside is right of a steep edge, or below a shallow one
+            s64 slope;            // Minor over major, to the nearest 1/2^17 of a pixel
+            s64 coarse;           // The slope rounded away from 0 to 1/2^11
+            s64 outer_minor, outer_major; // Its vertex furthest out across it, in sixteenths
+            s32 group;                    // A column its groups of four columns start at
+            s32 reference_column;         // The column of a group that's on the line
+            s32 reference_row;            // The row of a pair that is: 0 the even one
+            s64 shortfall;                // What a pixel inward comes short of 2048 by
         };
         std::array<Edge, 3> edges{};
+        const s64 height = std::max({v[0].y, v[1].y, v[2].y}) - std::min({v[0].y, v[1].y, v[2].y});
         for (u32 i = 0; i < 3; ++i) {
             const GsVertex& from = v[i];
             const GsVertex& to = v[(i + 1) % 3];
@@ -482,7 +495,65 @@ private:
             const s64 across = (s64{third.x} - e.ax) * e.ey;
             const s64 down = (s64{third.y} - e.ay) * e.ex;
             e.top_left = e.ey == 0 ? third.y > from.y : e.ey > 0 ? across > down : across < down;
+
+            const s64 major_step = e.steep ? e.ey : e.ex;
+            const s64 minor_step = e.steep ? e.ex : e.ey;
+            if (major_step == 0) {
+                continue;
+            }
+            e.stepped = e.steep == (my == height);
+            e.inward_positive = (e.steep ? -e.ey : e.ex) * orientation > 0;
+            const s64 numerator = (major_step < 0 ? -minor_step : minor_step) * (s64{1} << 17);
+            const s64 magnitude = numerator < 0 ? -numerator : numerator;
+            const s64 rounded = (2 * magnitude + e.major) / (2 * e.major);
+            e.slope = numerator < 0 ? -rounded : rounded;
+            const s64 up = (rounded + 63) / 64 * 64;
+            e.coarse = numerator < 0 ? -up : up;
+            const s64 from_minor = e.steep ? from.x : from.y;
+            const s64 to_minor = e.steep ? to.x : to.y;
+            const s64 from_major = e.steep ? from.y : from.x;
+            const s64 to_major = e.steep ? to.y : to.x;
+            const bool from_is_outer = from_minor == to_minor
+                                           ? from_major < to_major
+                                           : (from_minor < to_minor) == e.inward_positive;
+            e.outer_minor = from_is_outer ? from_minor : to_minor;
+            e.outer_major = from_is_outer ? from_major : to_major;
+            const s64 outer_x = e.steep ? e.outer_minor : e.outer_major;
+            const s64 other_major = from_is_outer ? to_major : from_major;
+            const bool left_end = e.steep ? e.inward_positive : e.outer_major < other_major;
+            const bool top_end = e.steep ? e.outer_major < other_major : e.inward_positive;
+            e.group = static_cast<s32>((floor_div(outer_x, 16) + (left_end ? 1 : 2)) & ~s64{1});
+            e.reference_column = left_end ? 2 : 1;
+            e.reference_row = top_end ? 0 : 1;
+            e.shortfall = (e.major & (e.major - 1)) == 0 ? 0 : 1;
         }
+        // An edge's coverage of its fringe pixel (x, y), of 128, as a console steps it (GS
+        // hardware, "Antialiasing"): pixels in blocks of four columns and two rows, one of each
+        // block on the edge's own line and the others reckoned from it with a coarser slope
+        // along the edge and a pixel that's 2047/2048 of one across it.
+        const auto edge_coverage = [&](const Edge& e, s32 x, s32 y) {
+            const s32 k = (x - e.group) & 3;
+            s64 line = 0;  // The edge's minor coordinate there, in 1/2^21 of a pixel
+            s64 steps = 0; // Pixels inward of the block's reference, across the edge
+            if (e.steep) {
+                const s32 row = (y & ~1) | e.reference_row;
+                line = e.outer_minor * (s64{1} << 17) + (s64{row} * 16 - e.outer_major) * e.slope +
+                       (y - row) * e.coarse * 16;
+                steps = e.inward_positive ? k - e.reference_column : e.reference_column - k;
+            } else {
+                const s32 column = x - k + e.reference_column;
+                line = e.outer_minor * (s64{1} << 17) +
+                       (s64{column} * 16 - e.outer_major) * e.slope +
+                       (k - e.reference_column) * e.coarse * 16;
+                steps = e.inward_positive ? (y & 1) - e.reference_row : e.reference_row - (y & 1);
+            }
+            const s64 pixel = e.steep ? x : y;
+            const s64 covered =
+                e.inward_positive
+                    ? 2048 * (pixel + 1) + floor_div(-line, 1024) - e.shortfall * steps
+                    : floor_div(line, 1024) - 2048 * (pixel - 1) - e.shortfall * steps;
+            return std::clamp<s64>(floor_div(covered, 16), 0, 128);
+        };
         const s64 least_x = std::min({v[0].x, v[1].x, v[2].x});
         const s64 most_x = std::max({v[0].x, v[1].x, v[2].x});
         const s64 least_y = std::min({v[0].y, v[1].y, v[2].y});
@@ -531,7 +602,9 @@ private:
                     }
                     beside = true;
                     coverage =
-                        std::min(coverage, floor_div(2048 * e.major + 128 * inside, 16 * e.major));
+                        std::min(coverage, e.stepped ? edge_coverage(e, x, y)
+                                                     : floor_div(2048 * e.major + 128 * inside,
+                                                                 16 * e.major));
                 }
                 if (!beside) {
                     continue;
