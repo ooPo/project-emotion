@@ -158,6 +158,14 @@ that fall a little short, and this is the rule:
   leftmost vertex with the 10-bit gradients; the pixels before and after step back and on from
   there. The anchor is on the pair's top row when the leftmost vertex is the top one, and on its
   bottom row otherwise, the other row stepping from it by the vertical gradient cut to 4 bits.
+- **The anchor's products are cut too,** each to 10 bits. The anchor is the leftmost
+  vertex's value plus the 10-bit gradients times the distances to it, across and down. The
+  product across is cut toward zero. The product down is cut away from zero when the vertex
+  is on an even row of pixels and toward zero when it's on an odd one, whichever way the
+  anchor's row lies from it. With the products left whole, as the rule had them until
+  2026-12-02, every one of its 1,216 misses in the ramp suites had a value within a 1/1024th
+  of a whole number; cut this way 26 are left (`gouraud/anchor.py`, `yproduct.py`). Why the
+  vertex's row decides isn't known: it's what every pair of rows that pins the product allows.
 - **Mirroring.** All of that is for a triangle whose middle vertex, by height, is right of the
   long edge from its top vertex to its bottom one. One whose middle vertex is on the left comes
   out as its mirror image would: as if pixel x were 1 - x, the blocks laid out, rounded and
@@ -175,8 +183,8 @@ are sent in, nor on where the triangle is.
 
 *Held by* the ramp suites (`shallow-ramps`, `vertical-ramps`, `slanted-ramps`,
 `left-slanted-ramps`, `bent-left-ramps`, `bottom-left-ramps`, `edge-slope-ramps` and their
-variants), `gouraud-triangles`, `invariance`, `fog`. It gives 99.93% of random triangles'
-values, plain, textured or fogged; what's left is a step either way in scattered pixels.
+variants), `gouraud-triangles`, `invariance`, `fog`: every pixel of all but
+`diagonal-ramps-steep` (24) and `gouraud-triangles` (2).
 `scripts/gs-interpolation` scores a rule against every suite at once.
 
 ### Depth
@@ -691,9 +699,10 @@ though FINISH arrives.
 
 - **What a PS2 does with a colour stepped past 255, a depth past 32 bits or a Q to zero:**
   below nothing colour gives 0 (256 pixels); no kept suite reaches the other ends.
-- **Gouraud colour's remaining steps:** 0.07% of random triangles' values still differ by one,
-  plain, textured or fogged. Whether colour's 8-bit reciprocal is the setup reciprocal's table
-  entry cut short.
+- **Why the anchor's product down is cut by the vertex's row,** away from zero from an even
+  row and toward zero from an odd one, and the 26 values of the ramp suites still a step
+  off, 24 of them in `diagonal-ramps-steep`. Whether colour's 8-bit reciprocal is the setup
+  reciprocal's table entry cut short. Whether a line's anchor is cut the same way.
 - **How depth's 32-bit reciprocal rounds** where it's within a tenth of a half, and the
   arithmetic that the setup table's under-or-over stands in for.
 - **Where the starts of the 1/Q table's lines come from,** Q's gradient where it's steep, and

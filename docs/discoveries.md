@@ -3894,3 +3894,22 @@ worse. The lesson is the method's: before looking for a finer rule in the last t
 percent, class the misses by everything cheap, because a guard added for safety looks just
 like missing precision until the misses are seen to share a shape.
 
+### Gouraud's last steps were the anchor's products, cut to 10 bits
+
+*Measured from kept suites and built, 2026-12-02* ([gs-hardware.md](hardware/gs-hardware.md#gouraud-colour)).
+With the holding gone, every miss the Gouraud rule had left showed the same thing when
+classed: the rule's value within a 1/1024th of a whole number, on the wrong side. The
+gradients were already cut to 10 bits, so the suspect was the one place a finer number came
+in, the anchor's products of those gradients with the distances from the leftmost vertex,
+which are in sixteenths of a pixel. Cutting the product across toward zero cleared half.
+The product down wanted cutting up in some pairs of rows and not in others, and no single
+rounding fitted; working out for each pair of rows the range the product must lie in, and
+tallying by everything to hand, showed it going away from zero when the vertex is on an
+even row and toward zero on an odd one. The ramp suites' 1,216 misses became 26, and 22
+suites became exact at once, among them `fog`, `dithering`, `texture-functions` and both
+`reciprocal-sweep`s, none of which was thought to be about colour's anchor.
+
+Putting numbers on what the console's answer allows, a range for each pair of rows, found
+in an hour what scoring candidate roundings one after another hadn't: the candidates were
+all wrong in the same way, and only the ranges said how.
+

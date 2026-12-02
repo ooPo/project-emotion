@@ -150,7 +150,8 @@ def block_rule(v, channel, mirrored=False, width=8):
     Each block's value is anchored 2 pixels in, worked out from the leftmost vertex with the
     gradients cut to 10 bits below the point, on the pair's top row when that vertex is the top
     one and on its bottom row otherwise; blocks along a pair step by 8 of those. Inside a block,
-    pixels step from the anchor by the gradients cut to 4 bits. On a textured or fogged triangle
+    pixels step from the anchor by the gradients cut to 4 bits. The anchor's two products are
+    each cut to 10 bits as well. On a textured or fogged triangle
     the blocks are 4 wide (`width`), as experiments/models/fog-blocks.py measured."""
     gx, gy = measured_gradients(v, channel)
     gx_block, gy_block = toward_zero(gx, 10), toward_zero(gy, 10)
@@ -170,8 +171,16 @@ def block_rule(v, channel, mirrored=False, width=8):
     def value(x, y):
         row = y // 2 * 2 + (0 if left is top else 1)
         block, inside = divmod(x - start, width)
-        anchor = (left[2][channel] + gx_block * (start + 2 - Fraction(left[0], 16)) +
-                  gy_block * (row - Fraction(left[1], 16)))
+        # The anchor's two products, each cut to 10 bits: across toward zero; down away from
+        # zero when the leftmost vertex is on an even row of pixels, toward zero on an odd one
+        # (experiments/2026-12-02/gouraud/anchor.py, yproduct.py).
+        across = toward_zero(gx_block * (start + 2 - Fraction(left[0], 16)), 10)
+        down = gy_block * (row - Fraction(left[1], 16))
+        if (left[1] // 16) % 2:
+            down = toward_zero(down, 10)
+        else:
+            down = -Fraction(floor(-down * 1024), 1024) if down > 0 else Fraction(floor(down * 1024), 1024)
+        anchor = left[2][channel] + across + down
         return (anchor + width * block * gx_block + (inside - 2) * gx_pixel +
                 (y - row) * gy_pixel)
     return value

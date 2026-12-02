@@ -296,6 +296,7 @@ GsShading shading_of(const GsPrimitive& primitive) {
     const s128 det =
         s128{s64{v1.x} - v0.x} * (s64{v2.y} - v0.y) - s128{s64{v2.x} - v0.x} * (s64{v1.y} - v0.y);
     const Corner& left = corners[left_index];
+    shading.left_y = left.y;
     // The gradients, per pixel, are 16 nx / det and 16 ny / det. The GS divides through a
     // reciprocal of |det| with 8 significant bits, truncated, for colour and fog; depth and U
     // and V have their own below.
@@ -332,9 +333,20 @@ GsShading shading_of(const GsPrimitive& primitive) {
         c.block_y = static_cast<s64>(gy_block * 16);
         c.pixel_x = static_cast<s64>(gx_pixel * 1024);
         c.pixel_y = static_cast<s64>(gy_pixel * 1024);
+        // The anchor's two products, each cut to a 1/1024th, 16 of these: across toward zero,
+        // and down away from zero from an even row of pixels and toward zero from an odd one.
+        // The part of the product down that isn't whole is the vertex's, -gy_block * left.y;
+        // which way is away turns over with the sign of the distance, at the vertex's row.
+        const s128 across =
+            toward_zero(gx_block * (s128{shading.start + 2} * 16 - left.x), 16) * 16;
+        const s128 down = -gy_block * left.y;
+        const s128 down_low = floor_divide(down, 16) * 16;
+        const s128 down_high = -floor_divide(-down, 16) * 16;
+        const bool odd_row = (floor_div(left.y, 16) & 1) != 0;
+        const bool up_below = (gy_block > 0) != odd_row; // For rows below the vertex
         c.base = static_cast<s64>((s128{left.values[channel]} << GsShading::fraction_bits) +
-                                  gx_block * (s128{shading.start + 2} * 16 - left.x) -
-                                  gy_block * left.y);
+                                  across + (up_below ? down_high : down_low));
+        c.above = static_cast<s64>(up_below ? down_low - down_high : down_high - down_low);
     }
 
     // Depth, by its own rule (GsShading::Depth), from the possibly mirrored vertices.

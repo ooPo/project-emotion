@@ -2,7 +2,7 @@
 
 Every finding of the hardware pages, a line each, under the section that has it. Written by `scripts/hardware-index` from the pages themselves: don't edit it by hand. What isn't understood is in each page's "Open" list, and which findings were looked for elsewhere is in [README.md](README.md#what-was-looked-for-elsewhere).
 
-314 findings in all.
+315 findings in all.
 
 ## The EE
 
@@ -199,7 +199,7 @@ Every finding of the hardware pages, a line each, under the section that has it.
 
 ## The GS
 
-[gs-hardware.md](gs-hardware.md), 81 findings.
+[gs-hardware.md](gs-hardware.md), 82 findings.
 
 **[Memory, registers and display](gs-hardware.md#memory-registers-and-display)**
 - The manual's pixel storage tables are the specification
@@ -216,6 +216,7 @@ Every finding of the hardware pages, a line each, under the section that has it.
 - The gradient
 - Two precisions
 - The anchor
+- The anchor's products are cut too
 - Mirroring
 - The result
 

@@ -31,7 +31,7 @@ for name in sys.argv[1:]:
             if key not in built: built[key] = raw_rule(v, ch)
             rule, mirrored = built[key]
             low = min(p[2][ch] for p in v); high = max(p[2][ch] for p in v)
-            value = rule(x, y); ours = max(low, min(high, floor(value)))
+            value = rule(x, y); ours = max(0, min(255, floor(value)))
             theirs = (answers[y * gi.WIDTH + x] >> (8 * ch)) & 0xFF
             if ours == theirs: continue
             total += 1

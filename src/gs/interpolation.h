@@ -158,6 +158,7 @@ struct GsShading {
 
     struct Channel {
         s64 base;    // The anchor of the pair at row 0, before the row's part
+        s64 above;   // Added for an anchor row above the leftmost vertex: see `left_y`
         s64 block_x; // Per pixel between blocks: the gradient cut to 10 bits
         s64 block_y; // Per row between anchors
         s64 pixel_x; // Per pixel inside a block: the gradient cut to 4 bits
@@ -200,10 +201,17 @@ struct GsShading {
         s64 highest;
     };
 
-    s32 start;           // Where blocks start along a pair, in the possibly mirrored pixels
-    s32 mirrored;        // The middle vertex is left of the long edge
-    s32 bottom_row;      // Anchors are on a pair's bottom row
-    s32 block_shift;     // Blocks are 8 pixels wide (3), or 4 (2) on a textured or fogged triangle
+    s32 start;       // Where blocks start along a pair, in the possibly mirrored pixels
+    s32 mirrored;    // The middle vertex is left of the long edge
+    s32 bottom_row;  // Anchors are on a pair's bottom row
+    s32 block_shift; // Blocks are 8 pixels wide (3), or 4 (2) on a textured or fogged triangle
+    // The leftmost vertex's y in sixteenths. The anchor's two products, the 10-bit gradients
+    // times the distances from that vertex, are each cut to 10 bits: across, toward zero; down,
+    // away from zero when the vertex is on an even row of pixels and toward zero on an odd one
+    // (experiments/2026-12-02/gouraud). Which way that is turns over at the vertex's row,
+    // so a channel's `base` is for anchor rows below it and `above` puts right the rest.
+    s32 left_y;
+    s32 unused;
     Channel channels[5]; // Red, green, blue, alpha and fog
     Depth depth;
     Coordinate coordinates[5]; // U and V, then S, T and Q as scaled_coordinate() has them
@@ -216,8 +224,9 @@ struct GsShading {
         // Rounding down, for pixels left of `start` too
         const s64 block = from_start >> block_shift;
         const s64 inside = from_start & ((1 << block_shift) - 1);
-        const s64 value = c.base + c.block_y * row + (block << block_shift) * c.block_x +
-                          (inside - 2) * c.pixel_x + s64{y - row} * c.pixel_y;
+        const s64 value = c.base + (row * 16 < left_y ? c.above : 0) + c.block_y * row +
+                          (block << block_shift) * c.block_x + (inside - 2) * c.pixel_x +
+                          s64{y - row} * c.pixel_y;
         return std::clamp<s64>(value >> fraction_bits, c.lowest, c.highest);
     }
 
