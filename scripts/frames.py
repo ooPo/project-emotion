@@ -35,30 +35,43 @@ def emulator(build=None):
     return pathlib.Path("build") / (build or os.environ.get("PS2EMU_BUILD", "release")) / "src/ps2emu"
 
 
+def _entries(found):
+    """A check's noted results by build tree. Before 2026-12-02 a check had one, whichever
+    tree ran it last."""
+    return {found.get("build", "release"): found} if "value" in found else found
+
+
 def note(family, name, value):
     """Notes what a check gave just now, and which build of the emulator gave it: `family` is
-    "scenes" or "system"."""
+    "scenes" or "system". A result is kept for each build tree, so that a run from the release
+    tree, as one to measure speed, leaves standing what scripts/check's own tree gave."""
     with _lock:
         STORE.mkdir(parents=True, exist_ok=True)
         path = STORE / f"latest-{family}.json"
         latest = json.loads(path.read_text()) if path.exists() else {}
         build = os.environ.get("PS2EMU_BUILD", "release")
         built = emulator(build).stat().st_mtime_ns if emulator(build).exists() else 0
-        latest[name] = {"value": value, "when": time.time(), "build": build, "built": built}
+        latest[name] = {**_entries(latest.get(name, {})),
+                        build: {"value": value, "when": time.time(), "built": built}}
         path.write_text(json.dumps(latest, indent=1, sort_keys=True) + "\n")
 
 
 def latest(family):
-    """name -> (value, whether the build tree that gave it still holds that build) for every
-    check of a family that has run."""
+    """name -> (value, whether a build tree still holds the build that gave it) for every
+    check of a family that has run: the newest result from a tree that hasn't been rebuilt
+    since, or failing one the newest of all."""
     path = STORE / f"latest-{family}.json"
     if not path.exists():
         return {}
     found = {}
-    for name, entry in json.loads(path.read_text()).items():
-        program = emulator(entry.get("build", "release"))
-        current = program.exists() and program.stat().st_mtime_ns == entry.get("built")
-        found[name] = (entry["value"], current)
+    for name, noted in json.loads(path.read_text()).items():
+        results = []
+        for build, entry in _entries(noted).items():
+            program = emulator(build)
+            current = program.exists() and program.stat().st_mtime_ns == entry.get("built")
+            results.append((current, entry.get("when", 0), entry["value"]))
+        current, _, value = max(results)
+        found[name] = (value, current)
     return found
 
 

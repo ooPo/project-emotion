@@ -27,6 +27,9 @@ alone.
 --only runs one family (gs, gif, gs-frame, vu, ipu, vif, iop, timing) and writes nothing unless
 --output is given.
 
+Writing the whole page also brings up to date the counts of suites given in README.md and
+docs/plan.md (COUNTS below), and stops if one of those lines is no longer there to find.
+
 --diff prints only the suites whose result isn't the one on the page as last committed, each
 with what it was, and writes nothing: after a build, `accuracy-status --only vu --diff` says
 in seconds what a change to the arithmetic moved, in either direction, in every suite of the
@@ -39,6 +42,7 @@ import hashlib
 import json
 import os
 import pathlib
+import re
 import subprocess
 import sys
 import tempfile
@@ -218,6 +222,41 @@ def cell(result):
     return f"{differ:,} of {total:,} {unit} differ ({100 * matching / total:.2f}% match)"
 
 
+# The other places that give the suites' counts, each a pattern with the numbers to put in it:
+# the suites kept, those matching fully, those not, and the GS's, the VUs' and the IPU's that
+# don't. Written with the page, so a commit that moves a suite doesn't leave one behind.
+COUNTS = [
+    ("README.md", r"\d+ suites, \d+ matched exactly", "{kept} suites, {full} matched exactly"),
+    ("docs/plan.md", r"\d+ suites of the console's answers kept, \d+ matched fully",
+     "{kept} suites of the console's answers kept, {full} matched fully"),
+    ("docs/plan.md", r"The \d+ suites that don't match the console fully: \d+ of the GS's "
+     r"drawing, \d+ of the VUs', \d+\n  of the IPU's",
+     "The {short} suites that don't match the console fully: {gs} of the GS's drawing, "
+     "{vu} of the VUs', {ipu}\n  of the IPU's"),
+]
+
+
+def counts(results):
+    """Puts the page's totals into the lines of COUNTS, and says which files changed."""
+    def short(family):
+        return sum(1 for suite in saved_suites(family)
+                   if not (r := results.get((family, suite))) or r["matching"] != r["total"])
+
+    kept = sum(len(saved_suites(family)) for family in FAMILIES)
+    not_full = sum(short(family) for family in FAMILIES)
+    numbers = {"kept": kept, "full": kept - not_full, "short": not_full, "gs": short("gs"),
+               "vu": short("vu"), "ipu": short("ipu")}
+    for name, pattern, text in COUNTS:
+        path = ROOT / name
+        before = path.read_text()
+        after, found = re.subn(pattern, text.format(**numbers), before)
+        if found != 1:
+            sys.exit(f"accuracy-status: {name} has {found} lines like '{pattern}', not one")
+        if after != before:
+            path.write_text(after)
+            print(f"brought the counts in {name} up to date")
+
+
 def committed(families, commit):
     """Each suite's cell on the page as last committed, by family and suite."""
     page = subprocess.run(["git", "show", f"{commit}:{OUTPUT.relative_to(ROOT)}"], cwd=ROOT,
@@ -367,6 +406,8 @@ def main():
             print(f"{family:8} {suite:28} {cell(r)}")
     else:
         write(results, families, note, output)
+        if output == OUTPUT:
+            counts(results)
         print(f"wrote {output}")
     sys.exit(1 if differing else 0)
 

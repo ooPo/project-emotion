@@ -10,7 +10,10 @@ the two frames and where they differ side by side in build/re-record/<name>.png 
 
 It uses what the two scripts gave when they last ran, as in scripts/check, if the build tree
 they ran from still holds the build they ran: scripts/check's own tree, build/gate, is rebuilt
-only by scripts/check, so its results stand while work goes on in the release tree. --run runs
+only by scripts/check, so its results stand while work goes on in the release tree. Each tree's
+results are kept apart, and the newest from a tree not rebuilt since is the one used: a
+scripts/benchmark from the release tree to measure a change's cost, on this build or the one
+before, doesn't take the place of what scripts/check gave. --run runs
 them first, from the release tree or PS2EMU_BUILD's, and it says which checks have no such
 result. --record then writes the new hashes into tests/system, without running anything again;
 they are the hashes of the sources as that build had them.
