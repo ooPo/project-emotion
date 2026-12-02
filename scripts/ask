@@ -1,0 +1,131 @@
+#!/usr/bin/env python3
+"""Asks a PS2 what an arithmetic instruction gives for a list of inputs, and writes rows of
+the inputs with its answer: what a search for a rule starts from.
+
+usage: ask <instruction> --suite [--compare] [--misses] [--output <file>]
+       ask <instruction> --inputs <file> [--emulator] [--compare] [--misses] [--output <file>]
+       ask <instruction> --random <count> [--seed <text>] [--range <low> <high>] [...]
+       ask --list
+
+The instructions are the EFU's (esin, eatan, eexp, ...; the answer is P), the VUs' div, sqrt
+and rsqrt (the answer is Q), and the EE FPU's as fpu-div, fpu-sqrt, fpu-rsqrt, fpu-mul, fpu-add,
+fpu-sub. A VU instruction's input is its register's four lanes, x y z w; an FPU's is its two
+operands. A row written is those words and then the answer, all in hexadecimal, which
+experiments/common/search.h's load reads.
+
+--suite writes the kept suite values-<instruction>: its inputs, made again from its seed, with
+the console's answers from tests/hardware/results. Nothing is asked of the console.
+--inputs reads rows of words in hexadecimal, short rows filled out with zeros, and --random
+makes floats evenly in a range (the instruction's own, or 0.01 to 1000) from a seed. Either
+goes to the console at 192.168.1.251 as an ordinary probe, a few seconds for 20,000 inputs,
+and the answers are kept in build/efu by the list's digest, so a list asked once is free to
+ask again. --emulator asks the reference instead and keeps nothing.
+
+--compare also says how many of the rows the emulator's reference gives as the console does,
+and --misses writes only the rows it doesn't.
+"""
+
+import argparse
+import gzip
+import os
+import pathlib
+import random
+import struct
+import sys
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+os.chdir(ROOT)  # efu_ask.py finds scripts/vu-probe and build/efu from here
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(ROOT / "experiments/models"))
+import efu_ask  # noqa: E402
+
+vp = efu_ask.vp
+Q_KINDS = ("div", "sqrt", "rsqrt")
+FPU_KINDS = ("div", "sqrt", "rsqrt", "mul", "add", "sub")
+
+
+def answers(name, inputs, emulator):
+    if name.startswith("fpu-"):
+        return efu_ask.ask_fpu(name[4:], [(a, b) for a, b in inputs], emulator)
+    if name in Q_KINDS:
+        return efu_ask.ask_q(name, inputs, emulator)
+    return efu_ask.ask(name, inputs, emulator)
+
+
+def suite(name, emulator):
+    """The kept suite's inputs and a console's answers, or the emulator's."""
+    kind, make = vp.SUITES[f"values-{name}"]
+    programs, see = make()
+    inputs = [struct.unpack_from("<4I", p.data, 16 * i) for p in programs
+              for i in range(vp.EFU_INPUTS)]
+    if emulator:
+        raw = vp.run_in_emulator(vp.commands(programs), [])
+    else:
+        raw = gzip.decompress((vp.RESULTS / f"vu-values-{name}.out.gz").read_bytes())
+    return inputs, [word for _, memory in vp.parse(raw, len(programs)) for word in see(memory)]
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__,
+                                     formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("instruction", nargs="?")
+    parser.add_argument("--list", action="store_true")
+    parser.add_argument("--suite", action="store_true")
+    parser.add_argument("--inputs")
+    parser.add_argument("--random", type=int)
+    parser.add_argument("--seed", default="ask")
+    parser.add_argument("--range", nargs=2, type=float)
+    parser.add_argument("--emulator", action="store_true")
+    parser.add_argument("--compare", action="store_true")
+    parser.add_argument("--misses", action="store_true")
+    parser.add_argument("--output")
+    options = parser.parse_args()
+    names = [*vp.EFU_OPS, *Q_KINDS, *(f"fpu-{kind}" for kind in FPU_KINDS)]
+    if options.list:
+        print(" ".join(names))
+        return
+    name = options.instruction
+    if name not in names:
+        sys.exit(f"ask: {name} isn't one of: {' '.join(names)}")
+    width = 2 if name.startswith("fpu-") else 4
+    emulated = None
+
+    if options.suite:
+        if name.startswith("fpu-"):
+            sys.exit("ask: the FPU has no values- suite; fpu-arithmetic is scripts/fpu-probe's")
+        inputs, given = suite(name, options.emulator)
+        if options.compare or options.misses:
+            emulated = suite(name, True)[1]
+    else:
+        if options.inputs:
+            inputs = [[int(word, 16) for word in line.split()]
+                      for line in pathlib.Path(options.inputs).read_text().splitlines()
+                      if line.strip() and not line.startswith("#")]
+            inputs = [tuple((row + [0] * width)[:width]) for row in inputs]
+        elif options.random:
+            rng = random.Random(f"{options.seed} {name}")
+            low, high = options.range or vp.EFU_RANGES.get(name, (0.01, 1000.0))
+            inputs = [tuple(efu_ask.f(rng.uniform(low, high)) for _ in range(width))
+                      for _ in range(options.random)]
+        else:
+            sys.exit("ask: one of --suite, --inputs or --random says what to ask")
+        given = answers(name, inputs, options.emulator)
+        if (options.compare or options.misses) and not options.emulator:
+            emulated = answers(name, inputs, True)
+
+    rows = list(zip(inputs, given))
+    if emulated is not None:
+        same = sum(a == b for a, b in zip(given, emulated))
+        print(f"{name}: the emulator gives {same} of {len(given)}", file=sys.stderr)
+        if options.misses:
+            rows = [row for row, theirs in zip(rows, emulated) if row[1] != theirs]
+    text = "".join(" ".join(f"{word:08X}" for word in (*row, answer)) + "\n" for row, answer in rows)
+    if options.output:
+        pathlib.Path(options.output).write_text(text)
+        print(f"wrote {len(rows)} rows to {options.output}", file=sys.stderr)
+    else:
+        sys.stdout.write(text)
+
+
+if __name__ == "__main__":
+    main()

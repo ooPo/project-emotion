@@ -9,6 +9,29 @@ behind them lives.
 Profiles kept by `scripts/profile-scenes` are in `build/profile-scenes/history/`, and every
 benchmark run is a row of `build/bench/results.csv`.
 
+## Tools for a search (`common/`, `scripts/ask`, `scripts/experiment`)
+
+Written on 2026-12-02 after a day of searches for the multiplier's and the divider's rules,
+each of which wrote these again. A search for an arithmetic rule now goes:
+
+1. `scripts/ask <instruction> --random 20000 --output build/experiments/rows.txt` asks the
+   console (or `--suite` writes a kept `values-` suite's rows without it, and `--misses` only
+   the rows the emulator gets wrong). A row is the input words and the answer, in hexadecimal.
+2. A program of a few lines includes `search.h` (rows loaded, a model or a list of models
+   scored on every core, the best printed) and, for the divider, `srt.h` (the stepping as
+   measured, with the choice of digit passed in), and the emulator's own `common/ps2_float.h`.
+3. `scripts/experiment <source.cpp> <arguments>` builds it against the emulator's library when
+   either is newer, and runs it. Programs built by hand went stale: one scored a model against
+   the arithmetic of the day before.
+4. `scripts/accuracy-status --only vu --diff` after a build says what moved in every suite of
+   the family, against the committed page.
+
+| File | What it is |
+|---|---|
+| `common/search.h` | `load` (rows of text), `right` (how many rows a model answers as the console), `rank` (a list of models scored and the best printed) |
+| `common/srt.h` | The divider and the square root stepped as measured, the digit's choice a parameter: `quotient`, `root`, the `plain` rule, and `Table` for a learnt table's file |
+| `common/check.cpp` | Checks the two against what's recorded: the kept table gives 143,730 of 144,000 quotients and 127,424 of 128,000 roots through `srt.h`, and the emulator's `divide` and `square_root` the same word in every row |
+
 ## 2026-12-02 (docs/hardware/pcsx2-compared.md)
 
 | File | Applies to | What it is | What it showed |

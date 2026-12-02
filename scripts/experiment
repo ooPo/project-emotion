@@ -1,0 +1,55 @@
+#!/usr/bin/env python3
+"""Builds one of experiments/'s C++ programs if it's out of date, and runs it.
+
+usage: experiment <source.cpp> [arguments for the program]
+       experiment --build-only <source.cpp>
+
+The program is compiled with the emulator's own arithmetic to hand (src on the include path and
+build/<preset>/src/libps2_common.a linked, the preset being PS2EMU_BUILD or release), with
+experiments/common's headers and OpenMP, into build/experiments beside nothing tracked. It's
+built again whenever its source, a header in experiments/common or the emulator's library is
+newer than it, so a search never runs against the arithmetic of a build before: scoring a
+model against an old ps2_float is a wrong number that looks like a right one.
+"""
+
+import os
+import pathlib
+import subprocess
+import sys
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+OUT = ROOT / "build/experiments"
+
+
+def main():
+    arguments = sys.argv[1:]
+    build_only = bool(arguments) and arguments[0] == "--build-only"
+    if build_only:
+        arguments = arguments[1:]
+    if not arguments or arguments[0] in ("-h", "--help"):
+        sys.exit(__doc__)
+    source = pathlib.Path(arguments[0]).resolve()
+    if not source.exists():
+        sys.exit(f"experiment: no such file {arguments[0]}")
+    library = ROOT / "build" / os.environ.get("PS2EMU_BUILD", "release") / "src/libps2_common.a"
+    if not library.exists():
+        sys.exit(f"experiment: {library.relative_to(ROOT)} isn't built")
+    try:
+        name = "-".join(source.relative_to(ROOT / "experiments").with_suffix("").parts)
+    except ValueError:
+        name = source.stem
+    program = OUT / name
+    needs = [source, library, *(ROOT / "experiments/common").glob("*.h")]
+    if not program.exists() or any(p.stat().st_mtime > program.stat().st_mtime for p in needs):
+        OUT.mkdir(parents=True, exist_ok=True)
+        built = subprocess.run(["g++", "-std=c++23", "-O2", "-fopenmp", "-Wall", "-Wextra",
+                                f"-I{ROOT / 'src'}", f"-I{ROOT / 'experiments/common'}",
+                                str(source), str(library), "-o", str(program)], check=False)
+        if built.returncode != 0:
+            sys.exit(built.returncode)
+    if not build_only:
+        sys.exit(subprocess.run([str(program), *arguments[1:]], check=False).returncode)
+
+
+if __name__ == "__main__":
+    main()

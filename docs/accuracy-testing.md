@@ -72,6 +72,8 @@ implementation (the EE and VUs interpreted, the GS drawing on the CPU) and write
 adds per suite (how many values matched, of how many, in what unit). The page describes the
 reference alone, `--reference` ([layers.md](layers.md)), which the probes run by default: one
 domain, interpreted, with the EE's measured timing, exact floats and the CPU's drawing.
+`--only <family> --diff` writes nothing and prints the suites that aren't as on the committed
+page: what a change moved, in either direction, a second after a build for the VUs' suites.
 `--fast-paths` runs every suite again in the playable emulator, through the JIT and the Vulkan
 renderer; the page then says when that was checked. A suite of work must give the reference's
 result, and one that doesn't is a fault in a fast path. The playable emulator keeps its own time,
