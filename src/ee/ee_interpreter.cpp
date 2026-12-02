@@ -1109,9 +1109,9 @@ void EeInterpreter::execute(EeState& state, EeOp op, EeInstruction in, u32 addre
         if (op == EeOp::Qmtc2) {
             units.vu0().write_float(rd, state.gpr[rt].words);
         } else if (op == EeOp::Cfc2) {
-            write_word(state, rt, units.read_control(rd));
+            write_word(state, rt, units.read_control(rd, address, state.cycles + state.stall));
         } else {
-            units.write_control(rd, low_word(state, rt));
+            units.write_control(rd, low_word(state, rt), address, state.cycles + state.stall);
         }
         break;
     }

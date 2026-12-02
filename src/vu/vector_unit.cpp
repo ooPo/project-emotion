@@ -358,7 +358,7 @@ bool VectorUnits::execute_macro(u32 raw) {
     }
 }
 
-u32 VectorUnits::read_control(u32 reg) {
+u32 VectorUnits::read_control(u32 reg, u32 pc, u64 now) {
     const VuRegisters& registers = vu0_.registers();
 
     if (reg < 16) {
@@ -378,7 +378,19 @@ u32 VectorUnits::read_control(u32 reg) {
     case reg_q: return registers.q;
     case reg_tpc + 4: return registers.tpc;
     case reg_cmsar1: return cmsar0_;
-    case reg_fbrst: return fbrst_ & fbrst_stored;
+    case reg_fbrst:
+        // The enables a reset clears still read as written from the EE's next instructions:
+        // five of them when the CTC2 was on an 8-byte boundary, four when a word past one
+        // (docs/hardware/vu-hardware.md, "The control registers"). Counted by the reader's
+        // address, which is the count in a straight run of code. A wait cuts it short: a DIV
+        // and its MFLO between, 37 cycles, still read them set, and a miss of the instruction
+        // cache between, 43 and 79 cycles as this emulator counts them, read them cleared.
+        if (fbrst_late_ != 0 && pc > fbrst_written_at_ && pc <= fbrst_late_until_ &&
+            now - fbrst_written_cycle_ <= 40) {
+            return (fbrst_ & fbrst_stored) | fbrst_late_;
+        }
+        fbrst_late_ = 0;
+        return fbrst_ & fbrst_stored;
     case reg_vpu_stat:
         if (catch_up) {
             catch_up();
@@ -407,7 +419,7 @@ u32* VectorUnits::plain_control(u32 reg, bool write) {
     }
 }
 
-void VectorUnits::write_control(u32 reg, u32 value) {
+void VectorUnits::write_control(u32 reg, u32 value, u32 pc, u64 now) {
     VuRegisters& registers = vu0_.registers();
 
     if (reg < 16) {
@@ -469,6 +481,11 @@ void VectorUnits::write_control(u32 reg, u32 value) {
         if ((value & fbrst_reset_vu1) != 0) {
             fbrst_ &= ~(fbrst_enables_vu1 | fbrst_broken_vu1);
         }
+        fbrst_late_ = ((value & fbrst_reset_vu0) != 0 ? value & fbrst_enables_vu0 : 0) |
+                      ((value & fbrst_reset_vu1) != 0 ? value & fbrst_enables_vu1 : 0);
+        fbrst_written_at_ = pc;
+        fbrst_written_cycle_ = now;
+        fbrst_late_until_ = pc + 4 * ((pc & 7) == 0 ? 5 : 4);
         break;
     default: break;
     }

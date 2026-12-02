@@ -116,6 +116,47 @@ static u32 after_division(u32 given) {
     return value;
 }
 
+// With a VU0 instruction (VNOP, 0x4A0002FF) in place of the NOPs: ps2autotests' console reads
+// the enables cleared two instructions after the write when one stands between.
+static u32 after_vnop(u32 given) {
+    register u32 value asm("$8") = given;
+    asm volatile(".set push\n.set noreorder\n.align 3\n.word 0x48C8E000\n.word 0x4A0002FF\n"
+                 ".word 0x4848E000\n.set pop"
+                 : "+r"(value));
+    return value;
+}
+// A VNOP before the write and none after.
+static u32 after_vnop_before(u32 given) {
+    register u32 value asm("$8") = given;
+    asm volatile(".set push\n.set noreorder\n.align 3\n.word 0x4A0002FF\n.word 0x48C8E000\n"
+                 ".word 0x4848E000\n.set pop"
+                 : "+r"(value));
+    return value;
+}
+// A NOP, then a VNOP, then the read; and a VNOP, then a NOP.
+static u32 after_nop_vnop(u32 given) {
+    register u32 value asm("$8") = given;
+    asm volatile(".set push\n.set noreorder\n.align 3\n.word 0x48C8E000\nnop\n.word 0x4A0002FF\n"
+                 ".word 0x4848E000\n.set pop"
+                 : "+r"(value));
+    return value;
+}
+static u32 after_vnop_nop(u32 given) {
+    register u32 value asm("$8") = given;
+    asm volatile(".set push\n.set noreorder\n.align 3\n.word 0x48C8E000\n.word 0x4A0002FF\nnop\n"
+                 ".word 0x4848E000\n.set pop"
+                 : "+r"(value));
+    return value;
+}
+// As ps2autotests has it: VNOP, the write of all ones, VNOP, the read.
+static u32 as_autotests(void) {
+    register u32 value asm("$8") = 0xFFFFFFFF;
+    asm volatile(".set push\n.set noreorder\n.word 0x4A0002FF\n.word 0x48C8E000\n.word 0x4A0002FF\n"
+                 ".word 0x4848E000\nsync\n.set pop"
+                 : "+r"(value));
+    return value;
+}
+
 typedef u32 (*Delayed)(u32);
 static const Delayed delayed[] = {after_0,  after_1,  after_2,  after_3,  after_4,
                                   after_5,  after_6,  after_7,  after_8,  after_9,
@@ -251,6 +292,20 @@ int main(void) {
         settle();
         printf("ccr: reset-%03x after-a-wait %08x\n", (unsigned)resets[which], (unsigned)cfc2_28());
     }
+    static const Delayed with_vnop[] = {after_vnop, after_vnop_before, after_nop_vnop,
+                                        after_vnop_nop};
+    static const char* const vnop_names[] = {"after-a-vnop", "after-a-vnop-before-it",
+                                             "after-a-nop-and-a-vnop", "after-a-vnop-and-a-nop"};
+    for (u32 i = 0; i < 4; ++i) {
+        ctc2_28(0x202);
+        settle();
+        ctc2_28(0);
+        printf("ccr: reset-e0e %s %08x\n", vnop_names[i], (unsigned)with_vnop[i](0xE0E));
+    }
+    ctc2_28(0x202);
+    settle();
+    ctc2_28(0);
+    printf("ccr: reset-all as-autotests %08x\n", (unsigned)as_autotests());
     ctc2_28(0x202);
     settle();
     ctc2_28(0);

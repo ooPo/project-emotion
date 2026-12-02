@@ -1,10 +1,10 @@
 # Accuracy status
 
-Written by `scripts/accuracy-status` on 2026-12-02, at commit `8eb8dd3`. Don't edit it by hand: run the script again. [accuracy-testing.md](accuracy-testing.md) says how probes are made and what these numbers mean; [tests/hardware/README.md](../tests/hardware/README.md) describes each probe and its files.
+Written by `scripts/accuracy-status` on 2026-12-02, at commit `015eed4`. Don't edit it by hand: run the script again. [accuracy-testing.md](accuracy-testing.md) says how probes are made and what these numbers mean; [tests/hardware/README.md](../tests/hardware/README.md) describes each probe and its files.
 
 Every row is a suite whose answers from a real PS2 are kept in `tests/hardware/results`, replayed through the emulator's reference (`--reference`: the EE and VUs interpreted, the EE's measured timing, exact floats, the GS drawing on the CPU) and compared value by value. "Differ" counts what the emulator gets wrong, in the suite's own unit; many are known and written up as open in the hardware docs.
 
-Checked with the JIT and the Vulkan renderer on 2026-12-02: identical on every suite of work. The 6 suites that measure time are held to the playable emulator's own recorded results, as it keeps time its own way.
+Checked with the JIT and the Vulkan renderer on 2026-12-02: identical on every suite of work. The 7 suites that measure time are held to the playable emulator's own recorded results, as it keeps time its own way.
 
 ## Summary
 
@@ -17,8 +17,8 @@ Checked with the JIT and the Vulkan renderer on 2026-12-02: identical on every s
 | IPU | 29 | 24 | 82% | 25 | 86% |
 | VIF | 18 | 13 | 72% | 13 | 72% |
 | IOP | 13 | 9 | 69% | 9 | 69% |
-| CPUs | 11 | 4 | 36% | 5 | 45% |
-| **All** | **280** | **188** | **67%** | **244** | **87%** |
+| CPUs | 11 | 5 | 45% | 6 | 54% |
+| **All** | **280** | **189** | **67%** | **245** | **87%** |
 
 "99% or more" counts the suites where at least 99 of every 100 values match, the full matches among them. A suite's unit is its own (pixels, registers, samples), so the share says how many suites are close, not how many values.
 
@@ -358,7 +358,7 @@ Measures the EE's and the IOP's own work, loops of an instruction or a few timed
 | `sif-latency` | 1 of 4 round trips differ (75.00% match) |
 | `spr` | ✓ all 58 results |
 | `spr-interleave` | ✓ all 176 results |
-| `vu0-control` | 30 of 227 results differ (86.78% match) |
+| `vu0-control` | ✓ all 232 results |
 
 ## Checked by hand
 

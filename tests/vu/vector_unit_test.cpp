@@ -542,3 +542,22 @@ TEST_CASE("VU: with VU1 in another domain, the EE reads it in step and changes i
     }
     CHECK(units.vu1().registers().vi[2] == 9);
 }
+
+TEST_CASE("a reset through FBRST clears the enables three pairs of EE instructions late") {
+    VectorUnits units;
+
+    // On an 8-byte boundary: still set five instructions on, cleared at the sixth.
+    units.write_control(28, 0xE0E, 0x1000);
+    CHECK(units.read_control(28, 0x1004) == 0xC0C);
+    CHECK(units.read_control(28, 0x1014) == 0xC0C);
+    CHECK(units.read_control(28, 0x1018) == 0);
+    // A word past one: four and five.
+    units.write_control(28, 0xE0E, 0x2004);
+    CHECK(units.read_control(28, 0x2014) == 0xC0C);
+    units.write_control(28, 0xE0E, 0x2004);
+    CHECK(units.read_control(28, 0x2018) == 0);
+    // A reset of VU1 alone leaves VU0's enables and shows its own late.
+    units.write_control(28, 0xE0C, 0x3000);
+    CHECK(units.read_control(28, 0x3008) == 0xC0C);
+    CHECK(units.read_control(28, 0x3020) == 0x00C);
+}

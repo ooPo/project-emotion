@@ -219,15 +219,21 @@ second run).
   CFC2 in the write's pair of instructions or the next two pairs, and the enables of the
   VU that was reset read 0 from the third pair on: five instructions later still set and
   six cleared when the CTC2 is on an 8-byte boundary, four and five when it is a word past
-  one. It is the pipeline's count and not a time: with a DIV and the MFLO that waits 37
-  cycles for it between the two, the read still shows them set. Each VU's reset clears its
-  own two bits and leaves the other's.
+  one. A VNOP among those instructions counts as any other. A wait can cut it short, and
+  not every wait does: with a DIV and the MFLO that waits 37 cycles for it between the two,
+  the read still shows them set, and the one time that read's code wasn't in the instruction
+  cache it showed them cleared, as ps2autotests' console does two instructions after its
+  write, on code run for the first time. Each VU's reset clears its own two bits and leaves
+  the other's.
 - **A forced break shows in VPU_STAT,** bits 3 and 11, with the VUs idle, until a reset.
 - **TPC changes when VU0 is reset or broken,** to a value that differs from run to run, and
   no write moves it.
-- ***In the emulator,*** all of this but three things: FBRST's enables clear with the write
-  that resets, not three pairs after it, as it has no count of the EE's pairs to go by; a forced break doesn't stop a program that's running; and TPC
-  stays where the last program left it.
+- ***In the emulator,*** all of this but two things: a forced break doesn't stop a program
+  that's running, and TPC stays where the last program left it. The late clear goes by the
+  reading instruction's address, five or four instructions past the write, and by no more
+  than 40 cycles between them, which lies between the wait that kept the bits (37) and the
+  two cache misses that didn't (43 and 79, as the reference counts them). The playable
+  emulator doesn't count cache misses, so it reads the bits set after one.
 
 ## Integer loads with several fields
 

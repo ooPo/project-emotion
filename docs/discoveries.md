@@ -3755,3 +3755,22 @@ last, where the emulator had the 1 first: 86% of 6,000 results exact for a third
 trying every order against the console's answers rather than reasoning about which it
 would be.
 
+### FBRST's late clear is a count of instructions that a cache miss cuts short
+
+*Measured, 2026-12-02* ([vu-hardware.md](hardware/vu-hardware.md#the-control-registers-by-cfc2-and-ctc2)).
+A reset through FBRST leaves the enables reading as written for five instructions, and the
+emulator cleared them at once, having "no count of the EE's pairs to go by". The reading
+instruction's address is that count, in a straight run of code. Putting it in fixed our own
+suite and broke ps2autotests' line for the same register, where another console reads the
+bits cleared two instructions after its write.
+
+The two agree once time is let in. That test's code runs once, cold, and the reference
+emulator's own clock showed a miss of the instruction cache between its write and its read:
+43 cycles. On this project's console the one read that had shown the bits set after a DIV's
+37 cycles showed them cleared on the next run, when the probe's code had moved and the read
+missed the cache: 79 cycles. So the count holds for a wait of 37 cycles and not for 43, and
+the emulator's bound is 40. The suite and ps2autotests' test both match now.
+
+It was the reference's cache model that explained another console's answer: a case for
+keeping the measured timing even where nothing seems to depend on it.
+

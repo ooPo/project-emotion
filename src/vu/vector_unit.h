@@ -124,8 +124,10 @@ public:
     VectorUnit& vu1() { return vu1_; }
 
     // Control registers, numbered as CTC2 and CFC2 number them.
-    u32 read_control(u32 reg);
-    void write_control(u32 reg, u32 value);
+    // `pc` is the address of the EE's CFC2 or CTC2 and `now` its cycle: a reset through FBRST
+    // shows late, by the EE's count of instructions.
+    u32 read_control(u32 reg, u32 pc = 0, u64 now = 0);
+    void write_control(u32 reg, u32 value, u32 pc = 0, u64 now = 0);
     // A control register past VI that CFC2 reads, or CTC2 writes, as plain memory, with nothing
     // else to it, for a JIT to reach directly; null for the rest.
     u32* plain_control(u32 reg, bool write);
@@ -190,6 +192,12 @@ private:
     VectorUnit vu0_{VuConfig::vu0()};
     VectorUnit vu1_{VuConfig::vu1()};
     u32 fbrst_ = 0;
+    // The enables a reset has cleared that the EE still reads as written, and for which of
+    // its instructions. Not kept in a saved state: it lasts five instructions.
+    u32 fbrst_late_ = 0;
+    u32 fbrst_written_at_ = 0;
+    u32 fbrst_late_until_ = 0;
+    u64 fbrst_written_cycle_ = 0;
     u32 cmsar0_ = 0;
     u32 cmsar1_ = 0;
 
