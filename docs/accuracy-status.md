@@ -1,6 +1,6 @@
 # Accuracy status
 
-Written by `scripts/accuracy-status` on 2026-12-02, at commit `d45b7a4`. Don't edit it by hand: run the script again. [accuracy-testing.md](accuracy-testing.md) says how probes are made and what these numbers mean; [tests/hardware/README.md](../tests/hardware/README.md) describes each probe and its files.
+Written by `scripts/accuracy-status` on 2026-12-02, at commit `2dd8974`. Don't edit it by hand: run the script again. [accuracy-testing.md](accuracy-testing.md) says how probes are made and what these numbers mean; [tests/hardware/README.md](../tests/hardware/README.md) describes each probe and its files.
 
 Every row is a suite whose answers from a real PS2 are kept in `tests/hardware/results`, replayed through the emulator's reference (`--reference`: the EE and VUs interpreted, the EE's measured timing, exact floats, the GS drawing on the CPU) and compared value by value. "Differ" counts what the emulator gets wrong, in the suite's own unit; many are known and written up as open in the hardware docs.
 
@@ -355,7 +355,7 @@ Measures the EE's and the IOP's own work, loops of an instruction or a few timed
 | `sif-latency` | 1 of 4 round trips differ (75.00% match) |
 | `spr` | ✓ all 58 results |
 | `spr-interleave` | ✓ all 176 results |
-| `vu0-control` | 6 of 143 results differ (95.80% match) |
+| `vu0-control` | 30 of 227 results differ (86.78% match) |
 
 ## Checked by hand
 

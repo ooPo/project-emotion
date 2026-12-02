@@ -3573,6 +3573,40 @@ reads `0x2E20`, so its recorded text can never be matched whole by an emulator t
 our console. `scripts/autotests` now counts a line that differs in that number alone apart
 from a wrong one, so a console's difference doesn't hide in the list of faults.
 
+### Runs of branches go by more than their place in a pair
+
+*Measured, 2026-12-02* ([ee-hardware.md](hardware/ee-hardware.md#instructions),
+`experiments/2026-12-02/branch-runs`). The one line left of the outside suite's
+`cpu/ee_fpu/branchdelay` is four BC1T straight after a compare, which end at the fourth
+target where the three rules by position say the second. I took the compare for the cause
+and asked the console what else before the run does it. Any FPU instruction does, up to
+three words before, and no integer one. That much looked like a fourth rule.
+
+Then the same probe, rebuilt with a few more instructions around each case, answered 52 of
+576 differently, each build steady from run to run. So the address matters. Some answers
+had one instruction of a target run and then nothing more, and nine came back with a
+register the compiler was keeping overwritten: the run had left for somewhere past the end
+of its own case. A probe that put each run at a chosen word of a cache line, cold and warm,
+had one run leave that way once in four, and then hung the console.
+
+The first sign was lines of output with garbage for one number. I took those for an
+interrupt landing in the run and masked interrupts, and they stayed: it wasn't noise, it
+was the result. Garbled output from a probe of invalid code is an answer to read.
+
+No fourth rule went in. A rule that fits one build's answers and not the next's isn't a
+rule, and the state that decides, a cache line or the branch predictor's memory, isn't
+something the emulator has. No game can depend on it either.
+
+### FBRST's reset lands three pairs later, and a division doesn't hurry it
+
+*Measured, 2026-12-02*
+([vu-hardware.md](hardware/vu-hardware.md#the-control-registers-by-cfc2-and-ctc2)). The
+enable bits written with a reset stay readable for the write's pair of instructions and
+two more, then read 0. I expected a time, and put a DIV and its MFLO between write and
+read to see 37 cycles pass: the bits were still set. It counts the EE's pipeline moving,
+not the clock. The emulator has cycles and no count of pairs, so it still clears them with
+the write, and the 30 results that show the delay stay listed as misses.
+
 ## Still unexplained
 
 Each part's open questions are kept with what's known of it:

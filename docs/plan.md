@@ -111,14 +111,18 @@ the "Open" section of its page in `hardware/`.
   differing in the reference):
   - The EE: ten of 120 measured cases of branches in each other's delay slots that three
     rules by position don't give ([ee-hardware.md](hardware/ee-hardware.md#instructions)),
-    one of which is what's left of `cpu/ee_fpu/branchdelay`;
+    one of which is what's left of `cpu/ee_fpu/branchdelay`. A second look found they go
+    by more than position, by the code's address and by any FPU instruction just before,
+    and that asking further can hang the console: left as measured;
     the performance counters' events other than cycles, and their overflow exception
     ([ee-hardware.md](hardware/ee-hardware.md#the-performance-counters)); the multiplier's last bit, in the FPU and the VUs alike, 18 lines of
     `cpu/ee_fpu/muldiv` and 3,675 of `fpu-arithmetic`'s 59,250 results: a Booth model in
     `experiments/models/fpu-mul-booth.py` gives 96% of the hardest cases, and wants
     finishing, and its cost measured, before the emulator's exact multiply gives way to it.
-  - VU0's control registers: how long a reset through FBRST takes to clear the enable
-    bits, a forced break of a running program, and what TPC holds after either
+  - VU0's control registers: a reset through FBRST clearing the enable bits three pairs of
+    EE instructions later, as measured, where the emulator clears them at once (what's left
+    of `cpu/vu0_macro/transfer`); a forced break of a running program; and what TPC holds
+    after either
     ([vu-hardware.md](hardware/vu-hardware.md#the-control-registers-by-cfc2-and-ctc2)).
   - The EFU's and the divider's last bits, already listed above; the collection's console
     gives the same EATAN(0) as ours.

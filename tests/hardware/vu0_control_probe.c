@@ -56,6 +56,73 @@ ACCESSORS(31)
 AT_ONCE(24)
 AT_ONCE(28)
 
+// How long a reset through FBRST takes to clear the enable bits: the register written, a count
+// of NOPs, and the read, from an 8-byte boundary.
+#define AFTER(n)                                                                                   \
+    static u32 after_##n(u32 given) {                                                              \
+        register u32 value asm("$8") = given;                                                      \
+        asm volatile(".set push\n.set noreorder\n.align 3\n.word 0x48C8E000\n.rept " #n            \
+                     "\nnop\n.endr\n.word 0x4848E000\n.set pop"                                    \
+                     : "+r"(value));                                                               \
+        return value;                                                                              \
+    }
+AFTER(0)
+AFTER(1)
+AFTER(2)
+AFTER(3)
+AFTER(4)
+AFTER(5)
+AFTER(6)
+AFTER(7)
+AFTER(8)
+AFTER(9)
+AFTER(10)
+AFTER(11)
+AFTER(12)
+AFTER(14)
+AFTER(16)
+AFTER(20)
+AFTER(24)
+AFTER(32)
+AFTER(48)
+AFTER(64)
+// And from a word past a boundary, as the EE issues its instructions in pairs.
+#define AFTER_ODD(n)                                                                               \
+    static u32 after_odd_##n(u32 given) {                                                          \
+        register u32 value asm("$8") = given;                                                      \
+        asm volatile(".set push\n.set noreorder\n.align 3\nnop\n.word 0x48C8E000\n.rept " #n       \
+                     "\nnop\n.endr\n.word 0x4848E000\n.set pop"                                    \
+                     : "+r"(value));                                                               \
+        return value;                                                                              \
+    }
+AFTER_ODD(2)
+AFTER_ODD(3)
+AFTER_ODD(4)
+AFTER_ODD(5)
+AFTER_ODD(6)
+AFTER_ODD(7)
+static u32 (*const delayed_odd[])(u32) = {after_odd_2, after_odd_3, after_odd_4,
+                                          after_odd_5, after_odd_6, after_odd_7};
+
+// The same with a division and a read of its quotient, which takes 37 cycles, in place of
+// the NOPs: whether the delay is a count of instructions or of cycles.
+static u32 after_division(u32 given) {
+    register u32 value asm("$8") = given;
+    asm volatile(".set push\n.set noreorder\n.align 3\n.word 0x48C8E000\ndiv $0, $8, $8\n"
+                 "mflo $9\n.word 0x4848E000\n.set pop"
+                 : "+r"(value)
+                 :
+                 : "$9", "hi", "lo");
+    return value;
+}
+
+typedef u32 (*Delayed)(u32);
+static const Delayed delayed[] = {after_0,  after_1,  after_2,  after_3,  after_4,
+                                  after_5,  after_6,  after_7,  after_8,  after_9,
+                                  after_10, after_11, after_12, after_14, after_16,
+                                  after_20, after_24, after_32, after_48, after_64};
+static const u32 delays[] = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 14, 16, 20, 24, 32, 48, 64};
+
 typedef u32 (*Reader)(void);
 typedef void (*Writer)(u32);
 static const Reader readers[16] = {cfc2_16, cfc2_17, cfc2_18, cfc2_19, cfc2_20, cfc2_21,
@@ -154,6 +221,36 @@ int main(void) {
     ctc2_28(0);
     printf("ccr: at-once 28-first %08x\n", (unsigned)at_once_28());
     printf("ccr: at-once 24-after-it %08x\n", (unsigned)at_once_24());
+    ctc2_28(0x202);
+    settle();
+    ctc2_28(0);
+
+    // The enables written with a reset of both VUs, of VU0 alone and of VU1 alone, and read a
+    // count of NOPs later.
+    static const u32 resets[] = {0xE0E, 0xC0E, 0xE0C};
+    for (u32 which = 0; which < sizeof(resets) / sizeof(resets[0]); ++which) {
+        for (u32 i = 0; i < sizeof(delays) / sizeof(delays[0]); ++i) {
+            ctc2_28(0x202);
+            settle();
+            ctc2_28(0);
+            printf("ccr: reset-%03x after-%u-nops %08x\n", (unsigned)resets[which],
+                   (unsigned)delays[i], (unsigned)delayed[i](resets[which]));
+        }
+        for (u32 i = 0; i < 6; ++i) {
+            ctc2_28(0x202);
+            settle();
+            ctc2_28(0);
+            printf("ccr: reset-%03x after-%u-nops-off-a-boundary %08x\n", (unsigned)resets[which],
+                   (unsigned)(i + 2), (unsigned)delayed_odd[i](resets[which]));
+        }
+        ctc2_28(0x202);
+        settle();
+        ctc2_28(0);
+        printf("ccr: reset-%03x after-a-division %08x\n", (unsigned)resets[which],
+               (unsigned)after_division(resets[which]));
+        settle();
+        printf("ccr: reset-%03x after-a-wait %08x\n", (unsigned)resets[which], (unsigned)cfc2_28());
+    }
     ctc2_28(0x202);
     settle();
     ctc2_28(0);

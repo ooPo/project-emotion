@@ -93,6 +93,26 @@ All *manual*, and none of it the way a MIPS programmer would expect:
   end at the second, and where BC1TL ends at the second either way (2 cases; ps2autotests'
   console does the same). J with a branch in its delay slot hung the console and isn't in
   the probe.
+- **And such runs go by more than their place in a pair.** *Measured, and not kept as a
+  suite* (`experiments/2026-12-02/branch-runs`, 576 runs of two to four BC1T, BC1TL or BEQ
+  with one of eight instructions 0 to 3 words before the first). Three things show:
+  - **Four BC1T from a boundary end at the fourth target after any FPU instruction, not
+    only a compare:** ADD.S, MTC1, CTC1 and DIV.S up to three words before do it as C.EQ.S
+    does, in most places, and NOP, ADDIU and MULT don't. BC1TL kept to the rules in every
+    case, 192 of 192.
+  - **Where the code sits matters.** The same program built again, with the cases a few
+    words along, answered 52 of the 576 differently; each build answered the same every
+    time it ran.
+  - **A target can be left one instruction in.** Some runs execute the first instruction at
+    a target and then go somewhere else, in nine cases to a few words past the end of the
+    whole case. A second probe, which put each run at a chosen word of a 64-byte cache line
+    and ran it four times, had one run of four leave that way on its second time and by the
+    rules on the other three, and then hung the console on two BC1T at word 3.
+
+  So the rules above are what a run does in most places, and the rest depends on state
+  this page can't name: the cache line, or what the branch predictor last saw there.
+  Nothing here is modelled beyond the three rules, and the probes aren't run again without
+  a reason: they can leave a PS2 needing its reset button.
 - **A branch on the FPU's condition sees a compare's result at once.** *Measured* (the same
   probe, 128 cases): BC1T, BC1F and their likely forms 0 to 3 instructions after a compare
   that changes the condition or doesn't, on a boundary or off it, all take the new one.

@@ -192,7 +192,7 @@ VCALLMSR, and polled through VPU_STAT's bit 0. *Measured:*
 
 ### The control registers, by CFC2 and CTC2
 
-*Measured* (`scripts/fpu-probe --set vu0-control`, 2026-12-02, 143 results, the same on a
+*Measured* (`scripts/fpu-probe --set vu0-control`, 2026-12-02, 227 results, the same on a
 second run).
 
 | Register | Keeps | |
@@ -215,13 +215,18 @@ second run).
   reserved: 30 reads as 26 does, and 27 and 31 read the same address. A write to 31 starts
   VU1 there; one to 27 only sets it.
 - **A reset through FBRST clears that VU's two enable bits,** those written in the same
-  write too, but not at once: read with one instruction between, FBRST still shows what was
-  written, `0xC0C` of all ones, and after a wait 0. How long it takes wasn't measured.
+  write too, but not at once. FBRST reads what was written, `0xC0C` of all ones, by any
+  CFC2 in the write's pair of instructions or the next two pairs, and the enables of the
+  VU that was reset read 0 from the third pair on: five instructions later still set and
+  six cleared when the CTC2 is on an 8-byte boundary, four and five when it is a word past
+  one. It is the pipeline's count and not a time: with a DIV and the MFLO that waits 37
+  cycles for it between the two, the read still shows them set. Each VU's reset clears its
+  own two bits and leaves the other's.
 - **A forced break shows in VPU_STAT,** bits 3 and 11, with the VUs idle, until a reset.
 - **TPC changes when VU0 is reset or broken,** to a value that differs from run to run, and
   no write moves it.
 - ***In the emulator,*** all of this but three things: FBRST's enables clear with the write
-  that resets, not after it; a forced break doesn't stop a program that's running; and TPC
+  that resets, not three pairs after it, as it has no count of the EE's pairs to go by; a forced break doesn't stop a program that's running; and TPC
   stays where the last program left it.
 
 ## Integer loads with several fields
