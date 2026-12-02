@@ -1,6 +1,6 @@
 # Accuracy status
 
-Written by `scripts/accuracy-status` on 2026-12-02, at commit `b7e4b9f`. Don't edit it by hand: run the script again. [accuracy-testing.md](accuracy-testing.md) says how probes are made and what these numbers mean; [tests/hardware/README.md](../tests/hardware/README.md) describes each probe and its files.
+Written by `scripts/accuracy-status` on 2026-12-02, at commit `770dba5`. Don't edit it by hand: run the script again. [accuracy-testing.md](accuracy-testing.md) says how probes are made and what these numbers mean; [tests/hardware/README.md](../tests/hardware/README.md) describes each probe and its files.
 
 Every row is a suite whose answers from a real PS2 are kept in `tests/hardware/results`, replayed through the emulator's reference (`--reference`: the EE and VUs interpreted, the EE's measured timing, exact floats, the GS drawing on the CPU) and compared value by value. "Differ" counts what the emulator gets wrong, in the suite's own unit; many are known and written up as open in the hardware docs.
 
@@ -13,12 +13,12 @@ Checked with the JIT and the Vulkan renderer on 2026-12-02: identical on every s
 | GS drawing | 145 | 94 | 64% | 145 | 100% |
 | Whole GS frames | 3 | 1 | 33% | 3 | 100% |
 | GIF | 10 | 9 | 90% | 9 | 90% |
-| VUs | 54 | 38 | 70% | 40 | 74% |
+| VUs | 54 | 43 | 79% | 52 | 96% |
 | IPU | 31 | 27 | 87% | 29 | 93% |
 | VIF | 18 | 13 | 72% | 13 | 72% |
 | IOP | 13 | 9 | 69% | 9 | 69% |
 | CPUs | 11 | 5 | 45% | 7 | 63% |
-| **All** | **285** | **196** | **68%** | **255** | **89%** |
+| **All** | **285** | **201** | **70%** | **267** | **93%** |
 
 "99% or more" counts the suites where at least 99 of every 100 values match, the full matches among them. A suite's unit is its own (pixels, registers, samples), so the share says how many suites are close, not how many values.
 
@@ -222,7 +222,7 @@ Measures Q and P latencies, flags' delays, hazards, random numbers, the EFU's re
 | `p-eatan` | ✓ all 64 gaps |
 | `p-eatanxy` | ✓ all 64 gaps |
 | `p-eatanxz` | ✓ all 64 gaps |
-| `p-eexp` | 21 of 64 gaps differ (67.19% match) |
+| `p-eexp` | ✓ all 64 gaps |
 | `p-eleng` | ✓ all 64 gaps |
 | `p-ercpr` | ✓ all 64 gaps |
 | `p-erleng` | ✓ all 64 gaps |
@@ -236,22 +236,22 @@ Measures Q and P latencies, flags' delays, hazards, random numbers, the EFU's re
 | `q-rsqrt` | ✓ all 16 gaps |
 | `q-sqrt` | ✓ all 16 gaps |
 | `random` | ✓ all 4 cases |
-| `values-div` | 9 of 480 results differ (98.12% match) |
-| `values-eatan` | 3 of 480 results differ (99.38% match) |
-| `values-eatanxy` | 1 of 480 results differ (99.79% match) |
-| `values-eatanxz` | 6 of 480 results differ (98.75% match) |
-| `values-eexp` | 10 of 480 results differ (97.92% match) |
-| `values-eleng` | 27 of 480 results differ (94.38% match) |
-| `values-ercpr` | 11 of 480 results differ (97.71% match) |
-| `values-erleng` | 35 of 480 results differ (92.71% match) |
-| `values-ersadd` | 16 of 480 results differ (96.67% match) |
-| `values-ersqrt` | 24 of 480 results differ (95.00% match) |
+| `values-div` | ✓ all 480 results |
+| `values-eatan` | ✓ all 480 results |
+| `values-eatanxy` | ✓ all 480 results |
+| `values-eatanxz` | ✓ all 480 results |
+| `values-eexp` | 3 of 480 results differ (99.38% match) |
+| `values-eleng` | 1 of 480 results differ (99.79% match) |
+| `values-ercpr` | 1 of 480 results differ (99.79% match) |
+| `values-erleng` | 2 of 480 results differ (99.58% match) |
+| `values-ersadd` | 3 of 480 results differ (99.38% match) |
+| `values-ersqrt` | 3 of 480 results differ (99.38% match) |
 | `values-esadd` | ✓ all 480 results |
 | `values-esin` | ✓ all 480 results |
-| `values-esqrt` | 26 of 480 results differ (94.58% match) |
+| `values-esqrt` | 4 of 480 results differ (99.17% match) |
 | `values-esum` | ✓ all 480 results |
-| `values-rsqrt` | 35 of 480 results differ (92.71% match) |
-| `values-sqrt` | 28 of 480 results differ (94.17% match) |
+| `values-rsqrt` | 1 of 480 results differ (99.79% match) |
+| `values-sqrt` | 3 of 480 results differ (99.38% match) |
 | `vu0-flags-clipping` | ✓ all 16 gaps |
 | `vu0-flags-mac` | ✓ all 16 gaps |
 | `vu0-flags-status` | ✓ all 16 gaps |

@@ -223,6 +223,13 @@ TEST_CASE("square roots are the root cut, or one more in its last place") {
     // An exact root is given exactly.
     CHECK(ps2_float::square_root(0x40800000).value == 0x40000000); // 4
     CHECK(ps2_float::square_root(0x40100000).value == 0x3FC00000); // 2.25
+
+    // A console's roots that one threshold on the remainder got wrong and the divider's digit
+    // table, fitted to quotients, gets right (experiments/2026-12-02/divider/sqrt-table.cpp).
+    CHECK(ps2_float::square_root(0x3F9697AC).value == 0x3F8AD662);
+    CHECK(ps2_float::square_root(0x3FC15B57).value == 0x3F9D51FD);
+    CHECK(ps2_float::square_root(0x3FD2C5C7).value == 0x3FA440A4);
+    CHECK(ps2_float::square_root(0x3F9919BE).value == 0x3F8BFD24);
 }
 
 TEST_CASE("addition stays within a unit of the exact answer") {

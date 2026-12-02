@@ -237,8 +237,11 @@ bit.
 
 - **Check:** `values-div`, `values-sqrt`, `values-rsqrt`;
   `experiments/models/efu_ask.py` asks a console for any list of inputs.
-- **Open:** which of the two it gives. The best model, a radix-2 SRT in carry-save form,
-  agrees with 93%. This emulator still truncates.
+- **Open:** the logic that picks which of the two. It's a radix-2 SRT in carry-save form,
+  and its digit goes by the top six bits of each remainder word and by the digit before: a
+  table of that shape fitted to a console's quotients gives 99.8% of others, and the same
+  table steps the square root right 99.6% of the time (`experiments/2026-12-02/divider`).
+  This emulator uses that table.
 
 ### The multiplier, and a sum that underflows
 

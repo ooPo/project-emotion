@@ -28,28 +28,37 @@ u64 integer_square_root(u64 value) {
 // and which is settled by how it steps (docs/hardware/vu-hardware.md, "The divider"). What's
 // measured of it: the first subtraction is exact, then it takes a digit of -1, 0 or 1 a step,
 // keeping the remainder as two words, a sum and a carry, and never puts the last digit right.
-// The digit goes by the top six bits of each word. The rule here, +1 from 3/4 and -1 below
-// -3/4 on the two cuts' sum, is the measured one; the entries below are where a table fitted
-// to 200,000 of a console's quotients differs from it. That table gives 97 to 99 of 100 of
-// a console's quotients, not all: it's a fit, to be replaced by the rule when that's found
-// (experiments/2026-12-02/divider, emit.py writes this list).
+// The digit goes by the top six bits of each word and by the digit before. The rule here, +1
+// from 3/4 and -1 below -3/4 on the two cuts' sum, is the measured one; the entries below are
+// where a table fitted to 200,000 of a console's quotients differs from it, for each digit
+// before. That table gives 998 of 1,000 of a console's quotients it wasn't fitted to, where
+// one without the digit before gives 974: it's a fit, to be replaced by the rule when that's
+// found (experiments/2026-12-02/divider: table-prev.cpp learns it, emit-prev.py writes this).
 constexpr u16 divider_fitted[] = {
-    6,     225,   229,   277,   481,   526,   1000,  1004,  1026,  1030,  1240,  1244,  1282,
-    1492,  1496,  1500,  1744,  1748,  1752,  1756,  1996,  2000,  2004,  2008,  2290,  2294,
-    2546,  3004,  3020,  3053,  3256,  3260,  3302,  3508,  3512,  3554,  3760,  3764,  4012,
-    4016,  4306,  4310,  4562,  5069,  5314,  5318,  5345,  5570,  6322,  6326,  6578,  6597,
-    7052,  7085,  7330,  7334,  7586,  7613,  8289,  8293,  8334,  8545,  9068,  9101,  9304,
-    9308,  9346,  9350,  9556,  9560,  9564,  9602,  9808,  9812,  9816,  9820,  10060, 10064,
-    10068, 10072, 10305, 10309, 10354, 10561, 10862, 11080, 11084, 11320, 11324, 11572, 11580,
-    11824, 11828, 11832, 11836, 12076, 12080, 12084, 12328, 12580, 12832, 13100, 13133, 13336,
-    13340, 13378, 13382, 13588, 13592, 13596, 13634, 13840, 13844, 13848, 13852, 14092, 14096,
-    14100, 14104, 14108, 14341, 14386, 14390, 14593, 14642, 15116, 15149, 15394, 15398, 15650,
+    225,   229,   481,   1240,  1244,  1492,  1496,  1500,  1744,  1748,  1752,  1756,  1996,
+    2000,  2004,  2008,  2290,  2294,  2497,  2546,  3053,  3256,  3302,  3508,  3554,  3760,
+    3764,  4012,  4016,  4306,  4310,  4516,  4562,  4768,  5069,  5314,  5318,  5570,  6322,
+    6326,  6529,  6578,  6597,  7085,  7330,  7334,  7586,  8322,  8326,  8338,  8342,  8578,
+    8582,  8594,  9346,  9350,  9602,  9613,  12321, 12325, 12370, 12374, 12577, 12626, 13133,
+    13336, 13340, 13378, 13382, 13588, 13592, 13596, 13634, 13840, 13844, 13848, 14092, 14096,
+    14100, 14341, 14386, 14390, 14593, 14642, 15149, 15394, 15398, 15650, 16409, 16661, 17120,
+    17410, 17414, 17666, 18957, 24680, 24688, 24729, 24932, 24981, 25184, 25188, 25440, 25688,
+    25730, 25734, 25940, 25986, 28712, 28716, 28720, 28724, 28728, 28761, 28964, 28976, 28980,
+    29013, 29216, 29220, 29224, 29228, 29472, 29476, 29720, 29762, 29766, 29972, 30018, 30721,
+    30725, 30977, 31029, 32993, 32997, 33249, 34008, 34012, 34050, 34260, 34264, 34268, 34512,
+    34516, 34520, 34524, 34528, 34764, 34768, 34772, 35772, 36024, 36028, 36276, 36280, 36780,
+    41057, 41061, 41110, 41313, 41362, 41598, 41869, 42072, 42076, 42324, 42328, 42332, 42370,
+    42576, 42580, 42584, 42588, 42828, 42832, 42836, 42840, 43073, 43077, 43122, 43329, 43378,
+    44088, 44092, 44340, 44592, 44596, 44600, 44844, 44848, 44852, 45089, 45093, 45138, 45142,
+    45345, 45394, 45901, 46104, 46108, 46146, 46150, 46356, 46360, 46364, 46402, 46608, 46612,
+    46616, 46620, 46860, 46864, 46868, 46872, 47109, 47154, 47158, 47361, 47410, 47917, 48162,
+    48166, 48418,
 };
 
 constexpr auto divider_digits = [] {
-    std::array<s8, 4096> digits{};
+    std::array<s8, 3 * 4096> digits{};
     for (u32 i = 0; i < digits.size(); ++i) {
-        s32 sum = static_cast<s32>(((i >> 6) + (i & 63)) & 63);
+        s32 sum = static_cast<s32>((((i >> 6) & 63) + (i & 63)) & 63);
         sum -= sum >= 32 ? 64 : 0;
         digits[i] = sum >= 6 ? 1 : sum < -6 ? -1 : 0;
     }
@@ -71,10 +80,12 @@ u32 console_quotient(u32 numerator, u32 denominator) {
     u32 sum = ((numerator - denominator) << 1) & mask;
     u32 carry = 0;
     u64 quotient = 1;
+    s32 digit = 1; // The first subtraction
     for (int step = 0; step < 24; ++step) {
         sum = (sum << 1) & mask;
         carry = (carry << 1) & mask;
-        const s32 digit = divider_digits[((sum >> 21) << 6) | (carry >> 21)];
+        digit = divider_digits[(static_cast<u32>(digit + 1) << 12) | ((sum >> 21) << 6) |
+                               (carry >> 21)];
         const u32 added = digit == 1 ? (~divisor + 1) & mask : digit == -1 ? divisor : 0;
         const u32 next_sum = sum ^ carry ^ added;
         carry = (((sum & carry) | (sum & added) | (carry & added)) << 1) & mask;
@@ -87,6 +98,48 @@ u32 console_quotient(u32 numerator, u32 denominator) {
     const u64 cut = exact >> drop;
     const u64 stepped = quotient >> drop;
     return static_cast<u32>((stepped == cut + 1 ? stepped : cut) << drop);
+}
+
+// The root of a mantissa (with its top bit, and doubled when the exponent is odd) as a PS2's
+// divider leaves it, 24 bits. The divider steps a root as it steps a quotient, with the root
+// so far where the divisor stands: for w = 2^j (X - S^2) / 2, a step is
+// w' = 2w - q (S + q 2^-(j+2)) and S' = S + q 2^-(j+1). The digit comes from the division's own
+// table, fitted to quotients alone, and that gives 995 of 1,000 of a console's roots
+// (experiments/2026-12-02/divider/sqrt-table.cpp), where one threshold on the remainder gave
+// 944: one unit, picking its digits one way for both.
+u32 console_root(u32 radicand, bool odd) {
+    constexpr int fraction = 54; // Far enough down for the last step's 2^-25
+    constexpr u64 mask = (u64{1} << (3 + fraction)) - 1;
+    constexpr u64 one = u64{1} << fraction;
+    const u64 scaled = u64{radicand} << (fraction_bits + (odd ? 1 : 0));
+    const u64 cut = integer_square_root(scaled);
+    if (cut * cut == scaled) {
+        return static_cast<u32>(cut); // Taken as given exactly, as an exact quotient is
+    }
+    u64 sum =
+        ((((u64{radicand} << (odd ? 1 : 0)) << (fraction - fraction_bits)) - one) >> 1) & mask;
+    u64 carry = 0;
+    u64 root = one;
+    s32 digit = 1; // The first subtraction, of 1
+    for (int step = 0; step < 24; ++step) {
+        sum = (sum << 1) & mask;
+        carry = (carry << 1) & mask;
+        digit = divider_digits[(static_cast<u32>(digit + 1) << 12) |
+                               (static_cast<u32>(sum >> (fraction - 3)) << 6) |
+                               static_cast<u32>(carry >> (fraction - 3))];
+        const u64 place = u64{1} << (fraction - step - 2);
+        const u64 added = digit == 1    ? (~(root + place) + 1) & mask
+                          : digit == -1 ? (root - place) & mask
+                                        : 0;
+        const u64 next_sum = sum ^ carry ^ added;
+        carry = (((sum & carry) | (sum & added) | (carry & added)) << 1) & mask;
+        sum = next_sum;
+        root = digit == 1 ? root + 2 * place : digit == -1 ? root - 2 * place : root;
+    }
+    // Every root measured is the exact one cut or one more; a fitted entry that strays further
+    // isn't believed.
+    const u64 stepped = root >> (fraction - fraction_bits);
+    return static_cast<u32>(stepped == cut + 1 ? stepped : cut);
 }
 
 } // namespace
@@ -146,17 +199,7 @@ Result square_root(u32 value) {
     const bool odd = (unbiased & 1) != 0;
     const int halved = (unbiased - (odd ? 1 : 0)) / 2;
 
-    const u64 scaled = u64{mantissa(value)} << (fraction_bits + (odd ? 1 : 0));
-
-    // A PS2's root comes from the divider, which never puts its last digit right: it's the
-    // root cut to 24 bits, or one more when the root is close under the next one. Close is
-    // measured, not derived: of 128,000 of a console's roots, 94 in 100 are one more exactly
-    // when the next root's square is within 43/128 of 2^24 (experiments/2026-12-02/divider,
-    // sqrt-rule.py). The rest wait on the divider's rule, as division's do.
-    u64 root = integer_square_root(scaled);
-    if ((root + 1) * (root + 1) - scaled <= (u64{43} << 17)) {
-        ++root;
-    }
+    const u64 root = console_root(mantissa(value), odd);
 
     Result result = pack(0, halved + exponent_bias, static_cast<u32>(root));
     result.invalid = sign(value) != 0;

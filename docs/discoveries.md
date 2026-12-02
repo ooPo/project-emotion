@@ -3858,3 +3858,21 @@ for EATAN, 2,074 of 2,075 at t set exactly where it had been 1,892, and ESIN is 
 What had been put down to "the multiplier's last bit" in the EFU was mostly that. And it
 changed pictures: Disgaea's demo battle shows a distance of 5 dm where it showed 6.
 
+### The divider's digit goes by the digit before, and the square root uses the same table
+
+*Fitted and built, 2026-12-02* ([vu-hardware.md](hardware/vu-hardware.md#the-divider)). The
+table that stood in for the divider's rule, the digit by the top bits of the remainder's two
+words, had stuck at 97% and more data didn't move it. A hand trace earlier in the day had
+seen the same remainder take different digits after +1 and after −1, and the search meant to
+confirm that never finished. Putting the last digit into the table's index took a minute
+and gave 99.8% on quotients held out. Nothing else added to the index helps, and two
+mechanisms that would explain a dependence on the last digit each scored no better than
+thresholds, so the table says what and not why.
+
+The better evidence came free. A square root steps as a division does with the root so far
+in the divisor's place, and the division's table, never shown a root, gets 99.6% of a
+console's 128,000 roots, where a threshold fitted to roots themselves got 94%. A fit that
+predicts a different operation is describing the hardware. In the kept suites DIV is exact,
+the roots and reciprocals 476 to 480 of 480, EATAN's three suites exact, and `p-eexp`
+matches at last.
+

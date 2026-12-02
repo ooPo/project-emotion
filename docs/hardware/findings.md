@@ -2,7 +2,7 @@
 
 Every finding of the hardware pages, a line each, under the section that has it. Written by `scripts/hardware-index` from the pages themselves: don't edit it by hand. What isn't understood is in each page's "Open" list, and which findings were looked for elsewhere is in [README.md](README.md#what-was-looked-for-elsewhere).
 
-311 findings in all.
+314 findings in all.
 
 ## The EE
 
@@ -75,7 +75,7 @@ Every finding of the hardware pages, a line each, under the section that has it.
 
 ## The vector units
 
-[vu-hardware.md](vu-hardware.md), 41 findings.
+[vu-hardware.md](vu-hardware.md), 44 findings.
 
 **[The units](vu-hardware.md#the-units)**
 - VU0 and VU1 differ in their memory and how they're fed
@@ -131,8 +131,11 @@ Every finding of the hardware pages, a line each, under the section that has it.
 - The first subtraction is exact
 - A table on the two words' top bits is nearer than any thresholds on their sum
 - No table of that kind was shown to be exact, or shown not to be
+- The digit goes by the digit before as well
+- A root is the root cut to 24 bits or one more
+- The square root picks its digits the same way
+- Two readings of why the last digit counts didn't hold
 - What the emulator does
-- The square root, the same day
 
 ## The VIFs, the GIF and DMA
 

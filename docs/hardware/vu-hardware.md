@@ -386,27 +386,40 @@ truncated quotient in half, SQRT in a quarter and RSQRT in half (`values-div`, `
   same clean remainder between −1 and −3/4 takes −1 after a digit of +1 and 0 after −1, which
   would mean the digit goes by more than the two words; the search didn't confirm that.
 
-**What the emulator does:** `ps2_float::divide` steps this way with the fitted table, a fit
-and not a rule, and keeps to the two things measured without exception: an exact quotient is
-given exactly, and a result is the cut quotient or one more. DIV, DIV.S, RSQRT's division and
-the EFU's reciprocals (ERCPR, ERSADD, ERSQRT, ERLENG, EEXP's last step) all go through it:
-`values-div` 9 of 480 results off a console's, `values-ercpr` 11, `values-ersadd` 15, where
-half were. 
+- **The digit goes by the digit before as well.** *Fitted, later the same day.* The hand trace
+  was right: with the last digit in the table's index beside the two words' top bits
+  (`table-prev.cpp`), the fit gives 99.8% of 144,000 quotients it wasn't fitted to, where the
+  table on the words alone gives 97.4%. Two digits back, a fourth bit of each word, or the
+  divisor's top bits in the index as well, add nothing: 99.8% to 99.9% each. After a digit
+  of 0 the table differs most from the one after +1 or −1, which are alike. The words do go
+  through the adder on a digit of 0: left alone then, no table passes 96%.
+- **A root is the root cut to 24 bits or one more,** as a quotient is: of 128,000 roots asked
+  of a console's FPU, at both parities of exponent, 24% are one more, and never when less
+  than half a last place is left over. One threshold on what's short of the next root, 43/128
+  of 2^24, tells 94.4% of them and no other tells more (`sqrt-rule.py`).
+- **The square root picks its digits the same way.** With the root so far standing where the
+  divisor does, w′ = 2w − q(S + q·2^-(j+2)) for w = 2^j(X − S²)/2, and the digit taken from
+  the division's table as it stands, fitted to quotients alone, 127,424 of 128,000 of a
+  console's roots come out, 99.6% (`sqrt-table.cpp`). So it's one unit with one way of
+  choosing, and what's learnt of either serves both.
+- **Two readings of why the last digit counts didn't hold.** A divider that takes several
+  digits from one look at its words, carrying its estimate between looks with a short adder
+  (`groups.cpp`), and one that picks each digit from the three words going into the adder
+  and not from what comes out (`ahead.cpp`), each get 94%, no more than plain thresholds.
 
-**The square root, the same day.** Of 128,000 roots asked of a console's FPU, at both
-parities of exponent, every one is the root cut to 24 bits or one more, 24% of them one more,
-and never when less than half a last place is left over. One more goes with a small distance
-to the next root, as a quotient's does with a small negative remainder: where the next root's
-square is within 43/128 of 2^24 of the number (a remainder of about −0.67 against the
-division's −0.75) tells 94.4% of them, and no other threshold tells more (`sqrt-rule.py`). The
-emulator's `square_root` is that, a fit as the table is: `values-sqrt` 28 of 480 results off
-where 101 were, ESQRT 26, ELENG 27, and the reciprocal roots 24 to 35.
+**What the emulator does:** `ps2_float::divide` and `square_root` step this way with the
+fitted table, 223 entries off the plain rule over the three digits before: a fit and not a
+rule. They keep to what's measured without exception, that an exact quotient is given
+exactly and a result is the cut one or one more. DIV, DIV.S, SQRT, RSQRT and the EFU's
+reciprocals and roots all go through it. Of each kept suite's 480 results a console's are all
+of `values-div`, 479 of `values-rsqrt` and `values-ercpr`, 477 of `values-sqrt`, and 476 to
+479 of the EFU's roots, where the table without the digit before left 9 quotients off and one
+threshold on the root's remainder left 24 to 35 roots off.
 
-So the divider is a radix-2 SRT kept in carry-save form, or near it, and one detail of how its
-carries settle isn't found: adding the divisor back seems to disturb them, where in the model
-only subtracting does. The simplest model, exact comparisons with ±0.75, agrees with 93% of
-random quotients, and the carry-save ones with no more. SQRT's errors run from −0.92 to +0.46
-of a last place, as a quotient's from 1 up do.
+So the divider is a radix-2 SRT kept in carry-save form, shared by quotients and roots, whose
+digit goes by the top of its two words and by its last digit. The table is right for 998 in
+1,000; the logic it stands for isn't found. SQRT's errors run from −0.92 to +0.46 of a last
+place, as a quotient's from 1 up do.
 
 ## XGKICK's pace
 
@@ -467,14 +480,11 @@ console's polling and not VU0 ("VU0").
 
 ## Open
 
-- **How the divider picks its digits** ("The divider"): DIV, SQRT and RSQRT, and with them ERCPR,
-  ERSQRT, ERSADD, ERLENG, ESQRT and ELENG, and the EE FPU's DIV.S, SQRT.S and RSQRT.S, are the
-  truncated result or one more, and which isn't known past a carry-save model that makes a
-  PS2's exceptions and others besides.
-- **EEXP's last step** ("The EFU's results"): the divider's fit, which gets 5,796 of 6,000
-  where the sum is right in 5,993. EEXP of 1/2, which `p-eexp` reads, is one of them: the
-  reciprocal comes a step high. Teaching the divider's table EEXP's own 5,971 reciprocals as
-  well left it no better on those held out, so that waits for the divider's rule.
+- **The logic behind the divider's table** ("The divider"): DIV, SQRT and RSQRT, the EFU's
+  roots and reciprocals and the EE FPU's DIV.S, SQRT.S and RSQRT.S go by a table fitted to a
+  console's quotients, on the two words' top bits and the digit before, right for 998
+  quotients in 1,000 and 996 roots. Why the digit before counts, and the last two in 1,000.
+- **EEXP's last step** ("The EFU's results"): 3 of `values-eexp`'s 480 are still a step off.
 - **XGKICK with the GIF busy,** on PATH3 or with a second XGKICK waiting; and whether PATH1's
   pace is the GS's or the GIF's, with packets the GS takes more slowly.
 - **What VU0 does with the EFU's instructions** beyond taking no time, and why the EE's poll

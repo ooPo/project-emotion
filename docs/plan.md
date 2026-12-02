@@ -69,7 +69,7 @@ All are built as far as the table says; what each left undone is under "Open" be
 | M7 | Speed and extensions | The EE JIT, held to the interpreter by differential tests |
 | M8 | The PS2 as a network | Units on their own clocks that meet only at links, in place of a global clock ([history/starting-over.md](history/starting-over.md)) |
 | M9 | Several times real speed | The VU JIT, the Vulkan GS, linked blocks, the IR and its AArch64 back end, VU1's programs compiled whole, the realtime machine and its ten licences ([speed.md](speed.md)) |
-| M10 | Held to the hardware | Probes for the GS, GIF, VIF, VUs, IPU, IOP, SPU2 and the CPUs' timing, 285 suites of the console's answers kept, 196 matched fully ([accuracy-status.md](accuracy-status.md)) |
+| M10 | Held to the hardware | Probes for the GS, GIF, VIF, VUs, IPU, IOP, SPU2 and the CPUs' timing, 285 suites of the console's answers kept, 201 matched fully ([accuracy-status.md](accuracy-status.md)) |
 | M11 | Three layers | The reference, the playable emulator held to it by outcomes, and the EE's measured timing ([layers.md](layers.md)) |
 
 ## Open
@@ -80,7 +80,7 @@ the "Open" section of its page in `hardware/`.
 
 **Accuracy, which comes first:**
 
-- The 89 suites that don't match the console fully: 51 of the GS's drawing, 16 of the VUs', 4
+- The 84 suites that don't match the console fully: 51 of the GS's drawing, 11 of the VUs', 4
   of the IPU's, and the rest.
 - Two places a second implementation showed this emulator behind the console
   ([pcsx2-compared.md](hardware/pcsx2-compared.md)): AA1's coverage, whose last step is still
@@ -95,9 +95,10 @@ the "Open" section of its page in `hardware/`.
   (`depth-ramps`); Gouraud colour's last steps on ramps. S / Q, the level of detail and
   bilinear filtering are the console's since 2026-11-28.
 - The VU's divider, which DIV, SQRT, RSQRT and the EFU's divisions and roots all are. Division
-  runs on a table fitted to a console's quotients since 2026-12-02, 97% to 99% of them
-  ([vu-hardware.md](hardware/vu-hardware.md#the-divider)): the rule behind the table is to
-  find. The square root goes by one fitted threshold, 94% of a console's; the EFU's EATAN and EEXP to the last bit, a step off in under 3% of the kept results since their order of addition was found; the shared pipeline model, and VU stalls
+  and the square root both run on one table fitted to a console's quotients since 2026-12-02,
+  on the remainder's two words and the digit before: 99.8% of quotients and 99.6% of roots
+  ([vu-hardware.md](hardware/vu-hardware.md#the-divider)). The logic behind the table is
+  to find; the EFU's EEXP, 3 of 480 kept results a step off; the shared pipeline model, and VU stalls
   on data hazards, if a game turns out to need them; what VPU_STAT's bit 7 means.
 - The IPU: the rule behind which BDEC errors leave it busy until a reset, fitted since
   2026-12-02; where TADR sits while a CNT's data goes; a block 65 coefficients past its end; B pictures; reading its output FIFO without DMA.
@@ -110,7 +111,7 @@ the "Open" section of its page in `hardware/`.
   `ee_timing` tests within tolerance), DMA stall control, what `0x1000F1xx` and `0x1000F4xx` do,
   DMACINTEN's reset value; the IOP's timer gates.
 - The display registers, whose output can't be read back over ps2link.
-- What ps2autotests found on 2026-12-02 (`scripts/autotests`: of its 78 tests, 74 give the PS2's
+- What ps2autotests found on 2026-12-02 (`scripts/autotests`: of its 78 tests, 75 give the PS2's
   output in the reference and 2 more all but that console's revision number; none of the 23
   for the IOP differs):
   - The EE: ten of 120 measured cases of branches in each other's delay slots that three
