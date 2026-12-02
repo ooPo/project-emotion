@@ -3828,3 +3828,15 @@ The kept suites went from 381 to 469 of 480 for EEXP and from 392, 385 and 384 t
 479 and 474 for the three EATANs. The lesson is the divider's in reverse: when a result is nearly right, count
 which way the misses lean before blaming the deepest part.
 
+### VU0's extra 46 cycles were the measuring loop's
+
+*Measured, 2026-12-02* ([vu-hardware.md](hardware/vu-hardware.md#vu0)). Since November some
+timing programs had come out about 46 cycles longer on VU0 than on VU1, by no rule anyone
+could find: one ADD a round paid it, two didn't. The programs were all 32 rounds long. Run at
+every length from 0 to 63, the time isn't a line: the EE's poll of VPU_STAT adds one of two
+amounts about 50 cycles apart, by where in a ten-cycle pattern the program ends, and 32 rounds
+of one kind landed high where another landed low. Underneath, every kind of round costs on
+VU0 exactly what it costs on VU1. A timing read from one length is good to about 60 cycles;
+a cost a round has to come from several lengths. The same holds for VU1's suites, whose
+pattern repeats every 11.
+

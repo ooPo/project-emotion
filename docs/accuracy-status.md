@@ -1,6 +1,6 @@
 # Accuracy status
 
-Written by `scripts/accuracy-status` on 2026-12-02, at commit `b5e624d`. Don't edit it by hand: run the script again. [accuracy-testing.md](accuracy-testing.md) says how probes are made and what these numbers mean; [tests/hardware/README.md](../tests/hardware/README.md) describes each probe and its files.
+Written by `scripts/accuracy-status` on 2026-12-02, at commit `316908c`. Don't edit it by hand: run the script again. [accuracy-testing.md](accuracy-testing.md) says how probes are made and what these numbers mean; [tests/hardware/README.md](../tests/hardware/README.md) describes each probe and its files.
 
 Every row is a suite whose answers from a real PS2 are kept in `tests/hardware/results`, replayed through the emulator's reference (`--reference`: the EE and VUs interpreted, the EE's measured timing, exact floats, the GS drawing on the CPU) and compared value by value. "Differ" counts what the emulator gets wrong, in the suite's own unit; many are known and written up as open in the hardware docs.
 
@@ -13,12 +13,12 @@ Checked with the JIT and the Vulkan renderer on 2026-12-02: identical on every s
 | GS drawing | 145 | 94 | 64% | 145 | 100% |
 | Whole GS frames | 3 | 1 | 33% | 3 | 100% |
 | GIF | 10 | 9 | 90% | 9 | 90% |
-| VUs | 51 | 34 | 66% | 37 | 72% |
+| VUs | 53 | 36 | 67% | 39 | 73% |
 | IPU | 31 | 27 | 87% | 29 | 93% |
 | VIF | 18 | 13 | 72% | 13 | 72% |
 | IOP | 13 | 9 | 69% | 9 | 69% |
 | CPUs | 11 | 5 | 45% | 6 | 54% |
-| **All** | **282** | **192** | **68%** | **251** | **89%** |
+| **All** | **284** | **194** | **68%** | **253** | **89%** |
 
 "99% or more" counts the suites where at least 99 of every 100 values match, the full matches among them. A suite's unit is its own (pixels, registers, samples), so the share says how many suites are close, not how many values.
 
@@ -217,6 +217,7 @@ Measures Q and P latencies, flags' delays, hazards, random numbers, the EFU's re
 | `hazards-more` | ✓ all 26 cases within 8 cycles |
 | `integer-loads` | ✓ all 48 cases |
 | `integer-loads-2` | ✓ all 120 cases |
+| `lengths` | ✓ all 4 rounds' costs within 0.05 cycles |
 | `p-eatan` | ✓ all 64 gaps |
 | `p-eatanxy` | ✓ all 64 gaps |
 | `p-eatanxz` | ✓ all 64 gaps |
@@ -255,6 +256,7 @@ Measures Q and P latencies, flags' delays, hazards, random numbers, the EFU's re
 | `vu0-flags-status` | ✓ all 16 gaps |
 | `vu0-hazards` | 7 of 18 cases within 8 cycles differ (61.11% match) |
 | `vu0-hazards-more` | 16 of 26 cases within 8 cycles differ (38.46% match) |
+| `vu0-lengths` | ✓ all 4 rounds' costs within 0.05 cycles |
 | `vu0-q-div` | ✓ all 16 gaps |
 | `vu0-q-rsqrt` | ✓ all 16 gaps |
 | `vu0-q-sqrt` | ✓ all 16 gaps |

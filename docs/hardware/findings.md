@@ -2,7 +2,7 @@
 
 Every finding of the hardware pages, a line each, under the section that has it. Written by `scripts/hardware-index` from the pages themselves: don't edit it by hand. What isn't understood is in each page's "Open" list, and which findings were looked for elsewhere is in [README.md](README.md#what-was-looked-for-elsewhere).
 
-308 findings in all.
+309 findings in all.
 
 ## The EE
 
@@ -74,7 +74,7 @@ Every finding of the hardware pages, a line each, under the section that has it.
 
 ## The vector units
 
-[vu-hardware.md](vu-hardware.md), 39 findings.
+[vu-hardware.md](vu-hardware.md), 40 findings.
 
 **[The units](vu-hardware.md#the-units)**
 - VU0 and VU1 differ in their memory and how they're fed
@@ -94,7 +94,8 @@ Every finding of the hardware pages, a line each, under the section that has it.
 
 **[VU0](vu-hardware.md#vu0)**
 - VU0 has no EFU
-- Some programs take about 46 cycles longer on VU0
+- A round costs on VU0 what it costs on VU1
+- The EE's polling is in every such count, and it's tens of cycles
 
 **[The control registers, by CFC2 and CTC2](vu-hardware.md#the-control-registers-by-cfc2-and-ctc2)**
 - Registers 24 to 27 are 28 to 31

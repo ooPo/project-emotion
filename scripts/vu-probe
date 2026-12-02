@@ -12,6 +12,7 @@ those instead of asking the console again.
 """
 
 import argparse
+import statistics
 import os
 import gzip
 import pathlib
@@ -429,6 +430,33 @@ def hazards():
     return programs, names
 
 
+LENGTHS = 64
+LENGTH_ROUNDS = {
+    "empty": lambda p: p.pair(),
+    "independent": lambda p: p.pair(LOWER_NOP, add(2, 1, 1)),
+    "two-independent": lambda p: (p.pair(LOWER_NOP, add(4, 1, 1)), p.pair(LOWER_NOP, add(5, 1, 1))),
+    "dependent": lambda p: p.pair(LOWER_NOP, add(1, 1, 1)),
+}
+
+
+def lengths():
+    """hazards' programs at every number of rounds from 0: where a program's time steps."""
+    programs, names = [], []
+    for name, make in LENGTH_ROUNDS.items():
+        for rounds in range(LENGTHS):
+            p = Program()
+            p.quadword(0, [f(1.0), f(1.0), f(1.0), f(0.5)])
+            p.nops(64)
+            p.pair(lq(1, 0, 0))
+            p.nops(8)
+            for _ in range(rounds):
+                make(p)
+            p.nops(8)
+            programs.append(p)
+            names.append(f"{name} x{rounds}")
+    return programs, names
+
+
 AFTER_WAIT_BEFORE = 3  # Empty pairs between the new flags and the wait: 0 to 2
 AFTER_WAIT_AFTER = 4   # And between the wait and the test: 0 to 3
 
@@ -668,6 +696,7 @@ for which in ["mac", "status", "clipping"]:
     SUITES[f"flags-{which}"] = ("gaps", lambda which=which: flag_delay(which))
 SUITES["hazards"] = ("timing", hazards)
 SUITES["hazards-more"] = ("timing", hazards_more)
+SUITES["lengths"] = ("lengths", lengths)
 SUITES["flags-after-wait"] = ("values", flags_after_wait)
 SUITES["random"] = ("values", random_numbers)
 SUITES["integer-loads"] = ("values", integer_loads)
@@ -686,7 +715,7 @@ def on_vu0(make):
 
 
 for _name in ["q-div", "q-sqrt", "q-rsqrt", "flags-mac", "flags-status", "flags-clipping",
-              "hazards", "hazards-more", "random"]:
+              "hazards", "hazards-more", "lengths", "random"]:
     SUITES[f"vu0-{_name}"] = (SUITES[_name][0], on_vu0(SUITES[_name][1]))
 for name in EFU_OPS:
     SUITES[f"values-{name}"] = ("values", lambda name=name: efu_values(name))
@@ -747,6 +776,24 @@ def main():
             for gap, (a, b) in enumerate(zip(ps2_seen, emu_seen)):
                 if a != b:
                     print(f"       after {gap} empty pairs: PS2 {a!r}, here {b!r}")
+        elif kind == "lengths":
+            # A console's count has the EE's polling in it, some tens of cycles either way by
+            # where in the poll's loop the program ends: a pattern that repeats every 10 cycles
+            # of VU0's programs and every 11 of VU1's. So a round's cost is read across a lag
+            # that's whole repeats for every kind of round here, and the median taken.
+            lag = 20 if programs[0].vu0 else 22
+            close = 0
+            for at in range(0, len(see), LENGTHS):
+                cost = lambda runs: statistics.median(
+                    (runs[at + n + lag][0] - runs[at + n][0]) / lag for n in range(LENGTHS - lag))
+                a, b = cost(ps2), cost(emulated)
+                close += abs(a - b) <= 0.05
+                swing = [c - ps2[at][0] - round(a * n) for n, (c, _) in enumerate(ps2[at:at + LENGTHS])]
+                print(f"{'    ' if abs(a - b) <= 0.05 else 'DIFF'} {name}/{see[at].split()[0]:16} "
+                      f"{a:5.2f} cycles a round on the PS2, {b:5.2f} here; the poll's part "
+                      f"swings from {min(swing)} to {max(swing)}")
+            same = True
+            report(name, close, len(see) // LENGTHS, "rounds' costs within 0.05 cycles")
         elif kind == "timing":
             base_ps2, base_emu = ps2[0][0], emulated[0][0]
             close = 0

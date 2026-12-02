@@ -185,10 +185,17 @@ VCALLMSR, and polled through VPU_STAT's bit 0. *Measured:*
   chain, a load and a store are VU1's.**
 - **VU0 has no EFU:** ERCPR, ESADD, ESIN and EATAN take no time there, and WAITP and MFP don't
   wait for them. What P holds after one isn't measured.
-- **Some programs take about 46 cycles longer on VU0,** in all: a round of one ADD to a register
-  nothing reads, or of MADDA, and the two-pair rounds that stall in `hazards-more`, come out
-  about 1.44 cycles a round slower over 32 rounds, while a dependent chain, two independent ADDs,
-  loads and stores don't. A fixed cost some programs pay, by no rule found.
+- **A round costs on VU0 what it costs on VU1.** `lengths` and `vu0-lengths` run four kinds of
+  round at every count from 0 to 63 (2026-12-02): an empty pair and an ADD nothing reads cost 1
+  cycle, two independent ADDs 2, a dependent ADD 4, on both units, exactly.
+- **The EE's polling is in every such count, and it's tens of cycles.** A program's measured
+  time isn't a line in its length: it's a line plus a part that takes one of two values some
+  50 cycles apart, by where the program ends in a pattern that repeats every 10 cycles on VU0
+  (six lengths low, four high) and every 11 on VU1. Why the poll sees the end late for some
+  phases isn't known. Until this was seen, the 46 cycles that some of `vu0-hazards`' programs
+  took over VU1's were read as a cost of VU0's: they are this, the suite's 32 rounds falling on
+  the other value. So a single program's time is good to about 60 cycles, and a round's cost
+  is to be read from several lengths, a whole number of repeats apart, as `lengths` does.
 
 ### The control registers, by CFC2 and CTC2
 
@@ -442,9 +449,9 @@ How closely it matches each suite is in [accuracy-status.md](../accuracy-status.
   whole, past that point, and may differ in time.
 
 **VU0.** The EFU's instructions take no time on VU0, and WAITP and MFP don't wait there; P gets the
-result VU1 would give, at once, as what a PS2's P holds then isn't measured. The 46 cycles some
-programs take longer on a PS2's VU0 aren't modelled, and those are every difference left in
-`vu0-hazards` and `vu0-hazards-more`.
+result VU1 would give, at once, as what a PS2's P holds then isn't measured. Every difference left
+in `vu0-hazards` and `vu0-hazards-more` is about 46 cycles in a whole program, which is the
+console's polling and not VU0 ("VU0").
 
 ## Open
 
@@ -461,5 +468,5 @@ programs take longer on a PS2's VU0 aren't modelled, and those are every differe
   cycles.
 - **XGKICK with the GIF busy,** on PATH3 or with a second XGKICK waiting; and whether PATH1's
   pace is the GS's or the GIF's, with packets the GS takes more slowly.
-- **VU0's extra 46 cycles in some programs,** and what VU0 does with the EFU's instructions
-  beyond taking no time.
+- **What VU0 does with the EFU's instructions** beyond taking no time, and why the EE's poll
+  of VPU_STAT sees a program's end some 50 cycles late at four phases in ten.
