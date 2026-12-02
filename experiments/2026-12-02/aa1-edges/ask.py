@@ -18,7 +18,7 @@ edges = []
 OFFSET = 1024 * 16
 for frame in range(frames):
     gp.clear(c)
-    for band in range(32 if kind == "triangles" else 4 if kind == "shallow" else 8):
+    for band in range(32 if kind == "triangles" else 4 if kind in ("shallow", "shallowtall") else 8):
         if kind == "triangles":
             # Whole triangles, one to a cell of 64 by 64: every edge, end and corner at once.
             x0, y0 = band % 8 * 64, band // 8 * 64
@@ -72,6 +72,65 @@ for frame in range(frames):
             b = (r.randrange(lo, hi), H * 16 + r.randrange(-16, 64))
             far = (x0 + 400) * 16 if side == "left" else (x0 - 400) * 16
             third = (far + r.randrange(-64, 64), (b[1] + r.randrange(280 * 16, 320 * 16)) if band % 2 == 0 else (a[1] - r.randrange(280 * 16, 320 * 16)))
+        elif kind == "minorexact":
+            # As `minor`, with every slope of the triangle one the console holds exactly: the
+            # edge 4,096 sixteenths high and the tallest 8,192, so only the start is in question.
+            x0 = band * 64
+            gp.scissor(c, x0, 0, x0 + 63, H - 1)
+            dx = r.choice([-1, 1]) * r.randrange(20, 400)
+            xa = (x0 + 32) * 16 + r.randrange(-64, 64) - dx // 2
+            a = (xa, r.randrange(-64, 16))
+            b = (xa + dx, a[1] + 4096)
+            far = ((x0 + 400) * 16 if side == "left" else (x0 - 400) * 16) + r.randrange(-64, 64)
+            third = (far, a[1] + 8192 if band % 2 == 0 else b[1] - 8192)
+        elif kind == "minorthird":
+            # One minor edge, the same in every band but for whole pixels across, under a third
+            # vertex that moves: higher above it frame by frame, further to the side band by
+            # band. Its slope is -3,870.9/2^17, which a slope cut toward 0 steps 0.9 short.
+            x0 = band * 64
+            gp.scissor(c, x0, 0, x0 + 63, H - 1)
+            a = ((x0 + 36) * 16 + 5, -3)
+            b = (a[0] - 122, a[1] + 4131)
+            far = (x0 + 300 + 23 * band) * 16 + 3 * band if side == "left" else (x0 - 300 - 23 * band) * 16 - 3 * band
+            third = (far, a[1] - (100 + 97 * frame) * 16 - 7 * frame)
+        elif kind == "minorthird2":
+            # `minorthird`'s edge again, the third vertex moved one way at a time, a frame each:
+            # whole pixels across; sixteenths across; sixteenths up; far across; then below the
+            # edge, across, and below at other depths.
+            x0 = band * 64
+            gp.scissor(c, x0, 0, x0 + 63, H - 1)
+            a = ((x0 + 36) * 16 + 5, -3)
+            b = (a[0] - 122, a[1] + 4131)
+            out = 1 if side == "left" else -1
+            across, up = [(300 + 23 * band, 300), (300 + band / 8, 300), (300, 300 + band / 8), (300 + 100 * band, 300),
+                          (300 + 23 * band, -300), (300, -100 - 60 * band)][frame]
+            third = (x0 * 16 + out * round(across * 16), a[1] - round(up * 16) if up > 0 else b[1] + round(-up * 16))
+        elif kind == "minorthird3":
+            # Other minor edges, each twice: under a third vertex 300 pixels to the side and
+            # one 1,000, both 300 rows above, to see what the step across depends on.
+            x0 = band * 64
+            gp.scissor(c, x0, 0, x0 + 63, H - 1)
+            dy = [4131, 4096, 4217, 5003, 3001, 6007][frame]
+            dx = [-122, 61, -244, 300][band // 2]
+            a = ((x0 + 32) * 16 + 5 - dx * 2048 // dy, -3)
+            b = (a[0] + dx, a[1] + dy)
+            out = 1 if side == "left" else -1
+            third = (x0 * 16 + out * (300 if band % 2 == 0 else 1000) * 16, a[1] - 300 * 16)
+        elif kind == "shallowtall":
+            # A shallow edge the frame's width that is its triangle's tallest: the third vertex
+            # is level with its middle, far beyond the end that's further out. "left" is a top
+            # edge, "right" a bottom one.
+            y0 = band * 64
+            gp.scissor(c, 0, y0, W - 1, y0 + 63)
+            ya = r.randrange((y0 + 8) * 16, (y0 + 56) * 16)
+            yb = r.randrange((y0 + 8) * 16, (y0 + 56) * 16)
+            while abs(yb - ya) < 12 * 16: yb = r.randrange((y0 + 8) * 16, (y0 + 56) * 16)
+            a = (r.randrange(-64, 16), ya)
+            b = (W * 16 + r.randrange(-16, 64), yb)
+            # A top edge's outer end is its upper one; a bottom edge's, its lower.
+            beyond_a = (ya < yb) == (side == "left")
+            third = ((-r.randrange(300, 600) if beyond_a else W + r.randrange(300, 600)) * 16 + r.randrange(16),
+                     (ya + yb) // 2 + r.randrange(-32, 32))
         elif kind == "steep":
             x0 = band * 64
             gp.scissor(c, x0, 0, x0 + 63, H - 1)

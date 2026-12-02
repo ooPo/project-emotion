@@ -5,4 +5,4 @@ gt4-race 0xa6489dd7c281b301
 katamari-first-level 0x21a49c0530424ebf
 sonic-green-hill 0x21c18cc8acb0cfd4
 sotc-opening 0xbe62ad59fa0e8c30
-ttt-fight 0x15929731f900ab29
+ttt-fight 0x33bff6ec9d41429d

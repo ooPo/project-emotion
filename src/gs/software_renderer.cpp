@@ -460,9 +460,9 @@ private:
             bool steep;
             s64 low, high; // Its run along its major axis, in sixteenths
             bool top_left; // A sample exactly on it counts as inside
-            // How a console steps along it for its fringe's coverage (edge_coverage()), which
-            // is measured for a steep edge that's the triangle's tallest and a shallow one
-            // that isn't: `stepped`. The others go by their distance.
+            // How a console steps along it in blocks for its fringe's coverage
+            // (edge_coverage()), as it does a steep edge that's the triangle's tallest and a
+            // shallow one that isn't: `stepped`.
             bool stepped;
             bool inward_positive; // The inside is right of a steep edge, or below a shallow one
             s64 slope;            // Minor over major, to the nearest 1/2^17 of a pixel
@@ -472,6 +472,17 @@ private:
             s32 reference_column;         // The column of a group that's on the line
             s32 reference_row;            // The row of a pair that is: 0 the even one
             s64 shortfall;                // What a pixel inward comes short of 2048 by
+            // A steep edge that isn't the tallest steps its own way (minor_coverage()).
+            bool minor_stepped;
+            bool upper;      // It runs down to the triangle's middle vertex, not from it
+            s64 minor_slope; // dx/dy in 1/2^17 of a pixel, rounded as that way has it
+            s64 minor_start; // Its line at the opposite vertex's row, in 1/2^21 of a pixel
+            s64 opposite_y;  // That vertex's y, in sixteenths
+            // A shallow edge that is the tallest steps plainly from its inner end
+            // (tall_coverage()).
+            bool tall_stepped;
+            s64 tall_slope;       // dy/dx in 1/2^17 of a pixel, cut toward 0
+            s64 inner_x, inner_y; // The lower end of a top edge, the upper of a bottom one
         };
         std::array<Edge, 3> edges{};
         const s64 height = std::max({v[0].y, v[1].y, v[2].y}) - std::min({v[0].y, v[1].y, v[2].y});
@@ -526,7 +537,68 @@ private:
             e.reference_column = left_end ? 2 : 1;
             e.reference_row = top_end ? 0 : 1;
             e.shortfall = (e.major & (e.major - 1)) == 0 ? 0 : 1;
+
+            e.minor_stepped = e.steep && my != height;
+            if (e.minor_stepped) {
+                // Top to bottom, the edge runs (dx, dy), dy positive.
+                const GsVertex& top = e.ey > 0 ? from : to;
+                const s64 dx = e.ey > 0 ? e.ex : -e.ex;
+                e.upper = third.y > top.y;
+                // The slope goes to the nearest unit when the edge's outermost vertex is the
+                // triangle's middle one, and is cut toward 0 when it's the one the tallest
+                // edge shares.
+                const bool outer_is_top = (dx > 0) == e.inward_positive;
+                const s64 size = (dx < 0 ? -dx : dx) * (s64{1} << 17);
+                const s64 whole = outer_is_top != e.upper ? (2 * size + my) / (2 * my) : size / my;
+                e.minor_slope = dx < 0 ? -whole : whole;
+                // The line is the edge's own where it crosses the opposite vertex's row, three
+                // units of 1/2^17 further inward.
+                e.opposite_y = third.y;
+                e.minor_start = s64{top.x} * (s64{1} << 17) +
+                                floor_div((s64{third.y} - top.y) * dx * (s64{1} << 17), my) +
+                                (e.inward_positive ? 48 : -48);
+            }
         }
+        for (u32 i = 0; i < 3; ++i) {
+            Edge& e = edges[i];
+            e.tall_stepped = e.major != 0 && !e.steep && (e.ey < 0 ? -e.ey : e.ey) == height;
+            if (e.tall_stepped) {
+                // Left to right, the edge runs (dx, dy), dx positive.
+                const s64 dy = e.ex > 0 ? e.ey : -e.ey;
+                const s64 whole = (dy < 0 ? -dy : dy) * (s64{1} << 17) / e.major;
+                e.tall_slope = dy < 0 ? -whole : whole;
+                const bool from_is_lower = e.ey < 0;
+                const bool from_is_inner = from_is_lower == e.inward_positive;
+                e.inner_x = from_is_inner ? e.ax : e.ax + e.ex;
+                e.inner_y = from_is_inner ? e.ay : e.ay + e.ey;
+            }
+        }
+        // And for a shallow edge that is the tallest: one line from its inner end, column by
+        // column, with nothing in blocks.
+        const auto tall_coverage = [&](const Edge& e, s32 x, s32 y) {
+            const s64 line = e.inner_y * (s64{1} << 17) + (s64{x} * 16 - e.inner_x) * e.tall_slope;
+            const s64 covered = e.inward_positive ? 2048 * (s64{y} + 1) + floor_div(-line, 1024)
+                                                  : floor_div(line, 1024) - 2048 * (s64{y} - 1);
+            return std::clamp<s64>(floor_div(covered, 16), 0, 128);
+        };
+        // The same for a steep edge that isn't the triangle's tallest: rows in pairs, the row
+        // nearer the middle vertex on a line that starts from the opposite vertex's row, the
+        // other row a slope rounded inward to 1/2^11 from it, and nothing short across.
+        const auto minor_coverage = [&](const Edge& e, s32 x, s32 y) {
+            const s64 s = e.minor_slope;
+            const s64 down = floor_div(s, 64) * 64;
+            const s64 up = -floor_div(-s, 64) * 64;
+            const s32 row = e.upper ? y | 1 : y & ~1;
+            s64 line = e.minor_start + (s64{row} * 16 - e.opposite_y) * s;
+            if (y != row) {
+                // The even row above the line's odd one, or the odd row under its even one.
+                line += e.upper ? -(e.inward_positive ? down : up) * 16
+                                : (e.inward_positive ? up : down) * 16;
+            }
+            const s64 covered = e.inward_positive ? 2048 * (s64{x} + 1) + floor_div(-line, 1024)
+                                                  : floor_div(line, 1024) - 2048 * (s64{x} - 1);
+            return std::clamp<s64>(floor_div(covered, 16), 0, 128);
+        };
         // An edge's coverage of its fringe pixel (x, y), of 128, as a console steps it (GS
         // hardware, "Antialiasing"): pixels in blocks of four columns and two rows, one of each
         // block on the edge's own line and the others reckoned from it with a coarser slope
@@ -601,10 +673,12 @@ private:
                         continue;
                     }
                     beside = true;
-                    coverage =
-                        std::min(coverage, e.stepped ? edge_coverage(e, x, y)
-                                                     : floor_div(2048 * e.major + 128 * inside,
-                                                                 16 * e.major));
+                    const s64 edge_covers =
+                        e.stepped         ? edge_coverage(e, x, y)
+                        : e.minor_stepped ? minor_coverage(e, x, y)
+                        : e.tall_stepped  ? tall_coverage(e, x, y)
+                                          : floor_div(2048 * e.major + 128 * inside, 16 * e.major);
+                    coverage = std::min(coverage, edge_covers);
                 }
                 if (!beside) {
                     continue;

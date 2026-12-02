@@ -527,8 +527,9 @@ or width at a time with the other two meeting far outside the scissor, 48 edges 
 to the left and right, upright, 4,096 sixteenths high and other heights, shallow above and
 below; then 192 whole triangles). The distance rule above gives 92% of a long steep edge's
 fringe and 84% of a nearly upright one's. The console's coverage is what an edge stepper
-leaves, and for two kinds of edge the whole of it is measured, with nothing fitted to an edge:
-**a steep edge that is its triangle's tallest, and a shallow edge that isn't.** Call the axis
+leaves, and it steps each kind of edge its own way. First the two kinds stepped in blocks,
+with nothing fitted to an edge: **a steep edge that is its triangle's tallest, and a shallow
+edge that isn't.** Call the axis
 the edge runs along its major axis and the other its minor one, positions in pixels with
 centres at whole numbers, and u = 1/2^17 of a pixel:
 
@@ -568,26 +569,48 @@ on shallow ones; what's left grows with the slope, as a start a few u further in
 On whole triangles 64 pixels across, away from ends and corners, it gives 97% to 99% of those
 two kinds of edge, where distance gives 95%.
 
-**The other two kinds aren't this.** On a steep edge that isn't the tallest, and a shallow
-edge that is, the stepper's rule does worse than distance (93% against 97% and 95% on whole
-triangles), so the emulator keeps distance for them. A long steep edge that isn't its
-triangle's tallest (48 of them, the third vertex far to the side and beyond an end) is one
-below the distance rule on a fifth of its rows, which gives 80%. What those 48 show of their
-own stepping, with the best start for each edge:
+**The other two kinds step their own ways.** On a steep edge that isn't the tallest, and a
+shallow edge that is, the blocks' rule does worse than distance (93% against 97% and 95% on
+whole triangles).
 
-- Rows pair there too, an even row and the odd one under it, and nothing is short across:
-  the 2,047/2,048 of the tallest edge fits none of them.
-- The row of a pair on the line is the one nearer the triangle's middle vertex: the even row
-  on the edge below that vertex, the odd row on the edge above it. The other row's offset is
-  the slope rounded to a whole 64 u toward the inside, whichever way the edge leans.
-- The slope is a whole number of u within one of dx/dy, and not by one rounding: 874.85
-  steps as 875 and 8,996.99 as 8,997, but −3,892.92 as −3,892 and −7,659.85 as −7,659.
-  Cut toward 0 it meets 32 of the 48 edges whole and 99.3% of their pixels.
-- Where the stepping starts isn't found: against the line through either vertex it sits from
-  130 u outside to 400 u inside.
+*A steep edge that isn't the tallest* (long ones asked about alone, the third vertex far to
+the side and beyond one end: 48 with any slopes, 48 in triangles whose every slope the console
+holds exactly, and one edge under a third vertex moved one way at a time):
 
-So this kind waits on its slope and its start, and a shallow edge that's the tallest hasn't
-been asked about on its own.
+- **The line is the edge's own where it crosses the opposite vertex's row,** which is off the
+  edge's end, and runs from there at the stepped slope. The same edge under a third vertex
+  100 to 587 rows above it sits further inward by the slope's rounding for each of those rows
+  (0.92 u a row for a slope of −3,870.92 stepped as −3,870), to the unit.
+- **The slope is dx/dy to a whole u, rounded by where the edge's outermost vertex is:** to
+  the nearest when that vertex is the triangle's middle one, cut toward 0 when it's the one
+  the tallest edge shares. 874.85 steps as 875 and −3,892.92 as −3,892 on edges below the
+  middle vertex; −3,870.92 as −3,871 and 2,973.88 as 2,973 on edges above it.
+- **Rows pair, an even row and the odd one under it, and the row on the line is the one
+  nearer the middle vertex:** the even row on the edge below that vertex, the odd row on the
+  edge above it. The other row is the slope rounded to a whole 64 u toward the inside from it.
+- **Nothing is short across,** and coverage is as for the tallest edge without e: the x
+  rounded inward to 1/2^11, then >> 4. The line sits 3 u or so inward.
+- **A step across from the opposite vertex adds a little, by the edge's height alone:** 0.19 u
+  a pixel for an edge 4,131 sixteenths high, 0.14 for 3,001, 0.045 for 5,003, under 0.01 for
+  4,217 and 6,007, none for 4,096; the same for slopes of −122, 61 and −244 sixteenths over
+  that height, and in a straight line from 300 pixels across to 1,000. No reciprocal of the
+  height cut at one width gives those five. It's left out of the emulator: 57 u at 300
+  pixels, where a step of coverage is 1,024.
+
+Nothing fitted, that gives 100% of the edges with exact slopes (distance: 99.1%), 94.5% of the
+48 others (distance: 78%), 93% of the moved-vertex set (distance: 50% to 65%), and on whole
+triangles all but 1% of such edges' fringe away from the ends, where distance left 6% to 9%.
+Right edges mirror left ones.
+
+*A shallow edge that is the tallest* (24 top edges and 24 bottom ones the frame's width, the
+third vertex level with the middle and far beyond the outer end): **one plain line, with no
+blocks.** It runs through the edge's inner end (the lower end of a top edge, the upper of a
+bottom one) at dy/dx cut toward 0 to a whole u, and the coverage is its y rounded inward to
+1/2^11, then >> 4. Along such an edge the console's coverage falls under the exact one by the
+slope's cut for each column from that end, and by nothing where the slope is whole. Nothing
+fitted: 97% of both sets (distance: 83% and 87%). On whole triangles 64 pixels across no
+choice of end or rounding tells itself from another (all near 95.7%), so which end it is
+rests on the long edges alone, where the third vertex was always beyond the outer end.
 
 Not measured this way yet: an edge's ends and the corners, lines, and Gouraud or textured
 fringes. The probes and the fits are in `experiments/2026-12-02/aa1-edges`.
@@ -604,7 +627,7 @@ over a cleared frame, where the alpha written is each pixel's coverage):
   152 and 128 in 97. "127 less the distance in 128ths, cut down" gives 6,310 of 6,572 pixels and
   "128 less it" 6,178; neither is the rule.
 
-*Held by* `antialiased`, `antialiased-2`, `z-antialiased-2`, `antialiased-edges` (one long edge at a time, 87 of its 6,000 or so fringe pixels one off), `antialiased-whole` (edges and
+*Held by* `antialiased`, `antialiased-2`, `z-antialiased-2`, `antialiased-edges` and `antialiased-edges-2` (one long edge at a time, of each kind: 80 and 517 of their 6,000 or so fringe pixels each one off), `antialiased-whole` (edges and
 lines through pixel centres, and the alpha test), `game-primitives`, and PS2SDK's cube as a
 whole frame. With ABE and an alpha of its own, where only which pixels are drawn shows, every
 pixel of the first two but 4 matches; the coverage itself is right in most pixels and a step
@@ -673,10 +696,12 @@ though FINISH arrives.
 - **Texture coordinates off by one in a few pixels,** under bilinear filtering and the region
   modes.
 - **Z, fog and texture coordinates along lines.**
-- **AA1's coverage to its last step.** The fringe of a steep edge that is its triangle's
-  tallest, and of a shallow one that isn't, is a rule ("Antialiasing"), short of a few u at its
-  start; the other edges', the ends and corners, lines, and edges exactly through pixel
-  centres are open; whether an AA1 line's pixels are tested against Z.
+- **AA1's coverage to its last step.** Each of a triangle's four kinds of edge has a measured
+  rule ("Antialiasing"). Open in them: the small step across from the opposite vertex on a
+  steep edge that isn't the tallest, which end a shallow tallest edge's line starts from when
+  the third vertex isn't beyond its outer end, and a few u at the blocks' start. Open beside
+  them: the ends and corners, lines, edges exactly through pixel centres, and whether an AA1
+  line's pixels are tested against Z.
 - **Why a read back stops working after sprites drawn past the window's right edge.**
 - **PAL's and 240p's timing,** untested.
 - **A second console.** Every table and constant here is one GS's.

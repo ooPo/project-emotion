@@ -774,6 +774,46 @@ int stepped_coverage(int64_t fx, int64_t fy, int64_t ex, int64_t ey, bool steep,
     return int(clamp(floor_divide(covered, 16), int64_t(0), int64_t(128)));
 }
 
+// The same for a steep edge that isn't the triangle's tallest, whose opposite vertex is at row
+// third_y and which runs `my` sixteenths of rows: the software renderer's minor_coverage().
+int minor_coverage(int64_t fx, int64_t fy, int64_t ex, int64_t ey, int64_t my, int64_t third_y,
+                   int x, int y) {
+    const bool inward_positive = -ey > 0;
+    const int64_t top_x = ey > 0 ? fx : fx + ex, top_y = ey > 0 ? fy : fy + ey;
+    const int64_t dx = ey > 0 ? ex : -ex;
+    const bool upper = third_y > top_y;
+    const bool outer_is_top = (dx > 0) == inward_positive;
+    const int64_t size = (dx < 0 ? -dx : dx) * (int64_t(1) << 17);
+    const int64_t whole = outer_is_top != upper ? (2 * size + my) / (2 * my) : size / my;
+    const int64_t slope = dx < 0 ? -whole : whole;
+    const int64_t start = top_x * (int64_t(1) << 17) +
+                          floor_divide((third_y - top_y) * dx * (int64_t(1) << 17), my) +
+                          (inward_positive ? 48 : -48);
+    const int64_t down = floor_divide(slope, 64) * 64, up = -floor_divide(-slope, 64) * 64;
+    const int row = upper ? y | 1 : y & ~1;
+    int64_t line = start + (int64_t(row) * 16 - third_y) * slope;
+    if (y != row) {
+        line += upper ? -(inward_positive ? down : up) * 16 : (inward_positive ? up : down) * 16;
+    }
+    const int64_t covered = inward_positive ? 2048 * (int64_t(x) + 1) + floor_divide(-line, 1024)
+                                            : floor_divide(line, 1024) - 2048 * (int64_t(x) - 1);
+    return int(clamp(floor_divide(covered, 16), int64_t(0), int64_t(128)));
+}
+
+// And for a shallow edge that is the tallest: the software renderer's tall_coverage().
+int tall_coverage(int64_t fx, int64_t fy, int64_t ex, int64_t ey, int64_t major, int x, int y) {
+    const bool inward_positive = ex > 0;
+    const int64_t dy = ex > 0 ? ey : -ey;
+    const int64_t whole = (dy < 0 ? -dy : dy) * (int64_t(1) << 17) / major;
+    const int64_t slope = dy < 0 ? -whole : whole;
+    const bool from_is_inner = (ey < 0) == inward_positive;
+    const int64_t inner_x = from_is_inner ? fx : fx + ex, inner_y = from_is_inner ? fy : fy + ey;
+    const int64_t line = inner_y * (int64_t(1) << 17) + (int64_t(x) * 16 - inner_x) * slope;
+    const int64_t covered = inward_positive ? 2048 * (int64_t(y) + 1) + floor_divide(-line, 1024)
+                                            : floor_divide(line, 1024) - 2048 * (int64_t(y) - 1);
+    return int(clamp(floor_divide(covered, 16), int64_t(0), int64_t(128)));
+}
+
 // AA1's coverage of a pixel outside a triangle, of 128, as the software renderer's
 // draw_antialiased(): for each edge, the pixel nearest outside it across its minor axis, at each
 // place along its major axis a pixel past each end, where the pixel passes the other two edges'
@@ -817,11 +857,15 @@ int fringe_coverage(Primitive p, int x, int y) {
             continue;
         }
         beside = true;
-        // A steep edge that's the triangle's tallest and a shallow one that isn't are stepped;
-        // the others go by their distance.
-        coverage = min(coverage, steep == (my == most_y - least_y)
-                                     ? int64_t(stepped_coverage(fx, fy, ex, ey, steep, major, x, y))
-                                     : floor_divide(2048 * major + 128 * inside, 16 * major));
+        // Each kind of edge steps its own way: a steep edge that's the triangle's tallest and a
+        // shallow one that isn't in blocks, a steep one that isn't from the opposite vertex's
+        // row, a shallow one that is from its inner end.
+        const bool tallest = my == most_y - least_y;
+        const int64_t third_y = p.edges[next * 4 + 3];
+        coverage = min(coverage,
+                       int64_t(steep == tallest ? stepped_coverage(fx, fy, ex, ey, steep, major, x, y)
+                               : steep ? minor_coverage(fx, fy, ex, ey, my, third_y, x, y)
+                                       : tall_coverage(fx, fy, ex, ey, major, x, y)));
     }
     return beside ? int(coverage) : -1;
 }

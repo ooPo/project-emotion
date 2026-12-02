@@ -3703,3 +3703,25 @@ console steps those some other way. The emulator uses the rule where it holds: `
 A lesson for the probes: a long edge alone says nothing of which edges share its rule. The
 whole-triangle set, classed by edge, is what showed where to use it.
 
+### AA1 steps each kind of edge its own way, and one from a vertex that isn't on it
+
+*Measured, 2026-12-02* ([gs-hardware.md](hardware/gs-hardware.md#antialiasing)). The two
+kinds of edge the blocks' rule didn't fit have rules of their own. A shallow edge that's the
+triangle's tallest is the plainest of all: one line from its inner end, the slope cut toward
+0. A steep edge that isn't the tallest pairs its rows from the middle vertex and rounds its
+slope one way or the other by which of its ends is outermost.
+
+What wasn't expected is where that steep edge's line is exact: at the row of the triangle's
+opposite vertex, hundreds of rows off the edge's own end. Random edges had only shown starts
+scattered by half a pixel's two-thousandth either way. Holding one edge still and moving the
+third vertex alone, up frame by frame and across band by band, turned the scatter into two
+straight lines: the slope's rounding times the rows from that vertex, and a much smaller
+step for each pixel across from it, which depends on the edge's height and isn't explained.
+
+With all four kinds in, `antialiased` is 80 pixels off, `antialiased-2` 459,
+`antialiased-whole` 543 and `game-primitives` 344; on whole triangles 64 pixels across, 337
+of 14,919 fringe pixels differ where 582 did under distance alone for the two kinds.
+
+The probe lesson again, sharper: when a value scatters across random cases, fix the case and
+move one input.
+
