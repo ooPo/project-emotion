@@ -30,6 +30,17 @@ for frame in range(frames):
             b = (xa + dx, H * 16 + r.randrange(-16, 64))
             far = (x0 + 400) * 16 if side == "left" else (x0 - 400) * 16
             third = (far, r.randrange(100 * 16, 156 * 16))
+        elif kind == "exact":
+            # Slopes the console holds exactly: 4,096 sixteenths of rows down and a whole number
+            # of sixteenths across, so that only where the stepping starts is left to find.
+            x0 = band * 64
+            gp.scissor(c, x0, 0, x0 + 63, H - 1)
+            dx = r.choice([-1, 1]) * r.randrange(20, 400)
+            xa = (x0 + 32) * 16 + r.randrange(-64, 64) - dx // 2
+            a = (xa, r.randrange(-64, 16))
+            b = (xa + dx, a[1] + 4096)
+            far = (x0 + 400) * 16 if side == "left" else (x0 - 400) * 16
+            third = (far, r.randrange(100 * 16, 156 * 16))
         elif kind == "steep":
             x0 = band * 64
             gp.scissor(c, x0, 0, x0 + 63, H - 1)

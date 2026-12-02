@@ -541,13 +541,23 @@ steep edge:
   (X − 2048·(px − 1) + k) >> 4: a column's centre counts as k/2048 of a pixel left of where it
   is. Groups start at an even column: for a left edge the column of the edge's least x, or the
   next if that's odd; for a right edge, likewise from the column after its greatest x.
+- **An edge 4,096 sixteenths high has no k.** On 48 edges exactly 256 rows high, whose slopes
+  the console holds exactly, every fringe pixel is met with k left out and not with it; an
+  edge 4,097 high has it. So the column's shortfall looks like a division's leftover: a pixel
+  across is the height times its reciprocal, which comes to 2,047/2,048 cut down unless the
+  height is a power of two. Only 4,096 has been tried.
 - **Where the stepping starts isn't settled.** Each edge needs its x a little under the true
   line's, and with the best start for each edge the three rules above give every fringe pixel
   of 48 upright and nearly upright edges (11,904) and 11,863 of 11,904 on 48 steep ones;
   11,864 of 11,904 on right edges. With no start fitted, taking the true x at the edge's
   outermost vertex (the least x of a left edge, the greatest of a right one) less 64/2^17 or
   so, they give 98% of the steep edges' and 97% of the upright ones'. A start anchored at the
-  upper vertex fits edges that lean one way and not the other.
+  upper vertex fits edges that lean one way and not the other. On the edges 4,096 high, where
+  the slope is exact and the anchor can't matter, X is the true x's 1/2^11 rounded up on most
+  edges, one more on a few, and never under it: about two units above where the other edges'
+  starts sit. Since k's reset every four columns is all that's measured of it, a k that runs
+  2 to 5 would say the same as a start two units lower, and that may be the one rule behind
+  both.
 
 A shallow edge isn't the same turned on its side. Pairs of columns and groups of four rows
 gain nothing there. What does: the edge's y stepped four columns at a time by four times the
