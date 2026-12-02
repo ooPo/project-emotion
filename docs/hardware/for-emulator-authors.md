@@ -254,7 +254,8 @@ product adds as zero, and only an overflowing product takes over.
   read as zero.
 - **Check:** `scripts/fpu-probe --set arithmetic`, 59,250 cases.
 - **Open:** the multiplier's rule. A truncated Booth multiplier comes close
-  (`experiments/models/fpu-mul-booth.py`), and this emulator still multiplies exactly.
+  (`experiments/models/fpu-mul-booth.py`), its rows are added in groups of three that lose
+  carries where they meet (`fpu-mul-rows.py`), and this emulator still multiplies exactly.
 
 ### XGKICK reads its packet as it goes
 

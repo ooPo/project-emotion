@@ -117,8 +117,11 @@ the "Open" section of its page in `hardware/`.
     the performance counters' events other than cycles, and their overflow exception
     ([ee-hardware.md](hardware/ee-hardware.md#the-performance-counters)); the multiplier's last bit, in the FPU and the VUs alike, 18 lines of
     `cpu/ee_fpu/muldiv` and 3,675 of `fpu-arithmetic`'s 59,250 results: a Booth model in
-    `experiments/models/fpu-mul-booth.py` gives 96% of the hardest cases, and wants
-    finishing, and its cost measured, before the emulator's exact multiply gives way to it.
+    `experiments/models/fpu-mul-booth.py` gives 96% of the hardest cases, and
+    `fpu-mul-rows.py` every product of one or two rows by adding the rows in groups. What
+    joins the groups is the part to find, with products of three and four rows asked the
+    same way and a carry-save tree tried against them; then its cost measured, before the
+    emulator's exact multiply gives way to it.
   - VU0's control registers: a reset through FBRST clearing the enable bits three pairs of
     EE instructions later, as measured, where the emulator clears them at once (what's left
     of `cpu/vu0_macro/transfer`); a forced break of a running program; and what TPC holds

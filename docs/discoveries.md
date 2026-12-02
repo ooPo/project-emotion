@@ -3607,6 +3607,27 @@ read to see 37 cycles pass: the bits were still set. It counts the EE's pipeline
 not the clock. The emulator has cycles and no count of pairs, so it still clears them with
 the write, and the 30 results that show the delay stay listed as misses.
 
+### The multiplier, a few rows at a time
+
+*Measured, 2026-12-02* ([ee-hardware.md](hardware/ee-hardware.md#instructions),
+`experiments/models/fpu-mul-rows.py`). Fitting the Booth model to products with every row
+at work had stalled at 96%: a column to cut each row at, fitted row by row, moved nothing.
+What moved it was asking for less. A second operand with one or two Booth digits below its
+top leaves one or two rows at work, and a first operand chosen so the product ends just
+above a step makes the result's last bit say how much those rows lost.
+
+Every pair came out exact under a rule the whole products had hidden: the rows are added
+in threes, and where two groups meet the low columns of one don't carry into the other.
+Triples then showed digit 7's missing 1 isn't missing. It is dropped alone and kept when a
+lost carry arrives with it, as two inputs to an adder whose sum bit isn't kept.
+
+Two things I got wrong on the way. Cutting a running total at a column changes nothing by
+itself, since only a carry that fails to form can change the result, and I scored a dozen
+variants that were the same model before seeing it. And the grouped rule, exact on 45,000
+products of one and two rows, does no better than the old one on whole products: fitting
+the parts well says little about how they're joined. The tree isn't found, and the
+emulator still multiplies exactly.
+
 ## Still unexplained
 
 Each part's open questions are kept with what's known of it:

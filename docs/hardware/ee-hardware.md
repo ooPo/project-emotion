@@ -173,6 +173,20 @@ The FPU isn't IEEE 754:
   2,986 of 3,000 with 1.0 first and 38,538 of 40,000 products chosen to sit just above a
   step, so it's close and not complete. **The emulator multiplies exactly,** and so differs
   in those.
+- **The multiplier adds its rows in groups, and a carry between groups can be lost.**
+  *Measured* (`experiments/models/fpu-mul-rows.py`, 107,000 products whose second operand
+  has one, two or three Booth digits below its top, so only those rows are at work, each
+  chosen to end just above a step). Rows 1 to 3 lose between them only what's below column
+  12, and so do rows 4 to 6. Row 0 with any of rows 1 to 3 loses column 12 too, and rows 0
+  to 3 with any of 4 to 6 lose columns 12 and 13: where two groups meet, the low columns
+  of one don't carry into the other. Row 0, plus rows 1 to 3 cut at column 13, plus rows 4
+  to 6 cut at column 14, plus the rest, gives all 29,920 products of two rows, where every
+  row cut at column 12 gives 28,452. Three rows from different groups break it in 175 of
+  62,208, the console losing less each time: digit 7's 1 at column 14 is dropped when its
+  row is alone, and kept when a carry out of columns 12 and 13 is lost beside it, the two
+  coming through as one at column 15. With every row at work the grouped sum is no better
+  than the plain one, 38,466 of the 40,000 against 38,538, so the tree that joins the
+  groups isn't found.
 
 ## Memory
 
