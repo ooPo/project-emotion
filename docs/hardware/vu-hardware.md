@@ -401,7 +401,9 @@ truncated quotient in half, SQRT in a quarter and RSQRT in half (`values-div`, `
   divisor does, w′ = 2w − q(S + q·2^-(j+2)) for w = 2^j(X − S²)/2, and the digit taken from
   the division's table as it stands, fitted to quotients alone, 127,424 of 128,000 of a
   console's roots come out, 99.6% (`sqrt-table.cpp`). So it's one unit with one way of
-  choosing, and what's learnt of either serves both.
+  choosing, and what's learnt of either serves both. Learning on roots and quotients
+  together changes four entries and gains three roots in 64,000 kept back: the table has
+  what its form can hold, and the rest is something its index lacks.
 - **Two readings of why the last digit counts didn't hold.** A divider that takes several
   digits from one look at its words, carrying its estimate between looks with a short adder
   (`groups.cpp`), and one that picks each digit from the three words going into the adder
