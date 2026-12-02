@@ -13,8 +13,8 @@ top 24 bits taken.
 
 The model isn't the whole of it: of the pairs just above a step it gives 38,538 of 40,000.
 Where it's wrong the console mostly lost less than the model when digit 7 is negative, and a
-little more (up to 2^13 of the 47-bit product) otherwise. Not in the emulator, which multiplies
-exactly: see docs/plan.md.
+little more (up to 2^13 of the 47-bit product) otherwise. In the emulator since 2026-12-02, as
+a fit (ps2_float::multiplier_loss).
 fpu-mul-rows.py takes it further, a few rows at a time.
 
 Data, asked of the console through efu_ask.ask_fpu("mul", ...) by ask() below when missing:

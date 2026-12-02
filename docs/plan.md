@@ -69,7 +69,7 @@ All are built as far as the table says; what each left undone is under "Open" be
 | M7 | Speed and extensions | The EE JIT, held to the interpreter by differential tests |
 | M8 | The PS2 as a network | Units on their own clocks that meet only at links, in place of a global clock ([history/starting-over.md](history/starting-over.md)) |
 | M9 | Several times real speed | The VU JIT, the Vulkan GS, linked blocks, the IR and its AArch64 back end, VU1's programs compiled whole, the realtime machine and its ten licences ([speed.md](speed.md)) |
-| M10 | Held to the hardware | Probes for the GS, GIF, VIF, VUs, IPU, IOP, SPU2 and the CPUs' timing, 284 suites of the console's answers kept, 194 matched fully ([accuracy-status.md](accuracy-status.md)) |
+| M10 | Held to the hardware | Probes for the GS, GIF, VIF, VUs, IPU, IOP, SPU2 and the CPUs' timing, 285 suites of the console's answers kept, 196 matched fully ([accuracy-status.md](accuracy-status.md)) |
 | M11 | Three layers | The reference, the playable emulator held to it by outcomes, and the EE's measured timing ([layers.md](layers.md)) |
 
 ## Open
@@ -80,7 +80,7 @@ the "Open" section of its page in `hardware/`.
 
 **Accuracy, which comes first:**
 
-- The 90 suites that don't match the console fully: 51 of the GS's drawing, 17 of the VUs', 4
+- The 89 suites that don't match the console fully: 51 of the GS's drawing, 16 of the VUs', 4
   of the IPU's, and the rest.
 - Two places a second implementation showed this emulator behind the console
   ([pcsx2-compared.md](hardware/pcsx2-compared.md)): AA1's coverage, whose last step is still
@@ -110,7 +110,7 @@ the "Open" section of its page in `hardware/`.
   `ee_timing` tests within tolerance), DMA stall control, what `0x1000F1xx` and `0x1000F4xx` do,
   DMACINTEN's reset value; the IOP's timer gates.
 - The display registers, whose output can't be read back over ps2link.
-- What ps2autotests found on 2026-12-02 (`scripts/autotests`: of its 78 tests, 73 give the PS2's
+- What ps2autotests found on 2026-12-02 (`scripts/autotests`: of its 78 tests, 74 give the PS2's
   output in the reference and 2 more all but that console's revision number; none of the 23
   for the IOP differs):
   - The EE: ten of 120 measured cases of branches in each other's delay slots that three
@@ -119,13 +119,11 @@ the "Open" section of its page in `hardware/`.
     by more than position, by the code's address and by any FPU instruction just before,
     and that asking further can hang the console: left as measured;
     the performance counters' mispredicted branch and event 4, their overflow exception, and the four instructions that issue past a stop (the reference counts the rest since 2026-12-02)
-    ([ee-hardware.md](hardware/ee-hardware.md#the-performance-counters)); the multiplier's last bit, in the FPU and the VUs alike, 18 lines of
-    `cpu/ee_fpu/muldiv` and 3,675 of `fpu-arithmetic`'s 59,250 results: a Booth model in
-    `experiments/models/fpu-mul-booth.py` gives 96% of the hardest cases, and
-    `fpu-mul-rows.py` every product of one or two rows by adding the rows in groups. What
-    joins the groups is the part to find, with products of three and four rows asked the
-    same way and a carry-save tree tried against them; then its cost measured, before the
-    emulator's exact multiply gives way to it.
+    ([ee-hardware.md](hardware/ee-hardware.md#the-performance-counters)); the multiplier's last bit, in the FPU and the VUs alike: the emulator multiplies by the Booth model of
+    `experiments/models/fpu-mul-booth.py` since 2026-12-02, as a fit, 157 of
+    `fpu-arithmetic`'s 59,250 results off where the exact product left 3,675, and
+    `cpu/ee_fpu/muldiv` whole. What joins the rows' groups is still the part to find
+    (`fpu-mul-rows.py`, and `experiments/2026-12-02/multiplier` for what didn't help).
   - VU0's control registers: a forced break of a running program; and what TPC holds
     after either
     ([vu-hardware.md](hardware/vu-hardware.md#the-control-registers-by-cfc2-and-ctc2)).

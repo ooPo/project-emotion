@@ -1066,26 +1066,28 @@ u32 bits_of(float value) {
     return std::bit_cast<u32>(value);
 }
 
-// The sum of k[i] * t^powers[i] in PS2 arithmetic, each power by repeated multiplication and the
-// terms added from the lowest: ESIN this way matches a PS2 in 479 of 480 results (vu-probe's
-// values-esin), where nesting the products or the host's arithmetic gets fewer than half.
-u32 series(u32 t, const float* k, const int* powers, int terms) {
+// Which operand of a product comes first matters on a PS2, whose multiplier loses a little by
+// the second's bits (ps2_float::multiplier_loss), and the EFU's results say which way round
+// its products go: a power times a lower power to step up, and in a term the power times the
+// coefficient, but for EATAN (experiments/2026-12-02/multiplier).
+
+// ESIN: S1 x + S2 x^3 + ... + S5 x^9 in PS2 arithmetic, each power the last times x squared,
+// the terms added from the lowest. All 480 of vu-probe's values-esin come out a console's.
+u32 sine(u32 x) {
     using namespace ps2_float;
+    static constexpr float k[] = {1.0f, -0.166666567325592f, 0.008333025500178f,
+                                  -0.000198074136279f, 0.000002601886990f};
+    const u32 squared = multiply(x, x).value;
     u32 sum = 0;
-    for (int i = 0; i < terms; ++i) {
-        u32 power = 0x3F800000;
-        for (int j = 0; j < powers[i]; ++j) {
-            power = multiply(power, t).value;
-        }
-        sum = add(sum, multiply(bits_of(k[i]), power).value).value;
+    u32 power = x;
+    for (const float coefficient : k) {
+        sum = add(sum, multiply(power, bits_of(coefficient)).value).value;
+        power = multiply(power, squared).value;
     }
     return sum;
 }
 
 // The EFU's series, as the VU manual gives them.
-constexpr float sin_k[] = {1.0f, -0.166666567325592f, 0.008333025500178f, -0.000198074136279f,
-                           0.000002601886990f};
-constexpr int sin_p[] = {1, 3, 5, 7, 9};
 constexpr float exp_k[] = {1.0f,
                            0.249998688697815f,
                            0.031257584691048f,
@@ -1099,7 +1101,7 @@ constexpr float exp_k[] = {1.0f,
 // power the last times t squared, in PS2 arithmetic. The terms are added from the lowest up to
 // the seventh, then pi/4, then the eighth term last of all, as EEXP adds its one before its
 // last term: of every order of adding the nine parts one at a time, that gives the most of a
-// console's results at t set exactly, 1,892 of 2,075 (experiments/2026-12-02/efu/
+// console's results at t set exactly, 2,074 of 2,075 (experiments/2026-12-02/efu/
 // eatan-chains.cpp, on experiments/models/eatan-grid.py's answers). The constants are the
 // manual's but for pi/4, which a PS2 holds a step lower, cut and not rounded: EATAN(1), where
 // t is 0, is 0x3F490FDA.
@@ -1113,11 +1115,13 @@ u32 arctangent(u32 y, u32 x) {
     u32 sum = 0;
     u32 power = t;
     for (int i = 0; i < 7; ++i) {
+        // The coefficient comes first in these terms and the power first in the last, and t
+        // cubed is t squared times t: the one choice of all 32,768 that gives 2,074.
         sum = add(sum, multiply(k[i], power).value).value;
-        power = multiply(power, squared).value;
+        power = i == 0 ? multiply(squared, power).value : multiply(power, squared).value;
     }
     sum = add(sum, quarter_pi).value;
-    return add(sum, multiply(k[7], power).value).value;
+    return add(sum, multiply(power, k[7]).value).value;
 }
 
 } // namespace
@@ -1152,22 +1156,23 @@ void VuCore::execute_efu(VuLowerOp op, u32 raw) {
     case Op::Esqrt: result = square_root(field).value; break;                           // ESQRT
     case Op::Ersqrt: result = reciprocal_square_root(one, field).value; break;          // ERSQRT
     case Op::Ercpr: result = divide(one, field).value; break;                           // ERCPR
-    case Op::Esin: result = series(field, sin_k, sin_p, 5); break;                      // ESIN
+    case Op::Esin: result = sine(field); break;                                         // ESIN
     case Op::Eatan: result = arctangent(field, 0x3F800000); break;                      // EATAN
     case Op::Eexp: {                                                                    // EEXP
         // 1 / (1 + E1 x + ... + E6 x^6)^4 as a console works it out: the terms from E1 x to
         // E5 x^5, each power the last times x, then the one, then E6 x^6 last of all, the sum
         // squared twice, and the divider's reciprocal. Of every way of adding the seven parts
-        // in pairs, that one gives 5,779 of 5,788 sums a console's results pick out, and
-        // 5,779 of its 6,000 results (experiments/2026-12-02/efu/eexp-trees.cpp).
+        // in pairs, that one gives nearly every sum a console's results pick out
+        // (experiments/2026-12-02/efu/eexp-trees.cpp): 5,993 of 6,000 results are this sum's
+        // reciprocal, cut or a step more, and the divider's fit gets 5,796 of them.
         u32 sum = 0;
         u32 power = field;
         for (int i = 1; i < 6; ++i) {
-            sum = add(sum, multiply(bits_of(exp_k[i]), power).value).value;
+            sum = add(sum, multiply(power, bits_of(exp_k[i])).value).value;
             power = multiply(power, field).value;
         }
         sum = add(sum, one).value;
-        sum = add(sum, multiply(bits_of(exp_k[6]), power).value).value;
+        sum = add(sum, multiply(power, bits_of(exp_k[6])).value).value;
         const u32 squared = multiply(sum, sum).value;
         result = divide(one, multiply(squared, squared).value).value;
         break;

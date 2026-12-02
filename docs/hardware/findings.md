@@ -2,11 +2,11 @@
 
 Every finding of the hardware pages, a line each, under the section that has it. Written by `scripts/hardware-index` from the pages themselves: don't edit it by hand. What isn't understood is in each page's "Open" list, and which findings were looked for elsewhere is in [README.md](README.md#what-was-looked-for-elsewhere).
 
-309 findings in all.
+311 findings in all.
 
 ## The EE
 
-[ee-hardware.md](ee-hardware.md), 46 findings.
+[ee-hardware.md](ee-hardware.md), 47 findings.
 
 **[Identity and reset](ee-hardware.md#identity-and-reset)**
 - PRId and FCR0 both read `0x2E20`
@@ -38,6 +38,7 @@ Every finding of the hardware pages, a line each, under the section that has it.
 - Addition keeps one guard bit
 - A sum that underflows keeps its fraction
 - `MUL.S` isn't the exact product cut short
+- With 1.0 first, which digits are negative decides it, without exception
 - The multiplier adds its rows in groups, and a carry between groups can be lost
 
 **[Memory](ee-hardware.md#memory)**
@@ -74,7 +75,7 @@ Every finding of the hardware pages, a line each, under the section that has it.
 
 ## The vector units
 
-[vu-hardware.md](vu-hardware.md), 40 findings.
+[vu-hardware.md](vu-hardware.md), 41 findings.
 
 **[The units](vu-hardware.md#the-units)**
 - VU0 and VU1 differ in their memory and how they're fed
@@ -111,6 +112,7 @@ Every finding of the hardware pages, a line each, under the section that has it.
 **[The EFU's results](vu-hardware.md#the-efus-results)**
 - Sums are PS2 arithmetic, rounding toward zero
 - ESIN is the manual's series
+- Which operand of a product comes first shows, and the EFU's results say which
 - EEXP is the manual's series with the one added before its last term
 - Divisions and roots are the divider's
 - EATAN is the manual's series, with π/4 a step lower, added before the last term

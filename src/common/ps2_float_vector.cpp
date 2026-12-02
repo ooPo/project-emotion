@@ -142,9 +142,31 @@ AVX2 Results4 multiply_avx2(const Lanes& a_lanes, const Lanes& b_lanes) {
     // product shifted down by 23 fits in 25 bits, its top bit saying whether it carried.
     const __m128i ma = mantissa_of(a);
     const __m128i mb = mantissa_of(b);
-    const __m128i even = _mm_srli_epi64(_mm_mul_epu32(ma, mb), 23);
-    const __m128i odd =
-        _mm_srli_epi64(_mm_mul_epu32(_mm_srli_epi64(ma, 32), _mm_srli_epi64(mb, 32)), 23);
+    __m128i even_whole = _mm_mul_epu32(ma, mb);
+    __m128i odd_whole = _mm_mul_epu32(_mm_srli_epi64(ma, 32), _mm_srli_epi64(mb, 32));
+
+    // What the multiplier's rows lose (multiplier_loss) shows only where a product's low 23
+    // bits are under the most it can be: those lanes get it taken off, one at a time.
+    const __m128i low_bits = _mm_set1_epi64x(0x7FFFFF);
+    const __m128i most = _mm_set1_epi64x(multiplier_most_lost);
+    const __m128i near =
+        _mm_or_si128(_mm_srli_epi64(_mm_cmpgt_epi64(most, _mm_and_si128(even_whole, low_bits)), 32),
+                     _mm_slli_epi64(_mm_cmpgt_epi64(most, _mm_and_si128(odd_whole, low_bits)), 32));
+    if (!_mm_testz_si128(near, near)) [[unlikely]] {
+        const u32 lanes = lane_mask(near);
+        Lanes lost{};
+        for (u32 lane = 0; lane < 4; ++lane) {
+            if ((lanes >> lane) & 1) {
+                lost[lane] = multiplier_loss(detail::mantissa(a_lanes[lane]),
+                                             detail::mantissa(b_lanes[lane]));
+            }
+        }
+        const __m128i loss = load(lost);
+        even_whole = _mm_sub_epi64(even_whole, _mm_and_si128(loss, _mm_set1_epi64x(0xFFFFFFFF)));
+        odd_whole = _mm_sub_epi64(odd_whole, _mm_srli_epi64(loss, 32));
+    }
+    const __m128i even = _mm_srli_epi64(even_whole, 23);
+    const __m128i odd = _mm_srli_epi64(odd_whole, 23);
     const __m128i product = _mm_or_si128(even, _mm_slli_epi64(odd, 32));
 
     const __m128i carried = _mm_srli_epi32(product, 24);

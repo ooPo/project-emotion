@@ -255,7 +255,9 @@ product adds as zero, and only an overflowing product takes over.
 - **Check:** `scripts/fpu-probe --set arithmetic`, 59,250 cases.
 - **Open:** the multiplier's rule. A truncated Booth multiplier comes close
   (`experiments/models/fpu-mul-booth.py`), its rows are added in groups of three that lose
-  carries where they meet (`fpu-mul-rows.py`), and this emulator still multiplies exactly.
+  carries where they meet (`fpu-mul-rows.py`); this emulator multiplies by the first, as a
+  fit. In the VUs the second operand, whose bits decide the loss, is VF[ft], its broadcast
+  lane, Q or I (`vu-probe`'s `mul-orders`).
 
 ### XGKICK reads its packet as it goes
 

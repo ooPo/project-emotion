@@ -1,6 +1,6 @@
 # Accuracy status
 
-Written by `scripts/accuracy-status` on 2026-12-02, at commit `316908c`. Don't edit it by hand: run the script again. [accuracy-testing.md](accuracy-testing.md) says how probes are made and what these numbers mean; [tests/hardware/README.md](../tests/hardware/README.md) describes each probe and its files.
+Written by `scripts/accuracy-status` on 2026-12-02, at commit `b7e4b9f`. Don't edit it by hand: run the script again. [accuracy-testing.md](accuracy-testing.md) says how probes are made and what these numbers mean; [tests/hardware/README.md](../tests/hardware/README.md) describes each probe and its files.
 
 Every row is a suite whose answers from a real PS2 are kept in `tests/hardware/results`, replayed through the emulator's reference (`--reference`: the EE and VUs interpreted, the EE's measured timing, exact floats, the GS drawing on the CPU) and compared value by value. "Differ" counts what the emulator gets wrong, in the suite's own unit; many are known and written up as open in the hardware docs.
 
@@ -13,12 +13,12 @@ Checked with the JIT and the Vulkan renderer on 2026-12-02: identical on every s
 | GS drawing | 145 | 94 | 64% | 145 | 100% |
 | Whole GS frames | 3 | 1 | 33% | 3 | 100% |
 | GIF | 10 | 9 | 90% | 9 | 90% |
-| VUs | 53 | 36 | 67% | 39 | 73% |
+| VUs | 54 | 38 | 70% | 40 | 74% |
 | IPU | 31 | 27 | 87% | 29 | 93% |
 | VIF | 18 | 13 | 72% | 13 | 72% |
 | IOP | 13 | 9 | 69% | 9 | 69% |
-| CPUs | 11 | 5 | 45% | 6 | 54% |
-| **All** | **284** | **194** | **68%** | **253** | **89%** |
+| CPUs | 11 | 5 | 45% | 7 | 63% |
+| **All** | **285** | **196** | **68%** | **255** | **89%** |
 
 "99% or more" counts the suites where at least 99 of every 100 values match, the full matches among them. A suite's unit is its own (pixels, registers, samples), so the share says how many suites are close, not how many values.
 
@@ -218,6 +218,7 @@ Measures Q and P latencies, flags' delays, hazards, random numbers, the EFU's re
 | `integer-loads` | ✓ all 48 cases |
 | `integer-loads-2` | ✓ all 120 cases |
 | `lengths` | ✓ all 4 rounds' costs within 0.05 cycles |
+| `mul-orders` | ✓ all 24 cases |
 | `p-eatan` | ✓ all 64 gaps |
 | `p-eatanxy` | ✓ all 64 gaps |
 | `p-eatanxz` | ✓ all 64 gaps |
@@ -239,14 +240,14 @@ Measures Q and P latencies, flags' delays, hazards, random numbers, the EFU's re
 | `values-eatan` | 3 of 480 results differ (99.38% match) |
 | `values-eatanxy` | 1 of 480 results differ (99.79% match) |
 | `values-eatanxz` | 6 of 480 results differ (98.75% match) |
-| `values-eexp` | 11 of 480 results differ (97.71% match) |
+| `values-eexp` | 10 of 480 results differ (97.92% match) |
 | `values-eleng` | 27 of 480 results differ (94.38% match) |
 | `values-ercpr` | 11 of 480 results differ (97.71% match) |
 | `values-erleng` | 35 of 480 results differ (92.71% match) |
-| `values-ersadd` | 15 of 480 results differ (96.88% match) |
+| `values-ersadd` | 16 of 480 results differ (96.67% match) |
 | `values-ersqrt` | 24 of 480 results differ (95.00% match) |
 | `values-esadd` | ✓ all 480 results |
-| `values-esin` | 1 of 480 results differ (99.79% match) |
+| `values-esin` | ✓ all 480 results |
 | `values-esqrt` | 26 of 480 results differ (94.58% match) |
 | `values-esum` | ✓ all 480 results |
 | `values-rsqrt` | 35 of 480 results differ (92.71% match) |
@@ -355,7 +356,7 @@ Measures the EE's and the IOP's own work, loops of an instruction or a few timed
 | `ee-timing` | 11 of 97 tests differ (88.66% match) |
 | `fcr` | ✓ all 288 results |
 | `fpu` | ✓ all 1,080 results |
-| `fpu-arithmetic` | 3,675 of 59,250 results differ (93.80% match) |
+| `fpu-arithmetic` | 157 of 59,250 results differ (99.74% match) |
 | `fpu-branch` | 10 of 244 results differ (95.90% match) |
 | `iop-timing` | 1 of 124 tests differ (99.19% match) |
 | `perf` | 15 of 221 results differ (93.21% match) |

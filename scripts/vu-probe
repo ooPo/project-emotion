@@ -430,6 +430,67 @@ def hazards():
     return programs, names
 
 
+I_BIT = 1 << 31
+MUL_ORDER_FORMS = [
+    # Each makes x * 1.0 or 1.0 * x in VF3's x lane, with VF1 all x, VF2 all 1.0, Q 1.0 and ACC's
+    # x, y and z zero. A PS2's multiplier loses a step by its second operand's bits, so x * 1.0
+    # is x and 1.0 * x mostly a step under: each form shows which of its operands is which.
+    ("MUL x, 1", lambda p: p.pair(LOWER_NOP, upper(0x2A, XYZW, 2, 1, 3))),
+    ("MUL 1, x", lambda p: p.pair(LOWER_NOP, upper(0x2A, XYZW, 1, 2, 3))),
+    ("MULbc x, 1", lambda p: p.pair(LOWER_NOP, upper(0x18, XYZW, 2, 1, 3))),
+    ("MULbc 1, x", lambda p: p.pair(LOWER_NOP, upper(0x18, XYZW, 1, 2, 3))),
+    ("MULq x, Q = 1", lambda p: p.pair(LOWER_NOP, upper(0x1C, XYZW, 0, 1, 3))),
+    ("MULi x, I = 1", lambda p: (p.pair(f(1.0), UPPER_NOP | I_BIT),
+                                 p.pair(LOWER_NOP, upper(0x1E, XYZW, 0, 1, 3)))),
+    ("MULi 1, I = x", lambda p: (p.pair(p.x, UPPER_NOP | I_BIT),
+                                 p.pair(LOWER_NOP, upper(0x1E, XYZW, 0, 2, 3)))),
+    ("MULA x, 1", lambda p: (p.pair(LOWER_NOP, upper(0x2BE, XYZW, 2, 1)),
+                             p.pair(LOWER_NOP, upper(0x29, X | Y | Z, 0, 0, 3)))),
+    ("MULA 1, x", lambda p: (p.pair(LOWER_NOP, upper(0x2BE, XYZW, 1, 2)),
+                             p.pair(LOWER_NOP, upper(0x29, X | Y | Z, 0, 0, 3)))),
+    ("MADD x, 1", lambda p: p.pair(LOWER_NOP, upper(0x29, X | Y | Z, 2, 1, 3))),
+    ("MADD 1, x", lambda p: p.pair(LOWER_NOP, upper(0x29, X | Y | Z, 1, 2, 3))),
+    ("MADDbc x, 1", lambda p: p.pair(LOWER_NOP, upper(0x08, X | Y | Z, 2, 1, 3))),
+    ("MADDbc 1, x", lambda p: p.pair(LOWER_NOP, upper(0x08, X | Y | Z, 1, 2, 3))),
+    ("MADDq x, Q = 1", lambda p: p.pair(LOWER_NOP, upper(0x21, X | Y | Z, 0, 1, 3))),
+    ("MSUB x, 1", lambda p: p.pair(LOWER_NOP, upper(0x2D, X | Y | Z, 2, 1, 3))),
+    ("MSUB 1, x", lambda p: p.pair(LOWER_NOP, upper(0x2D, X | Y | Z, 1, 2, 3))),
+    ("OPMULA x, 1", lambda p: (p.pair(LOWER_NOP, upper(0x2FE, X | Y | Z, 2, 1)),
+                               p.pair(LOWER_NOP, upper(0x29, X | Y | Z, 0, 0, 3)))),
+    ("OPMULA 1, x", lambda p: (p.pair(LOWER_NOP, upper(0x2FE, X | Y | Z, 1, 2)),
+                               p.pair(LOWER_NOP, upper(0x29, X | Y | Z, 0, 0, 3)))),
+    ("MULAq x, Q = 1", lambda p: (p.pair(LOWER_NOP, upper(0x1FC, XYZW, 0, 1)),
+                                  p.pair(LOWER_NOP, upper(0x29, X | Y | Z, 0, 0, 3)))),
+]
+MUL_ORDER_INPUTS = 24
+
+
+def mul_orders():
+    """Which operand of each multiplying instruction is the multiplier's second: x * 1.0 and
+    1.0 * x through MUL, MULbc, MULq, MULi, MULA, MADD, MSUB and OPMULA, for 24 values of x."""
+    import random
+    rng = random.Random("mul orders")
+    programs = []
+    for _ in range(MUL_ORDER_INPUTS):
+        p = Program()
+        p.x = (rng.randrange(120, 134) << 23) | rng.getrandbits(23)
+        p.quadword(0, [p.x] * 4)
+        p.quadword(1, [f(1.0)] * 4)
+        p.pair(lq(1, 0, 0))
+        p.pair(lq(2, 0, 1))
+        p.pair(div(2, 0, 2, 0))  # Q = 1.0 / 1.0
+        p.pair(WAITQ)
+        p.nops(4)
+        for n, (_, make) in enumerate(MUL_ORDER_FORMS):
+            p.pair(LOWER_NOP, upper(0x2BC, XYZW, 0, 0))  # ADDA: ACC = VF0 + VF0, zero but for w
+            make(p)
+            p.nops(4)
+            p.pair(sq(3, 0, OUT + n))
+        programs.append(p)
+    see = lambda memory: [word(memory, OUT + n) for n in range(len(MUL_ORDER_FORMS))]
+    return programs, see
+
+
 LENGTHS = 64
 LENGTH_ROUNDS = {
     "empty": lambda p: p.pair(),
@@ -697,6 +758,7 @@ for which in ["mac", "status", "clipping"]:
 SUITES["hazards"] = ("timing", hazards)
 SUITES["hazards-more"] = ("timing", hazards_more)
 SUITES["lengths"] = ("lengths", lengths)
+SUITES["mul-orders"] = ("values", mul_orders)
 SUITES["flags-after-wait"] = ("values", flags_after_wait)
 SUITES["random"] = ("values", random_numbers)
 SUITES["integer-loads"] = ("values", integer_loads)

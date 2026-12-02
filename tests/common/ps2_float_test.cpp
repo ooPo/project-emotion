@@ -132,19 +132,39 @@ TEST_CASE("a sum that underflows keeps its fraction") {
     CHECK(ps2_float::add(0x81AB6607, 0x01BB580B).value == 0x007F2040);
 }
 
-TEST_CASE("multiplication truncates exactly") {
+TEST_CASE("multiplication gives the product cut, or a step less where its rows lose it") {
     std::mt19937 random{1};
+    int lower = 0;
 
     for (int i = 0; i < 1'000'000; ++i) {
         const u32 a = random_value(random);
         const u32 b = random_value(random);
 
-        const u32 expected = toward_zero(as_double(a) * as_double(b));
+        const u32 exact = toward_zero(as_double(a) * as_double(b));
+        const u32 result = ps2_float::multiply(a, b).value;
 
-        if (ps2_float::multiply(a, b).value != expected) {
+        if (result != exact && (result + 1 != exact || exact == 0)) {
             FAIL("multiply " << a << " by " << b);
         }
+        lower += result != exact;
     }
+
+    // About one random product in a thousand, as on a PS2.
+    CHECK(lower > 500);
+    CHECK(lower < 5000);
+}
+
+TEST_CASE("1.0 times x is mostly a step under x, and x times 1.0 is x, as on a PS2") {
+    constexpr u32 one = 0x3F800000;
+
+    // A console's answers (fpu-arithmetic). The second operand's Booth digits make the rows,
+    // and a negative digit's row comes out low; the first operand only fills them.
+    CHECK(ps2_float::multiply(one, 0x3F800003).value == 0x3F800002); // Digit 0 is -1
+    CHECK(ps2_float::multiply(one, 0x3F808000).value == 0x3F807FFF); // Digit 7 is -2
+    CHECK(ps2_float::multiply(one, 0x3F802000).value == 0x3F802000); // Digit 6 is -2: exact
+    CHECK(ps2_float::multiply(one, 0x3F803000).value == 0x3F803000); // Digit 6 is -1: exact
+    CHECK(ps2_float::multiply(0x3F800003, one).value == 0x3F800003);
+    CHECK(ps2_float::multiply(0x3F803000, one).value == 0x3F803000);
 }
 
 TEST_CASE("division gives the quotient cut, or one more in its last place") {

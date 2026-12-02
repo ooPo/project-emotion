@@ -270,10 +270,21 @@ arithmetic.
 - **Sums are PS2 arithmetic, rounding toward zero.** ESADD, as x·x + y·y + z·z added in that
   order, and ESUM, x + y + z + w, match in all 480 results each, where the host's were 1 to 3
   in the last place out in most.
-- **ESIN is the manual's series,** x + S1·x³ + S2·x⁵ + S3·x⁷ + S4·x⁹ with the manual's
-  coefficients, each power by repeated multiplication and the terms added from the lowest, in
-  PS2 arithmetic: 479 of 480. Nested products (Horner's form) or the host's arithmetic get
-  fewer than half.
+- **ESIN is the manual's series,** S1·x + S2·x³ + S3·x⁵ + S4·x⁷ + S5·x⁹ with the manual's
+  coefficients, each power the last times x², the terms added from the lowest, in PS2
+  arithmetic: all 480. Nested products (Horner's form) or the host's arithmetic get fewer
+  than half.
+- **Which operand of a product comes first shows, and the EFU's results say which.** A PS2's
+  multiplier loses a little by its second operand's bits ([ee-hardware.md](ee-hardware.md#floating-point)),
+  so x × 1.0 is x and 1.0 × x mostly a step under. *Measured:* every multiplying instruction
+  of the VU takes VF[ft], its broadcast lane, Q or I as the second (`vu-probe`'s `mul-orders`:
+  MUL, MULbc, MULq, MULi, MULA, MADD, MADDbc, MADDq, MSUB, OPMULA and MULAq, 24 values of x
+  each way round). Inside the EFU, tried each way against a console's results
+  (`experiments/2026-12-02/multiplier`): a step up is the power times the lower power, so
+  x³ is x² × x in ESIN and EATAN; ESIN's and EEXP's first terms are the power times the
+  coefficient, x × S1 and x × E1; EATAN's first two terms are the coefficient times the
+  power and its last the power times the coefficient. The other terms' orders don't show in
+  the results kept.
 - **EEXP is the manual's series with the one added before its last term,**
   1 / (1 + E1·x + … + E6·x⁶)⁴: the terms from E1·x to E5·x⁵, each power the last times x,
   then the 1, then E6·x⁶ last of all; the sum squared twice, and the divider's reciprocal.
@@ -282,9 +293,9 @@ arithmetic.
   every way of adding the seven parts in pairs, 10,395 of them, that order alone gives nearly
   all, 5,779 (`experiments/2026-12-02/efu/eexp-trees.cpp`). With the 1 added after all six
   terms, the first reading, 617 sums are a step high. The manual's constants are the
-  console's: none a step either side does better. Of the 6,000 results, 5,779 come out
-  exactly; most of the rest are a step off, the divider's fit or the multiplier's last bit,
-  and EEXP at 4 and 8 are among them.
+  console's: none a step either side does better. With the multiplier's rows modelled and
+  each term the power times its coefficient, 5,993 of the 6,000 results are this sum's
+  reciprocal, cut or a step more; the divider's fit then gets 5,796 of them right.
 - **Divisions and roots are the divider's,** the unit DIV, SQRT and RSQRT use, with its rounding
   ("The divider", below): ERCPR gives what DIV gives for 1/x, ESQRT what SQRT gives and ERSQRT
   what RSQRT gives, in 4,000 inputs each without one difference, and the times agree, each the
@@ -303,13 +314,14 @@ arithmetic.
   *Measured* with EATANxy at y = 1 + t and x = 1 − t, which sets t exactly
   (`experiments/models/eatan-grid.py`), 2,075 values of t. Of every order of adding the nine
   parts one at a time, 181,440 of them, π/4 before the eighth term gives the most, 1,892
-  (`experiments/2026-12-02/efu/eatan-chains.cpp`): all 513 from −1/4 to 1/4, and 196 of 270
-  from −1 to −3/4, where the cancelling makes a step of the sum many steps of the result.
+  (`experiments/2026-12-02/efu/eatan-chains.cpp`) with products exact. With the multiplier's
+  rows modelled and each product the right way round, it's 2,074 of 2,075
+  (`experiments/2026-12-02/multiplier/efu-each.cpp`): one choice of the 32,768.
   With π/4 added after all eight terms, the reading until 2026-12-02, the results near
   t = −1 looked as if a PS2 kept more of the sum than a float; it doesn't.
-- **What's left of EATAN** is a step of the sum either way in 183 of those 2,075, half of them
-  beyond |t| = 3/4, and EATAN(0) is 230 × 2^-31 where this gives 231. The multiplier's last
-  bit is the likely part of it.
+- **What's left of EATAN** at t set exactly is one result: EATAN's at t = −1, 230 × 2^-31
+  where this gives 231. In the kept suites, where t comes from the divider, 3, 1 and 6 of 480
+  differ.
 
 ## The divider
 
@@ -459,13 +471,10 @@ console's polling and not VU0 ("VU0").
   ERSQRT, ERSADD, ERLENG, ESQRT and ELENG, and the EE FPU's DIV.S, SQRT.S and RSQRT.S, are the
   truncated result or one more, and which isn't known past a carry-save model that makes a
   PS2's exceptions and others besides.
-- **EATAN's and EEXP's last misses** ("The EFU's results"): a step of the sum in 9% of
-  EATAN's results at exact t, and 4% of EEXP's, after the order of their additions was found
-  on 2026-12-02. EEXP of 1/2, which `p-eexp` reads, is one of them: the divider's fit gives
-  the reciprocal a step high. Teaching the divider's table EEXP's own 5,971 reciprocals as
-  well left it no better on those held out, so that waits for the divider's rule. And ESIN's one result in 480.
-- **Why VU0's program shows busy for different times** by how it was started: 515, 466 or 342
-  cycles.
+- **EEXP's last step** ("The EFU's results"): the divider's fit, which gets 5,796 of 6,000
+  where the sum is right in 5,993. EEXP of 1/2, which `p-eexp` reads, is one of them: the
+  reciprocal comes a step high. Teaching the divider's table EEXP's own 5,971 reciprocals as
+  well left it no better on those held out, so that waits for the divider's rule.
 - **XGKICK with the GIF busy,** on PATH3 or with a second XGKICK waiting; and whether PATH1's
   pace is the GS's or the GIF's, with packets the GS takes more slowly.
 - **What VU0 does with the EFU's instructions** beyond taking no time, and why the EE's poll

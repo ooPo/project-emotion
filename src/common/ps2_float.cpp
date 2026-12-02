@@ -91,6 +91,32 @@ u32 console_quotient(u32 numerator, u32 denominator) {
 
 } // namespace
 
+u32 multiplier_loss(u32 mantissa_a, u32 mantissa_b) {
+    // The second operand's Booth digits, -2 to 2, lowest first: digit i is bits 2i and 2i - 1
+    // less twice bit 2i + 1. Its row is the first operand times the digit, at column 2i. A
+    // positive row loses what it has below column 12. A negative one is kept as the complement
+    // with a 1 to add at its lowest column; the 1 goes with the lost columns, so the row comes
+    // out a whole 4096 lower, less what it had there. Rows 6 and up have nothing below column
+    // 12, but row 7's 1 is missing all the same.
+    u32 lost = 0;
+    u32 below = 0;
+    for (int i = 0; i < 6; ++i) {
+        const u32 low = (mantissa_b >> (2 * i)) & 1;
+        const u32 high = (mantissa_b >> (2 * i + 1)) & 1;
+        const int digit = static_cast<int>(low + below) - 2 * static_cast<int>(high);
+        below = high;
+        if (digit == 0) {
+            continue;
+        }
+        const u32 size = digit < 0 ? static_cast<u32>(-digit) : static_cast<u32>(digit);
+        const u32 cut = ((mantissa_a * size) << (2 * i)) & 0xFFF;
+        lost += digit > 0 ? cut : 0x1000 - cut;
+    }
+    const int seventh = static_cast<int>(((mantissa_b >> 14) & 1) + ((mantissa_b >> 13) & 1)) -
+                        2 * static_cast<int>((mantissa_b >> 15) & 1);
+    return lost + (seventh < 0 ? 1u << 14 : 0);
+}
+
 Result divide(u32 a, u32 b) {
     const u32 result_sign = sign(a) ^ sign(b);
 

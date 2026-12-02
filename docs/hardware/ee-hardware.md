@@ -171,8 +171,19 @@ The FPU isn't IEEE 754:
   as a Booth multiplier, radix 4 over the second operand, that drops every row's columns
   below the twelfth and with them the 1 that completes a negative row; that model gives
   2,986 of 3,000 with 1.0 first and 38,538 of 40,000 products chosen to sit just above a
-  step, so it's close and not complete. **The emulator multiplies exactly,** and so differs
-  in those.
+  step, so it's close and not complete. **The emulator multiplies by that model** since
+  2026-12-02, as a fit: the exact product less what the rows lose
+  (`ps2_float::multiplier_loss`), which gives 59,093 of `fpu-arithmetic`'s 59,250 results
+  where the exact product gave 55,575, and all of ps2autotests' `cpu/ee_fpu/muldiv`.
+- **With 1.0 first, which digits are negative decides it, without exception.** *Measured*
+  (`experiments/2026-12-02/multiplier/one-first.py`, 3,000 products). 1.0 × x is exactly x
+  when none of x's Booth digits 0 to 5 and 7 is negative, digit 6 being free, and also when
+  digit 5 and digit 7 are both negative and none below 5 is: 13 of 13, and 1 of 1 with digit 6
+  negative too. Every other x is a step low. The model has the first rule and not the second,
+  which is all 11 of its misses with 1.0 first in the kept suite: two losses at columns 12 and
+  14 that a console doesn't lose when they come together. No variant of the model that
+  restores them (`variants.py`) or cuts the groups' joins differently (`tree.py`) does better
+  on products of every row.
 - **The multiplier adds its rows in groups, and a carry between groups can be lost.**
   *Measured* (`experiments/models/fpu-mul-rows.py`, 107,000 products whose second operand
   has one, two or three Booth digits below its top, so only those rows are at work, each

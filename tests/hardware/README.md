@@ -236,7 +236,7 @@ yet.
 | Area | Finding | Status |
 |---|---|---|
 | Timing | Q's and P's latencies, flags' delay, WAITQ and WAITP, data hazards stalling four cycles | Fixed (WAITP was a cycle late; hazards added) |
-| EFU sums and series | ESADD, ESUM in PS2 arithmetic; ESIN and EEXP by the manual's series | Fixed; ESADD, ESUM exact, ESIN 479 of 480, EEXP within 17 in the last place |
+| EFU sums and series | ESADD, ESUM in PS2 arithmetic; ESIN and EEXP by the manual's series | Fixed; ESADD, ESUM and ESIN exact, EEXP 470 of 480 |
 | EFU divisions, roots, EATAN | Rounded by some iterative method; EATAN near everywhere, unlike the manual's series | Open; nearest models used |
 | Integer loads | ILW and ILWR with several fields OR x, y and z, w only alone; the address read once | Fixed |
 

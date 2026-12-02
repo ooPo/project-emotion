@@ -3840,3 +3840,21 @@ VU0 exactly what it costs on VU1. A timing read from one length is good to about
 a cost a round has to come from several lengths. The same holds for VU1's suites, whose
 pattern repeats every 11.
 
+### A modelled multiplier told the EFU's products which way round they go
+
+*Measured and built, 2026-12-02* ([ee-hardware.md](hardware/ee-hardware.md#floating-point),
+[vu-hardware.md](hardware/vu-hardware.md#the-efus-results)). A PS2's multiplier isn't
+symmetric: x × 1.0 is x and 1.0 × x is mostly a step under, by the second operand's Booth
+digits. The emulator had multiplied exactly because the model of that was 96% right on the
+hardest products and nobody had found the rest. Put in as a fit all the same, it took
+`fpu-arithmetic` from 93.8% to 99.7% and cost no speed, since the loss shows only where a
+product's low bits are small and is worked out only then.
+
+The surprise was ESIN, which went from 479 of 480 to 4. Its first term had been written
+1.0 × x, and its powers started from 1.0 × x too: right when products were exact, a step off
+everywhere once they weren't. So the asymmetry is a probe in itself. Trying each of the EFU's
+products both ways round against a console's answers picked one arrangement out of 32,768
+for EATAN, 2,074 of 2,075 at t set exactly where it had been 1,892, and ESIN is all 480.
+What had been put down to "the multiplier's last bit" in the EFU was mostly that. And it
+changed pictures: Disgaea's demo battle shows a distance of 5 dm where it showed 6.
+

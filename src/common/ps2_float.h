@@ -139,6 +139,15 @@ inline Result subtract(u32 a, u32 b) {
     return add(a, b ^ sign_bit);
 }
 
+// A PS2's multiplier doesn't form the whole product: it's a Booth multiplier, radix 4 over the
+// second operand, whose rows lose their columns below the twelfth. This is what the rows lose
+// between them, of the 48-bit product of two mantissas, by the nearest model found
+// (docs/hardware/ee-hardware.md, "MUL.S isn't the exact product cut short"): a fit, right for
+// 99.5% of 1.0 * x, where the exact product is right for 1%, and not the multiplier's whole
+// rule. It's under multiplier_most_lost, so it shows only where the product's low bits are.
+inline constexpr u32 multiplier_most_lost = 6 * 4096 + (1u << 14);
+u32 multiplier_loss(u32 mantissa_a, u32 mantissa_b);
+
 [[gnu::always_inline]] inline Result multiply(u32 a, u32 b) {
     const u32 result_sign = sign(a) ^ sign(b);
 
@@ -146,7 +155,10 @@ inline Result subtract(u32 a, u32 b) {
         return detail::signed_zero(result_sign);
     }
 
-    const u64 product = u64{detail::mantissa(a)} * u64{detail::mantissa(b)};
+    u64 product = u64{detail::mantissa(a)} * u64{detail::mantissa(b)};
+    if ((product & 0x7FFFFF) < multiplier_most_lost) [[unlikely]] {
+        product -= multiplier_loss(detail::mantissa(a), detail::mantissa(b));
+    }
     const bool carried = (product >> 47) != 0;
     const int result_exponent = static_cast<int>(exponent(a)) + static_cast<int>(exponent(b)) -
                                 detail::exponent_bias + (carried ? 1 : 0);
