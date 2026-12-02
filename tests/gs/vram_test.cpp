@@ -100,6 +100,22 @@ TEST_CASE("PSMT4 splits bytes into nibbles") {
     CHECK(vram.bytes()[8 * word] == 0xB0);
 }
 
+// Measured on a console: docs/hardware/gs-hardware.md, "Z formats as textures, and formats that
+// aren't".
+TEST_CASE("format 0x3F writes a nibble twice to the top byte of PSMT4's word") {
+    const auto vram = std::make_unique<Vram>();
+    vram->write_pixel(Psm::Ct32, 0, 1, 0, 0, 0x12345678);
+    vram->write_pixel(Psm::Odd3f, 0, 2, 0, 0, 0xABCDEF09);
+    CHECK(vram->read_pixel(Psm::Ct32, 0, 1, 0, 0) == 0x99345678);
+
+    // PSMT4's pixels 8, 16 and 24 of row 0 are in that word too, and the last written wins.
+    vram->write_pixel(Psm::Odd3f, 0, 2, 24, 0, 0x3);
+    CHECK(vram->read_pixel(Psm::Ct32, 0, 1, 0, 0) == 0x33345678);
+
+    // Its blocks are PSMT4's, not the Z formats', though its number is past theirs.
+    CHECK(vram->byte_address(Psm::Odd3f, 0, 2, 32, 0) == vram->byte_address(Psm::T4, 0, 2, 32, 0));
+}
+
 TEST_CASE("pages run across a buffer, then down") {
     CHECK(address(Psm::Ct32, 64, 0, 2) == 1 * page);
     CHECK(address(Psm::Ct32, 0, 32, 2) == 2 * page);

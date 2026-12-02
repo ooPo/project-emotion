@@ -577,11 +577,15 @@ though FINISH arrives.
   PSMCT16S do, alpha expanded by TEXA, under DECAL and MODULATE. Gran Turismo 4 samples its
   PSMZ24 depth buffer so.
 - **Format 0x09 is sampled as PSMCT24.** Final Fantasy X sends it.
-- **A transfer in format 0x3F writes something,** but by no rule found: of a 64 by 16 transfer
-  of 32-bit words, 124 pixels in an 8 by 16 corner, each only its top byte, both nibbles the
-  same. No real format's layout matches. Ōkami sends it.
+- **A transfer in format 0x3F takes 32 bits of data a pixel and writes four.** Each pixel is
+  placed as PSMT4's is, by its pages, blocks and columns, but what's written is the top byte
+  of the 32-bit word that place is in: the pixel's low four bits, in both halves of the byte.
+  The word's other 24 bits stay. Eight of PSMT4's pixels share a word, so the last of the
+  eight sent is the one that shows, and a 64 by 16 transfer marks 128 words. Its blocks are
+  in PSMT4's order, not the Z formats', though its number is past theirs. Ōkami sends it.
+  What a read back in the format gives isn't measured.
 
-*Held by* `odd-textures`.
+*Held by* `odd-textures`, `format-3f-transfers`.
 
 ## Open
 
@@ -600,7 +604,6 @@ though FINISH arrives.
 - **AA1's coverage to its last step,** on lines and on a triangle's fringe, and most of all
   where an edge runs exactly through pixel centres ("Antialiasing"); whether an AA1 line's
   pixels are tested against Z.
-- **What a transfer in format 0x3F writes,** and where.
 - **Why a read back stops working after sprites drawn past the window's right edge.**
 - **PAL's and 240p's timing,** untested.
 - **A second console.** Every table and constant here is one GS's.

@@ -386,6 +386,7 @@ VramPages image_pages(u32 first_block, u32 width_units, u32 lines, Psm psm) {
         page_height = 64;
         break;
     case Psm::T4:
+    case Psm::Odd3f:
         page_width = 128;
         page_height = 128;
         break;
@@ -532,6 +533,7 @@ VramPages rectangle_pages(u32 first_block, u32 width_units, Psm psm, s64 left, s
         page_height = 64;
         break;
     case Psm::T4:
+    case Psm::Odd3f:
         page_width = 128;
         page_height = 128;
         break;

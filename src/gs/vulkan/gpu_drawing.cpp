@@ -490,8 +490,16 @@ void GpuDrawing::upload(const GsUpload& upload) {
     if (upload.pages.overlaps(drawn_pages_) || upload.pages.overlaps(read_pages_)) {
         flush();
     }
-    gpu_.upload(upload);
-    upload.apply(vram_);
+    if (upload.psm == Psm::Odd3f) {
+        // Eight of its pixels land in one word and the last must win, which the shader's
+        // invocations, in no order, can't promise: it's written here and its pages sent.
+        bring_back(upload.pages);
+        upload.apply(vram_);
+        gpu_.write_pages(upload.pages, std::span<const u8>{vram_.data(), Vram::size});
+    } else {
+        gpu_.upload(upload);
+        upload.apply(vram_);
+    }
     written_since_copy_.add(upload.pages);
     for (u32 page = 0; page < VramPages::count; ++page) {
         if (upload.pages.pages.test(page) && !drawn_.pages.test(page)) {

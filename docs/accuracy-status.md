@@ -1,6 +1,6 @@
 # Accuracy status
 
-Written by `scripts/accuracy-status` on 2026-12-02, at commit `2dd8974`. Don't edit it by hand: run the script again. [accuracy-testing.md](accuracy-testing.md) says how probes are made and what these numbers mean; [tests/hardware/README.md](../tests/hardware/README.md) describes each probe and its files.
+Written by `scripts/accuracy-status` on 2026-12-02, at commit `07c1f96`. Don't edit it by hand: run the script again. [accuracy-testing.md](accuracy-testing.md) says how probes are made and what these numbers mean; [tests/hardware/README.md](../tests/hardware/README.md) describes each probe and its files.
 
 Every row is a suite whose answers from a real PS2 are kept in `tests/hardware/results`, replayed through the emulator's reference (`--reference`: the EE and VUs interpreted, the EE's measured timing, exact floats, the GS drawing on the CPU) and compared value by value. "Differ" counts what the emulator gets wrong, in the suite's own unit; many are known and written up as open in the hardware docs.
 
@@ -10,7 +10,7 @@ Checked with the JIT and the Vulkan renderer on 2026-12-02: identical on every s
 
 | Family | Suites kept | Matching the PS2 fully | | 99% or more | |
 |---|--:|--:|--:|--:|--:|
-| GS drawing | 142 | 92 | 64% | 142 | 100% |
+| GS drawing | 143 | 94 | 65% | 143 | 100% |
 | Whole GS frames | 3 | 1 | 33% | 3 | 100% |
 | GIF | 10 | 9 | 90% | 9 | 90% |
 | VUs | 51 | 33 | 64% | 33 | 64% |
@@ -18,7 +18,7 @@ Checked with the JIT and the Vulkan renderer on 2026-12-02: identical on every s
 | VIF | 18 | 13 | 72% | 13 | 72% |
 | IOP | 13 | 9 | 69% | 9 | 69% |
 | CPUs | 11 | 4 | 36% | 5 | 45% |
-| **All** | **277** | **185** | **66%** | **239** | **86%** |
+| **All** | **278** | **187** | **67%** | **240** | **86%** |
 
 "99% or more" counts the suites where at least 99 of every 100 values match, the full matches among them. A suite's unit is its own (pixels, registers, samples), so the share says how many suites are close, not how many values.
 
@@ -63,6 +63,7 @@ Measures coverage, colour, depth, texturing, filtering, mipmaps, blending, fog, 
 | `flat-fog` | ✓ all 131,072 pixels |
 | `flat-triangles` | ✓ all 131,072 pixels |
 | `fog` | 12 of 131,072 pixels differ (99.99% match) |
+| `format-3f-transfers` | ✓ all 720,896 pixels |
 | `frame-24` | 8 of 262,144 pixels differ (100.00% match) |
 | `frame-masks` | ✓ all 131,072 pixels |
 | `game-buffers` | ✓ all 131,072 pixels |
@@ -102,7 +103,7 @@ Measures coverage, colour, depth, texturing, filtering, mipmaps, blending, fog, 
 | `low-right-ramps-down` | 386 of 131,072 pixels differ (99.71% match) |
 | `marked-bilinear-mipmaps` | ✓ all 131,072 pixels |
 | `marked-mipmaps` | ✓ all 131,072 pixels |
-| `odd-textures` | 1,148 of 147,456 pixels differ (99.22% match) |
+| `odd-textures` | ✓ all 147,456 pixels |
 | `primitive-kinds` | 15 of 131,072 pixels differ (99.99% match) |
 | `q-ramps` | ✓ all 131,072 pixels |
 | `ramps` | 6 of 131,072 pixels differ (100.00% match) |

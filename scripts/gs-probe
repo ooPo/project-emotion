@@ -2021,6 +2021,38 @@ def z_textures(seed):
     return commands
 
 
+def format_3f_transfers():
+    """Where a transfer in format 0x3F puts what, which odd-textures' random words couldn't say.
+    Each transfer is sent five times into a page cleared first, and the page read back: once
+    with every nibble of the data 15, for where it writes, and then with each nibble holding one
+    hex digit of its own place in the data, for what each written pixel came from. Four areas,
+    one of them off the corner, and then the first again over words that aren't zero, for the
+    bits it keeps."""
+    commands = Commands()
+    setup(commands)
+    clear(commands)
+    page, rows = TEXTURE_PAGE + 40, 64
+    digits = [lambda i: 15] + [lambda i, shift=shift: (i >> shift) & 15 for shift in (0, 4, 8, 12)]
+    areas = [(64, 16, 0, 0, 0), (32, 32, 0, 0, 0), (64, 16, 20, 4, 0), (16, 4, 0, 0, 0),
+             (64, 16, 0, 0, 0x12345678)]
+    for width, height, x, y, under in areas:
+        for digit in digits if under == 0 else digits[:2]:
+            upload(commands, page * 32, WIDTH // 64, PSMCT32, WIDTH, rows, [under] * (WIDTH * rows))
+            data = bytearray(width * height * 4)  # As many bytes as 32-bit pixels would take
+            for i in range(len(data) * 2):
+                data[i // 2] |= digit(i) << (4 * (i % 2))
+            commands.reg(BITBLTBUF, (page * 32 << 32) | ((WIDTH // 64) << 48) |
+                         (PSM_INVALID_TRANSFER << 56))
+            commands.reg(TRXPOS, (x << 32) | (y << 48))
+            commands.reg(TRXREG, width | (height << 32))
+            commands.reg(TRXDIR, 0)
+            for i in range(0, len(data), 8):
+                commands.reg(HWREG, int.from_bytes(data[i:i + 8], "little"))
+            commands.reg(TEXFLUSH, 0)
+            commands.read(page, PSMCT32, rows)
+    return commands
+
+
 # Every texture format and function setting the games' census found drawn with (2026-11-14).
 GAME_TEXTURES = [
     "PSM-0x09 MODULATE RGB",
@@ -2720,6 +2752,7 @@ SUITES = {
     "marked-bilinear-mipmaps": lambda: marked_mipmaps(33, [1, 4, 5]),
     "texture-formats": lambda: texture_formats(34),
     "odd-textures": lambda: z_textures(45),
+    "format-3f-transfers": format_3f_transfers,
     "depth-tests": lambda: depth_tests(40),
     "frame-masks": lambda: frame_masks(41),
     "blend-fix": lambda: blend_fix(42),

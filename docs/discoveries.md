@@ -3639,6 +3639,18 @@ found a dozen. The difference is likely that the IOP's kernel is the BIOS's own 
 running on a simple CPU, where the EE's tests reach the FPU, the VUs and the GIF, which
 are this project's models.
 
+### Format 0x3F is PSMT4's places and PSMT4HH's and HL's bits at once
+
+*Measured, 2026-12-02* ([gs-hardware.md](hardware/gs-hardware.md), "Z formats as textures,
+and formats that aren't"). Ōkami's transfer in a format the manual doesn't list had looked
+like noise: 124 top bytes in a corner, from random words. Sending it data whose every nibble
+held a digit of its own position showed the rule at the first try. Each pixel takes a whole
+32-bit word of the data, is placed where PSMT4 would put it, and its low nibble goes to both
+halves of the top byte of the word there. The format's number has every bit set, and it reads
+as though each bit had switched its own piece on: PSMT4's addressing, and the top byte's two
+nibble writes together. The lesson is the multiplier's again: random data hides a rule that
+data counting its own position shows.
+
 ## Still unexplained
 
 Each part's open questions are kept with what's known of it:

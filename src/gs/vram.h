@@ -23,6 +23,11 @@ enum class Psm : u8 {
     Z24 = 0x31,
     Z16 = 0x32,
     Z16s = 0x3A,
+    // No format the manual lists, but a transfer in it writes, by a rule a console showed
+    // (docs/hardware/gs-hardware.md, "Z formats as textures, and formats that aren't"): each
+    // pixel takes 32 bits of the data, and its low four go to both halves of the top byte of
+    // the word that holds PSMT4's pixel there. Ōkami sends one.
+    Odd3f = 0x3F,
 };
 
 // Bits per pixel in a host transfer, which packs CT24 and Z24 into three bytes.
@@ -80,6 +85,8 @@ public:
         case Psm::T8h: return load_word(location.address) >> 24;
         case Psm::T4hl: return (load_word(location.address) >> 24) & 0xF;
         case Psm::T4hh: return load_word(location.address) >> 28;
+        // Not measured: what a transfer in the format wrote, read back from where it went.
+        case Psm::Odd3f: return (load_word(location.address & ~3u) >> 24) & 0xF;
         case Psm::T8: return bytes_[location.address];
         case Psm::T4: {
             const u8 byte = bytes_[location.address];
@@ -197,6 +204,7 @@ private:
         case Psm::T4hh: f.template operator()<Psm::T4hh>(); break;
         case Psm::T8: f.template operator()<Psm::T8>(); break;
         case Psm::T4: f.template operator()<Psm::T4>(); break;
+        case Psm::Odd3f: f.template operator()<Psm::Odd3f>(); break;
         default: f.template operator()<Psm::Ct16>(); break;
         }
     }
@@ -216,6 +224,9 @@ private:
             merge(0x0F000000, 24);
         } else if constexpr (psm == Psm::T4hh) {
             merge(0xF0000000, 28);
+        } else if constexpr (psm == Psm::Odd3f) {
+            const u32 word = location.address & ~3u;
+            store_word(word, (load_word(word) & 0x00FFFFFF) | ((value & 0xF) * 0x11 << 24));
         } else if constexpr (psm == Psm::T8) {
             bytes_[location.address] = static_cast<u8>(value);
         } else if constexpr (psm == Psm::T4) {

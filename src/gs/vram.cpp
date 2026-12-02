@@ -60,13 +60,14 @@ const Layout& layout_of(Psm psm) {
     case Psm::Ct16s:
     case Psm::Z16s: return layout_16s;
     case Psm::T8: return layout_8;
-    case Psm::T4: return layout_4;
+    case Psm::T4:
+    case Psm::Odd3f: return layout_4;
     default: return layout_32;
     }
 }
 
 constexpr bool is_z(Psm psm) {
-    return static_cast<u8>(psm) >= static_cast<u8>(Psm::Z32);
+    return static_cast<u8>(psm) >= static_cast<u8>(Psm::Z32) && psm != Psm::Odd3f;
 }
 
 // Pixels per word, as bits. Formats that share a CT32 word keep their own field within it.
@@ -77,7 +78,8 @@ unsigned stored_bits(Psm psm) {
     case Psm::Z16:
     case Psm::Z16s: return 16;
     case Psm::T8: return 8;
-    case Psm::T4: return 4;
+    case Psm::T4:
+    case Psm::Odd3f: return 4; // Placed as PSMT4's pixels are
     default: return 32;
     }
 }
@@ -175,6 +177,7 @@ unsigned transfer_bits_per_pixel(Psm psm) {
     case Psm::T8h: return 8;
     case Psm::T4hl:
     case Psm::T4hh: return 4;
+    case Psm::Odd3f: return 32;
     default: return stored_bits(psm);
     }
 }
