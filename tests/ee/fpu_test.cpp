@@ -299,6 +299,22 @@ TEST_CASE("FCR31 keeps its fixed bits when written") {
     CHECK(state.fcr31 == (0x01000001 | 0x0083C078));
 }
 
+TEST_CASE("control register numbers 16 to 31 read FCR31, and only 31 writes it") {
+    // tests/hardware/fcr_probe.c
+    EeState state;
+    state.gpr[4].words[0] = 0xFFFFFFFF;
+    for (u32 reg = 0; reg < 31; ++reg) {
+        execute_ee_fpu(state, EeOp::Ctc1, {(4u << 16) | (reg << 11)});
+    }
+    CHECK(state.fcr31 == 0x01000001);
+
+    execute_ee_fpu(state, EeOp::Ctc1, {(4u << 16) | (31u << 11)});
+    for (u32 reg = 0; reg < 32; ++reg) {
+        execute_ee_fpu(state, EeOp::Cfc1, {(5u << 16) | (reg << 11)});
+        CHECK(state.gpr[5].words[0] == (reg < 16 ? 0x00002E20u : 0x0183C079u));
+    }
+}
+
 TEST_CASE("moves sign-extend into GPRs") {
     EeState state;
     state.fpr[fs] = 0x80000000;

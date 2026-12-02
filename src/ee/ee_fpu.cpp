@@ -101,7 +101,8 @@ u32 maximum_with_sign(u32 value) {
     case EeOp::Mtc1: state.fpr[fs_reg] = state.gpr[rt].words[0]; break;
     case EeOp::Cfc1:
         if (rt != 0) {
-            const u32 value = fs_reg == 31 ? state.fcr31 : implementation_revision;
+            // Numbers 0 to 15 read FCR0 and 16 to 31 read FCR31; only 31 is written (fcr_probe.c).
+            const u32 value = fs_reg >= 16 ? state.fcr31 : implementation_revision;
             state.gpr[rt].dwords[0] = sign_extend_word(value);
         }
         break;

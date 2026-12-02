@@ -26,6 +26,8 @@ The emulator runs the reference; --jit runs the playable emulator instead.
           event counts over a fixed loop.
   vu0-control  tests/hardware/vu0_control_probe.c: which bits VU0's control registers 16 to
           31 keep, written with CTC2 and read with CFC2.
+  control  tests/hardware/fcr_probe.c: what each of the FPU's 32 control register numbers
+          reads by CFC1, and which of them a write by CTC1 reaches.
 """
 
 import argparse
@@ -51,7 +53,8 @@ SETS = {"fpu": ("fpu_probe", "fpu", "fpu: "), "branch": ("fpu_branch_probe", "fp
         "scratchpad": ("spr_probe", "spr", "spr: "),
         "interleave": ("spr_interleave_probe", "spr-interleave", "spri: "),
         "counters": ("perf_probe", "perf", "perf: "),
-        "vu0-control": ("vu0_control_probe", "vu0-control", "ccr: ")}
+        "vu0-control": ("vu0_control_probe", "vu0-control", "ccr: "),
+        "control": ("fcr_probe", "fcr", "fcr: ")}
 PROGRAM, NAME, PREFIX = SETS["fpu"]
 
 

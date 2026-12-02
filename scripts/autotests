@@ -17,7 +17,9 @@ The collection isn't kept in this repository. It's cloned into build/autotests t
 and nothing of it is committed: this script, and what it found, are.
 
 By default it runs the reference (--reference: interpreters, exact timing); --playable runs the
-playable machine, whose JITs must give the same answers. The .irx tests, which run on the IOP
+playable machine, whose JITs must give the same answers. A line that differs only in the
+revision number that console reads, 0x2E30 to our console's 0x2E20, is counted apart: a test
+with no other difference is reported as the same but for it. The .irx tests, which run on the IOP
 through ps2link's loader, aren't run. --show prints that many differing lines of each failing
 test. --report adds a line of JSON a test to a file.
 """
@@ -38,6 +40,10 @@ WORK = ROOT / "build/autotests"
 TESTS = WORK / "ps2autotests"
 SOURCE = "https://github.com/unknownbrackets/ps2autotests.git"
 GUEST_SECONDS = 30  # A test that hasn't finished by then is hung
+# The console that answered reads 0x2E30 as its FPU's and VU0's revision, and ours, which the
+# emulator follows, 0x2E20 (tests/hardware/fcr_probe.c, vu0_control_probe.c). A line that
+# differs in nothing else is counted apart from the lines that are wrong.
+THEIR_REVISION, OUR_REVISION = "00002e30", "00002e20"
 PREFIX = "iop console: "  # A program's stdout comes out of the IOP's tty
 
 
@@ -88,10 +94,12 @@ def run(elf, playable):
         want.pop()
     while got and got[-1] == "":
         got.pop()
-    wrong = [(n, a, b) for n, (a, b) in enumerate(zip(want, got)) if a != b]
+    differing = [(n, a, b) for n, (a, b) in enumerate(zip(want, got)) if a != b]
+    wrong = [(n, a, b) for n, a, b in differing if a.replace(THEIR_REVISION, OUR_REVISION) != b]
     missing = max(0, len(want) - len(got))
     extra = max(0, len(got) - len(want))
-    return {"lines": len(want), "wrong": len(wrong), "missing": missing, "extra": extra,
+    return {"lines": len(want), "wrong": len(wrong), "revision": len(differing) - len(wrong),
+            "missing": missing, "extra": extra,
             "ended": ended, "first": wrong[:200]}
 
 
@@ -112,16 +120,22 @@ def main():
     print(f"ps2autotests at {commit}: {len(elfs)} tests on the EE, {skipped} on the IOP not run; "
           f"the {'playable machine' if options.playable else 'reference'}")
     passed = 0
+    but_revision = 0
     with concurrent.futures.ThreadPoolExecutor(options.jobs) as pool:
         results = list(pool.map(lambda elf: run(elf, options.playable), elfs))
     for elf, r in zip(elfs, results):
         name = str(elf.relative_to(TESTS / "tests").with_suffix(""))
         good = r["wrong"] == 0 and r["missing"] == 0 and r["extra"] == 0 and r["ended"]
-        passed += good
-        if good:
+        passed += good and not r["revision"]
+        but_revision += good and r["revision"] != 0
+        if good and r["revision"]:
+            print(f"ok    {name:34} {r['lines']} lines, but for that console's revision number "
+                  f"in {r['revision']}")
+        elif good:
             print(f"ok    {name:34} {r['lines']} lines")
         else:
             why = [f"{r['wrong']} of {r['lines']} lines differ"] if r["wrong"] else []
+            why += [f"{r['revision']} more in the revision number alone"] if r["revision"] else []
             why += [f"{r['missing']} missing"] if r["missing"] else []
             why += [f"{r['extra']} more than expected"] if r["extra"] else []
             why += ["didn't finish"] if not r["ended"] else []
@@ -132,10 +146,13 @@ def main():
         if options.report:
             with open(options.report, "a") as file:
                 file.write(json.dumps({"test": name, "passed": good, "lines": r["lines"],
-                                       "wrong": r["wrong"], "missing": r["missing"],
+                                       "wrong": r["wrong"], "revision": r["revision"],
+                                       "missing": r["missing"],
                                        "extra": r["extra"], "ended": r["ended"]}) + "\n")
-    print(f"{passed} of {len(elfs)} give the PS2's output")
-    return 0 if passed == len(elfs) else 1
+    print(f"{passed} of {len(elfs)} give the PS2's output"
+          + (f", and {but_revision} more all but that console's revision number" if but_revision
+             else ""))
+    return 0 if passed + but_revision == len(elfs) else 1
 
 
 if __name__ == "__main__":

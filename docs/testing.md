@@ -154,7 +154,9 @@ questions and whose console aren't this project's. The collection is cloned into
 `build/autotests` the first time and nothing of it is committed. The 55 tests for the EE take
 a minute in the playable machine (`--playable`) and a few in the reference; the 23 for the IOP,
 which ps2link's loader starts, aren't run. On 2026-12-02 the reference gives the PS2's output
-for 49 and the playable machine for 48; [plan.md](plan.md) lists what the rest found. The
+for 49 and the playable machine for 48, and one more in each but for the revision number
+that console reads, `0x2E30` where ours reads `0x2E20`, which the script counts apart;
+[plan.md](plan.md) lists what the rest found. The
 tests print through ps2link's console driver, so they run with `--console-takes-writes`: the
 BIOS's own driver reports nothing written, and its file service then drops the rest of any
 write that doesn't start on a 16-byte boundary. It isn't part of `scripts/check`, since it
@@ -219,6 +221,7 @@ its console output, and stops at a marker line.
 | `scripts/fpu-probe --set scratchpad` | `tests/hardware/spr_probe.c` | The scratchpad's DMA channels: the bits SADR and MADR keep, and where a transfer goes when written with more |
 | `scripts/fpu-probe --set interleave` | `tests/hardware/spr_interleave_probe.c` | Those channels in interleave mode: the registers after, and which quadword lands where, for the skips and runs that end |
 | `scripts/fpu-probe --set counters` | `tests/hardware/perf_probe.c` | The performance counters: PCCR's bits, which numbers reach which register, the modes, and what each event counts over a fixed loop |
+| `scripts/fpu-probe --set control` | `tests/hardware/fcr_probe.c` | The FPU's control registers: what each of the 32 numbers reads by CFC1, which a write by CTC1 reaches, and FCR31 a bit at a time |
 | `scripts/fpu-probe --set vu0-control` | `tests/hardware/vu0_control_probe.c` | VU0's control registers 16 to 31 through CTC2 and CFC2: the bits each keeps, the four that repeat, FBRST's resets and breaks, and which CMSAR starts VU1 |
 | `scripts/fpu-probe --set arithmetic` | `tests/hardware/fpu_div_probe.c` | MADD.S and its relatives with their flags, sums at every alignment and where they underflow, and MUL.S's last bit: 59,250 cases from a fixed generator, asked through a file |
 | `scripts/ee-probe` | `tests/hardware/ee_probe.c` | PRId, FCR0, INT0's and INT1's delays, polls of I_STAT and D_STAT, the registers no manual names, the scratchpad's transfers and how long a DMAC access waits for one |

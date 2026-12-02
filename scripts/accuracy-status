@@ -78,9 +78,10 @@ FAMILIES = {
                 ["scripts/fpu-probe", "--set", "scratchpad"],
                 ["scripts/fpu-probe", "--set", "interleave"],
                 ["scripts/fpu-probe", "--set", "counters"],
-                ["scripts/fpu-probe", "--set", "vu0-control"]], ""),
+                ["scripts/fpu-probe", "--set", "vu0-control"],
+                ["scripts/fpu-probe", "--set", "control"]], ""),
 }
-TIMING_SUITES = ["ee-timing", "iop-timing", "sif-latency", "fpu", "fpu-branch", "fpu-arithmetic", "spr", "spr-interleave", "perf", "vu0-control"]
+TIMING_SUITES = ["ee-timing", "iop-timing", "sif-latency", "fpu", "fpu-branch", "fpu-arithmetic", "spr", "spr-interleave", "perf", "vu0-control", "fcr"]
 VIF_SUITES = ["vpu-stat"]  # Kept without the vif- prefix
 
 # The suites that measure when things happen, with how many of each one's tests the playable

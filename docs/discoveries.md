@@ -3560,6 +3560,19 @@ The suite's one remaining line here is a reset read back at once: its console an
 show the enable bits still set an instruction after the write that resets, and ours shows
 them gone later. The emulator clears them with the write.
 
+### The FPU's control registers: two registers under 32 numbers
+
+*Measured, 2026-12-02* ([ee-hardware.md](hardware/ee-hardware.md#identity-and-reset)). CFC1
+reads FCR0 by any number from 0 to 15 and FCR31 by any from 16 to 31, while CTC1 writes
+FCR31 by 31 alone. The emulator read FCR0 by everything but 31. Reads are decoded by one bit
+of the number and writes by all five, the opposite of VU0's control registers, where the
+repeated numbers take writes too.
+
+The outside suite's console reads `0x2E30` for FCR0 and for VU0's register 19 where ours
+reads `0x2E20`, so its recorded text can never be matched whole by an emulator that follows
+our console. `scripts/autotests` now counts a line that differs in that number alone apart
+from a wrong one, so a console's difference doesn't hide in the list of faults.
+
 ## Still unexplained
 
 Each part's open questions are kept with what's known of it:

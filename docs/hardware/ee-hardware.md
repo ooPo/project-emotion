@@ -31,7 +31,12 @@ was measured on one console, a SCPH-30001 ([which one, exactly](README.md#the-co
 
 ## Identity and reset
 
-- **PRId and FCR0 both read `0x2E20`.** *Measured.*
+- **PRId and FCR0 both read `0x2E20`.** *Measured.* Other consoles read other revisions:
+  ps2autotests' kept answers are from one whose FCR0 reads `0x2E30`.
+- **CFC1 reads FCR0 by any register number from 0 to 15 and FCR31 by any from 16 to 31.**
+  *Measured* (`scripts/fpu-probe --set control`). CTC1 writes FCR31 by number 31 alone: a
+  write by any other number changes nothing. FCR31 keeps `0x0083C078` of what is written and
+  always reads bits 0 and 24 set.
 - **One ROM boots both CPUs,** which read PRId first to find out which they are (*observed*; see
   [iop-hardware.md](iop-hardware.md#the-core)).
 - **The reset state runs a program from `kuseg` with an empty TLB.** *Manual.* `kuseg` is

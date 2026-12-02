@@ -2,14 +2,15 @@
 
 Every finding of the hardware pages, a line each, under the section that has it. Written by `scripts/hardware-index` from the pages themselves: don't edit it by hand. What isn't understood is in each page's "Open" list, and which findings were looked for elsewhere is in [README.md](README.md#what-was-looked-for-elsewhere).
 
-283 findings in all.
+284 findings in all.
 
 ## The EE
 
-[ee-hardware.md](ee-hardware.md), 43 findings.
+[ee-hardware.md](ee-hardware.md), 44 findings.
 
 **[Identity and reset](ee-hardware.md#identity-and-reset)**
 - PRId and FCR0 both read `0x2E20`
+- CFC1 reads FCR0 by any register number from 0 to 15 and FCR31 by any from 16 to 31
 - One ROM boots both CPUs
 - The reset state runs a program from `kuseg` with an empty TLB
 - The Reset exception's section is the better guide to reset values

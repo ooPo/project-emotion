@@ -69,7 +69,7 @@ All are built as far as the table says; what each left undone is under "Open" be
 | M7 | Speed and extensions | The EE JIT, held to the interpreter by differential tests |
 | M8 | The PS2 as a network | Units on their own clocks that meet only at links, in place of a global clock ([history/starting-over.md](history/starting-over.md)) |
 | M9 | Several times real speed | The VU JIT, the Vulkan GS, linked blocks, the IR and its AArch64 back end, VU1's programs compiled whole, the realtime machine and its ten licences ([speed.md](speed.md)) |
-| M10 | Held to the hardware | Probes for the GS, GIF, VIF, VUs, IPU, IOP, SPU2 and the CPUs' timing, 276 suites of the console's answers kept, 184 matched fully ([accuracy-status.md](accuracy-status.md)) |
+| M10 | Held to the hardware | Probes for the GS, GIF, VIF, VUs, IPU, IOP, SPU2 and the CPUs' timing, 277 suites of the console's answers kept, 185 matched fully ([accuracy-status.md](accuracy-status.md)) |
 | M11 | Three layers | The reference, the playable emulator held to it by outcomes, and the EE's measured timing ([layers.md](layers.md)) |
 
 ## Open
@@ -107,7 +107,7 @@ the "Open" section of its page in `hardware/`.
   `ee_timing` tests within tolerance), DMA stall control, what `0x1000F1xx` and `0x1000F4xx` do,
   DMACINTEN's reset value; the IOP's timer gates.
 - The display registers, whose output can't be read back over ps2link.
-- What ps2autotests found on 2026-12-02 (`scripts/autotests`, 6 of 55 EE tests still
+- What ps2autotests found on 2026-12-02 (`scripts/autotests`, 5 of 55 EE tests still
   differing in the reference):
   - The EE: ten of 120 measured cases of branches in each other's delay slots that three
     rules by position don't give ([ee-hardware.md](hardware/ee-hardware.md#instructions)),
@@ -123,11 +123,12 @@ the "Open" section of its page in `hardware/`.
   - The EFU's and the divider's last bits, already listed above; the collection's console
     gives the same EATAN(0) as ours.
   - FCR0 reads `0x2E30` there and `0x2E20` on this project's console: a difference between
-    consoles, and not a fault.
+    consoles, and not a fault. `scripts/autotests` counts such lines apart, and
+    `cpu/ee_fpu/fcr` is the same but for them.
   - In the playable machine alone, one result of `vu/games/triace` a step off, by its fast
     floats.
   - Done since: a branch in a taken branch's delay slot; the GIF's writes reaching the GS in
-    16 cycles for 64; SA as a count of bytes; PDIVBW's whole remainder; PHMADH's and
+    16 cycles for 64; SA as a count of bytes; the FPU's control register numbers; PDIVBW's whole remainder; PHMADH's and
     PHMSBH's by-product in HI and LO; RSQRT.S by zero and SQRT.S of −0.
 - The 23 ps2autotests for the IOP, which need an IRX loaded as ps2link loads one.
 
