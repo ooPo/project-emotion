@@ -452,7 +452,8 @@ How closely it matches each suite is in [accuracy-status.md](../accuracy-status.
 - **EATAN's and EEXP's last misses** ("The EFU's results"): a step of the sum in 9% of
   EATAN's results at exact t, and 4% of EEXP's, after the order of their additions was found
   on 2026-12-02. EEXP of 1/2, which `p-eexp` reads, is one of them: the divider's fit gives
-  the reciprocal a step high. And ESIN's one result in 480.
+  the reciprocal a step high. Teaching the divider's table EEXP's own 5,971 reciprocals as
+  well left it no better on those held out, so that waits for the divider's rule. And ESIN's one result in 480.
 - **Why VU0's program shows busy for different times** by how it was started: 515, 466 or 342
   cycles.
 - **XGKICK with the GIF busy,** on PATH3 or with a second XGKICK waiting; and whether PATH1's
