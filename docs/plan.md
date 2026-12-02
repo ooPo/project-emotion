@@ -108,7 +108,7 @@ the "Open" section of its page in `hardware/`.
   DMACINTEN's reset value; the IOP's timer gates.
 - The display registers, whose output can't be read back over ps2link.
 - What ps2autotests found on 2026-12-02 (`scripts/autotests`, 5 of 55 EE tests still
-  differing in the reference):
+  differing in the reference, and none of the 23 for the IOP):
   - The EE: ten of 120 measured cases of branches in each other's delay slots that three
     rules by position don't give ([ee-hardware.md](hardware/ee-hardware.md#instructions)),
     one of which is what's left of `cpu/ee_fpu/branchdelay`. A second look found they go
@@ -137,7 +137,6 @@ the "Open" section of its page in `hardware/`.
   - Done since: a branch in a taken branch's delay slot; the GIF's writes reaching the GS in
     16 cycles for 64; SA as a count of bytes; the FPU's control register numbers; PDIVBW's whole remainder; PHMADH's and
     PHMSBH's by-product in HI and LO; RSQRT.S by zero and SQRT.S of −0.
-- The 23 ps2autotests for the IOP, which need an IRX loaded as ps2link loads one.
 
 **Games and tools:**
 

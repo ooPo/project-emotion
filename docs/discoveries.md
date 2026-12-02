@@ -3628,6 +3628,17 @@ products of one and two rows, does no better than the old one on whole products:
 the parts well says little about how they're joined. The tree isn't found, and the
 emulator still multiplies exactly.
 
+### The outside suite's IOP tests all pass
+
+*Observed, 2026-12-02* ([testing.md](testing.md), "Someone else's tests"). The 23 tests for
+the IOP are modules, and needed only a dozen lines of EE program to load them through the
+BIOS. All 23 gave the console's text at the first run, in both machines: the R3000's
+arithmetic, loads, branches and delays, and the kernel's threads, event flags, message
+boxes, pools and interrupts. I'd guessed they held as many faults as the EE's half, which
+found a dozen. The difference is likely that the IOP's kernel is the BIOS's own code
+running on a simple CPU, where the EE's tests reach the FPU, the VUs and the GIF, which
+are this project's models.
+
 ## Still unexplained
 
 Each part's open questions are kept with what's known of it:

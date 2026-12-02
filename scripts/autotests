@@ -19,8 +19,9 @@ and nothing of it is committed: this script, and what it found, are.
 By default it runs the reference (--reference: interpreters, exact timing); --playable runs the
 playable machine, whose JITs must give the same answers. A line that differs only in the
 revision number that console reads, 0x2E30 to our console's 0x2E20, is counted apart: a test
-with no other difference is reported as the same but for it. The .irx tests, which run on the IOP
-through ps2link's loader, aren't run. --show prints that many differing lines of each failing
+with no other difference is reported as the same but for it. The .irx tests are modules for the
+IOP, which ps2link loads there on a console: here tests/hardware/irx_loader.c, an EE program
+built with scripts/ps2dev, loads each from host: through the BIOS's own loader. --show prints that many differing lines of each failing
 test. --report adds a line of JSON a test to a file.
 """
 
@@ -38,6 +39,7 @@ EMULATOR = ROOT / "build" / BUILD / "src/ps2emu"
 BIOS = ROOT / "bios/SCPH-39001_BIOS_V7_USA_160.BIN"
 WORK = ROOT / "build/autotests"
 TESTS = WORK / "ps2autotests"
+LOADER = WORK / "irx_loader.elf"
 SOURCE = "https://github.com/unknownbrackets/ps2autotests.git"
 GUEST_SECONDS = 30  # A test that hasn't finished by then is hung
 # The console that answered reads 0x2E30 as its FPU's and VU0's revision, and ours, which the
@@ -73,15 +75,33 @@ def printed(log):
     return lines, ended
 
 
+def build_loader():
+    """The EE program that loads an IOP test's module, built with the ps2dev toolchain."""
+    source = ROOT / "tests/hardware/irx_loader.c"
+    if LOADER.exists() and LOADER.stat().st_mtime >= source.stat().st_mtime:
+        return
+    subprocess.run([ROOT / "scripts/ps2dev", "sh", "-c",
+                    "mips64r5900el-ps2-elf-gcc -O2 -G0 -Wall -D_EE -I$PS2SDK/ee/include "
+                    "-I$PS2SDK/common/include -T$PS2SDK/ee/startup/linkfile -L$PS2SDK/ee/lib "
+                    "-Wl,-zmax-page-size=128 tests/hardware/irx_loader.c "
+                    "-o build/autotests/irx_loader.elf -lkernel"], cwd=ROOT, check=True)
+
+
 def run(elf, playable):
     flags = ["--software-gs"] if playable else ["--reference"]
     folder = WORK / "runs" / ("playable" if playable else "reference") / elf.relative_to(TESTS).parent
     folder.mkdir(parents=True, exist_ok=True)
+    program, host = elf, elf.parent
+    if elf.suffix == ".irx":  # A module for the IOP: the loader takes it from a folder of its own
+        host = folder / (elf.stem + ".host")
+        host.mkdir(exist_ok=True)
+        (host / "test.irx").write_bytes(elf.read_bytes())
+        program = LOADER
     try:
         result = subprocess.run(
             [EMULATOR, *flags, "--console-takes-writes", "--stop-on", "-- TEST END", "--bios", BIOS,
-             "--elf", elf, "--host",
-             elf.parent, str(294_912_000 * GUEST_SECONDS)],
+             "--elf", program, "--host",
+             host, str(294_912_000 * GUEST_SECONDS)],
             cwd=folder, capture_output=True, text=True, errors="replace", timeout=1800, check=False)
         log = result.stdout + result.stderr
     except subprocess.TimeoutExpired as late:
@@ -114,11 +134,13 @@ def main():
     if not BIOS.exists():
         sys.exit("skip: no BIOS")
     commit = fetch()
-    elfs = sorted(path for path in TESTS.glob("tests/**/*.elf")
+    elfs = sorted(path for kind in ("elf", "irx") for path in TESTS.glob(f"tests/**/*.{kind}")
                   if path.with_suffix(".expected").exists() and options.only in str(path))
-    skipped = len(list(TESTS.glob("tests/**/*.irx")))
-    print(f"ps2autotests at {commit}: {len(elfs)} tests on the EE, {skipped} on the IOP not run; "
-          f"the {'playable machine' if options.playable else 'reference'}")
+    modules = sum(path.suffix == ".irx" for path in elfs)
+    if modules:
+        build_loader()
+    print(f"ps2autotests at {commit}: {len(elfs) - modules} tests on the EE, {modules} on the "
+          f"IOP; the {'playable machine' if options.playable else 'reference'}")
     passed = 0
     but_revision = 0
     with concurrent.futures.ThreadPoolExecutor(options.jobs) as pool:

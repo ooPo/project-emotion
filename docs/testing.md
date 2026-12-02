@@ -151,10 +151,12 @@ after the run ended.
 a public collection of small programs each kept with the text a real PS2 printed for it, and
 sets what the emulator prints beside that, line by line. It's the one check here whose
 questions and whose console aren't this project's. The collection is cloned into
-`build/autotests` the first time and nothing of it is committed. The 55 tests for the EE take
-a minute in the playable machine (`--playable`) and a few in the reference; the 23 for the IOP,
-which ps2link's loader starts, aren't run. On 2026-12-02 the reference gives the PS2's output
-for 49 and the playable machine for 48, and one more in each but for the revision number
+`build/autotests` the first time and nothing of it is committed. The 55 tests for the EE and
+the 23 for the IOP take a minute in the playable machine (`--playable`) and a few in the
+reference. The IOP's are modules, which `tests/hardware/irx_loader.c` loads from `host:`
+through the BIOS's loader, as ps2link does on a console. On 2026-12-02 the reference gives
+the PS2's output for 72 of the 78 and the playable machine for 71, all 23 of the IOP's in
+both, and one more in each but for the revision number
 that console reads, `0x2E30` where ours reads `0x2E20`, which the script counts apart;
 [plan.md](plan.md) lists what the rest found. The
 tests print through ps2link's console driver, so they run with `--console-takes-writes`: the
