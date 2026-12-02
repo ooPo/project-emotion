@@ -3750,3 +3750,8 @@ root's square, fitted to 128,000 roots, tells 94 in 100, where cutting told 76. 
 that lean on it (SQRT, RSQRT, ESQRT, ERSQRT, ELENG, ERLENG) went from a fifth or a quarter
 of their results off to between 5% and 7%.
 
+EEXP was an order of addition. The console adds the series' terms from E1·x up and the 1
+last, where the emulator had the 1 first: 86% of 6,000 results exact for a third, found by
+trying every order against the console's answers rather than reasoning about which it
+would be.
+

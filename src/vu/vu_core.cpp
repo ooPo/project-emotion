@@ -1091,7 +1091,6 @@ constexpr float exp_k[] = {1.0f,
                            0.000171562001924f,
                            0.000005430199963f,
                            0.000000690600018f};
-constexpr int exp_p[] = {0, 1, 2, 3, 4, 5, 6};
 
 // The arctangent of numerator / denominator's ratio to one, as EATAN, EATANxy and EATANxz work
 // it out: the manual's series T1 t + T2 t^3 + ... + T8 t^15 in t = (y - x) / (y + x), each
@@ -1152,11 +1151,19 @@ void VuCore::execute_efu(VuLowerOp op, u32 raw) {
     case Op::Esin: result = series(field, sin_k, sin_p, 5); break;                      // ESIN
     case Op::Eatan: result = arctangent(field, 0x3F800000); break;                      // EATAN
     case Op::Eexp: {                                                                    // EEXP
-        // exp(-x) as 1 / (the series for exp(x / 4))^4, within 17 in the last place of a PS2's
-        // for x from 0 to 8, where the host's exp was thousands out past 4.
-        const u32 e = series(field, exp_k, exp_p, 7);
-        const u32 e2 = multiply(e, e).value;
-        result = divide(one, multiply(e2, e2).value).value;
+        // 1 / (1 + E1 x + ... + E6 x^6)^4 as a console works it out: the terms from E1 x up,
+        // each power the last times x, the one added last, the sum squared twice, and the
+        // divider's reciprocal. 5,171 of 6,000 of a console's results, and 5,359 within one
+        // (experiments/2026-12-02/efu); with the one added first, a third.
+        u32 sum = 0;
+        u32 power = field;
+        for (int i = 1; i < 7; ++i) {
+            sum = add(sum, multiply(bits_of(exp_k[i]), power).value).value;
+            power = multiply(power, field).value;
+        }
+        sum = add(sum, one).value;
+        const u32 squared = multiply(sum, sum).value;
+        result = divide(one, multiply(squared, squared).value).value;
         break;
     }
     default:

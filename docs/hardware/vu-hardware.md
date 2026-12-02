@@ -261,9 +261,12 @@ arithmetic.
   coefficients, each power by repeated multiplication and the terms added from the lowest, in
   PS2 arithmetic: 479 of 480. Nested products (Horner's form) or the host's arithmetic get
   fewer than half.
-- **EEXP is near the manual's series,** 1 / (1 + E1·x + … + E6·x⁶)⁴: within 17 in the last
-  place for x from 0 to 8, worst for small x, where the host's exp(−x) was thousands out past
-  x = 4. Not exact yet.
+- **EEXP is the manual's series with the one added last,** 1 / (1 + E1·x + … + E6·x⁶)⁴: the
+  terms from E1·x up, each power the last times x, then the 1, the sum squared twice, and the
+  divider's reciprocal. Of 6,000 inputs asked on 2026-12-02, 5,171 come out exactly and
+  5,359 within one, the worst 10 out; with the 1 added first, as ESIN's order would have it,
+  a third do. The manual's constants are the console's: none a step either side does better
+  (`experiments/2026-12-02/efu`). What's left isn't found; some of it is the divider's fit.
 - **Divisions and roots are the divider's,** the unit DIV, SQRT and RSQRT use, with its rounding
   ("The divider", below): ERCPR gives what DIV gives for 1/x, ESQRT what SQRT gives and ERSQRT
   what RSQRT gives, in 4,000 inputs each without one difference, and the times agree, each the
@@ -435,7 +438,7 @@ How closely it matches each suite is in [accuracy-status.md](../accuracy-status.
   π/4 ("The EFU's results"): three of 92 exact-term results and most results for t below
   −1/2 are a step or a few off. And how the powers are cut where t has many bits: for |t|
   above 1/4 a quarter to a half of results are a step off.
-- **EEXP,** within 17 in the last place, and ESIN's one result in 480.
+- **EEXP's last seventh,** up to 10 in the last place, and ESIN's one result in 480.
 - **Why VU0's program shows busy for different times** by how it was started: 515, 466 or 342
   cycles.
 - **XGKICK with the GIF busy,** on PATH3 or with a second XGKICK waiting; and whether PATH1's

@@ -2,7 +2,7 @@
 
 Every finding of the hardware pages, a line each, under the section that has it. Written by `scripts/hardware-index` from the pages themselves: don't edit it by hand. What isn't understood is in each page's "Open" list, and which findings were looked for elsewhere is in [README.md](README.md#what-was-looked-for-elsewhere).
 
-304 findings in all.
+305 findings in all.
 
 ## The EE
 
@@ -74,7 +74,7 @@ Every finding of the hardware pages, a line each, under the section that has it.
 
 ## The vector units
 
-[vu-hardware.md](vu-hardware.md), 38 findings.
+[vu-hardware.md](vu-hardware.md), 39 findings.
 
 **[The units](vu-hardware.md#the-units)**
 - VU0 and VU1 differ in their memory and how they're fed
@@ -110,7 +110,7 @@ Every finding of the hardware pages, a line each, under the section that has it.
 **[The EFU's results](vu-hardware.md#the-efus-results)**
 - Sums are PS2 arithmetic, rounding toward zero
 - ESIN is the manual's series
-- EEXP is near the manual's series
+- EEXP is the manual's series with the one added last
 - Divisions and roots are the divider's
 - EATAN is the manual's series, with π/4 a step lower
 - Near t = −1 a PS2 keeps a little more of the sum than a float
@@ -129,6 +129,7 @@ Every finding of the hardware pages, a line each, under the section that has it.
 - A table on the two words' top bits is nearer than any thresholds on their sum
 - No table of that kind was shown to be exact, or shown not to be
 - What the emulator does
+- The square root, the same day
 
 ## The VIFs, the GIF and DMA
 
