@@ -1,6 +1,6 @@
 # Accuracy status
 
-Written by `scripts/accuracy-status` on 2026-12-02, at commit `bf386a4`. Don't edit it by hand: run the script again. [accuracy-testing.md](accuracy-testing.md) says how probes are made and what these numbers mean; [tests/hardware/README.md](../tests/hardware/README.md) describes each probe and its files.
+Written by `scripts/accuracy-status` on 2026-12-02, at commit `c84026b`. Don't edit it by hand: run the script again. [accuracy-testing.md](accuracy-testing.md) says how probes are made and what these numbers mean; [tests/hardware/README.md](../tests/hardware/README.md) describes each probe and its files.
 
 Every row is a suite whose answers from a real PS2 are kept in `tests/hardware/results`, replayed through the emulator's reference (`--reference`: the EE and VUs interpreted, the EE's measured timing, exact floats, the GS drawing on the CPU) and compared value by value. "Differ" counts what the emulator gets wrong, in the suite's own unit; many are known and written up as open in the hardware docs.
 
@@ -239,17 +239,17 @@ Measures Q and P latencies, flags' delays, hazards, random numbers, the EFU's re
 | `values-eatanxy` | 95 of 480 results differ (80.21% match) |
 | `values-eatanxz` | 96 of 480 results differ (80.00% match) |
 | `values-eexp` | 328 of 480 results differ (31.67% match) |
-| `values-eleng` | 115 of 480 results differ (76.04% match) |
+| `values-eleng` | 27 of 480 results differ (94.38% match) |
 | `values-ercpr` | 11 of 480 results differ (97.71% match) |
-| `values-erleng` | 116 of 480 results differ (75.83% match) |
+| `values-erleng` | 35 of 480 results differ (92.71% match) |
 | `values-ersadd` | 15 of 480 results differ (96.88% match) |
-| `values-ersqrt` | 87 of 480 results differ (81.88% match) |
+| `values-ersqrt` | 24 of 480 results differ (95.00% match) |
 | `values-esadd` | ✓ all 480 results |
 | `values-esin` | 1 of 480 results differ (99.79% match) |
-| `values-esqrt` | 101 of 480 results differ (78.96% match) |
+| `values-esqrt` | 26 of 480 results differ (94.58% match) |
 | `values-esum` | ✓ all 480 results |
-| `values-rsqrt` | 97 of 480 results differ (79.79% match) |
-| `values-sqrt` | 101 of 480 results differ (78.96% match) |
+| `values-rsqrt` | 35 of 480 results differ (92.71% match) |
+| `values-sqrt` | 28 of 480 results differ (94.17% match) |
 | `vu0-flags-clipping` | ✓ all 16 gaps |
 | `vu0-flags-mac` | ✓ all 16 gaps |
 | `vu0-flags-status` | ✓ all 16 gaps |

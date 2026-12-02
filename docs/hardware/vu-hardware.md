@@ -354,8 +354,16 @@ and not a rule, and keeps to the two things measured without exception: an exact
 given exactly, and a result is the cut quotient or one more. DIV, DIV.S, RSQRT's division and
 the EFU's reciprocals (ERCPR, ERSADD, ERSQRT, ERLENG, EEXP's last step) all go through it:
 `values-div` 9 of 480 results off a console's, `values-ercpr` 11, `values-ersadd` 15, where
-half were. The square root is still cut, so SQRT, ESQRT and ELENG are a quarter off and the
-reciprocal roots a fifth.
+half were. 
+
+**The square root, the same day.** Of 128,000 roots asked of a console's FPU, at both
+parities of exponent, every one is the root cut to 24 bits or one more, 24% of them one more,
+and never when less than half a last place is left over. One more goes with a small distance
+to the next root, as a quotient's does with a small negative remainder: where the next root's
+square is within 43/128 of 2^24 of the number (a remainder of about −0.67 against the
+division's −0.75) tells 94.4% of them, and no other threshold tells more (`sqrt-rule.py`). The
+emulator's `square_root` is that, a fit as the table is: `values-sqrt` 28 of 480 results off
+where 101 were, ESQRT 26, ELENG 27, and the reciprocal roots 24 to 35.
 
 So the divider is a radix-2 SRT kept in carry-save form, or near it, and one detail of how its
 carries settle isn't found: adding the divisor back seems to disturb them, where in the model

@@ -3744,3 +3744,9 @@ from 64 results off to 11 and ERSADD from 77 to 15. And the `values-` suites cou
 blocks of 120 results, so they read "4 of 4 differ" at one result wrong or at all of them;
 they count results now, which is what showed the EFU's gap.
 
+The square root took the same turn an hour later. A console's root is the cut one or one
+more, and one more when the next root is close: one threshold on the distance to the next
+root's square, fitted to 128,000 roots, tells 94 in 100, where cutting told 76. Six suites
+that lean on it (SQRT, RSQRT, ESQRT, ERSQRT, ELENG, ERLENG) went from a fifth or a quarter
+of their results off to between 5% and 7%.
+

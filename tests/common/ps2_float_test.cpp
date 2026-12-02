@@ -183,7 +183,7 @@ TEST_CASE("division is a console's where that's measured") {
     CHECK(ps2_float::divide(0x3FC00001, 0x3FC00000).value == 0x3F800000);
 }
 
-TEST_CASE("square roots truncate exactly") {
+TEST_CASE("square roots are the root cut, or one more in its last place") {
     std::mt19937 random{3};
 
     for (int i = 0; i < 1'000'000; ++i) {
@@ -193,12 +193,16 @@ TEST_CASE("square roots truncate exactly") {
         const double got = as_double(result);
         const double next = static_cast<double>(
             std::nextafter(static_cast<float>(got), std::numeric_limits<float>::max()));
+        const double before = static_cast<double>(std::nextafter(static_cast<float>(got), 0.0F));
         const double value = as_double(a);
 
-        if (got * got > value || next * next <= value) {
+        if ((got * got > value && before * before > value) || next * next <= value) {
             FAIL("square root of " << a);
         }
     }
+    // An exact root is given exactly.
+    CHECK(ps2_float::square_root(0x40800000).value == 0x40000000); // 4
+    CHECK(ps2_float::square_root(0x40100000).value == 0x3FC00000); // 2.25
 }
 
 TEST_CASE("addition stays within a unit of the exact answer") {

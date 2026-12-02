@@ -96,7 +96,7 @@ the "Open" section of its page in `hardware/`.
 - The VU's divider, which DIV, SQRT, RSQRT and the EFU's divisions and roots all are. Division
   runs on a table fitted to a console's quotients since 2026-12-02, 97% to 99% of them
   ([vu-hardware.md](hardware/vu-hardware.md#the-divider)): the rule behind the table is to
-  find. The square root is still cut, a quarter of its results one off; the EFU's EATAN and EEXP to the last bit; the shared pipeline model, and VU stalls
+  find. The square root goes by one fitted threshold, 94% of a console's; the EFU's EATAN and EEXP to the last bit; the shared pipeline model, and VU stalls
   on data hazards, if a game turns out to need them; what VPU_STAT's bit 7 means.
 - The IPU: which BDEC errors leave it busy until a reset, which Gran Turismo 4's menu films
   meet; a block 65 coefficients past its end; B pictures; reading its output FIFO without DMA.

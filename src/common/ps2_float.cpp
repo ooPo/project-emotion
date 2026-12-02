@@ -122,7 +122,17 @@ Result square_root(u32 value) {
 
     const u64 scaled = u64{mantissa(value)} << (fraction_bits + (odd ? 1 : 0));
 
-    Result result = pack(0, halved + exponent_bias, static_cast<u32>(integer_square_root(scaled)));
+    // A PS2's root comes from the divider, which never puts its last digit right: it's the
+    // root cut to 24 bits, or one more when the root is close under the next one. Close is
+    // measured, not derived: of 128,000 of a console's roots, 94 in 100 are one more exactly
+    // when the next root's square is within 43/128 of 2^24 (experiments/2026-12-02/divider,
+    // sqrt-rule.py). The rest wait on the divider's rule, as division's do.
+    u64 root = integer_square_root(scaled);
+    if ((root + 1) * (root + 1) - scaled <= (u64{43} << 17)) {
+        ++root;
+    }
+
+    Result result = pack(0, halved + exponent_bias, static_cast<u32>(root));
     result.invalid = sign(value) != 0;
     return result;
 }
