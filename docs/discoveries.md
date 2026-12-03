@@ -3969,3 +3969,13 @@ block of the macroblock moves one place on, so a coded block's samples can come 
 late, or as chroma, or not at all. Twice in a macroblock and the IPU sends it and never
 finishes. A lone odd result is worth a sweep around it before it is called ruleless.
 
+### A filled vector doesn't wait for its look-ahead
+
+*Measured and built 2026-12-02* ([vif-hardware.md](hardware/vif-hardware.md#filling)). Two
+filled V3-32 vectors had stood as "why, isn't known": they held the vector before's z where
+the next vector's x should be. Numbering every element and sliding the UNPACK along by NOPs
+showed it happens where the look-ahead begins a quadword the DMA hasn't delivered: the VIF
+fills from what it last read and goes on. So what a filled vector holds can depend on timing,
+and the cases where it does give a yes or no on whether the FIFO was empty at a known word,
+a sharper reading of the DMA's pace than the load times the timing suites use.
+

@@ -2,7 +2,7 @@
 
 Every finding of the hardware pages, a line each, under the section that has it. Written by `scripts/hardware-index` from the pages themselves: don't edit it by hand. What isn't understood is in each page's "Open" list, and which findings were looked for elsewhere is in [README.md](README.md#what-was-looked-for-elsewhere).
 
-321 findings in all.
+322 findings in all.
 
 ## The EE
 
@@ -139,7 +139,7 @@ Every finding of the hardware pages, a line each, under the section that has it.
 
 ## The VIFs, the GIF and DMA
 
-[vif-hardware.md](vif-hardware.md), 37 findings.
+[vif-hardware.md](vif-hardware.md), 38 findings.
 
 **[The registers](vif-hardware.md#the-registers)**
 - The GIF's, VIF0's and VIF1's registers share one 4 KB page
@@ -174,7 +174,8 @@ Every finding of the hardware pages, a line each, under the section that has it.
 - The FIFO's count leaves out two quadwords
 
 **[Filling](vif-hardware.md#filling)**
-- Two filled vectors don't fit
+- A look-ahead that finds the FIFO empty doesn't wait: it fills from the last data read
+- Whether it starves is a matter of time
 - After an UNPACK's last data
 - A CL or a WL of 0
 - NUM after an UNPACK with no data behind it

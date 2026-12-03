@@ -421,6 +421,39 @@ TEST_CASE("VIF: DMA delivers VIFcodes, and a chain's tag can carry two") {
     CHECK(rig.data(6, 3) == 8);
 }
 
+TEST_CASE("VIF: a fill that finds the FIFO empty fills from the last data read, as a PS2's does") {
+    // experiments/2026-12-02/vif-fill/edge.py's "V4-32 behind 13 NOPs": the fourth vector read
+    // ends the DMA's first burst of 8 quadwords, and the vector filled behind it is that
+    // vector's z and w, where the one before it, with its look-ahead in hand, is the next
+    // vector's x and y.
+    Rig rig;
+    rig.ps2.bus.write<u32>(0x1000E000, 1);
+
+    std::vector<u32> words(13, nop);
+    words.push_back(code(0x05, 0, 0));          // STMOD
+    words.push_back(code(0x01, 0, 1 | 2 << 8)); // STCYCL: CL 1 of WL 2
+    words.push_back(code(unpack_v4_32, 12, 0)); // Six vectors read, six filled
+    for (u32 word = 0; word < 24; ++word) {
+        words.push_back(0x100 + word);
+    }
+    words.resize(48, nop);
+    for (u32 i = 0; i < words.size(); ++i) {
+        rig.ps2.bus.write<u32>(0x1000 + i * 4, words[i]);
+    }
+    rig.ps2.bus.write<u32>(0x10009010, 0x1000);
+    rig.ps2.bus.write<u32>(0x10009020, static_cast<u32>(words.size() / 4));
+    rig.ps2.bus.write<u32>(0x10009000, 0x101);
+    rig.run();
+
+    CHECK(rig.data(5, 0) == 0x10C); // Behind the third vector: the fourth's x and y
+    CHECK(rig.data(5, 1) == 0x10D);
+    CHECK(rig.data(6, 0) == 0x10C); // The fourth vector itself
+    CHECK(rig.data(7, 0) == 0x10E); // Behind it, starved: its own z and w
+    CHECK(rig.data(7, 1) == 0x10F);
+    CHECK(rig.data(7, 2) == 0x10E);
+    CHECK(rig.data(9, 0) == 0x114); // And fed again behind the fifth
+}
+
 TEST_CASE("VIF: the registers share a page with the GIF's") {
     Rig rig;
 

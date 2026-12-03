@@ -43,6 +43,13 @@ each of which wrote these again. A search for an arithmetic rule now goes:
 | `2026-12-02/gouraud/lines.py` | The line colour rule's misses in `gouraud-lines`, with the lines made again from the suite's seed; `tz` cuts the anchor's product | 46 misses whole, 44 cut; most of the rest on one line that crosses rows, off by up to 0.14 |
 | `2026-12-02/gouraud/cells.py` | For any gs-probe suite, the cells the emulator draws differently from the console, each with its label where the suite has a list of them, and a few of its pixels | All 16 cells `game-primitives` differs in are AA1's: its 190 pixels are the fringe's coverage, a step off, and nothing else of what games draw with |
 
+## 2026-12-02 (docs/hardware/vif-hardware.md, "Filling")
+
+| File | What it is | What it showed |
+|---|---|---|
+| `2026-12-02/vif-fill/edge.py` | UNPACKs with CL 1 of WL 2 in seven formats behind 0 to 15 NOPs, every element numbered, each filled vector printed as where its fields came from; `--emulator`, `--all`, `--offline` | A look-ahead at a quadword the FIFO hasn't got fills from the last data read: z and 0 behind a V3-32, z and w behind a V4-32 |
+| `2026-12-02/vif-fill/starve.py` | Which of those look-aheads starved, and a search for costs per code word, data word and vector that part them from the fed, from `edge.py --all > build/vif-fill/all.txt` | 7 of 15 starve at the first burst's end; 163 cost sets part them, all with a code word dearer than a data word |
+
 ## 2026-12-02 (docs/hardware/ipu-hardware.md, "A block whose coefficients run past the 64th")
 
 | File | What it is | What it showed |

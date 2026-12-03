@@ -84,6 +84,10 @@ constexpr u32 mask_protect = 3;
 // runs its first instruction 3 cycles after the VIF takes the MSCAL.
 constexpr u32 feed_burst = 8;
 constexpr Tick feed_latency = 32 * ticks_per_ee_cycle;
+// What a filled vector costs, which takes no word: a fit, to which look-aheads find the FIFO
+// empty at the first burst's end on a PS2 (experiments/2026-12-02/vif-fill/edge.py: with 3 or
+// 4, 12 of the 15 there go as the console's; with less, 7). Three is a V3-32 vector's time.
+constexpr u32 fill_cycles = 3;
 constexpr Tick program_start_delay = 3 * ticks_per_ee_cycle;
 constexpr Tick retry_delay = 16 * ticks_per_bus_cycle;
 
@@ -246,6 +250,7 @@ void Vif::pump() {
         }
     };
     for (; moved < limit; ++moved) {
+        moved += std::exchange(filled_, 0) * fill_cycles;
         if (stalled()) {
             return leave();
         }
@@ -293,6 +298,7 @@ void Vif::pump() {
             fed_ = true;
             const Tick ready = feed_ready(word_time_);
             if (ready > word_time_) {
+                fill_starved();
                 event_ = scheduler_.schedule(ready, pump_event_);
                 return;
             }
@@ -664,6 +670,27 @@ void Vif::note_unpack(u32 command, u32 immediate) const {
     });
 }
 
+// The vectors to fill when the look-ahead wants the next quadword and the FIFO hasn't got it:
+// a PS2's VIF doesn't wait, and fills from what it last read instead, the vector's last two
+// elements where it read them as a pair and its last alone otherwise, decoded as any fill is.
+// So behind a V3-32 that ends its quadword a filled vector is that vector's z and 0, and
+// behind a V4-32 its z and w (experiments/2026-12-02/vif-fill/edge.py; only those two formats
+// are measured starving, and the rest follow the same reading here).
+void Vif::fill_starved() {
+    const bool waiting = (receiving_ == Receiving::Unpack || fill_pending_) &&
+                         unpack_writes_left_ > 0 && in_fill_cycle() && unpack_bytes_.empty();
+    if (!waiting || unpack_element_bits_ == 5) {
+        return;
+    }
+    const u32 element = unpack_element_bits_ / 8;
+    const u32 back = unpack_components_ % 2 == 0 ? 2 * element : element;
+    const auto* bytes = reinterpret_cast<const u8*>(words_.data()) + quadword_size - back;
+    while (unpack_writes_left_ > 0 && in_fill_cycle()) {
+        fill_vector(bytes, 0, back, static_cast<std::ptrdiff_t>(quadword_size - back));
+    }
+    fill_pending_ = false;
+}
+
 // The vectors an UNPACK left to fill, from the quadword just taken, from the word the VIF reads
 // next, as the look-ahead would have seen it had it arrived with the data.
 void Vif::fill_ahead() {
@@ -713,6 +740,7 @@ bool Vif::fill_vector(const u8* bytes, std::size_t at, std::size_t available,
         write_vector({bits(u32{pixel}, 4, 0) << 3, bits(u32{pixel}, 9, 5) << 3,
                       bits(u32{pixel}, 14, 10) << 3, bits(u32{pixel}, 15, 15) << 7},
                      true);
+        ++filled_;
         return true;
     }
     const u32 element = unpack_element_bits_ / 8;
@@ -722,6 +750,7 @@ bool Vif::fill_vector(const u8* bytes, std::size_t at, std::size_t available,
     const u32 x = element_value(bytes + at, element, unpack_unsigned_);
     if (unpack_components_ == 1) {
         write_vector({x, x, x, x}, true);
+        ++filled_;
         return true;
     }
     const s64 place = static_cast<s64>(start) + static_cast<s64>(at);
@@ -733,6 +762,7 @@ bool Vif::fill_vector(const u8* bytes, std::size_t at, std::size_t available,
         y = element_value(bytes + at + element, element, unpack_unsigned_);
     }
     write_vector({x, y, x, y}, true);
+    ++filled_;
     return true;
 }
 

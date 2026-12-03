@@ -214,11 +214,26 @@ the next vector's start, not taken, decoded as a V2 of the same element size (th
 then the one after it if that's in the same 64 bits of the transfer, else 0, then those again),
 broadcast for S formats, and for V4-5 the next pixel decoded. Masks and modes treat it as data.
 The VIF waits for that data, so a filled vector whose look-ahead starts the next quadword waits
-for it. *Measured:* this fits 209 of the 211 filled vectors of the fill suite, and every V4-5 one; what's left is V4-5 under masks and modes, and mode 3, below.
+for it. *Measured:* this fits every filled vector of the fill suite whose look-ahead had its data; what's left is V4-5 under masks and modes, and mode 3, below.
 
-- **Two filled vectors don't fit:** both V3-32, CL 1 of WL 2, after the fifth vector read, where
-  a PS2 writes the element before the next vector's start, and 0 for y, as if it hadn't got the
-  next quadword; at the same place in other tests it had. Why, isn't known.
+- **A look-ahead that finds the FIFO empty doesn't wait: it fills from the last data read**
+  (`experiments/2026-12-02/vif-fill/edge.py`, 2026-12-02, UNPACKs of seven formats behind 0 to
+  15 NOPs with every element numbered). Where the next vector starts a quadword that hasn't
+  arrived, a V3-32's filled vector is that vector's own z, and 0 for y; a V4-32's is its z and
+  w. Both read as the usual decoding, a V2 of the same element size, of what the VIF last
+  took: the last element alone for a V3, the last two for a V4. This was the two vectors of
+  the `fill` suite that didn't fit, both V3-32 at the end of the transfer's eighth quadword,
+  which is where the DMA's first burst ends.
+- **Whether it starves is a matter of time,** and so says something of the DMA's pace. At the
+  first burst's end, of 15 look-aheads: V3-32 and V4-32 starve when 7 vectors or fewer were
+  read before (and filled behind), not after 8 or 9; V2-32 and V4-16 don't after 7, 8 or 9.
+  Later quadwords starve now and then too: behind 9 NOPs a V4-32 starves at quadwords 8, 9
+  and 11 and not 10 or 12, so the second burst doesn't come a quadword a bus cycle from the
+  VIF's side. The emulator charges a filled vector 3 cycles, a fit: with that, 12 of the 15
+  at the first burst's end go as the console's (with none, 7), and none of the four later
+  ones. `experiments/2026-12-02/vif-fill/starve.py` lists them and looks for costs per code
+  word, data word and vector that part the starved from the fed; many do, all with a code
+  word dearer than a data word.
 - **After an UNPACK's last data**, the look-ahead reaches what follows it, the next codes, read
   as data and still read as codes after: a MARK after the data fills a V4-32's x and z, STROW's
   code and first word its x, y, z and w. Past the quadword the data ended in, the VIF waits for
@@ -252,7 +267,7 @@ leaves y be. Offset mode adds nothing to V4-5, and difference mode keeps it in t
 does, but a protected field leaves the row alone, where mode 3 itself keeps the data there.
 *Measured* (the `leftovers` suite for the column and protection). No game measured uses V4-5.
 
-With these, every test of every VIF suite matches but the two filled V3-32 vectors above.
+With these, every test of every VIF suite of UNPACKs matches.
 
 ### VIF0
 
@@ -363,7 +378,8 @@ VU0's results before the program had made them.
 
 ## Open
 
-- **The two filled V3-32 vectors** that take the element before the next vector's start.
+- **When a filled vector's look-ahead starves:** 3 of 15 at the first burst's end and all four
+  after it go otherwise than a console's, which wants the DMA's pace and what a vector costs.
 - **What the EE's DMAC access does while the channel feeding the MFIFO waits for room,** and
   exactly when the ring counts as full. A probe of it could hang the console.
 - **The VIFs' timing for formats other than V3-32,** where writing VU memory may be slower than

@@ -1,10 +1,10 @@
 # Accuracy status
 
-Written by `scripts/accuracy-status` on 2026-12-02, at commit `f9d7daf`. Don't edit it by hand: run the script again. [accuracy-testing.md](accuracy-testing.md) says how probes are made and what these numbers mean; [tests/hardware/README.md](../tests/hardware/README.md) describes each probe and its files.
+Written by `scripts/accuracy-status` on 2026-12-03, at commit `8cf3afa`. Don't edit it by hand: run the script again. [accuracy-testing.md](accuracy-testing.md) says how probes are made and what these numbers mean; [tests/hardware/README.md](../tests/hardware/README.md) describes each probe and its files.
 
 Every row is a suite whose answers from a real PS2 are kept in `tests/hardware/results`, replayed through the emulator's reference (`--reference`: the EE and VUs interpreted, the EE's measured timing, exact floats, the GS drawing on the CPU) and compared value by value. "Differ" counts what the emulator gets wrong, in the suite's own unit; many are known and written up as open in the hardware docs.
 
-Checked with the JIT and the Vulkan renderer on 2026-12-02: identical on every suite of work. The 8 suites that measure time are held to the playable emulator's own recorded results, as it keeps time its own way.
+Checked with the JIT and the Vulkan renderer on 2026-12-03: identical on every suite of work. The 8 suites that measure time are held to the playable emulator's own recorded results, as it keeps time its own way.
 
 ## Summary
 
@@ -15,10 +15,10 @@ Checked with the JIT and the Vulkan renderer on 2026-12-02: identical on every s
 | GIF | 10 | 10 | 100% | 10 | 100% |
 | VUs | 54 | 43 | 79% | 52 | 96% |
 | IPU | 31 | 31 | 100% | 31 | 100% |
-| VIF | 18 | 13 | 72% | 13 | 72% |
+| VIF | 18 | 14 | 77% | 14 | 77% |
 | IOP | 13 | 9 | 69% | 9 | 69% |
 | CPUs | 11 | 5 | 45% | 7 | 63% |
-| **All** | **285** | **238** | **83%** | **270** | **94%** |
+| **All** | **285** | **239** | **83%** | **271** | **95%** |
 
 "99% or more" counts the suites where at least 99 of every 100 values match, the full matches among them. A suite's unit is its own (pixels, registers, samples), so the share says how many suites are close, not how many values.
 
@@ -312,7 +312,7 @@ Measures UNPACK formats and modes, VIF codes, starting VU1, DMA chains, the MFIF
 | `codes` | ✓ all 19 tests |
 | `cycles` | ✓ all 40 tests |
 | `edges` | ✓ all 68 tests |
-| `fill` | 2 of 52 tests differ (96.15% match) |
+| `fill` | ✓ all 52 tests |
 | `formats` | ✓ all 52 tests |
 | `games` | ✓ all 99 tests |
 | `games-2` | ✓ all 3 tests |
