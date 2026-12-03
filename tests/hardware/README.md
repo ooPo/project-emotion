@@ -218,7 +218,7 @@ yet.
 | Depth's reciprocal | Falls short of a whole gradient but sometimes not, by the area's bits alone | Open; measured (`z-reciprocal-sweep`) |
 | Z under a 16-bit frame | A 32- or 24-bit Z buffer paged as the frame is, rows 16 apart sharing Z | Fixed |
 | Lines | The pixel nearest the line at each step of the longer axis; ends decided by half-pixel diamonds, whose edges count by the line's longer axis | Fixed; every line |
-| Line colour | The triangles' rule along the line, mirrored for leftward lines | Fixed; 99.7–99.9% of values |
+| Line colour | The triangles' rule along the line, mirrored for leftward lines | Fixed; every pixel |
 | Mipmaps | With REPEAT, bilinear filtering past level 0 wraps its second texel at level 0's size, reading past small levels | Fixed |
 | Level of detail | K − log2\|Q\| · 2^L, once per 2x2 block from Q at its top right pixel, log2 cut to 8 bits | Fixed; `q-ramps` 99%; steep triangles open |
 | Textures | Every format, palette layout, alpha expansion and texture function | Matches |

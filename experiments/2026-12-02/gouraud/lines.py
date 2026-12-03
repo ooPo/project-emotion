@@ -2,7 +2,8 @@
 console's values in gouraud-lines, whose lines run along the rows: each miss with the rule's
 value before it's cut, the gradient, and where the pixel is in its block of 8. The lines are
 made again from the suite's seed, as scripts/gs-probe's gouraud_lines makes them.
-usage: lines.py [across-cut: none|tz]"""
+`drawn` starts the blocks from the first pixel the line draws.
+usage: lines.py [across-cut: none|tz] [misses to list] [drawn]"""
 import gzip, random, struct, sys, collections
 from fractions import Fraction
 from math import floor
@@ -25,6 +26,10 @@ for band in range(HEIGHT // 8):
     along = bx - ax; mirrored = along < 0; length = abs(along)
     start_x = 16 - ax if mirrored else ax
     start = (-(-start_x // 16)) // 2 * 2
+    if "drawn" in sys.argv:      # From the first pixel the line draws: the one whose diamond it starts in
+        px = (ax + 8) // 16; py = (ay + 8) // 16
+        if abs(ax - px * 16) + abs(ay - py * 16) < 8:
+            start = (1 - px if mirrored else px) // 2 * 2
     shift = 7 + length.bit_length(); recip = (1 << shift) // length
     for ch in range(3):
         scaled = Fraction(16 * (cols[1][ch] - cols[0][ch]) * recip, 1 << shift)
@@ -45,7 +50,7 @@ for band in range(HEIGHT // 8):
                 kinds[("off", theirs - floor(value))] += 1; kinds[("inside", inside)] += 1; kinds[("mirrored", mirrored)] += 1
                 kinds[("fraction", "low" if frac < 0.02 else "high" if frac > 0.98 else "mid")] += 1
                 kinds[("gradient sign", scaled > 0)] += 1
-                if misses <= 14:
+                if misses <= int(sys.argv[2]) if len(sys.argv) > 2 else misses <= 14:
                     print(f"  ({px},{py}) ch{ch} console {theirs} rule {float(value):.4f} block {float(block*1024):+.0f}/1024 pixel {float(pixel*16):+.0f}/16 inside {inside} blk {b} mirrored {mirrored} ends {ends} {cols[0][ch]}->{cols[1][ch]}")
 print(misses, "of", total)
 for k, n in sorted(kinds.items(), key=str): print("  ", k, n)

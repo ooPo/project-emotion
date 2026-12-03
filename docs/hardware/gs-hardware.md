@@ -402,14 +402,20 @@ on the longer axis itself, none of which they have, are taken as inside.
 **Colour.** A Gouraud line is shaded by the triangles' rule ("Gouraud colour") along its longer
 axis, from its first vertex: the gradient through a reciprocal of its length with 8 significant
 bits, cut to 10 bits between blocks and 4 inside them. Along a row, blocks are 8 pixels anchored
-at their third, from the first vertex's x up to a whole pixel and down to an even one, and a line
-drawn leftward is worked out as its mirror image. Down a column, blocks are pairs of rows
+at their third, from the first pixel the line draws down to an even one, and a line
+drawn leftward is worked out as its mirror image. The first pixel drawn is the first vertex's
+x up to a whole pixel, or the pixel before where the line starts inside that one's diamond
+past its sample point (one line of `gouraud-lines`' 32 does, and was 91 of the suite's 93
+misses). Down a column, blocks are pairs of rows
 anchored at their first in the line's direction: the top row going down, the bottom one going up. The
-anchor's product is cut toward zero to 10 bits as a triangle's is.
+anchor's product is cut toward zero to 10 bits as a triangle's is. Here too the rows count
+from the pixel whose diamond the line starts in. A line exactly as long across as down is
+coloured along its row, though it draws a pixel on each row as one longer down does
+(`primitive-kinds`' strips).
 
 Points cover the pixel their vertex rounds to.
 
-*Held by* `lines`, `lines-2` (every line exactly), `gouraud-lines`, `steep-gouraud-lines` (99.7% to 99.9% of values).
+*Held by* `lines`, `lines-2` (every line exactly), `gouraud-lines`, `steep-gouraud-lines`, `primitive-kinds` (every pixel).
 
 *Not measured:* Z, fog and texture coordinates along a line.
 
@@ -706,9 +712,6 @@ though FINISH arrives.
   below nothing colour gives 0 (256 pixels); no kept suite reaches the other ends.
 - **Whether colour's 8-bit reciprocal is the setup reciprocal's table entry cut short.**
   Gouraud triangles' colour is otherwise the console's in every kept suite.
-- **A Gouraud line's colour where the line crosses rows:** 93 pixels of `gouraud-lines`,
-  most on one line, a step off by more than an anchor's cut explains. Its anchor is cut as
-  a triangle's (2 pixels of that suite, 3 of `steep-gouraud-lines`' 4).
 - **How depth's 32-bit reciprocal rounds,** and the arithmetic that the setup table's
   under-or-over stands in for; they look to be one thing. The three ramps the kept suites
   still get wrong (one each in `z-step-ramps`, `z-step-ramps-2` and `depth-ramps`, 320

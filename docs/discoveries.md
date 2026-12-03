@@ -3988,3 +3988,12 @@ longer across than down wanting the lower edges outside instead, and the one odd
 simply the first of those to start on an upper right edge. The BIOS menu's orbs, drawn with
 lines, moved by 166 pixels.
 
+### A line's colour blocks start at the first pixel it draws, not the first it reaches
+
+*Measured before, found 2026-12-03* ([gs-hardware.md](hardware/gs-hardware.md#lines)). One
+line in `gouraud-lines` held 91 of the suite's 93 misses and was put down to its crossing a
+row. The bounds the misses put on the console's values said otherwise: every one fitted the
+same blocks moved two pixels left. The line starts three sixteenths past pixel 21's sample
+point, inside its diamond, so it draws 21 without reaching it, and the blocks count from
+there. The same holds down a column, and a line exactly diagonal is coloured along its row.
+

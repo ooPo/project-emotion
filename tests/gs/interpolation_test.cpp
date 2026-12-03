@@ -94,4 +94,18 @@ TEST_CASE("a Gouraud line steps its colour where a PS2's does") {
     for (s32 i = 0; i < 8; ++i) {
         CHECK(colour(up, i < 6 ? 30 : 29, 58 - i) == column[i]);
     }
+
+    // Starting inside a pixel's diamond past its sample point, the blocks start from that
+    // pixel, which the line draws, and not from the next, the first it reaches.
+    const GsShading inside = line(339, 1631, 0x744cb361, 6687, 1613, 0xe2494662);
+    CHECK(colour(inside, 21, 102) == 0x734bb361);
+    CHECK(colour(inside, 25, 102) == 0x744bb261);
+    CHECK(colour(inside, 196, 101) == 0xa44a8261);
+    // The same down a column: the row pairs go from the row whose diamond it starts in.
+    const GsShading inside_up =
+        line(409 * 16 + 14, 223 * 16 + 14, 0x64dde688, 403 * 16 + 7, 14 * 16 + 14, 0xf8aa3028);
+    CHECK(colour(inside_up, 404, 23) == 0xf1ac372c);
+    // As long across as down: coloured along the row, as a line longer across is.
+    const GsShading diagonal = line(328 * 16, 120 * 16, 0x193cbe0d, 325 * 16, 123 * 16, 0x21cd68ef);
+    CHECK(colour(diagonal, 328, 120) == 0x193cbd0d);
 }

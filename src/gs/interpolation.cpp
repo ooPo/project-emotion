@@ -478,7 +478,8 @@ GsShading line_shading_of(const GsPrimitive& primitive) {
     const GsVertex& b = primitive.vertices[1];
     const s64 dx = s64{b.x} - a.x;
     const s64 dy = s64{b.y} - a.y;
-    const bool x_major = (dx < 0 ? -dx : dx) > (dy < 0 ? -dy : dy);
+    // A line as long across as down is coloured along its row, though it draws a pixel a row.
+    const bool x_major = (dx < 0 ? -dx : dx) >= (dy < 0 ? -dy : dy);
     const s64 along_major = x_major ? dx : dy;
     const s64 length = along_major < 0 ? -along_major : along_major;
     const s64 from[5] = {a.r, a.g, a.b, a.a, a.fog};
@@ -488,6 +489,12 @@ GsShading line_shading_of(const GsPrimitive& primitive) {
     shading.mirrored = x_major && along_major < 0 ? 1 : 0;
     const s32 start_x = shading.mirrored != 0 ? 16 - a.x : a.x;
     shading.start = floor_div(-floor_div(-start_x, 16), 2) * 2;
+    // The blocks start from the first pixel the line draws: where it starts inside a pixel's
+    // diamond, that pixel, though the line doesn't reach its sample point.
+    const s32 near_x = floor_div(a.x + 8, 16);
+    if (x_major && GsLine::of(a, b).in_diamond(a.x, a.y, near_x, floor_div(a.y + 8, 16))) {
+        shading.start = floor_div(shading.mirrored != 0 ? 1 - near_x : near_x, 2) * 2;
+    }
     // Down a column, pairs of rows are anchored at their first in the line's direction.
     shading.bottom_row = !x_major && along_major < 0 ? 1 : 0;
     shading.block_shift = 3; // Not measured on textured or fogged lines
@@ -518,7 +525,9 @@ GsShading line_shading_of(const GsPrimitive& primitive) {
             c.block_y = static_cast<s64>(sign * block * 16);
             c.pixel_y = static_cast<s64>(sign * pixel * 1024);
             // As a triangle's anchor: to the anchor row that is the vertex's own or the next.
-            const s32 own_row = floor_div(a.y, 16);
+            const s32 near_y = floor_div(a.y + 8, 16);
+            const bool starts_inside = GsLine::of(a, b).in_diamond(a.x, a.y, near_x, near_y);
+            const s32 own_row = starts_inside ? near_y : floor_div(a.y, 16);
             const s32 near_row =
                 own_row + (((own_row & 1) != 0) != (shading.bottom_row != 0) ? 1 : 0);
             c.base = static_cast<s64>(
