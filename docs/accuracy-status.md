@@ -1,6 +1,6 @@
 # Accuracy status
 
-Written by `scripts/accuracy-status` on 2026-12-02, at commit `71d3c0f`. Don't edit it by hand: run the script again. [accuracy-testing.md](accuracy-testing.md) says how probes are made and what these numbers mean; [tests/hardware/README.md](../tests/hardware/README.md) describes each probe and its files.
+Written by `scripts/accuracy-status` on 2026-12-02, at commit `f9d7daf`. Don't edit it by hand: run the script again. [accuracy-testing.md](accuracy-testing.md) says how probes are made and what these numbers mean; [tests/hardware/README.md](../tests/hardware/README.md) describes each probe and its files.
 
 Every row is a suite whose answers from a real PS2 are kept in `tests/hardware/results`, replayed through the emulator's reference (`--reference`: the EE and VUs interpreted, the EE's measured timing, exact floats, the GS drawing on the CPU) and compared value by value. "Differ" counts what the emulator gets wrong, in the suite's own unit; many are known and written up as open in the hardware docs.
 
@@ -14,11 +14,11 @@ Checked with the JIT and the Vulkan renderer on 2026-12-02: identical on every s
 | Whole GS frames | 3 | 1 | 33% | 3 | 100% |
 | GIF | 10 | 10 | 100% | 10 | 100% |
 | VUs | 54 | 43 | 79% | 52 | 96% |
-| IPU | 31 | 30 | 96% | 31 | 100% |
+| IPU | 31 | 31 | 100% | 31 | 100% |
 | VIF | 18 | 13 | 72% | 13 | 72% |
 | IOP | 13 | 9 | 69% | 9 | 69% |
 | CPUs | 11 | 5 | 45% | 7 | 63% |
-| **All** | **285** | **237** | **83%** | **270** | **94%** |
+| **All** | **285** | **238** | **83%** | **270** | **94%** |
 
 "99% or more" counts the suites where at least 99 of every 100 values match, the full matches among them. A suite's unit is its own (pixels, registers, samples), so the share says how many suites are close, not how many values.
 
@@ -270,7 +270,7 @@ Measures every command's registers and output, for bitstreams coded to order.
 
 | Suite | Result |
 |---|---|
-| `bdec-edges` | 1 of 438 commands differ (99.77% match) |
+| `bdec-edges` | ✓ all 438 commands |
 | `bdec-empty` | ✓ all 36 commands |
 | `bdec-error-busy` | ✓ all 30 commands |
 | `bdec-errors` | ✓ all 54 commands |

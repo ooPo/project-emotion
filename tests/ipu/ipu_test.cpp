@@ -365,6 +365,21 @@ TEST_CASE("an escape gives its run and level directly") {
     CHECK(decoded->samples[7 * 16] < 128);
 }
 
+TEST_CASE("an escape with a level of 0 is an error that stops before the escape, as on a PS2") {
+    BlockRig rig;
+    rig.settings.intra = true;
+    rig.settings.quantiser_code = 1;
+
+    // The DC's three bits, then an escape with run 0 and the forbidden level.
+    const auto stream = stream_of("100 000001 000000 000000000000 10 " + std::string{flat_rest});
+    const auto decoded = ipu_decode_macroblock(stream, rig.settings, dc_reset);
+
+    REQUIRE(decoded);
+    CHECK(decoded->error);
+    CHECK(decoded->error_block == 0);
+    CHECK(decoded->bits == 3);
+}
+
 TEST_CASE("a non-intra macroblock only has its coded blocks") {
     BlockRig rig;
     rig.settings.quantiser_code = 8;

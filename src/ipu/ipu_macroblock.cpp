@@ -130,6 +130,11 @@ public:
 
     bool failed() const { return failed_; }
     void mark_error() { error_ = true; }
+    // An error found some way into a code leaves the stream at the code's start.
+    void mark_error_at(u32 position) {
+        error_ = true;
+        position_ = position;
+    }
     bool error() const { return error_; }
     u32 position() const { return position_; }
 
@@ -300,6 +305,7 @@ public:
                     reader_.mark_error();
                     break;
                 }
+                const u32 code_at = reader_.position();
                 reader_.skip(entry.length);
 
                 if (entry.run == IpuCoefficientCode::end_of_block) {
@@ -309,6 +315,12 @@ public:
                 if (entry.run == IpuCoefficientCode::escape) {
                     run = reader_.bits(6);
                     level = read_escape_level();
+                    // A forbidden level stops a PS2 before the escape, not after it
+                    // (scripts/ipu-probe's bdec-edges).
+                    if (reader_.error()) {
+                        reader_.mark_error_at(code_at);
+                        break;
+                    }
                 } else {
                     run = static_cast<u32>(entry.run);
                     level = reader_.bits(1) != 0 ? -s32{entry.level} : s32{entry.level};

@@ -110,7 +110,9 @@ A code no table has, a forbidden escape level of 0, or an MPEG-1 DC size past 8 
 command with ECD, before the code. The IPU sends the luma once all four of its blocks are decoded,
 and the chroma after both of its blocks, so an error in chroma still sends the luma's 32
 quadwords, and one in luma sends nothing. The program has to see ECD, since the output it waits
-for never comes. IPU_CMD reads 0x00010000 after an error.
+for never comes. IPU_CMD reads 0x00010000 after an error. "Before the code" holds for the
+forbidden escape too: the stream is left at the escape's first bit, not after its 24, where
+the emulator had left it until 2026-12-02 (`bdec-edges`).
 
 After an error in the first or second luma block, IPU_CTRL shows the IPU idle about 510 cycles
 after the command was written. **After one in the third or fourth, it stays busy until the IPU is
