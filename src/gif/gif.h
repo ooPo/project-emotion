@@ -30,8 +30,8 @@ public:
             last_write_known_ = false;
         }
         archive(pump_scheduled_, active_path_, path3_masked_, vif_path3_masked_, paused_, tag_,
-                loops_left_, register_count_, register_index_, items_left_, end_of_packet_, format_,
-                descriptors_, q_, path3_tag_, intermittent_);
+                path3_count_, register_count_, register_index_, items_left_, end_of_packet_,
+                format_, descriptors_, q_, path3_tag_, intermittent_);
     }
 
     static constexpr u32 register_address = 0x10003000;
@@ -90,6 +90,7 @@ private:
     void pump();
     std::optional<u32> choose_path() const;
     void transfer(const u128& quadword);
+    void transfer_uncounted(const u128& quadword);
     void read_tag(const u128& quadword);
     void write_packed(u32 descriptor, const u128& quadword);
     void write_gs(u8 address, u64 value);
@@ -114,7 +115,10 @@ private:
     u128 tag_{};
     u32 path3_tag_ = 0;         // GIF_P3TAG: PATH3's last tag's NLOOP and EOP
     bool intermittent_ = false; // GIF_MODE's IMT, which GIF_STAT shows (scripts/gif-probe)
-    u32 loops_left_ = 0;
+    // GIF_CNT's upper field on a PS2: how many quadwords the GIF has taken from PATH3 since
+    // power on, which no reset clears, a step ahead while it waits for a tag inside a packet
+    // (experiments/2026-12-02/gif-cnt). The top bit says it is that step ahead.
+    u32 path3_count_ = 0;
     u32 register_count_ = 0;
     u32 register_index_ = 0;
     u32 items_left_ = 0;

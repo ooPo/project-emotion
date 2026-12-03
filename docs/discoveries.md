@@ -3925,3 +3925,16 @@ pixels or the next, and cut toward zero; every row beyond adds a whole step. An 
 rule with a parity in it was a plain rule seen from the wrong origin. Every Gouraud triangle
 suite is exact with it, and the renderers lost the second number they'd been given.
 
+### GIF_CNT's "VU address" is a count of PATH3's quadwords
+
+*Measured and built, 2026-12-02* ([vif-hardware.md](hardware/vif-hardware.md#the-gif)). The
+last seven differences of `gif-dma` were GIF_CNT's upper ten bits, which the manual calls an
+address in VU1's memory and which crept up from test to test, by 3, 2, 2, 3, 2 and 2, with
+nothing touching VU1. A probe changing one thing at a time (reads again and again, waits,
+resets, longer packets, packets left open) showed it adds one for every quadword the GIF
+takes from PATH3, whatever else happens, and one more while the GIF waits for a tag inside a
+packet, which the tag then doesn't add. The 3s were the packets left open. Its value at any
+moment is the console's history since power on, so the suite now holds it from its first
+reading. The field used the place of a number the GIF's saved state carried and never set,
+so states saved before still load.
+

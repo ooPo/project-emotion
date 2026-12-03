@@ -43,6 +43,12 @@ each of which wrote these again. A search for an arithmetic rule now goes:
 | `2026-12-02/gouraud/lines.py` | The line colour rule's misses in `gouraud-lines`, with the lines made again from the suite's seed; `tz` cuts the anchor's product | 46 misses whole, 44 cut; most of the rest on one line that crosses rows, off by up to 0.14 |
 | `2026-12-02/gouraud/cells.py` | For any gs-probe suite, the cells the emulator draws differently from the console, each with its label where the suite has a list of them, and a few of its pixels | All 16 cells `game-primitives` differs in are AA1's: its 190 pixels are the fringe's coverage, a step off, and nothing else of what games draw with |
 
+## 2026-12-02 (docs/hardware/vif-hardware.md, "The GIF")
+
+| File | What it is | What it showed |
+|---|---|---|
+| `2026-12-02/gif-cnt/gif_cnt.c`, `run.py` | A probe of GIF_CNT after packets of NOP registers by DMA to PATH3: the same again and again, after a wait, after resets alone, without resets, longer, and left open; `run.py` builds it and runs it on the console or with `--emulator` in the reference | Bits 20 to 29 count the quadwords taken from PATH3 since power on, one ahead while a packet is open; resets, pauses and waits don't touch them |
+
 ## 2026-12-02 (docs/hardware/pcsx2-compared.md)
 
 | File | Applies to | What it is | What it showed |

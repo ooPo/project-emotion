@@ -86,6 +86,23 @@ def in_emulator(jit):
     return result.stdout + result.stderr
 
 
+def since_first(tests):
+    """The tests with GIF_CNT's upper field, bits 20 to 29, counted from the first test's. It
+    is how many quadwords the GIF has taken from PATH3 since power on (docs/hardware/
+    vif-hardware.md, "GIF_CNT"), so where it starts is the console's history, and what a test
+    adds to it is what can be held to."""
+    at = REGISTERS.index("cnt")
+    first = None
+    for registers in tests.values():
+        if len(registers) <= at or registers[at] == "-":
+            continue
+        word = int(registers[at], 16)
+        if first is None:
+            first = (word >> 20) & 0x3FF
+        registers[at] = f"{(word & 0xFFFFF) | ((((word >> 20) - first) & 0x3FF) << 20):08x}"
+    return tests
+
+
 def report(path, suite, matching, total, unit):
     """Adds the suite's result to --report's file, for scripts/accuracy-status."""
     if path is None:
@@ -112,6 +129,7 @@ def main():
     for name, finished in [("PS2", ps2_finished), ("emulator", here_finished)]:
         if finished != "ok":
             print(f"{name}: finished {finished!r}")
+    ps2, here = since_first(ps2), since_first(here)
     differ = 0
     for test, theirs in ps2.items():
         ours = here.get(test, ["-"] * len(REGISTERS))

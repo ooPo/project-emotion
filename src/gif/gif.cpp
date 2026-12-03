@@ -14,7 +14,9 @@ constexpr u32 gif_mode = 0x10003010;
 constexpr u32 gif_stat = 0x10003020;
 constexpr u32 gif_tag0 = 0x10003040;
 constexpr u32 gif_tag3 = 0x10003070;
+constexpr u32 gif_cnt = 0x10003080;
 constexpr u32 gif_p3cnt = 0x10003090;
+constexpr u32 path3_count_ahead = 1u << 31;
 constexpr u32 gif_p3tag = 0x100030A0;
 
 constexpr u32 stat_path3_masked = 1u << 0;
@@ -160,6 +162,11 @@ void Gif::pump() {
             send_writes(); // What was written before it goes first
             on_gs_image(std::span<const u128>{run.data(), taken});
             items_left_ -= static_cast<u32>(taken);
+            if (*path == path3) {
+                // Data inside an IMAGE packet, with more to come: counted and nothing else
+                path3_count_ = (path3_count_ & path3_count_ahead) |
+                               ((path3_count_ + static_cast<u32>(taken)) & ~path3_count_ahead);
+            }
             if (items_left_ == 0 && end_of_packet_) {
                 active_path_.reset();
             }
@@ -242,6 +249,24 @@ void Gif::take_run_directly(u32 path, std::span<const u128> quadwords) {
 }
 
 void Gif::transfer(const u128& quadword) {
+    // GIF_CNT's count of PATH3's quadwords. A packet whose data is done and that hasn't
+    // ended leaves the GIF waiting for its next tag, and the count a step on already, which
+    // the tag when it comes doesn't add again.
+    const bool counted = active_path_ == path3;
+    if (counted) {
+        if ((path3_count_ & path3_count_ahead) != 0) {
+            path3_count_ &= ~path3_count_ahead;
+        } else {
+            ++path3_count_;
+        }
+    }
+    transfer_uncounted(quadword);
+    if (counted && items_left_ == 0 && !end_of_packet_) {
+        path3_count_ = (path3_count_ + 1) | path3_count_ahead;
+    }
+}
+
+void Gif::transfer_uncounted(const u128& quadword) {
     if (items_left_ == 0) {
         read_tag(quadword);
         return;
@@ -385,6 +410,7 @@ void Gif::reset() {
     items_left_ = 0;
     path3_masked_ = false;
     paused_ = false;
+    path3_count_ &= ~path3_count_ahead; // The count itself stands
 
     while (paths[path3].connected() && paths[path3].try_pop()) {
     }
@@ -409,6 +435,17 @@ u128 Gif::read(u32 address, unsigned) {
             (vif_path3_masked_ ? stat_path3_masked_by_vif : 0) | (paused_ ? stat_paused : 0) |
             (intermittent_ ? stat_intermittent : 0) | (queued != 0 ? stat_path3_queued : 0) |
             (active_path_ ? stat_transferring | ((*active_path_ + 1) << 10) : 0) | (queued << 24);
+        break;
+    }
+    case gif_cnt: {
+        // After a packet of one register a loop a PS2 shows no loops left and one register
+        // (scripts/gif-dma-probe); inside a packet neither is measured, and these are the
+        // manual's. The upper field is the count of PATH3's quadwords.
+        const u32 loops = format_ == Format::Image || register_count_ == 0
+                              ? items_left_
+                              : (items_left_ + register_count_ - 1) / register_count_;
+        value.words[0] = (loops & 0x7FFF) | (((register_count_ - register_index_) & 0xF) << 16) |
+                         ((path3_count_ & 0x3FF) << 20);
         break;
     }
     case gif_p3cnt:

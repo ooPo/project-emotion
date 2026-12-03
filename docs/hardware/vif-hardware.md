@@ -307,6 +307,16 @@ The model gets 98.7% of VIF0's 4,398 loads and 96.7% of VIF1's.
   difference, with two quadwords waiting or with twelve of twenty, more than one of its
   eight-quadword slices; GIF_STAT shows it in bit 2. A packet whose
   data simply runs out keeps PATH3 active the same way.
+- **GIF_CNT's upper field counts PATH3's quadwords since power on.** Bits 20 to 29, where
+  the manual has an address in VU1's memory, go up by one for each quadword the GIF takes
+  from DMA to PATH3, tags and data alike, 2 for a packet of one loop and 61 for one of 60,
+  around 1,024. A reset of the GIF doesn't clear it, a pause doesn't move it and no wait
+  does, and it reads the same while running and paused. A packet whose data is done and
+  that hasn't ended leaves the count one further on, as the GIF waits for its next tag; that
+  tag then adds nothing, and a reset in between keeps the one. With TTE a chain's tags add
+  nothing. So what it reads at first is the console's history: 0x231, 0x264 and 0x6FF in
+  three runs through ps2link (`experiments/2026-12-02/gif-cnt`, 30 transfers, each step the
+  emulator's; `gif-dma-probe` holds it from its first test's reading).
 - **GIF_P3TAG holds PATH3's last tag's NLOOP and EOP** after DMA to PATH3, whatever the mode,
   though the manual says only in IMAGE mode. *Measured* with `scripts/gif-dma-probe`.
 - **A GIFtag's PRE sets PRIM only in PACKED mode.** *Measured* by the GS probe's packet suites,
@@ -361,12 +371,13 @@ VU0's results before the program had made them.
   from the EE, which the model times as the DMA's.
 - **VIF0_STAT's FIFO count and VEW,** which read differently from the console while a program
   VIF0 started runs.
-- **GIF_CNT,** which reads 0 here. After DMA to PATH3 a PS2's GIF_CNT holds a LOOPCNT of 0 and
-  a REGCNT of 1, as the manual would have it, but a VU address that creeps up from test to
-  test (0x233, 0x236, 0x238, 0x23A, 0x23D and on) though nothing touches VU1. GIF_P3CNT reads
-  0x200 every time, though the manual has it the loop count where PATH3 was interrupted, and
+- **GIF_CNT inside a packet, and before any.** Its upper field is measured (below). After a
+  packet of one register a loop it shows no loops and one register; with loops or registers
+  left it isn't measured, and the emulator gives the manual's. Before any packet a PS2 reads
+  a loop of 1 and 15 registers there, which a reset of the GIF leaves. GIF_P3CNT reads 0x200
+  every time, though the manual has it the loop count where PATH3 was interrupted, and
   nothing interrupted it; the emulator gives that 0x200, and what it reads before any DMA or
-  after an interruption isn't measured (`gif-dma-probe`: 7 of its 56 registers, all GIF_CNT).
+  after an interruption isn't measured. Whether PATH1 and PATH2 count in GIF_CNT's field.
 - **What VPU_STAT's bit 7 means.** Polling D0_CHCR too, a PS2 shows bit 7 set until VIF0's
   channel stops; polling only VPU_STAT and VIF0_STAT, it clears about 250 cycles into a long
   transfer, though VIF0 works on to the same end. Whether the EE's reads of the DMAC change what

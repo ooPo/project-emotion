@@ -354,3 +354,38 @@ TEST_CASE("an empty tag can end a packet") {
 
     CHECK(rig.writes.size() == 1);
 }
+
+TEST_CASE("GIF_CNT counts PATH3's quadwords, a step ahead inside a packet, as a PS2 does") {
+    // experiments/2026-12-02/gif-cnt on a console: bits 20 to 29 go up by one for each
+    // quadword taken from PATH3, and by one more while a packet waits for its next tag,
+    // which that tag then doesn't add; a reset clears neither.
+    constexpr u32 gif_cnt = 0x10003080;
+    Rig rig;
+    const auto count = [&] { return (rig.gif->read(gif_cnt, 4).words[0] >> 20) & 0x3FF; };
+    const auto low = [&] { return rig.gif->read(gif_cnt, 4).words[0] & 0xFFFFF; };
+    const auto packet = [&](u32 loops, bool eop) {
+        rig.send(Gif::path3, q(0xF, tag(loops, eop, 0, 1)));
+        for (u32 i = 0; i < loops; ++i) {
+            rig.send(Gif::path3, q(0, 0));
+        }
+        rig.run();
+    };
+    CHECK(count() == 0);
+    packet(1, true);
+    CHECK(count() == 2);
+    CHECK(low() == 0x10000); // No loops left, one register
+    packet(4, true);
+    CHECK(count() == 7);
+    rig.gif->write(gif_ctrl, 4, u128{.words = {1, 0, 0, 0}});
+    CHECK(count() == 7);
+    packet(1, false); // Left open: one further on
+    CHECK(count() == 10);
+    packet(1, false); // The tag it waited for adds nothing
+    CHECK(count() == 12);
+    packet(1, true);
+    CHECK(count() == 13);
+    packet(1, false);
+    rig.gif->write(gif_ctrl, 4, u128{.words = {1, 0, 0, 0}}); // A reset keeps the one
+    packet(1, true);
+    CHECK(count() == 18);
+}

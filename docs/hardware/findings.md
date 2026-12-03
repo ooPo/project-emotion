@@ -2,7 +2,7 @@
 
 Every finding of the hardware pages, a line each, under the section that has it. Written by `scripts/hardware-index` from the pages themselves: don't edit it by hand. What isn't understood is in each page's "Open" list, and which findings were looked for elsewhere is in [README.md](README.md#what-was-looked-for-elsewhere).
 
-315 findings in all.
+316 findings in all.
 
 ## The EE
 
@@ -139,7 +139,7 @@ Every finding of the hardware pages, a line each, under the section that has it.
 
 ## The VIFs, the GIF and DMA
 
-[vif-hardware.md](vif-hardware.md), 36 findings.
+[vif-hardware.md](vif-hardware.md), 37 findings.
 
 **[The registers](vif-hardware.md#the-registers)**
 - The GIF's, VIF0's and VIF1's registers share one 4 KB page
@@ -193,6 +193,7 @@ Every finding of the hardware pages, a line each, under the section that has it.
 **[The GIF](vif-hardware.md#the-gif)**
 - GIF_STAT's M3P, bit 1, is VIF1's MSKPATH3
 - PATH3 stopped partway through an IMAGE packet holds the GIF
+- GIF_CNT's upper field counts PATH3's quadwords since power on
 - GIF_P3TAG holds PATH3's last tag's NLOOP and EOP
 - A GIFtag's PRE sets PRIM only in PACKED mode
 - The GIF's channel, and the scratchpad's
