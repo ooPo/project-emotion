@@ -36,7 +36,7 @@ Three things, in this order:
 - **A record of what the hardware does where the manuals stop.** Each rule was measured on a
   real PS2 over ps2link, and is written up for anyone writing homebrew or an emulator.
 - **A faithful reproduction of it.** The console's answers are kept in the repository, and the
-  emulator is compared with them value by value: 292 suites, 252 matched exactly.
+  emulator is compared with them value by value: 293 suites, 253 matched exactly.
 - **Code written to be read.** Each chip is modelled on its own, knows only the ports it talks
   through, and is shaped like the hardware it stands for.
 

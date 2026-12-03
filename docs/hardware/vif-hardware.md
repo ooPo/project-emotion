@@ -42,7 +42,8 @@ compare the emulator with the saved answers.
   MFD set for VIF1.
 
   Its suites: `mfifo`, chains of CNT and REF tags through the MFIFO, from places that make them
-  wrap round the ring's end; `programs`, an MPG of small microprograms that log TOP and ITOP
+  wrap round the ring's end; `mfifo-tte`, the same with TTE and codes in the tags, with TIE and
+  without, and channel 8 started with DIR set; `programs`, an MPG of small microprograms that log TOP and ITOP
   (with XTOP and XITOP) to data memory each time they run, started by MSCAL, MSCNT and MSCALF
   among BASE, OFFSET, ITOP, flushes and UNPACKs to TOPS; `chains`, every kind of tag, CALL and
   RET to three deep, IRQ with TIE, tags with no data, and random chains of them; `formats`, every
@@ -136,7 +137,11 @@ after its data. It wraps its MADR within the ring; the drain wraps its TADR, and
 that follows a tag, reads no further than channel 8 has written, and caught up waits with
 D_STAT's MFIFO-empty flag set until channel 8 writes again. The rules are PCSX2's; the probe's
 `mfifo` and `gif-mfifo` suites hold them to the console, with chains wrapping round the ring's end
-and REF tags reaching outside it.
+and REF tags reaching outside it. `mfifo-tte` has the drain started with TTE, each tag's upper
+half carrying two codes that leave their mark in VIF1's registers, with TIE and without, and
+channel 8 started with DIR set, as Final Fantasy X and Tekken Tag Tournament start them: a tag
+read from the ring gives the VIF its codes as one read from anywhere else does, a tag in the
+ring's last quadword too, and channel 8's DIR changes nothing.
 
 ### The scratchpad's channels
 

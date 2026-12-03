@@ -15,7 +15,9 @@
 // channel with CHCR's DIR clear, in normal mode or chain, as Katamari Damacy starts VIF0; bit 27
 // clears the channel's interrupt status in D_STAT first and records it, with its mask bit, in the
 // spare word after; bit 26 sets ME1 in the VIF's ERR before the transfer, clearing it after; and
-// bit 25 records GIF_STAT's two mask bits, M3R and M3P, in the spare word instead.
+// bit 25 records GIF_STAT's two mask bits, M3R and M3P, in the spare word instead; bit 24 starts
+// a chain with TIE clear; and bit 23 starts the scratchpad's channel with DIR set when it feeds
+// the MFIFO, as Tekken Tag Tournament does. Through the MFIFO, bits 29 and 24 apply to channel 1.
 //
 // Before each test VIF1 is reset and VU1's data memory filled with a pattern, each word its own
 // address with 0xA5 above it. probe.out holds, for each test, 24 words: whether the packet went
@@ -58,6 +60,7 @@
 #define SET_ME1 0x04000000u
 #define TIE_CLEAR 0x01000000u
 #define RECORD_GIF_STAT 0x02000000u
+#define SPR_DIR_SET 0x00800000u
 #define GIF_STAT ((volatile u32*)0x10003020)
 #define D_STAT ((volatile u32*)0x1000E010)
 #define D8_CHCR ((volatile u32*)0x1000D000)
@@ -75,9 +78,9 @@ static u8 ring[RING_QWC * 16] __attribute__((aligned(RING_QWC * 16)));
 #define VU1_DATA_WORDS 4096
 #define SPINS 4000000
 
-static const u32 registers[] = {0x00, 0x20, 0x30, 0x40, 0x50, 0x60, 0x70, 0x80, 0x90, 0xA0, 0xB0,
-                                0xC0, 0xD0, 0xE0, 0x100, 0x110, 0x120, 0x130, 0x140, 0x150, 0x160,
-                                0x170};
+static const u32 registers[] = {0x00,  0x20,  0x30,  0x40,  0x50,  0x60, 0x70,  0x80,
+                                0x90,  0xA0,  0xB0,  0xC0,  0xD0,  0xE0, 0x100, 0x110,
+                                0x120, 0x130, 0x140, 0x150, 0x160, 0x170};
 
 static int run_test(const u8* packet, u32 qwc, u32 dump_word, u32 chain_start, FILE* out) {
     const int vif0 = (dump_word & ON_VIF0) != 0;
@@ -133,8 +136,8 @@ static int run_test(const u8* packet, u32 qwc, u32 dump_word, u32 chain_start, F
         *D1_QWC = 0;
         *D1_TADR = ring_base + place * 16;
         asm volatile("sync.l");
-        *D8_CHCR = 0x100;       // Normal mode, to memory, start
-        *D1_CHCR = 0x185;       // Chain mode, from memory, TIE, start
+        *D8_CHCR = 0x100 | ((dump_word & SPR_DIR_SET) != 0 ? 1 : 0); // Normal mode, start
+        *D1_CHCR = 0x105 | tie | tte; // Chain mode, from memory, start
         reported_base = ring_base;
     } else if (chain_start == 0xFFFFFFFF) {
         *madr = base;
@@ -177,9 +180,14 @@ static int run_test(const u8* packet, u32 qwc, u32 dump_word, u32 chain_start, F
     fwrite(record, 4, 24, out);
     // The address stack as offsets too, unless it holds nothing.
     const u32 stack0 = *asr0, stack1 = *asr1;
-    const u32 channel[8] = {*chcr, *madr - reported_base, *qwc_reg, *tadr - reported_base,
-                            stack0 ? stack0 - base : 0, stack1 ? stack1 - base : 0,
-                            *D8_MADR - reported_base, *D8_QWC};
+    const u32 channel[8] = {*chcr,
+                            *madr - reported_base,
+                            *qwc_reg,
+                            *tadr - reported_base,
+                            stack0 ? stack0 - base : 0,
+                            stack1 ? stack1 - base : 0,
+                            *D8_MADR - reported_base,
+                            *D8_QWC};
     fwrite(channel, 4, 8, out);
     static u32 dump[VU1_DATA_WORDS];
     volatile u32* const dumped = (dump_word & DUMP_CODE) != 0 ? code : data;

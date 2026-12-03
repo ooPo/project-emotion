@@ -76,6 +76,7 @@ class Test:
         self.me1 = False         # ERR's ME1 set before the transfer
         self.gif_stat = False    # GIF_STAT's M3R and M3P recorded, in the spare word
         self.tie_clear = False   # A chain started without TIE, as most games' are
+        self.spr_dir = False     # The scratchpad's channel started with DIR set, feeding the MFIFO
 
     def put(self, *words):
         self.words += [w & 0xFFFFFFFF for w in words]
@@ -839,6 +840,50 @@ def mfifo_suite():
     return tests
 
 
+def mfifo_tte_suite():
+    """The MFIFO as the games' census has it and `mfifo` doesn't: VIF1 draining the ring with TTE,
+    its tags carrying codes that leave their mark in VIF1's registers, with TIE and without, as
+    Final Fantasy X and Tekken Tag Tournament do; and the scratchpad's channel started with DIR
+    set, as Tekken Tag Tournament starts it. The chains wrap round the ring's end, some with a
+    tag in its last quadword. D_STAT's bits for channel 1 are recorded."""
+    rng = random.Random("mfifo-tte")
+    marks = [0x07, 0x04, 0x03, 0x02]  # MARK, ITOP, BASE, OFFSET
+    tests = []
+    for n in range(20):
+        tte = n < 14
+        c = Chain()
+        blocks = list(range(1, rng.randrange(3, 9)))
+        refs = []
+        count = 0
+
+        def codes():
+            nonlocal count
+            count += 1
+            if not tte:
+                return (0, 0)
+            return (code(rng.choice(marks), 0, 0x100 + 16 * n + count),
+                    code(rng.choice(marks), 0, 0x200 + 16 * n + count))
+
+        for b in blocks:
+            if rng.random() < 0.25:
+                c.tag("REF", 2, f"data{b}", codes=codes())
+                refs.append(b)
+            else:
+                c.tag("CNT", 2, irq=False, codes=codes()); c.block(b)
+        c.tag("END", 0, codes=codes())
+        for b in refs:
+            c.label(f"data{b}"); c.block(b)
+        tie_clear, spr_dir = n % 2 == 1, n % 4 >= 2 or not tte
+        test = c.test(f"MFIFO {n}{', TTE' if tte else ''}, {'no TIE' if tie_clear else 'TIE'}, "
+                      f"scratchpad DIR {'set' if spr_dir else 'clear'}")
+        test.tte, test.tie_clear, test.spr_dir, test.d_stat = tte, tie_clear, spr_dir, True
+        size = len(test.packet()) // 16
+        place = rng.choice([0, RING_QWC - size // 2, RING_QWC - 3, RING_QWC - 1, 5])
+        test.chain_start = 0x80000000 | (place % RING_QWC)
+        tests.append(test)
+    return tests
+
+
 def leftovers_suite():
     """What the hardware docs leave open that one run can settle: whether a third CALL's stop
     raises the channel's interrupt, against an IRQ tag and a plain END; V4-5 under masks that
@@ -940,7 +985,7 @@ def edges_suite():
 
 
 SUITES = {"edges": edges_suite, "leftovers": leftovers_suite, "games": games_suite, "games-2": lambda: games_suite(GAME_UNPACKS_2, "games-2"),
-          "mfifo": mfifo_suite, "programs": programs_suite, "chains": chains_suite, "formats": formats_suite, "cycles": cycles_suite, "modes": modes_suite,
+          "mfifo": mfifo_suite, "mfifo-tte": mfifo_tte_suite, "programs": programs_suite, "chains": chains_suite, "formats": formats_suite, "cycles": cycles_suite, "modes": modes_suite,
           "fill": fill_suite, "codes": codes_suite, "flush-interrupts": flush_interrupts_suite, "chains-without-tie": chains_without_tie_suite, "vif0": vif0_suite,
           "vif0-programs": vif0_programs_suite, "vif-timing": vif_timing_suite,
           "vif-timing-2": vif_timing_2_suite, "vif-timing-3": vif_timing_3_suite}
@@ -953,7 +998,7 @@ def data_of(tests):
         start = 0xFFFFFFFF if test.chain_start is None else test.chain_start
         dump = (DUMP_QWC | int(test.vif0) << 31 | int(test.dump_code) << 30 |
                 int(test.tte) << 29 | int(test.dir_clear) << 28 | int(test.d_stat) << 27 |
-                int(test.me1) << 26 | int(test.gif_stat) << 25 | int(test.tie_clear) << 24)
+                int(test.me1) << 26 | int(test.gif_stat) << 25 | int(test.tie_clear) << 24 | int(test.spr_dir) << 23)
         out += struct.pack("<IIII", len(packet) // 16, dump, start, len(test.relocations))
         out += struct.pack(f"<{len(test.relocations)}I", *test.relocations)
         out += bytes(-len(out) % 16)
