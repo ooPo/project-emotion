@@ -75,7 +75,7 @@ All are built as far as the table says; what each left undone is under "Open" be
 ## Open
 
 Collected on 2026-11-27 from the milestones' unticked boxes and the designs' open sections, less
-what has been done since; last gone over on 2026-12-01. Each part's unexplained behaviour is listed with what's known of it, in
+what has been done since; last gone over on 2026-12-03. Each part's unexplained behaviour is listed with what's known of it, in
 the "Open" section of its page in `hardware/`.
 
 **Accuracy, which comes first:**
@@ -84,12 +84,12 @@ the "Open" section of its page in `hardware/`.
   of the IPU's, and the rest.
 - Two places a second implementation showed this emulator behind the console
   ([pcsx2-compared.md](hardware/pcsx2-compared.md)): AA1's coverage, whose last step is still
-  open after 2026-12-02's changes (`antialiased` 383 pixels off to 145, then to 80 with each
+  open after 2026-12-02's changes (`antialiased` 383 pixels off to 145, then to 76 with each
   kind of edge stepped as measured), and EATANxy's and
   EATANxz's last bits, which are the console's in every kept result since 2026-12-02
   ([vu-hardware.md](hardware/vu-hardware.md#the-efus-results)). And its IPU beside the console's, which the probe as it is can't score.
-- The GS's antialiasing at corners and ends, and on lines; how depth's 32-bit reciprocal rounds near a half
-  (`depth-ramps`). Gouraud triangles' colour is the console's in every kept suite since 2026-12-02, and lines' since 2026-12-03. S / Q, the level of detail and
+- The GS's antialiasing at corners and ends, and on lines; the last bit of depth's 32-bit reciprocal, which goes by no threshold
+  (`depth-ramps`, the `z-step-ramps`). Gouraud triangles' colour is the console's in every kept suite since 2026-12-02, and lines' since 2026-12-03. S / Q, the level of detail and
   bilinear filtering are the console's since 2026-11-28.
 - The VU's divider, which DIV, SQRT, RSQRT and the EFU's divisions and roots all are. Division
   and the square root both run on one table fitted to a console's quotients since 2026-12-02,
@@ -98,8 +98,13 @@ the "Open" section of its page in `hardware/`.
   to find; the EFU's EEXP, 3 of 480 kept results a step off; the shared pipeline model, and VU stalls
   on data hazards, if a game turns out to need them; what VPU_STAT's bit 7 means.
 - The IPU: the rule behind which BDEC errors leave it busy until a reset, fitted since
-  2026-12-02; B pictures; reading its output FIFO without DMA.
+  2026-12-02; what it does after a macroblock's blocks ran on twice; B pictures; reading its
+  output FIFO without DMA.
   Its inverse DCT is the console's to the last bit since 2026-11-28.
+- The VIFs' timing: one model of the DMA's bursts fitted to the `vif-timing` loads,
+  `vpu-stat`'s end times and the 916 look-aheads that starve or don't
+  ([vif-hardware.md](hardware/vif-hardware.md)), which no setting of today's model gives
+  together.
 - The SPU2's Gaussian table entry by entry, attribute bit 15, core 1's attribute bit 0, and pitch
   modulation on the console.
 - The CDVD: N 0x08's pauses and slower reads, streaming reads, GetToc against a pressed CD, and

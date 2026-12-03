@@ -3,14 +3,14 @@
 The findings of these pages most likely to matter to someone else's emulator, each in a few
 lines: what a PlayStation 2 does, what's commonly done instead, how much it shows, and how to
 check it. The rules themselves are stated once, in full, in the page each links to; this is the
-way in. [findings.md](findings.md) lists all 254.
+way in. [findings.md](findings.md) lists them all.
 
 Four things to know first.
 
 - **One console.** Everything was measured on a single SCPH-30001 (GS revision 0x15, BIOS
   v1.10; [the console](README.md#the-console)). A table or a constant may be that machine's
   and not every PS2's. Nothing has been checked on a second.
-- **The console's answers are in the repository,** in `tests/hardware/results`, 276 suites of
+- **The console's answers are in the repository,** in `tests/hardware/results`, 286 suites of
   them, with the commands that asked for each. Every script below takes `--offline` to compare
   an emulator's replay with them, no console needed, and without it asks a PS2 running
   ps2link again. The file formats are in
@@ -36,6 +36,7 @@ Four things to know first.
 | [Gouraud colour in blocks of 8 by 2](#colour-steps-in-blocks) | A fifth of a triangle's values off by one | [GS](gs-hardware.md#gouraud-colour) |
 | [Depth in groups of 4, through a tangent-line reciprocal](#depth-and-the-setup-reciprocal) | Z off by one, which decides ties | [GS](gs-hardware.md#depth) |
 | [A sprite's texels step from its first vertex](#a-sprite-lands-just-short-of-a-texel-boundary) | The texel before, at every boundary | [GS](gs-hardware.md#texture-coordinates-on-sprites) |
+| [A line's ends by diamonds, its colour from the first pixel drawn](#lines) | An end pixel missing or extra; a line's colours two pixels along | [GS](gs-hardware.md#lines) |
 | [Fog weighs FOGCOL by 256 − F](#fog) | Fogged colours off by one | [GS](gs-hardware.md#fog) |
 | [Three rules of the Z buffer](#three-rules-of-the-z-buffer) | Missing or misplaced depth in real games | [GS](gs-hardware.md#depth) |
 | [AA1 blends with coverage even without ABE](#antialiasing-as-far-as-its-known) | Edges missing or opaque | [GS](gs-hardware.md#antialiasing) |
@@ -63,12 +64,14 @@ the console's sprites by `--check`.
 It multiplies by a reciprocal read from a table: the top 16 bits of Q choose one of 128 lines
 and a place along it, and the reciprocal has 16 bits. Before that, a primitive's S, T and Q
 are put on one exponent, the largest's, and each cut to 15 bits from there, so a large S costs
-Q its low bits. The result is a 16-bit coordinate that stops at ±2,048 texels and doesn't
-wrap.
+Q its low bits. A sprite divides by its second vertex's Q alone, yet its first vertex's
+counts toward that exponent: a stale, large Q left in RGBAQ costs the sprite's S and T their
+low bits. The result is a 16-bit coordinate that stops at ±2,048 texels and doesn't wrap.
 
 - **Instead:** a float division for each pixel.
 - **Shows as** a texel either way along edges in perspective, and at texture seams.
-- **Check:** `stq-grid` and its six neighbours, 16,384 pairs each; every pixel matches. The
+- **Check:** `stq-grid` and its six neighbours, 16,384 pairs each, and `sprite-first-q`;
+  every pixel matches. The
   128 lines are in [tables/gs-reciprocal-lines.csv](tables/gs-reciprocal-lines.csv).
 - **Open:** where the lines' starts come from; they fit no rounding of the exact reciprocal.
 
@@ -109,13 +112,16 @@ whatever is next in memory, not with its first.
 Gouraud colour isn't the plane through the vertices, rounded: a fifth of a random triangle's
 values differ from that by one. Pixels go in blocks of 8 by 2 rows (4 by 2 when textured or
 fogged), each anchored at its third pixel; the gradient goes through a reciprocal of the area
-with 8 significant bits, and steps by 10 fraction bits between blocks and 4 inside them.
+with 8 significant bits, and steps by 10 fraction bits between blocks and 4 inside them. The
+anchor's two products, across and down from the vertex, are each cut to 10 bits before they're
+added. Nothing holds the result to the vertices' range: a value stepped past a vertex's stays
+there.
 
 - **Instead:** an even step for each pixel.
 - **Shows as** one step of colour, in bands 8 pixels wide on shallow gradients.
-- **Check:** the ramp suites and `gouraud-triangles`; the rule gives 99.93% of random
-  triangles' values. `scripts/gs-interpolation` scores any rule against every suite.
-- **Open:** the last 0.07%.
+- **Check:** the ramp suites and `gouraud-triangles`; the rule gives every pixel of every
+  kept suite since 2026-12-02. `scripts/gs-interpolation` scores any rule against them.
+- **Open:** whether the 8-bit reciprocal is the setup reciprocal's table entry cut short.
 
 ### Depth, and the setup reciprocal
 
@@ -128,7 +134,9 @@ tangent to 1/w at the centre of w's top 9 bits, short of 1/w by at most a part i
 - **Check:** the `z-` suites, `z-reciprocal-sweep`, `depth-ramps`.
   [tables/gs-setup-reciprocal.csv](tables/gs-setup-reciprocal.csv) has the table's 256
   entries' sides.
-- **Open:** how the 32-bit reciprocal rounds near a half.
+- **Open:** the 32-bit reciprocal's last bit. It's the value just under 1/w or just over by
+  no threshold on what lies between (378 areas measured), so it's worked out in steps, not
+  rounded; three ramps of the kept suites are one off by it.
 
 ### A sprite lands just short of a texel boundary
 
@@ -138,6 +146,22 @@ land exactly on a texel boundary lands a hair before it. A sprite mapping a text
 to a pixel shows the texel before at each one; PS2SDK's `bigtex` sample does.
 
 - **Check:** `texture-sprites`, `long-sprites`, `unit-sprites`.
+
+### Lines
+
+A line draws the pixel nearest it at each whole position along its longer axis. An end's
+pixel is drawn if the line starts inside its diamond, the points within half a pixel of its
+sample point by |dx| + |dy|, and not if it ends inside it. On the diamond's edge, the far
+side across the longer axis is outside: the lower two edges for a line longer across, the
+right-hand two for one longer down. A Gouraud line's colour steps in blocks of 8 pixels, as
+a triangle's does, counted from the first pixel it draws, which is the pixel before the
+first it reaches where it starts inside that one's diamond. A line exactly as long across as
+down is coloured along its row.
+
+- **Instead:** Bresenham's line, or the diamond rule with the edges one fixed way.
+- **Check:** `lines`, `lines-2`, `gouraud-lines`, `steep-gouraud-lines`, `primitive-kinds`;
+  every pixel matches.
+- **Open:** Z, fog and texture coordinates along a line.
 
 ### Fog
 
@@ -178,7 +202,8 @@ against Z and doesn't write it; a line with AA1 writes no Z at all.
 
 - **Where it came from:** which pixels are drawn is PCSX2's rule, read from its software
   renderer and written here afresh; it bears out on the console to within 4 pixels of two
-  suites.
+  suites. How the fringe's coverage steps along each of a triangle's four kinds of edge is
+  measured on this console and stated in the page.
 - **Open, and it matters:** the coverage's last step, which neither emulator has, most of all
   along edges through pixel centres. The suites are within 1% and not exact.
 - **Check:** `antialiased`, `antialiased-2`, `antialiased-whole`.
@@ -203,10 +228,16 @@ before it's clamped, so 1191 comes out as 167.
 - **CSC doesn't clamp luma at 16,** and cuts each product toward zero. Without both, one
   channel in three of random bytes is off, by up to 19.
 - **A BDEC error in the third or fourth luma block leaves the IPU busy until it's reset.**
-  Gran Turismo 4's menu films meet it.
-- **A non-intra block that runs past its 64th coefficient isn't an error:** the IPU reads on
-  to the block's end. Gran Turismo 4 again.
-- **Check:** `scripts/ipu-probe --offline`; `bdec-error-busy`, `bdec-overflow`.
+  Which errors do isn't only a matter of the block, and the emulator's rule there is a fit.
+- **A non-intra block that runs past its 64th coefficient isn't an error.** Its place is
+  counted in 7 bits: places 64 to 127 are dropped, and 128 on land in the block after, every
+  later block of the macroblock moving one on. Gran Turismo 4 runs BDECs on through the
+  padding after its menu films' pictures.
+- **Channel 4 stops at a CALL or a RET,** having read the tag and sent nothing; and TADR
+  stays at a CNT's tag until its data has gone, which a game that stops and restarts the
+  chain around each picture depends on.
+- **Check:** `scripts/ipu-probe --offline`; `bdec-error-busy`, `bdec-overflow`, `chains`,
+  `chain-interludes`.
 
 ## The vector units
 
@@ -304,7 +335,7 @@ Without a console, in this repository:
 
 ```sh
 scripts/gs-probe --offline --only stq-grid       # one suite against the kept answers
-scripts/accuracy-status                           # all 270, into docs/accuracy-status.md
+scripts/accuracy-status                           # every suite, into docs/accuracy-status.md
 python3 docs/hardware/tables/gs_texturing.py --check
 ```
 

@@ -396,8 +396,10 @@ VU0's results before the program had made them.
 
 ## Open
 
-- **When a filled vector's look-ahead starves:** 3 of 15 at the first burst's end and all four
-  after it go otherwise than a console's, which wants the DMA's pace and what a vector costs.
+- **When a filled vector's look-ahead starves:** of 916 measured, 882 go as a console's with
+  a filled vector charged 3 cycles, a fit. No cost and latency give these and the
+  `vif-timing` loads together ("Filling"); it wants one model of when a burst is asked for,
+  the bus's phase and what a code word costs, fitted to both at once.
 - **What the EE's DMAC access does while the channel feeding the MFIFO waits for room,** and
   exactly when the ring counts as full. A probe of it could hang the console.
 - **The VIFs' timing for formats other than V3-32,** where writing VU memory may be slower than

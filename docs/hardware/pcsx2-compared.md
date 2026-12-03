@@ -37,9 +37,12 @@ Each is a place where the other implementation gave the console's answer and thi
   the day before ([discoveries.md](../discoveries.md)). That one was found and fixed here
   first, by a test; the comparison would have found it too.
 - **EATANxy's and EATANxz's last bits,** on the one input `p-eatanxy` and `p-eatanxz` use:
-  this emulator is 1 and 2 off in the last place. Open, and to be taken up by asking the
-  console for more inputs, not by reading anyone's code.
-- **One pixel of `lines-2`,** on a diamond's edge.
+  this emulator was 1 and 2 off in the last place. Found on 2026-12-02 by asking the console
+  for more inputs: EATAN adds its constant before its last term
+  ([vu-hardware.md](vu-hardware.md#the-efus-results)), and both suites match.
+- **One pixel of `lines-2`,** on a diamond's edge. Found on 2026-12-03: which of a diamond's
+  edges are outside goes by the line's longer axis ([gs-hardware.md](gs-hardware.md#lines)),
+  and the suite matches.
 
 ## Where the console's answer was reached twice
 

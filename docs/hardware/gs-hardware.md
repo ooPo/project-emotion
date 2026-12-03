@@ -731,9 +731,13 @@ though FINISH arrives.
   a triangle whose Q changes sign ("S, T and Q"); whether REGION_REPEAT wraps bilinear's second
   texel at 8 too.
 - **Where the level of detail's steps for L of 0 and 1 come from** ("Mipmaps").
-- **Texture coordinates off by one in a few pixels,** under bilinear filtering and the region
-  modes.
-- **Z, fog and texture coordinates along lines.**
+- **Pixels of the kept suites not yet put down to a rule:** 9 of `depth` and 6 and 5 of the
+  two `z-two-edge-ramps`, each a Z one too high, which may be the reciprocal above; 2 of
+  `frame-24`; 33 words of `frame-teapot`; and 17 of `frame-cube`, which draws with AA1.
+- **Z, fog and texture coordinates along lines.** Of a line's ends: the diamond's two corners
+  on the line's longer axis, which no kept line starts or ends on and the emulator takes as
+  inside; and the rows a steep line's colour counts from when it starts inside a diamond,
+  which rests on one line of `steep-gouraud-lines`.
 - **AA1's coverage to its last step.** Each of a triangle's four kinds of edge has a measured
   rule ("Antialiasing"). Open in them: the small step across from the opposite vertex on a
   steep edge that isn't the tallest, which end a shallow tallest edge's line starts from when

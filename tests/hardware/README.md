@@ -213,32 +213,34 @@ yet.
 | Area | Finding | Status |
 |---|---|---|
 | Coverage | Triangles and sprites cover pixels by their centres, top-left rule | Matches |
-| Gouraud colour and fog | Blocks of 8x2 pixels, gradients through an 8-bit reciprocal, 10 and 4-bit steps, mirrored for left-hand middle vertices but never for a flat top or bottom | Fixed; 96.6% of random triangles, ramps exact |
-| Depth | Groups of 4 pixels anchored at their third, a 40-bit reciprocal | Fixed; 98.5% of random triangles, 9 of 14 ramp suites exact |
-| Depth's reciprocal | Falls short of a whole gradient but sometimes not, by the area's bits alone | Open; measured (`z-reciprocal-sweep`) |
+| Gouraud colour and fog | Blocks of 8x2 pixels, gradients through an 8-bit reciprocal, 10 and 4-bit steps, the anchor's two products each cut to 10 bits, nothing held to the vertices' range; mirrored for left-hand middle vertices but never for a flat top or bottom | Fixed; every pixel of every kept triangle suite |
+| Depth | Groups of 4 pixels anchored at their third; gradients through the setup reciprocal's tangent line, in halves where a difference passes 16 bits | Fixed; every pixel but those of the row below |
+| Depth's reciprocal | The area's 32-bit reciprocal is the one just under or just over 1/d by no threshold found; three ramps of the kept suites, 320 pixels, are one off by it | Open; 378 areas measured |
 | Z under a 16-bit frame | A 32- or 24-bit Z buffer paged as the frame is, rows 16 apart sharing Z | Fixed |
 | Lines | The pixel nearest the line at each step of the longer axis; ends decided by half-pixel diamonds, whose edges count by the line's longer axis | Fixed; every line |
-| Line colour | The triangles' rule along the line, mirrored for leftward lines | Fixed; every pixel |
+| Line colour | The triangles' rule along the line, mirrored for leftward lines; the blocks count from the first pixel drawn, which a line starting inside a diamond doesn't reach; an exactly diagonal line is coloured along its row | Fixed; every pixel |
 | Mipmaps | With REPEAT, bilinear filtering past level 0 wraps its second texel at level 0's size, reading past small levels | Fixed |
-| Level of detail | K − log2\|Q\| · 2^L, once per 2x2 block from Q at its top right pixel, log2 cut to 8 bits | Fixed; `q-ramps` 99%; steep triangles open |
+| Level of detail | K less 2^L levels for each of Q's exponents, less a step from a table by the top 7 bits of Q's mantissa; once for 4 pixels by 2 | Fixed; every pixel; where the steps for L of 0 and 1 come from open |
 | Textures | Every format, palette layout, alpha expansion and texture function | Matches |
 | Other modes | Strips, fans, points, 24-bit buffers, context 2, region clamping, blending, the tests, dithering | Matches |
-| Bilinear and texture coordinates | Off by one in a few pixels | Open |
+| Bilinear filtering | 4-bit weights, across first and cut, then down; the second texel wraps at 8 on smaller textures | Fixed; every pixel |
+| Sprites' texture coordinates | Step from the first vertex by a gradient through the setup reciprocal, cut to 15 bits, landing just short of a texel boundary | Fixed; every pixel |
+| S, T and Q | 1/Q from a table of 128 lines; S, T and Q held at one exponent, cut to 15 bits, a sprite's first Q counted though nothing is divided by it | Fixed; 2 pixels of `st-q-ramps-floats` open, on Q's gradient where it's steep |
 | Depth test off | ZTE 0 passes every pixel and writes no Z | Fixed |
 | Z buffer layout | With the frame in a Z format, the Z buffer is laid out as a colour buffer | Fixed |
 | Masks, FIX blending, Z formats | FBMSK, SCANMSK, (Cs - Cd) * FIX + Cd, PSMZ24 and PSMCT16S frames, PSMZ16S depth | Matches |
 | Z formats as textures | Read as their colour twins, alpha expanded by TEXA | Matches |
 | Texture format 0x09 | Sampled as PSMCT24 | Fixed |
-| Transfer format 0x3F | Writes nibble pairs into a corner, by no rule found | Measured |
-| AA1 | Coverage a distance across the edge's minor axis; a fringe outside triangles, tested against Z but not written; lines write no Z; points and sprites ignore it | Fixed; corners and line ends open |
+| Transfer format 0x3F | Takes 32 bits of data a pixel and writes four | Fixed; `format-3f-transfers` exact |
+| AA1 | Coverage a distance across the edge's minor axis; a fringe outside triangles, tested against Z but not written, each of a triangle's four kinds of edge stepped as measured; lines write no Z; points and sprites ignore it | Fixed in part; every suite within 1%; corners, ends and lines open |
 
 ### VU1, in [vu-hardware.md](../../docs/hardware/vu-hardware.md)
 
 | Area | Finding | Status |
 |---|---|---|
 | Timing | Q's and P's latencies, flags' delay, WAITQ and WAITP, data hazards stalling four cycles | Fixed (WAITP was a cycle late; hazards added) |
-| EFU sums and series | ESADD, ESUM in PS2 arithmetic; ESIN and EEXP by the manual's series | Fixed; ESADD, ESUM and ESIN exact, EEXP 470 of 480 |
-| EFU divisions, roots, EATAN | Rounded by some iterative method; EATAN near everywhere, unlike the manual's series | Open; nearest models used |
+| EFU sums and series | ESADD, ESUM in PS2 arithmetic; ESIN and EEXP by the manual's series, the constant added before the last term, each product with its operands the console's way round | Fixed; ESADD, ESUM and ESIN exact, EEXP 477 of 480 |
+| The divider, EFU roots, EATAN | DIV, SQRT, RSQRT and the EFU's roots and reciprocals step by one table fitted to a console's quotients; EATAN by its series in the console's order | Fixed; DIV and the EATANs exact, the roots 1 to 4 of 480 off; the table's logic open |
 | Integer loads | ILW and ILWR with several fields OR x, y and z, w only alone; the address read once | Fixed |
 
 ### The IPU, in [ipu-hardware.md](../../docs/hardware/ipu-hardware.md)
@@ -249,16 +251,17 @@ yet.
 | CSC | Luma below 16 isn't clamped; products cut toward zero | Fixed; every pixel |
 | Skips | A skip passing the 64 bits from the stream's word takes 32 fewer | Fixed |
 | After a macroblock | 8 zero bits start a search for a start code; anything else there is ECD; zeros forever keep it busy | Fixed |
-| Errors | Planes decoded before an error are still sent; MPEG-1 DC sizes past 8 and escape level 0 are errors; some leave the IPU busy until a reset | Fixed; which errors stick, and so the busy state, open |
-| Coefficients past the 64th | Not an error: read to the block's end and dropped | Fixed; 19 of 24 commands, a block 65 past open |
+| Errors | Planes decoded before an error are still sent; MPEG-1 DC sizes past 8 and escape level 0 are errors, the escape leaving the stream before it; some leave the IPU busy until a reset | Fixed; which errors stick is a fit, the rule open |
+| Coefficients past the 64th | Not an error. A block's place is counted in 7 bits: 64 to 127 are dropped, 128 on are the next block's, and later blocks move one on; run on twice in a macroblock, the IPU stays busy | Fixed; every command of `bdec-overflow` |
 | CBP | Cleared as any command starts | Fixed |
 | Alternate scan | Coefficients weighted by their place in the block, as the standard says | Fixed; `libmpeg` decodes it exactly |
-| Samples | The inverse DCT is exact, then wraps at 10 bits before saturating | Fixed; 98–99.9% of random samples |
-| Last samples | Rounding at halves, overflow inside the transform; two coefficients wrap as modelled and differ by 1 only within 0.021 of a half | Open; measured (`bdec-pairs`) |
+| Samples | The inverse DCT is distributed arithmetic, columns then rows; a sample far out of range wraps at 10 bits before saturating | Fixed; every sample |
+| Emptied stream | After a reset or BCLR, IPU_CMD and IPU_TOP show the first word of the 64 bits two 64s past those read, held at the last fed; FDEC waits for data before it skips | Fixed |
 | Empty macroblocks | A coded block pattern of 0 in MPEG-2 matches; in MPEG-1 it's an error that reads nothing | Fixed |
 | IDEC | Slices read as the manual says, to RGB32 and RGB16, dithered, signed; CBP 0x3F after | Fixed; pixels as BDEC's last samples |
 | Channel 4 chains | CNT, NEXT, REF, REFE feed as the manual says; resumed partway, it goes on to the next tag whatever CHCR's TAG says | Fixed |
-| Channel 4 CALL | Nothing is delivered | Measured |
+| Channel 4 CALL and RET | The channel stops at the tag: read, nothing sent, MADR after it and TADR at it, its interrupt raised | Fixed |
+| TADR during a CNT | Stays at the CNT's tag until its data has gone; started with no data in flight, the channel reads the tag at TADR whatever TAG says | Fixed |
 
 ### VIF1 and DMA, in [vif-hardware.md](../../docs/hardware/vif-hardware.md)
 
@@ -266,7 +269,7 @@ yet.
 |---|---|---|
 | VIF UNPACK | Elements of every format, skipping, masks, modes, TOPS | Matches |
 | VIF missing fields | V2's Z is X and W is Y when in the same 64 bits; V3's W is the next element when in the same 64 bits | Fixed; all 52 format tests, and V2-32 from a quadword's start |
-| VIF filling | Filled vectors hold the next vector's data as a V2, broadcast, or the next pixel, not the row | Fixed; 209 of 211 vectors |
+| VIF filling | Filled vectors hold the next vector's data as a V2, broadcast, or the next pixel, not the row; a look-ahead that finds the FIFO empty fills from the last data read | Fixed; every vector; whether a look-ahead starves is a fit, right for 882 of 916 measured |
 | VIF mode 3 | Data as it is, kept in the row, even where protected | Fixed |
 | VIF V4-5 with masks and modes | Row in x clears y, in z clears w; offset adds nothing; difference acts as mode 3 | Fixed |
 | VIF starting VU1 | MPG, MSCAL, MSCNT, MSCALF, ITOP, the double buffer | Matches |
@@ -277,7 +280,7 @@ yet.
 | VIF leftovers | Filling past an UNPACK's data reads the codes after; V4-5's column clears its pair; ME1 lets VIF0 pass VIF1's codes | Fixed |
 | DMA MFIFO | Channel 8 into the ring from the scratchpad, VIF1 draining across its end | Matches |
 | DMA GIF chains | Every tag, CALL and RET, empty tags, REF from the scratchpad, TIE, TTE | Matches |
-| GIF registers after PATH3 | P3TAG holds the last tag's NLOOP and EOP; CNT and P3CNT by no rule found | P3TAG fixed; the rest open |
+| GIF registers after PATH3 | P3TAG holds the last tag's NLOOP and EOP; GIF_CNT's upper field counts PATH3's quadwords since power on; P3CNT reads 0x200 | Fixed; GIF_CNT inside a packet open |
 | DMA scratchpad | SPR-to chains of every tag, TIE; SPR-from normal | Matches |
 | DMA scratchpad bursts | A DMAC register access waits until a scratchpad transfer finishes; 2.5 cycles a quadword | Fixed; the EE's wait not charged |
 | DMA MFIFO to the GIF | The GIF's channel draining chains round the ring, wrapping | Matches |

@@ -3979,6 +3979,33 @@ fills from what it last read and goes on. So what a filled vector holds can depe
 and the cases where it does give a yes or no on whether the FIFO was empty at a known word,
 a sharper reading of the DMA's pace than the load times the timing suites use.
 
+### The starved look-aheads show the DMA's bursts, and the timing model can't take them
+
+*Measured 2026-12-03* ([vif-hardware.md](hardware/vif-hardware.md#filling)). Asked for 916
+look-aheads at quadwords' starts, a V4-32 UNPACK with one vector filled behind each read
+starves at every eighth quadword of the transfer and hardly anywhere else: the bursts of 8
+show through directly. A filled vector at 1 cycle and each burst asked for 9 cycles sooner
+gives 895 of the 916, and takes 50 tests from `vif-timing-3`. The emulator stays as it was,
+at 882. A lone setting moved to suit one suite costs another; the pace wants one model
+fitted to all of them.
+
+### A forbidden escape leaves the stream where it began
+
+*Measured and built 2026-12-02* ([ipu-hardware.md](hardware/ipu-hardware.md)). An escape
+with a level of 0 is an error, and BP afterwards is at the escape's first bit, not past its
+24: the IPU looks at the whole code before it takes any of it. It was `bdec-edges`' last
+case and the IPU family's last suite.
+
+### Depth's reciprocal isn't rounded at any threshold
+
+*Found 2026-12-03* ([gs-hardware.md](hardware/gs-hardware.md#open)). The depth suites' last
+320 pixels are three ramps, each an area's 32-bit reciprocal one off in its last bit. With
+the setup table's 256 entries and 119 areas measured in November, 378 areas are known to
+take the value just under 1/d or just over: no threshold on what lies between parts them
+(358 at best), and two areas at the same fraction go opposite ways. The table's unexplained
+"under" column and depth's rounding are one question, about a reciprocal worked out in
+steps.
+
 ### Which of a diamond's edges are outside depends on the line's longer axis
 
 *Measured before, found 2026-12-03* ([gs-hardware.md](hardware/gs-hardware.md#lines)). The
