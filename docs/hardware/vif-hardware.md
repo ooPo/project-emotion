@@ -234,6 +234,24 @@ for it. *Measured:* this fits every filled vector of the fill suite whose look-a
   ones. `experiments/2026-12-02/vif-fill/starve.py` lists them and looks for costs per code
   word, data word and vector that part the starved from the fed; many do, all with a code
   word dearer than a data word.
+- **Slowed by more filled vectors, the VIF shows the DMA's bursts**
+  (`experiments/2026-12-02/vif-fill/pace.py`, 2026-12-03: CL 1 with WL 2 to 6 in four formats,
+  916 look-aheads at quadwords' starts). A V4-32 with one vector filled behind each read
+  starves at every eighth quadword of the transfer, 8, 16, 24 and on to 48, and hardly
+  anywhere else: the DMA sends 8 quadwords, and the next 8 aren't there when the VIF is
+  through them. With two filled behind each it starves at the first such place or the second
+  and then never; with three or more, never. V2-32, V4-16 and S-32, which read less than a
+  quadword a vector, never starve but once. So the bursts come more than 8 V4-32 vectors with
+  one fill apart, and about 8 with two. Three look-aheads are split, the first vector filled
+  behind a read starved and the second fed: the quadword came between the two writes.
+- **This and the load times don't agree in the emulator's model of the DMA.** With a filled
+  vector at 1 cycle and each burst asked for 9 cycles sooner than now, 895 of the 916 go as
+  the console's, the V4-32 with one fill on all but its odd extra ones, and `vpu-stat` gains
+  three tests; but `vif-timing-3` loses 50, and the first burst's end goes worse (the `fill`
+  suite loses a test). With today's latency and the fill at 3, 882 go right. Like the end
+  times under Open, the starving wants bursts closer together than the programs' loads allow
+  with one latency: when a burst is asked for, not only how long it takes, has to be part of
+  the model.
 - **After an UNPACK's last data**, the look-ahead reaches what follows it, the next codes, read
   as data and still read as codes after: a MARK after the data fills a V4-32's x and z, STROW's
   code and first word its x, y, z and w. Past the quadword the data ended in, the VIF waits for

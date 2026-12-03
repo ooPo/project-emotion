@@ -48,6 +48,7 @@ each of which wrote these again. A search for an arithmetic rule now goes:
 | File | What it is | What it showed |
 |---|---|---|
 | `2026-12-02/vif-fill/edge.py` | UNPACKs with CL 1 of WL 2 in seven formats behind 0 to 15 NOPs, every element numbered, each filled vector printed as where its fields came from; `--emulator`, `--all`, `--offline` | A look-ahead at a quadword the FIFO hasn't got fills from the last data read: z and 0 behind a V3-32, z and w behind a V4-32 |
+| `2026-12-02/vif-fill/pace.py` | The same with WL 2 to 6, one line a test: S or . for each quadword whose start a look-ahead met, starved or fed; `--emulator`, `--offline` | V4-32 with one fill a vector starves at every eighth quadword; with two, once or twice; slower, never: the DMA's bursts of 8 seen from the VIF |
 | `2026-12-02/vif-fill/starve.py` | Which of those look-aheads starved, and a search for costs per code word, data word and vector that part them from the fed, from `edge.py --all > build/vif-fill/all.txt` | 7 of 15 starve at the first burst's end; 163 cost sets part them, all with a code word dearer than a data word |
 
 ## 2026-12-02 (docs/hardware/ipu-hardware.md, "A block whose coefficients run past the 64th")
