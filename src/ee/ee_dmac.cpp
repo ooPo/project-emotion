@@ -360,6 +360,16 @@ bool EeDmac::read_tag(u32 index) {
 
     const u32 next_data = channel.tadr + quadword_size;
 
+    // The IPU's channel has no address stack, and a PS2 stops it at a CALL or a RET: the tag
+    // read into CHCR and QWC, MADR after the tag, TADR left at it, nothing sent, and the
+    // channel's interrupt flagged (experiments/2026-12-02/ipu-chain/call.c). The other
+    // channels without a stack aren't measured, and follow the tag here.
+    if (index == channel_ipu_to && (id == tag_call || id == tag_ret)) {
+        channel.madr = next_data;
+        finish(index);
+        return true;
+    }
+
     switch (id) {
     case tag_refe:
         channel.madr = address;

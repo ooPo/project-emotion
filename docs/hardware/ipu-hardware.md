@@ -251,6 +251,24 @@ NEXT over data, an empty NEXT, REF and REFE all deliver as the manual says.
 - **A CALL delivers nothing:** with a CALL as the chain's first tag, nothing reaches the IPU,
   and the first FDEC waits for ever. The manual has CALL and RET only on VIF0, VIF1 and the
   GIF, which have an address stack. No game measured sends one there.
+- **The channel stops at a CALL or a RET** (`experiments/2026-12-02/ipu-chain/call.c`,
+  2026-12-02). The tag is read: CHCR's upper half holds it, QWC its count, MADR the address
+  after it, and TADR still the tag's own. Then STR is clear, the channel's bit of D_STAT is
+  set, and none of the tag's data has gone, first in the chain or after a CNT, a CALL or a
+  RET alike. The emulator does the same since that day.
+- **With nothing in the stream FDEC waits before it skips:** BP stays where it was, where the
+  emulator had moved it on by each waiting FDEC's count.
+- **An emptied stream leaves one of its words showing**
+  (`experiments/2026-12-02/ipu-chain/stale.c`, 2026-12-02). After a reset or a BCLR, the low
+  half of IPU_CMD and of IPU_TOP both read a word of the data that was there, not the last
+  result: the IPU takes its stream 64 bits at a time, and the word is the first 32 of the 64
+  two on from those FDEC was reading, or of the last 64 fed where the data ends sooner. With
+  word *i* of 2, 4 and 12 quadwords read *n* at a time, *n* from 1 to 20, it is word
+  2⌊(*n*−1)/2⌋+4 every time, held at the last pair. IPU_TOP's top bit is set with it, and an
+  FDEC then left waiting shows the same word in both. This was `chains`' last difference: the
+  suite resets the IPU between cases, and the CALL's FDECs showed the case before's word.
+  What IPU_TOP's low half shows when a stream runs dry without being emptied isn't measured;
+  the emulator shows IPU_CMD's there too.
 - How much the chain has fed when a command runs isn't known to the probe, so the stream's
   position isn't compared for these, only what FDEC shows.
 
@@ -282,7 +300,7 @@ and DC predictors only once it has decoded whole.
 
 **An error sends what was decoded before it, by plane.** Which errors leave the IPU busy until a reset is a fit to the cases measured, not a rule (see Open): an error in any luma block but the first, or the second after a coded first. Stuck, the IPU runs no command; a BCLR changes nothing, and any other takes CBP away.
 
-**Channel 4 in chain mode, and resuming it.** The emulator follows a CALL tag on channel 4; what the channel's registers hold after isn't measured, so it's left so. A chain started with data to go takes its end from CHCR's TAG as written, on every channel, though only channel 4 is measured. TADR stays at a CNT's tag until its data ends, on every channel likewise, though only channel 4 is measured.
+**Channel 4 in chain mode, and resuming it.** Only channel 4 is measured stopping at a CALL or a RET; the scratchpad's and SIF's channels, without a stack either, follow the tag here. A chain started with data to go takes its end from CHCR's TAG as written, on every channel, though only channel 4 is measured. TADR stays at a CNT's tag until its data ends, on every channel likewise, though only channel 4 is measured.
 
 ## Open
 

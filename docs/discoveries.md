@@ -3949,3 +3949,13 @@ flight, and whether a start with nothing in flight should go by CHCR's TAG too d
 asked, the console reads the tag at TADR then whatever TAG says, so the two cases are
 different and the channel carries a flag, in what had been padding of its saved state.
 
+### An emptied IPU stream still shows a word of it, two 64s ahead
+
+*Measured and built 2026-12-02* ([ipu-hardware.md](hardware/ipu-hardware.md#channel-4-in-chain-mode-and-resuming-it)).
+Channel 4 stops dead at a CALL or a RET, which made `chains`' sixteen FDECs wait as the
+console's do, and left one word different in each: the stale result. The console's wasn't the
+last FDEC's, but the word before it. Asked with numbered words, a reset or a BCLR turns out
+to leave IPU_CMD and IPU_TOP showing the first word of the 64 bits two 64s past the ones
+being read, which says the decoder takes its stream in 64s and holds two ahead. It only
+looked like "the word before" because the case before had read to its data's end.
+

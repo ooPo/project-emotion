@@ -48,6 +48,8 @@ each of which wrote these again. A search for an arithmetic rule now goes:
 | File | What it is | What it showed |
 |---|---|---|
 | `2026-12-02/ipu-chain/words.py` | The words FDEC reads in each case of `chain-interludes`, on the console and here, as runs of mark and quadword | The one case that differed: a CNT of 24 started again as a REF sends the CNT's data again on a console |
+| `2026-12-02/ipu-chain/call.c`, `call.py` | Channel 4's registers a while after a chain whose first tag, or the tag after a CNT, is a CALL, a RET or an END | The channel stops at a CALL or RET with the tag read, MADR after it, TADR at it, the interrupt flagged and nothing sent |
+| `2026-12-02/ipu-chain/stale.c`, `stale.py` | IPU_CMD and IPU_TOP after *n* numbered words are read and the stream emptied by a reset, a BCLR or both, with 2, 4 and 12 quadwords fed | Both show word 2⌊(n−1)/2⌋+4, held at the data's last 64 bits: the stream is taken 64 bits at a time, two ahead |
 | `2026-12-02/ipu-chain/restart.py` | A chain run to its END and started again with QWC 0 and TAG written as each kind of tag, on the console or with `--emulator` | The tag at TADR is read whatever TAG says: the END's data comes a second time in all five |
 
 ## 2026-12-02 (docs/hardware/vif-hardware.md, "The GIF")

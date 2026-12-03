@@ -128,6 +128,46 @@ TEST_CASE("BCLR throws away what was waiting") {
     CHECK(static_cast<u32>(m.result()) == 0x12345678);
 }
 
+TEST_CASE("an emptied stream leaves a word two 64s on showing, as a PS2's does") {
+    // experiments/2026-12-02/ipu-chain/stale.c: word i of the data is i + 0xA0 in its top byte.
+    const auto shown = [](u32 quadwords, u32 words_read, bool reset) {
+        Rig m;
+        std::array<u8, 64> bytes{};
+        for (u32 word = 0; word < quadwords * 4; ++word) {
+            bytes[word * 4] = static_cast<u8>(0xA0 + word);
+        }
+        m.feed(std::span{bytes}.first(quadwords * 16));
+        for (u32 word = 0; word < words_read; ++word) {
+            m.command(op_fdec | (word != 0 ? 32 : 0));
+            m.run(100);
+        }
+        if (reset) {
+            m.ps2.bus.write<u32>(reg_control, 1u << 30);
+        } else {
+            m.command(op_bclr);
+            m.run(100);
+        }
+        CHECK(m.result() == m.ps2.bus.read<u32>(reg_top));
+        CHECK((m.ps2.bus.read<u64>(reg_top) >> 63) == 1);
+        return static_cast<u32>(m.result()) >> 24;
+    };
+
+    CHECK(shown(2, 1, false) == 0xA4);
+    CHECK(shown(2, 2, true) == 0xA4);
+    CHECK(shown(2, 3, false) == 0xA6);
+    CHECK(shown(2, 8, true) == 0xA6); // The data's last 64, where it ends sooner
+    CHECK(shown(4, 5, false) == 0xA8);
+    CHECK(shown(4, 16, false) == 0xAE);
+}
+
+TEST_CASE("with nothing in the stream FDEC waits before it skips, as a PS2's does") {
+    Rig m;
+    m.command(op_fdec | 32);
+    m.run(100);
+    CHECK((m.result() >> 63) == 1);
+    CHECK((m.ps2.bus.read<u32>(Ipu::register_address + 0x20) & 0x7F) == 0);
+}
+
 TEST_CASE("CSC turns a macroblock into pixels, and DMA carries both ways") {
     Rig m;
     constexpr u32 source = 0x100000;

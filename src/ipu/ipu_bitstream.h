@@ -4,6 +4,7 @@
 #include "common/types.h"
 
 #include <deque>
+#include <optional>
 
 // The IPU's view of its input: a stream of bits, most significant first within each byte, with the
 // bytes in memory order. A skip may run past the data received so far, and takes effect as more
@@ -14,6 +15,11 @@ public:
 
     void feed(const u128& quadword);
     void clear();
+    // The word a PS2's IPU_CMD and IPU_TOP show once the stream is emptied, by a reset or a
+    // BCLR: the stream is taken 64 bits at a time, and it is the first 32 of the 64 two on
+    // from those being read, or of the last 64 fed where the data ends sooner
+    // (experiments/2026-12-02/ipu-chain/stale.c). Nothing, with no such data held.
+    std::optional<u32> held_word() const;
 
     // Bits that can be read now.
     u32 available() const;
@@ -29,6 +35,10 @@ public:
     static constexpr u32 quadword_bits = 128;
 
 private:
+    static constexpr u32 pair_bits = 64;
+
+    void drop_read();
+
     std::deque<u8> bytes_;
     u32 bit_position_ = 0;
     u32 consumed_ = 0;

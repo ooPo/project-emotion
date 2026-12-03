@@ -216,12 +216,25 @@ void Ipu::attach() {
     }
 }
 
+// Emptied, the stream leaves one of its words showing in IPU_CMD and IPU_TOP, as a PS2's does.
+void Ipu::empty_stream() {
+    while (input.connected()) {
+        const std::optional<u128> quadword = input.try_pop();
+        if (!quadword) {
+            break;
+        }
+        stream_.feed(*quadword);
+    }
+    if (const std::optional<u32> held = stream_.held_word()) {
+        result_ = *held;
+    }
+    stream_.clear();
+}
+
 void Ipu::reset() {
     const bool was_busy = busy_;
 
-    stream_.clear();
-    while (input.connected() && input.try_pop()) {
-    }
+    empty_stream();
     pending_output_.clear();
     busy_ = false;
     progress_ = 0;
@@ -689,12 +702,15 @@ bool Ipu::find_start_code() {
 bool Ipu::run_command() {
     switch (static_cast<Command>(command_ >> 28)) {
     case Command::Bclr:
-        stream_.clear();
-        while (input.connected() && input.try_pop()) {
-        }
+        empty_stream();
         stream_.skip(bits(command_, 6, 0));
         return true;
     case Command::Fdec:
+        // With nothing in the stream a PS2's FDEC waits before it skips: BP stays where it
+        // was (scripts/ipu-probe's chains, after a CALL that delivers nothing).
+        if (!skipped_forward_ && !need_bits(1)) {
+            return false;
+        }
         skip_forward();
         if (!need_bits(top_bits)) {
             return false;
@@ -736,7 +752,9 @@ u64 Ipu::read_bit_pointer() const {
 
 u64 Ipu::read_top() {
     if (busy_ || !need_bits(top_bits)) {
-        return busy_bit;
+        // With nothing to show, a PS2 shows what IPU_CMD does: the word an emptied stream
+        // left, measured; after a command's result, it's a guess.
+        return busy_bit | result_;
     }
     return stream_.peek(top_bits);
 }

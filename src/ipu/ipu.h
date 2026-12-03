@@ -79,6 +79,7 @@ private:
     bool run_vdec();
     void skip_forward();
     void reset_dc();
+    void empty_stream();
     IpuBlockSettings block_settings() const;
     std::array<u32, 256> convert_to_rgb32(std::span<const u8, 384> macroblock, bool sign_offset);
     void emit_pixels(const std::array<u32, 256>& pixels, bool as_rgb16, bool dither);

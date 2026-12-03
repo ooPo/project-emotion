@@ -666,6 +666,29 @@ TEST_CASE("TADR stays at a CNT's tag until its data has gone, as a PS2's does") 
     }
 }
 
+TEST_CASE("the IPU's channel stops at a CALL or a RET, as a PS2's does") {
+    // experiments/2026-12-02/ipu-chain/call.c: the tag is read and nothing of it sent.
+    constexpr u32 d_ctrl = 0x1000E000;
+    constexpr u32 d_stat = 0x1000E010;
+    constexpr u32 channel = 0x1000B400;
+    for (const u32 id : {5u, 6u}) {
+        Ps2 ps2 = make_ps2();
+        ps2.bus.write<u32>(0x1000, id << 28 | 1);
+        ps2.bus.write<u32>(0x1004, 0x2000);
+        ps2.bus.write<u32>(d_ctrl, 1);
+        ps2.bus.write<u32>(channel + 0x20, 0);
+        ps2.bus.write<u32>(channel + 0x30, 0x1000);
+        ps2.bus.write<u32>(channel, 0x105);
+        ps2.machine.run_until(ps2.machine.scheduler().now() + 1000 * ticks_per_ee_cycle);
+
+        CHECK(ps2.bus.read<u32>(channel) == (id << 28 | 5));
+        CHECK(ps2.bus.read<u32>(channel + 0x10) == 0x1010);
+        CHECK(ps2.bus.read<u32>(channel + 0x20) == 1);
+        CHECK(ps2.bus.read<u32>(channel + 0x30) == 0x1000);
+        CHECK((ps2.bus.read<u32>(d_stat) & (1u << 4)) != 0);
+    }
+}
+
 TEST_CASE("with its direction reversed, VIF1's channel reads a picture from the GS") {
     Ps2 ps2 = make_ps2();
     constexpr u32 d_ctrl = 0x1000E000;
