@@ -1087,7 +1087,15 @@ def adpcm_tone(blocks):
     return halfwords
 
 
-def spu_games_suite():
+# Key-ons a later census found (2026-12-03: Katamari Damacy's and one of Gran Turismo 4's).
+GAME_KEY_ONS_2 = [
+    "core-1 attack-exponential sustain-linear-decrease release-linear pitch-above-1",
+    "core-0 attack-exponential sustain-linear-decrease release-linear pitch-above-1",
+    "core-0 attack-exponential sustain-exponential-decrease release-linear pitch-below-1 reverb",
+]
+
+
+def spu_games_suite(labels=None):
     """Voice 1 keyed on in each way the games key voices on, watched through its envelope and where
     it reads: its core, the attack, sustain and release modes, the pitch below 1, 1 or above,
     reverb's wet mix, and pitch modulation by voice 0, which plays a tone for it. Volumes stay 0."""
@@ -1096,7 +1104,7 @@ def spu_games_suite():
     tone = 0x9200
     t.spu_ram("a tone looping", tone, adpcm_tone(4))
     pitches = {"pitch-below-1": 0x0C00, "pitch-1": 0x1000, "pitch-above-1": 0x1800}
-    for label in GAME_KEY_ONS:
+    for label in labels or GAME_KEY_ONS:
         words = label.split()
         core = int(words[0][-1])
         c = core * 0x400
@@ -1143,6 +1151,47 @@ def spu_games_suite():
     return t
 
 
+def spu_modulation_suite():
+    """Voice 1 reading silence with its pitch modulated by voice 0, which plays a square wave
+    of 4, 8 or 56 samples a round at one of four pitches: where voice 1 reads shows which of
+    voice 0's samples scales each step, to the sample. Volumes stay 0."""
+    t = Tests()
+    spu_init(t)
+    tone = 0x9200
+    tones = {"round-4": [0x7799] * 7, "round-8": [0x7777, 0x9999] * 3 + [0x7777],
+             "round-56": None}
+    for name, block in tones.items():
+        if block is None:
+            halfwords = adpcm_tone(4)
+        else:   # Two blocks that loop; round-8's second block starts low, to carry the wave on
+            second = block if name == "round-4" else [0x9999, 0x7777] * 3 + [0x9999]
+            halfwords = [0x0400] + block + [0x0300] + second
+        for pitch0 in (0x0800, 0x1000, 0x1800, 0x2000):
+            for pitch1 in (0x0C00, 0x1000):
+                label = f"{name} voice-0-pitch-{pitch0:04x} voice-1-pitch-{pitch1:04x}"
+                t.spu_ram(f"{label}: tone", tone, halfwords)
+                t.spu_write(0x180, 2)                                   # PMON, voice 1 by voice 0
+                t.spu_write(spu_address_register(0, 0), tone >> 16)
+                t.spu_write(spu_address_register(0, 2), tone & 0xFFFF)
+                t.spu_write(spu_voice_register(0, 4), pitch0)
+                t.spu_write(spu_voice_register(0, 6), 0x000F)
+                t.spu_write(spu_voice_register(0, 8), 0x1F)
+                t.spu_write(spu_address_register(1, 0), SPU_SILENCE >> 16)
+                t.spu_write(spu_address_register(1, 2), SPU_SILENCE & 0xFFFF)
+                t.spu_write(spu_voice_register(1, 4), pitch1)
+                t.spu_write(spu_voice_register(1, 6), 0x000F)
+                t.spu_write(spu_voice_register(1, 8), 0x1F)
+                t.spu_watch(label, 400, SPU_SAMPLE,
+                            [spu_address_register(1, 8), spu_address_register(1, 10)],
+                            (SPU_KON, 3), settle=3)
+                t.spu_write(spu_voice_register(0, 8), 0x7F << 6)
+                t.spu_write(spu_voice_register(1, 8), 0x7F << 6)
+                t.spu_write(SPU_KOFF, 3)
+                t.spu_write(0x180, 0)
+                t.pause(5)
+    return t
+
+
 def pad_lengths_suite():
     """Reads of the pad in transfers of several lengths, to find RECV3's rule: digital reads of 3
     to 21 bytes, a read of the port with no pad, and analog reads, the pad put back after."""
@@ -1168,7 +1217,7 @@ def pad_lengths_suite():
     return t
 
 
-SUITES = {"pad-lengths": pad_lengths_suite, "spu-games": spu_games_suite, "pad": pad_suite, "card": card_suite, "drive": drive_suite, "drive-model": drive_model_suite, "disc": disc_suite,
+SUITES = {"pad-lengths": pad_lengths_suite, "spu-games": spu_games_suite, "spu-games-2": lambda: spu_games_suite(GAME_KEY_ONS_2), "spu-modulation": spu_modulation_suite, "pad": pad_suite, "card": card_suite, "drive": drive_suite, "drive-model": drive_model_suite, "disc": disc_suite,
           "dvd": dvd_suite, "toc": toc_suite, "spu": spu_suite,
           "irq": irq_suite, "autodma": autodma_suite, "core1": core1_suite}
 SANITIZE = {"card": blank_card_data}

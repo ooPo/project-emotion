@@ -508,7 +508,9 @@ Spu2::Sends Spu2::mix_voices(u32 core) {
     const u32 noisy = voice_mask(core, reg_noise);
     const auto noise = static_cast<s32>(static_cast<s16>(state.noise_level));
     Sends mixed;
-    s32 previous_output = 0; // Voice 0 has no voice before it to modulate it
+    // What modulates a voice's pitch: the voice before's output of two samples ago. Voice 0
+    // has no voice before it.
+    s32 modulator = 0;
 
     for (u32 voice = 0; voice < voice_count; ++voice) {
         SpuVoice& channel = state.voices[voice];
@@ -520,8 +522,10 @@ Spu2::Sends Spu2::mix_voices(u32 core) {
         const s32 volume_right =
             state.volumes[voice][1].step(core_reg(core, registers + voice_volume_right));
 
+        const s32 own_modulator = modulator;
+        modulator = channel.output_two_samples_ago();
         if (!channel.running()) {
-            previous_output = 0;
+            channel.put_out(0);
             capture_voice(core, voice, 0);
             continue;
         }
@@ -530,12 +534,12 @@ Spu2::Sends Spu2::mix_voices(u32 core) {
         u32 loop_address = core_address(core, addresses + voice_loop);
         const u32 pitch = SpuVoice::pitch_step(
             core_reg(core, registers + voice_pitch),
-            voice > 0 && bit(modulated, voice) ? std::optional{previous_output} : std::nullopt);
+            voice > 0 && bit(modulated, voice) ? std::optional{own_modulator} : std::nullopt);
         const SpuVoice::Step step =
             channel.step(ram_, pitch, core_reg(core, registers + voice_adsr1),
                          core_reg(core, registers + voice_adsr2), loop_address,
                          bit(noisy, voice) ? std::optional{noise} : std::nullopt);
-        previous_output = step.sample;
+        channel.put_out(step.sample);
         capture_voice(core, voice, step.sample);
 
         set_core_address(core, addresses + voice_loop, loop_address);

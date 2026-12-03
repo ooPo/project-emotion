@@ -69,7 +69,7 @@ All are built as far as the table says; what each left undone is under "Open" be
 | M7 | Speed and extensions | The EE JIT, held to the interpreter by differential tests |
 | M8 | The PS2 as a network | Units on their own clocks that meet only at links, in place of a global clock ([history/starting-over.md](history/starting-over.md)) |
 | M9 | Several times real speed | The VU JIT, the Vulkan GS, linked blocks, the IR and its AArch64 back end, VU1's programs compiled whole, the realtime machine and its ten licences ([speed.md](speed.md)) |
-| M10 | Held to the hardware | Probes for the GS, GIF, VIF, VUs, IPU, IOP, SPU2 and the CPUs' timing, 286 suites of the console's answers kept, 245 matched fully ([accuracy-status.md](accuracy-status.md)) |
+| M10 | Held to the hardware | Probes for the GS, GIF, VIF, VUs, IPU, IOP, SPU2 and the CPUs' timing, 292 suites of the console's answers kept, 249 matched fully ([accuracy-status.md](accuracy-status.md)) |
 | M11 | Three layers | The reference, the playable emulator held to it by outcomes, and the EE's measured timing ([layers.md](layers.md)) |
 
 ## Open
@@ -80,7 +80,7 @@ the "Open" section of its page in `hardware/`.
 
 **Accuracy, which comes first:**
 
-- The 41 suites that don't match the console fully: 14 of the GS's drawing, 11 of the VUs', 0
+- The 43 suites that don't match the console fully: 15 of the GS's drawing, 11 of the VUs', 1
   of the IPU's, and the rest.
 - Two places a second implementation showed this emulator behind the console
   ([pcsx2-compared.md](hardware/pcsx2-compared.md)): AA1's coverage, whose last step is still
@@ -105,8 +105,7 @@ the "Open" section of its page in `hardware/`.
   `vpu-stat`'s end times and the 916 look-aheads that starve or don't
   ([vif-hardware.md](hardware/vif-hardware.md)), which no setting of today's model gives
   together.
-- The SPU2's Gaussian table entry by entry, attribute bit 15, core 1's attribute bit 0, and pitch
-  modulation on the console.
+- The SPU2's Gaussian table entry by entry, attribute bit 15 and core 1's attribute bit 0.
 - The CDVD: N 0x08's pauses and slower reads, streaming reads, GetToc against a pressed CD, and
   the N commands the census says games use unchecked. 0x0C, the DNAS key, is left alone.
 - The EE: the JIT's timing closer to the console's (cache misses, pairing across blocks; 65 of 97

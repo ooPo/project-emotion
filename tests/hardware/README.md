@@ -335,7 +335,7 @@ yet.
 | IRQ | A voice reads a sample after NAX moves; a write raises it one past; the reverb's writes raise it, not its reads | Fixed |
 | Core 1 | A voice's ENVX, NAX and ENDX, STATX, as on core 0 | Matches |
 | AutoDMA | A block per half played, into the half just played; the position runs on; nothing cleared | Fixed |
-| Pitch modulation | Rates right, the slow stretches a few samples off where the voice reads | Measured; 75 of 397 readings differ |
+| Pitch modulation | The voice before's output of two samples ago scales the step | Fixed; all 24 tests of `spu-modulation` |
 | IRQ info bit 4 | Comes and goes by no rule found | Open |
 
 ### Elsewhere, in [discoveries.md](../../docs/discoveries.md)

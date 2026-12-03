@@ -129,6 +129,22 @@ samples, at 0x2000 every 2, at 0x800 every 8.
   stepping through sound RAM, setting its end flag each time it passes an end, and could raise
   an IRQ. Even voices no one has keyed on since a reset run.
 
+### Pitch modulation
+
+With a voice's bit set in PMON, the voice before's output, plus 0x8000, scales its step, as
+psx-spx has it for the PlayStation. **The output that counts is the one of two samples
+before,** not the one the voice before has just made: `spu-modulation` keys voice 1 on
+reading silence with voice 0 playing a square wave of 4, 8 or 56 samples a round at four
+pitches, and where voice 1 reads follows voice 0's wave two samples late in all 24 tests. One
+sample late misses 10 of them and three samples late 8; the one test `spu-games` had, a
+wave of 56 samples a round, couldn't tell two from three. The emulator had used the output
+just made, and 75 of that test's 397 readings differed.
+
+*Not settled:* with voice 0 at a pitch of 0x1555, whose samples don't fall on voice 1's, one
+of six such tests differed in 24 to 33 readings on each of two runs, a different one each
+time; the suite kept has 0x1800 in its place. Whether that's the probe's reading or the
+console's own isn't known.
+
 ### Decoding
 
 With voice 1's ring in sound RAM (see [below](#what-the-spu2-writes-to-sound-ram)), the suite
@@ -282,16 +298,10 @@ transfer mode, and gains it when the DMA channel finishes. Port transfers finish
 
 ### What the emulator takes from the PlayStation, unmeasured
 
-No game measured uses these but pitch modulation, seen four times, so they're psx-spx's:
+No game measured uses these, so they're psx-spx's:
 
-- **Pitch** past 0x3FFF becomes 0x4000. With PMON, the previous voice's output, plus 0x8000,
-  scales the step, with psx-spx's sign glitch for pitches past 0x7FFF. Voice 0 can't be
-  modulated. *Measured* against this once, by `spu-games`' modulated test: voice 1 at pitch
-  0x0C00 reading silence, keyed on with voice 0 playing a square wave at 0x1000. The rates come
-  out right, a halfword about every 3 samples while voice 0 is high and about 29 samples while
-  it's low, every 112 samples, but the emulator's slow stretches fall a few samples off where
-  voice 1 is reading: 75 of 397 readings differ. Perhaps the modulation uses voice 0's output a
-  sample late or early; not modelled yet.
+- **Pitch** past 0x3FFF becomes 0x4000, and psx-spx's sign glitch for modulated pitches past
+  0x7FFF. Voice 0 can't be modulated.
 - **Noise** is one 16-bit shift register a core, clocked by the attributes' shift and step, and a
   voice in NON plays it in place of its samples while still stepping through them, so its end
   flags and address carry on.
@@ -308,6 +318,6 @@ No game measured uses these but pitch modulation, seen four times, so they're ps
 - **Bit 4 of the IRQ flags at 0x7C2,** which comes and goes with no IRQ.
 - **The reverb's occasional -2** around a burst, where the emulator leaves -1.
 - **The Gaussian table's entries one by one,** one or two of which may differ by one.
-- **Pitch modulation's timing,** measured once and a few samples off (above), and **noise and
-  sweeps,** which are psx-spx's, unmeasured.
+- **Pitch modulation at pitches that don't divide a sample evenly** ("Pitch modulation"),
+  and **noise and sweeps,** which are psx-spx's, unmeasured.
 - **The transfer address of 0x2400's early blocks,** measured once, not modelled.

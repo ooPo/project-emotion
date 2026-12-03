@@ -4034,3 +4034,12 @@ outright with `sprite-first-q`, where the first Q runs from an eighth of the sec
 times it: 17,608 pixels differed with it ignored, none with it counted. A game that leaves a
 stale Q in RGBAQ before a sprite's first vertex loses texture precision by it.
 
+### Pitch modulation goes by the voice before's output of two samples ago
+
+*Measured and built 2026-12-03* ([spu2-hardware.md](hardware/spu2-hardware.md#pitch-modulation)).
+The one modulated test kept had stood at 75 of 397 readings off, with a guess that the
+modulating output was "a sample late or early". Trying each delay against it took minutes: two
+samples and three both matched it exactly, as its wave of 56 samples a round is too slow to
+part them. A suite with waves of 4 and 8 samples a round settled it at two. Games' census had
+seen modulation four times.
+

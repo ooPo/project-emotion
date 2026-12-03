@@ -107,6 +107,15 @@ public:
     // when pitch modulation is on.
     static u32 pitch_step(u16 pitch, std::optional<s32> modulator);
 
+    // What the voice put out two samples ago, which is what modulates the next voice's pitch
+    // on a PS2 (scripts/iop-probe's spu-modulation), and the note of each sample's output
+    // that keeps it. The two live in the struct's padding, so states saved before still load.
+    s32 output_two_samples_ago() const { return output_before_; }
+    void put_out(s32 sample) {
+        output_before_ = output_last_;
+        output_last_ = static_cast<s16>(sample);
+    }
+
 private:
     // A fetched halfword of four samples, with its block's shift and filter.
     struct Fetched {
@@ -123,7 +132,8 @@ private:
 
     SpuEnvelope envelope_;
     bool running_ = false;
-    u32 warming_ = 0; // Samples since key on, while the voice fetches before it plays
+    s16 output_last_ = 0; // The sample before this one's output; in what was padding
+    u32 warming_ = 0;     // Samples since key on, while the voice fetches before it plays
     u32 block_address_ = 0;
     u32 fetch_address_ = 0;
     u8 block_flags_ = 0;
@@ -141,8 +151,10 @@ private:
     std::array<s32, 2> history_{};
     std::array<s32, 4> recent_{}; // The last four samples decoded, oldest first
     bool mute_ = false;           // An end without repeat was fetched: silence the envelope next
+    s16 output_before_ = 0;       // The output two samples before; in what was padding
     // Sound RAM is read a sample after NAX moves to it, with the block's header as it moves
     // into a block: what's read next sample, which the IRQ address watches.
     std::array<u32, 2> later_{};
     u32 later_count_ = 0;
 };
+static_assert(sizeof(SpuVoice) == 120, "saved states hold voices as they are");

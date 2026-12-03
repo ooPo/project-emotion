@@ -389,6 +389,19 @@ TEST_CASE("a pitch step is capped, and pitch modulation scales it by the voice b
     CHECK(SpuVoice::pitch_step(0x3000, 0x7FFF) == 0x4000); // And capped again after
 }
 
+// scripts/iop-probe's spu-modulation: of the voice before's outputs, the one of two samples
+// ago scales a modulated voice's step, not the one just made.
+TEST_CASE("a voice modulates the next with its output of two samples ago") {
+    SpuVoice voice;
+    CHECK(voice.output_two_samples_ago() == 0);
+    voice.put_out(100);
+    CHECK(voice.output_two_samples_ago() == 0);
+    voice.put_out(200);
+    CHECK(voice.output_two_samples_ago() == 100);
+    voice.put_out(-300);
+    CHECK(voice.output_two_samples_ago() == 200);
+}
+
 TEST_CASE("a modulated voice follows the voice before it") {
     const auto nax_after = [](bool modulated) {
         Machine m;
