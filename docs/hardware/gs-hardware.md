@@ -642,7 +642,8 @@ over a cleared frame, where the alpha written is each pixel's coverage):
 
 *Held by* `antialiased`, `antialiased-2`, `z-antialiased-2`, `antialiased-edges` and `antialiased-edges-2` (one long edge at a time, of each kind: 80 and 517 of their 6,000 or so fringe pixels each one off), `antialiased-whole` (edges and
 lines through pixel centres, and the alpha test), `game-primitives`, and PS2SDK's cube as a
-whole frame. With ABE and an alpha of its own, where only which pixels are drawn shows, every
+whole frame. Every cell `game-primitives` still differs in, 16 of 128, is an AA1 one (190
+pixels, `gouraud/cells.py`): the fringe is all that's left of that suite. With ABE and an alpha of its own, where only which pixels are drawn shows, every
 pixel of the first two but 4 matches; the coverage itself is right in most pixels and a step
 off in the rest: 145 pixels of `antialiased`, 491 of `antialiased-2`, most of those in its
 Gouraud and fogged triangles, and 694 of `antialiased-whole`.

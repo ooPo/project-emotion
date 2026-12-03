@@ -41,6 +41,7 @@ each of which wrote these again. A search for an arithmetic rule now goes:
 | `2026-12-02/gouraud/anchor.py` | Scores the rule with the anchor's two products cut to some number of bits in several ways (`--y` for roundings of the product down, `--pick` for the rule as it was beside the two that did best) | Across, toward zero at 10 bits: 1,216 misses to 597. Down, away from zero from an even row and toward zero from an odd one: 26, which the plain form of it, to the nearest anchor row and toward zero, makes none (`scripts/gs-interpolation` has that) |
 | `2026-12-02/gouraud/yproduct.py` | For each triangle, channel and pair of rows, the range the product down must lie in for the console's values; `--tight` lists the pairs that pin it, `--buckets` tallies which roundings each kind of pair allows | The rounding goes by whether the leftmost vertex's row of pixels is even or odd |
 | `2026-12-02/gouraud/lines.py` | The line colour rule's misses in `gouraud-lines`, with the lines made again from the suite's seed; `tz` cuts the anchor's product | 46 misses whole, 44 cut; most of the rest on one line that crosses rows, off by up to 0.14 |
+| `2026-12-02/gouraud/cells.py` | For any gs-probe suite, the cells the emulator draws differently from the console, each with its label where the suite has a list of them, and a few of its pixels | All 16 cells `game-primitives` differs in are AA1's: its 190 pixels are the fringe's coverage, a step off, and nothing else of what games draw with |
 
 ## 2026-12-02 (docs/hardware/pcsx2-compared.md)
 
