@@ -705,8 +705,19 @@ though FINISH arrives.
 - **A Gouraud line's colour where the line crosses rows:** 93 pixels of `gouraud-lines`,
   most on one line, a step off by more than an anchor's cut explains. Its anchor is cut as
   a triangle's (2 pixels of that suite, 3 of `steep-gouraud-lines`' 4).
-- **How depth's 32-bit reciprocal rounds** where it's within a tenth of a half, and the
-  arithmetic that the setup table's under-or-over stands in for.
+- **How depth's 32-bit reciprocal rounds,** and the arithmetic that the setup table's
+  under-or-over stands in for; they look to be one thing. The three ramps the kept suites
+  still get wrong (one each in `z-step-ramps`, `z-step-ramps-2` and `depth-ramps`, 320
+  pixels) are each a reciprocal one off in its 32nd bit: two taken as the one just under 1/d
+  where 1/d sits 0.56 and 0.59 of the way to the next, one as the one just over at 0.38.
+  Put with the 256 table entries and 119 areas measured before
+  (`experiments/2026-12-03/depth-reciprocal/points.py`, 378 areas), no threshold on that
+  fraction does: the best, over from 0.376, gets 358; the table's own entries turn between
+  0.26 and 0.38, larger areas between 0.31 and 0.60, and two areas at the same fraction
+  (0x403000 and 0x407000, both 0.315) go opposite ways. So it isn't rounding to nearest
+  with a small error, but a reciprocal worked out in steps that lose something each, which
+  the areas' own bits decide. Finding it wants more areas asked and a search over ways of
+  working a reciprocal out, not a look at these.
 - **Where the starts of the 1/Q table's lines come from,** Q's gradient where it's steep, and
   a triangle whose Q changes sign ("S, T and Q"); whether REGION_REPEAT wraps bilinear's second
   texel at 8 too.

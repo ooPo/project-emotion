@@ -43,6 +43,13 @@ each of which wrote these again. A search for an arithmetic rule now goes:
 | `2026-12-02/gouraud/lines.py` | The line colour rule's misses in `gouraud-lines`, with the lines made again from the suite's seed; `tz` cuts the anchor's product | 46 misses whole, 44 cut; most of the rest on one line that crosses rows, off by up to 0.14 |
 | `2026-12-02/gouraud/cells.py` | For any gs-probe suite, the cells the emulator draws differently from the console, each with its label where the suite has a list of them, and a few of its pixels | All 16 cells `game-primitives` differs in are AA1's: its 190 pixels are the fringe's coverage, a step off, and nothing else of what games draw with |
 
+## 2026-12-03 (docs/hardware/gs-hardware.md, "Depth")
+
+| File | What it is | What it showed |
+|---|---|---|
+| `2026-12-03/depth-reciprocal/zoff.py` | The ramps of a kept depth suite whose step is off `experiments/models/depth-products.py`'s rule, with the step the console's pixels want | One ramp each in `z-step-ramps` and `z-step-ramps-2`, a step one off in its last place |
+| `2026-12-03/depth-reciprocal/points.py` | Every area whose 32-bit reciprocal is known to be the one under or the one over 1/d: the table's 256, 119 from the 2026-11-28 ramps (`build/gs-ask`), the suites' three | No threshold on the fraction fits (358 of 378 at best); the same fraction goes both ways |
+
 ## 2026-12-02 (docs/hardware/vif-hardware.md, "Filling")
 
 | File | What it is | What it showed |
