@@ -19,6 +19,11 @@
 // a chain with TIE clear; and bit 23 starts the scratchpad's channel with DIR set when it feeds
 // the MFIFO, as Tekken Tag Tournament does. Through the MFIFO, bits 29 and 24 apply to channel 1.
 //
+// The third word as 0x40000000 plus four fields resumes a chain partway through a tag's data, as
+// a game that had stopped it would: bits 0-7 are the quadword of the packet whose first word's
+// upper half goes in CHCR's TAG field, bits 8-15 where MADR points, bits 16-23 where TADR
+// points, and bits 24-27 the QWC the channel starts with.
+//
 // Before each test VIF1 is reset and VU1's data memory filled with a pattern, each word its own
 // address with 0xA5 above it. probe.out holds, for each test, 24 words: whether the packet went
 // (1) or timed out (0), then VIF1's STAT, ERR, MARK, CYCLE, MODE, NUM, MASK, CODE, ITOPS, BASE,
@@ -139,6 +144,15 @@ static int run_test(const u8* packet, u32 qwc, u32 dump_word, u32 chain_start, F
         *D8_CHCR = 0x100 | ((dump_word & SPR_DIR_SET) != 0 ? 1 : 0); // Normal mode, start
         *D1_CHCR = 0x105 | tie | tte; // Chain mode, from memory, start
         reported_base = ring_base;
+    } else if ((chain_start & 0xF0000000) == 0x40000000) {
+        const u32 tag_field = ((const u32*)packet)[(chain_start & 0xFF) * 4] & 0xFFFF0000;
+        *madr = base + (chain_start >> 8 & 0xFF) * 16;
+        *tadr = base + (chain_start >> 16 & 0xFF) * 16;
+        *qwc_reg = chain_start >> 24 & 0xF;
+        *asr0 = 0;
+        *asr1 = 0;
+        asm volatile("sync.l");
+        *chcr = tag_field | 0x104 | tie | dir | tte; // Chain mode, start, with data still to go
     } else if (chain_start == 0xFFFFFFFF) {
         *madr = base;
         *qwc_reg = qwc;

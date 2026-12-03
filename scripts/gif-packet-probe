@@ -937,8 +937,52 @@ def games_2():
     return commands
 
 
+def scratchpad_normal():
+    """The scratchpad's channel in (SPR-to) in normal mode, with TTE, which normal mode has no
+    tags for, as Tekken Tag Tournament starts it, and without: plain data, and data whose first
+    quadword would read as a CNT tag or an END. Each goes into a cleared scratchpad, which then
+    goes to VRAM as an IMAGE, a row each, and is read back exactly."""
+    commands = start()
+    dumped = 24
+    gs.upload(commands, DUMP_PAGE * 32, gs.WIDTH // 64, gs.PSMCT32, gs.WIDTH, 8,
+              [0] * (gs.WIDTH * 8))
+    plain = [(0x51 + i) << 120 | i << 64 | 0x1234_0000 + i for i in range(12)]
+    cnt = [0xAAAA_0001 << 64 | CNT << 28 | 3] + plain[:11]
+    end = [0xAAAA_0002 << 64 | END << 28 | 2] + plain[:11]
+    row = 0
+    for quadwords in (plain, cnt, end):
+        for tte in (True, False):
+            commands.reg(gs.BITBLTBUF, (DUMP_PAGE * 32) << 32 | (gs.WIDTH // 64) << 48 |
+                         gs.PSMCT32 << 56)
+            commands.reg(gs.TRXPOS, row << 48)
+            commands.reg(gs.TRXREG, dumped * 4 | 1 << 32)
+            commands.reg(gs.TRXDIR, 0)
+            commands.packet(9, [int(tte) << 6 | dumped << 32] + quadwords)
+            row += 1
+    commands.reg(gs.TEXFLUSH, 0)
+    commands.read(DUMP_PAGE, gs.PSMCT32, height=8)
+    return commands
+
+
+def read_with_tte():
+    """Reading VRAM back through VIF1's channel started with TTE and TIE, as Gran Turismo 4
+    starts it, with each alone, and plain: three strips drawn, then read four times."""
+    commands = start()
+    x0, y0, x1, y1 = in_cell(commands, 0)
+    third = (x1 - x0) // 3 // 16 * 16
+    packet = []
+    for i, colour in enumerate([(0xE0, 0x30, 0x30), (0x30, 0xE0, 0x30), (0x30, 0x30, 0xE0)]):
+        packet += [tag(1, [D_AD, D_RGBAQ, D_XYZ2, D_XYZ2]), ad(gs.PRIM, gs.SPRITE),
+                   packed_rgbaq(*colour), packed_xyz2(x0 + i * third, y0),
+                   packed_xyz2(x0 + (i + 1) * third, y1)]
+    commands.packet(3, packet)
+    for tte, tie in ((True, True), (True, False), (False, True), (False, False)):
+        commands.read(gs.FRAME_PAGE, gs.PSMCT32, tte=tte, tie=tie)
+    return commands
+
+
 SUITES = {"gif-games": games, "gif-packed": packed, "gif-tags": tags, "gif-paths": paths, "gif-more": more,
-          "gif-chains": chains, "gif-scratchpad": scratchpad, "gif-mfifo": mfifo,
+          "gif-chains": chains, "gif-scratchpad": scratchpad, "gif-mfifo": mfifo, "gif-scratchpad-normal": scratchpad_normal, "gif-read-with-tte": read_with_tte,
           "gif-games-2": games_2}
 
 

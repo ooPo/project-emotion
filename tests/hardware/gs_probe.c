@@ -7,6 +7,9 @@
 // its operands, ending with kind 0:
 //   1 register value               write a GS register, through PATH3 as A+D
 //   2 bitbltbuf trxpos trxreg qwc  read qwc quadwords of VRAM back to the host
+//                                  bitbltbuf's top two bits, which the GS has no use for, are
+//                                  CHCR's TTE and TIE for the read's channel, as Gran Turismo 4
+//                                  sets them
 //   3 path qwc quadwords...        send GIF packets as they are, through PATH1 (VU1's XGKICK, from
 //                                  its data memory), PATH2 (VIF1's DIRECT) or PATH3 (the GIF's
 //                                  DMA channel), and wait for them; two words a quadword
@@ -19,15 +22,20 @@
 //                                  Path 5 is the same chain on the scratchpad's channel in
 //                                  (SPR-to) instead, to the scratchpad's start, cleared first;
 //                                  then the header's count of the scratchpad's quadwords sent
-//                                  to the GIF as an IMAGE packet, for a transfer set up before. Path 6 puts the packet in the
-//                                  scratchpad, moves it to memory with the scratchpad's channel
-//                                  out (SPR-from) in normal mode, and sends it from there
-//                                  Path 7 is PATH3 through the MFIFO: the first quadword says
-//                                  where in a 64-quadword ring the chain goes; the chain, of
-//                                  tags whose data follows them, goes from the scratchpad into
-//                                  the ring on SPR-from, and the GIF's channel drains it
-//                                  Path 8 is PATH3 in normal mode with CHCR's TTE set, which
-//                                  normal mode has no tags for, as Shadow of the Colossus sends
+//                                  to the GIF as an IMAGE packet, for a transfer set up before.
+//                                  Path 6 puts the packet in the scratchpad, moves it to memory
+//                                  with the scratchpad's channel out (SPR-from) in normal mode, and
+//                                  sends it from there Path 7 is PATH3 through the MFIFO: the first
+//                                  quadword says where in a 64-quadword ring the chain goes; the
+//                                  chain, of tags whose data follows them, goes from the scratchpad
+//                                  into the ring on SPR-from, and the GIF's channel drains it Path
+//                                  8 is PATH3 in normal mode with CHCR's TTE set, which normal mode
+//                                  has no tags for, as Shadow of the Colossus sends Path 9 is the
+//                                  scratchpad's channel in (SPR-to) in normal mode: the first
+//                                  quadword holds CHCR's TTE bit and how many of the scratchpad's
+//                                  quadwords go on to the GIF as an IMAGE after, as path 5's do;
+//                                  the rest goes to the scratchpad's start, cleared first. Tekken
+//                                  Tag Tournament sets TTE so
 // probe.out is every read's data, one after another. scripts/gif-packet-probe sends packets.
 
 #include <dma.h>
@@ -112,6 +120,8 @@ static void write_register(u64 reg, u64 value) {
 // VIF1's DMA channel, as the GS User's Manual describes for transfers from local memory.
 static int read_back(u64 bitbltbuf, u64 trxpos, u64 trxreg, u32 qwc, void* into) {
     *GS_CSR = CSR_FINISH;
+    const u32 chcr_bits = (u32)(bitbltbuf >> 56) & 0xC0;
+    bitbltbuf &= ~(3ull << 62);
     write_register(REG_BITBLTBUF, bitbltbuf);
     write_register(REG_TRXPOS, trxpos);
     write_register(REG_TRXREG, trxreg);
@@ -134,7 +144,7 @@ static int read_back(u64 bitbltbuf, u64 trxpos, u64 trxreg, u32 qwc, void* into)
 
     *D1_MADR = (u32)into & 0x0FFFFFFF;
     *D1_QWC = qwc;
-    *D1_CHCR = 0x100; // To memory, normal mode, start
+    *D1_CHCR = 0x100 | chcr_bits; // To memory, normal mode, start
     asm volatile("sync.l");
 
     spins = 0;
@@ -146,6 +156,9 @@ static int read_back(u64 bitbltbuf, u64 trxpos, u64 trxreg, u32 qwc, void* into)
         }
     }
 
+    if (chcr_bits != 0) {
+        *(volatile u32*)0x1000E010 = 1u << 1; // The channel's flag in D_STAT
+    }
     *VIF1_STAT = 0;
     *GS_BUSDIR = 0;
     *GS_CSR = CSR_FINISH;
@@ -193,6 +206,38 @@ static int send_path(u32 path, const u64* quadwords, u32 qwc) {
         if (!ok) {
             *D2_CHCR = 0;
         }
+    } else if (path == 9) {
+        const u32 bits = (u32)quadwords[0];
+        const u32 carried = (u32)(quadwords[0] >> 32);
+        memcpy(path_buffer, quadwords + 2, (qwc - 1) * 16);
+        for (u32 i = 0; i < 1024; ++i) {
+            SCRATCHPAD[i] = 0;
+        }
+        FlushCache(0);
+        *D9_MADR = (u32)path_buffer & 0x0FFFFFFF;
+        *D9_QWC = qwc - 1;
+        *D9_SADR = 0;
+        *D9_CHCR = 0x101 | (bits & 0x40); // Normal mode, from memory, start
+        asm volatile("sync.l");
+        ok = wait_channel(D9_CHCR);
+        if (ok && carried != 0) {
+            static u64 image_tag[2] __attribute__((aligned(16)));
+            image_tag[0] = carried | 1ull << 15 | 2ull << 58;
+            image_tag[1] = 0;
+            FlushCache(0);
+            dma_channel_send_normal(DMA_CHANNEL_GIF, image_tag, 1, 0, 0);
+            dma_channel_wait(DMA_CHANNEL_GIF, 0);
+            *D2_MADR = 0x80000000;
+            *D2_QWC = carried;
+            *D2_CHCR = 0x101;
+            asm volatile("sync.l");
+            ok = wait_channel(D2_CHCR);
+        }
+        if (!ok) {
+            *D2_CHCR = 0;
+            *D9_CHCR = 0;
+        }
+        *(volatile u32*)0x1000E010 = 1u << 9 | 1u << 2;
     } else if (path == 3) {
         memcpy(path_buffer, quadwords, qwc * 16);
         FlushCache(0);
@@ -307,7 +352,7 @@ static int send_path(u32 path, const u64* quadwords, u32 qwc) {
         *(volatile u32*)0x1000E010 = 1u << 2; // The channel's flag in D_STAT, which TIE raises
     } else if (path == 2) {
         u32* codes = (u32*)path_buffer;
-        codes[0] = 0;              // NOP
+        codes[0] = 0; // NOP
         codes[1] = 0;
         codes[2] = 0;
         codes[3] = 0x50000000 | qwc; // DIRECT, qwc quadwords
@@ -325,8 +370,8 @@ static int send_path(u32 path, const u64* quadwords, u32 qwc) {
         asm volatile("ctc2 %0, $28" ::"r"(0x200)); // FBRST: reset VU1
         asm volatile("sync.p");
         // XGKICK vi00, then the E bit's NOP and the one after it.
-        static const u32 code[6] = {0x800006FC, 0x000002FF, 0x8000033C, 0x400002FF,
-                                    0x8000033C, 0x000002FF};
+        static const u32 code[6] = {0x800006FC, 0x000002FF, 0x8000033C,
+                                    0x400002FF, 0x8000033C, 0x000002FF};
         for (u32 i = 0; i < 6; ++i) {
             VU1_CODE[i] = code[i];
         }

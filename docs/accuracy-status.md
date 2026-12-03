@@ -1,6 +1,6 @@
 # Accuracy status
 
-Written by `scripts/accuracy-status` on 2026-12-03, at commit `36f5bda`. Don't edit it by hand: run the script again. [accuracy-testing.md](accuracy-testing.md) says how probes are made and what these numbers mean; [tests/hardware/README.md](../tests/hardware/README.md) describes each probe and its files.
+Written by `scripts/accuracy-status` on 2026-12-03, at commit `d4c0463`. Don't edit it by hand: run the script again. [accuracy-testing.md](accuracy-testing.md) says how probes are made and what these numbers mean; [tests/hardware/README.md](../tests/hardware/README.md) describes each probe and its files.
 
 Every row is a suite whose answers from a real PS2 are kept in `tests/hardware/results`, replayed through the emulator's reference (`--reference`: the EE and VUs interpreted, the EE's measured timing, exact floats, the GS drawing on the CPU) and compared value by value. "Differ" counts what the emulator gets wrong, in the suite's own unit; many are known and written up as open in the hardware docs.
 
@@ -12,13 +12,13 @@ The JIT and the Vulkan renderer weren't checked in this run; `scripts/accuracy-s
 |---|--:|--:|--:|--:|--:|
 | GS drawing | 147 | 133 | 90% | 147 | 100% |
 | Whole GS frames | 3 | 1 | 33% | 3 | 100% |
-| GIF | 10 | 10 | 100% | 10 | 100% |
+| GIF | 12 | 12 | 100% | 12 | 100% |
 | VUs | 54 | 43 | 79% | 52 | 96% |
 | IPU | 32 | 32 | 100% | 32 | 100% |
-| VIF | 21 | 17 | 80% | 17 | 80% |
+| VIF | 22 | 18 | 81% | 18 | 81% |
 | IOP | 15 | 12 | 80% | 12 | 80% |
 | CPUs | 11 | 5 | 45% | 7 | 63% |
-| **All** | **293** | **253** | **86%** | **280** | **95%** |
+| **All** | **296** | **256** | **86%** | **283** | **95%** |
 
 "99% or more" counts the suites where at least 99 of every 100 values match, the full matches among them. A suite's unit is its own (pixels, registers, samples), so the share says how many suites are close, not how many values.
 
@@ -202,7 +202,9 @@ Measures packet formats, REGLIST and IMAGE, PATH1/2/3, chains, the scratchpad, t
 | `gif-more` | ✓ all 131,072 pixels |
 | `gif-packed` | ✓ all 131,072 pixels |
 | `gif-paths` | ✓ all 131,072 pixels |
+| `gif-read-with-tte` | ✓ all 524,288 pixels |
 | `gif-scratchpad` | ✓ all 135,168 pixels |
+| `gif-scratchpad-normal` | ✓ all 4,096 pixels |
 | `gif-tags` | ✓ all 131,072 pixels |
 
 ## VUs
@@ -326,6 +328,7 @@ Measures UNPACK formats and modes, VIF codes, starting VU1, DMA chains, the MFIF
 | `mfifo-tte` | ✓ all 20 tests |
 | `modes` | ✓ all 56 tests |
 | `programs` | ✓ all 10 tests |
+| `resumed` | ✓ all 36 tests |
 | `vif-timing` | 2 of 34 tests differ (94.12% match) |
 | `vif-timing-2` | 24 of 210 tests differ (88.57% match) |
 | `vif-timing-3` | 150 of 336 tests differ (55.36% match) |

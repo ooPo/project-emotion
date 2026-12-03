@@ -110,6 +110,7 @@ quadwords for the scratchpad, then those tags' indices, then the chain. Path 5 r
 chain into the scratchpad (SPR-to) and sends the scratchpad on to the GIF as an IMAGE, so it can
 be read back; path 6 moves a packet out of the scratchpad (SPR-from) and sends it from memory;
 path 7 sends a chain through the MFIFO, from a given place in its ring, for the GIF to drain;
+path 9 sends to the scratchpad in normal mode, with TTE or without;
 path 8 sends a packet in normal mode with CHCR's TTE set, which normal mode has no tags for. The
 output is every read's data, one after another; most suites read the 512x256 frame once, as
 32-bit words, so the output is a picture. `gs-frame`'s recordings use the same format and begin
@@ -280,6 +281,8 @@ yet.
 | VIF leftovers | Filling past an UNPACK's data reads the codes after; V4-5's column clears its pair; ME1 lets VIF0 pass VIF1's codes | Fixed |
 | DMA MFIFO | Channel 8 into the ring from the scratchpad, VIF1 draining across its end | Matches |
 | DMA MFIFO with TTE | VIF1 draining the ring with TTE, tags' codes taken, with TIE and without; channel 8 started with DIR set | Matches |
+| DMA chain resumed | VIF1's chain started partway through a tag's data, by CHCR's TAG as written, with TTE and without | Matches |
+| DMA normal mode with TTE | To the scratchpad, and VIF1 reading back from the GS with TTE and TIE: the bits change nothing | Matches |
 | DMA GIF chains | Every tag, CALL and RET, empty tags, REF from the scratchpad, TIE, TTE | Matches |
 | GIF registers after PATH3 | P3TAG holds the last tag's NLOOP and EOP; GIF_CNT's upper field counts PATH3's quadwords since power on; P3CNT reads 0x200 | Fixed; GIF_CNT inside a packet open |
 | DMA scratchpad | SPR-to chains of every tag, TIE; SPR-from normal | Matches |
@@ -372,7 +375,8 @@ bit on FLUSH, which Gran Turismo 4 sets half a million times) and `chains-withou
 and VIF1's chains started without TIE, as games start most), `gs-probe`'s `game-textures-2`
 (Katamari Damacy's PSMCT16 texture with RGB alone) and `iop-probe`'s `spu-games-2` (three
 key-ons), and then `mfifo-tte` (VIF1 draining the MFIFO with TTE, and the scratchpad's channel
-started with DIR set, as Tekken Tag Tournament and Final Fantasy X do). Left from it: a normal
-transfer to the scratchpad started with TTE, a VIF1 chain resumed with TTE, VIF1 to memory, and
-SIF1 resumed; the second display circuit's registers; and the memory card in port 2.
+started with DIR set, as Tekken Tag Tournament and Final Fantasy X do), `resumed` (VIF1's chain
+resumed with TTE), and `gif-packet-probe`'s `gif-scratchpad-normal` and `gif-read-with-tte`
+(normal mode with TTE, to the scratchpad and from the GS). Left from it: SIF1 resumed; the
+second display circuit's registers; and the memory card in port 2.
 `--offline` skips a suite the console hasn't run.

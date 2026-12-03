@@ -42,7 +42,8 @@ compare the emulator with the saved answers.
   MFD set for VIF1.
 
   Its suites: `mfifo`, chains of CNT and REF tags through the MFIFO, from places that make them
-  wrap round the ring's end; `mfifo-tte`, the same with TTE and codes in the tags, with TIE and
+  wrap round the ring's end; `resumed`, a chain started partway through a tag's data, with
+  each tag CHCR could hold; `mfifo-tte`, the same with TTE and codes in the tags, with TIE and
   without, and channel 8 started with DIR set; `programs`, an MPG of small microprograms that log TOP and ITOP
   (with XTOP and XITOP) to data memory each time they run, started by MSCAL, MSCNT and MSCALF
   among BASE, OFFSET, ITOP, flushes and UNPACKs to TOPS; `chains`, every kind of tag, CALL and
@@ -101,6 +102,12 @@ tag's data has gone, an empty NEXT's straight away. *Measured.* Besides:
   *Measured* on the IPU's channel 4 ([ipu-hardware.md](ipu-hardware.md#channel-4-in-chain-mode-and-resuming-it)):
   a REFE or an END written there ends the chain with the data, whatever tag was read, and a
   REF goes on to the next tag, even after a REFE.
+  The same *measured* on VIF1's channel (`vif-unpack-probe`'s `resumed` suite), with TTE as
+  Tekken Tag Tournament resumes it and without: a CNT written there finds the next tag after
+  the data whatever TADR says, a REF or a NEXT finds it at TADR, an END ends the chain, and a
+  CNT with its IRQ bit ends it with TIE and goes on without. With TTE the tag in CHCR gives the
+  VIF no codes, having given them when it was read; the tags read afterwards do, one read a
+  second time among them.
 - **Stopping a channel keeps its tag.** *Manual, observed.* Only STR can change while a channel
   runs. The kernel's `SifSetDma` stops SIF1 by writing 0 to `D6_CHCR`, reads it back and sets
   `0x184` to carry on; a cleared tag reads as REFE, which ends the chain after its data.
@@ -371,6 +378,11 @@ The model gets 98.7% of VIF0's 4,398 loads and 96.7% of VIF1's.
   a normal transfer out of the scratchpad to memory matches too. And `gif-mfifo` has the GIF
   drain the MFIFO, as Tekken Tag Tournament does: chains SPR-from puts in a 64-quadword ring,
   drawn from the ring's start and from places where they wrap round its end.
+  `gif-scratchpad-normal` sends to the scratchpad in normal mode with TTE set, as Tekken Tag
+  Tournament does: normal mode has no tags, and the bit changes nothing, the data's first
+  quadword going with the rest even when it would read as a tag. `gif-read-with-tte` reads VRAM
+  back through VIF1's channel started with TTE and TIE, as Gran Turismo 4 starts it: the same
+  data comes back with either bit, both or neither.
 
 ## In the emulator
 

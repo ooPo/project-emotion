@@ -884,6 +884,35 @@ def mfifo_tte_suite():
     return tests
 
 
+def resumed_suite():
+    """VIF1's chain started partway through a tag's data, QWC not 0 and CHCR's TAG field as a
+    game that had stopped the chain would write it back, with TTE, as Tekken Tag Tournament
+    resumes it, and without. The chain is CNT, CNT, END, each tag carrying a code that sets a
+    register of its own to a value of the test's own, so the registers show which tags' codes
+    went (they keep their values through a reset, from test to test); it resumes
+    in the first CNT's data with the TAG field of a CNT, an END, a REF, a NEXT or a CNT with its
+    IRQ bit, TADR at the first tag, the second or the END, with TIE and without."""
+    tests = []
+    for tte in (True, False):
+        for kind, tag_at in (("CNT", 0), ("END", 7), ("REF", 8), ("CNT with IRQ", 9), ("NEXT", 10)):
+            for tadr in (0, 3, 6):
+                for tie_clear in ((False, True) if "IRQ" in kind else (False,)):
+                    c = Chain()
+                    n = len(tests) + 1  # In each tag's code, so a register shows which test set it
+                    c.tag("CNT", 2, codes=(code(0x03, 0, 0x100 + n), 0))  # BASE
+                    c.block(1)
+                    c.tag("CNT", 2, codes=(code(0x04, 0, 0x200 + n), 0))  # ITOP
+                    c.block(2)
+                    c.tag("END", 0, codes=(code(0x07, 0, 0x300 + n), 0))  # MARK
+                    c.tag("END", 2); c.tag("REF", 2); c.tag("CNT", 2, irq=True); c.tag("NEXT", 2)
+                    t = c.test(f"resumed in a {kind}'s data, TADR at quadword {tadr}"
+                               f"{', TTE' if tte else ''}{', no TIE' if tie_clear else ''}")
+                    t.chain_start = 0x40000000 | tag_at | 1 << 8 | tadr << 16 | 2 << 24
+                    t.tte, t.tie_clear, t.d_stat = tte, tie_clear, True
+                    tests.append(t)
+    return tests
+
+
 def leftovers_suite():
     """What the hardware docs leave open that one run can settle: whether a third CALL's stop
     raises the channel's interrupt, against an IRQ tag and a plain END; V4-5 under masks that
@@ -985,7 +1014,7 @@ def edges_suite():
 
 
 SUITES = {"edges": edges_suite, "leftovers": leftovers_suite, "games": games_suite, "games-2": lambda: games_suite(GAME_UNPACKS_2, "games-2"),
-          "mfifo": mfifo_suite, "mfifo-tte": mfifo_tte_suite, "programs": programs_suite, "chains": chains_suite, "formats": formats_suite, "cycles": cycles_suite, "modes": modes_suite,
+          "mfifo": mfifo_suite, "mfifo-tte": mfifo_tte_suite, "resumed": resumed_suite, "programs": programs_suite, "chains": chains_suite, "formats": formats_suite, "cycles": cycles_suite, "modes": modes_suite,
           "fill": fill_suite, "codes": codes_suite, "flush-interrupts": flush_interrupts_suite, "chains-without-tie": chains_without_tie_suite, "vif0": vif0_suite,
           "vif0-programs": vif0_programs_suite, "vif-timing": vif_timing_suite,
           "vif-timing-2": vif_timing_2_suite, "vif-timing-3": vif_timing_3_suite}

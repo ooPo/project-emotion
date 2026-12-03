@@ -79,9 +79,11 @@ class Commands:
     def reg(self, register, value):
         self.words.append(struct.pack("<QQQ", 1, register, value & (2**64 - 1)))
 
-    def read(self, page, psm, height=HEIGHT):
-        """Reads the frame back, from a buffer starting at `page`."""
-        bitbltbuf = (page * 32) | ((WIDTH // 64) << 16) | (psm << 24)
+    def read(self, page, psm, height=HEIGHT, tte=False, tie=False):
+        """Reads the frame back, from a buffer starting at `page`. `tte` and `tie` are CHCR's
+        bits for the read's channel, carried in the top of BITBLTBUF."""
+        bitbltbuf = ((page * 32) | ((WIDTH // 64) << 16) | (psm << 24) | int(tte) << 62 |
+                     int(tie) << 63)
         # As many quadwords as the format sends: a read asking for more waits forever.
         bits = {PSMCT16: 16, PSMCT24: 24, PSMT8: 8, PSMT8H: 8}.get(psm, 32)
         self.words.append(struct.pack("<QQQQQ", 2, bitbltbuf, 0, WIDTH | (height << 32),
