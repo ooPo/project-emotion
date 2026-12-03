@@ -95,8 +95,14 @@ private:
         u32 asr1 = 0;
         u32 sadr = 0;
         bool tag_end = false;
+        // A CNT's data is going. TADR stays at the CNT's own tag until that data ends, and
+        // only then moves to the tag after it, as a PS2's does (scripts/ipu-probe's
+        // chain-interludes: a CNT in flight started again as a REF sends the CNT's data
+        // again). It sits where the struct had padding, so states saved before load.
+        bool cnt_in_flight = false;
         std::optional<EventId> event;
     };
+    static_assert(sizeof(Channel) == 7 * sizeof(u32) + 4 + sizeof(std::optional<EventId>));
 
     void start(u32 index);
     void run(u32 index);

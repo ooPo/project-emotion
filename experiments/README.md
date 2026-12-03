@@ -43,6 +43,13 @@ each of which wrote these again. A search for an arithmetic rule now goes:
 | `2026-12-02/gouraud/lines.py` | The line colour rule's misses in `gouraud-lines`, with the lines made again from the suite's seed; `tz` cuts the anchor's product | 46 misses whole, 44 cut; most of the rest on one line that crosses rows, off by up to 0.14 |
 | `2026-12-02/gouraud/cells.py` | For any gs-probe suite, the cells the emulator draws differently from the console, each with its label where the suite has a list of them, and a few of its pixels | All 16 cells `game-primitives` differs in are AA1's: its 190 pixels are the fringe's coverage, a step off, and nothing else of what games draw with |
 
+## 2026-12-02 (docs/hardware/ipu-hardware.md, "Channel 4 in chain mode")
+
+| File | What it is | What it showed |
+|---|---|---|
+| `2026-12-02/ipu-chain/words.py` | The words FDEC reads in each case of `chain-interludes`, on the console and here, as runs of mark and quadword | The one case that differed: a CNT of 24 started again as a REF sends the CNT's data again on a console |
+| `2026-12-02/ipu-chain/restart.py` | A chain run to its END and started again with QWC 0 and TAG written as each kind of tag, on the console or with `--emulator` | The tag at TADR is read whatever TAG says: the END's data comes a second time in all five |
+
 ## 2026-12-02 (docs/hardware/vif-hardware.md, "The GIF")
 
 | File | What it is | What it showed |

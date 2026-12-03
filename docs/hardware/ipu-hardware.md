@@ -240,6 +240,13 @@ NEXT over data, an empty NEXT, REF and REFE all deliver as the manual says.
   two tags, with nothing in flight, which the channel's bursts below explain.
 - **A CNT in flight started again as a REF** reads its next tag from where TADR was left, and
   sends the CNT's own data again: TADR hasn't moved past a CNT's data until that data ends.
+  The emulator keeps it at the CNT's tag likewise since 2026-12-02, and every command of
+  `chain-interludes` is the console's.
+- **Started with no data in flight, the channel reads the tag at TADR whatever TAG was
+  written.** A chain run to its END and started again with QWC 0 and TAG a REFE, a CNT, a
+  NEXT, a REF or an END does the same each time: it reads the END again, where TADR stayed,
+  and sends that END's data a second time (`experiments/2026-12-02/ipu-chain/restart.py`).
+  So CHCR's TAG counts only for data already going.
 - **CHCR's direction bit reads 1 on channel 4** whatever is written.
 - **A CALL delivers nothing:** with a CALL as the chain's first tag, nothing reaches the IPU,
   and the first FDEC waits for ever. The manual has CALL and RET only on VIF0, VIF1 and the
@@ -275,7 +282,7 @@ and DC predictors only once it has decoded whole.
 
 **An error sends what was decoded before it, by plane.** Which errors leave the IPU busy until a reset is a fit to the cases measured, not a rule (see Open): an error in any luma block but the first, or the second after a coded first. Stuck, the IPU runs no command; a BCLR changes nothing, and any other takes CBP away.
 
-**Channel 4 in chain mode, and resuming it.** The emulator follows a CALL tag on channel 4; what the channel's registers hold after isn't measured, so it's left so. A chain started with data to go takes its end from CHCR's TAG as written, on every channel, though only channel 4 is measured. TADR moves past a CNT's data when the tag is read, not when the data ends, so a CNT in flight started again as a REF goes on to the next tag here, where a PS2 sends the CNT's data again: 8 of `chain-interludes`' 2,784 results.
+**Channel 4 in chain mode, and resuming it.** The emulator follows a CALL tag on channel 4; what the channel's registers hold after isn't measured, so it's left so. A chain started with data to go takes its end from CHCR's TAG as written, on every channel, though only channel 4 is measured. TADR stays at a CNT's tag until its data ends, on every channel likewise, though only channel 4 is measured.
 
 ## Open
 

@@ -3938,3 +3938,14 @@ moment is the console's history since power on, so the suite now holds it from i
 reading. The field used the place of a number the GIF's saved state carried and never set,
 so states saved before still load.
 
+### TADR waits at a CNT's tag until the data has gone
+
+*Measured before, built 2026-12-02* ([ipu-hardware.md](hardware/ipu-hardware.md#channel-4-in-chain-mode-and-resuming-it)).
+The emulator moved TADR past a CNT's data as it read the tag, which nothing could tell from
+the console's way until a chain was stopped inside that data and started again as a REF:
+the console reads the CNT's tag a second time and sends its data again, and the emulator
+went on to the next tag. Keeping TADR at the tag wanted the channel to know a CNT was in
+flight, and whether a start with nothing in flight should go by CHCR's TAG too decided how:
+asked, the console reads the tag at TADR then whatever TAG says, so the two cases are
+different and the channel carries a flag, in what had been padding of its saved state.
+

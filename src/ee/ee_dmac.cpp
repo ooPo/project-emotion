@@ -295,9 +295,11 @@ void EeDmac::start(u32 index) {
         const u32 id = bits(channel.chcr, 30, 28);
         channel.tag_end = id == tag_refe || id == tag_end ||
                           (bit(channel.chcr, 31) && (channel.chcr & chcr_tie) != 0);
-        if (id == tag_cnt) {
-            channel.tadr = channel.madr + channel.qwc * quadword_size;
-        }
+        channel.cnt_in_flight = id == tag_cnt;
+    } else {
+        // With no data to go the field counts for nothing: the tag at TADR is read, whatever
+        // was written there (experiments/2026-12-02/ipu-chain/restart.py).
+        channel.cnt_in_flight = false;
     }
 
     note_start(index, channel.chcr, ctrl_,
@@ -366,7 +368,7 @@ bool EeDmac::read_tag(u32 index) {
         break;
     case tag_cnt:
         channel.madr = next_data;
-        channel.tadr = next_data + channel.qwc * quadword_size;
+        channel.cnt_in_flight = true; // TADR moves when the data has gone
         break;
     case tag_next:
         channel.madr = next_data;
@@ -658,6 +660,10 @@ void EeDmac::run(u32 index) {
 
     while (moved < burst_quadwords_) {
         if (channel.qwc == 0) {
+            if (channel.cnt_in_flight) {
+                channel.tadr = channel.madr; // The tag after a CNT's data
+                channel.cnt_in_flight = false;
+            }
             if (mode == mode_normal || mode == mode_interleave || channel.tag_end) {
                 // A list in flight ends when the flight says, not when the last of it is sent.
                 if (index == channel_vif1 && flies(index) && scheduler_.now() < flight_->end()) {

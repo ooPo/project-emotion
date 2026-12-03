@@ -615,6 +615,57 @@ TEST_CASE("a chain started again partway goes by CHCR's TAG as written, as a PS2
     CHECK(resumed(tag_refe, tag_ref) == 0x1020);
 }
 
+TEST_CASE("TADR stays at a CNT's tag until its data has gone, as a PS2's does") {
+    // scripts/ipu-probe's chain-interludes: a CNT in flight started again as a REF reads its
+    // next tag where TADR was left, the CNT's own, and sends the CNT's data again; started
+    // again as a CNT it goes on to the tag after the data.
+    constexpr u32 d_ctrl = 0x1000E000;
+    constexpr u32 channel = 0x10009000; // VIF1's, whose data, all 0, VIF1 takes as NOPs
+    constexpr u32 tadr = 0x30;
+    constexpr u32 qwc = 0x20;
+    constexpr u32 start = 0x100;
+    constexpr u32 chain = (1u << 2) | 1;
+    constexpr u32 tag_cnt = 1u << 28;
+    constexpr u32 tag_ref = 3u << 28;
+    constexpr u32 tag_end = 7u << 28;
+
+    // A CNT of 64 quadwords at 0x1000, then an END, stopped partway through the CNT's data.
+    const auto stopped_partway = [&](Ps2& ps2) {
+        ps2.bus.write<u32>(0x1000, tag_cnt | 64);
+        ps2.bus.write<u32>(0x1000 + 65 * 16, tag_end);
+        ps2.bus.write<u32>(d_ctrl, 1);
+        ps2.bus.write<u32>(channel + qwc, 0);
+        ps2.bus.write<u32>(channel + tadr, 0x1000);
+        ps2.bus.write<u32>(channel, start | chain);
+        ps2.machine.run_until(ps2.machine.scheduler().now() + 20 * ticks_per_bus_cycle);
+        REQUIRE(ps2.bus.read<u32>(channel + qwc) != 0);
+        ps2.bus.write<u32>(channel, 0);
+        CHECK(ps2.bus.read<u32>(channel + tadr) == 0x1000);
+    };
+    {
+        Ps2 ps2 = make_ps2();
+        stopped_partway(ps2);
+        ps2.bus.write<u32>(channel, start | chain | tag_cnt);
+        ps2.machine.run_until(ps2.machine.scheduler().now() + 10000 * ticks_per_ee_cycle);
+        CHECK((ps2.bus.read<u32>(channel) & start) == 0);
+        CHECK((ps2.bus.read<u32>(channel) >> 28) == 7); // It reached the END after the data
+    }
+    {
+        // As a REF, the tag at TADR is the CNT again: its data is sent a second time before
+        // the END, so the channel is still at it when the first lot would long have gone.
+        Ps2 ps2 = make_ps2();
+        stopped_partway(ps2);
+        const u32 left = ps2.bus.read<u32>(channel + qwc);
+        ps2.bus.write<u32>(channel, start | chain | tag_ref);
+        ps2.machine.run_until(ps2.machine.scheduler().now() + (left + 8) * ticks_per_bus_cycle);
+        CHECK((ps2.bus.read<u32>(channel) & start) != 0);
+        CHECK((ps2.bus.read<u32>(channel) >> 28) == 1); // A CNT's data again
+        ps2.machine.run_until(ps2.machine.scheduler().now() + 10000 * ticks_per_ee_cycle);
+        CHECK((ps2.bus.read<u32>(channel) & start) == 0);
+        CHECK((ps2.bus.read<u32>(channel) >> 28) == 7);
+    }
+}
+
 TEST_CASE("with its direction reversed, VIF1's channel reads a picture from the GS") {
     Ps2 ps2 = make_ps2();
     constexpr u32 d_ctrl = 0x1000E000;
