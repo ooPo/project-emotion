@@ -43,6 +43,13 @@ each of which wrote these again. A search for an arithmetic rule now goes:
 | `2026-12-02/gouraud/lines.py` | The line colour rule's misses in `gouraud-lines`, with the lines made again from the suite's seed; `tz` cuts the anchor's product | 46 misses whole, 44 cut; most of the rest on one line that crosses rows, off by up to 0.14 |
 | `2026-12-02/gouraud/cells.py` | For any gs-probe suite, the cells the emulator draws differently from the console, each with its label where the suite has a list of them, and a few of its pixels | All 16 cells `game-primitives` differs in are AA1's: its 190 pixels are the fringe's coverage, a step off, and nothing else of what games draw with |
 
+## 2026-12-03 (docs/hardware/gs-hardware.md, "Lines")
+
+| File | What it is | What it showed |
+|---|---|---|
+| `2026-12-03/prims.py` | The primitives a gs-probe suite sends inside one cell, vertices in pixels and sixteenths | Which line a differing pixel belongs to |
+| `2026-12-03/line-ends/edges.py` | Every line of the lines suites with an end exactly on a pixel's diamond's edge, where on it, the line's direction and whether the console drew the pixel | The edges outside are the far two across the line's longer axis: lower for lines longer across, right-hand for lines longer down |
+
 ## 2026-12-03 (docs/hardware/gs-hardware.md, "Depth")
 
 | File | What it is | What it showed |

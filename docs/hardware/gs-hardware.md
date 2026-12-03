@@ -392,7 +392,12 @@ either's fraction goes into the blend. On a triangle F is stepped as a fifth col
 two are equal): the pixel nearest the line there, halves rounding up. That pixel is drawn if the
 line reaches that position, or starts inside the pixel's diamond, the points within half a pixel
 of its sample point by |dx| + |dy|; but not if the line ends inside it, so strips join without
-drawing a pixel twice. A point exactly on the diamond's right-hand edges is outside it.
+drawing a pixel twice. A point exactly on the diamond's edge is inside it on the near side
+across the line's longer axis and outside on the far side: for a line longer across than
+down, the two upper edges are inside and the two lower outside; for one longer down, the two
+left-hand edges are inside and the two right-hand outside. All nine ends the kept suites put
+on an edge where it decides go so (`experiments/2026-12-03/line-ends/edges.py`); the corners
+on the longer axis itself, none of which they have, are taken as inside.
 
 **Colour.** A Gouraud line is shaded by the triangles' rule ("Gouraud colour") along its longer
 axis, from its first vertex: the gradient through a reciprocal of its length with 8 significant
@@ -404,8 +409,7 @@ anchor's product is cut toward zero to 10 bits as a triangle's is.
 
 Points cover the pixel their vertex rounds to.
 
-*Held by* `lines`, `lines-2` (255 of 256 lines exactly; the other differs by one pixel on a
-diamond's edge), `gouraud-lines`, `steep-gouraud-lines` (99.7% to 99.9% of values).
+*Held by* `lines`, `lines-2` (every line exactly), `gouraud-lines`, `steep-gouraud-lines` (99.7% to 99.9% of values).
 
 *Not measured:* Z, fog and texture coordinates along a line.
 

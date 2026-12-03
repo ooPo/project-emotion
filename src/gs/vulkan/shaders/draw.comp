@@ -658,11 +658,11 @@ ivec3 place(Primitive p, int64_t s, int64_t t, int64_t q, int64_t lod_q, int64_t
 }
 
 // Whether a vertex, in sixteenths, is inside pixel (px, py)'s diamond, as GsLine has it.
-bool in_diamond(int x, int y, int px, int py) {
+bool in_diamond(int x, int y, int px, int py, bool x_major) {
     const int ax = x - px * 16;
     const int ay = y - py * 16;
     const int distance = abs(ax) + abs(ay);
-    return distance < 8 || (distance == 8 && ax <= 0);
+    return distance < 8 || (distance == 8 && (x_major ? ay : ax) <= 0);
 }
 
 // Whether a line draws pixel (x, y), as GsLine does.
@@ -688,8 +688,8 @@ bool line_draws(Primitive p, int x, int y) {
     }
     const int64_t at = int64_t(c) * 16;
     const bool reaches = min(m0, m1) <= at && at <= max(m0, m1);
-    return (reaches || in_diamond(p.line_x0, p.line_y0, x, y)) &&
-           !in_diamond(p.line_x1, p.line_y1, x, y);
+    return (reaches || in_diamond(p.line_x0, p.line_y0, x, y, x_major)) &&
+           !in_diamond(p.line_x1, p.line_y1, x, y, x_major);
 }
 
 // AA1's coverage of a pixel a line doesn't draw itself, of 128, as the software renderer has

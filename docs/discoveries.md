@@ -3979,3 +3979,12 @@ fills from what it last read and goes on. So what a filled vector holds can depe
 and the cases where it does give a yes or no on whether the FIFO was empty at a known word,
 a sharper reading of the DMA's pace than the load times the timing suites use.
 
+### Which of a diamond's edges are outside depends on the line's longer axis
+
+*Measured before, found 2026-12-03* ([gs-hardware.md](hardware/gs-hardware.md#lines)). The
+rule had the diamond's right-hand edges outside, with one line in 256 against it. Listing
+every end the kept suites put exactly on an edge, nine where it decides, showed the lines
+longer across than down wanting the lower edges outside instead, and the one odd line was
+simply the first of those to start on an upper right edge. The BIOS menu's orbs, drawn with
+lines, moved by 166 pixels.
+

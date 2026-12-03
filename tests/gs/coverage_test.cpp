@@ -136,4 +136,15 @@ TEST_CASE("a line covers the pixels a PS2's does") {
     CHECK(pixels_of(7732, 1614, 8144, 1761).front() == std::array<s32, 2>{483, 101});
     // A start just outside one doesn't.
     CHECK(pixels_of(6771, 1127, 7084, 1306).front() == std::array<s32, 2>{424, 71});
+    // On a diamond's edge, a line longer across than down has the upper edges inside and the
+    // lower outside; one longer down has the left inside and the right outside
+    // (experiments/2026-12-03/line-ends/edges.py, and gs-probe's lines-2 and primitive-kinds).
+    CHECK(pixels_of(161 * 16 + 4, 133 * 16 + 12, 172 * 16 + 13, 135 * 16).front() ==
+          std::array<s32, 2>{161, 134}); // Starts on the upper right edge, short of 161
+    CHECK(pixels_of(100 * 16 + 2, 50 * 16 + 6, 125 * 16, 39 * 16).front() ==
+          std::array<s32, 2>{101, 50}); // Starts on the lower right edge
+    CHECK(pixels_of(411 * 16 + 5, 214 * 16 + 9, 387 * 16 + 11, 209 * 16 + 3).front() ==
+          std::array<s32, 2>{388, 209}); // Ends on the lower left edge, outside, so it's drawn
+    CHECK(pixels_of(100 * 16 + 4, 50 * 16 - 4, 108 * 16, 39 * 16).front() !=
+          std::array<s32, 2>{100, 50}); // Longer down, starting on the upper right edge: outside
 }

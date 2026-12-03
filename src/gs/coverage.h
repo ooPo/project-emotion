@@ -82,8 +82,9 @@ GsRectangle sprite_rectangle(const GsPrimitive& primitive);
 // along its longer axis (y when the two are equal), the one nearest the line there, rounding halves
 // up. That pixel is drawn if the line reaches that position, or starts inside the pixel's diamond,
 // the points within half a pixel of its sample point by |dx| + |dy|; but not if the line ends
-// inside it. The diamond's right-hand edges are outside it. One line in 256 measured differs, on an
-// edge.
+// inside it. Of the diamond's edges, those on the far side across the line's longer axis are
+// outside it: the lower two for a line longer across than down, the right-hand two otherwise
+// (experiments/2026-12-03/line-ends/edges.py: all nine ends the kept suites have on an edge).
 struct GsLine {
     bool x_major;
     s32 x0, y0, x1, y1; // The ends, in sixteenths
@@ -106,11 +107,11 @@ struct GsLine {
     }
 
     // Whether a vertex, in sixteenths, is inside the diamond of pixel (px, py).
-    static bool in_diamond(s32 x, s32 y, s32 px, s32 py) {
+    bool in_diamond(s32 x, s32 y, s32 px, s32 py) const {
         const s32 ax = x - px * 16;
         const s32 ay = y - py * 16;
         const s32 distance = (ax < 0 ? -ax : ax) + (ay < 0 ? -ay : ay);
-        return distance < 8 || (distance == 8 && ax <= 0);
+        return distance < 8 || (distance == 8 && (x_major ? ay : ax) <= 0);
     }
 
     // The pixel the line draws at position `c` along its longer axis, if it draws one there.
