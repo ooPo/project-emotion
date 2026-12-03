@@ -109,3 +109,14 @@ TEST_CASE("a Gouraud line steps its colour where a PS2's does") {
     const GsShading diagonal = line(328 * 16, 120 * 16, 0x193cbe0d, 325 * 16, 123 * 16, 0x21cd68ef);
     CHECK(colour(diagonal, 328, 120) == 0x193cbd0d);
 }
+
+// A sprite of gs-probe's `game-primitives-2`: nothing is divided by its first vertex's Q, yet
+// that Q, the largest of its values, sets the exponent they are all held at.
+TEST_CASE("a sprite's first Q counts toward the exponent its S, T and Q are held at") {
+    GsVertex a{}, b{};
+    a.s = 0x3d96d3a0, a.t = 0x3efff480, a.q = 0x3f9fc40b; // Q of 1.248
+    b.s = 0x3f0420b5, b.t = 0x3e40ec3a, b.q = 0x3f30eb6c; // Q of 0.691, S of 0.516
+    CHECK(sprite_stq_exponent(a, b) == 0);
+    a.q = b.q;
+    CHECK(sprite_stq_exponent(a, b) == -1);
+}

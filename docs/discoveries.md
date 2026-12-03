@@ -3997,3 +3997,13 @@ same blocks moved two pixels left. The line starts three sixteenths past pixel 2
 point, inside its diamond, so it draws 21 without reaching it, and the blocks count from
 there. The same holds down a column, and a line exactly diagonal is coloured along its row.
 
+### A sprite's first Q sets its fixed point though nothing is divided by it
+
+*Measured 2026-12-03* ([gs-hardware.md](hardware/gs-hardware.md#s-t-and-q)). A sprite divides
+S and T by its second vertex's Q, so its first vertex's was taken to be ignored. One sprite in
+`game-primitives-2` drew a row from the texel before, where the rule's V was 30 exactly; held
+at the exponent of its first vertex's Q, the largest value it had, V falls just short. Asked
+outright with `sprite-first-q`, where the first Q runs from an eighth of the second to 64
+times it: 17,608 pixels differed with it ignored, none with it counted. A game that leaves a
+stale Q in RGBAQ before a sprite's first vertex loses texture precision by it.
+

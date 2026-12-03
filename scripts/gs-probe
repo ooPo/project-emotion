@@ -407,6 +407,36 @@ def long_sprites(seed, st, whole_steps):
     return commands
 
 
+def sprite_first_q(seed):
+    """Sprites as long-sprites-st draws them, S and T times a Q that the second vertex carries,
+    with a Q at the first vertex from an eighth of that to 64 times it, which the division
+    doesn't use: whether it still counts toward the exponent S, T and Q are held at shows in
+    the bits of S that are left (experiments/2026-12-03/sprite-q)."""
+    random_ = random.Random(seed)
+    commands = Commands()
+    setup(commands)
+    clear(commands)
+    textured(commands, checker_texture(), True)
+    for row in range(HEIGHT // 2):
+        width = random_.randrange(2000, 8100)
+        change = random_.randrange(64, 900)
+        x0 = random_.randrange(0, 48)
+        u0 = random_.randrange(0, 100)
+        ends = [(x0, u0), (x0 + width, u0 + change)]
+        if random_.randrange(2):
+            ends = [(ends[1][0], ends[0][1]), (ends[0][0], ends[1][1])]
+        q = random_.uniform(0.5, 2.0)
+        first_q = q * 2.0 ** (row % 10 - 3)
+        scissor(commands, 0, row * 2, WIDTH - 1, row * 2 + 1)
+        commands.reg(PRIM, SPRITE | TEXTURED)
+        for index, (x, u) in enumerate(ends):
+            commands.reg(RGBAQ, 0x80808080 | (as_float_bits(q if index else first_q) << 32))
+            commands.reg(ST, as_float_bits(u / 1024 * q) | (as_float_bits(8 / 1024 * q) << 32))
+            vertex(commands, x, row * 32 + 32 * index)
+    commands.read(FRAME_PAGE, PSMCT32)
+    return commands
+
+
 def z_step_ramps(seed, two_edges):
     """Ramps that show the step depth's chain takes to its last place: right triangles 200 to
     256 pixels wide, drawn through a scissor 4 rows high, their Z differences from 2^8 to 2^31,
@@ -2796,6 +2826,7 @@ SUITES = {
     "long-sprites-whole-steps": lambda: long_sprites(61, False, True),
     "long-sprites-st": lambda: long_sprites(62, True, False),
     "long-sprites-st-whole-steps": lambda: long_sprites(63, True, True),
+    "sprite-first-q": lambda: sprite_first_q(64),
     "st-triangle-ramps": st_triangle_ramps,
     "st-q-ramps": lambda: st_q_ramps(True),
     "st-q-ramps-floats": lambda: st_q_ramps(False),

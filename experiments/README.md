@@ -51,6 +51,12 @@ each of which wrote these again. A search for an arithmetic rule now goes:
 | `2026-12-02/gouraud/lines.py ... drawn` | The line colour rule with its blocks started from the pixel whose diamond the line starts in | 0 misses of 21,924 (44 from the first pixel reached) |
 | `2026-12-03/line-ends/edges.py` | Every line of the lines suites with an end exactly on a pixel's diamond's edge, where on it, the line's direction and whether the console drew the pixel | The edges outside are the far two across the line's longer axis: lower for lines longer across, right-hand for lines longer down |
 
+## 2026-12-03 (docs/hardware/gs-hardware.md, "S, T and Q")
+
+| File | What it is | What it showed |
+|---|---|---|
+| `2026-12-03/sprite-q/row.py` | `game-primitives-2`'s one differing sprite by the documented rule, row by row, at the exponent its second vertex's values give and at the one its first vertex's Q gives | V lands on texel 30 exactly at the first and on 29, the console's, at the second; the suite `sprite-first-q` then asked the console outright |
+
 ## 2026-12-03 (docs/hardware/gs-hardware.md, "Depth")
 
 | File | What it is | What it showed |

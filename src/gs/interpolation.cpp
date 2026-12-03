@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <cstdlib>
 #include <optional>
 #include <utility>
 
@@ -594,7 +595,8 @@ s32 stq_exponent(const GsVertex& a, const GsVertex& b, const GsVertex& c) {
 }
 
 s32 sprite_stq_exponent(const GsVertex& a, const GsVertex& b) {
-    return std::max(common_exponent(a.s, a.t, b.q), common_exponent(b.s, b.t, b.q));
+    // The first vertex's Q counts toward the exponent, though nothing is divided by it.
+    return std::max(common_exponent(a.s, a.t, a.q), common_exponent(b.s, b.t, b.q));
 }
 
 s64 scaled(u32 float_bits, s32 exponent) {

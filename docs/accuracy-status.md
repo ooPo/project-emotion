@@ -1,6 +1,6 @@
 # Accuracy status
 
-Written by `scripts/accuracy-status` on 2026-12-03, at commit `8c31ad1`. Don't edit it by hand: run the script again. [accuracy-testing.md](accuracy-testing.md) says how probes are made and what these numbers mean; [tests/hardware/README.md](../tests/hardware/README.md) describes each probe and its files.
+Written by `scripts/accuracy-status` on 2026-12-03, at commit `4e3fe6b`. Don't edit it by hand: run the script again. [accuracy-testing.md](accuracy-testing.md) says how probes are made and what these numbers mean; [tests/hardware/README.md](../tests/hardware/README.md) describes each probe and its files.
 
 Every row is a suite whose answers from a real PS2 are kept in `tests/hardware/results`, replayed through the emulator's reference (`--reference`: the EE and VUs interpreted, the EE's measured timing, exact floats, the GS drawing on the CPU) and compared value by value. "Differ" counts what the emulator gets wrong, in the suite's own unit; many are known and written up as open in the hardware docs.
 
@@ -10,7 +10,7 @@ Checked with the JIT and the Vulkan renderer on 2026-12-03: identical on every s
 
 | Family | Suites kept | Matching the PS2 fully | | 99% or more | |
 |---|--:|--:|--:|--:|--:|
-| GS drawing | 145 | 130 | 89% | 145 | 100% |
+| GS drawing | 146 | 132 | 90% | 146 | 100% |
 | Whole GS frames | 3 | 1 | 33% | 3 | 100% |
 | GIF | 10 | 10 | 100% | 10 | 100% |
 | VUs | 54 | 43 | 79% | 52 | 96% |
@@ -18,7 +18,7 @@ Checked with the JIT and the Vulkan renderer on 2026-12-03: identical on every s
 | VIF | 18 | 14 | 77% | 14 | 77% |
 | IOP | 13 | 9 | 69% | 9 | 69% |
 | CPUs | 11 | 5 | 45% | 7 | 63% |
-| **All** | **285** | **243** | **85%** | **271** | **95%** |
+| **All** | **286** | **245** | **85%** | **272** | **95%** |
 
 "99% or more" counts the suites where at least 99 of every 100 values match, the full matches among them. A suite's unit is its own (pixels, registers, samples), so the share says how many suites are close, not how many values.
 
@@ -75,7 +75,7 @@ Measures coverage, colour, depth, texturing, filtering, mipmaps, blending, fog, 
 | `game-leftovers` | ✓ all 155,648 pixels |
 | `game-leftovers-2` | ✓ all 135,168 pixels |
 | `game-primitives` | 190 of 131,072 pixels differ (99.86% match) |
-| `game-primitives-2` | 10 of 131,072 pixels differ (99.99% match) |
+| `game-primitives-2` | ✓ all 131,072 pixels |
 | `game-tests` | ✓ all 262,144 pixels |
 | `game-tests-2` | ✓ all 262,144 pixels |
 | `game-tests-3` | ✓ all 262,144 pixels |
@@ -125,6 +125,7 @@ Measures coverage, colour, depth, texturing, filtering, mipmaps, blending, fog, 
 | `slanted-vertical-ramps` | ✓ all 131,072 pixels |
 | `small-texture-edges` | ✓ all 131,072 pixels |
 | `small-texture-edges-2` | ✓ all 131,072 pixels |
+| `sprite-first-q` | ✓ all 131,072 pixels |
 | `sprites` | ✓ all 131,072 pixels |
 | `st-q-ramps` | ✓ all 131,072 pixels |
 | `st-q-ramps-floats` | 2 of 131,072 pixels differ (100.00% match) |

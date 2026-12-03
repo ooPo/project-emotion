@@ -293,7 +293,8 @@ GsShading line_shading_of(const GsPrimitive& primitive);
 s32 common_exponent(u32 a, u32 b, u32 c);
 
 // The one exponent a primitive's S, T and Q are all held at: the largest any of them has. A
-// sprite takes its Q from its second vertex alone. Measured with a frame of 16,384 small sprites,
+// sprite divides by its second vertex's Q alone, but its first vertex's counts toward the exponent
+// (gs-probe's `sprite-first-q`). Measured with a frame of 16,384 small sprites,
 // each with its own S and Q (experiments/models/stq_grid.py): a Q of 1.7 keeps 12 of its bits
 // beside an S of 8 or more, and 13 beside one of 4.
 s32 stq_exponent(const GsVertex& a);

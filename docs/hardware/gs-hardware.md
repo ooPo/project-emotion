@@ -303,8 +303,10 @@ The GS doesn't divide by Q. It multiplies by a reciprocal from a table.
   of each float (*manual*). It shows with a negative S, whose cut those bits would otherwise
   take one further.
 - **One exponent for all three.** A primitive's S, T and Q are held as fixed point at the
-  exponent of the largest of them (a sprite's Q being its second vertex's), each cut to 15 bits
-  from there. So a Q of 1.7 keeps 12 of its bits beside an S of 8 or more.
+  exponent of the largest of them, each cut to 15 bits from there. So a Q of 1.7 keeps 12 of
+  its bits beside an S of 8 or more. A sprite divides by its second vertex's Q alone, but its
+  first vertex's Q counts toward the exponent all the same: one 64 times the second's leaves
+  S and T 9 of their bits (`sprite-first-q`).
 - **Q is made positive.** Where a vertex's Q is negative, minus zero included, its S, T and Q are
   negated. A negative S or T is then cut to its 15 bits toward minus infinity, as two's
   complement cuts.
@@ -333,7 +335,7 @@ The GS doesn't divide by Q. It multiplies by a reciprocal from a table.
 values and for the division at a pixel, held to the console's answers.
 
 *Held by* `stq-grid` and its six neighbours (16,384 pairs each: entries, lines, far, negative),
-`st-q-ramps`, `texture-stq`, `bilinear-stq` and the two `-stq-signs` suites: every pixel of
+`st-q-ramps`, `texture-stq`, `bilinear-stq`, `sprite-first-q` and the two `-stq-signs` suites: every pixel of
 all but `st-q-ramps-floats`, which differs in 2.
 
 *Not known:* Q's gradient where it's steep; what a triangle whose Q changes sign draws; the end
