@@ -120,3 +120,20 @@ TEST_CASE("a sprite's first Q counts toward the exponent its S, T and Q are held
     a.q = b.q;
     CHECK(sprite_stq_exponent(a, b) == -1);
 }
+
+TEST_CASE("depth's 32-bit reciprocal is the console's, not the nearest") {
+    // Asked of a PS2 (experiments/2026-12-03/depth-reciprocal): the first four are ramps of
+    // the kept depth suites that rounding gets wrong, then areas either side of a bucket's centre,
+    // centres themselves, a power of two and short areas.
+    const std::pair<u64, u64> cases[] = {
+        {383616u, 0xAEF006D6u},     {620256u, 0xD8640F44u},  {865424u, 0x9B16C797u},
+        {253008u, 0x849F3CB2u},     {512896u, 0x82D7D077u},  {4206592u, 0xFF408F95u},
+        {4222976u, 0xFE430AADu},    {4808704u, 0xDF4A9368u}, {6430720u, 0xA6F87FD7u},
+        {4096u, 0x100000000u},      {3u, 0xAAAAAAABu},       {7u, 0x92492492u},
+        {4294967295u, 0x80000001u},
+    };
+    for (const auto& [area, reciprocal] : cases) {
+        CAPTURE(area);
+        CHECK(depth_reciprocal(area) == reciprocal);
+    }
+}

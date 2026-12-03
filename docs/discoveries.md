@@ -4043,3 +4043,20 @@ samples and three both matched it exactly, as its wave of 56 samples a round is 
 part them. A suite with waves of 4 and 8 samples a round settled it at two. Games' census had
 seen modulation four times.
 
+### Depth's reciprocal follows a line with a whole-number slope
+
+*Found 2026-12-03* ([gs-hardware.md](hardware/gs-hardware.md#depth)). No threshold parted
+the areas whose 32-bit reciprocal is under 1/d from those over, so the console was asked for
+many more: 46,000 areas, six ramps each, at six areas a second. Three guesses fell first.
+Newton's steps from the setup table's entry can't be it, since they would correct the
+entry's own error and the console keeps it at every bucket's centre (256 of 256). A series
+from the entry got fewer areas than rounding. Then a dense scan of three buckets showed the
+turning point drifting in a straight line across each, at 0.45, 0.21 and 0.01 of a last
+place a bucket: exactly what the true slope, in last places a bucket, lacks to the next
+whole number. Twenty more buckets agreed, and a free fit put 162 of 163 slopes within a
+tenth of a whole number. The curve on top of the line is exact to the cube. Which whole
+number a bucket takes, and its offset, follow no formula tried and were read off the
+console for all 256; a scatter of 0.04 of a last place is left unexplained. The rule gets
+97% of areas where rounding got 89%, and made `depth-ramps` and `z-step-ramps-2` exact.
+The scan's last buckets hung, not on the console but on the script picking areas at
+random where almost none are a width times a height.

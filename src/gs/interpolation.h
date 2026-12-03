@@ -301,6 +301,11 @@ s32 stq_exponent(const GsVertex& a);
 s32 stq_exponent(const GsVertex& a, const GsVertex& b);
 s32 stq_exponent(const GsVertex& a, const GsVertex& b, const GsVertex& c);
 s32 sprite_stq_exponent(const GsVertex& a, const GsVertex& b);
+
+// The reciprocal of a triangle's doubled area, with 32 significant bits, that depth's gradients
+// go through when a difference in Z is 2^16 or more: the one just under 1/area or the one just
+// over, by the rule and the table measured on a console (interpolation.cpp).
+u64 depth_reciprocal(u64 area);
 s64 scaled(u32 float_bits, s32 exponent);
 
 // S, T or Q as the GS holds it at a vertex: scaled(), cut to 15 bits from the first bit of the

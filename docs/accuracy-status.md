@@ -1,16 +1,16 @@
 # Accuracy status
 
-Written by `scripts/accuracy-status` on 2026-12-03, at commit `d4c0463`. Don't edit it by hand: run the script again. [accuracy-testing.md](accuracy-testing.md) says how probes are made and what these numbers mean; [tests/hardware/README.md](../tests/hardware/README.md) describes each probe and its files.
+Written by `scripts/accuracy-status` on 2026-12-03, at commit `fcaaa65`. Don't edit it by hand: run the script again. [accuracy-testing.md](accuracy-testing.md) says how probes are made and what these numbers mean; [tests/hardware/README.md](../tests/hardware/README.md) describes each probe and its files.
 
 Every row is a suite whose answers from a real PS2 are kept in `tests/hardware/results`, replayed through the emulator's reference (`--reference`: the EE and VUs interpreted, the EE's measured timing, exact floats, the GS drawing on the CPU) and compared value by value. "Differ" counts what the emulator gets wrong, in the suite's own unit; many are known and written up as open in the hardware docs.
 
-The JIT and the Vulkan renderer weren't checked in this run; `scripts/accuracy-status --fast-paths` checks they give these results exactly.
+Checked with the JIT and the Vulkan renderer on 2026-12-03: identical on every suite of work. The 8 suites that measure time are held to the playable emulator's own recorded results, as it keeps time its own way.
 
 ## Summary
 
 | Family | Suites kept | Matching the PS2 fully | | 99% or more | |
 |---|--:|--:|--:|--:|--:|
-| GS drawing | 147 | 133 | 90% | 147 | 100% |
+| GS drawing | 147 | 135 | 91% | 147 | 100% |
 | Whole GS frames | 3 | 1 | 33% | 3 | 100% |
 | GIF | 12 | 12 | 100% | 12 | 100% |
 | VUs | 54 | 43 | 79% | 52 | 96% |
@@ -18,7 +18,7 @@ The JIT and the Vulkan renderer weren't checked in this run; `scripts/accuracy-s
 | VIF | 22 | 18 | 81% | 18 | 81% |
 | IOP | 15 | 12 | 80% | 12 | 80% |
 | CPUs | 11 | 5 | 45% | 7 | 63% |
-| **All** | **296** | **256** | **86%** | **283** | **95%** |
+| **All** | **296** | **258** | **87%** | **283** | **95%** |
 
 "99% or more" counts the suites where at least 99 of every 100 values match, the full matches among them. A suite's unit is its own (pixels, registers, samples), so the share says how many suites are close, not how many values.
 
@@ -52,8 +52,8 @@ Measures coverage, colour, depth, texturing, filtering, mipmaps, blending, fog, 
 | `bottom-left-ramps-down` | ✓ all 131,072 pixels |
 | `bottom-left-ramps-vertical` | ✓ all 131,072 pixels |
 | `context-2` | ✓ all 131,072 pixels |
-| `depth` | 9 of 131,072 pixels differ (99.99% match) |
-| `depth-ramps` | 135 of 131,072 pixels differ (99.90% match) |
+| `depth` | 1 of 131,072 pixels differ (100.00% match) |
+| `depth-ramps` | ✓ all 131,072 pixels |
 | `depth-tests` | ✓ all 262,144 pixels |
 | `diagonal-ramps` | ✓ all 131,072 pixels |
 | `diagonal-ramps-steep` | ✓ all 131,072 pixels |
@@ -66,7 +66,7 @@ Measures coverage, colour, depth, texturing, filtering, mipmaps, blending, fog, 
 | `flat-triangles` | ✓ all 131,072 pixels |
 | `fog` | ✓ all 131,072 pixels |
 | `format-3f-transfers` | ✓ all 720,896 pixels |
-| `frame-24` | 2 of 262,144 pixels differ (100.00% match) |
+| `frame-24` | 1 of 262,144 pixels differ (100.00% match) |
 | `frame-masks` | ✓ all 131,072 pixels |
 | `game-buffers` | ✓ all 131,072 pixels |
 | `game-buffers-2` | ✓ all 131,072 pixels |
@@ -169,7 +169,7 @@ Measures coverage, colour, depth, texturing, filtering, mipmaps, blending, fog, 
 | `z-slanted-ramps` | ✓ all 131,072 pixels |
 | `z-slanted-ramps-down` | ✓ all 131,072 pixels |
 | `z-step-ramps` | 104 of 131,072 pixels differ (99.92% match) |
-| `z-step-ramps-2` | 81 of 131,072 pixels differ (99.94% match) |
+| `z-step-ramps-2` | ✓ all 131,072 pixels |
 | `z-two-edge-ramps` | 6 of 131,072 pixels differ (100.00% match) |
 | `z-two-edge-ramps-2` | 5 of 131,072 pixels differ (100.00% match) |
 | `z-under-16-bit-frames` | ✓ all 131,072 pixels |
@@ -185,7 +185,7 @@ Measures every GS write of a free PS2SDK sample's frames, all of VRAM compared.
 | Suite | Result |
 |---|---|
 | `frame-cube` | 17 of 1,048,576 words of VRAM differ (100.00% match) |
-| `frame-teapot` | 33 of 1,048,576 words of VRAM differ (100.00% match) |
+| `frame-teapot` | 32 of 1,048,576 words of VRAM differ (100.00% match) |
 | `frame-vu1` | ✓ all 1,048,576 words of VRAM |
 
 ## GIF

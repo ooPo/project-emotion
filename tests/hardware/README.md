@@ -216,7 +216,7 @@ yet.
 | Coverage | Triangles and sprites cover pixels by their centres, top-left rule | Matches |
 | Gouraud colour and fog | Blocks of 8x2 pixels, gradients through an 8-bit reciprocal, 10 and 4-bit steps, the anchor's two products each cut to 10 bits, nothing held to the vertices' range; mirrored for left-hand middle vertices but never for a flat top or bottom | Fixed; every pixel of every kept triangle suite |
 | Depth | Groups of 4 pixels anchored at their third; gradients through the setup reciprocal's tangent line, in halves where a difference passes 16 bits | Fixed; every pixel but those of the row below |
-| Depth's reciprocal | The area's 32-bit reciprocal is the one just under or just over 1/d by no threshold found; three ramps of the kept suites, 320 pixels, are one off by it | Open; 378 areas measured |
+| Depth's reciprocal | The area's 32-bit reciprocal follows a line with a whole-number slope in each bucket, with 1/d's curve added and the bucket's own offset; the slopes and offsets read off the console for all 256 | Fixed for 97% of 46,000 areas; the scatter left is open |
 | Z under a 16-bit frame | A 32- or 24-bit Z buffer paged as the frame is, rows 16 apart sharing Z | Fixed |
 | Lines | The pixel nearest the line at each step of the longer axis; ends decided by half-pixel diamonds, whose edges count by the line's longer axis | Fixed; every line |
 | Line colour | The triangles' rule along the line, mirrored for leftward lines; the blocks count from the first pixel drawn, which a line starting inside a diamond doesn't reach; an exactly diagonal line is coloured along its row | Fixed; every pixel |

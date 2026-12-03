@@ -90,6 +90,7 @@ written by `scripts/hardware-tables` and held to the source by `scripts/gs-check
 | [gs-reciprocal-lines.csv](tables/gs-reciprocal-lines.csv) | The 128 lines the GS takes 1/Q from |
 | [gs-level-of-detail-steps.csv](tables/gs-level-of-detail-steps.csv) | The level of detail's step for each 1/128 of Q's mantissa, at each L |
 | [gs-setup-reciprocal.csv](tables/gs-setup-reciprocal.csv) | Which of the 256 entries behind the GS's setup reciprocal are just under |
+| [gs-depth-reciprocal.csv](tables/gs-depth-reciprocal.csv) | For each of the 256 buckets of depth's 32-bit reciprocal: whether its whole-number slope is the one above the true slope, and its offset |
 | [gs_texturing.py](tables/gs_texturing.py) | S / Q, the level of detail and bilinear filtering computed from them: plain Python, none of it the emulator's code |
 
 `python3 docs/hardware/tables/gs_texturing.py --check` draws 114,688 sprites of seven kept

@@ -151,6 +151,70 @@ Reciprocal interpolated_reciprocal(u64 value) {
 constexpr std::array<u32, 8> entries_under = {0x11312D8B, 0x401812BA, 0xD80175A1, 0x6CA50A50,
                                               0x9B136498, 0xC410A8DB, 0x45191802, 0xE15D0FA0};
 
+// The reciprocal of 32 significant bits that depth's larger differences go through. A PS2's is
+// the one just under 1/area or the one just over, and which isn't rounding: within a bucket, the
+// area's top 9 bits, its reciprocal follows a line whose slope is a whole number of last places
+// a bucket, with the curve of 1/area added, exact but for its fourth power. So the point where
+// it turns from under to over, as 1/area's fraction in the 32nd bit, moves across a bucket by
+// that whole slope less the true one. Each bucket has its own whole number, the one above the
+// true slope or the one below, and its own offset; both were read off a console, 80 areas or
+// more a bucket (docs/hardware/tables/gs-depth-reciprocal.csv), and the rule gets 97% of the
+// 46,000 areas asked, where rounding gets 89%. What the rest goes by isn't known. At a bucket's
+// centre itself the reciprocal is the setup table's entry, under or over, for all 256.
+// Bit i of word j is the bucket 256 + 32 * j + i: whether its slope is the whole number above.
+constexpr std::array<u32, 8> slopes_up = {0x2BB85F22, 0xDE57DB61, 0x712FFFE6, 0xEFAEDFFE,
+                                          0xDFFFDEBB, 0xFA7E7B7D, 0xFDDBEFF9, 0x7BF96FEF};
+// Each bucket's offset, in thousandths of the last place.
+constexpr std::array<u16, 256> bucket_offsets = {
+    398, 516, 420, 384, 464, 532, 450, 360, 540, 598, 502, 514, 570, 480, 578, 386, 398, 424, 432,
+    490, 494, 522, 460, 586, 476, 572, 482, 450, 466, 474, 420, 370, 516, 396, 378, 462, 416, 580,
+    482, 460, 522, 508, 416, 564, 528, 420, 570, 484, 486, 578, 558, 382, 520, 436, 582, 388, 348,
+    522, 520, 536, 514, 372, 530, 504, 414, 520, 556, 468, 414, 486, 496, 516, 520, 588, 528, 526,
+    490, 578, 572, 510, 600, 540, 518, 522, 466, 460, 396, 406, 490, 380, 436, 416, 484, 498, 542,
+    374, 350, 498, 530, 528, 480, 470, 552, 564, 532, 510, 484, 582, 544, 384, 504, 466, 448, 516,
+    504, 532, 448, 542, 368, 506, 554, 472, 552, 512, 386, 518, 566, 588, 500, 500, 358, 462, 486,
+    476, 448, 580, 336, 480, 562, 472, 496, 440, 498, 586, 556, 548, 478, 558, 476, 536, 546, 594,
+    472, 512, 540, 540, 462, 418, 492, 508, 528, 434, 488, 500, 546, 530, 478, 448, 486, 604, 392,
+    490, 574, 486, 540, 436, 400, 536, 500, 484, 502, 494, 534, 412, 366, 488, 396, 568, 452, 492,
+    498, 524, 480, 404, 422, 474, 462, 532, 568, 576, 532, 498, 464, 470, 404, 558, 530, 510, 538,
+    590, 434, 460, 560, 410, 542, 462, 490, 412, 488, 486, 582, 492, 568, 492, 480, 472, 528, 538,
+    438, 494, 570, 568, 574, 520, 486, 470, 400, 516, 460, 330, 524, 364, 402, 482, 572, 504, 550,
+    474, 566, 448, 352, 494, 548, 568, 486, 332,
+};
+
+u64 reciprocal_for_depth(u64 area) {
+    const unsigned length = static_cast<unsigned>(std::bit_width(area));
+    const u128 whole = u128{1} << (31 + length);
+    const u64 under = static_cast<u64>(whole / area);
+    const u128 left = whole % area;
+    if (left == 0) {
+        return under;
+    }
+    const u128 wide = u128{area} << (length < 10 ? 10 - length : 0);
+    const unsigned bits = (length < 10 ? 10 : length) - 9; // Below the bucket's nine
+    const u32 bucket = static_cast<u32>(wide >> bits);
+    const u128 low = wide & ((u128{1} << bits) - 1);
+    const u32 entry = bucket - 256;
+    if (low == u128{1} << (bits - 1)) {
+        return under + ((entries_under[entry / 32] >> (entry % 32) & 1) != 0 ? 0 : 1);
+    }
+    const s128 centre = 2 * s128{bucket} + 1;
+    // The area's place from the bucket's centre, in 2^-32 of a bucket; the whole slope less the
+    // true one, 2^42 / centre^2, in 2^-32 of a last place; and the fourth power's part.
+    const s128 place = static_cast<s128>((low << 32) >> bits) - (s128{1} << 31);
+    const s128 true_fraction =
+        static_cast<s128>(((u128{1} << 74) / static_cast<u128>(centre * centre)) & 0xFFFFFFFFu);
+    const s128 up = (slopes_up[entry / 32] >> (entry % 32) & 1) != 0 ? s128{1} << 32 : 0;
+    const s128 slope = up - true_fraction;
+    const s128 square = (place * place) >> 32;
+    const s128 fourth = (square * square) >> 32;
+    const s128 fifth = centre * centre * centre * centre * centre;
+    const s128 threshold = (s128{bucket_offsets[entry]} << 32) / 1000 +
+                           floor_divide(slope * place, s128{1} << 32) + (fourth << 45) / fifth;
+    const s128 fraction = static_cast<s128>((left << 32) / area);
+    return under + (fraction >= threshold ? 1 : 0);
+}
+
 // A number times the interpolated reciprocal of `value`, cut toward zero. Where the table's
 // entry for the centre is under, the product is less by the number times what the entry lost,
 // which takes a product that would be whole, or nearly, one lower.
@@ -185,6 +249,10 @@ s32 floor_div(s32 value, s32 divisor) {
 }
 
 } // namespace
+
+u64 depth_reciprocal(u64 area) {
+    return reciprocal_for_depth(area);
+}
 
 namespace {
 
@@ -360,8 +428,8 @@ GsShading shading_of(const GsPrimitive& primitive) {
         // drawing. With both under 2^16 in size, their combination with the edges goes through
         // the reciprocal U and V use, in one product. Otherwise the halves of the differences'
         // sizes, upper and lower, each combine with the edges, and each combination goes through
-        // a reciprocal of 32 significant bits, rounded. Every product is cut toward zero to 10
-        // bits: the chain's step (experiments/models/depth-products.py, and gs-probe's
+        // a reciprocal of 32 significant bits (depth_reciprocal). Every product is cut toward zero
+        // to 10 bits: the chain's step (experiments/models/depth-products.py, and gs-probe's
         // z-step-ramps and z-two-edge-ramps).
         const s64 zs[3] = {z0, z1, z2};
         constexpr u32 o = 2;
@@ -388,7 +456,8 @@ GsShading shading_of(const GsPrimitive& primitive) {
         } else {
             const u32 shift = 31 + area_bits;
             const s128 whole = s128{1} << shift;
-            const s128 scale = ((whole + area / 2) / area) * 16384 * way; // To the nearest
+            const s128 scale =
+                s128{reciprocal_for_depth(static_cast<u64>(area))} * 16384 * way; // (above)
             // Halves of the differences' sizes, with their signs put back.
             const s64 hp = (size_p & ~s64{0xFFFF}) * (dp < 0 ? -1 : 1);
             const s64 hq = (size_q & ~s64{0xFFFF}) * (dq < 0 ? -1 : 1);

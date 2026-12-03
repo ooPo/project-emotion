@@ -210,8 +210,8 @@ its own on colour's layout:
   setup reciprocal of the doubled area (below), and is cut toward zero to 10 bits.
 - **Either 2^16 or more: two products.** The upper halves of the differences' sizes combine
   with the edges, and the lower halves separately; each combination is multiplied by a
-  reciprocal of the area of 32 significant bits, rounded to nearest, and cut toward zero to 10
-  bits, and the step is the two added. So it can be one less than the exact gradient cut once,
+  reciprocal of the area of 32 significant bits (below), and cut toward zero to 10 bits, and
+  the step is the two added. So it can be one less than the exact gradient cut once,
   and one more where the two combinations have opposite signs.
 
 **The setup reciprocal.** One reciprocal serves a sprite's width, a line's length and a
@@ -226,6 +226,33 @@ triangle's doubled area, for depth and for texture coordinates:
   centres that entry is just under 1/c, and for the rest at or over it, so an area that is its
   bucket's centre keeps a gradient that comes out whole only where its entry isn't under.
   [tables/gs-setup-reciprocal.csv](tables/gs-setup-reciprocal.csv) has the 256 answers.
+
+**The 32-bit reciprocal.** *Measured* on 46,000 areas, 80 or more in each bucket
+(`experiments/2026-12-03/depth-reciprocal`). It is a whole number of 32 bits, the one just
+under 1/d or the one just over, and which isn't rounding:
+
+- **It goes by the area's leading bits alone.** An area and the same area doubled or
+  quadrupled take the same side (378 pairs).
+- **At a bucket's centre it is the setup table's entry,** under or over, for all 256.
+- **Within a bucket it follows a line whose slope is a whole number.** The true reciprocal
+  falls by B = 2^42 / (2b + 1)² last places across bucket b (its top 9 bits, 256 to 511). The
+  console's falls by a whole number, either the one below B or the one above; fitted freely,
+  162 of 163 buckets' slopes came within a tenth of a whole number. So the point where the
+  reciprocal turns from under to over, as 1/d's fraction in the 32nd bit, drifts across the
+  bucket by that whole number less B: up to nine tenths of a last place.
+- **The curve of 1/d is added exactly, but for its fourth power.** Buckets with a thousand
+  areas want no correction to the square's or the cube's coefficient; the turning point
+  bows by p⁴ · 2^45 / (2b + 1)^5, p the place from -1/2 to 1/2, which is what a series
+  stopped at the cube leaves.
+- **Each bucket has its own whole number and its own offset.** Which whole number isn't B's
+  rounding: buckets take the lower one with B's fraction as high as 0.56 and the upper with
+  it as low as 0.17. The offsets run from 0.29 to 0.61. Neither fits a formula tried, so
+  they look like a table's contents;
+  [tables/gs-depth-reciprocal.csv](tables/gs-depth-reciprocal.csv) has both, read off the
+  console.
+- **A scatter of about 0.04 of a last place is left,** which follows no single bit of the
+  area. The rule gets 97% of the areas asked (96.6% of areas a bucket's fit wasn't shown),
+  where rounding to nearest gets 89%.
 
 **The depth test and the buffers.**
 
@@ -714,26 +741,20 @@ though FINISH arrives.
   below nothing colour gives 0 (256 pixels); no kept suite reaches the other ends.
 - **Whether colour's 8-bit reciprocal is the setup reciprocal's table entry cut short.**
   Gouraud triangles' colour is otherwise the console's in every kept suite.
-- **How depth's 32-bit reciprocal rounds,** and the arithmetic that the setup table's
-  under-or-over stands in for; they look to be one thing. The three ramps the kept suites
-  still get wrong (one each in `z-step-ramps`, `z-step-ramps-2` and `depth-ramps`, 320
-  pixels) are each a reciprocal one off in its 32nd bit: two taken as the one just under 1/d
-  where 1/d sits 0.56 and 0.59 of the way to the next, one as the one just over at 0.38.
-  Put with the 256 table entries and 119 areas measured before
-  (`experiments/2026-12-03/depth-reciprocal/points.py`, 378 areas), no threshold on that
-  fraction does: the best, over from 0.376, gets 358; the table's own entries turn between
-  0.26 and 0.38, larger areas between 0.31 and 0.60, and two areas at the same fraction
-  (0x403000 and 0x407000, both 0.315) go opposite ways. So it isn't rounding to nearest
-  with a small error, but a reciprocal worked out in steps that lose something each, which
-  the areas' own bits decide. Finding it wants more areas asked and a search over ways of
-  working a reciprocal out, not a look at these.
+- **What depth's 32-bit reciprocal's scatter goes by,** and where its table comes from. The
+  rule under "Depth" leaves 3% of areas on the other side, each within a tenth of a last
+  place of the turning point: one ramp of `z-step-ramps` (104 pixels) is among them. The
+  whole-number slopes and the offsets were read off the console, a bucket at a time; no
+  formula from the setup table's entries gives them (the entry squared, cut or rounded at
+  any length, gets 132 of 162 slopes at best). The setup table's own under-or-over is the
+  same unknown at a bucket's centre.
 - **Where the starts of the 1/Q table's lines come from,** Q's gradient where it's steep, and
   a triangle whose Q changes sign ("S, T and Q"); whether REGION_REPEAT wraps bilinear's second
   texel at 8 too.
 - **Where the level of detail's steps for L of 0 and 1 come from** ("Mipmaps").
-- **Pixels of the kept suites not yet put down to a rule:** 9 of `depth` and 6 and 5 of the
-  two `z-two-edge-ramps`, each a Z one too high, which may be the reciprocal above; 2 of
-  `frame-24`; 33 words of `frame-teapot`; and 17 of `frame-cube`, which draws with AA1.
+- **Pixels of the kept suites not yet put down to a rule:** 1 of `depth` (a triangle of 14
+  bits' area, far from its turning point) and 6 and 5 of the two `z-two-edge-ramps`, each a
+  Z one too high, which the 32-bit reciprocal doesn't account for; 1 of `frame-24`; 33 words of `frame-teapot`; and 17 of `frame-cube`, which draws with AA1.
 - **Z, fog and texture coordinates along lines.** Of a line's ends: the diamond's two corners
   on the line's longer axis, which no kept line starts or ends on and the emulator takes as
   inside; and the rows a steep line's colour counts from when it starts inside a diamond,

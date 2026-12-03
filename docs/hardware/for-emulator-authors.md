@@ -134,9 +134,12 @@ tangent to 1/w at the centre of w's top 9 bits, short of 1/w by at most a part i
 - **Check:** the `z-` suites, `z-reciprocal-sweep`, `depth-ramps`.
   [tables/gs-setup-reciprocal.csv](tables/gs-setup-reciprocal.csv) has the table's 256
   entries' sides.
-- **Open:** the 32-bit reciprocal's last bit. It's the value just under 1/w or just over by
-  no threshold on what lies between (378 areas measured), so it's worked out in steps, not
-  rounded; three ramps of the kept suites are one off by it.
+- **The 32-bit reciprocal isn't rounded.** It's the value just under 1/w or just over, by a
+  line with a whole-number slope in each bucket and the bucket's own offset
+  ([tables/gs-depth-reciprocal.csv](tables/gs-depth-reciprocal.csv), read off the console;
+  gs-hardware.md, "Depth"). The rule gets 97% of 46,000 areas; rounding gets 89%.
+- **Open:** the 3% left, a scatter of 0.04 of a last place about the rule, and where the
+  table's slopes and offsets come from.
 
 ### A sprite lands just short of a texel boundary
 
