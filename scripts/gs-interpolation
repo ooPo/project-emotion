@@ -171,15 +171,13 @@ def block_rule(v, channel, mirrored=False, width=8):
     def value(x, y):
         row = y // 2 * 2 + (0 if left is top else 1)
         block, inside = divmod(x - start, width)
-        # The anchor's two products, each cut to 10 bits: across toward zero; down away from
-        # zero when the leftmost vertex is on an even row of pixels, toward zero on an odd one
-        # (experiments/2026-12-02/gouraud/anchor.py, yproduct.py).
+        # The anchor's two products, each cut toward zero to 10 bits: across, to the anchor's
+        # column; down, to the anchor row that is the leftmost vertex's own row of pixels or
+        # the next, with whole steps from there (experiments/2026-12-02/gouraud).
         across = toward_zero(gx_block * (start + 2 - Fraction(left[0], 16)), 10)
-        down = gy_block * (row - Fraction(left[1], 16))
-        if (left[1] // 16) % 2:
-            down = toward_zero(down, 10)
-        else:
-            down = -Fraction(floor(-down * 1024), 1024) if down > 0 else Fraction(floor(down * 1024), 1024)
+        own = left[1] // 16
+        near = own + (1 if own % 2 != row % 2 else 0)
+        down = toward_zero(gy_block * (near - Fraction(left[1], 16)), 10) + gy_block * (row - near)
         anchor = left[2][channel] + across + down
         return (anchor + width * block * gx_block + (inside - 2) * gx_pixel +
                 (y - row) * gy_pixel)

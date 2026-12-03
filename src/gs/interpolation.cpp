@@ -296,7 +296,6 @@ GsShading shading_of(const GsPrimitive& primitive) {
     const s128 det =
         s128{s64{v1.x} - v0.x} * (s64{v2.y} - v0.y) - s128{s64{v2.x} - v0.x} * (s64{v1.y} - v0.y);
     const Corner& left = corners[left_index];
-    shading.left_y = left.y;
     // The gradients, per pixel, are 16 nx / det and 16 ny / det. The GS divides through a
     // reciprocal of |det| with 8 significant bits, truncated, for colour and fog; depth and U
     // and V have their own below.
@@ -333,20 +332,16 @@ GsShading shading_of(const GsPrimitive& primitive) {
         c.block_y = static_cast<s64>(gy_block * 16);
         c.pixel_x = static_cast<s64>(gx_pixel * 1024);
         c.pixel_y = static_cast<s64>(gy_pixel * 1024);
-        // The anchor's two products, each cut to a 1/1024th, 16 of these: across toward zero,
-        // and down away from zero from an even row of pixels and toward zero from an odd one.
-        // The part of the product down that isn't whole is the vertex's, -gy_block * left.y;
-        // which way is away turns over with the sign of the distance, at the vertex's row.
+        // The anchor's two products, each cut toward zero to a 1/1024th, 16 of these: across,
+        // from the vertex to the anchor's column; down, from the vertex to the anchor row that
+        // is its own row of pixels or the next. Rows beyond that add whole steps.
         const s128 across =
             toward_zero(gx_block * (s128{shading.start + 2} * 16 - left.x), 16) * 16;
-        const s128 down = -gy_block * left.y;
-        const s128 down_low = floor_divide(down, 16) * 16;
-        const s128 down_high = -floor_divide(-down, 16) * 16;
-        const bool odd_row = (floor_div(left.y, 16) & 1) != 0;
-        const bool up_below = (gy_block > 0) != odd_row; // For rows below the vertex
+        const s32 own_row = floor_div(left.y, 16);
+        const s32 near_row = own_row + (((own_row & 1) != 0) != (shading.bottom_row != 0) ? 1 : 0);
+        const s128 down = toward_zero(gy_block * (s128{near_row} * 16 - left.y), 16) * 16;
         c.base = static_cast<s64>((s128{left.values[channel]} << GsShading::fraction_bits) +
-                                  across + (up_below ? down_high : down_low));
-        c.above = static_cast<s64>(up_below ? down_low - down_high : down_high - down_low);
+                                  across + down - gy_block * 16 * near_row);
     }
 
     // Depth, by its own rule (GsShading::Depth), from the possibly mirrored vertices.
@@ -515,13 +510,20 @@ GsShading line_shading_of(const GsPrimitive& primitive) {
         if (x_major) {
             c.block_x = static_cast<s64>(block * 16);
             c.pixel_x = static_cast<s64>(pixel * 1024);
-            c.base = static_cast<s64>(value + block * (s128{shading.start + 2} * 16 - start_x));
+            c.base = static_cast<s64>(
+                value + toward_zero(block * (s128{shading.start + 2} * 16 - start_x), 16) * 16);
         } else {
             // Per row downward: the direction of travel's, negated for a line drawn upward.
             const s128 sign = along_major < 0 ? -1 : 1;
             c.block_y = static_cast<s64>(sign * block * 16);
             c.pixel_y = static_cast<s64>(sign * pixel * 1024);
-            c.base = static_cast<s64>(value - sign * block * a.y);
+            // As a triangle's anchor: to the anchor row that is the vertex's own or the next.
+            const s32 own_row = floor_div(a.y, 16);
+            const s32 near_row =
+                own_row + (((own_row & 1) != 0) != (shading.bottom_row != 0) ? 1 : 0);
+            c.base = static_cast<s64>(
+                value + toward_zero(sign * block * (s128{near_row} * 16 - a.y), 16) * 16 -
+                sign * block * 16 * near_row);
         }
     }
     return shading;

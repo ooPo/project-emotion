@@ -38,8 +38,9 @@ each of which wrote these again. A search for an arithmetic rule now goes:
 |---|---|---|
 | `2026-12-02/gouraud/misses.py` | Classes the measured Gouraud rule's misses in a suite: which way off, the gradients' signs, the place in the block, mirrored or not, how near the rule's value was to a whole number | Every miss of the two worst ramp suites on a triangle whose leftmost vertex is its lowest, with the console one below the smallest vertex |
 | `2026-12-02/gouraud/clamp.py` | Scores each Gouraud suite with the rule's value held to the vertices' range and held to a byte alone | Outside the vertices' range in 885 pixels, and the console has the unheld value in every one |
-| `2026-12-02/gouraud/anchor.py` | Scores the rule with the anchor's two products cut to some number of bits in several ways (`--y` for roundings of the product down, `--pick` for the rule as it was beside the two that did best) | Across, toward zero at 10 bits: 1,216 misses to 597. Down, away from zero from an even row and toward zero from an odd one: 26 |
+| `2026-12-02/gouraud/anchor.py` | Scores the rule with the anchor's two products cut to some number of bits in several ways (`--y` for roundings of the product down, `--pick` for the rule as it was beside the two that did best) | Across, toward zero at 10 bits: 1,216 misses to 597. Down, away from zero from an even row and toward zero from an odd one: 26, which the plain form of it, to the nearest anchor row and toward zero, makes none (`scripts/gs-interpolation` has that) |
 | `2026-12-02/gouraud/yproduct.py` | For each triangle, channel and pair of rows, the range the product down must lie in for the console's values; `--tight` lists the pairs that pin it, `--buckets` tallies which roundings each kind of pair allows | The rounding goes by whether the leftmost vertex's row of pixels is even or odd |
+| `2026-12-02/gouraud/lines.py` | The line colour rule's misses in `gouraud-lines`, with the lines made again from the suite's seed; `tz` cuts the anchor's product | 46 misses whole, 44 cut; most of the rest on one line that crosses rows, off by up to 0.14 |
 
 ## 2026-12-02 (docs/hardware/pcsx2-compared.md)
 

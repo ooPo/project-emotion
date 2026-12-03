@@ -1,6 +1,6 @@
 # Accuracy status
 
-Written by `scripts/accuracy-status` on 2026-12-02, at commit `a5f63d5`. Don't edit it by hand: run the script again. [accuracy-testing.md](accuracy-testing.md) says how probes are made and what these numbers mean; [tests/hardware/README.md](../tests/hardware/README.md) describes each probe and its files.
+Written by `scripts/accuracy-status` on 2026-12-02, at commit `fb792fc`. Don't edit it by hand: run the script again. [accuracy-testing.md](accuracy-testing.md) says how probes are made and what these numbers mean; [tests/hardware/README.md](../tests/hardware/README.md) describes each probe and its files.
 
 Every row is a suite whose answers from a real PS2 are kept in `tests/hardware/results`, replayed through the emulator's reference (`--reference`: the EE and VUs interpreted, the EE's measured timing, exact floats, the GS drawing on the CPU) and compared value by value. "Differ" counts what the emulator gets wrong, in the suite's own unit; many are known and written up as open in the hardware docs.
 
@@ -10,7 +10,7 @@ Checked with the JIT and the Vulkan renderer on 2026-12-02: identical on every s
 
 | Family | Suites kept | Matching the PS2 fully | | 99% or more | |
 |---|--:|--:|--:|--:|--:|
-| GS drawing | 145 | 123 | 84% | 145 | 100% |
+| GS drawing | 145 | 126 | 86% | 145 | 100% |
 | Whole GS frames | 3 | 1 | 33% | 3 | 100% |
 | GIF | 10 | 9 | 90% | 9 | 90% |
 | VUs | 54 | 43 | 79% | 52 | 96% |
@@ -18,7 +18,7 @@ Checked with the JIT and the Vulkan renderer on 2026-12-02: identical on every s
 | VIF | 18 | 13 | 72% | 13 | 72% |
 | IOP | 13 | 9 | 69% | 9 | 69% |
 | CPUs | 11 | 5 | 45% | 7 | 63% |
-| **All** | **285** | **230** | **80%** | **267** | **93%** |
+| **All** | **285** | **233** | **81%** | **267** | **93%** |
 
 "99% or more" counts the suites where at least 99 of every 100 values match, the full matches among them. A suite's unit is its own (pixels, registers, samples), so the share says how many suites are close, not how many values.
 
@@ -51,12 +51,12 @@ Measures coverage, colour, depth, texturing, filtering, mipmaps, blending, fog, 
 | `bottom-left-ramps` | ✓ all 131,072 pixels |
 | `bottom-left-ramps-down` | ✓ all 131,072 pixels |
 | `bottom-left-ramps-vertical` | ✓ all 131,072 pixels |
-| `context-2` | 1 of 131,072 pixels differ (100.00% match) |
+| `context-2` | ✓ all 131,072 pixels |
 | `depth` | 9 of 131,072 pixels differ (99.99% match) |
 | `depth-ramps` | 135 of 131,072 pixels differ (99.90% match) |
 | `depth-tests` | ✓ all 262,144 pixels |
 | `diagonal-ramps` | ✓ all 131,072 pixels |
-| `diagonal-ramps-steep` | 24 of 131,072 pixels differ (99.98% match) |
+| `diagonal-ramps-steep` | ✓ all 131,072 pixels |
 | `dithering` | ✓ all 65,536 pixels |
 | `edge-slope-ramps` | ✓ all 131,072 pixels |
 | `edge-slope-ramps-down` | ✓ all 131,072 pixels |
@@ -80,8 +80,8 @@ Measures coverage, colour, depth, texturing, filtering, mipmaps, blending, fog, 
 | `game-tests-2` | ✓ all 262,144 pixels |
 | `game-tests-3` | ✓ all 262,144 pixels |
 | `game-textures` | ✓ all 131,072 pixels |
-| `gouraud-lines` | 95 of 131,072 pixels differ (99.93% match) |
-| `gouraud-triangles` | 2 of 131,072 pixels differ (100.00% match) |
+| `gouraud-lines` | 93 of 131,072 pixels differ (99.93% match) |
+| `gouraud-triangles` | ✓ all 131,072 pixels |
 | `half-ramps` | ✓ all 131,072 pixels |
 | `invariance` | ✓ all 131,072 pixels |
 | `large-bilinear-sprites` | ✓ all 131,072 pixels |
@@ -106,7 +106,7 @@ Measures coverage, colour, depth, texturing, filtering, mipmaps, blending, fog, 
 | `marked-bilinear-mipmaps` | ✓ all 131,072 pixels |
 | `marked-mipmaps` | ✓ all 131,072 pixels |
 | `odd-textures` | ✓ all 147,456 pixels |
-| `primitive-kinds` | 6 of 131,072 pixels differ (100.00% match) |
+| `primitive-kinds` | 5 of 131,072 pixels differ (100.00% match) |
 | `q-ramps` | ✓ all 131,072 pixels |
 | `ramps` | ✓ all 131,072 pixels |
 | `reciprocal-sweep` | ✓ all 131,072 pixels |
@@ -130,7 +130,7 @@ Measures coverage, colour, depth, texturing, filtering, mipmaps, blending, fog, 
 | `st-q-ramps-floats` | 2 of 131,072 pixels differ (100.00% match) |
 | `st-ramps` | ✓ all 131,072 pixels |
 | `st-triangle-ramps` | ✓ all 131,072 pixels |
-| `steep-gouraud-lines` | 4 of 131,072 pixels differ (100.00% match) |
+| `steep-gouraud-lines` | 1 of 131,072 pixels differ (100.00% match) |
 | `stq-grid` | ✓ all 131,072 pixels |
 | `stq-grid-entries` | ✓ all 131,072 pixels |
 | `stq-grid-far` | ✓ all 131,072 pixels |
@@ -183,7 +183,7 @@ Measures every GS write of a free PS2SDK sample's frames, all of VRAM compared.
 | Suite | Result |
 |---|---|
 | `frame-cube` | 17 of 1,048,576 words of VRAM differ (100.00% match) |
-| `frame-teapot` | 47 of 1,048,576 words of VRAM differ (100.00% match) |
+| `frame-teapot` | 33 of 1,048,576 words of VRAM differ (100.00% match) |
 | `frame-vu1` | ✓ all 1,048,576 words of VRAM |
 
 ## GIF

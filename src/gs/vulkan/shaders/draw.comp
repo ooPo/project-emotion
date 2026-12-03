@@ -30,7 +30,6 @@ struct Mip {
 // GsShading, from gs/interpolation.h.
 struct ShadeChannel {
     int64_t base;
-    int64_t above;
     int64_t block_x;
     int64_t block_y;
     int64_t pixel_x;
@@ -62,8 +61,6 @@ struct Shading {
     int mirrored;
     int bottom_row;
     int block_shift;
-    int left_y;
-    int unused;
     ShadeChannel channels[5];
     ShadeDepth depth;
     ShadeCoordinate coordinates[5];
@@ -277,8 +274,7 @@ int shade_at(Primitive p, int channel, int x, int y) {
     const int from_start = column - p.shading.start;
     const int64_t block = int64_t(from_start >> p.shading.block_shift);
     const int64_t inside = int64_t(from_start & ((1 << p.shading.block_shift) - 1));
-    const int64_t value = c.base + (row * 16 < p.shading.left_y ? c.above : int64_t(0)) +
-                          c.block_y * int64_t(row) +
+    const int64_t value = c.base + c.block_y * int64_t(row) +
                           (block << p.shading.block_shift) * c.block_x +
                           (inside - 2) * c.pixel_x + int64_t(y - row) * c.pixel_y;
     return int(clamp(value >> 14, c.lowest, c.highest));

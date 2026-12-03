@@ -158,14 +158,14 @@ that fall a little short, and this is the rule:
   leftmost vertex with the 10-bit gradients; the pixels before and after step back and on from
   there. The anchor is on the pair's top row when the leftmost vertex is the top one, and on its
   bottom row otherwise, the other row stepping from it by the vertical gradient cut to 4 bits.
-- **The anchor's products are cut too,** each to 10 bits. The anchor is the leftmost
-  vertex's value plus the 10-bit gradients times the distances to it, across and down. The
-  product across is cut toward zero. The product down is cut away from zero when the vertex
-  is on an even row of pixels and toward zero when it's on an odd one, whichever way the
-  anchor's row lies from it. With the products left whole, as the rule had them until
-  2026-12-02, every one of its 1,216 misses in the ramp suites had a value within a 1/1024th
-  of a whole number; cut this way 26 are left (`gouraud/anchor.py`, `yproduct.py`). Why the
-  vertex's row decides isn't known: it's what every pair of rows that pins the product allows.
+- **The anchor's products are cut too,** each toward zero to 10 bits. The anchor is the
+  leftmost vertex's value plus the 10-bit gradients times the distances to it. Across, the
+  distance is to the anchor's column. Down, it's to the anchor row that is the vertex's own
+  row of pixels or the next one, whichever of the two anchors are on; rows beyond add whole
+  steps of the gradient, which lose nothing. With the products left whole, as the rule had
+  them until 2026-12-02, each of its 1,216 misses in the ramp suites had a value within a
+  1/1024th of a whole number; cut this way none is left (`gouraud/anchor.py`,
+  `yproduct.py`).
 - **Mirroring.** All of that is for a triangle whose middle vertex, by height, is right of the
   long edge from its top vertex to its bottom one. One whose middle vertex is on the left comes
   out as its mirror image would: as if pixel x were 1 - x, the blocks laid out, rounded and
@@ -183,8 +183,7 @@ are sent in, nor on where the triangle is.
 
 *Held by* the ramp suites (`shallow-ramps`, `vertical-ramps`, `slanted-ramps`,
 `left-slanted-ramps`, `bent-left-ramps`, `bottom-left-ramps`, `edge-slope-ramps` and their
-variants), `gouraud-triangles`, `invariance`, `fog`: every pixel of all but
-`diagonal-ramps-steep` (24) and `gouraud-triangles` (2).
+variants), `gouraud-triangles`, `invariance`, `fog`: every pixel of every one.
 `scripts/gs-interpolation` scores a rule against every suite at once.
 
 ### Depth
@@ -400,7 +399,8 @@ axis, from its first vertex: the gradient through a reciprocal of its length wit
 bits, cut to 10 bits between blocks and 4 inside them. Along a row, blocks are 8 pixels anchored
 at their third, from the first vertex's x up to a whole pixel and down to an even one, and a line
 drawn leftward is worked out as its mirror image. Down a column, blocks are pairs of rows
-anchored at their first in the line's direction: the top row going down, the bottom one going up.
+anchored at their first in the line's direction: the top row going down, the bottom one going up. The
+anchor's product is cut toward zero to 10 bits as a triangle's is.
 
 Points cover the pixel their vertex rounds to.
 
@@ -699,10 +699,11 @@ though FINISH arrives.
 
 - **What a PS2 does with a colour stepped past 255, a depth past 32 bits or a Q to zero:**
   below nothing colour gives 0 (256 pixels); no kept suite reaches the other ends.
-- **Why the anchor's product down is cut by the vertex's row,** away from zero from an even
-  row and toward zero from an odd one, and the 26 values of the ramp suites still a step
-  off, 24 of them in `diagonal-ramps-steep`. Whether colour's 8-bit reciprocal is the setup
-  reciprocal's table entry cut short. Whether a line's anchor is cut the same way.
+- **Whether colour's 8-bit reciprocal is the setup reciprocal's table entry cut short.**
+  Gouraud triangles' colour is otherwise the console's in every kept suite.
+- **A Gouraud line's colour where the line crosses rows:** 93 pixels of `gouraud-lines`,
+  most on one line, a step off by more than an anchor's cut explains. Its anchor is cut as
+  a triangle's (2 pixels of that suite, 3 of `steep-gouraud-lines`' 4).
 - **How depth's 32-bit reciprocal rounds** where it's within a tenth of a half, and the
   arithmetic that the setup table's under-or-over stands in for.
 - **Where the starts of the 1/Q table's lines come from,** Q's gradient where it's steep, and

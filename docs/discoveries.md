@@ -3913,3 +3913,15 @@ Putting numbers on what the console's answer allows, a range for each pair of ro
 in an hour what scoring candidate roundings one after another hadn't: the candidates were
 all wrong in the same way, and only the ranges said how.
 
+### The anchor's product down goes to the nearest anchor row, and the odd rule was that
+
+*Later the same day.* The rule above had the product down cut away from zero from an even
+row and toward zero from an odd one, turning over at the vertex's row, and 26 values were
+left. All 24 in `diagonal-ramps-steep` were on the one pair of rows above the vertex, and
+said the turning over was wrong: the rounding goes by whether the anchors are on the pairs'
+top or bottom rows, not by which side of the vertex a row is. Written out, that is one
+plain thing: the product is taken from the vertex to the anchor row that is its own row of
+pixels or the next, and cut toward zero; every row beyond adds a whole step. An odd-looking
+rule with a parity in it was a plain rule seen from the wrong origin. Every Gouraud triangle
+suite is exact with it, and the renderers lost the second number they'd been given.
+

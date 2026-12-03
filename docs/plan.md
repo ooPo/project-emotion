@@ -69,7 +69,7 @@ All are built as far as the table says; what each left undone is under "Open" be
 | M7 | Speed and extensions | The EE JIT, held to the interpreter by differential tests |
 | M8 | The PS2 as a network | Units on their own clocks that meet only at links, in place of a global clock ([history/starting-over.md](history/starting-over.md)) |
 | M9 | Several times real speed | The VU JIT, the Vulkan GS, linked blocks, the IR and its AArch64 back end, VU1's programs compiled whole, the realtime machine and its ten licences ([speed.md](speed.md)) |
-| M10 | Held to the hardware | Probes for the GS, GIF, VIF, VUs, IPU, IOP, SPU2 and the CPUs' timing, 285 suites of the console's answers kept, 230 matched fully ([accuracy-status.md](accuracy-status.md)) |
+| M10 | Held to the hardware | Probes for the GS, GIF, VIF, VUs, IPU, IOP, SPU2 and the CPUs' timing, 285 suites of the console's answers kept, 233 matched fully ([accuracy-status.md](accuracy-status.md)) |
 | M11 | Three layers | The reference, the playable emulator held to it by outcomes, and the EE's measured timing ([layers.md](layers.md)) |
 
 ## Open
@@ -80,7 +80,7 @@ the "Open" section of its page in `hardware/`.
 
 **Accuracy, which comes first:**
 
-- The 55 suites that don't match the console fully: 22 of the GS's drawing, 11 of the VUs', 4
+- The 52 suites that don't match the console fully: 19 of the GS's drawing, 11 of the VUs', 4
   of the IPU's, and the rest.
 - Two places a second implementation showed this emulator behind the console
   ([pcsx2-compared.md](hardware/pcsx2-compared.md)): AA1's coverage, whose last step is still
@@ -89,7 +89,7 @@ the "Open" section of its page in `hardware/`.
   EATANxz's last bits, which are the console's in every kept result since 2026-12-02
   ([vu-hardware.md](hardware/vu-hardware.md#the-efus-results)). And its IPU beside the console's, which the probe as it is can't score.
 - The GS's antialiasing at corners and ends, and on lines; how depth's 32-bit reciprocal rounds near a half
-  (`depth-ramps`); Gouraud colour's last steps on ramps. S / Q, the level of detail and
+  (`depth-ramps`); a Gouraud line's colour where it crosses rows. Gouraud triangles' colour is the console's in every kept suite since 2026-12-02. S / Q, the level of detail and
   bilinear filtering are the console's since 2026-11-28.
 - The VU's divider, which DIV, SQRT, RSQRT and the EFU's divisions and roots all are. Division
   and the square root both run on one table fitted to a console's quotients since 2026-12-02,
