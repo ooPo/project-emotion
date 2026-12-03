@@ -56,6 +56,7 @@
 #define DIR_CLEAR 0x10000000u
 #define RECORD_D_STAT 0x08000000u
 #define SET_ME1 0x04000000u
+#define TIE_CLEAR 0x01000000u
 #define RECORD_GIF_STAT 0x02000000u
 #define GIF_STAT ((volatile u32*)0x10003020)
 #define D_STAT ((volatile u32*)0x1000E010)
@@ -82,6 +83,7 @@ static int run_test(const u8* packet, u32 qwc, u32 dump_word, u32 chain_start, F
     const int vif0 = (dump_word & ON_VIF0) != 0;
     const u32 tte = (dump_word & WITH_TTE) != 0 ? 0x40 : 0;
     const u32 dir = (dump_word & DIR_CLEAR) != 0 ? 0 : 1;
+    const u32 tie = (dump_word & TIE_CLEAR) != 0 ? 0 : 0x80;
     const u32 dump_qwc = dump_word & 0xFFFF;
     const u32 channel_bit = vif0 ? 1u : 2u; // In D_STAT: CIS in the low half, CIM in the high
     volatile u32* const chcr = vif0 ? D0_CHCR : D1_CHCR;
@@ -145,7 +147,7 @@ static int run_test(const u8* packet, u32 qwc, u32 dump_word, u32 chain_start, F
         *asr0 = 0;
         *asr1 = 0;
         asm volatile("sync.l");
-        *chcr = 0x184 | dir | tte; // Chain mode, from memory unless DIR is clear, TIE, start
+        *chcr = 0x104 | tie | dir | tte; // Chain mode, from memory unless DIR is clear, start
     }
     u32 spins = 0;
     while ((*chcr & 0x100) != 0 && spins < SPINS) {

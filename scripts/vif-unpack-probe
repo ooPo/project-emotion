@@ -75,6 +75,7 @@ class Test:
         self.d_stat = False      # D_STAT's bits for the channel recorded, in the spare word
         self.me1 = False         # ERR's ME1 set before the transfer
         self.gif_stat = False    # GIF_STAT's M3R and M3P recorded, in the spare word
+        self.tie_clear = False   # A chain started without TIE, as most games' are
 
     def put(self, *words):
         self.words += [w & 0xFFFFFFFF for w in words]
@@ -570,6 +571,28 @@ def codes_suite():
     return tests
 
 
+def flush_interrupts_suite():
+    """The interrupt bit on FLUSHE, FLUSH and FLUSHA, which Gran Turismo 4 sets on half a
+    million FLUSHes: alone, each between a MARK and an ITOP and MARK that show which codes
+    ran, as the codes suite's are; and after an MSCAL, with an UNPACK behind."""
+    tests = []
+    for n, (flush, name) in enumerate([(0x10, "FLUSHE"), (0x11, "FLUSH"), (0x13, "FLUSHA")]):
+        t = Test(f"interrupt on {name}")
+        t.put(code(0x07, 0, 0x300 + n), code(flush, interrupt=True), code(0x04, 0, 0x255 + n),
+              code(0x07, 0, 0x400 + n), code(0x07, 0, 0xF00 + n))
+        tests.append(t)
+        code_words = SETUP_PROGRAM + [0, 0] * (8 - len(SETUP_PROGRAM) // 2)
+        t = Test(f"interrupt on {name} after MSCAL")
+        t.runs_programs = True
+        t.put(0)
+        t.put(code(0x4A, len(code_words) // 2, 0), *code_words)
+        t.put(code(0x14, 0, 0), code(flush, interrupt=True), code(0x01, 0, 0x0404),
+              code(0x6C, 1, 0x0020), 0xAAAA0000, 0xBBBB0000, 0xCCCC0000, 0xDDDD0000,
+              code(0x07, 0, 0xF10 + n))
+        tests.append(t)
+    return tests
+
+
 def lq(ft, is_, offset):
     return (0x00 << 25) | (0xF << 21) | (ft << 16) | (is_ << 11) | (offset & 0x7FF)
 
@@ -664,6 +687,30 @@ def vif0_programs_suite():
     t = c.test("chain with TTE and DIR clear")
     t.vif0, t.tte, t.dir_clear = True, True, True
     tests.append(t)
+    return tests
+
+
+def chains_without_tie_suite():
+    """Chains started with TIE clear, as the games' census has most of them: on VIF1 plain,
+    with a tag whose IRQ bit is set, which shouldn't stop it, and with TTE; on VIF0 with DIR
+    set and with TTE. D_STAT's bits for the channel are recorded."""
+    tests = []
+
+    def chain(label, irq=False, tte=False, vif0=False):
+        c = Chain()
+        c.tag("CNT", 2, irq=irq); c.block(1); c.tag("CNT", 2); c.block(2)
+        c.tag("END", 0, codes=(code(0x07, 0, 0x777), 0) if tte else (0, 0))
+        t = c.test(label)
+        t.tie_clear, t.d_stat, t.tte, t.vif0 = True, True, tte, vif0
+        tests.append(t)
+
+    chain("VIF1 chain without TIE")
+    chain("VIF1 chain without TIE, IRQ on a CNT", irq=True)
+    chain("VIF1 chain without TIE, with TTE", tte=True)
+    chain("VIF1 chain without TIE, with TTE, IRQ on a CNT", irq=True, tte=True)
+    chain("VIF0 chain without TIE", vif0=True)
+    chain("VIF0 chain without TIE, with TTE", tte=True, vif0=True)
+    chain("VIF0 chain without TIE, IRQ on a CNT", irq=True, vif0=True)
     return tests
 
 
@@ -894,7 +941,7 @@ def edges_suite():
 
 SUITES = {"edges": edges_suite, "leftovers": leftovers_suite, "games": games_suite, "games-2": lambda: games_suite(GAME_UNPACKS_2, "games-2"),
           "mfifo": mfifo_suite, "programs": programs_suite, "chains": chains_suite, "formats": formats_suite, "cycles": cycles_suite, "modes": modes_suite,
-          "fill": fill_suite, "codes": codes_suite, "vif0": vif0_suite,
+          "fill": fill_suite, "codes": codes_suite, "flush-interrupts": flush_interrupts_suite, "chains-without-tie": chains_without_tie_suite, "vif0": vif0_suite,
           "vif0-programs": vif0_programs_suite, "vif-timing": vif_timing_suite,
           "vif-timing-2": vif_timing_2_suite, "vif-timing-3": vif_timing_3_suite}
 
@@ -906,7 +953,7 @@ def data_of(tests):
         start = 0xFFFFFFFF if test.chain_start is None else test.chain_start
         dump = (DUMP_QWC | int(test.vif0) << 31 | int(test.dump_code) << 30 |
                 int(test.tte) << 29 | int(test.dir_clear) << 28 | int(test.d_stat) << 27 |
-                int(test.me1) << 26 | int(test.gif_stat) << 25)
+                int(test.me1) << 26 | int(test.gif_stat) << 25 | int(test.tie_clear) << 24)
         out += struct.pack("<IIII", len(packet) // 16, dump, start, len(test.relocations))
         out += struct.pack(f"<{len(test.relocations)}I", *test.relocations)
         out += bytes(-len(out) % 16)

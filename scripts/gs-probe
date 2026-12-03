@@ -2114,10 +2114,21 @@ GAME_TEXTURES = [
 ]
 
 
-def game_textures(seed):
+# Settings a later census found (2026-12-03: Katamari Damacy's PSMCT16 with RGB alone), with
+# their neighbours in the other 16-bit format and with alpha expansion.
+GAME_TEXTURES_2 = [
+    "PSMCT16 MODULATE RGB",
+    "PSMCT16 MODULATE RGB AEM",
+    "PSMCT16S MODULATE RGB",
+    "PSMCT16 DECAL RGB",
+]
+
+
+def game_textures(seed, labels=None):
     """Each texture format, function, alpha source, palette and alpha expansion games draw with,
     a cell each and the first ones again to fill the grid: sprites in a random colour over random
     textures, as texture_formats uploads them, paletted ones through random palettes in CSM1."""
+    labels = labels or GAME_TEXTURES
     random_ = random.Random(seed)
     commands = Commands()
     setup(commands)
@@ -2150,7 +2161,7 @@ def game_textures(seed):
     commands.reg(TEX1_1, 0)
     functions = ["MODULATE", "DECAL", "HIGHLIGHT", "HIGHLIGHT2"]
     for index, (x, y) in enumerate(cells()):
-        words = GAME_TEXTURES[index % len(GAME_TEXTURES)].split()
+        words = labels[index % len(labels)].split()
         psm = names[words[0]]
         function = functions.index(words[1])
         alpha = 1 if words[2] == "RGBA" else 0
@@ -2913,6 +2924,7 @@ SUITES = {
     "game-tests": lambda: game_tests(46),
     "game-filters": lambda: game_filters(47),
     "game-textures": lambda: game_textures(48),
+    "game-textures-2": lambda: game_textures(65, GAME_TEXTURES_2),
     "game-buffers": lambda: game_buffers(49),
     "z-under-16-bit-frames": z_under_16_bit_frames,
     "z-under-16-bit-frames-2": z_under_16_bit_frames_2,

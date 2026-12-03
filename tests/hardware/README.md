@@ -363,4 +363,14 @@ REGLIST with TEX0_2, GIF chains' REF in a CALL and empty CNT and REFE, normal mo
 `vif-timing` followed, timing an UNPACK sent behind an MSCAL against the program it started.
 The census of 2026-11-19 found one more, Tekken Tag Tournament's pixel test (alpha NEVER, failed
 pixels writing only the frame, depth GREATER), which `gs-probe`'s `game-tests-3` covers.
+The census of 2026-12-03 named five families' worth, and the console answered a suite for each
+the same day, every one as the emulator already did: `ipu-probe`'s `bdec-game-settings` (the
+nonlinear quantiser scale with the second intra table and no alternate scan, non-intra
+macroblocks at DC precision 2, SETVQ), `vif-unpack-probe`'s `flush-interrupts` (the interrupt
+bit on FLUSH, which Gran Turismo 4 sets half a million times) and `chains-without-tie` (VIF0's
+and VIF1's chains started without TIE, as games start most), `gs-probe`'s `game-textures-2`
+(Katamari Damacy's PSMCT16 texture with RGB alone) and `iop-probe`'s `spu-games-2` (three
+key-ons). Left from it: DMA through the MFIFO with TTE and from the scratchpad as its source,
+which want a probe that could hang the console; a VIF1 chain resumed with TTE, VIF1 to memory,
+and SIF1 resumed; the second display circuit's registers; and the memory card in port 2.
 `--offline` skips a suite the console hasn't run.

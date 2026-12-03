@@ -1,6 +1,6 @@
 # Accuracy status
 
-Written by `scripts/accuracy-status` on 2026-12-03, at commit `4e3fe6b`. Don't edit it by hand: run the script again. [accuracy-testing.md](accuracy-testing.md) says how probes are made and what these numbers mean; [tests/hardware/README.md](../tests/hardware/README.md) describes each probe and its files.
+Written by `scripts/accuracy-status` on 2026-12-03, at commit `a67d30c`. Don't edit it by hand: run the script again. [accuracy-testing.md](accuracy-testing.md) says how probes are made and what these numbers mean; [tests/hardware/README.md](../tests/hardware/README.md) describes each probe and its files.
 
 Every row is a suite whose answers from a real PS2 are kept in `tests/hardware/results`, replayed through the emulator's reference (`--reference`: the EE and VUs interpreted, the EE's measured timing, exact floats, the GS drawing on the CPU) and compared value by value. "Differ" counts what the emulator gets wrong, in the suite's own unit; many are known and written up as open in the hardware docs.
 
@@ -10,15 +10,15 @@ Checked with the JIT and the Vulkan renderer on 2026-12-03: identical on every s
 
 | Family | Suites kept | Matching the PS2 fully | | 99% or more | |
 |---|--:|--:|--:|--:|--:|
-| GS drawing | 146 | 132 | 90% | 146 | 100% |
+| GS drawing | 147 | 133 | 90% | 147 | 100% |
 | Whole GS frames | 3 | 1 | 33% | 3 | 100% |
 | GIF | 10 | 10 | 100% | 10 | 100% |
 | VUs | 54 | 43 | 79% | 52 | 96% |
-| IPU | 31 | 31 | 100% | 31 | 100% |
-| VIF | 18 | 14 | 77% | 14 | 77% |
-| IOP | 13 | 9 | 69% | 9 | 69% |
+| IPU | 32 | 32 | 100% | 32 | 100% |
+| VIF | 20 | 16 | 80% | 16 | 80% |
+| IOP | 15 | 12 | 80% | 12 | 80% |
 | CPUs | 11 | 5 | 45% | 7 | 63% |
-| **All** | **286** | **245** | **85%** | **272** | **95%** |
+| **All** | **292** | **252** | **86%** | **279** | **95%** |
 
 "99% or more" counts the suites where at least 99 of every 100 values match, the full matches among them. A suite's unit is its own (pixels, registers, samples), so the share says how many suites are close, not how many values.
 
@@ -80,6 +80,7 @@ Measures coverage, colour, depth, texturing, filtering, mipmaps, blending, fog, 
 | `game-tests-2` | ✓ all 262,144 pixels |
 | `game-tests-3` | ✓ all 262,144 pixels |
 | `game-textures` | ✓ all 131,072 pixels |
+| `game-textures-2` | ✓ all 131,072 pixels |
 | `gouraud-lines` | ✓ all 131,072 pixels |
 | `gouraud-triangles` | ✓ all 131,072 pixels |
 | `half-ramps` | ✓ all 131,072 pixels |
@@ -275,6 +276,7 @@ Measures every command's registers and output, for bitstreams coded to order.
 | `bdec-empty` | ✓ all 36 commands |
 | `bdec-error-busy` | ✓ all 30 commands |
 | `bdec-errors` | ✓ all 54 commands |
+| `bdec-game-settings` | ✓ all 82 commands |
 | `bdec-intra` | ✓ all 320 commands |
 | `bdec-intra-big` | ✓ all 320 commands |
 | `bdec-mpeg1` | ✓ all 16 commands |
@@ -310,10 +312,12 @@ Measures UNPACK formats and modes, VIF codes, starting VU1, DMA chains, the MFIF
 | Suite | Result |
 |---|---|
 | `chains` | ✓ all 18 tests |
+| `chains-without-tie` | ✓ all 7 tests |
 | `codes` | ✓ all 19 tests |
 | `cycles` | ✓ all 40 tests |
 | `edges` | ✓ all 68 tests |
 | `fill` | ✓ all 52 tests |
+| `flush-interrupts` | ✓ all 6 tests |
 | `formats` | ✓ all 52 tests |
 | `games` | ✓ all 99 tests |
 | `games-2` | ✓ all 3 tests |
@@ -345,7 +349,9 @@ Measures SIO2 (pad, memory card), CDVD S commands and reads, the SPU2's voices, 
 | `pad` | ✓ all 52 tests |
 | `pad-lengths` | ✓ all 17 tests |
 | `spu` | ✓ all 71 tests |
-| `spu-games` | 1 of 56 tests differ (98.21% match) |
+| `spu-games` | ✓ all 56 tests |
+| `spu-games-2` | ✓ all 8 tests |
+| `spu-modulation` | ✓ all 49 tests |
 | `toc` | not run |
 
 ## CPUs

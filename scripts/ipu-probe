@@ -286,6 +286,27 @@ def bdec_suite(intra, mpeg1=False, big=False):
     return make
 
 
+def bdec_game_settings():
+    """The settings games' census has BDEC run with that the other suites don't put together:
+    the nonlinear quantiser scale with the second intra table and no alternate scan, at DC
+    precisions 0 and 2, intra and not; non-intra macroblocks at DC precision 2 alone; and
+    SETVQ, which every game sends, for what it takes of the stream."""
+    rng = random.Random("bdec game settings")
+    probe = Probe()
+    for intra in (True, False):
+        for dcp, flags in ((2, 0), (0, IVF | QST), (2, IVF | QST), (3, IVF | QST)):
+            control = dcp << DCP_SHIFT | flags
+            label = f"{'intra' if intra else 'non-intra'} DCP {dcp} " \
+                    f"{'IVF QST ' if flags else ''}frame"
+            bdec_test(probe, rng, label, control, intra, 8)
+    probe.reset()
+    probe.control(0)
+    probe.feed(bytes(rng.randrange(256) for _ in range(48)) + bytes(64))
+    probe.command("SETVQ", SETVQ << 28)
+    probe.command("FDEC after SETVQ", FDEC << 28)
+    return probe
+
+
 def flat_intra_block(out, plane, difference=0):
     put_dc(out, plane, difference)
     out.code(TABLES.coefficients[0]["end"])
@@ -1131,6 +1152,7 @@ SUITES = {
     "bdec-non-intra-big": bdec_suite(False, big=True),
     "bdec-mpeg1": bdec_suite(True, mpeg1=True),
     "bdec-mpeg1-non-intra": bdec_suite(False, mpeg1=True),
+    "bdec-game-settings": bdec_game_settings,
     "bdec-edges": bdec_edges,
     "bdec-range": bdec_range,
     "bdec-pairs": bdec_pairs,
