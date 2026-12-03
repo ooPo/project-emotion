@@ -43,6 +43,12 @@ each of which wrote these again. A search for an arithmetic rule now goes:
 | `2026-12-02/gouraud/lines.py` | The line colour rule's misses in `gouraud-lines`, with the lines made again from the suite's seed; `tz` cuts the anchor's product | 46 misses whole, 44 cut; most of the rest on one line that crosses rows, off by up to 0.14 |
 | `2026-12-02/gouraud/cells.py` | For any gs-probe suite, the cells the emulator draws differently from the console, each with its label where the suite has a list of them, and a few of its pixels | All 16 cells `game-primitives` differs in are AA1's: its 190 pixels are the fringe's coverage, a step off, and nothing else of what games draw with |
 
+## 2026-12-02 (docs/hardware/ipu-hardware.md, "A block whose coefficients run past the 64th")
+
+| File | What it is | What it showed |
+|---|---|---|
+| `2026-12-02/ipu-past/past.py` | BDECs of a non-intra macroblock with coefficients at chosen places up to 257 past a block's start, under several block patterns, on the console or with `--emulator` | Places 64 to 127 are dropped and 128 on are the next block's; later blocks move one place on; two such in a macroblock leave the IPU busy for good |
+
 ## 2026-12-02 (docs/hardware/ipu-hardware.md, "Channel 4 in chain mode")
 
 | File | What it is | What it showed |

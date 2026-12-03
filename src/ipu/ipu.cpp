@@ -58,6 +58,11 @@ constexpr u32 bdec_decoded = 1;
 constexpr u32 bdec_looking = 2; // For a start code, after the macroblock
 constexpr u32 bdec_failed = 3;  // At an error in the macroblock
 constexpr u32 bdec_stuck = 4;   // At an error that leaves the IPU busy until it's reset
+// After a macroblock whose blocks ran on into the next twice or more: sent, and its flags
+// set, as any is, and the IPU busy ever after (experiments/2026-12-02/ipu-past/past.py). What
+// it is doing isn't known, nor what more data would do; here it only waits.
+constexpr u32 bdec_ran_on_looking = 5;
+constexpr u32 bdec_ran_on = 6;
 
 // Fields of the BDEC command.
 constexpr u32 bdec_intra = 27;
@@ -651,17 +656,24 @@ bool Ipu::run_bdec() {
             progress_ = bdec_stuck;
             logging::warn("ipu", "a BDEC error has left the IPU busy until it's reset");
         }
+        if (!decoded->error && decoded->blocks_run_into >= 2) {
+            progress_ = decoded->start_code ? bdec_ran_on_looking : bdec_ran_on;
+            logging::warn("ipu", "a BDEC's blocks ran on twice, leaving the IPU busy");
+        }
     }
     if (progress_ == bdec_stuck) {
         return false;
     }
 
     const bool flushed = flush_output();
-    if (progress_ == bdec_looking) {
+    if (progress_ == bdec_looking || progress_ == bdec_ran_on_looking) {
         if (!find_start_code()) {
             return false;
         }
-        progress_ = bdec_decoded;
+        progress_ = progress_ == bdec_looking ? bdec_decoded : bdec_ran_on;
+    }
+    if (progress_ == bdec_ran_on) {
+        return false;
     }
     // Afterwards, IPU_CMD shows the stream where the macroblock left it.
     if (flushed && progress_ == bdec_decoded && stream_.available() >= top_bits) {

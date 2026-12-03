@@ -381,6 +381,31 @@ TEST_CASE("a non-intra macroblock only has its coded blocks") {
     CHECK(decoded->samples[320] == 0);
 }
 
+TEST_CASE("coefficients 128 past a block's start go into the block after, as on a PS2") {
+    // experiments/2026-12-02/ipu-past/past.py. An escape with a run of 63 is 64 places on.
+    BlockRig rig;
+    rig.settings.quantiser_code = 1;
+    const std::string on_64 = "000001 111111 000000001011 ";  // Level 11: 23 over 8, so 3
+    const std::string own = "000001 000000 000000101000 10 "; // Level 40 at its first place: 10
+
+    // Only block 0 coded: at 0, at 64, which is dropped, and at 128, block 1's first place.
+    const auto once =
+        ipu_decode_macroblock(stream_of("1010 10 " + on_64 + on_64 + "10"), rig.settings, {});
+    REQUIRE(once);
+    CHECK(once->samples[0] == 0); // A level of 1 at the first place is 3 over 8
+    CHECK(once->samples[8] == 3);
+    CHECK(once->samples[8 * 16] == 0);
+    CHECK(once->blocks_run_into == 1);
+
+    // Blocks 0 and 1 coded: block 1's own coefficients are moved on to block 2.
+    const auto moved = ipu_decode_macroblock(stream_of("1001 0 10 " + on_64 + on_64 + "10 " + own),
+                                             rig.settings, {});
+    REQUIRE(moved);
+    CHECK(moved->samples[8] == 3);
+    CHECK(moved->samples[8 * 16] == 10);
+    CHECK(moved->samples[8 * 16 + 8] == 0);
+}
+
 TEST_CASE("field DCT puts luma blocks on alternate rows") {
     BlockRig rig;
     rig.settings.intra = true;

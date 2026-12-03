@@ -125,10 +125,23 @@ of the block: replaying Gran Turismo 4's own commands and stream on a console, a
 A non-intra block whose runs take it past its 64th coefficient isn't an error: a PS2 reads on to
 the block's end, or to a code no table has, and the macroblock decodes, dropping what's past the
 end (`bdec-overflow`: blocks one, two, eleven and sixty-five past, each ending properly, decode
-without ECD, and as the coefficients within the block alone give, but for two samples off by one
-in four of them, perhaps the mismatch control counting what was dropped, and a block 65 past,
-where a PS2 puts something in the next block, by no rule found). Gran Turismo 4 runs BDECs on through the padding after its menu films'
+without ECD, and as the coefficients within the block alone give). Gran Turismo 4 runs BDECs on through the padding after its menu films'
 pictures, where it matters: there a PS2 reads 109 bits further before it meets its error.
+
+**The place is counted in 7 bits, and its carry is the next block**
+(`experiments/2026-12-02/ipu-past/past.py`, 2026-12-02, 30 cases). Places 64 to 127 from the
+block's start are dropped; place 128 is the first coefficient of the block after, 129 its
+second, and so on, with 192 to 255 dropped in turn and 256 the first of the block after that.
+The block run into needn't be coded: it's written all the same. And every later block of the
+macroblock moves one place on for each time this happened: with blocks 0 and 2 coded and
+block 0 running on, block 1 holds what ran on and block 2's own coefficients come out as
+block 3. A luma block moved to the fifth place comes out as Cb; one moved past the sixth is
+lost, as is what the sixth runs on into. CBP in IPU_CTRL shows the pattern as coded.
+
+**Run on twice in one macroblock, and the IPU never finishes.** The samples are sent, IPU_CTRL
+shows what it would have, and it stays busy, whether one block ran on twice or two blocks once
+each. What it is doing then, and what more data would do, isn't measured; the emulator sends
+the macroblock and waits likewise.
 
 ### CBP clears as a command starts
 
@@ -310,6 +323,5 @@ and DC predictors only once it has decoded whole.
   guesses the rest. Until 2026-12-02 it wasn't modelled, as Gran Turismo 4 then stalled: its
   menu films met errors a console's never does, which were the emulator's own, a chain that
   ran on past its end ([discoveries.md](../discoveries.md)).
-- **A block 65 coefficients past its end,** where a PS2 writes into the next block, and the two
-  samples off by one when coefficients past the end are dropped.
+- **What the IPU is doing after a macroblock's blocks ran on twice,** busy for good.
 - **Why** IPU_CMD reads 0x00010000 after an error.

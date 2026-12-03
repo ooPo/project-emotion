@@ -264,9 +264,16 @@ public:
           quantiser_{settings.nonlinear_scale ? s32{nonlinear_scales[settings.quantiser_code]}
                                               : static_cast<s32>(settings.quantiser_code * 2)} {}
 
-    void decode(bool chroma, s32& predictor, std::span<s32, coefficients> block) {
+    using Block = std::array<s32, coefficients>;
+
+    // Fills `own`, and `after` with a block for every time the coefficients ran 128 past
+    // where their block began (see below).
+    void decode(bool chroma, s32& predictor, Block& own, std::vector<Block>& after) {
+        Block* into = &own;
+        std::span<s32, coefficients> block{*into};
         std::fill(block.begin(), block.end(), 0);
         sum_ = 0;
+        after.clear();
 
         u32 index = 0;
         bool first = !settings_.intra;
@@ -314,15 +321,22 @@ public:
             // Past the block's 64th coefficient, a PS2 reads on to the end of the block, or to a
             // code no table has, and drops what's past it; it isn't an error
             // (scripts/ipu-probe's bdec-overflow suite, and Gran Turismo 4 decoding padding).
+            // It counts the place in 7 bits and drops the upper half: 128 past the block's
+            // start is the first coefficient of the block after, and so on from there
+            // (experiments/2026-12-02/ipu-past/past.py).
+            if (index >= 2 * coefficients) {
+                index -= 2 * coefficients;
+                control_mismatch(block);
+                block = std::span<s32, coefficients>{after.emplace_back()};
+                std::fill(block.begin(), block.end(), 0);
+                sum_ = 0;
+            }
             if (index >= coefficients) {
                 continue;
             }
             store(block, scan_[index], quantise(level, index));
         }
-
-        if (!settings_.mpeg1 && (sum_ & 1) == 0) {
-            block[coefficients - 1] ^= 1;
-        }
+        control_mismatch(block);
     }
 
 private:
@@ -388,6 +402,12 @@ private:
         return (value & 1) != 0 ? value : value - sign;
     }
 
+    void control_mismatch(std::span<s32, coefficients> block) const {
+        if (!settings_.mpeg1 && (sum_ & 1) == 0) {
+            block[coefficients - 1] ^= 1;
+        }
+    }
+
     void store(std::span<s32, coefficients> block, u32 position, s32 value) {
         block[position] = std::clamp(value, -coefficient_limit - 1, coefficient_limit);
         sum_ += block[position];
@@ -435,6 +455,23 @@ void place_chroma(IpuMacroblock& samples, std::span<const s32, coefficients> pix
 // data.
 bool decode_blocks(Reader& reader, const IpuBlockSettings& settings, IpuDecoded& decoded) {
     BlockDecoder decoder{reader, settings};
+    std::vector<BlockDecoder::Block> after;
+    // A block that ran into the one after moves every later block of the macroblock one place
+    // on, and those past the sixth are lost, as on a PS2.
+    u32 moved = 0;
+    const auto place = [&](const BlockDecoder::Block& frequencies, u32 at, bool field_dct) {
+        std::array<s32, coefficients> pixels;
+
+        if (at >= block_count) {
+            return;
+        }
+        inverse_dct(frequencies, pixels);
+        if (at >= luma_blocks) {
+            place_chroma(decoded.samples, pixels, at - luma_blocks);
+        } else {
+            place_luma(decoded.samples, pixels, at, field_dct);
+        }
+    };
 
     for (u32 index = 0; index < block_count; ++index) {
         const bool chroma = index >= luma_blocks;
@@ -444,10 +481,9 @@ bool decode_blocks(Reader& reader, const IpuBlockSettings& settings, IpuDecoded&
         }
 
         const u32 plane = chroma ? index - luma_blocks + 1 : 0;
-        std::array<s32, coefficients> frequencies;
-        std::array<s32, coefficients> pixels;
+        BlockDecoder::Block frequencies;
 
-        decoder.decode(chroma, decoded.predictors[plane], frequencies);
+        decoder.decode(chroma, decoded.predictors[plane], frequencies, after);
         if (reader.failed()) {
             return false;
         }
@@ -461,14 +497,13 @@ bool decode_blocks(Reader& reader, const IpuBlockSettings& settings, IpuDecoded&
             return true;
         }
 
-        inverse_dct(frequencies, pixels);
-
-        if (chroma) {
-            place_chroma(decoded.samples, pixels, plane - 1);
-        } else {
-            place_luma(decoded.samples, pixels, index, settings.field_dct);
+        place(frequencies, index + moved, settings.field_dct);
+        for (const BlockDecoder::Block& block : after) {
+            ++moved;
+            place(block, index + moved, settings.field_dct);
         }
     }
+    decoded.blocks_run_into = moved;
 
     decoded.start_code = reader.peek(start_code_zero_bits) == 0;
     decoded.bits = reader.position();

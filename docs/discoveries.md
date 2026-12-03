@@ -3959,3 +3959,13 @@ to leave IPU_CMD and IPU_TOP showing the first word of the 64 bits two 64s past 
 being read, which says the decoder takes its stream in 64s and holds two ahead. It only
 looked like "the word before" because the case before had read to its data's end.
 
+### A block's place counter is 7 bits, and carries into the block number
+
+*Measured and built 2026-12-02* ([ipu-hardware.md](hardware/ipu-hardware.md#a-block-whose-coefficients-run-past-the-64th)).
+One case of `bdec-overflow` had stood as "a PS2 puts something in the next block, by no rule
+found". One case can't show a rule; thirty did at once. A coefficient 128 places from its
+block's start is the first of the next block, the 64 before it are dropped, and every later
+block of the macroblock moves one place on, so a coded block's samples can come out a block
+late, or as chroma, or not at all. Twice in a macroblock and the IPU sends it and never
+finishes. A lone odd result is worth a sweep around it before it is called ruleless.
+

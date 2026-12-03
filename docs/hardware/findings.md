@@ -2,7 +2,7 @@
 
 Every finding of the hardware pages, a line each, under the section that has it. Written by `scripts/hardware-index` from the pages themselves: don't edit it by hand. What isn't understood is in each page's "Open" list, and which findings were looked for elsewhere is in [README.md](README.md#what-was-looked-for-elsewhere).
 
-319 findings in all.
+321 findings in all.
 
 ## The EE
 
@@ -312,7 +312,7 @@ Every finding of the hardware pages, a line each, under the section that has it.
 
 ## The IPU
 
-[ipu-hardware.md](ipu-hardware.md), 24 findings.
+[ipu-hardware.md](ipu-hardware.md), 26 findings.
 
 **[The manual, the tables and real software](ipu-hardware.md#the-manual-the-tables-and-real-software)**
 - BDEC reads the coded block pattern from the stream
@@ -327,6 +327,10 @@ Every finding of the hardware pages, a line each, under the section that has it.
 - CSC's weights
 - The thresholds
 - The stream's position
+
+**[A block whose coefficients run past the 64th](ipu-hardware.md#a-block-whose-coefficients-run-past-the-64th)**
+- The place is counted in 7 bits, and its carry is the next block
+- Run on twice in one macroblock, and the IPU never finishes
 
 **[The inverse DCT, and samples out of range](ipu-hardware.md#the-inverse-dct-and-samples-out-of-range)**
 - A pass
