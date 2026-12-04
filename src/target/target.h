@@ -4,6 +4,7 @@
 #include "machine/ps2.h"
 #include "target/frames.h"
 
+#include <array>
 #include <atomic>
 #include <expected>
 #include <functional>
@@ -68,6 +69,22 @@ private:
 
     Frame hello(const Frame& request);
     Frame memory(const Frame& request, bool write);
+    Frame sequence(const Frame& request);
+    // What of the EE is kept while it's lent to the target, and put back after.
+    struct Kept {
+        std::array<u128, 32> gpr;
+        u128 hi, lo;
+        u64 sa;
+        u32 pc, next_pc;
+        bool in_delay_slot;
+        u32 status, cause, epc, error_epc, bad_vaddr;
+    };
+    Kept keep(const EeState& state) const;
+    void give_back(EeState& state, const Kept& kept);
+    // Sends the EE to wait in the target's own memory, in kernel mode, keeping what it was at.
+    void park(EeState& state);
+    // Sets Status, counting what the performance counters count by it.
+    void set_status(EeState& state, u32 status);
     Frame run(const Frame& request);
     Frame stop(const Frame& request);
     // A file of the host's, whole; the status says why not.
@@ -86,8 +103,16 @@ private:
     Prepare prepare_;
     std::string machine_;
     std::unique_ptr<Ps2> ps2_;
-    std::vector<u8> idle_; // The state programs start from; empty before boot()
-    std::atomic<bool> entry_seen_ = false;
+    std::vector<u8> idle_;        // The state programs start from; empty before boot()
+    std::unique_ptr<Memory> own_; // The target's own memory in the machine (sequence.h)
+    bool parked_ = false;         // The EE is waiting there, and `kept_` is what it was at
+    Kept kept_{};
+    Kept idle_kept_{}; // What the EE was at where the idle state was saved
+    bool in_sequence_ = false;
+    bool sequence_fault_ = false;
+    u32 fault_steps_ = 0;
+    u32 fault_results_end_ = 0;
+    bool entry_seen_ = false;
     Link* link_ = nullptr;
     bool closing_ = false;
 

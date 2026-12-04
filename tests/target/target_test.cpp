@@ -91,6 +91,63 @@ std::vector<u8> memory_request(u8 space, u8 width, u32 address, u32 count,
     return writer.take();
 }
 
+// A sequence's steps, written as its payload.
+struct Steps {
+    explicit Steps(u8 flags = 0, u32 limit = 4096) {
+        bytes.put(u8{0}).put(flags).put(u16{0}).put(limit);
+    }
+    Steps& step(u8 op, u8 width, u32 operand) {
+        bytes.put(op).put(width).put(u16{0}).put(operand);
+        return *this;
+    }
+    Steps& read(u8 width, u32 address) { return step(1, width, address); }
+    Steps& write(u8 width, u32 address, u64 value, u64 high = 0) {
+        step(2, width, address);
+        bytes.put(static_cast<u32>(value));
+        if (width > 4) {
+            bytes.put(static_cast<u32>(value >> 32));
+        }
+        if (width > 8) {
+            bytes.put(high);
+        }
+        return *this;
+    }
+    Steps& delay(u32 cycles) { return step(3, 0, cycles); }
+    Steps& time() { return step(4, 0, 0); }
+    Steps& wait(u8 width, u32 address, u32 timeout, u32 mask, u32 value) {
+        step(5, width, address);
+        bytes.put(timeout).put(mask).put(value);
+        return *this;
+    }
+    Steps& repeat(u32 times) { return step(6, 0, times); }
+    Steps& end() { return step(7, 0, 0); }
+    Steps& call(u32 address) { return step(8, 4, address); }
+    Writer bytes;
+};
+
+// What a sequence's reply says: its status, the steps done and the results.
+struct Measured {
+    explicit Measured(const Frame& reply) {
+        Reader reader{reply.payload};
+        status = static_cast<Status>(reader.get<s32>());
+        steps = reader.get<u32>();
+        const u32 size = reader.get<u32>();
+        const auto rest = reader.rest();
+        results.assign(rest.begin(), rest.end());
+        REQUIRE((status == Status::Ok || status == Status::Timeout || status == Status::Fault
+                     ? results.size() == size
+                     : results.empty()));
+    }
+    u32 word(std::size_t at) const {
+        u32 value = 0;
+        std::memcpy(&value, results.data() + at, sizeof(value));
+        return value;
+    }
+    Status status;
+    u32 steps = 0;
+    std::vector<u8> results;
+};
+
 std::vector<u8> body_of(const Frame& reply) {
     return {reply.payload.begin() + 4, reply.payload.end()};
 }
@@ -343,4 +400,136 @@ TEST_CASE("target: a program nobody asks after is left standing until somebody d
     CHECK_FALSE(host.target.running());
     host.ask(Type::Ping);
     CHECK(host.target.running());
+}
+
+constexpr u32 ram = 0x80100000;
+
+TEST_CASE("target: a sequence's writes and reads are made by the EE, each of its width") {
+    Host host;
+    host.target.ps2().ee.state().gpr[5].dwords[0] = 0x1122334455667788;
+    const u32 pc = host.target.ps2().ee.state().pc;
+    Steps steps;
+    steps.write(4, ram, 0x11223344).read(4, ram).read(2, ram + 2).read(1, ram + 1);
+    steps.write(8, ram + 8, 0x0102030405060708).read(8, ram + 8);
+    steps.write(16, ram + 16, 0xA1A2A3A4A5A6A7A8, 0xB1B2B3B4B5B6B7B8).read(16, ram + 16);
+    const Measured measured{host.ask(Type::Sequence, steps.bytes.take())};
+    CHECK(measured.status == Status::Ok);
+    CHECK(measured.steps == 8);
+    const std::vector<u8> expected{0x44, 0x33, 0x22, 0x11, 0x22, 0x11, 0x33, 0x08, 0x07, 0x06, 0x05,
+                                   0x04, 0x03, 0x02, 0x01, 0xA8, 0xA7, 0xA6, 0xA5, 0xA4, 0xA3, 0xA2,
+                                   0xA1, 0xB8, 0xB7, 0xB6, 0xB5, 0xB4, 0xB3, 0xB2, 0xB1};
+    CHECK(measured.results == expected);
+    // And the EE is where it was, with what it had.
+    CHECK(host.target.ps2().ee.state().gpr[5].dwords[0] == 0x1122334455667788);
+    CHECK((host.target.ps2().ee.state().pc & 0xFFFFFFF8) == (pc & 0xFFFFFFF8));
+}
+
+TEST_CASE("target: a sequence's times are the EE's Count, a few cycles apart") {
+    Host host;
+    Steps steps;
+    steps.time().time().delay(1000).time();
+    const Measured measured{host.ask(Type::Sequence, steps.bytes.take())};
+    CHECK(measured.status == Status::Ok);
+    REQUIRE(measured.results.size() == 12);
+    const u32 pair = measured.word(4) - measured.word(0);
+    CHECK(pair > 0);
+    CHECK(pair < 32);
+    CHECK(measured.word(8) - measured.word(4) >= 1000);
+    CHECK(measured.word(8) - measured.word(4) < 1100);
+
+    // And the same again from the same machine gives the same cycles between them.
+    Host other;
+    Steps again;
+    again.time().time().delay(1000).time();
+    const Measured second{other.ask(Type::Sequence, again.bytes.take())};
+    CHECK(second.results == measured.results);
+}
+
+TEST_CASE("target: a repeat's steps and results are counted each time round") {
+    Host host;
+    Steps steps;
+    steps.write(4, ram, 7).repeat(3).read(4, ram).repeat(2).time().end().end();
+    const Measured measured{host.ask(Type::Sequence, steps.bytes.take())};
+    CHECK(measured.status == Status::Ok);
+    // The write, the repeat, and three times round: a read, a repeat, two times and two ends,
+    // and an end.
+    CHECK(measured.steps == 2 + 3 * (1 + 1 + 2 * 2 + 1));
+    CHECK(measured.results.size() == 3 * (4 + 2 * 4));
+    CHECK(measured.word(0) == 7);
+    CHECK(measured.word(12) == 7);
+}
+
+TEST_CASE("target: a wait ends when what it reads is what it wants, or with its timeout") {
+    Host host;
+    SECTION("met") {
+        Steps steps;
+        steps.write(4, ram, 0xABCD1234).wait(2, ram, 100000, 0x0FF0, 0x0230);
+        const Measured measured{host.ask(Type::Sequence, steps.bytes.take())};
+        CHECK(measured.status == Status::Ok);
+        CHECK(measured.steps == 2);
+        REQUIRE(measured.results.size() == 4);
+        CHECK(measured.word(0) < 32);
+    }
+    SECTION("not met") {
+        Steps steps;
+        steps.write(4, ram, 1).read(4, ram).wait(4, ram, 5000, 0xFFFFFFFF, 2).read(4, ram);
+        const Measured measured{host.ask(Type::Sequence, steps.bytes.take())};
+        CHECK(measured.status == Status::Timeout);
+        CHECK(measured.steps == 2);
+        CHECK(measured.results == std::vector<u8>{1, 0, 0, 0});
+    }
+}
+
+TEST_CASE("target: a step that raises an exception ends the sequence with what came before") {
+    Host host;
+    Steps steps;
+    steps.write(4, ram, 9).read(4, ram).read(4, 0x00000040).read(4, ram);
+    const Measured measured{host.ask(Type::Sequence, steps.bytes.take())};
+    CHECK(measured.status == Status::Fault);
+    CHECK(measured.steps == 2);
+    CHECK(measured.results == std::vector<u8>{9, 0, 0, 0});
+    // The target is still good for another.
+    Steps more;
+    more.read(4, ram);
+    CHECK(Measured{host.ask(Type::Sequence, more.bytes.take())}.status == Status::Ok);
+}
+
+TEST_CASE("target: a sequence calls code the host has written, and keeps what it returns") {
+    Host host;
+    // jr $ra, with ori $v0, $zero, 0x1234 in its delay slot.
+    CHECK(status_of(host.ask(Type::Write, memory_request(space_ee, 4, ram, 2,
+                                                         {0x08, 0x00, 0xE0, 0x03, 0x34, 0x12, 0x02,
+                                                          0x34}))) == Status::Ok);
+    Steps steps;
+    steps.call(ram).time();
+    const Measured measured{host.ask(Type::Sequence, steps.bytes.take())};
+    CHECK(measured.status == Status::Ok);
+    CHECK(measured.steps == 2);
+    REQUIRE(measured.results.size() == 8);
+    CHECK(measured.word(0) == 0x1234);
+}
+
+TEST_CASE("target: a sequence that can't be run is refused before anything is done") {
+    Host host;
+    const auto refused = [&host](Steps& steps) {
+        return status_of(host.ask(Type::Sequence, steps.bytes.take()));
+    };
+    Steps misaligned;
+    misaligned.read(4, ram + 2);
+    CHECK(refused(misaligned) == Status::BadAddress);
+    Steps unended;
+    unended.repeat(2).time();
+    CHECK(refused(unended) == Status::BadRequest);
+    Steps too_deep;
+    too_deep.repeat(2).repeat(2).repeat(2).repeat(2).end().end().end().end();
+    CHECK(refused(too_deep) == Status::BadRequest);
+    Steps over_limit{0, 8};
+    over_limit.repeat(3).time().end();
+    CHECK(refused(over_limit) == Status::BadRequest);
+    Steps a_width;
+    a_width.read(3, ram);
+    CHECK(refused(a_width) == Status::BadRequest);
+    Writer for_the_iop;
+    for_the_iop.put(u8{1}).put(u8{0}).put(u16{0}).put(u32{64});
+    CHECK(status_of(host.ask(Type::Sequence, for_the_iop.take())) == Status::Unsupported);
 }

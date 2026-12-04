@@ -131,7 +131,7 @@ target_link_libraries(ps2_machine PUBLIC ps2_bus ps2_ee ps2_gs ps2_iop ps2_ipu p
 
 # The emulator as a target of ps2mcp's (docs/ps2mcp-target.md): its protocol, answered against a
 # machine. The socket is the program's (app/target_link.cpp).
-add_library(ps2_target STATIC target/frames.cpp target/target.cpp)
+add_library(ps2_target STATIC target/frames.cpp target/sequence.cpp target/target.cpp)
 target_link_libraries(ps2_target PUBLIC ps2_machine PRIVATE ps2_warnings)
 
 find_package(SDL3 CONFIG REQUIRED)

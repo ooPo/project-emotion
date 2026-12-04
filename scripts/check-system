@@ -56,6 +56,7 @@ import pathlib
 import re
 import shutil
 import socket
+import struct
 import subprocess
 import sys
 import time
@@ -329,7 +330,8 @@ def check_sample(sample, expected, actual):
 
 def check_target():
     """The emulator as a target of ps2mcp's (docs/ps2mcp-target.md): it boots, says what it is,
-    gives its memory, and runs a probe twice from the same state with the same output."""
+    gives its memory, measures a sequence, and runs a probe twice from the same state with the
+    same output and the same sequence's cycles after."""
     program = pathlib.Path("build/fpuprobe/cause_probe.elf")
     if not program.exists():
         raise Skip(f"{program} is missing: scripts/fpu-probe --set cause --offline builds it")
@@ -349,6 +351,14 @@ def check_target():
         rom = (ROOT / BIOS).read_bytes()[:256]
         if host.read(target_host.EE, 0, 0xBFC00000, len(rom)) != (0, rom):
             raise Failure("the ROM read through the target isn't the BIOS's")
+        # A sequence, run by the EE: two times, a read of the first timer's count, a time.
+        step = struct.Struct("<BBHI")
+        steps = (step.pack(4, 0, 0, 0) * 2 + step.pack(1, 4, 0, 0xB0000000)
+                 + step.pack(4, 0, 0, 0))
+        first = host.measure(steps)
+        times = struct.unpack("<IIII", first[2]) if len(first[2]) == 16 else None
+        if first[:2] != (0, 4) or times is None or not 0 < times[1] - times[0] < 32:
+            raise Failure(f"a sequence was answered {first}")
         if host.run("no-such.elf")[0] != target_host.NOT_FOUND:
             raise Failure("a program that isn't there wasn't NOT_FOUND")
         runs = []
@@ -360,6 +370,9 @@ def check_target():
             runs.append(printed)
             if host.stop() != 0:
                 raise Failure("STOP wasn't answered OK")
+            # From the idle state again, the sequence takes the cycles it took the first time.
+            if host.measure(steps) != first:
+                raise Failure("a sequence after a STOP wasn't the first one again")
         if runs[0] != runs[1]:
             raise Failure("the probe printed differently the second time")
         host.close()

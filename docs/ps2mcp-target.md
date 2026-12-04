@@ -63,7 +63,8 @@ until the next request comes. The minute is an option.
 ## Starting, ending and stopping a program
 
 **Idle** is the machine as the saved state has it: the kernel up, the EE about to start
-OSDSYS, which is where `--elf` takes over now.
+OSDSYS, which is where `--elf` takes over now. As built, the EE waits there in a loop in
+memory of the target's own, with what it was about to do kept ("Progress").
 
 - **RUN** for the EE reads the ELF from the host with FILE requests, as the protocol says,
   loads it, and starts it through the kernel's ExecPS2, so that its arguments and its thread
@@ -212,14 +213,13 @@ Naomi's answers, 2026-12-04, to the four questions this note ended with:
 
 - **2026-12-04, the first piece:** `src/target/` has the frames and a target that answers
   HELLO, PING and RESET; `--target <port>` boots to idle and serves one host at a time on the
-  loopback address. Booting takes two passes, one to find the hundredth of a second the kernel
-  reaches OSDSYS in and one to stop at its start, since a state loads only into a machine that
-  hasn't run. A machine has to be made where it stays: one moved after it was made hung a
-  tenth of a second into the boot, which wasn't looked into further.
+  loopback address. Booting took two passes then, to stop a little before OSDSYS; it's one
+  now (see "sequences" below). A machine has to be made where it stays: one moved after it
+  was made hung a tenth of a second into the boot, which wasn't looked into further.
 - **2026-12-04, memory:** READ and WRITE in both spaces. Tried against a booted playable
   machine with its domains on threads: RAM, the scratchpad, the kernel's kuseg, and registers
   of the EE's, the GS's, the GIF's, VIF1's and the IOP's all answer between runs. The machine
-  that was saved at idle is the one kept, so booting makes two machines, not three. Making one
+  that was saved at idle is the one kept. Making one
   that draws on the GPU took 21 seconds here each time, against 37 ms on the CPU, which is
   what a STOP will cost: the graphics driver's shader cache stood at its full size, and may
   not have been taking the pipelines. Not looked into.
@@ -244,3 +244,34 @@ Naomi's answers, 2026-12-04, to the four questions this note ended with:
   - What's printed is sent after each hundredth of a second, the EE's and the IOP's apart.
   - `scripts/check-system`'s `target` check runs `cause_probe` twice through the target
     with `scripts/target_host.py`, a host in a page of Python.
+- **2026-12-04, sequences:** SEQUENCE and CALL, run by the EE as designed
+  (`src/target/sequence.cpp` translates the steps). ps2mcp's `measure` works against the
+  playable emulator and the reference, at idle, while a program runs and after a STOP. An
+  empty pair of TIMEs is 2 cycles apart, where a console's is 61; a read of a timer's
+  count between two is 16 in the reference once the code is in the cache and 58 the first
+  time, since the reference's caches are the timing model's. The first sequence after a STOP
+  gives the cycles the first after the boot gave, to the cycle, in both machines. What was
+  settled in building it:
+  - **The EE waits in the target's own memory.** 16 MiB at physical `0x1B000000`, where a PS2
+    has nothing, hold a loop of one branch, the sequence's code and constants, its results and
+    a stack for called code. Idle is now the EE sent there from OSDSYS's entry, in kernel
+    mode with interrupts as they were, and what it was at kept. So the boot is one pass and
+    makes one machine, idle is exactly at the entry, and RUN starts the program from what was
+    kept with no breakpoint to wait for.
+  - **A sequence borrows the EE** from the program, or from where it waits, and gives it
+    back: the general registers, HI and LO, SA, where it was, Status, EPC, ErrorEPC, BadVAddr
+    and Cause's code and delay-slot bit. The FPU's registers aren't kept: called code that
+    uses them changes the program's.
+  - **Each result goes to a slot of 16 bytes** with one `sq`, and the reply takes each one's
+    width from its slot. A step costs the access, an `lui` for its address, the store, and
+    two `addiu`, for where the next result goes and for the count of steps done.
+  - **DELAY and WAIT go by Count**, so a delay is at least its cycles whatever a loop costs.
+  - **Time moves for a sequence even at idle**, by its own length and the rest of the step
+    it ended in: the machine runs in steps that double from 256 cycles to a hundredth of a
+    second until the code says it's done. A sequence that hasn't ended in 25 seconds of the
+    machine's time is answered TIMEOUT, as a console's.
+  - **A step that raises an exception** ends the sequence with FAULT and what came before,
+    seen by the same watch that sees a program's end. An address with nothing at it reads
+    as zero and raises nothing, as it does for a program in the emulator.
+  - **For the IOP, nothing yet:** a sequence for it is answered UNSUPPORTED, not made from
+    outside as the design had it for a start.

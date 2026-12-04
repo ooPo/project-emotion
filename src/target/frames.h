@@ -2,6 +2,7 @@
 
 #include "common/types.h"
 
+#include <concepts>
 #include <cstring>
 #include <optional>
 #include <span>
@@ -122,7 +123,10 @@ private:
 // Writes a payload, a field at a time.
 class Writer {
 public:
-    template <class T> Writer& put(T value) {
+    // A number, as its bytes. Bytes themselves go by the overload below.
+    template <class T>
+        requires(!std::convertible_to<T, std::span<const u8>>)
+    Writer& put(T value) {
         const std::size_t at = bytes_.size();
         bytes_.resize(at + sizeof(T));
         std::memcpy(bytes_.data() + at, &value, sizeof(T));

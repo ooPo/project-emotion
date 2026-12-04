@@ -1,5 +1,7 @@
 #include "target/target.h"
 
+#include "target/sequence.h"
+
 #include "common/log.h"
 #include "ee/ee_exceptions.h"
 #include "ee/ee_mmu.h"
@@ -21,7 +23,6 @@ namespace {
 constexpr u32 osdsys_entry = 0x00100008;
 
 constexpr Tick slice = Tick{2'949'120} * ticks_per_ee_cycle; // A hundredth of a second
-constexpr unsigned slices_a_checkpoint = 100;
 
 } // namespace
 
@@ -133,8 +134,16 @@ void Target::renew() {
     if (prepare_) {
         prepare_(*ps2_);
     }
+    // The target's own memory, with the loop the EE waits in. It's no part of a saved state.
+    own_ = std::make_unique<Memory>(own::size);
+    ps2_->bus.map_memory(own::physical, *own_, Bus::Access::ReadWrite);
+    ps2_->bus.write<u32>(own::physical, spin_branch);
+    ps2_->bus.write<u32>(own::physical + 4, spin_slot);
+    parked_ = false;
     if (!idle_.empty()) {
         ps2_->machine.load_state(idle_);
+        parked_ = true;
+        kept_ = idle_kept_;
     }
     fresh_ = true;
     running_ = false;
@@ -148,46 +157,78 @@ void Target::renew() {
 }
 
 bool Target::boot(Tick limit) {
-    // The first time through finds the slice the kernel reaches OSDSYS in, keeping the state
-    // from every hundredth slice. The second goes from the last of those to that slice's start,
-    // which is the state kept: a little before OSDSYS, and the same each time.
-    const auto watch_entry = [this] {
-        entry_seen_ = false;
-        ps2_->ee.set_breakpoint(osdsys_entry, [this](EeState&) { entry_seen_ = true; });
-    };
-    std::vector<u8> checkpoint;
-    Tick before = 0;
-    watch_entry();
-    for (Tick at = 0; !entry_seen_; at += slice) {
-        if (at >= limit) {
+    // Where the kernel is about to start OSDSYS, the EE is sent to wait instead, and what it
+    // was at is kept: that's idle, and the machine is saved there for every program to start
+    // from. The rest of the slice it was reached in goes by with the EE waiting.
+    entry_seen_ = false;
+    ps2_->ee.set_breakpoint(osdsys_entry, [this](EeState& state) {
+        park(state);
+        entry_seen_ = true;
+    });
+    while (!entry_seen_) {
+        const Tick now = ps2_->machine.latest_time();
+        if (now >= limit) {
             return false;
         }
-        if (at != 0 && (at / slice) % slices_a_checkpoint == 0) {
-            checkpoint = ps2_->machine.save_state();
-        }
-        before = at;
-        ps2_->machine.run_until(at + slice);
+        ps2_->machine.run_until((now / slice + 1) * slice);
     }
-    for (;;) {
-        idle_ = checkpoint;
-        renew();
-        watch_entry();
-        ps2_->machine.run_until(before);
-        std::vector<u8> state = ps2_->machine.save_state();
-        if (!entry_seen_) {
-            idle_ = std::move(state);
-            break;
-        }
-        // Saving runs a little further, and it ran into OSDSYS: a slice earlier, then.
-        if (before < slice) {
-            return false;
-        }
-        before -= slice;
+    idle_ = ps2_->machine.save_state();
+    idle_kept_ = kept_;
+    {
+        const std::scoped_lock lock{printing_};
+        printed_[0].clear();
+        printed_[1].clear();
     }
-    // The machine that was saved goes on from there as one that loads the state would.
     logging::info("target", "idle at cycle {}, kept in {} bytes",
                   ps2_->machine.latest_time() / ticks_per_ee_cycle, idle_.size());
     return true;
+}
+
+Target::Kept Target::keep(const EeState& state) const {
+    return {state.gpr,
+            state.hi,
+            state.lo,
+            state.sa,
+            state.pc,
+            state.next_pc,
+            state.in_delay_slot,
+            state.cop0[cop0::status],
+            state.cop0[cop0::cause],
+            state.cop0[cop0::epc],
+            state.cop0[cop0::error_epc],
+            state.cop0[cop0::bad_vaddr]};
+}
+
+void Target::set_status(EeState& state, u32 status) {
+    change_ee_counting(state, [&] { state.cop0[cop0::status] = status; });
+}
+
+void Target::give_back(EeState& state, const Kept& kept) {
+    constexpr u32 delay_slot = 1u << 31; // Cause's BD, the one bit of it an exception changes
+    state.gpr = kept.gpr;
+    state.hi = kept.hi;
+    state.lo = kept.lo;
+    state.sa = kept.sa;
+    state.pc = kept.pc;
+    state.next_pc = kept.next_pc;
+    state.in_delay_slot = kept.in_delay_slot;
+    set_status(state, kept.status);
+    u32& cause = state.cop0[cop0::cause];
+    constexpr u32 code_and_slot = delay_slot | 0x7C;
+    cause = (cause & ~code_and_slot) | (kept.cause & code_and_slot);
+    state.cop0[cop0::epc] = kept.epc;
+    state.cop0[cop0::error_epc] = kept.error_epc;
+    state.cop0[cop0::bad_vaddr] = kept.bad_vaddr;
+}
+
+void Target::park(EeState& state) {
+    // In kernel mode, to run where only the kernel reaches, with interrupts as they were: the
+    // kernel's handlers go on being called for as long as time moves.
+    constexpr u32 mode = 3u << 3;
+    kept_ = keep(state);
+    parked_ = true;
+    set_status(state, kept_.status & ~(mode | cop0::status_exl | cop0::status_erl));
+    state.jump_to(own::spin);
 }
 
 u64 Target::capabilities() const {
@@ -412,7 +453,13 @@ Frame Target::run(const Frame& request) {
     unasked_ = 0;
     refill_taken_ = 0;
     common_taken_ = 0;
-    ps2_->ee.set_breakpoint(osdsys_entry, [this](EeState& state) { launch(state); });
+    // From idle, where the EE waits in OSDSYS's place. A machine with no kernel, as a test's
+    // is, has nothing to start a program with, and only takes it as running.
+    if (parked_ && !idle_.empty()) {
+        give_back(ps2_->ee.state(), kept_);
+        parked_ = false;
+        launch(ps2_->ee.state());
+    }
     return reply_to(request, Status::Ok);
 }
 
@@ -458,6 +505,18 @@ void Target::watch_exception(EeState& state, u32 exception) {
     constexpr s32 call_exit = 4;
     constexpr s32 call_set_refill_handler = 13;
     constexpr s32 call_set_common_handler = 14;
+    if (in_sequence_) {
+        // A step that raises an exception ends the sequence. The kernel's calls are a called
+        // function's to make.
+        if (exception != static_cast<u32>(EeException::Syscall) && !sequence_fault_) {
+            sequence_fault_ = true;
+            fault_steps_ = state.gpr[own::steps_register].words[0];
+            fault_results_end_ = state.gpr[own::result_register].words[0];
+            set_status(state, state.cop0[cop0::status] & ~cop0::status_exl);
+            state.jump_to(own::spin);
+        }
+        return;
+    }
     if (!running_ || ended_ != Ended::No) {
         return;
     }
@@ -489,6 +548,90 @@ void Target::watch_exception(EeState& state, u32 exception) {
     }
     exception_ = record.take();
     ended_ = Ended::Exception;
+}
+
+Frame Target::sequence(const Frame& request) {
+    constexpr Tick longest = Tick{25} * 294'912'000 * ticks_per_ee_cycle; // As a console's
+    constexpr Tick first_step = 256 * ticks_per_ee_cycle;
+    const auto assembled = assemble_sequence(request.payload);
+    if (!assembled) {
+        return reply_to(request, assembled.error());
+    }
+    // The code goes into the target's own memory through the bus, so that what was compiled
+    // from the last sequence's is known to be gone.
+    for (std::size_t i = 0; i < assembled->code.size(); ++i) {
+        ps2_->bus.write<u32>(own::code - own::base + own::physical + static_cast<u32>(i) * 4,
+                             assembled->code[i]);
+    }
+    const auto own_word = [this](u32 address) -> u32 {
+        return ps2_->bus.read<u32>(address - own::base + own::physical);
+    };
+    ps2_->bus.write<u32>(own::done - own::base + own::physical, 0);
+
+    // The EE is lent to it: from the program if one has it, or from where it waits.
+    EeState& state = ps2_->ee.state();
+    const bool was_parked = parked_;
+    if (!was_parked) {
+        park(state);
+    }
+    const u32 waiting_status = state.cop0[cop0::status];
+    if (assembled->interrupts_off) {
+        set_status(state, waiting_status & ~cop0::status_ie);
+    }
+    state.jump_to(own::code);
+    in_sequence_ = true;
+    sequence_fault_ = false;
+    // In steps that lengthen, so a short sequence ends near its end and a long one doesn't
+    // take for ever. Past its end the EE only waits.
+    const Tick started = ps2_->machine.latest_time();
+    Tick step = first_step;
+    bool done = false;
+    while (!done && !sequence_fault_ && ps2_->machine.latest_time() - started < longest) {
+        ps2_->machine.run_until(ps2_->machine.latest_time() + step);
+        step = std::min(step * 2, slice);
+        done = own_word(own::done) != 0;
+    }
+    in_sequence_ = false;
+
+    Status status = Status::Ok;
+    u32 steps = 0;
+    u32 results_end = own::results;
+    if (sequence_fault_) {
+        status = Status::Fault;
+        steps = fault_steps_;
+        results_end = fault_results_end_;
+    } else if (!done) {
+        // Still at it: what it has done is in its registers, unless a handler has them.
+        status = Status::Timeout;
+        steps = state.gpr[own::steps_register].words[0];
+        results_end = state.gpr[own::result_register].words[0];
+        state.jump_to(own::spin);
+    } else {
+        steps = own_word(own::steps_done);
+        results_end = own_word(own::results_end);
+        status = own_word(own::ended) == ended_timeout ? Status::Timeout : Status::Ok;
+    }
+    set_status(state, waiting_status);
+    if (!was_parked) {
+        give_back(state, kept_);
+        parked_ = false;
+    }
+
+    // Each result is in a slot of 16 bytes, and its width's worth of that is sent.
+    std::size_t made = 0;
+    if (results_end >= own::results && (results_end - own::results) % own::result_slot == 0) {
+        made = std::min<std::size_t>((results_end - own::results) / own::result_slot,
+                                     assembled->widths.size());
+    }
+    Writer results;
+    for (std::size_t i = 0; i < made; ++i) {
+        const u32 slot = own::results - own::base + static_cast<u32>(i) * own::result_slot;
+        results.put(own_->bytes().subspan(slot, assembled->widths[i]));
+    }
+    const std::vector<u8> bytes = results.take();
+    Writer body;
+    body.put(steps).put(static_cast<u32>(bytes.size())).put(std::span<const u8>{bytes});
+    return reply_to(request, status, body.take());
 }
 
 Frame Target::stop(const Frame& request) {
@@ -546,6 +689,7 @@ void Target::receive(const Frame& frame) {
     case Type::Ping: link_->send(reply_to(frame, Status::Ok, frame.payload)); break;
     case Type::Read: link_->send(memory(frame, false)); break;
     case Type::Write: link_->send(memory(frame, true)); break;
+    case Type::Sequence: link_->send(sequence(frame)); break;
     case Type::Run: link_->send(run(frame)); break;
     case Type::Stop: link_->send(stop(frame)); break;
     case Type::Reset:

@@ -15,6 +15,7 @@ import time
 
 HELLO, PING, RESET, READ, WRITE, RUN, STOP = 0x0001, 0x0002, 0x0003, 0x0101, 0x0102, 0x0201, 0x0202
 FILE_OPEN, FILE_CLOSE, FILE_READ, FILE_WRITE, FILE_SEEK = 0x0401, 0x0402, 0x0403, 0x0404, 0x0405
+SEQUENCE = 0x0301
 TTY, EXIT, EXCEPTION = 0x0501, 0x0502, 0x0503
 REPLY, EVENT = 1, 2
 OK, NOT_FOUND, IO = 0, -6, -7
@@ -160,6 +161,16 @@ class Host:
                 return status, printed, ("timeout",)
             if select.select([self.socket], [], [], 0.1)[0]:
                 self._handle(*self._frame())
+
+    def measure(self, steps, limit=4096, interrupts_off=False):
+        """Runs a sequence whose steps are already bytes. Returns its status, the steps done
+        and the results' bytes."""
+        status, body = self.ask(SEQUENCE, struct.pack("<BBHI", 0, 1 if interrupts_off else 0, 0,
+                                                      limit) + steps)
+        if len(body) < 8:
+            return status, 0, b""
+        done, size = struct.unpack_from("<II", body)
+        return status, done, body[8:8 + size]
 
     def stop(self):
         return self.ask(STOP)[0]
