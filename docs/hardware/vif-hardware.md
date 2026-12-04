@@ -459,6 +459,11 @@ word by word, counts a write's two cycles and doesn't wait for the program.
   writes from the EE, which the emulator times as the DMA's; and STROW's and STCOL's words
   beyond the one stream. On VIF0 the second burst comes two cycles sooner behind a V4-32 a
   code than the rule gives.
+- **When a channel ends and the VIF reads idle.** Polled straight after a packet of 3, 4 or 6
+  quadwords to VIF1, the emulator shows the channel stopped and VIF1_STAT's low bits idle at
+  the first poll, with the FIFO still counting 1, 2 or 4 quadwords. A PS2 asked the same
+  through ps2mcp's `transfer` (2026-12-04) showed the channel stopped about 70 cycles on, the
+  VIF idle about 32 after that, and STAT 0. The vectors land in the VU's memory on both.
 - **VIF0_STAT's FIFO count and VEW,** which read differently from the console while a program
   VIF0 started runs.
 - **GIF_CNT inside a packet, and before any.** Its upper field is measured (below). After a
