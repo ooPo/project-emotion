@@ -464,10 +464,12 @@ word by word, counts a write's two cycles and doesn't wait for the program.
 - **GIF_CNT inside a packet, and before any.** Its upper field is measured (below). After a
   packet of one register a loop it shows no loops and one register; with loops or registers
   left it isn't measured, and the emulator gives the manual's. Before any packet a PS2 reads
-  a loop of 1 and 15 registers there, which a reset of the GIF leaves. GIF_P3CNT reads 0x200
-  every time, though the manual has it the loop count where PATH3 was interrupted, and
-  nothing interrupted it; the emulator gives that 0x200, and what it reads before any DMA or
-  after an interruption isn't measured. Whether PATH1 and PATH2 count in GIF_CNT's field.
+  a loop of 1 and 15 registers there, which a reset of the GIF leaves. GIF_P3CNT read 0x200
+  in every test of the record, though the manual has it the loop count where PATH3 was
+  interrupted, and nothing interrupted it; the emulator gives that 0x200. It isn't a constant:
+  the same probe read 0x41C0 throughout when another loader had started it, and a program's
+  first read has given 0x100 and 0x140, so it holds something from before the program. What
+  sets it, and what it reads after an interruption, isn't measured. Whether PATH1 and PATH2 count in GIF_CNT's field.
 - **What VPU_STAT's bit 7 means.** Polling D0_CHCR too, a PS2 shows bit 7 set until VIF0's
   channel stops; polling only VPU_STAT and VIF0_STAT, it clears about 250 cycles into a long
   transfer, though VIF0 works on to the same end. Whether the EE's reads of the DMAC change what

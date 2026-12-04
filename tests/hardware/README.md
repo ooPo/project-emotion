@@ -69,20 +69,30 @@ record is made with, because it leaves the console in a different state, tried o
 - **The same answers:** `depth-ramps`, `bilinear-stq`, `gif-paths`, `gif-mfifo`,
   `ipu-bdec-intra-big` and `ipu-chains` byte for byte; `ee-timing`, `vif-vif-timing` and
   `vu_probe`'s cycle counts within what two runs under one loader differ by.
-- **Registers nothing set** hold what ps2mcp's own screen left: `GIF_P3CNT` reads `0x41C0`
-  where ps2link leaves `0x200`, and `D8_QWC` 0 where the record has `0x691B`.
-- **The IOP has no sound module,** so the SPU2's registers raise bus errors
-  ([iop-hardware.md](../../docs/hardware/iop-hardware.md#open)): `iop-timing` hangs the console
-  on its SPU2 read, and the `iop-spu` suites would fault.
+- **Registers nothing set** aren't the same: `D8_QWC` reads 0 where the record has `0x691B`,
+  and `GIF_P3CNT`, read by `gif_dma_probe` with the GIF paused after each of its packets, read
+  `0x41C0` in every test under ps2mcp 1.0.0 where ps2link's record has `0x200`. At a program's
+  first instruction under ps2mcp 1.2.0 it has read `0x100` and `0x140` (2026-12-04), so it's
+  a leftover in each case and no packet of the probe's sets it.
+- **The SPU2 isn't on the bus after ps2mcp's reset of the IOP** before 1.1.0, so its registers
+  raise bus errors ([iop-hardware.md](../../docs/hardware/iop-hardware.md#open)): `iop-timing`
+  hung the console on its SPU2 read. From 1.1.0 ps2mcp's module makes the six writes that put
+  it there (ps2mcp's account; not tried from here since).
 - **The GS's display registers trap.** ps2mcp watches them through the TLB, so a write to
   PMODE, DISPFB or DISPLAY takes an exception first, and the kernel's mapping above
   `0x12002000` is gone.
-
 - **A probe that takes the kernel's exception handlers** (`cause_probe.c`) runs, but ps2mcp
   can't get the EE back after it, even with its `reset`: the console needs its button.
+- **What a program finds at its start** (ps2mcp's `state_test`, 2026-12-04, ps2mcp 1.2.0)
+  is the emulator's too for the GIF's STAT, both VIFs' registers that the kernel sets, D_CTRL,
+  D_STAT, D0_CHCR and the timers' modes. The console differed in what nothing had set
+  (`D_STADR`, `0x7FFDFFF0` here and `0x7BFFFFF0` in ps2mcp's own runs; VIF0's ROW and COL; VIF1's
+  ITOP and TOP), in `D2_CHCR` (1, the emulator 0) and in `I_MASK` (`0x1806`, the emulator
+  `0x1802`), the last two possibly the loader's own doing.
 
 So a finding made with ps2mcp is written as a probe and recorded under ps2link.
-`../ps2mcp/scripts/start-from-ps2link` starts ps2mcp on a console running ps2link.
+`../ps2mcp/scripts/start-from-ps2link` starts ps2mcp on a console running ps2link, and from
+1.2.0 ps2mcp's `hand_over` starts ps2link from the memory card in its place.
 
 ## The probes
 
