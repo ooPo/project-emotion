@@ -96,8 +96,10 @@ record is made with, because it leaves the console in a different state, tried o
   `D2_MADR` `0x000F8A10` and `T1_MODE` `0xA82`. A probe sets what it reads under either.
 - **A program that returns from `main` isn't run under ps2link.** After `state_test` had
   exited there (2026-12-04), the next run printed nothing and ps2link's reset didn't bring it
-  back; the console wanted its button. A ps2link started by `hand_over` resets as any other
-  when nothing has exited under it. Our probes sleep at their end.
+  back; the console wanted its button. It's so under 1.6.0 and under the build of 2026 alike:
+  the IOP's side still answers ping and listens, and nothing asked of the EE happens. A
+  ps2link started by `hand_over` resets as any other when nothing has exited under it. Our
+  probes sleep at their end.
 
 **Which ps2link.** The record up to 2026-12-04 was made under ps2link 1.6.0 (2020). The card
 now holds ps2link's development build of 2026-11-24 (commit `b815f41a`, high-loading, as
