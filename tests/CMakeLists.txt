@@ -61,12 +61,14 @@ add_executable(ps2_tests
     sim/event_test.cpp
     sim/fiber_test.cpp
     sim/scheduler_test.cpp
+    target/frames_test.cpp
+    target/target_test.cpp
     vu/vector_unit_test.cpp
     vu/vu_arithmetic_test.cpp
     vu/vu_capture_test.cpp
     vu/vu_jit_test.cpp
 )
-target_link_libraries(ps2_tests PRIVATE ps2_app ps2_common ps2_machine ps2_warnings
+target_link_libraries(ps2_tests PRIVATE ps2_app ps2_common ps2_machine ps2_target ps2_warnings
                                         Catch2::Catch2WithMain)
 target_compile_definitions(ps2_tests PRIVATE
     PS2_TEST_PROGRAM_DIR="${CMAKE_CURRENT_SOURCE_DIR}/ee/programs"

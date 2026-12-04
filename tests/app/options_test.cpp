@@ -151,3 +151,11 @@ TEST_CASE("options: mistakes are refused") {
     CHECK(parse({"demo.elf", "many"}).error() == 2);
     CHECK(parse({"--help"}).error() == 0);
 }
+
+TEST_CASE("options: --target takes a port, and needs a BIOS") {
+    const auto options = parse({"--bios", "bios.bin", "--target", "19779"});
+    REQUIRE(options);
+    CHECK(options->target_port == 19779);
+    CHECK_FALSE(parse({"demo.elf", "--target", "19779"}));
+    CHECK_FALSE(parse({"--bios", "bios.bin", "--target", "70000"}));
+}

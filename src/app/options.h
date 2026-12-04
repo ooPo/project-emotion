@@ -73,6 +73,7 @@ struct Options {
     std::string_view disc_path;
     std::string_view elf_path;
     std::string_view host_path;
+    u64 target_port = 0;               // Answer ps2mcp's protocol on this port, or none
     std::string_view stop_on;          // Stop once a console line holds this
     bool console_takes_writes = false; // The IOP's console answers a write as taken whole
     // A picture taken a while after the first console line holding some text, so that runs

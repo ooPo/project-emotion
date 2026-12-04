@@ -230,6 +230,11 @@ constexpr Option table[] = {
      "BIOS's own reports none taken and its file service then drops most of a line: for "
      "programs written to print through ps2link",
      flag<&Options::console_takes_writes>},
+    {"--target", "<port>",
+     "with --bios, be a target for ps2mcp: boot to where a program can start, then answer its "
+     "protocol on this port of this computer, 19779 by its custom, for as long as it's asked "
+     "(docs/ps2mcp-target.md)",
+     positive<&Options::target_port>},
     {"--stop-on", "<text>",
      "stop once a line of the EE's or IOP's console holds <text>, the cycles a timeout",
      text<&Options::stop_on>},
@@ -385,6 +390,9 @@ std::expected<Options, int> parse_options(std::span<const std::string_view> args
     }
     if (options.reference && options.realtime) {
         return refuse("--reference and --realtime are different machines; choose one");
+    }
+    if (options.target_port != 0 && (!boot_bios || options.target_port > 65535)) {
+        return refuse("--target takes a port up to 65535, and needs --bios");
     }
     if (options.unit_costs && !options.jit) {
         return refuse("--unit-costs is the JIT's, so it can't go with --interpreter");

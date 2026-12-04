@@ -1,6 +1,7 @@
 # The emulator as a ps2mcp target
 
-A design, 2026-12-04, for step 4 of the plan agreed on 2026-12-03. Nothing here is built. It
+A design, 2026-12-04, for step 4 of the plan agreed on 2026-12-03. "Progress", at the end, says
+how much of it is built. It
 follows ps2mcp's wire protocol, version 1.0 (`../ps2mcp/docs/protocol.md`), which already has
 a place for an emulator: a target of kind 2, saying in HELLO what it can do.
 
@@ -20,11 +21,11 @@ The protocol is built into the emulator, as a third way of running it beside the
 and the window:
 
 ```
-ps2emu --bios <bios> --target [port]        (with --reference, or any other machine's options)
+ps2emu --bios <bios> --target <port>        (with --reference, or any other machine's options)
 ```
 
 It boots the BIOS to the point where `--elf` starts a program today, keeps that machine as a
-saved state in memory, and listens on the port (19779, the protocol's). The MCP server is
+saved state in memory, and listens on the port, on this computer only (19779 is the protocol's). The MCP server is
 started with `--target 127.0.0.1` and finds an emulator there.
 
 The other way, running ps2mcp's own loader inside the emulator, needs a network adapter
@@ -157,7 +158,7 @@ console interrupt handlers go on being called under a held program.
 | DEBUG | | last |
 | RUN_IOP, SEQUENCE_IOP | | not planned: a module is loaded by the IOP's kernel, which wants code of ours run on the IOP to ask it |
 | SAVESTATE | | when the protocol describes it; the machine can already |
-| DETERMINISTIC | see below | |
+| DETERMINISTIC | yes, as "Decided" says | |
 
 The identity gives the machine (`reference`, `playable` or `realtime`), the emulator's
 commit, the BIOS's `romver`, and the registers a console gives (`ee_prid` and the rest) as
@@ -192,14 +193,26 @@ Each a commit, with tests fed frames through a link in memory:
 After step 3 ps2mcp's own test programs (`../ps2mcp/console/tests/`) are a check from
 outside: each should end in the emulator as its notes say it ends on the console.
 
-## Questions
+## Decided
 
-1. **Sequences run by the EE,** as proposed, or made from outside first to have something
-   sooner?
-2. **DETERMINISTIC.** A program run from idle gives the same output and the same times every
-   time. A request made while it runs lands wherever the slices have got to, which depends on
-   the host. Should the target claim the capability for the first and say so in its identity,
-   or leave it off until requests can be pinned to a guest time?
-3. **Which machine is the default** for `--target`: the playable emulator, with `--reference`
-   to ask for the other? Proposed so, since it's the one quick enough for the host's timeouts.
-4. **The watch in user mode only,** as a console's, or every mode since the emulator can?
+Naomi's answers, 2026-12-04, to the four questions this note ended with:
+
+1. **Sequences are run by the EE,** not made from outside first.
+2. **The target claims DETERMINISTIC,** and its identity says what that covers:
+   `deterministic=from_idle_or_held`. With no program running, or one held, time is stopped
+   and a request lands on the same state every time. A program run from idle gives the same
+   output and times every run. A request made while a program runs lands wherever the slices
+   have got to, which the host's timing decides: the target is as deterministic there, and the
+   state it's asked about isn't the same. A measurement that must repeat is made held or from
+   idle. Reads of memory during a run cost the guest nothing and don't change what follows.
+3. **The playable emulator is the default** for `--target`, with `--reference` for the other.
+4. **The watch is for user mode only,** as a console's.
+
+## Progress
+
+- **2026-12-04, the first piece:** `src/target/` has the frames and a target that answers
+  HELLO, PING and RESET; `--target <port>` boots to idle and serves one host at a time on the
+  loopback address. Booting takes two passes, one to find the hundredth of a second the kernel
+  reaches OSDSYS in and one to stop at its start, since a state loads only into a machine that
+  hasn't run. A machine has to be made where it stays: one moved after it was made hung a
+  tenth of a second into the boot, which wasn't looked into further.

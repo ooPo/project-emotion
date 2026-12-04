@@ -129,6 +129,11 @@ add_library(ps2_machine STATIC machine/elf.cpp machine/machine.cpp machine/overl
                                 machine/ps2.cpp)
 target_link_libraries(ps2_machine PUBLIC ps2_bus ps2_ee ps2_gs ps2_iop ps2_ipu ps2_sim ps2_vif PRIVATE ps2_warnings)
 
+# The emulator as a target of ps2mcp's (docs/ps2mcp-target.md): its protocol, answered against a
+# machine. The socket is the program's (app/target_link.cpp).
+add_library(ps2_target STATIC target/frames.cpp target/target.cpp)
+target_link_libraries(ps2_target PUBLIC ps2_machine PRIVATE ps2_warnings)
+
 find_package(SDL3 CONFIG REQUIRED)
 
 add_library(ps2_host STATIC host/audio.cpp host/window.cpp)
@@ -138,8 +143,8 @@ add_library(ps2_app STATIC app/gs_record.cpp app/input_script.cpp app/options.cp
                            app/stats.cpp app/watch.cpp)
 target_link_libraries(ps2_app PUBLIC ps2_machine PRIVATE ps2_warnings)
 
-add_executable(ps2emu app/main.cpp app/run.cpp)
-target_link_libraries(ps2emu PRIVATE ps2_app ps2_host ps2_machine ps2_warnings)
+add_executable(ps2emu app/main.cpp app/run.cpp app/target_link.cpp)
+target_link_libraries(ps2emu PRIVATE ps2_app ps2_host ps2_machine ps2_target ps2_warnings)
 if(TARGET ps2_gs_vulkan)
     target_link_libraries(ps2emu PRIVATE ps2_gs_vulkan)
 endif()

@@ -3,6 +3,7 @@
 #include "app/options.h"
 #include "app/output.h"
 #include "app/run.h"
+#include "app/target_link.h"
 #include "app/watch.h"
 #include "common/log.h"
 #include "common/types.h"
@@ -13,6 +14,7 @@
 #include "iop/host_files.h"
 #include "machine/elf.h"
 #include "machine/ps2.h"
+#include "target/target.h"
 
 #if PS2_HAS_VULKAN
 #include "gs/vulkan/gpu_drawing.h"
@@ -121,20 +123,8 @@ Ps2 make_machine(const Options& options, std::span<const u8> bios) {
     return ps2;
 }
 
-// Boots the BIOS, with whatever the options put in the machine first: the console's settings, a
-// memory card, a disc, a saved state, a program to run once the kernel is up.
-int boot_bios(const Options& options) {
-    const auto bios = read_file(options.bios_path);
-    if (!bios) {
-        std::println(stderr, "{}", bios.error());
-        return 1;
-    }
-    if (bios->size() > ps2_rom_size) {
-        std::println(stderr, "BIOS is larger than the {} byte ROM", ps2_rom_size);
-        return 1;
-    }
-    Watch watch{options};
-    Ps2 ps2 = make_machine(options, *bios);
+// Puts in the machine what the options keep in files: the console's settings and a memory card.
+void furnish(Ps2& ps2, const Options& options) {
     if (!options.config_path.empty()) {
         if (const auto saved = read_file(options.config_path);
             saved && saved->size() == ps2.cdvd.config().size()) {
@@ -149,6 +139,45 @@ int boot_bios(const Options& options) {
             ps2.sio2.memory_card().insert_blank();
         }
     }
+}
+
+// Answers ps2mcp's protocol, for as long as it's asked (docs/ps2mcp-target.md).
+int be_target(const Options& options, std::span<const u8> bios) {
+    constexpr Tick boot_limit = Tick{60} * 294'912'000 * ticks_per_ee_cycle;
+    target::Target target{[&options, bios] { return make_machine(options, bios); },
+                          options.reference  ? "reference"
+                          : options.realtime ? "realtime"
+                                             : "playable",
+                          [&options](Ps2& ps2) {
+                              furnish(ps2, options);
+                              capture_iop_console(ps2, options.console_takes_writes);
+                          }};
+    std::println(stderr, "target: booting");
+    if (!target.boot(boot_limit)) {
+        std::println(stderr, "the BIOS didn't reach OSDSYS in a minute of its time");
+        return 1;
+    }
+    return serve_target(target, static_cast<u16>(options.target_port));
+}
+
+// Boots the BIOS, with whatever the options put in the machine first: the console's settings, a
+// memory card, a disc, a saved state, a program to run once the kernel is up.
+int boot_bios(const Options& options) {
+    const auto bios = read_file(options.bios_path);
+    if (!bios) {
+        std::println(stderr, "{}", bios.error());
+        return 1;
+    }
+    if (bios->size() > ps2_rom_size) {
+        std::println(stderr, "BIOS is larger than the {} byte ROM", ps2_rom_size);
+        return 1;
+    }
+    if (options.target_port != 0) {
+        return be_target(options, *bios);
+    }
+    Watch watch{options};
+    Ps2 ps2 = make_machine(options, *bios);
+    furnish(ps2, options);
     InputScript script{options.steps};
     watch.script = script.empty() ? nullptr : &script;
     script.on_step = [&watch](std::string_view step, Tick time) {

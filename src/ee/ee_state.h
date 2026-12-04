@@ -101,6 +101,8 @@ inline constexpr u32 scratchpad_size = 16 * 1024;
 
 // One TLB entry. It maps an even and odd pair of pages, so `entry_lo` holds one word for each,
 // without the G bit. `vpn2` keeps its address bits in place.
+inline constexpr u32 fcr0_value = 0x00002E20; // FCR0, as a PS2 reads it (ee_probe.c)
+
 struct EeTlbEntry {
     u32 page_mask;
     u32 vpn2;
