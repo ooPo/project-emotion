@@ -94,10 +94,10 @@ record is made with, because it leaves the console in a different state, tried o
   the kernel, which resets the GIF and VIF1. Under ps2link the same program found `GIF_STAT`
   0 and not `0xE00`, ps2link's last GIFtag in the tag registers, `D_STAT` `0x00A00044`,
   `D2_MADR` `0x000F8A10` and `T1_MODE` `0xA82`. A probe sets what it reads under either.
-- **A program that returns from `main` isn't run under ps2link** without care: after
-  `state_test` had exited there (2026-12-04, ps2link started by `hand_over`), the next run
-  printed nothing and ps2link's reset didn't bring it back; the console wanted its button.
-  Whether the exit or the hand-over was the cause isn't known. Our probes sleep at their end.
+- **A program that returns from `main` isn't run under ps2link.** After `state_test` had
+  exited there (2026-12-04), the next run printed nothing and ps2link's reset didn't bring it
+  back; the console wanted its button. A ps2link started by `hand_over` resets as any other
+  when nothing has exited under it. Our probes sleep at their end.
 
 So a finding made with ps2mcp is written as a probe and recorded under ps2link.
 `../ps2mcp/scripts/start-from-ps2link` starts ps2mcp on a console running ps2link, and from
