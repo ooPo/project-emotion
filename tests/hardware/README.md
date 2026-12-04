@@ -58,6 +58,29 @@ position worked out from the FIFO counts, not the counts). A probe that seems to
 answers to the same input has a fault of its own: the IPU probe once fed DMA from a buffer still
 in the data cache, so each suite's first test read whatever memory held before.
 
+### ps2link for the record, ps2mcp for questions
+
+The answers in `results/` are recorded with the console started by ps2link. ps2mcp
+(`../ps2mcp`, an MCP server with its own loader on the console) reaches the same console and
+is the better tool for a new question: a register read or a timed sequence with no program
+built, a crash returned with its registers, a program held and stepped. It isn't what the
+record is made with, because it leaves the console in a different state, tried on 2026-12-03:
+
+- **The same answers:** `depth-ramps`, `bilinear-stq`, `gif-paths`, `gif-mfifo`,
+  `ipu-bdec-intra-big` and `ipu-chains` byte for byte; `ee-timing`, `vif-vif-timing` and
+  `vu_probe`'s cycle counts within what two runs under one loader differ by.
+- **Registers nothing set** hold what ps2mcp's own screen left: `GIF_P3CNT` reads `0x41C0`
+  where ps2link leaves `0x200`, and `D8_QWC` 0 where the record has `0x691B`.
+- **The IOP has no sound module,** so the SPU2's registers raise bus errors
+  ([iop-hardware.md](../../docs/hardware/iop-hardware.md#open)): `iop-timing` hangs the console
+  on its SPU2 read, and the `iop-spu` suites would fault.
+- **The GS's display registers trap.** ps2mcp watches them through the TLB, so a write to
+  PMODE, DISPFB or DISPLAY takes an exception first, and the kernel's mapping above
+  `0x12002000` is gone.
+
+So a finding made with ps2mcp is written as a probe and recorded under ps2link.
+`../ps2mcp/scripts/start-from-ps2link` starts ps2mcp on a console running ps2link.
+
 ## The probes
 
 | Script | Program | Measures | Input | Emulator side | Results |

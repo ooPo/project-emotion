@@ -47,7 +47,7 @@ each of which wrote these again. A search for an arithmetic rule now goes:
 
 | File | What it is | What it showed |
 |---|---|---|
-| `2026-12-03/ps2mcp/vu_start_timing.c` | A program for the console that times VU1 from its start to seeing it stop, as `tests/hardware/vu_probe.c` does, 16 times back to back, after rewriting VU1's memory, after a `host:` write, and after 17 ms | Under ps2mcp: 44 cycles every time but the first after a `printf`, which is 30 to 36 more, one instruction cache miss; a `host:` write and a vertical blank add nothing. The very first start is never seen busy: the program ends before the cold loop's first poll. So `vu_probe`'s 50 to 100 extra cycles under ps2mcp aren't a slower VU or a slower loop; not yet run under ps2link |
+| `2026-12-03/ps2mcp/vu_start_timing.c` | A program for the console that times VU1 from its start to seeing it stop, as `tests/hardware/vu_probe.c` does, 16 times back to back, after rewriting VU1's memory, after a `host:` write, and after 17 ms | Under ps2mcp: 44 cycles every time but the first after a `printf`, which is 30 to 36 more, one instruction cache miss; a `host:` write and a vertical blank add nothing. The very first start is never seen busy: the program ends before the cold loop's first poll. Under ps2link the same, number for number. And `vu_probe` itself, run again under ps2link, counts what it counts under ps2mcp: the 50 to 100 cycles more than `vu-hazards`' record are the probe's, whose loop grew on 2026-11-21 and 11-25 after that record was made on 11-10, and not the loader's |
 
 ## 2026-12-03 (docs/hardware/gs-hardware.md, "Lines")
 

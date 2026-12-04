@@ -540,10 +540,11 @@ What isn't known or isn't compared yet:
 - **The SIF's own latency,** which the round trips above can't see below about 1,000 EE cycles;
   timing it would need the two CPUs' clocks compared directly. The SIF's FIFO depth and tag rules
   are unverified.
-- **What makes the SPU2's registers answer.** With the IOP reset and no sound module loaded, a
-  read of `0xBF90019A` raises a data bus error; the bus registers at `0xBF801404`, `0xBF80140C`
-  and `0xBF801414` then differ from what LIBSD writes. Which write matters hasn't been tried, and
-  the emulator answers either way ([discoveries.md](../discoveries.md)).
+- **The SPU2's bus registers.** With the IOP reset and no sound module loaded, the SPU2's
+  registers raise data bus errors until `0xBF900000` is written to `0xBF801404`; `0xBF900800`
+  and up presumably wait for `0xBF80140C`, which wasn't tried. The emulator has neither the
+  registers nor the bus errors, and answers from reset
+  ([discoveries.md](../discoveries.md)).
 - **`DMACINTEN`'s reset value,** and whether the SIF needs its SBUS interrupts.
 - **The timers' gates,** which aren't modelled.
 - **The CDVD's writes to `0x1F402006` and `0x1F40203A`,** whose purpose isn't known.

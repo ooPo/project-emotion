@@ -229,19 +229,20 @@ result was always waiting, and the IOP drained it forever
 after probing `rom1:DVDID`. That's the first time OSDSYS has asked for graphics
 hardware, and it goes through the vector path rather than straight to the GIF.
 
-### The SPU2's registers aren't there until something sets up its bus
+### The SPU2 sits at the PlayStation's address until its bus register is written
 
-*Observed,* 2026-12-03, not yet narrowed. `iop-timing`'s read of the first core's attributes at
+*Measured,* 2026-12-03, through ps2mcp. `iop-timing`'s read of the first core's attributes at
 `0xBF90019A` reads normally when the console was started by ps2link, and raises a data bus error
-(Cause `0x1000001C`) when it was started by ps2mcp. ps2mcp resets the IOP with an empty argument
-and loads only the network's modules, so nothing has run LIBSD's setup. The bus registers then
-read `0xBF801404` = `0x1F801DA8`, `0xBF80140C` = `0x1F400010` and `0xBF801414` = `0x200931E1`,
-where PS2SDK's LIBSD writes `0xBF900000`, `0xBF900800` and `0x200B31E1`; DPCR (`0xBF8010F0`) and
-DPCR2 (`0xBF801570`) have the SPU2's channels off, `0x0777FF77` and `0x0777FFF7`. Which of those
-writes makes the registers answer hasn't been tried. The emulator answers at that address
-whatever the bus registers hold. Under ps2mcp the same read hung the console when the module was
-loaded by an EE program: 8,192 faults, each printed by PS2SDK's ioptrap in the exception's own
-context.
+(Cause `0x1000001C`) when it was started by ps2mcp, which resets the IOP with an empty argument
+and loads only the network's modules, so no sound module has run. In that state the bus
+register at `0xBF801404` reads `0x1F801DA8`, inside the PlayStation's SPU's addresses. Writing
+`0xBF900000` to it, the first write of PS2SDK's LIBSD's setup and nothing else, makes
+`0xBF90019A` and the second core's `0xBF90059A` answer; the register reads back `0x1F900000`.
+`0xBF900800` still faults, with `0xBF80140C` at `0x1F400010` where LIBSD writes `0xBF900800`:
+that second write wasn't tried. The emulator has neither the bus registers nor bus errors on
+the IOP, and answers at `0xBF900000` from reset. Under ps2mcp the faulting read hung the console
+when the module was loaded by an EE program: 8,192 faults, each printed by PS2SDK's ioptrap in
+the exception's own context.
 
 ### The SIF's latency hides behind the IOP
 
