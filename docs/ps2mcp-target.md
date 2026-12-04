@@ -186,9 +186,12 @@ Each a commit, with tests fed frames through a link in memory:
    and `output` work against the emulator.
 4. SEQUENCE and CALL, run by the EE.
 5. SCREENSHOT, DISPLAY, PAD.
-6. `scripts/side-by-side`: one question to both targets through ps2mcp's Python session, and
-   the two answers compared. It needs `../ps2mcp` installed, and is used by hand, not by
-   `scripts/check`.
+6. Side by side. As first written this was a script putting one question to both targets
+   through ps2mcp's Python session. A console takes one host at a time, though, and ps2mcp's
+   server is the one that has it, so a script of ours can't ask the console while the server
+   is up. What's built is `scripts/target`, which starts the emulator as a target, and the
+   way to set the two side by side is a second ps2mcp server for it beside the console's
+   ("Using it", below): the same tool, asked twice.
 7. The debugger.
 
 After step 3 ps2mcp's own test programs (`../ps2mcp/console/tests/`) are a check from
@@ -208,6 +211,25 @@ Naomi's answers, 2026-12-04, to the four questions this note ended with:
    idle. Reads of memory during a run cost the guest nothing and don't change what follows.
 3. **The playable emulator is the default** for `--target`, with `--reference` for the other.
 4. **The watch is for user mode only,** as a console's.
+
+## Using it
+
+```
+scripts/target                      # the playable emulator, on port 19779
+scripts/target --reference          # the reference: every timing measured, and slow
+```
+
+Then ps2mcp's server with `--target 127.0.0.1` and `--root` this folder, so that `host:`
+files and programs are found where they are for the console. For Claude Code, beside the
+console's server:
+
+```
+claude mcp add ps2mcp-emotion -- ../ps2mcp/.venv/bin/ps2mcp --target 127.0.0.1 --root "$PWD"
+```
+
+A question for the console goes to `ps2mcp`'s tools and the same one for the emulator to
+`ps2mcp-emotion`'s. The loader rule stands (`tests/hardware/README.md`): this is for asking,
+and suites are recorded under ps2link.
 
 ## Progress
 

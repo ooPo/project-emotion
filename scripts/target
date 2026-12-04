@@ -1,0 +1,48 @@
+#!/usr/bin/env python3
+"""Starts the emulator as a target for ps2mcp (docs/ps2mcp-target.md).
+
+usage: target [--port <n>] [--reference] [--gpu] [ps2emu's options ...]
+
+Boots the BIOS to where a program can start and answers ps2mcp's protocol on a port of this
+computer, 19779 unless another is given, until it's stopped. ps2mcp's server is then started
+with `--target 127.0.0.1`, or `--target 127.0.0.1:<n>` for another port.
+
+It runs the playable emulator, or the reference with --reference, which is slow. It draws on
+the CPU unless --gpu is given: each program starts in a new machine, and one that draws on the
+GPU takes the longest to make. Anything else is passed to ps2emu as it is, such as --memcard.
+The build is the release one, or the one PS2EMU_BUILD names.
+"""
+
+import os
+import pathlib
+import sys
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+BUILD = os.environ.get("PS2EMU_BUILD", "release")
+EMULATOR = ROOT / f"build/{BUILD}/src/ps2emu"
+BIOS = ROOT / "bios/SCPH-39001_BIOS_V7_USA_160.BIN"
+
+
+def main():
+    arguments = sys.argv[1:]
+    if "--help" in arguments or "-h" in arguments:
+        sys.exit(__doc__)
+    port = "19779"
+    if "--port" in arguments:
+        at = arguments.index("--port")
+        if at + 1 == len(arguments):
+            sys.exit("--port takes a number")
+        port = arguments[at + 1]
+        del arguments[at:at + 2]
+    drawing = [] if "--gpu" in arguments or "--reference" in arguments else ["--software-gs"]
+    arguments = [argument for argument in arguments if argument != "--gpu"]
+    for needed in (EMULATOR, BIOS):
+        if not needed.exists():
+            sys.exit(f"{needed.relative_to(ROOT)} is needed")
+    os.chdir(ROOT)
+    os.execv(EMULATOR, [str(EMULATOR), "--bios", str(BIOS), "--target", port, *drawing,
+                        *arguments])
+
+
+if __name__ == "__main__":
+    main()
