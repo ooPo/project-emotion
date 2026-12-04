@@ -290,6 +290,40 @@ What was tried, and how it got here:
   done or that later ones replaced: the PS2 as a network, the EE running ahead, the graphics
   domain's time, rethinking time, and the work towards real time.
 
+## Sources and credits
+
+The code is this project's own, and most of what it does was measured on the console here.
+Not all of it: some facts, tables and models came from other people's work, and the source
+says so where each is used.
+
+- **[PS2SDK](https://github.com/ps2dev/ps2sdk) and gsKit**, from the ps2dev community, under
+  the Academic Free License 2.0. Every probe is built with them and run through
+  [ps2link](https://github.com/ps2dev/ps2link). Three of the recorded suites (`frame-teapot`,
+  `frame-cube` and `frame-vu1`) are the frames PS2SDK's own samples draw, so they hold those
+  samples' models and textures, as does the picture of the VU1 sample at the top of this page.
+  Those remain PS2SDK's, under its licence.
+- **ps2tek**, for how the machine is put together where nothing here measured it: which
+  interrupt lines reach the EE's Cause register, the IOP's interrupt numbers, the memory
+  set-up registers the BIOS polls, and the values the pad's interface answers with.
+- **psx-spx**, the PlayStation's specifications, for what the SPU2 shares with the first
+  PlayStation's sound chip: the Gaussian interpolation table, its formula and the noise
+  generator.
+- **[PCSX2](https://github.com/PCSX2/pcsx2)**, for values this project had no way to measure
+  at the time: the disc drive's speeds and read parameters, the layout of a disc's table of
+  contents, the GS's identity numbers, a memory card command's answer, and the shape of the
+  SPU2's reverb. Several have since been held to the console. The rule for which pixels make
+  an antialiased triangle's fringe was taken from reading its software renderer, written
+  afresh and then held to the console; [the comparison](docs/hardware/pcsx2-compared.md) says
+  how, and that it was the one time.
+- **[ps2autotests](https://github.com/unknownbrackets/ps2autotests)**, whose recorded console
+  results settled several details of the EE's floating point and multimedia instructions and
+  of the GS's signals.
+- **Sony's manuals** for the EE, the VUs and the GS, as the starting point the measurements
+  then correct.
+
+No code was copied from any of them. The Gaussian table is the one block of data taken whole.
+
 ## Licence
 
-BSD 3-Clause; see [LICENSE](LICENSE).
+BSD 3-Clause; see [LICENSE](LICENSE). The three suites and the picture named above are
+PS2SDK's material and stay under the Academic Free License 2.0.
