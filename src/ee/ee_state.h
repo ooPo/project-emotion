@@ -51,6 +51,24 @@ inline constexpr u32 cause_bd = 1u << 31;
 // What Cause holds of these from reset, measured: BD2, bit 30, and CE, bits 28 and 29, all set.
 // CE changes only when a coprocessor is unusable; nothing here raises what would change BD2.
 inline constexpr u32 cause_at_reset = 7u << 28;
+// The second level's part of Cause: BD2, and EXC2, which a breakpoint sets to 3.
+inline constexpr u32 cause_bd2 = 1u << 30;
+inline constexpr u32 cause_exc2_mask = 7u << 16;
+inline constexpr u32 cause_exc2_debug = 3u << 16;
+
+// BPC, the breakpoint control register, and where the others are in EeState::debug, which is
+// indexed by the low three bits of MFBPC's and its kin's encodings.
+namespace bpc {
+inline constexpr unsigned control = 0, iab = 2, iabm = 3, dab = 4, dabm = 5, dvb = 6, dvbm = 7;
+inline constexpr u32 iae = 1u << 31; // The instruction breakpoint is on
+inline constexpr u32 dre = 1u << 30; // The data breakpoint, for loads
+inline constexpr u32 dwe = 1u << 29; // and for stores
+inline constexpr u32 dve = 1u << 28; // and only for a value
+inline constexpr u32 iue = 1u << 26, ise = 1u << 25, ike = 1u << 24, ixe = 1u << 23;
+inline constexpr u32 due = 1u << 21, dse = 1u << 20, dke = 1u << 19, dxe = 1u << 18;
+inline constexpr u32 bed = 1u << 15; // No breakpoint raises anything
+inline constexpr u32 dwb = 1u << 2, drb = 1u << 1, iab_hit = 1u << 0; // What was hit
+} // namespace bpc
 
 // Status.IM and Cause.IP share these positions.
 inline constexpr u32 interrupt_mask = cause_ip2 | cause_ip3 | cause_ip7;

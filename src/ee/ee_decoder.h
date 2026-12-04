@@ -299,6 +299,32 @@ enum class EeOp : u16 {
 #undef X
 };
 
+// Whether an instruction loads from memory, or stores to it, at its base register plus its
+// offset. The coprocessors' are included.
+constexpr bool ee_op_loads(EeOp op) {
+    // clang-format off
+    switch (op) {
+    case EeOp::Lb: case EeOp::Lbu: case EeOp::Lh: case EeOp::Lhu: case EeOp::Lw: case EeOp::Lwu:
+    case EeOp::Ld: case EeOp::Lwl: case EeOp::Lwr: case EeOp::Ldl: case EeOp::Ldr: case EeOp::Lq:
+    case EeOp::Lwc1: case EeOp::Lqc2:
+        return true;
+    default:
+        return false;
+    }
+    // clang-format on
+}
+constexpr bool ee_op_stores(EeOp op) {
+    // clang-format off
+    switch (op) {
+    case EeOp::Sb: case EeOp::Sh: case EeOp::Sw: case EeOp::Sd: case EeOp::Swl: case EeOp::Swr:
+    case EeOp::Sdl: case EeOp::Sdr: case EeOp::Sq: case EeOp::Swc1: case EeOp::Sqc2:
+        return true;
+    default:
+        return false;
+    }
+    // clang-format on
+}
+
 // Whether an instruction is a branch or a jump: anything with a delay slot.
 constexpr bool ee_op_branches(EeOp op) {
     // clang-format off

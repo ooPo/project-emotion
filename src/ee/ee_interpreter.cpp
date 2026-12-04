@@ -382,6 +382,27 @@ void EeInterpreter::step(EeState& state) {
         return;
     }
 
+    const bool armed = ee_breakpoints_armed(state);
+    if (armed) [[unlikely]] {
+        if (std::exchange(value_hit_, false) || value_hit_after_ != 0) {
+            // The value of a load some instructions back: measured, two more run after a load
+            // that wasn't in a delay slot, and none after one that was.
+            if (value_hit_after_ == 0) {
+                take_breakpoint(state, address, in_delay_slot, cop0::bpc::drb);
+                return;
+            }
+            --value_hit_after_;
+            value_hit_ = true;
+        }
+        if (ee_instruction_breakpoint(state, address)) {
+            value_hit_ = false;
+            take_breakpoint(state, address, in_delay_slot, cop0::bpc::iab_hit);
+            return;
+        }
+    } else {
+        value_hit_ = false;
+    }
+
     bool issued = false;
     try {
         if (address % 4 != 0) {
@@ -402,6 +423,12 @@ void EeInterpreter::step(EeState& state) {
             if (ee_op_branches(mate)) {
                 op = EeOp::Sll; // Of $zero: nothing
             }
+        }
+        bool value_after = false;
+        if (armed && data_breakpoint(state, op, in, value_after)) [[unlikely]] {
+            take_breakpoint(state, address, in_delay_slot,
+                            ee_op_stores(op) ? cop0::bpc::dwb : cop0::bpc::drb);
+            return;
         }
         if (timed_) {
             issue(state, address, timing);
@@ -427,6 +454,10 @@ void EeInterpreter::step(EeState& state) {
             return;
         }
         execute(state, op, in, address);
+        if (value_after && ee_data_breakpoint_value(state, low_word(state, in.rt()))) [[unlikely]] {
+            value_hit_ = true;
+            value_hit_after_ = in_delay_slot ? 0 : 2;
+        }
         if (timed_) {
             retire(state, timing, address, in_delay_slot);
             if ((state.perf[0] & 0x80000000) != 0) [[unlikely]] {
@@ -442,6 +473,53 @@ void EeInterpreter::step(EeState& state) {
         }
         take_ee_exception(state, guest.exception, address, in_delay_slot);
     }
+}
+
+void EeInterpreter::take_breakpoint(EeState& state, u32 address, bool in_delay_slot, u32 hit) {
+    if (timed_) {
+        spend(state, 1);
+        state.timing.exception();
+    }
+    spinning_.interrupted();
+    take_ee_breakpoint_exception(state, address, in_delay_slot, hit);
+}
+
+bool EeInterpreter::data_breakpoint(const EeState& state, EeOp op, EeInstruction in,
+                                    bool& value_after) const {
+    const bool store = ee_op_stores(op);
+    if (!store && !ee_op_loads(op)) {
+        return false;
+    }
+    u32 at = low_word(state, in.rs()) + static_cast<u32>(in.signed_immediate());
+    const bool quadword = op == EeOp::Lq || op == EeOp::Sq || op == EeOp::Lqc2 || op == EeOp::Sqc2;
+    if (quadword) {
+        at &= ~15u; // Where the access is made; an unaligned one wasn't measured
+    }
+    bool value_too = false;
+    if (!ee_data_breakpoint(state, at, store, value_too)) {
+        return false;
+    }
+    if (!value_too) {
+        return true;
+    }
+    // A value is a general register's low word: the coprocessors' weren't measured, and are let
+    // by. A store's is known before it's made, a load's only after.
+    const bool general =
+        op != EeOp::Lwc1 && op != EeOp::Swc1 && op != EeOp::Lqc2 && op != EeOp::Sqc2;
+    if (!general) {
+        return false;
+    }
+    if (!store) {
+        value_after = true;
+        return false;
+    }
+    u32 value = low_word(state, in.rt());
+    if (op == EeOp::Sb) {
+        value &= 0xFF;
+    } else if (op == EeOp::Sh) {
+        value &= 0xFFFF;
+    }
+    return ee_data_breakpoint_value(state, value);
 }
 
 const EeInterpreter::DecodedWord& EeInterpreter::fetch(EeState& state, u32 address) {

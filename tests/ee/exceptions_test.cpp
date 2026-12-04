@@ -527,3 +527,146 @@ TEST_CASE("advancing many cycles at once matches ticking each one") {
         }
     }
 }
+
+// The breakpoint registers, as tests/hardware/breakpoint_probe.c found them on a PS2. These run
+// in kernel mode, through kseg1, with the kernel's enable bits.
+namespace {
+
+constexpr u32 unmapped_data = 0xA0000000 | data_base;
+constexpr u32 debug_vector = 0x80000100;
+constexpr u32 lw(u32 rt, u32 rs, u32 offset) {
+    return i_type(0x23, rs, rt, offset);
+}
+constexpr u32 sw(u32 rt, u32 rs, u32 offset) {
+    return i_type(0x2B, rs, rt, offset);
+}
+
+void enter_kernel(Cpu& cpu) {
+    cpu.cop(cop0::status) = 0;
+    cpu.state.jump_to(unmapped_code);
+    cpu.set(4, unmapped_data);
+    cpu.bus.write<u32>(data_base, 0x11223344);
+}
+
+} // namespace
+
+TEST_CASE("an instruction breakpoint stops the instruction before it runs") {
+    Cpu cpu;
+    enter_kernel(cpu);
+    cpu.state.debug[cop0::bpc::control] = cop0::bpc::iae | cop0::bpc::ike;
+    cpu.state.debug[cop0::bpc::iab] = unmapped_code + 4 + 2; // The low two bits don't count
+    cpu.state.debug[cop0::bpc::iabm] = 0xFFFFFFFF;
+
+    cpu.run({addiu(10, 10, 1), addiu(10, 10, 1), addiu(10, 10, 1)}, 2);
+
+    CHECK(cpu.state.pc == debug_vector);
+    CHECK(cpu.reg(10) == 1);
+    CHECK(cpu.cop(cop0::error_epc) == unmapped_code + 4);
+    CHECK((cpu.cop(cop0::status) & cop0::status_erl) != 0);
+    CHECK((cpu.cop(cop0::status) & cop0::status_exl) == 0);
+    CHECK((cpu.cop(cop0::cause) & cop0::cause_exc2_mask) == cop0::cause_exc2_debug);
+    CHECK((cpu.cop(cop0::cause) & cop0::cause_bd2) == 0); // Reset's BD2 is cleared
+    CHECK((cpu.state.debug[cop0::bpc::control] & 7) == cop0::bpc::iab_hit);
+}
+
+TEST_CASE("a breakpoint needs its mode's bit, and BED clear") {
+    Cpu cpu;
+    enter_kernel(cpu);
+    cpu.state.debug[cop0::bpc::iab] = unmapped_code + 4;
+    cpu.state.debug[cop0::bpc::iabm] = 0xFFFFFFFF;
+
+    SECTION("the user mode's bit does nothing in kernel mode") {
+        cpu.state.debug[cop0::bpc::control] = cop0::bpc::iae | cop0::bpc::iue;
+    }
+    SECTION("BED turns the exception off, and nothing is marked hit") {
+        cpu.state.debug[cop0::bpc::control] = cop0::bpc::iae | cop0::bpc::ike | cop0::bpc::bed;
+    }
+    cpu.run({addiu(10, 10, 1), addiu(10, 10, 1), addiu(10, 10, 1)});
+
+    CHECK(cpu.reg(10) == 3);
+    CHECK((cpu.state.debug[cop0::bpc::control] & 7) == 0);
+}
+
+TEST_CASE("a breakpoint in a delay slot returns to the branch and sets BD2") {
+    Cpu cpu;
+    enter_kernel(cpu);
+    cpu.state.debug[cop0::bpc::control] = cop0::bpc::iae | cop0::bpc::ike;
+    cpu.state.debug[cop0::bpc::iab] = unmapped_code + 4;
+    cpu.state.debug[cop0::bpc::iabm] = 0xFFFFFFFF;
+
+    cpu.run({i_type(0x04, 0, 0, 4), addiu(10, 10, 1)}, 2);
+
+    CHECK(cpu.state.pc == debug_vector);
+    CHECK(cpu.reg(10) == 0);
+    CHECK(cpu.cop(cop0::error_epc) == unmapped_code);
+    CHECK((cpu.cop(cop0::cause) & cop0::cause_bd2) != 0);
+}
+
+TEST_CASE("a data breakpoint stops a store before it's made") {
+    Cpu cpu;
+    enter_kernel(cpu);
+    cpu.state.debug[cop0::bpc::control] = cop0::bpc::dwe | cop0::bpc::dke;
+    cpu.state.debug[cop0::bpc::dab] = unmapped_data;
+    cpu.state.debug[cop0::bpc::dabm] = 0xFFFFFFFF;
+    cpu.set(5, 0xCAFE0001);
+
+    SECTION("by its address") {
+        cpu.run({sw(5, 4, 0)}, 1);
+        CHECK(cpu.state.pc == debug_vector);
+        CHECK(cpu.cop(cop0::error_epc) == unmapped_code);
+        CHECK(cpu.bus.read<u32>(data_base) == 0x11223344);
+        CHECK((cpu.state.debug[cop0::bpc::control] & 7) == cop0::bpc::dwb);
+    }
+    SECTION("not a load, with only stores on") {
+        cpu.run({lw(10, 4, 0)}, 1);
+        CHECK(cpu.reg(10) == 0x11223344);
+    }
+    SECTION("not the next word") {
+        cpu.run({sw(5, 4, 4)}, 1);
+        CHECK(cpu.bus.read<u32>(data_base + 4) == 0xCAFE0001);
+    }
+    SECTION("by its value too, when DVE is set") {
+        cpu.state.debug[cop0::bpc::control] |= cop0::bpc::dve;
+        cpu.state.debug[cop0::bpc::dvb] = 0xCAFE0001;
+        cpu.state.debug[cop0::bpc::dvbm] = 0xFFFFFFFF;
+        cpu.run({sw(5, 4, 0)}, 1);
+        CHECK(cpu.state.pc == debug_vector);
+        CHECK(cpu.bus.read<u32>(data_base) == 0x11223344);
+    }
+    SECTION("and not another value") {
+        cpu.state.debug[cop0::bpc::control] |= cop0::bpc::dve;
+        cpu.state.debug[cop0::bpc::dvb] = 0xCAFE0002;
+        cpu.state.debug[cop0::bpc::dvbm] = 0xFFFFFFFF;
+        cpu.run({sw(5, 4, 0)}, 1);
+        CHECK(cpu.bus.read<u32>(data_base) == 0xCAFE0001);
+    }
+}
+
+TEST_CASE("a load's value is caught two instructions late, or none after a delay slot") {
+    Cpu cpu;
+    enter_kernel(cpu);
+    cpu.state.debug[cop0::bpc::control] = cop0::bpc::dre | cop0::bpc::dke | cop0::bpc::dve;
+    cpu.state.debug[cop0::bpc::dab] = unmapped_data;
+    cpu.state.debug[cop0::bpc::dabm] = 0xFFFFFFFF;
+    cpu.state.debug[cop0::bpc::dvb] = 0x11223344;
+    cpu.state.debug[cop0::bpc::dvbm] = 0xFFFFFFFF;
+    // An uncached load waits for the bus, so the steps are given room: past the exception the
+    // vector's memory is empty, and nothing more changes.
+    constexpr u64 late = 64;
+
+    SECTION("in a straight line") {
+        cpu.run({lw(10, 4, 0), addiu(11, 11, 1), addiu(11, 11, 1), addiu(11, 11, 1)}, late);
+        CHECK((cpu.cop(cop0::status) & cop0::status_erl) != 0);
+        CHECK(cpu.reg(10) == 0x11223344);
+        CHECK(cpu.reg(11) == 2);
+        CHECK(cpu.cop(cop0::error_epc) == unmapped_code + 12);
+        CHECK((cpu.state.debug[cop0::bpc::control] & 7) == cop0::bpc::drb);
+    }
+    SECTION("in a taken branch's delay slot") {
+        cpu.run({i_type(0x04, 0, 0, 2), lw(10, 4, 0), addiu(11, 11, 16), addiu(11, 11, 1)}, late);
+        CHECK((cpu.cop(cop0::status) & cop0::status_erl) != 0);
+        CHECK(cpu.reg(11) == 0);
+        CHECK(cpu.cop(cop0::error_epc) == unmapped_code + 12);
+        CHECK((cpu.cop(cop0::cause) & cop0::cause_bd2) == 0);
+    }
+}

@@ -103,7 +103,8 @@ So a finding made with ps2mcp is written as a probe and recorded under ps2link.
 | `scripts/vpu-stat-probe` | `vpu_stat_probe.c` | VPU_STAT, VIF0_STAT and D0_CHCR polled, samples kept in the scratchpad, while VIF0 takes an UNPACK (six formats, three lengths), an MSCAL, both, or NOPs, and while VU0 runs from VCALLMS; and single reads timed | none | whole emulator | `vpu-stat.out.gz` (printed lines) |
 | `scripts/fpu-probe` | `fpu_probe.c` | The EE FPU's ADD.S and SUB.S over 540 pairs of operands whose exponents differ by 0 to 26: the guard bit | none | whole emulator | `fpu.out.gz` (printed lines) |
 | `scripts/console-id` | `console_id.c` | Which console this is: the EE's PRId and FCR0, the GS's revision and ID from CSR, the BIOS's version from `rom0:ROMVER`; with `scripts/iop-probe --only drive-model` for the model's name. In [docs/hardware/README.md](../../docs/hardware/README.md) |
-| `scripts/fpu-probe --set cause` | `cause_probe.c` | Cause and Status as a handler finds them at each kind of EE exception: the codes, BD in a delay slot, and what of CE stays after a coprocessor was unusable | none | whole emulator | not recorded yet: run so far only under ps2mcp |
+| `scripts/fpu-probe --set cause` | `cause_probe.c` | Cause and Status as a handler finds them at each kind of EE exception: the codes, BD in a delay slot, and what of CE stays after a coprocessor was unusable | none | whole emulator | `ee-cause.out.gz` (printed lines) |
+| `scripts/fpu-probe --set breakpoints` | `breakpoint_probe.c` | The EE's breakpoint registers: an instruction's address, a load's or a store's, and a value, in user and kernel mode, in a delay slot, with each enable bit off in turn; what Cause, Status, ErrorEPC and BPC hold in the handler | none | whole emulator | `ee-breakpoints.out.gz` (printed lines) |
 | `scripts/ee-probe` | `ee_probe.c` | PRId, FCR0, INT0's and INT1's delays, unnamed registers, scratchpad transfers back to back and how long a DMAC access waits for one | none | by hand | printed |
 | `scripts/gif-probe` | `gif_probe.c` | The GIF's arbitration when PATH3 stops mid-IMAGE | none | by hand | printed |
 | `scripts/vif-probe` | `vif_probe.c` | What VIF1 takes of a DMA tag with TTE, mid-UNPACK | none | by hand | printed |
@@ -378,6 +379,7 @@ yet.
 | GIF packets | Every packed format and descriptor, REGLIST, IMAGE in formats 2 and 3, NLOOP 0, NREG 16, through all three paths | Matches |
 | GIF PRE | The tag's PRIM is sent in PACKED mode only, not REGLIST | Fixed |
 | EE Cause | Bits 28 to 30 are set from reset; CE changes only at a coprocessor unusable and stays; COP3's opcode is a reserved instruction | Fixed: the reset value |
+| EE breakpoints | A second-level exception before the instruction or the access; the address is the instruction's own; a load's value is caught two instructions late, none after a delay slot; ITE and DTE change nothing | Fixed: they did nothing before |
 | EE registers | PRId, FCR0, which IP bit INT0 raises; INT0 and INT1 reach the core 12 and 5 cycles late | Fixed |
 
 Still unprobed, from the census: the CDVD's N commands other than reads; the memory card's

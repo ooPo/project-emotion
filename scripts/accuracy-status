@@ -79,8 +79,9 @@ FAMILIES = {
                "on the console, each test close when within 0.1 cycles or 10%; round trips "
                "between them over the SIF, each close when its median is within 10%; and the EE "
                "FPU's additions and subtractions, bit for bit, its branches after a "
-               "compare and in another branch's delay slot, and the scratchpad channels' "
-               "address registers",
+               "compare and in another branch's delay slot, the scratchpad channels' "
+               "address registers, Cause at each kind of exception, and the breakpoint "
+               "registers",
                [["scripts/ee-timing"], ["scripts/iop-timing"], ["scripts/sif-probe"],
                 ["scripts/fpu-probe"], ["scripts/fpu-probe", "--set", "branch"],
                 ["scripts/fpu-probe", "--set", "arithmetic"],
@@ -88,9 +89,11 @@ FAMILIES = {
                 ["scripts/fpu-probe", "--set", "interleave"],
                 ["scripts/fpu-probe", "--set", "counters"],
                 ["scripts/fpu-probe", "--set", "vu0-control"],
-                ["scripts/fpu-probe", "--set", "control"]], ""),
+                ["scripts/fpu-probe", "--set", "control"],
+                ["scripts/fpu-probe", "--set", "cause"],
+                ["scripts/fpu-probe", "--set", "breakpoints"]], ""),
 }
-TIMING_SUITES = ["ee-timing", "iop-timing", "sif-latency", "fpu", "fpu-branch", "fpu-arithmetic", "spr", "spr-interleave", "perf", "vu0-control", "fcr"]
+TIMING_SUITES = ["ee-timing", "iop-timing", "sif-latency", "fpu", "fpu-branch", "fpu-arithmetic", "spr", "spr-interleave", "perf", "vu0-control", "fcr", "ee-cause", "ee-breakpoints"]
 VIF_SUITES = ["vpu-stat"]  # Kept without the vif- prefix
 
 # The suites that measure when things happen, with how many of each one's tests the playable

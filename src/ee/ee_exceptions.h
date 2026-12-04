@@ -30,6 +30,24 @@ bool ee_interrupt_pending(const EeState& state);
 // instruction being cancelled.
 void take_ee_exception(EeState& state, EeException exception, u32 address, bool in_delay_slot);
 
+// The breakpoint registers (docs/hardware/ee-hardware.md, "The breakpoint registers"), all of it
+// measured. Whether any breakpoint could raise an exception as BPC stands: only then is there
+// anything to check, and only the interpreter checks.
+inline bool ee_breakpoints_armed(const EeState& state) {
+    const u32 control = state.debug[cop0::bpc::control];
+    return (control & (cop0::bpc::iae | cop0::bpc::dre | cop0::bpc::dwe)) != 0 &&
+           (control & cop0::bpc::bed) == 0;
+}
+// Whether the instruction at `address` is the instruction breakpoint's, in the mode it's on for.
+bool ee_instruction_breakpoint(const EeState& state, u32 address);
+// Whether a load from or a store to `address` is the data breakpoint's, by address alone.
+// `value_too` says whether the value has to match as well (ee_data_breakpoint_value).
+bool ee_data_breakpoint(const EeState& state, u32 address, bool store, bool& value_too);
+bool ee_data_breakpoint_value(const EeState& state, u32 value);
+// Enters the second level of exception for a breakpoint: ERL set, the return address in
+// ErrorEPC, the vector at 0x80000100. `hit` is BPC's bit for what was hit.
+void take_ee_breakpoint_exception(EeState& state, u32 address, bool in_delay_slot, u32 hit);
+
 // Advances Count and Random by one cycle, raising the timer interrupt when Count reaches Compare.
 void tick_ee_cycle(EeState& state);
 

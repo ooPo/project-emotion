@@ -61,11 +61,17 @@ static void write_status(u32 value) {
                  :                                                                                 \
                  : "$8", "$9", "$10", "memory")
 
+// What of Cause isn't printed, being the console's history and not this program's: the
+// interrupts' bits, which come and go; BD2 and EXC2, which the last second-level exception
+// left; and CE, until this program has made a coprocessor unusable itself. A console just reset
+// has BD2 and both bits of CE set and EXC2 clear (docs/hardware/ee-hardware.md).
+static u32 hidden = 0x7007FF00;
+
 static void report(const char* what, u32 before) {
     if (seen.count == before) {
         printf("cause: %s cause nothing-raised\n", what);
     } else {
-        printf("cause: %s cause %08x\n", what, (unsigned)seen.cause);
+        printf("cause: %s cause %08x\n", what, (unsigned)(seen.cause & ~hidden));
         printf("cause: %s status %08x\n", what, (unsigned)seen.status);
     }
 }
@@ -78,7 +84,7 @@ static void a_break(const char* what) {
 
 int main(void) {
     printf("cause: starting\n");
-    printf("cause: at-start cause %08x\n", (unsigned)read_cause());
+    printf("cause: at-start cause %08x\n", (unsigned)(read_cause() & ~hidden));
     printf("cause: at-start status %08x\n", (unsigned)read_status());
 
     // Not interrupts (0) or syscalls (8). TLB modified and the misses have their own table too.
@@ -130,6 +136,7 @@ int main(void) {
     before = seen.count;
     RAISE("add.s $f0, $f0, $f0");
     write_status(status);
+    hidden = 0x4007FF00; // CE is this program's from here
     report("cop1-unusable", before);
     a_break("break-after-cop1");
 
@@ -157,7 +164,7 @@ int main(void) {
     RAISE("teq $0, $0");
     report("trap-after-cop1", before);
 
-    printf("cause: at-end cause %08x\n", (unsigned)read_cause());
+    printf("cause: at-end cause %08x\n", (unsigned)(read_cause() & ~hidden));
     printf("cause: at-end status %08x\n", (unsigned)read_status());
     printf("cause_probe finished: ok\n");
     SleepThread();

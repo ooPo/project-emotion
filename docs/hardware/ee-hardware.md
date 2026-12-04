@@ -140,15 +140,58 @@ given to the kernel for each kind of exception, keeps Cause as it finds it.
   CE alone.
 - **BD is set in a taken branch's delay slot** (`0xF0008024` for a BREAK there) and cleared by
   the next exception outside one.
-- **BD2 didn't change** through any of these. What a second-level exception does to it wasn't
-  asked; once, with a program held at its entry by ps2mcp's instruction breakpoint, Cause read
-  `0x30038024`: BD2 clear and EXC2, bits 16 to 18, at 3.
+- **BD2 and EXC2 are the second level's,** and none of these changes them: see the breakpoint
+  registers below. The probe leaves them out of what it prints, with CE until it has made a
+  coprocessor unusable itself, since a program finds in them what the console did before it.
 - **The codes** are the manual's: 2 and 3 for a TLB miss on a load and a store, 4 and 5 for
   address errors, 9 BREAK, 10 reserved instruction, 11 coprocessor unusable, 12 overflow, 13
   trap. Status inside the handler is the program's with EXL set (`0x70030C13`).
 
-The answers so far are from the console started by ps2mcp; they aren't in `results/` until
-it's run under ps2link.
+The console gives the same answers started by ps2link and by ps2mcp; ps2link's are the ones
+kept, as `ee-cause.out.gz`.
+
+### The breakpoint registers
+
+*Measured,* 2026-12-03, with `tests/hardware/breakpoint_probe.c`: 55 tests, each a few
+instructions run with one breakpoint set and a handler of the program's own at the vector.
+BPC is the control register; IAB and IABM are an instruction's address and its mask, DAB and
+DABM a load's or a store's, DVB and DVBM the value's. A mask's set bits are the ones compared.
+
+- **The exception is of the second level.** It goes to `0x80000100` with ERL set and EXL as it
+  was (Status `0x70030C15` from user mode), the return address in ErrorEPC and EPC untouched.
+  Cause's code stays what the last first-level exception left; EXC2, bits 16 to 18, becomes 3,
+  and BD2, bit 30, is set if the instruction was in a delay slot and cleared if not. ErrorEPC
+  is then the branch's address.
+- **An instruction breakpoint** needs IAE, bit 31, and the bit of the mode the EE is in: IUE
+  26 for user, ISE 25, IKE 24 for kernel, IXE 23 with EXL set. It stops the instruction before
+  it runs, and sets BPC's bit 0. IAB's low two bits don't count.
+- **A data breakpoint** needs DRE, bit 30, for loads or DWE, bit 29, for stores, and its mode's
+  bit: DUE 21, DSE 20, DKE 19, DXE 18. It stops the access before it's made, with memory and
+  the register as they were, and sets BPC's bit 1 for a load or bit 2 for a store.
+- **The address compared is the instruction's own,** the base plus the offset, all 32 bits and
+  nothing of the access's width: a byte load of address + 1 passes a breakpoint on the word's
+  address and is stopped by one on address + 1; LWL of address + 3 likewise; a doubleword,
+  a quadword or a halfword that covers the watched address without starting there passes.
+- **With DVE, bit 28, the value must match too.** A store is still stopped before it's made.
+  A load can't be: it's made, and the exception comes before the third instruction after it,
+  with two run in between; after a load in a taken branch's delay slot it comes at once, before
+  the instruction at the branch's target. The value is the register's low word, for a byte and
+  a doubleword load alike.
+- **BED, bit 15, turns every breakpoint off,** and then nothing is marked hit in BPC. Without
+  its mode's bit a breakpoint does nothing and marks nothing either.
+- **ITE and DTE, bits 17 and 16, change nothing seen here:** the exception is raised with them
+  clear.
+- **An instruction's breakpoint comes before a data one** on the same instruction, and only
+  its bit is set.
+- **The hit bits stay** until BPC is written.
+
+***In the emulator,*** the interpreter checks them, before each instruction and before each
+load or store, only while BPC has a breakpoint on and BED clear; the JIT runs nothing of its
+own then and steps the interpreter. With ERL set none is raised.
+
+Not asked: a breakpoint while ERL is set, the supervisor's mode, an unaligned quadword's
+address, a coprocessor's load or store with a value, and the vector with BEV set. A breakpoint
+left on re-raises at the same instruction for ever, so the handler turns them off.
 
 ## Floating point
 
@@ -497,8 +540,11 @@ an instruction instead, for checking the JIT's work against the interpreter's.
 
 ## Open
 
-- **Cause's second level:** what sets and clears BD2 and EXC2, and whether a write to Cause
-  reaches CE or BD2. The emulator sets neither after reset.
+- **Why a load's value is caught two instructions late in a straight line and none after a
+  delay slot:** two cases measured, taken as they are. It may go by the pairs the core issues
+  and not by a count of instructions.
+- **Whether a write to Cause reaches CE, BD2 or EXC2,** and what the performance counters'
+  second-level exception sets there.
 - **What the registers no manual names do,** and the block at `0x1A000000`.
 - **How long a SYNC.P fetched before a loop holds it:** 4 cycles a round for loads, SYNC, MFC0
   and `add.s`, 3 for a chain of loads, 2 for a chain of `addu`, nothing for NOPs.

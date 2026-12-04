@@ -127,6 +127,23 @@ The probe takes the kernel's exception handlers for itself, and ps2mcp, whose lo
 own writes to the GS's display registers, couldn't get the EE back afterwards: the console
 needed its button.
 
+### The breakpoint registers don't need their trigger bits
+
+*Measured,* 2026-12-03. ps2mcp's debugger is built on the EE's breakpoint registers, which the
+emulator took writes to and did nothing with. A probe of 55 tests found three things its
+notes and the manual's names wouldn't lead to. ITE and DTE, the "trigger enable" bits, change
+nothing: the exception comes with them clear. A data breakpoint compares the instruction's
+own address, base plus offset, and knows nothing of the access's width, so a doubleword load
+passes a breakpoint on its upper half. And a load caught by its value is caught late, as the
+notes said, but by a different amount in a delay slot: before the third instruction after it
+in a straight line, and before the very next after a taken branch's delay slot
+([ee-hardware.md](hardware/ee-hardware.md#the-breakpoint-registers)).
+
+The console's history shows in Cause: CE keeps the last unusable coprocessor's number and
+BD2 and EXC2 the last second-level exception's, across programs, since ps2link's reset doesn't
+reset the EE. The Cause probe's first recording had them in, and would have differed on its
+next run; both probes now leave out what isn't theirs.
+
 ## Floating point
 
 The FPU's rules are in [ee-hardware.md](hardware/ee-hardware.md#floating-point), the VUs' in

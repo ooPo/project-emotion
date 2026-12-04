@@ -154,6 +154,69 @@ void take_ee_exception(EeState& state, EeException exception, u32 address, bool 
     state.jump_to((bootstrap ? bootstrap_vector_base : normal_vector_base) + vector);
 }
 
+namespace {
+
+// Which of a breakpoint's four mode bits the EE's mode now answers to: none with ERL set.
+// `user` is the user mode's bit; supervisor's, kernel's and EXL's follow it downwards.
+u32 breakpoint_mode_bit(const EeState& state, u32 user) {
+    const u32 status = state.cop0[cop0::status];
+    if ((status & cop0::status_erl) != 0) {
+        return 0;
+    }
+    if ((status & cop0::status_exl) != 0) {
+        return user >> 3;
+    }
+    switch ((status >> 3) & 3) {
+    case 2: return user;
+    case 1: return user >> 1;
+    default: return user >> 2;
+    }
+}
+
+} // namespace
+
+bool ee_instruction_breakpoint(const EeState& state, u32 address) {
+    const u32 control = state.debug[cop0::bpc::control];
+    if ((control & cop0::bpc::iae) == 0 ||
+        (control & breakpoint_mode_bit(state, cop0::bpc::iue)) == 0) {
+        return false;
+    }
+    // The address's low two bits don't count: IAB + 2 stops the instruction at IAB.
+    const u32 mask = state.debug[cop0::bpc::iabm] & ~3u;
+    return ((address ^ state.debug[cop0::bpc::iab]) & mask) == 0;
+}
+
+bool ee_data_breakpoint(const EeState& state, u32 address, bool store, bool& value_too) {
+    const u32 control = state.debug[cop0::bpc::control];
+    if ((control & (store ? cop0::bpc::dwe : cop0::bpc::dre)) == 0 ||
+        (control & breakpoint_mode_bit(state, cop0::bpc::due)) == 0) {
+        return false;
+    }
+    value_too = (control & cop0::bpc::dve) != 0;
+    // The whole address, as the instruction gives it: a byte's own, LWL's unaligned.
+    return ((address ^ state.debug[cop0::bpc::dab]) & state.debug[cop0::bpc::dabm]) == 0;
+}
+
+bool ee_data_breakpoint_value(const EeState& state, u32 value) {
+    return ((value ^ state.debug[cop0::bpc::dvb]) & state.debug[cop0::bpc::dvbm]) == 0;
+}
+
+void take_ee_breakpoint_exception(EeState& state, u32 address, bool in_delay_slot, u32 hit) {
+    constexpr u32 debug_vector = 0x100;
+    constexpr u32 bootstrap_debug_vector = 0xBFC00300; // The manual's; not measured
+    det_log::note(det_log::ee_exception, state.cycles * ticks_per_ee_cycle, 0x200 | hit, state.pc,
+                  address, in_delay_slot ? 1 : 0);
+    state.debug[cop0::bpc::control] |= hit;
+    u32& status = state.cop0[cop0::status];
+    u32& cause = state.cop0[cop0::cause];
+    state.cop0[cop0::error_epc] = in_delay_slot ? address - 4 : address;
+    cause = (cause & ~(cop0::cause_bd2 | cop0::cause_exc2_mask)) | cop0::cause_exc2_debug |
+            (in_delay_slot ? cop0::cause_bd2 : 0);
+    const bool bootstrap = (status & cop0::status_bev) != 0;
+    change_ee_counting(state, [&] { status |= cop0::status_erl; });
+    state.jump_to(bootstrap ? bootstrap_debug_vector : normal_vector_base + debug_vector);
+}
+
 void tick_ee_cycle(EeState& state) {
     ++state.cycles;
     u32& random = state.cop0[cop0::random];

@@ -212,6 +212,15 @@ private:
     bool cached_fetch(const EeTranslation& target) const;
     TraceHook trace_hook_;
     Breakpoint breakpoint_;
+    // A load whose value the data breakpoint was waiting for has been made: the exception comes
+    // before the instruction that follows this many more.
+    bool value_hit_ = false;
+    u32 value_hit_after_ = 0;
+    // Takes the second-level exception for a breakpoint, charging what an exception costs.
+    void take_breakpoint(EeState& state, u32 address, bool in_delay_slot, u32 hit);
+    // Whether the data breakpoint stops this load or store before it's made. `value_after`
+    // comes back set for a load whose value has to be looked at once it's loaded.
+    bool data_breakpoint(const EeState& state, EeOp op, EeInstruction in, bool& value_after) const;
     u32 breakpoint_address_ = 0;
     u64 elapsed_cycles_ = 0;
     u64 remaining_cycles_ = 0;
