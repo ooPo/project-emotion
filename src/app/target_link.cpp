@@ -1,9 +1,13 @@
 #include "app/target_link.h"
 
 #include <arpa/inet.h>
+#include <array>
+#include <atomic>
 #include <cerrno>
 #include <csignal>
 #include <cstring>
+#include <deque>
+#include <mutex>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
 #include <poll.h>
@@ -23,6 +27,7 @@ public:
 
     void send(const target::Frame& frame) override {
         const std::vector<u8> bytes = target::encode(frame);
+        const std::scoped_lock lock{sending_};
         std::size_t sent = 0;
         while (sent < bytes.size() && !down_) {
             const ssize_t wrote =
@@ -35,8 +40,26 @@ public:
         }
     }
 
+    // The target's own request. While the machine runs nothing else reads the socket, so the
+    // reply is read here, and what the host asks meanwhile is kept for the loop.
+    std::optional<target::Frame> ask(target::Type type, std::vector<u8> payload) override {
+        const u32 id = ++asked_;
+        send({type, 0, id, std::move(payload)});
+        for (;;) {
+            while (auto frame = reader_.next()) {
+                if ((frame->flags & target::flag_reply) != 0 && frame->id == id) {
+                    return frame;
+                }
+                waiting_.push_back(std::move(*frame));
+            }
+            if (reader_.broken() || !receive(true)) {
+                return std::nullopt;
+            }
+        }
+    }
+
     // Reads what has come, waiting for something if `wait`. False once the host has gone.
-    bool receive(target::FrameReader& reader, bool wait) {
+    bool receive(bool wait) {
         pollfd waiting{descriptor_, POLLIN, 0};
         if (::poll(&waiting, 1, wait ? -1 : 0) <= 0) {
             return !down_;
@@ -46,14 +69,29 @@ public:
         if (got == 0 || (got < 0 && errno != EINTR)) {
             down_ = true;
         } else if (got > 0) {
-            reader.feed(std::span<const u8>{bytes}.first(static_cast<std::size_t>(got)));
+            reader_.feed(std::span<const u8>{bytes}.first(static_cast<std::size_t>(got)));
         }
         return !down_;
     }
 
+    // The next frame for the target to take, of those that have come.
+    std::optional<target::Frame> next() {
+        if (!waiting_.empty()) {
+            target::Frame frame = std::move(waiting_.front());
+            waiting_.pop_front();
+            return frame;
+        }
+        return reader_.next();
+    }
+    bool broken() const { return reader_.broken(); }
+
 private:
     int descriptor_;
-    bool down_ = false;
+    std::atomic<bool> down_ = false;
+    std::mutex sending_;
+    target::FrameReader reader_;
+    std::deque<target::Frame> waiting_;
+    u32 asked_ = 0;
 };
 
 } // namespace
@@ -86,22 +124,21 @@ int serve_target(target::Target& target, u16 port) {
         }
         ::setsockopt(descriptor, IPPROTO_TCP, TCP_NODELAY, &on, sizeof(on));
         SocketLink link{descriptor};
-        target::FrameReader reader;
         target.attach(&link);
         std::println(stderr, "target: a host connected");
         // One host at a time, as a console's stub has it. With a program running, a slice of
         // its time and then whatever has been asked; with none, wait to be asked.
         bool up = true;
         while (up) {
-            up = link.receive(reader, !target.running());
-            while (const auto frame = reader.next()) {
+            up = link.receive(!target.running());
+            while (const auto frame = link.next()) {
                 target.receive(*frame);
                 if (target.closing()) {
                     up = false;
                     break;
                 }
             }
-            up = up && !reader.broken();
+            up = up && !link.broken();
             if (up && target.running()) {
                 target.run_slice();
             }

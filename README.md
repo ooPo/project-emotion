@@ -188,7 +188,7 @@ first-run screens done, the first time it runs. The last number is how many EE c
 |---|---|
 | `--reference` | The reference: on one thread, interpreted, with the EE's measured timing, exact floats, the CPU's drawing and a console's disc timing |
 | `--realtime` | The realtime machine: the playable emulator with the licences [realtime-mode.md](docs/realtime-mode.md) lists, for speed |
-| `--target <port>` | With `--bios`: be a target for ps2mcp, answering its protocol on this port of this computer ([ps2mcp-target.md](docs/ps2mcp-target.md)); so far HELLO, PING, RESET and memory |
+| `--target <port>` | With `--bios`: be a target for ps2mcp, answering its protocol on this port of this computer ([ps2mcp-target.md](docs/ps2mcp-target.md)); so far memory and running programs, with their output, files and end |
 | `--interpreter` | Interprets EE and VU code, a cycle an instruction, instead of compiling it, to find which a fault is in |
 | `--one-thread` | Runs the playable emulator's four domains on one thread, which gives the same results more slowly |
 | `--software-gs` | Draws on CPU threads instead of the GPU |

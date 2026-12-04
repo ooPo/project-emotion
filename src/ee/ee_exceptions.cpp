@@ -152,6 +152,9 @@ void take_ee_exception(EeState& state, EeException exception, u32 address, bool 
 
     const bool bootstrap = (status & cop0::status_bev) != 0;
     state.jump_to((bootstrap ? bootstrap_vector_base : normal_vector_base) + vector);
+    if (state.exception_watch != nullptr && exception != EeException::Interrupt) [[unlikely]] {
+        (*state.exception_watch)(state, static_cast<u32>(exception));
+    }
 }
 
 namespace {

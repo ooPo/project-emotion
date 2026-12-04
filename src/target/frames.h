@@ -79,6 +79,13 @@ inline constexpr u64 pad = 1u << 15;
 inline constexpr u8 space_ee = 0;
 inline constexpr u8 space_iop = 1;
 
+// FILE_OPEN's flags.
+inline constexpr u32 file_read = 1;
+inline constexpr u32 file_write = 2;
+inline constexpr u32 file_append = 4;
+inline constexpr u32 file_create = 8;
+inline constexpr u32 file_truncate = 16;
+
 inline constexpr u16 flag_reply = 1;
 inline constexpr u16 flag_event = 2;
 inline constexpr std::size_t header_size = 16;
@@ -171,6 +178,9 @@ class Link {
 public:
     virtual ~Link() = default;
     virtual void send(const Frame& frame) = 0;
+    // Makes a request of the host and waits for its reply; nothing if the host has gone.
+    // It may be called from inside a run, on whichever thread the machine has the caller on.
+    virtual std::optional<Frame> ask(Type type, std::vector<u8> payload) = 0;
 };
 
 } // namespace target

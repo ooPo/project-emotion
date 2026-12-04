@@ -150,14 +150,27 @@ int be_target(const Options& options, std::span<const u8> bios) {
                                              : "playable",
                           [&options](Ps2& ps2) {
                               furnish(ps2, options);
-                              capture_iop_console(ps2, options.console_takes_writes);
+                              // The console takes its writes, as a loader's does on a PS2.
+                              capture_iop_console(ps2, true);
                           }};
     std::println(stderr, "target: booting");
+    // What the machine prints goes to the host as well as to the log.
+    logging::set_sink(
+        [&target](logging::Level level, std::string_view tag, std::string_view message) {
+            logging::write_to_stderr(level, tag, message);
+            if (tag == "console") {
+                target.tty(0, message);
+            } else if (tag == "iop console") {
+                target.tty(1, message);
+            }
+        });
     if (!target.boot(boot_limit)) {
         std::println(stderr, "the BIOS didn't reach OSDSYS in a minute of its time");
         return 1;
     }
-    return serve_target(target, static_cast<u16>(options.target_port));
+    const int status = serve_target(target, static_cast<u16>(options.target_port));
+    logging::set_sink({});
+    return status;
 }
 
 // Boots the BIOS, with whatever the options put in the machine first: the console's settings, a

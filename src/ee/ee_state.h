@@ -4,6 +4,7 @@
 #include "ee/ee_timing.h"
 
 #include <array>
+#include <functional>
 
 // COP0 register numbers and Status fields, from the EE Core User's Manual.
 namespace cop0 {
@@ -153,6 +154,10 @@ struct EeState {
     u32 accelerated_line = no_accelerated_line;
     static constexpr u32 no_accelerated_line = 0xFFFFFFFF;
     std::array<u8, scratchpad_size> scratchpad;
+    // Told of each exception of the first level but interrupts, once it has been taken, with
+    // its EeException: for something that watches a program from outside (target/). It isn't
+    // the machine's state, and is neither saved nor reset.
+    const std::function<void(EeState&, u32 exception)>* exception_watch = nullptr;
     // The caches and the scoreboard (ee_timing.h), for an engine that charges by them.
     ee_timing::State timing;
 };

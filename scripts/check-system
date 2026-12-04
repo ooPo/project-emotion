@@ -18,6 +18,10 @@ which must read as the plain image does, the PS2 logo shown from a disc's own (d
 saved partway and resumed, the samples and the MPEG player's pictures. disc-logo-play is held to
 the reference's logo hash, as the frame is the same.
 
+The target check runs the emulator as a target of ps2mcp's (docs/ps2mcp-target.md) and speaks
+its protocol to it (scripts/target_host.py): what it says it is, its memory, and a probe run
+twice from the same state, which must print the same.
+
 The playable emulator, the checks with -play in their names, runs as it plays: four domains on
 threads, the JITs charging their own costs, drawing on the GPU where there's a Vulkan device. It
 has no hashes of its own, but is held:
@@ -51,6 +55,7 @@ import os
 import pathlib
 import re
 import shutil
+import socket
 import subprocess
 import sys
 import time
@@ -58,6 +63,7 @@ import time
 sys.dont_write_bytecode = True
 import outcome  # noqa: E402, after the line above
 import frames  # noqa: E402
+import target_host  # noqa: E402
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 BUILD = os.environ.get("PS2EMU_BUILD", "release")  # Which preset's build to run
@@ -321,6 +327,48 @@ def check_sample(sample, expected, actual):
     return check_hash(sample, value, expected, actual)
 
 
+def check_target():
+    """The emulator as a target of ps2mcp's (docs/ps2mcp-target.md): it boots, says what it is,
+    gives its memory, and runs a probe twice from the same state with the same output."""
+    program = pathlib.Path("build/fpuprobe/cause_probe.elf")
+    if not program.exists():
+        raise Skip(f"{program} is missing: scripts/fpu-probe --set cause --offline builds it")
+    with socket.socket() as chosen:  # A port nothing has
+        chosen.bind(("127.0.0.1", 0))
+        port = chosen.getsockname()[1]
+    with open(WORK / "target.log", "wb") as log:
+        # On the CPU: each program starts in a new machine, and one that draws on the GPU takes
+        # the longest to make.
+        emulator = subprocess.Popen([EMULATOR, "--bios", BIOS, "--software-gs", "--target",
+                                     str(port)], stdout=log, stderr=subprocess.STDOUT)
+    try:
+        host = target_host.Host(port, program.parent)
+        kind, _, identity = host.hello()
+        if kind != 2 or identity.get("deterministic") != "from_idle_or_held":
+            raise Failure(f"HELLO says kind {kind} and {identity}")
+        rom = (ROOT / BIOS).read_bytes()[:256]
+        if host.read(target_host.EE, 0, 0xBFC00000, len(rom)) != (0, rom):
+            raise Failure("the ROM read through the target isn't the BIOS's")
+        if host.run("no-such.elf")[0] != target_host.NOT_FOUND:
+            raise Failure("a program that isn't there wasn't NOT_FOUND")
+        runs = []
+        for _ in range(2):
+            status, printed, end = host.run(program.name, until="cause_probe finished",
+                                            timeout=120)
+            if status != 0 or end != ("until",) or "cause_probe finished: ok" not in printed:
+                raise Failure(f"the probe's run was answered {status} and ended {end}")
+            runs.append(printed)
+            if host.stop() != 0:
+                raise Failure("STOP wasn't answered OK")
+        if runs[0] != runs[1]:
+            raise Failure("the probe printed differently the second time")
+        host.close()
+        return f"{len(runs[0].splitlines())} lines, the same twice"
+    finally:
+        emulator.kill()
+        emulator.wait()
+
+
 def build_mpeg_player():
     if shutil.which("docker") is None:
         return False
@@ -460,6 +508,7 @@ def main():
         "disc-dvd-play": lambda: check_disc(play, ["--dvd"], "disc-dvd-play", expected, actual,
                                             runs=runs),
         "snapshot-play": lambda: check_snapshot(play, "snapshot-play", None, expected),
+        "target": check_target,
     }
     realtime = ["--realtime"]
     for kind, flags in [("1", one_thread), ("cut", cut), ("interp", interpreter),

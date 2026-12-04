@@ -38,7 +38,7 @@ std::string HostFiles::read_guest_string(u32 address) {
     return text;
 }
 
-s32 HostFiles::open(const std::string& name, u32 flags) {
+s32 HostFolder::open(const std::string& name, u32 flags) {
     // Guests may write host:/name as well as host:name, and both mean the served folder.
     const std::filesystem::path relative =
         std::filesystem::path{name}.relative_path().lexically_normal();
@@ -55,39 +55,32 @@ s32 HostFiles::open(const std::string& name, u32 flags) {
         return error_not_found;
     }
 
-    const s32 descriptor = next_descriptor_++;
-    files_.emplace(descriptor, std::move(file));
-    return descriptor;
+    const s32 handle = next_handle_++;
+    files_.emplace(handle, std::move(file));
+    return handle;
 }
 
-s32 HostFiles::read(s32 descriptor, u32 address, u32 size) {
-    std::vector<char> data(size);
-    std::fstream& file = files_.at(descriptor);
+std::vector<u8> HostFolder::read(s32 handle, u32 size) {
+    std::vector<u8> data(size);
+    std::fstream& file = files_.at(handle);
 
-    file.read(data.data(), size);
-    const auto count = static_cast<u32>(file.gcount());
+    file.read(reinterpret_cast<char*>(data.data()), size);
+    data.resize(static_cast<std::size_t>(file.gcount()));
     file.clear();
-
-    for (u32 i = 0; i < count; ++i) {
-        bus_.write<u8>(address + i, static_cast<u8>(data[i]));
-    }
-    return static_cast<s32>(count);
+    return data;
 }
 
-s32 HostFiles::write(s32 descriptor, u32 address, u32 size) {
-    std::vector<char> data(size);
-    for (u32 i = 0; i < size; ++i) {
-        data[i] = static_cast<char>(bus_.read<u8>(address + i));
-    }
-    std::fstream& file = files_.at(descriptor);
-    file.write(data.data(), size);
-    return file ? static_cast<s32>(size) : -1;
+s32 HostFolder::write(s32 handle, std::span<const u8> data) {
+    std::fstream& file = files_.at(handle);
+    file.write(reinterpret_cast<const char*>(data.data()),
+               static_cast<std::streamsize>(data.size()));
+    return file ? static_cast<s32>(data.size()) : -1;
 }
 
-s32 HostFiles::seek(s32 descriptor, s32 offset, s32 origin) {
+s32 HostFolder::seek(s32 handle, s32 offset, s32 origin) {
     constexpr std::ios::seekdir origins[] = {std::ios::beg, std::ios::cur, std::ios::end};
 
-    std::fstream& file = files_.at(descriptor);
+    std::fstream& file = files_.at(handle);
     file.seekg(offset, origins[std::clamp(origin, 0, 2)]);
     file.seekp(file.tellg());
     return static_cast<s32>(file.tellg());
@@ -107,33 +100,48 @@ bool HostFiles::handle(IopState& state, std::string_view module, u32 index) {
         if (!name.starts_with(prefix)) {
             return false;
         }
-        result = open(name.substr(prefix.size()), state.gpr[reg_a1]);
+        result = store_->open(name.substr(prefix.size()), state.gpr[reg_a1]);
+        if (result >= 0) {
+            open_.emplace(next_descriptor_, result);
+            result = next_descriptor_++;
+        }
         break;
     }
     case ioman_close:
         if (!is_ours(descriptor)) {
             return false;
         }
-        files_.erase(descriptor);
+        store_->close(open_.at(descriptor));
+        open_.erase(descriptor);
         break;
-    case ioman_read:
+    case ioman_read: {
         if (!is_ours(descriptor)) {
             return false;
         }
-        result = read(descriptor, state.gpr[reg_a1], state.gpr[reg_a2]);
+        const std::vector<u8> data = store_->read(open_.at(descriptor), state.gpr[reg_a2]);
+        for (u32 i = 0; i < data.size(); ++i) {
+            bus_.write<u8>(state.gpr[reg_a1] + i, data[i]);
+        }
+        result = static_cast<s32>(data.size());
         break;
-    case ioman_write:
+    }
+    case ioman_write: {
         if (!is_ours(descriptor)) {
             return false;
         }
-        result = write(descriptor, state.gpr[reg_a1], state.gpr[reg_a2]);
+        std::vector<u8> data(state.gpr[reg_a2]);
+        for (u32 i = 0; i < data.size(); ++i) {
+            data[i] = bus_.read<u8>(state.gpr[reg_a1] + i);
+        }
+        result = store_->write(open_.at(descriptor), data);
         break;
+    }
     case ioman_lseek:
         if (!is_ours(descriptor)) {
             return false;
         }
-        result = seek(descriptor, static_cast<s32>(state.gpr[reg_a1]),
-                      static_cast<s32>(state.gpr[reg_a2]));
+        result = store_->seek(open_.at(descriptor), static_cast<s32>(state.gpr[reg_a1]),
+                              static_cast<s32>(state.gpr[reg_a2]));
         break;
     default: return false;
     }

@@ -223,3 +223,24 @@ Naomi's answers, 2026-12-04, to the four questions this note ended with:
   that draws on the GPU took 21 seconds here each time, against 37 ms on the CPU, which is
   what a STOP will cost: the graphics driver's shader cache stood at its full size, and may
   not have been taking the pipelines. Not looked into.
+- **2026-12-04, programs:** RUN, STOP, the TTY, EXIT and EXCEPTION events, and `host:` files
+  over the link. ps2mcp's own session code (`../ps2mcp/src/ps2mcp/session.py`) runs its
+  `hello_ee`, `exit_test` and `crash_test` in the playable emulator and the reference: the
+  arguments arrive, the files are read and written, the exit code comes back, and the crash
+  is reported with Cause `0x70008008`, the console's value. `breakpoint_probe` run through
+  the target prints the console's 434 lines, and two runs print the same bytes. How it came
+  out against the design:
+  - A program is started by ExecPS2 as planned, the call made as if the instruction at
+    OSDSYS's entry had been a SYSCALL.
+  - A program's end is seen through a watch on the EE's exceptions: the kernel's Exit ends
+    it, and so does any other exception but one the program has asked the kernel for, with
+    SetVCommonHandler or SetVTLBRefillHandler. That stands in for "the kernel's handler is
+    still the one that was there", and needs nothing of the kernel's insides.
+  - After an EXIT or an EXCEPTION the machine stands as the program left it, to be read,
+    and the next RUN makes a new one. STOP makes the new one at once.
+  - The console takes its writes, as a loader's does: without that the BIOS's own drops most
+    of what a program prints after it has opened a file, which is the fourth of ps2mcp's
+    notes.
+  - What's printed is sent after each hundredth of a second, the EE's and the IOP's apart.
+  - `scripts/check-system`'s `target` check runs `cause_probe` twice through the target
+    with `scripts/target_host.py`, a host in a page of Python.

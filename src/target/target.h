@@ -1,11 +1,14 @@
 #pragma once
 
+#include "iop/host_files.h"
 #include "machine/ps2.h"
 #include "target/frames.h"
 
 #include <atomic>
+#include <expected>
 #include <functional>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <vector>
@@ -36,10 +39,20 @@ public:
     // Takes a frame from the host: a request is answered through the link.
     void receive(const Frame& frame);
 
-    // Whether a program is running, so that time should move.
-    bool running() const { return false; }
-    // Runs a little of the machine's time.
-    void run_slice() {}
+    // Whether a program is running and someone has asked after it lately, so that time
+    // should move.
+    bool running() const { return running_ && unasked_ < park_after; }
+    // Runs a hundredth of a second of the machine's time, and sends what came of it: what was
+    // printed, and the program's end.
+    void run_slice();
+
+    // A line the machine's console printed: `source` 0 for the EE's, 1 for the IOP's. From
+    // whichever thread printed it.
+    void tty(u8 source, std::string_view line);
+
+    // How long a program runs with nothing asked of the target before it's left standing
+    // until something is: one that never ends would keep a processor busy for ever.
+    Tick park_after = Tick{60} * 294'912'000 * ticks_per_ee_cycle;
 
     // Whether the last request was one after which the link closes, as RESET is.
     bool closing() const { return closing_; }
@@ -55,6 +68,12 @@ private:
 
     Frame hello(const Frame& request);
     Frame memory(const Frame& request, bool write);
+    Frame run(const Frame& request);
+    Frame stop(const Frame& request);
+    // A file of the host's, whole; the status says why not.
+    std::expected<std::vector<u8>, Status> fetch(std::string_view path);
+    void launch(EeState& state);
+    void watch_exception(EeState& state, u32 exception);
     // Where an address is, as the processor's kernel sees it: on a bus, or in the EE's
     // scratchpad. Nothing for an address that leads nowhere.
     struct Place {
@@ -71,6 +90,24 @@ private:
     std::atomic<bool> entry_seen_ = false;
     Link* link_ = nullptr;
     bool closing_ = false;
+
+    // The program: what it is, and how it stands.
+    std::vector<u8> program_;
+    std::vector<std::string> arguments_;
+    bool fresh_ = true;    // The machine is as it was made or loaded: no program has run in it
+    bool running_ = false; // A program has been started and hasn't ended
+    Tick unasked_ = 0;     // How long it has run since the host last asked anything
+    enum class Ended { No, Exit, Exception } ended_ = Ended::No;
+    s32 exit_code_ = 0;
+    std::vector<u8> exception_; // EXCEPTION's payload
+    // The exceptions the program has asked the kernel to send it, by code: those don't end it.
+    u32 refill_taken_ = 0;
+    u32 common_taken_ = 0;
+    std::function<void(EeState&, u32)> exception_watch_;
+
+    std::mutex printing_;
+    std::string printed_[2]; // What each console has printed since the last TTY event
+    std::optional<HostFiles> host_files_;
 };
 
 // The BIOS's version as rom0:ROMVER has it, read from the ROM's directory; empty if there's
