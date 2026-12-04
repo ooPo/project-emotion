@@ -131,7 +131,8 @@ Ps2 make_ps2(std::span<const u8> bios, Tick lookahead, Ps2Layout layout) {
     // The two channels a list in flight is fed through (machine/overlap.h): VIF1's with room
     // for a frame's list, PATH3's as long as it is.
     MachineBuilder::ChannelFlight path3_flight;
-    MachineBuilder::ChannelFlight vif1_flight{.stretched = std::size_t{1} << 19};
+    MachineBuilder::ChannelFlight vif1_flight;
+    vif1_flight.stretched = std::size_t{1} << 19;
     m.connect(dmac.gif_output, gif.paths[Gif::path3], "gif.path3", Gif::fifo_capacity,
               &path3_flight);
     m.share_input(gif.fifo_output, gif.paths[Gif::path3]);
