@@ -88,7 +88,16 @@ record is made with, because it leaves the console in a different state, tried o
   D_STAT, D0_CHCR and the timers' modes. The console differed in what nothing had set
   (`D_STADR`, `0x7FFDFFF0` here and `0x7BFFFFF0` in ps2mcp's own runs; VIF0's ROW and COL; VIF1's
   ITOP and TOP), in `D2_CHCR` (1, the emulator 0) and in `I_MASK` (`0x1806`, the emulator
-  `0x1802`), the last two possibly the loader's own doing.
+  `0x1802`). `I_MASK`'s bit 2 is ps2mcp's own: the same program under ps2link read `0x1802`.
+  `D2_CHCR` read 1 under both.
+- **ps2link leaves more of its own behind than ps2mcp does.** ps2mcp starts a program through
+  the kernel, which resets the GIF and VIF1. Under ps2link the same program found `GIF_STAT`
+  0 and not `0xE00`, ps2link's last GIFtag in the tag registers, `D_STAT` `0x00A00044`,
+  `D2_MADR` `0x000F8A10` and `T1_MODE` `0xA82`. A probe sets what it reads under either.
+- **A program that returns from `main` isn't run under ps2link** without care: after
+  `state_test` had exited there (2026-12-04, ps2link started by `hand_over`), the next run
+  printed nothing and ps2link's reset didn't bring it back; the console wanted its button.
+  Whether the exit or the hand-over was the cause isn't known. Our probes sleep at their end.
 
 So a finding made with ps2mcp is written as a probe and recorded under ps2link.
 `../ps2mcp/scripts/start-from-ps2link` starts ps2mcp on a console running ps2link, and from
