@@ -99,6 +99,20 @@ record is made with, because it leaves the console in a different state, tried o
   back; the console wanted its button. A ps2link started by `hand_over` resets as any other
   when nothing has exited under it. Our probes sleep at their end.
 
+**Which ps2link.** The record up to 2026-12-04 was made under ps2link 1.6.0 (2020). The card
+now holds ps2link's development build of 2026-11-24 (commit `b815f41a`, high-loading, as
+1.6.0 was), with 1.6.0 beside it as `PS2LINK-160.ELF`. Tried on 2026-12-04 against the record:
+
+- **The same answers:** `ipu-chains` byte for byte; the four `vif-timing` suites' memory and
+  `ee-timing`'s counts within what two runs under one ps2link differ by.
+- **Registers nothing set differ again:** `D1_TADR`, `D8_MADR` and `D8_QWC` in the
+  `vif-timing` suites, and `GIF_P3CNT`, `0x340` where 1.6.0 left `0x200`. The record keeps
+  1.6.0's, so a suite run on the console now shows those as differences.
+- **It's quicker:** the four `vif-timing` suites took 29 seconds where they took about four
+  minutes, since a write to `host:` is now one request.
+- **It asks for a file's status** when a program opens one with `fopen`, and closes the
+  connection at a reply of the wrong length. `scripts/ps2link` answers it now.
+
 So a finding made with ps2mcp is written as a probe and recorded under ps2link.
 `../ps2mcp/scripts/start-from-ps2link` starts ps2mcp on a console running ps2link, and from
 1.2.0 ps2mcp's `hand_over` starts ps2link from the memory card in its place.

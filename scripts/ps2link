@@ -34,6 +34,7 @@ CLOSE, CLOSE_REPLY = 0xBABE0121, 0xBABE0122
 READ, READ_REPLY = 0xBABE0131, 0xBABE0132
 WRITE, WRITE_REPLY = 0xBABE0141, 0xBABE0142
 LSEEK, LSEEK_REPLY = 0xBABE0151, 0xBABE0152
+GETSTAT, GETSTAT_REPLY = 0xBABE01C1, 0xBABE01C2
 
 # ps2link's open flags.
 O_WRONLY, O_RDWR, O_APPEND, O_CREAT, O_TRUNC = 0x2, 0x3, 0x100, 0x200, 0x400
@@ -84,6 +85,18 @@ class Files:
         handle = self.open_files.get(fd)
         return -1 if handle is None else os.write(handle, data)
 
+    def stat(self, name):
+        """A file's status as ps2link's reply carries it: the result, then the mode (what
+        others may do, with 0x10 for a file and 0x20 for a folder), the attributes, the size,
+        three times left at zero, and the size's upper half."""
+        try:
+            found = os.stat(self.path(name))
+        except OSError:
+            return struct.pack(">iIII24sI", -1, 0, 0, 0, b"", 0)
+        mode = found.st_mode & 7 | (0x20 if os.path.isdir(self.path(name)) else 0x10)
+        return struct.pack(">iIII24sI", 0, mode, 0, found.st_size & 0xFFFFFFFF, b"",
+                           found.st_size >> 32)
+
     def seek(self, fd, offset, whence):
         handle = self.open_files.get(fd)
         return -1 if handle is None else os.lseek(handle, offset, whence)
@@ -120,9 +133,36 @@ def serve_request(connection, files):
     elif command == LSEEK:
         fd, offset, whence = struct.unpack(">iii", body[:12])
         connection.sendall(struct.pack(">IHi", LSEEK_REPLY, 10, files.seek(fd, offset, whence)))
+    elif command == GETSTAT:
+        # ps2link of 2026 asks this when a program opens a file with fopen, and closes the
+        # connection at a reply that isn't the length it expects. 1.6.0 never asked.
+        status = files.stat(body.split(b"\0", 1)[0].decode("latin-1"))
+        connection.sendall(struct.pack(">IH", GETSTAT_REPLY, 6 + len(status)) + status)
     else:
-        # Anything else, such as a directory listing, fails. Its reply comes right after.
+        # Anything else, such as a directory listing, fails. Its reply comes right after. A
+        # ps2link of 2026 closes the connection at one whose length isn't its own reply's.
+        print(f"ps2link: a request this doesn't answer, {command:08x}", file=sys.stderr)
         connection.sendall(struct.pack(">IHi", command + 1, 10, -1))
+
+
+def listening(host):
+    try:
+        socket.create_connection((host, FILE_PORT), timeout=0.5).close()
+        return True
+    except OSError:
+        return False
+
+
+def wait_for_restart(host):
+    """Waits for ps2link to stop listening and to listen again after a reset. How long that
+    takes is the version's: 1.6.0 was back within 4 seconds, and a build of 2026 takes about
+    as long but is still listening for a moment after it's asked."""
+    start = time.monotonic()
+    while listening(host) and time.monotonic() - start < 5:
+        time.sleep(0.1)
+    while not listening(host) and time.monotonic() - start < 30:
+        time.sleep(0.2)
+    time.sleep(1)  # Its listener is up before it's ready for a program
 
 
 def main():
@@ -141,7 +181,7 @@ def main():
     console.bind(("0.0.0.0", CONSOLE_PORT))
     if options.reset:
         console.sendto(struct.pack(">IH", RESET, 6), (options.host, CONSOLE_PORT))
-        time.sleep(4)
+        wait_for_restart(options.host)
     connection = socket.create_connection((options.host, FILE_PORT), timeout=10)
     connection.settimeout(None)
 
