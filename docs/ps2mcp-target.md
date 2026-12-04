@@ -1,0 +1,205 @@
+# The emulator as a ps2mcp target
+
+A design, 2026-12-04, for step 4 of the plan agreed on 2026-12-03. Nothing here is built. It
+follows ps2mcp's wire protocol, version 1.0 (`../ps2mcp/docs/protocol.md`), which already has
+a place for an emulator: a target of kind 2, saying in HELLO what it can do.
+
+## What it's for
+
+The same question put to the console and to the emulator, by the same tool, and the answers
+set side by side. Today that takes a probe program, a recording and `scripts/fpu-probe`. With
+the emulator a target, a question asked of the console in a sitting (a register read after
+three writes, a program's output, a picture) is asked of the emulator in the same words.
+
+It doesn't replace the recorded suites. Those stay as they are: recorded under ps2link, run
+by `scripts/accuracy-status`. This is for the questions before a probe exists.
+
+## The shape
+
+The protocol is built into the emulator, as a third way of running it beside the batch run
+and the window:
+
+```
+ps2emu --bios <bios> --target [port]        (with --reference, or any other machine's options)
+```
+
+It boots the BIOS to the point where `--elf` starts a program today, keeps that machine as a
+saved state in memory, and listens on the port (19779, the protocol's). The MCP server is
+started with `--target 127.0.0.1` and finds an emulator there.
+
+The other way, running ps2mcp's own loader inside the emulator, needs a network adapter
+emulated, which was left out of the plan. It would also put the loader's changes to the
+console (its TLB trap on the GS's page, its vertical blank handler, its IOP reset) into every
+answer. Built in, the emulator is a target with no loader at all.
+
+Three parts:
+
+| Part | Where | What |
+|---|---|---|
+| The protocol | `src/target/` | Frames to and from bytes, and each request answered against a `Ps2`. Our own code, written from the protocol's description. It takes a link it's given, so tests feed it frames with no socket |
+| The link and the loop | `src/app/` | The TCP socket, and the loop below |
+| What the machine lends it | `src/ee`, `src/gs`, `src/iop` | A few small things, listed with each request below |
+
+## Time
+
+The machine's time moves only while a program runs. The loop:
+
+1. With no program running, wait for a request and answer it.
+2. With one running, run a hundredth of a second of guest time, then answer whatever
+   requests have come, and go round. Slices change no result: `--cut-steps` already holds
+   the machine to that.
+
+It runs as fast as it can and doesn't wait for the wall clock. The host's timeouts are in wall
+seconds (10 for a request, 30 for a sequence or a program by default), written for a console.
+The playable emulator is quicker than those need. The reference is far slower than a console,
+so a long program under `--reference` wants a longer `timeout` given to `run`; nothing in the
+protocol needs changing for it.
+
+A program that never ends (ours sleep at their end) would keep a core busy for ever. So once
+a program has run a minute of guest time with no request made, the loop stops running it
+until the next request comes. The minute is an option.
+
+## Starting, ending and stopping a program
+
+**Idle** is the machine as the saved state has it: the kernel up, the EE about to start
+OSDSYS, which is where `--elf` takes over now.
+
+- **RUN** for the EE reads the ELF from the host with FILE requests, as the protocol says,
+  loads it, and starts it through the kernel's ExecPS2, so that its arguments and its thread
+  are the kernel's doing as they are under a loader on a console. (`--elf` jumps to the entry
+  point with no arguments; it could then start programs the same way.)
+- **EXIT** is the kernel's Exit being reached: its argument is the code. The machine goes
+  back to idle.
+- **EXCEPTION** is an exception of the first level, other than an interrupt or a system
+  call, taken while the kernel's handler for it is still the one that was there when the
+  program started. A program that puts its own handler in, as `cause_probe` does, isn't
+  ended. The frame is the registers at that moment, read straight from the machine.
+- **STOP** and **RESET** load the saved state. Nothing of the program is left, which is more
+  than a console can promise. RESET closes the link first, as the protocol says a target does.
+
+So every program starts from the same machine, to the cycle. A console doesn't: its Cause
+alone carries the last program's history. The identity says `starts_from=saved_state`.
+
+`host:` files a program opens go to the host as FILE requests too. `HostFiles` gets a second
+backing beside its folder. Those requests are made from inside a run, on the IOP's thread in
+the playable emulator, so the link takes a lock and reads frames while it waits for its reply.
+
+## Memory
+
+READ and WRITE go through the EE's bus or the IOP's, at the address as the kernel sees it:
+kseg0 and kseg1 stripped, anything else through the TLB as it stands. A width of 1 to 16 is
+that many accesses of that width through the bus, so a hardware register sees them exactly as
+it would the EE's own; a width of 0 copies memory and touches no device. An address with
+nothing there answers BAD_ADDRESS.
+
+These are made between slices, with every domain brought to the same time first. They cost
+the guest nothing, where on a console the stub's code runs to make them. The caches aren't
+touched either: a WRITE to code is seen at once, since the emulator's caches hold no data.
+
+## Sequences
+
+This is the choice that matters most. A sequence is for measuring: the cycles between one
+access and the next. Two ways to answer it:
+
+1. **Made by the emulator from outside.** Each step is done on the bus directly. Values come
+   out right. Times don't mean anything: the cycles a step takes would be a number chosen by
+   us.
+2. **Run by the EE.** The sequence is translated into EE code (each step a few instructions,
+   REPEAT a loop, results stored to a buffer), and the EE runs it in the program's place,
+   its registers kept and put back. TIME is a read of Count. The cycles come from the same
+   timing model everything else is charged by, and none is invented.
+
+**The second is the one proposed.** CALL is then the same mechanism with the host's code in
+place of ours. The code and its results live in a page of memory of the target's own, at a
+physical address a PS2 has nothing at, reached through kseg0, so a program's memory isn't
+written. With the interrupts-off flag, Status's IE is cleared for the length of it.
+
+What it won't match is the console's overhead for a step, 61 cycles between two TIMEs there:
+the stub's code and ours differ. That's what the protocol already says to do about it: measure
+against an empty pair of TIMEs in the same sequence, on each target.
+
+The first way stays useful for one thing, the IOP: a sequence there would be answered from
+outside at first, values only, and the capability SEQUENCE_IOP left off until it's the IOP
+running it.
+
+## The picture, the display and the controller
+
+- **SCREENSHOT** with no rectangle is the frame being shown, as `--dump-frame` writes it,
+  in format 0. With a rectangle it reads the GS's memory in the storage mode asked for, as a
+  console's readback does, through the code that answers a program's own readback.
+- **DISPLAY** is the GS's privileged registers as written. The GS keeps them already; it
+  needs a bit for each that has been written and a count of the writes.
+- **PAD** sets the first port's controller, as `--press` does. The second port answers
+  UNSUPPORTED until there's a second controller. The count of polls is one the pad keeps.
+
+## The debugger, last
+
+Held means the whole machine stopped, not only the program's threads: nothing else runs, and
+time stands still. That's simpler and kinder than a console's, and it's a difference: on a
+console interrupt handlers go on being called under a held program.
+
+- **STATE, REGISTERS, EXTRA, VU0** and their setters read and write the machine directly.
+- **HALT** holds at once. **STEP** runs one instruction, or a branch and its delay slot.
+- **FLAGS** as described: hold at an exception that would have been an EXCEPTION, and hold
+  at a program's first instruction.
+- **WATCH** uses the rules measured for the breakpoint registers (`ee-hardware.md`), with
+  a second set of registers that are the target's and not the guest's, so that a program
+  using BPC itself is left alone and can't see the watch. In user mode only, as a console's.
+- **Breakpoints** are the host's, a `break` written over an instruction, and need nothing
+  from the target but holding at an exception.
+
+## What it says it can do
+
+| Capability | First | Later |
+|---|---|---|
+| MEMORY_EE, MEMORY_IOP, RUN_EE, HOST_FILES, RESET, LIVE | yes | |
+| SEQUENCE, CALL, SCREENSHOT, DISPLAY, PAD | | yes |
+| DEBUG | | last |
+| RUN_IOP, SEQUENCE_IOP | | not planned: a module is loaded by the IOP's kernel, which wants code of ours run on the IOP to ask it |
+| SAVESTATE | | when the protocol describes it; the machine can already |
+| DETERMINISTIC | see below | |
+
+The identity gives the machine (`reference`, `playable` or `realtime`), the emulator's
+commit, the BIOS's `romver`, and the registers a console gives (`ee_prid` and the rest) as
+the emulator has them.
+
+## How a console's answers will differ, by design
+
+Worth having in one place, since side by side is the point:
+
+- **No loader.** No TLB trap on the GS's page, no vertical blank handler, no resident thread.
+  The IOP is as the BIOS's boot left it, with its sound module, where ps2mcp's console has
+  reset it with nothing. In this the emulator is nearer the console under ps2link.
+- **Every program from the same state.** A console keeps what the last one left.
+- **Requests cost the guest nothing,** sequences and calls apart.
+- **Held is the whole machine.**
+
+## The order of work
+
+Each a commit, with tests fed frames through a link in memory:
+
+1. Frames, HELLO, PING, and the loop with nothing to run.
+2. Memory, both spaces.
+3. RUN, TTY, EXIT, EXCEPTION, STOP, RESET, and the host's files. From here ps2mcp's `run`
+   and `output` work against the emulator.
+4. SEQUENCE and CALL, run by the EE.
+5. SCREENSHOT, DISPLAY, PAD.
+6. `scripts/side-by-side`: one question to both targets through ps2mcp's Python session, and
+   the two answers compared. It needs `../ps2mcp` installed, and is used by hand, not by
+   `scripts/check`.
+7. The debugger.
+
+After step 3 ps2mcp's own test programs (`../ps2mcp/console/tests/`) are a check from
+outside: each should end in the emulator as its notes say it ends on the console.
+
+## Questions
+
+1. **Sequences run by the EE,** as proposed, or made from outside first to have something
+   sooner?
+2. **DETERMINISTIC.** A program run from idle gives the same output and the same times every
+   time. A request made while it runs lands wherever the slices have got to, which depends on
+   the host. Should the target claim the capability for the first and say so in its identity,
+   or leave it off until requests can be pinned to a guest time?
+3. **Which machine is the default** for `--target`: the playable emulator, with `--reference`
+   to ask for the other? Proposed so, since it's the one quick enough for the host's timeouts.
+4. **The watch in user mode only,** as a console's, or every mode since the emulator can?

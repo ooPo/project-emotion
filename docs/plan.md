@@ -148,6 +148,8 @@ the "Open" section of its page in `hardware/`.
   `--instant-disc`.
 - A report of where a stopped program is, and tracing of SIF, DMA and GIF traffic that needn't
   be added by hand.
+- The emulator as a target for ps2mcp, so a question asked of the console is asked of the
+  emulator in the same words: designed in [ps2mcp-target.md](ps2mcp-target.md), not built.
 
 **Speed** ([speed.md](speed.md) has where it stands and what was bounded):
 

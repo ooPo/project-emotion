@@ -278,6 +278,8 @@ Designs, each with its stages as built:
   the stage built, the stage taken out, and Gran Turismo 4 traced.
 - [The JIT's IR](docs/jit-ir.md): one intermediate form for the EE's and the VUs' compilers,
   with x86-64 and AArch64 back ends; and [VU1's programs, compiled whole](docs/vu-programs.md).
+- [The emulator as a ps2mcp target](docs/ps2mcp-target.md): a design, not built, for asking
+  the emulator what the console is asked, through the same tool.
 
 What was tried, and how it got here:
 
