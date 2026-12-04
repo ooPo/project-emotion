@@ -64,7 +64,7 @@ default; the exact two are what realtime is measured against, and what pulls it 
 <table>
   <tr>
     <td align="center">
-      <img src="docs/images/ps2-hardware-testing.jpg" width="640" alt="A PS2 standing beside a monitor showing a frame it drew from a recording, with a DualShock 2 and a video scaler on the desk"><br>
+      <img src="docs/images/ps2-hardware-testing.jpg" width="640" alt="A PS2 standing beside a monitor showing a picture a probe drew, with a DualShock 2 and a video scaler on the desk"><br>
       <sub>The PS2 that holds the emulator to account, running a probe over ps2link</sub>
     </td>
   </tr>
