@@ -48,6 +48,9 @@ inline constexpr u32 cause_ip2 = 1u << 10;
 inline constexpr u32 cause_ip3 = 1u << 11;
 inline constexpr u32 cause_ip7 = 1u << 15;
 inline constexpr u32 cause_bd = 1u << 31;
+// What Cause holds of these from reset, measured: BD2, bit 30, and CE, bits 28 and 29, all set.
+// CE changes only when a coprocessor is unusable; nothing here raises what would change BD2.
+inline constexpr u32 cause_at_reset = 7u << 28;
 
 // Status.IM and Cause.IP share these positions.
 inline constexpr u32 interrupt_mask = cause_ip2 | cause_ip3 | cause_ip7;

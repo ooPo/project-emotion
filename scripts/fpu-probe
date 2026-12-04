@@ -28,6 +28,8 @@ The emulator runs the reference; --jit runs the playable emulator instead.
           31 keep, written with CTC2 and read with CFC2.
   control  tests/hardware/fcr_probe.c: what each of the FPU's 32 control register numbers
           reads by CFC1, and which of them a write by CTC1 reaches.
+  cause   tests/hardware/cause_probe.c, the EE's and not the FPU's: Cause and Status as a
+          handler finds them at each kind of exception, and what of CE stays afterwards.
 """
 
 import argparse
@@ -54,7 +56,8 @@ SETS = {"fpu": ("fpu_probe", "fpu", "fpu: "), "branch": ("fpu_branch_probe", "fp
         "interleave": ("spr_interleave_probe", "spr-interleave", "spri: "),
         "counters": ("perf_probe", "perf", "perf: "),
         "vu0-control": ("vu0_control_probe", "vu0-control", "ccr: "),
-        "control": ("fcr_probe", "fcr", "fcr: ")}
+        "control": ("fcr_probe", "fcr", "fcr: "),
+        "cause": ("cause_probe", "ee-cause", "cause: ")}
 PROGRAM, NAME, PREFIX = SETS["fpu"]
 
 

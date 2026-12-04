@@ -28,5 +28,6 @@ void EeState::reset() {
     jump_to(reset_vector);
     cop0[cop0::random] = tlb_random_upper_bound;
     cop0[cop0::status] = cop0::status_erl | cop0::status_bev;
+    cop0[cop0::cause] = cop0::cause_at_reset;
     cop0[cop0::prid] = (cop0::prid_implementation << 8) | cop0::prid_revision;
 }

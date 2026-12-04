@@ -123,6 +123,15 @@ TEST_CASE("an exception in a taken branch's delay slot restarts at the branch") 
     CHECK((cpu.cop(cop0::cause) & cop0::cause_bd) != 0);
 }
 
+TEST_CASE("Cause keeps its top bits from reset through an exception") {
+    Cpu cpu;
+
+    cpu.run({syscall_op});
+
+    // A PS2's Cause reads 0x7000xxxx at any exception until a coprocessor is unusable.
+    CHECK((cpu.cop(cop0::cause) & 0xF0000000u) == 0x70000000u);
+}
+
 TEST_CASE("an untaken branch still has a delay slot") {
     Cpu cpu;
 
@@ -327,7 +336,7 @@ TEST_CASE("mtc0 respects read-only fields") {
     }
     SECTION("Cause is read-only") {
         cpu.run({mtc0(3, cop0::cause)});
-        CHECK(cpu.cop(cop0::cause) == 0);
+        CHECK(cpu.cop(cop0::cause) == cop0::cause_at_reset);
     }
     SECTION("PRId is read-only") {
         const u32 prid = cpu.cop(cop0::prid);

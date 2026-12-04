@@ -112,6 +112,21 @@ surprises on the way.
 INT1 on IP2; ps2tek has them the other way. A console sides with ps2tek: INT0 is IP2, bit 10
 ([ee-hardware.md](hardware/ee-hardware.md#interrupts)).
 
+### Cause's top bits are set from reset, and CE sticks
+
+*Measured,* 2026-12-03. ps2mcp's notes had a crash on the console reading Cause as
+`0x70008008` where the emulator gave `0x00008008`. A probe with its own handler for every kind
+of exception found the difference at the very start: Cause holds BD2 and both bits of CE from
+reset, `0x7000xxxx`, before the program has done anything. CE then changes only when a
+coprocessor is unusable, to that coprocessor's number, and keeps it through every exception
+after, though the manual defines it for that exception alone. COP3's opcode doesn't count: it's
+a reserved instruction. The emulator already kept CE that way and only lacked the reset value
+([ee-hardware.md](hardware/ee-hardware.md#cause-at-an-exception)).
+
+The probe takes the kernel's exception handlers for itself, and ps2mcp, whose loader traps its
+own writes to the GS's display registers, couldn't get the EE back afterwards: the console
+needed its button.
+
 ## Floating point
 
 The FPU's rules are in [ee-hardware.md](hardware/ee-hardware.md#floating-point), the VUs' in

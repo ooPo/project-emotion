@@ -58,7 +58,7 @@ TEST_CASE("reset sets the state the manual defines") {
     CHECK(state.pc == 0xBFC00000);
     CHECK((state.cop0[cop0::status] & cop0::status_erl) != 0);
     CHECK((state.cop0[cop0::status] & cop0::status_bev) != 0);
-    CHECK(state.cop0[cop0::cause] == 0);
+    CHECK(state.cop0[cop0::cause] == cop0::cause_at_reset); // Measured, not the manual's
     CHECK(state.cop0[cop0::config] == 0);
     CHECK(state.cop0[cop0::random] == 47);
     CHECK(state.cop0[cop0::prid] >> 8 == 0x2E);

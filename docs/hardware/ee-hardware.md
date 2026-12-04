@@ -125,6 +125,31 @@ All *manual*, and none of it the way a MIPS programmer would expect:
 - **Small slips:** `LW`'s restriction says "halfword alignment" for word alignment, and `C.LE.S`'s
   description repeats the wording for "less than".
 
+### Cause at an exception
+
+*Measured,* 2026-12-03, with `tests/hardware/cause_probe.c`: a handler of the program's own,
+given to the kernel for each kind of exception, keeps Cause as it finds it.
+
+- **Cause reads `0x7000xxxx` from reset:** BD2, bit 30, and CE, bits 28 and 29, all set. A
+  program's first look, before any exception of its own, finds `0x70008020`, the kernel's last
+  syscall.
+- **CE changes only when a coprocessor is unusable, and stays.** With FPU's bit of Status clear,
+  `add.s` leaves `0x5000802C`; with COP2's clear, `cfc2` leaves `0x6000802C`. A BREAK, a trap or
+  a TLB miss afterwards still reads 1 or 2 there, where the manual gives CE no meaning.
+- **COP3's opcode is a reserved instruction,** code 10, not a coprocessor unusable, and leaves
+  CE alone.
+- **BD is set in a taken branch's delay slot** (`0xF0008024` for a BREAK there) and cleared by
+  the next exception outside one.
+- **BD2 didn't change** through any of these. What a second-level exception does to it wasn't
+  asked; once, with a program held at its entry by ps2mcp's instruction breakpoint, Cause read
+  `0x30038024`: BD2 clear and EXC2, bits 16 to 18, at 3.
+- **The codes** are the manual's: 2 and 3 for a TLB miss on a load and a store, 4 and 5 for
+  address errors, 9 BREAK, 10 reserved instruction, 11 coprocessor unusable, 12 overflow, 13
+  trap. Status inside the handler is the program's with EXL set (`0x70030C13`).
+
+The answers so far are from the console started by ps2mcp; they aren't in `results/` until
+it's run under ps2link.
+
 ## Floating point
 
 The FPU isn't IEEE 754:
@@ -472,6 +497,8 @@ an instruction instead, for checking the JIT's work against the interpreter's.
 
 ## Open
 
+- **Cause's second level:** what sets and clears BD2 and EXC2, and whether a write to Cause
+  reaches CE or BD2. The emulator sets neither after reset.
 - **What the registers no manual names do,** and the block at `0x1A000000`.
 - **How long a SYNC.P fetched before a loop holds it:** 4 cycles a round for loads, SYNC, MFC0
   and `add.s`, 3 for a chain of loads, 2 for a chain of `addu`, nothing for NOPs.
