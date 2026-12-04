@@ -216,3 +216,10 @@ Naomi's answers, 2026-12-04, to the four questions this note ended with:
   reaches OSDSYS in and one to stop at its start, since a state loads only into a machine that
   hasn't run. A machine has to be made where it stays: one moved after it was made hung a
   tenth of a second into the boot, which wasn't looked into further.
+- **2026-12-04, memory:** READ and WRITE in both spaces. Tried against a booted playable
+  machine with its domains on threads: RAM, the scratchpad, the kernel's kuseg, and registers
+  of the EE's, the GS's, the GIF's, VIF1's and the IOP's all answer between runs. The machine
+  that was saved at idle is the one kept, so booting makes two machines, not three. Making one
+  that draws on the GPU took 21 seconds here each time, against 37 ms on the CPU, which is
+  what a STOP will cost: the graphics driver's shader cache stood at its full size, and may
+  not have been taking the pipelines. Not looked into.

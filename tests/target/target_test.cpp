@@ -35,6 +35,18 @@ struct Host {
     u32 id = 0;
 };
 
+std::vector<u8> memory_request(u8 space, u8 width, u32 address, u32 count,
+                               std::vector<u8> data = {}) {
+    Writer writer;
+    writer.put(space).put(width).put(u16{0}).put(address).put(count);
+    writer.put(std::span<const u8>{data});
+    return writer.take();
+}
+
+std::vector<u8> body_of(const Frame& reply) {
+    return {reply.payload.begin() + 4, reply.payload.end()};
+}
+
 Status status_of(const Frame& reply) {
     Reader reader{reply.payload};
     return static_cast<Status>(reader.get<s32>());
@@ -103,4 +115,59 @@ TEST_CASE("target: the BIOS's version is read from the ROM's directory") {
     std::copy(version.begin(), version.end(), rom.begin() + 0x30);
     CHECK(rom_version(rom) == "0160AC20020207");
     CHECK(rom_version(std::vector<u8>(0x40, 0)).empty());
+}
+
+TEST_CASE("target: memory is written and read, as a block and by width") {
+    Host host;
+    const std::vector<u8> bytes{1, 2, 3, 4, 5, 6, 7, 8};
+    CHECK(status_of(host.ask(Type::Write, memory_request(space_ee, 0, 0x80100000, 8, bytes))) ==
+          Status::Ok);
+    // kseg1 is the same memory, and so is a width of 4.
+    const Frame block = host.ask(Type::Read, memory_request(space_ee, 0, 0xA0100000, 8));
+    CHECK(status_of(block) == Status::Ok);
+    CHECK(body_of(block) == bytes);
+    CHECK(body_of(host.ask(Type::Read, memory_request(space_ee, 4, 0x80100004, 1))) ==
+          std::vector<u8>{5, 6, 7, 8});
+    CHECK(host.target.ps2().bus.read<u32>(0x00100000) == 0x04030201);
+}
+
+TEST_CASE("target: a hardware register takes accesses of the width asked") {
+    Host host;
+    constexpr u32 t0_count = 0x10000000;
+    CHECK(status_of(host.ask(Type::Write, memory_request(space_ee, 4, 0xB0000000, 1,
+                                                         {0x34, 0x12, 0, 0}))) == Status::Ok);
+    CHECK(host.target.ps2().bus.read<u32>(t0_count) == 0x1234);
+    CHECK(body_of(host.ask(Type::Read, memory_request(space_ee, 4, 0xB0000000, 1))) ==
+          std::vector<u8>{0x34, 0x12, 0, 0});
+    // A block isn't for devices.
+    CHECK(status_of(host.ask(Type::Read, memory_request(space_ee, 0, 0xB0000000, 4))) ==
+          Status::BadAddress);
+}
+
+TEST_CASE("target: the IOP's memory is reached in its own space") {
+    Host host;
+    CHECK(status_of(host.ask(Type::Write, memory_request(space_iop, 4, 0x80010000, 1,
+                                                         {0xEF, 0xBE, 0xAD, 0xDE}))) == Status::Ok);
+    CHECK(host.target.ps2().iop_bus.read<u32>(0x00010000) == 0xDEADBEEF);
+    CHECK(body_of(host.ask(Type::Read, memory_request(space_iop, 1, 0x00010003, 1))) ==
+          std::vector<u8>{0xDE});
+    CHECK(status_of(host.ask(Type::Read, memory_request(space_iop, 16, 0x00010000, 1))) ==
+          Status::BadRequest);
+}
+
+TEST_CASE("target: an address with nothing at it, or misaligned, is a bad address") {
+    Host host;
+    CHECK(status_of(host.ask(Type::Read, memory_request(space_ee, 4, 0xA8000000, 1))) ==
+          Status::BadAddress);
+    CHECK(status_of(host.ask(Type::Read, memory_request(space_ee, 4, 0x80100002, 1))) ==
+          Status::BadAddress);
+    // kuseg with nothing in the TLB.
+    CHECK(status_of(host.ask(Type::Read, memory_request(space_ee, 4, 0x00100000, 1))) ==
+          Status::BadAddress);
+    // The ROM isn't written.
+    CHECK(status_of(host.ask(Type::Write, memory_request(space_ee, 0, 0xBFC00000, 1, {0}))) ==
+          Status::BadAddress);
+    // And a write wants as much data as it says.
+    CHECK(status_of(host.ask(Type::Write, memory_request(space_ee, 4, 0x80100000, 2, {0}))) ==
+          Status::BadRequest);
 }

@@ -75,6 +75,10 @@ inline constexpr u64 display = 1u << 14;
 inline constexpr u64 pad = 1u << 15;
 } // namespace capability
 
+// READ's and WRITE's spaces: whose addresses.
+inline constexpr u8 space_ee = 0;
+inline constexpr u8 space_iop = 1;
+
 inline constexpr u16 flag_reply = 1;
 inline constexpr u16 flag_event = 2;
 inline constexpr std::size_t header_size = 16;

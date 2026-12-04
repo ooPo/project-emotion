@@ -81,6 +81,11 @@ public:
         return page(address).write != nullptr || page(address).watched != nullptr;
     }
 
+    // Whether anything is at `address`: memory or a device.
+    bool mapped(u32 address) const {
+        return page(address).read != nullptr || page(address).device != nullptr;
+    }
+
     // IoDevice::next_change() for the device at `address`, or never for memory or nothing.
     u64 next_change(u32 address) const {
         const IoDevice* device = page(address).device;

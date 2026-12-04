@@ -54,6 +54,14 @@ private:
     void renew(); // A new machine, at idle if there's a state for that
 
     Frame hello(const Frame& request);
+    Frame memory(const Frame& request, bool write);
+    // Where an address is, as the processor's kernel sees it: on a bus, or in the EE's
+    // scratchpad. Nothing for an address that leads nowhere.
+    struct Place {
+        Bus* bus = nullptr; // Or none, for the scratchpad
+        u32 address = 0;    // Physical, or the scratchpad's offset
+    };
+    std::optional<Place> place(u8 space, u32 address, bool write);
 
     Make make_;
     Prepare prepare_;

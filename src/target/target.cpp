@@ -1,5 +1,7 @@
 #include "target/target.h"
 
+#include "common/log.h"
+#include "ee/ee_mmu.h"
 #include "ee/ee_state.h"
 #include "iop/iop.h"
 
@@ -73,12 +75,15 @@ bool Target::boot(Tick limit) {
         }
         before -= slice;
     }
-    renew();
+    // The machine that was saved goes on from there as one that loads the state would.
+    logging::info("target", "idle at cycle {}, kept in {} bytes",
+                  ps2_->machine.latest_time() / ticks_per_ee_cycle, idle_.size());
     return true;
 }
 
 u64 Target::capabilities() const {
-    return capability::deterministic | capability::reset;
+    return capability::memory_ee | capability::memory_iop | capability::live |
+           capability::deterministic | capability::reset;
 }
 
 std::string Target::identity() {
@@ -120,6 +125,108 @@ Frame Target::hello(const Frame& request) {
     return reply_to(request, Status::Ok, body.take());
 }
 
+std::optional<Target::Place> Target::place(u8 space, u32 address, bool write) {
+    constexpr u32 physical_mask = 0x1FFFFFFF;
+    if (space == space_iop) {
+        // The IOP has no TLB: its segments are all the same memory.
+        const u32 physical = address & physical_mask;
+        return ps2_->iop_bus.mapped(physical) ? std::optional{Place{&ps2_->iop_bus, physical}}
+                                              : std::nullopt;
+    }
+    // As the kernel would reach it, whatever mode the EE is in at the moment: kseg0 and kseg1
+    // straight to memory, and the rest through the TLB as it stands.
+    EeState& state = ps2_->ee.state();
+    u32& status = state.cop0[cop0::status];
+    const u32 kept = status;
+    constexpr u32 mode = 3u << 3;
+    status &= ~(mode | cop0::status_exl | cop0::status_erl);
+    u32 hint = 0;
+    const auto found = translate_ee(state, address, write ? EeAccess::Store : EeAccess::Load, hint);
+    status = kept;
+    if (!found) {
+        return std::nullopt;
+    }
+    if (found->scratchpad) {
+        return Place{nullptr, found->address};
+    }
+    return ps2_->bus.mapped(found->address) ? std::optional{Place{&ps2_->bus, found->address}}
+                                            : std::nullopt;
+}
+
+namespace {
+
+// One access of exactly T's width, as a device sees one of the processor's own.
+template <class T> void access(Bus& bus, u32 address, bool write, u8* data) {
+    T value;
+    if (write) {
+        std::memcpy(&value, data, sizeof(T));
+        bus.write<T>(address, value);
+    } else {
+        value = bus.read<T>(address);
+        std::memcpy(data, &value, sizeof(T));
+    }
+}
+
+} // namespace
+
+Frame Target::memory(const Frame& request, bool write) {
+    Reader reader{request.payload};
+    const u8 space = reader.get<u8>();
+    const u8 width = reader.get<u8>();
+    reader.get<u16>();
+    const u32 address = reader.get<u32>();
+    const u32 count = reader.get<u32>();
+    const std::span<const u8> given = reader.rest();
+    const bool a_width = width == 0 || width == 1 || width == 2 || width == 4 || width == 8 ||
+                         (width == 16 && space == space_ee);
+    const u64 size = u64{count} * (width == 0 ? 1 : width);
+    if (!reader.ok() || !a_width || space > space_iop || size > largest_payload - sizeof(s32) ||
+        (write && given.size() != size)) {
+        return reply_to(request, Status::BadRequest);
+    }
+    if ((width != 0 && address % width != 0) || u64{address} + size > (u64{1} << 32)) {
+        return reply_to(request, Status::BadAddress);
+    }
+    std::vector<u8> data(given.begin(), given.end());
+    data.resize(size);
+
+    const u32 step = width == 0 ? 1 : width;
+    for (u64 done = 0; done < size; done += step) {
+        const u32 at = address + static_cast<u32>(done);
+        const auto where = place(space, at, write);
+        if (!where) {
+            return reply_to(request, Status::BadAddress);
+        }
+        u8* const here = data.data() + done;
+        if (where->bus == nullptr) {
+            EeState& state = ps2_->ee.state();
+            if (where->address + step > state.scratchpad.size()) {
+                return reply_to(request, Status::BadAddress);
+            }
+            u8* const pad = state.scratchpad.data() + where->address;
+            write ? std::memcpy(pad, here, step) : std::memcpy(here, pad, step);
+            continue;
+        }
+        Bus& bus = *where->bus;
+        switch (width) {
+        case 0:
+            // A block is memory's, and touches no device. A write still goes by the bus, which
+            // is how code that was compiled learns it has been written over.
+            if (bus.host(where->address) == nullptr || (write && !bus.writable(where->address))) {
+                return reply_to(request, Status::BadAddress);
+            }
+            access<u8>(bus, where->address, write, here);
+            break;
+        case 1: access<u8>(bus, where->address, write, here); break;
+        case 2: access<u16>(bus, where->address, write, here); break;
+        case 4: access<u32>(bus, where->address, write, here); break;
+        case 8: access<u64>(bus, where->address, write, here); break;
+        default: access<u128>(bus, where->address, write, here); break;
+        }
+    }
+    return write ? reply_to(request, Status::Ok) : reply_to(request, Status::Ok, std::move(data));
+}
+
 void Target::receive(const Frame& frame) {
     if (!frame.is_request() || link_ == nullptr) {
         return;
@@ -128,6 +235,8 @@ void Target::receive(const Frame& frame) {
     switch (frame.type) {
     case Type::Hello: link_->send(hello(frame)); break;
     case Type::Ping: link_->send(reply_to(frame, Status::Ok, frame.payload)); break;
+    case Type::Read: link_->send(memory(frame, false)); break;
+    case Type::Write: link_->send(memory(frame, true)); break;
     case Type::Reset:
         // The reply first, and then the link closes, as the protocol has a target do.
         link_->send(reply_to(frame, Status::Ok));
