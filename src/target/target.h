@@ -85,6 +85,10 @@ private:
     void park(EeState& state);
     // Sets Status, counting what the performance counters count by it.
     void set_status(EeState& state, u32 status);
+    Frame screenshot(const Frame& request);
+    Frame display(const Frame& request);
+    Frame pad(const Frame& request);
+    void apply_pad();
     Frame run(const Frame& request);
     Frame stop(const Frame& request);
     // A file of the host's, whole; the status says why not.
@@ -103,7 +107,11 @@ private:
     Prepare prepare_;
     std::string machine_;
     std::unique_ptr<Ps2> ps2_;
-    std::vector<u8> idle_;        // The state programs start from; empty before boot()
+    std::vector<u8> idle_; // The state programs start from; empty before boot()
+    // The first port's controller as PAD last set it, which stays through every new machine.
+    bool pad_set_ = false;
+    u16 pad_buttons_ = 0;
+    std::array<u8, 4> pad_sticks_{};
     std::unique_ptr<Memory> own_; // The target's own memory in the machine (sequence.h)
     bool parked_ = false;         // The EE is waiting there, and `kept_` is what it was at
     Kept kept_{};

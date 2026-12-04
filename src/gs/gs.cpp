@@ -808,6 +808,8 @@ void Gs::write(u32 address, unsigned, u128 value) {
         if (index < privileged_.size()) {
             gs_usage::note_privileged(index, written);
             privileged_[index] = written;
+            privileged_written_ |= 1u << index;
+            ++privileged_writes_;
         } else if (warned_(address)) {
             logging::warn("gs", "unknown register write at {:#010x}", address);
         }

@@ -169,7 +169,13 @@ TEST_CASE("target: HELLO says it's an emulator, what it can do and what it is") 
     CHECK(reader.get<u32>() == kind_emulator);
     const u64 capabilities = reader.get<u64>();
     CHECK((capabilities & capability::deterministic) != 0);
-    CHECK((capabilities & capability::run_iop) == 0);
+    constexpr u64 all = capability::memory_ee | capability::memory_iop | capability::run_ee |
+                        capability::sequence | capability::call | capability::screenshot |
+                        capability::live | capability::host_files | capability::reset |
+                        capability::display | capability::pad;
+    CHECK((capabilities & all) == all);
+    CHECK((capabilities & (capability::run_iop | capability::sequence_iop | capability::debug |
+                           capability::savestate)) == 0);
     const auto rest = reader.rest();
     const std::string identity{rest.begin(), rest.end()};
     CHECK(identity.contains("stub=Project Emotion\n"));
@@ -532,4 +538,98 @@ TEST_CASE("target: a sequence that can't be run is refused before anything is do
     Writer for_the_iop;
     for_the_iop.put(u8{1}).put(u8{0}).put(u16{0}).put(u32{64});
     CHECK(status_of(host.ask(Type::Sequence, for_the_iop.take())) == Status::Unsupported);
+}
+
+TEST_CASE("target: DISPLAY gives the GS's privileged registers as written, and which were") {
+    Host host;
+    Ps2& ps2 = host.target.ps2();
+    ps2.bus.write<u64>(0x12000000, 0x0000000000008001); // PMODE
+    ps2.bus.write<u64>(0x12000070, 0x0000000000001400); // DISPFB1
+    ps2.bus.write<u64>(0x12000070, 0x0000000000001480);
+    const Frame reply = host.ask(Type::Display);
+    Reader reader{reply.payload};
+    CHECK(static_cast<Status>(reader.get<s32>()) == Status::Ok);
+    CHECK(reader.get<u32>() == ((1u << 0) | (1u << 7)));
+    CHECK(reader.get<u32>() == 3);
+    CHECK(reader.get<u64>() == 0x8001);
+    for (int i = 1; i < 7; ++i) {
+        reader.get<u64>();
+    }
+    CHECK(reader.get<u64>() == 0x1480);
+    CHECK(reader.rest().size() == 8 * 8);
+}
+
+TEST_CASE("target: SCREENSHOT reads a rectangle of the GS's memory in the format asked") {
+    Host host;
+    Vram& vram = host.target.ps2().gs.vram();
+    vram.write_pixel(Psm::Ct32, 0x40, 640, 2, 1, 0x80332211);
+    vram.write_pixel(Psm::Ct32, 0x40, 640, 3, 1, 0x80665544);
+    const auto rectangle = [](u16 format) {
+        return Writer{}
+            .put(u32{0})
+            .put(u32{0x40})
+            .put(u16{10})
+            .put(format)
+            .put(u16{2})
+            .put(u16{1})
+            .put(u16{2})
+            .put(u16{1})
+            .take();
+    };
+    const Frame whole = host.ask(Type::Screenshot, rectangle(0x00));
+    CHECK(body_of(whole) == std::vector<u8>{2, 0, 1, 0, 0x00, 0x01, 0, 0, 0x11, 0x22, 0x33, 0x80,
+                                            0x44, 0x55, 0x66, 0x80});
+    const Frame three = host.ask(Type::Screenshot, rectangle(0x01));
+    CHECK(body_of(three) ==
+          std::vector<u8>{2, 0, 1, 0, 0x01, 0x01, 0, 0, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66});
+    CHECK(status_of(host.ask(Type::Screenshot, rectangle(0x13))) == Status::BadRequest);
+    // And with no rectangle, the frame being shown: none yet on a machine that hasn't run.
+    const Frame shown = host.ask(Type::Screenshot, Writer{}.put(u32{0}).take());
+    CHECK(status_of(shown) == Status::Ok);
+    CHECK(body_of(shown).size() >= 8);
+}
+
+TEST_CASE("target: PAD presses the first port's controller, and it stays pressed") {
+    Host host;
+    const auto pad = [](u8 port, u8 plugged, u16 buttons) {
+        return Writer{}
+            .put(port)
+            .put(plugged)
+            .put(buttons)
+            .put(u8{0x10})
+            .put(u8{0x20})
+            .put(u8{0x30})
+            .put(u8{0x40})
+            .take();
+    };
+    const auto poll = [&host] {
+        // A read of what's pressed, as a program makes one through the SIO2: the two bytes of
+        // buttons, low when down.
+        Ps2& ps2 = host.target.ps2();
+        constexpr u32 sio2 = 0x1F808200;
+        ps2.iop_bus.write<u32>(sio2 + 0x00, 5u << 8 | 5u << 18); // One command of five bytes
+        for (const u8 byte : {0x01, 0x42, 0x00, 0x00, 0x00}) {
+            ps2.iop_bus.write<u8>(sio2 + 0x60, byte);
+        }
+        ps2.iop_bus.write<u32>(sio2 + 0x68, 0x01); // Start
+        ps2.machine.run_until(ps2.machine.latest_time() + 10'000 * ticks_per_ee_cycle);
+        std::array<u8, 5> reply{};
+        for (u8& byte : reply) {
+            byte = ps2.iop_bus.read<u8>(sio2 + 0x64);
+        }
+        return static_cast<u16>(~(reply[3] | reply[4] << 8));
+    };
+    constexpr u16 cross_and_start = (1u << 14) | (1u << 3);
+    const Frame reply = host.ask(Type::Pad, pad(0, 1, cross_and_start));
+    CHECK(body_of(reply) == std::vector<u8>{1, 0, 0, 0, 0, 0, 0, 0});
+    CHECK(poll() == cross_and_start);
+    // Through a new machine, too.
+    host.start();
+    CHECK(status_of(host.ask(Type::Stop)) == Status::Ok);
+    CHECK(poll() == cross_and_start);
+    // The polls are counted, and a controller taken out has nothing pressed.
+    const Frame out = host.ask(Type::Pad, pad(0, 0, cross_and_start));
+    CHECK(body_of(out) == std::vector<u8>{1, 0, 0, 0, 1, 0, 0, 0});
+    CHECK(poll() == 0);
+    CHECK(status_of(host.ask(Type::Pad, pad(1, 1, 0))) == Status::Unsupported);
 }

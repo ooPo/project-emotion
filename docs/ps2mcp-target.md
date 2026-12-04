@@ -275,3 +275,22 @@ Naomi's answers, 2026-12-04, to the four questions this note ended with:
     as zero and raises nothing, as it does for a program in the emulator.
   - **For the IOP, nothing yet:** a sequence for it is answered UNSUPPORTED, not made from
     outside as the design had it for a start.
+- **2026-12-04, the picture, the display and the controller:** SCREENSHOT, DISPLAY and PAD.
+  ps2mcp's `display_test` runs to "0 wrong" and exits 0, and its `display` then gives the
+  registers the test says it wrote. A screenshot is the frame as `--dump-frame` writes it,
+  or a rectangle of the GS's memory in a 32, 24 or 16-bit format; the textures' formats are
+  answered BAD_REQUEST. DISPLAY's count of writes starts at a program's start. PAD sets the
+  first port's controller and counts its polls; the second port is UNSUPPORTED, and a
+  controller "taken out" is one with nothing pressed, since the machine's is always there.
+  What's set stays through every new machine. The polls are counted in the SIO2 and not the
+  pad: a saved state keeps the pad as its bytes, and a counter in it made every state saved
+  before unreadable, which the scenes' check caught.
+  - **ps2mcp's `pad_test` doesn't get as far as reading the controller.** It enables the
+    vertical blank's interrupt before it adds its handler; the interrupt is already waiting
+    in INTC_STAT, the kernel says "# INTC(2) Handler does not exist." and reaches a `break`
+    at `0x80000dc0`, which the target reports as the EXCEPTION it is. The plain emulator
+    stops at the same message with `--elf`. On a console under ps2mcp the loader's own
+    vertical blank handler is there to take it. Whether a console with no such handler does
+    what the emulator does isn't known: asking it risks a hang, so it waits to be asked for.
+  - The target hadn't been saying it could do sequences and calls: ps2mcp's `measure`
+    doesn't look. It says all it can do now, and a test holds it to that.

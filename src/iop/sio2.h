@@ -39,6 +39,9 @@ public:
     bool replies_ready() const { return replies_ready_; }
 
     Pad& pad() { return pad_; }
+    // How many times the pad has been asked what's pressed, for something watching from
+    // outside. Not the machine's state: a saved state has the pad as it was, and no more.
+    u32 pad_polls() const { return pad_polls_; }
     MemoryCard& memory_card() { return memory_card_; }
 
     std::function<void()> on_interrupt;
@@ -60,6 +63,7 @@ private:
     u32 input_block_ = 0;
     bool replies_ready_ = false;
     Pad pad_;
+    u32 pad_polls_ = 0;
     MemoryCard memory_card_;
     u32 ctrl_ = 0;
     u32 recv1_ = 0;

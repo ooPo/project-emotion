@@ -127,6 +127,8 @@ void Sio2::run_commands() {
         }
 
         if (length > 0 && sent[0] == peripheral_pad && bits(command, 1, 0) == 0) {
+            constexpr u8 read_what_is_pressed = 0x42;
+            pad_polls_ += length > 1 && sent[1] == read_what_is_pressed ? 1 : 0;
             // A device that stops answering before the transfer ends counts as missing.
             if (pad_.exchange(sent, reply) < length) {
                 missing |= 1u << index;

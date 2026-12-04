@@ -148,6 +148,7 @@ void Target::renew() {
     fresh_ = true;
     running_ = false;
     ended_ = Ended::No;
+    apply_pad();
     ps2_->ee.state().exception_watch = &exception_watch_;
     // The host: device's files are the host's, asked for over the link.
     host_files_.emplace(ps2_->iop_bus, std::make_unique<LinkFiles>(link_));
@@ -174,6 +175,7 @@ bool Target::boot(Tick limit) {
     }
     idle_ = ps2_->machine.save_state();
     idle_kept_ = kept_;
+    ps2_->gs.forget_privileged_writes(); // The boot's, as a new machine has none
     {
         const std::scoped_lock lock{printing_};
         printed_[0].clear();
@@ -233,7 +235,9 @@ void Target::park(EeState& state) {
 
 u64 Target::capabilities() const {
     return capability::memory_ee | capability::memory_iop | capability::live | capability::run_ee |
-           capability::host_files | capability::deterministic | capability::reset;
+           capability::host_files | capability::sequence | capability::call |
+           capability::screenshot | capability::display | capability::pad |
+           capability::deterministic | capability::reset;
 }
 
 std::string Target::identity() {
@@ -453,6 +457,7 @@ Frame Target::run(const Frame& request) {
     unasked_ = 0;
     refill_taken_ = 0;
     common_taken_ = 0;
+    ps2_->gs.forget_privileged_writes(); // DISPLAY's are the program's
     // From idle, where the EE waits in OSDSYS's place. A machine with no kernel, as a test's
     // is, has nothing to start a program with, and only takes it as running.
     if (parked_ && !idle_.empty()) {
@@ -634,6 +639,107 @@ Frame Target::sequence(const Frame& request) {
     return reply_to(request, status, body.take());
 }
 
+Frame Target::screenshot(const Frame& request) {
+    constexpr u32 as_shown = 0;
+    constexpr u32 as_the_gs_reads = 0x100; // With the pixel storage mode added
+    Reader reader{request.payload};
+    const u32 which = reader.get<u32>();
+    if (!reader.ok() || which != as_shown) {
+        return reply_to(request, Status::BadRequest);
+    }
+    Writer body;
+    if (request.payload.size() == sizeof(u32)) {
+        // What's being shown, as the display's circuits make it: four bytes a pixel, red first.
+        const GsFrame& frame = ps2_->gs.current_frame();
+        if (frame.width > 0xFFFF || frame.height > 0xFFFF) {
+            return reply_to(request, Status::Io);
+        }
+        body.put(static_cast<u16>(frame.width)).put(static_cast<u16>(frame.height)).put(u32{0});
+        body.put(std::span<const u8>{reinterpret_cast<const u8*>(frame.pixels.data()),
+                                     frame.pixels.size() * sizeof(u32)});
+        return reply_to(request, Status::Ok, body.take());
+    }
+    // A rectangle of the GS's memory, read in a pixel storage mode as a program's own readback
+    // would have it.
+    const u32 base = reader.get<u32>();
+    const u16 buffer_width = reader.get<u16>();
+    const u16 format = reader.get<u16>();
+    const u16 x = reader.get<u16>();
+    const u16 y = reader.get<u16>();
+    const u16 width = reader.get<u16>();
+    const u16 height = reader.get<u16>();
+    unsigned bytes = 0;
+    switch (static_cast<Psm>(format)) {
+    case Psm::Ct32:
+    case Psm::Z32: bytes = 4; break;
+    case Psm::Ct24:
+    case Psm::Z24: bytes = 3; break;
+    case Psm::Ct16:
+    case Psm::Ct16s:
+    case Psm::Z16:
+    case Psm::Z16s: bytes = 2; break;
+    default: break;
+    }
+    constexpr u32 most_base = 0x4000; // The GS's 4 MiB, in units of 64 words
+    if (!reader.ok() || bytes == 0 || base >= most_base || buffer_width == 0 || buffer_width > 32 ||
+        x + width > 2048 || y + height > 2048 ||
+        u64{width} * height * bytes > largest_payload - 16) {
+        return reply_to(request, Status::BadRequest);
+    }
+    const VramView view = ps2_->gs.vram().view(static_cast<Psm>(format), base, buffer_width * 64u);
+    body.put(width).put(height).put(as_the_gs_reads + format);
+    for (u32 row = 0; row < height; ++row) {
+        for (u32 column = 0; column < width; ++column) {
+            const u32 pixel = view.read(x + column, y + row);
+            body.put(std::span<const u8>{reinterpret_cast<const u8*>(&pixel), bytes});
+        }
+    }
+    return reply_to(request, Status::Ok, body.take());
+}
+
+Frame Target::display(const Frame& request) {
+    Writer body;
+    body.put(ps2_->gs.privileged_written()).put(ps2_->gs.privileged_writes());
+    for (const u64 reg : ps2_->gs.privileged()) {
+        body.put(reg);
+    }
+    return reply_to(request, Status::Ok, body.take());
+}
+
+void Target::apply_pad() {
+    Pad& controller = ps2_->sio2.pad();
+    for (u32 bit = 0; bit < 16; ++bit) {
+        controller.set_button(static_cast<Pad::Button>(bit),
+                              pad_set_ && (pad_buttons_ >> bit & 1) != 0);
+    }
+    const u8 centre = Pad::stick_centre;
+    controller.set_stick(Pad::Stick::Right, pad_set_ ? pad_sticks_[0] : centre,
+                         pad_set_ ? pad_sticks_[1] : centre);
+    controller.set_stick(Pad::Stick::Left, pad_set_ ? pad_sticks_[2] : centre,
+                         pad_set_ ? pad_sticks_[3] : centre);
+}
+
+Frame Target::pad(const Frame& request) {
+    Reader reader{request.payload};
+    const u8 port = reader.get<u8>();
+    const u8 plugged = reader.get<u8>();
+    const u16 buttons = reader.get<u16>();
+    const auto sticks = reader.get<std::array<u8, 4>>();
+    if (!reader.ok() || port > 1) {
+        return reply_to(request, Status::BadRequest);
+    }
+    if (port != 0) {
+        return reply_to(request, Status::Unsupported); // The machine has one controller
+    }
+    // The machine's controller is always there: one "put in" has these buttons down, and with
+    // none put in it's left alone, nothing pressed.
+    pad_set_ = plugged != 0;
+    pad_buttons_ = buttons;
+    pad_sticks_ = sticks;
+    apply_pad();
+    return reply_to(request, Status::Ok, Writer{}.put(u32{1}).put(ps2_->sio2.pad_polls()).take());
+}
+
 Frame Target::stop(const Frame& request) {
     // Nothing of the program is left: the machine is the idle one again.
     if (!fresh_) {
@@ -690,6 +796,9 @@ void Target::receive(const Frame& frame) {
     case Type::Read: link_->send(memory(frame, false)); break;
     case Type::Write: link_->send(memory(frame, true)); break;
     case Type::Sequence: link_->send(sequence(frame)); break;
+    case Type::Screenshot: link_->send(screenshot(frame)); break;
+    case Type::Display: link_->send(display(frame)); break;
+    case Type::Pad: link_->send(pad(frame)); break;
     case Type::Run: link_->send(run(frame)); break;
     case Type::Stop: link_->send(stop(frame)); break;
     case Type::Reset:

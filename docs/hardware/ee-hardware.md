@@ -543,6 +543,11 @@ an instruction instead, for checking the JIT's work against the interpreter's.
 - **Why a load's value is caught two instructions late in a straight line and none after a
   delay slot:** two cases measured, taken as they are. It may go by the pairs the core issues
   and not by a count of instructions.
+- **An interrupt from the INTC with no handler added:** the kernel prints "# INTC(2) Handler
+  does not exist." and, in the emulator, reaches a `break` at `0x80000dc0` and goes no further.
+  Found with ps2mcp's `pad_test`, which enables the vertical blank before adding its handler
+  ([ps2mcp-target.md](../ps2mcp-target.md)). What a console does there hasn't been asked: a
+  probe of it could hang.
 - **Whether a write to Cause reaches CE, BD2 or EXC2,** and what the performance counters'
   second-level exception sets there.
 - **What the registers no manual names do,** and the block at `0x1A000000`.

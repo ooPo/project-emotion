@@ -113,6 +113,12 @@ public:
 
     // PMODE to BGCOLOR, as the EE last wrote them.
     const GsPrivilegedRegisters& privileged() const { return privileged_; }
+    // Which of them have been written, a bit each, and how many writes there have been, since
+    // the count was last forgotten: for something watching from outside. Not the machine's
+    // state.
+    u32 privileged_written() const { return privileged_written_; }
+    u32 privileged_writes() const { return privileged_writes_; }
+    void forget_privileged_writes() { privileged_written_ = privileged_writes_ = 0; }
 
     // The picture the display registers currently describe, once lines being composed alongside
     // the drawing are done. Only between runs.
@@ -244,6 +250,8 @@ private:
     u32 clut_base_1_ = 0;
     Tick busy_until_ = 0;
     GsPrivilegedRegisters privileged_{};
+    u32 privileged_written_ = 0;
+    u32 privileged_writes_ = 0;
 
     u64 csr_ = 0;
     u64 imr_ = 0x7F00;

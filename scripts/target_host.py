@@ -15,7 +15,7 @@ import time
 
 HELLO, PING, RESET, READ, WRITE, RUN, STOP = 0x0001, 0x0002, 0x0003, 0x0101, 0x0102, 0x0201, 0x0202
 FILE_OPEN, FILE_CLOSE, FILE_READ, FILE_WRITE, FILE_SEEK = 0x0401, 0x0402, 0x0403, 0x0404, 0x0405
-SEQUENCE = 0x0301
+SEQUENCE, SCREENSHOT, DISPLAY, PAD = 0x0301, 0x0601, 0x0602, 0x0801
 TTY, EXIT, EXCEPTION = 0x0501, 0x0502, 0x0503
 REPLY, EVENT = 1, 2
 OK, NOT_FOUND, IO = 0, -6, -7
@@ -171,6 +171,30 @@ class Host:
             return status, 0, b""
         done, size = struct.unpack_from("<II", body)
         return status, done, body[8:8 + size]
+
+    def screenshot(self):
+        """What's being shown: its status, width, height, format and pixels."""
+        status, body = self.ask(SCREENSHOT, struct.pack("<I", 0))
+        if status != OK:
+            return status, 0, 0, 0, b""
+        width, height, form = struct.unpack_from("<HHI", body)
+        return status, width, height, form, body[8:]
+
+    def display(self):
+        """The GS's display registers: the status, which were written, how many writes, and
+        the sixteen as last written."""
+        status, body = self.ask(DISPLAY)
+        if status != OK:
+            return status, 0, 0, ()
+        written, writes = struct.unpack_from("<II", body)
+        return status, written, writes, struct.unpack_from("<16Q", body, 8)
+
+    def pad(self, buttons, plugged=True, sticks=(0x80, 0x80, 0x80, 0x80)):
+        """Presses the first port's controller's buttons. Returns the status, whether
+        anything reads controllers, and the polls so far."""
+        status, body = self.ask(PAD, struct.pack("<BBH4B", 0, 1 if plugged else 0, buttons,
+                                                 *sticks))
+        return (status, *struct.unpack("<II", body)) if status == OK else (status, 0, 0)
 
     def stop(self):
         return self.ask(STOP)[0]

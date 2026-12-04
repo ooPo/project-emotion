@@ -368,6 +368,15 @@ def check_target():
             if status != 0 or end != ("until",) or "cause_probe finished: ok" not in printed:
                 raise Failure(f"the probe's run was answered {status} and ended {end}")
             runs.append(printed)
+            # The picture, the display registers and the controller answer, and the same
+            # each time.
+            status, width, height, form, pixels = host.screenshot()
+            if status != 0 or form != 0 or len(pixels) != width * height * 4:
+                raise Failure(f"a screenshot was answered {status}, {width} by {height}")
+            shown = (host.display(), host.pad(1 << 14)[:2], width, height, pixels)
+            if shown[0][0] != 0 or shown[1] != (0, 1):
+                raise Failure(f"DISPLAY and PAD were answered {shown[0][0]} and {shown[1]}")
+            runs[-1] = (printed, shown)
             if host.stop() != 0:
                 raise Failure("STOP wasn't answered OK")
             # From the idle state again, the sequence takes the cycles it took the first time.
@@ -376,7 +385,7 @@ def check_target():
         if runs[0] != runs[1]:
             raise Failure("the probe printed differently the second time")
         host.close()
-        return f"{len(runs[0].splitlines())} lines, the same twice"
+        return f"{len(runs[0][0].splitlines())} lines, the same twice"
     finally:
         emulator.kill()
         emulator.wait()
