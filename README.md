@@ -152,11 +152,12 @@ sudo apt install cmake ninja-build gdb ccache catch2 libboost-context-dev libsdl
     libvulkan-dev glslc vulkan-validationlayers mesa-vulkan-drivers
 cmake --preset release
 cmake --build --preset release
-ctest --preset release
+ctest --preset release -j 8
 ```
 
 A clean build takes under a minute, and every preset compiles through ccache, so a rebuild after
-a small change takes seconds.
+a small change takes seconds. The unit tests take about three minutes on eight cores and
+ten on one.
 
 The GS draws through Vulkan compute shaders when a Vulkan device is there, and on CPU threads
 otherwise, or with `--software-gs`; both give the same pictures. Without the Vulkan packages it
@@ -220,7 +221,7 @@ TFGH push the left and right sticks.
 - `scripts/check` runs what a change should pass before it's committed: the build, the unit
   tests, the system checks and the benchmark scenes, in about 9 minutes. `--full` adds the
   sanitizers, the AArch64 build under qemu, the game outcomes and the VU1 captures, in about 34.
-- `ctest --preset release` runs about 1,000 unit tests, which need no BIOS, discs or console.
+- `ctest --preset release -j 8` runs about 1,000 unit tests, which need no BIOS, discs or console.
 - `scripts/check-system` boots the BIOS, discs made on the fly, gsKit samples and an MPEG stream
   in the reference, and compares frames with `tests/system/hashes.txt`; the playable
   emulator's runs with the reference's by what they did, and with each other exactly; and the

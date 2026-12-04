@@ -609,16 +609,20 @@ TEST_CASE("target: PAD presses the first port's controller, and it stays pressed
         Ps2& ps2 = host.target.ps2();
         constexpr u32 sio2 = 0x1F808200;
         ps2.iop_bus.write<u32>(sio2 + 0x00, 5u << 8 | 5u << 18); // One command of five bytes
-        for (const u8 byte : {0x01, 0x42, 0x00, 0x00, 0x00}) {
+        for (const u8 byte : std::array<u8, 5>{0x01, 0x42, 0x00, 0x00, 0x00}) {
             ps2.iop_bus.write<u8>(sio2 + 0x60, byte);
         }
         ps2.iop_bus.write<u32>(sio2 + 0x68, 0x01); // Start
         ps2.machine.run_until(ps2.machine.latest_time() + 10'000 * ticks_per_ee_cycle);
-        std::array<u8, 5> reply{};
-        for (u8& byte : reply) {
-            byte = ps2.iop_bus.read<u8>(sio2 + 0x64);
+        // Five bytes come back, the buttons in the last two.
+        u32 buttons = 0;
+        for (unsigned n = 0; n < 5; ++n) {
+            const u8 byte = ps2.iop_bus.read<u8>(sio2 + 0x64);
+            if (n >= 3) {
+                buttons |= static_cast<u32>(byte) << (8 * (n - 3));
+            }
         }
-        return static_cast<u16>(~(reply[3] | reply[4] << 8));
+        return static_cast<u16>(~buttons);
     };
     constexpr u16 cross_and_start = (1u << 14) | (1u << 3);
     const Frame reply = host.ask(Type::Pad, pad(0, 1, cross_and_start));
@@ -658,7 +662,7 @@ struct Debugged {
 Debugged debug(Host& host, u32 what, u32 argument = 0, std::span<const u8> data = {}) {
     const Frame reply = host.ask(Type::Debug, Writer{}.put(what).put(argument).put(data).take());
     Reader reader{reply.payload};
-    Debugged result{static_cast<Status>(reader.get<s32>())};
+    Debugged result{static_cast<Status>(reader.get<s32>()), 0, 0, 0, 0, {}};
     if (result.status == Status::Ok) {
         result.held = reader.get<u32>();
         result.holds = reader.get<u32>();
