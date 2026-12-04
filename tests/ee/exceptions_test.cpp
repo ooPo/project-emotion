@@ -670,3 +670,113 @@ TEST_CASE("a load's value is caught two instructions late, or none after a delay
         CHECK((cpu.cop(cop0::cause) & cop0::cause_bd2) == 0);
     }
 }
+
+namespace {
+
+// A debugger outside, over a program in user mode whose data is in its code's page. What it's
+// told is kept, and the EE is sent to empty memory in kernel mode, as a debugger must.
+struct Debugged {
+    static constexpr u32 data = code_base + 0x800;
+    static constexpr u32 elsewhere = unmapped_code + 0x400;
+
+    Debugged() {
+        cpu.map_code();
+        cpu.cop(cop0::status) = 2u << 3;
+        cpu.set(4, data);
+        cpu.bus.write<u32>(data, 0x11223344);
+        debug.hold = [this](EeState& state, u32 hit) {
+            ++holds;
+            held_at = state.pc;
+            held_in_delay_slot = state.in_delay_slot;
+            held_by = hit;
+            state.cop0[cop0::status] = 0;
+            state.jump_to(elsewhere);
+        };
+        cpu.state.host_debug = &debug;
+    }
+
+    Cpu cpu;
+    EeHostDebug debug;
+    int holds = 0;
+    u32 held_at = 0;
+    bool held_in_delay_slot = false;
+    u32 held_by = 0;
+};
+
+} // namespace
+
+TEST_CASE("a debugger outside holds a program at its next instruction, or the one after") {
+    Debugged d;
+    d.debug.hold_next = true;
+
+    SECTION("the next") {
+        d.cpu.run({addiu(10, 10, 1), addiu(10, 10, 1), addiu(10, 10, 1)});
+        CHECK(d.holds == 1);
+        CHECK(d.held_at == code_base);
+        CHECK(d.cpu.reg(10) == 0);
+    }
+    SECTION("after one, which is a step") {
+        d.debug.pass = 1;
+        d.cpu.run({addiu(10, 10, 1), addiu(10, 10, 1), addiu(10, 10, 1)});
+        CHECK(d.holds == 1);
+        CHECK(d.held_at == code_base + 4);
+        CHECK(d.cpu.reg(10) == 1);
+        CHECK(d.held_by == 0);
+        CHECK(!d.debug.hold_next);
+    }
+    SECTION("a branch and its delay slot are passed together") {
+        d.debug.pass = 1;
+        d.cpu.run({i_type(0x04, 0, 0, 2), addiu(10, 10, 1), addiu(10, 10, 16), addiu(10, 10, 4)});
+        CHECK(d.holds == 1);
+        CHECK(d.held_at == code_base + 12);
+        CHECK(!d.held_in_delay_slot);
+        CHECK(d.cpu.reg(10) == 1);
+    }
+    SECTION("not the kernel's instructions") {
+        d.cpu.cop(cop0::status) = 0;
+        d.cpu.run({addiu(10, 10, 1), addiu(10, 10, 1), addiu(10, 10, 1)});
+        CHECK(d.holds == 0);
+        CHECK(d.cpu.reg(10) == 3);
+    }
+}
+
+TEST_CASE("a debugger's watch is a data breakpoint of its own, which the guest's registers lack") {
+    Debugged d;
+    d.debug.watch[cop0::bpc::dab] = Debugged::data;
+    d.debug.watch[cop0::bpc::dabm] = 0xFFFFFFFC;
+    d.cpu.set(5, 0xCAFE0001);
+
+    SECTION("a store is held before it's made") {
+        d.debug.watch[cop0::bpc::control] = cop0::bpc::dwe | cop0::bpc::due;
+        d.cpu.run({addiu(10, 10, 1), sw(5, 4, 0), addiu(10, 10, 1)});
+        CHECK(d.holds == 1);
+        CHECK(d.held_at == code_base + 4);
+        CHECK(d.held_by == cop0::bpc::dwb);
+        CHECK(d.cpu.bus.read<u32>(Debugged::data) == 0x11223344);
+    }
+    SECTION("a load isn't a store, and the next word isn't this one") {
+        d.debug.watch[cop0::bpc::control] = cop0::bpc::dwe | cop0::bpc::due;
+        d.cpu.run({lw(10, 4, 0), sw(5, 4, 4)});
+        CHECK(d.holds == 0);
+        CHECK(d.cpu.bus.read<u32>(Debugged::data + 4) == 0xCAFE0001);
+    }
+    SECTION("a load of a value is held two instructions on") {
+        d.debug.watch[cop0::bpc::control] = cop0::bpc::dre | cop0::bpc::due | cop0::bpc::dve;
+        d.debug.watch[cop0::bpc::dvb] = 0x11223344;
+        d.debug.watch[cop0::bpc::dvbm] = 0xFFFFFFFF;
+        d.cpu.run({lw(10, 4, 0), addiu(11, 11, 1), addiu(11, 11, 1), addiu(11, 11, 1)});
+        CHECK(d.holds == 1);
+        CHECK(d.held_at == code_base + 12);
+        CHECK(d.held_by == cop0::bpc::drb);
+        CHECK(d.cpu.reg(11) == 2);
+    }
+    SECTION("and of another value not at all") {
+        d.debug.watch[cop0::bpc::control] = cop0::bpc::dre | cop0::bpc::due | cop0::bpc::dve;
+        d.debug.watch[cop0::bpc::dvb] = 0x11223345;
+        d.debug.watch[cop0::bpc::dvbm] = 0xFFFFFFFF;
+        d.cpu.run({lw(10, 4, 0), addiu(11, 11, 1), addiu(11, 11, 1), addiu(11, 11, 1)});
+        CHECK(d.holds == 0);
+    }
+    // The guest's own registers were never touched.
+    CHECK(d.cpu.state.debug[cop0::bpc::control] == EeState{}.debug[cop0::bpc::control]);
+}

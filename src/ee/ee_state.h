@@ -112,6 +112,37 @@ struct EeTlbEntry {
     std::array<u32, 2> entry_lo;
 };
 
+struct EeState;
+
+// A debugger outside the machine (target/): word of a program's exceptions, a hold at the next
+// instruction of a program's, and a data breakpoint of its own, by the rules of the EE's
+// (ee_exceptions.h) with registers that are the debugger's, so that the guest neither sees it nor
+// loses its own to it. A program's instructions are those run in user mode. It isn't the machine's
+// state.
+struct EeHostDebug {
+    // As EeState::debug has the guest's. Of BPC only DRE, DWE, DVE and DUE count.
+    std::array<u32, 8> watch{};
+    // Hold at the next instruction of a program's that isn't in a delay slot, after letting
+    // `pass` of them by.
+    bool hold_next = false;
+    u32 pass = 0;
+    // A load of the watch's value has been made, and the hold comes this many instructions on.
+    bool value_hit = false;
+    u32 value_hit_after = 0;
+    // Called in place of running an instruction, with the state as it was before it. `hit` is
+    // 0 for hold_next, or BPC's bit for the load or the store the watch caught. It must send
+    // the EE elsewhere.
+    std::function<void(EeState&, u32 hit)> hold;
+    // Told of each exception of the first level but interrupts, once it has been taken, with
+    // its EeException. None is fine.
+    std::function<void(EeState&, u32 exception)> exception;
+
+    bool armed() const {
+        return hold_next || value_hit || (watch[cop0::bpc::control] & watching) != 0;
+    }
+    static constexpr u32 watching = (1u << 30) | (1u << 29); // BPC's DRE and DWE
+};
+
 // Everything software can see in the EE core. Engines execute this state and hold none of their
 // own, so an engine can be swapped at any instruction boundary.
 struct EeState {
@@ -154,10 +185,10 @@ struct EeState {
     u32 accelerated_line = no_accelerated_line;
     static constexpr u32 no_accelerated_line = 0xFFFFFFFF;
     std::array<u8, scratchpad_size> scratchpad;
-    // Told of each exception of the first level but interrupts, once it has been taken, with
-    // its EeException: for something that watches a program from outside (target/). It isn't
-    // the machine's state, and is neither saved nor reset.
-    const std::function<void(EeState&, u32 exception)>* exception_watch = nullptr;
+    // Something that watches a program from outside (target/), or none. It isn't the
+    // machine's state: it's neither reset nor carried by a saved state, though it's among the
+    // bytes of one, and one pointer is all of it there, so that the form of a state stays.
+    EeHostDebug* host_debug = nullptr;
     // The caches and the scoreboard (ee_timing.h), for an engine that charges by them.
     ee_timing::State timing;
 };

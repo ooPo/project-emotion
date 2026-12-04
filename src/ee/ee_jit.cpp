@@ -1319,7 +1319,7 @@ u32 EeJit::translation_context(const EeState& state) {
 void EeJit::check_link_epoch(const EeState& state) {
     const LinkKey key{translation_context(state), state.tlb_generation, forgotten_,
                       interpreter_.tracing() || interpreter_.has_breakpoint() ||
-                          ee_breakpoints_armed(state)};
+                          ee_debug_armed(state)};
     if (key == link_key_) {
         return;
     }
@@ -1688,7 +1688,7 @@ EeJit::ChainTarget EeJit::chain(EeState& state, u32 unreported, ChainLink& link)
             return {nullptr, nullptr};
         }
     }
-    if (compare_due(state, block->cycles) || ee_breakpoints_armed(state) ||
+    if (compare_due(state, block->cycles) || ee_debug_armed(state) ||
         interpreter_.breakpoint_between(block->virtual_start,
                                         block->virtual_start + block->length * 4)) {
         return {nullptr, nullptr};
@@ -1819,7 +1819,7 @@ u64 EeJit::run(EeState& state, u64 max_cycles) {
             cut_short = block == nullptr;
         }
         if (block == nullptr || block->cycles > interpreter_.remaining_cycles() ||
-            compare_due(state, block->cycles) || ee_breakpoints_armed(state) ||
+            compare_due(state, block->cycles) || ee_debug_armed(state) ||
             interpreter_.breakpoint_between(block->virtual_start,
                                             block->virtual_start + block->length * 4)) {
             ++fallbacks_[static_cast<std::size_t>(fallback_reason(state, block, cut_short))];

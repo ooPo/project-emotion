@@ -38,12 +38,25 @@ inline bool ee_breakpoints_armed(const EeState& state) {
     return (control & (cop0::bpc::iae | cop0::bpc::dre | cop0::bpc::dwe)) != 0 &&
            (control & cop0::bpc::bed) == 0;
 }
+// Whether anything checks each instruction: the guest's breakpoints, or a debugger outside.
+inline bool ee_debug_armed(const EeState& state) {
+    return ee_breakpoints_armed(state) ||
+           (state.host_debug != nullptr && state.host_debug->armed());
+}
+// Whether the EE is in user mode, where a program's instructions run.
+inline bool ee_user_mode(const EeState& state) {
+    constexpr u32 mode_mask = 0x1E; // KSU, ERL and EXL
+    constexpr u32 user = 2u << 3;
+    return (state.cop0[cop0::status] & mode_mask) == user;
+}
 // Whether the instruction at `address` is the instruction breakpoint's, in the mode it's on for.
 bool ee_instruction_breakpoint(const EeState& state, u32 address);
 // Whether a load from or a store to `address` is the data breakpoint's, by address alone.
 // `value_too` says whether the value has to match as well (ee_data_breakpoint_value).
-bool ee_data_breakpoint(const EeState& state, u32 address, bool store, bool& value_too);
-bool ee_data_breakpoint_value(const EeState& state, u32 value);
+// `debug` is the registers the breakpoint is in: the guest's, or a debugger's of its own.
+bool ee_data_breakpoint(const EeState& state, const std::array<u32, 8>& debug, u32 address,
+                        bool store, bool& value_too);
+bool ee_data_breakpoint_value(const std::array<u32, 8>& debug, u32 value);
 // Enters the second level of exception for a breakpoint: ERL set, the return address in
 // ErrorEPC, the vector at 0x80000100. `hit` is BPC's bit for what was hit.
 void take_ee_breakpoint_exception(EeState& state, u32 address, bool in_delay_slot, u32 hit);

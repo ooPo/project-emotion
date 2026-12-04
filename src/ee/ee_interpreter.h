@@ -220,7 +220,9 @@ private:
     void take_breakpoint(EeState& state, u32 address, bool in_delay_slot, u32 hit);
     // Whether the data breakpoint stops this load or store before it's made. `value_after`
     // comes back set for a load whose value has to be looked at once it's loaded.
-    bool data_breakpoint(const EeState& state, EeOp op, EeInstruction in, bool& value_after) const;
+    // `debug` is the registers the breakpoint is in.
+    bool data_breakpoint(const EeState& state, const std::array<u32, 8>& debug, EeOp op,
+                         EeInstruction in, bool& value_after) const;
     u32 breakpoint_address_ = 0;
     u64 elapsed_cycles_ = 0;
     u64 remaining_cycles_ = 0;

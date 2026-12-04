@@ -403,6 +403,31 @@ void EeInterpreter::step(EeState& state) {
         value_hit_ = false;
     }
 
+    // A debugger outside the machine, for a program's instructions.
+    EeHostDebug* const host = state.host_debug;
+    const bool host_armed = host != nullptr && host->armed() && ee_user_mode(state);
+    if (host_armed) [[unlikely]] {
+        u32 hit = 0;
+        bool hold = false;
+        if (host->value_hit) {
+            hold = host->value_hit_after == 0;
+            hit = cop0::bpc::drb;
+            host->value_hit = !hold;
+            host->value_hit_after -= hold ? 0 : 1;
+        }
+        if (!hold && host->hold_next && !in_delay_slot) {
+            hold = host->pass == 0;
+            hit = 0;
+            host->hold_next = !hold;
+            host->pass -= hold ? 0 : 1;
+        }
+        if (hold) {
+            state.in_delay_slot = in_delay_slot; // As it was: the instruction hasn't run
+            host->hold(state, hit);
+            return;
+        }
+    }
+
     bool issued = false;
     try {
         if (address % 4 != 0) {
@@ -425,9 +450,16 @@ void EeInterpreter::step(EeState& state) {
             }
         }
         bool value_after = false;
-        if (armed && data_breakpoint(state, op, in, value_after)) [[unlikely]] {
+        if (armed && data_breakpoint(state, state.debug, op, in, value_after)) [[unlikely]] {
             take_breakpoint(state, address, in_delay_slot,
                             ee_op_stores(op) ? cop0::bpc::dwb : cop0::bpc::drb);
+            return;
+        }
+        bool host_value_after = false;
+        if (host_armed && data_breakpoint(state, host->watch, op, in, host_value_after))
+            [[unlikely]] {
+            state.in_delay_slot = in_delay_slot;
+            host->hold(state, ee_op_stores(op) ? cop0::bpc::dwb : cop0::bpc::drb);
             return;
         }
         if (timed_) {
@@ -454,9 +486,15 @@ void EeInterpreter::step(EeState& state) {
             return;
         }
         execute(state, op, in, address);
-        if (value_after && ee_data_breakpoint_value(state, low_word(state, in.rt()))) [[unlikely]] {
+        if (value_after && ee_data_breakpoint_value(state.debug, low_word(state, in.rt())))
+            [[unlikely]] {
             value_hit_ = true;
             value_hit_after_ = in_delay_slot ? 0 : 2;
+        }
+        if (host_value_after && ee_data_breakpoint_value(host->watch, low_word(state, in.rt())))
+            [[unlikely]] {
+            host->value_hit = true;
+            host->value_hit_after = in_delay_slot ? 0 : 2;
         }
         if (timed_) {
             retire(state, timing, address, in_delay_slot);
@@ -484,8 +522,8 @@ void EeInterpreter::take_breakpoint(EeState& state, u32 address, bool in_delay_s
     take_ee_breakpoint_exception(state, address, in_delay_slot, hit);
 }
 
-bool EeInterpreter::data_breakpoint(const EeState& state, EeOp op, EeInstruction in,
-                                    bool& value_after) const {
+bool EeInterpreter::data_breakpoint(const EeState& state, const std::array<u32, 8>& debug, EeOp op,
+                                    EeInstruction in, bool& value_after) const {
     const bool store = ee_op_stores(op);
     if (!store && !ee_op_loads(op)) {
         return false;
@@ -496,7 +534,7 @@ bool EeInterpreter::data_breakpoint(const EeState& state, EeOp op, EeInstruction
         at &= ~15u; // Where the access is made; an unaligned one wasn't measured
     }
     bool value_too = false;
-    if (!ee_data_breakpoint(state, at, store, value_too)) {
+    if (!ee_data_breakpoint(state, debug, at, store, value_too)) {
         return false;
     }
     if (!value_too) {
@@ -519,7 +557,7 @@ bool EeInterpreter::data_breakpoint(const EeState& state, EeOp op, EeInstruction
     } else if (op == EeOp::Sh) {
         value &= 0xFFFF;
     }
-    return ee_data_breakpoint_value(state, value);
+    return ee_data_breakpoint_value(debug, value);
 }
 
 const EeInterpreter::DecodedWord& EeInterpreter::fetch(EeState& state, u32 address) {

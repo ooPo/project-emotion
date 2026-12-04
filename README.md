@@ -188,7 +188,7 @@ first-run screens done, the first time it runs. The last number is how many EE c
 |---|---|
 | `--reference` | The reference: on one thread, interpreted, with the EE's measured timing, exact floats, the CPU's drawing and a console's disc timing |
 | `--realtime` | The realtime machine: the playable emulator with the licences [realtime-mode.md](docs/realtime-mode.md) lists, for speed |
-| `--target <port>` | With `--bios`: be a target for ps2mcp (`scripts/target` starts one), answering its protocol on this port of this computer ([ps2mcp-target.md](docs/ps2mcp-target.md)); everything but the debugger: memory, programs with their output, files and end, sequences, the picture, the display registers and the controller |
+| `--target <port>` | With `--bios`: be a target for ps2mcp (`scripts/target` starts one), answering its protocol on this port of this computer ([ps2mcp-target.md](docs/ps2mcp-target.md)); memory, programs with their output, files and end, sequences, the picture, the display registers, the controller and the debugger |
 | `--interpreter` | Interprets EE and VU code, a cycle an instruction, instead of compiling it, to find which a fault is in |
 | `--one-thread` | Runs the playable emulator's four domains on one thread, which gives the same results more slowly |
 | `--software-gs` | Draws on CPU threads instead of the GPU |
@@ -279,8 +279,8 @@ Designs, each with its stages as built:
   the stage built, the stage taken out, and Gran Turismo 4 traced.
 - [The JIT's IR](docs/jit-ir.md): one intermediate form for the EE's and the VUs' compilers,
   with x86-64 and AArch64 back ends; and [VU1's programs, compiled whole](docs/vu-programs.md).
-- [The emulator as a ps2mcp target](docs/ps2mcp-target.md): a design, being built, for asking
-  the emulator what the console is asked, through the same tool.
+- [The emulator as a ps2mcp target](docs/ps2mcp-target.md): asking the emulator what the
+  console is asked, through the same tool, its debugger included.
 
 What was tried, and how it got here:
 

@@ -42,7 +42,7 @@ public:
 
     // Whether a program is running and someone has asked after it lately, so that time
     // should move.
-    bool running() const { return running_ && unasked_ < park_after; }
+    bool running() const { return running_ && !held_ && unasked_ < park_after; }
     // Runs a hundredth of a second of the machine's time, and sends what came of it: what was
     // printed, and the program's end.
     void run_slice();
@@ -89,6 +89,12 @@ private:
     Frame display(const Frame& request);
     Frame pad(const Frame& request);
     void apply_pad();
+    Frame debug(const Frame& request);
+    // Holds the program where the EE is, about to run an instruction, or at the exception it
+    // has just taken. `code` is the exception code the host is told, for a hold that isn't
+    // an exception's.
+    void hold(EeState& state, u32 code, bool at_exception);
+    std::vector<u8> debug_frame() const;
     Frame run(const Frame& request);
     Frame stop(const Frame& request);
     // A file of the host's, whole; the status says why not.
@@ -136,7 +142,19 @@ private:
     // The exceptions the program has asked the kernel to send it, by code: those don't end it.
     u32 refill_taken_ = 0;
     u32 common_taken_ = 0;
-    std::function<void(EeState&, u32)> exception_watch_;
+
+    // The debugger. Held, the EE waits in the target's memory as it does at idle, with
+    // interrupts off, and `kept_` is the program.
+    EeHostDebug debug_;
+    bool held_ = false;
+    bool held_unsaid_ = false; // HELD hasn't been sent for it
+    bool held_at_exception_ = false;
+    u32 holds_ = 0;
+    u32 flags_ = 0;
+    u32 caught_ = 0;    // What the watch last caught: 1 a load, 2 a store
+    u32 hold_code_ = 0; // The code for the next hold a HALT or a STEP asked for
+    u32 frame_cause_ = 0;
+    u32 frame_bad_address_ = 0;
 
     std::mutex printing_;
     std::string printed_[2]; // What each console has printed since the last TTY event

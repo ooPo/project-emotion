@@ -3715,6 +3715,37 @@ edges, where the distance rule gave 84%. The fringe is what the GS's edge steppe
 groups of pixels leave behind, to the bit. A shallow edge isn't the same turned round, which
 I'd assumed it would be: its groups of four run along the edge.
 
+### A counter kept in a device changes the form of every saved state
+
+*Observed, 2026-12-04.* The ps2mcp target wanted to know how often the controller is asked
+what's pressed, and the count went into the pad. The pad is saved as its bytes, so every
+state saved before was refused ("a list is too long"), and the scenes' check, which starts
+from kept states, was what said so: no unit test did. What only something outside the
+machine wants to know is kept outside what's saved, here in the SIO2 beside the pad, as the
+GS keeps its count of display register writes.
+
+The same day, the same trap in another form: the EE's state is saved as its bytes, and a
+second pointer added to it, to a debugger outside, made it longer. There is one pointer
+now, to everything that watches from outside, where the first had been; the EE saves it as
+none and keeps its own through a load, so a state never carries an address.
+
+### A machine moved after it's made hangs early in its boot
+
+*Observed, 2026-12-04, not explained.* A `Ps2` made and then moved into a
+`std::optional` stopped making progress a tenth of a second into the BIOS's boot. Made
+where it stays, it boots. Some part keeps the address of another from the making. The
+target makes its machines in place ([ps2mcp-target.md](ps2mcp-target.md)); nothing else
+moves one.
+
+### An interrupt enabled before its handler is added stops the kernel
+
+*Observed in the emulator, 2026-12-04; not asked of a console.* ps2mcp's `pad_test`
+enables the vertical blank's interrupt and then adds its handler. With the interrupt
+already waiting, the kernel prints "# INTC(2) Handler does not exist." and reaches a
+`break` at `0x80000dc0`. On a console under ps2mcp the loader's own handler is there to
+take it, so the test passes there. What a console with no handler does is open in
+[ee-hardware.md](hardware/ee-hardware.md#open): asking could hang it.
+
 ## Still unexplained
 
 Each part's open questions are kept with what's known of it:

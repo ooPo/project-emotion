@@ -15,7 +15,7 @@ outcomes within a tolerance.
 | One thread | Any number of threads | `=1` checks in `check-system`; `benchmark --layout both` |
 | Steps of the clock's choosing | Steps cut short at random (`--cut-steps`) | `=cut` checks in `check-system`; `benchmark --layout cut` |
 | An unbroken run | A run resumed from a saved state | `check-system`'s snapshot checks |
-| A program's run | The same program run again through the ps2mcp target, from the same saved state | `check-system`'s `target` check |
+| A program's run | The same program run again through the ps2mcp target, from the same saved state, and once more held at its entry, stepped and sent on | `check-system`'s `target` check |
 | A state from the playable emulator | The reference carrying on from it | `check-system`'s `snapshot-play>ref`; `play --reference` |
 | Recorded frame hashes | Every change | `tests/system/hashes.txt` (the reference's), `tests/system/scenes.txt` (the benchmark's) |
 | The reference (`--reference`) | The playable emulator, by outcomes | `~ref` checks in `check-system`; `scripts/outcomes` |

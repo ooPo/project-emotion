@@ -152,8 +152,9 @@ void take_ee_exception(EeState& state, EeException exception, u32 address, bool 
 
     const bool bootstrap = (status & cop0::status_bev) != 0;
     state.jump_to((bootstrap ? bootstrap_vector_base : normal_vector_base) + vector);
-    if (state.exception_watch != nullptr && exception != EeException::Interrupt) [[unlikely]] {
-        (*state.exception_watch)(state, static_cast<u32>(exception));
+    if (state.host_debug != nullptr && state.host_debug->exception &&
+        exception != EeException::Interrupt) [[unlikely]] {
+        state.host_debug->exception(state, static_cast<u32>(exception));
     }
 }
 
@@ -189,19 +190,20 @@ bool ee_instruction_breakpoint(const EeState& state, u32 address) {
     return ((address ^ state.debug[cop0::bpc::iab]) & mask) == 0;
 }
 
-bool ee_data_breakpoint(const EeState& state, u32 address, bool store, bool& value_too) {
-    const u32 control = state.debug[cop0::bpc::control];
+bool ee_data_breakpoint(const EeState& state, const std::array<u32, 8>& debug, u32 address,
+                        bool store, bool& value_too) {
+    const u32 control = debug[cop0::bpc::control];
     if ((control & (store ? cop0::bpc::dwe : cop0::bpc::dre)) == 0 ||
         (control & breakpoint_mode_bit(state, cop0::bpc::due)) == 0) {
         return false;
     }
     value_too = (control & cop0::bpc::dve) != 0;
     // The whole address, as the instruction gives it: a byte's own, LWL's unaligned.
-    return ((address ^ state.debug[cop0::bpc::dab]) & state.debug[cop0::bpc::dabm]) == 0;
+    return ((address ^ debug[cop0::bpc::dab]) & debug[cop0::bpc::dabm]) == 0;
 }
 
-bool ee_data_breakpoint_value(const EeState& state, u32 value) {
-    return ((value ^ state.debug[cop0::bpc::dvb]) & state.debug[cop0::bpc::dvbm]) == 0;
+bool ee_data_breakpoint_value(const std::array<u32, 8>& debug, u32 value) {
+    return ((value ^ debug[cop0::bpc::dvb]) & debug[cop0::bpc::dvbm]) == 0;
 }
 
 void take_ee_breakpoint_exception(EeState& state, u32 address, bool in_delay_slot, u32 hit) {

@@ -11,7 +11,10 @@
 class Ee : public Process {
 public:
     void serialize(StateArchive& archive) {
+        // What watches from outside is this machine's, whatever the state's bytes say.
+        EeHostDebug* const outside = std::exchange(state_.host_debug, nullptr);
         archive(state_);
+        state_.host_debug = outside;
         EeEngine& engine = next_engine_ ? *next_engine_ : *engine_;
         engine.serialize(archive);
         if (archive.loading()) {

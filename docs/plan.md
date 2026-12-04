@@ -148,8 +148,10 @@ the "Open" section of its page in `hardware/`.
   `--instant-disc`.
 - A report of where a stopped program is, and tracing of SIF, DMA and GIF traffic that needn't
   be added by hand.
-- The emulator as a target for ps2mcp, so a question asked of the console is asked of the
-  emulator in the same words: designed in [ps2mcp-target.md](ps2mcp-target.md), whose "Progress" says how far it's built.
+- The emulator as a target for ps2mcp ([ps2mcp-target.md](ps2mcp-target.md)) is built, the
+  debugger included. Left of it: modules and sequences on the IOP; why a machine that draws
+  on the GPU takes 21 seconds to make here; why a machine moved after it's made hangs; the
+  FPU's registers through a sequence's CALL.
 
 **Speed** ([speed.md](speed.md) has where it stands and what was bounded):
 

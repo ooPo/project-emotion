@@ -172,10 +172,10 @@ TEST_CASE("target: HELLO says it's an emulator, what it can do and what it is") 
     constexpr u64 all = capability::memory_ee | capability::memory_iop | capability::run_ee |
                         capability::sequence | capability::call | capability::screenshot |
                         capability::live | capability::host_files | capability::reset |
-                        capability::display | capability::pad;
+                        capability::display | capability::pad | capability::debug;
     CHECK((capabilities & all) == all);
-    CHECK((capabilities & (capability::run_iop | capability::sequence_iop | capability::debug |
-                           capability::savestate)) == 0);
+    CHECK((capabilities &
+           (capability::run_iop | capability::sequence_iop | capability::savestate)) == 0);
     const auto rest = reader.rest();
     const std::string identity{rest.begin(), rest.end()};
     CHECK(identity.contains("stub=Project Emotion\n"));
@@ -207,7 +207,8 @@ TEST_CASE("target: RESET is answered, and then the link closes") {
 
 TEST_CASE("target: a request it has no answer for is unsupported, and a reply is ignored") {
     Host host;
-    CHECK(status_of(host.ask(Type::Debug)) == Status::Unsupported);
+    // A type the protocol hasn't, as one to come would be.
+    CHECK(status_of(host.ask(static_cast<Type>(0x0901))) == Status::Unsupported);
     host.link.frames.clear();
     host.target.receive({Type::FileOpen, flag_reply, 1, {}});
     CHECK(host.link.frames.empty());
@@ -632,4 +633,147 @@ TEST_CASE("target: PAD presses the first port's controller, and it stays pressed
     CHECK(body_of(out) == std::vector<u8>{1, 0, 0, 0, 1, 0, 0, 0});
     CHECK(poll() == 0);
     CHECK(status_of(host.ask(Type::Pad, pad(1, 1, 0))) == Status::Unsupported);
+}
+
+namespace {
+
+// A DEBUG request, and its reply taken apart.
+struct Debugged {
+    Status status;
+    u32 held = 0, holds = 0, flags = 0, running = 0;
+    std::vector<u8> frame;
+
+    u64 reg(u32 number) const {
+        u64 value = 0;
+        std::memcpy(&value, frame.data() + number * 16, sizeof(value));
+        return value;
+    }
+    u32 word(u32 index) const { // 0 Status, 1 Cause, 2 EPC, 3 BadVAddr
+        u32 value = 0;
+        std::memcpy(&value, frame.data() + 32 * 16 + index * 4, sizeof(value));
+        return value;
+    }
+};
+
+Debugged debug(Host& host, u32 what, u32 argument = 0, std::span<const u8> data = {}) {
+    const Frame reply = host.ask(Type::Debug, Writer{}.put(what).put(argument).put(data).take());
+    Reader reader{reply.payload};
+    Debugged result{static_cast<Status>(reader.get<s32>())};
+    if (result.status == Status::Ok) {
+        result.held = reader.get<u32>();
+        result.holds = reader.get<u32>();
+        result.flags = reader.get<u32>();
+        result.running = reader.get<u32>();
+        const auto rest = reader.rest();
+        result.frame.assign(rest.begin(), rest.end());
+    }
+    return result;
+}
+
+constexpr u32 debug_state = 0, debug_flags = 1, debug_registers = 2, debug_continue = 3,
+              debug_step = 4, debug_halt = 5, debug_watch = 6, debug_extra = 7, debug_vu0 = 9;
+
+} // namespace
+
+TEST_CASE("target: with the hold flag an exception holds the program where it would go on") {
+    Host host;
+    host.start();
+    CHECK(debug(host, debug_flags, 1).flags == 1);
+    EeState& state = host.target.ps2().ee.state();
+    state.gpr[4].dwords[0] = 0x1234;
+    state.cop0[cop0::status] = 2u << 3 | cop0::status_ie;
+    take_ee_exception(state, EeException::Break, 0x00100040, false);
+    CHECK(!host.target.running()); // Time stands still under a hold
+    host.link.frames.clear();
+    host.target.run_slice();
+    REQUIRE(host.link.frames.size() == 1);
+    CHECK(host.link.frames[0].type == Type::Held);
+    CHECK(host.link.frames[0].flags == flag_event);
+
+    Debugged held = debug(host, debug_state);
+    CHECK(held.held == 1);
+    CHECK(held.holds == 1);
+    CHECK((held.running & 1) == 1);
+    REQUIRE(held.frame.size() == 32 * 16 + 4 * 4 + 2 * 8);
+    CHECK(held.reg(4) == 0x1234);
+    CHECK((held.word(1) >> 2 & 31) == 9);
+    CHECK(held.word(2) == 0x00100040);
+    CHECK((held.word(0) & cop0::status_exl) != 0);
+
+    // Its registers are the host's to change, the place it goes on from among them.
+    std::vector<u8> frame = held.frame;
+    const u64 changed = 0x5678;
+    std::memcpy(frame.data() + 4 * 16, &changed, sizeof(changed));
+    const u32 onward = 0x00100044;
+    std::memcpy(frame.data() + 32 * 16 + 8, &onward, sizeof(onward));
+    CHECK(debug(host, debug_registers, 0, frame).reg(4) == 0x5678);
+    const Debugged gone = debug(host, debug_continue);
+    CHECK(gone.held == 0);
+    CHECK(state.pc == 0x00100044);
+    CHECK(state.gpr[4].dwords[0] == 0x5678);
+    CHECK(state.cop0[cop0::status] == (2u << 3 | cop0::status_ie));
+    CHECK(host.target.running());
+    CHECK(debug(host, debug_continue).status == Status::BadRequest);
+    CHECK(debug(host, debug_step).status == Status::BadRequest);
+    CHECK(debug(host, debug_registers, 0, frame).status == Status::BadRequest);
+
+    // STOP ends a held program too.
+    take_ee_exception(state, EeException::Break, 0x00100040, false);
+    CHECK(debug(host, debug_state).held == 1);
+    CHECK(status_of(host.ask(Type::Stop)) == Status::Ok);
+    const Debugged after = debug(host, debug_state);
+    CHECK(after.held == 0);
+    CHECK(after.holds == 2);
+    CHECK((after.running & 1) == 0);
+}
+
+TEST_CASE("target: a halt needs a program, and holds it at its next instruction") {
+    Host host;
+    CHECK(debug(host, debug_halt).status == Status::BadRequest);
+    host.start();
+    CHECK(debug(host, debug_halt).status == Status::Ok);
+    // The machine's EE is in kernel mode, in the ROM: no instruction of a program's comes.
+    host.target.run_slice();
+    CHECK(debug(host, debug_state).held == 0);
+    CHECK(host.target.ps2().ee.state().host_debug->hold_next);
+}
+
+TEST_CASE("target: the watch is kept, and said to be set") {
+    Host host;
+    const auto watch = [](u32 address, u32 mask) { return Writer{}.put(address).put(mask).take(); };
+    CHECK((debug(host, debug_state).running >> 16 & 1) == 0);
+    CHECK((debug(host, debug_watch, 2, watch(0x00200000, 0xFFFFFFFC)).running >> 16 & 1) == 1);
+    const EeHostDebug& kept = *host.target.ps2().ee.state().host_debug;
+    CHECK(kept.watch[cop0::bpc::control] == (cop0::bpc::dwe | cop0::bpc::due));
+    CHECK(kept.watch[cop0::bpc::dab] == 0x00200000);
+    CHECK(kept.watch[cop0::bpc::dabm] == 0xFFFFFFFC);
+    // Through a new machine.
+    host.start();
+    CHECK(status_of(host.ask(Type::Stop)) == Status::Ok);
+    CHECK(host.target.ps2().ee.state().host_debug->watch[cop0::bpc::dab] == 0x00200000);
+    CHECK((debug(host, debug_watch, 0, watch(0, 0)).running >> 16 & 1) == 0);
+    CHECK(debug(host, debug_watch, 8, watch(0, 0)).status == Status::BadRequest);
+    CHECK(debug(host, debug_watch, 5, watch(0, 0)).status == Status::BadRequest); // No value
+    CHECK(debug(host, 11).status == Status::BadRequest);
+}
+
+TEST_CASE("target: the registers a frame hasn't are given in its place") {
+    Host host;
+    EeState& state = host.target.ps2().ee.state();
+    state.fpr[3] = 0x40490FDB;
+    const Debugged extra = debug(host, debug_extra);
+    REQUIRE(extra.frame.size() == 288);
+    u32 f3 = 0, fcr0 = 0;
+    std::memcpy(&f3, extra.frame.data() + 3 * 4, sizeof(f3));
+    std::memcpy(&fcr0, extra.frame.data() + 34 * 4, sizeof(fcr0));
+    CHECK(f3 == 0x40490FDB);
+    CHECK(fcr0 == fcr0_value);
+    const Debugged vu0 = debug(host, debug_vu0);
+    REQUIRE(vu0.frame.size() == 640);
+    u32 vf0_w = 0;
+    std::memcpy(&vf0_w, vu0.frame.data() + 12, sizeof(vf0_w));
+    CHECK(vf0_w == 0x3F800000);
+    // Setting them is for a held program.
+    CHECK(debug(host, 8, 0, extra.frame).status == Status::BadRequest);
+    CHECK(debug(host, 10, 0, vu0.frame).status == Status::BadRequest);
 }

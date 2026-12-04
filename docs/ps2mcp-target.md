@@ -1,7 +1,7 @@
 # The emulator as a ps2mcp target
 
-A design, 2026-12-04, for step 4 of the plan agreed on 2026-12-03. "Progress", at the end, says
-how much of it is built. It
+The design, 2026-12-04, for step 4 of the plan agreed on 2026-12-03, all of which is built:
+"Progress", at the end, says what each piece showed, and "Using it" how to start one. It
 follows ps2mcp's wire protocol, version 1.0 (`../ps2mcp/docs/protocol.md`), which already has
 a place for an emulator: a target of kind 2, saying in HELLO what it can do.
 
@@ -141,7 +141,10 @@ time stands still. That's simpler and kinder than a console's, and it's a differ
 console interrupt handlers go on being called under a held program.
 
 - **STATE, REGISTERS, EXTRA, VU0** and their setters read and write the machine directly.
-- **HALT** holds at once. **STEP** runs one instruction, or a branch and its delay slot.
+- **HALT** holds at the next instruction of the program's, as a console's does, and not at
+  once as this note first had it: at once could be the middle of the kernel, with a frame
+  that isn't the program's. **STEP** runs one instruction, or a branch and its delay slot.
+  An instruction of the program's is one run in user mode.
 - **FLAGS** as described: hold at an exception that would have been an EXCEPTION, and hold
   at a program's first instruction.
 - **WATCH** uses the rules measured for the breakpoint registers (`ee-hardware.md`), with
@@ -156,7 +159,7 @@ console interrupt handlers go on being called under a held program.
 |---|---|---|
 | MEMORY_EE, MEMORY_IOP, RUN_EE, HOST_FILES, RESET, LIVE | yes | |
 | SEQUENCE, CALL, SCREENSHOT, DISPLAY, PAD | | yes |
-| DEBUG | | last |
+| DEBUG | | last, and built |
 | RUN_IOP, SEQUENCE_IOP | | not planned: a module is loaded by the IOP's kernel, which wants code of ours run on the IOP to ask it |
 | SAVESTATE | | when the protocol describes it; the machine can already |
 | DETERMINISTIC | yes, as "Decided" says | |
@@ -174,7 +177,16 @@ Worth having in one place, since side by side is the point:
   reset it with nothing. In this the emulator is nearer the console under ps2link.
 - **Every program from the same state.** A console keeps what the last one left.
 - **Requests cost the guest nothing,** sequences and calls apart.
-- **Held is the whole machine.**
+- **Held is the whole machine.** The hundredth of a second a hold falls in is finished with
+  the EE waiting, interrupts off, and time then stands still; a SEQUENCE asked of a held
+  program moves it for as long as it takes, still with no handler called.
+- **A hold costs the program nothing** but what the kernel's handlers find changed by the
+  time they're next called: no exception is taken, so Cause, EPC and the kernel's stack are
+  as the program left them. A console's holds go through its exception handlers.
+- **The watch catches the GS's registers** at `0x12000000`, which a console's can't.
+- **A load watched for its value** is held two instructions on, as the breakpoint registers
+  were measured to. Where that's a delay slot the frame's EPC is the branch's, with Cause's
+  BD set, and the program goes on from the slot itself.
 
 ## The order of work
 
@@ -316,3 +328,20 @@ and suites are recorded under ps2link.
     what the emulator does isn't known: asking it risks a hang, so it waits to be asked for.
   - The target hadn't been saying it could do sequences and calls: ps2mcp's `measure`
     doesn't look. It says all it can do now, and a test holds it to that.
+- **2026-12-04, the debugger:** DEBUG and HELD, all of it. The EE's interpreter asks a
+  debugger outside the machine (`EeHostDebug`) before each instruction in user mode: a hold
+  at the next, or after one, and a data breakpoint by the rules measured for the EE's own
+  with registers that are the target's, which the guest can't see. The JIT gives way to the
+  interpreter while either is set, as it does for the guest's breakpoints. A held program
+  is the EE waiting in the target's memory with its registers kept, as at idle.
+  - Through ps2mcp's own session, on the playable emulator and the reference alike:
+    `debug_test` held at its entry, at a breakpoint in `add`, stepped three times, at its
+    own `break`, and sent past it to exit with 110; `watch_test` held at each store to
+    `watched` and not at those to `other`, and at the load of 1 by its value; `hang_test`
+    halted, stepped and sent on; `crash_test` held at its TLB miss with the bad address.
+  - `check-system`'s target check runs the probe once more held at its entry, stepped and
+    sent on, and it prints what it printed without.
+  - FPU registers are read from the machine as they stand, and a sequence's CALL made
+    under a hold may change them: still open.
+  - An exception taken with EXL already set, the kernel's own, would be held with an EPC
+    that isn't its: not seen, and not guarded against.

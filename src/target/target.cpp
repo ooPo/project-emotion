@@ -18,6 +18,14 @@ namespace target {
 
 namespace {
 
+// DEBUG's flags, what its watch caught, and the exception codes a hold is told by.
+constexpr u32 flag_hold = 1;  // An exception of the program's holds it
+constexpr u32 flag_entry = 2; // The next program is held at its first instruction
+constexpr u32 caught_load = 1, caught_store = 2;
+constexpr u32 code_breakpoint = 9;
+constexpr u32 cause_delay_slot = 1u << 31;
+constexpr u32 cause_code_mask = 0x7C;
+
 // The kernel starts OSDSYS here, with the machine fully set up: where a program is put in its
 // place.
 constexpr u32 osdsys_entry = 0x00100008;
@@ -123,7 +131,14 @@ private:
 
 Target::Target(Make make, std::string machine, Prepare prepare)
     : make_{std::move(make)}, prepare_{std::move(prepare)}, machine_{std::move(machine)} {
-    exception_watch_ = [this](EeState& state, u32 exception) { watch_exception(state, exception); };
+    debug_.exception = [this](EeState& state, u32 exception) { watch_exception(state, exception); };
+    debug_.hold = [this](EeState& state, u32 hit) {
+        constexpr u32 watch_code = 23; // The exception code a host knows the watch by
+        caught_ = hit == cop0::bpc::dwb   ? caught_store
+                  : hit == cop0::bpc::drb ? caught_load
+                                          : caught_;
+        hold(state, hit != 0 ? watch_code : hold_code_, false);
+    };
     renew();
 }
 
@@ -149,7 +164,12 @@ void Target::renew() {
     running_ = false;
     ended_ = Ended::No;
     apply_pad();
-    ps2_->ee.state().exception_watch = &exception_watch_;
+    // The watch stays, as it's kept until it's set again; a hold doesn't.
+    ps2_->ee.state().host_debug = &debug_;
+    debug_.hold_next = false;
+    debug_.value_hit = false;
+    held_ = false;
+    held_unsaid_ = false;
     // The host: device's files are the host's, asked for over the link.
     host_files_.emplace(ps2_->iop_bus, std::make_unique<LinkFiles>(link_));
     ps2_->iop.set_import_hook([this](IopState& state, std::string_view module, u32 index) {
@@ -236,7 +256,7 @@ void Target::park(EeState& state) {
 u64 Target::capabilities() const {
     return capability::memory_ee | capability::memory_iop | capability::live | capability::run_ee |
            capability::host_files | capability::sequence | capability::call |
-           capability::screenshot | capability::display | capability::pad |
+           capability::screenshot | capability::display | capability::pad | capability::debug |
            capability::deterministic | capability::reset;
 }
 
@@ -499,6 +519,11 @@ void Target::launch(EeState& state) {
     set(a1, 0); // The program's start sets its own $gp
     set(a2, count);
     set(a3, arguments_at);
+    if ((flags_ & flag_entry) != 0) {
+        flags_ &= ~flag_entry;
+        ps2_->ee.set_breakpoint(
+            image->entry, [this](EeState& at_entry) { hold(at_entry, code_breakpoint, false); });
+    }
     take_ee_exception(state, EeException::Syscall, osdsys_entry, false);
 }
 
@@ -542,6 +567,10 @@ void Target::watch_exception(EeState& state, u32 exception) {
     // An exception the program hasn't asked for is the end of it. The record is made here,
     // as the exception has left things.
     if ((((exception & refill) != 0 ? refill_taken_ : common_taken_) >> code & 1) != 0) {
+        return;
+    }
+    if ((flags_ & flag_hold) != 0) {
+        hold(state, 0, true);
         return;
     }
     Writer record;
@@ -740,6 +769,240 @@ Frame Target::pad(const Frame& request) {
     return reply_to(request, Status::Ok, Writer{}.put(u32{1}).put(ps2_->sio2.pad_polls()).take());
 }
 
+void Target::hold(EeState& state, u32 code, bool at_exception) {
+    constexpr u32 mode = 3u << 3;
+    kept_ = keep(state);
+    if (at_exception) {
+        // Taken back: the program goes on from where the exception would have returned to.
+        kept_.pc = kept_.epc;
+        kept_.next_pc = kept_.epc + 4;
+        kept_.in_delay_slot = false;
+        kept_.status &= ~cop0::status_exl;
+        frame_cause_ = kept_.cause;
+        frame_bad_address_ = kept_.bad_vaddr;
+    } else {
+        frame_cause_ = (kept_.cause & ~(cause_delay_slot | cause_code_mask)) | code << 2 |
+                       (kept_.in_delay_slot ? cause_delay_slot : 0);
+        frame_bad_address_ = debug_.watch[cop0::bpc::dab];
+    }
+    held_at_exception_ = at_exception;
+    // The EE waits with interrupts off, so that nothing of the kernel's runs under the hold.
+    parked_ = true;
+    set_status(state,
+               kept_.status & ~(mode | cop0::status_exl | cop0::status_erl | cop0::status_ie));
+    state.jump_to(own::spin);
+    held_ = true;
+    held_unsaid_ = true;
+    ++holds_;
+}
+
+std::vector<u8> Target::debug_frame() const {
+    Writer frame;
+    for (const u128& reg : kept_.gpr) {
+        frame.put(reg);
+    }
+    // As an exception leaves them: EPC is the branch's for an instruction in its delay slot.
+    frame.put(kept_.status | (held_at_exception_ ? cop0::status_exl : 0)).put(frame_cause_);
+    frame.put(kept_.pc - (kept_.in_delay_slot ? 4 : 0)).put(frame_bad_address_);
+    frame.put(kept_.hi.dwords[0]).put(kept_.lo.dwords[0]);
+    return frame.take();
+}
+
+Frame Target::debug(const Frame& request) {
+    enum What : u32 {
+        state_of,
+        set_flags,
+        set_registers,
+        go_on,
+        step,
+        halt,
+        set_watch,
+        extra,
+        set_extra,
+        vu0,
+        set_vu0,
+    };
+    constexpr u32 watch_loads = 1, watch_stores = 2, watch_value = 4;
+    constexpr std::array<u32, 11> vu0_controls{16, 17, 18, 20, 21, 22, 26, 27, 28, 29, 31};
+    Reader reader{request.payload};
+    const u32 what = reader.get<u32>();
+    const u32 argument = reader.get<u32>();
+    if (!reader.ok()) {
+        return reply_to(request, Status::BadRequest);
+    }
+    EeState& state = ps2_->ee.state();
+    const bool a_program = running_ && ended_ == Ended::No;
+    std::vector<u8> rest = {};
+    bool rest_given = false;
+    switch (what) {
+    case state_of: break;
+    case set_flags: flags_ = argument & (flag_hold | flag_entry); break;
+    case set_registers: {
+        if (!held_) {
+            return reply_to(request, Status::BadRequest);
+        }
+        const u32 was_at = kept_.pc - (kept_.in_delay_slot ? 4 : 0);
+        for (u32 i = 0; i < 32; ++i) {
+            const u128 value = reader.get<u128>();
+            if (i != 0) {
+                kept_.gpr[i] = value;
+            }
+        }
+        const u32 status = reader.get<u32>();
+        reader.get<u32>(); // Cause isn't the host's to set
+        const u32 at = reader.get<u32>();
+        reader.get<u32>();
+        const u64 hi = reader.get<u64>();
+        const u64 lo = reader.get<u64>();
+        if (!reader.ok()) {
+            return reply_to(request, Status::BadRequest);
+        }
+        kept_.status = status & ~(held_at_exception_ ? cop0::status_exl : 0);
+        kept_.hi.dwords[0] = hi;
+        kept_.lo.dwords[0] = lo;
+        if (at != was_at) {
+            kept_.pc = at;
+            kept_.next_pc = at + 4;
+            kept_.in_delay_slot = false;
+        }
+        break;
+    }
+    case go_on:
+    case step:
+        if (!held_) {
+            return reply_to(request, Status::BadRequest);
+        }
+        give_back(state, kept_);
+        parked_ = false;
+        held_ = false;
+        if (what == step) {
+            // The instruction it's at is let by, and the next of the program's holds it.
+            debug_.hold_next = true;
+            debug_.pass = 1;
+            hold_code_ = code_breakpoint;
+        }
+        break;
+    case halt:
+        if (!a_program) {
+            return reply_to(request, Status::BadRequest);
+        }
+        if (!held_) {
+            debug_.hold_next = true;
+            debug_.pass = 0;
+            hold_code_ = 0;
+        }
+        break;
+    case set_watch: {
+        const u32 address = reader.get<u32>();
+        const u32 mask = reader.get<u32>();
+        const bool by_value = (argument & watch_value) != 0;
+        const u32 value = by_value ? reader.get<u32>() : 0;
+        const u32 value_mask = by_value ? reader.get<u32>() : 0;
+        if (!reader.ok() || argument > (watch_loads | watch_stores | watch_value)) {
+            return reply_to(request, Status::BadRequest);
+        }
+        const bool any = (argument & (watch_loads | watch_stores)) != 0;
+        debug_.watch = {};
+        debug_.watch[cop0::bpc::control] = ((argument & watch_loads) != 0 ? cop0::bpc::dre : 0) |
+                                           ((argument & watch_stores) != 0 ? cop0::bpc::dwe : 0) |
+                                           (any && by_value ? cop0::bpc::dve : 0) |
+                                           (any ? cop0::bpc::due : 0);
+        debug_.watch[cop0::bpc::dab] = address;
+        debug_.watch[cop0::bpc::dabm] = mask;
+        debug_.watch[cop0::bpc::dvb] = value;
+        debug_.watch[cop0::bpc::dvbm] = value_mask;
+        debug_.value_hit = false;
+        break;
+    }
+    case extra:
+    case set_extra: {
+        // What the EE waiting in the target's memory doesn't use is where the program left
+        // it; HI, LO and the shift amount are kept with the program while it's held.
+        u128& hi = parked_ ? kept_.hi : state.hi;
+        u128& lo = parked_ ? kept_.lo : state.lo;
+        u64& sa = parked_ ? kept_.sa : state.sa;
+        if (what == set_extra) {
+            if (!held_) {
+                return reply_to(request, Status::BadRequest);
+            }
+            const auto fpr = reader.get<std::array<u32, 32>>();
+            const u32 fcr31 = reader.get<u32>();
+            const u32 acc = reader.get<u32>();
+            reader.get<u32>(); // FCR0 is what it is
+            const u32 shift = reader.get<u32>();
+            const u64 hi1 = reader.get<u64>();
+            const u64 lo1 = reader.get<u64>();
+            if (!reader.ok()) {
+                return reply_to(request, Status::BadRequest);
+            }
+            state.fpr = fpr;
+            state.fcr31 = fcr31;
+            state.acc = acc;
+            sa = shift;
+            hi.dwords[1] = hi1;
+            lo.dwords[1] = lo1;
+            break;
+        }
+        Writer more;
+        more.put(state.fpr).put(state.fcr31).put(state.acc).put(fcr0_value);
+        more.put(static_cast<u32>(sa)).put(hi.dwords[1]).put(lo.dwords[1]);
+        std::array<u32, 32> cop0_registers = state.cop0;
+        if (held_) {
+            cop0_registers[cop0::status] =
+                kept_.status | (held_at_exception_ ? cop0::status_exl : 0);
+            cop0_registers[cop0::cause] = frame_cause_;
+            cop0_registers[cop0::epc] = kept_.pc - (kept_.in_delay_slot ? 4 : 0);
+            cop0_registers[cop0::bad_vaddr] = frame_bad_address_;
+        }
+        more.put(cop0_registers);
+        rest = more.take();
+        rest_given = true;
+        break;
+    }
+    case vu0:
+    case set_vu0: {
+        VuRegisters& registers = ps2_->vector_units.vu0().registers();
+        if (what == set_vu0) {
+            if (!held_) {
+                return reply_to(request, Status::BadRequest);
+            }
+            const auto vf = reader.get<std::array<VuVector, 32>>();
+            const auto vi = reader.get<std::array<u32, 16>>();
+            if (!reader.ok()) {
+                return reply_to(request, Status::BadRequest);
+            }
+            for (u32 i = 1; i < 32; ++i) {
+                registers.vf[i] = vf[i];
+            }
+            for (u32 i = 1; i < 16; ++i) {
+                registers.vi[i] = static_cast<u16>(vi[i]);
+            }
+            break;
+        }
+        Writer more;
+        more.put(registers.vf);
+        for (const u16 vi : registers.vi) {
+            more.put(u32{vi});
+        }
+        std::array<u32, 16> controls{};
+        for (const u32 number : vu0_controls) {
+            controls[number - 16] = ps2_->vector_units.read_control(number);
+        }
+        more.put(controls);
+        rest = more.take();
+        rest_given = true;
+        break;
+    }
+    default: return reply_to(request, Status::BadRequest);
+    }
+    const bool watching = (debug_.watch[cop0::bpc::control] & EeHostDebug::watching) != 0;
+    Writer body;
+    body.put(u32{held_ ? 1u : 0u}).put(holds_).put(flags_);
+    body.put((a_program ? 1u : 0u) | caught_ << 8 | (watching ? 1u << 16 : 0u));
+    body.put(std::span<const u8>{rest_given ? rest : debug_frame()});
+    return reply_to(request, Status::Ok, body.take());
+}
+
 Frame Target::stop(const Frame& request) {
     // Nothing of the program is left: the machine is the idle one again.
     if (!fresh_) {
@@ -775,6 +1038,9 @@ void Target::run_slice() {
             link_->send(event(Type::Tty, Writer{}.put(u32{source}).text(text).take()));
         }
     }
+    if (std::exchange(held_unsaid_, false)) {
+        link_->send(event(Type::Held, {}));
+    }
     if (ended_ == Ended::Exit) {
         link_->send(event(Type::Exit, Writer{}.put(exit_code_).take()));
     } else if (ended_ == Ended::Exception) {
@@ -799,6 +1065,7 @@ void Target::receive(const Frame& frame) {
     case Type::Screenshot: link_->send(screenshot(frame)); break;
     case Type::Display: link_->send(display(frame)); break;
     case Type::Pad: link_->send(pad(frame)); break;
+    case Type::Debug: link_->send(debug(frame)); break;
     case Type::Run: link_->send(run(frame)); break;
     case Type::Stop: link_->send(stop(frame)); break;
     case Type::Reset:

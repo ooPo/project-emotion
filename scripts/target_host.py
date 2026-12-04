@@ -17,6 +17,8 @@ HELLO, PING, RESET, READ, WRITE, RUN, STOP = 0x0001, 0x0002, 0x0003, 0x0101, 0x0
 FILE_OPEN, FILE_CLOSE, FILE_READ, FILE_WRITE, FILE_SEEK = 0x0401, 0x0402, 0x0403, 0x0404, 0x0405
 SEQUENCE, SCREENSHOT, DISPLAY, PAD = 0x0301, 0x0601, 0x0602, 0x0801
 TTY, EXIT, EXCEPTION = 0x0501, 0x0502, 0x0503
+DEBUG, HELD = 0x0701, 0x0702
+STATE, FLAGS, REGISTERS, CONTINUE, STEP, HALT, WATCH = range(7)  # What DEBUG asks
 REPLY, EVENT = 1, 2
 OK, NOT_FOUND, IO = 0, -6, -7
 EE, IOP = 0, 1
@@ -134,15 +136,20 @@ class Host:
         return self.ask(WRITE, struct.pack("<BBHII", space, width, 0, address, count) + data)
 
     def run(self, program, arguments=(), until=None, timeout=60.0):
-        """Runs a program of the folder's until it ends, prints `until`, or the time is up.
-        Returns RUN's status, what was printed, and how it ended: ("exit", code),
-        ("exception", cause, epc), ("until",) or ("timeout",)."""
+        """Runs a program of the folder's until it ends, is held, prints `until`, or the time
+        is up. Returns RUN's status, what was printed, and how it ended: ("exit", code),
+        ("exception", cause, epc), ("held",), ("until",) or ("timeout",)."""
         self.events.clear()
         words = [f"host:{program}", *arguments]
         status, _ = self.ask(RUN, struct.pack("<BBH", 0, 0, len(words))
                              + b"".join(word.encode() + b"\0" for word in words))
         if status != OK:
             return status, "", None
+        return (status, *self.wait(until, timeout))
+
+    def wait(self, until=None, timeout=60.0):
+        """Waits for the running program as `run` does. Returns what it printed meanwhile and
+        how the wait ended."""
         printed = ""
         deadline = time.monotonic() + timeout
         while True:
@@ -151,16 +158,27 @@ class Host:
                 if kind == TTY:
                     printed += payload[4:].decode("utf-8", "replace")
                 elif kind == EXIT:
-                    return status, printed, ("exit", struct.unpack("<i", payload)[0])
+                    return printed, ("exit", struct.unpack("<i", payload)[0])
                 elif kind == EXCEPTION:
                     cause, epc = struct.unpack_from("<II", payload, 4)
-                    return status, printed, ("exception", cause, epc)
+                    return printed, ("exception", cause, epc)
+                elif kind == HELD:
+                    return printed, ("held",)
             if until is not None and until in printed:
-                return status, printed, ("until",)
+                return printed, ("until",)
             if time.monotonic() > deadline:
-                return status, printed, ("timeout",)
+                return printed, ("timeout",)
             if select.select([self.socket], [], [], 0.1)[0]:
                 self._handle(*self._frame())
+
+    def debug(self, what, argument=0, data=b""):
+        """A DEBUG request. Returns its status, whether a program is held, the holds so far,
+        and where the held program goes on from."""
+        status, body = self.ask(DEBUG, struct.pack("<II", what, argument) + data)
+        if status != OK:
+            return status, False, 0, 0
+        held, holds = struct.unpack_from("<II", body)
+        return status, bool(held), holds, struct.unpack_from("<I", body, 16 + 32 * 16 + 8)[0]
 
     def measure(self, steps, limit=4096, interrupts_off=False):
         """Runs a sequence whose steps are already bytes. Returns its status, the steps done

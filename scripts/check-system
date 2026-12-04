@@ -331,7 +331,7 @@ def check_sample(sample, expected, actual):
 def check_target():
     """The emulator as a target of ps2mcp's (docs/ps2mcp-target.md): it boots, says what it is,
     gives its memory, measures a sequence, and runs a probe twice from the same state with the
-    same output and the same sequence's cycles after."""
+    same output and the same sequence's cycles after, and once more under the debugger."""
     program = pathlib.Path("build/fpuprobe/cause_probe.elf")
     if not program.exists():
         raise Skip(f"{program} is missing: scripts/fpu-probe --set cause --offline builds it")
@@ -384,6 +384,24 @@ def check_target():
                 raise Failure("a sequence after a STOP wasn't the first one again")
         if runs[0] != runs[1]:
             raise Failure("the probe printed differently the second time")
+        # The debugger: held at its first instruction, stepped, and sent on, the probe prints
+        # what it printed without.
+        entry = struct.unpack_from("<I", program.read_bytes(), 0x18)[0]
+        host.debug(target_host.FLAGS, 2)
+        status, printed, end = host.run(program.name, timeout=120)
+        at = host.debug(target_host.STATE)
+        if end != ("held",) or at != (0, True, 1, entry):
+            raise Failure(f"held at its entry the probe ended {end}, and DEBUG said {at}")
+        host.debug(target_host.STEP)
+        more, end = host.wait(timeout=30)
+        at = host.debug(target_host.STATE)
+        if end != ("held",) or at[:3] != (0, True, 2) or at[3] == entry:
+            raise Failure(f"a step ended {end}, and DEBUG said {at}")
+        host.debug(target_host.CONTINUE)
+        rest, end = host.wait("cause_probe finished", 120)
+        if end != ("until",) or printed + more + rest != runs[0][0]:
+            raise Failure(f"sent on from a hold the probe ended {end}, or printed differently")
+        host.stop()
         host.close()
         return f"{len(runs[0][0].splitlines())} lines, the same twice"
     finally:
