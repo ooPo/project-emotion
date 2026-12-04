@@ -542,7 +542,11 @@ What isn't known or isn't compared yet:
   are unverified.
 - **The SPU2's bus registers.** With the IOP reset and no sound module loaded, the SPU2's
   registers raise data bus errors until `0xBF900000` is written to `0xBF801404`; `0xBF900800`
-  and up presumably wait for `0xBF80140C`, which wasn't tried. The emulator has neither the
+  and up presumably wait for `0xBF80140C`, which wasn't tried. ps2mcp's authors give six
+  writes that put all of it on the bus, the ones PS2SDK's libsd begins with (2026-12-04,
+  theirs and not measured here): those two, `0xBF8010F0 |= 0x80000`, `0xBF801570 |= 8`, and
+  `0x200B31E1` to `0xBF801014` and `0xBF801414`; `0xBF801C00`, which read before, is a bus
+  error after. The emulator has neither the
   registers nor the bus errors, and answers from reset
   ([discoveries.md](../discoveries.md)).
 - **`DMACINTEN`'s reset value,** and whether the SIF needs its SBUS interrupts.

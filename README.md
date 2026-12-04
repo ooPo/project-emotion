@@ -5,7 +5,8 @@ PS2's Emotion Engine.
 
 [What it is](#what-it-is) · [Three machines](#three-machines) ·
 [Held to a real PS2](#held-to-a-real-ps2) · [What runs](#what-runs) · [Speed](#speed) ·
-[Building](#building) · [Running](#running) · [Testing](#testing) · [Documents](#documents)
+[Building](#building) · [Running](#running) · [Testing](#testing) · [Documents](#documents) ·
+[Sources and credits](#sources-and-credits)
 
 <table>
   <tr>
@@ -36,9 +37,14 @@ Three things, in this order:
 - **A record of what the hardware does where the manuals stop.** Each rule was measured on a
   real PS2 over ps2link, and is written up for anyone writing homebrew or an emulator.
 - **A faithful reproduction of it.** The console's answers are kept in the repository, and the
-  emulator is compared with them value by value: 299 suites, 260 matched exactly.
+  emulator is compared with them value by value: 299 suites, 260 matched exactly and 285 to 99% or better, with
+  [each one's score](docs/accuracy-status.md) and what's still unexplained on its page.
 - **Code written to be read.** Each chip is modelled on its own, knows only the ports it talks
   through, and is shaped like the hardware it stands for.
+
+**What it isn't** is an emulator to play a library on. Ten games run in part, two of them
+under real speed ([What runs](#what-runs)); [PCSX2](https://pcsx2.net) is the one for playing.
+This one is for finding out what the hardware does and showing the working.
 
 Every run is exactly repeatable, on any number of threads. So frames can be compared hash for
 hash, saved states resume to the same picture and sound, the JITs are tested against the
@@ -72,7 +78,7 @@ default; the exact two are what realtime is measured against, and what pulls it 
 
 What was measured, part by part ([the index](docs/hardware/README.md), with the console it
 was measured on, and [every finding in a line](docs/hardware/findings.md)). Writing an
-emulator? [Start here](docs/hardware/for-emulator-authors.md): the eighteen findings most
+emulator? [Start here](docs/hardware/for-emulator-authors.md): the twenty-one findings most
 likely to matter to yours, each with what it shows as and how to check it.
 
 | Page | What |
@@ -128,8 +134,9 @@ its hardware renderer, 66% and 177% with its software one.
 
 ## You supply the BIOS and the discs
 
-Nothing copyrighted is in this repository, and nothing copyrighted should ever be committed to
-it. Dump the BIOS from your own console and your discs from your own copies. `bios/`, `roms/`,
+No BIOS, game or disc data is in this repository, and none should ever be committed to it.
+(What is here of other people's is PS2SDK's samples, under their own licence:
+[Sources and credits](#sources-and-credits).) Dump the BIOS from your own console and your discs from your own copies. `bios/`, `roms/`,
 `manuals/`, `screenshots/` and disc images are ignored by git. `screenshots/` holds a folder for
 each game, where every census run (`scripts/usage games`) leaves a contact sheet, to see progress
 by.
@@ -210,9 +217,9 @@ TFGH push the left and right sticks.
 ## Testing
 
 - `scripts/check` runs what a change should pass before it's committed: the build, the unit
-  tests, the system checks and the benchmark scenes, in about 6 minutes. `--full` adds the
+  tests, the system checks and the benchmark scenes, in about 9 minutes. `--full` adds the
   sanitizers, the AArch64 build under qemu, the game outcomes and the VU1 captures, in about 34.
-- `ctest --preset release` runs about 940 unit tests, which need no BIOS, discs or console.
+- `ctest --preset release` runs about 1,000 unit tests, which need no BIOS, discs or console.
 - `scripts/check-system` boots the BIOS, discs made on the fly, gsKit samples and an MPEG stream
   in the reference, and compares frames with `tests/system/hashes.txt`; the playable
   emulator's runs with the reference's by what they did, and with each other exactly; and the
@@ -220,8 +227,8 @@ TFGH push the left and right sticks.
 - `scripts/benchmark` times scenes from real games and checks their last frames; with
   `--realtime`, it scores how far realtime's frames are from the playable emulator's.
 - `scripts/autotests` runs the public ps2autotests collection and compares what the emulator
-  prints with what a real PS2 printed: an outside check, 73 of its 78 tests matching, one but for that console's revision
-  number.
+  prints with what a real PS2 printed: an outside check, 75 of its 78 tests matching and 2 more but for that
+  console's revision number.
 - `scripts/vu-captures` captures games' VU1 programs as they start, replays them through the
   interpreter and the JIT, which must agree exactly, and deletes them.
 - `scripts/outcomes` boots games in the reference and the playable emulator, which must reach the
@@ -234,6 +241,9 @@ TFGH push the left and right sticks.
   real PS2 over ps2link and keep its answers; with `--offline` they compare the emulator with
   those, no console needed. `scripts/ee-probe`, `scripts/gif-probe` and `scripts/vif-probe`
   print what they find, to compare by hand.
+- A console can also be asked through [ps2mcp](https://github.com/ooPo/ps2mcp), which answers
+  a question in seconds with no program built; the record is still made over ps2link
+  ([tests/hardware/README.md](tests/hardware/README.md)).
 - `scripts/accuracy-status` runs every kept suite offline and writes
   [Accuracy status](docs/accuracy-status.md), in about three minutes.
 - `scripts/usage` takes a census of what the games use that no probe has, to choose what to

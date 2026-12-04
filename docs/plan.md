@@ -75,7 +75,7 @@ All are built as far as the table says; what each left undone is under "Open" be
 ## Open
 
 Collected on 2026-11-27 from the milestones' unticked boxes and the designs' open sections, less
-what has been done since; last gone over on 2026-12-03. Each part's unexplained behaviour is listed with what's known of it, in
+what has been done since; last gone over on 2026-12-04. Each part's unexplained behaviour is listed with what's known of it, in
 the "Open" section of its page in `hardware/`.
 
 **Accuracy, which comes first:**
@@ -105,7 +105,8 @@ the "Open" section of its page in `hardware/`.
   cycles a vector whatever its words, a write held while the VU's program loads or stores,
   bursts 48 cycles apart on VIF0 and 40 on VIF1), which joined the `vif-timing` loads and the
   look-aheads that starve. Left: what the EE's polling does to VIF0's channel, which is why
-  `vpu-stat`'s end times don't match; the runs' differences; MPG's words, chain mode and the
+  `vpu-stat`'s end times don't match; when a channel stops and the VIF reads idle, which the
+  emulator shows at the first poll and a PS2 about 100 cycles on (2026-12-04); the runs' differences; MPG's words, chain mode and the
   MFIFO ([vif-hardware.md](hardware/vif-hardware.md)).
 - The SPU2's Gaussian table entry by entry, attribute bit 15 and core 1's attribute bit 0.
 - The CDVD: N 0x08's pauses and slower reads, streaming reads, GetToc against a pressed CD, and

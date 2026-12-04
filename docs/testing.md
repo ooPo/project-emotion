@@ -53,7 +53,7 @@ check finds has to be looked for across the batch. A commit that stands alone, o
 than one part, takes the whole check as before.
 
 **Before a commit:** `scripts/check` checks the formatting, builds the release preset again in a tree of its own (`build/gate`) and runs the
-unit tests, the system checks and the benchmark scenes below, one after another, in about 6 minutes, and says which
+unit tests, the system checks and the benchmark scenes below, one after another, in about 9 minutes, and says which
 passed. `scripts/check --full` adds the slow ones, in about 34 minutes: the unit tests under both
 sanitizers and built for AArch64 under qemu, those three side by side as each ends on one long
 test, then the game outcomes, the probes' suites through the fast paths and the VU1 captures. Naming stages runs just those, as in
@@ -212,7 +212,10 @@ build/checks/console.cfg --bios bios/<the BIOS> 4000000000`.
 A networked PS2 running ps2link, at 192.168.1.251 unless a script is told otherwise, runs probe
 programs built with the pinned ps2dev Docker image (`scripts/ps2dev`). `scripts/ps2link` speaks
 ps2link's protocol directly: it starts a program, serves its `host:` files from a folder, prints
-its console output, and stops at a marker line.
+its console output, and stops at a marker line. The same console can be asked through ps2mcp,
+which is quicker for a question and isn't what the record is made with; which loader does
+what, and how to get from one to the other, is in
+[tests/hardware/README.md](../tests/hardware/README.md#ps2link-for-the-record-ps2mcp-for-questions).
 
 | Tool | Program | Measures |
 |---|---|---|
@@ -436,6 +439,11 @@ scripts' own, above.
   stop must first see it start, or it reads results before they're written.
 - Disabling interrupts for long on the console stops ps2link's networking: keep such stretches
   short, and print afterwards.
+- A program that returns from `main` under ps2link loses the console: the next program
+  prints nothing and ps2link's reset doesn't return, in 1.6.0 and in a build of 2026 alike.
+  Every probe sleeps at its end.
+- A register a probe reads but never set holds what the loader left, and each loader leaves
+  its own. Compare only what the probe set, or what it shows doesn't change.
 - On the console, data a probe reads from a `host:` file sits in the data cache: `FlushCache(0)`
   before DMA reads it, or DMA reads whatever memory held before, which can be the last run's
   data, and the console looks as if it answers differently each time.
