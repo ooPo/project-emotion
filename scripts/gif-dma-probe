@@ -100,6 +100,18 @@ def since_first(tests):
         if first is None:
             first = (word >> 20) & 0x3FF
         registers[at] = f"{(word & 0xFFFFF) | ((((word >> 20) - first) & 0x3FF) << 20):08x}"
+    # GIF_P3CNT is the first test's throughout, and that is whatever the loader left: 0x200
+    # under ps2link 1.6.0, 0x340 under a build of 2026. What can be held to is that no test
+    # changes it, so it's given as its difference from the first test's.
+    at = REGISTERS.index("p3cnt")
+    first = None
+    for registers in tests.values():
+        if len(registers) <= at or registers[at] == "-":
+            continue
+        word = int(registers[at], 16)
+        if first is None:
+            first = word
+        registers[at] = f"{(word - first) & 0xFFFFFFFF:08x}"
     return tests
 
 

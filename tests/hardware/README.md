@@ -108,8 +108,12 @@ now holds ps2link's development build of 2026-11-24 (commit `b815f41a`, high-loa
 - **The same answers:** `ipu-chains` byte for byte; the four `vif-timing` suites' memory and
   `ee-timing`'s counts within what two runs under one ps2link differ by.
 - **Registers nothing set differ again:** `D1_TADR`, `D8_MADR` and `D8_QWC` in the
-  `vif-timing` suites, and `GIF_P3CNT`, `0x340` where 1.6.0 left `0x200`. The record keeps
-  1.6.0's, so a suite run on the console now shows those as differences.
+  `vif-timing` suites, and `GIF_P3CNT`, `0x340` where 1.6.0 left `0x200`. The scripts no
+  longer hold the emulator to those: `vif-unpack-probe` leaves TADR out of a transfer that
+  isn't a chain, and `gif-dma-probe` compares `GIF_P3CNT` as its difference from the first
+  test's. Run on the console under the new build, `gif-dma` then has 0 of 56 differing and
+  the `vif-timing` suites 32 of 34, 198 of 210, 241 of 336 and 131 of 198 the same, where the
+  record gives 32, 200, 246 and 126: the console's own scatter. The record stays 1.6.0's.
 - **It's quicker:** the four `vif-timing` suites took 29 seconds where they took about four
   minutes, since a write to `host:` is now one request.
 - **It asks for a file's status** when a program opens one with `fopen`, and closes the

@@ -473,7 +473,8 @@ word by word, counts a write's two cycles and doesn't wait for the program.
   in every test of the record, though the manual has it the loop count where PATH3 was
   interrupted, and nothing interrupted it; the emulator gives that 0x200. It isn't a constant:
   the same probe read 0x41C0 throughout when another loader had started it, and a program's
-  first read has given 0x100 and 0x140, so it holds something from before the program. What
+  first read has given 0x100 and 0x140, so it holds something from before the program.
+  `gif-dma` holds the emulator only to no test changing it. What
   sets it, and what it reads after an interruption, isn't measured. Whether PATH1 and PATH2 count in GIF_CNT's field.
 - **What VPU_STAT's bit 7 means.** Polling D0_CHCR too, a PS2 shows bit 7 set until VIF0's
   channel stops; polling only VPU_STAT and VIF0_STAT, it clears about 250 cycles into a long

@@ -1198,7 +1198,10 @@ def compare(name, tests, ps2, emulated, show):
         notes = [f"{r} {a_regs[r]:#x} on the PS2, {b_regs[r]:#x} here"
                  for r in REGISTERS + CHANNEL
                  if a_regs[r] != b_regs[r] and (test.runs_programs or r not in UNSET)
-                 and (mfifo or r not in ("D8_MADR", "D8_QWC"))]
+                 and (mfifo or r not in ("D8_MADR", "D8_QWC"))
+                 # A transfer that isn't a chain leaves TADR as the test before left it, and
+                 # before the first chain that's the loader's: each ps2link leaves its own.
+                 and (test.chain_start is not None or r != "D1_TADR")]
         wrong = [i for i, (x, y) in enumerate(zip(a_mem, b_mem)) if x != y]
         if wrong:
             notes.append(f"{len(wrong)} words of VU memory differ")
