@@ -241,11 +241,8 @@ for it. *Measured:* this fits every filled vector of the fill suite whose look-a
   read before (and filled behind), not after 8 or 9; V2-32 and V4-16 don't after 7, 8 or 9.
   Later quadwords starve now and then too: behind 9 NOPs a V4-32 starves at quadwords 8, 9
   and 11 and not 10 or 12, so the second burst doesn't come a quadword a bus cycle from the
-  VIF's side. The emulator charges a filled vector 3 cycles, a fit: with that, 12 of the 15
-  at the first burst's end go as the console's (with none, 7), and none of the four later
-  ones. `experiments/2026-12-02/vif-fill/starve.py` lists them and looks for costs per code
-  word, data word and vector that part the starved from the fed; many do, all with a code
-  word dearer than a data word.
+  VIF's side. With the times measured since ("How fast the VIFs go"), 14 of the 15 at the
+  first burst's end go as the console's in the emulator, and none of the four later ones.
 - **Slowed by more filled vectors, the VIF shows the DMA's bursts**
   (`experiments/2026-12-02/vif-fill/pace.py`, 2026-12-03: CL 1 with WL 2 to 6 in four formats,
   916 look-aheads at quadwords' starts). A V4-32 with one vector filled behind each read
@@ -256,14 +253,10 @@ for it. *Measured:* this fits every filled vector of the fill suite whose look-a
   quadword a vector, never starve but once. So the bursts come more than 8 V4-32 vectors with
   one fill apart, and about 8 with two. Three look-aheads are split, the first vector filled
   behind a read starved and the second fed: the quadword came between the two writes.
-- **This and the load times don't agree in the emulator's model of the DMA.** With a filled
-  vector at 1 cycle and each burst asked for 9 cycles sooner than now, 895 of the 916 go as
-  the console's, the V4-32 with one fill on all but its odd extra ones, and `vpu-stat` gains
-  three tests; but `vif-timing-3` loses 50, and the first burst's end goes worse (the `fill`
-  suite loses a test). With today's latency and the fill at 3, 882 go right. Like the end
-  times under Open, the starving wants bursts closer together than the programs' loads allow
-  with one latency: when a burst is asked for, not only how long it takes, has to be part of
-  the model.
+- **This and the load times agree once a vector costs what it does,** two cycles read or
+  filled whatever its words, and a write waits for the program's loads ("How fast the VIFs
+  go"): 903 of these look-aheads then go as the console's in the emulator, where a word a
+  cycle and a fill at three got 882, and the `vif-timing` suites gain with them.
 - **After an UNPACK's last data**, the look-ahead reaches what follows it, the next codes, read
   as data and still read as codes after: a MARK after the data fills a V4-32's x and z, STROW's
   code and first word its x, y, z and w. Past the quadword the data ended in, the VIF waits for
@@ -320,24 +313,65 @@ sends VU0's code memory back for MPG, and its data memory otherwise. *Measured:*
 
 ### How fast the VIFs go, against the programs they start
 
+Two kinds of probe time a VIF by the VU it feeds, whose program runs a pair a cycle.
+
 The `vif-timing` suites send an UNPACK of A, an MSCAL of a program that waits N pairs and then
 loads what A wrote, and an UNPACK of B to the same place behind it, on VIF0 and on VIF1; what
 each load returns says whether B had landed by then. `vif-timing-2` keeps the packet's layout
 fixed and moves only the MSCAL's start and K NOPs before B; `vif-timing-3` lands 24 vectors
-behind it, loaded on 24 cycles in a row, for N from 0 to 80 and K from 0 to 7. Fitted to every
-load (`experiments/models/vif-fit.py`, a cycle model of the DMA, the FIFO and the VIF), *measured*:
+behind it, loaded on 24 cycles in a row, for N from 0 to 80 and K from 0 to 7.
 
-- **A VIF takes a word a cycle.** B's vectors of three words land three cycles apart, and each
-  NOP before them puts them a cycle later.
-- **The DMA fills the FIFO in bursts of 8 quadwords**, asked for when the FIFO has room for 8,
-  the first arriving 32 cycles after, the rest one a bus cycle. VIF0's FIFO holds 8 quadwords,
-  so it drains, then waits about 30 cycles every 8; VIF1's holds 16 and waits less.
-- **A program starts 3 cycles after its MSCAL**, its first load ahead of an UNPACK sent behind
-  it, which lands while a program that waits is still waiting.
-- **VIF1's timing varies by a few cycles from run to run**, VIF0's hardly at all: the same test
-  run twice may see a vector more or less.
+The `vif-timing-4` suite sends an MSCAL of a program of NOPs with one group of loads of a
+cell, and behind it a stream that writes a count to the cell again and again; the MSCAL's
+address puts the first load on any cycle wanted, so nothing the program does disturbs the
+stream before it's looked at. It has the loads 8 cycles in a row, a cycle a test, and every
+other cycle, which leaves the writes their pace, over 17 kinds of stream
+(`experiments/2026-12-04/vif-joint/` has the scans it came from, and
+`timing4.py` there reads its answers as counts by cycle). *Measured* with it, 2026-12-04:
 
-The model gets 98.7% of VIF0's 4,398 loads and 96.7% of VIF1's.
+- **A write to the VU's memory waits while the VU's program uses it.** With a load or a store
+  on every cycle, not one UNPACK lands, for 2,000 cycles on VU1; with a load every other cycle
+  the writes go on at their own pace. LQ and SQ are measured; the other loads and stores
+  aren't.
+- **A code takes a cycle, an UNPACK two, and each vector it writes two more, whatever the
+  format.** One vector a code lands every 4 cycles as S-32, S-16, S-8, V2-32, V2-16, V2-8,
+  V3-32, V3-16, V3-8, V4-32, V4-16, V4-8 and V4-5, masked or not, signed or not; the vectors
+  of a long V4-32 land 2 cycles apart, four words each; and 3 V4-32, 4 V3-32, 6 V2-32 and 12
+  S-32 with one S-32 behind them put that one at 12, 14, 18 and 30 cycles. A NOP, STCYCL,
+  OFFSET, BASE, ITOP, STMOD or MARK before each UNPACK adds 1, STMASK and its word 2, and
+  STROW or STCOL and their four words 4, or 2 where the four are a quadword to themselves
+  (one stream, each place in the quadword once). MPG's words aren't measured.
+- **A write held by loads lands in the first cycle without one,** and the VIF goes on
+  meanwhile: behind 8 loads in a row the next load sees the write that waited, and the one
+  two cycles on the write after it.
+- **A filled vector takes two cycles as well,** and so does a write that skipping moves on:
+  WL 2 with CL 1 lands a pair every 6, WL 4 every 10, and CL 2 with WL 1 two vectors every 6.
+- **The DMA fills the FIFO in bursts of 8 quadwords,** a bus cycle apart. VIF0's FIFO holds 8:
+  the next burst's first quadword is taken about 38 cycles after the VIF takes the last
+  burst's sixth, which leaves the FIFO two, the two a VIF holds ahead of the one it decodes
+  ([the registers](#the-registers)). So a long V4-32 goes 8 vectors in 16 cycles and then
+  waits, 48 cycles a burst, steadily from the first: its bursts' first vectors land at 4, 50,
+  100, 146, 196, 242 and 290 cycles. A stream that writes slower waits less: one S-32 a code,
+  two a quadword, waits 18 cycles between bursts. VIF1's FIFO holds 16, so it has room for
+  the next burst while it works on the last, and its bursts begin about 40 cycles apart: 40,
+  80, 120, 166, 200 and 250.
+- **A program starts 4 cycles after its MSCAL is taken.**
+- **VIF1's timing varies from run to run,** VIF0's less: the same stream run twice may land
+  its writes 2 cycles apart on VIF1 from the start, and after the first burst a few cycles
+  apart on either, now and then 20 or 30. Once in a few hundred loads one returns a count
+  two or more behind the loads either side of it.
+- **A program polling the DMAC and the VIF slows the first bursts.** `vpu-stat-probe`, whose
+  EE reads VPU_STAT, VIF0_STAT and D0_CHCR in a loop, sees 32 V4-32 vectors end at 373 cycles
+  and 64 at 602, about 125 and then 57 cycles a burst, before it settles at 48; here, with
+  the EE waiting and reading nothing, the bursts are 48 apart from the first. What the reads
+  do to the channel isn't measured.
+
+**The old rule, a word a cycle, was the loads' doing.** B's V3-32 vectors in `vif-timing-3`
+seemed to land three cycles apart, a cycle a word. They land two apart, and the suite's loads
+on cycles in a row hold them: the model with these rules and that wait
+(`experiments/2026-12-04/vif-joint/model2.py`) gets 98.7% of VIF0's 4,398 loads and 96.7% of
+VIF1's, and without the wait 92.4% and 88.7%. It also gets 1,365 of the 1,383 starved and fed
+look-aheads of `experiments/2026-12-02/vif-fill/pace.py`, where a word a cycle got 1,340.
 
 ## The GIF
 
@@ -393,13 +427,14 @@ How closely it matches each suite is in [accuracy-status.md](../accuracy-status.
 feeding the MFIFO goes as far as there's room, a quadword short of the drain's read position, as
 the source waits while the ring is full. The EE isn't charged for the wait.
 
-**How fast the VIFs go, against the programs they start.** Both VIFs take words as they do: each works out its FIFO's deliveries itself,
-since the channel from the DMAC holds a lookahead's worth between domains; before taking a word
-while its program runs, it runs its VU up to that word's time; and VU1 runs no further at once
-than VIF1's next burst. It gets 95.2% of VIF1's loads and 97.8% of VIF0's, the rest within a few
-cycles: it takes a quadword at once where a PS2 takes it a word at a time. VIF0 at this speed
-needs VPU_STAT's bit 7 (see [the registers](#the-registers)): without it Katamari Damacy read
-VU0's results before the program had made them.
+**How fast the VIFs go, against the programs they start.** Both VIFs go as measured: each works out its FIFO's deliveries itself,
+since the channel from the DMAC holds a lookahead's worth between domains; a vector's write
+runs its VU up to the cycle before, waits while the program's next pair loads or stores, and
+lands; and VU1 runs no further at once than VIF1's next burst. How many of each suite's tests
+match is in [accuracy-status.md](../accuracy-status.md). VIF0 at this speed needs VPU_STAT's
+bit 7 (see [the registers](#the-registers)): without it Katamari Damacy read VU0's results
+before the program had made them. The playable emulator's VIF1, where it isn't caught up
+word by word, counts a write's two cycles and doesn't wait for the program.
 
 ### What the emulator does besides
 
@@ -413,15 +448,17 @@ VU0's results before the program had made them.
 
 ## Open
 
-- **When a filled vector's look-ahead starves:** of 916 measured, 882 go as a console's with
-  a filled vector charged 3 cycles, a fit. No cost and latency give these and the
-  `vif-timing` loads together ("Filling"); it wants one model of when a burst is asked for,
-  the bus's phase and what a code word costs, fitted to both at once.
+- **The look-aheads that still starve differently:** 17 of 920 behind filled vectors, among
+  them the four past the first burst's end, where the second burst doesn't come a quadword a
+  bus cycle; and what makes VIF1's bursts, and now and then VIF0's, differ from run to run.
 - **What the EE's DMAC access does while the channel feeding the MFIFO waits for room,** and
   exactly when the ring counts as full. A probe of it could hang the console.
-- **The VIFs' timing for formats other than V3-32,** where writing VU memory may be slower than
-  reading the FIFO; the DMA's bursts in chain mode and through the MFIFO; and the FIFO's writes
-  from the EE, which the model times as the DMA's.
+- **The VIFs' timing where it isn't measured:** MPG's words; the loads and stores other than
+  LQ and SQ, taken to hold a write as those do; whether a pair that waits for an operand
+  holds it for as long; the DMA's bursts in chain mode and through the MFIFO; the FIFO's
+  writes from the EE, which the emulator times as the DMA's; and STROW's and STCOL's words
+  beyond the one stream. On VIF0 the second burst comes two cycles sooner behind a V4-32 a
+  code than the rule gives.
 - **VIF0_STAT's FIFO count and VEW,** which read differently from the console while a program
   VIF0 started runs.
 - **GIF_CNT inside a packet, and before any.** Its upper field is measured (below). After a
@@ -436,24 +473,14 @@ VU0's results before the program had made them.
   transfer, though VIF0 works on to the same end. Whether the EE's reads of the DMAC change what
   the bit shows, or what the channel does, isn't known; nor when it first rises, as nothing in
   the first 100 cycles of a transfer can be seen (`vpu-stat-probe`).
-- **VIF0 on long V4-32 UNPACKs.** For 64 vectors in each of six formats, VIF0 finishes within 20
-  to 60 cycles of a PS2's. 256 vectors of V4-32 finish at about 1,760 cycles on a PS2 and 2,100
-  here, 128 at about 1,010 and 1,090, and a PS2's VIF0_STAT shows its FIFO all but empty
-  throughout, where here it's six quadwords full. (`vpu-stat-probe`: 14 of its 29 tests match.)
-  No model of the DMA's bursts fits both these end times and the `vif-timing` loads
-  (`experiments/models/vif-fit2*.py`): today's, refilling 8 quadwords 32 cycles after there's
-  room, gets 57 of VIF0's 4,398 loads wrong but misses the end times by 777 cycles in all; the
-  best for the end times, refilling after 6 cycles, writing a vector every 3 and taking about 50
-  to start an UNPACK, misses them by 79 but gets 292 loads wrong; the best of 672 in between, 224
-  and 131. Something neither suite varies is missing, perhaps VU0 running a program while VIF0
-  feeds it, as in `vif-timing`, or how a long transfer differs from a short one.
-  *Measured, 2026-11-26* (`vpu-stat-probe`'s `busy-` and `dir-` tests): neither. V4-32 at 16, 32,
-  64, 128 and 256 vectors, the channel stopping at 124, 373, 602, 990 and 1,761 cycles with VU0
-  idle and CHCR 0x100; within 10 of those with VU0 running a loop longer than the transfer;
-  within 41 with CHCR 0x101, DIR set, as `vif-timing` starts it, the 16-vector one excepted (83).
-  The console varies by up to 40 cycles from run to run (128 vectors: 949 one run, 990 the next).
-  A long transfer settles at about 6.1 cycles a quadword, about 49 a burst of 8, near the burst's
-  32-cycle latency and 8 bus cycles of data, where the model's 7.9 leaves VIF0 idle through each
-  refill's latency. The `vif-timing` suites send 3 to 24 vectors at a time, where that rate
-  hardly shows, so what the fits couldn't join is more likely in those short packets, such as
-  when a program an MSCAL starts begins against the UNPACK behind it, than in the DMA's bursts.
+- **What the EE's polling does to VIF0's channel.** `vpu-stat-probe`'s end times don't
+  match (11 of its 41 tests do): the channel of 256 vectors of V4-32 stops at about 1,760 cycles on a
+  PS2 under its polling and 1,590 here, of 128 at about 990 and 810, of 32 at 373 and 260. The DMA's bursts
+  there are far apart at first, about 125 cycles, and settle at 48; `vif-timing-4`, whose EE
+  reads nothing while it waits, shows 48 from the first burst, which is what the emulator
+  does. A PS2's VIF0_STAT also shows its FIFO all but empty throughout, where here it holds
+  what the burst brought. *Measured, 2026-11-26* (`vpu-stat-probe`'s `busy-` and `dir-`
+  tests): V4-32 at 16, 32, 64, 128 and 256 vectors, the channel stopping at 124, 373, 602, 990
+  and 1,761 cycles with VU0 idle and CHCR 0x100; within 10 of those with VU0 running a loop
+  longer than the transfer; within 41 with CHCR 0x101, DIR set. The console varies by up to
+  40 cycles from run to run.

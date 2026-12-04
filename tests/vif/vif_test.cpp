@@ -541,6 +541,55 @@ TEST_CASE("VIF: VPU_STAT's bit 7 shows VIF0 working, until VU0's busy bit takes 
     CHECK(stat() == 0);
 }
 
+// An UNPACK behind an MSCAL, its one vector written to a cell the program loads on chosen cycles:
+// which loads see it says when it landed. A vector lands two cycles after its data, whatever the
+// format, and not while the program loads on every cycle, as a PS2's doesn't
+// (experiments/2026-12-04/vif-joint, docs/hardware/vif-hardware.md).
+TEST_CASE("VIF: a write takes two cycles, and waits for the program's loads") {
+    constexpr u32 cell = 0x40;
+    constexpr u32 pairs = 16;
+    const auto lq = [](u32 ft) { return (0xFu << 21) | (ft << 16) | cell; };
+
+    // Returns the first cycle of the program whose load saw the write, with loads on `loads`.
+    const auto first_seen = [&](std::initializer_list<u32> loads, u32 unpack, u32 extra) {
+        Rig rig;
+        u32 at = VectorUnits::vu1_code_address;
+        for (u32 pair = 0; pair < pairs; ++pair, at += 8) {
+            const bool loading = std::ranges::find(loads, pair) != loads.end();
+            rig.ps2.bus.write<u32>(at, loading ? lq(pair + 1) : lower_nop);
+            rig.ps2.bus.write<u32>(at + 4, upper_nop | (pair == pairs - 2 ? flag_end : 0));
+        }
+        std::vector<u32> words{code(mscal, 0, 0), code(unpack, 1, cell), 7};
+        words.insert(words.end(), extra, 0);
+        while (words.size() % 4 != 0) {
+            words.push_back(nop);
+        }
+        for (std::size_t i = 0; i < words.size(); i += 4) {
+            u128 quadword;
+            std::copy_n(words.begin() + static_cast<std::ptrdiff_t>(i), 4, quadword.words.begin());
+            rig.ps2.vif1.write(vif1_fifo, 16, quadword);
+        }
+        rig.run();
+        REQUIRE(rig.data(cell, 0) == 7);
+        for (const u32 pair : loads) {
+            if (rig.ps2.vector_units.vu1().registers().vf[pair + 1][0] == 7) {
+                return pair;
+            }
+        }
+        return pairs;
+    };
+
+    // The MSCAL is taken at 0 and the program's first cycle is at 4; the code is taken at 1,
+    // the data at 3, and the write lands at 5: the load on cycle 1 is the first to see it.
+    CHECK(first_seen({0, 2, 4, 6, 8}, unpack_s32, 0) == 2);
+    CHECK(first_seen({1, 3, 5, 7, 9}, unpack_s32, 0) == 1);
+    // A vector of four words takes no longer than one of one.
+    CHECK(first_seen({1, 3, 5, 7, 9}, unpack_v4_32, 3) == 1);
+    // Loads on every cycle hold it until the first cycle without one.
+    CHECK(first_seen({0, 1, 2, 3, 4, 5, 6, 7, 9}, unpack_s32, 0) == 9);
+    CHECK(first_seen({0, 1, 2, 3, 5, 6}, unpack_s32, 0) == 5);
+}
+
 // A span (docs/granularity.md, C7, stage 4) runs each program at its MSCAL and goes on in the same
 // event. What VIF1 and VU1 leave behind, and the cycle the last program ends at, are as they are
 // an event at a time.
@@ -627,10 +676,10 @@ TEST_CASE("VIF: a span leaves what an event at a time does, and ends when it doe
     // A program over before VIF1 has read as far as the next MSCAL: an event at a time, the
     // pump has run ahead to that MSCAL, found the program still running, and is woken at its
     // end, before the time the MSCAL's word was read at. A span starts the next at that word's
-    // time, which is later. Everything else is the same.
+    // time, which may be later, by less than a cycle a program. Everything else is the same.
     const Outcome stepped = run(0, 0);
     Outcome spanned = run(4096, 0);
-    CHECK(spanned.ended_at > stepped.ended_at);
+    CHECK(spanned.ended_at >= stepped.ended_at);
     CHECK(spanned.ended_at <= stepped.ended_at + programs);
     spanned.ended_at = stepped.ended_at;
     CHECK(spanned == stepped);

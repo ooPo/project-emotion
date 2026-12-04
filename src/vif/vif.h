@@ -117,7 +117,10 @@ private:
     void write_vector(const std::array<u32, 4>& source, bool has_data);
     void fill_ahead();
     void fill_starved();
-    u32 filled_ = 0; // Vectors filled since the pump last charged for them
+    void time_write();
+    // Until when it's taken up with what it last wrote. Not in a state, which loses a write's
+    // two cycles at most.
+    Tick busy_until_ = 0;
     bool fill_vector(const u8* bytes, std::size_t at, std::size_t available, std::ptrdiff_t start);
     bool in_fill_cycle() const;
     // WL as an UNPACK uses it: 0 is as good as endless, the first CL vectors read and every one
@@ -128,6 +131,7 @@ private:
     void start_core(std::optional<u32> address);
     u32 unpack_whole(u32 room);
     void advance_feed(Tick at);
+    s32 feed_room_left() const;
     Tick feed_ready(Tick at);
     void feed_take(Tick at);
 
@@ -189,8 +193,9 @@ private:
     // DMAC, which holds a lookahead's worth between domains, may have them sooner.
     struct Feed {
         u32 level = 0;      // Arrived and not yet taken
-        u32 burst_left = 0; // Still to arrive of the burst asked for
-        Tick next = 0;      // When the next of them arrives
+        u16 burst_left = 0; // Still to arrive of the burst asked for
+        u16 held = 0;       // Cycles the burst after it is put off by, for want of room
+        Tick next = 0;      // When the next of them arrives, or the next burst may begin
     };
     Feed feed_;
     Tick word_time_ = 0;     // When the word in hand is taken, within the pump's burst

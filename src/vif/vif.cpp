@@ -78,17 +78,26 @@ constexpr u32 mask_row = 1;
 constexpr u32 mask_column = 2;
 constexpr u32 mask_protect = 3;
 
-// Measured with scripts/vif-unpack-probe's vif-timing suites (2026-11-16): a VIF takes a word a
-// cycle; the DMA feeds its FIFO in bursts of 8 quadwords, asked for when the FIFO has room for 8,
-// the first arriving 32 cycles after and the rest one a bus cycle; and a program an MSCAL starts
-// runs its first instruction 3 cycles after the VIF takes the MSCAL.
+// How fast a VIF goes (docs/hardware/vif-hardware.md, measured 2026-12-04 with a VU program's
+// loads as the clock, scripts/vif-unpack-probe's vif-timing-4 suite): a code takes a cycle, and
+// so does each word behind one, but that a STROW's or STCOL's four take three, or one when
+// they're a quadword to themselves, and an UNPACK's none; an UNPACK takes a cycle more to begin
+// and two for each vector it writes, read or filled, whatever the format. A write also waits for a
+// cycle the VU's program isn't loading or storing in. MPG's words aren't measured.
+constexpr Tick unpack_begin = 2 * ticks_per_ee_cycle;
+constexpr Tick write_time = 2 * ticks_per_ee_cycle;
+// The DMA feeds a VIF's FIFO in bursts of 8 quadwords, one a bus cycle, the first burst 32
+// cycles after it's asked for. The next begins 40 cycles after the last began, and no sooner
+// than 38 after the VIF took the quadword that left room for 6: VIF0's FIFO of 8 has that with
+// two left in it, which are the two a VIF holds ahead. A fit to the same measurements and the
+// suites', where VIF1's runs differ.
 constexpr u32 feed_burst = 8;
+constexpr s32 feed_room = 6;
 constexpr Tick feed_latency = 32 * ticks_per_ee_cycle;
-// What a filled vector costs, which takes no word: a fit, to which look-aheads find the FIFO
-// empty at the first burst's end on a PS2 (experiments/2026-12-02/vif-fill/edge.py: with 3 or
-// 4, 12 of the 15 there go as the console's; with less, 7). Three is a V3-32 vector's time.
-constexpr u32 fill_cycles = 3;
-constexpr Tick program_start_delay = 3 * ticks_per_ee_cycle;
+constexpr Tick feed_period = 40 * ticks_per_ee_cycle;
+constexpr Tick feed_after_room = 38 * ticks_per_ee_cycle;
+// A program an MSCAL starts runs its first instruction this long after the VIF takes the MSCAL.
+constexpr Tick program_start_delay = 4 * ticks_per_ee_cycle;
 constexpr Tick retry_delay = 16 * ticks_per_bus_cycle;
 
 constexpr u32 quadword_size = 16;
@@ -169,24 +178,41 @@ void Vif::schedule(Tick delay) {
 
 void Vif::wake() {
     if (!event_) {
-        schedule(ticks_per_bus_cycle);
+        // No sooner than it's done with what it last wrote.
+        const Tick now = scheduler_.now();
+        schedule(std::max(ticks_per_bus_cycle, busy_until_ > now ? busy_until_ - now : Tick{0}));
     }
 }
 
-// Asks for a burst when the FIFO has room for one; quadwords of it arrive as they're due, while
-// the channel holds them. A burst the channel runs out for ends there, so the next transfer asks
-// afresh.
+// Quadwords of a burst arrive as they're due, while the channel holds them and the FIFO has
+// room. A burst the channel runs out for ends there, so the next transfer asks afresh. Behind
+// a whole one the next is due a period after it began, at once if the FIFO has room for it,
+// and put off by as long as the take that made the room says.
 void Vif::advance_feed(Tick at) {
     const std::size_t present = input.size();
-    while (feed_.burst_left > 0 && feed_.next <= at) {
+    while (feed_.burst_left > 0 && feed_.next <= at && feed_.level < fifo_capacity(index_)) {
         if (feed_.level >= present) {
             feed_.burst_left = 0;
+            feed_.held = 0;
             break;
         }
         ++feed_.level;
         --feed_.burst_left;
         feed_.next += ticks_per_bus_cycle;
+        if (feed_.burst_left == 0) {
+            feed_.next += feed_period - feed_burst * ticks_per_bus_cycle +
+                          std::exchange(feed_.held, u16{0}) * ticks_per_ee_cycle;
+            if (feed_room_left() >= feed_room) {
+                feed_.burst_left = feed_burst;
+            }
+        }
     }
+}
+
+// The room in the FIFO, counting a burst on its way as arrived.
+s32 Vif::feed_room_left() const {
+    return static_cast<s32>(fifo_capacity(index_)) - static_cast<s32>(feed_.level) -
+           feed_.burst_left;
 }
 
 // When, from `at`, the next quadword can be taken.
@@ -205,16 +231,40 @@ Tick Vif::feed_ready(Tick at) {
     return feed_.next;
 }
 
-// Takes one; its last word leaves the FIFO three cycles later, which may make room for a burst.
+// Takes one, which may make room for the next burst: behind a burst that's all here, that one
+// is asked for now; behind one still arriving, it's put off when that ends. A quadword the
+// full FIFO kept out comes in now.
 void Vif::feed_take(Tick at) {
     if (bulk_) {
         return;
     }
-    --feed_.level;
-    if (feed_.burst_left == 0 && fifo_capacity(index_) - feed_.level >= feed_burst) {
-        feed_.burst_left = feed_burst;
-        feed_.next = at + 3 * ticks_per_ee_cycle + feed_latency;
+    if (feed_.level == fifo_capacity(index_) && feed_.burst_left > 0) {
+        feed_.next = std::max(feed_.next, at);
     }
+    --feed_.level;
+    const s32 room = feed_room_left();
+    if (feed_.burst_left == 0 && room >= feed_room) {
+        feed_.burst_left = feed_burst;
+        feed_.next = std::max(feed_.next, at + feed_after_room);
+    } else if (feed_.burst_left > 0 && room == feed_room) {
+        const Tick next_burst = feed_.next + feed_.burst_left * ticks_per_bus_cycle + feed_period -
+                                feed_burst * ticks_per_bus_cycle;
+        if (at + feed_after_room > next_burst) {
+            feed_.held = static_cast<u16>((at + feed_after_room - next_burst) / ticks_per_ee_cycle);
+        }
+    }
+}
+
+// A vector's write: two cycles from when the VIF is free, and then at the first cycle its
+// unit's program leaves the memory alone, the program run up to there. Where the core isn't
+// caught up word by word, only the time is counted.
+void Vif::time_write() {
+    Tick at = std::max(word_time_, busy_until_) + write_time;
+    if (catch_up_each_word_ && span_cycles_ == 0 && !bulk_) {
+        at = core_.write_time(at);
+        core_.catch_up(at);
+    }
+    busy_until_ = at;
 }
 
 void Vif::pump() {
@@ -249,8 +299,17 @@ void Vif::pump() {
             event_ = scheduler_.schedule(reached, pump_event_);
         }
     };
-    for (; moved < limit; ++moved) {
-        moved += std::exchange(filled_, 0) * fill_cycles;
+    // What a word costs: a cycle, but for an UNPACK's, whose vectors' writes take the time.
+    u32 cost = 0;
+    const auto busy = [&] {
+        if (busy_until_ > began + moved * ticks_per_ee_cycle) {
+            moved = static_cast<u32>((busy_until_ - began + ticks_per_ee_cycle - 1) /
+                                     ticks_per_ee_cycle);
+        }
+    };
+    for (; moved < limit; moved += cost) {
+        cost = 1;
+        busy();
         if (stalled()) {
             return leave();
         }
@@ -289,6 +348,14 @@ void Vif::pump() {
         }
 
         if (next_word_ == 4) {
+            // With a burst on its way and the channel behind it, which may have nothing here
+            // yet, it comes back when the burst is due: its event tells the VU how far it can
+            // run before the next write.
+            if (input.connected() && input.size() == 0 && !bulk_ && feed_.burst_left > 0 &&
+                feed_.next > word_time_) {
+                event_ = scheduler_.schedule(std::max(feed_.next, busy_until_), pump_event_);
+                return;
+            }
             if (!input.connected() || input.size() == 0) {
                 if (std::exchange(fed_, false)) {
                     drained_at_.store(word_time_, std::memory_order_relaxed);
@@ -299,7 +366,7 @@ void Vif::pump() {
             const Tick ready = feed_ready(word_time_);
             if (ready > word_time_) {
                 fill_starved();
-                event_ = scheduler_.schedule(ready, pump_event_);
+                event_ = scheduler_.schedule(std::max(ready, busy_until_), pump_event_);
                 return;
             }
             const bool tag = input.front_marked();
@@ -309,6 +376,9 @@ void Vif::pump() {
             next_word_ = tag ? 2 : 0; // Of a DMA tag, only the upper half is the VIF's
             if (std::exchange(fill_pending_, false)) {
                 fill_ahead();
+                // Its first word is taken when the fills are done.
+                cost = 0;
+                continue;
             }
         }
 
@@ -319,10 +389,10 @@ void Vif::pump() {
             word_index_ += 4;
             words_left_ -= 4;
             next_word_ = 4;
-            moved += 3;
+            cost = 0;
             // In bulk, the rest of the UNPACK that's in the FIFO, one quadword after another.
-            while (bulk_ && words_left_ >= 4 && moved + 5 <= limit && input.size() > 0 &&
-                   !input.front_marked()) {
+            while (bulk_ && words_left_ >= 4 && busy_until_ < began + limit * ticks_per_ee_cycle &&
+                   input.size() > 0 && !input.front_marked()) {
                 words_ = input.try_pop()->words;
                 if (std::exchange(fill_pending_, false)) {
                     fill_ahead();
@@ -330,7 +400,6 @@ void Vif::pump() {
                 unpack_bytes(reinterpret_cast<const u8*>(words_.data()), sizeof(words_), 0);
                 word_index_ += 4;
                 words_left_ -= 4;
-                moved += 4;
             }
             if (words_left_ == 0) {
                 finish_command();
@@ -341,13 +410,20 @@ void Vif::pump() {
         // In a span, an UNPACK whose data is all here goes in one piece.
         if (span_cycles_ != 0 && receiving_ == Receiving::Command && next_word_ < 4 &&
             (words_[next_word_] >> 24 & 0x7F) >= cmd_unpack && !fill_pending_) {
-            if (const u32 taken = unpack_whole(limit - moved)) {
-                moved += taken - 1;
+            if (unpack_whole(limit - moved) != 0) {
                 continue;
             }
         }
+        // An UNPACK's words take no time of their own. A STROW's or STCOL's four take three
+        // cycles, and one when they're a quadword to themselves.
+        const bool free = receiving_ == Receiving::Unpack ||
+                          ((receiving_ == Receiving::Row || receiving_ == Receiving::Column) &&
+                           (word_index_ == 0 || (next_word_ == word_index_ && word_index_ < 3)));
         if (!process(words_[next_word_])) {
             return leave(); // Whatever it's waiting for wakes this, or a retry does.
+        }
+        if (free) {
+            cost = 0;
         }
         // A wait for a program's held end moved the time on to it.
         if (const Tick planned = began + moved * ticks_per_ee_cycle; word_time_ > planned) {
@@ -356,11 +432,14 @@ void Vif::pump() {
         }
         ++next_word_;
         if (std::exchange(end_burst_, false)) {
-            schedule((moved + 1) * ticks_per_ee_cycle);
+            ++moved;
+            busy();
+            schedule(moved * ticks_per_ee_cycle);
             return;
         }
     }
 
+    busy();
     schedule(moved * ticks_per_ee_cycle);
 }
 
@@ -598,6 +677,7 @@ void Vif::begin_unpack(u32 command, u32 number, u32 immediate) {
     unpack_writes_left_ = writes;
     unpack_cycle_ = 0;
     unpack_bytes_.clear();
+    busy_until_ = std::max(word_time_, busy_until_) + unpack_begin;
 
     note_unpack(command, immediate);
 
@@ -740,7 +820,6 @@ bool Vif::fill_vector(const u8* bytes, std::size_t at, std::size_t available,
         write_vector({bits(u32{pixel}, 4, 0) << 3, bits(u32{pixel}, 9, 5) << 3,
                       bits(u32{pixel}, 14, 10) << 3, bits(u32{pixel}, 15, 15) << 7},
                      true);
-        ++filled_;
         return true;
     }
     const u32 element = unpack_element_bits_ / 8;
@@ -750,7 +829,6 @@ bool Vif::fill_vector(const u8* bytes, std::size_t at, std::size_t available,
     const u32 x = element_value(bytes + at, element, unpack_unsigned_);
     if (unpack_components_ == 1) {
         write_vector({x, x, x, x}, true);
-        ++filled_;
         return true;
     }
     const s64 place = static_cast<s64>(start) + static_cast<s64>(at);
@@ -762,7 +840,6 @@ bool Vif::fill_vector(const u8* bytes, std::size_t at, std::size_t available,
         y = element_value(bytes + at + element, element, unpack_unsigned_);
     }
     write_vector({x, y, x, y}, true);
-    ++filled_;
     return true;
 }
 
@@ -906,6 +983,7 @@ std::size_t Vif::unpack_plain(const u8* data, std::size_t vectors, std::size_t k
     std::array<u32, 4> fields;
     for (std::size_t i = 0; i < count; ++i) {
         decode(data + i * size, fields, fourth_element(i * size, kept, position));
+        time_write();
         std::memcpy(memory.data() + (unpack_address_ * quadword_size & wrap), fields.data(), 16);
         ++unpack_cycle_;
         if (unpack_cycle_ == write_length()) {
@@ -1010,6 +1088,7 @@ u32 Vif::unpack_whole(u32 room) {
     unpack_writes_left_ = 0;
     word_index_ = data_words;
     words_left_ = 0;
+    busy_until_ += writes * write_time;
     finish_command();
 
     // The quadwords it was in are taken, and the one it ends in is in hand.
@@ -1038,6 +1117,7 @@ void Vif::unpack_vector(const u8* source, const u8* fourth) {
 }
 
 void Vif::write_vector(const std::array<u32, 4>& given, bool has_data) {
+    time_write();
     const auto memory = unit_.data().bytes();
     const u32 offset = unpack_address_ * quadword_size & static_cast<u32>(memory.size() - 1);
     const u32 mask_row_index = std::min(unpack_cycle_, u32{3});

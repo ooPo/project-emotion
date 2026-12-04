@@ -10,7 +10,7 @@ Four things to know first.
 - **One console.** Everything was measured on a single SCPH-30001 (GS revision 0x15, BIOS
   v1.10; [the console](README.md#the-console)). A table or a constant may be that machine's
   and not every PS2's. Nothing has been checked on a second.
-- **The console's answers are in the repository,** in `tests/hardware/results`, 298 suites of
+- **The console's answers are in the repository,** in `tests/hardware/results`, 299 suites of
   them, with the commands that asked for each. Every script below takes `--offline` to compare
   an emulator's replay with them, no console needed, and without it asks a PS2 running
   ps2link again. The file formats are in
@@ -46,6 +46,7 @@ Four things to know first.
 | [The divider isn't truncated](#the-divider) | The last bit of half of all quotients | [VUs](vu-hardware.md#the-divider) |
 | [The multiplier, and a sum that underflows](#the-multiplier-and-a-sum-that-underflows) | 1.0 × x a step under x | [EE](ee-hardware.md#floating-point) |
 | [XGKICK reads its packet as it goes](#xgkick-reads-its-packet-as-it-goes) | A packet overwritten before it's sent | [VUs](vu-hardware.md#xgkicks-pace) |
+| [A VIF writes a vector in two cycles, and not while the program loads](#a-vif-writes-a-vector-in-two-cycles-and-not-while-the-program-loads) | A program reading what its VIF hasn't written yet, or has | [VIF](vif-hardware.md#how-fast-the-vifs-go-against-the-programs-they-start) |
 | [The EE's timing, by instruction](#the-ees-timing) | Games that race a counter | [EE](ee-hardware.md#how-long-its-work-takes) |
 | [The DVD drive's read times](#the-dvd-drives-read-times) | Loading too fast for a game's own waits | [IOP](iop-hardware.md#reading-the-disc) |
 | [The SPU2's envelope, key on and decoding](#the-spu2) | Notes that start or end a sample off | [SPU2](spu2-hardware.md) |
@@ -303,6 +304,19 @@ the XGKICK, not all at once when the instruction runs. A program may write over 
 sent already, and only that.
 
 - **Check:** `xgkick-pace`.
+
+### A VIF writes a vector in two cycles, and not while the program loads
+
+An UNPACK goes on while the program its MSCAL started runs, so which of them gets to a cell
+first is a matter of cycles. A code takes one, an UNPACK two, and each vector written two
+more, read or filled, whatever its format: the words cost nothing of their own. A write waits
+while the VU's program loads or stores, and lands in the first cycle it doesn't. The program
+starts 4 cycles after its MSCAL is taken. The DMA brings 8 quadwords at a time: VIF0's next 8
+come about 38 cycles after it takes the sixth, VIF1's 40 after the last 8 began.
+
+- **Check:** `vif-timing-4` (and `vif-timing` to `-3`, whose loads in a row hold the writes).
+  A console's own runs differ by a cycle or two, VIF1's most, so the suites don't match one
+  another exactly either.
 
 ## The EE's timing
 

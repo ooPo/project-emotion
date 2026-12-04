@@ -450,6 +450,35 @@ void VuCore::catch_up(Tick time) {
     }
 }
 
+// A VIF's write lands in the cycle before its time, and a PS2 holds it while the program's pair
+// there uses the data memory itself (experiments/2026-12-04/vif-joint: LQ and SQ measured, the
+// other loads and stores taken to do the same).
+Tick VuCore::write_time(Tick time) {
+    for (;; time += ticks_per_ee_cycle) {
+        catch_up_program(time - ticks_per_ee_cycle);
+        if (!running_ || ending_ || !event_ || event_->time >= time) {
+            return time;
+        }
+        const u32 lower = read_code(pc_);
+        if (!vu_pair_has_lower(lower, read_code(pc_ + 4))) {
+            return time;
+        }
+        switch (decode_vu_lower(lower)) {
+        case VuLowerOp::Lq:
+        case VuLowerOp::Sq:
+        case VuLowerOp::Lqi:
+        case VuLowerOp::Sqi:
+        case VuLowerOp::Lqd:
+        case VuLowerOp::Sqd:
+        case VuLowerOp::Ilw:
+        case VuLowerOp::Isw:
+        case VuLowerOp::Ilwr:
+        case VuLowerOp::Iswr: break;
+        default: return time;
+        }
+    }
+}
+
 void VuCore::catch_up_program(Tick time) {
     if (!running_ || ending_ || !event_ || event_->time >= time) {
         return;
@@ -481,6 +510,11 @@ void VuCore::run() {
     if (next_write) {
         if (const std::optional<Tick> due = next_write(); due && *due > now) {
             limit = std::clamp<u32>(static_cast<u32>((*due - now) / ticks_per_ee_cycle), 1, limit);
+        } else if (due) {
+            // Its VIF is due now and hasn't run: it goes first, as it may write, and this comes
+            // back behind it.
+            event_ = scheduler_.schedule(now, run_event_);
+            return;
         }
     }
     if (run_burst(now, limit) && on_idle) {

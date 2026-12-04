@@ -3746,6 +3746,47 @@ already waiting, the kernel prints "# INTC(2) Handler does not exist." and reach
 take it, so the test passes there. What a console with no handler does is open in
 [ee-hardware.md](hardware/ee-hardware.md#open): asking could hang it.
 
+### A VIF's writes wait for the VU's own loads, and the old timing rule was that
+
+*Measured, 2026-12-04* (`experiments/2026-12-04/vif-joint/`, on both VIFs; kept as the
+`vif-timing-4` suite). Looking for one model of the DMA and the VIFs, a sampler was sent to the
+VU that loads one cell of its memory on every cycle while a stream of UNPACKs writes counts to
+the cell: the VU as a clock for the VIF. On the console not one write landed while it ran,
+2,000 cycles on VU1. A VIF's write to the VU's memory waits for a cycle the VU's program isn't
+using it, a load or a store; with a load every other cycle the writes go on at their own pace.
+
+So the probe was turned round (`scan.py`): a program of NOPs and then one group of loads,
+entered so its first load falls on any cycle wanted, one cycle a run, nothing disturbed
+before it. What it showed:
+
+- **An UNPACK's code takes 2 cycles and each vector 2,** whatever the format: a V4-32's
+  four words and an S-32's one alike, read or filled. A NOP takes 1. One vector a code lands
+  every 4 cycles in every format; 3 V4-32 vectors, 4 V3-32, 6 V2-32 and 12 S-32, each with
+  one S-32 behind, land that S-32 at cycles 12, 14, 18 and 30, which is 2 + 2n + 4.
+- **The rule this replaces, a word a cycle, was the loads' doing.** The `vif-timing`
+  suites time B's vectors with loads on cycles in a row, and those loads hold the writes:
+  2 cycles a vector with the writes held gets 98.7% and 96.7% of the suites' loads on VIF0
+  and VIF1 in a model, and 92.4% and 88.7% without the wait. It had read as three cycles a
+  vector of three words.
+- **VIF0's next burst of 8 quadwords comes about 38 cycles after it takes the sixth of the
+  burst before,** which leaves the FIFO the two a VIF holds ahead; a long V4-32 goes 48
+  cycles a burst from the first. **VIF1's bursts begin about 40 cycles apart** while its
+  FIFO of 16 has room.
+- **The slow first bursts `vpu-stat-probe` sees are its own polling.** Its EE reads
+  VPU_STAT, VIF0_STAT and D0_CHCR in a loop and sees bursts about 125 cycles apart at first;
+  with the EE reading nothing they're 48 apart from the start. That was what no fit of the
+  end times and the loads together could find (the VIF page's Open list had it for a week).
+- **Runs differ**, VIF1's by 2 cycles from the start and either VIF's by more after the
+  first burst, and once in a few hundred loads one returns an older count than its
+  neighbours.
+
+In the emulator the new times showed two places a VU could run ahead of its VIF, both there
+before. A VU's event at the same time as its VIF's, fired first, found the VIF's event "not
+after now" and ran a whole burst, past writes the VIF was about to make: it now comes back
+behind the VIF's. And VIF0, done with a burst whose successor the channel from the DMAC hadn't
+brought yet, left with no event at all, so VU0 ran 128 cycles on: it now keeps an event at
+the time the burst is due.
+
 ## Still unexplained
 
 Each part's open questions are kept with what's known of it:

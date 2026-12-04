@@ -83,6 +83,10 @@ public:
     // Before writing its memory at `time`, a VIF runs the program up to then.
     void catch_up(Tick time);
 
+    // When, from `time` on, its VIF can write its memory: not in a cycle the program loads or
+    // stores in. Runs the program up to the cycle before.
+    Tick write_time(Tick time);
+
     // When its VIF next writes, which a burst doesn't run past, if the VIF is busy.
     std::function<std::optional<Tick>()> next_write;
 

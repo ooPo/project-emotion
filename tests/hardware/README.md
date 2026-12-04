@@ -409,4 +409,8 @@ started with DIR set, as Tekken Tag Tournament and Final Fantasy X do), `resumed
 resumed with TTE), and `gif-packet-probe`'s `gif-scratchpad-normal` and `gif-read-with-tte`
 (normal mode with TTE, to the scratchpad and from the GS). Left from it: SIF1 resumed; the
 second display circuit's registers; and the memory card in port 2.
+`vif-timing-4` followed on 2026-12-04, for the VIFs' timing with nothing in its way: a stream
+that writes a count to one cell of the VU's memory, and a program that loads the cell at a
+chosen cycle, 8 cycles in a row or every other cycle (docs/hardware/vif-hardware.md, "How fast
+the VIFs go").
 `--offline` skips a suite the console hasn't run.

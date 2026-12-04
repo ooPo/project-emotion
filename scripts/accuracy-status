@@ -102,8 +102,9 @@ VIF_SUITES = ["vpu-stat"]  # Kept without the vif- prefix
 # that VIF1 lands inside them. With the playable emulator's interpreters the VIF suites give the
 # reference's counts and the other three still differ, so none of this is a compiler's fault.
 # Change a count here only with a change that's meant to move it.
-TIMED = {("timing", "ee-timing"): 65, ("timing", "sif-latency"): 1, ("vif", "vif-timing"): 17,
-         ("vif", "vif-timing-2"): 140, ("vif", "vif-timing-3"): 116, ("vif", "vpu-stat"): 3,
+TIMED = {("timing", "ee-timing"): 65, ("timing", "sif-latency"): 1, ("vif", "vif-timing"): 19,
+         ("vif", "vif-timing-2"): 147, ("vif", "vif-timing-3"): 163, ("vif", "vif-timing-4"): 71,
+         ("vif", "vpu-stat"): 2,
          # One of its results is a read that a miss of the instruction cache came before, which
          # the playable emulator doesn't count.
          ("timing", "vu0-control"): 231,

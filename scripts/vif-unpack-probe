@@ -810,6 +810,96 @@ def vif_timing_3_suite():
     return tests
 
 
+def vif_timing_4_suite():
+    """A VIF timed with nothing in its way. The first test on each VIF uploads two programs,
+    which stay for the rest. One is NOPs and then 8 loads of a cell on 8 cycles in a row and 4
+    more on every other cycle, stored at 0 to 11; an MSCAL into its NOPs puts the first load on
+    any cycle wanted, and nothing the program does disturbs the VIF before that. The other
+    loads the cell 31 times, every other cycle, from cycle 8 or 9, stored at 16 to 46. Behind
+    the MSCAL a stream writes a count to the cell again and again, so each load shows how many
+    writes had landed.
+
+    The sparse loads, which leave the writes their pace, time 17 kinds of stream over the
+    first 70 cycles: what a code, a word of data and a vector written, filled or skipped cost,
+    and when the second burst of 8 quadwords comes. The loads in a row hold the writes back
+    while they last: at each cycle from 0 to 63, a V3-32 a quadword shows all 8 the same and
+    the next after them the write that waited."""
+    def s(cell, n):
+        return [code(0x60, 1, cell), n]
+
+    def before(*words):
+        return lambda cell, n: list(words) + s(cell, n)
+
+    def one(command, words, shift=0):
+        return lambda cell, n: [code(command, 1, cell), n << shift] + [0] * (words - 1)
+
+    def many(command, vectors):
+        return lambda cell, n: [code(command, vectors, cell - 32)] + [0x3F800000] * 12 + s(cell, n) + [0]
+
+    streams = {
+        "an S-32 a code": ([], s),
+        "a NOP and an S-32": ([], before(0)),
+        "an STCYCL and an S-32": ([], before(code(0x01, 0, 0x0101))),
+        "an STMASK and an S-32": ([], before(code(0x20), 0)),
+        "an STROW and an S-32": ([], before(code(0x30), 0, 0, 0, 0)),
+        "an S-8 a code": ([], one(0x62, 1)),
+        "a V4-5 a code": ([], one(0x6F, 1, 3)),
+        "a V3-32 a quadword": ([], one(0x68, 3)),
+        "a V4-32 a code": ([], one(0x6C, 4)),
+        "an S-32 masked": ([], one(0x70, 1)),
+        "an S-32 and one filled": ([code(0x01, 0, 0x0201)], lambda cell, n: [code(0x60, 2, cell), n]),
+        "an S-32 and three filled": ([code(0x01, 0, 0x0401)], lambda cell, n: [code(0x60, 4, cell), n]),
+        "two S-32 with a skip between": ([code(0x01, 0, 0x0102)],
+                                         lambda cell, n: [code(0x60, 2, cell - 2), 0, n]),
+        "three V4-32 and an S-32": ([], many(0x6C, 3)),
+        "four V3-32 and an S-32": ([], many(0x68, 4)),
+        "six V2-32 and an S-32": ([], many(0x64, 6)),
+        "twelve S-32 and an S-32": ([], many(0x60, 12)),
+    }
+    tests = []
+    for vif0 in (True, False):
+        name = "VIF0" if vif0 else "VIF1"
+        cell, wait = (250, 360) if vif0 else (1000, 1000)
+        row = vu_program(NOPS * wait + [(lq(1 + i, 0, cell), UPPER_NOP) for i in range(8)] +
+                         [pair for i in range(4) for pair in (NOPS[0], (lq(9 + i, 0, cell), UPPER_NOP))] +
+                         NOPS * 4 + [(sq(1 + i, 0, i), UPPER_NOP) for i in range(12)])
+        sparse_at = len(row) // 2
+        sparse = vu_program(NOPS * 9 + [pair for i in range(31) for pair in ((lq(1 + i, 0, cell), UPPER_NOP), NOPS[0])] +
+                            [(sq(1 + i, 0, 16 + i), UPPER_NOP) for i in range(31)])
+
+        t = Test(f"{name}: the two programs")
+        t.vif0 = vif0
+        t.put(code(0x01, 0, 0x0101), code(0x05, 0, 0), code(0x20), 0, code(0x30), 0, 0, 0, 0,
+              code(0x31), 0, 0, 0, 0, code(0x00), code(0x00))
+        for at, program in ((0, row), (sparse_at, sparse)):
+            for part in range(0, len(program), 512):
+                chunk = program[part:part + 512]
+                t.put(code(0x4A, (len(chunk) // 2) & 0xFF, at + part // 2), *chunk)
+        t.put(*[0] * (-len(t.words) % 4))
+        tests.append(t)
+
+        def stream(label, entry, prologue, make, cycles):
+            t = Test(label)
+            t.vif0, t.runs_programs = vif0, True
+            t.put(code(0x14, 0, entry), *prologue, *[0] * (3 - len(prologue)))
+            n = 1
+            while len(t.words) < cycles * 2 + 64:
+                t.put(*make(cell, n))
+                n += 1
+            t.put(code(0x01, 0, 0x0101), *[0] * (-(len(t.words) + 1) % 4))
+            tests.append(t)
+
+        for kind, (prologue, make) in streams.items():
+            for first in (8, 9):
+                stream(f"{name}: {kind}, loaded every other cycle from {first}", sparse_at + 9 - first,
+                       prologue, make, 80)
+        for cycle in range(64):
+            prologue, make = streams["a V3-32 a quadword"]
+            stream(f"{name}: a V3-32 a quadword, loaded 8 cycles in a row from {cycle}", wait - cycle,
+                   prologue, make, cycle + 56)
+    return tests
+
+
 RING_QWC = 64
 
 
@@ -1017,7 +1107,8 @@ SUITES = {"edges": edges_suite, "leftovers": leftovers_suite, "games": games_sui
           "mfifo": mfifo_suite, "mfifo-tte": mfifo_tte_suite, "resumed": resumed_suite, "programs": programs_suite, "chains": chains_suite, "formats": formats_suite, "cycles": cycles_suite, "modes": modes_suite,
           "fill": fill_suite, "codes": codes_suite, "flush-interrupts": flush_interrupts_suite, "chains-without-tie": chains_without_tie_suite, "vif0": vif0_suite,
           "vif0-programs": vif0_programs_suite, "vif-timing": vif_timing_suite,
-          "vif-timing-2": vif_timing_2_suite, "vif-timing-3": vif_timing_3_suite}
+          "vif-timing-2": vif_timing_2_suite, "vif-timing-3": vif_timing_3_suite,
+          "vif-timing-4": vif_timing_4_suite}
 
 
 def data_of(tests):

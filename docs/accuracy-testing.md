@@ -77,8 +77,8 @@ page: what a change moved, in either direction, a second after a build for the V
 `--fast-paths` runs every suite again in the playable emulator, through the JIT and the Vulkan
 renderer; the page then says when that was checked. A suite of work must give the reference's
 result, and one that doesn't is a fault in a fast path. The playable emulator keeps its own time,
-so the six suites that measure time (`ee-timing`, `sif-latency`, `vif-timing` and its two
-sequels, `vpu-stat`) are held instead to the counts recorded for them in the script, which a
+so the suites that measure time (`ee-timing`, `sif-latency`, `vif-timing` and its three
+sequels, `vpu-stat` and two more) are held instead to the counts recorded for them in the script, which a
 change that moves them must change too. `scripts/check --full` runs it, as `probes`. Day to day
 the unit tests and `check-system`'s `=interp` checks hold the JIT's work to the interpreter's
 exactly. The EE's timing is held to the console by `scripts/ee-timing`, and the IOP's by
