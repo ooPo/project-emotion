@@ -3787,6 +3787,18 @@ behind the VIF's. And VIF0, done with a burst whose successor the channel from t
 brought yet, left with no event at all, so VU0 ran 128 cycles on: it now keeps an event at
 the time the burst is due.
 
+### Three days of accuracy work cost a tenth to a quarter of the speed, and nothing said so
+
+*Measured, 2026-12-04* ([speed.md](speed.md#where-it-stands)). A pass over the documents ran
+the benchmark to check the README's table, dated 2026-12-01, and six of the eight scenes
+came out clearly slower: Gran Turismo 4 at 47% for 62%, Shadow of the Colossus at 42% for 52%, Katamari
+Damacy at 105% for 131%, Tekken Tag Tournament at 111% for 133%, and realtime down with
+them. The benchmark's own record had most of it by the afternoon of 2026-12-02, after
+twenty-odd changes for accuracy. `scripts/check` runs these scenes after every change, but
+it checks their last frames and not their speed, so each change passed. Which changes cost
+it hasn't been traced. The lesson is the check's: a number nobody compares drifts, and
+the speed wants a bound in the check as the frames have.
+
 ## Still unexplained
 
 Each part's open questions are kept with what's known of it:

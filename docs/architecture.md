@@ -315,6 +315,15 @@ Extensions such as extra vector units need these things:
 A replacement IOP must still run R3000 modules, or implement their services at
 a high level, because games upload their own modules.
 
+## The target
+
+`ps2emu --target <port>` makes the machine a target for ps2mcp, the tool that asks a console
+for its memory, runs programs on it and debugs them ([ps2mcp-target.md](ps2mcp-target.md)).
+It's `src/target`, outside the machine: it holds a saved state of the BIOS at the point a
+program can start, makes a machine from it for each program, and answers requests between
+slices of guest time, so a request costs the guest nothing. A sequence of register accesses
+is translated into EE code and run by the EE, so that its timing is the machine's own.
+
 ## The GPU GS
 
 M9 measured drawing as what limits the scenes: Katamari Damacy shades 1.3 million pixels a frame
@@ -456,6 +465,12 @@ device, or with `--software-gs`, it draws with the software renderer as before.
 - **Interrupt lines:** INT0, from INTC, reaches the EE's core 12 cycles after it's
   raised, and INT1, from the DMAC, 5, so a loop polling I_STAT or D_STAT sees a
   request before the exception, as on a PS2; both drop at once.
+- **The VIFs' time:** a VIF takes a code in a cycle and writes a vector in two, and a write
+  to a VU's memory waits while that VU's program loads or stores, as measured
+  ([vif-hardware.md](hardware/vif-hardware.md)).
+- **The EE's breakpoint registers** (BPC and its address and value registers) raise the
+  level 2 debug exception as a console's do, before an instruction or a store and after a
+  load whose value matches ([ee-hardware.md](hardware/ee-hardware.md)).
 - **Floating point:** PS2 floats aren't IEEE 754. One module serves the VUs and
   the EE FPU.
 - **MIPS cores:** the EE and IOP are separate, sharing only small helpers.

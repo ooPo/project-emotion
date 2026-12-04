@@ -7,24 +7,46 @@ rests on are named at the end. The plan is this page's own.
 ## Where it stands
 
 The benchmark's scenes (`scripts/benchmark`), threaded, drawing on the GPU, on a Ryzen 7 5700X
-with an RTX 4060 Ti, on 2026-12-01 at commit `5e95a41`. Speed is guest time over host time, so
+with an RTX 4060 Ti, on 2026-12-04 at commit `1ced1a8`. Speed is guest time over host time, so
 100% is real speed.
 
 | Scene | Playable | Realtime |
 |---|---|---|
-| Disgaea, the title's demo battle | 498% | 540% |
-| Sonic the Hedgehog, Green Hill Zone | 372% | 411% |
-| Tekken Tag Tournament, a fight | 133% | 134% |
-| Katamari Damacy, the first level | 131% | 254% |
-| Final Fantasy X, the blitzball film | 122% | 149% |
-| Final Fantasy X, the ruins | 114% | 146% |
-| Gran Turismo 4, a race | 62% | 79% |
-| Shadow of the Colossus, the opening | 52% | 85% |
+| Disgaea, the title's demo battle | 481% | 517% |
+| Sonic the Hedgehog, Green Hill Zone | 380% | 405% |
+| Tekken Tag Tournament, a fight | 111% | 113% |
+| Final Fantasy X, the blitzball film | 107% | 138% |
+| Katamari Damacy, the first level | 105% | 185% |
+| Final Fantasy X, the ruins | 93% | 127% |
+| Gran Turismo 4, a race | 47% | 61% |
+| Shadow of the Colossus, the opening | 42% | 73% |
 
-Six of the eight run past real speed in both machines. The two heavy scenes don't yet: in the
-realtime machine every one of their stages is under 1.00 host seconds for a second of the
-guest's, and what's left is that the stages take turns ("What holds the two heavy scenes" and
-"Stages", below).
+Five of the eight run past real speed in the playable machine and six in realtime. The two
+heavy scenes don't.
+
+**These are lower than this page's own figures,** which are 2026-12-01's, at commit `5e95a41`:
+
+| Scene | Playable, 12-01 | 12-04 | Realtime, 12-01 | 12-04 |
+|---|---|---|---|---|
+| Disgaea | 498% | 481% | 540% | 517% |
+| Sonic the Hedgehog | 372% | 380% | 411% | 405% |
+| Tekken Tag Tournament | 133% | 111% | 134% | 113% |
+| Katamari Damacy | 131% | 105% | 254% | 185% |
+| Final Fantasy X, the film | 122% | 107% | 149% | 138% |
+| Final Fantasy X, the ruins | 114% | 93% | 146% | 127% |
+| Gran Turismo 4 | 62% | 47% | 79% | 61% |
+| Shadow of the Colossus | 52% | 42% | 85% | 73% |
+
+The benchmark's own record (`build/bench/results.csv`) has most of the fall by the afternoon
+of 2026-12-02: Gran Turismo 4 at 52%, Shadow of the Colossus at 45%, Tekken Tag Tournament at
+119%. Twenty-odd changes for accuracy went in between, to the VUs' divider and EFU, the FPU's
+multiplier, the GIF's writes reaching the GS in 16 cycles for 64, the performance counters and
+branches in delay slots, and nobody looked at the speed after them. Which of them cost it
+hasn't been traced, and a second, smaller fall since (Gran Turismo 4 from 50% to 47%) hasn't
+either. **Everything after this point is as measured on or before 2026-12-01,** and its
+stage times and percentages are that day's: on 2026-12-01 every stage of the two heavy scenes
+was under 1.00 host seconds for a second of the guest's in realtime, and on 2026-12-04 the
+graphics side's is 1.19 in Shadow of the Colossus and 1.11 in Gran Turismo 4.
 
 Every scene shows the playable machine's pictures per second in realtime and reaches its
 milestones at the same times. Scored by a frame each second against the playable machine's

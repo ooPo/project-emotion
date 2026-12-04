@@ -158,10 +158,15 @@ the "Open" section of its page in `hardware/`.
 
 **Speed** ([speed.md](speed.md) has where it stands and what was bounded):
 
-- Shadow of the Colossus and Gran Turismo 4 run at 51% and 62% of real speed in the playable
+- **What cost a tenth to a quarter of the speed after 2026-12-01.** On 2026-12-04 the playable
+  machine runs Shadow of the Colossus and Gran Turismo 4 at 42% and 47% and realtime at 73%
+  and 61%, and five of the eight scenes pass real speed where six did. Most of it came with
+  2026-12-02's accuracy changes and none of it has been traced
+  ([speed.md](speed.md#where-it-stands)). The figures in the next item are 2026-12-01's.
+- Shadow of the Colossus and Gran Turismo 4 ran at 51% and 62% of real speed in the playable
   machine, with no single lever left there. In the realtime machine, where reaching real time
   is an experiment of its own, licence by licence
-  ([the plan](speed.md#the-plan-agreed-2026-11-28)), they run at 85% and 79% on 2026-12-01,
+  ([the plan](speed.md#the-plan-agreed-2026-11-28)), they ran at 85% and 79% on 2026-12-01,
   with every stage under 1.00 host seconds a guest second. What's left is the stages
   themselves in Shadow of the Colossus (the graphics side 0.88, drawing 0.91, the GPU about
   three quarters busy), and in Gran Turismo 4 the turns its EE and graphics side take, which
