@@ -43,6 +43,12 @@ each of which wrote these again. A search for an arithmetic rule now goes:
 | `2026-12-02/gouraud/lines.py` | The line colour rule's misses in `gouraud-lines`, with the lines made again from the suite's seed; `tz` cuts the anchor's product | 46 misses whole, 44 cut; most of the rest on one line that crosses rows, off by up to 0.14 |
 | `2026-12-02/gouraud/cells.py` | For any gs-probe suite, the cells the emulator draws differently from the console, each with its label where the suite has a list of them, and a few of its pixels | All 16 cells `game-primitives` differs in are AA1's: its 190 pixels are the fringe's coverage, a step off, and nothing else of what games draw with |
 
+## 2026-12-03 (the console reached through ps2mcp, not ps2link)
+
+| File | What it is | What it showed |
+|---|---|---|
+| `2026-12-03/ps2mcp/vu_start_timing.c` | A program for the console that times VU1 from its start to seeing it stop, as `tests/hardware/vu_probe.c` does, 16 times back to back, after rewriting VU1's memory, after a `host:` write, and after 17 ms | Under ps2mcp: 44 cycles every time but the first after a `printf`, which is 30 to 36 more, one instruction cache miss; a `host:` write and a vertical blank add nothing. The very first start is never seen busy: the program ends before the cold loop's first poll. So `vu_probe`'s 50 to 100 extra cycles under ps2mcp aren't a slower VU or a slower loop; not yet run under ps2link |
+
 ## 2026-12-03 (docs/hardware/gs-hardware.md, "Lines")
 
 | File | What it is | What it showed |
