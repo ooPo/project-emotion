@@ -1,0 +1,152 @@
+
+disgaea: 20 million instructions a guest second run (7% of the EE's cycles, the rest idle and skipped); the kernel's 5.62% of them
+  low-megabyte code outside an exception                       0.01%
+  FlushCache                                    1709/s    632 each   5.38%
+  SifSetDma                                       73/s    405 each   0.15%
+  WaitSema                                         6/s   1384 each   0.04%
+  back from a handler                              7/s    297 each   0.01%
+  DeleteSema                                       6/s    339 each   0.01%
+  SignalSema                                       6/s    320 each   0.01%
+  interrupt, to the handler                        7/s    150 each   0.01%
+  iSignalSema                                      7/s    122 each   0.00%
+  ReferThreadStatus                                6/s    105 each   0.00%
+  PollSema                                         7/s     62 each   0.00%
+  CreateSema                                       6/s     81 each   0.00%
+  SifSetDChain                                     7/s     44 each   0.00%
+  syscall 0x76                                     1/s     61 each   0.00%
+  syscall 0x7c                                     0/s    241 each   0.00%
+
+ffx-film: 116 million instructions a guest second run (39% of the EE's cycles, the rest idle and skipped); the kernel's 1.29% of them
+  low-megabyte code outside an exception                       0.15%
+  FlushCache                                    1680/s    632 each   0.92%
+  WaitSema                                       236/s    553 each   0.11%
+  iSignalSema                                    182/s    139 each   0.02%
+  SifSetDma                                       93/s    263 each   0.02%
+  SignalSema                                      56/s    397 each   0.02%
+  back from a handler                             61/s    359 each   0.02%
+  GetThreadId                                    180/s     54 each   0.01%
+  interrupt, to the handler                       61/s    152 each   0.01%
+  syscall 0x76                                    95/s     62 each   0.01%
+  ReferSemaStatus                                 60/s     70 each   0.00%
+  DeleteSema                                       1/s    339 each   0.00%
+  ReferThreadStatus                                1/s    105 each   0.00%
+  PollSema                                         1/s     62 each   0.00%
+  CreateSema                                       1/s     81 each   0.00%
+  SifSetDChain                                     1/s     44 each   0.00%
+  GsPutIMR                                         0/s     56 each   0.00%
+  GsGetIMR                                         0/s     53 each   0.00%
+
+ffx-ruins: 123 million instructions a guest second run (42% of the EE's cycles, the rest idle and skipped); the kernel's 1.10% of them
+  low-megabyte code outside an exception                       0.12%
+  FlushCache                                    1507/s    632 each   0.77%
+  WaitSema                                       236/s    552 each   0.11%
+  iSignalSema                                    180/s    139 each   0.02%
+  SifSetDma                                       90/s    259 each   0.02%
+  SignalSema                                      56/s    398 each   0.02%
+  back from a handler                             60/s    359 each   0.02%
+  GetThreadId                                    180/s     54 each   0.01%
+  interrupt, to the handler                       60/s    152 each   0.01%
+  syscall 0x76                                    90/s     61 each   0.00%
+  ReferSemaStatus                                 60/s     70 each   0.00%
+
+gt4: 100 million instructions a guest second run (34% of the EE's cycles, the rest idle and skipped); the kernel's 4.62% of them
+  low-megabyte code outside an exception                       0.37%
+  interrupt, to the handler                    10200/s    149 each   1.52%
+  back from a handler                          10500/s    119 each   1.25%
+  WaitSema                                       899/s    324 each   0.29%
+  SleepThread                                    275/s    871 each   0.24%
+  GetThreadId                                   4223/s     53 each   0.23%
+  ChangeThreadPriority                           475/s    443 each   0.21%
+  SignalSema                                     420/s    320 each   0.13%
+  SifSetDma                                      300/s    422 each   0.13%
+  iSignalSema                                    480/s    130 each   0.06%
+  DeleteSema                                     180/s    339 each   0.06%
+  WakeupThread                                   118/s    363 each   0.04%
+  FlushCache                                      60/s    632 each   0.04%
+  iWakeupThread                                  157/s    107 each   0.02%
+  CreateSema                                     180/s     81 each   0.01%
+  SifSetDChain                                   240/s     44 each   0.01%
+  CancelWakeupThread                             157/s     64 each   0.01%
+
+katamari: 29 million instructions a guest second run (10% of the EE's cycles, the rest idle and skipped); the kernel's 2.63% of them
+  low-megabyte code outside an exception                       1.65%
+  WaitSema                                        60/s   1384 each   0.29%
+  SleepThread                                     30/s   1350 each   0.14%
+  FlushCache                                      60/s    632 each   0.13%
+  back from a handler                            129/s    285 each   0.13%
+  SifSetDma                                       61/s    360 each   0.08%
+  DeleteSema                                      60/s    339 each   0.07%
+  interrupt, to the handler                      129/s    151 each   0.07%
+  iSignalSema                                     60/s    142 each   0.03%
+  CreateSema                                      60/s     81 each   0.02%
+  iWakeupThread                                   30/s    107 each   0.01%
+  SifSetDChain                                    60/s     44 each   0.01%
+  CancelWakeupThread                              30/s     64 each   0.01%
+  GetThreadId                                     30/s     35 each   0.00%
+  syscall 0x76                                     1/s     61 each   0.00%
+
+sonic: 116 million instructions a guest second run (39% of the EE's cycles, the rest idle and skipped); the kernel's 0.85% of them
+  low-megabyte code outside an exception                       0.00%
+  WaitSema                                       652/s    326 each   0.18%
+  back from a handler                            444/s    319 each   0.12%
+  DeleteSema                                     376/s    339 each   0.11%
+  FlushCache                                     199/s    632 each   0.11%
+  SifSetDma                                      268/s    390 each   0.09%
+  SignalSema                                     280/s    322 each   0.08%
+  interrupt, to the handler                      444/s    151 each   0.06%
+  iSignalSema                                    379/s    141 each   0.05%
+  CreateSema                                     376/s     81 each   0.03%
+  syscall 0x76                                   294/s     84 each   0.02%
+  SifSetDChain                                   129/s     44 each   0.00%
+  syscall 0x73                                    60/s     56 each   0.00%
+  PollSema                                         7/s     62 each   0.00%
+
+sotc: 242 million instructions a guest second run (82% of the EE's cycles, the rest idle and skipped); the kernel's 36.95% of them
+  low-megabyte code outside an exception                       0.00%
+  SignalSema                                  140762/s    320 each  18.61%
+  WaitSema                                    140766/s    252 each  14.66%
+  GetThreadId                                 146530/s     54 each   3.27%
+  interrupt, to the handler                     2364/s    148 each   0.14%
+  back from a handler                           2364/s    119 each   0.12%
+  SleepThread                                    263/s    564 each   0.06%
+  WakeupThread                                   203/s    365 each   0.03%
+  FlushCache                                      83/s    632 each   0.02%
+  SifSetDma                                      121/s    345 each   0.02%
+  GsGetIMR                                       167/s     44 each   0.00%
+  iWakeupThread                                   60/s    107 each   0.00%
+  GsPutIMR                                       125/s     43 each   0.00%
+  DeleteSema                                       5/s    339 each   0.00%
+  iSignalSema                                      5/s    138 each   0.00%
+  CreateSema                                       5/s     81 each   0.00%
+  PollSema                                         1/s     62 each   0.00%
+  SifSetDChain                                     1/s     44 each   0.00%
+
+ttt: 248 million instructions a guest second run (84% of the EE's cycles, the rest idle and skipped); the kernel's 0.39% of them
+  low-megabyte code outside an exception                       0.02%
+  WaitSema                                       240/s   1392 each   0.13%
+  FlushCache                                     224/s    632 each   0.06%
+  back from a handler                            576/s    215 each   0.05%
+  SifSetDma                                      240/s    398 each   0.04%
+  interrupt, to the handler                      576/s    150 each   0.03%
+  DeleteSema                                     240/s    339 each   0.03%
+  iSignalSema                                    240/s    142 each   0.01%
+  CreateSema                                     240/s     81 each   0.01%
+  SifSetDChain                                   241/s     44 each   0.00%
+  EnableDmac                                      95/s     61 each   0.00%
+  syscall 0x1d                                    95/s     43 each   0.00%
+
+all scenes, by instructions:
+  SignalSema                                 2831587 calls    320 each
+  WaitSema                                   2864303 calls    257 each
+  GetThreadId                                3022859 calls     54 each
+  FlushCache                                  112671 calls    632 each
+  interrupt, to the handler                   282610 calls    149 each
+  back from a handler                         288605 calls    134 each
+  SifSetDma                                    27293 calls    377 each
+  SleepThread                                  11357 calls    754 each
+  DeleteSema                                   19732 calls    339 each
+  iSignalSema                                  33043 calls    138 each
+  ChangeThreadPriority                          9508 calls    443 each
+  WakeupThread                                  6423 calls    364 each
+  CreateSema                                   19732 calls     81 each
+  syscall 0x76                                  9623 calls     75 each

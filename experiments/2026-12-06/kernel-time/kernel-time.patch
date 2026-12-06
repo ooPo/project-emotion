@@ -1,0 +1,101 @@
+diff --git a/src/ee/ee_interpreter.cpp b/src/ee/ee_interpreter.cpp
+index 5fb80ea..e0bad6d 100644
+--- a/src/ee/ee_interpreter.cpp
++++ b/src/ee/ee_interpreter.cpp
+@@ -229,6 +229,88 @@ constexpr u32 line_bits = 6;
+ 
+ } // namespace
+ 
++// An experiment (experiments/2026-12-06/kernel-time): with PS2EMU_KERNEL_TIME naming a file, count
++// every instruction as the game's or the kernel's, and the kernel's by what brought it there: a
++// system call by its number, an interrupt or another exception. An ERET ends the latest.
++namespace {
++struct KernelTime {
++    struct Cause {
++        u64 entries = 0, kernel = 0, user = 0;
++    };
++    const char* path = std::getenv("PS2EMU_KERNEL_TIME");
++    std::array<Cause, 512> causes{}; // 0 to 255 system calls, 256 interrupt, 257 TLB, 258 other
++    std::array<u16, 16> stack{};
++    unsigned depth = 0;
++    u64 user = 0, loader = 0, kernel_outside = 0, rom = 0;
++    bool after_syscall = false;
++
++    void push(u16 cause) {
++        ++causes[cause].entries;
++        if (depth < stack.size()) {
++            stack[depth] = cause;
++        }
++        ++depth;
++    }
++    ~KernelTime() {
++        if (!path) {
++            return;
++        }
++        std::FILE* file = std::fopen(path, "w");
++        std::fprintf(file, "user\t0\t%llu\t0\nloader\t0\t%llu\t0\nkernel-outside\t0\t%llu\t0\nrom\t0\t%llu\t0\n",
++                     static_cast<unsigned long long>(user), static_cast<unsigned long long>(loader),
++                     static_cast<unsigned long long>(kernel_outside), static_cast<unsigned long long>(rom));
++        for (unsigned n = 0; n < causes.size(); ++n) {
++            if (causes[n].entries) {
++                std::fprintf(file, "%u\t%llu\t%llu\t%llu\n", n,
++                             static_cast<unsigned long long>(causes[n].entries),
++                             static_cast<unsigned long long>(causes[n].kernel),
++                             static_cast<unsigned long long>(causes[n].user));
++            }
++        }
++        std::fclose(file);
++    }
++};
++KernelTime kernel_time;
++
++void kernel_time_note(const EeState& state, EeOp op, u32 address) {
++    KernelTime& k = kernel_time;
++    if (!k.path) [[likely]] {
++        return;
++    }
++    const u32 physical = address & 0x1FFF'FFFF;
++    if (address == 0x8000'0200) {
++        k.push(256);
++    } else if (address == 0x8000'0000) {
++        k.push(257);
++    } else if (address == 0x8000'0180) {
++        if (!k.after_syscall) {
++            k.push(258);
++        }
++    }
++    k.after_syscall = false;
++    const bool in_kernel = address >= 0x8000'0000;
++    if (physical >= 0x1FC0'0000) {
++        ++k.rom;
++    } else if (k.depth > 0 && k.depth <= k.stack.size()) {
++        KernelTime::Cause& cause = k.causes[k.stack[k.depth - 1]];
++        ++(in_kernel ? cause.kernel : cause.user);
++    } else if (in_kernel) {
++        ++k.kernel_outside;
++    } else if (physical < 0x10'0000) {
++        ++k.loader;
++    } else {
++        ++k.user;
++    }
++    if (op == EeOp::Syscall) {
++        const s32 number = static_cast<s32>(state.gpr[3].words[0]);
++        k.push(static_cast<u16>((number < 0 ? -number : number) & 0xFF));
++        k.after_syscall = true;
++    } else if (op == EeOp::Eret && k.depth > 0) {
++        --k.depth;
++    }
++}
++} // namespace
++
+ void EeInterpreter::spend(EeState& state, u32 cycles) {
+     remaining_cycles_ -= cycles;
+     elapsed_cycles_ += cycles;
+@@ -470,6 +552,7 @@ void EeInterpreter::step(EeState& state) {
+         if (trace_hook_) {
+             trace_hook_(state, address, in.raw);
+         }
++        kernel_time_note(state, op, address);
+ 
+         state.pc = state.next_pc;
+         state.next_pc += 4;

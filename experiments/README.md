@@ -418,3 +418,15 @@ makes again.
 | `blrd*.py`, `tie-variants.py`, `mirror-*.py`, `anchor-*.py`, `start-*.py`, `uv-*.py` | Gouraud mirroring, flat-bottom ties, anchors, starts, U and V |
 | `../2026-12-02/aa1-edges/` | AA1's fringe one long edge at a time on the console, 2026-12-02: `ask.py` (bands of steep, upright or shallow edges, answers into `build/aa1`), `steep.py` and `shallow.py` (each fringe pixel beside the exact distance), `saw.py`, `groups.py`, `lattice.py` (the sawtooth four columns long), `upright2.py`, `slope.py`, `parity.py`, `twostarts.py`, `pairs.py` (the slope's 17 bits and rows in pairs), `anchor.py`, `fine.py`, `predict.py`, `starts.py`, `units.py`, `prestep.py`, `window.py` (where the stepping starts), `pitch.py` (the column's shortfall, none on an edge a power of two high), `rule3.py`, `rule3right.py`, `shallow3.py` to `shallow5.py` (the whole rule, nothing fitted), `whole.py` to `whole11.py`, `again.py`, `score.py`, `minor.py` to `minor12.py`, `third.py` to `third3.py`, `minorrule.py` (a steep edge that isn't the tallest: its pairs, slope and start from the opposite vertex's row), `tall.py`, `tall2.py`, `tallrule.py`, `whole12.py` (a shallow edge that is), `right.py`, `explore.py`, `quads.py` (right edges and shallow ones) |
 | `gt4-ipu/` | Gran Turismo 4's IPU work replayed on the console and in the emulator; the game's data it works on stays in `build/gt4-ipu`, never here |
+
+## The kernel's share of the EE's instructions (`2026-12-06/kernel-time/`)
+
+Asked while thinking about what a BIOS written again could do better: how much of a game's
+EE time is the kernel's, and in which system calls. `kernel-time.patch` (against 0bc2bd1) has
+the interpreter count every instruction as the game's or the kernel's, by the system call or
+interrupt that brought it there, into the file `PS2EMU_KERNEL_TIME` names; `report.py` prints
+the tables in `results.txt`, from the benchmark's eight scenes run with `--interpreter`. It
+counts instructions, not a console's cycles. Under 6% in seven scenes, most of it
+`FlushCache` (1,700 calls a second in Final Fantasy X and Disgaea, 632 instructions each) and
+in Gran Turismo 4 its 10,200 interrupts a second at about 270 each; 37% in Shadow of the
+Colossus, which is its thread that spins on a semaphore (discoveries.md).
