@@ -14,6 +14,10 @@
 // the first time it's seen. Comparing a game's census with the census of the programs held to a
 // PS2 says what a game relies on that nothing has checked.
 //
+// The families that begin "bios." count what's asked of the BIOS and not of the hardware: the
+// EE's system calls (ee_exceptions.cpp), and the IOP's calls through imports and its opens
+// (iop.cpp). Project Tabula's census is made from those.
+//
 // Counting is off until enable(), which any thread may call at any time, and costs only a test of
 // a flag while it is. Each thread counts on its own, and save() adds them up, so call it once
 // nothing else is running.

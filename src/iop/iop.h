@@ -110,6 +110,7 @@ private:
     void step(IopState& state);
     void charge(u32 cycles);
     void run_import_hook(IopState& state, u32 address, u32 index);
+    void note_import(IopState& state, u32 table, const char* library, u32 index);
     void skip_idle_loop(IopState& state, u32 jump_address);
     void execute(IopState& state, u32 raw, u32 address);
     void write_register(IopState& state, u32 reg, u32 value);

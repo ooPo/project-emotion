@@ -2,9 +2,11 @@
 
 #include <algorithm>
 #include <functional>
+#include <string>
 
 #include "common/bits.h"
 #include "common/types.h"
+#include "common/usage.h"
 #include "sim/det_log.h"
 
 namespace {
@@ -128,7 +130,35 @@ bool ee_interrupt_pending(const EeState& state) {
            (status & state.cop0[cop0::cause] & cop0::interrupt_mask) != 0;
 }
 
+namespace {
+
+// The census of what's asked of the BIOS (common/usage.h): each system call by its number, as
+// $v1 has it, negative for the forms made with interrupts off, and by who makes it: the
+// kernel itself, the code it keeps under the first megabyte for programs to run, or a program.
+// SetSyscall's are counted again by the number they replace.
+void note_system_call(const EeState& state, u32 address) {
+    const u32 number = state.gpr[3].words[0];
+    const u32 caller = address >= 0x8000'0000 ? 2 : (address & 0x1FFF'FFFF) < 0x10'0000 ? 1 : 0;
+    constexpr const char* callers[] = {"program", "low", "kernel"};
+    const auto named = [&](u32 value) {
+        const auto wide = static_cast<s32>(value);
+        return std::string{wide < 0 ? "-" : ""} + std::to_string(wide < 0 ? -wide : wide);
+    };
+    usage::note("bios.syscall", u64{caller} << 32 | number,
+                [&] { return named(number) + " " + callers[caller]; });
+    if (number == 0x74) { // SetSyscall
+        const u32 replaced = state.gpr[4].words[0];
+        usage::note("bios.set-syscall", u64{caller} << 32 | replaced,
+                    [&] { return named(replaced) + " " + callers[caller]; });
+    }
+}
+
+} // namespace
+
 void take_ee_exception(EeState& state, EeException exception, u32 address, bool in_delay_slot) {
+    if (exception == EeException::Syscall && usage::enabled()) [[unlikely]] {
+        note_system_call(state, address);
+    }
     det_log::note(det_log::ee_exception, state.cycles * ticks_per_ee_cycle,
                   static_cast<u32>(exception), state.pc, address, in_delay_slot ? 1 : 0);
     u32& status = state.cop0[cop0::status];

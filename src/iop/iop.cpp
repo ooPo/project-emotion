@@ -1,6 +1,7 @@
 #include "iop/iop.h"
 
 #include "common/bits.h"
+#include "common/usage.h"
 
 #include <format>
 #include <utility>
@@ -138,6 +139,84 @@ void IopInterpreter::skip_idle_loop(IopState& state, u32 jump_address) {
     ended_idle_ = true;
 }
 
+// The census of what's asked of the BIOS (common/usage.h): a call through an import, by the
+// library, its version and the export's number, and by the module that calls, as a hash of
+// everything it imports. A module's import tables lie one after another and are the same in
+// memory as in its file, so the hash says whose call it is: a module in the ROM, whose tables
+// can be read there, or one the program brought. An open is counted again by its device, and
+// by its file in the ROM.
+void IopInterpreter::note_import(IopState& state, u32 table, const char* library, u32 index) {
+    constexpr u32 magic = 0x41E00000;
+    constexpr u32 header = 20; // The magic, a zero, the version and eight letters of name
+    constexpr u32 most_stubs = 512;
+    constexpr u32 most_tables = 64;
+    const auto word = [&](u32 address) { return load<u32>(state, address); };
+    // Where a table's stubs end, at the two zero words after them.
+    const auto end_of = [&](u32 start) {
+        u32 at = start + header;
+        for (u32 i = 0; i < most_stubs && (word(at) != 0 || word(at + 4) != 0); ++i) {
+            at += 8;
+        }
+        return at;
+    };
+
+    // Back to the module's first table: the one before ends where this begins.
+    u32 first = table;
+    for (u32 tables = 0; tables < most_tables; ++tables) {
+        u32 before = 0;
+        for (u32 stubs = 0; stubs < most_stubs && before == 0; ++stubs) {
+            const u32 candidate = first - 8 - stubs * 8 - header;
+            if (word(candidate) == magic && end_of(candidate) + 8 == first) {
+                before = candidate;
+            }
+        }
+        if (before == 0) {
+            break;
+        }
+        first = before;
+    }
+
+    u64 hash = 0xCBF29CE484222325; // FNV-1a
+    const auto mix = [&](u32 value) { hash = (hash ^ value) * 0x100000001B3; };
+    u32 at = first;
+    for (u32 tables = 0; tables < most_tables && word(at) == magic; ++tables) {
+        // The version and the name. The header's other bits are the linker's once it's linked.
+        mix(word(at + 8) & 0xFFFF);
+        mix(word(at + 12));
+        mix(word(at + 16));
+        const u32 end = end_of(at);
+        for (u32 stub = at + header; stub < end; stub += 8) {
+            mix(word(stub + 4) & 0xFFFF);
+        }
+        at = end + 8;
+    }
+    const u32 version = word(table + 8) & 0xFFFF;
+    usage::note("bios.import", hash * 31 + (u64{table - first} << 20) + index, [&] {
+        return std::format("{} {}.{} {} {:016x}", library, version >> 8, version & 0xFF, index,
+                           hash);
+    });
+
+    const std::string_view name{library};
+    if (index != 4 || (name != "ioman" && name != "iomanx" && name != "iomanX")) {
+        return;
+    }
+    std::string path;
+    for (u32 letter = 0; letter < 48; ++letter) {
+        const char next = static_cast<char>(load<u8>(state, state.gpr[4] + letter));
+        if (next <= ' ' || next > '~') {
+            break;
+        }
+        path += next;
+    }
+    const std::size_t colon = path.find(':');
+    if (colon == std::string::npos) {
+        path = "(no device)";
+    } else if (!path.starts_with("rom")) {
+        path.resize(colon + 1);
+    }
+    usage::note("bios.open", std::hash<std::string>{}(path), [&] { return path; });
+}
+
 // Stubs are two words each, and follow a header that names the module they import from.
 void IopInterpreter::run_import_hook(IopState& state, u32 address, u32 index) {
     constexpr u32 import_magic = 0x41E00000;
@@ -155,7 +234,10 @@ void IopInterpreter::run_import_hook(IopState& state, u32 address, u32 index) {
             for (u32 at = 0; at < name_size; ++at) {
                 name[at] = static_cast<char>(load<u8>(state, word + name_offset + at));
             }
-            if (import_hook_(state, name.data(), index)) {
+            if (usage::enabled()) [[unlikely]] {
+                note_import(state, word, name.data(), index);
+            }
+            if (import_hook_ && import_hook_(state, name.data(), index)) {
                 state.jump_to(state.gpr[31]);
             }
             return;
@@ -398,7 +480,7 @@ void IopInterpreter::execute(IopState& state, u32 raw, u32 address) {
     case 0x08: write_register(state, rt, add_checked(signed_s, static_cast<s32>(extended))); break;
     case 0x09:
         // `li $0, n` does nothing, so linkers use it to number an import in its stub's delay slot.
-        if (rt == 0 && rs == 0 && import_hook_) {
+        if (rt == 0 && rs == 0 && (import_hook_ || usage::enabled())) {
             run_import_hook(state, address, immediate);
             break;
         }

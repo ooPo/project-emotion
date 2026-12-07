@@ -30,6 +30,10 @@ registers are polled. This makes those censuses and compares them.
 
 A feature the probes have used has been compared with a PS2 at least once, in some setting. One
 they haven't is a guess from documentation, however well it seems to work.
+
+The censuses also count what a program asks of the BIOS, in families that begin `bios.`: the EE's
+system calls, the IOP's calls through imports and the files it opens. Those are for Project
+Tabula, whose scripts/census reads them from here, and the report leaves them out.
 """
 
 import argparse
@@ -257,7 +261,9 @@ def report_command(names):
                 first, total = used[feature].get(name, (path.stem, 0))
                 used[feature][name] = (first, total + count)
 
-    families = sorted({family for family, _ in used} | {family for family, _ in probed})
+    # What's asked of the BIOS is Project Tabula's census, and isn't the hardware's.
+    families = sorted(family for family in {family for family, _ in used} | {family for family, _ in probed}
+                      if not family.startswith("bios."))
 
     # Each feature is a combination, and its name lists its parts. A part that no probe has used
     # in any combination is a sharper gap than a combination of probed parts.
