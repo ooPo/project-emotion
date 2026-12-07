@@ -4,6 +4,8 @@
 #include "ee/ee_mmu.h"
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
+#include <catch2/generators/catch_generators_range.hpp>
 #include <initializer_list>
 
 namespace {
@@ -392,14 +394,28 @@ TEST_CASE("tlbr returns VPN2 masked by the page size") {
     CHECK(cpu.cop(cop0::page_mask) == 0x00006000);
 }
 
-TEST_CASE("a scratchpad entry reads back as uncached") {
+TEST_CASE("a scratchpad entry reads back as cached, whatever was written") {
+    const u32 field = GENERATE(0u, 2u, 3u, 7u);
     Cpu cpu;
-    cpu.map(0, 0x70000000, scratchpad | (3u << 3) | valid | global, (3u << 3) | valid | global);
+    cpu.map(0, 0x70000000, scratchpad | (field << 3) | valid | global,
+            (field << 3) | valid | global);
     cpu.cop(cop0::index) = 0;
 
     cpu.run({tlbr});
 
-    CHECK(((cpu.cop(cop0::entry_lo0) >> 3) & 7) == 2);
+    CHECK(((cpu.cop(cop0::entry_lo0) >> 3) & 7) == 3);
+    CHECK(((cpu.cop(cop0::entry_lo1) >> 3) & 7) == 3);
+}
+
+TEST_CASE("a cache field that names no mode reads back as uncached") {
+    const u32 field = GENERATE(range(0u, 8u));
+    Cpu cpu;
+    cpu.map(0, 0x78000000, (field << 3) | valid | global, (field << 3) | valid | global);
+    cpu.cop(cop0::index) = 0;
+
+    cpu.run({tlbr});
+
+    CHECK(((cpu.cop(cop0::entry_lo0) >> 3) & 7) == (field == 3 || field == 7 ? field : 2));
 }
 
 TEST_CASE("a remembered page ends when the TLB changes") {

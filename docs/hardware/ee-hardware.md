@@ -272,6 +272,11 @@ The FPU isn't IEEE 754:
 - **The scratchpad's TLB entry breaks the page rules.** *Manual.* An entry with the S bit has a
   `MASK` of zero, which would mean a pair of 4 KB pages, yet it maps all 16 KB, so its match has
   to ignore the usual mask.
+- **A TLB entry's cache field holds three values, and a scratchpad entry's holds one.**
+  *Measured* (Project Tabula's `probes/tlbwrite.c`, SCPH-30001, 2026-12-07, 48 results). An
+  entry written with each field from 0 to 7 reads back 3 (cached) and 7 (uncached-accelerated)
+  as written and every other value as 2 (uncached). An entry with the S bit reads back 3 in
+  both halves whatever was written. The manual says a scratchpad entry reads back as uncached.
 - **The BIOS's first stack is in the scratchpad.** *Observed.* The kernel maps it with TLB entry
   0 and runs on `0x70003FF0` before main memory is set up.
 - **The EE's accesses to a DMAC register wait for a scratchpad transfer to finish.** *Measured.*

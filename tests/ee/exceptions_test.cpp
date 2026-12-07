@@ -62,9 +62,10 @@ public:
     // Maps the code page through the TLB, which user mode needs.
     void map_code() {
         constexpr u32 global_valid_dirty = 7;
+        constexpr u32 cached = 3u << 3; // A field of 0 is kept as uncached, as a console keeps it
         cop(cop0::entry_hi) = code_base;
-        cop(cop0::entry_lo0) = ((code_base >> 12) << 6) | global_valid_dirty;
-        cop(cop0::entry_lo1) = global_valid_dirty;
+        cop(cop0::entry_lo0) = ((code_base >> 12) << 6) | cached | global_valid_dirty;
+        cop(cop0::entry_lo1) = cached | global_valid_dirty;
         write_ee_tlb(state, 0);
     }
 

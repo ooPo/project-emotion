@@ -4232,17 +4232,13 @@ console for all 256; a scatter of 0.04 of a last place is left unexplained. The 
 The scan's last buckets hung, not on the console but on the script picking areas at
 random where almost none are a width times a height.
 
-## A scratchpad TLB entry read back as cached on the console, where the emulator says uncached
+## A scratchpad TLB entry reads back as cached, and the cache field holds three values
 
-*Seen, 2026-12-07, not settled.* Project Tabula's `probes/tlb.c` read the kernel's TLB on the
-SCPH-30001 (BIOS 1.10): the scratchpad's entry came back as EntryLo0 0x8000001F and EntryLo1
-0x0000001F, the cache field 3. The emulator turns a scratchpad entry's cache field to 2 when
-it's written (`write_ee_tlb`, from the EE manual's sentence that such an entry reads back as
-uncached), so the same entry written by Tabula's kernel, and BIOS 1.60's own, read back as
-0x80000017 and 0x00000017.
-
-What BIOS 1.10 wrote isn't known, so this doesn't say whether the console keeps the field as
-written or forces it; it says only that 2 isn't what came back. Nothing is changed yet. A
-probe that writes a spare entry with the scratchpad's bit and each cache field, and reads
-it back, would settle it; it writes the TLB in kernel mode, so it's one to run with a hand
-near the console.
+*Measured, 2026-12-07.* Project Tabula's `probes/tlb.c` read the kernel's TLB on the SCPH-30001
+and the scratchpad's entry came back with a cache field of 3, where the emulator, going by the
+EE manual's sentence that such an entry reads back as uncached, gave 2. That didn't say what
+the kernel had written, so `probes/tlbwrite.c` wrote a spare entry with each of the eight
+fields, with the scratchpad's bit and without, and read it back: with the bit, always 3;
+without, 3 and 7 as written and every other value 2. `write_ee_tlb` does that now. The second
+half matters to a program that writes a field of 0, as PS2SDK's own table does: its pages are
+uncached, where the emulator had them cached.

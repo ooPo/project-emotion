@@ -17,6 +17,7 @@ constexpr u32 entry_lo_global = 1u << 0;
 constexpr u32 entry_lo_valid = 1u << 1;
 constexpr u32 entry_lo_dirty = 1u << 2;
 constexpr u32 entry_lo_uncached = 2u << 3;
+constexpr u32 entry_lo_cached = 3u << 3;
 constexpr u32 entry_lo_accelerated = 7u << 3;
 constexpr u32 entry_lo_cache_mask = 7u << 3;
 constexpr u32 entry_lo0_scratchpad = 1u << 31;
@@ -155,9 +156,15 @@ void write_ee_tlb(EeState& state, u32 index) {
     entry.global = (entry_lo0 & entry_lo1 & entry_lo_global) != 0;
     entry.entry_lo = {entry_lo0 & ~entry_lo_global, entry_lo1 & ~entry_lo_global};
 
-    // The manual says a scratchpad entry reads back as uncached.
-    if (is_scratchpad(entry)) {
-        for (u32& lo : entry.entry_lo) {
+    // The cache field holds three values: cached, uncached, and uncached-accelerated. A
+    // console gives every other value back as uncached, and a scratchpad entry's as cached
+    // whatever was written, where the manual says uncached (docs/hardware/ee-hardware.md).
+    const bool to_scratchpad = is_scratchpad(entry);
+    for (u32& lo : entry.entry_lo) {
+        const u32 cache = lo & entry_lo_cache_mask;
+        if (to_scratchpad) {
+            lo = (lo & ~entry_lo_cache_mask) | entry_lo_cached;
+        } else if (cache != entry_lo_cached && cache != entry_lo_accelerated) {
             lo = (lo & ~entry_lo_cache_mask) | entry_lo_uncached;
         }
     }
