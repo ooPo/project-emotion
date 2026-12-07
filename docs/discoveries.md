@@ -4232,6 +4232,33 @@ console for all 256; a scatter of 0.04 of a last place is left unexplained. The 
 The scan's last buckets hung, not on the console but on the script picking areas at
 random where almost none are a width times a height.
 
+## The emulator's displays have a console's lines, and not quite its time
+
+*Measured, 2026-12-07, unsettled.* Project Tabula's `experiments/2026-12-07/screen/modes.c`
+set each display Sony's kernel offers on the SCPH-30001 and counted lines, time and FIELD.
+The emulator under BIOS 1.60 gives the same lines and the same FIELD for all seven (NTSC,
+PAL, PAL not interlaced at 628 lines, 480p, 1080i, 720p, VGA), so the rule that parts 240p
+from 480p, which had been untested, holds. The time differs:
+
+| Display | Console, cycles in two fields | Emulator |
+|---|---|---|
+| NTSC | 9,840,162 | 9,840,602 |
+| PAL | 11,796,336 | 11,796,228 |
+| PAL, not interlaced | 11,852,956 | 11,852,925 |
+| 480p | 9,840,188 | 9,840,784 |
+| 1080i | 9,830,272 (60.00 fields a second) | 9,840,509 (59.94) |
+| 720p | 9,830,320 (60.00) | 9,840,452 (59.94) |
+| VGA 640 × 480 at 60 Hz | 9,786,540 (60.27) | 9,840,656 (59.94) |
+
+The console's times are the GS's clock's: 13.5 MHz × LC / RC, halved by T1248, from SMODE1,
+and a line of as many ticks as SYNCH1's and SYNCH2's fields add up to. NTSC's is 3432 ticks
+of 54 MHz, 9371.65 bus cycles, where the emulator has 9372: that's the alarm probe's 187
+against 188. The emulator gives every display that isn't PAL's NTSC's frame.
+
+**Not changed:** taking a line's time from the registers would be the one rule for all of
+these, but it moves NTSC's line by a part in 22,000, and with it every recorded scene.
+That's a batch of its own (docs/plan.md).
+
 ## A display that isn't interlaced runs a line longer, with FIELD held at 1
 
 *Measured, 2026-12-07.* Project Tabula's `probes/display.c` counted lines and read FIELD after

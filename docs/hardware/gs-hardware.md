@@ -99,7 +99,8 @@ speaks the protocol directly, and serves `host:` from a folder. A reset command
   and 1125 for 1080i. *Observed, recalled:* the fields' layout is PCSX2's as remembered, and the
   totals are the evidence for it. gsKit's `hires` waits for line 405 of a field, which a fixed
   NTSC timing never reaches. Separating 240p from 480p by SMODE1's divider, and PAL's 625 lines,
-  are untested.
+  were *measured* 2026-12-07: a console gave the emulator's lines and FIELD for each of the
+  seven displays its kernel sets, and its own time for them ([discoveries.md](../discoveries.md)).
 - **A display that isn't interlaced has a line more, and FIELD stays at 1.** *Measured*
   (Project Tabula's `probes/display.c`, SCPH-30001, 2026-12-07, 29 results). After SetGsCrt
   for NTSC, timer 1 counted 525 lines between every other vertical blank for an interlaced

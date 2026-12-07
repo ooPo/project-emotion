@@ -80,6 +80,10 @@ the "Open" section of its page in `hardware/`.
 
 **Accuracy, which comes first:**
 
+- A display's time from the GS's clock: SMODE1's numbers and the ticks SYNCH1 and SYNCH2 give
+  a line, in place of NTSC's frame for all but PAL. A console's 1080i and 720p run at 60.00
+  fields a second and its NTSC line is 9371.65 bus cycles, not 9372
+  ([discoveries.md](discoveries.md), 2026-12-07). It moves every recorded scene a little.
 - The 39 suites that don't match the console fully: 12 of the GS's drawing, 11 of the VUs', 0
   of the IPU's, and the rest.
 - Two places a second implementation showed this emulator behind the console
