@@ -381,10 +381,19 @@ void IopInterpreter::execute(IopState& state, u32 raw, u32 address) {
         case 0x04: write_register(state, rd, t << (s & 31)); break;
         case 0x06: write_register(state, rd, t >> (s & 31)); break;
         case 0x07: write_register(state, rd, static_cast<u32>(signed_t >> (s & 31))); break;
-        case 0x08: jump(s); break;
+        case 0x08:
         case 0x09:
+            // For the census (common/usage.h): a jump from memory into the ROM is the IOP given
+            // back to the ROM's code by software, and where to says for what: its first
+            // instruction is the reset's.
+            if ((s & 0x1FFF'FFFF) >= 0x1FC0'0000 && (address & 0x1FFF'FFFF) < 0x1FC0'0000)
+                [[unlikely]] {
+                usage::note("bios.into-rom", s, [&] { return std::format("{:08x}", s); });
+            }
             jump(s);
-            write_register(state, rd, address + 8);
+            if (bits(raw, 5, 0) == 0x09) {
+                write_register(state, rd, address + 8);
+            }
             break;
         case 0x0C: raise(exception_syscall);
         case 0x0D: raise(exception_break);
