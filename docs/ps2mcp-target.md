@@ -256,7 +256,9 @@ and suites are recorded under ps2link.
   that was saved at idle is the one kept. Making one
   that draws on the GPU took 21 seconds here each time, against 37 ms on the CPU, which is
   what a STOP will cost: the graphics driver's shader cache stood at its full size, and may
-  not have been taking the pipelines. Not looked into.
+  not have been taking the pipelines. Not looked into. (That was it, found on 2026-12-06: the
+  emulator now keeps its pipelines itself, and a machine on the GPU takes 0.3 seconds to make,
+  [discoveries.md](discoveries.md).)
 - **2026-12-04, programs:** RUN, STOP, the TTY, EXIT and EXCEPTION events, and `host:` files
   over the link. ps2mcp's own session code (`../ps2mcp/src/ps2mcp/session.py`) runs its
   `hello_ee`, `exit_test` and `crash_test` in the playable emulator and the reference: the

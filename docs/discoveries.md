@@ -3816,6 +3816,29 @@ About three points of Gran Turismo 4's fourteen are in neither, spread over the 
 commits. The lesson was the check's, that a number nobody compares drifts, and
 `scripts/check` now holds each scene's cost to a recorded one.
 
+### A full shader cache made every start on the GPU compile for 21 seconds
+
+*Measured, 2026-12-06.* The probes' stage of `scripts/check --full` took 22 minutes where its
+script says four. The reference's pass was two and a half of them, as written; the other 19
+were the pass through the JIT and Vulkan, 11 of them `gs-probe`, which starts `gs-replay` once
+for each of its 147 suites. One start took 21.5 seconds on the GPU against 0.03 on the CPU,
+the same the second time, and all of it the process's own work: stopped in a debugger, it was
+in NVIDIA's compiler under `vkCreateComputePipelines`, compiling the drawing shader. The
+driver keeps what it compiles in `~/.cache/nvidia`, and that folder stood at 1.07 GB, its limit
+of a gigabyte: a month of changes to the shader had filled it, and a full cache takes nothing
+more and says nothing. Given an empty folder for it (`__GL_SHADER_DISK_CACHE_PATH`) the second
+start took 0.26 seconds. This is also the 21 seconds a machine on the GPU took to make for
+ps2mcp on 2026-12-04 ([ps2mcp-target.md](ps2mcp-target.md)), where the full cache was seen and
+not followed up.
+
+The emulator now keeps each pipeline itself, in a `VkPipelineCache` saved under
+`~/.cache/ps2emu/pipelines` by a hash of the shader, the device and its driver
+(`VulkanContext::make_pipeline`), and a start
+takes 0.3 seconds whatever state the driver's cache is in. The lesson is that a cache someone
+else keeps can stop working with no error, and the sign is only that the second run is as slow
+as the first. The probes' stage takes 4:35 for 21:51, and the everyday check's stages that draw
+on the GPU are each some 40 seconds to a minute shorter.
+
 ## Still unexplained
 
 Each part's open questions are kept with what's known of it:

@@ -57,7 +57,9 @@ public:
     }
 
     // A compute pipeline from SPIR-V, with storage buffers at bindings 0 to `buffers - 1` and
-    // `push_bytes` of push constants.
+    // `push_bytes` of push constants. What the driver compiles is kept in the user's cache
+    // folder, in ps2emu/pipelines, and used again by the next context on the same device and
+    // driver; PS2EMU_PIPELINE_CACHE names another folder, or none if it's empty.
     struct Pipeline {
         VkDescriptorSetLayout set_layout = VK_NULL_HANDLE;
         VkPipelineLayout layout = VK_NULL_HANDLE;

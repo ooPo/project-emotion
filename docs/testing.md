@@ -53,7 +53,7 @@ check finds has to be looked for across the batch. A commit that stands alone, o
 than one part, takes the whole check as before.
 
 **Before a commit:** `scripts/check` checks the formatting, builds the release preset again in a tree of its own (`build/gate`) and runs the
-unit tests, the system checks and the benchmark scenes below, and holds three scenes to their recorded speeds, one after another, in about 12 minutes, and says which
+unit tests, the system checks and the benchmark scenes below, and holds three scenes to their recorded speeds, one after another, in about 7 minutes, and says which
 passed. `scripts/check --full` adds the slow ones, in about 34 minutes: the unit tests under both
 sanitizers and built for AArch64 under qemu, those three side by side as each ends on one long
 test, then the game outcomes, the probes' suites through the fast paths and the VU1 captures. Naming stages runs just those, as in
@@ -428,6 +428,7 @@ scripts' own, above.
 | `PS2EMU_PERF_MAP=1` | Names the JITs' blocks for perf, in `/tmp/perf-<pid>.map` |
 | `PS2EMU_VULKAN_DEVICE=<name>` | Picks a Vulkan device |
 | `PS2EMU_VULKAN_VALIDATION=1` | Turns on Vulkan's validation layers |
+| `PS2EMU_PIPELINE_CACHE=<folder>` | Keeps the GPU's compiled pipelines there, where it's otherwise `~/.cache/ps2emu/pipelines`; empty keeps none, to time a driver's compiling |
 
 ## Traps
 

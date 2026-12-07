@@ -1,7 +1,12 @@
 #include "gs/vulkan/vulkan_context.h"
 
 #include <algorithm>
+#include <chrono>
+#include <cstdio>
 #include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <optional>
 #include <string_view>
 #include <vector>
@@ -25,6 +30,85 @@ struct DriverAllocations {
     DriverAllocations(const DriverAllocations&) = delete;
     DriverAllocations& operator=(const DriverAllocations&) = delete;
 };
+
+// Where compiled pipelines are kept between runs: PS2EMU_PIPELINE_CACHE if it's set, and nowhere
+// if it's set to nothing; otherwise ps2emu/pipelines in the user's cache folder.
+std::optional<std::filesystem::path> pipeline_folder() {
+    if (const char* chosen = std::getenv("PS2EMU_PIPELINE_CACHE")) {
+        return *chosen != 0 ? std::optional<std::filesystem::path>{chosen} : std::nullopt;
+    }
+    if (const char* cache = std::getenv("XDG_CACHE_HOME"); cache != nullptr && *cache != 0) {
+        return std::filesystem::path{cache} / "ps2emu/pipelines";
+    }
+    if (const char* home = std::getenv("HOME"); home != nullptr && *home != 0) {
+        return std::filesystem::path{home} / ".cache/ps2emu/pipelines";
+    }
+    return std::nullopt;
+}
+
+// The file a shader's compiled pipeline is kept in, named for the shader's own words and for
+// the device and the driver that compiled it, so that two devices, such as a GPU and the
+// llvmpipe the tests also run on, each keep their own.
+std::optional<std::filesystem::path> pipeline_file(std::span<const u32> spirv,
+                                                   const VkPhysicalDeviceProperties& device) {
+    const auto folder = pipeline_folder();
+    if (!folder) {
+        return std::nullopt;
+    }
+    u64 hash = 0xCBF29CE484222325; // FNV-1a
+    for (const u32 word : spirv) {
+        hash = (hash ^ word) * 0x100000001B3;
+    }
+    for (const u32 word : {device.vendorID, device.deviceID, device.driverVersion}) {
+        hash = (hash ^ word) * 0x100000001B3;
+    }
+    for (const u8 byte : device.pipelineCacheUUID) {
+        hash = (hash ^ byte) * 0x100000001B3;
+    }
+    char name[32];
+    std::snprintf(name, sizeof name, "%016llx.bin", static_cast<unsigned long long>(hash));
+    return *folder / name;
+}
+
+std::vector<char> read_pipeline(const std::filesystem::path& file) {
+    std::ifstream in{file, std::ios::binary};
+    if (!in) {
+        return {};
+    }
+    // A file in use keeps a recent date, by which the ones no shader asks for are told apart.
+    std::error_code ignored;
+    const auto now = std::filesystem::file_time_type::clock::now();
+    if (now - std::filesystem::last_write_time(file, ignored) > std::chrono::hours{24}) {
+        std::filesystem::last_write_time(file, now, ignored);
+    }
+    return {std::istreambuf_iterator<char>{in}, std::istreambuf_iterator<char>{}};
+}
+
+// Keeps a compiled pipeline, and drops those of shaders that haven't been used for a month, so
+// that the folder holds the shaders in use and not every one there has been. It's written
+// beside its name and moved there, as several emulators may start at once. Nothing here fails:
+// a pipeline that isn't kept is compiled again next time.
+void write_pipeline(const std::filesystem::path& file, std::span<const char> data) {
+    std::error_code ignored;
+    std::filesystem::create_directories(file.parent_path(), ignored);
+    const auto now = std::filesystem::file_time_type::clock::now();
+    for (const auto& entry : std::filesystem::directory_iterator{file.parent_path(), ignored}) {
+        if (now - entry.last_write_time(ignored) > std::chrono::hours{24 * 30}) {
+            std::filesystem::remove(entry.path(), ignored);
+        }
+    }
+    std::filesystem::path partial = file;
+    partial += "." + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count());
+    {
+        std::ofstream out{partial, std::ios::binary};
+        out.write(data.data(), static_cast<std::streamsize>(data.size()));
+        if (!out) {
+            std::filesystem::remove(partial, ignored);
+            return;
+        }
+    }
+    std::filesystem::rename(partial, file, ignored);
+}
 
 int preference(const VkPhysicalDeviceProperties& properties) {
     switch (properties.deviceType) {
@@ -285,9 +369,35 @@ VulkanContext::Pipeline VulkanContext::make_pipeline(std::span<const u32> spirv,
                   .module = module,
                   .pName = "main"},
         .layout = result.layout};
-    const VkResult made = vkCreateComputePipelines(device_, VK_NULL_HANDLE, 1, &pipeline_info,
-                                                   nullptr, &result.pipeline);
+    // Compiling the drawing shader takes a driver some twenty seconds, so what it compiles is
+    // kept in a file and given back to it the next time. A driver keeps its own too, but
+    // NVIDIA's stops taking more once it holds a gigabyte, and then compiled at every start.
+    VkPhysicalDeviceProperties properties{};
+    vkGetPhysicalDeviceProperties(physical_device_, &properties);
+    const auto file = pipeline_file(spirv, properties);
+    const std::vector<char> kept = file ? read_pipeline(*file) : std::vector<char>{};
+    VkPipelineCacheCreateInfo cache_info{.sType = VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO,
+                                         .initialDataSize = kept.size(),
+                                         .pInitialData = kept.data()};
+    VkPipelineCache cache = VK_NULL_HANDLE;
+    if (vkCreatePipelineCache(device_, &cache_info, nullptr, &cache) != VK_SUCCESS) {
+        cache = VK_NULL_HANDLE; // The pipeline is made without one
+    }
+    const VkResult made =
+        vkCreateComputePipelines(device_, cache, 1, &pipeline_info, nullptr, &result.pipeline);
     vkDestroyShaderModule(device_, module, nullptr);
+    if (cache != VK_NULL_HANDLE) {
+        std::size_t size = 0;
+        if (made == VK_SUCCESS && file && kept.empty() &&
+            vkGetPipelineCacheData(device_, cache, &size, nullptr) == VK_SUCCESS &&
+            size > sizeof(VkPipelineCacheHeaderVersionOne)) { // More than the header alone
+            std::vector<char> data(size);
+            if (vkGetPipelineCacheData(device_, cache, &size, data.data()) == VK_SUCCESS) {
+                write_pipeline(*file, std::span{data}.first(size));
+            }
+        }
+        vkDestroyPipelineCache(device_, cache, nullptr);
+    }
     check(made, "vkCreateComputePipelines");
     return result;
 }
