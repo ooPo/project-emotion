@@ -167,11 +167,13 @@ GsVideoTiming video_timing(const GsPrivilegedRegisters& registers) {
     if (two_fields) {
         // A line takes what it takes: a display that isn't interlaced has 526 lines to two
         // fields where an interlaced one has 525, and a console's two fields took that one
-        // line longer (docs/hardware/gs-hardware.md). PAL's go from 625 to 624.
-        const Tick ticks_per_line =
-            lines == ntsc_lines || lines == ntsc_lines + 1 ? ntsc_ticks_per_line
-            : lines == pal_lines || lines == pal_lines - 1 ? pal_ticks_per_frame / pal_lines
-                                                           : ticks_per_frame / lines;
+        // line longer (docs/hardware/gs-hardware.md). PAL's go from 625 to 628, as the BIOS
+        // sets them.
+        const bool ntsc = lines == ntsc_lines || lines == ntsc_lines + 1;
+        const bool pal = lines >= pal_lines && lines <= pal_lines + 3;
+        const Tick ticks_per_line = ntsc  ? ntsc_ticks_per_line
+                                    : pal ? pal_ticks_per_frame / pal_lines
+                                          : ticks_per_frame / lines;
         return {.lines_in_even_field = lines / 2,
                 .lines_in_odd_field = lines - lines / 2,
                 .display_lines = active / 2,
