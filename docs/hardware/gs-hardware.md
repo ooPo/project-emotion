@@ -106,7 +106,9 @@ speaks the protocol directly, and serves `host:` from a folder. A reset command
   display, in fields a line apart, and 526 for one that isn't, in equal fields; the 526 took
   a line's time longer, so a line is as long in both. CSR's FIELD turned over at each field
   of the first and read 1 at every field of the second, whether the interlaced display
-  before it was left after an even or an odd number of fields. PAL's is taken to follow: *observed,* BIOS 1.60's SetGsCrt writes a SYNCV that sums to 625
+  before it was left after an even or an odd number of fields. A scaler measuring the
+  console's component signal read 1716 × 525i at 59.94 Hz for the first and 1716 × 263p at
+  59.83 Hz for the second, the same line of 15.73 kHz in both. PAL's is taken to follow: *observed,* BIOS 1.60's SetGsCrt writes a SYNCV that sums to 625
   interlaced and 628 not, and those 628 lines are given PAL's line each.
 - **The picture starts at DISPLAY's DY,** not straight after blanking. *Observed:* gsKit's `hires`
   counts h-syncs from v-sync to redraw slices of the buffer while it's scanned out, so a picture
