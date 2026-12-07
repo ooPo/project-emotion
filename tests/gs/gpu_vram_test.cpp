@@ -153,47 +153,49 @@ namespace {
 void draws_as_the_software_renderer(const char* device, Psm frame_psm) {
     auto context = context_on(device);
     INFO("on " << context->device_name());
-    const Psm z_psm = GENERATE(Psm::Z32, Psm::Z24, Psm::Z16, Psm::Z16s);
-    INFO("frame " << int(frame_psm) << " Z " << int(z_psm));
-
+    // One GPU VRAM for the four Z formats, each of which fills all of it before it draws: making
+    // one compiles the drawing shader, which takes Mesa three seconds every time.
     GpuVram gpu{*context};
-    Vram cpu;
-    std::mt19937 random{static_cast<u32>(frame_psm) * 64 + static_cast<u32>(z_psm)};
-    // All of VRAM starts random, as 1024x1024 CT32 pixels.
-    GsUpload fill{};
-    fill.psm = Psm::Ct32;
-    fill.width = 16;
-    fill.columns = 1024;
-    fill.pixels.resize(1024 * 1024);
-    for (u32& pixel : fill.pixels) {
-        pixel = static_cast<u32>(random());
-    }
-    fill.apply(cpu);
-    gpu.upload(fill);
-
-    SoftwareRenderer renderer;
-    const GsClut clut{};
-    for (int batch = 0; batch < 8; ++batch) {
-        std::vector<GpuPrimitive> drawn;
-        for (int i = 0; i < 40; ++i) {
-            const GsPrimitive primitive = random_primitive(random, frame_psm, z_psm);
-            const std::optional<GpuPrimitive> on_gpu = gpu_primitive_of(primitive);
-            REQUIRE(on_gpu);
-            drawn.push_back(*on_gpu);
-            renderer.draw(primitive, cpu, clut);
+    for (const Psm z_psm : {Psm::Z32, Psm::Z24, Psm::Z16, Psm::Z16s}) {
+        INFO("frame " << int(frame_psm) << " Z " << int(z_psm));
+        Vram cpu;
+        std::mt19937 random{static_cast<u32>(frame_psm) * 64 + static_cast<u32>(z_psm)};
+        // All of VRAM starts random, as 1024x1024 CT32 pixels.
+        GsUpload fill{};
+        fill.psm = Psm::Ct32;
+        fill.width = 16;
+        fill.columns = 1024;
+        fill.pixels.resize(1024 * 1024);
+        for (u32& pixel : fill.pixels) {
+            pixel = static_cast<u32>(random());
         }
-        gpu.draw(drawn);
-    }
+        fill.apply(cpu);
+        gpu.upload(fill);
 
-    std::vector<u8> read(Vram::size);
-    gpu.read(read);
-    std::size_t first_difference = 0;
-    while (first_difference < read.size() &&
-           read[first_difference] == cpu.bytes()[first_difference]) {
-        ++first_difference;
+        SoftwareRenderer renderer;
+        const GsClut clut{};
+        for (int batch = 0; batch < 8; ++batch) {
+            std::vector<GpuPrimitive> drawn;
+            for (int i = 0; i < 40; ++i) {
+                const GsPrimitive primitive = random_primitive(random, frame_psm, z_psm);
+                const std::optional<GpuPrimitive> on_gpu = gpu_primitive_of(primitive);
+                REQUIRE(on_gpu);
+                drawn.push_back(*on_gpu);
+                renderer.draw(primitive, cpu, clut);
+            }
+            gpu.draw(drawn);
+        }
+
+        std::vector<u8> read(Vram::size);
+        gpu.read(read);
+        std::size_t first_difference = 0;
+        while (first_difference < read.size() &&
+               read[first_difference] == cpu.bytes()[first_difference]) {
+            ++first_difference;
+        }
+        INFO("first difference at byte " << first_difference);
+        CHECK(first_difference == read.size());
     }
-    INFO("first difference at byte " << first_difference);
-    CHECK(first_difference == read.size());
 }
 
 } // namespace
