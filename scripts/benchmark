@@ -3,7 +3,7 @@
 
 usage: benchmark [--only <text>] [--layout one|threaded|cut|both] [--interpreter] [--software-gs] [--jobs <n>]
                  [--lookahead <cycles>] [--realtime] [--licences <list>] [--each-licence]
-                 [--update] [--side-by-side]
+                 [--update] [--side-by-side] [--hold-speed] [--record-speed]
 
 Each benchmark is a scene in a game from roms/discs/, started from one of scripts/play's
 checkpoints, which its recipe in scripts/games.toml reaches from boot with a freshly formatted
@@ -63,6 +63,15 @@ a change is worth what it takes off its own stage as well as what it takes off t
 day, since a stage that isn't the longest shows nothing until the longest is shorter
 (docs/speed.md, "Stages"). The same figures go in results.csv.
 
+--hold-speed is scripts/check's speed stage: it runs only the scenes with a speed recorded in
+tests/system/speeds.txt, one at a time, and fails if one is more than 8% under its record. The
+frames can't tell when a change makes the emulator slower, and for three days at the start of
+December 2026 nothing did (docs/discoveries.md). The record is one host's, named in the file by
+its processor, and is held nowhere else. A stage that fails wants running again alone before
+it's believed, `scripts/check speed`, as anything else at work on the host slows it too.
+--record-speed writes the speeds of the scenes --only names as the record, after a change that's
+meant to cost or that gains.
+
 Runs time the host, so they go one at a time, with nothing else heavy running. --side-by-side
 runs the scenes all at once instead, for scripts/check, which wants their frames and not their
 speeds: the frames must be the same however the host is loaded, the times it prints mean nothing,
@@ -109,6 +118,9 @@ SLACK_SECONDS = 15
 SLACK_FRACTION = 0.25
 MEMORY_MEGABYTES = 2048
 SCENE_HASHES = pathlib.Path("tests/system/scenes.txt")
+# The speeds scripts/check holds a few scenes to, on the one host named in the file's first line.
+SCENE_SPEEDS = pathlib.Path("tests/system/speeds.txt")
+SPEED_TOLERANCE = 0.08  # Runs of a scene alone differ by 3%, and Tekken Tag's by 5%
 
 # Formatting a card in the BIOS browser: enter it, pick the card, and confirm.
 FORMAT_PRESSES = [("cross", 8_000_000_000), ("cross", 10_500_000_000), ("left", 12_000_000_000),
@@ -272,6 +284,31 @@ def write_scene_hashes(hashes):
     SCENE_HASHES.write_text("".join(f"{name} {value}\n" for name, value in sorted(hashes.items())))
 
 
+def host_processor():
+    """This host's processor, as /proc/cpuinfo names it."""
+    try:
+        for line in pathlib.Path("/proc/cpuinfo").read_text().splitlines():
+            if line.startswith("model name"):
+                return line.split(":", 1)[1].strip()
+    except OSError:
+        pass
+    return "unknown"
+
+
+def read_scene_speeds():
+    """The host the speeds were recorded on, and each scene's percentage of real speed."""
+    if not SCENE_SPEEDS.exists():
+        return None, {}
+    lines = [line for line in SCENE_SPEEDS.read_text().splitlines() if line.strip()]
+    host = lines[0].removeprefix("# host:").strip()
+    return host, {name: float(speed) for name, speed in (line.split() for line in lines[1:])}
+
+
+def write_scene_speeds(speeds):
+    SCENE_SPEEDS.write_text(f"# host: {host_processor()}\n" +
+                            "".join(f"{name} {speed:.1f}\n" for name, speed in sorted(speeds.items())))
+
+
 LICENCES = ["lookahead", "path1", "unpack", "steps", "span", "polls", "idle", "outer", "flags", "overlap"]
 FRAME_EVERY = CYCLES_PER_SECOND  # A frame for the score each second of a scene
 
@@ -408,6 +445,10 @@ def main():
     parser.add_argument("--update", action="store_true", help="record the frames' hashes")
     parser.add_argument("--side-by-side", action="store_true",
                         help="run the scenes at once, for their frames alone")
+    parser.add_argument("--hold-speed", action="store_true",
+                        help="run the scenes with a recorded speed, and fail if one is slower")
+    parser.add_argument("--record-speed", action="store_true",
+                        help="record the speeds of the scenes run, for --hold-speed")
     options = parser.parse_args()
 
     options.realtime = options.realtime or bool(options.licences) or options.each_licence
@@ -426,6 +467,16 @@ def main():
 
     layouts = ["one", "threaded"] if options.layout == "both" else [options.layout]
     chosen = [b for b in BENCHMARKS if options.only in b.name and pathlib.Path(b.disc).exists()]
+    speeds_host, speeds = read_scene_speeds()
+    if options.hold_speed or options.record_speed:
+        if options.side_by_side or options.realtime or options.interpreter or layouts != ["threaded"]:
+            sys.exit("speeds are the playable machine's, threaded, a scene at a time")
+    if options.hold_speed:
+        if speeds_host != host_processor():
+            print(f"{SCENE_SPEEDS} holds the speeds of {speeds_host or 'no host'}, not of this one "
+                  f"({host_processor()}): nothing to hold")
+            return
+        chosen = [b for b in chosen if b.name in speeds]
     for missing in [b for b in BENCHMARKS if not pathlib.Path(b.disc).exists()]:
         print(f"skipping {missing.name}: {missing.disc} is missing")
 
@@ -483,6 +534,7 @@ def main():
                                                      options.lookahead, options.realtime), pairs)
                 together = {(b.name, layout): r for (b, layout), r in zip(pairs, runs)}
         summary = {}  # Each scene's speed, pictures and score with each set
+        measured = {}  # Each scene's speed, for --hold-speed and --record-speed
         stage_rows = []  # Each run's stages, for the table at the end
         for licences in sets:
             if options.each_licence:
@@ -509,6 +561,7 @@ def main():
                     stage_rows.append((benchmark.name, layout, licences, r))
                     scene = benchmark.name + ("" if len(layouts) == 1 else f" {layout}")
                     summary.setdefault(scene, {})[licences] = (r["speed"], r["pictures"], scored)
+                    measured[benchmark.name] = r["speed"]
                     recorded[benchmark.name] = r["hash"]
                     if not options.realtime and not options.lookahead:
                         # For scripts/re-record: the picture, and what the scene gave
@@ -557,6 +610,25 @@ def main():
 
     for warning in warnings:
         print(f"warning: {warning}, which the speed doesn't show")
+
+    if options.record_speed:
+        kept = speeds if speeds_host == host_processor() else {}
+        write_scene_speeds(kept | measured)
+        print(f"recorded in {SCENE_SPEEDS}: {', '.join(measured)}")
+    elif options.hold_speed:
+        slower = []
+        for name, speed in measured.items():
+            change = speed / speeds[name] - 1
+            print(f"speed: {name:22}{speed:7.1f}%, {change:+.1%} on the {speeds[name]:.1f}% recorded")
+            if change < -SPEED_TOLERANCE:
+                slower.append(name)
+            elif change > SPEED_TOLERANCE:
+                print(f"       faster by more than the bound: `scripts/benchmark --only {name} "
+                      "--record-speed` holds later changes to it")
+        if slower:
+            print(f"slower than {SCENE_SPEEDS} by more than {SPEED_TOLERANCE:.0%}: {', '.join(slower)}. "
+                  "Run `scripts/check speed` with nothing else running before believing it")
+            sys.exit(1)
 
     if options.update:
         write_scene_hashes(recorded)

@@ -3789,15 +3789,32 @@ the time the burst is due.
 
 ### Three days of accuracy work cost a tenth to a quarter of the speed, and nothing said so
 
-*Measured, 2026-12-04* ([speed.md](speed.md#where-it-stands)). A pass over the documents ran
-the benchmark to check the README's table, dated 2026-12-01, and six of the eight scenes
-came out clearly slower: Gran Turismo 4 at 47% for 62%, Shadow of the Colossus at 42% for 52%, Katamari
-Damacy at 105% for 131%, Tekken Tag Tournament at 111% for 133%, and realtime down with
-them. The benchmark's own record had most of it by the afternoon of 2026-12-02, after
-twenty-odd changes for accuracy. `scripts/check` runs these scenes after every change, but
-it checks their last frames and not their speed, so each change passed. Which changes cost
-it hasn't been traced. The lesson is the check's: a number nobody compares drifts, and
-the speed wants a bound in the check as the frames have.
+*Measured 2026-12-04, traced 2026-12-06* ([speed.md](speed.md#where-it-stands)). A pass over
+the documents ran the benchmark to check the README's table, dated 2026-12-01, and six of the
+eight scenes came out clearly slower: Gran Turismo 4 at 47% for 62%, Shadow of the Colossus
+at 42% for 52%, Katamari Damacy at 105% for 131%, Tekken Tag Tournament at 111% for 133%, and
+realtime down with them. `scripts/check` runs these scenes after every change, but it checked
+their last frames and not their speed, so each change passed.
+
+Building old commits beside the present one and timing three scenes with each found it in
+eleven builds, and it was two things:
+
+- **The divider.** Dividing as a console does (c84026b, then 03a0435 for roots) steps 24 times
+  through a table where one host division had done, and a reciprocal root steps twice and
+  first finds a root a bit at a time. It took Gran Turismo 4 from 61% to 49% and Tekken Tag
+  Tournament from 133% to about 110%, all of it in the vector units: games divide and
+  normalise there a few million times a second. The guess had been the EE's FPU, which turned
+  out not to matter. The stepping settles only a result's last place, which the playable
+  emulator's fast floats were never held to, so they take the result cut again and the
+  reference steps. That gave back about nine points of Gran Turismo 4's fourteen.
+- **The VIFs' timing** (a2fa18c), about two and a half points: a vector's write now brings
+  the VU's program up to the cycle before it, to see whether that cycle loads, and then to
+  the write, two short runs of compiled code where there was one. Left as it is: it's what
+  was measured, and half of it is the most a cheaper way could give.
+
+About three points of Gran Turismo 4's fourteen are in neither, spread over the other
+commits. The lesson was the check's, that a number nobody compares drifts, and
+`scripts/check` now holds each scene's cost to a recorded one.
 
 ## Still unexplained
 

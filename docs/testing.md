@@ -53,7 +53,7 @@ check finds has to be looked for across the batch. A commit that stands alone, o
 than one part, takes the whole check as before.
 
 **Before a commit:** `scripts/check` checks the formatting, builds the release preset again in a tree of its own (`build/gate`) and runs the
-unit tests, the system checks and the benchmark scenes below, one after another, in about 9 minutes, and says which
+unit tests, the system checks and the benchmark scenes below, and holds three scenes to their recorded speeds, one after another, in about 12 minutes, and says which
 passed. `scripts/check --full` adds the slow ones, in about 34 minutes: the unit tests under both
 sanitizers and built for AArch64 under qemu, those three side by side as each ends on one long
 test, then the game outcomes, the probes' suites through the fast paths and the VU1 captures. Naming stages runs just those, as in
@@ -137,7 +137,7 @@ instruction against the interpreter (`=interp`). Its own snapshot must resume ex
 
 Don't rebuild while it runs: it starts the emulator again for each check.
 
-**Benchmark scenes:** `scripts/benchmark`, a few minutes, in the playable emulator (`--interpreter` for the interpreters). `scripts/check` runs it with `--side-by-side`, all the scenes at once for their frames alone, in a minute and a half: the frames must be the same however loaded the host is, and the speeds it then prints mean nothing. Each scene is a moment in a game
+**Benchmark scenes:** `scripts/benchmark`, a few minutes, in the playable emulator (`--interpreter` for the interpreters). `scripts/check` runs it with `--side-by-side`, all the scenes at once for their frames alone, in a minute and a half: the frames must be the same however loaded the host is, and the speeds it then prints mean nothing. Its `speed` stage is the same script with `--hold-speed`: Gran Turismo 4's race, Tekken Tag Tournament's fight and Katamari Damacy's level, each alone, must come within 8% of the speed in `tests/system/speeds.txt`, which is recorded for one host, named there by its processor, and held on no other. Since 2026-12-06: frames can't say that a change made the emulator slower, and for three days nothing did ([discoveries.md](discoveries.md)). A failure wants `scripts/check speed` run again with the host otherwise idle before it's believed, and `scripts/benchmark --only <scene> --record-speed` records a speed that's meant to have changed. Each scene is a moment in a game
 from `roms/discs`, reached from a formatted memory card by its recipe in `scripts/games.toml` and
 saved as a state in `build/bench`, then run for a fixed span. It reports the speed and where each
 thread's host time went, and holds each scene's last frame to `tests/system/scenes.txt`. A change to

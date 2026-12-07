@@ -532,17 +532,23 @@ u32 ft_lane(const Fields& f) {
     return f.dest >> 2;
 }
 
+// The divider's last place is stepped to only with exact floats; fast ones cut it.
+ps2_float::Divider divider() {
+    return exact_floats ? ps2_float::Divider::Console : ps2_float::Divider::Cut;
+}
+
 void divide_of(VectorUnit& unit, const Fields& f) {
     VuRegisters& registers = unit.registers();
-    const ps2_float::Result result =
-        ps2_float::divide(registers.vf[f.fs][fs_lane(f)], registers.vf[f.ft][ft_lane(f)]);
+    const ps2_float::Result result = ps2_float::divide(registers.vf[f.fs][fs_lane(f)],
+                                                       registers.vf[f.ft][ft_lane(f)], divider());
     registers.q = result.value;
     store_division_flags(registers, result, false);
 }
 
 void square_root_of(VectorUnit& unit, const Fields& f) {
     VuRegisters& registers = unit.registers();
-    const ps2_float::Result result = ps2_float::square_root(registers.vf[f.ft][ft_lane(f)]);
+    const ps2_float::Result result =
+        ps2_float::square_root(registers.vf[f.ft][ft_lane(f)], divider());
     registers.q = result.value;
     store_division_flags(registers, result, true);
 }
@@ -550,7 +556,7 @@ void square_root_of(VectorUnit& unit, const Fields& f) {
 void reciprocal_square_root_of(VectorUnit& unit, const Fields& f) {
     VuRegisters& registers = unit.registers();
     const ps2_float::Result result = ps2_float::reciprocal_square_root(
-        registers.vf[f.fs][fs_lane(f)], registers.vf[f.ft][ft_lane(f)]);
+        registers.vf[f.fs][fs_lane(f)], registers.vf[f.ft][ft_lane(f)], divider());
     registers.q = result.value;
     store_division_flags(registers, result, false);
 }
@@ -700,6 +706,10 @@ bool lazy_vu_flags() {
 
 bool exact_vu_floats() {
     return exact_floats;
+}
+
+ps2_float::Divider vu_divider() {
+    return divider();
 }
 
 VuUpperOp decode_vu_upper(u32 raw) {

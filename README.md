@@ -115,21 +115,20 @@ suite, [Accuracy testing](docs/accuracy-testing.md) how they're chosen and taken
 ## Speed
 
 The benchmark scenes (`scripts/benchmark`), on a Ryzen 7 5700X with an RTX 4060 Ti, drawing on
-the GPU, on 2026-12-04. Speed is guest time over host time, so 100% is real speed.
+the GPU, on 2026-12-06. Speed is guest time over host time, so 100% is real speed.
 
 | Scene | Playable | Realtime |
 |---|---|---|
-| Disgaea, the title's demo battle | 481% | 517% |
-| Sonic the Hedgehog, Green Hill Zone | 380% | 405% |
-| Tekken Tag Tournament, a fight | 111% | 113% |
-| Final Fantasy X, the blitzball film | 107% | 138% |
-| Katamari Damacy, the first level | 105% | 185% |
-| Final Fantasy X, the ruins | 93% | 127% |
-| Gran Turismo 4, a race | 47% | 61% |
-| Shadow of the Colossus, the opening | 42% | 73% |
+| Disgaea, the title's demo battle | 507% | 540% |
+| Sonic the Hedgehog, Green Hill Zone | 378% | 406% |
+| Tekken Tag Tournament, a fight | 128% | 129% |
+| Katamari Damacy, the first level | 122% | 232% |
+| Final Fantasy X, the blitzball film | 115% | 145% |
+| Final Fantasy X, the ruins | 106% | 144% |
+| Gran Turismo 4, a race | 57% | 76% |
+| Shadow of the Colossus, the opening | 49% | 83% |
 
-These are a tenth to a quarter lower than on 2026-12-01, a fall that came with 2026-12-02's
-accuracy work and hasn't been traced. [Speed](docs/speed.md) has what gave it, what was measured and not taken, where the rest has to
+[Speed](docs/speed.md) has what gave it, what was measured and not taken, where the rest has to
 come from, and the same two heavy scenes in PCSX2 on this machine as a mark: 213% and 512% with
 its hardware renderer, 66% and 177% with its software one.
 
@@ -219,7 +218,8 @@ TFGH push the left and right sticks.
 ## Testing
 
 - `scripts/check` runs what a change should pass before it's committed: the build, the unit
-  tests, the system checks and the benchmark scenes, in about 9 minutes. `--full` adds the
+  tests, the system checks, the benchmark scenes' frames and three scenes' speeds, in about
+  12 minutes. `--full` adds the
   sanitizers, the AArch64 build under qemu, the game outcomes and the VU1 captures, in about 34.
 - `ctest --preset release -j 8` runs about 1,000 unit tests, which need no BIOS, discs or console.
 - `scripts/check-system` boots the BIOS, discs made on the fly, gsKit samples and an MPEG stream

@@ -267,6 +267,49 @@ TEST_CASE("addition agrees with the host when no bits are lost") {
     }
 }
 
+TEST_CASE("a cut quotient or root is the console's, or one less in its last place") {
+    // What the playable emulator's vector units take instead of stepping the divider
+    // (docs/layers.md, "Fast floats"): the same flags, and a value the same or one below.
+    using ps2_float::Divider;
+    std::mt19937 random{4};
+    int quotients_below = 0;
+    int roots_below = 0;
+
+    for (int i = 0; i < 200'000; ++i) {
+        const u32 a = random_value(random);
+        const u32 b = random_value(random);
+
+        const ps2_float::Result stepped = ps2_float::divide(a, b);
+        const ps2_float::Result cut = ps2_float::divide(a, b, Divider::Cut);
+        const u32 below = stepped.value - cut.value;
+        if (below > 1 || cut.invalid != stepped.invalid ||
+            cut.divide_by_zero != stepped.divide_by_zero) {
+            FAIL("divide " << a << " by " << b);
+        }
+        quotients_below += static_cast<int>(below);
+
+        const u32 root = ps2_float::square_root(a).value;
+        const u32 cut_root = ps2_float::square_root(a, Divider::Cut).value;
+        if (root - cut_root > 1) {
+            FAIL("square root of " << a);
+        }
+        roots_below += static_cast<int>(root - cut_root);
+
+        // A reciprocal root divides by a root, so two last places can go: the root's, which
+        // makes the quotient larger by up to two, and the quotient's own.
+        const u32 reciprocal = ps2_float::reciprocal_square_root(a, b).value;
+        const u32 cut_reciprocal = ps2_float::reciprocal_square_root(a, b, Divider::Cut).value;
+        const u32 apart =
+            reciprocal > cut_reciprocal ? reciprocal - cut_reciprocal : cut_reciprocal - reciprocal;
+        if (apart > 2) {
+            FAIL("reciprocal root of " << b << " under " << a);
+        }
+    }
+    // And the stepping does something: a good share of each come out one more.
+    CHECK(quotients_below > 30'000);
+    CHECK(roots_below > 30'000);
+}
+
 TEST_CASE("division follows the manual's table") {
     constexpr u32 value = 0x40000000;
 

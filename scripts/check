@@ -11,6 +11,8 @@ With no arguments it runs the everyday stages, one after another:
   tests     the unit tests, in that build
   system    scripts/check-system: the BIOS, discs and samples, held to recorded hashes
   scenes    scripts/benchmark: scenes from games, their last frames held to recorded hashes
+  speed     scripts/benchmark --hold-speed: three of the scenes alone, each held to within 8% of
+            the speed recorded for this host; on another host it does nothing
 
 One more stage runs only when it's named, for the time between commits on the GS:
 
@@ -97,6 +99,7 @@ STAGES = {
     "tests": (True, [GATE], tests(GATE, CORES), always),
     "system": (True, [f"{GATE}:ps2emu"], ["scripts/check-system"], has_bios),
     "scenes": (True, [f"{GATE}:ps2emu"], ["scripts/benchmark", "--side-by-side"], has_discs),
+    "speed": (True, [f"{GATE}:ps2emu"], ["scripts/benchmark", "--hold-speed"], has_discs),
     "gs": (None, [f"{GATE}:gs-replay,ps2_gs_tests"], ["scripts/gs-check"], always),
     "asan": (False, ["asan"], tests("asan", CORES // 3 + 1), always),
     "tsan": (False, ["tsan"], tests("tsan", CORES // 3 + 1), always),

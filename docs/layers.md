@@ -94,7 +94,10 @@ The rule that divides what may differ from what may not:
 - **Fast floats are the other.** The vector units' arithmetic may use the host's SIMD, with the
   PS2's clamping and rounding toward zero. Their results may differ from the exact floats in the
   last place, with the same zero and sign flags, and underflow flagged where non-zero operands
-  give zero but not for an exact cancellation (discoveries.md). The reference always uses the
+  give zero but not for an exact cancellation (discoveries.md). The last place of a quotient or
+  a root is one of them: a console's divider steps to it, the result cut or one more, and the
+  stepping costs some twenty times the division, so fast floats take the result cut
+  (`ps2_float::Divider`, since 2026-12-06). The EE's own FPU steps in both machines. The reference always uses the
   exact floats. `vu_arithmetic_test` holds the fast floats to that bound, and tests that require
   the same work of two engines, such as a JIT against the interpreter, also run with exact floats.
   `--exact-floats` rules floats out when a game goes wrong. Where a game could notice, such as a

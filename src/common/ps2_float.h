@@ -167,9 +167,15 @@ u32 multiplier_loss(u32 mantissa_a, u32 mantissa_b);
                         static_cast<u32>(product >> (carried ? 24 : 23)));
 }
 
-Result divide(u32 a, u32 b);
-Result square_root(u32 value);
-Result reciprocal_square_root(u32 a, u32 b);
+// How a quotient's or a root's last place is settled. A console's divider steps to it, 24 steps
+// that give the result cut to 24 bits or one more (ps2_float.cpp, console_quotient). Stepping
+// costs some twenty times the division, so where the last place may differ, as it may in the
+// playable emulator's vector units (docs/layers.md, "Fast floats"), the result is cut.
+enum class Divider { Console, Cut };
+
+Result divide(u32 a, u32 b, Divider divider = Divider::Console);
+Result square_root(u32 value, Divider divider = Divider::Console);
+Result reciprocal_square_root(u32 a, u32 b, Divider divider = Divider::Console);
 
 u32 from_int(s32 value);
 s32 to_int(u32 value);

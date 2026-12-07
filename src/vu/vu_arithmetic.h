@@ -1,5 +1,6 @@
 #pragma once
 
+#include "common/ps2_float.h"
 #include "common/types.h"
 
 #include <optional>
@@ -31,6 +32,9 @@ struct VuUpperOp {
 // already keep the choice they were decoded with. Exact is the default.
 void use_exact_vu_floats(bool exact);
 bool exact_vu_floats();
+// How the units' DIV, SQRT, RSQRT and the EFU settle a result's last place: as a console's
+// divider does with exact floats, and cut without, which is the same or one less.
+ps2_float::Divider vu_divider();
 
 // For the realtime machine (docs/realtime-mode.md): OPMULA and OPMSUB done with the host's
 // floats, as the rest of the arithmetic is without exact floats, where they're otherwise done

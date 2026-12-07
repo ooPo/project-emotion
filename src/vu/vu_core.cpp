@@ -1176,23 +1176,26 @@ void VuCore::execute_efu(VuLowerOp op, u32 raw) {
             .value;
 
     constexpr u32 one = 0x3F800000;
+    const Divider by = vu_divider(); // Stepped with exact floats, cut with fast ones
 
     using Op = VuLowerOp;
     u32 result = 0;
     switch (op) {
-    case Op::Esadd: result = sum_of_squares; break;                                     // ESADD
-    case Op::Ersadd: result = divide(one, sum_of_squares).value; break;                 // ERSADD
-    case Op::Eleng: result = square_root(sum_of_squares).value; break;                  // ELENG
-    case Op::Erleng: result = reciprocal_square_root(one, sum_of_squares).value; break; // ERLENG
-    case Op::Eatanxy: result = arctangent(ry, rx); break;                               // EATANxy
-    case Op::Eatanxz: result = arctangent(rz, rx); break;                               // EATANxz
-    case Op::Esum: result = add(add(add(rx, ry).value, rz).value, rw).value; break;     // ESUM
-    case Op::Esqrt: result = square_root(field).value; break;                           // ESQRT
-    case Op::Ersqrt: result = reciprocal_square_root(one, field).value; break;          // ERSQRT
-    case Op::Ercpr: result = divide(one, field).value; break;                           // ERCPR
-    case Op::Esin: result = sine(field); break;                                         // ESIN
-    case Op::Eatan: result = arctangent(field, 0x3F800000); break;                      // EATAN
-    case Op::Eexp: {                                                                    // EEXP
+    case Op::Esadd: result = sum_of_squares; break;                         // ESADD
+    case Op::Ersadd: result = divide(one, sum_of_squares, by).value; break; // ERSADD
+    case Op::Eleng: result = square_root(sum_of_squares, by).value; break;  // ELENG
+    case Op::Erleng:
+        result = reciprocal_square_root(one, sum_of_squares, by).value;
+        break;                                                                      // ERLENG
+    case Op::Eatanxy: result = arctangent(ry, rx); break;                           // EATANxy
+    case Op::Eatanxz: result = arctangent(rz, rx); break;                           // EATANxz
+    case Op::Esum: result = add(add(add(rx, ry).value, rz).value, rw).value; break; // ESUM
+    case Op::Esqrt: result = square_root(field, by).value; break;                   // ESQRT
+    case Op::Ersqrt: result = reciprocal_square_root(one, field, by).value; break;  // ERSQRT
+    case Op::Ercpr: result = divide(one, field, by).value; break;                   // ERCPR
+    case Op::Esin: result = sine(field); break;                                     // ESIN
+    case Op::Eatan: result = arctangent(field, 0x3F800000); break;                  // EATAN
+    case Op::Eexp: {                                                                // EEXP
         // 1 / (1 + E1 x + ... + E6 x^6)^4 as a console works it out: the terms from E1 x to
         // E5 x^5, each power the last times x, then the one, then E6 x^6 last of all, the sum
         // squared twice, and the divider's reciprocal. Of every way of adding the seven parts
@@ -1208,7 +1211,7 @@ void VuCore::execute_efu(VuLowerOp op, u32 raw) {
         sum = add(sum, one).value;
         sum = add(sum, multiply(power, bits_of(exp_k[6])).value).value;
         const u32 squared = multiply(sum, sum).value;
-        result = divide(one, multiply(squared, squared).value).value;
+        result = divide(one, multiply(squared, squared).value, by).value;
         break;
     }
     default:

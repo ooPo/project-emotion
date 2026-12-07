@@ -1,0 +1,4 @@
+# host: AMD Ryzen 7 5700X 8-Core Processor
+gt4-race 56.3
+katamari-first-level 120.5
+ttt-fight 121.0

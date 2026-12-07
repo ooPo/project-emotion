@@ -2,6 +2,7 @@
 
 #include <array>
 #include <bit>
+#include <cmath>
 #include <limits>
 
 namespace ps2_float {
@@ -9,17 +10,15 @@ namespace ps2_float {
 using namespace detail;
 namespace {
 
-// The largest integer whose square doesn't exceed `value`.
+// The largest integer whose square doesn't exceed `value`, which is under 2^53: the host's root
+// of it as a double is that or one off.
 u64 integer_square_root(u64 value) {
-    u64 root = 0;
-
-    for (u64 bit = u64{1} << 62; bit != 0; bit >>= 2) {
-        if (value >= root + bit) {
-            value -= root + bit;
-            root = (root >> 1) + bit;
-        } else {
-            root >>= 1;
-        }
+    u64 root = static_cast<u64>(std::sqrt(static_cast<double>(value)));
+    while (root * root > value) {
+        --root;
+    }
+    while ((root + 1) * (root + 1) <= value) {
+        ++root;
     }
     return root;
 }
@@ -70,9 +69,12 @@ constexpr auto divider_digits = [] {
 
 // The quotient of two mantissas (each with its top bit, bit 23) as a PS2's divider leaves it:
 // 24 bits, or 25 when the numerator isn't the lesser.
-u32 console_quotient(u32 numerator, u32 denominator) {
+u32 console_quotient(u32 numerator, u32 denominator, Divider divider) {
     const u64 exact = (u64{numerator} << 24) / denominator;
-    if ((u64{numerator} << 24) % denominator == 0) {
+    if (divider == Divider::Cut) {
+        return static_cast<u32>(exact);
+    }
+    if (exact * denominator == u64{numerator} << 24) {
         return static_cast<u32>(exact); // An exact quotient is given exactly
     }
     constexpr u32 mask = (u32{1} << 27) - 1; // Three whole bits and 24 of fraction
@@ -107,14 +109,14 @@ u32 console_quotient(u32 numerator, u32 denominator) {
 // table, fitted to quotients alone, and that gives 995 of 1,000 of a console's roots
 // (experiments/2026-12-02/divider/sqrt-table.cpp), where one threshold on the remainder gave
 // 944: one unit, picking its digits one way for both.
-u32 console_root(u32 radicand, bool odd) {
+u32 console_root(u32 radicand, bool odd, Divider divider) {
     constexpr int fraction = 54; // Far enough down for the last step's 2^-25
     constexpr u64 mask = (u64{1} << (3 + fraction)) - 1;
     constexpr u64 one = u64{1} << fraction;
     const u64 scaled = u64{radicand} << (fraction_bits + (odd ? 1 : 0));
     const u64 cut = integer_square_root(scaled);
-    if (cut * cut == scaled) {
-        return static_cast<u32>(cut); // Taken as given exactly, as an exact quotient is
+    if (divider == Divider::Cut || cut * cut == scaled) {
+        return static_cast<u32>(cut); // An exact root is taken as given exactly, as a quotient is
     }
     u64 sum =
         ((((u64{radicand} << (odd ? 1 : 0)) << (fraction - fraction_bits)) - one) >> 1) & mask;
@@ -170,7 +172,7 @@ u32 multiplier_loss(u32 mantissa_a, u32 mantissa_b) {
     return lost + (seventh < 0 ? 1u << 14 : 0);
 }
 
-Result divide(u32 a, u32 b) {
+Result divide(u32 a, u32 b, Divider divider) {
     const u32 result_sign = sign(a) ^ sign(b);
 
     if (is_zero(b)) {
@@ -181,7 +183,7 @@ Result divide(u32 a, u32 b) {
         return signed_zero(result_sign);
     }
 
-    const u64 quotient = console_quotient(mantissa(a), mantissa(b));
+    const u64 quotient = console_quotient(mantissa(a), mantissa(b), divider);
     const bool whole = (quotient >> 24) != 0;
     const int result_exponent = static_cast<int>(exponent(a)) - static_cast<int>(exponent(b)) +
                                 exponent_bias - (whole ? 0 : 1);
@@ -189,7 +191,7 @@ Result divide(u32 a, u32 b) {
     return pack(result_sign, result_exponent, static_cast<u32>(quotient >> (whole ? 1 : 0)));
 }
 
-Result square_root(u32 value) {
+Result square_root(u32 value, Divider divider) {
     // The root of either zero is +0 on a PS2 (ps2autotests' cpu/ee_fpu/sqrt).
     if (is_zero(value)) {
         return signed_zero(0);
@@ -199,14 +201,14 @@ Result square_root(u32 value) {
     const bool odd = (unbiased & 1) != 0;
     const int halved = (unbiased - (odd ? 1 : 0)) / 2;
 
-    const u64 root = console_root(mantissa(value), odd);
+    const u64 root = console_root(mantissa(value), odd, divider);
 
     Result result = pack(0, halved + exponent_bias, static_cast<u32>(root));
     result.invalid = sign(value) != 0;
     return result;
 }
 
-Result reciprocal_square_root(u32 a, u32 b) {
+Result reciprocal_square_root(u32 a, u32 b, Divider divider) {
     // By zero the result is the largest number with the numerator's sign: the zero's own sign
     // doesn't count, as a PS2's RSQRT.S shows (ps2autotests' cpu/ee_fpu/sqrt).
     if (is_zero(b)) {
@@ -214,7 +216,7 @@ Result reciprocal_square_root(u32 a, u32 b) {
             .value = sign(a) | maximum, .invalid = is_zero(a), .divide_by_zero = !is_zero(a)};
     }
 
-    Result result = divide(a, square_root(magnitude(b)).value);
+    Result result = divide(a, square_root(magnitude(b), divider).value, divider);
     result.invalid = sign(b) != 0;
     return result;
 }
