@@ -4255,6 +4255,10 @@ and a line of as many ticks as SYNCH1's and SYNCH2's fields add up to. NTSC's is
 of 54 MHz, 9371.65 bus cycles, where the emulator has 9372: that's the alarm probe's 187
 against 188. The emulator gives every display that isn't PAL's NTSC's frame.
 
+A scaler on the console's component cable measured the same, and the lines' lengths in the
+clock's ticks: 3432 for NTSC (1716 of its 27 MHz samples) and 3456 for PAL, 2200 for 1080i
+and 1650 for 720p at 74.25 MHz, and 31.64 kHz for the VGA display.
+
 **Not changed:** taking a line's time from the registers would be the one rule for all of
 these, but it moves NTSC's line by a part in 22,000, and with it every recorded scene.
 That's a batch of its own (docs/plan.md).
