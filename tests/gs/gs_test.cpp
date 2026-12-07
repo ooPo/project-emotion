@@ -356,6 +356,25 @@ TEST_CASE("the field flag alternates") {
     CHECK((rig.read(csr) & csr_field) == 0);
 }
 
+TEST_CASE("the field flag stays at 1 for a display that isn't interlaced") {
+    constexpr u32 smode2_address = 0x12000020;
+    constexpr u32 syncv_address = 0x12000060;
+    // 526 lines in all: what the sum of SYNCV's fields is, not which field has what, matters here
+    constexpr u64 lines_526 = (u64{480} << 42) | 46;
+
+    Rig rig;
+    u128 value{};
+    rig.gs.write(smode2_address, 8, value);
+    value.dwords[0] = lines_526;
+    rig.gs.write(syncv_address, 8, value);
+    rig.run_lines(525); // The mode is taken at the end of a field
+
+    for (int field = 0; field < 4; ++field) {
+        rig.run_lines(263);
+        CHECK((rig.read(csr) & csr_field) != 0);
+    }
+}
+
 TEST_CASE("unmasking a flag that is already up interrupts at once") {
     constexpr u32 imr_address = 0x12001010;
     constexpr u64 unmask_hsync = 0x7B00;

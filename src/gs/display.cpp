@@ -139,6 +139,7 @@ std::pair<u32, u32> covered(const Circuit& circuit, u32 left, u32 width, u32 scr
 } // namespace
 
 GsVideoTiming video_timing(const GsPrivilegedRegisters& registers) {
+    constexpr u32 ntsc_lines = 525;
     constexpr u32 pal_lines = 625;
     constexpr Tick ntsc_ticks_per_frame = 525 * ntsc_ticks_per_line;
     constexpr Tick pal_ticks_per_frame = pal_lines * 9437 * ticks_per_bus_cycle;
@@ -164,10 +165,17 @@ GsVideoTiming video_timing(const GsPrivilegedRegisters& registers) {
     const Tick ticks_per_frame = lines == pal_lines ? pal_ticks_per_frame : ntsc_ticks_per_frame;
 
     if (two_fields) {
+        // A line takes what it takes: a display that isn't interlaced has 526 lines to two
+        // fields where an interlaced one has 525, and a console's two fields took that one
+        // line longer (docs/hardware/gs-hardware.md). PAL's go from 625 to 624.
+        const Tick ticks_per_line =
+            lines == ntsc_lines || lines == ntsc_lines + 1 ? ntsc_ticks_per_line
+            : lines == pal_lines || lines == pal_lines - 1 ? pal_ticks_per_frame / pal_lines
+                                                           : ticks_per_frame / lines;
         return {.lines_in_even_field = lines / 2,
                 .lines_in_odd_field = lines - lines / 2,
                 .display_lines = active / 2,
-                .ticks_per_line = ticks_per_frame / lines};
+                .ticks_per_line = ticks_per_line};
     }
     return {.lines_in_even_field = lines,
             .lines_in_odd_field = lines,

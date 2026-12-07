@@ -4232,6 +4232,15 @@ console for all 256; a scatter of 0.04 of a last place is left unexplained. The 
 The scan's last buckets hung, not on the console but on the script picking areas at
 random where almost none are a width times a height.
 
+## A display that isn't interlaced runs a line longer, with FIELD held at 1
+
+*Measured, 2026-12-07.* Project Tabula's `probes/display.c` counted lines and read FIELD after
+SetGsCrt on the SCPH-30001. The emulator had every NTSC frame take 525 lines' time, however
+many lines SYNCV summed to, and turned FIELD over at every field. The console's 526-line
+display took a line longer, and its FIELD read 1 throughout. `video_timing` keeps a line's
+length now, and the video clock holds FIELD at 1 when SMODE2 isn't interlaced. A game at 240p
+therefore runs at 59.83 fields a second where it had 59.94.
+
 ## A scratchpad TLB entry reads back as cached, and the cache field holds three values
 
 *Measured, 2026-12-07.* Project Tabula's `probes/tlb.c` read the kernel's TLB on the SCPH-30001

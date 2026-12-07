@@ -1,4 +1,4 @@
-disgaea-battle-demo 0xac87e36233d49170
+disgaea-battle-demo 0xaafb2baeafd3e297
 ffx-film 0x82ab45aa7964d280
 ffx-ruins 0x82bd37191a242820
 gt4-race 0xafc7db420e812205

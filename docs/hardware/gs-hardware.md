@@ -100,6 +100,13 @@ speaks the protocol directly, and serves `host:` from a folder. A reset command
   totals are the evidence for it. gsKit's `hires` waits for line 405 of a field, which a fixed
   NTSC timing never reaches. Separating 240p from 480p by SMODE1's divider, and PAL's 625 lines,
   are untested.
+- **A display that isn't interlaced has a line more, and FIELD stays at 1.** *Measured*
+  (Project Tabula's `probes/display.c`, SCPH-30001, 2026-12-07, 29 results). After SetGsCrt
+  for NTSC, timer 1 counted 525 lines between every other vertical blank for an interlaced
+  display, in fields a line apart, and 526 for one that isn't, in equal fields; the 526 took
+  a line's time longer, so a line is as long in both. CSR's FIELD turned over at each field
+  of the first and read 1 at every field of the second, whether the interlaced display
+  before it was left after an even or an odd number of fields. PAL's 624 is taken to follow.
 - **The picture starts at DISPLAY's DY,** not straight after blanking. *Observed:* gsKit's `hires`
   counts h-syncs from v-sync to redraw slices of the buffer while it's scanned out, so a picture
   started a few lines late leaves a corrupt row above each slice's boundary.

@@ -58,7 +58,13 @@ void GsVideoClock::begin_line() {
         }
     } else if (line_ >= lines) {
         line_ = 0;
-        odd_field_ = !odd_field_;
+        // FIELD turns over for an interlaced display. For one that isn't, a console read it
+        // as 1 at every field, whichever state the interlaced display before had left it in.
+        // Until a mode is set the display is NTSC's, interlaced.
+        constexpr u32 reg_smode2 = 0x2;
+        constexpr u32 reg_syncv = 0x6;
+        const bool interlaced = (registers_[reg_smode2] & 1) != 0 || registers_[reg_syncv] == 0;
+        odd_field_ = interlaced ? !odd_field_ : true;
         timing_ = video_timing(registers_);
         if (on_vblank) {
             on_vblank(false);
