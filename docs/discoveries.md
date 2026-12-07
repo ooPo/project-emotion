@@ -4231,3 +4231,18 @@ console for all 256; a scatter of 0.04 of a last place is left unexplained. The 
 97% of areas where rounding got 89%, and made `depth-ramps` and `z-step-ramps-2` exact.
 The scan's last buckets hung, not on the console but on the script picking areas at
 random where almost none are a width times a height.
+
+## A scratchpad TLB entry read back as cached on the console, where the emulator says uncached
+
+*Seen, 2026-12-07, not settled.* Project Tabula's `probes/tlb.c` read the kernel's TLB on the
+SCPH-30001 (BIOS 1.10): the scratchpad's entry came back as EntryLo0 0x8000001F and EntryLo1
+0x0000001F, the cache field 3. The emulator turns a scratchpad entry's cache field to 2 when
+it's written (`write_ee_tlb`, from the EE manual's sentence that such an entry reads back as
+uncached), so the same entry written by Tabula's kernel, and BIOS 1.60's own, read back as
+0x80000017 and 0x00000017.
+
+What BIOS 1.10 wrote isn't known, so this doesn't say whether the console keeps the field as
+written or forces it; it says only that 2 isn't what came back. Nothing is changed yet. A
+probe that writes a spare entry with the scratchpad's bit and each cache field, and reads
+it back, would settle it; it writes the TLB in kernel mode, so it's one to run with a hand
+near the console.
