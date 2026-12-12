@@ -50,7 +50,10 @@ def report(suite, matching, total, unit, family=FAMILY):
     with open(REPORT, "a") as file:
         file.write(json.dumps({"family": family, "suite": suite, "matching": matching,
                                "total": total, "unit": unit}) + "\n")
-BIOS = ROOT / "bios/SCPH-39001_BIOS_V7_USA_160.BIN"
+# PS2EMU_BIOS names another image to run the probe under, such as Project Tabula's, which also
+# prints through the IOP's console port.
+BIOS = pathlib.Path(os.environ.get("PS2EMU_BIOS", ROOT / "bios/SCPH-39001_BIOS_V7_USA_160.BIN"))
+BIOS_FLAGS = ["--bios", BIOS] + (["--iop-console-port"] if "PS2EMU_BIOS" in os.environ else [])
 PS2DEV = ROOT / "scripts/ps2dev"
 EMULATED_CYCLES = 294_912_000 * 30
 
@@ -1226,7 +1229,7 @@ def run_in_emulator(data, usage=None, name="emulator"):
     (folder / "probe.out").unlink(missing_ok=True)
     extra = ["--usage", usage] if usage else []
     with open(folder / "log.txt", "wb") as log:
-        subprocess.run([EMULATOR, *EMULATOR_FLAGS, "--stop-on", "ipu_probe finished", *extra, "--bios", BIOS, "--host", folder, "--elf",
+        subprocess.run([EMULATOR, *EMULATOR_FLAGS, "--stop-on", "ipu_probe finished", *extra, *BIOS_FLAGS, "--host", folder, "--elf",
                         WORK / "ipu_probe.elf", str(EMULATED_CYCLES)], cwd=folder, stdout=log,
                        stderr=subprocess.STDOUT, check=False)
     if not (folder / "probe.out").exists():

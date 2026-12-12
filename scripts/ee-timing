@@ -26,7 +26,10 @@ WORK = ROOT / "build/eetiming"
 SOURCE = ROOT / "tests/hardware/ee_timing.c"
 RESULTS = ROOT / "tests/hardware/results/ee-timing.out.gz"
 EMULATOR = ROOT / "build" / BUILD / "src/ps2emu"
-BIOS = ROOT / "bios/SCPH-39001_BIOS_V7_USA_160.BIN"
+# PS2EMU_BIOS names another image to run the probe under, such as Project Tabula's, which also
+# prints through the IOP's console port.
+BIOS = pathlib.Path(os.environ.get("PS2EMU_BIOS", ROOT / "bios/SCPH-39001_BIOS_V7_USA_160.BIN"))
+BIOS_FLAGS = ["--bios", BIOS] + (["--iop-console-port"] if "PS2EMU_BIOS" in os.environ else [])
 PS2DEV = ROOT / "scripts/ps2dev"
 MARKER = "ee_timing finished"
 EMULATED_CYCLES = 294_912_000 * 20
@@ -82,7 +85,7 @@ def in_emulator(jit):
     folder.mkdir(parents=True, exist_ok=True)
     flags = ["--software-gs"] if jit else ["--reference"]
     result = subprocess.run([EMULATOR, *flags, "--stop-on",
-                             MARKER, "--bios", BIOS, "--elf", WORK / "ee_timing.elf",
+                             MARKER, *BIOS_FLAGS, "--elf", WORK / "ee_timing.elf",
                              str(EMULATED_CYCLES)], cwd=folder, capture_output=True, text=True,
                             check=False)
     (folder / "log.txt").write_text(result.stdout + result.stderr)

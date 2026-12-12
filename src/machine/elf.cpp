@@ -85,3 +85,30 @@ std::expected<ElfImage, std::string> load_elf(std::span<const u8> file, Bus& bus
 
     return ElfImage{read<u32>(file, 24)};
 }
+
+std::optional<u32> rom_program_entry(std::span<const u8> rom, std::string_view name) {
+    constexpr std::size_t entry_size = 16;
+    constexpr std::size_t name_size = 10;
+    constexpr std::size_t entry_point = 24; // In an ELF file's header
+    const auto name_at = [&](std::size_t at) {
+        const auto* text = reinterpret_cast<const char*>(rom.data() + at);
+        return std::string_view{text, strnlen(text, name_size)};
+    };
+
+    std::size_t directory = 0;
+    while (directory + entry_size <= rom.size() && name_at(directory) != "RESET") {
+        directory += entry_size;
+    }
+    std::size_t offset = 0;
+    for (std::size_t at = directory; at + entry_size <= rom.size() && rom[at] != 0;
+         at += entry_size) {
+        const u32 size = read<u32>(rom, at + 12);
+        if (name_at(at) == name) {
+            const bool is_elf = offset + header_size <= rom.size() && size >= header_size &&
+                                std::ranges::equal(rom.subspan(offset, magic.size()), magic);
+            return is_elf ? std::optional{read<u32>(rom, offset + entry_point)} : std::nullopt;
+        }
+        offset += (size + entry_size - 1) & ~(entry_size - 1);
+    }
+    return std::nullopt;
+}

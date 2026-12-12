@@ -35,7 +35,9 @@
 namespace {
 
 // The kernel starts OSDSYS here, with the machine fully set up, which is the moment to swap a
-// program in instead.
+// program in instead. It's where Sony's OSDSYS starts in every BIOS met. A program given with
+// --elf goes by the image's own OSDSYS when that can be read, which a BIOS that isn't Sony's
+// (Project Tabula's) needs.
 constexpr u32 osdsys_entry = 0x00100008;
 
 // In the playable emulator, PS2EMU_JIT can name the parts to compile, as a list of ee, vu0 and vu1,
@@ -253,7 +255,8 @@ int boot_bios(const Options& options) {
         trace_instructions(ps2, options);
     }
     if (!program.empty()) {
-        ps2.ee.set_breakpoint(osdsys_entry, [&ps2, &program, &options](EeState& state) {
+        const u32 entry = rom_program_entry(*bios, "OSDSYS").value_or(osdsys_entry);
+        ps2.ee.set_breakpoint(entry, [&ps2, &program, &options](EeState& state) {
             if (!options.usage_path.empty()) {
                 usage::enable();
             }

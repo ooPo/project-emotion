@@ -26,7 +26,10 @@ WORK = ROOT / "build/sifprobe"
 SOURCE = ROOT / "tests/hardware/sif"
 RESULTS = ROOT / "tests/hardware/results/sif-latency.out.gz"
 EMULATOR = ROOT / "build" / BUILD / "src/ps2emu"
-BIOS = ROOT / "bios/SCPH-39001_BIOS_V7_USA_160.BIN"
+# PS2EMU_BIOS names another image to run the probe under, such as Project Tabula's, which also
+# prints through the IOP's console port.
+BIOS = pathlib.Path(os.environ.get("PS2EMU_BIOS", ROOT / "bios/SCPH-39001_BIOS_V7_USA_160.BIN"))
+BIOS_FLAGS = ["--bios", BIOS] + (["--iop-console-port"] if "PS2EMU_BIOS" in os.environ else [])
 PS2DEV = ROOT / "scripts/ps2dev"
 MARKER = "sif_probe finished"
 EMULATED_CYCLES = 294_912_000 * 20
@@ -97,8 +100,7 @@ def in_emulator(lookahead):
     (folder / "sif_probe_iop.irx").write_bytes((WORK / "sif_probe_iop.irx").read_bytes())
     # The lookahead is the playable emulator's; the reference has its own latency (src/machine/ps2.h).
     flags = ["--software-gs", "--lookahead", str(lookahead)] if lookahead else ["--reference"]
-    result = subprocess.run([EMULATOR, *flags, "--stop-on", MARKER, "--bios",
-                             BIOS, "--host", folder, "--elf", WORK / "sif_probe.elf",
+    result = subprocess.run([EMULATOR, *flags, "--stop-on", MARKER, *BIOS_FLAGS, "--host", folder, "--elf", WORK / "sif_probe.elf",
                              str(EMULATED_CYCLES)], cwd=folder, capture_output=True, text=True,
                             check=False)
     (folder / "log.txt").write_text(result.stdout + result.stderr)

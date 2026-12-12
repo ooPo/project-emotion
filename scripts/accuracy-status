@@ -146,8 +146,12 @@ def inputs(tool):
             with open(path, "rb") as file:
                 while block := file.read(1 << 20):
                     digest.update(block)
-    for path in sorted((ROOT / "bios").glob("*")):
-        digest.update(f"{path.name} {path.stat().st_size} {path.stat().st_mtime_ns}".encode())
+    # PS2EMU_BIOS has the scripts run under another image, which is then part of the result
+    other = [pathlib.Path(os.environ["PS2EMU_BIOS"])] if "PS2EMU_BIOS" in os.environ else []
+    for path in [*sorted((ROOT / "bios").glob("*")), *other]:
+        digest.update(f"{path} {path.stat().st_size} {path.stat().st_mtime_ns}".encode()
+                      if path in other else
+                      f"{path.name} {path.stat().st_size} {path.stat().st_mtime_ns}".encode())
     return digest.hexdigest()[:16]
 
 

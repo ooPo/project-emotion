@@ -175,3 +175,26 @@ TEST_CASE("a segment that wraps the address space is an error") {
 
     CHECK_FALSE(image.has_value());
 }
+
+TEST_CASE("a ROM image's program is found by its directory, and says where it starts") {
+    // RESET, of 20 bytes, then the directory, then an ELF file's header as OSDSYS.
+    std::vector<u8> rom(0x200);
+    const auto entry = [&](std::size_t at, std::string_view name, u32 size) {
+        std::ranges::copy(name, rom.begin() + static_cast<std::ptrdiff_t>(at));
+        for (u32 i = 0; i < 4; ++i) {
+            rom[at + 12 + i] = static_cast<u8>(size >> (8 * i));
+        }
+    };
+    entry(0x20, "RESET", 20);
+    entry(0x30, "ROMDIR", 0x40);
+    entry(0x40, "OSDSYS", 0x34);
+    entry(0x50, "OTHER", 8);
+    const std::size_t file = 0x20 + 0x40;
+    rom[file] = 0x7F, rom[file + 1] = 'E', rom[file + 2] = 'L', rom[file + 3] = 'F';
+    rom[file + 24] = 0x08, rom[file + 26] = 0x10; // 0x00100008
+
+    CHECK(rom_program_entry(rom, "OSDSYS") == 0x00100008u);
+    CHECK_FALSE(rom_program_entry(rom, "OTHER")); // Not an ELF file
+    CHECK_FALSE(rom_program_entry(rom, "MISSING"));
+    CHECK_FALSE(rom_program_entry(std::vector<u8>(64), "OSDSYS")); // No directory
+}

@@ -363,7 +363,10 @@ interpreter.
 of SIF's two DMA channels as `sif:` lines, as the IOP sends and takes them. Project Tabula's
 `scripts/wire` runs a program with it and shows the commands.
 
-**A BIOS that isn't Sony's:** the IOP's console lines are caught at addresses in Sony's
+**A BIOS that isn't Sony's:** `PS2EMU_BIOS=<image>` has the probe scripts, and
+`scripts/accuracy-status` through them, run under another image than the one in `bios/`;
+results under it are kept apart. A program given with `--elf` is swapped in where the
+image's own `OSDSYS` starts, read from the image's directory. The IOP's console lines are caught at addresses in Sony's
 ROM, which another BIOS hasn't got. `--iop-console-port` puts a port on the IOP's bus, at
 `0x1F802023`, where a byte written is a character of the IOP's console. It's no hardware of
 a PS2's and is off unless asked for; Project Tabula's image prints through it.

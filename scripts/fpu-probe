@@ -48,7 +48,10 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 BUILD = os.environ.get("PS2EMU_BUILD", "release")  # Which preset's build to run
 WORK = ROOT / "build/fpuprobe"
 EMULATOR = ROOT / "build" / BUILD / "src/ps2emu"
-BIOS = ROOT / "bios/SCPH-39001_BIOS_V7_USA_160.BIN"
+# PS2EMU_BIOS names another image to run the probe under, such as Project Tabula's, which also
+# prints through the IOP's console port.
+BIOS = pathlib.Path(os.environ.get("PS2EMU_BIOS", ROOT / "bios/SCPH-39001_BIOS_V7_USA_160.BIN"))
+BIOS_FLAGS = ["--bios", BIOS] + (["--iop-console-port"] if "PS2EMU_BIOS" in os.environ else [])
 PS2DEV = ROOT / "scripts/ps2dev"
 EMULATED_CYCLES = 294_912_000 * 20
 # A set's program, the name its results are kept and reported under, and its lines' prefix.
@@ -128,7 +131,7 @@ def in_emulator(jit):
     folder.mkdir(parents=True, exist_ok=True)
     flags = ["--software-gs"] if jit else ["--reference"]
     result = subprocess.run([EMULATOR, *flags, "--console-takes-writes", "--stop-on", marker(),
-                             "--bios", BIOS, "--elf", WORK / f"{PROGRAM}.elf",
+                             *BIOS_FLAGS, "--elf", WORK / f"{PROGRAM}.elf",
                              str(EMULATED_CYCLES)], cwd=folder,
                             capture_output=True, text=True, check=False)
     (folder / "log.txt").write_text(result.stdout + result.stderr)
@@ -255,7 +258,7 @@ def arithmetic(options):
     folder = WORK / ("arithmetic" + ("-jit" if options.jit else ""))
     here = arithmetic_run(folder, [EMULATOR, "--software-gs" if options.jit else "--reference",
                                    "--console-takes-writes", "--stop-on", marker(), "--host",
-                                   folder, "--bios", BIOS, "--elf", WORK / f"{PROGRAM}.elf",
+                                   folder, *BIOS_FLAGS, "--elf", WORK / f"{PROGRAM}.elf",
                                    str(EMULATED_CYCLES * 3)], cases)
     ps2 = struct.unpack(f"<{len(ps2) // 4}I", ps2)
     here = struct.unpack(f"<{len(here) // 4}I", here)

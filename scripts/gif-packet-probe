@@ -36,7 +36,10 @@ EMULATOR = ROOT / "build" / BUILD / "src/ps2emu"
 FAMILY = "gif"
 EMULATOR_FLAGS = ["--reference"]  # The playable emulator's paths instead with --jit or --vulkan
 REPORT = None  # With --report, where each suite's result is added, through gs-probe's compare()
-BIOS = ROOT / "bios/SCPH-39001_BIOS_V7_USA_160.BIN"
+# PS2EMU_BIOS names another image to run the probe under, such as Project Tabula's, which also
+# prints through the IOP's console port.
+BIOS = pathlib.Path(os.environ.get("PS2EMU_BIOS", ROOT / "bios/SCPH-39001_BIOS_V7_USA_160.BIN"))
+BIOS_FLAGS = ["--bios", BIOS] + (["--iop-console-port"] if "PS2EMU_BIOS" in os.environ else [])
 EMULATED_CYCLES = 294_912_000 * 12
 
 PACKED, REGLIST, IMAGE = 0, 1, 2
@@ -993,7 +996,7 @@ def run_in_emulator(commands, name="emulator"):
     (folder / "probe.cmd").write_bytes(commands)
     (folder / "probe.out").unlink(missing_ok=True)
     with open(folder / "log.txt", "wb") as log:
-        subprocess.run([EMULATOR, *EMULATOR_FLAGS, "--stop-on", "gs_probe finished", "--bios", BIOS, "--host", folder, "--elf",
+        subprocess.run([EMULATOR, *EMULATOR_FLAGS, "--stop-on", "gs_probe finished", *BIOS_FLAGS, "--host", folder, "--elf",
                         WORK / "gs_probe.elf", str(EMULATED_CYCLES)], cwd=folder, stdout=log,
                        stderr=subprocess.STDOUT, check=False)
     if not (folder / "probe.out").exists():
