@@ -1177,6 +1177,13 @@ TEST_CASE("IOP: host files serve reads and writes from a folder, and stay inside
     CHECK(cpu.bus.read<u8>(data_base + 0x100) == 'c');
     CHECK(call(5, static_cast<u32>(file)) == 0);
 
+    // The same memory by its kernel-segment addresses, as code running there passes them.
+    const s32 by_kseg0 = call(4, 0x80000000 | data_base, 1);
+    REQUIRE(by_kseg0 >= 0);
+    CHECK(call(6, static_cast<u32>(by_kseg0), 0xA0000000 | (data_base + 0x180), 2) == 2);
+    CHECK(cpu.bus.read<u8>(data_base + 0x180) == 'a');
+    CHECK(call(5, static_cast<u32>(by_kseg0)) == 0);
+
     // Writing makes the file, or empties one that's there.
     put_name("host:answer.bin");
     const s32 answer = call(4, data_base, 0x602); // O_WRONLY | O_CREAT | O_TRUNC

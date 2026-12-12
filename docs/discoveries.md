@@ -4282,3 +4282,12 @@ fields, with the scratchpad's bit and without, and read it back: with the bit, a
 without, 3 and 7 as written and every other value 2. `write_ee_tlb` does that now. The second
 half matters to a program that writes a field of 0, as PS2SDK's own table does: its pages are
 uncached, where the emulator had them cached.
+
+## The `host:` device only knew addresses as Sony's modules pass them
+
+*Observed, 2026-12-12.* `host:` is answered where a module calls IOMAN through an import, and
+the name and the memory to read into were taken from the registers as bus addresses. That
+holds for Sony's modules, which pass kuseg addresses. Project Tabula's IOP core runs in kseg0
+and passes those, so its first open of a `host:` file found no name at all and was left to
+the core, which has no such device. The addresses are made physical now, as the IOP's own
+loads and stores are, and a test opens and reads by kseg0 and kseg1 addresses.

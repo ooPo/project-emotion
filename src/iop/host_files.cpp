@@ -24,12 +24,19 @@ constexpr u32 reg_a2 = 6;
 constexpr s32 error_not_found = -2;
 constexpr std::size_t longest_name = 1024;
 
+// The guest's addresses are the IOP's own, which reach the same memory through kuseg, kseg0
+// and kseg1: Sony's modules pass the first, and code that runs in the others may pass those.
+constexpr u32 physical(u32 address) {
+    return address & 0x1FFFFFFF;
+}
+
 } // namespace
 
 std::string HostFiles::read_guest_string(u32 address) {
     std::string text;
     while (text.size() < longest_name) {
-        const char c = static_cast<char>(bus_.read<u8>(address + static_cast<u32>(text.size())));
+        const char c =
+            static_cast<char>(bus_.read<u8>(physical(address + static_cast<u32>(text.size()))));
         if (c == '\0') {
             break;
         }
@@ -120,7 +127,7 @@ bool HostFiles::handle(IopState& state, std::string_view module, u32 index) {
         }
         const std::vector<u8> data = store_->read(open_.at(descriptor), state.gpr[reg_a2]);
         for (u32 i = 0; i < data.size(); ++i) {
-            bus_.write<u8>(state.gpr[reg_a1] + i, data[i]);
+            bus_.write<u8>(physical(state.gpr[reg_a1] + i), data[i]);
         }
         result = static_cast<s32>(data.size());
         break;
@@ -131,7 +138,7 @@ bool HostFiles::handle(IopState& state, std::string_view module, u32 index) {
         }
         std::vector<u8> data(state.gpr[reg_a2]);
         for (u32 i = 0; i < data.size(); ++i) {
-            data[i] = bus_.read<u8>(state.gpr[reg_a1] + i);
+            data[i] = bus_.read<u8>(physical(state.gpr[reg_a1] + i));
         }
         result = store_->write(open_.at(descriptor), data);
         break;
