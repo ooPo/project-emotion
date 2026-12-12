@@ -4291,3 +4291,18 @@ holds for Sony's modules, which pass kuseg addresses. Project Tabula's IOP core 
 and passes those, so its first open of a `host:` file found no name at all and was left to
 the core, which has no such device. The addresses are made physical now, as the IOP's own
 loads and stores are, and a test opens and reads by kseg0 and kseg1 addresses.
+
+## A record made under a loader shows the loader
+
+*Observed, 2026-12-12.* Project Tabula's record of the kernel's TLB, made on the SCPH-30001
+under ps2mcp, has the GS's first page of registers, 0x12000000, not valid, where BIOS 1.60 in
+the emulator has it valid. It read as a difference between two BIOS versions until the
+console's own BIOS, 1.10, was read out and run here with no loader: its entry is 1.60's.
+The entry in the record is ps2mcp's stub's, which takes the exception each write raises, does
+the write and keeps the value, so that it can say what the display was set to. On the
+console a write there took 110 ticks of the bus clock against 37 for the page after.
+
+Two things follow. The console's BIOS is in `bios/` beside 1.60's now, kept out of git as
+that is, and a probe's record can be held beside the same probe run under it with no loader.
+And 37 ticks for a write to CSR, in a loop of a store, a count and a branch, is far more
+than the emulator's one: unlooked-into, and noted in [plan.md](plan.md).
