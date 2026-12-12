@@ -147,6 +147,40 @@ bool insert_disc(Ps2& ps2, const std::filesystem::path& path, FileRead file_read
     return true;
 }
 
+namespace {
+
+class IopConsolePort : public IoDevice {
+public:
+    static constexpr u32 page = 0x1F802000;
+    static constexpr u32 data = 0x1F802023;
+
+    u128 read(u32 /*address*/, unsigned /*bytes*/) override { return {}; }
+
+    void write(u32 address, unsigned /*bytes*/, u128 value) override {
+        if (address != data) {
+            return;
+        }
+        const char c = static_cast<char>(value.bytes[0]);
+        if (c == '\n') {
+            logging::info("iop console", "{}", line_);
+            line_.clear();
+        } else if (c != '\r') {
+            line_.push_back(c);
+        }
+    }
+
+private:
+    std::string line_;
+};
+
+} // namespace
+
+std::unique_ptr<IoDevice> add_iop_console_port(Ps2& ps2) {
+    auto port = std::make_unique<IopConsolePort>();
+    ps2.iop_bus.map_device(IopConsolePort::page, Bus::page_size, *port);
+    return port;
+}
+
 void capture_iop_console(Ps2& ps2, bool takes_writes) {
     constexpr u32 console_write = 0x12C48; // The BIOS's tty driver's write(fd, data, size)
     ps2.iop.watch({console_write, 0x1420C, 0x1430C},

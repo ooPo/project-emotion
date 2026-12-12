@@ -63,3 +63,9 @@ bool insert_disc(Ps2& ps2, const std::filesystem::path& path, FileRead file_read
 // Logs what the IOP's software writes to its console. With `takes_writes`, a write is also
 // answered as taken whole, in place of the BIOS's own routine: see --console-takes-writes.
 void capture_iop_console(Ps2& ps2, bool takes_writes = false);
+
+// Puts a console port on the IOP's bus, which a PS2 doesn't have: a byte written to 0x1F802023
+// is logged with its line as "iop console". The address is where a PlayStation development
+// board's serial port took a byte. It's for a BIOS whose print routines aren't where Sony's
+// are. The device lives as long as what's returned.
+std::unique_ptr<IoDevice> add_iop_console_port(Ps2& ps2);

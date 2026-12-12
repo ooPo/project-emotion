@@ -40,6 +40,10 @@ public:
     // Starts listening to the inputs, once they are connected.
     void attach();
 
+    // Logs each tag and quadword of SIF's two channels, for seeing what the processors say to
+    // each other (--watch-sif).
+    bool watch_sif = false;
+
     Output<u128> sif0_output;
     Input<u128> sif1_input;
 

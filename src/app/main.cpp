@@ -224,6 +224,11 @@ int boot_bios(const Options& options) {
         }
     }
     capture_iop_console(ps2, options.console_takes_writes);
+    std::unique_ptr<IoDevice> iop_console_port;
+    if (options.iop_console_port) {
+        iop_console_port = add_iop_console_port(ps2);
+    }
+    ps2.iop_dmac.watch_sif = options.watch_sif;
     schedule_presses(ps2, options);
     record_gs(ps2, options.record_gs_path, options.record_gs_frames);
 

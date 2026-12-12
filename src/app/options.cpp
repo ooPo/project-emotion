@@ -230,6 +230,13 @@ constexpr Option table[] = {
      "BIOS's own reports none taken and its file service then drops most of a line: for "
      "programs written to print through ps2link",
      flag<&Options::console_takes_writes>},
+    {"--iop-console-port", "",
+     "print each byte the IOP writes to 0x1F802023 as its console's: no hardware of a PS2's, "
+     "but what a BIOS that isn't Sony's (Project Tabula's) prints through here",
+     flag<&Options::iop_console_port>},
+    {"--watch-sif", "",
+     "log every transfer between the processors by SIF's DMA, as the IOP sends and takes it",
+     flag<&Options::watch_sif>},
     {"--target", "<port>",
      "with --bios, be a target for ps2mcp: boot to where a program can start, then answer its "
      "protocol on this port of this computer, 19779 by its custom, for as long as it's asked "

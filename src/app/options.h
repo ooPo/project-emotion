@@ -76,6 +76,8 @@ struct Options {
     u64 target_port = 0;               // Answer ps2mcp's protocol on this port, or none
     std::string_view stop_on;          // Stop once a console line holds this
     bool console_takes_writes = false; // The IOP's console answers a write as taken whole
+    bool iop_console_port = false;     // A byte written to 0x1F802023 on the IOP is printed
+    bool watch_sif = false;            // Log what crosses between the processors by DMA
     // A picture taken a while after the first console line holding some text, so that runs
     // whose timing differs can be compared at the same point in what the guest did.
     std::string_view milestone;

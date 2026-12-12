@@ -359,6 +359,15 @@ recording, starting with what VRAM already holds. `--stats` reports the speed, e
 why the EE waited and for whom, the messages between domains, and why the JIT fell back to the
 interpreter.
 
+**Seeing what the processors say to each other:** `--watch-sif` logs every tag and quadword
+of SIF's two DMA channels as `sif:` lines, as the IOP sends and takes them. Project Tabula's
+`scripts/wire` runs a program with it and shows the commands.
+
+**A BIOS that isn't Sony's:** the IOP's console lines are caught at addresses in Sony's
+ROM, which another BIOS hasn't got. `--iop-console-port` puts a port on the IOP's bus, at
+`0x1F802023`, where a byte written is a character of the IOP's console. It's no hardware of
+a PS2's and is off unless asked for; Project Tabula's image prints through it.
+
 **When two runs differ:** a run on one thread and one with its steps cut short (`--cut-steps`)
 must be the same, as must threaded runs, and when they aren't, `PS2EMU_DET_LOG=<prefix>` finds
 where they part (`src/sim/det_log.h`). Each stream keeps a rolling hash of what it notes and writes

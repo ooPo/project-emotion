@@ -173,6 +173,7 @@ void IopDmac::run_sif0() {
         }
 
         u128 quadword{};
+        const bool was_data = channel.words_left != 0;
 
         if (channel.words_left == 0) {
             begin_tag(channel_sif0, bus_.read<u32>(channel.tadr), bus_.read<u32>(channel.tadr + 4));
@@ -187,6 +188,11 @@ void IopDmac::run_sif0() {
             channel.words_left -= words_per_quadword;
         }
 
+        if (watch_sif) {
+            logging::info("sif", "to the EE {} {:08x} {:08x} {:08x} {:08x}",
+                          was_data ? "data" : "tag ", quadword.words[0], quadword.words[1],
+                          quadword.words[2], quadword.words[3]);
+        }
         sif0_output.try_push(quadword);
         ++moved;
     }
@@ -208,6 +214,11 @@ void IopDmac::run_sif1() {
             return; // The next quadword to arrive wakes the channel.
         }
 
+        if (watch_sif) {
+            logging::info("sif", "to the IOP {} {:08x} {:08x} {:08x} {:08x}",
+                          channel.words_left == 0 ? "tag " : "data", quadword->words[0],
+                          quadword->words[1], quadword->words[2], quadword->words[3]);
+        }
         if (channel.words_left == 0) {
             begin_tag(channel_sif1, quadword->words[0], quadword->words[1]);
         } else {
