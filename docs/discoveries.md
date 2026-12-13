@@ -4337,3 +4337,17 @@ this project's yet.
   address and that shares a 64-byte line with data written through the cache works here
   and is overwritten on a console when the line is written back. Tabula's kernel had that
   fault and passed every suite here.
+
+## The IOP console capture takes a write to any file for the console's
+
+*Seen here, 2026-12-13,* from Project Tabula's watch of a module's own device under BIOS
+1.10 (its `docs/iop/devices.md`). `capture_iop_console` catches three addresses in the
+BIOS's code and logs what's passed there. A module's `write` of ten bytes to a file on a
+device of its own was logged as console output, ten zero bytes with no line end, and the
+module's next printed line was joined to them. A line the device's own write function
+printed was lost as well.
+
+So at least one of the three addresses is passed by every write on the IOP, not only the
+console's. Which one, and whether the file's number can tell them apart there, hasn't been
+looked at. Until it has, a test that writes to a file on the IOP under Sony's BIOS should
+write no bytes, or expect them on the console.
