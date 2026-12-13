@@ -4322,3 +4322,18 @@ EE has sent it or not, and reads what the link last held. The model here makes t
 wait for each quadword (`IopDmac::run_sif1`), so software that leaves the gap works here
 and not on a console. No game is known to; a probe of the gap would need an own transfer
 made around the kernel, which hasn't been written.
+
+## Three things a console showed Project Tabula's kernel that this emulator doesn't
+
+*Observed on the SCPH-30001, 2026-12-13,* from Project Tabula's start-state probes
+(its `docs/start-state.md` and `docs/discoveries.md`). None is measured here by a probe of
+this project's yet.
+
+- **A reset of a VIF leaves VIF0's ITOP and VIF1's TOP** as they were: they read 8 and 514
+  one time, 0 and 2 another, after FBRST's reset bit. Here both read 0 after it.
+- **The GIF channel's control, D2_CHCR, reads 1 after 0 is written to it,** with the
+  channel stopped. Here it reads 0.
+- **There is no data cache here,** so a buffer that a program writes by its uncached
+  address and that shares a 64-byte line with data written through the cache works here
+  and is overwritten on a console when the line is written back. Tabula's kernel had that
+  fault and passed every suite here.
