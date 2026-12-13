@@ -4306,3 +4306,19 @@ Two things follow. The console's BIOS is in `bios/` beside 1.60's now, kept out 
 that is, and a probe's record can be held beside the same probe run under it with no loader.
 And 37 ticks for a write to CSR, in a loop of a store, a count and a branch, is far more
 than the emulator's one: unlooked-into, and noted in [plan.md](plan.md).
+
+## The link to the IOP passes a tag and its data sent apart, and a console doesn't
+
+*Observed on the console, 2026-12-13,* from Project Tabula's kernel. A piece for the IOP
+crosses SIF1 as a quadword holding the IOP's tag and then the data. Sony's kernel sends
+both by one tag of the EE's channel, from a buffer of its own. Tabula's sent the quadword by
+one tag and the data by the next, which this emulator passed with Sony's IOP and the
+SCPH-30001 didn't: the IOP's buffer held the last quadword of the packet before, four
+times, where four quadwords of data should have been, and its channel took the real data
+for a tag.
+
+*Inferred, not measured:* the IOP's channel takes its data once it has the tag, whether the
+EE has sent it or not, and reads what the link last held. The model here makes the IOP
+wait for each quadword (`IopDmac::run_sif1`), so software that leaves the gap works here
+and not on a console. No game is known to; a probe of the gap would need an own transfer
+made around the kernel, which hasn't been written.
