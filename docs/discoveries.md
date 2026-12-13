@@ -4351,3 +4351,19 @@ So at least one of the three addresses is passed by every write on the IOP, not 
 console's. Which one, and whether the file's number can tell them apart there, hasn't been
 looked at. Until it has, a test that writes to a file on the IOP under Sony's BIOS should
 write no bytes, or expect them on the console.
+
+## The IOP console capture goes silent when a module of another size is in the boot list
+
+*Observed, 2026-12-13, with Project Tabula's interrupt manager standing in for Sony's
+inside BIOS 1.10.* The IOP was restarted with an image whose INTRMAN was 0x700 bytes
+bigger than Sony's. Every module after it loaded 0x700 higher, the tty driver's write
+among them, and none of the capture's three fixed addresses was passed again: no line of
+Sony's own modules showed, nor of a test module's `printf`, nor of the EE's, which goes
+through the IOP. The IOP itself ran as ever, which the link's traffic showed
+(`--watch-sif`) and a control run confirmed.
+
+It's the case an earlier entry here warns of, met for real: silence from the capture says nothing
+about the IOP. A test that changes the boot list's modules prints through the two console
+ports instead, `--iop-console-port` for the IOP and the EE's own at 0x1000F180, as Tabula's
+`scripts/module-test --over` now does. Finding the driver's write wherever it's loaded
+hasn't been tried.
