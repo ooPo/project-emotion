@@ -191,22 +191,33 @@ void IopInterpreter::note_import(IopState& state, u32 table, const char* library
         at = end + 8;
     }
     const u32 version = word(table + 8) & 0xFFFF;
-    usage::note("bios.import", hash * 31 + (u64{table - first} << 20) + index, [&] {
-        return std::format("{} {}.{} {} {:016x}", library, version >> 8, version & 0xFF, index,
-                           hash);
-    });
-
     const std::string_view name{library};
-    if (index != 4 || (name != "ioman" && name != "iomanx" && name != "iomanX")) {
-        return;
-    }
+    const bool opens = index == 4 && (name == "ioman" || name == "iomanx" || name == "iomanX");
     std::string path;
-    for (u32 letter = 0; letter < 48; ++letter) {
-        const char next = static_cast<char>(load<u8>(state, state.gpr[4] + letter));
-        if (next <= ' ' || next > '~') {
-            break;
+    if (opens) {
+        for (u32 letter = 0; letter < 48; ++letter) {
+            const char next = static_cast<char>(load<u8>(state, state.gpr[4] + letter));
+            if (next <= ' ' || next > '~') {
+                break;
+            }
+            path += next;
         }
-        path += next;
+        // The first file opened on the disc that isn't its SYSTEM.CNF is the game's program,
+        // opened by the BIOS's loader: from here on what's asked is the game's.
+        if (usage::before_program() && path.starts_with("cdrom") &&
+            path.find("SYSTEM.CNF") == std::string::npos) {
+            usage::program_opened();
+        }
+    }
+    const bool before = usage::before_program();
+    usage::note(before ? "bios.before.import" : "bios.import",
+                hash * 31 + (u64{table - first} << 20) + index, [&] {
+                    return std::format("{} {}.{} {} {:016x}", library, version >> 8, version & 0xFF,
+                                       index, hash);
+                });
+
+    if (!opens) {
+        return;
     }
     const std::size_t colon = path.find(':');
     if (colon == std::string::npos) {
@@ -214,7 +225,8 @@ void IopInterpreter::note_import(IopState& state, u32 table, const char* library
     } else if (!path.starts_with("rom")) {
         path.resize(colon + 1);
     }
-    usage::note("bios.open", std::hash<std::string>{}(path), [&] { return path; });
+    usage::note(before ? "bios.before.open" : "bios.open", std::hash<std::string>{}(path),
+                [&] { return path; });
 }
 
 // Stubs are two words each, and follow a header that names the module they import from.
@@ -388,7 +400,8 @@ void IopInterpreter::execute(IopState& state, u32 raw, u32 address) {
             // instruction is the reset's.
             if ((s & 0x1FFF'FFFF) >= 0x1FC0'0000 && (address & 0x1FFF'FFFF) < 0x1FC0'0000)
                 [[unlikely]] {
-                usage::note("bios.into-rom", s, [&] { return std::format("{:08x}", s); });
+                usage::note(usage::before_program() ? "bios.before.into-rom" : "bios.into-rom", s,
+                            [&] { return std::format("{:08x}", s); });
             }
             jump(s);
             if (bits(raw, 5, 0) == 0x09) {

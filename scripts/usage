@@ -34,6 +34,8 @@ they haven't is a guess from documentation, however well it seems to work.
 The censuses also count what a program asks of the BIOS, in families that begin `bios.`: the EE's
 system calls, the IOP's calls through imports and the files it opens. Those are for Project
 Tabula, whose scripts/census reads them from here, and the report leaves them out.
+A disc started from the reset counts what's asked before the game's own program is opened, by the
+BIOS's browser and logo, in families that begin `bios.before.` instead.
 """
 
 import argparse

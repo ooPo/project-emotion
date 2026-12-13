@@ -37,6 +37,22 @@ bool enabled() {
     return detail::on.load(std::memory_order_relaxed);
 }
 
+namespace {
+std::atomic<bool> waiting = false;
+}
+
+void await_program() {
+    waiting.store(true, std::memory_order_relaxed);
+}
+
+void program_opened() {
+    waiting.store(false, std::memory_order_relaxed);
+}
+
+bool before_program() {
+    return waiting.load(std::memory_order_relaxed);
+}
+
 bool save(const std::filesystem::path& path) {
     std::map<std::pair<std::string, std::string>, u64> total;
     {

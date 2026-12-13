@@ -53,6 +53,16 @@ Counts& local_counts();
 void enable();
 bool enabled();
 
+// A disc's game is started by the BIOS's own programs, the browser and the logo among them.
+// What's asked of the BIOS before the game's own program is opened isn't the game's, so it's
+// noted apart, in families that begin "bios.before.". `await_program` says a run begins at
+// the reset with a disc, and `program_opened` that the game's program has been: until then
+// `before_program` is true. A run that starts a program itself, or from a saved state, never
+// waits.
+void await_program();
+void program_opened();
+bool before_program();
+
 // One use of what `detail` stands for in `family`, a string that lives as long as the program.
 // `describe` gives it a name, the first time each thread sees it.
 template <class Describe> void note(const char* family, u64 detail, Describe&& describe) {

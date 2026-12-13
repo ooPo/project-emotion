@@ -309,5 +309,11 @@ int main(int argc, char** argv) {
     if (!options->usage_path.empty() && !(bios && !options->elf_path.empty())) {
         usage::enable();
     }
+    // A disc started from the reset: what the BIOS's own programs ask on the way to the game
+    // is noted apart from what the game asks (common/usage.h).
+    if (bios && options->elf_path.empty() && options->load_state_path.empty() &&
+        !options->disc_path.empty()) {
+        usage::await_program();
+    }
     return bios ? boot_bios(*options) : run_bare(*options);
 }

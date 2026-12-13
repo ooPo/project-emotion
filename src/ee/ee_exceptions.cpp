@@ -144,11 +144,13 @@ void note_system_call(const EeState& state, u32 address) {
         const auto wide = static_cast<s32>(value);
         return std::string{wide < 0 ? "-" : ""} + std::to_string(wide < 0 ? -wide : wide);
     };
-    usage::note("bios.syscall", u64{caller} << 32 | number,
+    const bool before = usage::before_program();
+    usage::note(before ? "bios.before.syscall" : "bios.syscall", u64{caller} << 32 | number,
                 [&] { return named(number) + " " + callers[caller]; });
     if (number == 0x74) { // SetSyscall
         const u32 replaced = state.gpr[4].words[0];
-        usage::note("bios.set-syscall", u64{caller} << 32 | replaced,
+        usage::note(before ? "bios.before.set-syscall" : "bios.set-syscall",
+                    u64{caller} << 32 | replaced,
                     [&] { return named(replaced) + " " + callers[caller]; });
     }
 }
