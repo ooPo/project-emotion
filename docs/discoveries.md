@@ -4367,3 +4367,18 @@ about the IOP. A test that changes the boot list's modules prints through the tw
 ports instead, `--iop-console-port` for the IOP and the EE's own at 0x1000F180, as Tabula's
 `scripts/module-test --over` now does. Finding the driver's write wherever it's loaded
 hasn't been tried.
+
+## A disc outside the census shows no picture under Sony's own BIOS
+
+*Observed, 2026-12-14.* The Final Fantasy XII demo (SLUS-29171), the one disc here that
+isn't among the census's ten, was run for three emulated minutes under BIOS 1.60 with the
+software GS. After the browser's own pictures it shows none: 276 new pictures by 72 s and
+276 by 192 s. It reads nine files and no more, its sound module the last, and goes on
+making the same remote calls, the pad's among them, with the EE busy 95% of the time at
+one place in its program. Project Tabula's BIOS gives the same files, the same servers
+bound and the same calls in the same proportions, so it's the emulator's and not a
+BIOS's.
+
+Not looked into: what the program is waiting for. It sends the IPU a few commands and
+starts one transfer to VIF1 through the MFIFO, neither of which a census game leans on at
+its start.
