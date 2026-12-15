@@ -23,7 +23,8 @@ struct PictureLog {
 
 // Tells of each read of a file on a disc, with its guest time, whether it's the file's first and
 // which of the file's sectors it is: milestones a game reaches, such as a film or a level
-// loading, where it prints nothing.
+// loading, where it prints nothing. A read of a sector in no file comes with no name and the
+// sector of the disc.
 using FileRead = std::function<void(std::string_view path, Tick time, bool first, u32 sector)>;
 
 // What a run listens for in what the guest does: lines of the EE's and IOP's consoles, reads of

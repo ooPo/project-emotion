@@ -34,15 +34,18 @@ public:
             return;
         }
         const auto after = std::ranges::upper_bound(files_, sector, {}, &DiscFile::first);
-        if (after == files_.begin()) {
-            return;
+        if (after != files_.begin()) {
+            const auto file = std::prev(after);
+            const auto index = static_cast<std::size_t>(file - files_.begin());
+            if (sector - file->first < std::max<u32>(file->sectors, 1)) {
+                file_read_(file->path, scheduler_.now(), !read_[index], sector - file->first);
+                read_[index] = true;
+                return;
+            }
         }
-        const auto file = std::prev(after);
-        const auto index = static_cast<std::size_t>(file - files_.begin());
-        if (sector - file->first < std::max<u32>(file->sectors, 1)) {
-            file_read_(file->path, scheduler_.now(), !read_[index], sector - file->first);
-            read_[index] = true;
-        }
+        // In no file: a folder, or data a game keeps outside the disc's file system and reads
+        // by its place. Told with no name and the sector of the disc.
+        file_read_({}, scheduler_.now(), false, sector);
     }
 
 private:
@@ -98,14 +101,14 @@ FileRead Watch::disc_reads() {
     }
     return [this, last_path = std::string{}, next = u32{0}](std::string_view path, Tick time,
                                                             bool first, u32 sector) mutable {
-        if (script != nullptr) {
+        if (script != nullptr && !path.empty()) {
             script->heard_read(path, time);
         }
         // A run of sectors read one after the other is one line, at its first: where a game
         // goes on its disc, and when, without a line for every sector of a film.
         if (options.watch_disc && (path != last_path || sector != next)) {
-            std::println("stats: read at {} cycles: {} +{}", time / ticks_per_ee_cycle, path,
-                         sector);
+            std::println("stats: read at {} cycles: {} +{}", time / ticks_per_ee_cycle,
+                         path.empty() ? "(no file)" : path, sector);
             std::fflush(stdout);
             last_path = path;
         }
