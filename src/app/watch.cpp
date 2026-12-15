@@ -40,7 +40,7 @@ public:
         const auto file = std::prev(after);
         const auto index = static_cast<std::size_t>(file - files_.begin());
         if (sector - file->first < std::max<u32>(file->sectors, 1)) {
-            file_read_(file->path, scheduler_.now(), !read_[index]);
+            file_read_(file->path, scheduler_.now(), !read_[index], sector - file->first);
             read_[index] = true;
         }
     }
@@ -93,13 +93,23 @@ void Watch::console(std::string_view tag, std::string_view message,
 }
 
 FileRead Watch::disc_reads() {
-    if (!options.stats && options.milestone.empty() && script == nullptr) {
+    if (!options.stats && !options.watch_disc && options.milestone.empty() && script == nullptr) {
         return {};
     }
-    return [this](std::string_view path, Tick time, bool first) {
+    return [this, last_path = std::string{}, next = u32{0}](std::string_view path, Tick time,
+                                                            bool first, u32 sector) mutable {
         if (script != nullptr) {
             script->heard_read(path, time);
         }
+        // A run of sectors read one after the other is one line, at its first: where a game
+        // goes on its disc, and when, without a line for every sector of a film.
+        if (options.watch_disc && (path != last_path || sector != next)) {
+            std::println("stats: read at {} cycles: {} +{}", time / ticks_per_ee_cycle, path,
+                         sector);
+            std::fflush(stdout);
+            last_path = path;
+        }
+        next = sector + 1;
         if (!first) {
             return;
         }

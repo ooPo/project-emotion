@@ -220,6 +220,10 @@ constexpr Option table[] = {
      true},
     {"--watch-picture", "", "print when the picture settles, moves and changes",
      flag<&Options::watch_picture>},
+    {"--watch-disc", "",
+     "print each run of sectors read from a file of the disc, as the file and the sector of it "
+     "the run starts at",
+     flag<&Options::watch_disc>},
 
     {"--stats", "", "report the speed, and where host time went", flag<&Options::stats>},
     {"--progress", "", "print the machine's state every billion cycles", flag<&Options::progress>},

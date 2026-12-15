@@ -21,9 +21,10 @@ struct PictureLog {
     void look(const GsFrame& frame, Tick now);
 };
 
-// Tells of each read of a file on a disc, with its guest time and whether it's the file's first:
-// milestones a game reaches, such as a film or a level loading, where it prints nothing.
-using FileRead = std::function<void(std::string_view path, Tick time, bool first)>;
+// Tells of each read of a file on a disc, with its guest time, whether it's the file's first and
+// which of the file's sectors it is: milestones a game reaches, such as a film or a level
+// loading, where it prints nothing.
+using FileRead = std::function<void(std::string_view path, Tick time, bool first, u32 sector)>;
 
 // What a run listens for in what the guest does: lines of the EE's and IOP's consoles, reads of
 // the disc's files and steps of the --step script, any of which may be the milestone that

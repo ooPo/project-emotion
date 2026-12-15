@@ -55,6 +55,7 @@ struct Options {
     std::vector<ScriptedStick> sticks;
     std::vector<ScriptStep> steps;
     bool watch_picture = false; // Print when the picture settles, moves and changes
+    bool watch_disc = false;    // Print each run of sectors read from one of the disc's files
     std::string_view dump_path;
     std::string_view ram_dump_path;
     std::string_view usage_path;
