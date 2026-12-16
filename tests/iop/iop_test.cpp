@@ -1011,6 +1011,19 @@ TEST_CASE("IOP: the CDVD certifies the boot") {
     CHECK(ps2.iop_bus.read<u8>(cdvd_s_result) == 1);
 }
 
+TEST_CASE("IOP: the CDVD answers a later drive's two commands at the lengths BIOS 2.00 takes") {
+    Ps2 ps2 = make_ps2();
+
+    for (const auto& [command, size] : {std::pair{0x22, 10}, std::pair{0x36, 15}}) {
+        ps2.iop_bus.write<u8>(cdvd_s_command, static_cast<u8>(command));
+        for (int byte = 0; byte < size; ++byte) {
+            CHECK((ps2.iop_bus.read<u8>(cdvd_s_status) & 0x40) == 0);
+            CHECK(ps2.iop_bus.read<u8>(cdvd_s_result) == 0);
+        }
+        CHECK((ps2.iop_bus.read<u8>(cdvd_s_status) & 0x40) != 0);
+    }
+}
+
 TEST_CASE("IOP: the RTC follows guest time") {
     Ps2 ps2 = make_ps2();
     ps2.machine.run_until((294'912'000 * 2 + 1'000'000) * ticks_per_ee_cycle);

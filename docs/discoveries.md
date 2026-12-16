@@ -4410,7 +4410,11 @@ bytes is the length public headers give for a read of the console's region; the 
 own settings file has a region's text at 0x180 where 1.60's has none. 0x22 is asked once
 the sound is up.
 
-**Not fixed.** The drive here says it's a 1.60 console's, version 3.6, and such a drive
-wouldn't have either command; answering them means saying which drive this is, by the
-BIOS it's given or by a setting, and what a region read answers. BIOS 1.10, which also
-doesn't reach a disc here with 1.60's settings, hasn't been looked at this way.
+**Answered with zeros since, as a fit** (2026-12-16, Naomi's decision until a console with
+such a drive can be asked): 15 bytes for 0x36 and 10 for 0x22, in `src/iop/cdvd.cpp`, with
+nothing measured behind either. With that the European 2.00 shows its screens, starts a
+disc and keeps its play history. The drive still says it's a 1.60 console's, version 3.6,
+which wouldn't have either command; 0x1E and 0x24 are still answered as unknown. By public
+headers the four are likely a read of the console's region (0x36), a read of when it's to
+wake (0x22), and the remote control's (0x1E, 0x24): a guess. BIOS 1.10, which also doesn't
+reach a disc here with 1.60's settings, hasn't been looked at this way.

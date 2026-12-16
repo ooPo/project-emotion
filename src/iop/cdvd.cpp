@@ -79,6 +79,14 @@ constexpr u8 s_write_rtc = 0x09;
 constexpr u8 s_forbid_dvd = 0x15;
 constexpr u8 s_read_model = 0x17;
 constexpr u8 s_boot_certify = 0x1A;
+// Two commands of a later drive, which BIOS 2.00 asks and a 1.60 console's drive hasn't got. The
+// BIOS waits for ever on an answer of any other length, and takes zeros: a fit, with nothing
+// measured behind it. By public headers they're likely a read of when the console is to wake, and
+// a read of its region (docs/discoveries.md).
+constexpr u8 s_later_wake_time = 0x22;
+constexpr u8 s_later_region = 0x36;
+constexpr std::size_t later_wake_time_result_size = 10;
+constexpr std::size_t later_region_result_size = 15;
 constexpr u8 s_open_config = 0x40;
 constexpr u8 s_card_auth_first = 0x80;
 constexpr std::size_t card_auth_result_size = 16;
@@ -541,6 +549,10 @@ void Cdvd::run_s_command(u8 command) {
     case s_forbid_dvd: s_results_.push_back(5); break;
     case s_read_model: s_results_.insert(s_results_.end(), model_result_size, 0); break;
     case s_boot_certify: s_results_.push_back(1); break;
+    case s_later_wake_time:
+        s_results_.insert(s_results_.end(), later_wake_time_result_size, 0);
+        break;
+    case s_later_region: s_results_.insert(s_results_.end(), later_region_result_size, 0); break;
     case s_open_config: open_config(); break;
     case s_read_config: read_config(); break;
     case s_write_config: write_config(); break;
