@@ -4382,3 +4382,35 @@ BIOS's.
 Not looked into: what the program is waiting for. It sends the IPU a few commands and
 starts one transfer to VIF1 through the MFIFO, neither of which a census game leans on at
 its start.
+
+## A later BIOS asks the drive two things this one's drive doesn't know, and waits for ever
+
+*Observed, 2026-12-16.* The European BIOS 2.00, a slim console's (ROMVER 0200EC20040614),
+shows no picture here: nothing drawn in 30 s. Its first program is loaded and the IOP is
+restarted as under 1.60, and then the EE asks the drive's S command 0x36 through the
+IOP's server, 28,000 times in eight seconds and for as long as it's left. The drive here
+answers a command it doesn't know with one byte of 0, and the BIOS asks again.
+
+**Shown by answering it,** in a build that wasn't kept, with bytes given from outside:
+
+| S 0x36 answered with | S 0x22 answered with | What came |
+|---|---|---|
+| 1 byte, as now | | 0x36 asked for ever |
+| 15 bytes of 0 | 1 byte, as now | It goes on: the pad, the cards, `XDEV9`, the ROM's fonts and sounds. Then nothing: 0x22 is the next it doesn't know |
+| 15 bytes of 0 | 9, 11 or 12 bytes of 0 | No picture |
+| 15 bytes of 0 | 10 bytes of 0 | The first screen at 12 s, Browser and System Configuration, as 1.60's |
+
+With both answered and the European Tekken Tag Tournament demo in the drive it starts the
+disc's program, which reads its modules as under 1.60. Two more commands it doesn't know
+are asked on the way, 0x1E and 0x24, and one byte of 0 does for those.
+
+**So it's the lengths that matter, not what's in them:** the BIOS takes zeros. What the
+two commands are isn't shown by this. 0x36 comes before anything else is set up and 15
+bytes is the length public headers give for a read of the console's region; the image's
+own settings file has a region's text at 0x180 where 1.60's has none. 0x22 is asked once
+the sound is up.
+
+**Not fixed.** The drive here says it's a 1.60 console's, version 3.6, and such a drive
+wouldn't have either command; answering them means saying which drive this is, by the
+BIOS it's given or by a setting, and what a region read answers. BIOS 1.10, which also
+doesn't reach a disc here with 1.60's settings, hasn't been looked at this way.
