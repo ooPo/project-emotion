@@ -4521,3 +4521,31 @@ wherever both were run, so those stand, with one caution since: the image they r
 chip's bytes in `CDVDMAN`, `XCDVDMAN`, `SECRMAN` and `MODLOAD`, so a record made under it
 that leans on the drive's modules or the security module is the chip's console's, not
 Sony's alone. The second image is the one to run from here on.
+
+## A file trigger hears every read of a file, so one for a video that's playing fires by chance
+
+*Observed, 2026-12-17.* Sega Genesis Collection's steps stopped reaching the game when a
+BIOS took one field longer to start it. The step at fault was
+`cross after file:0VIDEOS/OTHER/ATTRACT.PSS +3.754`, which follows a press that skips the
+attract video to the title.
+
+A `file:` trigger fires on any read of the file that comes after the step before, not only
+its first. The attract video starts 1.3 s after the logo is skipped, before the press
+that skips it, at 1.7 s. So what the step heard was the video's next piece being read, if
+one happened to be read between the press and the video stopping. Swept over the press's
+wait, from 1.7 to 4 s, three waits in ten missed under one BIOS and two under another,
+with no order to them. When it missed, the title waited nine seconds, played the video
+again, and the rest of the steps landed in the wrong places.
+
+The step now waits for `0B/SEGA_FFE.SR`, which the press makes the game read once on its
+way to the title, 1.92 s after; its delay keeps the press 3.75 s after the one before, as
+it was. Every wait swept then reached the game under both.
+
+For a recipe: wait on a file the step before causes to be read, never one that may already
+be streaming.
+
+The Green Hill scene's recorded frame went with it. Its kept state had been made when the
+video's read fell wherever it fell that day, and a state made again from the old steps no
+longer gave the recorded frame either. With the new step the scene comes out the same
+from one freshly made state to the next, and its frame is recorded again.
+

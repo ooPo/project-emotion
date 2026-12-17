@@ -265,7 +265,10 @@ steps = [
     "cross after file:0VIDEOS/OTHER/DESILOGO.PSS +4.344",
     "start after still:0.5",
     "cross after 1.7",
-    "cross after file:0VIDEOS/OTHER/ATTRACT.PSS +3.754",
+    # That press skips the attract video to the title, which reads this. Not the video's own
+    # file: it's already playing, and whether another piece of it is read after the press is
+    # chance (docs/discoveries.md).
+    "cross after file:0B/SEGA_FFE.SR +1.83",
     "cross after 2",
     "start after still:0.5",
     "start after file:0CLASSIC/SZ/SONIC.SR +3.891",

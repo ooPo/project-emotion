@@ -3,6 +3,6 @@ ffx-film 0x82ab45aa7964d280
 ffx-ruins 0x82bd37191a242820
 gt4-race 0xafc7db420e812205
 katamari-first-level 0x576822f83529476b
-sonic-green-hill 0x21c18cc8acb0cfd4
+sonic-green-hill 0xe865d4aa688fdec1
 sotc-opening 0xc2c360731f0e8f5c
 ttt-fight 0xb7c727b4ee0f2901
