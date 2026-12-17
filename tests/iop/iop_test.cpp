@@ -754,6 +754,30 @@ TEST_CASE("IOP: a memory card in slot 2 answers on SIO2's port 3 and nowhere els
     CHECK(ask(first_only, 2) == nobody);
 }
 
+TEST_CASE("IOP: a second controller answers on SIO2's port 1 once it's plugged in") {
+    // What's pressed: five bytes to a controller, on the port named in the low bits.
+    constexpr u32 ask_length = 5;
+    constexpr u32 ask_command = (ask_length << 18) | (ask_length << 8);
+    constexpr u32 answered = 0x1100;
+    constexpr u32 nobody = 0x1D100;
+    const auto ask = [](Sio2Rig& rig, u32 port) {
+        rig.write_block({0x01, 0x42, 0, 0, 0});
+        rig.ps2.iop_bus.write<u32>(sio2_send3, ask_command | port);
+        rig.ps2.iop_bus.write<u32>(sio2_ctrl, 1);
+        return rig.ps2.sio2.read(sio2_recv1, 4).words[0];
+    };
+
+    Sio2Rig none;
+    CHECK(ask(none, 1) == nobody);
+
+    Sio2Rig both;
+    both.ps2.sio2.plug_second_pad();
+    both.ps2.sio2.second_pad().set_button(Pad::Button::Cross, true);
+    CHECK(ask(both, 1) == answered);
+    // The second's press isn't the first's
+    CHECK(ask(both, 0) == answered);
+}
+
 TEST_CASE("IOP: DMA gives each SIO2 command a whole block") {
     Sio2Rig rig;
 

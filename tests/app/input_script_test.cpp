@@ -153,3 +153,14 @@ TEST_CASE(
     CHECK(held(resumed.sio2.pad(), Pad::Button::Start));
     std::filesystem::remove(progress);
 }
+
+TEST_CASE("a step that starts with pad2 is the second controller's") {
+    const auto second = parse_step("pad2 cross for 0.5 after 2");
+    REQUIRE(second.has_value());
+    CHECK(second->second_pad);
+    CHECK(second->button == Pad::Button::Cross);
+    const auto first = parse_step("cross after 2");
+    REQUIRE(first.has_value());
+    CHECK(!first->second_pad);
+    CHECK(!parse_step("pad2").has_value());
+}

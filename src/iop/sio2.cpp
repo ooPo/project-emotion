@@ -34,6 +34,7 @@ constexpr u32 recv2_always = 0xF;
 constexpr u8 reply_nothing_connected = 0xFF;
 constexpr u8 peripheral_pad = 0x01;
 constexpr u8 peripheral_memory_card = 0x81;
+constexpr u32 port_second_pad = 1;
 constexpr u32 port_memory_card = 2;
 constexpr u32 port_second_memory_card = 3;
 constexpr Tick transfer_time = 1024 * ticks_per_iop_cycle;
@@ -132,6 +133,11 @@ void Sio2::run_commands() {
             pad_polls_ += length > 1 && sent[1] == read_what_is_pressed ? 1 : 0;
             // A device that stops answering before the transfer ends counts as missing.
             if (pad_.exchange(sent, reply) < length) {
+                missing |= 1u << index;
+            }
+        } else if (length > 0 && sent[0] == peripheral_pad &&
+                   bits(command, 1, 0) == port_second_pad && second_pad_plugged_) {
+            if (second_pad_.exchange(sent, reply) < length) {
                 missing |= 1u << index;
             }
         } else if (length > 0 && sent[0] == peripheral_memory_card &&

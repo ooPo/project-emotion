@@ -187,10 +187,14 @@ std::optional<Pad::Button> button_named(std::string_view name) {
 std::expected<ScriptStep, std::string> parse_step(std::string_view text) {
     ScriptStep step;
     step.text = std::string{text};
-    const std::vector<std::string_view> words = words_of(text);
+    std::vector<std::string_view> words = words_of(text);
     const auto fail = [&](std::string_view why) {
         return std::unexpected{std::format("step \"{}\": {}", text, why)};
     };
+    if (!words.empty() && words[0] == "pad2") {
+        step.second_pad = true;
+        words.erase(words.begin());
+    }
     if (words.empty()) {
         return fail("it's empty");
     }
@@ -432,7 +436,7 @@ std::optional<Tick> InputScript::fires_at(Ps2& ps2, const ScriptStep& step, Tick
 
 void InputScript::act(Ps2& ps2, const ScriptStep& step, Tick time, Tick now) const {
     Scheduler& scheduler = ps2.iop_scheduler;
-    Pad& pad = ps2.sio2.pad();
+    Pad& pad = step.second_pad ? ps2.sio2.second_pad() : ps2.sio2.pad();
     const auto at = [now](Tick when) { return std::max(when, now); };
     switch (step.action) {
     case ScriptStep::Action::Press: {

@@ -35,6 +35,8 @@ struct Ps2;
 //     wait after file:MOVIE.PSS +3    any of them 3 s later; "wait" does nothing
 //     left:128,0 for 4 after 1        a stick held at a position for 4 s
 //     right for 37 after 2            a button held for 37 s, rather than about one
+//     pad2 cross after 2              a button or a stick of the controller in port 2, which is
+//                                     plugged in if any step names it
 //
 // A step with no trigger comes straight after the one before. Triggers are looked at as each
 // field ends, in guest time, so a run with the same script does the same however it's run.
@@ -44,6 +46,7 @@ struct ScriptStep {
 
     std::string text; // As written
     Action action = Action::Wait;
+    bool second_pad = false; // The controller in port 2, not port 1
     Pad::Button button{};
     Pad::Stick stick{};
     u8 x = 0;

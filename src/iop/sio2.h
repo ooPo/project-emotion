@@ -13,8 +13,8 @@
 #include <functional>
 
 // The serial port behind controllers and memory cards. A controller sits on port 0 and a memory
-// card on port 2, with a second card on port 3 when one is put there. Anything else finishes by
-// reporting its peripheral as disconnected.
+// card on port 2, with a second controller on port 1 and a second card on port 3 when one is put
+// there. Anything else finishes by reporting its peripheral as disconnected.
 class Sio2 : public IoDevice {
 public:
     void serialize(StateArchive& archive) {
@@ -43,6 +43,10 @@ public:
     // How many times the pad has been asked what's pressed, for something watching from
     // outside. Not the machine's state: a saved state has the pad as it was, and no more.
     u32 pad_polls() const { return pad_polls_; }
+    // The controller in port 2, there once it's plugged in. Like the second card, it isn't in a
+    // saved state: a state saved with it there comes back without it.
+    Pad& second_pad() { return second_pad_; }
+    void plug_second_pad() { second_pad_plugged_ = true; }
     MemoryCard& memory_card() { return memory_card_; }
     // The card in slot 2. It isn't in a saved state, whose form is kept as it is: a state saved
     // with a card here comes back without it.
@@ -68,6 +72,8 @@ private:
     bool replies_ready_ = false;
     Pad pad_;
     u32 pad_polls_ = 0;
+    Pad second_pad_;
+    bool second_pad_plugged_ = false;
     MemoryCard memory_card_;
     MemoryCard second_memory_card_;
     u32 ctrl_ = 0;

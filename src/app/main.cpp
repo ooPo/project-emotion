@@ -217,6 +217,9 @@ int boot_bios(const Options& options) {
     Ps2 ps2 = make_machine(options, *bios);
     furnish(ps2, options);
     InputScript script{options.steps};
+    if (std::ranges::any_of(options.steps, &ScriptStep::second_pad)) {
+        ps2.sio2.plug_second_pad();
+    }
     watch.script = script.empty() ? nullptr : &script;
     script.on_step = [&watch](std::string_view step, Tick time) {
         watch.milestone(step, [time] { return time; });
