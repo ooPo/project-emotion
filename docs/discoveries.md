@@ -4493,8 +4493,31 @@ to compare, and Sony's own 1.10 may have had something there that later ones dro
 the command once, and then stops in the kernel with nothing drawn. So whatever answers is
 expected to do more than answer. The copy wasn't kept.
 
+**Shown, 2026-12-17, by a second 1.10 image** (`ps2-0110a-20000727.bin`, MD5
+a20c97c0…7caf36, the same `ROMVER`). It has the 52 empty functions, and under it the
+emulator shows the first screen, reads Console SCPH-30001 on Version Information, starts
+a disc's program at 12.2 s and keeps a play history in `BADATA-SYSTEM`. So the code was
+the chip's, a Crystal Chip's, read along with the ROM.
+
+**What the chip had changed, all of it:** 686 bytes in six places, every file's name and
+size the same.
+
+| File of the ROM | Where | Bytes |
+|---|---|---|
+| `OSDSYS` | from 0x234 of the file, which is 0x1001B4 once loaded: the empty functions | 836 in the stretch |
+| `CDVDMAN` | 0x43DC | 28 |
+| `XCDVDMAN` | 0x6AC8 | 28 |
+| `SECRMAN` | 0x260 | 4 |
+| `MODLOAD` | 0xDD0 | 1 |
+| `UDNL` | 0x1F8 | 1 |
+
+So it isn't only the first program: the drive's two modules, the security module, the
+module loader and the IOP's updater each carry a change of the chip's. What the changes
+do wasn't looked into.
+
 **What it means for what's been watched under 1.10.** Runs with `--elf` never enter the
 first program, and what they showed of the kernel and the IOP's modules agreed with 1.60
-wherever both were run, so those stand. Anything about 1.10's own first program can't be
-watched with this image. A 1.10 image read with the chip off, or from a console without
-one, would settle it and would let 1.10's screens be watched.
+wherever both were run, so those stand, with one caution since: the image they ran had the
+chip's bytes in `CDVDMAN`, `XCDVDMAN`, `SECRMAN` and `MODLOAD`, so a record made under it
+that leans on the drive's modules or the security module is the chip's console's, not
+Sony's alone. The second image is the one to run from here on.
