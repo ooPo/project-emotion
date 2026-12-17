@@ -4434,6 +4434,15 @@ told which region its BIOS is, and an American's text given to a European BIOS w
 a wrong answer where zeros are none. The drive here still says it's version 3.6, which is
 neither console's: the SCPH-30001 says 1.2.4.
 
+**That console's ROM was read too,** 4 MB from 0xBFC00000 with ps2mcp, twice with the same
+bytes (MD5 d333558c…5f37b7); the console has no modchip. It isn't kept in the repository.
+Set against the European 2.00 image, the same 95 files are in the same order and all but
+seven are the same byte for byte: the directory, its extra information, `ROMVER`, `VERSTR`,
+`EELOADCNF`, `OSDCNF` and `PS1DRV` differ. **The first program is one of the same:** one
+`OSDSYS` serves both regions, which is why it has to ask the drive which it's in. Under
+it the emulator shows the first screen at 640x448, where the European image's is 640x512,
+and it opens `PS1VERA` where the European opens `PS1VERE`.
+
 BIOS 1.10, which also doesn't reach a disc here, is the next entry.
 
 ## The BIOS 1.10 image here stops at once, on code that isn't in the later images
