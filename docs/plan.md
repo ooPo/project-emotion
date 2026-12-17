@@ -153,6 +153,18 @@ the "Open" section of its page in `hardware/`.
 
 **Games and tools:**
 
+- **The debug build fails two VU tests when every unit test runs.** Seen 2026-12-17 with
+  `build/dev/tests/ps2_tests` and no arguments: "overflow and underflow clamp and set flags"
+  (its overflow section: a product too large comes out as infinity, 0x7F800000, not the
+  largest number, and neither MAC's nor the status's overflow bit is set) and "a
+  multiply-add's product only reaches the sticky flags" (the sticky overflow bit isn't
+  set), four assertions in all, in `tests/vu/vu_arithmetic_test.cpp`. Each passes run by
+  its name alone, and the release build passes all 2,700,037 assertions, so the
+  emulator's results aren't known to be wrong: something an earlier test leaves behind
+  reaches these two in the debug build only. It was there before that day's changes. Not
+  found yet: the host's float mode (`src/common/host_float.h`) and the process-wide
+  switches of `src/vu/vu_arithmetic.h`, which several tests set and put back, are where to
+  look first.
 - More games in the census, each of which has found faults so far; Gran Turismo 4's menus,
   Ōkami's first area, Tekken Tag Tournament's PAL demo.
 - The game recipes timed again for the drive's real read times, so they can drop
