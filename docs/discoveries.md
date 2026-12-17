@@ -4418,3 +4418,42 @@ which wouldn't have either command; 0x1E and 0x24 are still answered as unknown.
 headers the four are likely a read of the console's region (0x36), a read of when it's to
 wake (0x22), and the remote control's (0x1E, 0x24): a guess. BIOS 1.10, which also doesn't
 reach a disc here with 1.60's settings, hasn't been looked at this way.
+
+## The BIOS 1.10 image here stops at once, on code that isn't in the later images
+
+*Observed, 2026-12-16.* BIOS 1.10 (ROMGEN 2000-0727) shows no picture here with no disc,
+and never starts a disc's program. It gets as far as 1.60 does up to the first program:
+the kernel comes up, the IOP's modules load, `rom0:OSDSYS` is loaded and started. The
+first program then unpacks itself, 9.3 million instructions with three kernel calls and
+no device touched, and goes into a loop it never leaves. Nothing is asked of the IOP.
+
+**The loop sends a command to an address inside the ROM and waits for an answer there.**
+It writes seven bytes to 0x1FC001AD, one at a time: two that look like a start, four of
+a command, and their sum. Then it reads the same address and goes round again unless the
+top four bits read are zero. The ROM's byte there is 0xFF in every image here, so it goes
+round for ever. Nothing decides whether to do this: it's the first thing the program does
+once it's unpacked.
+
+**The later images have empty functions where this code is.** The start of the first
+program is the same piece in 1.10, 1.60 and the European 2.00: the same unpacker in the
+same places, and a call to the same address before the unpacked program is entered. In
+1.60 and 2.00 the 210 words from that address are 52 functions that return at once. In
+this 1.10 image they hold the code that talks to the ROM's address.
+
+**So this image likely isn't only Sony's.** A program that waits on an answer from an
+address in its own ROM would stop on any console where nothing answers, and something
+that sits on the ROM's lines is the only thing that could. The console this image
+belongs with has a modchip, and its checksum (MD5 f40bccfb…fd25) isn't one a search
+finds. The likeliest reading is that the image was read with the chip in place and
+holds the chip's code in those slots. It isn't shown: there's no other 1.10 image here
+to compare, and Sony's own 1.10 may have had something there that later ones dropped.
+
+**Tried:** a copy of the image with that one byte read as zero gets past the loop, sends
+the command once, and then stops in the kernel with nothing drawn. So whatever answers is
+expected to do more than answer. The copy wasn't kept.
+
+**What it means for what's been watched under 1.10.** Runs with `--elf` never enter the
+first program, and what they showed of the kernel and the IOP's modules agreed with 1.60
+wherever both were run, so those stand. Anything about 1.10's own first program can't be
+watched with this image. A 1.10 image read with the chip off, or from a console without
+one, would settle it and would let 1.10's screens be watched.
