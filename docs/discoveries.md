@@ -4549,3 +4549,22 @@ video's read fell wherever it fell that day, and a state made again from the old
 longer gave the recorded frame either. With the new step the scene comes out the same
 from one freshly made state to the next, and its frame is recorded again.
 
+## Sony's first program sets the drive's clock in Japan's time, with the month's top bit set
+
+*Observed, 2026-12-17,* under the American BIOS 1.60, once the drive's clock here took a
+set. Until then S command 0x09 answered 0 and changed nothing, and the clock had months of
+28 days.
+
+Clock Adjustment sends seven bytes, the seven a read (0x08) gives after its first, in the
+same order: seconds, minutes, hours, a zero, the day, the month and the year, in decimal
+digits. **The month came with 0x80 added:** 0x82 for February, 0x92 for December. A read
+here gives the month without it; what a console's drive gives back wasn't asked.
+
+**The clock is kept in Japan's time.** With the settings' time zone at 4 hours 30 past
+Greenwich, a screen set to 2002/01/31 19:30:00 sent midnight on 1 February: the time
+shown, less the zone, plus nine hours. The seconds sent were zero whatever they'd been.
+
+The clock now starts at 2002-01-01 00:00:00 as before, keeps a real calendar from 2000 to
+2099, and goes on counting from a set. A set isn't in a saved state: a state saved after
+one comes back with the clock unset.
+

@@ -112,6 +112,12 @@ private:
     bool reading_dvd_ = false;
     u8 spindle_ = 0;
     u8 sticky_status_ = 0;
+    // The clock: the seconds since the start of 2000 that it showed when the machine started.
+    // It starts at 2002-01-01 00:00:00 and follows guest time, so that two boots stay
+    // identical, and a set moves it. It isn't in a saved state, whose form is kept as it is: a
+    // state saved after a set comes back with the clock unset.
+    u64 clock_at_start_ = 731u * 86400u;
+    u64 guest_seconds() const;
     DvdTiming dvd_timing_;
     std::array<u8, 16> key_{};
     u8 decode_ = 0; // How read sectors are decoded (reg_decode)

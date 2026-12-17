@@ -1089,6 +1089,37 @@ TEST_CASE("IOP: the RTC follows guest time") {
     CHECK(ps2.iop_bus.read<u8>(cdvd_s_result) == 2);
 }
 
+TEST_CASE("IOP: the RTC takes a set, goes on counting from it, and keeps a real calendar") {
+    Ps2 ps2 = make_ps2();
+    const auto clock = [&ps2] {
+        ps2.iop_bus.write<u8>(cdvd_s_command, 0x08);
+        std::vector<u8> bytes;
+        for (int i = 0; i < 8; ++i) {
+            bytes.push_back(ps2.iop_bus.read<u8>(cdvd_s_result));
+        }
+        return bytes;
+    };
+    const auto set = [&ps2](std::initializer_list<int> bytes) {
+        for (const int byte : bytes) {
+            ps2.iop_bus.write<u8>(cdvd_s_status, static_cast<u8>(byte)); // Its parameters go here
+        }
+        ps2.iop_bus.write<u8>(cdvd_s_command, 0x09);
+        return ps2.iop_bus.read<u8>(cdvd_s_result);
+    };
+
+    CHECK(clock() == std::vector<u8>{0, 0, 0, 0, 0, 0x01, 0x01, 0x02});
+
+    // 23:59:58 on the last day of a February in a leap year
+    CHECK(set({0x58, 0x59, 0x23, 0, 0x29, 0x02, 0x24}) == 0);
+    CHECK(clock() == std::vector<u8>{0, 0x58, 0x59, 0x23, 0, 0x29, 0x02, 0x24});
+    ps2.machine.run_until(294'912'000ull * 3 * ticks_per_ee_cycle);
+    CHECK(clock() == std::vector<u8>{0, 0x01, 0x00, 0x00, 0, 0x01, 0x03, 0x24});
+
+    // A date there isn't leaves it
+    CHECK(set({0, 0, 0, 0, 0x30, 0x02, 0x25}) == 0);
+    CHECK(clock() == std::vector<u8>{0, 0x01, 0x00, 0x00, 0, 0x01, 0x03, 0x24});
+}
+
 TEST_CASE("IOP: RECV1 flags each command whose peripheral didn't answer") {
     Ps2 ps2 = make_ps2();
 

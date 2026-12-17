@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <chrono>
 #include <format>
 #include <ranges>
 #include <span>
@@ -102,11 +103,14 @@ constexpr u8 subcommand_mechacon_version = 0x00;
 // ps2tek quotes these bytes from PCSX2.
 constexpr std::array<u8, 4> mechacon_version = {0x03, 0x06, 0x02, 0x00};
 
-// The clock starts at 2002-01-01 00:00:00 and follows guest time, so that two boots stay identical.
-constexpr u8 rtc_start_month = 1;
-constexpr u8 rtc_start_year = 2;
-constexpr u32 rtc_days_per_month = 28;
+// The clock counts the years 2000 to 2099, as two digits of a year do.
+constexpr std::chrono::sys_days rtc_first_day{std::chrono::year{2000} / 1 / 1};
+constexpr u32 rtc_century_seconds = 36525u * 86400u;
 constexpr u64 ee_cycles_per_second = 294'912'000;
+
+constexpr u32 from_bcd(u8 value) {
+    return (value >> 4) * 10u + (value & 0xFu);
+}
 
 constexpr u8 to_bcd(u32 value) {
     return static_cast<u8>(((value / 10) << 4) | (value % 10));
@@ -480,6 +484,10 @@ void Cdvd::finish_n_command() {
     }
 }
 
+u64 Cdvd::guest_seconds() const {
+    return scheduler_.now() / (ee_cycles_per_second * ticks_per_ee_cycle);
+}
+
 void Cdvd::run_subcommand() {
     const u8 subcommand = s_params_.empty() ? u8{0} : s_params_[0];
 
@@ -539,14 +547,48 @@ void Cdvd::run_s_command(u8 command) {
     switch (command) {
     case s_subcommand: run_subcommand(); break;
     case s_read_rtc: {
-        const u64 total = scheduler_.now() / (ee_cycles_per_second * ticks_per_ee_cycle);
-        const auto seconds = static_cast<u32>(total % 60);
-        const auto minutes = static_cast<u32>(total / 60 % 60);
-        const auto hours = static_cast<u32>(total / 3600 % 24);
-        const auto day = static_cast<u32>(total / 86400 % rtc_days_per_month) + 1;
+        const u64 total = (clock_at_start_ + guest_seconds()) % rtc_century_seconds;
+        const std::chrono::year_month_day date{rtc_first_day + std::chrono::days{total / 86400}};
+        const auto year = static_cast<u32>(static_cast<int>(date.year()) - 2000);
 
-        s_results_ = {0, to_bcd(seconds), to_bcd(minutes), to_bcd(hours),
-                      0, to_bcd(day),     rtc_start_month, rtc_start_year};
+        s_results_ = {0,
+                      to_bcd(static_cast<u32>(total % 60)),
+                      to_bcd(static_cast<u32>(total / 60 % 60)),
+                      to_bcd(static_cast<u32>(total / 3600 % 24)),
+                      0,
+                      to_bcd(static_cast<unsigned>(date.day())),
+                      to_bcd(static_cast<unsigned>(date.month())),
+                      to_bcd(year)};
+        break;
+    }
+    case s_write_rtc: {
+        // The seven bytes a read gives after its first, in the same order. A date there
+        // isn't, or too few bytes, leaves the clock as it was.
+        s_results_.push_back(0);
+        {
+            std::string bytes;
+            for (const u8 byte : s_params_) {
+                bytes += std::format(" {:02x}", byte);
+            }
+            logging::info("cdvd", "the clock is set with{}", bytes);
+        }
+        if (s_params_.size() < 7) {
+            break;
+        }
+        const std::chrono::year_month_day date{
+            std::chrono::year{2000 + static_cast<int>(from_bcd(s_params_[6]))},
+            std::chrono::month{from_bcd(s_params_[5] & 0x7F)},
+            std::chrono::day{from_bcd(s_params_[4])}};
+        const u32 in_the_day =
+            from_bcd(s_params_[2]) * 3600 + from_bcd(s_params_[1]) * 60 + from_bcd(s_params_[0]);
+        if (!date.ok() || in_the_day >= 86400) {
+            break;
+        }
+        const u64 days = static_cast<u64>((std::chrono::sys_days{date} - rtc_first_day).count());
+        // Kept as where the clock was when the machine started, so that it goes on counting
+        clock_at_start_ = (days * 86400 + in_the_day + rtc_century_seconds -
+                           guest_seconds() % rtc_century_seconds) %
+                          rtc_century_seconds;
         break;
     }
     case s_forbid_dvd: s_results_.push_back(5); break;
@@ -573,7 +615,6 @@ void Cdvd::run_s_command(u8 command) {
         sticky_status_ = 0;
         s_results_.push_back(0);
         break;
-    case s_write_rtc:
     case s_close_config: s_results_.push_back(0); break;
     default:
         if (warned_(command)) {
