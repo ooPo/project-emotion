@@ -79,13 +79,17 @@ constexpr u8 s_write_rtc = 0x09;
 constexpr u8 s_forbid_dvd = 0x15;
 constexpr u8 s_read_model = 0x17;
 constexpr u8 s_boot_certify = 0x1A;
-// Two commands of a later drive, which BIOS 2.00 asks and a 1.60 console's drive hasn't got. The
-// BIOS waits for ever on an answer of any other length, and takes zeros: a fit, with nothing
-// measured behind it. By public headers they're likely a read of when the console is to wake, and
-// a read of its region (docs/discoveries.md).
+// Three commands of a later drive, which BIOS 2.00 asks and a 1.60 console's drive hasn't got;
+// the BIOS waits for ever on two of them if the answer is of any other length. Measured on a
+// SCPH-70011 (docs/discoveries.md): 0x1E answers five zeros and 0x22 the ten bytes here. 0x36
+// reads the console's region and answers 15 bytes with that console's own text in them; zeros
+// are given here, which the BIOS takes, since the drive isn't told which region its BIOS is.
+constexpr u8 s_later_remote = 0x1E;
 constexpr u8 s_later_wake_time = 0x22;
 constexpr u8 s_later_region = 0x36;
-constexpr std::size_t later_wake_time_result_size = 10;
+constexpr std::size_t later_remote_result_size = 5;
+constexpr std::array<u8, 10> later_wake_time_result = {0x00, 0x00, 0xFF, 0xFF, 0xFF,
+                                                       0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
 constexpr std::size_t later_region_result_size = 15;
 constexpr u8 s_open_config = 0x40;
 constexpr u8 s_card_auth_first = 0x80;
@@ -549,8 +553,10 @@ void Cdvd::run_s_command(u8 command) {
     case s_forbid_dvd: s_results_.push_back(5); break;
     case s_read_model: s_results_.insert(s_results_.end(), model_result_size, 0); break;
     case s_boot_certify: s_results_.push_back(1); break;
+    case s_later_remote: s_results_.insert(s_results_.end(), later_remote_result_size, 0); break;
     case s_later_wake_time:
-        s_results_.insert(s_results_.end(), later_wake_time_result_size, 0);
+        s_results_.insert(s_results_.end(), later_wake_time_result.begin(),
+                          later_wake_time_result.end());
         break;
     case s_later_region: s_results_.insert(s_results_.end(), later_region_result_size, 0); break;
     case s_open_config: open_config(); break;

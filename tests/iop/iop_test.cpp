@@ -1011,17 +1011,21 @@ TEST_CASE("IOP: the CDVD certifies the boot") {
     CHECK(ps2.iop_bus.read<u8>(cdvd_s_result) == 1);
 }
 
-TEST_CASE("IOP: the CDVD answers a later drive's two commands at the lengths BIOS 2.00 takes") {
+TEST_CASE("IOP: the CDVD answers a later drive's commands as a SCPH-70011's did") {
     Ps2 ps2 = make_ps2();
-
-    for (const auto& [command, size] : {std::pair{0x22, 10}, std::pair{0x36, 15}}) {
-        ps2.iop_bus.write<u8>(cdvd_s_command, static_cast<u8>(command));
-        for (int byte = 0; byte < size; ++byte) {
-            CHECK((ps2.iop_bus.read<u8>(cdvd_s_status) & 0x40) == 0);
-            CHECK(ps2.iop_bus.read<u8>(cdvd_s_result) == 0);
+    const auto answer = [&](u8 command) {
+        ps2.iop_bus.write<u8>(cdvd_s_command, command);
+        std::vector<u8> bytes;
+        while ((ps2.iop_bus.read<u8>(cdvd_s_status) & 0x40) == 0 && bytes.size() < 32) {
+            bytes.push_back(ps2.iop_bus.read<u8>(cdvd_s_result));
         }
-        CHECK((ps2.iop_bus.read<u8>(cdvd_s_status) & 0x40) != 0);
-    }
+        return bytes;
+    };
+
+    CHECK(answer(0x1E) == std::vector<u8>(5, 0));
+    CHECK(answer(0x22) == std::vector<u8>{0, 0, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF});
+    // The region's read is this length on the console, with its own text in it; zeros here.
+    CHECK(answer(0x36) == std::vector<u8>(15, 0));
 }
 
 TEST_CASE("IOP: the RTC follows guest time") {

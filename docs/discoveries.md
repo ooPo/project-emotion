@@ -4410,14 +4410,31 @@ bytes is the length public headers give for a read of the console's region; the 
 own settings file has a region's text at 0x180 where 1.60's has none. 0x22 is asked once
 the sound is up.
 
-**Answered with zeros since, as a fit** (2026-12-16, Naomi's decision until a console with
-such a drive can be asked): 15 bytes for 0x36 and 10 for 0x22, in `src/iop/cdvd.cpp`, with
-nothing measured behind either. With that the European 2.00 shows its screens, starts a
-disc and keeps its play history. The drive still says it's a 1.60 console's, version 3.6,
-which wouldn't have either command; 0x1E and 0x24 are still answered as unknown. By public
-headers the four are likely a read of the console's region (0x36), a read of when it's to
-wake (0x22), and the remote control's (0x1E, 0x24): a guess. BIOS 1.10, which also doesn't
-reach a disc here with 1.60's settings, hasn't been looked at this way.
+**Answered with zeros at first, as a fit,** and with that the European 2.00 showed its
+screens, started a disc and kept its play history.
+
+**Then measured, 2026-12-17, on a second console:** a SCPH-70011, an American slim, whose
+ROM reads `0200AC20040614`, the same version and date as the European image here. Each
+command was sent through the drive's three registers from the IOP's side with ps2mcp's
+reads and writes of memory, and 0x03 the same way first, which gave the `01 06 00 00`
+ps2mcp had read for itself: drive controller 1.6.0.
+
+| S command | Answer on the SCPH-70011 | Here now |
+|---|---|---|
+| 0x36 | 15 bytes: `00 02 00`, then `AAengAU`, then `00 00 00 ff 00` | 15 zeros |
+| 0x22 | 10 bytes: `00 00 ff ff ff ff ff ff ff ff` | the same |
+| 0x1E | 5 bytes of 0 | the same |
+| 0x24 | not sent: it looks to be a switch, not a read | unknown, one byte of 0 |
+
+**0x36 is the console's region.** The text is that console's own: the European slim's
+settings file that came with its image has `EEengEE` in the same shape at 0x180. So the
+lengths the BIOS insisted on are the real ones. What the second byte, 2, is isn't known
+from one console. The drive here still answers zeros to it, which the BIOS takes: it isn't
+told which region its BIOS is, and an American's text given to a European BIOS would be
+a wrong answer where zeros are none. The drive here still says it's version 3.6, which is
+neither console's: the SCPH-30001 says 1.2.4.
+
+BIOS 1.10, which also doesn't reach a disc here, is the next entry.
 
 ## The BIOS 1.10 image here stops at once, on code that isn't in the later images
 

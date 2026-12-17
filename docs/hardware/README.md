@@ -25,6 +25,11 @@ list, and names the script that repeats each measurement; the console's raw answ
 table or a constant may be this revision's and not every PS2's: where a page says "a PS2
 does", read "this one does". The pages say so again where it matters most.
 
+**A second console has answered one question only** (2026-12-17): a SCPH-70011, BIOS
+`0200AC20040614`, drive controller 1.6.0, EE PRId `0x2E42`, GS revision `0x1C`. Three of its
+drive's S commands were read, which the first console's drive hasn't got
+([discoveries.md](../discoveries.md)). None of the suites has been run on it.
+
 | | |
 |---|---|
 | Model | SCPH-30001, from the drive controller (S command 0x17) |
