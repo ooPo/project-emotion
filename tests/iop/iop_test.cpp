@@ -1024,8 +1024,13 @@ TEST_CASE("IOP: the CDVD answers a later drive's commands as a SCPH-70011's did"
 
     CHECK(answer(0x1E) == std::vector<u8>(5, 0));
     CHECK(answer(0x22) == std::vector<u8>{0, 0, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF});
-    // The region's read is this length on the console, with its own text in it; zeros here.
+    // The region's read is this length on the console, with its own text in it: zeros until the
+    // drive is given its console's.
     CHECK(answer(0x36) == std::vector<u8>(15, 0));
+    const std::array<u8, 15> region = {0,   2,   0, 'A', 'A', 'e',  'n', 'g',
+                                       'A', 'U', 0, 0,   0,   0xFF, 0};
+    ps2.cdvd.set_region(region);
+    CHECK(answer(0x36) == std::vector<u8>(region.begin(), region.end()));
 }
 
 TEST_CASE("IOP: the RTC follows guest time") {

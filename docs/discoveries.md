@@ -4421,7 +4421,7 @@ ps2mcp had read for itself: drive controller 1.6.0.
 
 | S command | Answer on the SCPH-70011 | Here now |
 |---|---|---|
-| 0x36 | 15 bytes: `00 02 00`, then `AAengAU`, then `00 00 00 ff 00` | 15 zeros |
+| 0x36 | 15 bytes: `00 02 00`, then `AAengAU`, then `00 00 00 ff 00` | the same under that console's BIOS; 15 zeros under any other |
 | 0x22 | 10 bytes: `00 00 ff ff ff ff ff ff ff ff` | the same |
 | 0x1E | 5 bytes of 0 | the same |
 | 0x24 | not sent: it looks to be a switch, not a read | unknown, one byte of 0 |
@@ -4429,10 +4429,11 @@ ps2mcp had read for itself: drive controller 1.6.0.
 **0x36 is the console's region.** The text is that console's own: the European slim's
 settings file that came with its image has `EEengEE` in the same shape at 0x180. So the
 lengths the BIOS insisted on are the real ones. What the second byte, 2, is isn't known
-from one console. The drive here still answers zeros to it, which the BIOS takes: it isn't
-told which region its BIOS is, and an American's text given to a European BIOS would be
-a wrong answer where zeros are none. The drive here still says it's version 3.6, which is
-neither console's: the SCPH-30001 says 1.2.4.
+from one console. The drive here answers zeros to it, which the BIOS takes, unless the
+BIOS it's given is that console's own (`0200AC20040614`), when it gives the bytes
+measured: an American's text given to a European BIOS would be a wrong answer where
+zeros are none. The drive here still says it's version 3.6, which is neither console's:
+the SCPH-30001 says 1.2.4.
 
 **That console's ROM was read too,** 4 MB from 0xBFC00000 with ps2mcp, twice with the same
 bytes (MD5 d333558c…5f37b7); the console has no modchip. It isn't kept in the repository.
@@ -4442,6 +4443,13 @@ seven are the same byte for byte: the directory, its extra information, `ROMVER`
 `OSDSYS` serves both regions, which is why it has to ask the drive which it's in. Under
 it the emulator shows the first screen at 640x448, where the European image's is 640x512,
 and it opens `PS1VERA` where the European opens `PS1VERE`.
+
+**The measured region changed nothing that was looked at.** Under that console's BIOS,
+with zeros and then with its own 15 bytes: the first screen is the same picture to the
+pixel at 24 s; Version Information reads the same, its Console "Unknown" since the drive
+here gives no model name; and with an American disc it starts the disc's program and
+keeps its history in `BADATA-SYSTEM`. So this BIOS takes its region from its ROM where it
+can, and what it uses the drive's answer for wasn't found.
 
 BIOS 1.10, which also doesn't reach a disc here, is the next entry.
 

@@ -21,6 +21,7 @@
 #endif
 
 #include <algorithm>
+#include <array>
 #include <cstdlib>
 #include <memory>
 #include <optional>
@@ -97,9 +98,22 @@ void trace_instructions(Ps2& ps2, const Options& options) {
 }
 
 // The machine the options ask for: the reference, the playable emulator or realtime.
+// Gives the drive the region its console's drive answered with, for a BIOS whose own console
+// was asked (docs/discoveries.md): one so far, a SCPH-70011, measured 2026-12-17. Any other BIOS
+// leaves the drive's zeros.
+void tell_region(Ps2& ps2, std::span<const u8> bios) {
+    constexpr std::array<u8, Cdvd::region_size> scph_70011 = {
+        0x00, 0x02, 0x00, 'A', 'A', 'e', 'n', 'g', 'A', 'U', 0x00, 0x00, 0x00, 0xFF, 0x00};
+    if (target::rom_version(bios) == "0200AC20040614") {
+        ps2.cdvd.set_region(scph_70011);
+    }
+}
+
 Ps2 make_machine(const Options& options, std::span<const u8> bios) {
     if (options.reference) {
-        return make_reference(bios);
+        Ps2 ps2 = make_reference(bios);
+        tell_region(ps2, bios);
+        return ps2;
     }
     const bool jit_ee = options.jit && jit_part("ee");
     PlayableSettings settings{.jit_ee = jit_ee,
@@ -122,6 +136,7 @@ Ps2 make_machine(const Options& options, std::span<const u8> bios) {
     }
     Ps2 ps2 = options.realtime ? make_realtime(bios, realtime) : make_playable(bios, settings);
     use_gpu(ps2, options);
+    tell_region(ps2, bios);
     return ps2;
 }
 

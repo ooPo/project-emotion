@@ -82,15 +82,14 @@ constexpr u8 s_boot_certify = 0x1A;
 // Three commands of a later drive, which BIOS 2.00 asks and a 1.60 console's drive hasn't got;
 // the BIOS waits for ever on two of them if the answer is of any other length. Measured on a
 // SCPH-70011 (docs/discoveries.md): 0x1E answers five zeros and 0x22 the ten bytes here. 0x36
-// reads the console's region and answers 15 bytes with that console's own text in them; zeros
-// are given here, which the BIOS takes, since the drive isn't told which region its BIOS is.
+// reads the console's region and answers 15 bytes with that console's own text in them: what
+// set_region gave, or zeros, which the BIOS takes.
 constexpr u8 s_later_remote = 0x1E;
 constexpr u8 s_later_wake_time = 0x22;
 constexpr u8 s_later_region = 0x36;
 constexpr std::size_t later_remote_result_size = 5;
 constexpr std::array<u8, 10> later_wake_time_result = {0x00, 0x00, 0xFF, 0xFF, 0xFF,
                                                        0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
-constexpr std::size_t later_region_result_size = 15;
 constexpr u8 s_open_config = 0x40;
 constexpr u8 s_card_auth_first = 0x80;
 constexpr std::size_t card_auth_result_size = 16;
@@ -558,7 +557,7 @@ void Cdvd::run_s_command(u8 command) {
         s_results_.insert(s_results_.end(), later_wake_time_result.begin(),
                           later_wake_time_result.end());
         break;
-    case s_later_region: s_results_.insert(s_results_.end(), later_region_result_size, 0); break;
+    case s_later_region: s_results_.insert(s_results_.end(), region_.begin(), region_.end()); break;
     case s_open_config: open_config(); break;
     case s_read_config: read_config(); break;
     case s_write_config: write_config(); break;
