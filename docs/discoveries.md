@@ -4443,7 +4443,7 @@ this 1.10 image they hold the code that talks to the ROM's address.
 **So this image likely isn't only Sony's.** A program that waits on an answer from an
 address in its own ROM would stop on any console where nothing answers, and something
 that sits on the ROM's lines is the only thing that could. The console this image
-belongs with has a modchip, and its checksum (MD5 f40bccfb…fd25) isn't one a search
+belongs with has a modchip, a Crystal Chip, and its checksum (MD5 f40bccfb…fd25) isn't one a search
 finds. The likeliest reading is that the image was read with the chip in place and
 holds the chip's code in those slots. It isn't shown: there's no other 1.10 image here
 to compare, and Sony's own 1.10 may have had something there that later ones dropped.
