@@ -152,14 +152,18 @@ void furnish(Ps2& ps2, const Options& options) {
             std::ranges::copy(*saved, ps2.cdvd.config().begin());
         }
     }
-    if (!options.memory_card_path.empty()) {
-        const auto saved = read_file(options.memory_card_path);
-        if (saved) {
-            ps2.sio2.memory_card().insert(*saved);
-        } else {
-            ps2.sio2.memory_card().insert_blank();
+    const auto insert = [](MemoryCard& card, std::string_view path) {
+        if (path.empty()) {
+            return;
         }
-    }
+        if (const auto saved = read_file(path)) {
+            card.insert(*saved);
+        } else {
+            card.insert_blank();
+        }
+    };
+    insert(ps2.sio2.memory_card(), options.memory_card_path);
+    insert(ps2.sio2.second_memory_card(), options.second_memory_card_path);
 }
 
 // Answers ps2mcp's protocol, for as long as it's asked (docs/ps2mcp-target.md).

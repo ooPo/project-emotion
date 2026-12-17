@@ -71,6 +71,7 @@ struct Options {
     u64 record_gs_frames = 0;
     std::string_view config_path;
     std::string_view memory_card_path;
+    std::string_view second_memory_card_path;
     std::string_view disc_path;
     std::string_view elf_path;
     std::string_view host_path;

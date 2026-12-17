@@ -13,7 +13,8 @@
 #include <functional>
 
 // The serial port behind controllers and memory cards. A controller sits on port 0 and a memory
-// card on port 2. Anything else finishes by reporting its peripheral as disconnected.
+// card on port 2, with a second card on port 3 when one is put there. Anything else finishes by
+// reporting its peripheral as disconnected.
 class Sio2 : public IoDevice {
 public:
     void serialize(StateArchive& archive) {
@@ -43,6 +44,9 @@ public:
     // outside. Not the machine's state: a saved state has the pad as it was, and no more.
     u32 pad_polls() const { return pad_polls_; }
     MemoryCard& memory_card() { return memory_card_; }
+    // The card in slot 2. It isn't in a saved state, whose form is kept as it is: a state saved
+    // with a card here comes back without it.
+    MemoryCard& second_memory_card() { return second_memory_card_; }
 
     std::function<void()> on_interrupt;
     std::function<void()> on_replies_ready;
@@ -65,6 +69,7 @@ private:
     Pad pad_;
     u32 pad_polls_ = 0;
     MemoryCard memory_card_;
+    MemoryCard second_memory_card_;
     u32 ctrl_ = 0;
     u32 recv1_ = 0;
     // The last transfer's length, received, in its high half, as a PS2 shows it

@@ -35,6 +35,7 @@ constexpr u8 reply_nothing_connected = 0xFF;
 constexpr u8 peripheral_pad = 0x01;
 constexpr u8 peripheral_memory_card = 0x81;
 constexpr u32 port_memory_card = 2;
+constexpr u32 port_second_memory_card = 3;
 constexpr Tick transfer_time = 1024 * ticks_per_iop_cycle;
 
 } // namespace
@@ -136,6 +137,10 @@ void Sio2::run_commands() {
         } else if (length > 0 && sent[0] == peripheral_memory_card &&
                    bits(command, 1, 0) == port_memory_card && memory_card_.inserted()) {
             memory_card_.exchange(sent, reply);
+        } else if (length > 0 && sent[0] == peripheral_memory_card &&
+                   bits(command, 1, 0) == port_second_memory_card &&
+                   second_memory_card_.inserted()) {
+            second_memory_card_.exchange(sent, reply);
         } else if (length > 0) {
             missing |= 1u << index;
         }

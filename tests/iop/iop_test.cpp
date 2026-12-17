@@ -729,6 +729,31 @@ TEST_CASE("IOP: an SIO2 queue ends at its first empty slot") {
     CHECK(ps2.sio2.read(sio2_recv1, 4).words[0] == 0x1100);
 }
 
+TEST_CASE("IOP: a memory card in slot 2 answers on SIO2's port 3 and nowhere else") {
+    // Is a card there: four bytes to the card's peripheral, on the port named in the low bits.
+    constexpr u32 ask_length = 4;
+    constexpr u32 ask_command = (ask_length << 18) | (ask_length << 8);
+    constexpr u32 answered = 0x1100;
+    constexpr u32 nobody = 0x1D100;
+    const auto ask = [](Sio2Rig& rig, u32 port) {
+        rig.write_block({0x81, 0x11, 0, 0});
+        rig.ps2.iop_bus.write<u32>(sio2_send3, ask_command | port);
+        rig.ps2.iop_bus.write<u32>(sio2_ctrl, 1);
+        return rig.ps2.sio2.read(sio2_recv1, 4).words[0];
+    };
+
+    Sio2Rig none;
+    CHECK(ask(none, 3) == nobody);
+
+    Sio2Rig second;
+    second.ps2.sio2.second_memory_card().insert_blank();
+    CHECK(ask(second, 3) == answered);
+
+    Sio2Rig first_only;
+    first_only.ps2.sio2.second_memory_card().insert_blank();
+    CHECK(ask(first_only, 2) == nobody);
+}
+
 TEST_CASE("IOP: DMA gives each SIO2 command a whole block") {
     Sio2Rig rig;
 

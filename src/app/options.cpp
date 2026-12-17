@@ -174,6 +174,8 @@ constexpr Option table[] = {
     {"--config", "<path>", "keep the console's settings in a file", text<&Options::config_path>},
     {"--memcard", "<path>", "keep a memory card in slot 1 in a file",
      text<&Options::memory_card_path>},
+    {"--memcard2", "<path>", "keep a memory card in slot 2 in a file; it isn't in a saved state",
+     text<&Options::second_memory_card_path>},
     {"--window", "", "show the display in a window", flag<&Options::window>},
 
     {"--reference", "",

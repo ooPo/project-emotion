@@ -404,12 +404,17 @@ int run(Ps2& ps2, const Options& options, Watch& watch) {
         write_wav(recorded, options.audio_dump_path);
     }
 
-    if (!options.memory_card_path.empty()) {
-        const auto image = ps2.sio2.memory_card().image();
-        std::ofstream file{std::filesystem::path{options.memory_card_path}, std::ios::binary};
+    const auto keep = [](MemoryCard& card, std::string_view path) {
+        if (path.empty()) {
+            return;
+        }
+        const auto image = card.image();
+        std::ofstream file{std::filesystem::path{path}, std::ios::binary};
         file.write(reinterpret_cast<const char*>(image.data()),
                    static_cast<std::streamsize>(image.size()));
-    }
+    };
+    keep(ps2.sio2.memory_card(), options.memory_card_path);
+    keep(ps2.sio2.second_memory_card(), options.second_memory_card_path);
 
     if (!options.config_path.empty()) {
         const auto config = ps2.cdvd.config();
