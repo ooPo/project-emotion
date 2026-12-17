@@ -1033,6 +1033,27 @@ TEST_CASE("IOP: the CDVD answers a later drive's commands as a SCPH-70011's did"
     CHECK(answer(0x36) == std::vector<u8>(region.begin(), region.end()));
 }
 
+TEST_CASE("IOP: the CDVD gives the console's model name in two halves, as a SCPH-30001's did") {
+    Ps2 ps2 = make_ps2();
+    const auto half = [&](std::optional<u8> offset) {
+        if (offset) {
+            ps2.iop_bus.write<u8>(cdvd_s_status, *offset);
+        }
+        ps2.iop_bus.write<u8>(cdvd_s_command, 0x17);
+        std::vector<u8> bytes;
+        while ((ps2.iop_bus.read<u8>(cdvd_s_status) & 0x40) == 0 && bytes.size() < 32) {
+            bytes.push_back(ps2.iop_bus.read<u8>(cdvd_s_result));
+        }
+        return bytes;
+    };
+
+    CHECK(half(0) == std::vector<u8>(9, 0));
+    ps2.cdvd.set_model("SCPH-30001");
+    CHECK(half(0) == std::vector<u8>{0, 'S', 'C', 'P', 'H', '-', '3', '0', '0'});
+    CHECK(half(8) == std::vector<u8>{0, '0', '1', 0, 0, 0, 0, 0, 0});
+    CHECK(half({}) == std::vector<u8>{0, 'S', 'C', 'P', 'H', '-', '3', '0', '0'});
+}
+
 TEST_CASE("IOP: the RTC follows guest time") {
     Ps2 ps2 = make_ps2();
     ps2.machine.run_until((294'912'000 * 2 + 1'000'000) * ticks_per_ee_cycle);

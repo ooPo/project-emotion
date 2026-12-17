@@ -4446,10 +4446,17 @@ and it opens `PS1VERA` where the European opens `PS1VERE`.
 
 **The measured region changed nothing that was looked at.** Under that console's BIOS,
 with zeros and then with its own 15 bytes: the first screen is the same picture to the
-pixel at 24 s; Version Information reads the same, its Console "Unknown" since the drive
-here gives no model name; and with an American disc it starts the disc's program and
+pixel at 24 s; Version Information reads the same; and with an American disc it starts the disc's program and
 keeps its history in `BADATA-SYSTEM`. So this BIOS takes its region from its ROM where it
 can, and what it uses the drive's answer for wasn't found.
+
+**The model's name is given the same way now.** Version Information said Console
+"Unknown", since the drive here answered the name's command, S 0x17, with zeros. Both
+consoles' drives give it alike: a byte of 0 and eight of the name, for the half asked by
+its offset, 0 or 8, the name's 16 bytes filled out with zeros (`SCPH-30001`, and on
+2026-12-17 `SCPH-70011`). The drive here gives the name of the console a BIOS was read
+from, for those two, and zeros under any other; under the SCPH-70011's BIOS the screen
+now reads Console SCPH-70011.
 
 BIOS 1.10, which also doesn't reach a disc here, is the next entry.
 

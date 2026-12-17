@@ -98,13 +98,17 @@ void trace_instructions(Ps2& ps2, const Options& options) {
 }
 
 // The machine the options ask for: the reference, the playable emulator or realtime.
-// Gives the drive the region its console's drive answered with, for a BIOS whose own console
-// was asked (docs/discoveries.md): one so far, a SCPH-70011, measured 2026-12-17. Any other BIOS
-// leaves the drive's zeros.
-void tell_region(Ps2& ps2, std::span<const u8> bios) {
+// Gives the drive what its console's drive answered with, for a BIOS whose own console was
+// asked: its model name (docs/hardware/README.md), and for a later drive its region
+// (docs/discoveries.md). Any other BIOS leaves the drive's zeros.
+void tell_console(Ps2& ps2, std::span<const u8> bios) {
     constexpr std::array<u8, Cdvd::region_size> scph_70011 = {
         0x00, 0x02, 0x00, 'A', 'A', 'e', 'n', 'g', 'A', 'U', 0x00, 0x00, 0x00, 0xFF, 0x00};
-    if (target::rom_version(bios) == "0200AC20040614") {
+    const std::string version = target::rom_version(bios);
+    if (version == "0110AC20000727") {
+        ps2.cdvd.set_model("SCPH-30001");
+    } else if (version == "0200AC20040614") {
+        ps2.cdvd.set_model("SCPH-70011");
         ps2.cdvd.set_region(scph_70011);
     }
 }
@@ -112,7 +116,7 @@ void tell_region(Ps2& ps2, std::span<const u8> bios) {
 Ps2 make_machine(const Options& options, std::span<const u8> bios) {
     if (options.reference) {
         Ps2 ps2 = make_reference(bios);
-        tell_region(ps2, bios);
+        tell_console(ps2, bios);
         return ps2;
     }
     const bool jit_ee = options.jit && jit_part("ee");
@@ -136,7 +140,7 @@ Ps2 make_machine(const Options& options, std::span<const u8> bios) {
     }
     Ps2 ps2 = options.realtime ? make_realtime(bios, realtime) : make_playable(bios, settings);
     use_gpu(ps2, options);
-    tell_region(ps2, bios);
+    tell_console(ps2, bios);
     return ps2;
 }
 

@@ -15,6 +15,7 @@
 #include <functional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 // The disc drive's controller. N commands take time and finish with an interrupt, while S commands
@@ -62,6 +63,14 @@ public:
     // What a later drive answers when asked its console's region (S command 0x36): 15 bytes
     // with the console's own text in them. Zeros unless it's set, which BIOS 2.00 takes. It
     // belongs with the BIOS the machine was made with, so it isn't part of a saved state.
+    // The console's model name, which the drive holds as 16 bytes and gives in two halves (S
+    // command 0x17 with the half's offset): zeros unless it's set. It belongs with the BIOS the
+    // machine was made with, as the region does.
+    static constexpr std::size_t model_size = 16;
+    void set_model(std::string_view name) {
+        model_.fill(0);
+        std::ranges::copy(name.substr(0, model_size), model_.begin());
+    }
     static constexpr std::size_t region_size = 15;
     void set_region(std::span<const u8, region_size> region) {
         std::ranges::copy(region, region_.begin());
@@ -109,6 +118,7 @@ private:
     std::vector<u8> s_params_;
     std::deque<u8> s_results_;
     std::array<u8, region_size> region_{};
+    std::array<u8, model_size> model_{};
     u8 n_command_ = 0;
     u8 s_command_ = 0;
     u8 interrupt_status_ = 0;

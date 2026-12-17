@@ -27,8 +27,9 @@ does", read "this one does". The pages say so again where it matters most.
 
 **A second console has answered one question only** (2026-12-17): a SCPH-70011, BIOS
 `0200AC20040614`, drive controller 1.6.0, EE PRId `0x2E42`, GS revision `0x1C`. Three of its
-drive's S commands were read, which the first console's drive hasn't got
-([discoveries.md](../discoveries.md)). None of the suites has been run on it.
+drive's S commands were read, which the first console's drive hasn't got, and its model's
+name, which it gives as the first does ([discoveries.md](../discoveries.md)). None of the
+suites has been run on it.
 
 | | |
 |---|---|

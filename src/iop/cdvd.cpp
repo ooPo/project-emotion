@@ -115,7 +115,7 @@ constexpr u8 to_bcd(u32 value) {
 constexpr std::size_t config_block_size = 16;
 constexpr std::size_t config_blocks = 32;
 constexpr std::size_t config_areas = 3;
-constexpr std::size_t model_result_size = 9;
+constexpr std::size_t model_half_size = 8;
 constexpr Tick n_command_time = 1024 * ticks_per_iop_cycle;
 
 // ECMA-267's error detection on a DVD sector's ID (IED): a Reed-Solomon code of two bytes over
@@ -550,7 +550,15 @@ void Cdvd::run_s_command(u8 command) {
         break;
     }
     case s_forbid_dvd: s_results_.push_back(5); break;
-    case s_read_model: s_results_.insert(s_results_.end(), model_result_size, 0); break;
+    case s_read_model: {
+        // A byte of 0 and the half of the name at the offset given, the first with none given.
+        const std::size_t offset =
+            !s_params_.empty() && s_params_[0] == model_half_size ? model_half_size : 0;
+        s_results_.push_back(0);
+        s_results_.insert(s_results_.end(), model_.begin() + static_cast<std::ptrdiff_t>(offset),
+                          model_.begin() + static_cast<std::ptrdiff_t>(offset + model_half_size));
+        break;
+    }
     case s_boot_certify: s_results_.push_back(1); break;
     case s_later_remote: s_results_.insert(s_results_.end(), later_remote_result_size, 0); break;
     case s_later_wake_time:
